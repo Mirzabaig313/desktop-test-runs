@@ -32,6 +32,7 @@ const PULL_SHARE: f32 = 0.5;
 const RETURN: SpringConfig = SpringConfig::new(1_500.0, 1.0);
 
 /// How a scroll view or a list refreshes its content: see [`refresh`].
+#[must_use]
 pub struct Refresh {
     on_refresh: Box<dyn FnMut()>,
     refreshing: Box<dyn Fn() -> bool>,
@@ -77,7 +78,7 @@ pub fn refresh(on_refresh: impl FnMut() + 'static) -> Refresh {
     Refresh {
         on_refresh: Box::new(on_refresh),
         refreshing: Box::new(|| false),
-        label: TextValue::from("Refresh").reader(),
+        label: TextValue::from("Refresh").into_reader(),
     }
 }
 
@@ -92,7 +93,7 @@ impl Refresh {
     /// What accessibility services call the action and the indicator that turns, following what
     /// `label` reads; "Refresh" by default. While it reads empty there is no action.
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
-        self.label = label.into().reader();
+        self.label = label.into().into_reader();
         self
     }
 }

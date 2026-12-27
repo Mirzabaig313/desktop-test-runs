@@ -198,6 +198,42 @@ fn file_paths_refuse_relative_and_nul() {
 }
 
 #[test]
+fn a_drive_path_is_a_file_path() {
+    for good in [
+        r"C:\pictures\b.png",
+        "C:/pictures/b.png",
+        r"z:\b.png",
+        r"C:\",
+    ] {
+        let path = FilePath::new(good).expect("a drive path");
+        assert_eq!(path.as_str(), good);
+    }
+    let nul = FilePath::new("C:\\a\0b.png").map(|_| ());
+    assert_eq!(nul, Err(ImageError::Malformed));
+}
+
+#[test]
+fn a_relative_drive_path_is_refused() {
+    for bad in [
+        "C:x",
+        "C:",
+        "C",
+        r"C:..\x",
+        r"CC:\x",
+        r":\x",
+        r"1:\x",
+        "\u{e9}:/x",
+        r" C:\x",
+        r"\x",
+        r"\\server\share\x",
+        r"\\?\C:\x",
+    ] {
+        let refused = FilePath::new(bad).map(|_| ());
+        assert_eq!(refused, Err(ImageError::Malformed), "{bad}");
+    }
+}
+
+#[test]
 fn file_paths_past_the_bound_are_refused() {
     let at = format!("/{}", "a".repeat(MAX_FILE_PATH_BYTES - 1));
     assert!(FilePath::new(&at).is_ok());

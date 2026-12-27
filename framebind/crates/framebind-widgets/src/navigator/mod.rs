@@ -1,5 +1,5 @@
 //! The navigator: a stack of screens with animated pushes and pops, and Android-style
-//! predictive back (spec §5: navigation).
+//! predictive back.
 //!
 //! Each screen is a keyed child of the navigator ([`BuildCx::bind_keyed_children`], keyed by a
 //! screen id that only grows), so it lives in its own scope and keeps its state while screens
@@ -880,9 +880,33 @@ impl Navigator {
 ///   - On the root screen every event is not handled (false): the platform's turn. The rest
 ///     of a gesture interrupted by a pop down to the root is still swallowed.
 ///
-/// The plan's 90% scale-down during a predictive back is not drawn yet: the framework has no
-/// scale transform (text would need glyphs drawn at another size), so the top screen only
-/// shifts, and the area it uncovers shows the screen below or the background.
+/// During a predictive back the top screen is not scaled down: it only shifts, and the area it
+/// uncovers shows the screen below or the background.
+///
+/// ```
+/// use framebind_core::View;
+/// use framebind_widgets::{Navigator, button, navigator, scaffold, text, top_bar};
+///
+/// fn app() -> impl View {
+///     let (_nav, screens) = navigator(home);
+///     screens
+/// }
+///
+/// fn home(nav: Navigator) -> impl View {
+///     // One child is a tuple of one.
+///     scaffold((button("Open").on_tap(move || nav.push(move || details(nav))),))
+///         .top_bar(top_bar("Home"))
+/// }
+///
+/// fn details(nav: Navigator) -> impl View {
+///     scaffold((text("The second screen"),)).top_bar(top_bar("Details").back(nav))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
+///
+/// # Panics
+///
+/// Outside [`Runtime::enter`](framebind_core::Runtime::enter), as [`signal`] does.
 pub fn navigator<V: View + 'static>(
     root: impl FnOnce(Navigator) -> V + 'static,
 ) -> (Navigator, impl View) {

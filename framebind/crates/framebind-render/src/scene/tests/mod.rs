@@ -48,6 +48,7 @@ fn picture_at(bounds: Rect) -> Picture {
         texture: TextureSlot::new(3),
         generation: 7,
         opaque: true,
+        secret: false,
     }
 }
 fn quad() -> Quad {
@@ -793,7 +794,7 @@ fn lines_near_f32_max_are_cut_to_the_clip_exactly() {
     assert_within(p[3], -grow, 0.01);
 }
 
-/// The f64 Liang–Barsky of fix round 1: right for coordinates up to about 1e12, where
+/// A Liang–Barsky cut in f64: right for coordinates up to about 1e12, where
 /// its rounding stays far below a pixel. The reference for the property test.
 fn reference_cut(from: [f32; 2], to: [f32; 2], b: [f64; 4]) -> Option<(f64, f64)> {
     let (x, y) = (f64::from(from[0]), f64::from(from[1]));

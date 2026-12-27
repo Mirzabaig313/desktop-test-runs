@@ -21,10 +21,9 @@ use super::{length, offset};
 ///
 /// A renderer that draws no glass fills the element with `fallback` and the border instead, and
 /// so does the paint walk where a secret would show through
-/// ([`Visual::glass`](crate::Visual::glass)). A renderer that draws glass fills it so over a picture:
-/// while one painted before the element is under it or within its blur's reach. The glass pass draws no
-/// picture so far, and without this the element would show what the picture hides. The fallback is always opaque: its alpha is not
-/// read, so nothing under it shows. Choose a colour that the element's content reads well on.
+/// ([`Visual::glass`](crate::Visual::glass)). A picture shows through the glass as everything else does;
+/// one that is a secret is marked with [`BuildCx::mark_secret`](crate::BuildCx::mark_secret). The fallback
+/// is always opaque: its alpha is not read, so nothing under it shows. Choose a colour that the element's content reads well on.
 /// The `tint` reaches no pixel, of the glass or of the fallback: a look reads it to tell glass that
 /// lets nothing through. A colour laid over the glass, as a press lays one, goes into both models'
 /// [`GlassModel::tone`].

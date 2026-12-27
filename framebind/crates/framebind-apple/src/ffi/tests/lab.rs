@@ -279,6 +279,10 @@ fn hidden_time_is_no_gap() {
 }
 
 #[test]
+#[expect(
+    clippy::redundant_closure,
+    reason = "a Rust `fn` is asked for, which an `extern \"C\"` function is not: only the closure compiles"
+)]
 fn time_without_a_layer_is_no_gap() {
     let longest_us = longest_after_a_minute_away(
         |host| framebind_host_detach_layer(host),

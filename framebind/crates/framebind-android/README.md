@@ -19,7 +19,7 @@ manifest.
 
 ## Patched accessibility adapter
 
-The accessibility bridge calls functions that the upstream `accesskit_android` 0.9.1 does not
+The accessibility bridge calls functions that the upstream `accesskit_android` 0.10.0 does not
 have. It uses [`framebind-accesskit-android`](https://crates.io/crates/framebind-accesskit-android),
 a fork of that crate, which Cargo brings in as an ordinary dependency: an app adds nothing. The
 fork goes away once upstream has its changes.

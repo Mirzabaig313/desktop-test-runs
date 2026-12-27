@@ -12,7 +12,7 @@ const SCALE: f32 = 2.0;
 const NAME: &str = "Remember me";
 
 fn theme(dark: bool, density: Density) -> Theme {
-    GLASS.theme(LookInput::new(dark, density, false, false, false))
+    GLASS.theme(LookInput::new(dark, density))
 }
 
 fn premul(c: Rgba) -> [f32; 4] {
@@ -79,7 +79,7 @@ fn assert_box(density: Density, side: f32) {
 
 #[test]
 fn glass_compact_box_is_16_dp() {
-    // `NSButton`'s checkbox is 16 x 16 on macOS 27.3 (design 4.5; an onscreen capture of the
+    // `NSButton`'s checkbox is 16 x 16 on macOS 27.3 (an onscreen capture of the
     // window shows the drawn box fills that frame).
     assert_box(Density::Compact, 16.0);
 }

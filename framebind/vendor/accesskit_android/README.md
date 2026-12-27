@@ -1,16 +1,16 @@
 # framebind-accesskit-android
 
-A fork of [`accesskit_android`](https://crates.io/crates/accesskit_android) 0.9.1, the Android
+A fork of [`accesskit_android`](https://crates.io/crates/accesskit_android) 0.10.0, the Android
 adapter of [AccessKit](https://accesskit.dev/). It is AccessKit's code, written by the AccessKit
 contributors, with a set of changes that [Framebind](https://github.com/Framebind/Framebind), a
 Rust GPU UI framework, needs. It is not an AccessKit release, and the AccessKit project does not
 maintain it: report a problem with this crate to Framebind.
 
-- **Based on:** `accesskit_android` 0.9.1, AccessKit commit
-  `f3026222559c7f5f46d8f25cb7404de68eb149f0`, folder `adapters/android`. The fork's own version
+- **Based on:** `accesskit_android` 0.10.0, AccessKit commit
+  `6d0a5fef47a2b4a4395b8689eb6db9d35874f7f8`, folder `adapters/android`. The fork's own version
   number says nothing about the upstream version.
 - **Changes:** [PATCHES.md](PATCHES.md) lists each one, with its reason and its tests.
-  [CHANGELOG.md](CHANGELOG.md) is upstream's, up to 0.9.1.
+  [CHANGELOG.md](CHANGELOG.md) is upstream's, up to 0.10.0.
 
 ## Why it exists
 

@@ -918,3 +918,119 @@ fn run_debug_output_names_no_identity() {
     assert!(!shown.contains("SECRET"), "{shown}");
     assert!(shown.contains("<identity>"));
 }
+
+#[test]
+fn linux_takes_a_build_type_exec_and_screenshots() {
+    let options = build_options(&["build", "linux"]);
+    assert_eq!(options.platform, Platform::Linux);
+    assert_eq!(options.profile, Profile::Debug);
+    assert_eq!(options.exec, None);
+    let options = build_options(&["build", "linux", "release", "--exec", "/opt/my app/hello"]);
+    assert_eq!(options.profile, Profile::Release);
+    assert_eq!(options.exec.as_deref(), Some("/opt/my app/hello"));
+    assert!(build_options(&["build", "linux", "--allow-screenshots"]).allow_screenshots);
+    assert!(run_options(&["run", "linux", "--check"]).check);
+    assert!(!run_options(&["run", "linux", "release"]).check);
+}
+
+#[test]
+fn a_release_refuses_allow_screenshots() {
+    assert_eq!(
+        refusal(&["build", "linux", "release", "--allow-screenshots"]),
+        "a release build refuses --allow-screenshots (local test builds only)"
+    );
+}
+
+#[test]
+fn linux_refuses_the_other_platforms_options() {
+    for words in [
+        &["build", "linux", "--abi", "all"][..],
+        &["build", "linux", "--sign", "Id"][..],
+        &["build", "linux", "--profile", "p"][..],
+        &["build", "linux", "--", "-x"][..],
+        &["run", "linux", "--sign", "Id"][..],
+    ] {
+        assert_eq!(
+            refusal(words),
+            "--abi, --sign, --profile and the arguments after -- are not for the Linux build"
+        );
+    }
+    assert_eq!(
+        refusal(&["run", "linux", "--device", "x"]),
+        "a Linux run has no device; --device is for a phone or a simulator"
+    );
+    for words in [
+        &["build", "--exec", "/x"][..],
+        &["build", "mac", "--exec", "/x"][..],
+    ] {
+        assert_eq!(refusal(words), "--exec is for the Linux build");
+    }
+    for words in [&["run", "--check"][..], &["run", "mac", "--check"][..]] {
+        assert_eq!(
+            refusal(words),
+            "--check is for the Linux and the Windows run"
+        );
+    }
+}
+
+#[test]
+fn an_exec_path_must_fit_a_desktop_entry() {
+    for path in [
+        "hello",
+        "./hello",
+        "/opt/a=b",
+        "/opt/100%",
+        "/opt/hello/",
+        "/",
+        "/opt/a\nb",
+        "/opt/a\tb",
+        "/opt/caf\u{e9}",
+    ] {
+        assert_eq!(
+            refusal(&["build", "linux", "--exec", path]),
+            "--exec takes the installed program's absolute path in plain ASCII, with no = and no %",
+            "{path:?}"
+        );
+    }
+}
+
+#[test]
+fn windows_takes_a_build_type_screenshots_and_check() {
+    let options = build_options(&["build", "windows"]);
+    assert_eq!(options.platform, Platform::Windows);
+    assert_eq!(options.profile, Profile::Debug);
+    let options = build_options(&["build", "windows", "release"]);
+    assert_eq!(options.profile, Profile::Release);
+    assert!(build_options(&["build", "windows", "--allow-screenshots"]).allow_screenshots);
+    let options = run_options(&["run", "windows", "release", "--check"]);
+    assert_eq!(options.platform, Platform::Windows);
+    assert!(options.check);
+}
+
+#[test]
+fn windows_refuses_the_other_platforms_options() {
+    for words in [
+        &["build", "windows", "--abi", "all"][..],
+        &["build", "windows", "--sign", "Id"][..],
+        &["build", "windows", "--profile", "p"][..],
+        &["build", "windows", "--", "-x"][..],
+        &["run", "windows", "--sign", "Id"][..],
+    ] {
+        assert_eq!(
+            refusal(words),
+            "--abi, --sign, --profile and the arguments after -- are not for the Windows build"
+        );
+    }
+    assert_eq!(
+        refusal(&["build", "windows", "--exec", "/usr/bin/hello"]),
+        "--exec is for the Linux build"
+    );
+    assert_eq!(
+        refusal(&["build", "windows", "release", "--allow-screenshots"]),
+        "a release build refuses --allow-screenshots (local test builds only)"
+    );
+    assert_eq!(
+        refusal(&["run", "windows", "--device", "x"]),
+        "a Windows run has no device; --device is for a phone or a simulator"
+    );
+}

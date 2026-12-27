@@ -93,7 +93,7 @@ pub(super) struct RenderCore {
     /// The textures let go of and not freed, those an earlier renderer could not clear among them.
     pub(super) released: ManuallyDrop<Released>,
     /// The command buffers of clears that did not end in time.
-    unended: Vec<CommandBuffer>,
+    pub(super) unended: Vec<CommandBuffer>,
     ring_layout: Ring,
     pub(super) flow: MetalLoop,
     pub(super) slots: [Slot; FRAMES_IN_FLIGHT as usize],
@@ -516,7 +516,7 @@ impl SlotFrame<'_> {
     /// scene into slot `slot`'s ring range, encodes the render pass, the output's steps after it
     /// and the event signal into one command buffer, and commits it. A frame that blurs a glass
     /// backdrop has a command buffer more, committed first, with the glass pass and those steps,
-    /// since the backdrops sample the atlases. `now` is the time the frame is drawn at.
+    /// since the backdrops sample the atlases and the pictures. `now` is the time the frame is drawn at.
     fn encode(
         &mut self,
         slot: usize,
@@ -551,8 +551,10 @@ impl SlotFrame<'_> {
             clear: self.clear,
             atlas_uploaded: atlas_uploaded(uploads),
         };
+        let pictures = || self.pictures.stamps_after(uploads);
+        let of = (self.scene, pictures);
         self.glass
-            .begin(&self.gpu.device, self.scene, facts, now, self.warnings)?;
+            .begin(&self.gpu.device, of, facts, now, self.warnings)?;
         self.released.append(self.glass.retired());
         let glass_buffer = match self.glass.has_backdrops() {
             true => Some(self.new_command_buffer()?),

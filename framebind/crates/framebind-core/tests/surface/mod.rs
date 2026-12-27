@@ -125,12 +125,43 @@ const PARTS: [(&str, &str); 4] = [
     ),
 ];
 
+/// Names of Framebind's own lab that do not have the word in them.
+const LAB_NAMES: [&str; 7] = [
+    "IdentityCheck",
+    "RetentionCheck",
+    "PartialRedraw",
+    "PictureSrgbTexture",
+    "replay_",
+    "REPLAY_",
+    "damage_pixels",
+];
+
+/// The lines of `list` that name a part of Framebind's own lab and not the switch it is behind: the
+/// Cargo feature `lab`, or the compiler flag `framebind_lab` for what weakens security. An app gets
+/// neither, so a line here is lab code in an app. The `codes` are the numbers of a C header.
+fn unmarked_lab_lines(list: &str) -> Vec<&str> {
+    list.lines()
+        .filter(|line| !line.starts_with('#') && !line.starts_with("codes::"))
+        .filter(|line| !line.contains("feature = \"lab\"") && !line.contains("framebind_lab"))
+        .filter(|line| {
+            let words = line.split(|c: char| !c.is_alphanumeric());
+            let has_the_word = words.into_iter().any(|word| {
+                let rest = word.strip_prefix("Lab").unwrap_or("-");
+                matches!(word, "lab" | "Lab" | "LAB") || rest.starts_with(char::is_uppercase)
+            });
+            has_the_word || LAB_NAMES.iter().any(|name| line.contains(name))
+        })
+        .collect()
+}
+
 /// Checks the crate at `manifest_dir` against `docs/public-api/<name>.txt`, or rewrites that
 /// file when `UPDATE_PUBLIC_API` is set.
 pub fn check(manifest_dir: &str, name: &str) {
     let root = Path::new(manifest_dir);
     let list = lists_folder(root).join(format!("{name}.txt"));
     let found = record(root, name);
+    let lab = unmarked_lab_lines(&found);
+    assert!(lab.is_empty(), "{name}: lab items in an app: {lab:#?}");
     if std::env::var_os("UPDATE_PUBLIC_API").is_some() {
         fs::write(&list, &found).expect("write the public API list");
         return;

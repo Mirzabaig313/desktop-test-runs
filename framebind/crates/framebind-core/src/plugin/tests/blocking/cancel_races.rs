@@ -51,7 +51,7 @@ impl NativeSide for Recorder {
     }
 }
 
-/// Spec §5.7. A repeated race: which side wins a round depends on the scheduling, so only the
+/// A repeated race: which side wins a round depends on the scheduling, so only the
 /// property is asserted, in every round.
 #[test]
 fn a_cancel_racing_a_call_never_lets_it_out_after_cancel_returned() {
@@ -177,7 +177,7 @@ fn a_token_takes_the_next_bridge_once_its_app_is_dropped() {
     assert_eq!(native_b.take(), [call(1, "test.echo", 2, false, &[2])]);
 }
 
-/// Decided in task 3: a closed bridge counts as gone even while a handle keeps it alive (an
+/// A closed bridge counts as gone even while a handle keeps it alive (an
 /// activity recreated while a session's channel outlives it). A call made on the old bridge
 /// afterwards ends `HostGone` and leaves the token where it is.
 #[test]
@@ -220,7 +220,7 @@ impl NativeSide for UsesTheToken {
     }
 }
 
-/// M3: without the check the caller would wait on the lock it holds, forever.
+/// Without the check the caller would wait on the lock it holds, forever.
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "inside `NativeSide::send`")]
@@ -238,7 +238,7 @@ fn using_the_token_inside_send_panics_in_debug() {
     }
 }
 
-/// M7: a call cancelled but not yet taken by its caller when its native side is replaced owes
+/// A call cancelled but not yet taken by its caller when its native side is replaced owes
 /// the new side no `Cancel` (it never heard of the call). Forced on one thread.
 #[test]
 fn a_cancel_owed_to_a_replaced_native_side_is_not_sent() {

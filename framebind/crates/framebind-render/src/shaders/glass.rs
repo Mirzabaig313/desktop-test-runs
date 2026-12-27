@@ -2,7 +2,7 @@
 //! each kind's position shader, and the glass surface, for the colour-only pass and for pass B. A build
 //! without the `glass` feature embeds none of it.
 
-use super::{ShaderModuleWords, to_words};
+use super::{PictureForm, ShaderModuleWords, to_words};
 
 /// The pass that shrinks a page to half size (`blur_shrink.wgsl`).
 pub(crate) const BLUR_SHRINK: ShaderModuleWords = ShaderModuleWords {
@@ -37,7 +37,29 @@ pub(crate) const GLASS_DEPTH: ShaderModuleWords = ShaderModuleWords {
     fragment: spirv!("glass_depth.frag.spv"),
 };
 
-/// The backdrop variants (`shaders/backdrop.rs`), in the kinds' draw order: shadow, quad, line,
+/// The picture's backdrop variant in colour form `form` (`shaders/backdrop.rs`). It takes the picture
+/// shader's instance inputs and descriptor set, with the slot's texture; its fragment stage reads the push
+/// block too, as every other variant's does.
+pub(crate) const fn picture_backdrop(form: PictureForm) -> ShaderModuleWords {
+    match form {
+        PictureForm::Unorm => PICTURE_BACKDROP_UNORM,
+        #[cfg(any(test, feature = "lab"))]
+        PictureForm::Srgb => PICTURE_BACKDROP_SRGB,
+    }
+}
+
+const PICTURE_BACKDROP_UNORM: ShaderModuleWords = ShaderModuleWords {
+    vertex: spirv!("picture_backdrop.vert.spv"),
+    fragment: spirv!("picture_backdrop.frag.spv"),
+};
+
+#[cfg(any(test, feature = "lab"))]
+const PICTURE_BACKDROP_SRGB: ShaderModuleWords = ShaderModuleWords {
+    vertex: spirv!("picture_backdrop_srgb.vert.spv"),
+    fragment: spirv!("picture_backdrop_srgb.frag.spv"),
+};
+
+/// The backdrop variants of the other kinds (`shaders/backdrop.rs`), in the kinds' draw order: shadow, quad, line,
 /// glyph, colour glyph. Each takes its base's instance inputs and descriptor set; its fragment stage
 /// reads the push block too, so its pipeline layout's range covers both stages.
 pub(crate) const BACKDROP: [ShaderModuleWords; 5] = [

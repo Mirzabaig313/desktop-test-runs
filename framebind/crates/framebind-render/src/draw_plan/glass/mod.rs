@@ -15,14 +15,20 @@
 //! visible part and what its lens reads, grown by its reads' reach
 //! ([`read_reach_px`](crate::glass::read_reach_px))), cut to the surface and snapped out.
 //!
-//! **Pictures.** No backdrop holds a picture, so glass over one would show what the picture hides, blurred:
-//! what lies under a photo that covers it. A surface whose reach meets a picture drawn before it therefore
-//! draws its fallback fill ([`Pictures`]), on every backend, whether or not the picture's slot holds a
-//! texture. The pictures' extents are kept as at most [`MAX_DAMAGE_RECTS`](crate::damage::MAX_DAMAGE_RECTS)
-//! rectangles that only grow, so with more pictures than that a surface beside them can draw its fallback
-//! too, and none over a picture is ever glass. A picture that comes, goes or moves changes what the surface
-//! is drawn as, so its damage and its layer's key follow, and the backends let go of what it showed
-//! ([`MarkedSurfaces`]). It ends when the backdrops hold pictures.
+//! **Pictures.** A picture is in a backdrop as any other instance is, drawn whole from its slot's own
+//! texture with the main pass's maths, whatever path the main pass draws it by. What a slot holds once the
+//! frame's picture steps are carried out is an input ([`PictureStamps`]). A picture whose slot then holds no
+//! texture (not decoded so far, refused by the device, released) draws nothing on the screen, so it is in no
+//! backdrop and what lies under it shows in both. Each picture that is in one is hashed into the key with its
+//! slot and the slot's number, which no other picture ever had, beside its own bytes: a decode that finishes,
+//! a slot that is freed and one that is filled again each blur the backdrop again.
+//!
+//! **Secret pictures.** The paint walk marks a surface over a secret
+//! ([`Glass::fallback_only`](crate::scene::Glass::fallback_only)), a picture's among them. The plan holds the
+//! rule for pictures a second time: a surface whose backdrop would draw one marked as a secret
+//! ([`Picture::secret`](crate::scene::Picture::secret)) draws its fallback, whatever the walk said, and the
+//! other surfaces of its layer stay glass. It catches a mistake in the walk's boxes. It does not catch a
+//! picture nobody marked.
 //!
 //! **Glass layers.** Each glass surface reads what is drawn before it, except the shadows of its
 //! own scene layer (its own shadow; `Scene::push_glass`). A glass layer starts at a surface and
@@ -36,7 +42,7 @@
 //! rectangles that only grow, so the test can split a layer needlessly but never joins one
 //! wrongly. A surface that would start a layer past [`MAX_GLASS_LAYERS`], or that finds
 //! [`MAX_GLASS_SURFACES`] planned, draws its fallback fill; so does one drawn as its fallback
-//! only or wholly off the surface. A surface drawn as its fallback is drawn between like any
+//! only or wholly off the surface, and one over a secret picture. A surface drawn as its fallback is drawn between like any
 //! instance. A stated limit: every shadow of the first surface's scene layer is out of every
 //! backdrop of the glass layer, not only that surface's own shadow. Two shadows then two glass
 //! surfaces in one scene layer (S1, S2, G1, G2) keep S2 out of G1's backdrop even where S2 meets
@@ -46,8 +52,9 @@
 //! but the shadows of that surface's scene layer, whose extent meets its reach, as runs of
 //! consecutive instances of one kind in draw order. An earlier glass surface is in it as its
 //! fallback quad: glass is never sampled through glass. A layer whose backdrops hold more than
-//! [`MAX_BACKDROP_INSTANCES`] instance draws (an instance counted once for each surface it meets)
-//! draws every surface as its fallback.
+//! [`MAX_BACKDROP_INSTANCES`] instance draws, or more than [`MAX_BACKDROP_PICTURES`] of pictures (an
+//! instance counted once for each surface it meets), draws every surface as its fallback. A run of pictures
+//! has one slot, since each slot has a texture to bind.
 //!
 //! **Sub-rectangles.** A surface's region is its reach at half size, rounded out to whole
 //! half-size texels: half-size texel `h` holds surface px `2h` and `2h + 1`. Its allocation in the
@@ -79,7 +86,7 @@
 //! size and clear colour, each surface's index, reach and rungs, and
 //! each backdrop draw's surface and instance hash (the damage module's [`hash_instance`] of the
 //! instance's kind and bytes as the GPU reads them, an earlier glass surface's being its fallback
-//! quad's), in draw order. The reaches give every place, region and origin, and they say more than those
+//! quad's, a picture's with its slot and the number of what the slot holds), in draw order. The reaches give every place, region and origin, and they say more than those
 //! do: two reaches a pixel apart can have one region, and the shrink reads the one's pixel and not the
 //! other's. [`BackdropKeys`] keeps each layer's key from the last frame; a layer
 //! whose key is equal is reused: it emits no step and its target holds its blur. A frame's keys
@@ -115,29 +122,31 @@ use std::ops::Range;
 
 use bytemuck::{Pod, bytes_of};
 
+use crate::backend::{MAX_PICTURE_TEXTURES, TextureSlot};
 use crate::clip::PixelRect;
-use crate::damage::{self, Damage, FrameFacts, Region, clipped_extent, hash_instance, rect_reach};
+#[cfg(any(test, feature = "lab"))]
+use crate::damage::Damage;
+use crate::damage::{self, FrameFacts, Region, clipped_extent, hash_instance, rect_reach};
 use crate::geometry::Size;
 use crate::glass::{DEEPEST_LEVEL, Pass, deepest_level, least_place_side};
 use crate::instances::{
     ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, ShadowInstance,
-    glass_fallback_of, glass_instance_of, pack_origin, quad_instance_of,
+    glass_fallback_of, glass_instance_of, pack_origin, picture_instance_of, quad_instance_of,
 };
-use crate::scene::{Kind, Scene, glass_reads};
+use crate::picture_plan::PictureStamps;
+use crate::scene::{Clipped, Glass, Kind, NO_CLIP, Scene, glass_reach, glass_reads};
 use crate::testing::reference::fnv1a_64;
 use crate::warnings::WarningLog;
 
 mod blur_params;
 mod marked;
 mod page;
-mod pictures;
 mod sizes;
 
 pub(crate) use self::blur_params::BlurParams;
 pub(crate) use self::marked::MarkedSurfaces;
 use self::page::PageCut;
 pub(crate) use self::page::PageStrip;
-use self::pictures::{Pictures, picture_extent, reach_on};
 #[cfg(all(test, any(target_vendor = "apple", target_os = "linux")))]
 pub(crate) use self::sizes::GLASS_TARGET_IDLE_NS;
 pub(crate) use self::sizes::{
@@ -161,6 +170,12 @@ pub(crate) const MAX_BACKDROP_SIDE_PX: u32 = 4096;
 /// of the layer whose reach it meets. A layer past it draws each of its surfaces as its fallback
 /// fill, and the frame notes [`WARN_GLASS_BACKDROP`] once.
 pub(crate) const MAX_BACKDROP_INSTANCES: usize = 2048;
+
+/// The most picture draws among them, a picture counted once for each surface of the layer whose reach it
+/// meets: each binds a texture of its own, which costs more than another instance of a run does. Twice the
+/// slots there are ([`MAX_PICTURE_TEXTURES`](crate::backend::MAX_PICTURE_TEXTURES)). A layer past it is as
+/// one past [`MAX_BACKDROP_INSTANCES`]: fallback fills and [`WARN_GLASS_BACKDROP`].
+pub(crate) const MAX_BACKDROP_PICTURES: usize = 256;
 
 /// The most runs the plan keeps, made once: every backdrop draw of every layer may be a run of
 /// its own.
@@ -188,7 +203,7 @@ pub(crate) const WARN_GLASS_SURFACES: &str = "GlassSurfacesFull";
 /// [`MAX_BACKDROP_SIDE_PX`].
 pub(crate) const WARN_GLASS_TARGET: &str = "GlassTargetFull";
 
-/// Noted once in a frame with a layer past [`MAX_BACKDROP_INSTANCES`].
+/// Noted once in a frame with a layer past [`MAX_BACKDROP_INSTANCES`] or [`MAX_BACKDROP_PICTURES`].
 pub(crate) const WARN_GLASS_BACKDROP: &str = "GlassBackdropFull";
 
 /// The warnings of a frame that draws a surface as its fallback for one of the plan's bounds.
@@ -202,6 +217,10 @@ pub(crate) const BOUND_WARNINGS: [&str; 4] = [
 
 /// No open run.
 const NO_RUN: u32 = u32::MAX;
+
+/// What a layer's key holds, in place of a draw's hash, for a surface that a secret picture turned solid: the
+/// layer's target has no blur at that surface's place.
+const TURNED_SOLID: u64 = u64::MAX;
 
 // A frame's surfaces are bits of one `u64` (`GlassPlan::members`).
 const _: () = assert!(MAX_GLASS_SURFACES <= 64);
@@ -228,8 +247,10 @@ pub(crate) struct GlassSurface {
     /// The half-size texel of the surface at the region's corner: target texel
     /// `region.x + i` holds surface px `2 * (origin_half[0] + i)` and the one after it.
     pub(crate) origin_half: [u32; 2],
-    /// It draws its fallback fill: its allocation did not fit its target.
+    /// It draws its fallback fill: its allocation did not fit its target, or it lies over a secret picture.
     fallback: bool,
+    /// A picture marked as a secret would be in its backdrop.
+    over_secret: bool,
     /// The run of its backdrop that the next instance may extend, or [`NO_RUN`].
     open_run: u32,
 }
@@ -280,13 +301,15 @@ pub(crate) struct GlassLayer {
     start: u32,
     /// The scene layer of its first surface, whose shadows are not in its backdrop.
     scene_layer: u32,
-    /// Its backdrop draws.
+    /// Its backdrop draws, and the pictures among them.
     instances: usize,
+    pictures: usize,
     /// Its backdrop key.
     key: u64,
     /// Its key equals the last frame's: no step draws or blurs it.
     reused: bool,
-    /// Its backdrops passed [`MAX_BACKDROP_INSTANCES`]: every surface draws its fallback fill.
+    /// Its backdrops passed [`MAX_BACKDROP_INSTANCES`] or [`MAX_BACKDROP_PICTURES`]: every surface draws its
+    /// fallback fill.
     full: bool,
 }
 
@@ -299,6 +322,7 @@ impl GlassLayer {
         start: 0,
         scene_layer: 0,
         instances: 0,
+        pictures: 0,
         key: 0,
         reused: false,
         full: false,
@@ -345,15 +369,37 @@ impl GlassLayer {
 
 /// Consecutive instances of one kind in one surface's backdrop: `first..first + count` of the
 /// scene's list of `kind`, as a [`Batch`](crate::scene::Batch)'s range indexes it. A glass run
-/// draws each surface as its fallback quad.
+/// draws each surface as its fallback quad; a run of pictures has one slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BackdropRun {
     pub(crate) surface: u16,
     pub(crate) kind: Kind,
+    /// The slot its pictures take their texels from; [`NO_SLOT`] for every other kind.
+    slot: u8,
     pub(crate) first: u32,
     pub(crate) count: u32,
     /// The rows of the surface's page its instances draw on: first and one past the last.
     rows: [u16; 2],
+}
+
+// The plan keeps room for MAX_BACKDROP_RUNS of them once an app draws glass.
+const _: () = assert!(size_of::<BackdropRun>() == 16);
+
+/// The slot of a run that draws no picture.
+const NO_SLOT: u8 = u8::MAX;
+
+const _: () = assert!(MAX_PICTURE_TEXTURES <= NO_SLOT as u32);
+
+/// `texture` as a run holds it. The scene drops a picture whose slot is past the last one.
+fn slot_of_run(texture: Option<TextureSlot>) -> u8 {
+    texture.map_or(NO_SLOT, |slot| slot.index() as u8)
+}
+
+impl BackdropRun {
+    /// The slot its pictures take their texels from; `None` for every other kind.
+    pub(crate) fn texture(&self) -> Option<TextureSlot> {
+        (self.slot != NO_SLOT).then(|| TextureSlot::new(u32::from(self.slot)))
+    }
 }
 
 /// One thing the backdrop passes do, in order, before the main pass.
@@ -367,11 +413,12 @@ pub(crate) enum GlassStep {
     PageBegin { surface: u16, extent: Size },
     /// Draw `count` instances of the scene's list of `kind` from `first` on strip `strip` of `surface`'s
     /// page ([`GlassPlan::strip`]), as the main pass draws them on the surface, in the plain layout; glass
-    /// as fallback quads.
+    /// as fallback quads, pictures from the texture of slot `texture`, which is `None` for every other kind.
     BackdropDraw {
         surface: u16,
         strip: u16,
         kind: Kind,
+        texture: Option<TextureSlot>,
         first: u32,
         count: u32,
     },
@@ -477,6 +524,8 @@ struct Drawn {
     position: u32,
     /// The scene layer it is in.
     scene_layer: u32,
+    /// A picture's slot.
+    texture: Option<TextureSlot>,
 }
 
 /// The frame's glass plan. Made once; [`GlassPlan::make`] fills it for each frame with glass.
@@ -509,10 +558,16 @@ impl GlassPlan {
         }
     }
 
-    /// Plans `scene`'s glass for a frame of `facts`, reusing each layer whose key `keys` kept,
-    /// and leaves the frame's keys pending in `keys`. A frame with an atlas upload, or one after
-    /// a frame neither committed nor failed, forgets every kept key first. Allocates nothing.
-    pub(crate) fn make(&mut self, scene: &Scene, facts: FrameFacts, keys: &mut BackdropKeys) {
+    /// Plans `scene`'s glass for a frame of `facts`, whose picture slots hold `pictures` when its passes
+    /// run, reusing each layer whose key `keys` kept, and leaves the frame's keys pending in `keys`. A
+    /// frame with an atlas upload, or one after a frame neither committed nor failed, forgets every kept
+    /// key first. Allocates nothing.
+    pub(crate) fn make(
+        &mut self,
+        (scene, pictures): (&Scene, &PictureStamps),
+        facts: FrameFacts,
+        keys: &mut BackdropKeys,
+    ) {
         keys.begin(facts.atlas_uploaded);
         self.layer_count = 0;
         self.surfaces.clear();
@@ -527,7 +582,7 @@ impl GlassPlan {
             return;
         }
         self.pack();
-        self.fill(scene, facts);
+        self.fill((scene, pictures), facts);
         for (i, layer) in self.layers[..self.layer_count].iter_mut().enumerate() {
             layer.reused = keys.reuse(i, layer.is_live().then_some(layer.key));
         }
@@ -550,8 +605,8 @@ impl GlassPlan {
         &self.layers[..self.layer_count]
     }
 
-    /// The surfaces given a layer, in draw order, with those that turned to their fallback when
-    /// packed.
+    /// The surfaces given a layer, in draw order, with those that turned to their fallback after it:
+    /// when packed, or over a secret picture.
     pub(crate) fn surfaces(&self) -> &[GlassSurface] {
         &self.surfaces
     }
@@ -590,6 +645,13 @@ impl GlassPlan {
         (!surface.fallback && !full).then_some(surface)
     }
 
+    /// Whether glass `glass` draws its fallback because a picture marked as a secret would be in its backdrop.
+    pub(crate) fn is_over_secret(&self, glass: usize) -> bool {
+        let at = |s: &GlassSurface| s.glass as usize;
+        let found = self.surfaces.binary_search_by_key(&glass, at);
+        found.is_ok_and(|i| self.surfaces[i].over_secret)
+    }
+
     /// The glass layer whose target glass `glass` reads, or `None` when it draws its fallback
     /// fill.
     pub(crate) fn layer_of(&self, glass: usize) -> Option<usize> {
@@ -625,7 +687,7 @@ impl GlassPlan {
     }
 
     /// The instance of each slot of the placed array, in order: each surface's, placed. One that
-    /// turned to its fallback when it was packed has no place, and nothing draws its slot.
+    /// turned to its fallback, when it was packed or over a secret picture, has no place, and nothing draws its slot.
     pub(crate) fn placed_instances(&self, scene: &Scene) -> impl Iterator<Item = GlassInstance> {
         self.surfaces.iter().map(|s| {
             let glass = s.glass as usize;
@@ -739,6 +801,7 @@ impl GlassPlan {
                         surface,
                         strip,
                         kind: run.kind,
+                        texture: run.texture(),
                         first: run.first,
                         count: run.count,
                     });
@@ -783,6 +846,7 @@ impl GlassPlan {
     /// ([`crate::damage::MAX_DAMAGE_PERCENT`]), so the caller checks it again on the grown region
     /// and draws a full frame past it (`DamageTracker::region_for_image`). A backend that draws every surface as its fallback quad
     /// does not call it: that quad reads no backdrop.
+    #[cfg(any(test, feature = "lab"))]
     #[cfg_attr(
         all(not(test), target_os = "ios"),
         expect(
@@ -807,7 +871,6 @@ impl GlassPlan {
         let mut grouping = Grouping {
             between: Region::EMPTY,
             shadows: Region::EMPTY,
-            pictures: Pictures::NONE,
             scene_layer: 0,
             open: false,
         };
@@ -819,7 +882,6 @@ impl GlassPlan {
             match d.kind {
                 Kind::Shadow => grouping.shadows.add(extent),
                 Kind::Glass => self.glass(scene, d, surface, extent, &mut grouping),
-                Kind::Picture => grouping.pictures.add(extent),
                 _ => grouping.drawn(extent),
             }
         });
@@ -844,7 +906,7 @@ impl GlassPlan {
         let region = half_size(reach);
         let rungs = glass_reads(&c.item).rungs();
         let too_small = region.w.min(region.h) < least_place_side(rungs);
-        if too_small || grouping.pictures.meet(reach) {
+        if too_small {
             grouping.drawn(visible);
             return;
         }
@@ -881,6 +943,7 @@ impl GlassPlan {
             region,
             origin_half: [reach.x / 2, reach.y / 2],
             fallback: false,
+            over_secret: false,
             open_run: NO_RUN,
         });
         self.layers[layer].end += 1;
@@ -910,7 +973,7 @@ impl GlassPlan {
     }
 
     /// The second walk: each surface's backdrop runs and each layer's key.
-    fn fill(&mut self, scene: &Scene, facts: FrameFacts) {
+    fn fill(&mut self, (scene, pictures): (&Scene, &PictureStamps), facts: FrameFacts) {
         for i in 0..self.layer_count {
             self.layers[i].key = self.header_key(i, facts);
         }
@@ -924,10 +987,15 @@ impl GlassPlan {
         let mut open = 0;
         for_each_drawn(scene, |d| {
             // Draw positions only rise: once past the last layer's start, nothing is a backdrop
-            // and no cursor is read again. A picture is in none.
-            if d.position >= last || d.kind == Kind::Picture {
+            // and no cursor is read again.
+            if d.position >= last {
                 return;
             }
+            // A picture whose slot holds no texture draws nothing on the screen either.
+            let number = match d.texture.map(|slot| pictures.of(slot)) {
+                Some(None) => return,
+                number => number.flatten(),
+            };
             let built = cursors.take(d.kind);
             while self.layers[open].start <= d.position {
                 open += 1;
@@ -935,7 +1003,17 @@ impl GlassPlan {
             let extent = extent_of(scene, d, facts.surface);
             let members = self.members(d, extent, open);
             if members != 0 {
-                let hash = built.hash(scene, d);
+                if d.kind == Kind::Picture && scene.pictures[d.index as usize].item.secret {
+                    self.turn_solid(members);
+                    return;
+                }
+                let hash = match d.texture.zip(number) {
+                    Some((slot, number)) => {
+                        let from = fold(u64::from(slot.index()), number.get());
+                        fold(from, built.hash(scene, d))
+                    }
+                    None => built.hash(scene, d),
+                };
                 self.add_draws((d, extent), members, hash);
             }
         });
@@ -986,6 +1064,27 @@ impl GlassPlan {
         members
     }
 
+    /// Turns each surface of `members`, whose backdrop would hold a secret picture, to its fallback. The rest
+    /// of its layer stays as it is; a layer with no surface left has no target.
+    fn turn_solid(&mut self, members: u64) {
+        let mut bits = members;
+        while bits != 0 {
+            let s = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let surface = &mut self.surfaces[s];
+            surface.fallback = true;
+            surface.over_secret = true;
+            let layer = &mut self.layers[usize::from(surface.layer)];
+            layer.key = fold(fold(layer.key, s as u64), TURNED_SOLID);
+            let surfaces = &self.surfaces[usize::from(layer.first)..usize::from(layer.end)];
+            let mut left = surfaces.iter().filter(|surface| !surface.fallback);
+            layer.light_blur = left.clone().any(|surface| surface.reads(1));
+            if left.next().is_none() {
+                layer.target = Size { w: 0, h: 0 };
+            }
+        }
+    }
+
     /// Adds `d`, which draws inside `extent`, to the backdrop of each surface of `members`, and its `hash`
     /// to each one's layer key.
     fn add_draws(&mut self, (d, extent): (Drawn, PixelRect), members: u64, hash: u64) {
@@ -997,11 +1096,15 @@ impl GlassPlan {
             if layer.full {
                 continue;
             }
-            if layer.instances == MAX_BACKDROP_INSTANCES {
+            let picture = usize::from(d.kind == Kind::Picture);
+            if layer.instances == MAX_BACKDROP_INSTANCES
+                || layer.pictures + picture > MAX_BACKDROP_PICTURES
+            {
                 layer.full = true;
                 continue;
             }
             layer.instances += 1;
+            layer.pictures += picture;
             layer.key = fold(fold(layer.key, s as u64), hash);
             self.extend_run(s, d, extent);
         }
@@ -1010,9 +1113,9 @@ impl GlassPlan {
     /// Adds `d`, which draws inside `extent`, to surface `s`'s open run, or opens one.
     fn extend_run(&mut self, s: usize, d: Drawn, extent: PixelRect) {
         let surface = &mut self.surfaces[s];
-        let rows = surface.rows_on_page(extent);
+        let (rows, slot) = (surface.rows_on_page(extent), slot_of_run(d.texture));
         if let Some(run) = self.runs.get_mut(surface.open_run as usize)
-            && run.kind == d.kind
+            && (run.kind, run.slot) == (d.kind, slot)
             && run.first + run.count == d.index
         {
             run.count += 1;
@@ -1025,6 +1128,7 @@ impl GlassPlan {
         self.runs.push(BackdropRun {
             surface: s as u16,
             kind: d.kind,
+            slot,
             first: d.index,
             count: 1,
             rows,
@@ -1045,8 +1149,6 @@ struct Grouping {
     between: Region,
     /// The current scene layer's shadows.
     shadows: Region,
-    /// Every picture drawn so far.
-    pictures: Pictures,
     scene_layer: u32,
     /// A layer is open.
     open: bool,
@@ -1166,6 +1268,10 @@ impl Built {
             Built::ColorGlyph(instance) => hash_of(Kind::ColorGlyph, instance.as_ref()),
             Built::Indexed => match d.kind {
                 Kind::Glass => hash_of(Kind::Glass, Some(&glass_fallback_of(&scene.glass[i]))),
+                Kind::Picture => hash_of(
+                    Kind::Picture,
+                    Some(&picture_instance_of(&scene.pictures[i])),
+                ),
                 _ => hash_of(Kind::Quad, Some(&quad_instance_of(&scene.quads[i]))),
             },
         }
@@ -1183,11 +1289,16 @@ fn for_each_drawn(scene: &Scene, mut f: impl FnMut(Drawn)) {
     let mut position = 0;
     scene.for_each_layer_batch(|scene_layer, batch| {
         for index in batch.range {
+            let texture = match batch.kind {
+                Kind::Picture => Some(scene.pictures[index as usize].item.texture),
+                _ => None,
+            };
             f(Drawn {
                 kind: batch.kind,
                 index,
                 position,
                 scene_layer: scene_layer as u32,
+                texture,
             });
             position += 1;
         }
@@ -1222,9 +1333,17 @@ fn extent_of(scene: &Scene, d: Drawn, surface: Size) -> PixelRect {
             let c = &scene.color_glyphs[i];
             (c.clip, rect_reach(c.item.bounds))
         }
-        Kind::Picture => return picture_extent(&scene.pictures[i], surface),
+        Kind::Picture => {
+            let c = &scene.pictures[i];
+            (c.clip, rect_reach(c.item.bounds))
+        }
     };
     clipped_extent(clip, reach, surface)
+}
+
+/// Where anything drawn on a surface of `surface` can reach a pixel of `c`.
+fn reach_on(c: &Clipped<Glass>, surface: Size) -> PixelRect {
+    clipped_extent(NO_CLIP, Some(glass_reach(c)), surface)
 }
 
 /// `reach` at half size, rounded out to whole half-size texels, at the origin.

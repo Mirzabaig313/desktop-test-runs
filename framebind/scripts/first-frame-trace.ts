@@ -18,6 +18,11 @@
 // slice, written each time it holds a buffer for its wanted present time, says whether and for how
 // long it held each frame. Early presents are then not measurable and are printed as such.
 //
+// Android delivers a finger's moves in Java's choreographer, and the NDK callback is another
+// choreographer's of the same thread, first or second in a vsync by chance. `moves` counts the
+// vsyncs of a burst's drag that delivered a move and `drawn_in_vsync` those whose frame showed it: a
+// frame that ran after the move and queued within a refresh. The others were drawn a vsync late.
+//
 // Perfetto field numbers (published protos, as in lab-energy-cpu.ts and lab-energy-sources.ts):
 //   Trace.packet = 1. TracePacket: ftrace_events = 1, process_tree = 2, clock_snapshot = 6,
 //     timestamp = 8, frame_timeline_event = 76.
@@ -56,6 +61,10 @@ export type Input = { ts: number; action: "down" | "up" | "key" | "key-up" };
 export type AppTrace = {
   label: string; pkg: string; pid: number; mainTid: number; renderTid: number | null;
   onVsync: IdSlice[]; doFrame: IdSlice[]; queues: Slice[];
+  /** Starts of the NDK's vsync callbacks (`AChoreographer_vsyncCallback`) on the main thread. */
+  ndkVsync: number[];
+  /** Starts of the main thread's `dispatchInputEvent MotionEvent MOVE` slices. */
+  moves: number[];
   /** HWUI's `DrawFrames <vsync id>` slices on the render thread (the twin's; the gallery writes none). */
   drawFrames: IdSlice[];
   /** The `RenderRate` counter the app's Choreographer writes with each vsync. */
@@ -377,7 +386,7 @@ export function readFrameTrace(packets: () => Iterable<Uint8Array>, specs: AppSp
     if (!found) continue;
     const app: AppTrace = {
       label: spec.label, pkg: spec.pkg, pid: found.pid, mainTid: found.pid, renderTid: found.renderTid,
-      onVsync: [], doFrame: [], queues: [], drawFrames: [], renderRate: [], hints: [], inputs: [], wakes: new Map(), runs: new Map(),
+      onVsync: [], doFrame: [], queues: [], ndkVsync: [], moves: [], drawFrames: [], renderRate: [], hints: [], inputs: [], wakes: new Map(), runs: new Map(),
     };
     for (const tid of [app.mainTid, app.renderTid]) if (tid !== null) app.wakes.set(tid, []);
     targets.apps.push(app);
@@ -413,6 +422,8 @@ function buildSlices(app: AppTrace, prints: RawPrint[]): void {
       const name = parts.slice(2).join("|");
       stack.push({ name, ts });
       if (name.startsWith("ViewRootImpl#setFrameRateCategory")) app.hints.push(ts);
+      if (name.startsWith("AChoreographer_vsyncCallback")) app.ndkVsync.push(ts);
+      if (name.startsWith("dispatchInputEvent MotionEvent MOVE")) app.moves.push(ts);
     }
     if (parts[0] !== "E") continue;
     const open = stack.pop();
@@ -494,6 +505,7 @@ export type FrameReading = {
   holds?: Hold[] | null;
 };
 export type Cause = "vsync gap" | "app late" | "early present ended" | "present step" | "other";
+export type DragReading = { moves: number; drawnInVsync: number };
 export type BurstReading = {
   burst: number; phase: string; p1Ns: number; inputs: Input[]; activeModeFps: number | null;
   sf: { touchBoost: number | null; periodConfirmed: number | null; finalize: number | null; renderRate120: number | null };
@@ -503,6 +515,8 @@ export type BurstReading = {
   p1VsyncIndex: number | null;
   longestGapBeforeP1Ns: number | null;
   longestGapAfterP1Ns: number | null;
+  /** The vsyncs of the drag that delivered a move, and those that also drew it. */
+  drag: DragReading;
   frames: FrameReading[];
   long: Array<{ frame: number; intervalNs: number; cause: Cause }>;
   unchained: number;
@@ -693,6 +707,23 @@ export function classifyInterval(prev: FrameReading, cur: FrameReading, periodNs
   return "other";
 }
 
+/**
+ * The vsyncs in [from, to] that delivered a move, and how many of them drew it: the render thread
+ * queued a buffer after the move and within a period of the vsync's start, and the NDK callback had
+ * not run in that vsync before the move, which would have drawn the state before it.
+ */
+export function readDrag(app: AppTrace, from: number, to: number, periodNs: number): DragReading {
+  const reading = { moves: 0, drawnInVsync: 0 };
+  for (const frame of app.doFrame.filter((d) => d.start >= from && d.start <= to)) {
+    const move = app.moves.find((ts) => ts >= frame.start && ts <= frame.end);
+    if (move === undefined) continue;
+    reading.moves++;
+    const ndkFirst = app.ndkVsync.some((ts) => ts > frame.start - periodNs / 2 && ts < move);
+    if (!ndkFirst && queuedBetween(app.queues, move, frame.start + periodNs)) reading.drawnInVsync++;
+  }
+  return reading;
+}
+
 const firstIn = (list: number[], from: number, to: number) => list.find((ts) => ts >= from && ts <= to) ?? null;
 const longestGap = (times: number[]) => (times.length < 2 ? null : Math.max(...times.slice(1).map((ts, i) => ts - times[i])));
 /** The longest gap between neighbouring times that are both known. */
@@ -741,6 +772,7 @@ function readBurst(trace: FrameTrace, app: AppTrace, rows: TsvFrame[], queues: S
     p1VsyncIndex: vsyncs.length === 0 ? null : vsyncs.length - 1,
     longestGapBeforeP1Ns: longestGap(vsyncs),
     longestGapAfterP1Ns: longestKnownGap(frames.map((f) => f.onVsyncNs)),
+    drag: readDrag(app, from, app.inputs.find((i) => i.action === "up" && i.ts >= from)?.ts ?? from, period),
     frames, long, unchained,
   };
 }
@@ -791,6 +823,7 @@ function burstLines(label: string, b: BurstReading): string[] {
     ` boost=${rel(b.sf.touchBoost, p1)} confirmed=${rel(b.sf.periodConfirmed, p1)} finalize=${rel(b.sf.finalize, p1)}` +
     ` rate120=${rel(b.sf.renderRate120, p1)} resnap=${b.resnapNs === null ? "-" : `${b.resnapNs >= 0 ? "+" : ""}${f2(b.resnapNs)}`}` +
     ` p1_vsync=${b.p1VsyncIndex ?? "-"} gap_before_p1=${f2(b.longestGapBeforeP1Ns)} gap_after_p1=${f2(b.longestGapAfterP1Ns)}` +
+    ` moves=${b.drag.moves} drawn_in_vsync=${b.drag.drawnInVsync}` +
     ` long=${long} unchained=${b.unchained}`;
   return [head, ...b.frames.map((f, i) =>
     `   f${f.frame} at=${rel(f.presentNs, p1)} interval=${f2(f.intervalNs)} vsync=${rel(f.onVsyncNs, p1)}` +

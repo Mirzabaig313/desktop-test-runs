@@ -68,6 +68,7 @@ struct Tab {
 }
 
 /// A tab bar: see [`tab_bar`].
+#[must_use]
 pub struct TabBar {
     selected: Signal<usize>,
     tabs: Vec<Tab>,
@@ -102,6 +103,23 @@ pub struct TabBar {
 /// the set. The tabs are one Tab stop (a focus group): Tab enters at the chosen tab and leaves in
 /// one step, the arrow keys move between the tabs and stop at the ends, and Enter or Space chooses
 /// the one that has the focus.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::{column, icons, spacer, tab_bar, text};
+///
+/// fn app() -> impl View {
+///     let tab = signal(0_usize);
+///     column((
+///         text(move || if tab.get() == 0 { "Home".to_owned() } else { "Settings".to_owned() }),
+///         spacer(),
+///         tab_bar(tab)
+///             .tab("Home", |t| t.icon(icons::HOUSE))
+///             .tab("Settings", |t| t.icon(icons::SETTINGS)),
+///     ))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn tab_bar(selected: Signal<usize>) -> TabBar {
     TabBar {
         selected,
@@ -123,7 +141,7 @@ impl TabBar {
         if self.tabs.len() < MAX_TABS {
             let item = tab(TabItem::default());
             self.tabs.push(Tab {
-                label: label.into().reader(),
+                label: label.into().into_reader(),
                 icon: item.icon,
             });
         }
@@ -140,7 +158,7 @@ impl TabBar {
 
     /// The name of the whole bar for accessibility services, in place of "Tabs".
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
-        self.label = Some(label.into().reader());
+        self.label = Some(label.into().into_reader());
         self
     }
 

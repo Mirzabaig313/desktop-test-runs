@@ -17,6 +17,7 @@ use crate::locale::Locale;
 use crate::reactive::{Scope, create_root_scope, create_scope, effect, signal};
 use crate::text_input::outbox;
 use crate::view::{BuildCx, Env, View};
+use crate::window_request::{WindowFrame, window_queue};
 use crate::window_size::WindowSize;
 
 /// Inside the runtime: makes the private scope that owns the env signals and the env in it,
@@ -45,6 +46,8 @@ pub(super) fn build_env_and_root<V: View>(
             reduce_transparency: signal(false),
             increase_contrast: signal(false),
             window_active: signal(true),
+            window_frame: signal(WindowFrame::default()),
+            window_focused: signal(true),
             backdrop_blur_available: signal(true),
             secret_copies: signal(true),
             caret_handle: signal(true),
@@ -62,7 +65,10 @@ pub(super) fn build_env_and_root<V: View>(
             locale: signal(start_locale().unwrap_or(Locale::UNDETERMINED)),
             system_accent: signal(start_system_accent()),
             press: signal(None),
+            touch_input: signal(true),
         };
+        // Made now, so the host's first pull of the window requests touches no heap.
+        drop(window_queue());
         follow_theme(env);
         follow_reduce_motion(env);
         follow_glass_level(env);

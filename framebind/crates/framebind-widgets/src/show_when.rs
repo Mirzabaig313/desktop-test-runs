@@ -17,6 +17,20 @@ use framebind_core::{BuildCx, Dimension, ElementId, LayoutStyle, Position, View,
 ///
 /// It has no accessibility node: the child's nodes stand alone. The wrapper is built once, so
 /// nothing is allocated while the answer stays the same.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::{column, show_when, switch, text};
+///
+/// fn app() -> impl View {
+///     let more = signal(false);
+///     column((
+///         switch("Show more").toggled(move || more.get()).on_change(move |on| more.set(on)),
+///         show_when(move || more.get(), || text("Built when the switch goes on")),
+///     ))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn show_when<V: View + 'static>(
     cond: impl Fn() -> bool + 'static,
     make: impl Fn() -> V + 'static,

@@ -9,11 +9,11 @@
 
 use framebind_core::View;
 use framebind_desktop::LabScreen;
-use framebind_gallery::{LabStart, Layout, gallery_with_looks};
+use framebind_gallery::{LabStart, Layout, gallery_with_overlay};
 use framebind_look_glass::GLASS;
 #[cfg(feature = "lab-https")]
 use framebind_plugin_https_desktop::HttpsHalf;
-use framebind_widgets::SOFT;
+use framebind_widgets::{SOFT, window_bar};
 
 #[cfg(test)]
 mod tests;
@@ -28,7 +28,14 @@ const APP_ID: &str = "dev.framebind.gallery";
 /// The plain gallery: it starts with the Soft look, and the Lab page's Look switch offers Glass.
 /// Neither desktop has a look package of its own.
 fn plain_gallery() -> impl View {
-    gallery_with_looks(SOFT, GLASS, Layout::Soft)
+    gallery_with_overlay(SOFT, GLASS, Layout::Soft, header_bar)
+}
+
+/// The window's header bar over the gallery: it shows only where the app draws the window's
+/// frame (GNOME), and fills the top of the safe area, inside which the gallery keeps its pages.
+/// The lab roots have none: a measure run needs no window buttons.
+fn header_bar() -> Box<dyn View> {
+    Box::new(window_bar(TITLE))
 }
 
 /// The root for the screen the lab channel's `open` key names, with the plain gallery's looks:
@@ -42,6 +49,7 @@ fn lab_root(screen: LabScreen) -> Box<dyn View> {
         LabScreen::Transition => LabStart::Transition,
         LabScreen::IslandDialog => LabStart::IslandDialog,
         LabScreen::TransitionBlendedDim => LabStart::TransitionBlendedDim,
+        LabScreen::GlassWeight => LabStart::GlassWeight,
         LabScreen::Https => LabStart::Https,
         LabScreen::Images => LabStart::Images,
         _ => return Box::new(plain_gallery()),

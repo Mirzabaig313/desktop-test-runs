@@ -16,7 +16,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use ash::{ext, vk};
 
@@ -51,6 +51,8 @@ thread_local! {
     static PAGE_LISTS: Cell<Option<bool>> = const { Cell::new(None) };
     /// How many one-off submissions began after one whose wait failed; `None` before one did.
     static BEGUN_AFTER_A_FAILURE: Cell<Option<u32>> = const { Cell::new(None) };
+    /// How often a pass bound the pipeline that draws surfaces as glass, since the last question.
+    static GLASS_BINDS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Makes the wait of every one-off submission (`purge/mod.rs`, `submit_and_wait`) fail from here on, or no
@@ -107,6 +109,16 @@ pub(super) fn count_passes(by: i64) {
 /// How many sets of the glass pass's passes and pipelines exist.
 pub(super) fn passes() -> i64 {
     PASSES.get()
+}
+
+/// Notes that a pass, the frame's or the lab's, bound a layer's backdrop to draw its surfaces as glass.
+pub(super) fn note_glass_bind() {
+    GLASS_BINDS.set(GLASS_BINDS.get() + 1);
+}
+
+/// How often one did since the last call.
+pub(super) fn glass_binds() -> usize {
+    GLASS_BINDS.take()
 }
 
 /// What every byte of a new glass image's memory is, as if an earlier owner had left it there.
@@ -233,6 +245,38 @@ const MAX_DEVICES: usize = 4;
 static DEVICES: Mutex<usize> = Mutex::new(0);
 static DEVICE_GONE: Condvar = Condvar::new();
 
+/// Held while a thread makes or destroys a device, or makes a swapchain. To make a swapchain, the Vulkan loader
+/// before 1.4.345 walks every device of the process under one lock, while a device is made or destroyed, or a
+/// driver without devices is unloaded, under another; the walk can then read freed memory (Vulkan-Loader
+/// issue 1863).
+static LOADER: Mutex<()> = Mutex::new(());
+
+thread_local! {
+    /// How many of this thread's calls hold [`LOADER`]: a backend that starts makes its swapchain inside.
+    static HOLDS_LOADER: Cell<u32> = const { Cell::new(0) };
+}
+
+/// [`LOADER`], held until it drops. A thread that holds it already takes no second lock.
+pub(super) struct LoaderHold {
+    _lock: Option<MutexGuard<'static, ()>>,
+}
+
+impl LoaderHold {
+    pub(super) fn take() -> LoaderHold {
+        let first = HOLDS_LOADER.replace(HOLDS_LOADER.get() + 1) == 0;
+        let lock = || LOADER.lock().unwrap_or_else(PoisonError::into_inner);
+        LoaderHold {
+            _lock: first.then(lock),
+        }
+    }
+}
+
+impl Drop for LoaderHold {
+    fn drop(&mut self) {
+        HOLDS_LOADER.set(HOLDS_LOADER.get() - 1);
+    }
+}
+
 /// The right to one of [`MAX_DEVICES`]. One test holds two, and the others give theirs back meanwhile.
 struct Permit;
 
@@ -284,8 +328,10 @@ impl Headless {
     pub(super) fn new(size: Size, config: &RendererConfig) -> Option<Headless> {
         let permit = Permit::wait();
         COPIES.set(true);
+        let loader = LoaderHold::take();
         // SAFETY: there is no window (`NoWindow`).
         let mut backend = device_or_skip(unsafe { VulkanBackend::new(&NoWindow, size, config) })?;
+        drop(loader);
         let bytes = u64::from(size.w) * u64::from(size.h) * 4;
         let usage = vk::BufferUsageFlags::TRANSFER_DST;
         let buffer = HostBuffer::new_for_readback(&backend.gpu, bytes, usage).expect("a buffer");
@@ -432,6 +478,7 @@ impl Headless {
                     capture.buffer.destroy(&backend.gpu.device);
                 }
             }
+            let _loader = LoaderHold::take();
             drop(backend);
         }
     }

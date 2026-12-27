@@ -175,8 +175,8 @@ pub(crate) struct Wire {
     path: String,
     headers: Vec<(&'static str, Vec<u8>)>,
     kept: Vec<&'static str>,
-    connect_timeout_ms: u32,
-    deadline_ms: u32,
+    pub(crate) connect_timeout_ms: u32,
+    pub(crate) deadline_ms: u32,
     max_body_bytes: u32,
     pub(crate) body: Option<Vec<u8>>,
 }
@@ -186,7 +186,7 @@ pub(crate) const GET: u8 = 0;
 pub(crate) const POST: u8 = 1;
 const PUT: u8 = 2;
 const PATCH: u8 = 3;
-const DELETE: u8 = 4;
+pub(crate) const DELETE: u8 = 4;
 
 impl Wire {
     /// A `method` request to `api.example.com` on port 443 for `/a`, with the vectors' default

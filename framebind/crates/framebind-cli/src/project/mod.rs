@@ -1,5 +1,6 @@
-//! Finding the app: the nearest `framebind-app.properties` (the Android manifest) or
-//! `framebind-apple.properties` (the Apple settings, `apple`) at or above the current folder, the
+//! Finding the app: the nearest `framebind-app.properties` (the Android manifest),
+//! `framebind-apple.properties` (the Apple settings, `apple`) or `framebind-desktop.properties`
+//! (the settings for Linux and Windows, `desktop`) at or above the current folder, the
 //! keys the tool needs before Gradle runs, and the Android SDK the Gradle root names. Which
 //! platforms an app has follows from which files it holds.
 //!
@@ -13,10 +14,13 @@
 //! quotes a value or a key from the file; each names the file, the key or the line.
 
 pub(crate) mod apple;
+pub(crate) mod desktop;
 pub(crate) mod included;
 pub(crate) mod platforms;
 pub(crate) mod properties;
+pub(crate) mod targets;
 pub(crate) mod version;
+pub(crate) mod workspace;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -75,8 +79,8 @@ pub(crate) struct Sdk {
     pub(crate) source: SdkSource,
 }
 
-/// The folder of the nearest `framebind-app.properties` or `framebind-apple.properties` at or
-/// above the current folder, up to the file system root (on Windows the drive root, by the same `Path::parent` rule); none
+/// The folder of the nearest `framebind-app.properties`, `framebind-apple.properties` or
+/// `framebind-desktop.properties` at or above the current folder, up to the file system root (on Windows the drive root, by the same `Path::parent` rule); none
 /// outside an app, so `doctor` tells "no app here" from a broken manifest without [`find`]'s
 /// refusal. A current folder that cannot be read: exit 2.
 pub(crate) fn locate(system: &dyn System) -> Result<Option<PathBuf>, Failure> {
@@ -86,8 +90,9 @@ pub(crate) fn locate(system: &dyn System) -> Result<Option<PathBuf>, Failure> {
     Ok(start
         .ancestors()
         .find(|folder| {
-            system.is_file(&folder.join(MANIFEST_FILE))
-                || system.is_file(&folder.join(apple::APPLE_FILE))
+            [MANIFEST_FILE, apple::APPLE_FILE, desktop::DESKTOP_FILE]
+                .iter()
+                .any(|file| system.is_file(&folder.join(file)))
         })
         .map(Path::to_path_buf))
 }
@@ -105,11 +110,7 @@ pub(crate) fn find(system: &dyn System) -> Result<App, Failure> {
     };
     let manifest = folder.join(MANIFEST_FILE);
     if !system.is_file(&manifest) {
-        return Err(Failure::setup(
-            "framebind-app.properties is not in this app's folder, and this command works on \
-             the Android half (the app has framebind-apple.properties only); for its Apple \
-             half name a platform: framebind run or framebind build with mac, ios-sim or ios",
-        ));
+        return Err(no_android_half(system, &folder));
     }
     let properties = read_properties(system, &manifest, MANIFEST_FILE)?;
     refuse_what_the_plugin_refuses(&properties)?;
@@ -133,12 +134,61 @@ pub(crate) fn find(system: &dyn System) -> Result<App, Failure> {
     }
     Ok(App {
         android_project: folder.join(required(&properties, PROJECT_KEY)?),
-        rust_workspace: folder.join(required(&properties, WORKSPACE_KEY)?),
+        rust_workspace: workspace_folder(&properties, &folder)?,
         android_module,
         android_id,
         folder,
         manifest,
     })
+}
+
+/// The names Windows keeps for devices, in lowercase: Windows matches them without case and
+/// with or without an extension part (`CON`, `con.txt`), and a file or folder with one of them
+/// as its name cannot be made there, so an app made on another system could not be checked out
+/// on Windows. The list includes `com0` and `lpt0`, which newer Windows versions keep too
+/// (unchecked against a Windows page here).
+const WINDOWS_DEVICE_NAMES: [&str; 24] = [
+    "con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
+    "com8", "com9", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+/// Whether Windows keeps `name`, in any case, for a device. A name with an extension part is not
+/// looked at.
+pub(crate) fn is_windows_device_name(name: &str) -> bool {
+    WINDOWS_DEVICE_NAMES
+        .iter()
+        .any(|device| name.eq_ignore_ascii_case(device))
+}
+
+/// The refusal of an Android command in an app with no Android manifest: it names the files the
+/// app has, and how the halves it does have are built.
+fn no_android_half(system: &dyn System, folder: &Path) -> Failure {
+    let has = |file: &str| system.is_file(&folder.join(file));
+    let files = [apple::APPLE_FILE, desktop::DESKTOP_FILE]
+        .into_iter()
+        .filter(|file| has(file))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let apple_hint = if has(apple::APPLE_FILE) {
+        "; for its Apple half name a platform: framebind run or framebind build with mac, ios-sim \
+         or ios"
+    } else {
+        ""
+    };
+    let settings = desktop::read_desktop(system, folder).ok().flatten();
+    let hint = |builds: bool, text: &'static str| if builds { text } else { "" };
+    let linux_hint = hint(
+        settings.as_ref().is_some_and(|has| has.platforms.linux),
+        "; for Linux: framebind run linux or framebind build linux",
+    );
+    let windows_hint = hint(
+        settings.as_ref().is_some_and(|has| has.platforms.windows),
+        "; for Windows: framebind run windows or framebind build windows",
+    );
+    Failure::setup(format!(
+        "{MANIFEST_FILE} is not in this app's folder, and this command works on the Android half \
+         (the app has {files} only){apple_hint}{linux_hint}{windows_hint}"
+    ))
 }
 
 /// The Android SDK: `sdk.dir` in `<gradle_root>/local.properties` (that key only), else
@@ -195,6 +245,12 @@ fn local_sdk_dir(
         ));
     }
     Ok(Some(PathBuf::from(value)))
+}
+
+/// The app's Cargo workspace: the folder `app.rust.workspace` of `framebind-app.properties` names,
+/// from the app's folder `folder`, not tidied. A missing or empty key: exit 2.
+pub(crate) fn workspace_folder(properties: &Properties, folder: &Path) -> Result<PathBuf, Failure> {
+    Ok(folder.join(required(properties, WORKSPACE_KEY)?))
 }
 
 /// The app's whole manifest, read and checked as [`find`] reads it, for a command that needs

@@ -17,6 +17,7 @@ use crate::damage::FrameFacts;
 use crate::draw_plan::GlassForm;
 use crate::geometry::Size;
 use crate::glass::GlassTime;
+use crate::picture_plan::PictureStamps;
 use crate::scene::Scene;
 use crate::warnings::WarningLog;
 
@@ -56,7 +57,7 @@ impl GlassPass {
     pub(crate) fn begin(
         &mut self,
         _device: &Device,
-        _scene: &Scene,
+        _of: (&Scene, impl FnOnce() -> PictureStamps),
         _facts: FrameFacts,
         _now: Instant,
         _warnings: &mut WarningLog,

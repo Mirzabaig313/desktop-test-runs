@@ -6,7 +6,7 @@
 use super::UNSCALED;
 use crate::host::viewport::{Viewport, viewport_from_window};
 
-/// The width a window opens at when the OS leaves it to the app (desktop spec §12).
+/// The width a window opens at when the OS leaves it to the app.
 pub const DEFAULT_WIDTH_DP: i32 = 1024;
 
 /// The height a window opens at when the OS leaves it to the app.

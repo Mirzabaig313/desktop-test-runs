@@ -13,6 +13,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use super::guard::{Guard, Stop};
+use super::process_id::ProcessId;
 use super::{follow, follow_with, supervise};
 use crate::system::fake::TempFolder;
 use crate::system::{FirstEnd, Followed, Invocation};
@@ -41,19 +42,19 @@ fn followed(app: Invocation, log: Invocation) -> io::Result<Followed> {
 }
 
 /// `kill -KILL` of a process the test started, for a test that has already failed.
-fn kill_by_id(id: u32) {
+fn kill_by_id(id: ProcessId) {
     drop(
         Command::new("/bin/kill")
-            .args(["-KILL", &id.to_string()])
+            .args(["-KILL", &id.process()])
             .stderr(Stdio::null())
             .status(),
     );
 }
 
 /// Whether `kill -0` finds the process.
-fn is_running(id: u32) -> bool {
+fn is_running(id: ProcessId) -> bool {
     Command::new("/bin/kill")
-        .args(["-0", &id.to_string()])
+        .args(["-0", &id.process()])
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
@@ -81,7 +82,7 @@ impl Sleeper {
     /// Waits for the child to end, on another thread, within [`HANG_GUARD`].
     fn ended(&mut self) -> ExitStatus {
         let (sender, receiver) = mpsc::channel();
-        let id = self.0.id();
+        let id = ProcessId::new(self.0.id()).expect("a child's id");
         std::thread::scope(|scope| {
             let child = &mut self.0;
             scope.spawn(move || drop(sender.send(child.wait())));
@@ -205,19 +206,21 @@ fn a_started_log_ends_if_the_app_fails() {
     );
     let missing = folder.path().join("no-such-tool");
     let app = Invocation::new(&missing, folder.path());
-    let log_id = std::cell::Cell::new(0_u32);
+    let log_id = std::cell::Cell::new(None);
     let error = follow_with(&app, &log, &|invocation| {
         if invocation.program() == missing {
             let text = std::fs::read_to_string(&pipe).expect("the log's process id");
-            log_id.set(text.trim().parse().expect("a process id"));
+            log_id.set(Some(ProcessId::parse(&text).expect("a process id")));
         }
         super::unix::start(invocation)
     })
     .expect_err("the app cannot start");
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
-    let leaked = is_running(log_id.get());
+    // None when the log itself could not start, which answers `NotFound` too.
+    let log_id = log_id.get().expect("the log started");
+    let leaked = is_running(log_id);
     if leaked {
-        kill_by_id(log_id.get());
+        kill_by_id(log_id);
     }
     assert!(!leaked, "the log was left running");
 }
@@ -397,4 +400,45 @@ fn the_tools_end_stops_each_whole_group() {
     guard.end_like_the_tool();
     assert_eq!(first.printed(), ["TERM", "done"]);
     assert_eq!(second.printed(), ["TERM", "done"]);
+}
+
+#[test]
+fn only_a_childs_id_may_be_signalled() {
+    let largest = i32::MAX.unsigned_abs();
+    for id in [0, 1, largest + 1, u32::MAX] {
+        let refused = ProcessId::new(id).expect_err("refused");
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput, "{id}");
+    }
+    for text in ["", "0", "1", "-1", "-7", "7 8", "4294967295"] {
+        assert!(ProcessId::parse(text).is_err(), "{text:?}");
+    }
+    let id = ProcessId::parse("2\n").expect("a process id");
+    assert_eq!(id, ProcessId::new(2).expect("a process id"));
+    assert_eq!((id.process(), id.group()), ("2".into(), "-2".into()));
+    assert!(ProcessId::new(largest).is_ok());
+}
+
+/// Only 0 is tried: a guard armed with it by a broken rule signals its own group alone.
+#[test]
+fn a_guard_refuses_the_callers_group() {
+    let tool = Sleeper::start();
+    assert!(Guard::arm(0, tool.id()).is_err());
+    assert!(Guard::arm(tool.id(), 0).is_err());
+}
+
+#[test]
+fn a_guard_forgets_a_tool_that_ended() {
+    for ended in [Stop::App, Stop::Log] {
+        let app = Trapper::start();
+        let log = Trapper::start();
+        let mut guard = Guard::arm(app.id(), log.id()).expect("the guard starts");
+        guard.forget(ended).expect("the word is written");
+        guard.end_like_the_tool();
+        let (forgotten, other) = match ended {
+            Stop::App => (app, log),
+            Stop::Log => (log, app),
+        };
+        assert_eq!(forgotten.printed(), ["done"]);
+        assert_eq!(other.printed(), ["TERM", "done"]);
+    }
 }

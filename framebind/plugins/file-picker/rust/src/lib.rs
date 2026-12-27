@@ -45,15 +45,12 @@
 //!
 //! On Android the platform half is the Kotlin class `FilePickerPlugin`, which the app's activity
 //! lists. On any other platform it is a half written in Rust over [`platform`], which the app
-//! registers with `AppConfig::platform_half`. With none registered, each host answers this way:
+//! registers with `AppConfig::platform_half`. With none registered, every host answers a call with
+//! `PluginError::Missing`, and so does a test with no fake platform half: a pick answers
+//! [`PickError::Unavailable`] at once.
 //!
-//! - The Android host answers a call with `PluginError::Missing`, and so does a test with no fake
-//!   platform half: a pick answers [`PickError::Unavailable`] at once.
-//! - The Apple, Windows and Linux hosts queue the call with nothing to answer it: a pick waits
-//!   until its token is cancelled or the host goes away.
-//!
-//! An app gives every pick a token it cancels, for example on sign-out or when the app goes to
-//! the background.
+//! A pick has no deadline, so an app gives every pick a token it cancels, for example on sign-out
+//! or when the app goes to the background.
 //!
 //! # What leaves the app
 //!
@@ -63,6 +60,7 @@
 //! tests read.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 
 mod error;
 #[cfg(fuzzing)]
@@ -130,11 +128,9 @@ impl FilePicker {
     /// cancelling the token closes the file to end a stalled read, and asks the provider to stop
     /// opening it, which a provider may ignore.
     ///
-    /// With no half registered the Apple, Windows and Linux hosts queue the call with nothing to
-    /// answer it, so a pick there waits until `cancel` is cancelled: an app gives the pick a
-    /// token it cancels, for example on sign-out or when the app goes to the background. The
-    /// Android host answers such a channel `PluginError::Missing`, which is
-    /// [`PickError::Unavailable`] at once.
+    /// So an app gives the pick a token it cancels, for example on sign-out or when the app goes
+    /// to the background. With no half registered every host answers `PluginError::Missing`, which
+    /// is [`PickError::Unavailable`] at once.
     ///
     /// # Errors
     ///

@@ -1,4 +1,4 @@
-//! When the app is in the background on Windows (desktop spec §14.6): while its window is
+//! When the app is in the background on Windows: while its window is
 //! minimised or the session is locked. A covered window is not, and one that lost the focus only
 //! for an app that asked for it (`AppConfig::mask_on_focus_loss`).
 //!

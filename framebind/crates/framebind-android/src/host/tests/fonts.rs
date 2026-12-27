@@ -226,7 +226,7 @@ fn an_answer_restarts_the_wait_for_the_next_font() {
     hebrew.send(()).expect("gate");
 }
 
-/// O-M29: fallback fonts read off the UI thread. Text that waited on its font is laid out
+/// Fallback fonts read off the UI thread. Text that waited on its font is laid out
 /// again once the font comes, with nothing of the primary font's `.notdef` left: the frame
 /// draws as many distinct glyphs as one whose fonts were all there from the start.
 #[test]

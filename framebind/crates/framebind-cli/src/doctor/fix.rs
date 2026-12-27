@@ -1,6 +1,6 @@
 //! `framebind doctor --fix`: the commands that install what a failed row found missing, of three
 //! kinds only, in this order: the pinned Rust toolchain and the missing Rust targets, Android's
-//! and on a Mac Apple's, in one `rustup target add` (`rustup`), cargo-ndk at its pin (`cargo
+//! on a Mac Apple's and on Windows the MSVC one, in one `rustup target add` (`rustup`), cargo-ndk at its pin (`cargo
 //! install`), and the missing SDK packages (the `sdkmanager` in the
 //! SDK's `cmdline-tools/latest/bin`, which installs into its own SDK, so no `--sdk_root`). Every
 //! argument is one of the tool's pins or a fixed word, never a value read from a file or a tool,
@@ -46,7 +46,8 @@ pub(super) enum Install {
         folder: PathBuf,
         targets: Vec<&'static str>,
     },
-    /// These targets of the pinned toolchain (Android's, or on a Mac Apple's) are missing.
+    /// These targets of the pinned toolchain (Android's, on a Mac Apple's, on Windows the MSVC
+    /// one) are missing.
     Targets {
         rustup: PathBuf,
         folder: PathBuf,

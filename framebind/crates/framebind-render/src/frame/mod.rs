@@ -2,6 +2,7 @@
 //! flight, the instance ring they split, which atlases a frame may sample, and what part of the
 //! surface a frame redraws.
 
+#[cfg(any(test, feature = "lab"))]
 use crate::damage::{Damage, Region};
 
 pub(crate) const FRAMES_IN_FLIGHT: u32 = 2;
@@ -28,10 +29,12 @@ pub(crate) struct AtlasUse {
 pub(crate) enum PassPlan {
     /// The whole surface, with the production pass.
     Clear,
-    /// The region's bounding box, with the pass that loads.
+    /// The region's bounding box, with the pass that loads: partial redraw, the lab's.
+    #[cfg(any(test, feature = "lab"))]
     Load(Region),
 }
 
+#[cfg(any(test, feature = "lab"))]
 impl PassPlan {
     /// The plan for an image whose damage is `damage`: full damage clears, a region loads.
     #[cfg_attr(

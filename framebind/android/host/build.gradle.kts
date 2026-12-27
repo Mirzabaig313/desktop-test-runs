@@ -105,11 +105,11 @@ publishing.publications.register<MavenPublication>("release") {
     }
 }
 
-// The release component, the empty javadoc JAR, the file repositories `staging` and `unitTest`,
-// and ReleasePublicationTest's inputs.
+// The release component, the empty javadoc JAR and ReleasePublicationTest's inputs.
 apply(from = "../gradle/release-publication.gradle.kts")
 
-// Group, version, the shared POM fields and signing (after maven-publish and signing).
+// Group, version, the shared POM fields, the file repositories `staging` and `unitTest`, and signing
+// (after maven-publish and signing).
 apply(from = "../gradle/publishing.gradle.kts")
 
 dependencies {

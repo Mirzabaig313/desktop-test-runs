@@ -5,15 +5,15 @@
 use std::time::Duration;
 
 use super::*;
-use crate::backend::{Backend, PictureUpload, Purge, TextureSlot, TextureUpload};
+use crate::backend::{Backend, Purge, TextureSlot, TextureUpload};
 use crate::color::Rgba;
 use crate::draw_plan::glass::GLASS_TARGET_IDLE_NS;
 use crate::geometry::{Rect, Size};
 use crate::glass_scenes::{NO_RIM, PAGE, atlas_uploads, plain};
 use crate::identity::compare_rgba;
 use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
-use crate::scene::{Glass, GlassLens, Glyph, Quad, Scene, Shadow};
-use crate::test_support::{glass_at, lens_of, picture_at, rect};
+use crate::scene::{Glass, GlassLens, Glyph, Kind, Picture, Quad, Scene, Shadow};
+use crate::test_support::{create_picture, glass_at, lens_of, picture_at, rect, release_picture};
 use crate::testing::reference::fuzz::SplitMix64;
 use crate::vulkan::headless::Headless;
 
@@ -64,12 +64,26 @@ enum Theme {
 }
 
 #[derive(Clone, Copy)]
+struct Photo {
+    bounds: Rect,
+    slot: u32,
+    radius: f32,
+    opacity: u8,
+}
+
+/// How many slots the photos have. One in eight frames fills one of them anew.
+const SLOTS: usize = 3;
+
+/// How many times each slot was filled, which is its photos' generation and picks its texels.
+type Filled = [u32; SLOTS];
+
+#[derive(Clone, Copy)]
 enum Part {
     Quad(Rect, Rgba, f32),
     Secret(Rect),
     Shadow(Rect, u8),
     Glyph(Rect, Rgba),
-    Photo(Rect),
+    Photo(Photo),
     Glass(Glass),
     Layer,
 }
@@ -121,7 +135,12 @@ fn random_part(rng: &mut Rng, size: Size, theme: Theme) -> Part {
         4 => Part::Glyph(rng.bounds(size, 24), color(rng, theme)),
         5 => Part::Layer,
         6 | 7 if theme == Theme::GreensAndSecrets => Part::Secret(rng.bounds(size, 30)),
-        6 => Part::Photo(rng.bounds(size, 24)),
+        6 => Part::Photo(Photo {
+            bounds: rng.bounds(size, 30),
+            slot: rng.below(SLOTS as u32),
+            radius: rng.pick(&[0.0, 5.0]),
+            opacity: rng.pick(&[255, 255, 130]),
+        }),
         _ => Part::Glass(random_glass(rng, size, theme)),
     }
 }
@@ -132,7 +151,9 @@ fn change(part: &mut Part, rng: &mut Rng, (size, theme): (Size, Theme)) {
     match part {
         Part::Quad(_, fill, _) if rng.below(2) == 0 => *fill = color(rng, theme),
         Part::Quad(b, ..) | Part::Shadow(b, _) | Part::Glyph(b, _) => *b = moved(*b),
-        Part::Secret(b) | Part::Photo(b) => *b = moved(*b),
+        Part::Photo(photo) if rng.below(4) == 0 => photo.slot = rng.below(SLOTS as u32),
+        Part::Photo(photo) => photo.bounds = moved(photo.bounds),
+        Part::Secret(b) => *b = moved(*b),
         Part::Layer => {}
         Part::Glass(glass) => match rng.below(5) {
             0 => glass.bounds = moved(glass.bounds),
@@ -171,7 +192,7 @@ fn near(secret: &Rect, reach: Rect) -> bool {
 }
 
 /// The scene of `parts`, each surface over a secret marked as the paint walk marks it, and the secrets.
-fn scene_of(parts: &[Part]) -> (Scene, Vec<Rect>) {
+fn scene_of(parts: &[Part], filled: Filled) -> (Scene, Vec<Rect>) {
     let (mut scene, mut secrets) = (Scene::default(), Vec::new());
     for part in parts {
         match *part {
@@ -194,7 +215,13 @@ fn scene_of(parts: &[Part]) -> (Scene, Vec<Rect>) {
                 uv: rect(0.0, 0.0, 8.0, 8.0),
                 color,
             }),
-            Part::Photo(bounds) => scene.push_picture(picture_at(bounds)),
+            Part::Photo(photo) => scene.push_picture(Picture {
+                texture: TextureSlot::new(photo.slot),
+                generation: filled[photo.slot as usize],
+                radii: [photo.radius; 4],
+                opacity: photo.opacity,
+                ..picture_at(photo.bounds)
+            }),
             Part::Layer => scene.new_layer(),
             Part::Glass(mut glass) => {
                 if let Some(reach) = scene.glass_reach(&glass) {
@@ -207,22 +234,36 @@ fn scene_of(parts: &[Part]) -> (Scene, Vec<Rect>) {
     (scene, secrets)
 }
 
-fn first_uploads() -> Vec<TextureUpload> {
-    let mut uploads = atlas_uploads();
-    uploads.push(TextureUpload::Picture(PictureUpload::Create {
-        slot: TextureSlot::new(0),
-        width: 2,
-        height: 2,
-        opaque: true,
-        pixels: [
-            [250, 10, 10, 255],
-            [10, 250, 10, 255],
-            [10, 10, 250, 255],
-            [9, 9, 9, 255],
-        ]
-        .concat(),
-    }));
-    uploads
+/// Fills `slot` for the `time`th time, with four colours no other time has.
+fn fill(slot: u32, time: u32) -> TextureUpload {
+    let [r, g, b, ..] = (slot * 7919 + time * 104_729).to_le_bytes();
+    create_picture(slot, [2, 2], true, |x, y| match (x, y) {
+        (0, 0) => [250, g, 10, 255],
+        (1, 0) => [r, 250, b, 255],
+        (0, 1) => [10, b, 250, 255],
+        _ => [g, r, 9, 255],
+    })
+}
+
+/// The picture steps of frame `frame`, with the count of each slot they fill raised.
+fn photo_steps(rng: &mut Rng, frame: usize, filled: &mut Filled) -> Vec<TextureUpload> {
+    let slots = match rng.below(8) {
+        _ if frame == 0 => 0..SLOTS,
+        0 => {
+            let slot = rng.below(SLOTS as u32) as usize;
+            slot..slot + 1
+        }
+        _ => 0..0,
+    };
+    let mut steps = Vec::new();
+    for slot in slots {
+        if frame > 0 {
+            steps.push(release_picture(slot as u32));
+        }
+        filled[slot] += 1;
+        steps.push(fill(slot as u32, filled[slot]));
+    }
+    steps
 }
 
 fn partial_gpu(size: Size, depth: bool) -> Option<Headless> {
@@ -270,13 +311,20 @@ fn random_partial_frames_equal_whole_ones() {
             .map(|_| random_part(&mut rng, size, run.1))
             .collect();
         let mut held = None;
+        let mut filled = [0; SLOTS];
         for frame in 0..FRAMES {
+            let before = filled;
+            let steps = rng.0.clone();
+            photo_steps(&mut rng, frame, &mut filled);
+            // The same steps for both devices.
             let uploads = || {
-                if frame == 0 {
-                    first_uploads()
+                let mut uploads = if frame == 0 {
+                    atlas_uploads()
                 } else {
                     Vec::new()
-                }
+                };
+                uploads.extend(photo_steps(&mut Rng(steps.clone()), frame, &mut { before }));
+                uploads
             };
             if frame > 0 {
                 // Another image than the last frame's, now and then, which missed what came since.
@@ -286,9 +334,9 @@ fn random_partial_frames_equal_whole_ones() {
                     None => disturb(&mut gpu, &mut rng, size),
                 }
             }
-            let shown = gpu.draw(scene_of(&parts).0, uploads(), PAGE);
+            let shown = gpu.draw(scene_of(&parts, filled).0, uploads(), PAGE);
             whole.backend_mut().glass.retire_all();
-            let fresh = whole.draw(scene_of(&parts).0, uploads(), PAGE);
+            let fresh = whole.draw(scene_of(&parts, filled).0, uploads(), PAGE);
             let difference = compare_rgba(&fresh.pixels, &shown.pixels, size.w);
             assert_eq!(
                 difference.max_channel_delta, 0,
@@ -299,10 +347,11 @@ fn random_partial_frames_equal_whole_ones() {
             partial_frames += usize::from(partial.redrawn_pixels() < pixels);
             if let Some(plan) = gpu.backend().glass.plan() {
                 kept += usize::from(plan.reused_surfaces() > 0);
-                let scene = gpu.scene();
-                let solid =
-                    |g: &usize| plan.draws_fallback(*g) && !scene.glass[*g].item.fallback_only;
-                over_photos += (0..scene.glass.len()).filter(solid).count();
+                let photos = |surface: &usize| {
+                    let mut runs = plan.backdrop(*surface);
+                    runs.any(|run| run.kind == Kind::Picture)
+                };
+                over_photos += (0..plan.surfaces().len()).filter(photos).count();
             }
             mutate(&mut parts, &mut rng, run);
         }
@@ -334,7 +383,7 @@ fn random_frames_keep_secrets_out_of_every_image() {
             .map(|_| random_part(&mut rng, size, run.1))
             .collect();
         for frame in 0..FRAMES {
-            let (scene, secrets) = scene_of(&parts);
+            let (scene, secrets) = scene_of(&parts, [0; SLOTS]);
             marked += scene.glass.iter().filter(|g| g.item.fallback_only).count();
             let uploads = if frame == 0 {
                 atlas_uploads()

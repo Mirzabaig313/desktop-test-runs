@@ -9,7 +9,19 @@ use framebind_test::plugin;
 use zeroize::Zeroizing;
 
 use crate::config::CheckedConfig;
-use crate::{CHANNEL, ConfigError, Https, HttpsConfig, Method, Request, RequestFault, wire};
+use crate::{CHANNEL, ConfigError, Https, HttpsConfig, Method, Request, RequestError, wire};
+
+/// Fails to compile when one of these stops being `Send` and `Sync`: an app sends requests from
+/// threads of its own, and the public API's record does not show it.
+const _: () = {
+    const fn crosses_threads<T: Send + Sync>() {}
+    crosses_threads::<Https>();
+    crosses_threads::<HttpsConfig>();
+    crosses_threads::<Request>();
+    crosses_threads::<crate::Response>();
+    crosses_threads::<crate::HttpsError>();
+    crosses_threads::<ConfigError>();
+};
 
 mod channel;
 mod client;
@@ -100,7 +112,7 @@ fn request_to(method: Method, url: &str) -> Request {
 
 /// `request` checked against `config` and, only when it passes, encoded: a refused request
 /// yields its fault and no bytes.
-fn encoded(request: &Request, config: &CheckedConfig) -> Result<Vec<u8>, RequestFault> {
+fn encoded(request: &Request, config: &CheckedConfig) -> Result<Vec<u8>, RequestError> {
     crate::request::check(request, config).map(|checked| wire::encode(&checked).finish())
 }
 

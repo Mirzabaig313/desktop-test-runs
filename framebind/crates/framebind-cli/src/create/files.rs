@@ -17,6 +17,12 @@ pub(super) enum Needs {
     Ios,
     /// An app that builds for the Mac.
     Mac,
+    /// An app that builds for Linux or Windows: the desktop crate and its settings.
+    Desktop,
+    /// An app that builds for Linux.
+    Linux,
+    /// An app that builds for Windows.
+    Windows,
 }
 
 impl Needs {
@@ -28,6 +34,9 @@ impl Needs {
             Self::Apple => platforms.apple(),
             Self::Ios => platforms.ios,
             Self::Mac => platforms.mac,
+            Self::Desktop => platforms.desktop(),
+            Self::Linux => platforms.linux,
+            Self::Windows => platforms.windows,
         }
     }
 }
@@ -108,6 +117,11 @@ pub(super) const FILES: &[TemplateFile] = &[
         Needs::Apple,
         "framebind-apple.properties",
         "framebind-apple.properties"
+    ),
+    text!(
+        Needs::Desktop,
+        "framebind-desktop.properties",
+        "framebind-desktop.properties"
     ),
     text!(Needs::Always, "README.md", "README.md"),
     text!(Needs::Always, ".gitignore", "gitignore"),
@@ -226,6 +240,32 @@ pub(super) const FILES: &[TemplateFile] = &[
         "crates/{{crate}}-apple/src/lib.rs",
         "crates/app-apple/src/lib.rs"
     ),
+    text!(
+        Needs::Desktop,
+        "crates/{{crate}}-desktop/Cargo.toml",
+        "crates/app-desktop/Cargo.toml.in"
+    ),
+    text!(
+        Needs::Desktop,
+        "crates/{{crate}}-desktop/framebind-app.toml",
+        "crates/app-desktop/framebind-app.toml"
+    ),
+    text!(
+        Needs::Desktop,
+        "crates/{{crate}}-desktop/src/main.rs",
+        "crates/app-desktop/src/main.rs"
+    ),
+    text!(
+        Needs::Linux,
+        "crates/{{crate}}-desktop/icon.svg",
+        "crates/app-desktop/icon.svg"
+    ),
+    text!(
+        Needs::Windows,
+        "crates/{{crate}}-desktop/build.rs",
+        "crates/app-desktop/build.rs"
+    ),
+    text!(Needs::Windows, ".cargo/config.toml", "cargo/config.toml"),
     text!(
         Needs::Ios,
         "apple/App/iOS/AppDelegate.swift",

@@ -103,7 +103,7 @@ fn main() {
         // No DEBUG: release words carry no source names.
         flags: WriterFlags::empty(),
         // With no binding map, naga writes each @group/@binding as the
-        // DescriptorSet/Binding decoration unchanged, which is what Task 4's
+        // DescriptorSet/Binding decoration unchanged, which is what the
         // descriptor set layout expects.
         fake_missing_bindings: true,
         // Core Vulkan 1.1 shaders need nothing beyond the Shader capability;
@@ -158,11 +158,17 @@ fn main() {
         compile(name, &path, &source, &options, &out_dir);
     }
 
-    // The picture shaders, in both colour forms (compose.rs).
+    // The picture shaders, in both colour forms (compose.rs), and their backdrop variants.
     for variant in &compose::PICTURE_VARIANTS {
         let path = shader_dir.join(format!("{}.wgsl", variant.base));
         let source = picture_source(shader_dir, &common, variant);
         compile(variant.name, &path, &source, &options, &out_dir);
+    }
+    for (name, shader) in backdrop::BACKDROP_PICTURES {
+        let variant = picture_variant(shader);
+        let path = shader_dir.join(format!("{}.wgsl", variant.base));
+        let source = picture_source(shader_dir, &backdrop::backdrop_prelude(&common), variant);
+        compile(name, &path, &source, &options, &out_dir);
     }
 
     // The script runs on the host, so `cfg!(target_vendor)` here would read the Mac, not the
@@ -322,20 +328,31 @@ fn picture_source(shader_dir: &Path, common: &str, variant: &compose::PictureVar
     compose::picture_source(variant, &files)
 }
 
-/// Writes `<name>.metal` for each of [`msl::MSL_PICTURE_SHADERS`]: the picture shader composed as
-/// the SPIR-V build composes it, on `msl::msl_prelude(common)`, translated by naga.
+/// The picture shader `name` of `compose.rs`.
+fn picture_variant(name: &str) -> &'static compose::PictureVariant {
+    compose::PICTURE_VARIANTS
+        .iter()
+        .find(|variant| variant.name == name)
+        .unwrap_or_else(|| panic!("{name}: no such picture shader in compose.rs"))
+}
+
+/// Writes `<name>.metal` for each of [`msl::MSL_PICTURE_SHADERS`] and for the backdrop variant of the one in
+/// form U, which is the form the Metal backend draws: the picture shader composed as the SPIR-V build
+/// composes it, on `msl::msl_prelude(common)`, translated by naga.
 fn write_picture_msl(common: &str, shader_dir: &Path, out_dir: &Path) {
     let options = msl_options();
     let prelude = msl::msl_prelude(common);
-    for name in msl::MSL_PICTURE_SHADERS {
-        let variant = compose::PICTURE_VARIANTS
-            .iter()
-            .find(|variant| variant.name == name)
-            .unwrap_or_else(|| panic!("{name}: no such picture shader in compose.rs"));
+    let write = |name: &str, prelude: &str, variant: &compose::PictureVariant| {
         let path = shader_dir.join(format!("{}.wgsl", variant.base));
-        let source = picture_source(shader_dir, &prelude, variant);
+        let source = picture_source(shader_dir, prelude, variant);
         write_one_msl(name, &path, &source, &options, out_dir);
+    };
+    for name in msl::MSL_PICTURE_SHADERS {
+        write(name, &prelude, picture_variant(name));
     }
+    let (name, shader) = backdrop::BACKDROP_PICTURES[0];
+    let prelude = backdrop::backdrop_prelude(&prelude);
+    write(name, &prelude, picture_variant(shader));
 }
 
 /// Translates `source` (the file at `path`, composed) to MSL and writes it as `<name>.metal`.

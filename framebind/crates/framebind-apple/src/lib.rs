@@ -60,7 +60,7 @@ mod image_decoder;
 mod ime;
 #[cfg(target_vendor = "apple")]
 mod keys;
-#[cfg(target_vendor = "apple")]
+#[cfg(all(target_vendor = "apple", any(test, feature = "lab")))]
 mod lab;
 #[cfg(target_vendor = "apple")]
 mod log;
@@ -76,7 +76,9 @@ mod test_support;
 mod touch;
 
 /// The screens Framebind's own lab opens an app on,
-/// [outside the version promise](framebind_host#what-is-promised).
+/// [outside the version promise](framebind_host#what-is-promised), and part of a build with the crate's
+/// `lab` feature only.
+#[cfg(feature = "lab")]
 pub use framebind_host::LabScreen;
 pub use framebind_host::{AppConfig, ZeroOnFree, ZeroOnFreeChoice};
 pub use framebind_render::renderer_config::{

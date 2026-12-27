@@ -159,7 +159,7 @@ fn plist_step(part: &str) -> Step {
 pub(super) fn rustup_step(targets: &[&str]) -> Step {
     step(
         "/cargo/bin/rustup",
-        &["target", "list", "--installed", "--toolchain", "1.100.1"],
+        &["target", "list", "--installed", "--toolchain", "1.101.0"],
     )
     .out(&format!("{}\n", targets.join("\n")))
 }
@@ -335,7 +335,7 @@ fn privacy_steps(bundle: &str, executable: &str, slices: &[&str]) -> Vec<Step> {
     steps
 }
 
-const IOS_FRAMEWORKS: [&str; 8] = [
+const IOS_FRAMEWORKS: [&str; 12] = [
     "-framework",
     "Metal",
     "-framework",
@@ -344,6 +344,10 @@ const IOS_FRAMEWORKS: [&str; 8] = [
     "UIKit",
     "-framework",
     "Foundation",
+    "-framework",
+    "ImageIO",
+    "-framework",
+    "CoreGraphics",
 ];
 
 fn swiftc_step(
@@ -544,6 +548,10 @@ pub(super) fn mac_steps(release: bool) -> Vec<Step> {
         "Foundation",
         "-framework",
         "CoreText",
+        "-framework",
+        "ImageIO",
+        "-framework",
+        "CoreGraphics",
     ];
     let mut steps = vec![
         plist_step("macOS"),

@@ -1,5 +1,6 @@
 //! The log sink: Rust's lines go to the C callback the shell passed to `framebind_host_create`,
-//! which writes them with its own logger. Lines are fixed words and numbers only (contract §15).
+//! which writes them with its own logger. Lines are fixed words and numbers only
+//! (`docs/host-contract.md` §15).
 //!
 //! The host's log closures capture the callback, so each host has its own. Two places have no
 //! host to take it from: the export guard (a panic is caught before any handle is looked up) and

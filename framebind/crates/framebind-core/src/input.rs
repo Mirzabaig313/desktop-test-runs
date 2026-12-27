@@ -2,7 +2,7 @@
 //! means.
 
 /// What kind of device a pointer is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PointerKind {
     /// A finger.
@@ -15,7 +15,7 @@ pub enum PointerKind {
 }
 
 /// Which button of a mouse or a pen a press or a release is of.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PointerButton {
     /// The main button (the left one for most users), a finger, and a pen's tip: the only one
@@ -35,7 +35,7 @@ pub enum PointerButton {
 }
 
 /// Where a pointer is in its gesture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PointerPhase {
     /// The pointer touched down (or a button was pressed).
@@ -103,6 +103,7 @@ impl PointerEvent {
     }
 
     /// The same event from another kind of device.
+    #[must_use]
     pub fn with_kind(self, kind: PointerKind) -> PointerEvent {
         PointerEvent { kind, ..self }
     }
@@ -111,6 +112,7 @@ impl PointerEvent {
     /// [`PointerButton::Primary`]'s. A mouse keeps one pointer id for all its buttons, so each
     /// press and each release of a button is a `Down` or an `Up` with that id and the button
     /// that changed. What each button does is in [`App::pointer`](crate::App::pointer).
+    #[must_use]
     pub fn with_button(self, button: PointerButton) -> PointerEvent {
         PointerEvent { button, ..self }
     }
@@ -144,7 +146,7 @@ pub enum BackEvent {
 }
 
 /// Where a back gesture started.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum BackEdge {
     /// A swipe in from the left edge.

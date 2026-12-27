@@ -1,4 +1,4 @@
-//! Milestone 2.5 part E: what a sign-in form needs (an enabled switch on a button, …), each
+//! What a sign-in form needs (an enabled switch on a button, …), each
 //! against the component contract (`docs/component-contract.md`).
 
 use accesskit::{NodeId, Rect, Role, TreeUpdate};

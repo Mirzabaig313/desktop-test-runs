@@ -31,7 +31,7 @@ struct TouchIds {
 }
 
 extension HostView {
-    /// Every touch that lands on the view, as the iOS design's section 5.1 maps them: a began
+    /// Every touch that lands on the view: a began
     /// while no other touch is down is the first of a gesture, a moved sends each coalesced
     /// sample oldest first with its own time, and a cancel ends every gesture. Predicted touches
     /// are not used.

@@ -144,10 +144,10 @@ fn a_base_character_comes_from_the_layout() {
 #[test]
 fn a_system_character_is_a_shortcut() {
     let event = system_character_event('Q', NONE, true);
-    assert_eq!((event.key, event.mods), (Key::Char('q'), ALT));
+    assert_eq!((event.key, event.modifiers), (Key::Char('q'), ALT));
     assert!(event.repeat);
     let with_shift = system_character_event('Q', SHIFT, false);
-    assert!(with_shift.mods.shift && with_shift.mods.alt);
+    assert!(with_shift.modifiers.shift && with_shift.modifiers.alt);
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn the_high_bit_of_a_state_is_held() {
 
 #[test]
 fn an_alt_gr_character_has_no_control() {
-    let mods = |held| character_event('@', held, false).mods;
+    let mods = |held| character_event('@', held, false).modifiers;
     assert_eq!(mods(ALT_GR), NONE, "the layout applied both");
     assert_eq!(
         mods(Modifiers {

@@ -74,8 +74,8 @@
 #   comment's request refuses it.
 # - An unsent request's name starts with `unsent-`: a request no half sends. Its hex is the
 #   request the comment states, under the default configuration, written in the request layout
-#   as if no check ran. The Rust half refuses to send that request (`RequestFault::Header` for
-#   `unsent-expect`, `RequestFault::Path` for the others), and a platform half that reads the hex
+#   as if no check ran. The Rust half refuses to send that request (`RequestError::Header` for
+#   `unsent-expect`, `RequestError::Path` for the others), and a platform half that reads the hex
 #   answers code 6 before any connection.
 # - A name that ends in `-filled` keeps the file small: its hex stops after the body's length,
 #   and the message is the hex followed by that many bytes 0x61 (`a`).

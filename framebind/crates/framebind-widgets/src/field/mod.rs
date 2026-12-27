@@ -56,7 +56,7 @@ const SELECTION_ALPHA: u8 = 0x55;
 
 /// What [`TextField::on_change`] calls.
 type ChangeHandler = Box<dyn FnMut(&str)>;
-/// What reads a [`TextValue`]'s text: see [`TextValue::reader`].
+/// What reads a [`TextValue`]'s text: see [`TextValue::into_reader`].
 type Reader = Rc<dyn Fn() -> String>;
 /// What [`TextField::error`] reads the message from.
 type ErrorMessage = Box<dyn Fn() -> Option<String>>;
@@ -66,6 +66,7 @@ type ReadOnlyValue = Box<dyn Fn() -> bool>;
 type AcceptChar = Box<dyn Fn(char) -> bool>;
 
 /// A text field: see [`text_field`] and [`secret_field`].
+#[must_use]
 pub struct TextField {
     buffer: Signal<EditBuffer>,
     secret: bool,
@@ -99,8 +100,8 @@ pub struct TextField {
 }
 
 /// A one-line field over `buffer`: a box with a 1 dp `Outline` border (2 dp `Primary` while it
-/// has the focus), `RADIUS.m` corners, `SPACE.l` side padding, top and bottom padding that
-/// centres one body line in `Controls::control_height` (at most `SPACE.m`) and at least
+/// has the focus in a window that has the keyboard), `RADIUS.m` corners, `SPACE.l` side padding,
+/// top and bottom padding that centres one body line in `Controls::control_height` (at most `SPACE.m`) and at least
 /// `Controls::control_height` tall (44 dp at `Touch` in the default look). It is tapped over
 /// `Controls::min_target` through a hit outset.
 ///
@@ -111,14 +112,17 @@ pub struct TextField {
 ///   selection word by word. Off the text (past a line's end, on an empty line, below the
 ///   last line) either places the caret with its handle instead, and a drag moves it. Both
 ///   show the menu.
+/// - **A mouse or a trackpad** places the caret and selects in the same ways, with no handles and no
+///   menu: those are a finger's and a pen's ([`Env::touch_input`](framebind_core::Env::touch_input)).
 /// - **A right click** (two fingers on a trackpad) focuses it and opens the menu at the pointer,
 ///   inside the window. On the selection it keeps it; on other text it selects the word there, as
 ///   a Mac does, and off the text it places the caret. The context-menu key opens the menu over
 ///   the caret or the selection.
 /// - **Handles** (22 dp `Primary`, painted above everything): a round one under the caret
 ///   after a tap, hidden 4 s after the last touch or edit (a tap on it shows the menu), and
-///   two teardrops at the selection's ends while there is a selection. Dragging one moves its
-///   end; the ends cross over when one passes the other.
+///   two teardrops at the selection's ends while there is a selection that a finger or a pen made
+///   or last changed. Dragging one moves its end; the ends cross over when one passes the other. A
+///   selection changed with a hardware key loses them, and the menu.
 /// - **The menu** floats 8 dp above the selection (below it and its handles when the window
 ///   has no room above) with the actions that apply: Cut and Copy with a selection, Paste,
 ///   and Select all unless everything is selected. An action, an edit, a tap on the field, a
@@ -126,7 +130,11 @@ pub struct TextField {
 ///   and it hides while a handle is dragged.
 /// - **Caret:** 2 dp in `Primary`, shown only while focused with no selection; the selection
 ///   shows only while focused too. It blinks 500 ms
-///   on and 500 ms off on a timer (no frames in between), and goes solid on every change.
+///   on and 500 ms off on a timer (no frames in between), and goes solid on every change. With
+///   no caret no timer runs. In a window that is not the active one
+///   ([`Env::window_active`](framebind_core::Env::window_active)) or has not the keyboard
+///   ([`Env::window_focused`](framebind_core::Env::window_focused)) the caret is hidden, the border
+///   is the resting one, and the selection stays.
 /// - **One line:** the text never wraps. It scrolls sideways under the clip to keep the caret
 ///   8 dp inside the text area, and a line break that arrives (a paste, a keyboard commit)
 ///   becomes a space: one for each `\r\n`, `\r` or `\n`, with the selection and the
@@ -143,6 +151,27 @@ pub struct TextField {
 ///   finger to place the caret: it focuses the field with the caret at the end of the text,
 ///   or, on the field that has the focus, asks for the keyboard and leaves the caret where it
 ///   is (the reader may have moved it by character).
+///
+/// ```
+/// use framebind_core::{EditBuffer, EnterAction, InputKind, View, signal};
+/// use framebind_widgets::{labelled, text_field};
+///
+/// fn app() -> impl View {
+///     let email = signal(EditBuffer::new(""));
+///     let sent = signal(false);
+///     labelled(
+///         "Email",
+///         text_field(email)
+///             .kind(InputKind::Email)
+///             .error(move || {
+///                 let missing = sent.get() && email.with(|e| e.text().is_empty());
+///                 missing.then(|| "Type your email address".to_owned())
+///             })
+///             .on_enter(EnterAction::Send, move || sent.set(true)),
+///     )
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn text_field(buffer: Signal<EditBuffer>) -> TextField {
     TextField {
         buffer,
@@ -191,6 +220,21 @@ pub fn text_field(buffer: Signal<EditBuffer>) -> TextField {
 /// accessibility services the eye is a toggle button named "Show password" (or the
 /// [`TextField::reveal_label`]), on while the secret shows; a masked secret is read as bullets
 /// only.
+///
+/// ```
+/// use framebind_core::{AutofillHint, EditBuffer, View, signal};
+/// use framebind_widgets::{labelled, secret_field};
+///
+/// fn app() -> impl View {
+///     // A buffer that wipes itself, and never shows its text in `Debug`.
+///     let password = signal(EditBuffer::new_secret());
+///     labelled(
+///         "Password",
+///         secret_field(password).autofill(AutofillHint::Password),
+///     )
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn secret_field(buffer: Signal<EditBuffer>) -> TextField {
     TextField {
         secret: true,
@@ -284,7 +328,7 @@ struct Parts {
     font_scale: Signal<f32>,
     /// A secret shows (the eye was tapped).
     revealed: Signal<bool>,
-    /// The caret's blink is in its "on" half.
+    /// The caret's blink is in its "on" half; false while a window without the keyboard hides it.
     blink_on: Signal<bool>,
     /// The text's scroll inside the viewport, in dp: sideways in one line, down in several.
     scroll: Signal<f32>,
@@ -422,6 +466,7 @@ fn attach_controls(
         read_only: p.read_only,
         secret_copies: cx.env().secret_copies,
         has_caret_handle: cx.env().caret_handle,
+        touch_input: cx.env().touch_input,
         copy_allowed: p.copy_allowed,
     };
     children.extend(menu::build(cx, field, controls));
@@ -466,7 +511,7 @@ impl View for TextField {
         // reaches none of them.
         let error = error.map(memo);
 
-        let placeholder = placeholder.map(TextValue::reader);
+        let placeholder = placeholder.map(TextValue::into_reader);
         let name = match &slots {
             Some(slots) => slots.name_or(placeholder.clone()),
             None => placeholder.clone(),

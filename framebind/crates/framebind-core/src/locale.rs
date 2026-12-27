@@ -40,6 +40,15 @@ impl Locale {
     /// `tag` as a locale, or `None` when it is not 1 to [`MAX_LOCALE_TAG_BYTES`] bytes of ASCII
     /// letters, digits and hyphens whose subtags each hold 1 to 8 characters (so no leading,
     /// trailing or doubled hyphen).
+    ///
+    /// ```
+    /// use framebind_core::Locale;
+    ///
+    /// let brazil = Locale::parse("pt-BR");
+    /// assert_eq!(brazil.as_ref().map(Locale::language), Some("pt"));
+    /// assert_eq!(brazil.as_ref().and_then(Locale::region), Some("BR"));
+    /// assert_eq!(Locale::parse("not a tag"), None);
+    /// ```
     pub fn parse(tag: &str) -> Option<Locale> {
         let well_formed = !tag.is_empty()
             && tag.len() <= MAX_LOCALE_TAG_BYTES

@@ -670,6 +670,7 @@ pub trait RenderBackend: Backend + Send {
     /// A line of the lab's replay numbers that is due, once, for the render thread to log (the
     /// default is none). The text holds fixed keys and numbers only (rule 7). Called once for
     /// each wake of the render thread, so with replay off it costs one call that returns.
+    #[cfg(any(test, feature = "lab"))]
     fn take_replay_line(&mut self) -> Option<String> {
         None
     }
@@ -681,6 +682,7 @@ pub trait RenderBackend: Backend + Send {
     /// most two, in one string separated by `\n`, which logcat prints as two lines. The text holds
     /// fixed keys and numbers only, never a pixel, a hash or a position (rule 7). Called once for
     /// each wake of the render thread, so with the check off it costs one call that returns.
+    #[cfg(any(test, feature = "lab"))]
     fn take_identity_line(&mut self) -> Option<String> {
         None
     }
@@ -689,6 +691,7 @@ pub trait RenderBackend: Backend + Send {
     /// default is none). The text holds fixed keys and numbers only, never a pixel (rule 7).
     /// Called once for each wake of the render thread, so with the check off it costs one call
     /// that returns.
+    #[cfg(any(test, feature = "lab"))]
     fn take_retention_line(&mut self) -> Option<String> {
         None
     }

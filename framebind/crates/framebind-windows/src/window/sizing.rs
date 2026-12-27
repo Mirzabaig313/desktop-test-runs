@@ -5,7 +5,7 @@ use framebind_host::host::viewport::{Viewport, viewport_from_window};
 
 use crate::messages::window::scale_of_dpi;
 
-/// The size a window opens at (desktop spec §12), in dp: the drawing area, without the frame.
+/// The size a window opens at, in dp: the drawing area, without the frame.
 const DEFAULT_WIDTH_DP: f32 = 1024.0;
 const DEFAULT_HEIGHT_DP: f32 = 720.0;
 

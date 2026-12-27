@@ -7,7 +7,8 @@
 //! ([`BlockingChannel`]). The other end is a [`NativeSide`]: the Android host forwards to
 //! Kotlin, and tests use [`testing::TestNative`]. A plugin's platform half may also be written
 //! in Rust ([`PlatformHalf`]), which a host runs on threads of its own. A plugin whose
-//! capability needs a runtime permission reports its state as a [`PermissionState`].
+//! capability needs a runtime permission reports its state as a [`PermissionState`]. A plugin that
+//! hands text to the system checks it with [`check_outside_text`] and takes a [`LockScreen`].
 //!
 //! A payload is never logged: `Debug` shows the channel, the method and the length only. On a
 //! sensitive channel every buffer the channel held is wiped once it is delivered or dropped.
@@ -20,6 +21,7 @@ mod bridge;
 mod channel;
 pub mod codec;
 mod half;
+mod outside_text;
 mod payload;
 mod permission;
 pub mod testing;
@@ -36,6 +38,7 @@ pub use half::{
     HALF_FAILED_CODE, HalfAnswer, HalfCall, HalfEmitter, HalfEvents, HalfReply, MAX_HALF_THREADS,
     PlatformHalf,
 };
+pub use outside_text::{LockScreen, OutsideTextError, check_outside_text, shows_something};
 pub use payload::Payload;
 pub use permission::PermissionState;
 pub use testing::TestNative;

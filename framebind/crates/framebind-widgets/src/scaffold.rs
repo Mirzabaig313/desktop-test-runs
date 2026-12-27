@@ -8,6 +8,7 @@ use crate::snackbar::snackbar_host;
 use crate::theme::SPACE;
 
 /// A screen's frame: see [`scaffold`].
+#[must_use]
 pub struct Scaffold {
     body: Flex,
     bar: Option<Box<dyn View>>,

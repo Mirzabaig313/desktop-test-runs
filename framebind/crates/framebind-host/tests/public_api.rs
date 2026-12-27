@@ -12,8 +12,10 @@ mod surface;
     reason = "a compile-time check that each public path still exists"
 )]
 mod paths {
+    #[cfg(feature = "lab")]
+    use framebind_host::LabScreen;
     use framebind_host::app_config::WindowIdentity;
-    use framebind_host::{AppConfig, LabScreen, ZeroOnFree, ZeroOnFreeChoice};
+    use framebind_host::{AppConfig, ZeroOnFree, ZeroOnFreeChoice};
 }
 
 #[test]

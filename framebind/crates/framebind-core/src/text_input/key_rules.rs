@@ -2,7 +2,7 @@
 
 /// The keys of a focused field that only some platforms have. The host says which its platform
 /// has, once at start, with [`App::set_field_key_rules`](crate::App::set_field_key_rules).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct FieldKeyRules {
     /// Shift+Insert pastes, Ctrl+Insert copies and Shift+Delete cuts, as Ctrl+V, Ctrl+C and Ctrl+X

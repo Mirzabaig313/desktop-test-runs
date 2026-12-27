@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 //! The HTTPS plugin: an app sends a request from a worker thread with a cancel token and gets
 //! back a status, the response headers it asked for and a body, over the platform's own HTTPS
 //! stack. This is the Rust half of the plugin; a platform half (on Android the Kotlin class
@@ -13,8 +14,8 @@
 //! A [`Request`] carries a [`Method`], a full `https://` URL, headers, the response headers to
 //! keep, an optional body and an optional deadline. Before any I/O it passes strict checks
 //! against the configuration: the URL's form, its host and port against the allowed list, its
-//! path (with no `.` or `..` segment, see [`RequestFault::Path`]), the headers, the kept names,
-//! the body and the deadline; a refused request is a [`RequestFault`] and nothing of it is
+//! path (with no `.` or `..` segment, see [`RequestError::Path`]), the headers, the kept names,
+//! the body and the deadline; a refused request is a [`RequestError`] and nothing of it is
 //! encoded.
 //!
 //! A [`Response`] carries any status, the kept headers and the body. The platform half's reply
@@ -91,7 +92,7 @@ mod response;
 mod wire;
 
 pub use config::HttpsConfig;
-pub use error::{ConfigError, HttpsError, RequestFault};
+pub use error::{ConfigError, HttpsError, RequestError};
 pub use image::image_loader;
 pub use limits::{
     DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_DEADLINE_MS, MAX_ALLOWED_HOSTS, MAX_BODY_BYTES,

@@ -1,6 +1,6 @@
 //! The heap operations of shaping alone: paragraphs laid out on a `TestApp` but never drawn,
 //! so no glyph is rasterised. The cold count is the first layout with a font, the warm one a
-//! later layout of new text. The font-crate move re-records both (spec §5.1, point 2), and a
+//! later layout of new text. A change of the shaping crate re-records both, and a
 //! moved pin elsewhere is checked against them. The counting allocator is this binary's global
 //! allocator, so it is its own test binary.
 
@@ -11,7 +11,7 @@ use framebind_core::{
     BuildCx, Dimension, LayoutStyle, Offsets, Position, Rgba, Signal, TextPainter, TextStyle,
     Visual, signal,
 };
-use framebind_test::heap::{CountingAllocator, count};
+use framebind_test::heap::{CountingAllocator, MUTEX_BOX_OPS, count};
 use framebind_test::{FRAME_NS, TestApp, TestAppConfig};
 use framebind_text::Font;
 
@@ -50,8 +50,9 @@ const WARM: [&str; 3] = [
 /// and a buffer per run). 319 before each run's glyphs went straight into the paragraph's list,
 /// with no list of the run's own: 2 fewer for each of the 19 runs. 281 before the runtime kept
 /// its lists' room (2026-12-17), when the reruns of the text's bindings allocated, and 261
-/// before a set reused its signal's box (2026-12-18).
-const COLD_OPS: u64 = 255;
+/// before a set reused its signal's box (2026-12-18). The one lock the frame takes for the first
+/// time is the shape plans', so it is 255 on Apple systems and 254 on the others.
+const COLD_OPS: u64 = 254 + MUTEX_BOX_OPS;
 
 /// The heap operations of each frame that lays out one new paragraph after that, by `WARM`'s
 /// order: Latin, Japanese, mixed Latin and Cyrillic, in 1, 13 (Han, Hiragana and Katakana) and

@@ -88,6 +88,7 @@ struct Window {
 }
 
 /// A section of a grouped list: see [`list_section`].
+#[must_use]
 pub struct ListSection {
     label: Reader<String>,
     count: Option<Reader<String>>,
@@ -106,9 +107,25 @@ pub struct ListSection {
 ///
 /// To accessibility services it is a list named by the label with as many items as it has rows;
 /// the visible label and count are not read again.
+///
+/// ```
+/// use framebind_core::View;
+/// use framebind_widgets::{list_row, list_section};
+///
+/// fn app() -> impl View {
+///     list_section(
+///         "Account",
+///         (
+///             list_row("Name").value("Ada"),
+///             list_row("Devices").subtitle("2 signed in").chevron().on_tap(|| {}),
+///         ),
+///     )
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn list_section(label: impl Into<TextValue>, rows: impl Children + 'static) -> ListSection {
     ListSection {
-        label: label.into().reader(),
+        label: label.into().into_reader(),
         count: None,
         rows: Box::new(move |cx| rows.build_all(cx)),
     }
@@ -117,7 +134,7 @@ pub fn list_section(label: impl Into<TextValue>, rows: impl Children + 'static) 
 impl ListSection {
     /// A count at the end of the label's line, in the muted text colour ("9").
     pub fn count(mut self, count: impl Into<TextValue>) -> Self {
-        self.count = Some(count.into().reader());
+        self.count = Some(count.into().into_reader());
         self
     }
 }
@@ -283,6 +300,7 @@ fn text_start(list: &crate::ListStyle, leading: LeadingKind) -> f32 {
 }
 
 /// A row: see [`list_row`].
+#[must_use]
 pub struct ListRow {
     title: Reader<String>,
     subtitle: Option<Reader<String>>,
@@ -315,7 +333,7 @@ pub struct ListRow {
 /// action.
 pub fn list_row(title: impl Into<TextValue>) -> ListRow {
     ListRow {
-        title: title.into().reader(),
+        title: title.into().into_reader(),
         subtitle: None,
         value: None,
         chevron: false,
@@ -332,13 +350,13 @@ pub fn list_row(title: impl Into<TextValue>) -> ListRow {
 impl ListRow {
     /// A second line under the title, in the muted caption type.
     pub fn subtitle(mut self, subtitle: impl Into<TextValue>) -> Self {
-        self.subtitle = Some(subtitle.into().reader());
+        self.subtitle = Some(subtitle.into().into_reader());
         self
     }
 
     /// A value at the end, before the chevron: a count, a time. Caption type, muted.
     pub fn value(mut self, value: impl Into<TextValue>) -> Self {
-        self.value = Some(value.into().reader());
+        self.value = Some(value.into().into_reader());
         self
     }
 
@@ -400,7 +418,7 @@ impl ListRow {
     /// is shorter than what it says ("top" for "S2 Card feed: top"). The row keeps its role, its
     /// position and the set size.
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
-        self.label = Some(label.into().reader());
+        self.label = Some(label.into().into_reader());
         self
     }
 
@@ -526,7 +544,8 @@ impl View for ListRow {
             let on = shared.clone();
             parts.push(trailing_icon(cx, &shared, icons::CHECK, move |s| {
                 if on.is_selected() {
-                    s.source.get().colors.primary
+                    let theme = s.source.get();
+                    theme.colors.get(theme.controls.tinted_ink)
                 } else {
                     Rgba(0, 0, 0, 0)
                 }

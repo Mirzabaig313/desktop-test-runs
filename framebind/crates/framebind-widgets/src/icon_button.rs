@@ -19,6 +19,7 @@ use crate::overlay_warnings::held_by_dialog;
 use crate::theme::{RADIUS, TypeRole};
 
 /// An icon button: see [`icon_button`].
+#[must_use]
 pub struct IconButton {
     icon: IconData,
     label: Rc<dyn Fn() -> String>,
@@ -39,10 +40,24 @@ pub struct IconButton {
 /// It has no text, so `label` names it: to accessibility services it is a button named by the
 /// label, and it is disabled while it has no [`IconButton::on_tap`] or its
 /// [`enabled`](IconButton::enabled) value is false.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::{icon_button, icons};
+///
+/// /// The label is what a screen reader says.
+/// fn app() -> impl View {
+///     let starred = signal(false);
+///     icon_button(icons::STAR, "Star")
+///         .toggled(move || starred.get())
+///         .on_tap(move || starred.update(|on| *on = !*on))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn icon_button(icon: IconData, label: impl Into<TextValue>) -> IconButton {
     IconButton {
         icon,
-        label: label.into().reader(),
+        label: label.into().into_reader(),
         variant: ButtonVariant::Plain,
         on_tap: None,
         enabled: None,
@@ -123,13 +138,14 @@ impl View for IconButton {
         let usable = move || has_tap && enabled.is_none_or(EnabledValue::get);
         let root = cx.element();
         let glyph = cx.icon(icon, ICON_SIZE, move || {
-            let colors = source.get().colors;
+            let theme = source.get();
+            let colors = theme.colors;
             if of_window {
                 colors.icon
             } else if floating {
                 colors.on_surface
             } else {
-                variant.label_color(&colors)
+                variant.label_color(&theme)
             }
         });
         if of_window {

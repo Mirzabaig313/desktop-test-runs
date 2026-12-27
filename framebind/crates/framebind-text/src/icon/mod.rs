@@ -76,7 +76,7 @@ impl IconData {
 /// Why an icon was not drawn. The painter returns each problem once per icon, whatever the
 /// size, until its glyphs are cleared (see
 /// [`TextPainter::draw_icon`](crate::TextPainter::draw_icon)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum IconProblem {
     /// Its mask would be larger than a quarter of the atlas's largest side.

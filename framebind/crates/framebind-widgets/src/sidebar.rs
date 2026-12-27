@@ -248,6 +248,24 @@ pub struct Sidebar {
 /// again. Over the content the pane itself is a modal group named `title`, and the list in it has no
 /// name of its own, so the title is still read once. The content follows it. Give the sidebar the window's whole height, inside the safe
 /// area.
+///
+/// ```
+/// use framebind_core::{BuildCx, ElementId, View, signal};
+/// use framebind_widgets::{SidebarPane, icons, sidebar, text};
+///
+/// fn app() -> impl View {
+///     |cx: &mut BuildCx| -> ElementId {
+///         let wanted = signal(true);
+///         let selected = signal(0_usize);
+///         let pane = SidebarPane::new(cx, wanted);
+///         sidebar("Notes", selected, pane, "Hide the sidebar", text("The chosen folder"))
+///             .row("All notes", |r| r.icon(icons::FILE_TEXT))
+///             .row("Archive", |r| r.icon(icons::FOLDER))
+///             .build(cx)
+///     }
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn sidebar(
     title: impl Into<TextValue>,
     selected: Signal<usize>,
@@ -256,7 +274,7 @@ pub fn sidebar(
     content: impl View + 'static,
 ) -> Sidebar {
     Sidebar {
-        title: title.into().reader(),
+        title: title.into().into_reader(),
         selected,
         content: Box::new(content),
         rows: Vec::new(),
@@ -276,7 +294,7 @@ impl Sidebar {
     ) -> Self {
         let SidebarRow { icon } = row(SidebarRow { icon: None });
         self.rows.push(Row {
-            label: label.into().reader(),
+            label: label.into().into_reader(),
             icon,
         });
         self
@@ -728,9 +746,12 @@ fn row_visual(theme: &Theme, state: RowState, pressed: bool, hover: Hover) -> Vi
 
 /// A row's focus ring: the look's, in the colour the style gives it on the pane, and on the selected
 /// row in the colour of its label, since the row's fill may be the accent that the ring is drawn in.
+/// A look that draws no ring now ([`ColorRole::Focus`] see-through) gets none here either.
 fn row_ring(theme: &Theme, chosen: bool) -> Visual {
     let style = theme.controls.sidebar;
-    let role = if chosen {
+    let role = if theme.colors.focus.3 == 0 {
+        ColorRole::Focus
+    } else if chosen {
         ColorRole::OnSidebarSelected
     } else {
         style.focus_role

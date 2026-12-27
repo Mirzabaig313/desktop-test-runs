@@ -556,6 +556,7 @@ fn pictured_scene() -> Scene {
             texture: TextureSlot::new(slot),
             generation: 1,
             opaque: false,
+            secret: false,
         });
     }
     scene
@@ -665,4 +666,15 @@ fn steady_frames_in(form: PictureForm) {
         4,
         "{form:?}: the first frame's creates and copies only"
     );
+}
+
+/// A frame still in flight samples a released photo, on the screen or under glass, in the fragment stage.
+/// No other test fails without this wait, and the validation layer is silent.
+#[test]
+fn the_clear_of_a_released_picture_waits_for_its_readers() {
+    let [reads, clear] = super::gpu::clear_scopes();
+    let sampled = vk::PipelineStageFlags::FRAGMENT_SHADER;
+    assert_eq!(reads, (sampled, vk::AccessFlags::empty()));
+    let written = vk::AccessFlags::TRANSFER_WRITE;
+    assert_eq!(clear, (vk::PipelineStageFlags::TRANSFER, written));
 }

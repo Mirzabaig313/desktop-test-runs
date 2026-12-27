@@ -14,6 +14,7 @@ struct Seen {
     reduce_transparency: Signal<bool>,
     increase_contrast: Signal<bool>,
     window_active: Signal<bool>,
+    window_focused: Signal<bool>,
 }
 
 /// A host whose root keeps the signals of `Env` that the settings write.
@@ -29,6 +30,7 @@ fn settings_host() -> (TestHost, Seen) {
                 reduce_transparency: env.reduce_transparency,
                 increase_contrast: env.increase_contrast,
                 window_active: env.window_active,
+                window_focused: env.window_focused,
             }));
             cx.element()
         }
@@ -94,6 +96,22 @@ fn window_active_reaches_env_once() {
     assert!(!host.core.window_active(false), "the same again");
     assert!(host.core.window_active(true));
     assert!(read(&mut host, seen.window_active));
+}
+
+#[test]
+fn window_focused_reaches_env_once_and_alone() {
+    let (mut host, seen) = settings_host();
+    assert!(read(&mut host, seen.window_focused), "true at the start");
+    assert!(!host.core.window_focused(true), "the start value");
+    assert!(host.core.window_focused(false), "a change wants a frame");
+    assert!(!read(&mut host, seen.window_focused));
+    assert!(
+        read(&mut host, seen.window_active),
+        "a window behind a sheet is still the active one"
+    );
+    assert!(!host.core.window_focused(false), "the same again");
+    assert!(host.core.window_focused(true));
+    assert!(read(&mut host, seen.window_focused));
 }
 
 const ACTIVE_PAGE: Rgba = Rgba(10, 200, 10, 255);
@@ -234,7 +252,7 @@ const DENSITY_LOOK: Look = DEFAULT_LOOK.with_adjust(density_page);
 
 fn density_look_page(dark: bool, density: Density) -> Rgba {
     DENSITY_LOOK
-        .theme(LookInput::new(dark, density, false, false, false))
+        .theme(LookInput::new(dark, density))
         .colors
         .background
 }

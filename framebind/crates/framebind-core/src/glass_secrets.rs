@@ -6,6 +6,11 @@
 //! and a glass surface whose reach meets one draws its solid fallback. Only what is painted
 //! before the surface counts: what is painted after it, a password field on a glass sheet, lies on
 //! the glass and is in no backdrop of it.
+//!
+//! A picture is told to the renderer as well ([`Picture::secret`](framebind_render::scene::Picture::secret)):
+//! its glass plan turns a surface that would show one solid, also when this walk does not. Neither knows of a
+//! picture that is not marked. A picture on a canvas that is a secret only through its sensitive text is not
+//! marked for the renderer: this walk alone, with its box of the whole canvas, holds it and the text.
 
 use framebind_render::geometry::Rect;
 
@@ -97,9 +102,19 @@ impl SecretRects {
             self.warned = true;
             warn(WARN_GLASS_SECRETS, 1);
         }
+        #[cfg(test)]
+        if BLIND.get() {
+            return false;
+        }
         let reach = PixelEdges::around(reach);
         self.full || self.rects[..self.len].iter().any(|r| r.meets(reach))
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The walk marks no surface on this thread, so a test sees what the renderer does by itself.
+    pub(crate) static BLIND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl BuildCx<'_> {

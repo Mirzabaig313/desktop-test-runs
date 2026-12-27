@@ -10,6 +10,16 @@ use framebind_test::plugin::{self, sent_calls};
 
 use crate::{CHANNEL, FilePicker, PickError, PickOptions, PickedFile, wire};
 
+/// Fails to compile when one of these stops being `Send` and `Sync`: an app picks from a thread of
+/// its own, and the public API's record does not show it.
+const _: () = {
+    const fn crosses_threads<T: Send + Sync>() {}
+    crosses_threads::<FilePicker>();
+    crosses_threads::<PickOptions>();
+    crosses_threads::<PickedFile>();
+    crosses_threads::<PickError>();
+};
+
 mod channel;
 mod decode;
 mod logging;

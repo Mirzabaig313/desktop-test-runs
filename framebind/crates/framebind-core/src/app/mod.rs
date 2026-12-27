@@ -1,10 +1,12 @@
 //! The app: owns the runtime, the element tree and the text painter, and turns platform input
 //! into frames.
 
+mod a11y_mask;
 mod adjust;
 mod autofill;
 mod claimed_keys;
 mod clipboard;
+mod debug;
 mod env_and_root;
 mod filter;
 mod handlers;
@@ -25,6 +27,7 @@ mod secret;
 mod shortcut;
 #[cfg(test)]
 mod test_access;
+mod window_requests;
 mod wipe;
 
 use std::cell::{Cell, RefCell};
@@ -49,7 +52,7 @@ use crate::fling::{HostFlings, host_flings};
 use crate::focus_handle::{self, Applied, MAX_FOCUS_TRIES, Synced};
 use crate::gesture::{Action, Arena, Axis, PanEvent, TimerKind, participants};
 use crate::host_values::HostValues;
-use crate::input::{BackEvent, PointerEvent, PointerPhase, SLOP_DP};
+use crate::input::{BackEvent, PointerEvent, PointerKind, PointerPhase, SLOP_DP};
 use crate::paint::{self, Hit, Lift, Placement};
 use crate::plugin::{PluginUi, plugin_ui};
 use crate::reactive::{Runtime, Scope, Signal, effect, extension, untrack};
@@ -239,6 +242,8 @@ pub struct App {
     /// Each text input's value and runs from the last tree, reused while unchanged (see
     /// [`FieldText::of`]); entries for inputs the last tree did not have are dropped.
     a11y_cache: RefCell<FxHashMap<ElementId, CachedText>>,
+    /// Revealed secrets are masked in the tree too (see [`App::mask_revealed_secrets`]).
+    a11y_mask_revealed: bool,
     /// A clone of the runtime's "reveal again" request (see [`reveal_focus_again`]).
     reveal_again: Rc<RevealAgain>,
     /// A clone of the runtime's [announcements](crate::announce) waiting for the next tree.
@@ -483,6 +488,7 @@ impl App {
             toolkit_name: accessibility::DEFAULT_TOOLKIT,
             a11y_texts: FxHashMap::default(),
             a11y_cache: RefCell::default(),
+            a11y_mask_revealed: false,
             reveal_again,
             announcer,
             warnings,
@@ -764,6 +770,7 @@ impl App {
         {
             return (Vec::new(), None, None);
         }
+        self.note_input(e.kind != PointerKind::Mouse);
         let (mut targets, pressed): (Vec<ElementId>, Option<ElementId>) = {
             let tree = self.tree.borrow();
             let s = tree.scale;
@@ -1200,7 +1207,7 @@ impl App {
         let mut tree = self.tree.borrow_mut();
         // Known before the paint: the scene drops backgrounds in it with nothing under them.
         let clear = paint::clear_color(&tree, default_clear(dark));
-        // As the M0 host does: a repack during the paint moves glyphs the scene already holds,
+        // A repack during the paint moves glyphs the scene already holds,
         // so paint once more (every glyph the frame's budget had room for is in the atlas by then).
         let text_is_new = std::mem::take(&mut tree.text_renewed);
         self.text
@@ -1370,7 +1377,7 @@ impl App {
         let mut kept = FxHashMap::with_capacity_and_hasher(inputs.len(), FxBuildHasher::default());
         for (id, input) in inputs {
             let config = self.rt.enter(|| untrack(|| (input.config)()));
-            let (kind, read_only) = (config.kind, config.read_only);
+            let (kind, read_only) = (self.a11y_kind(config.kind), config.read_only);
             let editor = input.editable.id();
             let editor_hit = painted.get(&editor).copied();
             let buffer = input.buffer;
@@ -2153,11 +2160,11 @@ impl App {
                 self.keyboard_insert(id, input, text, cursor, true)
             }
             ImeEdit::ComposeRegion { start, end } => {
-                self.keyboard_edit(input, |b| b.set_composing_region(start, end));
+                self.keyboard_edit(input, |b| b.set_composing_region_utf16(start, end));
             }
             ImeEdit::FinishComposing => self.keyboard_edit(input, EditBuffer::finish_composing),
             ImeEdit::DeleteSurrounding { before, after } => {
-                self.keyboard_edit(input, |b| b.delete_surrounding(before, after));
+                self.keyboard_edit(input, |b| b.delete_surrounding_utf16(before, after));
             }
             ImeEdit::DeleteSurroundingCodePoints { before, after } => {
                 self.keyboard_edit(input, |b| b.delete_surrounding_code_points(before, after));
@@ -2396,6 +2403,11 @@ impl App {
     /// an effect the flush ran.
     pub fn key_event(&mut self, e: KeyEvent) -> bool {
         self.pending_step.set(None);
+        if !e.soft {
+            // No flush here: one before the key would start a field's input early. A key that
+            // is taken flushes.
+            self.note_input(false);
+        }
         let mut routed = self.route_key(e);
         if routed == Routed::Unhandled {
             routed = self.shortcut_key(e);
@@ -2410,7 +2422,7 @@ impl App {
     fn route_key(&self, e: KeyEvent) -> Routed {
         let KeyEvent {
             key,
-            mods,
+            modifiers: mods,
             repeat,
             soft,
             code: _,
@@ -2478,7 +2490,7 @@ impl App {
     fn field_key(&self, id: ElementId, input: &TextInputSlot, e: KeyEvent) -> Routed {
         let config = self.rt.enter(|| untrack(|| (input.config)()));
         let multiline = config.kind == InputKind::Multiline;
-        let Some(command) = key_command(e.key, e.mods, multiline, self.field_key_rules) else {
+        let Some(command) = key_command(e.key, e.modifiers, multiline, self.field_key_rules) else {
             return Routed::Unhandled;
         };
         // Typing and deleting are what a read-only field refuses; its moves, Copy, Select all
@@ -2515,7 +2527,7 @@ impl App {
         }
         if let KeyCommand::Line(lines, false) = command
             && !e.soft
-            && e.mods == Modifiers::default()
+            && e.modifiers == Modifiers::default()
             && self.leaves_field(input, multiline, lines > 0)
             && (self.arrow_taken(if lines > 0 { Key::Down } else { Key::Up })
                 || self.move_focus(Move {

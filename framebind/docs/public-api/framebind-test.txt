@@ -73,10 +73,12 @@ free_spy::FreeSpy: #[derive(Debug)] pub struct FreeSpy
 free_spy::FreeSpy: unsafe impl GlobalAlloc for FreeSpy
 free_spy::boxed_secret_frees: pub fn boxed_secret_frees() -> u32
 free_spy::watch: pub fn watch<R>(marker: &'static str, f: impl FnOnce() -> R) -> (R, u32)
+free_spy::watch_every_thread: pub fn watch_every_thread<R>(marker: &'static str, f: impl FnOnce() -> R) -> (R, u32)
 heap: pub mod heap
 heap::CountingAllocator: impl std::fmt::Debug for CountingAllocator
 heap::CountingAllocator: pub struct CountingAllocator
 heap::CountingAllocator: unsafe impl GlobalAlloc for CountingAllocator
+heap::MUTEX_BOX_OPS: pub const MUTEX_BOX_OPS: u64
 heap::count: pub fn count<R>(f: impl FnOnce() -> R) -> (R, u64)
 heap::is_installed: pub fn is_installed() -> bool
 images: pub mod images
@@ -147,8 +149,8 @@ wire_vectors::Vector.hex: pub hex: &'a str
 wire_vectors::Vector.line: pub line: &'a str
 wire_vectors::Vector.name: pub name: &'a str
 wire_vectors::Vector.reason: pub reason: &'a str
-wire_vectors::Vector: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub struct Vector<'a>
-wire_vectors::VectorError: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum VectorError
+wire_vectors::Vector: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] pub struct Vector<'a>
+wire_vectors::VectorError: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum VectorError
 wire_vectors::VectorError: impl fmt::Display for VectorError
 wire_vectors::VectorError: impl std::error::Error for VectorError
 wire_vectors::VectorError::BadLine: BadLine { line: usize }

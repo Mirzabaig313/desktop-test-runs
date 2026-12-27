@@ -5,7 +5,7 @@
 //! `identity=self`, the harness's own check: if two draws with one set differ, the readback
 //! itself adds a difference. The check logs numbers only: how many pixels differ, by how much at
 //! most, over how many, and whether that passes (`identity::identity_line`). It never logs a
-//! pixel, a hash or a position (design 10.4, rule 7).
+//! pixel, a hash or a position (rule 7).
 //!
 //! With the opaque path on, a runs frame draws its interiors flat in both sets, so the check
 //! compares the sets on the strips and the other primitives; a strip's clip has integer edges, so

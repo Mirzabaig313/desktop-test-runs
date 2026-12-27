@@ -1,5 +1,5 @@
 //! The scroll view: a clipping viewport over one content box that drags, flings and bounces
-//! at its edges (spec §5: platform-like fling and overscroll).
+//! at its edges, with the platform's fling and overscroll.
 //!
 //! The offset is a paint translation of the content ([`BuildCx::bind_transform`]), so
 //! scrolling repaints but never lays out again. Time comes only from the pointer events, the
@@ -55,6 +55,7 @@ type BuildSemantics = Box<dyn Fn() -> Semantics>;
 pub(crate) type RowCall = Box<dyn Fn(usize) -> Option<f32>>;
 
 /// A scroll view: see [`scroll_view`].
+#[must_use]
 pub struct ScrollView {
     horizontal: bool,
     size: Size,
@@ -139,6 +140,17 @@ pub struct ScrollView {
 ///   ([`BuildCx::bind_scroll_position`]) and pages ([`BuildCx::on_scroll_page`]): a page jumps one
 ///   viewport less 48 dp (at most half a viewport is kept, in a short one), clamped to the
 ///   range, and stops any motion. A page towards an end it is at does nothing.
+///
+/// ```
+/// use framebind_core::View;
+/// use framebind_widgets::{scroll_view, text};
+///
+/// fn app() -> impl View {
+///     let lines: Vec<_> = (1..=40).map(|n| text(format!("Line {n}"))).collect();
+///     scroll_view(lines)
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn scroll_view<C: Children + 'static>(content: C) -> ScrollView {
     ScrollView {
         horizontal: false,

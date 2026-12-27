@@ -29,7 +29,7 @@ pub(super) const GENERATIONS: u32 = ID_LIMIT >> SLOT_BITS;
 /// compile on a new axis and must handle it.
 ///
 /// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FlingAxis {
     /// Along x: a horizontal scroll view.
     Horizontal,
@@ -81,7 +81,7 @@ impl FlingId {
 /// Where a host-run fling is, as of a [`FlingSample`]. More states may come, so a `match` on
 /// it outside this crate needs a wildcard arm: a follower treats a state it does not know as
 /// [`FlingState::Dropped`] (it ends the motion where it shows).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum FlingState {
     /// Still moving: more reports follow.
@@ -150,7 +150,7 @@ impl FlingSample {
 ///
 /// Its fling's position comes from the host's clock, not only from frame and event times: a
 /// late frame shows where the platform's scroller is by then, as a platform list does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct HostFling {
     key: Key,
     _marker: PhantomData<*const ()>,

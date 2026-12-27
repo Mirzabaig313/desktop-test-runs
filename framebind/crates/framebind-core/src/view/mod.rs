@@ -3,13 +3,15 @@
 mod adjust;
 mod dispose_on_unwind;
 mod image;
+mod keyed_rows;
 mod keys;
 mod merge;
 mod provide;
 mod secondary_click;
+mod window_requests;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::hash::Hash;
 use std::rc::{Rc, Weak};
 
@@ -44,10 +46,11 @@ use crate::semantics::{A11yAction, ScrollStep, Semantics};
 use crate::style::{Transform, Visual};
 use crate::system_accent::SystemAccent;
 use crate::text_input::{Key, Modifiers};
+use crate::window_request::WindowFrame;
 use crate::window_size::WindowSize;
-use dispose_on_unwind::DisposeOnUnwind;
 pub use image::{Image, ImageFit, ImageState};
 pub(crate) use image::{ImageContent, fit_picture};
+use keyed_rows::KeyedRows;
 
 pub use provide::provide;
 
@@ -56,6 +59,24 @@ pub use provide::provide;
 ///
 /// A `Box<dyn View>` is a view too, for code that picks a view at run time (a navigator's
 /// screens).
+///
+/// ```
+/// use framebind_core::{BuildCx, Dimension, ElementId, LayoutStyle, Rgba, View, Visual};
+///
+/// /// A square of `side` dp in `color`.
+/// fn swatch(side: f32, color: Rgba) -> impl View {
+///     move |cx: &mut BuildCx| -> ElementId {
+///         let square = cx.element();
+///         cx.bind_layout(square, move || LayoutStyle {
+///             width: Dimension::Dp(side),
+///             height: Dimension::Dp(side),
+///             ..LayoutStyle::default()
+///         });
+///         cx.bind_visual(square, move || Visual::default().background(color));
+///         square
+///     }
+/// }
+/// ```
 pub trait View: BoxedView {
     /// Builds this part of the tree and returns its root element. Runs once: what changes
     /// later goes through the bindings it sets up.
@@ -210,12 +231,26 @@ pub struct Env {
     /// [`App::set_increase_contrast`](crate::App::set_increase_contrast).
     pub increase_contrast: Signal<bool>,
     /// Whether the app's window is the one the user works in, true at start. False while another
-    /// window has the keyboard on a desktop system that draws its inactive windows apart from the
-    /// active one; a look that follows such a system then draws its glass without the lens and the
-    /// light. It says nothing of the app's lifecycle ([`Env::lifecycle`]): an inactive window is
+    /// window or another app is in front, on a desktop system that draws its inactive windows apart
+    /// from the active one; a look that follows such a system then draws its glass without the lens
+    /// and the light. A sheet or a panel over the window leaves it true
+    /// ([`Env::window_focused`]). It says nothing of the app's lifecycle ([`Env::lifecycle`]): an inactive window is
     /// shown, and its app may be the active one. A host whose system draws no such difference never
     /// sets it. Set with [`App::set_window_active`](crate::App::set_window_active).
     pub window_active: Signal<bool>,
+    /// The app's window as a desktop host that leaves its frame to the app tells it:
+    /// [`WindowFrame::default`] at start, where the app draws no frame, and never changed by a
+    /// phone host. A header bar shows while [`WindowFrame::app_draws_frame`] is true and fills the
+    /// top of [`Env::safe_area`]. Set with [`App::set_window_frame`](crate::App::set_window_frame).
+    pub window_frame: Signal<WindowFrame>,
+    /// Whether the app's window has the keyboard, true at start: on a Mac, whether it is the key
+    /// window. A window can lose it and stay [active](Env::window_active), behind a sheet or a panel
+    /// (About). A look that follows such a system then draws its controls without the accent and
+    /// keeps its glass, and a text field hides its caret. A window that is not active has no keyboard
+    /// either, whatever this says, so a reader asks for both. A host whose system draws no such
+    /// difference never sets it. Set with
+    /// [`App::set_window_focused`](crate::App::set_window_focused).
+    pub window_focused: Signal<bool>,
     /// Whether the platform blurs what lies behind a surface on this device now, true at start. False
     /// where a host says that it does not; a look then draws opaque surfaces in place of its glass.
     /// No host of the framework sets it. The framework's glass blurs in the app's own frame and does
@@ -231,7 +266,7 @@ pub struct Env {
     pub secret_copies: Signal<bool>,
     /// Whether a text field shows a round handle under its caret after a tap, as Android does, true
     /// at start. The host of a platform that shows none for a plain caret (an iPhone, a Mac) sets it
-    /// false; the two handles of a selection show either way. Set with
+    /// false; the two handles of a finger's selection show either way. Set with
     /// [`App::set_caret_handle`](crate::App::set_caret_handle).
     pub caret_handle: Signal<bool>,
     /// How close together a look sets its controls, [`Density::Touch`] at start. Set with
@@ -326,6 +361,19 @@ pub struct Env {
     /// masks itself again when the press lands outside its field
     /// ([`BuildCx::within`] tells).
     pub press: Signal<Option<ElementId>>,
+    /// Whether the user last acted with a finger or a pen: true after a press of one, false after
+    /// a mouse's or a trackpad's press (its primary or its secondary button) and after a hardware
+    /// key. It is written before [`Env::press`] and before the handlers of the press or the key run
+    /// ([`BuildCx::on_down`]'s among them), only when it changes; what reads it runs with the app's
+    /// next flush, which a key that nothing takes does not make. A hover, a wheel, a soft keyboard's
+    /// key or edit and an accessibility action leave it as it is. At start and after each change of
+    /// [`Env::density`], until the next press or key, it is what the density says: true at
+    /// [`Density::Touch`].
+    ///
+    /// A widget reads it to show touch tools (a text field's selection handles) to a finger only. It
+    /// says nothing of the pointer that hovers now, which may be another. A trackpad on Android
+    /// counts as a finger, as the system reports it.
+    pub touch_input: Signal<bool>,
 }
 
 /// Creates elements in the current scope and binds their properties.
@@ -350,6 +398,13 @@ pub struct BuildCx<'a> {
     pub(crate) env: Env,
 }
 
+/// The name alone: it borrows the tree, which may be in use.
+impl fmt::Debug for BuildCx<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BuildCx").finish_non_exhaustive()
+    }
+}
+
 /// `f`, each call run in a fresh scope below the scope current now, disposed before the next
 /// call (see [`CallScopes`]): what a call creates lives until the next one instead of piling up
 /// for as long as the handler lives, and goes with that scope. Once the scope is disposed `f`
@@ -359,6 +414,49 @@ pub(crate) fn owned<A, R: Default>(
 ) -> impl FnMut(A) -> R + 'static {
     let mut calls = CallScopes::new();
     move |a| calls.run(|| f(a)).unwrap_or_default()
+}
+
+/// Writes what a layout binding gave. One function for every such binding, so that an app
+/// holds the write once.
+#[inline(never)]
+fn write_layout(tree: &Weak<RefCell<Tree>>, e: ElementId, style: LayoutStyle) {
+    if let Some(tree) = tree.upgrade() {
+        tree.borrow_mut().set_layout(e, style);
+    }
+}
+
+/// Writes what a visual binding gave. One function for every such binding, so that an app
+/// holds the write once.
+#[inline(never)]
+fn write_visual(tree: &Weak<RefCell<Tree>>, e: ElementId, visual: Visual) {
+    if let Some(tree) = tree.upgrade() {
+        tree.borrow_mut().set_visual(e, visual);
+    }
+}
+
+/// Writes what a transform binding gave. One function for every such binding, so that an app
+/// holds the write once.
+#[inline(never)]
+fn write_transform(tree: &Weak<RefCell<Tree>>, e: ElementId, transform: Transform) {
+    if let Some(tree) = tree.upgrade() {
+        tree.borrow_mut().set_transform(e, transform);
+    }
+}
+
+/// Writes what a semantics binding gave. One function for every such binding, so that an app
+/// holds the write once.
+#[inline(never)]
+fn write_semantics(tree: &Weak<RefCell<Tree>>, e: ElementId, semantics: Semantics) {
+    if let Some(tree) = tree.upgrade() {
+        tree.borrow_mut().set_semantics(e, semantics);
+    }
+}
+
+/// The tree while `e` is in it; `None` once the app or the element is gone.
+fn tree_holding(tree: &Weak<RefCell<Tree>>, e: ElementId) -> Option<Rc<RefCell<Tree>>> {
+    let tree = tree.upgrade()?;
+    let holds = tree.borrow().elements.contains(e);
+    holds.then_some(tree)
 }
 
 impl BuildCx<'_> {
@@ -390,15 +488,21 @@ impl BuildCx<'_> {
     /// Runs `f` (which creates a binding effect) in `e`'s scope. Nothing happens when `e` was
     /// removed.
     pub(crate) fn in_scope_of(&self, e: ElementId, f: impl FnOnce()) {
-        let scope = match self.tree.borrow().elements.get(e) {
-            Some(element) => element.scope,
-            None => return,
+        let Some(scope) = self.live_scope_of(e) else {
+            return;
         };
-        match scope {
-            Some(scope) if scope.is_alive() => scope.run(f),
-            Some(_) => {}
-            None => f(),
-        }
+        let _entered = scope.map(Scope::enter);
+        f();
+    }
+
+    /// `e`'s scope, itself `None` for an element built in no scope; `None` when `e` was removed
+    /// or that scope is gone.
+    /// Apart from [`BuildCx::in_scope_of`], which is compiled for every closure, so that an app
+    /// holds it once.
+    #[inline(never)]
+    fn live_scope_of(&self, e: ElementId) -> Option<Option<Scope>> {
+        let scope = self.tree.borrow().elements.get(e)?.scope;
+        scope.is_none_or(Scope::is_alive).then_some(scope)
     }
 
     /// A plain box: no content until children, a layout or a visual are bound.
@@ -584,9 +688,7 @@ impl BuildCx<'_> {
             move || {
                 effect(move || {
                     let style = f();
-                    if let Some(tree) = tree.upgrade() {
-                        tree.borrow_mut().set_layout(e, style);
-                    }
+                    write_layout(&tree, e, style);
                 });
             },
         );
@@ -606,9 +708,7 @@ impl BuildCx<'_> {
             move || {
                 effect(move || {
                     let visual = f();
-                    if let Some(tree) = tree.upgrade() {
-                        tree.borrow_mut().set_visual(e, visual);
-                    }
+                    write_visual(&tree, e, visual);
                 });
             },
         );
@@ -642,9 +742,7 @@ impl BuildCx<'_> {
             move || {
                 effect(move || {
                     let t = f();
-                    if let Some(tree) = tree.upgrade() {
-                        tree.borrow_mut().set_transform(e, t);
-                    }
+                    write_transform(&tree, e, t);
                 });
             },
         );
@@ -1074,9 +1172,7 @@ impl BuildCx<'_> {
                         "a semantics binding read a signal that its element outlives (made in a \
                          scope below the element's): it would panic once that scope goes"
                     );
-                    if let Some(tree) = tree.upgrade() {
-                        tree.borrow_mut().set_semantics(e, semantics);
-                    }
+                    write_semantics(&tree, e, semantics);
                 });
             },
         );
@@ -1092,13 +1188,31 @@ impl BuildCx<'_> {
         slot: fn(&mut Element) -> &mut Option<Scope>,
         bind: impl FnOnce(),
     ) {
+        let Some(scope) = self.scope_for_binding(e) else {
+            return;
+        };
+        scope.run(bind);
+        self.keep_binding(e, slot, scope);
+    }
+
+    /// A new scope inside `e`'s; `None` when `e` was removed. Apart from [`BuildCx::rebind`], which
+    /// is compiled for every binding, so that an app holds it once.
+    #[inline(never)]
+    fn scope_for_binding(&self, e: ElementId) -> Option<Scope> {
         let mut made = None;
-        self.in_scope_of(e, || {
-            let scope = create_scope(None);
-            scope.run(bind);
-            made = Some(scope);
-        });
-        let Some(scope) = made else { return };
+        self.in_scope_of(e, || made = Some(create_scope(None)));
+        made
+    }
+
+    /// Puts a binding's scope in `e`'s `slot` and disposes the one it replaces. Apart from
+    /// [`BuildCx::rebind`], as [`BuildCx::scope_for_binding`] is.
+    #[inline(never)]
+    fn keep_binding(
+        &self,
+        e: ElementId,
+        slot: fn(&mut Element) -> &mut Option<Scope>,
+        scope: Scope,
+    ) {
         let old = match self.tree.borrow_mut().elements.get_mut(e) {
             Some(element) => slot(element).replace(scope),
             // Removed by its own binding's first run: the new scope goes too.
@@ -1494,11 +1608,10 @@ impl BuildCx<'_> {
             |element| &mut element.children_binding,
             move || {
                 effect(move || {
-                    let Some(tree) = tree.upgrade() else { return };
                     // A removed parent never comes back (ids are generational): stop building.
-                    if !tree.borrow().elements.contains(parent) {
+                    let Some(tree) = tree_holding(&tree, parent) else {
                         return;
-                    }
+                    };
                     let mut cx = BuildCx { tree: &tree, env };
                     let children = build(&mut cx);
                     cx.set_children(parent, &children);
@@ -1534,63 +1647,20 @@ impl BuildCx<'_> {
     ) {
         let tree = self.weak();
         let env = self.env;
-        let mut built: HashMap<K, (Scope, ElementId)> = HashMap::new();
-        // The order last given to `parent`.
-        let mut shown: Vec<ElementId> = Vec::new();
         self.rebind(
             parent,
             |element| &mut element.children_binding,
             move || {
                 // The binding's own scope, inside `parent`'s: it owns the keys' scopes and the
                 // effect, so the rows go with `parent`, or with a later binding.
-                let Some(rows) = Scope::current() else {
+                let Some(scope) = Scope::current() else {
                     return;
                 };
+                let mut rows = KeyedRows::new(scope, parent);
                 effect(move || {
                     let keys = keys();
-                    let Some(tree) = tree.upgrade() else { return };
-                    if !tree.borrow().elements.contains(parent) {
-                        return;
-                    }
-                    let mut wanted: HashSet<K> = HashSet::with_capacity(keys.len());
-                    let mut order = Vec::with_capacity(keys.len());
-                    for key in keys {
-                        if wanted.contains(&key) {
-                            continue;
-                        }
-                        let child = match built.get(&key) {
-                            Some(&(scope, child)) if scope.is_alive() => child,
-                            _ => {
-                                // A panicking `build` takes its half-built row with it; the key
-                                // is built again next run.
-                                let guard = DisposeOnUnwind(Some(create_scope(Some(rows))));
-                                let scope = guard.scope();
-                                let mut cx = BuildCx { tree: &tree, env };
-                                let child = scope.run(|| build(&mut cx, &key));
-                                built.insert(key.clone(), (guard.defuse(), child));
-                                child
-                            }
-                        };
-                        order.push(child);
-                        wanted.insert(key);
-                    }
-                    let mut gone = Vec::new();
-                    built.retain(|key, &mut (scope, _)| {
-                        let keep = wanted.contains(key);
-                        if !keep {
-                            gone.push(scope);
-                        }
-                        keep
-                    });
-                    // The same rows in the same order: leave `parent` (and its layout) alone.
-                    if order != shown || !gone.is_empty() {
-                        // Detached before their scopes go, so removing them does not search
-                        // `parent`.
-                        tree.borrow_mut().set_children(parent, &order);
-                        shown = order;
-                    }
-                    for scope in gone {
-                        scope.dispose();
+                    if let Some(tree) = tree_holding(&tree, parent) {
+                        rows.follow(&mut BuildCx { tree: &tree, env }, keys, &mut build);
                     }
                 });
             },

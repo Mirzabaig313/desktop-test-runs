@@ -22,8 +22,12 @@ mod engine;
 pub use crate::wire::{CHANGED, STATE};
 pub use engine::{ConnectivityEngine, NetworkSource, OnChange};
 
-/// Reads the request of [`STATE`], which has no payload; any byte is
-/// [`PluginError::BadMessage`]. Kotlin twin `ConnectivityModel.readStateRequest`.
+/// Reads the request of [`STATE`], which has no payload. Kotlin twin
+/// `ConnectivityModel.readStateRequest`.
+///
+/// # Errors
+///
+/// [`PluginError::BadMessage`] for a request that holds any byte.
 pub fn read_state_request(payload: &[u8]) -> Result<(), PluginError> {
     if payload.is_empty() {
         Ok(())

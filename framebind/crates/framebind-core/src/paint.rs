@@ -894,6 +894,7 @@ impl Painting<'_> {
             texture: picture.slot,
             generation: picture.generation,
             opaque: picture.opaque,
+            secret: at.secret,
         });
     }
 
@@ -911,6 +912,7 @@ impl Painting<'_> {
             scale: self.scale * z,
             opacity: at.op,
             adjust: self.adjust,
+            secret: at.secret,
         };
         let images = (&mut *self.images, self.warnings);
         canvas.paint(self.scene, self.text, images, place);

@@ -710,7 +710,7 @@ pub(crate) struct RuntimeInner {
 }
 
 /// What one [`Runtime::flush`] did.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct FlushReport {
     /// Effects that actually ran (an effect whose memos turned out unchanged is not counted).
@@ -1069,10 +1069,52 @@ pub(crate) fn current_runtime_id() -> u32 {
 }
 
 pub(crate) fn with_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) -> R {
-    // A clone of the Rc, so the thread-local is not borrowed while `f` (user code) runs.
+    f(&current_runtime())
+}
+
+/// The current runtime. A clone of the `Rc`, so the thread-local is not borrowed while user code
+/// runs. Inlined, as every read of a signal comes through here.
+#[inline]
+fn current_runtime() -> Rc<RuntimeInner> {
     let rt = CURRENT.with(|current| current.borrow().last().cloned());
-    let rt = rt.expect(OUTSIDE_ENTER);
-    f(&rt)
+    rt.expect(OUTSIDE_ENTER)
+}
+
+/// The context of a scope whose code runs now: nothing observes, and the scope owns what is
+/// made. Dropping it, on unwind too, puts the context before it back.
+#[must_use = "dropping it leaves the scope"]
+pub(crate) struct EnteredScope {
+    rt: Rc<RuntimeInner>,
+    observer: Option<NodeId>,
+    owner: Option<NodeId>,
+}
+
+impl EnteredScope {
+    /// Enters scope `id`.
+    ///
+    /// # Panics
+    ///
+    /// Outside [`Runtime::enter`], when `id` was made by another runtime than the current one, or
+    /// with `disposed` when the scope is gone.
+    pub(super) fn enter(id: NodeId, disposed: &str) -> EnteredScope {
+        let rt = current_runtime();
+        if id.runtime != rt.id {
+            panic!("{FOREIGN_HANDLE}");
+        }
+        assert!(rt.is_alive(id), "{disposed}");
+        EnteredScope {
+            observer: rt.observer.replace(None),
+            owner: rt.owner.replace(Some(id)),
+            rt,
+        }
+    }
+}
+
+impl Drop for EnteredScope {
+    fn drop(&mut self) {
+        self.rt.observer.set(self.observer);
+        self.rt.owner.set(self.owner);
+    }
 }
 
 /// The current runtime's extension of type `T`, made with `T::default()` on first use. Lives

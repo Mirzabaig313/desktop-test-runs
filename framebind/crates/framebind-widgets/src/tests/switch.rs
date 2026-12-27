@@ -638,7 +638,7 @@ fn the_row_is_as_tall_as_the_list_row_tokens() {
 }
 
 fn theme_at(density: Density) -> Theme {
-    DEFAULT_LOOK.theme(LookInput::new(false, density, false, false, false))
+    DEFAULT_LOOK.theme(LookInput::new(false, density))
 }
 
 // ---- rule 11 ----

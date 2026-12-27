@@ -139,6 +139,25 @@ fn the_shell_copy_is_written_with_its_stamp() {
     );
 }
 
+/// The lab is Framebind's own (D-API-24): no manifest of a new app turns its feature on, and no
+/// setting its Swift condition.
+#[test]
+fn a_new_app_has_no_lab() {
+    for file in app_for("android,ios,mac") {
+        let path = in_unix_form(&file.path.to_string_lossy());
+        if path.starts_with("apple/FramebindHost/") {
+            // The shell's own files name the condition around their lab code.
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(&file.bytes) else {
+            continue;
+        };
+        for word in ["\"lab\"", "FRAMEBIND_LAB", "with_lab", "LabScreen"] {
+            assert!(!text.contains(word), "{path}: {word}");
+        }
+    }
+}
+
 #[test]
 fn no_subset_leaves_a_placeholder_behind() {
     for list in SUBSETS {

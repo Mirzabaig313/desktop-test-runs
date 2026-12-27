@@ -16,7 +16,7 @@ pub use range::RangeValue;
 mod range;
 
 /// What kind of thing an element is, to an accessibility service. More roles may come.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 #[non_exhaustive]
 pub enum Role {
     /// No meaning of its own: its children are read in its place. A merged element with a name
@@ -73,7 +73,7 @@ pub enum Role {
 
 /// Whether a service announces changes to an element without the user moving to it. More
 /// levels may come.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 #[non_exhaustive]
 pub enum LiveRegion {
     /// Changes are read only when the user reaches the element.
@@ -89,7 +89,7 @@ pub enum LiveRegion {
 /// Android's views do, and the rest at once.
 ///
 /// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AccessibilityChange {
     /// Nothing changed, or the change waits for the frame that paints it.
     None,
@@ -250,7 +250,7 @@ impl fmt::Debug for Semantics {
 
 /// Which way an accessibility scroll goes: one page back (up or left) or forward (down or
 /// right). See [`BuildCx::on_scroll_page`](crate::BuildCx::on_scroll_page).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ScrollStep {
     /// One page back (up or left).

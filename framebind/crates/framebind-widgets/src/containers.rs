@@ -77,6 +77,7 @@ pub(crate) fn fill_parent() -> LayoutStyle {
 type BuildChildren = Box<dyn FnOnce(&mut BuildCx) -> Vec<ElementId>>;
 
 /// A flex box: [`row`], [`column`](fn@column) and [`card`].
+#[must_use]
 pub struct Flex {
     direction: Direction,
     gap: f32,
@@ -203,7 +204,7 @@ impl Flex {
     /// A drop shadow: the raised level's of the theme around the box
     /// ([`Levels::raised`](crate::Levels::raised)), so it follows the look and a
     /// [`theme_override`](crate::theme_override). Under the default look it is the menu's
-    /// (E2) shadow; a look whose raised level has no shadow draws none.
+    /// shadow; a look whose raised level has no shadow draws none.
     pub fn shadow(mut self) -> Self {
         self.shadow = true;
         self
@@ -340,6 +341,23 @@ pub fn row<C: Children + 'static>(c: C) -> Flex {
 }
 
 /// Children stacked top to bottom.
+///
+/// ```
+/// use framebind_core::View;
+/// use framebind_widgets::{ColorRole, SPACE, button, column, row, spacer, text};
+///
+/// /// A title over a row with a button at each end.
+/// fn app() -> impl View {
+///     column((
+///         text("Delete this note?"),
+///         row((button("Keep"), spacer(), button("Delete"))).gap(SPACE.s),
+///     ))
+///     .gap(SPACE.m)
+///     .padding(SPACE.l)
+///     .background(ColorRole::Surface)
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn column<C: Children + 'static>(c: C) -> Flex {
     Flex::new(Direction::Column, c)
 }

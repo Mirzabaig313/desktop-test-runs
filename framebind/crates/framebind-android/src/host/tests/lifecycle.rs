@@ -451,10 +451,10 @@ fn foreground_reaches_the_app() {
     assert!(host.core.app.update(|| foreground.get_untracked()));
 }
 
-/// P2 Task 6, fix round 6: the host's power-saving state (what `nativePowerSaving` passes
+/// The host's power-saving state (what `nativePowerSaving` passes
 /// on) reaches `Env::power_saving`, and a change while a bar sweeps takes effect at its
 /// next step: 31.25 ms steps, then 62.5 ms ones, then 31.25 ms again.
-/// P2 Task 6, fix round 7: `Host::power_saving` says whether a frame is wanted (the value
+/// `Host::power_saving` says whether a frame is wanted (the value
 /// changed), as `Host::config` does, so `HostActivity` schedules one: a binding that reads
 /// `Env::power_saving` is redrawn in it. The same value again wants none.
 #[test]
@@ -568,7 +568,7 @@ fn reduce_motion_reaches_env_and_wants_a_frame() {
     assert!(!host.core.app.update(|| reduce.get_untracked()));
 }
 
-/// M20: memory pressure (and the lock path) drops the scenes recycled between the
+/// Memory pressure (and the lock path) drops the scenes recycled between the
 /// threads, which hold the glyph instances of earlier frames: the next two frames are
 /// built in new scenes (no spare is left, and the scene on screen is freed once replaced),
 /// and the frames after reuse again.

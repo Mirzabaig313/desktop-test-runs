@@ -8,6 +8,7 @@ use crate::containers::{Children, hidden};
 type BuildChildren = Box<dyn FnOnce(&mut BuildCx) -> Vec<ElementId>>;
 
 /// A grid that does not scroll: see [`grid`](fn@grid).
+#[must_use]
 pub struct Grid {
     columns: u16,
     gap: f32,

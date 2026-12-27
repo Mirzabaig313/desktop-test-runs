@@ -77,6 +77,7 @@
 //! On every other system the crate builds, and its half answers every call as with no half.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 
 #[cfg(target_os = "windows")]
 #[expect(

@@ -5,8 +5,8 @@
 /// that is not one. The fields are counted after the last `)`, since the command name in
 /// parentheses may hold spaces and parentheses itself.
 pub(crate) fn cpu_ticks(stat: &[u8]) -> Option<u64> {
-    let close = stat.iter().rposition(|&b| b == b')')?;
-    let rest = std::str::from_utf8(&stat[close + 1..]).ok()?;
+    let (_, rest) = stat.rsplit_once(|&byte| byte == b')')?;
+    let rest = std::str::from_utf8(rest).ok()?;
     // After the name: state, ppid, pgrp, session, tty_nr, tpgid, flags, minflt, cminflt, majflt,
     // cmajflt, then utime and stime.
     let mut fields = rest.split_ascii_whitespace().skip(11);

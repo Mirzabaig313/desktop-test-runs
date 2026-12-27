@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 use super::{allowing, checked, encoded, request_to, vector_config};
 use crate::request::Checked;
-use crate::{HttpsConfig, Method, Request, RequestFault, wire};
+use crate::{HttpsConfig, Method, Request, RequestError, wire};
 
 pub(super) const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
@@ -166,9 +166,9 @@ fn every_unsent_vector_is_refused_by_its_fault() {
             Zeroizing::new("100-continue".to_owned()),
         )];
         let (headers, fault) = if name == UNSENT_EXPECT {
-            (&expect[..], RequestFault::Header)
+            (&expect[..], RequestError::Header)
         } else {
-            (&[][..], RequestFault::Path)
+            (&[][..], RequestError::Path)
         };
         // The whole line is that GET under the default configuration and nothing more, written
         // as if no check ran.

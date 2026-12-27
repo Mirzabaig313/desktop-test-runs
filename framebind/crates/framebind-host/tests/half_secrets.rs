@@ -14,7 +14,7 @@ use framebind_core::plugin::{Channel, HalfCall, Payload, PlatformHalf};
 use framebind_host::AppConfig;
 use framebind_host::host::HostCore;
 use framebind_host::plugin_halves::ShellPlugins;
-use framebind_test::free_spy::{FreeSpy, watch};
+use framebind_test::free_spy::{FreeSpy, watch, watch_every_thread};
 use framebind_text::{Font, FontCollection};
 
 // Counts the blocks freed while they still hold the marker. It passes every call to the system
@@ -27,6 +27,9 @@ const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-
 /// The text the payloads and the reply carry: a `'static` literal, so the test keeps no heap
 /// copy of it.
 const MARKER: &str = "framebind-half-secret-marker";
+
+/// The same for the call that a close finds in the queue, which no other test frees.
+const QUEUED_MARKER: &str = "framebind-queued-secret-marker";
 
 /// The half's channel.
 const SECRET: Channel = Channel::secret("test.secret").max_message(64);
@@ -206,6 +209,31 @@ fn refused_sensitive_calls_leave_no_marker() {
     );
 }
 
+/// It is handed to the half on the control thread, which drops it.
+#[test]
+fn a_sensitive_call_that_never_ran_leaves_no_marker() {
+    let Spy {
+        mut core,
+        started,
+        go,
+        ..
+    } = main_host();
+    core.app_mut().update(|| SECRET.call(1, Vec::new(), |_| {}));
+    started
+        .recv_timeout(WAIT)
+        .expect("the half's one thread is busy");
+    let ((), dropped) = watch_every_thread(QUEUED_MARKER, || {
+        let payload = QUEUED_MARKER.as_bytes().to_vec();
+        core.app_mut().update(move || {
+            SECRET.call(0, payload, |_| {});
+        });
+        // It waits until the control thread ran every hook.
+        core.close_plugins();
+    });
+    let _ = go.send(());
+    assert_eq!(dropped, 0);
+}
+
 #[test]
 fn queued_sensitive_calls_leave_no_marker() {
     let Spy {
@@ -234,4 +262,38 @@ fn queued_sensitive_calls_leave_no_marker() {
         dropped, 0,
         "a queued call cancelled and one dropped at close: each wiped before its free"
     );
+}
+
+/// The marker of a call the shell's pump takes after the close, and of one it never takes.
+const SHELL_MARKER: &str = "framebind-shell-queue-secret-marker";
+
+/// The queue of the shell's own plugins: its close keeps a call for the pump, and its discard
+/// drops what no pump took.
+#[test]
+fn a_closed_shell_queue_leaves_no_marker() {
+    for is_taken in [true, false] {
+        let font = Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses");
+        let log: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|_: &str| {});
+        let mut core = HostCore::with_shell_plugins(
+            FontCollection::single(font),
+            log,
+            AppConfig::new(|| |cx: &mut BuildCx| cx.element()),
+            ShellPlugins::Queue,
+        );
+        let queue = core.plugin_native();
+        let ((), freed) = watch(SHELL_MARKER, || {
+            let payload = SHELL_MARKER.as_bytes().to_vec();
+            core.app_mut().update(move || {
+                NO_HALF.call(0, payload, |_| {});
+            });
+            queue.close();
+            if is_taken {
+                let bytes = queue.wait().expect("kept for the pump");
+                assert!(bytes.ends_with(SHELL_MARKER.as_bytes()));
+            }
+            drop(core);
+            assert!(queue.wait().is_none());
+        });
+        assert_eq!(freed, 0, "taken: {is_taken}");
+    }
 }

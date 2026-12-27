@@ -15,12 +15,11 @@ import UniformTypeIdentifiers
 /// pasteboard only while it still holds the copy it names, known by `changeCount`; the text is
 /// never read back. A paste reads the pasteboard only for a paste request. Command-V and the Edit
 /// menu reach `KeyInputView.paste(_:)`, so the read happens inside the system's paste action,
-/// where the system does not ask the user; that no prompt shows is not read on a device yet
-/// (to-verify 10).
+/// where the system does not ask the user; that no prompt shows is not checked
+/// on a device.
 ///
 /// The `[UInt16]` buffers of text to and from Rust are zeroed with `memset_s` (`HostSession`'s
-/// `withCopyText` and `paste`); the `String`s UIKit takes and gives cannot be wiped (iOS design
-/// R17).
+/// `withCopyText` and `paste`); the `String`s UIKit takes and gives cannot be wiped.
 @MainActor
 final class Clipboard {
     /// How long a sensitive copy stays on the pasteboard: the core's `SENSITIVE_CLIP_MS`, and the

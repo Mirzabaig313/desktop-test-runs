@@ -297,7 +297,7 @@ mod lab_root {
     #[test]
     fn lab_start_takes_page_and_report_only() {
         // Every other key of the property, a pair the parser counts, no value and one too long.
-        let long = [b'x'; crate::lab_property::MAX_PROP_VALUE_BYTES];
+        let long = [b'x'; crate::statistics::MAX_PROP_VALUE_BYTES];
         for value in [
             &b"report=0,partial=1"[..],
             b"identity=self",

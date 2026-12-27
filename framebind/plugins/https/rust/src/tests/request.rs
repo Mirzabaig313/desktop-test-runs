@@ -9,11 +9,11 @@ use crate::config::CheckedConfig;
 use crate::limits::MAX_KEPT_NAME_BYTES;
 use crate::{
     HttpsConfig, MAX_DEADLINE_MS, MAX_HEADER_BYTES, MAX_HEADERS, MAX_KEPT_HEADERS, MAX_URL_BYTES,
-    Method, Request, RequestFault, wire,
+    Method, Request, RequestError, wire,
 };
 
 /// Asserts that `request` is refused with `fault` and nothing is encoded.
-fn assert_refused(request: &Request, config: &CheckedConfig, fault: RequestFault, case: &str) {
+fn assert_refused(request: &Request, config: &CheckedConfig, fault: RequestError, case: &str) {
     assert_eq!(encoded(request, config), Err(fault), "{case} is refused");
 }
 
@@ -24,7 +24,7 @@ fn assert_passes(request: &Request, config: &CheckedConfig, case: &str) {
 }
 
 /// Asserts that a GET of each URL is refused with `fault` under the vectors' configuration.
-fn assert_urls_refused(urls: &[&str], fault: RequestFault) {
+fn assert_urls_refused(urls: &[&str], fault: RequestError) {
     let config = vector_config();
     for url in urls {
         assert_refused(&request_to(Method::Get, url), &config, fault, url);
@@ -70,7 +70,7 @@ fn a_url_over_the_cap_is_refused() {
     let at_cap = request_to(Method::Get, &url_of(MAX_URL_BYTES));
     assert_passes(&at_cap, &config, "a URL at the cap");
     let over = request_to(Method::Get, &url_of(MAX_URL_BYTES + 1));
-    assert_refused(&over, &config, RequestFault::Url, "a URL over the cap");
+    assert_refused(&over, &config, RequestError::Url, "a URL over the cap");
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn a_scheme_other_than_https_is_refused() {
             "api.example.com/",
             "",
         ],
-        RequestFault::Url,
+        RequestError::Url,
     );
 }
 
@@ -101,7 +101,7 @@ fn user_info_in_the_url_is_refused() {
             "https://api.example.com@api.example.com/",
             "https://api.example.com\\@evil.example/",
         ],
-        RequestFault::Url,
+        RequestError::Url,
     );
 }
 
@@ -114,7 +114,7 @@ fn a_fragment_is_refused() {
             "https://api.example.com/a?b#c",
             "https://api.example.com#/a",
         ],
-        RequestFault::Url,
+        RequestError::Url,
     );
 }
 
@@ -130,7 +130,7 @@ fn a_host_outside_the_allowed_list_is_refused() {
             "https:///a",
             "https://:443/a",
         ],
-        RequestFault::Host,
+        RequestError::Host,
     );
 }
 
@@ -141,11 +141,11 @@ fn an_unlisted_port_is_refused() {
             "https://api.example.com:8080/",
             "https://api.example.com:444/",
         ],
-        RequestFault::Host,
+        RequestError::Host,
     );
     let port_only = checked(allowing(&["api.example.com:8443"]));
     let default_port = request_to(Method::Get, "https://api.example.com/");
-    assert_refused(&default_port, &port_only, RequestFault::Host, "port 443");
+    assert_refused(&default_port, &port_only, RequestError::Host, "port 443");
     assert_passes(
         &request_to(Method::Get, "https://api.example.com:8443/"),
         &port_only,
@@ -166,7 +166,7 @@ fn a_malformed_port_is_refused() {
             "https://api.example.com:84a3/",
             "https://api.example.com:123456/",
         ],
-        RequestFault::Host,
+        RequestError::Host,
     );
 }
 
@@ -180,7 +180,7 @@ fn an_ip_literal_host_is_refused() {
             "https://0x7f.0.0.1/",
             "https://2130706433/",
         ],
-        RequestFault::Host,
+        RequestError::Host,
     );
 }
 
@@ -195,7 +195,7 @@ fn a_host_that_breaks_the_grammar_is_refused() {
             "https://api.example.com\\x/",
             "https://api example.com/",
         ],
-        RequestFault::Host,
+        RequestError::Host,
     );
 }
 
@@ -220,7 +220,7 @@ fn a_url_without_a_path_is_refused() {
             "https://api.example.com?x=1",
             "https://api.example.com?x=/y",
         ],
-        RequestFault::Path,
+        RequestError::Path,
     );
 }
 
@@ -231,7 +231,7 @@ fn a_path_starting_with_two_slashes_is_refused() {
             "https://api.example.com//",
             "https://api.example.com//evil.example/a",
         ],
-        RequestFault::Path,
+        RequestError::Path,
     );
 }
 
@@ -251,7 +251,7 @@ fn a_path_with_a_forbidden_byte_is_refused() {
             "https://api.example.com/a\u{a0}b",
             "https://api.example.com/?q=\u{2028}",
         ],
-        RequestFault::Path,
+        RequestError::Path,
     );
 }
 
@@ -291,7 +291,7 @@ fn a_dot_segment_in_the_path_is_refused() {
             "https://api.example.com/a/%2e",
             "https://api.example.com:8443/a/../b",
         ],
-        RequestFault::Path,
+        RequestError::Path,
     );
 }
 
@@ -330,7 +330,7 @@ fn a_header_name_not_a_token_is_refused() {
         assert_refused(
             &with_headers(&[(name, "v")]),
             &config,
-            RequestFault::Header,
+            RequestError::Header,
             name,
         );
     }
@@ -353,7 +353,7 @@ fn a_header_value_outside_printable_ascii_is_refused() {
         assert_refused(
             &with_headers(&[("X-Value", value)]),
             &config,
-            RequestFault::Header,
+            RequestError::Header,
             value,
         );
     }
@@ -369,7 +369,7 @@ fn a_duplicate_header_name_is_refused() {
     assert_refused(
         &request,
         &vector_config(),
-        RequestFault::Header,
+        RequestError::Header,
         "Accept twice",
     );
 }
@@ -387,7 +387,7 @@ fn the_framing_headers_are_refused() {
         assert_refused(
             &with_headers(&[(name, "x")]),
             &config,
-            RequestFault::Header,
+            RequestError::Header,
             name,
         );
     }
@@ -402,7 +402,7 @@ fn more_headers_than_the_cap_are_refused() {
     assert_refused(
         &with_headers(&pairs),
         &config,
-        RequestFault::Header,
+        RequestError::Header,
         "one over",
     );
 }
@@ -417,7 +417,7 @@ fn header_bytes_over_the_cap_are_refused() {
     assert_passes(&at_cap, &config, "header bytes at the cap");
     let longer = format!("{second}b");
     let over = with_headers(&[("X-A", &first), ("X-B", &longer)]);
-    assert_refused(&over, &config, RequestFault::Header, "a byte over");
+    assert_refused(&over, &config, RequestError::Header, "a byte over");
 }
 
 #[test]
@@ -426,7 +426,7 @@ fn a_body_without_a_content_type_is_refused() {
     for body in [&b""[..], &b"{}"[..]] {
         let bare = request_to(Method::Post, "https://api.example.com/")
             .body(Zeroizing::new(body.to_vec()));
-        assert_refused(&bare, &config, RequestFault::Header, "no Content-Type");
+        assert_refused(&bare, &config, RequestError::Header, "no Content-Type");
         let typed = request_to(Method::Put, "https://api.example.com/")
             .header("content-TYPE", Zeroizing::new("text/plain".to_owned()))
             .body(Zeroizing::new(body.to_vec()));
@@ -440,7 +440,7 @@ fn a_body_without_a_content_type_is_refused() {
 fn a_kept_name_not_a_token_is_refused() {
     let config = vector_config();
     for name in ["", "Retry After", "Retry:After", "R\u{e9}try", "a\r\n"] {
-        assert_refused(&keeping(&[name]), &config, RequestFault::KeptHeader, name);
+        assert_refused(&keeping(&[name]), &config, RequestError::KeptHeader, name);
     }
 }
 
@@ -454,7 +454,7 @@ fn a_kept_name_over_64_bytes_is_refused() {
     assert_refused(
         &keeping(&[&over]),
         &config,
-        RequestFault::KeptHeader,
+        RequestError::KeptHeader,
         "one over",
     );
 }
@@ -468,7 +468,7 @@ fn more_kept_names_than_the_cap_are_refused() {
     assert_refused(
         &keeping(&names),
         &config,
-        RequestFault::KeptHeader,
+        RequestError::KeptHeader,
         "one over",
     );
 }
@@ -479,7 +479,7 @@ fn a_duplicate_kept_name_is_refused() {
     assert_refused(
         &request,
         &vector_config(),
-        RequestFault::KeptHeader,
+        RequestError::KeptHeader,
         "ETag twice",
     );
 }
@@ -494,7 +494,7 @@ fn a_body_over_the_configured_cap_is_refused() {
     assert_refused(
         &posting(&[7; 17]),
         &config,
-        RequestFault::Body,
+        RequestError::Body,
         "a byte over",
     );
 }
@@ -506,7 +506,7 @@ fn a_body_on_a_get_is_refused() {
         let request = request_to(Method::Get, "https://api.example.com/")
             .header("Content-Type", Zeroizing::new("text/plain".to_owned()))
             .body(Zeroizing::new(body.to_vec()));
-        assert_refused(&request, &config, RequestFault::Body, "a GET with a body");
+        assert_refused(&request, &config, RequestError::Body, "a GET with a body");
     }
 }
 
@@ -519,7 +519,7 @@ fn a_request_deadline_of_zero_is_refused() {
         Duration::from_micros(999),
     ] {
         let request = request_to(Method::Get, "https://api.example.com/").deadline(deadline);
-        assert_refused(&request, &config, RequestFault::Limits, "under 1 ms");
+        assert_refused(&request, &config, RequestError::Limits, "under 1 ms");
     }
     let one =
         request_to(Method::Get, "https://api.example.com/").deadline(Duration::from_millis(1));
@@ -540,7 +540,7 @@ fn a_request_deadline_over_the_cap_is_refused() {
         Duration::MAX,
     ] {
         let request = request_to(Method::Get, "https://api.example.com/").deadline(deadline);
-        assert_refused(&request, &config, RequestFault::Limits, "over the cap");
+        assert_refused(&request, &config, RequestError::Limits, "over the cap");
     }
 }
 
@@ -604,23 +604,23 @@ fn the_encoded_request_is_sensitive() {
 fn request_faults_say_fixed_sentences() {
     let faults = [
         (
-            RequestFault::Url,
+            RequestError::Url,
             "the URL is not an https URL of the accepted form",
         ),
         (
-            RequestFault::Host,
+            RequestError::Host,
             "the URL's host or port is not in the allowed list",
         ),
-        (RequestFault::Path, "the URL's path is refused"),
+        (RequestError::Path, "the URL's path is refused"),
         (
-            RequestFault::Header,
+            RequestError::Header,
             "a request header is refused, or a body has no Content-Type",
         ),
-        (RequestFault::KeptHeader, "a kept header name is refused"),
-        (RequestFault::Body, "the body is over its cap or on a GET"),
-        (RequestFault::Limits, "the deadline is 0 or over its cap"),
+        (RequestError::KeptHeader, "a kept header name is refused"),
+        (RequestError::Body, "the body is over its cap or on a GET"),
+        (RequestError::Limits, "the deadline is 0 or over its cap"),
         (
-            RequestFault::PlatformHalf,
+            RequestError::PlatformHalf,
             "the platform half refused the request",
         ),
     ];

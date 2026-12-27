@@ -1,8 +1,8 @@
 //! The host's `framebind-plugin-control` thread: at most one per `Halves`, made when a job is
 //! queued and none runs, ended after [`HALF_KEEP_ALIVE_MS`](super::HALF_KEEP_ALIVE_MS) idle, or
 //! once its queue is empty after the host closed. It runs every half's `cancel`, `listen`,
-//! `unlisten` and `close`, in arrival order, each in `catch_unwind`, so no half code runs on
-//! the UI thread or on a blocking caller's thread. Its Kotlin twin is `plugin-control`.
+//! `unlisten`, `unrun` and `close`, in arrival order, each in `catch_unwind`, so no half code runs
+//! on the UI thread or on a blocking caller's thread. Its Kotlin twin is `plugin-control`.
 //!
 //! One `Mutex` guards the jobs, the count of queued cancels, whether the thread lives and
 //! `closed`; one `Condvar` wakes the thread, and another one the host's close, which waits a
@@ -34,6 +34,9 @@ pub(super) enum Job {
     Listen(Arc<dyn PlatformHalf>, HalfEvents),
     /// The half's `unlisten()`: the last listener left.
     Unlisten(Arc<dyn PlatformHalf>),
+    /// The half's `unrun(call)`: the host closed before a thread took the call. Not run, it wipes
+    /// the call's payload.
+    Unrun(Box<dyn FnOnce() + Send>),
     /// The half's `close()`, once, after the host closed.
     Close(Arc<dyn PlatformHalf>),
 }
@@ -45,6 +48,7 @@ impl Job {
             Job::Cancel(half, id) => half.cancel(id),
             Job::Listen(half, events) => half.listen(events),
             Job::Unlisten(half) => half.unlisten(),
+            Job::Unrun(hand_over) => hand_over(),
             Job::Close(half) => half.close(),
         }
     }
@@ -149,10 +153,10 @@ impl Control {
         self.wake_or_start(state);
     }
 
-    /// Queues `last` (the owed cancels, then each half's close), refuses every later job, and
-    /// lets the thread end once its queue is empty. It waits for no thread. The owed cancels
-    /// are queued whatever [`MAX_QUEUED`] says: one per running call, which the bridge's
-    /// `MAX_PENDING_CALLS` bounds.
+    /// Queues `last` (the owed cancels, the calls that never ran, then each half's close), refuses
+    /// every later job, and lets the thread end once its queue is empty. It waits for no thread.
+    /// The owed cancels are queued whatever [`MAX_QUEUED`] says: one per running call, which the
+    /// bridge's `MAX_PENDING_CALLS` bounds.
     pub(super) fn close(&self, last: Vec<Job>) {
         let mut state = self.shared.lock();
         if state.closed {

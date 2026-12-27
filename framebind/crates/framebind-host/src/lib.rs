@@ -1,10 +1,12 @@
-//! The host code every platform shares, for the UI framework: the app's config, the
+//! The host code every platform of Framebind shares: the app's config, the
 //! platform-neutral core of the UI-thread host ([`host::HostCore`]), the render thread, the
 //! surface slot, the plugin queue, the router and threads of plugins' platform halves written
 //! in Rust ([`plugin_halves`]), mapped font files, strict UTF-16 decoding, the handle table,
 //! the panic hook's neutral part, the page lock's neutral part, the accessibility pacing
-//! ([`accessibility_pacing`]), the `ZeroOnFree` allocator and, on Unix systems, the reader of
-//! the files an app's pictures name (`files::HostFiles`). For the desktop hosts it also
+//! ([`accessibility_pacing`]), the `ZeroOnFree` allocator, the whole-file check of a picture
+//! ([`picture_format`]), the size a picture is decoded at ([`picture_size`]) and, on Unix
+//! systems and Windows, the reader of the files an app's pictures name (`files::HostFiles`) and of
+//! the app's own pictures (`assets::FolderAssets`). For the desktop hosts it also
 //! holds the arming of the frame source ([`vsync_arm`]), the checked step from a window's size
 //! and scale to the viewport ([`host::viewport`]), the guard around every callback from the
 //! OS ([`boundary`]), the decisions of a sensitive clip's clear ([`clip_policy`]), the tables
@@ -21,6 +23,14 @@
 //! [version promise](framebind_core#what-is-promised). Everything else here, and the methods whose doc
 //! says so, is for Framebind's own crates and may change in any release.
 //!
+//! # The lab
+//!
+//! The Cargo feature `lab` holds what Framebind's own galleries measure with: the lab property and
+//! its channels, the lab screens, and the renderer's checks (`framebind-render`'s feature of that
+//! name). It is off by default, and an app leaves it off: then no such property, variable or
+//! argument is read, whatever the app's config says. On, a config still has to allow the lab
+//! override (`RendererConfig::with_lab_override`) before anything of it is read.
+//!
 //! # How it is built on
 //!
 //! A platform host crate builds on this one. `framebind-android` adds the JNI entry points, the
@@ -32,9 +42,9 @@
 //! Outside tests, `unsafe` in this crate is in `mapped_file/mmap/mod.rs` (`mmap`),
 //! `page_lock/windows.rs` (`VirtualLock`, `VirtualUnlock`, the working set's calls),
 //! `thread_name/mod.rs` (`prctl`, on Android only), `zero_on_free/mod.rs` (the allocator's
-//! `GlobalAlloc` impl) and `testing.rs` (the counting allocator's `GlobalAlloc` impl, which only a
-//! test binary installs). `handles/mod.rs` holds `register`, an `unsafe fn` whose duty is stated
-//! there.
+//! `GlobalAlloc` impl), `zero_on_free/huge_pages.rs` (`madvise`, on Linux only) and `testing.rs`
+//! (the counting allocator's `GlobalAlloc` impl, which only a test binary installs).
+//! `handles/mod.rs` holds `register`, an `unsafe fn` whose duty is stated there.
 
 // Clippy flags every `thread_local!` on Android as "can be made `const`", even one already
 // `const { .. }`: the macro expands to the OS-key implementation there and the lint misreads
@@ -49,18 +59,23 @@
 
 pub mod accessibility_pacing;
 pub mod app_config;
+#[cfg(any(unix, windows))]
+pub mod assets;
 pub mod boundary;
 pub mod clip_policy;
 pub mod driver;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod files;
 pub mod handles;
 pub mod host;
 pub mod key_codes;
+#[cfg(any(test, feature = "lab"))]
 pub mod lab_property;
 pub mod mapped_file;
 pub mod page_lock;
 pub mod panic_hook;
+pub mod picture_format;
+pub mod picture_size;
 pub mod plugin_halves;
 pub mod plugin_native;
 pub mod render_thread;
@@ -78,7 +93,9 @@ pub mod utf16;
 pub mod vsync_arm;
 mod zero_on_free;
 
-pub use app_config::{AppConfig, LabScreen, ZeroOnFreeChoice};
+#[cfg(any(test, feature = "lab"))]
+pub use app_config::LabScreen;
+pub use app_config::{AppConfig, ZeroOnFreeChoice};
 pub use zero_on_free::ZeroOnFree;
 
 #[cfg(test)]

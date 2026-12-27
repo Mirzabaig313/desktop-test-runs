@@ -127,7 +127,7 @@ fn avatar_is_a_circle_with_the_looks_size_and_line() {
 
 /// The default look's theme at `density`.
 fn theme_at(dark: bool, density: Density) -> crate::Theme {
-    crate::DEFAULT_LOOK.theme(crate::LookInput::new(dark, density, false, false, false))
+    crate::DEFAULT_LOOK.theme(crate::LookInput::new(dark, density))
 }
 
 #[test]

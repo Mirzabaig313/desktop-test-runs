@@ -894,7 +894,7 @@ struct Labelled(framebind_widgets::TextValue);
 
 impl View for Labelled {
     fn build(self, cx: &mut BuildCx) -> ElementId {
-        let label = self.0.reader();
+        let label = self.0.into_reader();
         let e = framebind_widgets::text("•").build(cx);
         cx.bind_semantics(e, move || framebind_core::Semantics {
             role: framebind_core::Role::Label,

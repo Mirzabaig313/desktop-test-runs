@@ -2,11 +2,13 @@
 //! [`LabStart::Fields`]): the start the lab keys `open=list`, `open=text` and `open=fields` give.
 //! In the tab form the page is where a tap opens it, and in the sidebar form its row is selected.
 
-use framebind_core::{App, BackEvent, Density};
+use accesskit::Action;
+use framebind_core::{App, BackEdge, BackEvent, Density, Key, KeyEvent, Modifiers};
 use framebind_test::heap;
 
-use super::{holding, tree};
+use super::{holding, scroller, tree};
 use crate::tab_form::Tab;
+use crate::tests::accessibility::act;
 use crate::tests::{FRAME_NS, H, SAFE, W, app_on, navigator_depth, painter, settle_app};
 use crate::{LabStart, Page, probe};
 
@@ -91,4 +93,88 @@ fn a_started_page_idles_at_rest() {
             assert_eq!(ops, 0, "{start:?}: heap operations in vsync {vsync}");
         }
     }
+}
+
+/// One Back at the app as Android's key path gives it: the start at the key's Down, then the end
+/// at its Up. The app takes it, and says before and after each part that it takes the next one.
+fn back_by_key(app: &mut App, at: &str) {
+    assert!(app.can_go_back(), "{at}: before the start");
+    assert!(
+        app.back(BackEvent::Started {
+            edge: BackEdge::None
+        }),
+        "{at}: the start"
+    );
+    assert!(app.can_go_back(), "{at}: between the start and the end");
+    assert!(app.back(BackEvent::Invoked), "{at}: the end");
+    assert!(
+        app.can_go_back(),
+        "{at}: the Pages root goes back to Home, with no gap before the next frame"
+    );
+}
+
+#[test]
+fn back_pops_a_started_page_at_every_frame() {
+    // From before the first frame to well past the end of the push.
+    for frames in 0..90 {
+        let mut app = app_on(|| LabStart::List.root(), painter(), W, H, SAFE);
+        let mut now = 0;
+        for frame in 0..frames {
+            now += FRAME_NS;
+            app.frame(now);
+            assert!(app.can_go_back(), "after frame {frame}");
+        }
+        back_by_key(&mut app, &format!("after {frames} frames"));
+        for frame in 0..90 {
+            now += FRAME_NS;
+            app.frame(now);
+            assert!(
+                app.can_go_back(),
+                "{frames} frames, then {frame} after Back"
+            );
+        }
+        assert_eq!(place(&mut app), (Tab::Pages, 1), "after {frames} frames");
+        assert!(app.back(BackEvent::Invoked));
+        settle_app(&mut app, &mut now);
+        assert_eq!(place(&mut app), (Tab::Home, 1), "after {frames} frames");
+        assert!(!app.can_go_back(), "the root leaves the app");
+        assert!(!app.back(BackEvent::Invoked), "the root leaves the app");
+    }
+}
+
+#[test]
+fn back_pops_a_started_page_after_a_service_scrolled_and_the_focus_moved() {
+    let (mut app, mut now) = opened(LabStart::List, Density::Touch);
+    for direction in [Action::ScrollDown, Action::ScrollUp] {
+        let u = tree(&mut app);
+        let list = scroller(&u, direction).expect("the list scrolls");
+        assert!(act(&mut app, list, direction));
+        for frame in 0..60 {
+            assert!(app.can_go_back(), "{direction:?}, frame {frame}");
+            now += FRAME_NS;
+            app.frame(now);
+            tree(&mut app);
+        }
+    }
+    for press in 0..40 {
+        app.key_event(KeyEvent::new(Key::Tab, Modifiers::default()));
+        settle_app(&mut app, &mut now);
+        assert!(app.can_go_back(), "Tab {press}");
+    }
+    let u = tree(&mut app);
+    let focusable: Vec<_> = u
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.supports_action(Action::Focus))
+        .map(|(id, _)| *id)
+        .collect();
+    assert!(!focusable.is_empty());
+    for id in focusable {
+        act(&mut app, id, Action::Focus);
+        settle_app(&mut app, &mut now);
+        assert!(app.can_go_back(), "the focus on {id:?}");
+    }
+    back_by_key(&mut app, "after the scrolls and the focus");
+    settle_app(&mut app, &mut now);
+    assert_eq!(place(&mut app), (Tab::Pages, 1));
 }

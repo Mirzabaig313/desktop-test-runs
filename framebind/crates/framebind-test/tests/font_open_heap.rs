@@ -5,7 +5,7 @@
 //! binary's global allocator, so it is its own test binary.
 
 use framebind_test::FIXTURE_FONT;
-use framebind_test::heap::{CountingAllocator, count};
+use framebind_test::heap::{CountingAllocator, MUTEX_BOX_OPS, count};
 use framebind_text::Font;
 
 #[global_allocator]
@@ -18,13 +18,15 @@ const FULL_FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPL
 /// 2026-12-21 (debug, aarch64-apple-darwin; the model on read-fonts 0.47.0 and harfrust
 /// 0.16.2): 40 of them are the probe's shaping. It was 56 (2026-12-12) while an open also built
 /// a rustybuzz 0.20.1 face, as a check that no table panics it, and a swash 0.2.10 view of the
-/// font; those left with the crates, and the 10 operations were theirs.
-const LATIN_OPEN_OPS: u64 = 46;
+/// font; those left with the crates, and the 10 operations were theirs. The one lock an open
+/// takes for the first time is the font model's (`font/probe.rs`), so it is 46 on Apple systems
+/// and 45 on the others.
+const LATIN_OPEN_OPS: u64 = 45 + MUTEX_BOX_OPS;
 
 /// The heap operations of `Font::from_bytes` on [`FULL_FONT`], recorded as
 /// [`LATIN_OPEN_OPS`]: 68 of them are the probe's shaping. It was 104: the rustybuzz face reads
 /// every `GSUB` and `GPOS` lookup, which the full font has more of, so 30 were theirs.
-const FULL_OPEN_OPS: u64 = 74;
+const FULL_OPEN_OPS: u64 = 73 + MUTEX_BOX_OPS;
 
 /// The heap operations of opening face 0 of `bytes`; the copy of the bytes is made before
 /// counting and the font is dropped after it.

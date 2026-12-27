@@ -56,6 +56,18 @@ impl<T> std::fmt::Debug for Signal<T> {
 /// If the current owner was already disposed (code still running in an effect that disposed its
 /// own scope), the signal is freed at once: the handle is dead.
 ///
+/// ```
+/// use framebind_core::{Runtime, signal};
+///
+/// // An app has a runtime around every view, handler and binding; a plain test enters one.
+/// Runtime::new().enter(|| {
+///     let count = signal(1);
+///     count.set(2);
+///     count.update(|n| *n += 1);
+///     assert_eq!(count.get(), 3);
+/// });
+/// ```
+///
 /// # Panics
 ///
 /// Outside [`Runtime::enter`](super::Runtime::enter).

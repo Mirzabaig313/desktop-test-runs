@@ -1,4 +1,4 @@
-//! The session's configuration (design 4.1) and its read-back, and the delegate's queue.
+//! The session's configuration and its read-back, and the delegate's queue.
 
 use framebind_plugin_https::MAX_DEADLINE_MS;
 use objc2::rc::Retained;

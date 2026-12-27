@@ -398,7 +398,7 @@ fn each_entry_point_wipes_before_it_returns() {
     drop(s.app.take_requests());
     let backspace = KeyEvent {
         key: Key::Backspace,
-        mods: Modifiers::default(),
+        modifiers: Modifiers::default(),
         repeat: false,
         soft: false,
         code: crate::KeyCode::UNKNOWN,

@@ -11,7 +11,7 @@ use framebind_render::color::Rgba;
 /// [`HostValues::with_system_accent`](crate::HostValues::with_system_accent) refuse an accent
 /// with either alpha below 255, since a see-through accent breaks the contrast a look
 /// checks against what lies under it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct SystemAccent {
     /// The accent in the light theme.

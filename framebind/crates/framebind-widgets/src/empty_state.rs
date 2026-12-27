@@ -16,6 +16,7 @@ struct StateButton {
 }
 
 /// A screen with nothing to show: see [`empty_state`].
+#[must_use]
 pub struct EmptyState {
     title: TextValue,
     message: Option<TextValue>,

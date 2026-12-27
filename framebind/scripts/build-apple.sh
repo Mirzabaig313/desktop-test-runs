@@ -786,7 +786,9 @@ for index in "${!builder_folders[@]}"; do
   fi
 done
 
-# Compiles the gallery's Swift files and the Rust archive into the executable $5 with swiftc. The
+# Compiles the gallery's Swift files and the Rust archive into the executable $5 with swiftc.
+# FRAMEBIND_LAB is the shell's half of the lab; the crate's half is its feature "lab", which
+# framebind-gallery-apple turns on. The
 # arguments are the tool's log label, the target, the SDK, the archive and the output; the rest go
 # to swiftc before the module's own flags. A caller that needs SDKROOT sets it in front of the call.
 compile_gallery() {
@@ -796,7 +798,7 @@ compile_gallery() {
   local framework_flags=(-Xlinker -oso_prefix -Xlinker "${gallery_archive%/*/*/*}/")
   for framework in "${link_frameworks[@]}"; do framework_flags+=(-framework "$framework"); done
   run_tool "$label" xcrun swiftc -target "$target" -sdk "$sdk_path" "$@" -I "$ffi_dir" "${swift_path_flags[@]}" \
-    -module-name Gallery -parse-as-library -warnings-as-errors ${optimise[@]+"${optimise[@]}"} \
+    -module-name Gallery -parse-as-library -warnings-as-errors -D FRAMEBIND_LAB ${optimise[@]+"${optimise[@]}"} \
     "${swift_files[@]#"$framebind_dir"/}" "$gallery_archive" "${framework_flags[@]}" -lobjc \
     -o "$output"
 }

@@ -3,7 +3,7 @@
 //! requests out (`REQUEST_FLING_START`, `REQUEST_FLING_STOP`) are encoded with the others, in
 //! `ime::encode`.
 //!
-//! Kotlin's numbers are px; the app's are dp. Everything here is untrusted input (spec §7.2)
+//! Kotlin's numbers are px; the app's are dp. Everything here is untrusted input
 //! and is checked before it reaches the app. A report entry that fails a check is ignored
 //! silently: it carries no user data, and a host that keeps sending bad ones shows as a fling
 //! that stops (the core's watchdog).

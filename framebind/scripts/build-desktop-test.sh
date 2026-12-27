@@ -537,12 +537,15 @@ for t in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
   if [[ "$cargo_log" != *"| lints | clippy --target $t --no-deps -p framebind-render"*"-p framebind-gallery-desktop $windows_halves -- -D clippy::too_many_lines -D clippy::excessive_nesting -D clippy::cognitive_complexity"* ]]; then
     fail "the windows route checks the function limits on $t: cargo was '$cargo_log'"
   fi
+  if [[ "$cargo_log" != *"|  | clippy --target $t -p framebind-desktop -- -D warnings"* ]]; then
+    fail "the windows route checks what an app gets on $t: cargo was '$cargo_log'"
+  fi
 done
 if [[ "$cargo_log" == *" build "* ]]; then fail "the windows route built: '$cargo_log'"; fi
 
 run windows release --target x86_64-pc-windows-msvc
 expect_status "the windows route checks one target" 0
-if [ "$(log_of cargo | wc -l | tr -d ' ')" != 2 ] || [[ "$(log_of cargo)" == *aarch64* ]] ||
+if [ "$(log_of cargo | wc -l | tr -d ' ')" != 3 ] || [[ "$(log_of cargo)" == *aarch64* ]] ||
   [[ "$(log_of cargo)" != *"clippy --target x86_64-pc-windows-msvc --release -p"* ]]; then
   fail "the windows route checks one target: cargo was '$(log_of cargo)'"
 fi

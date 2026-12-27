@@ -1,4 +1,4 @@
-//! The event loop's waits (desktop spec §5.4): one `MsgWaitForMultipleObjectsEx` over the wake
+//! The event loop's waits: one `MsgWaitForMultipleObjectsEx` over the wake
 //! event, the deadline timer, a memory notification ([`MemoryWatch`]) and the thread's messages,
 //! with no timeout. No thread and no periodic
 //! timer: at rest the loop sleeps in that call until Windows, the wake hook or the deadline has
@@ -34,8 +34,8 @@ const TIMER_AT: u32 = 1;
 const MEMORY_AT: u32 = 2;
 const MESSAGES_AT: u32 = 3;
 
-/// Which of the two memory notifications the wait watches (HC §13, §17 item 15). Each stays set
-/// while its state lasts, so the wait watches one at a time: the low one until it fires, which
+/// Which of the two memory notifications the wait watches (`docs/host-contract.md` §13). Each
+/// stays set while its state lasts, so the wait watches one at a time: the low one until it fires, which
 /// tells the app once, then the high one until memory is plentiful again, which tells nothing.
 /// Between the two thresholds neither is set, and the wait sleeps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

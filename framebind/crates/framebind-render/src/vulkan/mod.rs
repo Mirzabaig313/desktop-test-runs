@@ -16,11 +16,18 @@ mod glass;
 mod glass;
 #[cfg(all(test, target_os = "linux"))]
 mod headless;
+#[cfg(any(test, feature = "lab"))]
 mod lab;
+#[cfg(not(any(test, feature = "lab")))]
+#[path = "no_lab.rs"]
+mod lab;
+#[cfg(not(any(test, feature = "lab")))]
+mod no_partial;
 mod occlusion;
 mod partial;
 mod pictures;
 mod pipelines;
+#[cfg(any(test, feature = "lab"))]
 mod present_region;
 mod present_time;
 mod purge;
@@ -47,9 +54,11 @@ pub(crate) use self::device::HostBuffer;
 use self::flow::FrameLoop;
 use self::frame::Draw;
 use self::glass::GlassPass;
+#[cfg(any(test, feature = "lab"))]
 use self::lab::{KeptLines, Lab, Retention};
 use self::occlusion::{OcclusionPlan, OcclusionQueries, WARN_OCCLUSION_UNAVAILABLE};
-use self::partial::{PartialRedraw, WARN_DAMAGE_HISTORY_SHORT, WARN_PARTIAL_UNAVAILABLE};
+#[cfg(any(test, feature = "lab"))]
+use self::partial::PartialRedraw;
 use self::pictures::{PictureSlots, SlotTexture};
 use self::pipelines::{Pipelines, depth_groups_wanted, opaque_make};
 use self::retire::PresentFences;
@@ -198,20 +207,29 @@ pub struct VulkanBackend {
     /// The lab (replay mode and the readback check); `None` unless the config allowed the lab
     /// override and asked for replay passes (and the device can give GPU time) or for a readback
     /// check. See [`lab`].
+    #[cfg(any(test, feature = "lab"))]
     lab: Option<Lab>,
     /// A lab whose frame failed with the GPU possibly still using its objects (the wait
     /// failed and the device could not be waited idle). The drop destroys it after its own idle
     /// wait, before the command pool. Replay is off while this is set.
+    #[cfg(any(test, feature = "lab"))]
     stranded_lab: Option<Lab>,
     /// The lines an ended lab had due and not yet taken, moved here when it ended.
+    #[cfg(any(test, feature = "lab"))]
     kept_lines: KeptLines,
     /// The lab's retention check; `None` unless the config allowed the lab override and asked
     /// for it. With `None` the swapchain has the usage it always had and no frame changes. See
     /// [`lab`].
+    #[cfg(any(test, feature = "lab"))]
     retention: Option<Retention>,
+    /// Every glass backdrop is drawn again in every frame, and replay runs after the frame
+    /// (`RendererConfig::with_glass_drawn_again`).
+    #[cfg(any(test, feature = "lab"))]
+    glass_again: bool,
     /// Partial redraw: the damage tracker and the render pass that loads; `None` unless
     /// [`partial::partial_redraw_choice`] asked for it and the pass could be made. With `None`
     /// no instance is hashed and a frame records the commands it always did. See [`partial`].
+    #[cfg(any(test, feature = "lab"))]
     partial: Option<PartialRedraw>,
     /// Whether the packer writes paint-order numbers into the instances (the opaque path's depth
     /// test reads them): [`crate::pack::opaque::opaque_path_choice`] asked for it and
@@ -232,15 +250,18 @@ pub struct VulkanBackend {
     runs: Vec<Run>,
     /// `IdentityUnavailable` was counted for a depth frame a live readback check cannot draw
     /// (`run_lab_passes`): it is counted once.
+    #[cfg(any(test, feature = "lab"))]
     depth_skip_noted: bool,
     /// `ReplayUnavailable` was counted for a frame replay skipped for its layout
     /// (`run_lab_passes`): it is counted once. A defensive count: the lab is made after the depth
     /// mode is chosen, so replay draws every depth frame.
+    #[cfg(any(test, feature = "lab"))]
     replay_skip_noted: bool,
     /// The present number and the window's timestamp state ([`present_time::PresentTimeState`]).
     present_times: present_time::PresentTimeState,
     /// The corner the surface's present regions are read from, copied from
     /// [`PlatformSurface::region_origin`] at start: the backend keeps nothing else of the surface.
+    #[cfg(any(test, feature = "lab"))]
     region_origin: RegionOrigin,
     /// The glass pass: its images, its pipelines and the plan of the frame being recorded; nothing of it
     /// is made before a frame has glass. See [`glass`].
@@ -284,7 +305,7 @@ impl VulkanBackend {
     ///   sent a wanted time with ([`Backend::draw_at`]) presents with that time when the device
     ///   lists the extension. A device without it, and a frame without a time, present as
     ///   before.
-    /// - With [`RendererConfig::with_incremental_present`] on, the lab override allowed and
+    /// - In a build with the `lab` feature, with `RendererConfig::with_incremental_present` on, the lab override allowed and
     ///   `RendererStage::PartialRedraw` on, it asks for `VK_KHR_incremental_present` and a
     ///   present chains the frame's rectangles when the device lists the extension. With the
     ///   stage not on it asks for nothing and counts one `RendererStageNeeds` warning.
@@ -312,8 +333,10 @@ impl VulkanBackend {
         // enabled only when its own choice says so (the lab's `present` key with partial redraw
         // on), and precise occlusion queries only with the frame report on, the one reader of
         // occlusion queries.
-        let partial_redraw = partial::partial_redraw_choice(config);
+        #[cfg(any(test, feature = "lab"))]
         let incremental_present = partial::incremental_present_choice(config);
+        #[cfg(not(any(test, feature = "lab")))]
+        let incremental_present = false;
         let report_on = config.wants_frame_report();
         let choices = BackendChoices::of(config);
         // SAFETY: `create` returns a surface of the instance it is given (`PlatformSurface`'s
@@ -333,15 +356,13 @@ impl VulkanBackend {
                 gpu,
                 size,
                 (choices.measure_gpu_time, choices.picture_form),
+                #[cfg(any(test, feature = "lab"))]
                 surface.region_origin(),
             )
         }?;
         backend.report_on = choices.frame_report;
         // SAFETY: `from_gpu` returned, so the device is valid.
         unsafe { backend.glass.start(&backend.gpu, &mut backend.warnings) };
-        if partial::incremental_present_needs_partial_redraw(config) {
-            backend.warn(WARN_STAGE_NEEDS);
-        }
         if choices.position_pipelines {
             // SAFETY: `from_gpu` ran `init`, so the pipelines and the device exist, and the
             // backend has recorded no command buffer since.
@@ -354,19 +375,16 @@ impl VulkanBackend {
         // SAFETY: `from_gpu` ran `init`, so the device and the swapchain's format exist, and the
         // backend has recorded no command buffer since. Before the lab: the partial check needs
         // to know whether the stage is on.
-        unsafe { backend.start_partial_redraw(partial_redraw) };
+        unsafe { backend.start_partial(config) };
         // SAFETY: as above: `init` ran, stage 1 was started above (the path reads which set is
         // in use), and no command buffer is being recorded. Before the lab: the lab has a depth
         // pass, and its rotation images a depth half, only in the depth mode this chooses.
         unsafe { backend.start_opaque_path(config) };
         // SAFETY: as above, and the depth mode is chosen (the pool exists only in depth mode).
         unsafe { backend.start_occlusion() };
-        // SAFETY: as above, and the command pool and the pipelines exist.
-        unsafe { backend.start_lab_features(choices.replay_passes, choices.identity) };
-        // SAFETY: as above: `init` ran, and no command buffer is being recorded.
-        unsafe { backend.start_retention(choices.retain) };
-        // SAFETY: as above, and the lab was made.
-        unsafe { backend.start_partial_check() };
+        // SAFETY: as above, and the command pool and the pipelines exist; partial redraw and the
+        // opaque path were started.
+        unsafe { backend.start_lab(&choices) };
         Ok(backend)
     }
 
@@ -380,7 +398,7 @@ impl VulkanBackend {
         gpu: Gpu,
         size: Size,
         (measure_gpu_time, picture_form): (bool, PictureForm),
-        region_origin: RegionOrigin,
+        #[cfg(any(test, feature = "lab"))] region_origin: RegionOrigin,
     ) -> Result<Self, RenderError> {
         let clock = TimestampClock::for_device(
             measure_gpu_time,
@@ -411,18 +429,28 @@ impl VulkanBackend {
             occlusion: None,
             report_on: false,
             last_render_ns: 0,
+            #[cfg(any(test, feature = "lab"))]
             lab: None,
+            #[cfg(any(test, feature = "lab"))]
             stranded_lab: None,
+            #[cfg(any(test, feature = "lab"))]
             kept_lines: KeptLines::default(),
+            #[cfg(any(test, feature = "lab"))]
             retention: None,
+            #[cfg(any(test, feature = "lab"))]
+            glass_again: false,
+            #[cfg(any(test, feature = "lab"))]
             partial: None,
             sequence_numbers: false,
             depth_mode: DepthMode::Runs,
             frame_layout: FrameLayout::Plain,
             runs: Vec::new(),
+            #[cfg(any(test, feature = "lab"))]
             depth_skip_noted: false,
+            #[cfg(any(test, feature = "lab"))]
             replay_skip_noted: false,
             present_times: present_time::PresentTimeState::default(),
+            #[cfg(any(test, feature = "lab"))]
             region_origin,
             glass: GlassPass::new(),
             #[cfg(all(test, target_os = "linux"))]
@@ -511,9 +539,7 @@ impl VulkanBackend {
     /// damage. The one place that chooses a set once the backend is made.
     fn choose_pipeline_set(&mut self, set: PipelineSet) {
         self.pipeline_set = set;
-        if let Some(partial) = self.partial.as_mut() {
-            partial.purge();
-        }
+        self.forget_partial();
     }
 
     /// Makes the clamped pipeline set when the backend will draw with it (stage 1 on and stage
@@ -532,7 +558,7 @@ impl VulkanBackend {
         }
         let plan = clamped_plan(
             choices.clamped_clip,
-            choices.identity,
+            choices.compares_clamp(),
             self.pipeline_set == PipelineSet::Position,
         );
         let made = plan.make && {
@@ -734,7 +760,8 @@ impl VulkanBackend {
     }
 
     /// The GPU time of the frame whose timestamps were read last, in nanoseconds: from the
-    /// start of its command buffer to the end of its render pass. A frame's result is read when
+    /// start of its command buffer to the end of its render pass. Its uploads are in it, unless it draws a
+    /// glass backdrop: they then run in the buffer before. A frame's result is read when
     /// its slot is recorded again, so this is the frame drawn two draws before the latest (one
     /// per frame in flight). `None` when the backend does not measure, when the device cannot
     /// give times (no valid timestamp bits, or a tick period that is not positive), and before
@@ -775,7 +802,9 @@ impl VulkanBackend {
         )?;
         Some(FrameReport {
             glass_gpu_ns: self.glass.last_gpu_ns(),
-            replay_median_ns: self.lab.as_ref().and_then(Lab::median_ns),
+            #[cfg(any(test, feature = "lab"))]
+            replay_median_ns: self.replay_median_ns(),
+            #[cfg(any(test, feature = "lab"))]
             damage_pixels: partial::damage_pixels_of(self.partial.as_ref()),
             hidden_pixels: self.hidden_pixels(),
             ..report
@@ -805,7 +834,10 @@ impl VulkanBackend {
     /// lab frames is full and again after every 20 frames. Fixed keys and numbers only; the
     /// text is the only allocation of this call, and a lab frame itself allocates nothing on
     /// the Rust heap after the first, which looks up the image's memory type. `None` when replay
-    /// is off or no line is due. The caller logs it.
+    /// is off or no line is due. The caller logs it. With `RendererConfig::with_glass_drawn_again` the line
+    /// ends in the glass pass's own times of those 20 frames, ` glass_median_ns=<n> glass_p10_ns=<n>
+    /// glass_p90_ns=<n>`, `--` for each when one of the frames gave none.
+    #[cfg(any(test, feature = "lab"))]
     pub fn take_replay_line(&mut self) -> Option<String> {
         self.kept_lines.take_replay_line(self.lab.as_mut())
     }
@@ -822,6 +854,7 @@ impl VulkanBackend {
     /// a failing one is kept over a passing one. Fixed keys and numbers only (never a pixel, a
     /// hash or a position); the text is the only allocation of this call. `None` when the check
     /// is off or no line is due. The caller logs it, once for each wake of its render thread.
+    #[cfg(any(test, feature = "lab"))]
     pub fn take_identity_line(&mut self) -> Option<String> {
         self.kept_lines.take_identity_line(self.lab.as_mut())
     }
@@ -835,6 +868,7 @@ impl VulkanBackend {
     /// each swapchain the check ran on. Fixed keys and numbers only (never a pixel); the text is
     /// the only allocation of this call. `None` when the check is off or no line is due. The
     /// caller logs it, once for each wake of its render thread.
+    #[cfg(any(test, feature = "lab"))]
     pub fn take_retention_line(&mut self) -> Option<String> {
         self.retention.as_mut().and_then(Retention::take_line)
     }
@@ -907,6 +941,8 @@ impl VulkanBackend {
     /// Replaces the swapchain for the current surface size; `None` while the
     /// surface has no area. The caller tells `self.flow` (see [`FrameLoop::replaced`]).
     fn recreate_swapchain(&mut self) -> Result<(), RenderError> {
+        #[cfg(all(test, target_os = "linux"))]
+        let _loader = headless::LoaderHold::take();
         // SAFETY: the wait for idle finishes every submission, so no batch that refers to the
         // old swapchain's semaphores, framebuffers or images is still running when they are
         // destroyed, and no submission reads a frame's staging bytes when they are wiped; a
@@ -970,49 +1006,6 @@ impl VulkanBackend {
         self.swapchain
             .as_ref()
             .map(|sc| (sc.extent.width, sc.extent.height))
-    }
-
-    /// Makes the partial redraw state when `on` and the render pass that loads can be made;
-    /// counts one `PartialRedrawUnavailable` warning when it cannot. The swapchain `init` made
-    /// came before the state, so it gets its history here: a new swapchain does the same through
-    /// [`Self::start_partial_history`].
-    ///
-    /// # Safety
-    /// `init` has run (the device and the swapchain's format exist), and no command buffer
-    /// recorded before this call is still being recorded.
-    unsafe fn start_partial_redraw(&mut self, on: bool) {
-        if !on {
-            return;
-        }
-        // SAFETY: `init` made the device and the swapchain's format (caller).
-        match unsafe { PartialRedraw::new(&self.gpu.device, self.format.format) } {
-            Ok(partial) => {
-                self.partial = Some(partial);
-                self.start_partial_history();
-            }
-            Err(_) => self.warn(WARN_PARTIAL_UNAVAILABLE),
-        }
-    }
-
-    /// A swapchain was made, or the surface has none: the tracker forgets its frames, the
-    /// swapchain gets a history of unknown images (so every image's first frame is full damage),
-    /// and a swapchain of more images than the history reaches back counts one
-    /// `DamageHistoryShort` warning. Nothing with the path off.
-    fn start_partial_history(&mut self) {
-        let images = self
-            .swapchain
-            .as_ref()
-            .map_or(0, |sc| sc.image_count() as usize);
-        let Some(partial) = self.partial.as_mut() else {
-            return;
-        };
-        let (history, short) = partial.new_swapchain(images);
-        if let Some(sc) = self.swapchain.as_mut() {
-            sc.history = history;
-        }
-        if short {
-            self.warn(WARN_DAMAGE_HISTORY_SHORT);
-        }
     }
 }
 
@@ -1322,27 +1315,12 @@ impl VulkanBackend {
                 d.destroy_fence(f.in_flight, None);
                 d.destroy_semaphore(f.image_available, None);
             }
-            // The stranded lab goes here too: its image and objects were kept because a lab
-            // submission might still run, and this drop's idle wait (which succeeded, or the
-            // device is lost, or the drop would have left everything) ends that.
-            for mut lab in [self.lab.take(), self.stranded_lab.take()]
-                .into_iter()
-                .flatten()
-            {
-                // SAFETY: the idle wait above succeeded or the device is lost, so no lab
-                // submission is pending; the command pool is destroyed only below.
-                lab.destroy(d, self.command_pool);
-            }
-            if let Some(mut retention) = self.retention.take() {
-                // SAFETY: the idle wait above succeeded or the device is lost, so no frame that
-                // holds a copy is pending: the look pass and a stranded copy buffer can go.
-                retention.destroy(d);
-            }
-            if let Some(mut partial) = self.partial.take() {
-                // SAFETY: the idle wait above succeeded or the device is lost, so no frame that
-                // uses the pass that loads is pending; the tracker wipes its hashes as it drops.
-                partial.destroy(d);
-            }
+            // SAFETY: the idle wait above succeeded or the device is lost (or the drop would have
+            // left everything), so no lab submission and no frame of the lab's or with the pass
+            // that loads is pending; the command pool is destroyed only below.
+            self.destroy_lab();
+            self.destroy_partial();
+            let d = &self.gpu.device;
             // Frees the command buffers too.
             d.destroy_command_pool(self.command_pool, None);
             if let Some(mut timer) = self.timing.take() {

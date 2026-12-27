@@ -1,5 +1,4 @@
-//! `MetalBackend`: the Metal renderer that presents to a `CAMetalLayer`. Design:
-//! `docs/specs/2026-12-06-metal-window-design.md`, section 5.3.
+//! `MetalBackend`: the Metal renderer that presents to a `CAMetalLayer`.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -242,11 +241,13 @@ fn configure(layer: &CAMetalLayer, device: &Device) -> Result<(), RenderError> {
 /// default asks for nothing.
 pub(super) fn asks_for_a_stage_metal_lacks(config: &RendererConfig) -> bool {
     let on = |stage| config.stage_choice(stage) == StageChoice::On;
+    #[cfg(any(test, feature = "lab"))]
+    if on(RendererStage::PartialRedraw) || on(RendererStage::PictureSrgbTexture) {
+        return true;
+    }
     config.stage_choice(RendererStage::PositionCoordinates) == StageChoice::Off
         || on(RendererStage::ClampedClip)
         || on(RendererStage::OpaquePath)
-        || on(RendererStage::PartialRedraw)
-        || on(RendererStage::PictureSrgbTexture)
 }
 
 impl Backend for MetalBackend {

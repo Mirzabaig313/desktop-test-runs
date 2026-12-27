@@ -1,6 +1,6 @@
 //! Test helpers shared by the crate's test modules (rule 94: one definition per crate).
 
-use crate::backend::TextureSlot;
+use crate::backend::{PictureUpload, TextureSlot, TextureUpload};
 use crate::color::Rgba;
 use crate::geometry::{Rect, Size};
 use crate::scene::{Glass, GlassLens, GlassRim, Line, Picture, Quad, Scene, Shadow};
@@ -104,6 +104,34 @@ pub(crate) const fn lens_of(px: f32) -> GlassLens {
     }
 }
 
+/// A create of a picture of `width` by `height` texels in slot `slot`, each as `texel` gives it.
+pub(crate) fn create_picture(
+    slot: u32,
+    [width, height]: [u32; 2],
+    opaque: bool,
+    texel: impl Fn(u32, u32) -> [u8; 4],
+) -> TextureUpload {
+    let texels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+    TextureUpload::Picture(PictureUpload::Create {
+        slot: TextureSlot::new(slot),
+        width,
+        height,
+        opaque,
+        pixels: texels.flat_map(|(x, y)| texel(x, y)).collect(),
+    })
+}
+
+/// A create of one colour.
+pub(crate) fn flat_picture(slot: u32, color: Rgba) -> TextureUpload {
+    create_picture(slot, [2, 2], true, |_, _| [color.0, color.1, color.2, 255])
+}
+
+pub(crate) fn release_picture(slot: u32) -> TextureUpload {
+    TextureUpload::Picture(PictureUpload::Release {
+        slot: TextureSlot::new(slot),
+    })
+}
+
 /// Slot 0's picture, all 2 x 2 texels of it, over `bounds`.
 pub(crate) fn picture_at(bounds: Rect) -> Picture {
     Picture {
@@ -114,6 +142,7 @@ pub(crate) fn picture_at(bounds: Rect) -> Picture {
         texture: TextureSlot::new(0),
         generation: 1,
         opaque: true,
+        secret: false,
     }
 }
 

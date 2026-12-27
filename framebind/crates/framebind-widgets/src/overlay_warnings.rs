@@ -1,7 +1,6 @@
 //! Warnings for the three overlay traps, which come from the framework having no
-//! window-level overlay layer (open item O-62, `docs/specs/2026-11-13-components-plugins-future.md`
-//! "A window-level overlay layer"): a dialog built inside a scroll view (it goes
-//! when the box around it is scrolled out of view, and is still open), a snackbar shown while a
+//! window-level overlay layer (D-VIEW-15 decides one; it is not built): a dialog
+//! built inside a scroll view (it goes when the box around it is scrolled out of view, and is still open), a snackbar shown while a
 //! dialog is open (it paints above the scrim but cannot be reached), and a dialog that opens while another is open (a chained dialog built before
 //! its opener leaves the focus on nothing when it closes).
 //!

@@ -1,7 +1,9 @@
 //! Replay mode, for the lab only: GPU time with the GPU kept busy. A lab frame draws the
 //! frame's scene [`ReplayState::passes`] more times into an offscreen image, each pass cleared
 //! first and timed with two timestamps, so the governor holds a high clock and the time tracks
-//! the work (design 9.3). The frame the user sees is drawn after the passes, as before.
+//! the work. The frame the user sees is drawn after the passes, as before; with
+//! `glass=again` they run after it, from the glass backdrops it drew
+//! ([`VulkanBackend::replay_drawn_frame`]).
 //! Replay is off unless the app allowed the lab override and the lab property set `replay=`
 //! (`BackendChoices`). The lab is shared with the readback check ([`readback`]), which is off
 //! unless the property set `identity=`; with both off nothing here exists: no pool, no fence, no
@@ -65,6 +67,7 @@
 //! depth half where it compares depth) in the lab's command buffer, and reads three buffers back,
 //! which it frees, wipes and strands as the readback check does.
 
+mod app_frame;
 mod depth;
 mod kept;
 mod opaque_check;
@@ -257,7 +260,8 @@ impl Lab {
     /// count, the arrays) relies on this check; with 0 passes nothing replays
     /// ([`Lab::replays`]).
     ///
-    /// The lab has a colour-plus-depth pass too when `depth_mode` is depth ([`depth`]).
+    /// The lab has a colour-plus-depth pass too when `depth_mode` is depth ([`depth`]). With `glass_again` its
+    /// replay lines hold the glass pass's times.
     ///
     /// # Safety
     /// `gpu` is valid; `command_pool` is a pool of its device made with
@@ -268,7 +272,7 @@ impl Lab {
         command_pool: vk::CommandPool,
         format: vk::Format,
         (passes, identity): (u8, Option<IdentityCheck>),
-        depth_mode: DepthMode,
+        (depth_mode, glass_again): (DepthMode, bool),
     ) -> Result<Self, RenderError> {
         let passes = lab_passes(passes, identity.is_some())?;
         let clock =
@@ -277,7 +281,7 @@ impl Lab {
             return Err(RenderError::Unsupported("gpu timestamps"));
         }
         let mut lab = Self {
-            state: ReplayState::new(passes),
+            state: ReplayState::new(passes).with_glass_times(glass_again),
             clock,
             identity: identity.map(IdentityState::new),
             partial: (identity == Some(IdentityCheck::Partial)).then(PartialCheck::new),
@@ -713,7 +717,7 @@ impl VulkanBackend {
                 self.command_pool,
                 self.format.format,
                 (passes, identity),
-                self.depth_mode,
+                (self.depth_mode, self.glass_again),
             )
         }
     }
@@ -781,11 +785,12 @@ impl VulkanBackend {
     }
 
     /// Whether the lab draws the app's frame, or packings of its own, before the frame's commands run:
-    /// replay, the readback check and the opaque check, but not the partial check, which draws after them.
+    /// replay, the readback check and the opaque check, but not the partial check, which draws after them,
+    /// nor replay when every glass backdrop is drawn again ([`VulkanBackend::replay_drawn_frame`]).
     pub(super) fn lab_draws_ahead(&self) -> bool {
         self.lab.as_ref().is_some_and(|lab| {
             let reads_back = lab.identity.as_ref().is_some_and(IdentityState::reads_back);
-            lab.replays() || reads_back || lab.opaque.is_some()
+            (lab.replays() && !self.glass_again) || reads_back || lab.opaque.is_some()
         })
     }
 

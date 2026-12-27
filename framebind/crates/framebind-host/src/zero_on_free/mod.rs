@@ -6,17 +6,21 @@
 //! then stays readable in freed memory. Zeroing at the one place every block of Rust's global
 //! allocator ends covers all of them at once. What it does not cover is listed on the type.
 //!
-//! Beyond their calls to the inner allocator, the methods allocate nothing, take no lock and
-//! touch no thread-local, and they do not unwind: an allocator may run anywhere, even while a
+//! Beyond their calls to the inner allocator and, on Linux, one `madvise` call for a large block
+//! (`huge_pages`), the methods make no system call, allocate nothing, take no lock and touch no
+//! thread-local, and they do not unwind: an allocator may run anywhere, even while a
 //! thread's locals are torn down, and must not unwind.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::fmt;
 use std::ptr;
 
+mod huge_pages;
+
 /// A global allocator that zeroes every block before it frees it, over an inner allocator.
 ///
-/// `alloc` and `alloc_zeroed` go to the inner allocator unchanged. `dealloc` zeroes all
+/// `alloc` and `alloc_zeroed` go to the inner allocator unchanged; on Linux a block of 8 MiB or
+/// more then asks the kernel for huge pages, which changes none of its bytes. `dealloc` zeroes all
 /// `layout.size()` bytes of the block, then frees it through the inner allocator. `realloc`
 /// never calls the inner `realloc`, which may move a block and free the old one unwiped, or
 /// shrink it in place and leave the tail beyond the size a later `dealloc` reports: it
@@ -46,8 +50,13 @@ use std::ptr;
 ///   `zeroize` (`AGENTS.md` rule 8);
 /// - memory that another allocator frees, or that C code takes from `malloc` and frees
 ///   itself;
+/// - copies the kernel makes of a page when it moves, swaps or joins pages: the old page goes
+///   back to the kernel unwiped. The kernel clears it before another process gets it, so no
+///   app can read it; root, or an image of the machine's memory, can. On Linux the request for
+///   huge pages lets the kernel join the pages of a block of 8 MiB or more, and of later blocks
+///   in the same part of the heap;
 /// - on Android, the inline bytes of every `thread_local!` value: std's key-based thread-local
-///   storage allocates each value with `System` directly and frees it unwiped (std 1.100,
+///   storage allocates each value with `System` directly and frees it unwiped (std 1.101,
 ///   `sys/thread_local/os.rs`). The heap buffers such a value owns go through this allocator.
 ///   Keep a secret in a heap buffer, or zeroize it in the value's `Drop`, which runs before the
 ///   free; a value on a thread that never exits is never freed;
@@ -59,7 +68,9 @@ use std::ptr;
 /// Cost: each free writes zeros over the whole block, including capacity that was reserved
 /// and never written, whose pages are touched for the first time just before the free. A
 /// block never grows in place, so a growing `Vec` or `String` copies and zeroes at each
-/// growth. Steady frames allocate nothing (`AGENTS.md` rule 11), so they pay nothing.
+/// growth. Steady frames allocate nothing (`AGENTS.md` rule 11), so they pay nothing. On Linux
+/// a block of 8 MiB or more that is written only in part holds up to 2 MiB more for each place
+/// written, and the first write to each of its huge pages takes longer than to a small one.
 ///
 /// Installed as the process's allocator with `#[global_allocator]`:
 ///
@@ -125,7 +136,8 @@ impl<A: GlobalAlloc> ZeroOnFree<A> {
 // so the inner allocator's contract is kept and `GlobalAlloc`'s duties pass through. Beyond its
 // calls to the inner allocator, no method allocates or locks: the rest is
 // `Layout::from_size_align_unchecked`, `usize::min`, `write_bytes`, `slice::from_raw_parts`,
-// `copy_nonoverlapping` and an empty `asm!` statement, each called within its preconditions.
+// `copy_nonoverlapping`, an empty `asm!` statement and, on Linux, `huge_pages::ask` (checked
+// arithmetic and one `madvise` call), each called within its preconditions.
 // None of them unwinds (a violated precondition aborts in a debug build, through the standard
 // library's checks), so no method unwinds, given that the inner allocator keeps its own
 // `GlobalAlloc` duty not to unwind.
@@ -136,7 +148,10 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for ZeroOnFree<A> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: the caller upholds `GlobalAlloc::alloc`'s duties (a non-zero size), which
         // are the inner allocator's too.
-        unsafe { self.inner.alloc(layout) }
+        let block = unsafe { self.inner.alloc(layout) };
+        // SAFETY: null, or the live block of `layout.size()` bytes just allocated.
+        unsafe { huge_pages::ask(block, layout.size()) };
+        block
     }
 
     /// # Safety
@@ -144,7 +159,10 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for ZeroOnFree<A> {
     /// The caller keeps `GlobalAlloc::alloc_zeroed`'s contract.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: the caller upholds `GlobalAlloc::alloc_zeroed`'s duties, as for `alloc`.
-        unsafe { self.inner.alloc_zeroed(layout) }
+        let block = unsafe { self.inner.alloc_zeroed(layout) };
+        // SAFETY: null, or the live block of `layout.size()` bytes just allocated.
+        unsafe { huge_pages::ask(block, layout.size()) };
+        block
     }
 
     /// # Safety
@@ -177,6 +195,8 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for ZeroOnFree<A> {
             // unchanged, owned by the caller.
             return new_ptr;
         }
+        // SAFETY: the live block of `new_size` bytes just allocated.
+        unsafe { huge_pages::ask(new_ptr, new_size) };
         // SAFETY: `ptr` is live for `layout.size()` bytes (`realloc`'s caller) and `new_ptr` is
         // live for `new_size` bytes (just allocated); the smaller size fits both, and two live
         // blocks do not overlap. The bytes may be uninitialised; a raw copy moves them as they

@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread;
 
+mod close;
 mod queue_bounds;
 
 const SECRET: Channel = Channel::secret("a.b");
@@ -162,7 +163,7 @@ fn close_drops_a_wake_that_is_owed() {
 }
 
 #[test]
-fn close_drops_what_is_queued_and_everything_sent_later() {
+fn discard_drops_what_is_queued_and_everything_sent_later() {
     let (mut app, native) = native_app();
     let failed = Rc::new(Cell::new(None));
     let record = Rc::clone(&failed);
@@ -171,7 +172,7 @@ fn close_drops_what_is_queued_and_everything_sent_later() {
             record.set(r.err());
         });
     });
-    native.close();
+    native.discard();
     assert_eq!(native.wait(), None, "the queued call was dropped");
     app.deliver_plugin();
     assert_eq!(
@@ -190,7 +191,7 @@ fn close_drops_what_is_queued_and_everything_sent_later() {
     for message in late {
         native.send(message);
     }
-    assert_eq!(native.wait(), None, "a message after close is dropped");
+    assert_eq!(native.wait(), None, "a message after the close is dropped");
     assert_eq!(
         format!("{native:?}"),
         "QueueNative { queued: 0, queued_bytes: 0, closed: true, .. }"

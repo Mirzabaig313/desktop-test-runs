@@ -51,7 +51,7 @@ impl Field {
                 ImeEdit::Commit { text, cursor } => self.buffer.commit_text(&text, cursor),
                 ImeEdit::Compose { text, cursor } => self.buffer.set_composing_text(&text, cursor),
                 ImeEdit::ComposeRegion { start, end } => {
-                    self.buffer.set_composing_region(start, end);
+                    self.buffer.set_composing_region_utf16(start, end);
                 }
                 ImeEdit::FinishComposing => self.buffer.finish_composing(),
                 ImeEdit::SetSelection { start, end } => self.buffer.set_selection_utf16(start, end),

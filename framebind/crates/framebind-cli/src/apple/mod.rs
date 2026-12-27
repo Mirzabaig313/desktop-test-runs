@@ -11,16 +11,17 @@
 //! app's path, the tools and the signing options.
 //!
 //! Each route is in `routes`; the checks of its output are in `checks`, `fstat` and `privacy`;
-//! the bundle's files in `bundle`; signing in `signing`, and a provisioning profile's
-//! entitlements in `profile`; the installed Rust targets in `targets`; the shared steps in
-//! `steps`. The tools' output is read, never printed, except cargo's diagnostics, which reach
-//! the terminal. A failed tool's output is kept in a log under the route's folder,
-//! `target/apple/<ios|ios-sim|mac>/` of the app, which only that route clears; `codesign` with a
-//! named identity and `security` leave no log, since their output holds what must not be kept.
+//! the bundle's files in `bundle`; the frameworks the app's crates name in `frameworks`; signing in
+//! `signing`, and a provisioning profile's entitlements in `profile`; the installed Rust targets in
+//! `targets`; the shared steps in `steps`. The tools' output is read, never printed, except
+//! cargo's diagnostics, which reach the terminal. A failed tool's output is kept in a log under the
+//! route's folder, `target/apple/<ios|ios-sim|mac>/` of the app, which only that route clears;
+//! `codesign` with a named identity and `security` leave no log, since their output holds what must
+//! not be kept.
 
-mod archive;
 mod bundle;
 mod checks;
+mod frameworks;
 mod fstat;
 mod launch;
 mod privacy;
@@ -28,7 +29,6 @@ mod profile;
 mod routes;
 mod signing;
 mod steps;
-mod targets;
 
 #[cfg(test)]
 mod tests;
@@ -36,12 +36,14 @@ mod tests;
 use std::path::{Path, PathBuf};
 
 pub(crate) use launch::run as run_app;
-pub(crate) use steps::{Console, Terminal};
 
 use crate::arguments::{BuildOptions, Platform, Profile};
 use crate::exit::Failure;
+use crate::output::{Console, Terminal};
 use crate::pins::FRAMEWORK_VERSION;
 use crate::project::apple::{APPLE_FILE, AppleSettings, read_apple};
+use crate::project::targets::check_installed;
+use crate::project::workspace::Workspace;
 use crate::project::{self, version};
 use crate::system::{Os, System};
 use routes::Made;
@@ -205,13 +207,22 @@ fn build_app(
         executable: executable_name(&build, &app, options.platform)?,
         ..app
     };
-    targets::check_installed(&build, &routes::rust_targets(options.platform))?;
+    let workspace = Workspace {
+        cargo: build.tools.path("cargo"),
+        folder: &build.folder,
+        place: "the app's folder",
+    };
+    let wanted = routes::rust_targets(options.platform);
+    check_installed(system, &|run| build.announce(run), &workspace, &wanted)?;
     build.clear_out()?;
     let (word, made) = match options.platform {
         Platform::Ios => ("IPA", routes::build_ios(&build, &app, &signing)?),
         Platform::IosSim => ("ZIP", routes::build_simulator(&build, &app, &signing)?),
         Platform::Mac => ("APP", routes::build_mac(&build, &app, &signing)?),
         Platform::Android => unreachable!("an Android build goes to the apk module"),
+        Platform::Linux | Platform::Windows => {
+            unreachable!("a desktop build goes to the desktop module")
+        }
     };
     build.console_line(&format!("{word}: {}", made.file.display()))?;
     Ok(Built { app, made })
@@ -267,7 +278,7 @@ fn find_app(system: &dyn System, platform: Platform) -> Result<AppleApp, Failure
 /// The shell's version stamp, `apple/FramebindHost/VERSION`, must be this tool's version: the
 /// shell is the tool's own copy and talks to the Rust library through a C interface that a
 /// minor version may change. A missing or unreadable stamp, or another version, is exit 2.
-fn check_stamp(system: &dyn System, folder: &Path) -> Result<(), Failure> {
+pub(crate) fn check_stamp(system: &dyn System, folder: &Path) -> Result<(), Failure> {
     let stamp = folder.join("apple").join("FramebindHost").join("VERSION");
     let bytes = system.read(&stamp).map_err(|_| {
         Failure::setup(

@@ -10,7 +10,7 @@ mod tests;
 
 use std::path::Path;
 
-use crate::system::{Invocation, System, announce};
+use crate::system::{Invocation, Os, System, announce};
 
 /// The ABIs a build makes (`-Pframebind.abis`), so the ones a device must have.
 pub(crate) const ABIS: [&str; 2] = ["arm64-v8a", "x86_64"];
@@ -88,13 +88,21 @@ pub(crate) fn parse(lines: &[String]) -> Vec<Listed> {
 
 /// Runs `adb devices` in `folder` and parses what it lists; none when adb cannot start or
 /// exits with an error. `adb devices` starts an adb server when none runs, and that server
-/// keeps running after the tool exits.
+/// keeps running after the tool exits. On Windows the server is started by a step of its own,
+/// [`System::start_server`], so that it does not hold the tool's output open.
 pub(crate) fn list(
     system: &dyn System,
     verbose: bool,
     adb: &Path,
     folder: &Path,
 ) -> Option<Vec<Listed>> {
+    if system.os() == Os::Windows {
+        let server = Invocation::new(adb, folder).arg("start-server");
+        announce(&server, verbose);
+        if !system.start_server(&server).ok()?.succeeded() {
+            return None;
+        }
+    }
     let invocation = Invocation::new(adb, folder).arg("devices");
     announce(&invocation, verbose);
     let captured = system.run(&invocation).ok()?;

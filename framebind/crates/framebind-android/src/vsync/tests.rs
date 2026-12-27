@@ -324,7 +324,12 @@ fn the_bridge_declares_the_vsync_exports() {
     let names = exported();
     assert_eq!(
         names,
-        ["nativeVsyncStart", "nativePostVsync", "nativeCancelVsync"]
+        [
+            "nativeVsyncStart",
+            "nativePostVsync",
+            "nativeCancelVsync",
+            "nativeVsyncTimes",
+        ]
     );
     for name in names {
         assert!(

@@ -52,7 +52,7 @@
 //! - **A request with a body is sent once.** Every method but `GET` goes over HTTP/1.1 on a new
 //!   connection, which is closed after, because libcurl sends a request again when a kept
 //!   connection dies and when an HTTP/2 server refuses it. It does so after a 417 too when the
-//!   request names `Expect`, which the plugin refuses on every platform (`RequestFault::Header`).
+//!   request names `Expect`, which the plugin refuses on every platform (`RequestError::Header`).
 //!   A server that offers HTTP/2 alone gets no such request. A `GET` can be sent again when a kept
 //!   connection dies or an HTTP/2 server refuses it.
 //! - **A stalled DNS lookup** below libcurl 8.20.0 holds one of the half's pool threads until the
@@ -88,9 +88,15 @@
 //!   `Connection: close` where the connection is not kept. There is no `User-Agent`. A kept
 //!   `Content-Length` or `Content-Encoding` can be missing after a body WinHTTP decoded.
 //! - **A request with a body is sent once.** WinHTTP gets the body piece by piece and never has it
-//!   to send again; every method but `GET` goes out on a new connection that is closed after; and a
-//!   request that goes out again all the same, once all of it was out, is `HttpsError::Io`. A
-//!   `GET`'s connection is kept only on a Windows that can keep a write off it.
+//!   to send again; every method but `GET` goes through a session that no `GET` uses and asks for a
+//!   connection that is closed after; and a request that WinHTTP reports to send again all the
+//!   same, once all of it was out, is closed and is `HttpsError::Io`.
+//! - **Kept connections.** A `GET`'s connection is kept from Windows 10 2004 and Windows Server
+//!   2022 on; before them every request makes a connection. On every Windows 10 and on Server 2019
+//!   and 2022 a write that WinHTTP is about to send on a kept connection is closed and is
+//!   `HttpsError::Io`: as with every such error, the server may have got it. On Windows 10 1809 to
+//!   1909 and Server 2019 another library of the app that uses WinHTTP with the same server can
+//!   leave such a connection, and so can a request that ended while its connection was being made.
 //! - **A body cut short** of its `Content-Length` is `HttpsError::Io`. A chunked body, one WinHTTP
 //!   decoded and one that ends with its connection have no length to compare: the half has
 //!   WinHTTP's word alone that they are whole.
@@ -106,6 +112,7 @@
 //! engine and its tests, with a fake transfer, run on every host.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 
 #[cfg(target_os = "linux")]
 #[expect(

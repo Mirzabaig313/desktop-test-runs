@@ -8,6 +8,7 @@ use crate::clip::PixelRect;
 use crate::color::Rgba;
 use crate::geometry::{Rect, Size};
 use crate::glass::{DEEPEST_LEVEL, Pass, level_region, level_size, rung_level};
+use crate::picture_plan::PictureStamps;
 use crate::scene::{ColorGlyph, Glass, GlassRim, Glyph, Line, Quad, Scene, Shadow, glass_read_px};
 use crate::test_support::{glass_at, lens_of, painted, rect};
 use crate::testing::reference::{Image, ReferenceAtlases, render};
@@ -490,7 +491,11 @@ fn two_places(at: [f32; 2], lens_px: f32, [left, right]: [Rgba; 2]) -> Image {
             clear: BLACK,
             atlas_uploaded: false,
         };
-        plan.make(&scene, facts, &mut BackdropKeys::new());
+        plan.make(
+            (&scene, &PictureStamps::ALL),
+            facts,
+            &mut BackdropKeys::new(),
+        );
         plan
     };
     assert_eq!(plan.layers().len(), 1, "one target");

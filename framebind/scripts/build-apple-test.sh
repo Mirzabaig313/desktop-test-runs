@@ -105,7 +105,7 @@ sdk="$work/sdk"
 args="$(command cat "$STUB_LOG/swiftc-args")"
 for want_arg in "swiftc" "-target" "arm64-apple-ios16.0-macabi" "-sdk" "$sdk" "-Fsystem" \
   "$sdk/System/iOSSupport/System/Library/Frameworks" "$sdk/System/iOSSupport/usr/lib/swift" \
-  "-module-name" "Gallery" "-parse-as-library" "$ffi" \
+  "-module-name" "Gallery" "-parse-as-library" "-D" "FRAMEBIND_LAB" "$ffi" \
   "$shell_files/Common/HostLog.swift" "$shell_files/Common/HostSession.swift" \
   "$shell_files/iOS/HostView.swift" "$shell_files/iOS/HostSceneDelegate.swift" \
   "apple/Gallery/Gallery/AppDelegate.swift" "apple/Gallery/Gallery/SceneDelegate.swift" \

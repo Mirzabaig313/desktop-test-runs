@@ -9,6 +9,7 @@ use crate::look::theme_source;
 use crate::theme::{ColorRole, TypeRole};
 
 /// A text leaf: see [`text`].
+#[must_use]
 pub struct Text {
     content: TextValue,
     role: TypeRole,
@@ -27,6 +28,22 @@ pub struct Text {
 /// To accessibility services it is a label holding the text, or a heading named by it in the
 /// `Display`, `Title` and `Headline` styles (a screen reader can move from heading to heading); see
 /// [`Text::live`] and [`Text::name`] for the two ways to change that.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::{TypeRole, column, text};
+///
+/// fn app() -> impl View {
+///     let unread = signal(3_u32);
+///     column((
+///         // A fixed text.
+///         text("Inbox").style(TypeRole::Title),
+///         // A text that follows a signal.
+///         text(move || format!("{} unread", unread.get())),
+///     ))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn text(content: impl Into<TextValue>) -> Text {
     Text::from_value(content.into())
 }
@@ -100,7 +117,7 @@ impl Text {
     /// is the text, whatever its [style](Text::style): a named `Title` is not a heading. Android
     /// speaks it as "name, value".
     pub fn name(mut self, name: impl Into<TextValue>) -> Self {
-        self.name = Some(name.into().reader());
+        self.name = Some(name.into().into_reader());
         self
     }
 }
@@ -127,7 +144,7 @@ impl View for Text {
             live,
             name,
         } = self;
-        let content = content.reader();
+        let content = content.into_reader();
         let read = Rc::clone(&content);
         let e = cx.text(
             move || read(),

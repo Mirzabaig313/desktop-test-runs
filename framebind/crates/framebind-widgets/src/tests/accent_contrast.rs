@@ -29,7 +29,7 @@ const WHITE: Rgba = Rgba(255, 255, 255, 255);
 const BLACK: Rgba = Rgba(0, 0, 0, 255);
 
 fn input(dark: bool, density: Density) -> LookInput {
-    LookInput::new(dark, density, false, false, false)
+    LookInput::new(dark, density)
 }
 
 /// Each accent in both themes (it is given as the light and the dark colour at once), at both

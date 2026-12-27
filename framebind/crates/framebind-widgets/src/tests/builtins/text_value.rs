@@ -114,7 +114,7 @@ fn every_call_form_converts() {
     });
 }
 
-/// Every text argument of the widgets takes every form (task 3): the nine functions that
+/// Every text argument of the widgets takes every form: the nine functions that
 /// took `impl Fn() -> String` before `TextValue`.
 #[test]
 fn every_text_argument_takes_every_call_form() {

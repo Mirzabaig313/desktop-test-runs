@@ -22,9 +22,7 @@ mod ppm;
 
 use failures::{MAX_FAILURE_IMAGES, write_failure_images};
 use lines::{Golden, Kind, Line, host_triple};
-use measured::{
-    AREA_TOLERANCE_PX, Measured, UNWEIGHTED, cost_fields, images_of, is_area, measure_all,
-};
+use measured::{AREA_TOLERANCE_PX, Measured, cost_fields, images_of, is_area, measure_all};
 #[cfg(unix)]
 use ppm::write_ppm_in;
 use ppm::{image_dir, write_ppm};
@@ -58,7 +56,10 @@ fn measured() -> &'static [Measured] {
     })
 }
 
-/// The golden file as it is on disk; an absent file holds no line.
+/// The golden file as it is on disk; an absent file holds no line. The Mac's lines and Linux's
+/// differ in the hashes of 16 images, by the last digit of the system's `sin`, `cos` and `acos` in
+/// icon arcs: drawn with the Mac's results, Linux's images equal the Mac's (testing guide,
+/// section 11, "Why there are two sets").
 fn read_golden() -> Golden {
     match std::fs::read_to_string(golden_path()) {
         Ok(text) => Golden::parse(&text).unwrap_or_else(|e| panic!("scene-set.txt: {e}")),
@@ -217,8 +218,8 @@ fn every_scene_has_a_modelled_cost() {
             };
             let have = modelled_ns(cost);
             let want = line.field("ns").and_then(|v| v.parse::<f64>().ok());
-            // A frame with glass says that the pass has no weight; no other frame has the field.
-            let glass = m.glass_hash.map(|_| UNWEIGHTED);
+            // A frame with glass says so while the pass has no weight; no other frame has the field.
+            let glass = m.glass_mark();
             let fields = 1 + usize::from(glass.is_some());
             let marked = line.fields.len() == fields && line.field("glass") == glass;
             if !marked || want.is_none_or(|w| (w - have).abs() > tolerance) {
@@ -233,10 +234,11 @@ fn every_scene_has_a_modelled_cost() {
     assert_no_problems(&problems, &[], UPDATE_HINT);
 }
 
-/// How far a modelled cost may differ from its golden line, in ns: each of the classes' areas is
-/// within [`AREA_TOLERANCE_PX`], and the file keeps one decimal.
+/// How far a modelled cost may differ from its golden line, in ns: each area of the classes and of the
+/// glass pass is within [`AREA_TOLERANCE_PX`], and the file keeps one decimal.
 fn modelled_tolerance_ns() -> f64 {
-    AREA_TOLERANCE_PX * POCO_WEIGHTS.area_weight_sum() + 0.05
+    let weights = POCO_WEIGHTS.area_weight_sum() + POCO_WEIGHTS.glass_weight_sum();
+    AREA_TOLERANCE_PX * weights + 0.05
 }
 
 /// What differs between the cost of `m` and the golden `line`: a count by any amount, an area

@@ -17,6 +17,7 @@ import {
   packetsOf,
   summaryLines,
   parseFramesTsv,
+  readDrag,
   readFrameTrace,
 } from "./first-frame-trace.ts";
 import { bytesField, numberField, textField } from "./lab-energy-test-support.ts";
@@ -462,5 +463,25 @@ describe("a long interval's cause without a vsync", () => {
   });
   test("a wait to present that grew is still a present step", () => {
     expect(classifyInterval(frame(null, 2, 20), frame(null, 10.3, 36.6), period)).toBe("present step");
+  });
+});
+
+describe("the drag", () => {
+  const slice = (start: number, end: number) => ({ start: t(start), end: t(end), id: 1 });
+  // Vsyncs at 0, 8.33 and 16.67 ms with a move each: drawn after it, drawn before it by the NDK
+  // callback, and not drawn; a fourth vsync delivers none.
+  const app = {
+    doFrame: [slice(0, 2), slice(9.3, 10.5), slice(16.67, 18), slice(25, 26)],
+    moves: [t(0.2), t(9.5), t(16.9)],
+    ndkVsync: [t(1.9), t(8.33)],
+    queues: [slice(3, 3.2), slice(10.8, 11)],
+  } as unknown as Parameters<typeof readDrag>[0];
+
+  test("counts the moves drawn in the vsync that delivered them", () => {
+    expect(readDrag(app, t(-5), t(30), 8.333e6)).toEqual({ moves: 3, drawnInVsync: 1 });
+  });
+
+  test("reads only the vsyncs of the drag", () => {
+    expect(readDrag(app, t(5), t(12), 8.333e6)).toEqual({ moves: 1, drawnInVsync: 0 });
   });
 });

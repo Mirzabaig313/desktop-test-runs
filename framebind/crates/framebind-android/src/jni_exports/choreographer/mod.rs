@@ -5,6 +5,8 @@
 //! callback receives the frame's timelines, so it can keep the wanted present time of the frame
 //! (`crate::vsync::desired_present_ns`) before it calls the activity's `doFrame`, which runs the
 //! frame work as the Java callback does; `nativeFrame` then hands the kept time to the frame.
+//! While a finger is down the frames are Java's, after the input of their vsync, and
+//! `nativeVsyncTimes` keeps their present time in the same slot (D-PERF-11).
 //!
 //! A posted callback cannot be removed, so each post holds one reference to the [`Vsync`] (the
 //! `data` pointer, from `Arc::into_raw`: no allocation per frame), and the callback always takes
@@ -221,6 +223,29 @@ pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeCancelVsync<'cal
             && let Some(vsync) = &held.vsync
         {
             vsync.cancel();
+        }
+    });
+}
+
+/// Main thread. Keeps the present time of the frame at `frame_time_nanos`, which Java's
+/// choreographer runs (the frames while a finger is down), for the `nativeFrame` that follows.
+/// `present_nanos` is the frame's expected present time and `next_present_nanos` the next
+/// refresh's. The rule is that of this host's own callback ([`desired_present_ns`]), so times that
+/// do not increase, or none for the next refresh (0), keep no time.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeVsyncTimes<'caller>(
+    _env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    host: jlong,
+    frame_time_nanos: jlong,
+    present_nanos: jlong,
+    next_present_nanos: jlong,
+) {
+    guarded("nativeVsyncTimes", (), || {
+        if let Some(held) = app(host) {
+            let times = [present_nanos, next_present_nanos];
+            let desired = desired_present_ns(times.len(), 0, |index| times[index]);
+            held.host.vsync_slot().keep(frame_time_nanos, desired);
         }
     });
 }

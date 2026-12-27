@@ -21,6 +21,7 @@ use crate::draw_plan::glass::{BackdropKeys, GlassPlan, GlassStep, PageStrip};
 use crate::geometry::Size;
 use crate::glass::{DEEPEST_LEVEL, Pass, level_region, level_size, rung_level};
 use crate::instances::GlassInstance;
+use crate::picture_plan::PictureStamps;
 use crate::scene::{Kind, Scene};
 use crate::testing::reference::coordinates::Coordinates;
 use crate::testing::reference::raster::for_each_fragment;
@@ -40,8 +41,9 @@ pub struct GlassFrame {
     /// The surfaces drawn as glass.
     pub glass_surfaces: usize,
     /// The surfaces drawn as their fallback quad: marked so
-    /// ([`Glass::fallback_only`](crate::scene::Glass::fallback_only)), off the surface, or past one
-    /// of the plan's bounds.
+    /// ([`Glass::fallback_only`](crate::scene::Glass::fallback_only)), over a picture marked as a secret
+    /// ([`Picture::secret`](crate::scene::Picture::secret)), off the surface, or past one of the plan's
+    /// bounds.
     pub fallback_surfaces: usize,
 }
 
@@ -69,7 +71,8 @@ impl GlassFrames {
 
     /// Plans the next frame, `scene` over `surface` px cleared to `clear`, and takes it as drawn.
     /// `atlas_uploaded` says whether the frame carries atlas uploads, after which no earlier
-    /// backdrop is used again.
+    /// backdrop is used again. Every picture counts as decoded; a new
+    /// [`Picture::generation`](crate::scene::Picture::generation) is a new picture.
     pub fn plan(
         &mut self,
         scene: &Scene,
@@ -82,7 +85,9 @@ impl GlassFrames {
             clear,
             atlas_uploaded,
         };
-        self.plan.make(scene, facts, &mut self.keys);
+        // No slots to ask: a picture counts as drawn, and its generation tells one from another.
+        let slots = &PictureStamps::ALL;
+        self.plan.make((scene, slots), facts, &mut self.keys);
         self.keys.commit();
         let layers = self.plan.layers();
         let surfaces = scene.instance_counts()[Kind::Glass.index()];
@@ -146,7 +151,8 @@ fn rendered(
         clear,
         atlas_uploaded: false,
     };
-    plan.make(scene, facts, &mut BackdropKeys::new());
+    let slots = atlases.pictures.stamps();
+    plan.make((scene, slots), facts, &mut BackdropKeys::new());
     let data = instances(scene);
     let frame = Frame {
         scene,
@@ -174,7 +180,7 @@ pub(crate) fn render_after(
     };
     let (mut plan, mut keys) = (GlassPlan::new(), BackdropKeys::new());
     let mut draw = |scene: &Scene, held: &[LayerRungs]| {
-        plan.make(scene, facts, &mut keys);
+        plan.make((scene, atlases.pictures.stamps()), facts, &mut keys);
         keys.commit();
         let data = instances(scene);
         let frame = Frame {
@@ -297,6 +303,7 @@ fn drawn_strips(
                 kind,
                 first,
                 count,
+                ..
             } => {
                 let strip = strip_of(frame, surface, strip);
                 target.draw_backdrop_of(SurfacePx::Page(strip.target_corner()), strip.place);

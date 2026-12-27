@@ -4,17 +4,15 @@ use std::mem::size_of;
 
 use super::*;
 use crate::alloc_count::heap_ops;
-use crate::backend::TextureUpload;
 use crate::color::Rgba;
 use crate::frame::{FRAMES_IN_FLIGHT, RING_BYTES};
 use crate::glass_scenes::{
-    BLUE, CUT_SIDE, FULL_SHEET, PAGE, PHOTO, Page, RED, SIDE, TOOLBAR_AND_SIDEBAR, atlas_uploads,
-    column_scene, crossing_reach, cut_scene, every_kind_under_glass, glass_over, light_page,
-    photo_upload, plain, two_places, upper_bars,
+    BLUE, CUT_SIDE, FULL_SHEET, PAGE, Page, RED, TOOLBAR_AND_SIDEBAR, atlas_uploads, column_scene,
+    crossing_reach, cut_scene, every_kind_under_glass, light_page, plain, two_places, upper_bars,
 };
 use crate::identity::compare_rgba;
 use crate::instances::QuadInstance;
-use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
+use crate::renderer_config::RendererConfig;
 use crate::scene::{Glass, Scene};
 use crate::test_support::{glass_at, glass_page, rect};
 use crate::testing::reference::{ReferenceAtlases, render_glass};
@@ -29,56 +27,6 @@ fn glass_frames_match_the_reference() {
     for (name, page) in upper_bars() {
         draw_checked(&mut gpu, name, page.scene());
     }
-}
-
-#[test]
-fn glass_over_a_photo_shows_nothing_the_photo_hides() {
-    let partial = RendererConfig::new()
-        .with_lab_override(true)
-        .with_stage(RendererStage::PartialRedraw, StageChoice::On);
-    let whole = rect(0.0, 0.0, 400.0, 400.0);
-    for config in [RendererConfig::new(), partial] {
-        let Some(mut gpu) = Headless::new(square(SIDE), &config) else {
-            return;
-        };
-        let mut atlases = ReferenceAtlases::new();
-        atlases.apply(&[photo_upload()]);
-        let mut draw = |what: &str, scene: Scene, uploads: Vec<TextureUpload>| {
-            draw_uploading(&mut gpu, what, scene, uploads, &atlases)
-        };
-        let blue = draw("no photo", glass_over(BLUE, None), vec![photo_upload()]);
-        let solid = glass_at(whole).fallback;
-        let solid = [solid.0, solid.1, solid.2, solid.3];
-        assert_ne!(blue.pixel(200, 200), solid, "it is glass");
-        // The photo comes, and what it covers changes: the surface is its fallback and says nothing of it.
-        for under in [BLUE, RED] {
-            let shown = draw("a photo", glass_over(under, Some(whole)), Vec::new());
-            assert_eq!(shown.pixel(200, 200), solid);
-            assert_eq!(shown.pixel(10, 10), PHOTO);
-        }
-        // It moves out of the reach, and back, and goes.
-        let away = rect(0.0, 0.0, 400.0, 30.0);
-        let glass = draw("moved away", glass_over(BLUE, Some(away)), Vec::new());
-        assert_eq!(glass.pixel(200, 200), blue.pixel(200, 200));
-        let back = draw("moved back", glass_over(BLUE, Some(whole)), Vec::new());
-        assert_eq!(back.pixel(200, 200), solid);
-        let gone = draw("gone", glass_over(BLUE, None), Vec::new());
-        assert_eq!(gone.pixels, blue.pixels);
-    }
-}
-
-#[test]
-fn a_photo_under_glass_lets_the_images_go() {
-    let Some(mut gpu) = page_gpu() else {
-        return;
-    };
-    let whole = Some(rect(0.0, 0.0, 400.0, 400.0));
-    gpu.draw(glass_over(BLUE, None), vec![photo_upload()], PAGE);
-    let shown = images(&gpu);
-    assert!(holds_pixels(&mut gpu, shown[0]));
-    gpu.draw(glass_over(BLUE, whole), Vec::new(), PAGE);
-    assert_gone_zeroed(&mut gpu, &shown);
-    assert!(images(&gpu).is_empty());
 }
 
 #[test]

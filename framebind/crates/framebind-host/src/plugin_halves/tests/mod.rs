@@ -66,6 +66,13 @@ enum Seen {
         thread: String,
     },
     Unlisten,
+    /// A call that waited when the host closed.
+    Unrun {
+        id: u64,
+        method: u32,
+        payload: Vec<u8>,
+        thread: String,
+    },
     Close {
         thread: String,
     },
@@ -109,6 +116,8 @@ struct FakeState {
     panic_in_cancel: AtomicBool,
     /// `cancel` waits at the gate.
     park_in_cancel: AtomicBool,
+    /// `unrun` panics.
+    panic_in_unrun: AtomicBool,
     /// `close` waits at the gate.
     park_in_close: AtomicBool,
     /// `close` panics with a payload whose own drop panics.
@@ -212,6 +221,20 @@ impl PlatformHalf for FakeHalf {
         self.state.saw(Seen::Unlisten);
     }
 
+    /// Answers too, which reaches nobody.
+    fn unrun(&self, call: HalfCall) {
+        self.state.saw(Seen::Unrun {
+            id: call.id(),
+            method: call.method(),
+            payload: call.payload().to_vec(),
+            thread: thread_name(),
+        });
+        if self.state.panic_in_unrun.load(Ordering::SeqCst) {
+            std::panic::panic_any("a fake half's unrun panics");
+        }
+        call.reply(Ok(Vec::new()));
+    }
+
     fn close(&self) {
         self.state.saw(Seen::Close {
             thread: thread_name(),
@@ -242,6 +265,7 @@ fn fake(channel: Channel, concurrency: usize) -> (FakeHalf, Fake) {
         events: Mutex::default(),
         panic_in_cancel: AtomicBool::new(false),
         park_in_cancel: AtomicBool::new(false),
+        panic_in_unrun: AtomicBool::new(false),
         park_in_close: AtomicBool::new(false),
         panic_in_close: AtomicBool::new(false),
         closed: AtomicBool::new(false),

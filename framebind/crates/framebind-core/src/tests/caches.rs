@@ -73,7 +73,7 @@ fn clear_text_caches_reaches_painter_and_elements() {
 
 #[test]
 fn sensitive_text_is_wiped_when_replaced_and_when_it_goes() {
-    // M3: a vault value or a one-time code in a plain text element.
+    // A vault value or a one-time code in a plain text element.
     for sensitive in [true, false] {
         let made = slot::<(Signal<String>, crate::Scope)>();
         let m = made.clone();
@@ -146,7 +146,7 @@ fn a_recycled_scene_is_emptied_before_it_is_filled() {
 
 #[test]
 fn clear_text_caches_drops_the_recycled_scene() {
-    // M20: its memory still holds the glyph instances of the frames it held.
+    // Its memory still holds the glyph instances of the frames it held.
     let mut app = one_text();
     app.repaint_all();
     let scene = app.frame(FRAME_NS).expect("frame").scene;
@@ -164,7 +164,7 @@ fn clear_text_caches_drops_the_recycled_scene() {
 
 #[test]
 fn a_recycled_scene_far_larger_than_the_last_frame_is_dropped() {
-    // M21: one long screen's memory is not kept for the life of the surface.
+    // One long screen's memory is not kept for the life of the surface.
     let mut app = one_text();
     app.repaint_all();
     let drawn = app.frame(FRAME_NS).expect("frame").scene.instance_counts();

@@ -1,4 +1,4 @@
-//! Android host for the UI framework: JNI entry points for `dev.framebind.host.RustBridge`
+//! Android host of Framebind: JNI entry points for `dev.framebind.host.RustBridge`
 //! and Android's wrapper of the UI-thread host (which runs the app's root view). The platform-free
 //! core of that host and the render thread are in `framebind-host`.
 //!
@@ -13,9 +13,8 @@
 //! state): they work on the plugin queue (`framebind_host::plugin_native::QueueNative`) through its own
 //! handle.
 //!
-//! The accessibility exports hand AccessKit's Android adapter (`accessibility`), which speaks jni 0.21,
-//! this call's env and objects; they are re-wrapped for it in this file and never outlive the
-//! call. Outside tests, `unsafe` in this crate is in the JNI exports (`jni_exports`, its `fling.rs`,
+//! The accessibility exports hand AccessKit's Android adapter (`accessibility`) this call's env and
+//! objects, which never outlive the call. Outside tests, `unsafe` in this crate is in the JNI exports (`jni_exports`, its `fling.rs`,
 //! `keyboard.rs` and its `choreographer` folder, which calls the NDK's choreographer, whose functions it finds
 //! with `dlsym`, and `assets.rs`, the Java `AssetManager`'s reference and native manager),
 //! `logcat.rs` (liblog), `boot_time/mod.rs` (`clock_gettime`),
@@ -121,7 +120,9 @@ mod vulkan_surface;
 #[cfg(target_os = "android")]
 pub use boot_time::boot_time;
 /// The screens Framebind's own lab opens an app on,
-/// [outside the version promise](framebind_host#what-is-promised).
+/// [outside the version promise](framebind_host#what-is-promised), and part of a build with the crate's
+/// `lab` feature only.
+#[cfg(feature = "lab")]
 pub use framebind_host::LabScreen;
 pub use framebind_host::{AppConfig, ZeroOnFree, ZeroOnFreeChoice};
 /// What an app asks of the renderer, passed with [`AppConfig::with_renderer`]; re-exported so an
@@ -147,7 +148,6 @@ mod jni_exports {
     use std::sync::Arc;
 
     use accesskit_android::PlatformAction;
-    use accesskit_android::jni as jni21;
     use framebind_core::HostValues;
     use framebind_render::backend::{RenderBackend, RenderError};
     use framebind_render::geometry::Size;
@@ -164,12 +164,13 @@ mod jni_exports {
     use framebind_host::app_config::check_zero_on_free;
     use framebind_host::files::HostFiles;
     use framebind_host::handles;
-    use framebind_host::lab_property::{LAB_PROPERTY, MAX_PROP_VALUE_BYTES};
+    #[cfg(feature = "lab")]
+    use framebind_host::lab_property::LAB_PROPERTY;
     use framebind_host::plugin_native::{
         MAX_ERROR_MESSAGE_CHARS, MAX_JNI_PAYLOAD, QueueNative, REPLY_OK, REPLY_PLUGIN_ERROR,
         call_id, reply_result,
     };
-    use framebind_host::statistics::frame_stats_logged;
+    use framebind_host::statistics::{MAX_PROP_VALUE_BYTES, frame_stats_logged};
     use framebind_host::surface::{SurfaceSlot, SurfaceWindow, window_from_surface};
     use framebind_host::utf16::MAX_TEXT_UNITS;
     use zeroize::{Zeroize, Zeroizing};
@@ -233,12 +234,14 @@ mod jni_exports {
 
     /// The app's config with the lab property applied, when the app allows it: the renderer
     /// settings, and the app's lab root when `open` names a screen. A config that does not allow
-    /// the lab override never has the property read. The check here is what keeps the system
+    /// the lab override never has the property read, and a build without the `lab` feature has no
+    /// code that reads it. The check here is what keeps the system
     /// property from being read at all, and only this Android-only function reads it, so it
     /// cannot be tested on the host; `framebind_host::lab_property::merge` checks the same gate again, which
     /// the host tests cover, so a caller that passes a value never applies it to an app that
     /// did not allow it. The ignored pairs are logged as a count only
     /// (`framebind_host::lab_property::warning_line`).
+    #[cfg(feature = "lab")]
     fn config_with_lab_property(config: crate::AppConfig, info: &dyn Fn(&str)) -> crate::AppConfig {
         if !config.renderer().allows_lab_override() {
             return config;
@@ -419,9 +422,9 @@ mod jni_exports {
     }
 
     /// `font_path` is the font Kotlin picked; it is used alone when `/system/etc/fonts.xml` is
-    /// missing or unusable. Otherwise the system fallback chain is used (spec §4.3), its
+    /// missing or unusable. Otherwise the system fallback chain is used, its
     /// fallback files read on a worker thread, so the first Japanese character or emoji never
-    /// waits on a 32 MB file on the UI thread (O-M29). Until a file arrives its text shows the
+    /// waits on a 32 MB file on the UI thread. Until a file arrives its text shows the
     /// primary font's `.notdef`; `Host::frame` keeps frames coming while one is owed and lays
     /// the text out again when it comes.
     ///
@@ -524,6 +527,7 @@ mod jni_exports {
             // link (`-Wl,--no-undefined`) or to load, and this call never runs.
             let config = unsafe { __framebind_android_app() };
             check_zero_on_free(config, &logcat::info).map(|config| {
+                #[cfg(feature = "lab")]
                 let config = config_with_lab_property(config, &logcat::info);
                 Host::new(fonts, log, config.with_host_values(values))
             })
@@ -1143,37 +1147,26 @@ mod jni_exports {
         })
     }
 
-    /// Runs `f` with AccessKit's jni 0.21 view of this call's env and of `object`; `None` when
-    /// the env is null. Both views live for `f` only, so neither outlives the call.
-    fn with_jni21<R>(
-        env: &EnvUnowned<'_>,
-        object: &JObject<'_>,
-        f: impl FnOnce(&mut jni21::JNIEnv<'_>, &jni21::objects::JObject<'_>) -> R,
-    ) -> Option<R> {
-        // jni 0.21 names the JNIEnv type from jni-sys 0.3.1 and jni 0.22 from 0.4; both are the
-        // C `JNIEnv*`, so the pointer cast is exact (as for ndk in nativeSurfaceCreated).
-        // SAFETY: `env` is this call's JNIEnv, used on this thread and within the call only;
-        // `from_raw` rejects a null one.
-        let mut env21 = unsafe { jni21::JNIEnv::from_raw(env.as_raw().cast()) }.ok()?;
-        // SAFETY: jni-sys 0.3.1 re-exports 0.4's `_jobject`, so a `jobject` is the same type in
-        // both. `object` is a live local reference (or null) for this call; the 0.21 wrapper
-        // never deletes it and does not escape `f`.
-        let object21 = unsafe { jni21::objects::JObject::from_raw(object.as_raw()) };
-        Some(f(&mut env21, &object21))
-    }
-
-    /// [`guarded`] for the calls into AccessKit, which unwraps every JNI result: a Java
-    /// exception there becomes a panic, caught here, with the exception still pending. It is
-    /// cleared, so it is not thrown at the framework's caller (TalkBack's node query, a hover),
-    /// which would crash the app.
-    fn guarded_a11y<T>(
-        env: &EnvUnowned<'_>,
+    /// [`guarded`] for the calls into AccessKit, with this call's `Env`. AccessKit hands every
+    /// JNI failure back (`Err`): `fallback` is returned then, and `a11y_error=<entry>` logged, the
+    /// entry's name and never the exception's text. A Java exception is still pending after a
+    /// failure and after a panic. It is cleared, so it is not thrown at the framework's caller
+    /// (TalkBack's node query, an action), which would crash the app.
+    fn guarded_a11y<'caller, T>(
+        env: &mut EnvUnowned<'caller>,
         entry: &str,
         fallback: T,
-        body: impl FnOnce() -> T,
+        body: impl FnOnce(&mut Env<'caller>) -> jni::errors::Result<T>,
     ) -> T {
-        let out = guarded(entry, fallback, body);
         let raw = env.as_raw();
+        let done = guarded(entry, None, || {
+            let done = env.with_env_no_catch(body).into_outcome();
+            let jni::Outcome::Ok(value) = done else {
+                logcat::error(&format!("a11y_error={entry}"));
+                return None;
+            };
+            Some(value)
+        });
         // SAFETY: this call's env; both functions may be called with an exception pending.
         unsafe {
             let jni = &**raw;
@@ -1181,7 +1174,7 @@ mod jni_exports {
                 (jni.v1_1.ExceptionClear)(raw);
             }
         }
-        out
+        done.unwrap_or(fallback)
     }
 
     /// `AccessibilityNodeProvider.createAccessibilityNodeInfo` for `view` (the
@@ -1189,24 +1182,21 @@ mod jni_exports {
     /// it queues wait for `nativeA11yFlush`.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeA11yNodeInfo<'caller>(
-        env: EnvUnowned<'caller>,
+        mut env: EnvUnowned<'caller>,
         _class: JClass<'caller>,
         host: jlong,
         view: JObject<'caller>,
         virtual_id: jint,
     ) -> jobject {
-        guarded_a11y(&env, "nativeA11yNodeInfo", ptr::null_mut(), || {
+        guarded_a11y(&mut env, "nativeA11yNodeInfo", ptr::null_mut(), |env| {
             if accessibility::virtual_id(virtual_id).is_none() {
-                return ptr::null_mut();
+                return Ok(ptr::null_mut());
             }
             let Some(mut held) = app(host) else {
-                return ptr::null_mut();
+                return Ok(ptr::null_mut());
             };
-            let app = &mut *held;
-            with_jni21(&env, &view, |env, view| {
-                app.host.a11y_node_info(env, view, virtual_id).into_raw()
-            })
-            .unwrap_or(ptr::null_mut())
+            let info = held.host.a11y_node_info(env, &view, virtual_id)?;
+            Ok(info.into_raw())
         })
     }
 
@@ -1214,24 +1204,21 @@ mod jni_exports {
     /// focus or TalkBack's cursor, or null.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeA11yFindFocus<'caller>(
-        env: EnvUnowned<'caller>,
+        mut env: EnvUnowned<'caller>,
         _class: JClass<'caller>,
         host: jlong,
         view: JObject<'caller>,
         focus_type: jint,
     ) -> jobject {
-        guarded_a11y(&env, "nativeA11yFindFocus", ptr::null_mut(), || {
+        guarded_a11y(&mut env, "nativeA11yFindFocus", ptr::null_mut(), |env| {
             if accessibility::focus_type(focus_type).is_none() {
-                return ptr::null_mut();
+                return Ok(ptr::null_mut());
             }
             let Some(mut held) = app(host) else {
-                return ptr::null_mut();
+                return Ok(ptr::null_mut());
             };
-            let app = &mut *held;
-            with_jni21(&env, &view, |env, view| {
-                app.host.a11y_find_focus(env, view, focus_type).into_raw()
-            })
-            .unwrap_or(ptr::null_mut())
+            let info = held.host.a11y_find_focus(env, &view, focus_type)?;
+            Ok(info.into_raw())
         })
     }
 
@@ -1240,33 +1227,30 @@ mod jni_exports {
     /// or an action the app refused; its events are then dropped, not raised.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeA11yAction<'caller>(
-        env: EnvUnowned<'caller>,
+        mut env: EnvUnowned<'caller>,
         _class: JClass<'caller>,
         host: jlong,
         virtual_id: jint,
         action: jint,
         arguments: JObject<'caller>,
     ) -> jboolean {
-        guarded_a11y(&env, "nativeA11yAction", JNI_FALSE, || {
+        guarded_a11y(&mut env, "nativeA11yAction", JNI_FALSE, |env| {
             if accessibility::virtual_id(virtual_id).is_none() {
-                return JNI_FALSE;
+                return Ok(JNI_FALSE);
             }
             // A selection move shows in the adapter before the app is asked, and is undone if
             // the app refuses.
             let optimistic = accessibility::optimistic(action);
             // The Bundle is read before the host is borrowed. AccessKit checks what it holds
             // (a selection beyond the text, an unknown granularity) against its tree.
-            let Some(action) = with_jni21(&env, &arguments, |env, arguments| {
-                PlatformAction::from_java(env, action, arguments)
-            })
-            .flatten() else {
-                return JNI_FALSE;
+            let Some(action) = PlatformAction::from_java(env, action, &arguments)? else {
+                return Ok(JNI_FALSE);
             };
             let Some(mut held) = app(host) else {
-                return JNI_FALSE;
+                return Ok(JNI_FALSE);
             };
-            let app = &mut *held;
-            to_jboolean(app.host.a11y_action(virtual_id, optimistic, &action))
+            let done = held.host.a11y_action(virtual_id, optimistic, &action);
+            Ok(to_jboolean(done))
         })
     }
 
@@ -1295,25 +1279,21 @@ mod jni_exports {
     /// (a frame included), on `view`.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeA11yFlush<'caller>(
-        env: EnvUnowned<'caller>,
+        mut env: EnvUnowned<'caller>,
         _class: JClass<'caller>,
         host: jlong,
         view: JObject<'caller>,
     ) {
-        guarded_a11y(&env, "nativeA11yFlush", (), || {
+        guarded_a11y(&mut env, "nativeA11yFlush", (), |env| {
             // The host borrow ends with this statement: raising an event can call back into
             // the node provider, which borrows the host again.
             let Some(events) = app(host).as_deref_mut().map(|app| app.host.a11y_events()) else {
-                return;
+                return Ok(());
             };
-            if events.is_empty() {
-                return;
-            }
-            with_jni21(&env, &view, |env, view| {
-                for events in events {
-                    events.raise(env, view);
-                }
-            });
+            // The first failure ends it: no other JNI call may follow a pending exception.
+            events
+                .into_iter()
+                .try_for_each(|events| events.raise(env, &view))
         });
     }
 
@@ -1500,8 +1480,9 @@ mod jni_exports {
 
     /// Pump thread (one thread, which never holds a lock the main thread needs). Blocks until
     /// Rust queues a message for Kotlin and returns it encoded (`framebind_host::plugin_native::encode`), or the
-    /// one-byte wake `[4]` for `ui_channel` values; null once the queue is closed
-    /// (`nativePluginClose`, or the host destroyed), and from then on. Never touches the host.
+    /// one-byte wake `[4]` for `ui_channel` values. Once the queue is closed (`nativePluginClose`)
+    /// it blocks no more: it returns each call that still waited, then null, and null from then on;
+    /// null at once once the host is destroyed. Never touches the host.
     ///
     /// A released `bridge` makes a later call return null at once; a release during the wait
     /// leaves this call its reference until it returns. The bytes of a
@@ -1564,7 +1545,7 @@ mod jni_exports {
         next.unwrap_or_else(|| {
             // Kotlin's pump stops on null: the queue closes, so pending calls fail rather
             // than wait for a pump that is gone.
-            guarded("nativePluginWait", (), || native.close());
+            guarded("nativePluginWait", (), || native.discard());
             ptr::null_mut()
         })
     }
@@ -1694,9 +1675,10 @@ mod jni_exports {
         })
     }
 
-    /// Main thread. Closes the plugin queue: the pump wakes (`nativePluginWait` returns null),
-    /// what is queued is dropped (wiped), pending calls fail with `HostGone`, and later
-    /// replies and events are dropped. Idempotent. Never touches the host. A zero, unknown or
+    /// Main thread. Closes the plugin queue and waits for nothing: the pump wakes, takes each call
+    /// that still waits (`nativePluginWait`) and then gets null, pending calls fail with
+    /// `HostGone`, and later replies and events are dropped. What no pump takes is dropped (wiped)
+    /// when the host is destroyed. Idempotent. Never touches the host. A zero, unknown or
     /// released `bridge` does nothing.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativePluginClose<'caller>(

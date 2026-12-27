@@ -703,7 +703,14 @@ const FIXED_ENTRY_OPS: u64 = 95;
 /// What measuring that row adds in a measured list: its frame signal and effect, the write to
 /// the index, the range, content and slots that follow it, and the second layout
 /// (`measuring_shares_one_cost_per_frame` splits it). With the arena warmed, as above (2026-12-22).
-const MEASURING_OPS: u64 = 44;
+///
+/// Two values, and the cause of the difference is unknown: 44 on an Apple silicon Mac and 46 on
+/// x86_64 Linux, the same in every run (2026-12-26). No other system was measured, so that the
+/// processor decides, and not the system, is an assumption. Ruled out with a counter that names
+/// the caller, on Linux: the hash tables (the fixed list's frame, whose count is equal on both,
+/// makes the same six operations on them, the growth of the element table among them) and the box
+/// of Apple's `Mutex`, which would add to the Mac's count.
+const MEASURING_OPS: u64 = if cfg!(target_arch = "x86_64") { 46 } else { 44 };
 
 /// [`measured_with`] with its reactive arena warmed: the pins below then hold however many nodes
 /// the app makes at start-up.

@@ -12,10 +12,11 @@
 //! has up to four times the pixels of a surface's half-size backdrop, and each light blur have an idle time
 //! of their own: a frame that keeps every backdrop draws on no page.
 //!
-//! **A surface that turns to its fallback** ([`Glass::fallback_only`](crate::scene::Glass::fallback_only),
-//! which the paint walk sets over a secret) leaves nothing of what it showed: in the frame where one may
-//! have turned (`draw_plan/glass/marked/mod.rs` compares the frames' surfaces), every target is let go and
-//! made again for what is still glass. So while surfaces of both sorts move at once, each frame makes its
+//! **A surface that turns to its fallback** (over a secret, marked by the paint walk with
+//! [`Glass::fallback_only`](crate::scene::Glass::fallback_only), or over a secret picture, found by the glass
+//! plan) leaves nothing of what it showed: in the frame where one may have turned
+//! (`draw_plan/glass/marked/mod.rs` compares the frames' surfaces), every target is let go and made
+//! again for what is still glass. So while surfaces of both sorts move at once, each frame makes its
 //! targets again.
 //!
 //! **The pipelines** are made for the first frame with glass, on the render thread: that frame took
@@ -59,6 +60,7 @@ use crate::draw_plan::glass::{
 use crate::geometry::Size;
 use crate::glass::GlassTime;
 use crate::glass::session::{GlassSession, MetalFamilies, has_ended};
+use crate::picture_plan::PictureStamps;
 use crate::scene::Scene;
 use crate::warnings::WarningLog;
 
@@ -193,13 +195,14 @@ impl GlassPass {
         }
     }
 
-    /// Plans `scene`'s glass for a frame of `facts` drawn at `now`, notes the plan's warnings, and
+    /// Plans `scene`'s glass for a frame of `facts` drawn at `now`, whose picture slots hold what `pictures`
+    /// says once its uploads are encoded, notes the plan's warnings, and
     /// makes what the frame lacks: the pipelines, and the target of each layer that is blurred. The
     /// frame then ends with [`GlassPass::frame_committed`] or [`GlassPass::frame_failed`].
     pub(crate) fn begin(
         &mut self,
         device: &Device,
-        scene: &Scene,
+        (scene, pictures): (&Scene, impl FnOnce() -> PictureStamps),
         facts: FrameFacts,
         now: Instant,
         warnings: &mut WarningLog,
@@ -214,18 +217,23 @@ impl GlassPass {
         if !self.running {
             return Ok(());
         }
-        let surfaces = MarkedSurfaces::of(scene, facts.surface);
-        if surfaces.turned_since(self.surfaces) {
-            self.retire_all();
-        }
-        self.surfaces = surfaces;
         let plan = self.plan.get_or_insert_with(|| Box::new(GlassPlan::new()));
         #[cfg(test)]
         {
             plan.whole_pages = self.whole_pages;
         }
-        plan.make(scene, facts, &mut self.keys);
+        let pictures = pictures();
+        plan.make((scene, &pictures), facts, &mut self.keys);
         plan.note_warnings(warnings);
+        let surfaces = MarkedSurfaces::of(scene, plan);
+        if surfaces.turned_since(self.surfaces) {
+            self.retire_all();
+            // The plan goes by the keys that went with the targets.
+            if let Some(plan) = self.plan.as_mut() {
+                plan.make((scene, &pictures), facts, &mut self.keys);
+            }
+        }
+        self.surfaces = surfaces;
         for i in 0..MAX_GLASS_LAYERS {
             let Some(layer) = self.plan.as_ref().and_then(|plan| plan.layers().get(i)) else {
                 break;

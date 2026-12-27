@@ -249,10 +249,10 @@ impl Head {
             };
         }
         self.last_was_kept = false;
-        let Some(colon) = line.iter().position(|&byte| byte == b':') else {
+        let Some((name, value)) = line.split_once(|&byte| byte == b':') else {
             return Ok(());
         };
-        let (name, value) = (&line[..colon], trim_blanks(&line[colon + 1..]));
+        let value = trim_blanks(value);
         if name.eq_ignore_ascii_case(b"content-length") {
             self.length_hint = length_of(value);
         }
@@ -291,8 +291,7 @@ impl Head {
 /// The status of `HTTP/<version> <three digits>`, with a space and any text after it or nothing.
 /// The reply's writer checks its range.
 fn status_of(line: &[u8]) -> Option<i64> {
-    let space = line.iter().position(|&byte| byte == b' ')?;
-    let rest = &line[space + 1..];
+    let (_, rest) = line.split_once(|&byte| byte == b' ')?;
     let (digits, after) = rest.split_at_checked(3)?;
     let ends = after.first().is_none_or(|&byte| byte == b' ');
     if !ends || !digits.iter().all(u8::is_ascii_digit) {

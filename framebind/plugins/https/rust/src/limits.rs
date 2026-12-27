@@ -38,7 +38,7 @@ pub const DEFAULT_DEADLINE_MS: u32 = 30_000;
 /// `readTimeout` cap).
 ///
 /// A `deadline_ms` over it, or of 0, is `ConfigError::Deadline`; a request deadline over it, or
-/// under 1 ms, is `RequestFault::Limits`.
+/// under 1 ms, is `RequestError::Limits`.
 pub const MAX_DEADLINE_MS: u32 = 300_000;
 
 /// The most entries in an allowed-host list. Kotlin twin `HttpsPlugin.MAX_ALLOWED_HOSTS`.
@@ -48,23 +48,23 @@ pub const MAX_ALLOWED_HOSTS: usize = 16;
 
 /// The longest URL. Kotlin twin `HttpsPlugin.MAX_URL_BYTES`.
 ///
-/// A longer URL is `RequestFault::Url`.
+/// A longer URL is `RequestError::Url`.
 pub const MAX_URL_BYTES: usize = 8_192;
 
 /// The most request headers. Kotlin twin `HttpsPlugin.MAX_HEADERS`.
 ///
-/// A request with more is `RequestFault::Header`.
+/// A request with more is `RequestError::Header`.
 pub const MAX_HEADERS: usize = 64;
 
 /// The most bytes of request header names and values together. Kotlin twin
 /// `HttpsPlugin.MAX_HEADER_BYTES`.
 ///
-/// A request with more is `RequestFault::Header`.
+/// A request with more is `RequestError::Header`.
 pub const MAX_HEADER_BYTES: usize = 32_768;
 
 /// The most response headers a request may ask for. Kotlin twin `HttpsPlugin.MAX_KEPT_HEADERS`.
 ///
-/// A request that names more is `RequestFault::KeptHeader`.
+/// A request that names more is `RequestError::KeptHeader`.
 pub const MAX_KEPT_HEADERS: usize = 8;
 
 /// The longest value of a kept response header; a longer one is `HttpsError::Io`. Kotlin twin
@@ -83,7 +83,7 @@ pub(crate) const MAX_LABEL_BYTES: usize = 63;
 /// The longest name of a kept response header, in bytes. Kotlin twin
 /// `RequestCheck.MAX_KEPT_NAME_BYTES`.
 ///
-/// A request that keeps a longer name is `RequestFault::KeptHeader`.
+/// A request that keeps a longer name is `RequestError::KeptHeader`.
 pub const MAX_KEPT_NAME_BYTES: usize = 64;
 
 /// The largest request message beside its body, in bytes: the version, the host at its cap with

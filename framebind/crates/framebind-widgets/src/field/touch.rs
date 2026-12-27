@@ -32,16 +32,26 @@ pub(super) fn hide_controls(cx: &mut BuildCx, p: Parts, touch: Touch) {
 
     // An edit hides the menu, and losing the focus hides the handles too.
     let mut revision = None;
+    let mut ends = None;
     effect(move || {
-        let r = read(buffer, EditBuffer::revision);
+        let (r, now) = read(buffer, |b| (b.revision(), (b.anchor(), b.focus())));
         if revision.is_some_and(|old| old != r) {
             Touch::put(touch.menu, false);
+        }
+        // A handle being dragged stays, whatever drags it.
+        if ends.replace(now) != Some(now) && !touch.dragging.get_untracked() {
+            touch.selected_by(env.touch_input.get_untracked());
         }
         revision = Some(r);
     });
     effect(move || {
-        if !focused.get() {
-            Touch::put(touch.caret_handle, false);
+        let focused = focused.get();
+        // A host tells the density after the view is built, and `touch_input` starts with it.
+        env.density.with(|_| ());
+        // The selection shows again: with handles only when a finger brought the focus.
+        touch.selected_by(env.touch_input.get_untracked());
+        if !focused {
+            touch.put_caret_handle(false);
             Touch::put(touch.menu, false);
         }
     });
@@ -86,7 +96,8 @@ pub(super) fn handle_touches(
     // A double tap, a long press or a right click on the text selects a word and shows the menu
     // (at `menu_at`), with no caret handle. Off the text (past a line's end, on an empty line,
     // above or below the lines) it places the caret instead and shows the menu with the caret
-    // handle, as Android's `Editor.performLongClick` does. True when it selected a word.
+    // handle, as Android's `Editor.performLongClick` does. A mouse gets the menu from a right click
+    // alone. True when it selected a word.
     let select_at = move |x: f32, y: f32, menu_at: Option<(f32, f32)>| {
         let (x, y) = place.to_text(x, y);
         let on_text = editable.on_text(x, y) == Some(true);
@@ -97,8 +108,16 @@ pub(super) fn handle_touches(
                 edit(buffer, |b| b.set_caret(at));
             }
         }
+        // Here too: the word may have been selected already, by the other kind of pointer.
+        let by_touch = c.touch_input.get_untracked();
+        touch.selected_by(by_touch);
         c.show_caret_handle(!on_text);
-        touch.open_menu(menu_at);
+        if by_touch || menu_at.is_some() {
+            touch.open_menu(menu_at);
+        } else {
+            // A right click's menu does not stay over another selection.
+            Touch::put(touch.menu, false);
+        }
         if !on_text {
             touch.touch();
         }
@@ -109,7 +128,11 @@ pub(super) fn handle_touches(
     });
     open_by_right_click(cx, field, focus, select_at, c);
     // The key changes neither the selection nor the caret, and the focus is here already.
-    cx.on_context_key(field, move || touch.open_menu_by_key());
+    cx.on_context_key(field, move || {
+        // First: the menu it opens is the key's, not one that goes with the touch.
+        touch.selected_by(c.touch_input.get_untracked());
+        touch.open_menu_by_key();
+    });
     let select_here = move |x, y| select_at(x, y, None);
     select_by_long_press(cx, field, take_focus, select_here, masked, c);
 }
@@ -147,6 +170,7 @@ fn open_by_right_click(
                 .offset_at(text_x, text_y)
                 .is_some_and(|at| (selection.start..=selection.end).contains(&at));
         if in_selection {
+            touch.selected_by(c.touch_input.get_untracked());
             touch.open_menu(Some((x, y)));
         } else {
             select_at(x, y, Some((x, y)));

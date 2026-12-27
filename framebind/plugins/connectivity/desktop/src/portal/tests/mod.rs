@@ -21,6 +21,7 @@ use zbus::zvariant::Value;
 use super::{MAX_STATUS_CALL_MS, PortalSource};
 use crate::half::ConnectivityHalf;
 
+mod direct;
 mod fake;
 /// The private bus and what else the portal's tests share: `framebind-portal`'s own fixture.
 #[path = "../../../../../../crates/framebind-portal/tests/fixture/mod.rs"]

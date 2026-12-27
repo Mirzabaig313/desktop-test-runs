@@ -37,6 +37,7 @@ struct Entry {
     value: String,
     line: usize,
     key_has_backslash: bool,
+    value_has_backslash: bool,
 }
 
 /// The entries of a properties text, in order.
@@ -81,6 +82,14 @@ impl Properties {
             .find(|entry| entry.key_has_backslash)
             .map(|entry| entry.line)
     }
+
+    /// The first line whose value, as written, holds a backslash.
+    pub(crate) fn escaped_value_line(&self) -> Option<usize> {
+        self.entries
+            .iter()
+            .find(|entry| entry.value_has_backslash)
+            .map(|entry| entry.line)
+    }
 }
 
 /// Reads `text`, refusing the first line `Properties` would continue or could not decode.
@@ -105,6 +114,7 @@ pub(crate) fn parse(text: &str) -> Result<Properties, LineError> {
             value,
             line,
             key_has_backslash: raw_key.contains('\\'),
+            value_has_backslash: raw_value.contains('\\'),
         });
     }
     Ok(Properties { entries })

@@ -196,7 +196,7 @@ fn a_held_shortcut_repeats() {
         ctrl: true,
         ..Modifiers::default()
     };
-    assert_eq!(keyboard.event().mods, ctrl);
+    assert_eq!(keyboard.event().modifiers, ctrl);
 }
 
 #[test]

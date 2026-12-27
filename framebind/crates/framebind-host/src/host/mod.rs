@@ -3,7 +3,7 @@
 //! platform has (Android's: the accessibility adapter, the dead keys and the platform flings).
 //!
 //! Everything from the platform arrives here as plain numbers and is checked before it reaches
-//! the app (spec §7.2: the platform shell is untrusted input).
+//! the app: the platform shell is untrusted input.
 
 use std::collections::VecDeque;
 use std::ops::RangeInclusive;
@@ -15,7 +15,7 @@ use framebind_core::{
     App, BackEdge, BackEvent, Density, Edges, ImeEdit, PlatformRequest, PointerEvent, PointerKind,
     PointerPhase, Rgba,
 };
-use framebind_core::{Locale, SystemAccent};
+use framebind_core::{Locale, SystemAccent, WindowFrame};
 use framebind_render::backend::{FramePacket, RenderBackend};
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
@@ -204,12 +204,17 @@ pub struct HostCore {
     /// Whether the user asked for opaque surfaces, as last forwarded to the app (see
     /// [`HostCore::reduce_transparency`]).
     reduce_transparency: bool,
+    /// The window's state, as last forwarded to the app (see [`HostCore::window_frame`]).
+    window_frame: WindowFrame,
     /// Whether the user asked for stronger contrast, as last forwarded to the app (see
     /// [`HostCore::increase_contrast`]).
     increase_contrast: bool,
     /// Whether the app's window looks like the one the user works in, as last forwarded to the app
     /// (see [`HostCore::window_active`]); true at start, as the app's own value is.
     window_active: bool,
+    /// Whether the app's window has the keyboard, as last forwarded to the app (see
+    /// [`HostCore::window_focused`]); true at start, as the app's own value is.
+    window_focused: bool,
     /// How close together the app sets its controls, as last forwarded to it (see
     /// [`HostCore::control_density`]).
     control_density: Density,
@@ -251,8 +256,7 @@ pub struct HostCore {
     /// The time of the last frame asked for, in ns on the frame clock.
     pub last_frame_ns: i64,
     /// The time of the finger `Up` handled since the last frame, 0 without one: the first fling
-    /// start taken before the next frame counts from it and clears it ([`fling_release_time`],
-    /// spec §4.3).
+    /// start taken before the next frame counts from it and clears it ([`fling_release_time`]).
     release_ns: i64,
     /// Whether emoji draw in color, as last told to the app (unknown until one is drawn).
     pub color_emoji: Option<bool>,
@@ -380,8 +384,10 @@ impl HostCore {
             power_saving: false,
             reduce_motion: false,
             reduce_transparency: false,
+            window_frame: WindowFrame::default(),
             increase_contrast: false,
             window_active: true,
+            window_focused: true,
             control_density: Density::Touch,
             locale,
             system_accent,
@@ -896,6 +902,18 @@ impl HostCore {
         true
     }
 
+    /// The app's window as the desktop host sees it
+    /// ([`Env::window_frame`](framebind_core::Env::window_frame)). Only a change reaches the app.
+    /// Returns true when it changed, as [`HostCore::power_saving`] does.
+    pub fn window_frame(&mut self, frame: WindowFrame) -> bool {
+        if frame == self.window_frame {
+            return false;
+        }
+        self.window_frame = frame;
+        self.app.set_window_frame(frame);
+        true
+    }
+
     /// Whether the user asked the system for stronger contrast
     /// ([`Env::increase_contrast`](framebind_core::Env::increase_contrast)). Only a change
     /// reaches the app. Returns true when it changed, as [`HostCore::power_saving`] does.
@@ -920,6 +938,21 @@ impl HostCore {
         }
         self.window_active = active;
         self.app.set_window_active(active);
+        true
+    }
+
+    /// Whether the app's window has the keyboard
+    /// ([`Env::window_focused`](framebind_core::Env::window_focused)), on a desktop system that draws
+    /// the controls of a window without it apart: true at start, and always on a host that never
+    /// calls this. A look and a text field follow it in what they draw, and nothing else does:
+    /// whether the app takes input is [`HostCore::active`]. Only a change reaches the app. Returns
+    /// true when it changed, as [`HostCore::window_active`] does.
+    pub fn window_focused(&mut self, focused: bool) -> bool {
+        if focused == self.window_focused {
+            return false;
+        }
+        self.window_focused = focused;
+        self.app.set_window_focused(focused);
         true
     }
 

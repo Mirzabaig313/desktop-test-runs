@@ -47,8 +47,9 @@ impl PickedPath {
 
     /// The bytes after the last slash.
     pub(crate) fn file_name(&self) -> &[u8] {
-        let start = self.0.iter().rposition(|byte| *byte == b'/');
-        &self.0[start.map_or(0, |slash| slash + 1)..]
+        self.0
+            .rsplit_once(|byte| *byte == b'/')
+            .map_or(&self.0[..], |(_, name)| name)
     }
 
     /// The file's name as text, with U+FFFD for each sequence that is not UTF-8.

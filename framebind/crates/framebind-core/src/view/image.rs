@@ -36,10 +36,10 @@ use crate::image::{MAX_DECODED_IMAGE_BYTES, MAX_ENCODED_IMAGE_BYTES, MAX_IMAGE_K
 pub struct Image(ImageHandle);
 
 impl Image {
-    /// A picture in the app's bundled assets (the APK's `assets/` folder, an Apple bundle's
-    /// `assets/`), read through the host's asset reader and decoded by its decoder. With
-    /// either missing, the element's state is [`ImageState::Failed`] with
-    /// [`ImageError::Unavailable`].
+    /// A picture in the app's own assets (the APK's `assets/` folder, an Apple bundle's
+    /// `assets/`, the `assets` folder of a Linux or Windows program), read through the host's
+    /// asset reader and decoded by its decoder. With either missing, the element's state is
+    /// [`ImageState::Failed`] with [`ImageError::Unavailable`].
     ///
     /// # Errors
     ///
@@ -160,7 +160,7 @@ impl fmt::Debug for Image {
 }
 
 /// How a picture fills its element's content box.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ImageFit {
     /// Scaled with its aspect kept until it covers the box, centred; what passes the box is
@@ -174,7 +174,7 @@ pub enum ImageFit {
 }
 
 /// Where an image element's picture stands, read through [`BuildCx::image_state`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ImageState {
     /// Not shown yet: waiting for a decode, decoding, waiting for its upload, or decoding again
@@ -263,6 +263,8 @@ impl BuildCx<'_> {
     /// asks for no frame while it runs. Its arrival wakes the host, and the frame after draws
     /// it. Until then, and when it fails, the element draws nothing of the picture: a
     /// placeholder is its parent's or a widget's.
+    ///
+    /// Glass over it shows it, blurred; mark a secret one with [`mark_secret`](Self::mark_secret).
     ///
     /// It has no accessibility node of its own: give it [`bind_semantics`](Self::bind_semantics)
     /// with [`Role::Image`](crate::Role::Image) and a label when it means something, or hide

@@ -42,7 +42,7 @@ pub(crate) const BAD_WINDOW_IDENTITY_LINE: &str = "start_error=BadWindowIdentity
 /// assert!(identity.is_valid());
 /// assert!(!WindowIdentity::new("A & B", "dev.framebind.gallery").is_valid());
 /// ```
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct WindowIdentity {
     title: &'static str,

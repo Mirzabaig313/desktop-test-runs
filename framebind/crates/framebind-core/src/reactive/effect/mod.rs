@@ -14,13 +14,38 @@ use super::runtime::{Kind, NodeId, with_runtime, with_runtime_of};
 /// If the current owner was already disposed (code still running in an effect that disposed its
 /// own scope), the effect is freed at once and never runs.
 ///
+/// ```
+/// use std::cell::RefCell;
+/// use std::rc::Rc;
+///
+/// use framebind_core::{Runtime, effect, signal};
+///
+/// let runtime = Runtime::new();
+/// let seen = Rc::new(RefCell::new(Vec::new()));
+/// runtime.enter(|| {
+///     let count = signal(1);
+///     let log = seen.clone();
+///     effect(move || log.borrow_mut().push(count.get()));
+///     count.set(2);
+/// });
+/// runtime.flush();
+/// assert_eq!(*seen.borrow(), [1, 2]);
+/// ```
+///
 /// # Panics
 ///
 /// Outside [`Runtime::enter`](super::Runtime::enter).
 pub fn effect(f: impl FnMut() + 'static) {
+    add_effect(Box::new(f));
+}
+
+/// Makes the effect and runs it. Apart from [`effect`], which is compiled for every closure, so
+/// that an app holds it once.
+#[inline(never)]
+fn add_effect(f: Box<dyn FnMut()>) {
     with_runtime(|rt| {
         let kind = Kind::Effect {
-            f: Some(Box::new(f)),
+            f: Some(f),
             seq: rt.next_seq(),
             queued: false,
         };

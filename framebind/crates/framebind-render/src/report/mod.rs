@@ -41,16 +41,23 @@ pub struct FrameReport {
     /// GPU time of the glass pass's own work in a frame, the backdrops drawn again and shrunk to half
     /// size and their blurs, in nanoseconds; the surfaces themselves are drawn with the frame, in `gpu_ns`. It
     /// is in no other number: a frame's GPU time is the two together. It is the time of the last
-    /// frame that drew a backdrop and carried no atlas upload (the upload runs with the backdrops,
-    /// which read the atlases), read as `gpu_ns` is; a frame whose backdrops are all the last
+    /// frame that drew a backdrop and carried no upload, an atlas's or a picture's (the uploads run with the
+    /// backdrops, which read them), read as `gpu_ns` is; a frame whose backdrops are all the last
     /// frame's does none of this work and leaves the number. Vulkan times the work apart from the uploads, so
     /// there a frame with one counts too. `None` before one was read, and in a build without the crate's
     /// `glass` feature.
     pub glass_gpu_ns: Option<u64>,
+    /// For Framebind's own lab, [outside the version promise](crate#what-is-promised), and part of a
+    /// build with the crate's `lab` feature only.
+    ///
     /// The lab's replay mode: the median time of one replay pass, in nanoseconds, over the last
     /// 20 lab frames ([`RendererConfig::with_replay_passes`](crate::renderer_config::RendererConfig::with_replay_passes)).
     /// `None` when replay is off, and until 20 lab frames have been measured.
+    #[cfg(any(test, feature = "lab"))]
     pub replay_median_ns: Option<u64>,
+    /// For Framebind's own lab, [outside the version promise](crate#what-is-promised), and part of a
+    /// build with the crate's `lab` feature only.
+    ///
     /// The pixels the last frame the app drew redrew, with
     /// [`RendererStage::PartialRedraw`](crate::renderer_config::RendererStage::PartialRedraw)
     /// on: the area of the frame's render pass (the whole surface for a full redraw, the
@@ -58,6 +65,7 @@ pub struct FrameReport {
     /// was). `None` when the stage is off, and also when it is on but the path could not start
     /// (`PartialRedrawUnavailable`); 0 before the first frame. It is the pixels the pass covers,
     /// not the pixels that differ.
+    #[cfg(any(test, feature = "lab"))]
     pub damage_pixels: Option<u64>,
     /// The pixels pass B of a depth frame drew and the depth test rejected, from one occlusion
     /// query around pass B of a sampled depth frame of the opaque path (once a second while the
@@ -98,19 +106,29 @@ pub struct FrameReport {
 }
 
 impl FrameReport {
-    /// A report of nothing: every time and count 0, and no GPU time, no replay median, no
-    /// damage and no hidden pixels.
+    /// A report of nothing: every time and count 0, and no GPU time and no hidden pixels.
     pub const fn new() -> Self {
         Self {
             ui_ns: 0,
             render_ns: 0,
             gpu_ns: None,
             glass_gpu_ns: None,
+            #[cfg(any(test, feature = "lab"))]
             replay_median_ns: None,
+            #[cfg(any(test, feature = "lab"))]
             damage_pixels: None,
             hidden_pixels: None,
             cost: FrameCost::new(),
         }
+    }
+
+    /// The replay median and the damage pixels, for the report line, which has their keys in every
+    /// build: none without the lab.
+    fn lab_numbers(&self) -> (Option<u64>, Option<u64>) {
+        #[cfg(any(test, feature = "lab"))]
+        return (self.replay_median_ns, self.damage_pixels);
+        #[cfg(not(any(test, feature = "lab")))]
+        (None, None)
     }
 
     /// The backend's part of the report, or `None` when `on` is false: then the scene is not
@@ -135,7 +153,9 @@ impl FrameReport {
                 render_ns,
                 gpu_ns,
                 glass_gpu_ns: None,
+                #[cfg(any(test, feature = "lab"))]
                 replay_median_ns: None,
+                #[cfg(any(test, feature = "lab"))]
                 damage_pixels: None,
                 hidden_pixels: None,
                 cost: kept.map_or_else(FrameCost::new, |scene| {
@@ -162,9 +182,9 @@ impl fmt::Display for FrameReport {
         )?;
         write_optional(f, self.gpu_ns)?;
         f.write_str(" replay_median_ns=")?;
-        write_optional(f, self.replay_median_ns)?;
+        write_optional(f, self.lab_numbers().0)?;
         f.write_str(" damage_pixels=")?;
-        write_optional(f, self.damage_pixels)?;
+        write_optional(f, self.lab_numbers().1)?;
         f.write_str(" hidden_pixels=")?;
         write_optional(f, self.hidden_pixels)?;
         write!(

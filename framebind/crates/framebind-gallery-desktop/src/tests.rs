@@ -54,6 +54,13 @@ fn the_card_feed_case_starts_the_feed() {
 }
 
 #[test]
+fn the_glass_weight_case_keeps_drawing_its_scene() {
+    let mut app = TestApp::new(|| lab_root(LabScreen::GlassWeight));
+    let drawn = (0..100).filter(|_| app.frame()).count();
+    assert_eq!(drawn, 100);
+}
+
+#[test]
 fn the_https_case_starts_the_https_lab() {
     let mut app = started_on(LabScreen::Https);
     assert!(app.shows(&Finder::label("Send request")), "the HTTPS card");
@@ -116,4 +123,25 @@ fn the_plain_gallery_starts_soft_and_offers_glass() {
         lab_fills(soft, true),
         "the Glass look comes from the app's start"
     );
+}
+
+/// The header bar is the desktop gallery's: hidden until the host says the app draws the frame,
+/// then shown with its Close button over the gallery.
+#[test]
+fn the_window_bar_shows_where_the_app_draws_the_frame() {
+    use framebind_core::{Edges, WindowFrame};
+    let close = Finder::label("Close");
+    let mut app = TestApp::new(plain_gallery);
+    app.settle();
+    assert!(!app.shows(&close));
+    let mut frame = WindowFrame::default();
+    frame.app_draws_frame = true;
+    app.app_mut().set_safe_area(Edges {
+        top: 47.0,
+        ..Edges::default()
+    });
+    app.app_mut().set_window_frame(frame);
+    app.settle();
+    assert!(app.shows(&close));
+    assert!(app.shows(&Finder::label("Framebind Gallery")));
 }

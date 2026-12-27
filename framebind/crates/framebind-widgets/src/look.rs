@@ -17,7 +17,7 @@ use crate::theme_override::nearest_override;
 /// An app's brand colour for each theme: the look derives its accent roles from it
 /// ([`Look::with_accent`]), and the labels on it from [`on_accent`], white or black, whichever
 /// reaches 4.5:1. The accent as text on the page is the app's to check.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Accent {
     /// The accent in the light theme.
@@ -136,6 +136,10 @@ pub struct LookInput {
     /// Whether the app's window is the one the user works in
     /// ([`Env::window_active`](framebind_core::Env::window_active)).
     pub window_active: bool,
+    /// Whether the app's window has the keyboard
+    /// ([`Env::window_focused`](framebind_core::Env::window_focused)): false behind a sheet or a
+    /// panel, where the window is still active. See [`LookInput::has_keyboard`].
+    pub window_focused: bool,
     /// Whether the platform blurs what lies behind a surface
     /// ([`Env::backdrop_blur_available`](framebind_core::Env::backdrop_blur_available)); where it
     /// does not, a look draws opaque surfaces.
@@ -149,26 +153,49 @@ pub struct LookInput {
 }
 
 impl LookInput {
-    /// An input of these values, in the active window of a platform that blurs, with
-    /// [`GlassMaterial::Regular`] and no accent.
-    pub const fn new(
-        dark: bool,
-        density: Density,
-        reduce_transparency: bool,
-        increase_contrast: bool,
-        power_saving: bool,
-    ) -> Self {
+    /// An input of the theme and the density, in the active window of a platform that blurs, with
+    /// [`GlassMaterial::Regular`], no accent, and none of the user's or the device's asks: no
+    /// [`reduce_transparency`](LookInput::reduce_transparency), no
+    /// [`increase_contrast`](LookInput::increase_contrast) and no
+    /// [`power_saving`](LookInput::power_saving). The `with_` methods set them.
+    ///
+    /// For a theme on screen take what the user asked for from the running app, as
+    /// [`theme_source`] does, and do not build one here: an input made with `new` alone shows glass
+    /// to somebody who asked for none.
+    pub const fn new(dark: bool, density: Density) -> Self {
         Self {
             dark,
             density,
-            reduce_transparency,
-            increase_contrast,
-            power_saving,
+            reduce_transparency: false,
+            increase_contrast: false,
+            power_saving: false,
             window_active: true,
+            window_focused: true,
             backdrop_blur_available: true,
             glass_material: GlassMaterial::Regular,
             accent: None,
         }
+    }
+
+    /// This input with [`LookInput::reduce_transparency`] set.
+    #[must_use]
+    pub const fn with_reduce_transparency(mut self, reduce: bool) -> Self {
+        self.reduce_transparency = reduce;
+        self
+    }
+
+    /// This input with [`LookInput::increase_contrast`] set.
+    #[must_use]
+    pub const fn with_increase_contrast(mut self, increase: bool) -> Self {
+        self.increase_contrast = increase;
+        self
+    }
+
+    /// This input with [`LookInput::power_saving`] set.
+    #[must_use]
+    pub const fn with_power_saving(mut self, saving: bool) -> Self {
+        self.power_saving = saving;
+        self
     }
 
     /// This input with [`LookInput::window_active`] set.
@@ -176,6 +203,19 @@ impl LookInput {
     pub const fn with_window_active(mut self, active: bool) -> Self {
         self.window_active = active;
         self
+    }
+
+    /// This input with [`LookInput::window_focused`] set.
+    #[must_use]
+    pub const fn with_window_focused(mut self, focused: bool) -> Self {
+        self.window_focused = focused;
+        self
+    }
+
+    /// Whether the window is the active one and has the keyboard. A look that follows a system which
+    /// draws the controls of any other window without the accent asks this.
+    pub const fn has_keyboard(&self) -> bool {
+        self.window_active && self.window_focused
     }
 
     /// This input with [`LookInput::backdrop_blur_available`] set.
@@ -303,6 +343,19 @@ pub(crate) fn look_signal() -> Signal<Look> {
 /// whether or not the new look differs from the installed one; the rerun repaints nothing when
 /// the theme it makes is equal.
 ///
+/// ```
+/// use framebind_core::{Rgba, View};
+/// use framebind_widgets::{Accent, DEFAULT_LOOK, button, set_look};
+///
+/// /// The app's root: the default look with the app's own accent.
+/// fn app() -> impl View {
+///     let accent = Accent::new(Rgba(0, 110, 90, 255), Rgba(80, 210, 180, 255));
+///     set_look(DEFAULT_LOOK.with_accent(accent));
+///     button("Save")
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
+///
 /// # Panics
 ///
 /// Outside [`Runtime::enter`](framebind_core::Runtime::enter), as
@@ -325,8 +378,9 @@ impl ThemeSource {
     /// The theme for the installed look and the app's values now, through every override the
     /// source was found in. Inside a binding it reads one signal, a memo over the look, `dark`,
     /// `density`, `reduce_transparency`, `increase_contrast`, `power_saving`, `window_active`,
-    /// `backdrop_blur_available` and `glass_material`: a change of any of them that makes a different theme repaints the binding with no
-    /// rebuild, and one that makes an equal theme reruns nothing. It allocates nothing.
+    /// `window_focused`, `backdrop_blur_available` and `glass_material`: a change of any of them that
+    /// makes a different theme repaints the binding with no rebuild, and one that makes an equal
+    /// theme reruns nothing. It allocates nothing.
     pub fn get(&self) -> Theme {
         self.theme.get()
     }
@@ -348,6 +402,31 @@ impl ThemeSource {
 /// The app's one memo is made by the first call, in a root scope that nothing owns, so it
 /// outlives the subtree that happened to build first. The lookup walks the scopes up to the
 /// nearest override, or to the root, and touches no heap.
+///
+/// ```
+/// use framebind_core::{BuildCx, Dimension, ElementId, LayoutStyle, View, Visual};
+/// use framebind_widgets::theme_source;
+///
+/// /// A box of the app's own in the theme's colour: it follows the look and dark mode.
+/// fn app() -> impl View {
+///     |cx: &mut BuildCx| -> ElementId {
+///         let theme = theme_source(cx);
+///         let tile = cx.element();
+///         cx.bind_layout(tile, || LayoutStyle {
+///             height: Dimension::Dp(40.0),
+///             ..LayoutStyle::default()
+///         });
+///         cx.bind_visual(tile, move || {
+///             let theme = theme.get();
+///             Visual::default()
+///                 .background(theme.colors.surface)
+///                 .radii([theme.radius.m; 4])
+///         });
+///         tile
+///     }
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn theme_source(cx: &BuildCx) -> ThemeSource {
     ThemeSource {
         theme: theme_memo(cx),
@@ -407,16 +486,14 @@ fn make_theme_memo(cx: &BuildCx, look: Signal<Look>) -> Memo<Theme> {
 
 /// What the app's values ask of a look now, read from `env` so that a memo follows them.
 fn app_input(env: Env) -> LookInput {
-    LookInput::new(
-        env.dark.get(),
-        env.density.get(),
-        env.reduce_transparency.get(),
-        env.increase_contrast.get(),
-        env.power_saving.get(),
-    )
-    .with_window_active(env.window_active.get())
-    .with_backdrop_blur_available(env.backdrop_blur_available.get())
-    .with_glass_material(env.glass_material.get())
+    LookInput::new(env.dark.get(), env.density.get())
+        .with_reduce_transparency(env.reduce_transparency.get())
+        .with_increase_contrast(env.increase_contrast.get())
+        .with_power_saving(env.power_saving.get())
+        .with_window_active(env.window_active.get())
+        .with_window_focused(env.window_focused.get())
+        .with_backdrop_blur_available(env.backdrop_blur_available.get())
+        .with_glass_material(env.glass_material.get())
 }
 
 /// The memo a [`theme_override`](crate::theme_override) gives its subtree: `above`'s theme

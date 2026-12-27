@@ -14,7 +14,7 @@ use crate::codes::{
 pub(crate) const BACK_INVOKE_FRACTION: f32 = 0.5;
 
 /// The release speed to the right, in dp/s, from which a swipe goes back whatever its length:
-/// about 500 points a second, the iOS host design's §5.4.
+/// about 500 points a second.
 pub(crate) const MIN_BACK_RELEASE_DP_PER_S: f32 = 500.0;
 
 /// Whether every value in `values_px` is still finite once divided by `density` px per dp: a

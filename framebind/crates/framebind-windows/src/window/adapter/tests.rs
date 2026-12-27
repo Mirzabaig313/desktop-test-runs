@@ -13,11 +13,11 @@ use std::rc::Rc;
 use framebind_core::plugin::{Channel, HalfCall, PlatformHalf};
 use framebind_core::{BuildCx, FlingCurve, Modifiers, Signal, View};
 use framebind_host::AppConfig;
+use framebind_host::driver::BackendChoice;
 use framebind_host::driver::testing::{FRAME_NS, TestWindow};
-use framebind_host::driver::{DISPATCH_PANIC_EXIT_CODE, Driver, start_core};
+use framebind_host::driver::{DISPATCH_PANIC_EXIT_CODE, start_core};
 use framebind_host::host::Log;
 use framebind_host::host::viewport::Viewport;
-use framebind_host::lab_property::BackendChoice;
 use framebind_host::testing::{Call, FakeBackend, Probe, heap, lines, recording_log};
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::backend::RenderBackend;
@@ -127,7 +127,8 @@ fn rig_of(config: AppConfig, vulkan: bool, check: Option<CheckRun>) -> Rig {
         core.plugin_native(),
         Arc::clone(&log),
     );
-    let driver = Driver::new(core, FlingCurve::Host, FIELD_KEYS, WindowsInput::new(), log);
+    let driver =
+        crate::accessibility::driver(core, FlingCurve::Host, FIELD_KEYS, WindowsInput::new(), log);
     let (released, on_release) = mpsc::channel();
     let waits = Arc::default();
     let no_backend = Rc::default();

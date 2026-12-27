@@ -12,7 +12,7 @@ MAX_MESSAGE_BYTES: pub const MAX_MESSAGE_BYTES: usize = 33_619_968
 MAX_PICKED_FILE_BYTES: pub const MAX_PICKED_FILE_BYTES: usize = 33_554_432
 MAX_TYPES: pub const MAX_TYPES: usize = 8
 MAX_TYPE_BYTES: pub const MAX_TYPE_BYTES: usize = 127
-PickError: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum PickError
+PickError: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum PickError
 PickError: impl fmt::Display for PickError
 PickError: impl std::error::Error for PickError
 PickError::BadType: BadType
@@ -33,7 +33,7 @@ PickedFile::into_bytes: pub fn into_bytes(self) -> Zeroizing<Vec<u8>>
 PickedFile::mime_type: pub fn mime_type(&self) -> &str
 PickedFile::name: pub fn name(&self) -> &str
 platform: pub mod platform
-platform::ErrorCode: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum ErrorCode
+platform::ErrorCode: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum ErrorCode
 platform::ErrorCode::BadType: BadType
 platform::ErrorCode::Busy: Busy
 platform::ErrorCode::Cancelled: Cancelled

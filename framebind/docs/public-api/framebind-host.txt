@@ -23,14 +23,14 @@ ZeroOnFree: pub struct ZeroOnFree<A = System> { .. }
 ZeroOnFree: unsafe impl<A: GlobalAlloc> GlobalAlloc for ZeroOnFree<A>
 ZeroOnFree::new: [impl<A> ZeroOnFree<A>] pub const fn new(inner: A) -> Self
 ZeroOnFree::system: [impl ZeroOnFree<System>] pub const fn system() -> Self
-ZeroOnFreeChoice: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum ZeroOnFreeChoice
+ZeroOnFreeChoice: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] pub enum ZeroOnFreeChoice
 ZeroOnFreeChoice::NotDeclared: NotDeclared
 ZeroOnFreeChoice::Off: Off
 ZeroOnFreeChoice::On: On
 app_config::CLOSED_EXIT_CODE: pub const CLOSED_EXIT_CODE: i32 = 0
 app_config::START_REFUSED_EXIT_CODE: pub const START_REFUSED_EXIT_CODE: i32 = 2
 app_config::UNSUPPORTED_PLATFORM_EXIT_CODE: pub const UNSUPPORTED_PLATFORM_EXIT_CODE: i32 = 5
-app_config::WindowIdentity: #[derive(Clone, Copy, Eq, PartialEq)] #[non_exhaustive] pub struct WindowIdentity { .. }
+app_config::WindowIdentity: #[derive(Clone, Copy, Eq, Hash, PartialEq)] #[non_exhaustive] pub struct WindowIdentity { .. }
 app_config::WindowIdentity: impl fmt::Debug for WindowIdentity
 app_config::WindowIdentity::app_id: pub const fn app_id(&self) -> &'static str
 app_config::WindowIdentity::is_app_id: pub const fn is_app_id(app_id: &str) -> bool
@@ -40,20 +40,21 @@ app_config::WindowIdentity::new: pub const fn new(title: &'static str, app_id: &
 app_config::WindowIdentity::title: pub const fn title(&self) -> &'static str
 
 # For Framebind's own crates, outside the version promise.
-AppConfig::with_lab_root: pub fn with_lab_root<V: View + 'static>(self, root: impl FnOnce(LabScreen) -> V + 'static) -> AppConfig
-LabScreen: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum LabScreen
-LabScreen::CardFeed: CardFeed
-LabScreen::Fields: Fields
-LabScreen::Https: Https
-LabScreen::Images: Images
-LabScreen::IslandDialog: IslandDialog
-LabScreen::List: List
-LabScreen::ListFlings: ListFlings
-LabScreen::SmallChangeAtRest: SmallChangeAtRest
-LabScreen::StackedSheets: StackedSheets
-LabScreen::Text: Text
-LabScreen::Transition: Transition
-LabScreen::TransitionBlendedDim: TransitionBlendedDim
+AppConfig::with_lab_root: #[cfg(any(test, feature = "lab"))] pub fn with_lab_root<V: View + 'static>(self, root: impl FnOnce(LabScreen) -> V + 'static) -> AppConfig
+LabScreen: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum LabScreen
+LabScreen::CardFeed: #[cfg(any(test, feature = "lab"))] CardFeed
+LabScreen::Fields: #[cfg(any(test, feature = "lab"))] Fields
+LabScreen::GlassWeight: #[cfg(any(test, feature = "lab"))] GlassWeight
+LabScreen::Https: #[cfg(any(test, feature = "lab"))] Https
+LabScreen::Images: #[cfg(any(test, feature = "lab"))] Images
+LabScreen::IslandDialog: #[cfg(any(test, feature = "lab"))] IslandDialog
+LabScreen::List: #[cfg(any(test, feature = "lab"))] List
+LabScreen::ListFlings: #[cfg(any(test, feature = "lab"))] ListFlings
+LabScreen::SmallChangeAtRest: #[cfg(any(test, feature = "lab"))] SmallChangeAtRest
+LabScreen::StackedSheets: #[cfg(any(test, feature = "lab"))] StackedSheets
+LabScreen::Text: #[cfg(any(test, feature = "lab"))] Text
+LabScreen::Transition: #[cfg(any(test, feature = "lab"))] Transition
+LabScreen::TransitionBlendedDim: #[cfg(any(test, feature = "lab"))] TransitionBlendedDim
 accessibility_pacing: pub mod accessibility_pacing
 accessibility_pacing::DEFAULT_INTERVAL_MS: pub const DEFAULT_INTERVAL_MS: i64 = 100
 accessibility_pacing::MAX_INTERVAL_MS: pub const MAX_INTERVAL_MS: i64 = 1_000
@@ -77,7 +78,7 @@ accessibility_pacing::PendingEvents::push: [impl<E> PendingEvents<E>] pub fn pus
 accessibility_pacing::PendingEvents::take: [impl<E> PendingEvents<E>] pub fn take(&mut self) -> Vec<E>
 app_config: pub mod app_config
 app_config::AppConfig: pub use crate::AppConfig
-app_config::LabScreen: pub use crate::LabScreen
+app_config::LabScreen: #[cfg(any(test, feature = "lab"))] pub use crate::LabScreen
 app_config::MAX_APP_ID_BYTES: pub const MAX_APP_ID_BYTES: usize = 247
 app_config::MAX_PLATFORM_HALVES: pub const MAX_PLATFORM_HALVES: usize = 32
 app_config::MAX_WINDOW_TITLE_BYTES: pub const MAX_WINDOW_TITLE_BYTES: usize = 50
@@ -92,6 +93,12 @@ app_config::declared_config: pub fn declared_config(config: fn() -> AppConfig, c
 app_config::install_stderr_panic_hook: pub fn install_stderr_panic_hook()
 app_config::start_declared_app: pub fn start_declared_app(config: fn() -> AppConfig, choice: ZeroOnFreeChoice, info: &dyn Fn(&str), errors: &Log, event_loop: fn(AppConfig, &Log) -> i32) -> i32
 app_config::write_stderr_line: pub fn write_stderr_line(line: &str)
+assets: #[cfg(any(unix, windows))] pub mod assets
+assets::FolderAssets: #[cfg(any(unix, windows))] #[derive(Default)] pub struct FolderAssets { .. }
+assets::FolderAssets: #[cfg(any(unix, windows))] impl AssetReader for FolderAssets
+assets::FolderAssets::has_folder: #[cfg(any(unix, windows))] pub fn has_folder(&self) -> bool
+assets::FolderAssets::in_folder: #[cfg(any(unix, windows))] pub fn in_folder(folder: &Path) -> FolderAssets
+assets::FolderAssets::of_program: #[cfg(any(unix, windows))] pub fn of_program(app_id: &str) -> FolderAssets
 boundary: pub mod boundary
 boundary::guard_callback: pub fn guard_callback<T>(errors: &dyn Fn(&str), entry: &'static str, fallback: T, body: impl FnOnce() -> T) -> T
 clip_policy: pub mod clip_policy
@@ -113,6 +120,10 @@ clip_policy::ClipPolicy::rendered: pub fn rendered(&mut self, ownership: ClipOwn
 clip_policy::ClipPolicy::replaced: pub fn replaced(&mut self)
 clip_policy::ClipPolicy::returned: pub fn returned(&mut self, now: Option<ClipOwnership>) -> ClipDecision
 driver: pub mod driver
+driver::BackendChoice: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum BackendChoice
+driver::BackendChoice::Direct3D11: Direct3D11
+driver::BackendChoice::Vulkan: Vulkan
+driver::BackendChoice::Warp: Warp
 driver::Configure.height: pub height: i32
 driver::Configure.scale: pub scale: f32
 driver::Configure.suspended: pub suspended: bool
@@ -122,31 +133,33 @@ driver::Configure: impl Default for Configure
 driver::DEFAULT_HEIGHT_DP: pub const DEFAULT_HEIGHT_DP: i32 = 720
 driver::DEFAULT_WIDTH_DP: pub const DEFAULT_WIDTH_DP: i32 = 1024
 driver::DISPATCH_PANIC_EXIT_CODE: pub const DISPATCH_PANIC_EXIT_CODE: i32 = 101
+driver::Driver.accessibility: pub accessibility: A
 driver::Driver.core: pub core: HostCore
 driver::Driver.shell_input: pub shell_input: I
-driver::Driver: impl<W: SurfaceWindow, I: ShellInput> Drop for Driver<W, I>
-driver::Driver: impl<W: SurfaceWindow, I: ShellInput> Guarded for Driver<W, I>
-driver::Driver: pub struct Driver<W: SurfaceWindow, I: ShellInput> { .. }
-driver::Driver::check_counts: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn check_counts(&self) -> CheckCounts
-driver::Driver::close: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn close(&mut self)
-driver::Driver::configure: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn configure<E>(&mut self, asked: Configure, now_ns: i64, window: &mut Option<W>, make: impl FnOnce(&W, Size, &RendererConfig) -> Result<Box<dyn RenderBackend>, E>) -> Result<NextWake, E>
-driver::Driver::deadline_reached: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn deadline_reached(&mut self) -> NextWake
-driver::Driver::empty_ticks: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn empty_ticks(&self) -> u64
-driver::Driver::end_input: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn end_input(&mut self) -> bool
-driver::Driver::exit_code: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn exit_code(&self) -> Option<i32>
-driver::Driver::finish: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn finish(&mut self, code: i32)
-driver::Driver::foreground: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn foreground(&mut self, foreground: bool)
-driver::Driver::input: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn input(&mut self, wanted: bool, now_ns: i64) -> NextWake
-driver::Driver::is_at_rest: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn is_at_rest(&self) -> bool
-driver::Driver::is_closed: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn is_closed(&self) -> bool
-driver::Driver::is_suspended: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn is_suspended(&self) -> bool
+driver::Driver: impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Drop for Driver<W, I, A>
+driver::Driver: impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Guarded for Driver<W, I, A>
+driver::Driver: pub struct Driver<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync = NoAccessibility> { .. }
+driver::Driver::check_counts: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn check_counts(&self) -> CheckCounts
+driver::Driver::close: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn close(&mut self)
+driver::Driver::configure: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn configure<E>(&mut self, asked: Configure, now_ns: i64, window: &mut Option<W>, make: impl FnOnce(&W, Size, &RendererConfig) -> Result<Box<dyn RenderBackend>, E>) -> Result<NextWake, E>
+driver::Driver::deadline_reached: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn deadline_reached(&mut self) -> NextWake
+driver::Driver::empty_ticks: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn empty_ticks(&self) -> u64
+driver::Driver::end_input: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn end_input(&mut self) -> bool
+driver::Driver::exit_code: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn exit_code(&self) -> Option<i32>
+driver::Driver::finish: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn finish(&mut self, code: i32)
+driver::Driver::foreground: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn foreground(&mut self, foreground: bool)
+driver::Driver::input: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn input(&mut self, wanted: bool, now_ns: i64) -> NextWake
+driver::Driver::is_at_rest: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn is_at_rest(&self) -> bool
+driver::Driver::is_closed: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn is_closed(&self) -> bool
+driver::Driver::is_suspended: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn is_suspended(&self) -> bool
 driver::Driver::new: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn new(core: HostCore, fling: FlingCurve, field_keys: FieldKeyRules, input: I, errors: Log) -> Driver<W, I>
-driver::Driver::set_text_settings: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn set_text_settings(&mut self, font_scale: f32, dark: bool) -> bool
-driver::Driver::set_wake: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn set_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>)
-driver::Driver::tick: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn tick(&mut self, now_ns: i64) -> NextWake
-driver::Driver::viewport: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn viewport(&self) -> Option<Viewport>
-driver::Driver::wake: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn wake(&mut self, now_ns: i64) -> NextWake
-driver::Driver::wake_after: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn wake_after(&mut self, told: bool, now_ns: i64) -> NextWake
+driver::Driver::set_text_settings: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn set_text_settings(&mut self, font_scale: f32, dark: bool) -> bool
+driver::Driver::set_wake: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn set_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>)
+driver::Driver::tick: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn tick(&mut self, now_ns: i64) -> NextWake
+driver::Driver::viewport: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn viewport(&self) -> Option<Viewport>
+driver::Driver::wake: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn wake(&mut self, now_ns: i64) -> NextWake
+driver::Driver::wake_after: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn wake_after(&mut self, told: bool, now_ns: i64) -> NextWake
+driver::Driver::with_accessibility: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn with_accessibility(core: HostCore, fling: FlingCurve, field_keys: FieldKeyRules, input: I, errors: Log, accessibility: A) -> Driver<W, I, A>
 driver::Guarded: pub trait Guarded
 driver::Guarded::close_after_panic: fn close_after_panic(&mut self)
 driver::Guarded::errors: fn errors(&self) -> Log
@@ -175,12 +188,12 @@ driver::check::check_requested: pub fn check_requested(args: impl IntoIterator<I
 driver::drop_request: pub fn drop_request(request: PlatformRequest)
 driver::drop_requests: pub fn drop_requests(core: &mut HostCore)
 driver::guard_dispatch: pub fn guard_dispatch<S: Guarded>(state: &mut S, body: impl FnOnce(&mut S))
-driver::lab_channel: pub mod lab_channel
-driver::lab_channel::LAB_VARIABLE: pub const LAB_VARIABLE: &str = "FRAMEBIND_RENDERER"
-driver::lab_channel::LabChoices.backend: pub backend: Option<BackendChoice>
-driver::lab_channel::LabChoices.display: pub display: Option<DisplayChoice>
-driver::lab_channel::LabChoices: #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)] #[non_exhaustive] pub struct LabChoices
-driver::lab_channel::lab_config: pub fn lab_config(config: AppConfig, read: impl FnOnce() -> Option<Vec<u8>>, info: &dyn Fn(&str)) -> (AppConfig, LabChoices)
+driver::lab_channel: #[cfg(any(test, feature = "lab"))] pub mod lab_channel
+driver::lab_channel::LAB_VARIABLE: #[cfg(any(test, feature = "lab"))] pub const LAB_VARIABLE: &str = "FRAMEBIND_RENDERER"
+driver::lab_channel::LabChoices.backend: #[cfg(any(test, feature = "lab"))] pub backend: Option<BackendChoice>
+driver::lab_channel::LabChoices.display: #[cfg(any(test, feature = "lab"))] pub display: Option<DisplayChoice>
+driver::lab_channel::LabChoices: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)] #[non_exhaustive] pub struct LabChoices
+driver::lab_channel::lab_config: #[cfg(any(test, feature = "lab"))] pub fn lab_config(config: AppConfig, read: impl FnOnce() -> Option<Vec<u8>>, info: &dyn Fn(&str)) -> (AppConfig, LabChoices)
 driver::start_core: pub fn start_core(fonts: FontCollection, errors: &Log, config: AppConfig) -> Option<HostCore>
 driver::testing: pub mod testing
 driver::testing::FIELD_KEYS: pub const FIELD_KEYS: FieldKeyRules
@@ -198,11 +211,11 @@ driver::testing::TestWindow::new: pub fn new(id: u32, backend_dropped: Arc<Atomi
 driver::testing::fixture_of: pub fn fixture_of<I: ShellInput>(fonts: FontCollection, config: AppConfig, input: I) -> Fixture<I>
 driver::testing::fixture_with: pub fn fixture_with<I: ShellInput>(fonts: FontCollection, config: AppConfig, field_keys: FieldKeyRules, input: I) -> Fixture<I>
 driver::testing::suspended: pub fn suspended(suspended: bool) -> Configure
-files: #[cfg(unix)] pub mod files
-files::HostFiles: #[cfg(unix)] #[derive(Clone, Copy, Debug)] pub struct HostFiles { .. }
-files::HostFiles: #[cfg(unix)] impl Default for HostFiles
-files::HostFiles: #[cfg(unix)] impl FileReader for HostFiles
-files::HostFiles::new: #[cfg(unix)] pub fn new() -> HostFiles
+files: #[cfg(any(unix, windows))] pub mod files
+files::HostFiles: #[cfg(any(unix, windows))] #[derive(Clone, Copy, Debug)] pub struct HostFiles { .. }
+files::HostFiles: #[cfg(any(unix, windows))] impl Default for HostFiles
+files::HostFiles: #[cfg(any(unix, windows))] impl FileReader for HostFiles
+files::HostFiles::new: #[cfg(any(unix, windows))] pub fn new() -> HostFiles
 handles: pub mod handles
 handles::InUse: impl Drop for InUse
 handles::InUse: pub struct InUse { .. }
@@ -309,6 +322,8 @@ host::HostCore::typing_field: pub fn typing_field(&self) -> Option<TypingField>
 host::HostCore::wait_for_purges: pub fn wait_for_purges(&self, timeout: Duration) -> bool
 host::HostCore::want_frame: pub fn want_frame(&mut self)
 host::HostCore::window_active: pub fn window_active(&mut self, active: bool) -> bool
+host::HostCore::window_focused: pub fn window_focused(&mut self, focused: bool) -> bool
+host::HostCore::window_frame: pub fn window_frame(&mut self, frame: WindowFrame) -> bool
 host::HostCore::with_shell_plugins: pub fn with_shell_plugins(fonts: FontCollection, log: Log, config: AppConfig, shell: ShellPlugins) -> HostCore
 host::Log: pub type Log = Arc<dyn Fn(&str) + Send + Sync>
 host::NoAccent: impl AccentHold for NoAccent
@@ -367,49 +382,45 @@ key_codes::MAX_FUNCTION_KEY: pub const MAX_FUNCTION_KEY: u8 = 24
 key_codes::evdev_key_code: pub fn evdev_key_code(code: u32) -> KeyCode
 key_codes::function_key: pub fn function_key(number: u32) -> Option<Key>
 key_codes::windows_key_code: pub fn windows_key_code(scan_code: u8, extended: bool) -> KeyCode
-lab_property: pub mod lab_property
-lab_property::BackendChoice: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum BackendChoice
-lab_property::BackendChoice::Direct3D11: Direct3D11
-lab_property::BackendChoice::Vulkan: Vulkan
-lab_property::BackendChoice::Warp: Warp
-lab_property::DimDraw: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum DimDraw
-lab_property::DimDraw::Blend: Blend
-lab_property::DisplayChoice: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum DisplayChoice
-lab_property::DisplayChoice::Wayland: Wayland
-lab_property::DisplayChoice::X11: X11
-lab_property::LAB_PROPERTY: pub const LAB_PROPERTY: &CStr = c"debug.framebind.renderer"
-lab_property::LabProperty.backend: pub backend: Option<BackendChoice>
-lab_property::LabProperty.clamp: pub clamp: Option<bool>
-lab_property::LabProperty.coordinates: pub coordinates: Option<bool>
-lab_property::LabProperty.depth: pub depth: Option<bool>
-lab_property::LabProperty.dim: pub dim: Option<DimDraw>
-lab_property::LabProperty.display: pub display: Option<DisplayChoice>
-lab_property::LabProperty.fling: pub fling: Option<FlingCurve>
-lab_property::LabProperty.identity: pub identity: Option<IdentityCheck>
-lab_property::LabProperty.ignored: pub ignored: u32
-lab_property::LabProperty.opaque: pub opaque: Option<bool>
-lab_property::LabProperty.open: pub open: Option<LabScreen>
-lab_property::LabProperty.partial: pub partial: Option<bool>
-lab_property::LabProperty.picture_srgb: pub picture_srgb: Option<bool>
-lab_property::LabProperty.present: pub present: Option<bool>
-lab_property::LabProperty.replay: pub replay: Option<u8>
-lab_property::LabProperty.report: pub report: Option<bool>
-lab_property::LabProperty.retain: pub retain: Option<RetentionCheck>
-lab_property::LabProperty.timing: pub timing: Option<bool>
-lab_property::LabProperty: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct LabProperty
-lab_property::LabProperty::apply: pub fn apply(&self, config: RendererConfig) -> RendererConfig
-lab_property::MAX_PROP_VALUE_BYTES: pub const MAX_PROP_VALUE_BYTES: usize = 92
-lab_property::MAX_REPLAY_PASSES: pub use framebind_render::renderer_config::MAX_REPLAY_PASSES
-lab_property::Merged.backend: pub backend: Option<BackendChoice>
-lab_property::Merged.display: pub display: Option<DisplayChoice>
-lab_property::Merged.fling: pub fling: Option<FlingCurve>
-lab_property::Merged.ignored: pub ignored: u32
-lab_property::Merged.renderer: pub renderer: RendererConfig
-lab_property::Merged.screen: pub screen: Option<LabScreen>
-lab_property::Merged: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Merged
-lab_property::merge: pub fn merge(config: RendererConfig, value: &[u8]) -> Merged
-lab_property::parse: pub fn parse(value: &[u8]) -> LabProperty
-lab_property::warning_line: pub fn warning_line(count: u32) -> String
+lab_property: #[cfg(any(test, feature = "lab"))] pub mod lab_property
+lab_property::DimDraw: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum DimDraw
+lab_property::DimDraw::Blend: #[cfg(any(test, feature = "lab"))] Blend
+lab_property::DisplayChoice: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum DisplayChoice
+lab_property::DisplayChoice::Wayland: #[cfg(any(test, feature = "lab"))] Wayland
+lab_property::DisplayChoice::X11: #[cfg(any(test, feature = "lab"))] X11
+lab_property::LAB_PROPERTY: #[cfg(any(test, feature = "lab"))] pub const LAB_PROPERTY: &CStr = c"debug.framebind.renderer"
+lab_property::LabProperty.backend: #[cfg(any(test, feature = "lab"))] pub backend: Option<BackendChoice>
+lab_property::LabProperty.clamp: #[cfg(any(test, feature = "lab"))] pub clamp: Option<bool>
+lab_property::LabProperty.coordinates: #[cfg(any(test, feature = "lab"))] pub coordinates: Option<bool>
+lab_property::LabProperty.depth: #[cfg(any(test, feature = "lab"))] pub depth: Option<bool>
+lab_property::LabProperty.dim: #[cfg(any(test, feature = "lab"))] pub dim: Option<DimDraw>
+lab_property::LabProperty.display: #[cfg(any(test, feature = "lab"))] pub display: Option<DisplayChoice>
+lab_property::LabProperty.fling: #[cfg(any(test, feature = "lab"))] pub fling: Option<FlingCurve>
+lab_property::LabProperty.glass_again: #[cfg(any(test, feature = "lab"))] pub glass_again: Option<bool>
+lab_property::LabProperty.identity: #[cfg(any(test, feature = "lab"))] pub identity: Option<IdentityCheck>
+lab_property::LabProperty.ignored: #[cfg(any(test, feature = "lab"))] pub ignored: u32
+lab_property::LabProperty.opaque: #[cfg(any(test, feature = "lab"))] pub opaque: Option<bool>
+lab_property::LabProperty.open: #[cfg(any(test, feature = "lab"))] pub open: Option<LabScreen>
+lab_property::LabProperty.partial: #[cfg(any(test, feature = "lab"))] pub partial: Option<bool>
+lab_property::LabProperty.picture_srgb: #[cfg(any(test, feature = "lab"))] pub picture_srgb: Option<bool>
+lab_property::LabProperty.present: #[cfg(any(test, feature = "lab"))] pub present: Option<bool>
+lab_property::LabProperty.replay: #[cfg(any(test, feature = "lab"))] pub replay: Option<u8>
+lab_property::LabProperty.report: #[cfg(any(test, feature = "lab"))] pub report: Option<bool>
+lab_property::LabProperty.retain: #[cfg(any(test, feature = "lab"))] pub retain: Option<RetentionCheck>
+lab_property::LabProperty.timing: #[cfg(any(test, feature = "lab"))] pub timing: Option<bool>
+lab_property::LabProperty: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct LabProperty
+lab_property::LabProperty::apply: #[cfg(any(test, feature = "lab"))] pub fn apply(&self, config: RendererConfig) -> RendererConfig
+lab_property::MAX_REPLAY_PASSES: #[cfg(any(test, feature = "lab"))] pub use framebind_render::renderer_config::MAX_REPLAY_PASSES
+lab_property::Merged.backend: #[cfg(any(test, feature = "lab"))] pub backend: Option<BackendChoice>
+lab_property::Merged.display: #[cfg(any(test, feature = "lab"))] pub display: Option<DisplayChoice>
+lab_property::Merged.fling: #[cfg(any(test, feature = "lab"))] pub fling: Option<FlingCurve>
+lab_property::Merged.ignored: #[cfg(any(test, feature = "lab"))] pub ignored: u32
+lab_property::Merged.renderer: #[cfg(any(test, feature = "lab"))] pub renderer: RendererConfig
+lab_property::Merged.screen: #[cfg(any(test, feature = "lab"))] pub screen: Option<LabScreen>
+lab_property::Merged: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, PartialEq)] pub struct Merged
+lab_property::merge: #[cfg(any(test, feature = "lab"))] pub fn merge(config: RendererConfig, value: &[u8]) -> Merged
+lab_property::parse: #[cfg(any(test, feature = "lab"))] pub fn parse(value: &[u8]) -> LabProperty
+lab_property::warning_line: #[cfg(any(test, feature = "lab"))] pub fn warning_line(count: u32) -> String
 mapped_file: pub mod mapped_file
 mapped_file::FolderProbe: pub trait FolderProbe
 mapped_file::FolderProbe::is_on_read_only_mount: fn is_on_read_only_mount(&self, folder: &str) -> bool
@@ -474,6 +485,26 @@ panic_hook::Sink: pub type Sink = fn(&PanicLine)
 panic_hook::hook: pub fn hook(sink: Sink) -> impl Fn(&PanicHookInfo<'_>) + Send + Sync + 'static
 panic_hook::install_in: pub fn install_in(once: &Once, sink: Sink)
 panic_hook::panic_line: pub fn panic_line(location: Option<(&str, u32)>) -> PanicLine
+picture_format: pub mod picture_format
+picture_format::Format: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum Format
+picture_format::Format::Bmp: Bmp
+picture_format::Format::Boxes: Boxes
+picture_format::Format::Gif: Gif
+picture_format::Format::Jpeg: Jpeg
+picture_format::Format::Png: Png
+picture_format::Format::WebP: WebP
+picture_format::check_whole: pub fn check_whole(bytes: &[u8]) -> Result<Format, ImageError>
+picture_size: pub mod picture_size
+picture_size::MAX_DECODED_PIXELS: pub const MAX_DECODED_PIXELS: u64
+picture_size::PIXEL_BYTES: pub const PIXEL_BYTES: usize = 4
+picture_size::Sides: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub struct Sides { .. }
+picture_size::Sides::height_px: pub fn height_px(self) -> u32
+picture_size::Sides::new: pub const fn new(width_px: u32, height_px: u32) -> Sides
+picture_size::Sides::width_px: pub fn width_px(self) -> u32
+picture_size::Target.sides: pub sides: Sides
+picture_size::Target.wide: pub wide: bool
+picture_size::Target: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub struct Target
+picture_size::Target::new: pub fn new(source: ImageHeader, ask: DecodeAsk) -> Target
 plugin_halves: pub mod plugin_halves
 plugin_halves::HALF_KEEP_ALIVE_MS: pub const HALF_KEEP_ALIVE_MS: u32 = 30_000
 plugin_halves::MAX_HALF_CLOSE_WAIT_MS: pub const MAX_HALF_CLOSE_WAIT_MS: u32 = 500
@@ -490,6 +521,7 @@ plugin_native::QueueNative: impl fmt::Debug for QueueNative
 plugin_native::QueueNative: pub struct QueueNative { .. }
 plugin_native::QueueNative::bridge: pub fn bridge(&self) -> &PluginBridge
 plugin_native::QueueNative::close: pub fn close(&self)
+plugin_native::QueueNative::discard: pub fn discard(&self)
 plugin_native::QueueNative::new: pub fn new(bridge: PluginBridge) -> Arc<QueueNative>
 plugin_native::QueueNative::wait: pub fn wait(&self) -> Option<Zeroizing<Vec<u8>>>
 plugin_native::QueueNative::wake: pub fn wake(&self)
@@ -531,6 +563,7 @@ render_thread::SurfaceCall: pub type SurfaceCall = Arc<dyn Fn() + Send + Sync>
 render_thread::Wake: pub type Wake = Arc<dyn Fn() + Send + Sync>
 render_thread::error_kind: pub fn error_kind(error: &RenderError) -> &'static str
 statistics: pub mod statistics
+statistics::MAX_PROP_VALUE_BYTES: pub const MAX_PROP_VALUE_BYTES: usize = 92
 statistics::StatsWindow: #[derive(Default)] pub struct StatsWindow { .. }
 statistics::StatsWindow::clear: pub fn clear(&mut self)
 statistics::StatsWindow::record: pub fn record(&mut self, ui_us: u32, render_us: u32)
@@ -578,13 +611,13 @@ testing::Drawn.quads: pub quads: Vec<([f32; 4], [f32; 4])>
 testing::Drawn.uploads: pub uploads: Vec<TextureUpload>
 testing::Drawn: pub struct Drawn
 testing::FakeBackend.fail_pictures: pub fail_pictures: SlotSet
-testing::FakeBackend.identity_lines: pub identity_lines: Vec<String>
+testing::FakeBackend.identity_lines: #[cfg(any(test, feature = "lab"))] pub identity_lines: Vec<String>
 testing::FakeBackend.recycles: pub recycles: bool
-testing::FakeBackend.replay_lines: pub replay_lines: Vec<String>
+testing::FakeBackend.replay_lines: #[cfg(any(test, feature = "lab"))] pub replay_lines: Vec<String>
 testing::FakeBackend.report: pub report: Option<FrameReport>
 testing::FakeBackend.resize_results: pub resize_results: Vec<Result<(), RenderError>>
 testing::FakeBackend.results: pub results: Vec<Result<(), RenderError>>
-testing::FakeBackend.retention_lines: pub retention_lines: Vec<String>
+testing::FakeBackend.retention_lines: #[cfg(any(test, feature = "lab"))] pub retention_lines: Vec<String>
 testing::FakeBackend.stale_frames: pub stale_frames: u32
 testing::FakeBackend.unpresented: pub unpresented: u32
 testing::FakeBackend.warnings: pub warnings: Vec<Warning>
@@ -642,9 +675,9 @@ vsync_arm::VsyncArm::take_tick: pub fn take_tick(&mut self) -> bool
 # Hidden, outside the version promise: `#[doc(hidden)]` or a name that starts with `__`.
 AppConfig::__declared_by_app: pub fn __declared_by_app(self, zero_on_free: ZeroOnFreeChoice) -> AppConfig
 AppConfig::__with_declared_identity: pub fn __with_declared_identity(self, declared: Option<WindowIdentity>) -> AppConfig
-AppConfig::apply_lab_property: pub fn apply_lab_property(self, value: &[u8], info: &dyn Fn(&str)) -> AppConfig
-AppConfig::apply_lab_start: pub fn apply_lab_start(self, value: &[u8]) -> (AppConfig, Option<LabStarted>)
+AppConfig::apply_lab_property: #[cfg(any(test, feature = "lab"))] pub fn apply_lab_property(self, value: &[u8], info: &dyn Fn(&str)) -> AppConfig
+AppConfig::apply_lab_start: #[cfg(any(test, feature = "lab"))] pub fn apply_lab_start(self, value: &[u8]) -> (AppConfig, Option<LabStarted>)
 AppConfig::fling_curve: pub fn fling_curve(&self) -> FlingCurve
 AppConfig::renderer: pub fn renderer(&self) -> RendererConfig
-app_config::LabStarted.screen: pub screen: Option<LabScreen>
-app_config::LabStarted: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub struct LabStarted
+app_config::LabStarted.screen: #[cfg(any(test, feature = "lab"))] pub screen: Option<LabScreen>
+app_config::LabStarted: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub struct LabStarted

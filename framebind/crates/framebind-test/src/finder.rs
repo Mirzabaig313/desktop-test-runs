@@ -7,6 +7,15 @@ use accesskit::{Node, NodeId, Rect, Role};
 ///
 /// The role is the one the tree carries, an [`accesskit::Role`] (the harness re-exports
 /// `accesskit`).
+///
+/// ```
+/// use framebind_test::Finder;
+/// use framebind_test::accesskit::Role;
+///
+/// let save = Finder::label("Save");
+/// let save_button = Finder::label("Save").and_role(Role::Button);
+/// let any_dialog = Finder::role(Role::Dialog);
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finder {
     label: Option<String>,

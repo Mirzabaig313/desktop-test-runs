@@ -5,14 +5,16 @@
 //!
 //! 1. A `CFData` that borrows the encoded bytes (`kCFAllocatorNull`: Core Foundation frees
 //!    nothing of them) and an image source over it that caches nothing.
-//! 2. Before any of that, the container is walked (`whole`): ImageIO answers a truncated file's
-//!    status as complete and decodes the part it has, so a file whose declared lengths pass its
-//!    end, or that lacks its end marker, is refused, and a format not offered is unsupported.
-//!    The type ImageIO answers for the source must be one offered for the format the walk
-//!    matched (so an image sequence in a box file is unsupported), and the source's status at
-//!    index 0 must then be complete too. The walk refuses a file cut short in transfer (but a
-//!    HEIF whose last box is an `mdat` of size 0 runs to the end of the file as given), not a
-//!    crafted one whose chunks are each whole: that reaches ImageIO (`whole.rs`).
+//! 2. Before any of that, the container is walked (`framebind_host::picture_format`): ImageIO
+//!    answers a truncated file's status as complete and decodes the part it has, so a file whose
+//!    declared lengths pass its end, or that lacks its end marker, is refused, and a format not
+//!    offered is unsupported, which keeps the parsers of the other formats ImageIO reads (TIFF,
+//!    PDF, PSD and more) away from outside bytes. The type ImageIO answers for the source must be
+//!    one offered for the format the walk matched (so an image sequence, `public.heics` or
+//!    `public.avis`, in a box file is unsupported), and the source's status at index 0 must then
+//!    be complete too. The walk refuses a file cut short in transfer (but a HEIF whose last box
+//!    is an `mdat` of size 0 runs to the end of the file as given), not a crafted one whose
+//!    chunks are each whole: that reaches ImageIO.
 //! 3. The header's pixel width and height, turned upright by the EXIF orientation, checked
 //!    against `MAX_SOURCE_SIDE_PX` and `MAX_SOURCE_PIXELS` before any pixel is decoded.
 //! 4. A thumbnail at most at the ask's sides (`kCGImageSourceThumbnailMaxPixelSize` on the long
@@ -36,6 +38,7 @@ use framebind_core::image::{
     MAX_ENCODED_IMAGE_BYTES, Zeroizing,
 };
 use framebind_core::plugin::CancelToken;
+use framebind_host::picture_format::{Format, check_whole};
 
 use bindings::{
     ALPHA_NONE, ALPHA_NONE_SKIP_FIRST, ALPHA_NONE_SKIP_LAST, BITMAP_PREMULTIPLIED_RGBA, CFRef,
@@ -47,7 +50,6 @@ pub(crate) mod bindings;
 pub(crate) mod probe;
 #[cfg(test)]
 mod tests;
-pub(crate) mod whole;
 
 /// The decoder `AppleHost` installs.
 pub(crate) struct AppleDecoder;
@@ -265,7 +267,7 @@ impl<'a> Source<'a> {
         if encoded.len() > MAX_ENCODED_IMAGE_BYTES {
             return Err(ImageError::TooLarge);
         }
-        let format = whole::check_whole(encoded)?;
+        let format = check_whole(encoded)?;
         // SAFETY: `encoded` is `len` readable bytes that outlive the `CFData`: `Source` borrows
         // them for `'a` and drops the data before that ends. `kCFAllocatorNull` makes Core
         // Foundation free nothing of them. The length is at most `MAX_ENCODED_IMAGE_BYTES`, so
@@ -380,7 +382,7 @@ const MAX_TYPE_BYTES: usize = 32;
 
 /// Whether the type ImageIO answers for `source` is offered for `format`, the format the walk
 /// matched.
-fn type_is_offered(source: &Owned, format: whole::Format) -> bool {
+fn type_is_offered(source: &Owned, format: Format) -> bool {
     // SAFETY: a live image source; the type is not retained for us and lives while the source
     // does, which outlives this call.
     let uti = unsafe { bindings::CGImageSourceGetType(source.as_ptr()) };
@@ -404,7 +406,21 @@ fn type_is_offered(source: &Owned, format: whole::Format) -> bool {
     let Some(end) = buffer.iter().position(|&byte| byte == 0) else {
         return false;
     };
-    format.allows(&buffer[..end])
+    allows(format, &buffer[..end])
+}
+
+/// Whether `uti`, the type `CGImageSourceGetType` answers, is one the decoder offers for a
+/// file the walk matched as `format`.
+fn allows(format: Format, uti: &[u8]) -> bool {
+    let allowed: &[&[u8]] = match format {
+        Format::Png => &[b"public.png"],
+        Format::Jpeg => &[b"public.jpeg"],
+        Format::Gif => &[b"com.compuserve.gif"],
+        Format::WebP => &[b"org.webmproject.webp"],
+        Format::Boxes => &[b"public.heic", b"public.heif", b"public.avif"],
+        Format::Bmp => &[b"com.microsoft.bmp"],
+    };
+    allowed.contains(&uti)
 }
 
 /// The picture's upright sides from its `properties`, checked against the source caps.

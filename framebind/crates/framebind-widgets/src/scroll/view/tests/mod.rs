@@ -25,7 +25,7 @@ const FONT: &[u8] =
 const MS: i64 = 1_000_000;
 /// A row's length along the scroll axis, in dp.
 const ROW: f32 = 100.0;
-/// The fake host's curve, shaped like the test phone's vertical flings (spec §1): the speed
+/// The fake host's curve, shaped like the test phone's vertical flings: the speed
 /// decays by this much per second, so a fling travels its speed / 2.15 (0.46 s × the speed).
 const DECAY: f32 = 2.15;
 
@@ -69,8 +69,8 @@ fn close(a: f32, b: f32, tolerance: f32) -> bool {
 /// each running fling before each frame.
 #[derive(Default)]
 struct FakeHost {
-    /// From an event to the platform's start of a fling it asked for, in ms (probe P2: 1 to
-    /// 14 ms). A fling asked for inside a frame starts at the frame's time.
+    /// From an event to the platform's start of a fling it asked for, in ms (1 to
+    /// 14 ms on the test phone). A fling asked for inside a frame starts at the frame's time.
     delay: i64,
     /// It claims the curve and never reports.
     silent: bool,
@@ -498,7 +498,7 @@ fn a_host_fling_follows_the_reports() {
 }
 
 /// The host's `Finished` report ends the fling at its final distance, though the platform's
-/// speed is not 0 then (probe P4): that speed goes nowhere, no stop is sent, and no frame is
+/// speed is not 0 then: that speed goes nowhere, no stop is sent, and no frame is
 /// wanted after it. Nothing is wanted before the fling either.
 #[test]
 fn a_host_fling_ends_on_finished_and_wants_no_frame() {
@@ -539,7 +539,7 @@ fn a_host_fling_with_no_report_moves_on_at_its_speed() {
     assert!(close(r.offset(), want, 1e-3), "following again");
 }
 
-/// The host starts the platform's fling a few ms after the `Up` (probe P2), so its first
+/// The host starts the platform's fling a few ms after the `Up`, so its first
 /// report can be 0: the content waits there. A host that repeats a distance (a fling ends with
 /// the position at its final value, then says finished) holds it, and the end wants no frame.
 #[test]
@@ -675,7 +675,7 @@ fn content_shrinking_mid_host_fling() {
 }
 
 /// Past an edge, the spring takes the speed at the crossing, placed between two reports by
-/// interpolation (spec §6), for the rest of the frame; the host fling stops. Into the start
+/// interpolation, for the rest of the frame; the host fling stops. Into the start
 /// through the view: it bounces, settles and then asks for nothing.
 #[test]
 fn host_fling_hands_its_speed_to_edge_spring() {
@@ -869,8 +869,8 @@ fn bad_limits_written_into_env_fling_fall_back_to_the_defaults() {
     }
 }
 
-/// A gliding frame makes nothing new (the step-pinning method, testing guide §5): no reactive
-/// node, no layout, the same scene in the same room. Writing the offset is the only heap work
+/// A gliding frame makes nothing new (the step-pinning method, `docs/guides/testing.md` §5): no
+/// reactive node, no layout, the same scene in the same room. Writing the offset is the only heap work
 /// a fling frame does, as on the spline.
 #[test]
 fn a_gliding_frame_makes_nothing_new() {

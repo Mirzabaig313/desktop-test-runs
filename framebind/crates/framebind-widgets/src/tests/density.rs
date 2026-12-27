@@ -174,7 +174,7 @@ fn targets_meet_each_density_floor() {
 fn default_min_target(app: &mut App, density: Density) -> f32 {
     app.update(|| {
         crate::DEFAULT_LOOK
-            .theme(crate::LookInput::new(false, density, false, false, false))
+            .theme(crate::LookInput::new(false, density))
             .controls
             .min_target
     })
@@ -332,7 +332,7 @@ fn a_list_lives_through_a_density_change() {
     for density in [Density::Compact, Density::Touch] {
         app.app_mut().set_density(density);
         app.settle();
-        let theme = DEFAULT_LOOK.theme(LookInput::new(false, density, false, false, false));
+        let theme = DEFAULT_LOOK.theme(LookInput::new(false, density));
         for index in 0..4 {
             let want = crate::list_row_height(&theme, 1.0, 1);
             let drawn = tall(&mut app, &format!("Row {index}"));

@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use crate::clip::PixelRect;
+#[cfg(any(test, feature = "lab"))]
 use crate::damage::Damage;
 use crate::instances::GlassInstance;
 use crate::scene::Scene;
@@ -34,6 +35,7 @@ impl GlassPlan {
         match *self {}
     }
 
+    #[cfg(any(test, feature = "lab"))]
     pub(crate) fn grow_damage(&self, _damage: Damage) -> Damage {
         match *self {}
     }

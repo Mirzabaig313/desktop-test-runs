@@ -1152,7 +1152,7 @@ fn depth_cuts_are_taken_once_per_spell() {
     assert_eq!(t.take_depth_cuts(), 1);
 }
 
-// Row wrap (P2 task 2b).
+// Row wrap.
 
 /// A row `w` dp wide that wraps, as tall as its lines.
 fn wrap_row(w: f32) -> LayoutStyle {
@@ -1818,7 +1818,7 @@ fn children_that_fit_exactly_do_not_wrap() {
     }
 }
 
-// Fix round 1: the measure pass breaks lines at the width the layout pass gives the row.
+// The measure pass breaks lines at the width the layout pass gives the row.
 
 /// `w`, a wrapping row with no definite height, and `next`, the sibling after it in a column
 /// with gap `gap`: the row was measured with the lines it was laid out with. Its height is that
@@ -1980,7 +1980,7 @@ fn a_wrapping_row_is_measured_at_its_min_and_max_width() {
     assert_eq!(t.frame(col).h, 30.0, "the row's two lines and the box");
 }
 
-// Fix round 2: a fit-content wrapping row whose children fit on one line is measured as without
+// A fit-content wrapping row whose children fit on one line is measured as without
 // wrap.
 
 /// The places a fit-content row goes: a centred column, a start-aligned column, and a row
@@ -2082,7 +2082,7 @@ fn a_fit_content_wrapping_row_holds_a_width_dependent_child_as_without_wrap() {
     }
 }
 
-/// O-11: an absolute child with an automatic height and no bottom inset is as tall as its
+/// An absolute child with an automatic height and no bottom inset is as tall as its
 /// content, as in CSS, wherever it sits: below its parent, or partly past its bottom.
 #[test]
 fn absolute_auto_height_without_bottom_overflows_its_parent() {

@@ -587,6 +587,32 @@ fn back_in_the_exit_reaches_the_screen() {
 }
 
 #[test]
+fn back_stays_the_apps_at_every_frame_of_a_dialog_over_a_page() {
+    for frames in 0..40 {
+        let (mut app, nav, open, _) = pushed_dialog_app();
+        let mut ns = 1_000_000_000;
+        app.update(|| open.set(true));
+        for frame in 0..frames {
+            assert!(app.can_go_back(), "opening, frame {frame}");
+            run_frames(&mut app, &mut ns, 1);
+        }
+        assert!(app.back(BackEvent::Started {
+            edge: framebind_core::BackEdge::None
+        }));
+        assert!(app.can_go_back(), "{frames} frames: after the start");
+        assert!(app.back(BackEvent::Invoked), "closes the dialog");
+        assert!(!app.update(|| open.get_untracked()), "{frames} frames");
+        for frame in 0..40 {
+            assert!(app.can_go_back(), "{frames} frames, closing, frame {frame}");
+            run_frames(&mut app, &mut ns, 1);
+        }
+        assert_eq!(app.update(|| nav.depth()), 2, "the page stays");
+        assert!(app.back(BackEvent::Invoked), "pops the page");
+        assert!(!app.can_go_back(), "the root is the platform's");
+    }
+}
+
+#[test]
 fn back_in_the_enter_closes_and_turns_round() {
     let (mut app, d, mut ns) = animated();
     app.update(|| d.open.set(true));

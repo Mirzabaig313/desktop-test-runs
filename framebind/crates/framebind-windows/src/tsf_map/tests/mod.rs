@@ -39,6 +39,7 @@ fn each_refusal_has_its_result_code() {
     assert_eq!(code(StoreError::ReadOnly), 0x8004_0209);
     assert_eq!(code(StoreError::BadPosition), 0x8004_0200);
     assert_eq!(code(StoreError::BadArgument), 0x8007_0057);
+    assert_eq!(code(StoreError::NoLayout), 0x8004_0206);
 }
 
 #[test]

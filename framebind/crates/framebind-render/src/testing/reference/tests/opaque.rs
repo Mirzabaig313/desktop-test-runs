@@ -117,6 +117,7 @@ fn picture_at(bounds: Rect) -> Picture {
         texture: TextureSlot::new(0),
         generation: 1,
         opaque: true,
+        secret: false,
     }
 }
 

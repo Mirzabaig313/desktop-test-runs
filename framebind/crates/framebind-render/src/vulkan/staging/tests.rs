@@ -206,7 +206,7 @@ fn the_wipe_comes_before_the_buffer_is_replaced() {
     assert_eq!(old_memory[..4], [0; 4]);
 }
 
-/// O-31: a swapchain teardown waits for the device to go idle and only then wipes every slot's
+/// A swapchain teardown waits for the device to go idle and only then wipes every slot's
 /// last upload: nothing is wiped while the wait runs.
 #[test]
 fn the_teardown_wipe_comes_after_the_idle_wait() {
@@ -243,7 +243,7 @@ fn the_teardown_wipe_comes_after_the_idle_wait() {
     assert_eq!(second[..8], [0; 8]);
 }
 
-/// O-31: when the idle wait fails, the GPU may still read the slots, so nothing is wiped and
+/// When the idle wait fails, the GPU may still read the slots, so nothing is wiped and
 /// each slot keeps its count for a later wipe; the wait's error comes back.
 #[test]
 fn a_failed_idle_wait_wipes_nothing() {

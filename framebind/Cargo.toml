@@ -24,6 +24,8 @@ members = [
     # The session-bus connection of the plugins' Linux halves.
     "crates/framebind-portal",
     "crates/framebind-render",
+    # Small app settings in one plain file, saved in the background; uses core only.
+    "crates/framebind-settings",
     # Test harness for app, widget and plugin crates; only ever a dev-dependency.
     "crates/framebind-test",
     "crates/framebind-text",
@@ -58,6 +60,8 @@ members = [
     "plugins/live-update/desktop",
     # The Live Updates plugin's Rust half; its Kotlin half is the Gradle module :plugin-live-update.
     "plugins/live-update/rust",
+    # The notifications plugin's Rust half.
+    "plugins/notifications/rust",
     # `framebind-accesskit-android`, our fork of AccessKit's Android adapter (its PATCHES.md lists
     # the changes): a member so the workspace's clippy and tests cover it.
     "vendor/accesskit_android",
@@ -65,7 +69,7 @@ members = [
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 version = "0.1.0"
 publish = false
 # Every crate of the framework opts in with `license.workspace = true`: the framebind-* crates
@@ -88,6 +92,11 @@ accesskit = "0.25.2"
 # (itself only ever a dev-dependency), so every harness tree is checked. Same AccessKit release
 # as the Android adapter's. MIT OR Apache-2.0.
 accesskit_consumer = "0.39.2"
+# framebind-windows: AccessKit's UI Automation adapter, Windows targets only (desktop spec §10,
+# D-DESKTOP-08; no other target's tree holds it, `scripts/check-target-deps.sh`). Exact: 0.35.2 is
+# the release built against `accesskit_consumer` 0.39.2, and 0.35.3 asks for 0.39.3, a bump of
+# every host's consumer. Its `windows` 0.62 is the host's own. MIT OR Apache-2.0.
+accesskit_windows = "=0.35.2"
 # framebind-linux D-Bus thread: the timer that bounds the start (`Timer::after`). The version
 # zbus 5.19.0 already builds with `async-io`; nothing more is compiled. Linux targets only.
 # Apache-2.0 OR MIT.
@@ -253,3 +262,59 @@ lto = true
 codegen-units = 1
 strip = true
 opt-level = 3
+# No path of the machine that built it, and so no user name, in a finished app.
+trim-paths = "object"
+
+# Built for size: mostly code that runs when a screen is made or when the system calls. Core, layout,
+# text and render, which carry a frame, stay at 3. Kept because a phone measured no loss of speed:
+# benchmarks/results/android/2026-12-26-app-size.md.
+[profile.release.package.accesskit]
+opt-level = "s"
+
+[profile.release.package.accesskit_consumer]
+opt-level = "s"
+
+[profile.release.package.framebind-accesskit-android]
+opt-level = "s"
+
+[profile.release.package.framebind-android]
+opt-level = "s"
+
+[profile.release.package.framebind-gallery]
+opt-level = "s"
+
+[profile.release.package.framebind-gallery-android]
+opt-level = "s"
+
+[profile.release.package.framebind-host]
+opt-level = "s"
+
+[profile.release.package.framebind-look-glass]
+opt-level = "s"
+
+[profile.release.package.framebind-motion]
+opt-level = "s"
+
+[profile.release.package.framebind-plugin-connectivity]
+opt-level = "s"
+
+[profile.release.package.framebind-plugin-demo]
+opt-level = "s"
+
+[profile.release.package.framebind-plugin-file-picker]
+opt-level = "s"
+
+[profile.release.package.framebind-plugin-https]
+opt-level = "s"
+
+[profile.release.package.framebind-plugin-live-update]
+opt-level = "s"
+
+[profile.release.package.framebind-widget-pack-example]
+opt-level = "s"
+
+[profile.release.package.framebind-widgets]
+opt-level = "s"
+
+[profile.release.package.jni]
+opt-level = "s"

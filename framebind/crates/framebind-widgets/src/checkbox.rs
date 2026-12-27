@@ -26,6 +26,7 @@ type Reader<T> = Rc<dyn Fn() -> T>;
 type ChangeHandler = Rc<RefCell<Box<dyn FnMut(bool)>>>;
 
 /// A checkbox: see [`checkbox`].
+#[must_use]
 pub struct Checkbox {
     label: Reader<String>,
     toggled: Reader<bool>,
@@ -50,9 +51,22 @@ pub struct Checkbox {
 /// To accessibility services it is one checkbox named by `label`, checked, not checked or
 /// partly checked; the label's text is not read a second time. It is a Tab stop, and Space and
 /// Enter toggle it.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::checkbox;
+///
+/// fn app() -> impl View {
+///     let agreed = signal(false);
+///     checkbox("I have read the terms")
+///         .toggled(move || agreed.get())
+///         .on_change(move |on| agreed.set(on))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn checkbox(label: impl Into<TextValue>) -> Checkbox {
     Checkbox {
-        label: label.into().reader(),
+        label: label.into().into_reader(),
         toggled: Rc::new(|| false),
         mixed: Rc::new(|| false),
         on_change: None,

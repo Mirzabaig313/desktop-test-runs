@@ -5,6 +5,7 @@ use bytemuck::bytes_of;
 use super::*;
 use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
 use crate::pack::packed_end;
+use crate::picture_plan::PictureStamps;
 use crate::test_support::glass_page;
 
 const PAGE: Size = Size { w: 96, h: 96 };
@@ -52,7 +53,11 @@ fn assert_whole(scene: &Scene, plan: &GlassPlan, packed: &Packed, ring: &[u8]) {
 fn a_split_frame_keeps_backdrop_quads_whole() {
     let scene = glass_page(true);
     let mut plan = GlassPlan::new();
-    plan.make(&scene, facts(), &mut BackdropKeys::new());
+    plan.make(
+        (&scene, &PictureStamps::ALL),
+        facts(),
+        &mut BackdropKeys::new(),
+    );
     let drawn = plan.backdrop_quads();
     assert!(!drawn.is_empty(), "the surfaces lie over quads");
     for ordering in [FrameOrdering::Depth, FrameOrdering::Runs] {
@@ -72,7 +77,7 @@ fn a_kept_backdrop_copies_no_quad() {
     let mut keys = BackdropKeys::new();
     let mut plan = GlassPlan::new();
     for blurs in [true, false] {
-        plan.make(&scene, facts(), &mut keys);
+        plan.make((&scene, &PictureStamps::ALL), facts(), &mut keys);
         keys.commit();
         assert_eq!(plan.has_steps(), blurs);
     }
@@ -86,7 +91,11 @@ fn a_kept_backdrop_copies_no_quad() {
 fn quads_that_do_not_fit_leave_the_frame_uncut() {
     let scene = glass_page(true);
     let mut plan = GlassPlan::new();
-    plan.make(&scene, facts(), &mut BackdropKeys::new());
+    plan.make(
+        (&scene, &PictureStamps::ALL),
+        facts(),
+        &mut BackdropKeys::new(),
+    );
     let (split, _) = pack(&scene, &plan, FrameOrdering::Depth, 1 << 20);
     let whole = split.whole_quads;
     let all = whole.start + u64::from(whole.count) * QUAD_BYTES;

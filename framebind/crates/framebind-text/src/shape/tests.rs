@@ -93,7 +93,7 @@ fn sfns_weights_advance_as_harfbuzz_does() {
     assert!(differ.is_empty(), "{differ:#?}");
 }
 
-/// The shaping corpus: the ten kinds of text of the font-crate spike (Latin ligatures and
+/// The shaping corpus: ten kinds of text (Latin ligatures and
 /// kerning pairs, Cyrillic and Greek, digits, Japanese, mixed Latin and Cyrillic, Arabic,
 /// Devanagari conjuncts, Hebrew, emoji sequences, combining marks), each with its name. The
 /// Arabic and Hebrew carry vowel marks and the combining text has sequences with no
@@ -495,7 +495,7 @@ fn corpus_run_scripts_match_their_pins() {
     assert_eq!(h, 0x6b5f_95cb_674b_ed8c, "collection: {tags:?}");
 }
 
-/// The Mac fonts of the spike, read where this machine has them: Arabic, Devanagari, Hebrew
+/// The Mac fonts, read where this machine has them: Arabic, Devanagari, Hebrew
 /// and the variable system font. Pinned on harfrust 0.16.2 and macOS 27.3. Two rows differ
 /// from rustybuzz 0.20.1's: Kohinoor's Hebrew, whose `.notdef` marks harfrust moves 12.95 px
 /// up or down as HarfBuzz 15.2.0 does; and SFNS's Cyrillic and Greek and digits at 700,

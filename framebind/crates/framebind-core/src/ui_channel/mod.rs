@@ -228,6 +228,25 @@ impl<T> std::error::Error for UiSendError<T> {}
 /// Made by code still running in a scope that was disposed, it registers nothing: `on_value`
 /// drops at once, and the sender is closed from the start (its `Debug` shows id 0).
 ///
+/// ```
+/// use std::thread;
+/// use std::time::Duration;
+///
+/// use framebind_core::{Signal, ui_channel};
+///
+/// /// Counts seconds from a thread of its own, until the screen that called it is gone.
+/// fn watch_seconds(seconds: Signal<u32>) {
+///     let to_ui = ui_channel(move |now| seconds.set(now));
+///     thread::spawn(move || {
+///         let mut now = 0;
+///         while to_ui.send(now).is_ok() {
+///             thread::sleep(Duration::from_secs(1));
+///             now += 1;
+///         }
+///     });
+/// }
+/// ```
+///
 /// # Panics
 ///
 /// Outside [`Runtime::enter`](crate::Runtime::enter).
@@ -308,6 +327,22 @@ impl Drop for DisposeOnDrop {
 ///
 /// For results that must arrive in order, or for repeated or long-lived work (a session),
 /// make one worker thread and give it a [`ui_channel`] sender.
+///
+/// ```
+/// use framebind_core::{Signal, spawn};
+///
+/// /// Counts the words of a long text without holding up a frame. Call it from a handler.
+/// fn count_words(text: String, words: Signal<Option<usize>>) {
+///     let queued = spawn(
+///         move || text.split_whitespace().count(),
+///         move |count| words.set(Some(count)),
+///     );
+///     if !queued {
+///         // Every thread is busy and the queue is full: nothing will come.
+///         words.set(None);
+///     }
+/// }
+/// ```
 ///
 /// # Panics
 ///

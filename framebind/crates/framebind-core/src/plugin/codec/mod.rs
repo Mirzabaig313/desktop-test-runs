@@ -20,7 +20,7 @@ use std::fmt;
 use zeroize::Zeroize;
 
 /// Why a message could not be decoded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DecodeError {
     /// The message ends inside a value.
@@ -216,36 +216,64 @@ impl<'a> Reader<'a> {
     }
 
     /// One byte.
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::Truncated`] when the message ends first.
     pub fn u8(&mut self) -> Result<u8, DecodeError> {
         Ok(self.array::<1>()?[0])
     }
 
     /// A little-endian `u32`.
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::Truncated`] when the message ends first.
     pub fn u32(&mut self) -> Result<u32, DecodeError> {
         self.array().map(u32::from_le_bytes)
     }
 
     /// A little-endian `u64`.
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::Truncated`] when the message ends first.
     pub fn u64(&mut self) -> Result<u64, DecodeError> {
         self.array().map(u64::from_le_bytes)
     }
 
     /// A little-endian `i64`.
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::Truncated`] when the message ends first.
     pub fn i64(&mut self) -> Result<i64, DecodeError> {
         self.array().map(i64::from_le_bytes)
     }
 
     /// A little-endian `f64`.
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::Truncated`] when the message ends first.
     pub fn f64(&mut self) -> Result<f64, DecodeError> {
         self.array().map(|b| f64::from_bits(u64::from_le_bytes(b)))
     }
 
-    /// One byte, 0 or 1; anything else is [`DecodeError::BadBool`].
+    /// One byte, 0 or 1.
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::BadBool`] for any other byte, and [`DecodeError::Truncated`] when the message ends first.
     pub fn bool(&mut self) -> Result<bool, DecodeError> {
         self.tag(DecodeError::BadBool)
     }
 
     /// A `u32` length, then that many bytes, borrowed from the message.
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::Truncated`] when the message ends first.
     pub fn bytes(&mut self) -> Result<&'a [u8], DecodeError> {
         let start = self.pos;
         let len = self.u32()?;
@@ -264,6 +292,11 @@ impl<'a> Reader<'a> {
     }
 
     /// A `u32` length, then that many bytes of UTF-8, borrowed from the message.
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::BadUtf8`] when the bytes are not UTF-8, and [`DecodeError::Truncated`] when the
+    /// message ends first.
     pub fn str(&mut self) -> Result<&'a str, DecodeError> {
         let start = self.pos;
         let data = self.bytes()?;
@@ -278,6 +311,11 @@ impl<'a> Reader<'a> {
     /// `min_item_bytes` must be the real smallest encoded size of one item, which is at least
     /// 1 for every kind (a `u8`, `bool` or option tag is 1 byte; a `bytes` or `str` is 4).
     /// It is what keeps a forged count from making the caller allocate: 0 checks nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::TooLong`] for a count that cannot fit in what is left, and
+    /// [`DecodeError::Truncated`] when the message ends inside the count.
     pub fn list_len(&mut self, min_item_bytes: usize) -> Result<u32, DecodeError> {
         let start = self.pos;
         let count = self.u32()?;
@@ -297,11 +335,20 @@ impl<'a> Reader<'a> {
     }
 
     /// Whether a value follows.
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::BadTag`] when the tag is not 0 or 1, and [`DecodeError::Truncated`] when the
+    /// message ends first.
     pub fn option(&mut self) -> Result<bool, DecodeError> {
         self.tag(DecodeError::BadTag)
     }
 
-    /// Errors with `Trailing` when bytes are left.
+    /// Ends the read: the whole message was read.
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::Trailing`] when bytes are left.
     pub fn finish(self) -> Result<(), DecodeError> {
         if self.pos == self.bytes.len() {
             Ok(())

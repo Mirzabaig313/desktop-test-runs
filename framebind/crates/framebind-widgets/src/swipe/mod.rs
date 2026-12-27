@@ -1,5 +1,5 @@
 //! Swipe rows: content that a horizontal drag slides sideways, and that commits an action
-//! when swiped far or fast enough (spec §5: swipe gestures on list rows).
+//! when swiped far or fast enough.
 //!
 //! The slide is a paint translation of the content ([`BuildCx::bind_transform`]), so a swipe
 //! repaints but never lays out. The release runs a [`SpringConfig::SNAPPY`] spring in a
@@ -65,6 +65,7 @@ type Handler = Box<dyn FnMut()>;
 type Label = Rc<dyn Fn() -> String>;
 
 /// A swipe row: see [`swipe_row`].
+#[must_use]
 pub struct SwipeRow {
     content: Box<dyn FnOnce(&mut BuildCx) -> ElementId>,
     start: Option<Handler>,
@@ -143,7 +144,7 @@ impl SwipeRow {
     /// `label` reads ("Archive", "Delete"). It names nothing while the edge has no handler. One
     /// label per edge: a later call replaces the earlier one.
     pub fn button_label(mut self, edge: SwipeEdge, label: impl Into<TextValue>) -> Self {
-        let label: Label = label.into().reader();
+        let label: Label = label.into().into_reader();
         match edge {
             SwipeEdge::Start => self.start_label = Some(label),
             SwipeEdge::End => self.end_label = Some(label),

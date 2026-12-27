@@ -35,11 +35,11 @@ const NO_REPLY: &str = "no reply";
 /// A plugin's platform half written in Rust: the other end of its channel, run by the host on
 /// threads of its own. Its Kotlin twin is the interface `dev.framebind.host.plugin.Plugin`.
 ///
-/// `channel` and `concurrency` are read once each, on the UI thread, when the host starts; a
-/// panic in either is caught and refuses the half. No other method runs on the UI thread:
-/// `call` runs on one of the half's `framebind-plugin` threads, and `cancel`, `listen`,
-/// `unlisten` and `close` on the host's `framebind-plugin-control` thread. A panic in any of
-/// them is caught; one in `call` answers the call [`HALF_FAILED_CODE`].
+/// `channel` and `concurrency` are read once each, on the UI thread, when the host starts; a panic
+/// in either is caught and refuses the half. No other method runs on the UI thread: `call` runs on
+/// one of the half's `framebind-plugin` threads, and `cancel`, `listen`, `unlisten`, `unrun` and
+/// `close` on the host's `framebind-plugin-control` thread. A panic in any of them is caught; one
+/// in `call` answers the call [`HALF_FAILED_CODE`].
 ///
 /// The host keeps the half in an `Arc`, which its threads share: the half drops on whichever
 /// thread lets go of it last, the UI thread among them (when the host drops with no call
@@ -51,8 +51,9 @@ pub trait PlatformHalf: Send + Sync + 'static {
     /// refuses a message whose payload is over this channel's limit or whose flag differs.
     fn channel(&self) -> Channel;
 
-    /// How many of its calls run at once, 1 to [`MAX_HALF_THREADS`]; read once, on the UI
-    /// thread, when the host starts. At 1 its calls run one at a time in arrival order; above 1 no order is promised.
+    /// How many of its calls run at once, 1 to [`MAX_HALF_THREADS`]; read once, on the UI thread,
+    /// when the host starts. At 1 its calls run one at a time in arrival order; above 1 no order is
+    /// promised.
     fn concurrency(&self) -> usize {
         1
     }
@@ -75,6 +76,18 @@ pub trait PlatformHalf: Send + Sync + 'static {
 
     /// On `framebind-plugin-control`: the last listener left; later events are dropped.
     fn unlisten(&self) {}
+
+    /// On `framebind-plugin-control`, after the host closed and before [`close`](Self::close):
+    /// `call` waited for a thread and never runs. The host hands over each such call of the half
+    /// once, in the order they came, so at most as many as its queue holds. By default it is
+    /// dropped, and so is what the app asked for.
+    ///
+    /// A half that has to do something all the same, as one that takes text off the screen, notes
+    /// it here and does it at its `close`. It returns at once: the time that a host gives the
+    /// closes runs meanwhile. The app has its answer (`HostGone`), so a reply answers nothing.
+    fn unrun(&self, call: HalfCall) {
+        drop(call);
+    }
 
     /// On `framebind-plugin-control`, once, after the host closed: stop every piece of work of
     /// its own. Calls still pending were answered `HostGone`; later replies are dropped.

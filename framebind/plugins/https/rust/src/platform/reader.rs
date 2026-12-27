@@ -6,7 +6,7 @@ use std::fmt;
 use framebind_core::plugin::{DecodeError, Reader};
 use zeroize::Zeroizing;
 
-use super::Refusal;
+use super::WireRequestError;
 use crate::Method;
 use crate::limits::{MAX_HEADERS, MAX_KEPT_HEADERS};
 use crate::wire::{VERSION, method_of_byte};
@@ -47,19 +47,20 @@ pub struct WireRequest<'a> {
 ///
 /// # Errors
 ///
-/// [`Refusal::Malformed`] for a version other than 1, a method byte above 4, a message that
+/// [`WireRequestError::Malformed`] for a version other than 1, a method byte above 4, a message that
 /// ends early, holds text that is not UTF-8 or a count longer than the bytes left, an option
-/// tag other than 0 or 1, or a byte after the body; [`Refusal::Header`] for more than
-/// `MAX_HEADERS` headers and [`Refusal::KeptHeader`] for more than `MAX_KEPT_HEADERS` kept
+/// tag other than 0 or 1, or a byte after the body; [`WireRequestError::Header`] for more than
+/// `MAX_HEADERS` headers and [`WireRequestError::KeptHeader`] for more than `MAX_KEPT_HEADERS` kept
 /// names, both from the count, before an item is read.
-pub fn decode_request(payload: &[u8]) -> Result<WireRequest<'_>, Refusal> {
+pub fn decode_request(payload: &[u8]) -> Result<WireRequest<'_>, WireRequestError> {
     let mut reader = Reader::new(payload);
     if reader.u8().map_err(malformed)? != VERSION {
-        return Err(Refusal::Malformed);
+        return Err(WireRequestError::Malformed);
     }
     let host = Zeroizing::new(reader.str().map_err(malformed)?.to_ascii_lowercase());
     let port = reader.u32().map_err(malformed)?;
-    let method = method_of_byte(reader.u8().map_err(malformed)?).ok_or(Refusal::Malformed)?;
+    let method =
+        method_of_byte(reader.u8().map_err(malformed)?).ok_or(WireRequestError::Malformed)?;
     let path = reader.str().map_err(malformed)?;
     let headers = read_headers(&mut reader)?;
     let kept = read_kept(&mut reader)?;
@@ -87,17 +88,17 @@ pub fn decode_request(payload: &[u8]) -> Result<WireRequest<'_>, Refusal> {
 }
 
 /// Any failure of the codec refuses the whole request.
-fn malformed(_: DecodeError) -> Refusal {
-    Refusal::Malformed
+fn malformed(_: DecodeError) -> WireRequestError {
+    WireRequestError::Malformed
 }
 
 /// The header list: a count of at most `MAX_HEADERS`, then each name and value.
-fn read_headers<'a>(reader: &mut Reader<'a>) -> Result<Vec<(&'a str, &'a [u8])>, Refusal> {
+fn read_headers<'a>(reader: &mut Reader<'a>) -> Result<Vec<(&'a str, &'a [u8])>, WireRequestError> {
     let count = reader.list_len(MIN_HEADER_BYTES).map_err(malformed)?;
     let count = usize::try_from(count)
         .ok()
         .filter(|&count| count <= MAX_HEADERS)
-        .ok_or(Refusal::Header)?;
+        .ok_or(WireRequestError::Header)?;
     let mut headers = Vec::with_capacity(count);
     for _ in 0..count {
         let name = reader.str().map_err(malformed)?;
@@ -107,12 +108,12 @@ fn read_headers<'a>(reader: &mut Reader<'a>) -> Result<Vec<(&'a str, &'a [u8])>,
 }
 
 /// The kept names: a count of at most `MAX_KEPT_HEADERS`, then each name.
-fn read_kept<'a>(reader: &mut Reader<'a>) -> Result<Vec<&'a str>, Refusal> {
+fn read_kept<'a>(reader: &mut Reader<'a>) -> Result<Vec<&'a str>, WireRequestError> {
     let count = reader.list_len(MIN_KEPT_BYTES).map_err(malformed)?;
     let count = usize::try_from(count)
         .ok()
         .filter(|&count| count <= MAX_KEPT_HEADERS)
-        .ok_or(Refusal::KeptHeader)?;
+        .ok_or(WireRequestError::KeptHeader)?;
     let mut kept = Vec::with_capacity(count);
     for _ in 0..count {
         kept.push(reader.str().map_err(malformed)?);

@@ -1,4 +1,4 @@
-//! Following a fling the host runs with its platform's scroller (D-ANIM-06, spec §3.4): the
+//! Following a fling the host runs with its platform's scroller (D-ANIM-06): the
 //! content goes where the host's reports say, moves on at the last speed through a frame with
 //! no report, and hands its speed to the bounce at an edge.
 //!
@@ -106,7 +106,7 @@ impl Scroll {
     }
 
     /// The glide crossed an edge between the point it showed (`g`) and `travelled` dp at
-    /// `speed`: the crossing is placed between the two by linear interpolation (spec §6), the
+    /// `speed`: the crossing is placed between the two by linear interpolation, the
     /// content goes to the edge, and the spring takes the speed there for the rest of the
     /// frame. The view stops the host's fling, as the content no longer glides.
     fn glide_into_edge(
@@ -134,7 +134,7 @@ impl Scroll {
 
 /// How long the glide took to travel `span` dp, going from `v0` to `v1` dp/s: the frame's
 /// `dt_ms`, or less when the distance and the mean speed say so. The first report after a
-/// release counts from the platform's start, which comes a few ms after the `Up` (probe P2),
+/// release counts from the platform's start, which comes a few ms after the `Up`,
 /// while the frame's time counts from the `Up`.
 fn segment_ms(span: f32, v0: f32, v1: f32, dt_ms: f32) -> f32 {
     let mean = (v0 + v1) / 2.0;

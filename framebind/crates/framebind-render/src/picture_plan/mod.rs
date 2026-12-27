@@ -11,16 +11,18 @@
 //! [`PicturePlan::queue`] with the new steps, then `upload_plan::queue_uploads` with none to
 //! trim the atlases' steps, which [`PictureRecord::queue_with_atlases`] does in one call.
 //!
-//! `record.rs` keeps what a backend knows of its slots, and `copies.rs` places the creates'
-//! pixels in the frame's staging buffer.
+//! `record.rs` keeps what a backend knows of its slots, `stamps/` the number of the picture in each, and
+//! `copies.rs` places the creates' pixels in the frame's staging buffer.
 
 use std::mem;
 
 mod copies;
 mod record;
+mod stamps;
 
 pub(crate) use self::copies::{PictureCopies, picture_copies};
 pub(crate) use self::record::{PictureRecord, drop_releases};
+pub(crate) use self::stamps::{PictureStamps, StampBook};
 
 use crate::backend::{
     MAX_PENDING_PICTURE_BYTES, MAX_PICTURE_SIDE_PX, PictureUpload, SlotSet, TextureSlot,

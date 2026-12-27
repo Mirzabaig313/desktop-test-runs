@@ -1,9 +1,9 @@
 //! Which backend the window draws with: the order the host tries them in, and the lines it logs
-//! on the way (desktop spec §6.4).
+//! on the way.
 //!
 //! The order is hardware Direct3D 11, then Vulkan, then WARP (Direct3D 11 on the CPU); no
 //! measurement of the two backends has set it. An app's [`BackendPreference::Vulkan`]
-//! puts Vulkan first. The lab override's `backend` key names the one backend a run draws with,
+//! puts Vulkan first. In a build with the lab, the lab override's `backend` key names the one backend a run draws with,
 //! so a measuring run never reports another backend's numbers.
 //!
 //! Each backend given up logs `render_fallback=<backend> reason=<kind>` when another follows it,
@@ -18,7 +18,7 @@
 //! entry of the order, and Vulkan. Off Windows, where nothing makes a window, both Direct3D kinds
 //! answer [`Refusal::NotBuilt`].
 
-use framebind_host::lab_property::BackendChoice;
+use framebind_host::driver::BackendChoice;
 use framebind_host::render_thread::error_kind;
 use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
@@ -97,7 +97,8 @@ pub(crate) struct StartOrder {
 impl StartOrder {
     /// The order for an app's `preference`, or the `lab` key's one backend when it names one.
     /// `lab` is the `backend` of the host's one `lab_property::merge` of the lab value
-    /// (`Merged::backend`), which is `None` when the app does not allow the lab override.
+    /// (`Merged::backend`), which is `None` when the app does not allow the lab override and in a
+    /// build without the lab.
     pub(crate) fn new(preference: BackendPreference, lab: Option<BackendChoice>) -> StartOrder {
         let backends = match (lab, preference) {
             (Some(BackendChoice::Direct3D11), _) => &[BackendChoice::Direct3D11][..],

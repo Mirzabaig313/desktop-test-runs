@@ -3,14 +3,14 @@ import FramebindHostFFI
 import UIKit
 
 /// The one mapping from UIKit's key presses to the header's codes. A view calls it from
-/// `pressesBegan` and decides nothing: Rust says whether the app took the press (design 5.15),
+/// `pressesBegan` and decides nothing: Rust says whether the app took the press,
 /// and a press it did not take goes on to `super`.
 enum KeyPress {
     /// The presses of a `pressesBegan`, each given to Rust through `send` (true when the app took
     /// it) with the result in the order of the set. It reads and writes no state of the view: `send`
     /// may run the after-call step, which can move the first responder, so nothing is held open
     /// while it runs. `isRepeat` is always false: UIKit sends `pressesBegan` once for a held key
-    /// (design 5.9), so no repeat reaches the app until the probe of to-verify 5 says otherwise.
+    /// (to verify on a device), so no repeat reaches the app.
     static func begin(_ presses: Set<UIPress>, send: (KeySample) -> Bool) -> [KeyBegin] {
         presses.map { press in
             guard let mapped = map(press), let usage = press.key?.keyCode.rawValue else {
@@ -33,7 +33,7 @@ enum KeyPress {
         if let code = code(of: key.keyCode) { return (code, 0, modifiers) }
         // `charactersIgnoringModifiers` is documented to keep Shift and drop every other
         // modifier, so an Option key still names its base letter. That is not read for `UIKey` on
-        // Catalyst (to-verify: Shift-a gives "A"; Command-c with Caps Lock on still gives "c").
+        // Catalyst (to verify: Shift-a gives "A"; Command-c with Caps Lock on still gives "c").
         let scalars = key.charactersIgnoringModifiers.unicodeScalars
         guard scalars.count == 1, let scalar = scalars.first else { return nil }
         return (Int32(FRAMEBIND_KEY_CHARACTER), scalar.value, modifiers)

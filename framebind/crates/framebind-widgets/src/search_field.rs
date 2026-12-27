@@ -17,6 +17,7 @@ const DEFAULT_SEARCH: &str = "Search";
 const DEFAULT_CLEAR: &str = "Clear search";
 
 /// A search field: see [`search_field`].
+#[must_use]
 pub struct SearchField {
     field: TextField,
     placeholder: TextValue,
@@ -119,7 +120,7 @@ impl View for SearchField {
         } = self;
         field
             .placeholder(placeholder)
-            .with_search_slots(Some(label.reader()), clear_label.reader())
+            .with_search_slots(Some(label.into_reader()), clear_label.into_reader())
             .build(cx)
     }
 }

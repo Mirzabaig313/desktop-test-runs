@@ -16,7 +16,7 @@ pub enum Dimension {
 }
 
 /// The main axis children are placed along.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Direction {
     /// Left to right.
@@ -27,7 +27,7 @@ pub enum Direction {
 }
 
 /// Cross-axis alignment (`align_items` / `align_self`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Align {
     /// At the cross-axis start (top of a row, left of a column).
@@ -49,7 +49,7 @@ pub enum Align {
 /// starts at the line start, like CSS `safe` alignment: content never moves
 /// off the start edge where it could not be scrolled back. (Plain CSS centres
 /// `Center`, `SpaceAround` and `SpaceEvenly` there.)
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Justify {
     /// Packed at the line start.
@@ -85,7 +85,7 @@ pub enum Justify {
 /// offered, takes its children's percentages of it, and breaks its lines there.
 ///
 /// Columns do not wrap: a column with `Wrap` is laid out as with `NoWrap`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum FlexWrap {
     /// One line: children that do not fit shrink, or overflow from the line start.
@@ -96,7 +96,7 @@ pub enum FlexWrap {
 }
 
 /// How a node takes part in its parent's layout.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Position {
     /// Placed by the flex flow.

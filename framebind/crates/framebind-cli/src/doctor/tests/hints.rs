@@ -2,6 +2,7 @@
 
 use crate::doctor::hints;
 use crate::system::Os;
+use crate::tools::windows::Processor;
 
 #[test]
 fn windows_sdk_hint_uses_setx() {
@@ -127,6 +128,18 @@ fn every_hint_is_ascii() {
             hints::sdk(os),
             hints::wrapper_missing(os),
             hints::licences(),
+            hints::linux_target(),
+            hints::c_compiler().to_owned(),
+            hints::wayland_session().to_owned(),
+            hints::linux_packages(&["libvulkan1"]),
+            hints::vulkan_driver().to_owned(),
+            hints::linux_fonts().to_owned(),
+            hints::windows_version(),
+            hints::windows_target(),
+            hints::cpp_build_tools(Processor::X64).to_owned(),
+            hints::cpp_build_tools(Processor::Arm64).to_owned(),
+            hints::windows_sdk().to_owned(),
+            hints::windows_sdk_libraries().to_owned(),
         ] {
             assert!(line.is_ascii(), "{os:?}: {line}");
         }

@@ -162,8 +162,9 @@ pub trait ImageDecoder: Send + Sync {
     ) -> Result<DecodedImage, ImageError>;
 }
 
-/// Reads the app's bundled assets (the APK's `assets/` folder, an Apple bundle's assets). A
-/// host installs one with [`App::set_asset_reader`](crate::App::set_asset_reader).
+/// Reads the app's own assets (the APK's `assets/` folder, an Apple bundle's assets, the folder
+/// of a Linux or Windows program). A host installs one with
+/// [`App::set_asset_reader`](crate::App::set_asset_reader).
 pub trait AssetReader: Send + Sync {
     /// The asset's bytes, at most `max_bytes` of them. The reader checks `cancel` between its
     /// steps, as [`ImageDecoder`] does.
@@ -204,7 +205,7 @@ pub trait FileReader: Send + Sync {
 
 /// The sides a decoder is asked to decode at most at, in physical pixels: the drawn size,
 /// each side within 1 to [`MAX_IMAGE_SIDE_PX`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DecodeAsk {
     max_width_px: u32,
     max_height_px: u32,
@@ -243,7 +244,7 @@ const fn clamp_side(side_px: u32) -> u32 {
 
 /// The upright sides a picture's header declares, checked against [`MAX_SOURCE_SIDE_PX`] and
 /// [`MAX_SOURCE_PIXELS`] when made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImageHeader {
     width_px: u32,
     height_px: u32,

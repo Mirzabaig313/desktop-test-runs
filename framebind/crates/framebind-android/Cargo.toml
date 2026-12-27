@@ -15,6 +15,11 @@ categories = ["os::android-apis", "gui"]
 # repository.
 exclude = ["tests/public_api.rs"]
 
+# docs.rs builds the docs for the platform this crate is for: elsewhere most of it is left out.
+[package.metadata.docs.rs]
+default-target = "aarch64-linux-android"
+targets = []
+
 # A library: an app's `cdylib` (such as `framebind-gallery-android`) links it and declares its root view
 # with `framebind_android::app!`; the JNI entry points are exported from that library.
 [lib]
@@ -26,10 +31,10 @@ crate-type = ["rlib"]
 # Not Android-only, so the host's accessibility tests run on the build machine.
 accesskit.workspace = true
 # AccessKit's low-level Android adapter, which turns `accesskit::TreeUpdate`s into
-# `AccessibilityNodeInfo`s and events for TalkBack: our fork of `accesskit_android` 0.9.1, under a
+# `AccessibilityNodeInfo`s and events for TalkBack: our fork of `accesskit_android` 0.10.0, under a
 # name of its own so that it reaches every app (its PATCHES.md). The library's name is
-# `accesskit_android`. Brings jni 0.21.1 (re-exported as `accesskit_android::jni`) beside our
-# 0.22.4; both sit on jni-sys 0.3.1/0.4, so a `jobject` is the same type in both.
+# `accesskit_android`. It builds with the workspace's jni and re-exports it as
+# `accesskit_android::jni`, which the code the build machine's tests share names its types by.
 # (MIT OR Apache-2.0) AND BSD-3-Clause.
 framebind-accesskit-android = { path = "../../vendor/accesskit_android", version = "=0.1.0" }
 framebind-core = { path = "../framebind-core", version = "=0.1.0" }
@@ -40,6 +45,11 @@ framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 unicode-normalization.workspace = true
 # Wipes keyboard text and copies (a password among them) once they have crossed JNI.
 zeroize.workspace = true
+
+[features]
+# Framebind's own lab (`framebind-host`'s feature of that name): the system property `debug.framebind.renderer`. An app leaves it off, and
+# then the host reads no lab value and has none of this code.
+lab = ["framebind-host/lab"]
 
 [dev-dependencies]
 # Host tests run the widget gallery as their app.

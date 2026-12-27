@@ -84,6 +84,36 @@ fn the_list_runs_adb_devices() {
     assert_eq!(fake.invocations()[0].folder(), Path::new("/work"));
 }
 
+/// `adb devices` would start the server itself, and on Windows hand it the tool's own output.
+#[test]
+fn windows_starts_the_server_first() {
+    for (os, expected) in [
+        (Os::Windows, vec!["start-server", "devices"]),
+        (Os::MacOs, vec!["devices"]),
+        (Os::Linux, vec!["devices"]),
+    ] {
+        let mut fake = FakeSystem::new(os);
+        fake.answer(ADB, &["devices"], Captured::exited(0, "R5CT\tdevice\n", ""));
+        let found = list(&fake, false, Path::new(ADB), Path::new("/work"));
+        assert_eq!(found, Some(vec![listed("R5CT", State::Ready)]), "{os:?}");
+        let asked: Vec<_> = fake
+            .invocations()
+            .iter()
+            .map(|run| run.arguments()[0].to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(asked, expected, "{os:?}");
+    }
+}
+
+/// Asking on would start the server the other way.
+#[test]
+fn a_server_that_does_not_start_lists_nothing() {
+    let mut fake = FakeSystem::new(Os::Windows);
+    fake.answer(ADB, &["start-server"], Captured::exited(1, "", ""));
+    assert_eq!(list(&fake, false, Path::new(ADB), Path::new("/work")), None);
+    assert_eq!(fake.invocations().len(), 1);
+}
+
 #[test]
 fn a_failed_adb_devices_lists_nothing() {
     let mut fake = FakeSystem::new(Os::Linux);

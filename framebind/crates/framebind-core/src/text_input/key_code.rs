@@ -45,7 +45,7 @@ const ISO_BACKSLASH_USAGE: u16 = 0x32;
 ///
 /// A code tells what was typed as well as the character does, so its `Debug` prints
 /// `KeyCode(_)`. The number of a key pressed in a password field must stay out of logs too.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyCode(u16);
 
 impl fmt::Debug for KeyCode {

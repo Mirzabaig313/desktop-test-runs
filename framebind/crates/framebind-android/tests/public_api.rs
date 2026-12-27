@@ -12,9 +12,11 @@ mod surface;
     reason = "a compile-time check that each public path still exists"
 )]
 mod paths {
+    #[cfg(feature = "lab")]
+    use framebind_android::LabScreen;
     use framebind_android::{
-        AppConfig, BackendPreference, LabScreen, RendererConfig, RendererStage, StageChoice,
-        ZeroOnFree, ZeroOnFreeChoice, app,
+        AppConfig, BackendPreference, RendererConfig, RendererStage, StageChoice, ZeroOnFree,
+        ZeroOnFreeChoice, app,
     };
 }
 

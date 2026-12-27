@@ -16,6 +16,7 @@ use super::platforms::Platforms;
 use super::properties::Properties;
 use super::{is_bundle_id, read_properties, refuse_line_faults, required_in};
 use crate::exit::Failure;
+use crate::pins::MAX_WINDOW_TITLE_BYTES;
 use crate::system::System;
 
 /// The Apple settings file, in the app's root folder.
@@ -28,9 +29,6 @@ const TEAM_KEY: &str = "apple.team";
 const CRATE_KEY: &str = "apple.crate";
 
 const KEYS: [&str; 5] = [PLATFORMS_KEY, ID_KEY, NAME_KEY, TEAM_KEY, CRATE_KEY];
-
-/// The most characters a label holds.
-const MAX_LABEL_CHARS: usize = 50;
 
 /// The length of an Apple developer team id.
 const TEAM_ID_CHARS: usize = 10;
@@ -120,7 +118,7 @@ fn refuse_unknown_keys(properties: &Properties) -> Result<(), Failure> {
     Ok(())
 }
 
-/// A label, as `create --name` and `apple.name` take it: 1 to 50 printable ASCII characters,
+/// A label, as `create --name`, `apple.name` and `desktop.title` take it: 1 to 50 printable ASCII characters,
 /// none of `<`, `>`, `&`, a quote or a backslash, no `@` or `?` first (Android reads those as a
 /// reference), and no space at either end (a label of spaces only would show nothing).
 pub(crate) fn is_label(label: &str) -> bool {
@@ -128,7 +126,7 @@ pub(crate) fn is_label(label: &str) -> bool {
     let printable = label
         .chars()
         .all(|character| character.is_ascii_graphic() || character == ' ');
-    let fits = (1..=MAX_LABEL_CHARS).contains(&label.len());
+    let fits = (1..=MAX_WINDOW_TITLE_BYTES).contains(&label.len());
     printable
         && fits
         && !label.contains(REFUSED)
@@ -146,7 +144,7 @@ pub(crate) fn is_team_id(team: &str) -> bool {
 
 /// A Cargo package name as the Gradle plugin reads one: a letter, then letters, digits, `_` or
 /// `-`.
-fn is_cargo_package(name: &str) -> bool {
+pub(super) fn is_cargo_package(name: &str) -> bool {
     let mut characters = name.chars();
     characters
         .next()

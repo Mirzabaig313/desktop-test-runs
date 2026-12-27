@@ -18,6 +18,11 @@ use std::time::Duration;
 mod support;
 mod version;
 
+/// The tool's own rule of what may be signalled.
+#[path = "../src/system/follow/process_id.rs"]
+mod process_id;
+
+use process_id::ProcessId;
 use support::TempFolder;
 use version::pin;
 
@@ -630,10 +635,11 @@ struct Leftovers(PathBuf);
 impl Drop for Leftovers {
     fn drop(&mut self) {
         for name in ["app.pid", "app.sleeper", "log.pid", "log.sleeper"] {
-            if let Ok(id) = fs::read_to_string(self.0.join(name)) {
+            let written = fs::read_to_string(self.0.join(name)).ok();
+            if let Some(id) = written.and_then(|text| ProcessId::parse(&text).ok()) {
                 drop(
                     Command::new("/bin/kill")
-                        .args(["-KILL", id.trim()])
+                        .args(["-KILL", &id.process()])
                         .stderr(Stdio::null())
                         .status(),
                 );
@@ -670,7 +676,7 @@ fn start(bin: &Path, app: &Path, root: &Path, arguments: &[&str]) -> std::proces
 /// unwritten) meanwhile, so a tool that passed the pipe on to the app leaves the app blocked.
 fn finish(tool: &mut std::process::Child) -> std::process::ExitStatus {
     let held = tool.stdin.take();
-    let id = tool.id();
+    let id = process_id(tool);
     let status = std::thread::scope(|scope| {
         let (sender, receiver) = mpsc::channel();
         let waiting = &mut *tool;
@@ -680,7 +686,7 @@ fn finish(tool: &mut std::process::Child) -> std::process::ExitStatus {
         }
         drop(
             Command::new("/bin/kill")
-                .args(["-KILL", &id.to_string()])
+                .args(["-KILL", &id.process()])
                 .status(),
         );
         panic!("the tool did not end within the hang guard");
@@ -689,9 +695,13 @@ fn finish(tool: &mut std::process::Child) -> std::process::ExitStatus {
     status
 }
 
-fn is_running(id: u32) -> bool {
+fn process_id(tool: &std::process::Child) -> ProcessId {
+    ProcessId::new(tool.id()).expect("a child's id")
+}
+
+fn is_running(id: ProcessId) -> bool {
     Command::new("/bin/kill")
-        .args(["-0", &id.to_string()])
+        .args(["-0", &id.process()])
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
@@ -710,6 +720,7 @@ fn started_run(root: &Path) -> (std::process::Child, mpsc::Receiver<String>) {
     (tool, reports)
 }
 
+/// Sends `signal` to `target`, which [`ProcessId`] wrote.
 fn send(signal: &str, target: &str) {
     let sent = Command::new("/bin/kill")
         .args([signal, "--", target])
@@ -724,7 +735,7 @@ fn a_sigint_to_the_tool_alone_stops_both() {
     let _leftovers = Leftovers(folder.path.clone());
     let (mut tool, reports) = started_run(&folder.path);
     // The signal goes to the tool's process only, as an editor's stop button sends it.
-    send("-INT", &tool.id().to_string());
+    send("-INT", &process_id(&tool).process());
     assert_eq!(finish(&mut tool).signal(), Some(SIGINT));
     assert_eq!(
         next_events(&reports, 2),
@@ -742,7 +753,7 @@ fn a_ctrl_c_at_the_terminal_stops_both() {
     let (mut tool, reports) = started_run(&folder.path);
     // A terminal sends SIGINT to the foreground group, here the tool's own: the guard is in a
     // group of its own, which the signal does not reach, so it can still stop the tools.
-    send("-INT", &format!("-{}", tool.id()));
+    send("-INT", &process_id(&tool).group());
     assert_eq!(finish(&mut tool).signal(), Some(SIGINT));
     assert_eq!(next_events(&reports, 2), ["app-stopped", "log-stopped"]);
 }
@@ -752,7 +763,7 @@ fn a_ctrl_c_at_the_terminal_stops_both() {
 /// has none to check.
 fn assert_gone(root: &Path, name: &str) {
     if let Ok(id) = fs::read_to_string(root.join(format!("{name}.pid"))) {
-        let id: u32 = id.trim().parse().expect("a process id");
+        let id = ProcessId::parse(&id).expect("a process id");
         assert!(!is_running(id), "{name} still runs");
     }
 }

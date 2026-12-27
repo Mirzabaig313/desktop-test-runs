@@ -25,7 +25,7 @@ pub struct TaskSpec {
     pub port: u32,
     /// Each header's name and value, in the request's order: an HTTP token, and printable ASCII
     /// and tab. None is a header the platform writes itself
-    /// ([`Refusal::Header`](super::Refusal::Header)).
+    /// ([`WireRequestError::Header`](super::WireRequestError::Header)).
     pub headers: Vec<(String, Zeroizing<Vec<u8>>)>,
     /// The connect bound, in ms: the name lookup, TCP and the TLS handshake.
     pub connect_timeout_ms: u32,

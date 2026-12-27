@@ -17,7 +17,7 @@ const WHEEL_DELTA: f32 = 120.0;
 /// The wheel setting that scrolls a page a notch.
 pub(crate) const WHEEL_PAGESCROLL: u32 = u32::MAX;
 
-/// How far one line of the wheel setting scrolls (desktop spec §7.3).
+/// How far one line of the wheel setting scrolls.
 const LINE_DP: f32 = 16.0;
 
 /// One decoded wheel message.

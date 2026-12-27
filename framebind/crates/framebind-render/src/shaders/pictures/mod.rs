@@ -21,7 +21,8 @@ pub(crate) enum PictureForm {
     #[default]
     Unorm,
     /// `R8G8B8A8_SRGB`: the sampler decodes each texel's colour channels before it filters,
-    /// and the shader decodes nothing.
+    /// and the shader decodes nothing. The lab's.
+    #[cfg(any(test, feature = "lab"))]
     Srgb,
 }
 
@@ -37,6 +38,7 @@ impl PictureForm {
     pub(crate) const fn shaders(self) -> PictureShaders {
         match self {
             PictureForm::Unorm => UNORM,
+            #[cfg(any(test, feature = "lab"))]
             PictureForm::Srgb => SRGB,
         }
     }
@@ -79,6 +81,7 @@ pub(crate) const UNORM: PictureShaders = PictureShaders {
 
 /// Form S, for an `R8G8B8A8_SRGB` slot texture, which decodes each texel before the filter: the
 /// same files composed without the decode, so the sample is the colour.
+#[cfg(any(test, feature = "lab"))]
 pub(crate) const SRGB: PictureShaders = PictureShaders {
     interpolated: ShaderModuleWords {
         vertex: spirv!("picture_srgb.vert.spv"),

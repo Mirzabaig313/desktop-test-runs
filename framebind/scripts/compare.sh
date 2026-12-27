@@ -11,10 +11,10 @@
 #                          [--raw <file>]
 #       Scenarios: launch, settled, rest, background, page:<list|gestures|motion|text|fields|
 #       plugins|drawing|widgets|widgets-stepped|list-gpu|feed|sheets|sheets-island|transition|
-#       https|images|mixed|refresh|grid|sections>, return:list, battery, size, all (every one but
+#       https|images|mixed|refresh|grid|sections|glass|glass-gpu>, return:list, battery, size, all (every one but
 #       battery, return:list, page:list-gpu, page:feed, page:sheets, page:sheets-island,
-#       page:transition, page:https, page:images, page:mixed, page:refresh, page:grid and
-#       page:sections).
+#       page:transition, page:https, page:images, page:mixed, page:refresh, page:grid,
+#       page:sections, page:glass and page:glass-gpu).
 #       An arm of an A/B stage, as battery-ab.sh's arms: the gallery in --apps may carry one
 #       renderer switch, `gallery:<key>=<value>` (for example `--apps gallery:picture_atlas=1,compose`),
 #       added to the gallery's renderer value in every scenario of the run; the key is lower-case
@@ -38,7 +38,7 @@
 # itself, and its GPU timestamps (and occlusion queries on depth frames) cost the gallery time the
 # twins do not pay. So every run that includes the gallery sets debug.framebind.renderer=report=0
 # before the gallery's launch, in every scenario, and clears the property after the scenario; only
-# page:list-gpu sets report=1. The property must be empty when such a run starts (the script
+# page:list-gpu and page:glass-gpu set report=1. The property must be empty when such a run starts (the script
 # refuses otherwise) and is cleared on every exit. Gallery rows recorded before 2026-11-30 ran with
 # the report on: the gallery paid for it and the twins did not, so those rows are conservative
 # for the gallery.
@@ -143,6 +143,21 @@
 # a refresh of 1.5 s that ends before the next pull. The gallery's spinner steps 8 times a second
 # where Material's indicator draws every frame, so the frame rows of page:refresh get no verdict
 # ("design differs: stepped against every frame"). None is part of `all`.
+#
+# The glass page (page:glass and page:glass-gpu, 2026-12-26; the glass plan's task 12,
+# docs/plans/2026-12-14-glass-pass.md): the List page's rows scrolling under a floating capsule bar
+# that shows them blurred. The gallery starts in the Soft look, its default, and is brought there as
+# a user does it: the Lab tab, "Glass" of the Look control, the Home tab, the List row. So it holds
+# Home under the page, and has built the Lab page once. The Compose twin starts on its page with
+# `--es open glass` (the platform-views and Flutter twins have none and are refused). The dump must
+# hold "Row 1" and "Earlier today", a header the gallery's List has in the Glass look alone. A
+# gallery that logged a warning=Glass... line (over its time budget, a GPU too weak, too many
+# surfaces) may have drawn solid bars, so the run stops with no row. page:glass is page:list's
+# window, ten flings in 40 s, then GLASS_SETTLE_S of rest and the memory rows. page:glass-gpu is the
+# same window for GPU time alone, measured differently on the two sides as in page:list-gpu, with one
+# more thing to know: the gallery's glass pass has a command buffer of its own, so its gpu_*_ms is the
+# sum of the report line's gpu_ns and glass_gpu_ns (which come from two frames next to each other),
+# and glass_gpu_*_ms is the glass pass alone. Neither is part of `all`.
 #
 # The first frame after a return (return:list, 2026-12-10, part S task 19, G1 and G5): launch, open
 # the List page, send the app Home, wait RETURN_AWAY_S (10 s: past the gallery's wipe and purge on
@@ -991,6 +1006,32 @@ parse_report_gpu() {
       printf "samples=%d gpu_p50=%s gpu_p90=%s gpu_p99=%s\n", n, ms(v[rank(50)]), ms(v[rank(90)]), ms(v[rank(99)])
     }'
 }
+# The same lines on a page with glass: the frame's GPU time with the glass pass's, which is in no
+# other number of the line (`gpu_ns` and `glass_gpu_ns`), and the glass pass alone, in ms. Only lines
+# that hold both count: a sum with one missing would read too low.
+parse_report_glass_gpu() {
+  tr -d '\r' | awk '
+    function ms(x,   s) { s = sprintf("%.3f", x / 1e6); sub(/0+$/, "", s); sub(/\.$/, "", s); return s }
+    function rank(p) { return int((n * p + 99) / 100) }
+    function field(k,   i, s) { i = index($0, " " k "="); if (i == 0) return ""; s = substr($0, i + length(k) + 2); sub(/ .*$/, "", s); return s }
+    function sort(a,   i, j, t) { for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j >= 1 && a[j] > t; j--) a[j + 1] = a[j]; a[j + 1] = t } }
+    / report ui_ns=/ {
+      g = field("gpu_ns"); q = field("glass_gpu_ns")
+      if (g !~ /^[0-9]+$/ || q !~ /^[0-9]+$/) next
+      n++; all[n] = g + q; glass[n] = q + 0
+    }
+    END {
+      if (n == 0) { print "samples=0"; exit }
+      sort(all); sort(glass)
+      printf "samples=%d gpu_p50=%s gpu_p90=%s gpu_p99=%s", n, ms(all[rank(50)]), ms(all[rank(90)]), ms(all[rank(99)])
+      printf " glass_gpu_p50=%s glass_gpu_p90=%s glass_gpu_p99=%s\n", ms(glass[rank(50)]), ms(glass[rank(90)]), ms(glass[rank(99)])
+    }'
+}
+# Fails when the gallery's log on stdin holds a glass warning, each of which means surfaces drawn as
+# their solid fallback (the WARN_GLASS_* words of framebind-render).
+glass_is_live() {
+  ! grep -q 'warning=Glass' <<<"$(tr -d '\r')"
+}
 # `wm size` ($1) and `wm density` ($2): the size and density in use, and whether both are the
 # panel's own (no "Override" line).
 display_state() {
@@ -1029,7 +1070,7 @@ RULES_AWK='
   # its Java heap; total PSS, graphics and GPU memory are.
   function info(m) {
     m = base(m)
-    return m ~ /^(frames|intervals|bursts|present_max_ms|period_min_ns|period_max_ns|cpu_tick_ms|window_cs|frames_suspect|frames_mismatch|layer_vote|thermal_after|rest_gaps|rest_ms_total|rest_ms_max|input_paced|gaps_unexplained|input_clock|motion_ms|render_hz|slow_at_burst_start|java_heap_kb|native_heap_kb|gpu_samples|invalid|self_paced|fling_window|input_clock_err_ms|input_text_err_ms|hold_timed|return_command_ms)$/ || m ~ /^(ts_|ui_|render_|host_|gfx_)/ || m ~ /^https_.*_(requests|body_bytes|min_us|max_us)$/
+    return m ~ /^(frames|intervals|bursts|present_max_ms|period_min_ns|period_max_ns|cpu_tick_ms|window_cs|frames_suspect|frames_mismatch|layer_vote|thermal_after|rest_gaps|rest_ms_total|rest_ms_max|input_paced|gaps_unexplained|input_clock|motion_ms|render_hz|slow_at_burst_start|java_heap_kb|native_heap_kb|gpu_samples|invalid|self_paced|fling_window|input_clock_err_ms|input_text_err_ms|hold_timed|return_command_ms)$/ || m ~ /^glass_gpu_/ || m ~ /^(ts_|ui_|render_|host_|gfx_)/ || m ~ /^https_.*_(requests|body_bytes|min_us|max_us)$/
   }
   # Rows of the frame source, left out of a run whose timestats total disagrees.
   function frame_row(m) {
@@ -1157,9 +1198,10 @@ summarise() {
         if (oses[set] != "") line = line " OS build " oses[set] "."
         if (left[set] > 0) line = line " Pairs left out (a run invalid): " left[set] "."
         print line
-        if (sc == "page:list-gpu") {
+        if (sc == "page:list-gpu" || sc == "page:glass-gpu") {
           print ""
           print "GPU time per frame is measured differently on the two sides, so it gets no verdict; both numbers are shown. HWUI'"'"'s percentiles are its GPU draw time (from the swap call to the GPU fence, so they include queue wait and clock ramp-up) over every frame, in 1 ms buckets. The gallery'"'"'s are GPU execution time between timestamps in its own command buffer (the frame report), from about one sampled frame a second: a window gives about 10 to 20 samples (gpu_samples), so p99 is the largest of them, and p90 too under 20. The bias favours the gallery: its number leaves out the wait that HWUI'"'"'s includes."
+          if (sc == "page:glass-gpu") print "The gallery'"'"'s gpu rows are the whole frame, the glass pass included; glass_gpu rows are the glass pass alone, for which HWUI has no figure."
         }
         print ""
         print "| Measure | Unit | Native (median) | Native spread | Framebind (median) | Framebind spread | Runs | Verdict |"
@@ -1595,7 +1637,10 @@ frame_window() {
   if [ "$app" = gallery ]; then
     log="$(adb logcat -d -T "$t0" -s Framebind:I)" || log=""
     W_INTERNAL="$(parse_host_stats <<<"$log")"
-    W_GPU="$(parse_report_gpu <<<"$log")"
+    case "${sc:-}" in
+      page:glass*) W_GPU="$(parse_report_glass_gpu <<<"$log")" ;;
+      *) W_GPU="$(parse_report_gpu <<<"$log")" ;;
+    esac
     W_IMAGES="$(parse_images_stats <<<"$log")"
   elif reads_gfxinfo "$app"; then
     out="$(adb shell dumpsys gfxinfo "$p")" || out=""
@@ -1732,6 +1777,12 @@ check_third_app() {
           return 1
         fi
         ;;
+      page:glass | page:glass-gpu)
+        if uses_flutter; then
+          echo "error: the Flutter twin has no glass page; $sc runs against Compose (--apps gallery,compose)" >&2
+          return 1
+        fi
+        ;;
       page:list-gpu)
         if uses_flutter; then
           echo "error: Flutter has no gfxinfo (HWUI draws none of its frames), so page:list-gpu has no Flutter side" >&2
@@ -1739,14 +1790,14 @@ check_third_app() {
         fi
         ;;
       *)
-        echo "error: the $name app has no '$sc' scenario; its scenarios are launch, settled, rest, background, page:list, return:list, page:feed, page:sheets, page:sheets-island (Compose only), page:transition, page:https (Compose only), page:images (Compose only), page:mixed, page:refresh, page:grid, page:sections (Compose only), page:list-gpu (Compose and the platform-views twin, not Flutter), battery, size" >&2
+        echo "error: the $name app has no '$sc' scenario; its scenarios are launch, settled, rest, background, page:list, return:list, page:feed, page:sheets, page:sheets-island (Compose only), page:transition, page:https (Compose only), page:images (Compose only), page:mixed, page:refresh, page:grid, page:sections, page:glass, page:glass-gpu (Compose only), page:list-gpu (Compose and the platform-views twin, not Flutter), battery, size" >&2
         return 1
         ;;
     esac
   done
 }
-# page:feed, page:sheets, page:sheets-island, page:transition, page:https, page:images and the Lists
-# page's screens have no counterpart in the platform-views twin (it has Home, List and Fields only): refuses a run of the scenarios $1 that
+# page:feed, page:sheets, page:sheets-island, page:transition, page:https, page:images, page:glass and
+# the Lists page's screens have no counterpart in the platform-views twin (it has Home, List and Fields only): refuses a run of the scenarios $1 that
 # names one of them together with it. Prints why.
 check_heavy_page_apps() {
   local sc
@@ -1759,6 +1810,14 @@ check_heavy_page_apps() {
           ;;
       esac
     fi
+  done
+  for sc in $1; do
+    case "$sc: $APPS " in
+      "page:glass:"*" twin "* | "page:glass-gpu:"*" twin "*)
+        echo "error: the platform-views twin has no glass page; $sc runs against Compose (--apps gallery,compose)" >&2
+        return 1
+        ;;
+    esac
   done
   case " $1 " in
     *" page:images "*)
@@ -1892,8 +1951,12 @@ read_display() {
 # The conditions of spec 6.6 for the current app, one TSV fragment in COND.
 read_conditions() {
   local commit out
-  commit="$(git -C "$framebind_dir" rev-parse --short HEAD)"
-  if [ -n "$(git -C "$framebind_dir" status --porcelain -- .)" ]; then commit="$commit-dirty"; fi
+  # A copy of the sources with no repository, such as a downloaded archive, has no commit to name.
+  if commit="$(git -C "$framebind_dir" rev-parse --short HEAD 2>/dev/null)"; then
+    if [ -n "$(git -C "$framebind_dir" status --porcelain -- .)" ]; then commit="$commit-dirty"; fi
+  else
+    commit="no-repository"
+  fi
   local model android version filter thermal battery brightness font display theme a11y os_build
   model="$(adb shell getprop ro.product.model | one_line)"
   android="$(adb shell getprop ro.build.version.release | one_line)"
@@ -2305,7 +2368,7 @@ lists_row_label() {
 launch_page() {
   if [ "$2" = widgets-stepped ] && [ "$1" = twin ]; then
     launch_app --ez stepped true
-  elif [ -n "$(page_lab_key "$2")$(lists_row_label "$2")" ] && [ "$1" != gallery ]; then
+  elif { [ "$2" = glass ] || [ -n "$(page_lab_key "$2")$(lists_row_label "$2")" ]; } && [ "$1" != gallery ]; then
     launch_app --es open "$2"
   else
     launch_app
@@ -2315,6 +2378,35 @@ launch_page() {
 open_lists_screen() {
   open_page Lists || return 1
   open_page "$(lists_row_label "$1")"
+}
+# The rest after the glass page's window, before its memory is read, in seconds.
+GLASS_SETTLE_S=5
+# The phone's clock before the glass page's app started; empty for an app with no renderer of ours.
+GLASS_SINCE=""
+# Launches app $1 on the glass page and checks that it shows: the gallery by the Look control of its
+# Lab tab and the List row of Home, since it starts in the Soft look.
+open_glass_page() {
+  GLASS_SINCE=""
+  if [ "$1" = gallery ]; then GLASS_SINCE="$(adb shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')"; fi
+  launch_page "$1" glass || return 1
+  wait_quiet "$CUR_LAYER" || return 1
+  if [ "$1" = gallery ]; then
+    open_page Lab || return 1
+    open_page Glass || return 1
+    open_page Home || return 1
+    open_page List || return 1
+  fi
+  check_page_shown glass
+}
+# Stops a gallery run of the glass page that drew solid bars in place of glass at any time since its
+# start: the renderer warns once, so the window's own lines are not enough.
+require_live_glass() {
+  local log
+  if [ -z "$GLASS_SINCE" ]; then return 0; fi
+  log="$(adb logcat -d -T "$GLASS_SINCE" -s Framebind:I)" || { echo "error: could not read the gallery's log" >&2; return 1; }
+  if glass_is_live <<<"$log"; then return 0; fi
+  echo "error: the gallery drew its glass solid (a warning=Glass line in its log); this run records no rows" >&2
+  return 1
 }
 # Stops unless the screen shows heavy page or Lists screen $1.
 check_page_shown() {
@@ -2329,6 +2421,7 @@ check_page_shown() {
     # Not "Tile 1" alone: the fixed grid on the Lists page holds tiles 1 to 6.
     grid) check_shown "Grid screen" "Tile 1" "Tile 9" ;;
     sections) check_shown "Sections screen" "Today, 09:00" ;;
+    glass) check_shown "glass page" "Row 1" "Earlier today" ;;
   esac
 }
 # Sheets: resolves "Done", taps it, takes a second dump (the dialog is another window, so its
@@ -2396,6 +2489,7 @@ page_attrs() {
     refresh) echo "Refresh 40 input_refresh 10 1 0" ;;
     grid) echo "Grid 40 input_list 10 0 1" ;;
     sections) echo "Sections 40 input_list 10 0 1" ;;
+    glass) echo "Glass 40 input_list 10 0 1" ;;
     sheets) echo "Sheets 40 input_sheets 20 0 0" ;;
     sheets-island) echo "Sheets 40 input_sheets 20 0 0" ;;
     transition) echo "Transition 40 input_transition 20 0 0" ;;
@@ -2420,9 +2514,15 @@ scenario_page() {
   local attrs
   attrs="$(page_attrs "$name")" || exit 2
   read -r label secs fn bursts selfp flings <<<"$attrs"
-  launch_page "$app" "$name" || return 1
-  wait_quiet "$CUR_LAYER" || return 1
-  if [ "$name" = text ]; then
+  if [ "$name" = glass ]; then
+    open_glass_page "$app" || return 1
+  else
+    launch_page "$app" "$name" || return 1
+    wait_quiet "$CUR_LAYER" || return 1
+  fi
+  if [ "$name" = glass ]; then
+    true
+  elif [ "$name" = text ]; then
     resolve_labels Text || return 1
   elif [ -n "$(page_lab_key "$name")" ]; then
     check_page_shown "$name" || return 1
@@ -2460,7 +2560,13 @@ scenario_page() {
   else
     frame_window "$app" "$CUR_LAYER" "$secs" "$fn" "$bursts" || return 1
   fi
+  if [ "$name" = glass ]; then require_live_glass || return 1; fi
   emit_window "$app" "$run" "page:$name" ""
+  if [ "$name" = glass ]; then
+    wait_quiet "$CUR_LAYER" || return 1
+    sleep "$GLASS_SETTLE_S"
+    read_memory "$app" "$run" page:glass || return 1
+  fi
   if [ "$name" = list ]; then
     wait_quiet "$CUR_LAYER" || return 1
     key_back || return 1
@@ -2613,13 +2719,13 @@ uses_renderer_prop() {
   case " $APPS " in *" gallery "*) return 0 ;; esac
   return 1
 }
-# The renderer value of the gallery's run of scenario $1: the frame report on for page:list-gpu
-# and off for every other scenario; the heavy pages (feed, sheets, island sheets,
+# The renderer value of the gallery's run of scenario $1: the frame report on for page:list-gpu and
+# page:glass-gpu and off for every other scenario; the heavy pages (feed, sheets, island sheets,
 # transition) add their lab key (page_lab_key: open=s2, open=s3, open=s9, open=s7), which opens the gallery on that screen (open=s2 is the
 # value of battery-ab.sh's feed workload).
 gallery_report_value() {
   case "$1" in
-    page:list-gpu) echo "report=1${GALLERY_STAGE:+,$GALLERY_STAGE}" ;;
+    page:list-gpu | page:glass-gpu) echo "report=1${GALLERY_STAGE:+,$GALLERY_STAGE}" ;;
     page:feed | page:sheets | page:sheets-island | page:transition | page:https | page:images) echo "report=0,open=$(page_lab_key "${1#page:}")${GALLERY_STAGE:+,$GALLERY_STAGE}" ;;
     *) echo "report=0${GALLERY_STAGE:+,$GALLERY_STAGE}" ;;
   esac
@@ -2665,22 +2771,28 @@ clear_renderer_prop() {
   RENDERER_PROP_SET=0
 }
 # The GPU rows of a window (W_GPU): the frames of the window and the sample count as information,
-# then the 50th, 90th and 99th percentile in ms. A side with none leaves them out.
+# then the 50th, 90th and 99th percentile in ms, and on the glass page the gallery's glass pass alone.
+# A side with none leaves them out.
 emit_gpu() {
   local app="$1" run="$2" sc="$3" k
   emit "$app" "$run" "$sc" frames "$(kv frames <<<"$W_FRAMES")" count
   emit "$app" "$run" "$sc" gpu_samples "$(kv samples <<<"$W_GPU")" count
   for k in p50 p90 p99; do emit "$app" "$run" "$sc" "gpu_${k}_ms" "$(kv "gpu_$k" <<<"$W_GPU")" ms; done
+  for k in p50 p90 p99; do emit "$app" "$run" "$sc" "glass_gpu_${k}_ms" "$(kv "glass_gpu_$k" <<<"$W_GPU")" ms; done
 }
-# The List page's flings (page:list's first window: the same labels, input and length) with GPU
-# time per frame recorded instead of the CPU and frame rows.
-scenario_list_gpu() {
-  local app="$1" run="$2" attrs label secs fn bursts
-  attrs="$(page_attrs list)" || exit 2
+# The flings of page $3, list (page:list's first window: the same labels, input and length) or glass,
+# with GPU time per frame recorded instead of the CPU and frame rows.
+scenario_gpu() {
+  local app="$1" run="$2" name="$3" attrs label secs fn bursts
+  attrs="$(page_attrs "$name")" || exit 2
   read -r label secs fn bursts _ _ <<<"$attrs"
-  launch_app || return 1
-  wait_quiet "$CUR_LAYER" || return 1
-  open_page "$label" || return 1
+  if [ "$name" = glass ]; then
+    open_glass_page "$app" || return 1
+  else
+    launch_app || return 1
+    wait_quiet "$CUR_LAYER" || return 1
+    open_page "$label" || return 1
+  fi
   wait_quiet "$CUR_LAYER" || return 1
   frame_window "$app" "$CUR_LAYER" "$secs" "$fn" "$bursts" || return 1
   if [ "$app" = gallery ] && [ "$(kv samples <<<"$W_GPU")" = 0 ]; then
@@ -2688,7 +2800,8 @@ scenario_list_gpu() {
   elif [ -z "$W_GPU" ]; then
     echo "warning: gfxinfo printed no GPU percentile line for $pkg; no GPU rows" >&2
   fi
-  emit_gpu "$app" "$run" page:list-gpu
+  if [ "$name" = glass ]; then require_live_glass || return 1; fi
+  emit_gpu "$app" "$run" "page:$name-gpu"
 }
 # "<total mAh> <cpu mAh>" used between two readings of parse_battery_mah: $2 (after) minus $1
 # (before; empty when the UID had no line yet, which counts as 0). The CPU part is NA when the
@@ -2947,7 +3060,8 @@ dispatch_scenario() {
     rest) scenario_rest "$app" "$run" ;;
     background) scenario_background "$app" "$run" ;;
     battery) scenario_battery "$app" "$run" ;;
-    page:list-gpu) scenario_list_gpu "$app" "$run" ;;
+    page:list-gpu) scenario_gpu "$app" "$run" list ;;
+    page:glass-gpu) scenario_gpu "$app" "$run" glass ;;
     page:https) scenario_https "$app" "$run" ;;
     return:*) scenario_return "$app" "$run" "${sc#return:}" ;;
     page:*) scenario_page "$app" "$run" "${sc#page:}" ;;

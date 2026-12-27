@@ -24,7 +24,7 @@ const APPLE_CHECKS: [Check; 7] = [
     Check::SimulatorRuntimes,
 ];
 
-/// The fix line of the Xcode rows (spec 4.3).
+/// The fix line of the Xcode rows.
 const INSTALL_XCODE: &str = "Install Xcode from the App Store, then run Xcode once";
 
 /// Whether the fake ran a program of this name.
@@ -470,7 +470,7 @@ fn the_xcrun_rows_print_no_path() {
 
 fn target_add(missing: &[&str]) -> String {
     format!(
-        "rustup target add --toolchain 1.100.1 {}",
+        "rustup target add --toolchain 1.101.0 {}",
         missing.join(" ")
     )
 }

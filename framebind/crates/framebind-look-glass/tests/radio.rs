@@ -13,7 +13,7 @@ const SCALE: f32 = 2.0;
 const NAME: &str = "Email";
 
 fn theme(dark: bool, density: Density) -> Theme {
-    GLASS.theme(LookInput::new(dark, density, false, false, false))
+    GLASS.theme(LookInput::new(dark, density))
 }
 
 fn premul(c: Rgba) -> [f32; 4] {
@@ -90,8 +90,8 @@ fn assert_ring(density: Density, side: f32, dot: f32) {
 
 #[test]
 fn glass_compact_draws_the_ring_and_edge() {
-    // `NSButton`'s radio is 16 x 16 with a 5 dp dot on macOS 27.3 (design 4.5); the edge is the
-    // checkbox's `OnSurfaceMuted` (L33), not the edgeless look the capture shows.
+    // `NSButton`'s radio is 16 x 16 with a 5 dp dot on macOS 27.3; the edge is the
+    // checkbox's `OnSurfaceMuted`, not the edgeless look the capture shows.
     assert_ring(Density::Compact, 16.0, 5.0);
 }
 

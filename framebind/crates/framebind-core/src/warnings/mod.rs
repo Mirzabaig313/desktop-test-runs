@@ -22,7 +22,7 @@ pub(crate) const DROPPED: &str = "WarningsDropped";
 pub(crate) const PLUGIN_EVENTS_DROPPED: &str = "PluginEventsDropped";
 
 /// One kind of warning and how many times it happened since the last drain.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Warning {
     /// What happened: a name fixed in code (`"ListRowsCut"`), never text from the app's data.

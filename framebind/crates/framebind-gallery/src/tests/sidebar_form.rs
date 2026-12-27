@@ -590,7 +590,7 @@ fn flat_content_paints_the_title_strip_too() {
         let mut app = app_on(root, painter(), px(WIDE_DP), px(HEIGHT_DP), safe);
         app.set_density(Density::Compact);
         let (scene, clear) = settle_app_with_clear(&mut app, &mut 0);
-        let input = LookInput::new(false, Density::Compact, false, false, false);
+        let input = LookInput::new(false, Density::Compact);
         let want = look.theme(input).colors.get(role);
         // The last box over the whole window, or the colour the window is cleared to: a box of that
         // colour is not drawn again.
@@ -611,7 +611,7 @@ fn page_column_paints_the_page_colour() {
     let mut p = wide();
     p.app.set_system_dark(true);
     let scene = p.settle();
-    let input = LookInput::new(true, Density::Compact, false, false, false);
+    let input = LookInput::new(true, Density::Compact);
     let theme = DEFAULT_LOOK.theme(input);
     let button = node_box(&mut p, Role::Button, "Sidebar");
     let column = quads(&scene, theme.colors.background);

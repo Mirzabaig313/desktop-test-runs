@@ -2,7 +2,9 @@
 
 use std::marker::PhantomData;
 
-use super::runtime::{Kind, NodeId, try_with_runtime_of, with_runtime, with_runtime_of};
+use super::runtime::{
+    EnteredScope, Kind, NodeId, try_with_runtime_of, with_runtime, with_runtime_of,
+};
 
 const SCOPE_DISPOSED: &str = "scope used after it was disposed";
 
@@ -143,10 +145,15 @@ impl Scope {
     /// When the scope was disposed, outside [`Runtime::enter`](super::Runtime::enter), or inside
     /// another runtime than the one that made the scope.
     pub fn run<R>(self, f: impl FnOnce() -> R) -> R {
-        with_runtime_of(self.id, |rt| {
-            assert!(rt.is_alive(self.id), "{SCOPE_DISPOSED}");
-            rt.with_context(None, Some(self.id), f)
-        })
+        let _entered = self.enter();
+        f()
+    }
+
+    /// The part of [`Scope::run`] before `f`; dropping the guard is the part after it. Apart from
+    /// `run`, which is compiled for every closure, so that an app holds it once.
+    #[inline(never)]
+    pub(crate) fn enter(self) -> EnteredScope {
+        EnteredScope::enter(self.id, SCOPE_DISPOSED)
     }
 
     /// Frees everything this scope owns, including child scopes, and the scope itself. Its
@@ -227,6 +234,17 @@ impl CallScopes {
     /// Outside [`Runtime::enter`](super::Runtime::enter), or in another runtime than the one
     /// current when the `CallScopes` was made ([`CallScopes::new`] or [`CallScopes::under`]).
     pub(crate) fn run<R>(&mut self, f: impl FnOnce() -> R) -> Option<R> {
+        let scope = self.open()?;
+        let r = scope.run(f);
+        self.free_when_empty(scope);
+        Some(r)
+    }
+
+    /// Disposes the last call's scope and makes the next one; `None` once the registering scope
+    /// was disposed. Apart from [`CallScopes::run`], which is compiled for every handler, so that
+    /// an app holds it once.
+    #[inline(never)]
+    fn open(&mut self) -> Option<Scope> {
         if let Some(last) = self.last.take() {
             last.dispose();
         }
@@ -244,13 +262,17 @@ impl CallScopes {
         });
         let scope = Scope::from_id(id);
         self.last = Some(scope);
-        let r = scope.run(f);
-        // A call that made nothing (most of them) leaves no scope behind until the next one.
-        if with_runtime(|rt| rt.is_empty_scope(id)) {
+        Some(scope)
+    }
+
+    /// Frees the scope of a call that made nothing (most of them), so it leaves none behind until
+    /// the next one. Apart from [`CallScopes::run`], as [`CallScopes::open`] is.
+    #[inline(never)]
+    fn free_when_empty(&mut self, scope: Scope) {
+        if with_runtime(|rt| rt.is_empty_scope(scope.id)) {
             self.last = None;
             scope.dispose();
         }
-        Some(r)
     }
 }
 

@@ -1,4 +1,4 @@
-//! Rendering for the native UI: the [`Scene`](scene::Scene) display list a frame is drawn
+//! Rendering for Framebind: the [`Scene`](scene::Scene) display list a frame is drawn
 //! from, its colours and geometry, the GPU instance types, the [`Backend`](backend::Backend)
 //! trait a renderer implements, the Vulkan backend, on Apple targets the Metal backend and on
 //! Windows the Direct3D 11 backend.
@@ -88,6 +88,8 @@ mod warnings;
 
 #[cfg(test)]
 mod alloc_count;
+#[cfg(all(test, any(target_os = "linux", target_vendor = "apple")))]
+mod glass_photos;
 #[cfg(all(test, any(target_os = "linux", target_vendor = "apple")))]
 mod glass_scenes;
 mod identity;

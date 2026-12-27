@@ -88,6 +88,7 @@ fn every_kind_scene() -> Scene {
         texture: TextureSlot::new(5),
         generation: 1,
         opaque: false,
+        secret: false,
     });
     scene.push_glass(crate::test_support::glass_at(rect(44.0, 4.0, 16.0, 12.0)));
     scene

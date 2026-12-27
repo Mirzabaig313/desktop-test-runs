@@ -24,18 +24,16 @@ use crate::arguments::{Abi, BuildOptions, Profile};
 use crate::device::{self, ABI_PROPERTY, NotOne};
 use crate::exit::Failure;
 use crate::output;
+use crate::project::workspace::{Workspace, lock_and_fetch};
 use crate::project::{self, App, Sdk, version};
 use crate::system::{Captured, Invocation, Os, System, announce};
-use crate::tools::{self, BatchRefusal, check_batch_argument, rust_probe};
+use crate::tools::{self, BatchRefusal, check_batch_argument};
 
 /// The settings file the script requires in the Gradle root.
 const SETTINGS_FILE: &str = "settings.gradle.kts";
 
 /// The file that makes a folder a Cargo workspace.
 const CARGO_MANIFEST: &str = "Cargo.toml";
-
-/// The lock `cargo generate-lockfile` writes; the plugin runs cargo with `--locked`.
-const CARGO_LOCK: &str = "Cargo.lock";
 
 /// `zipalign`'s check of 16 KB alignment, before the APK's path.
 const ZIPALIGN_CHECK: [&str; 5] = ["-c", "-P", "16", "-v", "4"];
@@ -261,37 +259,15 @@ pub(crate) fn ready_workspace(
     app: &App,
     cargo: &Path,
 ) -> Result<(), Failure> {
-    let workspace = &app.rust_workspace;
-    if !system.is_file(&workspace.join(CARGO_LOCK)) {
-        cargo_step(system, verbose, cargo, workspace, &["generate-lockfile"])?;
-    }
     // The build's cargo runs are --locked --offline, so the crates the lock names are fetched
     // here, and `cargo pkgid` in the version check needs them too.
-    cargo_step(system, verbose, cargo, workspace, &["fetch", "--locked"])?;
+    let workspace = Workspace {
+        cargo,
+        folder: &app.rust_workspace,
+        place: "the folder app.rust.workspace names",
+    };
+    lock_and_fetch(system, verbose, &workspace, None)?;
     version::check(system, verbose, app, cargo)
-}
-
-/// Streams `cargo <arguments>` in the workspace with the plugin's cargo environment; a failure
-/// is exit 1, cargo's own error being on the terminal.
-fn cargo_step(
-    system: &dyn System,
-    verbose: bool,
-    cargo: &Path,
-    workspace: &Path,
-    arguments: &[&str],
-) -> Result<(), Failure> {
-    let invocation = rust_probe(system, cargo, workspace).args(arguments.iter().copied());
-    announce(&invocation, verbose);
-    let status = system
-        .stream(&invocation)
-        .map_err(|_| Failure::step_failed("cargo cannot be run"))?;
-    if status.succeeded() {
-        return Ok(());
-    }
-    Err(Failure::step_failed(format!(
-        "cargo {} failed in the folder app.rust.workspace names; its error is above",
-        arguments.join(" ")
-    )))
 }
 
 /// The wrapper's arguments in the script's order: the screenshots property when asked, the

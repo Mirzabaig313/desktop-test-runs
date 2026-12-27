@@ -22,6 +22,7 @@ fn a_new_config_makes_position_and_clamped_pipelines() {
             replay_passes: 0,
             identity: None,
             retain: None,
+            glass_again: false,
             present_timing: true,
             picture_form: PictureForm::Unorm,
         }
@@ -95,7 +96,7 @@ fn a_position_opt_out_turns_default_clamp_off() {
     let choices = BackendChoices::of(&opted_out);
     assert_eq!(choices.clamped_clip, ClampedClipChoice::Off);
     assert!(!choices.position_pipelines);
-    let plan = clamped_plan(choices.clamped_clip, None, false);
+    let plan = clamped_plan(choices.clamped_clip, false, false);
     assert!(!plan.make && !plan.draw);
     assert!(!clamped_warning(choices.clamped_clip, plan, false));
     // Stage 1 follows stage 0b out silently, but stage 2 does not: at its default it is off and
@@ -166,7 +167,7 @@ fn the_cost_model_clamps_when_the_backend_does() {
                 .with_stage(CLAMPED, clamped)
                 .with_stage(POSITION, position);
             let choices = BackendChoices::of(&config);
-            let plan = clamped_plan(choices.clamped_clip, None, choices.position_pipelines);
+            let plan = clamped_plan(choices.clamped_clip, false, choices.position_pipelines);
             let priced = ClipRouting::of(&config, 7) == ClipRouting::Clamped { kept_lines: 7 };
             assert_eq!(priced, plan.draw, "{clamped:?} with {position:?}");
         }
@@ -196,7 +197,7 @@ fn the_clamped_set_exists_only_when_asked() {
         let choices = BackendChoices::of(config);
         clamped_plan(
             choices.clamped_clip,
-            choices.identity,
+            choices.compares_clamp(),
             choices.position_pipelines,
         )
         .make
@@ -234,14 +235,14 @@ fn the_clamped_set_exists_only_when_asked() {
     // and, with no readback check, it is not made.
     let on = ClampedClipChoice::On;
     assert_eq!(
-        clamped_plan(on, None, false),
+        clamped_plan(on, false, false),
         ClampedPlan {
             make: false,
             draw: false
         }
     );
     // The readback check still makes it, without drawing.
-    let clamp_check = Some(IdentityCheck::Clamp);
+    let clamp_check = true;
     assert_eq!(
         clamped_plan(on, clamp_check, false),
         ClampedPlan {
@@ -260,30 +261,29 @@ fn the_clamped_set_exists_only_when_asked() {
 
 #[test]
 fn the_clamped_warning_is_counted_once() {
-    use crate::renderer_config::IdentityCheck;
     use ClampedClipChoice::{Off, On, WithoutPosition};
     // Every case of (stage choice, 0b in use, set made): the warning is counted exactly when
     // the stage is on with 0b and the backend does not draw with the set.
     for choice in [Off, WithoutPosition, On] {
         for position_in_use in [false, true] {
-            for identity in [None, Some(IdentityCheck::Clamp)] {
-                let plan = clamped_plan(choice, identity, position_in_use);
+            for compares_clamp in [false, true] {
+                let plan = clamped_plan(choice, compares_clamp, position_in_use);
                 for made in [false, true] {
                     let draws = plan.draw && made;
                     assert_eq!(
                         clamped_warning(choice, plan, made),
                         choice == On && !draws,
-                        "{choice:?} position={position_in_use} identity={identity:?} made={made}"
+                        "{choice:?} position={position_in_use} compares_clamp={compares_clamp} made={made}"
                     );
                 }
             }
         }
     }
     // A set that was made and 0b in use: no warning; made but 0b not in use: the warning.
-    let plan = clamped_plan(On, None, true);
+    let plan = clamped_plan(On, false, true);
     assert!(!clamped_warning(On, plan, true));
     assert!(clamped_warning(On, plan, false));
-    assert!(clamped_warning(On, clamped_plan(On, None, false), true));
+    assert!(clamped_warning(On, clamped_plan(On, false, false), true));
 }
 
 #[test]
@@ -370,6 +370,15 @@ fn replay_passes_reach_the_backend_with_the_override() {
     assert!(!choices.measure_gpu_time);
     assert!(!choices.frame_report);
     assert!(choices.position_pipelines);
+}
+
+#[test]
+fn glass_is_drawn_again_only_with_the_override() {
+    let asked = RendererConfig::new().with_glass_drawn_again(true);
+    assert!(!BackendChoices::of(&asked).glass_again);
+    assert!(BackendChoices::of(&asked.with_lab_override(true)).glass_again);
+    let not_asked = RendererConfig::new().with_lab_override(true);
+    assert!(!BackendChoices::of(&not_asked).glass_again);
 }
 
 #[test]

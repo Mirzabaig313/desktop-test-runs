@@ -1,6 +1,6 @@
 /// Straight (non-premultiplied) sRGB color, 8 bits per channel: red, green, blue, alpha
 /// (255 is opaque).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rgba(pub u8, pub u8, pub u8, pub u8);
 
 pub(crate) fn srgb_to_linear(c: f32) -> f32 {

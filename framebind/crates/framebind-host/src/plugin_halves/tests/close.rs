@@ -49,6 +49,99 @@ fn close_ends_queued_calls_without_the_half() {
     );
 }
 
+/// A half that has call 1 on its thread and `queued` calls behind it.
+fn with_queued(half: FakeHalf, fake: &Fake, queued: &[&[u8]]) -> (Host, Vec<Replies>) {
+    let channel = half.channel;
+    let mut host = host(with_half(half), ShellPlugins::None);
+    host.call(channel, PARK, &[]);
+    fake.next();
+    let replies = queued
+        .iter()
+        .map(|payload| host.call(channel, ECHO, payload));
+    let replies = replies.collect();
+    (host, replies)
+}
+
+fn unrun(id: u64, payload: &[u8]) -> Seen {
+    Seen::Unrun {
+        id,
+        method: ECHO,
+        payload: payload.to_vec(),
+        thread: "framebind-plugin-control".to_owned(),
+    }
+}
+
+fn is_close(seen: &Seen) -> bool {
+    matches!(seen, Seen::Close { .. })
+}
+
+#[test]
+fn queued_calls_are_handed_over_before_the_close() {
+    let (half, fake) = fake(HALF, 1);
+    let (mut host, replies) = with_queued(half, &fake, &[&[1], &[2, 3]]);
+    host.core.close_plugins();
+    assert!(matches!(fake.next(), Seen::Cancel { id: 1, .. }));
+    assert_eq!(
+        [fake.next(), fake.next()],
+        [unrun(2, &[1]), unrun(3, &[2, 3])]
+    );
+    assert!(is_close(&fake.next()));
+    host.core.deliver_plugin();
+    for replies in &replies {
+        assert_eq!(bytes(replies), [Err(PluginError::HostGone)], "one answer");
+    }
+    fake.open();
+}
+
+#[test]
+fn every_queued_call_comes_before_any_close() {
+    const SECOND: Channel = Channel::plain("test.second");
+    let (first, first_fake) = fake(HALF, 1);
+    let (second, second_fake) = fake(SECOND, 1);
+    first_fake.state.park_in_close.store(true, Ordering::SeqCst);
+    let config = with_half(first).platform_half(second);
+    let mut host = host(config, ShellPlugins::None);
+    host.call(SECOND, PARK, &[]);
+    second_fake.next();
+    host.call(SECOND, ECHO, &[7]);
+    host.halves().close();
+    assert!(matches!(second_fake.next(), Seen::Cancel { .. }));
+    assert_eq!(
+        second_fake.next(),
+        unrun(2, &[7]),
+        "the first half's close waits"
+    );
+    first_fake.open();
+    assert!(is_close(&second_fake.next()));
+    second_fake.open();
+}
+
+#[test]
+fn a_panicking_unrun_stops_nothing() {
+    let (half, fake) = fake(HALF, 1);
+    fake.state.panic_in_unrun.store(true, Ordering::SeqCst);
+    let (mut host, _replies) = with_queued(half, &fake, &[&[1], &[2]]);
+    host.core.close_plugins();
+    assert!(matches!(fake.next(), Seen::Cancel { .. }));
+    assert_eq!([fake.next(), fake.next()], [unrun(2, &[1]), unrun(3, &[2])]);
+    assert!(is_close(&fake.next()));
+    fake.open();
+}
+
+#[test]
+fn a_cancelled_queued_call_is_not_handed_over() {
+    let (half, fake) = fake(HALF, 1);
+    let mut host = host(with_half(half), ShellPlugins::None);
+    host.call(HALF, PARK, &[]);
+    fake.next();
+    let (handle, _replies) = host.call_handle(HALF, ECHO, &[1]);
+    host.cancel(handle);
+    host.core.close_plugins();
+    assert!(matches!(fake.next(), Seen::Cancel { id: 1, .. }));
+    assert!(is_close(&fake.next()));
+    fake.open();
+}
+
 #[test]
 fn close_runs_cancel_then_close_once() {
     let (half, fake) = fake(HALF, 1);

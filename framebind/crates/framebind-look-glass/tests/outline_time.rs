@@ -36,7 +36,7 @@ const WARM_UP: usize = 6;
 
 /// The page with every shape of the look's bar glass, with its outline or without.
 fn page(outlines: bool) -> TestApp {
-    let theme = GLASS.theme(LookInput::new(false, Density::Touch, false, false, false));
+    let theme = GLASS.theme(LookInput::new(false, Density::Touch));
     let Material::Glass(tokens) = theme.materials.get(MaterialRole::Bar) else {
         panic!("a bar is glass");
     };

@@ -13,7 +13,10 @@ use framebind_render::instances::{GlyphInstance, QuadInstance};
 use framebind_render::scene::Batch;
 
 use super::{Slot, frame_of, painter, probe};
-use crate::{TextField, column, default_theme, scroll_view, secret_field, text_field};
+use crate::{
+    ColorRole, TextField, column, default_theme, scroll_view, search_field, secret_field,
+    text_field, theme_override,
+};
 
 const SCALE: f32 = 2.0;
 const MS: i64 = 1_000_000;
@@ -134,6 +137,17 @@ impl Harness {
             carets(&testing::instances(&frame.scene).quads),
             frame.wants_next,
         ))
+    }
+
+    /// Draws until no frame wants another.
+    fn settle(&mut self) {
+        while self.caret_frame(1).is_some_and(|(_, next)| next) {}
+    }
+
+    /// How many frames are drawn over the next `ms`, asked for every 16 ms.
+    fn drawn_over(&mut self, ms: i64) -> usize {
+        let steps = 0..ms / 16;
+        steps.filter(|_| self.caret_frame(16).is_some()).count()
     }
 
     /// Draws frames until the caret shows (it may be in its off half), at most 2 s.
@@ -267,6 +281,157 @@ fn caret_blinks_on_a_timer_without_continuous_frames() {
     h.app.update(move || focus.set(None));
     assert_eq!(h.caret_frame(20).expect("frame").0.len(), 0);
     assert_eq!(h.app.next_deadline_ns(), None);
+}
+
+/// The two ways a window loses the keyboard: another one is in front, or a sheet or a panel is over
+/// it.
+const LEAVE: [fn(&mut App, bool); 2] = [App::set_window_active, App::set_window_focused];
+
+#[test]
+fn a_window_without_the_keyboard_hides_the_caret_and_rests() {
+    for leave in LEAVE {
+        hides_the_caret_and_rests(leave);
+    }
+}
+
+fn hides_the_caret_and_rests(leave: fn(&mut App, bool)) {
+    let mut h = harness(400.0, EditBuffer::new("hi"), text_field);
+    h.tap(40.0, 24.0, 100);
+    h.settle();
+    // Left in each half of the blink.
+    for wait in [0, 500] {
+        assert!(h.drawn_over(5_000) >= 8, "it blinks while active");
+        h.shown_caret();
+        h.caret_frame(wait);
+        leave(&mut h.app, false);
+        h.settle();
+        assert_eq!(h.drawn_over(5_000), 0, "no frame at rest, left at {wait}");
+        assert_eq!(h.app.next_deadline_ns(), None, "and no timer");
+        assert_eq!(pushed_caret(&mut h, 1).1[0].1, [0.0; 4], "hidden");
+        // An edit from the app's side shows no caret either.
+        h.commit("!");
+        h.settle();
+        assert_eq!(h.drawn_over(5_000), 0, "nor after an edit");
+        assert_eq!(pushed_caret(&mut h, 1).1[0].1, [0.0; 4], "still hidden");
+
+        leave(&mut h.app, true);
+        let shown = h.caret_frame(1).expect("drawn").0;
+        assert_eq!(shown.len(), 1, "back at once");
+    }
+    assert!(h.drawn_over(5_000) >= 8, "and it blinks on");
+}
+
+/// The border of the field's box: its width in dp and its colour.
+fn box_border(h: &mut Harness) -> (f32, [f32; 4]) {
+    h.now += 16;
+    h.app.repaint_all();
+    let frame = h.app.frame(h.now * MS).expect("forced");
+    let quads = testing::instances(&frame.scene).quads;
+    let boxed = quads.iter().find(|q| q.border_width > 0.0);
+    let boxed = boxed.expect("the box has a border");
+    (boxed.border_width, boxed.border)
+}
+
+/// AppKit takes its focus ring off a field whose window lost the keyboard, and the field looks as one
+/// at rest (measured on macOS 26.6).
+#[test]
+fn a_window_without_the_keyboard_draws_the_resting_border() {
+    draws_the_resting_border(harness(400.0, EditBuffer::new("hi"), text_field));
+    draws_the_resting_border(harness(400.0, EditBuffer::new("hi"), search_field));
+}
+
+fn draws_the_resting_border(mut h: Harness) {
+    let rest = box_border(&mut h);
+    h.tap(40.0, 24.0, 100);
+    let focused = box_border(&mut h);
+    assert_ne!(focused, rest);
+    for leave in LEAVE {
+        leave(&mut h.app, false);
+        assert_eq!(box_border(&mut h), rest, "as a field at rest");
+        leave(&mut h.app, true);
+        assert_eq!(box_border(&mut h), focused, "back with the keyboard");
+    }
+}
+
+/// The selection takes the look's accent fill, see-through, and its two handles take it as it is.
+#[test]
+fn a_selection_and_its_handles_take_the_accent_fill() {
+    let mut h = harness(400.0, EditBuffer::new("hello"), |b| {
+        theme_override(
+            |_, theme| theme.with_controls(theme.controls.with_accent_fill(ColorRole::Danger)),
+            text_field(b),
+        )
+    });
+    h.tap(40.0, 24.0, 100);
+    let buffer = h.buffer;
+    h.app.update(move || buffer.update(|b| b.select(1, 4)));
+    // The handles follow the text's geometry, which is a frame behind.
+    h.frames(2);
+    let frame = h.scene();
+    let danger = default_theme(false).colors.danger;
+    let Rgba(r, g, b, _) = danger;
+    let chosen = to_linear_premul(Rgba(r, g, b, 0x55));
+    let quads = testing::instances(&frame.scene).quads;
+    let drawn = |fill| quads.iter().filter(|q| q.fill == fill).count();
+    assert_eq!(drawn(chosen), 1, "the selection");
+    assert_eq!(drawn(to_linear_premul(danger)), 2, "its handles");
+    assert!(h.handles().is_empty(), "none in the accent");
+}
+
+#[test]
+fn a_selection_stops_the_blink_and_its_end_shows_the_caret() {
+    let mut h = harness(400.0, EditBuffer::new("hello"), text_field);
+    // Not by a tap, whose caret handle goes after 4 s with a frame of its own.
+    let (focus, field, buffer) = (h.focus, h.field.get(), h.buffer);
+    let select = move |a, b| buffer.update(|buffer| buffer.select(a, b));
+    h.app.update(move || focus.set(field));
+    h.settle();
+    // Selected in each half of the blink.
+    for wait in [0, 500] {
+        assert!(h.drawn_over(5_000) >= 8, "a caret blinks");
+        h.shown_caret();
+        h.caret_frame(wait);
+        h.app.update(move || select(1, 4));
+        h.settle();
+        assert_eq!(h.drawn_over(5_000), 0, "no frame at rest, left at {wait}");
+        assert_eq!(h.app.next_deadline_ns(), None, "and no timer");
+
+        h.app.update(move || select(4, 4));
+        let shown = h.caret_frame(1).expect("drawn").0;
+        assert_eq!(shown.len(), 1, "a caret at once");
+    }
+    assert!(h.drawn_over(5_000) >= 8, "and it blinks on");
+
+    // A selection that ends in an inactive window leaves no caret there.
+    h.app.update(move || select(1, 4));
+    h.app.set_window_active(false);
+    h.app.update(move || select(4, 4));
+    h.settle();
+    assert_eq!(pushed_caret(&mut h, 1).1[0].1, [0.0; 4], "hidden");
+    assert_eq!(h.app.next_deadline_ns(), None, "no timer");
+}
+
+#[test]
+fn an_inactive_window_keeps_the_selection() {
+    let mut h = harness(400.0, EditBuffer::new("hello"), text_field);
+    // Not by a tap, whose caret handle goes after 4 s with a frame of its own.
+    let (focus, field, buffer) = (h.focus, h.field.get(), h.buffer);
+    h.app.update(move || focus.set(field));
+    h.app.update(move || buffer.update(|b| b.select(1, 4)));
+    h.settle();
+    let Rgba(r, g, b, _) = default_theme(false).colors.primary;
+    let fill = to_linear_premul(Rgba(r, g, b, 0x55));
+    for active in [true, false] {
+        h.app.set_window_active(active);
+        h.app.repaint_all();
+        h.now += 16;
+        let frame = h.app.frame(h.now * MS).expect("forced");
+        let quads = testing::instances(&frame.scene).quads;
+        let selected = quads.iter().filter(|q| q.fill == fill).count();
+        assert_eq!(selected, 1, "active {active}");
+    }
+    h.settle();
+    assert_eq!(h.drawn_over(5_000), 0, "no frame at rest");
 }
 
 /// The index among the quads and the fill of the one 2 dp wide quad a focused field pushes for
@@ -573,7 +738,7 @@ fn composing_underline_shows_only_while_focused() {
     // as the keyboard is not composing there.
     let b = h.buffer;
     h.app
-        .update(move || b.update(|b| b.set_composing_region(0, 5)));
+        .update(move || b.update(|b| b.set_composing_region_utf16(0, 5)));
     assert_eq!(underlines(&mut h), 0);
     // Focused, the same range shows.
     let (focus, field) = (h.focus, h.field.get());
@@ -672,7 +837,7 @@ fn crlf_becomes_one_space_and_the_selection_follows() {
         b.update(|b| {
             b.set_text("a\r\nb\r\nc");
             b.select(3, 7);
-            b.set_composing_region(6, 7);
+            b.set_composing_region_utf16(6, 7);
         })
     });
     assert_eq!(h.text(), "a b c");
@@ -697,7 +862,7 @@ fn crlf_becomes_one_space_and_the_selection_follows() {
         b.update(|b| {
             b.set_text("é\r\n😀x");
             b.set_caret(8);
-            b.set_composing_region(5, 6);
+            b.set_composing_region_utf16(5, 6);
         })
     });
     assert_eq!(h.text(), "é 😀x");
@@ -712,7 +877,7 @@ fn crlf_becomes_one_space_and_the_selection_follows() {
     h.app.update(move || {
         b.update(|b| {
             b.set_text("é\r\n😀x");
-            b.set_composing_region(3, 6);
+            b.set_composing_region_utf16(3, 6);
         })
     });
     assert_eq!(composing(&mut h), (Some(3..8), Some((2, 5))));
@@ -721,7 +886,7 @@ fn crlf_becomes_one_space_and_the_selection_follows() {
     h.app.update(move || {
         b.update(|b| {
             b.set_text("a\r\nb");
-            b.set_composing_region(2, 4);
+            b.set_composing_region_utf16(2, 4);
         })
     });
     assert_eq!(h.text(), "a b");
@@ -2494,6 +2659,7 @@ fn handle_across_a_scroll_edge_is_cut() {
 mod autofill;
 mod filter;
 mod menu_keys;
+mod pointer_kinds;
 mod scaled;
 mod secondary_click;
 mod secondary_press;

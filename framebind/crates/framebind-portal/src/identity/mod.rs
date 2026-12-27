@@ -7,13 +7,15 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::task::{Poll, Waker};
 
 use futures_lite::FutureExt;
+use futures_lite::future::poll_fn;
 use zbus::Connection;
 use zbus::zvariant::Value;
 
-use crate::connection::{PORTAL, PORTAL_PATH, drive, within};
+use crate::connection::{NO_REPLY, PORTAL, PORTAL_PATH, drive, within};
 
 /// The longest app id, in bytes: with `.desktop` behind it, a file name of 255 bytes.
 pub const MAX_APP_ID_BYTES: usize = 247;
@@ -25,6 +27,9 @@ const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
 const MAX_REGISTER_MS: u32 = 1_000;
 
 static APP_ID: OnceLock<String> = OnceLock::new();
+
+/// Who waits in [`wait_for_app_id`], one for each thread that does.
+static WAITING: Mutex<Vec<Waker>> = Mutex::new(Vec::new());
 
 /// Why [`set_app_id`] refused an id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,14 +65,37 @@ pub fn set_app_id(id: &str) -> Result<(), AppIdError> {
     if !is_app_id(id) {
         return Err(AppIdError::Invalid);
     }
-    APP_ID
-        .set(id.to_owned())
-        .map_err(|_| AppIdError::AlreadySet)
+    let is_set = APP_ID.set(id.to_owned());
+    is_set.map_err(|_| AppIdError::AlreadySet)?;
+    let waiting = std::mem::take(&mut *WAITING.lock().unwrap_or_else(PoisonError::into_inner));
+    for waker in waiting {
+        waker.wake();
+    }
+    Ok(())
 }
 
 /// The app's id, when the host set one.
 pub fn app_id() -> Option<&'static str> {
     APP_ID.get().map(String::as_str)
+}
+
+/// The app's id, once the host set it, for a half that needs it before its first call: an app makes
+/// its halves before the host sets the id.
+///
+/// It has no bound of its own: a caller puts it in [`within`], and polls it on one thread.
+pub async fn wait_for_app_id() -> &'static str {
+    poll_fn(|cx| {
+        let mut waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
+        // Looked at under the lock, which `set_app_id` takes after it set the id.
+        if let Some(id) = app_id() {
+            return Poll::Ready(id);
+        }
+        if !waiting.iter().any(|waker| waker.will_wake(cx.waker())) {
+            waiting.push(cx.waker().clone());
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 fn is_app_id(id: &str) -> bool {
@@ -88,12 +116,45 @@ fn is_app_id(id: &str) -> bool {
 /// is the usual one of a second time, and a portal that has no registry, no `.desktop` file for the
 /// id, or a sandboxed app goes on with the id it found itself.
 pub async fn register(connection: &Connection) {
-    let Some(id) = app_id() else {
-        return;
+    let _ = register_as(app_id(), connection).await;
+}
+
+/// What a portal made of the app's id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Registration {
+    /// It answered from its registry: it took the id, or goes by the one it found itself.
+    Answered,
+    /// It has no registry, as before 1.19.4. It goes by the systemd unit that the program runs in,
+    /// so one app can have two ids: what the desktop started has the app's, and what a terminal or
+    /// the bus started has none.
+    NoRegistry,
+    /// It was told nothing, since the app has no id.
+    NotTold,
+    /// It gave no answer in time, or left without one. What is posted then can come under another
+    /// app's id, where no removal reaches it.
+    Unanswered,
+    /// Another error of the bus's: no portal is there, or none started.
+    Failed,
+}
+
+/// The errors for a call of an interface that the portal does not have.
+const NO_REGISTRY: [&str; 3] = [
+    "org.freedesktop.DBus.Error.UnknownMethod",
+    "org.freedesktop.DBus.Error.UnknownInterface",
+    "org.freedesktop.DBus.Error.UnknownObject",
+];
+
+/// How the errors of the portal's own start.
+const PORTAL_ERROR: &str = "org.freedesktop.portal.Error.";
+
+/// [`register`] with the app id `id`, and what came of it.
+pub(crate) async fn register_as(id: Option<&str>, connection: &Connection) -> Registration {
+    let Some(id) = id else {
+        return Registration::NotTold;
     };
     let register = async {
         let options = HashMap::<&str, Value<'_>>::new();
-        let _ = connection
+        let answer = connection
             .call_method(
                 Some(PORTAL),
                 PORTAL_PATH,
@@ -102,8 +163,19 @@ pub async fn register(connection: &Connection) {
                 &(id, options),
             )
             .await;
+        match answer {
+            Ok(_) => Registration::Answered,
+            Err(zbus::Error::MethodError(name, _, _)) => match name.as_str() {
+                NO_REPLY => Registration::Unanswered,
+                name if NO_REGISTRY.contains(&name) => Registration::NoRegistry,
+                name if name.starts_with(PORTAL_ERROR) => Registration::Answered,
+                _ => Registration::Failed,
+            },
+            Err(_) => Registration::Failed,
+        }
     };
-    let _ = within(MAX_REGISTER_MS, register.or(drive(connection))).await;
+    let answered = within(MAX_REGISTER_MS, register.or(drive(connection))).await;
+    answered.unwrap_or(Registration::Unanswered)
 }
 
 #[cfg(test)]

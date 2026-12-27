@@ -452,6 +452,11 @@ check_windows() {
       -D clippy::too_many_lines -D clippy::excessive_nesting -D clippy::cognitive_complexity \
       >"$out_dir/limits-$t.log" 2>&1 || check_failed "function limits on $t (see $rel_out/limits-$t.log)"
     echo "ok limits $t"
+    # An app has no feature `lab`, which the gallery turns on above, so code that needs it by
+    # accident fails only here.
+    cargo clippy --target "$t" ${release_flag[@]+"${release_flag[@]}"} -p framebind-desktop -- -D warnings \
+      >"$out_dir/app-$t.log" 2>&1 || check_failed "an app's crates on $t (see $rel_out/app-$t.log)"
+    echo "ok app $t"
   done
   if [ "$allow_screenshots" = 1 ]; then echo "screenshots: nothing to set (the windows route only type-checks)"; fi
 }

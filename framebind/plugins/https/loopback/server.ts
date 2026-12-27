@@ -22,6 +22,24 @@ function body(n: number): Uint8Array {
   return new Uint8Array(n).fill(0x61);
 }
 
+// A body of n bytes in chunks of up to 64 KiB, with no Content-Length. Each chunk is made when the
+// client took the one before.
+function chunked(n: number): Response {
+  const piece = body(65536);
+  let left = n;
+  const stream = new ReadableStream({
+    async pull(controller) {
+      // With the whole body there at once, Bun names its length.
+      await Bun.sleep(0);
+      const now = Math.min(left, piece.length);
+      if (now > 0) controller.enqueue(piece.subarray(0, now));
+      left -= now;
+      if (left === 0) controller.close();
+    },
+  });
+  return new Response(stream, { headers: { "X-Kept": "kept-value" } });
+}
+
 function handle(request: Request, url: URL): Response | Promise<Response> {
   switch (url.pathname) {
     case "/hello":
@@ -64,8 +82,10 @@ function handle(request: Request, url: URL): Response | Promise<Response> {
       return new Response(String(hits.get(url.searchParams.get("path") ?? "") ?? 0));
     case "/gzip":
       return new Response(Bun.gzipSync(body(65536)), { headers: { "Content-Encoding": "gzip" } });
-    case "/big":
-      return new Response(body(Number(url.searchParams.get("n"))));
+    case "/big": {
+      const length = Number(url.searchParams.get("n"));
+      return url.searchParams.has("chunked") ? chunked(length) : new Response(body(length));
+    }
     case "/stall":
       console.log("stall-seen");
       return new Promise<Response>(() => {});

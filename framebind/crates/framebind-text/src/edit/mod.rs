@@ -35,7 +35,7 @@ fn next_revision() -> u64 {
 }
 
 /// A caret motion for [`EditBuffer::move_caret`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CaretMotion {
     /// One grapheme back, or to the start of a selection.
@@ -59,6 +59,21 @@ pub enum CaretMotion {
 /// when they are replaced, before its `String` would reallocate, and when it drops. That is
 /// best effort: a `String` the caller builds from [`Self::text`] is the caller's to look
 /// after.
+///
+/// ```
+/// use framebind_text::EditBuffer;
+///
+/// let mut note = EditBuffer::new("Hello");
+/// note.insert(", world");
+/// assert_eq!(note.text(), "Hello, world");
+/// note.select_all();
+/// assert_eq!(note.selected_text(), "Hello, world");
+///
+/// let mut password = EditBuffer::new_secret();
+/// password.insert("correct horse");
+/// assert!(password.is_secret());
+/// assert!(!format!("{password:?}").contains("horse"));
+/// ```
 pub struct EditBuffer {
     text: String,
     /// Where the selection started; it stays put while the selection is extended.
@@ -130,6 +145,7 @@ impl EditBuffer {
 
     /// Limits the buffer to `bytes`. Text already past the limit is cut on a grapheme
     /// boundary, so the limit holds from here on.
+    #[must_use]
     pub fn with_max_len(mut self, bytes: usize) -> Self {
         self.max_len = bytes;
         let len = self.text.len();
@@ -208,10 +224,10 @@ impl EditBuffer {
         self.replace_for_ime(text, new_cursor, true);
     }
 
-    /// `setComposingRegion`: marks existing text as composing. Reversed ends are swapped, both
-    /// are clamped, and equal ends end the composition.
-    pub fn set_composing_region(&mut self, start16: usize, end16: usize) {
-        let (a, b) = (start16.min(end16), start16.max(end16));
+    /// `setComposingRegion`: marks existing text as composing, its ends in UTF-16 units.
+    /// Reversed ends are swapped, both are clamped, and equal ends end the composition.
+    pub fn set_composing_region_utf16(&mut self, start_utf16: usize, end_utf16: usize) {
+        let (a, b) = (start_utf16.min(end_utf16), start_utf16.max(end_utf16));
         let (start, end) = (from16(&self.text, a), from16(&self.text, b));
         self.composing = (start < end).then_some(start..end);
     }
@@ -221,20 +237,21 @@ impl EditBuffer {
         self.composing = None;
     }
 
-    /// `deleteSurroundingText`: deletes `before16` units before the selection and composing
-    /// range, whichever starts first, and `after16` units after whichever ends last. The
-    /// selection and composing text themselves stay. An end inside a surrogate pair rounds down,
+    /// `deleteSurroundingText`: deletes `before_utf16` UTF-16 units before the selection and
+    /// composing range, whichever starts first, and `after_utf16` units after whichever ends last.
+    /// The selection and composing text themselves stay. An end inside a surrogate pair rounds down,
     /// so a pair is deleted whole before and kept whole after.
-    pub fn delete_surrounding(&mut self, before16: usize, after16: usize) {
+    pub fn delete_surrounding_utf16(&mut self, before_utf16: usize, after_utf16: usize) {
         let (lo, hi) = self.surrounding();
         let lo16 = byte_to16(&self.text, lo);
         let hi16 = byte_to16(&self.text, hi);
-        let start = from16(&self.text, lo16.saturating_sub(before16));
-        let end = from16(&self.text, hi16.saturating_add(after16));
+        let start = from16(&self.text, lo16.saturating_sub(before_utf16));
+        let end = from16(&self.text, hi16.saturating_add(after_utf16));
         self.delete_around(start..lo, hi..end);
     }
 
-    /// `deleteSurroundingTextInCodePoints`: [`Self::delete_surrounding`] counted in code points.
+    /// `deleteSurroundingTextInCodePoints`: [`Self::delete_surrounding_utf16`] counted in code
+    /// points.
     pub fn delete_surrounding_code_points(&mut self, before: usize, after: usize) {
         let (lo, hi) = self.surrounding();
         let start = match before {
@@ -487,7 +504,7 @@ impl EditBuffer {
     }
 
     /// The byte in [`Self::masked`] for a byte of the text; inside a grapheme rounds down.
-    pub fn to_masked(&self, byte: usize) -> usize {
+    pub fn masked_of_byte(&self, byte: usize) -> usize {
         if byte >= self.text.len() {
             return self.grapheme_count() * BULLET.len_utf8();
         }
@@ -499,16 +516,16 @@ impl EditBuffer {
         whole * BULLET.len_utf8()
     }
 
-    /// [`Self::to_masked`] of each of `bytes`, in any order, in one pass over the text: an
+    /// [`Self::masked_of_byte`] of each of `bytes`, in any order, in one pass over the text: an
     /// editor maps its selection, caret and composition together on every change.
     ///
     /// ```
     /// # use framebind_text::EditBuffer;
     /// let b = EditBuffer::new("ae\u{301}z");
     /// let bytes = [9, 2, 0, 4, 1, 5];
-    /// assert_eq!(b.to_masked_all(bytes), bytes.map(|i| b.to_masked(i)));
+    /// assert_eq!(b.masked_of_bytes(bytes), bytes.map(|i| b.masked_of_byte(i)));
     /// ```
-    pub fn to_masked_all<const N: usize>(&self, bytes: [usize; N]) -> [usize; N] {
+    pub fn masked_of_bytes<const N: usize>(&self, bytes: [usize; N]) -> [usize; N] {
         let mut order: [usize; N] = std::array::from_fn(|i| i);
         order.sort_unstable_by_key(|&i| bytes[i]);
         let mut ends = self
@@ -536,7 +553,7 @@ impl EditBuffer {
     /// # use framebind_text::EditBuffer;
     /// let mut b = EditBuffer::new_secret();
     /// b.insert("pa\r\nss\nword");
-    /// b.set_composing_region(4, 6); // "ss", in UTF-16 units
+    /// b.set_composing_region_utf16(4, 6); // "ss", in UTF-16 units
     /// b.collapse_line_breaks();
     /// assert_eq!(b.text(), "pa ss word");
     /// assert_eq!(b.selection(), 10..10, "the caret stays at the end");
@@ -585,7 +602,7 @@ impl EditBuffer {
     }
 
     /// The byte of the text for a byte in [`Self::masked`]; inside a bullet rounds down.
-    pub fn from_masked(&self, masked_byte: usize) -> usize {
+    pub fn byte_of_masked(&self, masked_byte: usize) -> usize {
         if masked_byte / BULLET.len_utf8() >= self.grapheme_count() {
             return self.text.len();
         }

@@ -194,9 +194,10 @@ impl Halves {
     }
 
     /// The host closed (after the bridge, which ended every pending call `HostGone`): later
-    /// replies and events are wiped and dropped, the wake hook goes, each pool drops its
-    /// queued calls and sets its running calls' flags, and the control thread gets each
-    /// running call's `cancel(id)`, then each half's `close()`, and ends once they ran.
+    /// replies and events are wiped and dropped, the wake hook goes, each pool sets the flags of
+    /// its running and its queued calls, and the control thread gets each running call's
+    /// `cancel(id)`, then each queued call for its half's `unrun(call)`, then each half's
+    /// `close()`, and ends once they ran.
     /// Waits for no thread. Idempotent.
     pub(crate) fn close(&self) {
         if self.link.closed.swap(true, Ordering::SeqCst) {
@@ -205,11 +206,17 @@ impl Halves {
         let hook = lock(&self.link.wake.hook).take();
         drop(hook);
         let mut last = Vec::new();
+        let mut unrun = Vec::new();
         for entry in &self.entries {
-            let half = entry.pool.half();
-            let owed = entry.pool.close();
-            last.extend(owed.into_iter().map(|id| Job::Cancel(Arc::clone(half), id)));
+            let pool = &entry.pool;
+            let closed = pool.close();
+            let cancels = closed.running.into_iter();
+            last.extend(cancels.map(|id| Job::Cancel(Arc::clone(pool.half()), id)));
+            let queued = closed.queued.into_iter();
+            unrun.extend(queued.map(|call| Job::Unrun(Box::new(pool.hand_over_unrun(call)))));
         }
+        // Before the first close: a slow one keeps no half from what its app asked for last.
+        last.extend(unrun);
         let closes = self
             .entries
             .iter()

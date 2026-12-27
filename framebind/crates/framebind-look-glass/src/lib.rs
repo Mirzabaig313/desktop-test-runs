@@ -31,6 +31,14 @@
 //! and the surface is a plain fill, and Increase Contrast also gives it a 1 dp border. In a window that
 //! is not the active one ([`Env::window_active`](framebind_core::Env::window_active)) the glass is
 //! macOS's own there: one blur under a tone, with no lens, no rim light and no shadow of its own.
+//! There, and behind a sheet or a panel that took the keyboard
+//! ([`Env::window_focused`](framebind_core::Env::window_focused)), where the glass stays as it is, its
+//! controls have no accent, an app's neither, as AppKit's: a filled and a danger button look like any
+//! other, selected rows and chips, switches, boxes, sliders, progress bars and a text selection are
+//! grey, a sidebar's icons are dimmer and no focus ring is drawn. The accent as text or as an icon
+//! stays. They change in one frame, with no animation. A control of the app's own that takes its
+//! colours from the theme follows with no code; one that sets no [`Visual::focus_ring`](framebind_core::Visual::focus_ring)
+//! keeps the core's black or white ring. Only the native Mac's host reports such a window.
 //!
 //! An app's accent goes through [`Look::with_accent`](framebind_widgets::Look::with_accent): it
 //! replaces `Primary` and `PrimaryFill`, and the focus ring, the pressed fill and a sidebar's
@@ -46,6 +54,7 @@
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 
 use framebind_widgets::Look;
 
@@ -57,4 +66,18 @@ mod tokens;
 mod tests;
 
 /// The Glass look.
+///
+/// ```
+/// use framebind_core::{Rgba, View};
+/// use framebind_look_glass::GLASS;
+/// use framebind_widgets::{Accent, button, set_look};
+///
+/// /// The app's root: Glass with the app's own accent, in the light and the dark theme.
+/// fn app() -> impl View {
+///     let accent = Accent::new(Rgba(0, 110, 90, 255), Rgba(80, 210, 180, 255));
+///     set_look(GLASS.with_accent(accent));
+///     button("Save")
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub const GLASS: Look = Look::new(tokens::glass_theme);

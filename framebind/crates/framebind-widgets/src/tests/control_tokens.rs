@@ -1,6 +1,6 @@
 //! The tokens of the switch, the grouped list, the tab bar, the chip, the top bar, the search
 //! field, the checkbox, the radio and the slider: the colour roles, the two type roles and the
-//! nine style structs, against the design's tables (9.6.1 to 9.6.9), and the values that existed
+//! nine style structs, against the design's tables, and the values that existed
 //! before them, which must not move. The numbers are the design's, written out here and not read
 //! back from the look; a value the design does not give is marked proposed.
 
@@ -16,7 +16,7 @@ use crate::{
 };
 
 fn soft(dark: bool, density: Density) -> crate::Theme {
-    SOFT.theme(LookInput::new(dark, density, false, false, false))
+    SOFT.theme(LookInput::new(dark, density))
 }
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba {
@@ -37,7 +37,7 @@ fn over(top: Rgba, base: Rgba) -> Rgba {
     )
 }
 
-/// The new roles of 9.6.5 and the mock-up, light then dark, Soft. Tile roles are `Fill` and
+/// The new roles, light then dark, Soft. Tile roles are `Fill` and
 /// `OnTile` is `Icon`.
 const NEW_ROLES: [(ColorRole, Rgba, Rgba); 19] = [
     // Accent on controls: indigo 600, and indigo 500 in dark (3.97:1 on the dark surface).
@@ -158,13 +158,13 @@ const SOFT_KNOB_SHADOW: ShadowStyle = ShadowStyle::new(1.0, 1.0, Rgba(9, 9, 11, 
 fn soft_control_tokens_match_the_design() {
     for dark in [false, true] {
         let touch = soft(dark, Density::Touch).controls;
-        // 9.6.9: switch 44 x 26 with a 22 dp knob at inset 2; the knob widens 4 dp when pressed.
+        // Switch 44 x 26 with a 22 dp knob at inset 2; the knob widens 4 dp when pressed.
         assert_eq!(
             touch.switch,
             SwitchStyle::new(44.0, 26.0, 22.0, 2.0, 4.0, SOFT_KNOB_SHADOW),
             "switch touch"
         );
-        // 9.6.9 and 9.6.2: rows 56 and 68, a 16 dp padding, a 32 dp tile, a 40 dp avatar, 24 dp
+        // Rows 56 and 68, a 16 dp padding, a 32 dp tile, a 40 dp avatar, 24 dp
         // above a section; the mock-up: a 12 dp gap and a 9 dp tile with a hairline.
         assert_eq!(
             touch.list,
@@ -173,7 +173,7 @@ fn soft_control_tokens_match_the_design() {
                 .with_tile(9.0, Some((1.0, ColorRole::Separator))),
             "list touch"
         );
-        // 9.6.6: the bottom bar is 80 dp, a 56 x 30 pill, a 22 dp icon, its label at 12 and 500.
+        // The bottom bar is 80 dp, a 56 x 30 pill, a 22 dp icon, its label at 12 and 500.
         assert_eq!(
             touch.tab_bar,
             TabBarStyle::new(80.0, 72.0, 56.0, 30.0, 22.0, 0.0, 0.0)
@@ -205,7 +205,7 @@ fn soft_control_tokens_match_the_design() {
                 .with_tile(6.0, Some((1.0, ColorRole::Separator))),
             "list compact"
         );
-        // A narrow `Compact` window shows the bottom bar (M4 a), at `Touch`'s sizes.
+        // A narrow `Compact` window shows the bottom bar, at `Touch`'s sizes.
         assert_eq!(compact.tab_bar, touch.tab_bar, "tab bar compact");
         assert_eq!(
             compact.chip,
@@ -340,14 +340,14 @@ fn slider_extras(s: &SliderStyle) -> (f32, f32, ColorRole, ColorRole, Option<Sha
 fn soft_choice_tokens_match_the_design() {
     for dark in [false, true] {
         let touch = soft(dark, Density::Touch).controls;
-        // 9.6.3 and 9.6.9: a 20 dp box of radius 6 in a 48 dp target; 9.6.6: a 1.5 dp border. The
+        // A 20 dp box of radius 6 in a 48 dp target; a 1.5 dp border. The
         // 2 dp between the box and its mark is proposed: the design gives none.
         assert_eq!(touch.checkbox, CheckboxStyle::new(20.0, 6.0, 1.5, 2.0));
         assert_eq!(touch.min_target, 48.0, "the target the box sits in");
-        // 9.6.9 and 9.6.6: a 20 dp ring of 1.5 dp. The 8 dp centre is proposed: the design says "a
+        // A 20 dp ring of 1.5 dp. The 8 dp centre is proposed: the design says "a
         // white centre" with no size.
         assert_eq!(touch.radio, RadioStyle::new(20.0, 1.5, 8.0));
-        // 9.6.5: the checkbox and radio border is zinc 500, Soft's `FieldBorder`.
+        // The checkbox and radio border is zinc 500, Soft's `FieldBorder`.
         let borders = (touch.checkbox.border_role, touch.radio.border_role);
         assert_eq!(borders, (ColorRole::FieldBorder, ColorRole::FieldBorder));
         // Proposed for the maintainer's eye (the design draws no slider): a 4 dp track, a 20 dp
@@ -374,11 +374,11 @@ fn soft_choice_tokens_match_the_design() {
         );
 
         let compact = soft(dark, Density::Compact).controls;
-        // 9.6.3 and 9.6.9: a 16 dp box of radius 4 in a 24 dp target, the same border and mark
+        // A 16 dp box of radius 4 in a 24 dp target, the same border and mark
         // inset (proposed).
         assert_eq!(compact.checkbox, CheckboxStyle::new(16.0, 4.0, 1.5, 2.0));
         assert_eq!(compact.min_target, 24.0, "the target the box sits in");
-        // 9.6.9: a 16 dp ring; the 6 dp centre is proposed.
+        // A 16 dp ring; the 6 dp centre is proposed.
         assert_eq!(compact.radio, RadioStyle::new(16.0, 1.5, 6.0));
         let borders = (compact.checkbox.border_role, compact.radio.border_role);
         assert_eq!(borders, (ColorRole::FieldBorder, ColorRole::FieldBorder));
@@ -491,7 +491,7 @@ fn choice_styles_set_every_field() {
 
 #[test]
 fn choice_marks_meet_three_to_one() {
-    // 9.6.5: the checkbox and radio border on Surface 4.83 and 3.67, the accent on controls on
+    // The checkbox and radio border on Surface 4.83 and 3.67, the accent on controls on
     // Surface 6.29 and 3.97; the white mark on the accent is a symbol, so 3:1 holds it too. The
     // slider's thumb and the track up to it are the accent on controls.
     for (dark, name) in [(false, "light"), (true, "dark")] {
@@ -528,7 +528,7 @@ fn triple(style: TypeStyle) -> (f32, f32, u16) {
 
 #[test]
 fn soft_display_and_number_match_the_design() {
-    // 9.6.1: Display 28 / 34 and Number 32 / 36 at `Touch`; both 22 / 28 at `Compact`; weight 600.
+    // Display 28 / 34 and Number 32 / 36 at `Touch`; both 22 / 28 at `Compact`; weight 600.
     for dark in [false, true] {
         let touch = soft(dark, Density::Touch).type_scale;
         assert_eq!(triple(touch.get(TypeRole::Display)), (28.0, 34.0, 600));
@@ -624,7 +624,7 @@ fn new_text_pairs_meet_aa_contrast() {
         let c = soft(dark, Density::Touch).colors;
         let ratio = contrast(c.on_chip_on, c.chip_on);
         assert!(ratio >= 4.5, "{name} chip label: {ratio:.2}");
-        // 9.6.5: accent text on its tint is 5.58:1 and 5.00:1.
+        // Accent text on its tint is 5.58:1 and 5.00:1.
         let tint = over(c.accent_tint, c.surface);
         let ratio = contrast(c.primary, tint);
         let want = if dark { 5.00 } else { 5.58 };
@@ -682,7 +682,7 @@ fn soft_tiles_are_neutral_whatever_the_role() {
 
 #[test]
 fn the_switch_knob_reads_on_every_track() {
-    // 9.6.5: the white knob on the off track is 4.83:1 in both themes, on the hovered one 7.73:1
+    // The white knob on the off track is 4.83:1 in both themes, on the hovered one 7.73:1
     // in light and 2.56:1 in dark. The dark hovered pair is the design's one exception: the
     // pointer state of a moment on `Compact`, where the knob keeps its own shadow.
     for (dark, name) in [(false, "light"), (true, "dark")] {
@@ -727,7 +727,7 @@ fn the_accent_drives_the_soft_control_roles() {
     for dark in [false, true] {
         let c = SOFT
             .with_accent(accent)
-            .theme(LookInput::new(dark, Density::Touch, false, false, false))
+            .theme(LookInput::new(dark, Density::Touch))
             .colors;
         let color = if dark { accent.dark } else { accent.light };
         let Rgba(r, g, b, _) = color;

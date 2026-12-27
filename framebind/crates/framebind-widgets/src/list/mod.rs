@@ -1,5 +1,5 @@
-//! The virtual list: a scroll view over `len` rows that builds only the rows near the viewport
-//! (spec §5: lists of 10 000 items scroll smoothly). The rows have one fixed height, or, in a
+//! The virtual list: a scroll view over `len` rows that builds only the rows near the viewport,
+//! so a list of 10 000 items scrolls smoothly. The rows have one fixed height, or, in a
 //! measured list, the height of their content.
 //!
 //! In a list of fixed rows the content is one box `len × row_height` tall, and each built row
@@ -99,6 +99,7 @@ pub(crate) struct Mount {
 pub(crate) type MountRows = Box<dyn FnOnce(&mut BuildCx, Mount)>;
 
 /// A virtual list: see [`virtual_list`].
+#[must_use]
 pub struct VirtualList {
     len: Rc<dyn Fn() -> usize>,
     row_height: f32,
@@ -146,6 +147,24 @@ pub struct VirtualList {
 /// - To accessibility services it is a list of `len()` items, built or not, that pages and
 ///   tells its scroll position as a scroll view does; each built row is an item with its
 ///   index. A page forward builds the rows it brings in.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::{list_row, virtual_list};
+///
+/// /// Ten thousand rows of 56 dp, of which only those on the screen exist.
+/// fn app() -> impl View {
+///     let notes = signal((1..=10_000).map(|n| format!("Note {n}")).collect::<Vec<_>>());
+///     virtual_list(
+///         move || notes.with(Vec::len),
+///         56.0,
+///         move |index| {
+///             list_row(move || notes.with(|n| n.get(index).cloned().unwrap_or_default()))
+///         },
+///     )
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn virtual_list<V: View + 'static>(
     len: impl Fn() -> usize + 'static,
     row_height: f32,

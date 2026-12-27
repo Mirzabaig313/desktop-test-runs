@@ -11,7 +11,7 @@ use crate::wire::ErrorCode;
 ///
 /// What the channel or the platform half answers maps to one variant each, as the variants'
 /// docs say; any other answer is `Unreadable`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PickError {
     /// The file is over `MAX_PICKED_FILE_BYTES`; nothing of it reaches the app.
@@ -40,12 +40,8 @@ pub enum PickError {
     /// the platform half can close it.
     Cancelled,
     /// No platform half answers: the app registered none, or the registered one found no picker
-    /// on its platform (`PluginError::Missing`, which the Android host answers at once for a
-    /// channel with no half).
-    ///
-    /// The Apple, Windows and Linux hosts queue a call on a channel with no half, and nothing
-    /// answers it: there a pick waits until its token is cancelled, so an app gives the pick a
-    /// token it cancels, for example on sign-out or when the app goes to the background.
+    /// on its platform (`PluginError::Missing`, which every host answers at once for a channel
+    /// with no half).
     Unavailable,
     /// The host went away with the pick pending or before it was sent (`PluginError::HostGone`).
     Closed,

@@ -2,6 +2,7 @@
 
 mod apple;
 mod bundle;
+mod desktop;
 mod included;
 mod layout;
 mod platforms;

@@ -2,10 +2,12 @@
 //!
 //! A Rust package goes to the app's views crate (`crates/<name>` of the workspace, where
 //! `app.rust.crate` is `<name>-android`) through `cargo add`, streamed, after the lock, the
-//! fetch and the version check `build` runs first. A plugin package (a folder with
-//! `framebind-plugin.properties`, its Rust half and its Kotlin half) goes there through
-//! `cargo add --path`, and `add` then writes the four files that name it: the marked blocks of
-//! `settings.gradle.kts` and of the app module's `build.gradle.kts`, the two plugin entries of
+//! fetch and the version check `build` runs first. A plugin's Apple or desktop half, a package
+//! whose name ends in `-apple` or `-desktop`, goes to the app's crate of that platform, and an app
+//! with no Android half takes any Rust package (`halves`). A plugin package (a folder with
+//! `framebind-plugin.properties`, its Rust half and its Kotlin half) goes to the views crate
+//! through `cargo add --path`, and `add` then writes the four files that name it: the marked blocks
+//! of `settings.gradle.kts` and of the app module's `build.gradle.kts`, the two plugin entries of
 //! `framebind-app.properties`, and `FramebindPlugins.kt`, the tool's own file.
 //!
 //! Every check comes before any tool runs or any file is written: the app, cargo, the views
@@ -20,6 +22,7 @@
 //! descriptor, the manifest or a Gradle file.
 
 mod descriptor;
+mod halves;
 mod markers;
 
 #[cfg(test)]
@@ -93,6 +96,9 @@ const KOTLIN_KEYWORDS: [&str; 28] = [
     "while",
 ];
 
+/// The name a failed `cargo add` gives the crate it was run for.
+const VIEWS_CRATE: &str = "views crate";
+
 const RUST_CRATE_KEY: &str = "app.rust.crate";
 const ANDROID_SUFFIX: &str = "-android";
 const SETTINGS_FILE: &str = "settings.gradle.kts";
@@ -133,6 +139,29 @@ fn add(
     let current = system
         .current_dir()
         .map_err(|_| Failure::setup("the current folder cannot be read"))?;
+    if let AddOptions::Crate {
+        name,
+        cargo_arguments,
+    } = options
+        && let Some(platform) = halves::Platform::of(name)
+    {
+        return print(&halves::add(
+            system,
+            verbose,
+            platform,
+            name,
+            cargo_arguments,
+        )?);
+    }
+    if let AddOptions::Crate {
+        name,
+        cargo_arguments,
+    } = options
+        && let Some(added) =
+            halves::add_with_no_android_half(system, verbose, name, cargo_arguments)?
+    {
+        return print(&added);
+    }
     let app = find_app(system)?;
     let cargo = require_cargo(system)?;
     let manifest = project::manifest(system, &app)?;
@@ -145,15 +174,16 @@ fn add(
             ready_workspace(system, verbose, &app, &cargo)?;
             let mut arguments = vec![OsString::from(name)];
             arguments.extend(cargo_arguments.iter().map(OsString::from));
-            cargo_add(system, verbose, &cargo, &views, arguments)?;
-            print(PLUGIN_HINT)
+            cargo_add(system, verbose, &cargo, (&views, VIEWS_CRATE), arguments)?;
+            let further = halves::further_halves(system, name)?;
+            print(&format!("{PLUGIN_HINT}{further}"))
         }
         AddOptions::Plugin { folder } => {
             let plugin = tidy(&current.join(folder));
             let plan = plan_plugin(system, &app, &manifest, &plugin)?;
             ready_workspace(system, verbose, &app, &cargo)?;
             let arguments = vec![OsString::from("--path"), plan.rust.into_os_string()];
-            cargo_add(system, verbose, &cargo, &views, arguments)?;
+            cargo_add(system, verbose, &cargo, (&views, VIEWS_CRATE), arguments)?;
             write_files(system, &plan.files)?;
             print(PLUGIN_ADDED)?;
             print(PERMISSIONS_NOTE)
@@ -429,16 +459,16 @@ fn manifest_entries(
     })
 }
 
-/// `cargo add <arguments>` in the views crate, streamed; a failure is exit 1, cargo's own
-/// error being on the terminal.
+/// `cargo add <arguments>` in the folder of one of the app's crates, given with the crate's name in
+/// a message, streamed; a failure is exit 1, cargo's own error being on the terminal.
 fn cargo_add(
     system: &dyn System,
     verbose: bool,
     cargo: &Path,
-    views: &Path,
+    (folder, what): (&Path, &str),
     arguments: Vec<OsString>,
 ) -> Result<(), Failure> {
-    let invocation = rust_probe(system, cargo, views).arg("add").args(arguments);
+    let invocation = rust_probe(system, cargo, folder).arg("add").args(arguments);
     announce(&invocation, verbose);
     let status = system
         .stream(&invocation)
@@ -446,9 +476,9 @@ fn cargo_add(
     if status.succeeded() {
         return Ok(());
     }
-    Err(Failure::step_failed(
-        "cargo add failed in the app's views crate; its error is above",
-    ))
+    Err(Failure::step_failed(format!(
+        "cargo add failed in the app's {what}; its error is above"
+    )))
 }
 
 /// Replaces each planned file in order; the first that fails stops the run (exit 1) and is left

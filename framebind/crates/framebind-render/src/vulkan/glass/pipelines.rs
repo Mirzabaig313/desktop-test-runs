@@ -19,12 +19,14 @@ use crate::backend::RenderError;
 use crate::draw_plan::glass::BlurParams;
 use crate::glass::{DEEPEST_LEVEL, Pass};
 use crate::pipelines::{
-    COLOR_GLYPH_LAYOUT, GLASS_LAYOUT, GLYPH_LAYOUT, InstanceLayout, LINE_LAYOUT,
+    COLOR_GLYPH_LAYOUT, GLASS_LAYOUT, GLYPH_LAYOUT, InstanceLayout, LINE_LAYOUT, PICTURE_LAYOUT,
     PUSH_CONSTANT_BYTES, QUAD_LAYOUT, SHADOW_LAYOUT,
 };
 use crate::scene::Kind;
-use crate::shaders::ShaderModuleWords;
-use crate::shaders::glass::{BACKDROP, BLUR_DOWN, BLUR_SHRINK, BLUR_UP, GLASS, GLASS_DEPTH};
+use crate::shaders::glass::{
+    BACKDROP, BLUR_DOWN, BLUR_SHRINK, BLUR_UP, GLASS, GLASS_DEPTH, picture_backdrop,
+};
+use crate::shaders::{PictureForm, ShaderModuleWords};
 
 /// The stages the push blocks of the blur and of the backdrop variants are declared for: a variant's
 /// fragment stage reads the map to the surface too.
@@ -32,8 +34,8 @@ pub(super) const BOTH_STAGES: vk::ShaderStageFlags = vk::ShaderStageFlags::from_
     vk::ShaderStageFlags::VERTEX.as_raw() | vk::ShaderStageFlags::FRAGMENT.as_raw(),
 );
 
-/// Each kind's backdrop variant, in the order of [`BACKDROP`]: its instance layout, and whether it samples
-/// an atlas.
+/// Each kind's backdrop variant but the picture's, in the order of [`BACKDROP`]: its instance layout, and
+/// whether it samples an atlas.
 pub(super) const BACKDROP_KINDS: [(Kind, &InstanceLayout, bool); BACKDROP.len()] = [
     (Kind::Shadow, &SHADOW_LAYOUT, false),
     (Kind::Quad, &QUAD_LAYOUT, false),
@@ -87,13 +89,16 @@ pub(super) fn sampler_info() -> vk::SamplerCreateInfo<'static> {
         .max_lod(f32::from(DEEPEST_LEVEL - 1))
 }
 
-/// The passes of the frame that a glass surface is drawn in, and the set layout of the glyph atlases.
+/// The passes of the frame that a glass surface is drawn in, the set layout of the glyph atlases and of the
+/// picture slots, and how those hold their colours.
 #[derive(Clone, Copy)]
 pub(in crate::vulkan) struct MainPass {
     pub(in crate::vulkan) colour_only: vk::RenderPass,
     /// Null on a device that draws without depth.
     pub(in crate::vulkan) depth: vk::RenderPass,
     pub(in crate::vulkan) atlas_set_layout: vk::DescriptorSetLayout,
+    /// The colour form of the picture slots' textures.
+    pub(in crate::vulkan) pictures: PictureForm,
 }
 
 /// The pipelines of the pass. The handles are null until [`GlassPipelines::new`] makes them.
@@ -107,13 +112,14 @@ pub(super) struct GlassPipelines {
     surface_layout: vk::PipelineLayout,
     /// No set, and the push block for both stages.
     plain_layout: vk::PipelineLayout,
-    /// An atlas's set, and the push block for both stages.
+    /// The set of an atlas or a picture slot, and the push block for both stages.
     glyph_layout: vk::PipelineLayout,
     surface: vk::Pipeline,
     /// In pass B; null on a device that draws without depth.
     surface_depth: vk::Pipeline,
     /// In [`BACKDROP_KINDS`]' order.
     backdrop: [vk::Pipeline; BACKDROP.len()],
+    picture_backdrop: vk::Pipeline,
     shrink: vk::Pipeline,
     down: vk::Pipeline,
     up: vk::Pipeline,
@@ -218,6 +224,14 @@ impl GlassPipelines {
                 self.backdrop[i] =
                     create_pipeline(d, passes.page(), layout, BACKDROP[i], instances, blended)?;
             }
+            self.picture_backdrop = create_pipeline(
+                d,
+                passes.page(),
+                self.glyph_layout,
+                picture_backdrop(main.pictures),
+                &PICTURE_LAYOUT,
+                blended,
+            )?;
             let surface = |pass, words, state| {
                 create_pipeline(d, pass, self.surface_layout, words, &GLASS_LAYOUT, state)
             };
@@ -243,10 +257,11 @@ impl GlassPipelines {
         self.surface_layout
     }
 
-    /// The pipeline that draws `kind` into a backdrop, and its layout: glass as its fallback quad. `None`
-    /// for a picture, which the glass plan leaves out of every backdrop.
+    /// The pipeline that draws `kind` into a backdrop, and its layout: glass as its fallback quad. Every kind
+    /// has one.
     pub(super) fn backdrop(&self, kind: Kind) -> Option<(vk::Pipeline, vk::PipelineLayout)> {
         let kind = match kind {
+            Kind::Picture => return Some((self.picture_backdrop, self.glyph_layout)),
             Kind::Glass => Kind::Quad,
             kind => kind,
         };
@@ -282,10 +297,15 @@ impl GlassPipelines {
         let old = std::mem::take(self);
         // SAFETY: the caller's duty; reverse creation order, and null handles are ignored.
         unsafe {
-            for pipeline in [old.surface, old.surface_depth, old.shrink, old.down, old.up]
-                .into_iter()
-                .chain(old.backdrop)
-            {
+            let single = [
+                old.surface,
+                old.surface_depth,
+                old.shrink,
+                old.down,
+                old.up,
+                old.picture_backdrop,
+            ];
+            for pipeline in single.into_iter().chain(old.backdrop) {
                 d.destroy_pipeline(pipeline, None);
             }
             for layout in [

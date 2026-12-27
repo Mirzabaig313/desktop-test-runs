@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use super::{failure, machine, make_app, options};
+use crate::arguments::CreateOptions;
 use crate::create::names::{
     apple_id, check_bundle_id, check_id, check_label, crate_name, default_id, is_example_id,
 };
@@ -83,6 +84,41 @@ fn the_windows_device_names_are_refused() {
         );
     }
     for name in ["console", "com10", "lpt", "nul-app"] {
+        assert!(crate_of(name).is_ok(), "{name}");
+    }
+}
+
+/// Cargo refuses a binary target of these names (`is_conflicting_artifact_name` in its
+/// `src/util/restricted_names.rs`), and the desktop program is named after the app.
+#[test]
+fn cargos_build_folders_are_refused_everywhere() {
+    for name in ["build", "deps", "examples", "incremental"] {
+        for list in [
+            "android",
+            "ios,mac",
+            "linux",
+            "android,ios,mac,linux,windows",
+        ] {
+            let fake = machine(Os::Linux, 0);
+            let given = CreateOptions {
+                platforms: Some(list.to_owned()),
+                ..options(name, true)
+            };
+            let stopped = failure(make_app(&given, false, &fake));
+            assert_eq!(stopped.outcome(), Outcome::BadArguments, "{name} {list}");
+            assert_eq!(
+                stopped.message(),
+                Some(
+                    "the app's crate name is one cargo keeps for its build output (build, deps, \
+                     examples, incremental), and it builds no program of that name; pick another \
+                     folder name, such as my-app"
+                ),
+                "{name} {list}"
+            );
+            assert_eq!(fake.file_paths().len(), 1, "{name} {list}: cargo only");
+        }
+    }
+    for name in ["builder", "deps-app", "example", "target", "release"] {
         assert!(crate_of(name).is_ok(), "{name}");
     }
 }

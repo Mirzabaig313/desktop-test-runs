@@ -97,13 +97,17 @@ final class HostSession {
     /// A check run that has not ended after this long exits 1 (the script's own limit is longer).
     private static let checkTimeoutSeconds = 10.0
     private static let longestLocaleBytes = 64
-    /// The time between two lab lines, and between two flings of a run that makes them: the pace
-    /// of `scripts/compare.sh`'s flings on Android.
-    private static let labPeriodSeconds = 4.0
+    #if FRAMEBIND_LAB
+        /// The time between two lab lines, and between two flings of a run that makes them: the pace
+        /// of `scripts/compare.sh`'s flings on Android.
+        private static let labPeriodSeconds = 4.0
+    #endif
 
     private var handle: framebind_host_t = 0
     private var checkTimer: Timer?
-    private var labTimer: Timer?
+    #if FRAMEBIND_LAB
+        private var labTimer: Timer?
+    #endif
     /// The view given to `attachAccessibility`, as the address Rust hands back for "the view
     /// itself". It is compared, never read.
     private var accessibilityView: UnsafeMutableRawPointer?
@@ -195,16 +199,18 @@ final class HostSession {
                 kind: font.kind)
         }
         return locale.withUnsafeBufferPointer { localeBytes in
-            guard let lab = LabArgument.value else {
-                return framebind_host_create(
-                    &entries, entries.count, localeBytes.baseAddress, localeBytes.count,
-                    HostLog.callback)
-            }
-            return lab.withUnsafeBufferPointer { labBytes in
-                framebind_host_create_lab(
-                    &entries, entries.count, localeBytes.baseAddress, localeBytes.count,
-                    labBytes.baseAddress, labBytes.count, HostLog.callback)
-            }
+            #if FRAMEBIND_LAB
+                if let lab = LabArgument.value {
+                    return lab.withUnsafeBufferPointer { labBytes in
+                        framebind_host_create_lab(
+                            &entries, entries.count, localeBytes.baseAddress, localeBytes.count,
+                            labBytes.baseAddress, labBytes.count, HostLog.callback)
+                    }
+                }
+            #endif
+            return framebind_host_create(
+                &entries, entries.count, localeBytes.baseAddress, localeBytes.count,
+                HostLog.callback)
         }
     }
 
@@ -244,6 +250,14 @@ final class HostSession {
     @discardableResult
     func setWindowActive(_ active: Bool) -> Bool {
         framebind_host_set_window_active(handle, active)
+    }
+
+    /// Whether the window has the keyboard (`framebind_host_set_window_focused`). The host starts
+    /// with true, and only the native Mac sends it. True when it changed, and the app then wants a
+    /// frame.
+    @discardableResult
+    func setWindowFocused(_ focused: Bool) -> Bool {
+        framebind_host_set_window_focused(handle, focused)
     }
 
     /// Whether a two-finger horizontal swipe may go back (`framebind_host_trackpad_back`). The host
@@ -542,8 +556,10 @@ final class HostSession {
     func destroy() {
         checkTimer?.invalidate()
         checkTimer = nil
-        labTimer?.invalidate()
-        labTimer = nil
+        #if FRAMEBIND_LAB
+            labTimer?.invalidate()
+            labTimer = nil
+        #endif
         onWake = nil
         Self.live[handle] = nil
         accessibilityView = nil
@@ -553,28 +569,30 @@ final class HostSession {
 
     // MARK: the lab run
 
-    /// Starts the lab timer of a process launched with `--lab`: each tick asks Rust for the lab
-    /// line and the next fling (`framebind_host_lab_tick`), and a wanted frame goes the way a
-    /// wake's does. The first answer of a host with no lab run (the app takes no lab start, or the
-    /// value was refused) ends the timer. A process without the argument starts none.
-    func startLabTimer() {
-        guard LabArgument.value != nil, labTimer == nil else { return }
-        let timer = Timer(timeInterval: Self.labPeriodSeconds, repeats: true) { [weak self] timer in
-            guard let self else {
-                timer.invalidate()
-                return
+    #if FRAMEBIND_LAB
+        /// Starts the lab timer of a process launched with `--lab`: each tick asks Rust for the lab
+        /// line and the next fling (`framebind_host_lab_tick`), and a wanted frame goes the way a
+        /// wake's does. The first answer of a host with no lab run (the app takes no lab start, or the
+        /// value was refused) ends the timer. A process without the argument starts none.
+        func startLabTimer() {
+            guard LabArgument.value != nil, labTimer == nil else { return }
+            let timer = Timer(timeInterval: Self.labPeriodSeconds, repeats: true) { [weak self] timer in
+                guard let self else {
+                    timer.invalidate()
+                    return
+                }
+                let now = Int64(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
+                switch framebind_host_lab_tick(handle, now) {
+                case Int32(FRAMEBIND_LAB_OFF): timer.invalidate()
+                case Int32(FRAMEBIND_LAB_FRAME): onWake?(true)
+                default: break
+                }
             }
-            let now = Int64(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
-            switch framebind_host_lab_tick(handle, now) {
-            case Int32(FRAMEBIND_LAB_OFF): timer.invalidate()
-            case Int32(FRAMEBIND_LAB_FRAME): onWake?(true)
-            default: break
-            }
+            // `.common`, so the lines keep their pace while a window is resized or a page dragged.
+            RunLoop.main.add(timer, forMode: .common)
+            labTimer = timer
         }
-        // `.common`, so the lines keep their pace while a window is resized or a page dragged.
-        RunLoop.main.add(timer, forMode: .common)
-        labTimer = timer
-    }
+    #endif
 
     // MARK: the check run
 

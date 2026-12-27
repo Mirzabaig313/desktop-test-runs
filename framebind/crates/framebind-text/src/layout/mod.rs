@@ -38,7 +38,7 @@ pub(crate) const MAX_GREY_ATLAS_PX: u32 = 2048;
 /// The side the color atlas starts at: 512 px, 1 MiB of RGBA.
 const COLOR_ATLAS_INITIAL_PX: u32 = 512;
 /// The side it grows to at most: 1024 px, 4 MiB, the same bytes as the grey atlas at its
-/// largest (spec §4.3).
+/// largest.
 pub(crate) const MAX_COLOR_ATLAS_PX: u32 = 1024;
 
 /// What a new glyph costs besides its pixels and its outline, in the units of

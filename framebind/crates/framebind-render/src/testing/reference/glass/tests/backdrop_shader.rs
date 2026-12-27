@@ -3,6 +3,7 @@
 
 use crate::clip::PixelRect;
 use crate::geometry::Size;
+use crate::picture_plan::PictureStamps;
 use crate::test_support::{COMMON_WGSL, LINE_WGSL, normalise, wgsl_function};
 use crate::testing::reference::shaders::SurfacePx;
 
@@ -17,12 +18,22 @@ fn main_pass_shader(name: &str) -> &'static str {
         "shadow_position" => include_str!("../../../../../shaders/shadow_position.wgsl"),
         "quad_position" => include_str!("../../../../../shaders/quad_position.wgsl"),
         "line" => LINE_WGSL,
+        "picture_position" => include_str!("../../../../../shaders/picture_position.wgsl"),
         "glyph_position" => include_str!("../../../../../shaders/glyph_position.wgsl"),
         "color_glyph_position" => {
             include_str!("../../../../../shaders/color_glyph_position.wgsl")
         }
         other => panic!("no shader {other}"),
     }
+}
+
+/// The main-pass shader of each backdrop variant, the picture's once for its two colour forms, which share
+/// the file.
+fn drawn_shaders() -> impl Iterator<Item = &'static str> {
+    let [unorm, srgb] = backdrop::BACKDROP_PICTURES.map(|(_, shader)| shader);
+    assert_eq!(srgb, format!("{unorm}_srgb"));
+    let others = backdrop::BACKDROP_VARIANTS.map(|(_, base)| base);
+    others.into_iter().chain([unorm])
 }
 
 #[test]
@@ -32,8 +43,8 @@ fn surface_px_is_identity_in_main_pass() {
         "fn surface_px(position: vec2<f32>) -> vec2<f32> { return position; }"
     );
     // Every shader that computes from the position reads it there and nowhere else.
-    let shaders = backdrop::BACKDROP_VARIANTS.map(|(_, base)| (base, main_pass_shader(base)));
-    for (name, source) in shaders.into_iter().chain([("glass", GLASS_WGSL)]) {
+    let shaders = drawn_shaders().map(|base| (base, main_pass_shader(base)));
+    for (name, source) in shaders.chain([("glass", GLASS_WGSL)]) {
         let fragment = wgsl_function(source, "fs_main");
         assert_eq!(fragment.matches("in.position").count(), 1, "{name}");
         assert_eq!(
@@ -54,7 +65,7 @@ fn surface_px_is_identity_in_main_pass() {
 
 #[test]
 fn backdrop_prelude_maps_the_page() {
-    for (_, base) in backdrop::BACKDROP_VARIANTS {
+    for base in drawn_shaders() {
         let source = backdrop::backdrop_source(COMMON_WGSL, main_pass_shader(base));
         assert_eq!(
             wgsl_function(&source, "surface_px"),
@@ -157,7 +168,11 @@ fn the_plan_places_page_and_region() {
         atlas_uploaded: false,
     };
     let mut plan = GlassPlan::new();
-    plan.make(&scene, facts, &mut BackdropKeys::new());
+    plan.make(
+        (&scene, &PictureStamps::ALL),
+        facts,
+        &mut BackdropKeys::new(),
+    );
     assert_eq!(plan.surfaces().len(), 2);
     for (i, placed) in plan.surfaces().iter().enumerate() {
         let strip = plan.strip(i as u16, 0).expect("the page in one piece");

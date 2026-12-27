@@ -29,6 +29,7 @@ use crate::glass_scenes::{
     every_kind_under_glass, light_page, plain, two_places, upper_bars, wide_page,
 };
 use crate::instances::QuadInstance;
+use crate::picture_plan::PictureStamps;
 use crate::scene::{Glass, Scene};
 use crate::test_support::{glass_at, glass_page, rect};
 use crate::testing::reference::{Image, ReferenceAtlases, render, render_glass};
@@ -704,7 +705,8 @@ fn a_failed_frame_trusts_no_target() {
         let mut pass = GlassPass::new(MTLPixelFormat::RGBA8Unorm_sRGB);
         let frame = |pass: &mut GlassPass| {
             let mut log = WarningLog::default();
-            pass.begin(&gpu.device, &scene, facts, Instant::now(), &mut log)
+            let of = (&scene, || PictureStamps::NONE);
+            pass.begin(&gpu.device, of, facts, Instant::now(), &mut log)
                 .expect("the frame is planned");
             pass.has_backdrops()
         };

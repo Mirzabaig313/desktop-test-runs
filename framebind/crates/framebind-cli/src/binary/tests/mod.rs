@@ -1,14 +1,16 @@
 //! The readers' shared parts: the slice source, the piece and name rules, and the helpers both
 //! formats' tests use (a source that records its reads, the overwrite runs, the field writers).
 
-mod elf;
-mod pe;
+pub(crate) mod elf;
+pub(crate) mod pe;
 
 use std::cell::Cell;
 use std::io;
+use std::path::Path;
 
-use super::{BinaryError, ByteSource, MAX_NAME_BYTES, MAX_PIECE_BYTES, name_at, piece};
-use crate::system::MAX_READ_BYTES;
+use super::{BinaryError, BinaryFile, ByteSource, MAX_NAME_BYTES, MAX_PIECE_BYTES, name_at, piece};
+use crate::system::fake::FakeSystem;
+use crate::system::{MAX_READ_BYTES, Os};
 
 /// A source over `bytes` that keeps the longest read asked of it.
 pub(super) struct Recording<'a> {
@@ -224,5 +226,24 @@ fn every_sentence_is_fixed_ascii() {
     assert_eq!(
         BinaryError::Read(io::ErrorKind::PermissionDenied).to_string(),
         "the binary could not be read"
+    );
+}
+
+#[test]
+fn a_built_file_is_read_through_the_port() {
+    let path = Path::new("/out/app");
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.file(path, b"0123456789");
+    let file = BinaryFile::open(&fake, path).expect("opened");
+    assert_eq!(file.size(), 10);
+    assert_eq!(piece(&file, 7, 3, "part").expect("read"), b"789");
+    assert_eq!(
+        piece(&file, 8, 3, "part"),
+        Err(BinaryError::PastEnd { field: "part" })
+    );
+    let missing = BinaryFile::open(&fake, Path::new("/out/none"));
+    assert_eq!(
+        missing.err(),
+        Some(BinaryError::Read(io::ErrorKind::NotFound))
     );
 }

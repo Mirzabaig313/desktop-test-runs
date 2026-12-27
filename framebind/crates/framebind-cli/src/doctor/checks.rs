@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Check, Install, Level, Report, Row, apple, hints};
+use super::{Check, Install, Level, Report, Row, apple, hints, linux, windows};
 use crate::device::{self, State};
 use crate::exit::Failure;
 use crate::pins::{
@@ -19,10 +19,11 @@ use crate::pins::{
     JDK_MAJOR, MIN_SDK, NDK_VERSION, PLATFORM_LEVEL, RUST_VERSION, apple_targets,
 };
 use crate::project::apple::AppleSettings;
+use crate::project::desktop::DesktopSettings;
 use crate::project::platforms::Platforms;
 use crate::project::version::{self, PluginVersion, is_version};
 use crate::project::{self, App, Sdk, SdkSource, properties};
-use crate::system::{Captured, Invocation, Os, System, announce};
+use crate::system::{Captured, ErrorTo, Invocation, Os, System, announce};
 use crate::tools;
 
 /// How long `curl` may take for one registry: its `--max-time`, which takes seconds.
@@ -42,6 +43,10 @@ const KEYS_READABLE: &str = "app.android.id, app.android.project, app.android.mo
 /// What the Apple settings row says when the file reads: every value is checked as it is read.
 const APPLE_KEYS_READABLE: &str = "apple.platforms, apple.id, apple.name, apple.team and \
                                    apple.crate are readable";
+
+/// What the desktop settings row says when the file reads, as the Apple settings row does.
+const DESKTOP_KEYS_READABLE: &str = "desktop.platforms, desktop.crate, desktop.title and \
+                                     desktop.id are readable";
 
 /// The machine as the checks see it: the port, the folders tools run in, and the Rust tools
 /// every Rust row shares.
@@ -83,6 +88,16 @@ impl Machine<'_> {
         self.platforms.is_none_or(Platforms::apple)
     }
 
+    /// Whether the app builds for Linux (outside an app: yes).
+    pub(super) fn linux(&self) -> bool {
+        self.platforms.is_none_or(|platforms| platforms.linux)
+    }
+
+    /// Whether the app builds for Windows (outside an app: yes).
+    pub(super) fn windows(&self) -> bool {
+        self.platforms.is_none_or(|platforms| platforms.windows)
+    }
+
     /// The Apple Rust targets the app needs: all three outside an app, else those of its
     /// platforms.
     pub(super) fn apple_targets(&self) -> Vec<&'static str> {
@@ -119,6 +134,21 @@ impl Machine<'_> {
     pub(super) fn tool(&self, program: &Path, arguments: &[&str]) -> Option<Captured> {
         let invocation = Invocation::new(program, &self.folder).args(arguments.iter().copied());
         self.capture(&invocation)
+    }
+
+    /// Runs a tool as [`Self::tool`] does and hands each line of its standard output to `each`, so
+    /// a list of any length is read whole; false when it cannot start or fails.
+    pub(super) fn each_line(
+        &self,
+        program: &Path,
+        arguments: &[&str],
+        each: &mut dyn FnMut(&str),
+    ) -> bool {
+        let invocation = Invocation::new(program, &self.folder).args(arguments.iter().copied());
+        announce(&invocation, self.verbose);
+        self.system
+            .run_lines(&invocation, ErrorTo::Kept, each)
+            .is_ok_and(|captured| captured.status.succeeded())
     }
 
     fn capture(&self, invocation: &Invocation) -> Option<Captured> {
@@ -166,33 +196,58 @@ impl AppleState {
     /// fails and the Apple rows still run.
     fn platforms(&self) -> Platforms {
         match self {
-            Self::Missing => Platforms {
-                android: false,
-                ios: false,
-                mac: false,
-            },
+            Self::Missing => Platforms::NONE,
             Self::Settings(settings) => settings.platforms,
             Self::Broken(_) => Platforms {
-                android: false,
                 ios: true,
                 mac: true,
+                ..Platforms::NONE
+            },
+        }
+    }
+}
+
+/// The app's desktop settings, `framebind-desktop.properties`.
+enum DesktopState {
+    /// The app has no such file: no desktop half.
+    Missing,
+    Settings(DesktopSettings),
+    Broken(Failure),
+}
+
+impl DesktopState {
+    /// The desktop platforms the file names; both when it cannot be read, as
+    /// [`AppleState::platforms`] answers.
+    fn platforms(&self) -> Platforms {
+        match self {
+            Self::Missing => Platforms::NONE,
+            Self::Settings(settings) => settings.platforms,
+            Self::Broken(_) => Platforms {
+                linux: true,
+                windows: true,
+                ..Platforms::NONE
             },
         }
     }
 }
 
 /// The platforms an app builds for, from the files it holds: android with
-/// `framebind-app.properties`, the rest from the Apple settings; none outside an app.
+/// `framebind-app.properties`, the rest from the Apple and the desktop settings; none outside an
+/// app.
 fn layout_platforms(
     system: &dyn System,
     located: Option<&Path>,
     apple: &AppleState,
+    desktop: &DesktopState,
 ) -> Option<Platforms> {
     let folder = located?;
-    let apple = apple.platforms();
+    let (apple, desktop) = (apple.platforms(), desktop.platforms());
     Some(Platforms {
         android: system.is_file(&folder.join(project::MANIFEST_FILE)),
-        ..apple
+        ios: apple.ios,
+        mac: apple.mac,
+        linux: desktop.linux,
+        windows: desktop.windows,
     })
 }
 
@@ -202,6 +257,7 @@ pub(super) fn report(system: &dyn System, verbose: bool, offline: bool) -> Resul
     let located = project::locate(system)?;
     let app = app_state(system, located.as_deref())?;
     let apple = apple_state(system, located.as_deref());
+    let desktop = desktop_state(system, located.as_deref());
     let folder = system
         .current_dir()
         .map_err(|_| Failure::setup("the current folder cannot be read"))?;
@@ -217,7 +273,7 @@ pub(super) fn report(system: &dyn System, verbose: bool, offline: bool) -> Resul
         rust_folder,
         rustup: tools::rustup(system, cargo.as_deref()),
         cargo,
-        platforms: layout_platforms(system, located.as_deref(), &apple),
+        platforms: layout_platforms(system, located.as_deref(), &apple, &desktop),
     };
     let rust = rust_rows(&machine, &app);
     let mut rows = rust.rows;
@@ -232,9 +288,19 @@ pub(super) fn report(system: &dyn System, verbose: bool, offline: bool) -> Resul
         &rust.channel,
         &rust.installed_targets,
     ));
+    rows.extend(linux::rows(&machine, || {
+        toolchain_host(&machine, &rust.channel, rust.toolchain_ok)
+    }));
+    rows.extend(windows::rows(
+        &machine,
+        &rust.channel,
+        &rust.installed_targets,
+        || toolchain_host(&machine, &rust.channel, rust.toolchain_ok),
+    ));
     rows.extend(registry_rows(&machine, offline));
     rows.extend(app_rows(&machine, &app, rust.toolchain_ok));
     rows.extend(apple_settings_row(&apple));
+    rows.extend(desktop_settings_row(&desktop));
     Ok(Report { rows })
 }
 
@@ -261,6 +327,33 @@ fn apple_settings_row(apple: &AppleState) -> Option<Row> {
                 .message()
                 .unwrap_or("framebind-apple.properties cannot be read"),
             hints::apple_settings(),
+        )),
+    }
+}
+
+/// The app's desktop settings, read where the app's files are.
+fn desktop_state(system: &dyn System, located: Option<&Path>) -> DesktopState {
+    let Some(folder) = located else {
+        return DesktopState::Missing;
+    };
+    match project::desktop::read_desktop(system, folder) {
+        Ok(Some(settings)) => DesktopState::Settings(settings),
+        Ok(None) => DesktopState::Missing,
+        Err(failure) => DesktopState::Broken(failure),
+    }
+}
+
+/// The desktop settings row, for an app that has the file.
+fn desktop_settings_row(desktop: &DesktopState) -> Option<Row> {
+    match desktop {
+        DesktopState::Missing => None,
+        DesktopState::Settings(_) => Some(Row::ok(Check::DesktopSettings, DESKTOP_KEYS_READABLE)),
+        DesktopState::Broken(failure) => Some(Row::fail(
+            Check::DesktopSettings,
+            failure
+                .message()
+                .unwrap_or("framebind-desktop.properties cannot be read"),
+            hints::desktop_settings(),
         )),
     }
 }
@@ -363,7 +456,7 @@ impl Channel {
     /// Whether this is the tool's pin, by name, wherever it was read: `--fix` installs the pin
     /// alone, passing the tool's own constant, so a channel read from a file never reaches
     /// rustup's arguments.
-    fn is_pin(&self) -> bool {
+    pub(super) fn is_pin(&self) -> bool {
         self.name == RUST_VERSION
     }
 }
@@ -416,7 +509,7 @@ fn channel_in(line: &str) -> Option<&str> {
 }
 
 /// Whether a line of `rustup toolchain list` names `channel`'s toolchain: its first word is
-/// the channel, or the channel and a host triple (`1.100.1-aarch64-apple-darwin`). A word whose
+/// the channel, or the channel and a host triple (`1.101.0-aarch64-apple-darwin`). A word whose
 /// rest starts with a digit is another toolchain (`nightly-2026-11-15-...` is not `nightly`).
 fn names_toolchain(line: &str, channel: &str) -> bool {
     let Some(name) = line.split_whitespace().next() else {
@@ -535,8 +628,29 @@ fn installed_targets(
         .ok_or("not checked: rustup target list failed")
 }
 
-/// The row of the Rust targets `wanted` (Android's or Apple's) of the toolchain checked, read
-/// from `installed`.
+/// The triple a toolchain is itself built for, or the sentence of the warning that says why it was
+/// not read.
+pub(super) type Host = Result<String, &'static str>;
+
+/// The `host:` line of `rustc -vV` on the toolchain checked (`RUSTUP_TOOLCHAIN`, as the cargo-ndk
+/// row's probe). A desktop app is built for this triple.
+fn toolchain_host(machine: &Machine<'_>, channel: &Channel, toolchain_ok: bool) -> Host {
+    if !toolchain_ok {
+        return Err("not checked: needs the Rust toolchain");
+    }
+    let rustc = tools::rustc(machine.system, machine.cargo.as_deref())
+        .ok_or("not checked: rustc not found")?;
+    let invocation = machine
+        .rust_invocation(&rustc, &["-vV"])
+        .set("RUSTUP_TOOLCHAIN", &channel.name);
+    machine
+        .capture(&invocation)
+        .and_then(|captured| tools::host_triple(&captured))
+        .ok_or("not checked: rustc -vV named no host")
+}
+
+/// The row of the Rust targets `wanted` (Android's, Apple's or the MSVC one) of the toolchain
+/// checked, read from `installed`.
 pub(super) fn targets_row(
     machine: &Machine<'_>,
     check: Check,
@@ -927,7 +1041,7 @@ struct Devices {
 }
 
 /// The device row. `adb devices` starts an adb server when none runs, and that server keeps
-/// running after the tool exits; the spec's calls for `doctor` include `adb devices`.
+/// running after the tool exits.
 fn device_row(machine: &Machine<'_>, sdk: Option<&Path>) -> Row {
     let Some(adb) = tools::adb(machine.system, sdk) else {
         return Row::warn(
@@ -1065,6 +1179,8 @@ fn registry_rows(machine: &Machine<'_>, offline: bool) -> Vec<Row> {
             let arguments = [
                 "--head",
                 "--fail",
+                // The Plugin Portal answers for a file it does not have with a redirect.
+                "--location",
                 "--max-time",
                 timeout.as_str(),
                 url.as_str(),

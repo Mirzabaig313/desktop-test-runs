@@ -116,7 +116,9 @@ const TLS_BOUND: [Setting; 3] = [
 /// The options of every session.
 const SESSION: [Setting; 2] = [
     // WinHTTP sends nothing again by itself: not on a dead kept connection, not after a 408. A
-    // write goes out once without this too: its connection is new, and WinHTTP never has its body.
+    // Windows that refuses this (Server 2019 does) can: it never has a write's body to send again,
+    // but a write with no body it has whole. The half closes that in WinHTTP's report of it
+    // (`Progress::send_once`).
     improves(option::FAILED_CONNECTION_RETRIES, Value::Two([0, 0])),
     // A first IPv6 address that does not answer costs 300 ms, not its whole bound.
     improves(option::IPV6_FAST_FALLBACK, Value::One([TRUE])),
@@ -138,7 +140,8 @@ pub(crate) fn set_session(
         set_all(&TLS_BOUND, &mut set)?;
     }
     set_all(&SESSION, &mut set)?;
-    // Without it the half keeps no connection a write could meet (`keeps_connection`).
+    // Without it a write is kept off a kept connection in another way, or none is kept
+    // (`kept_apart`).
     let own_pool = improves(option::DISABLE_GLOBAL_POOLING, Value::One([TRUE]));
     Ok(set(&own_pool).is_ok())
 }
@@ -221,20 +224,77 @@ pub(crate) fn decodes(task: &TaskSpec) -> bool {
         .any(|(name, _)| name.eq_ignore_ascii_case("Accept-Encoding"))
 }
 
-/// What WinHTTP can do to give a write a connection no request used before.
+/// What this Windows can do to give a write a connection no request used before.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Connections {
-    /// The half's sessions have pools of their own, one of them for the writes.
+    /// The half's two sessions have pools of their own.
     pub(crate) has_own_pools: bool,
     /// A request can ask for a connection by its mark ([`new_connection`]).
     pub(crate) has_marks: bool,
+    /// The number of this Windows' build, 0 when it is not known.
+    pub(crate) build: u32,
+}
+
+/// The oldest Windows build on which a write was measured to take no connection of another session:
+/// Windows 10 2004's. Before it sessions share their connections: on 17763 (Windows 10 1809 and
+/// Windows Server 2019) and 18363 (Windows 10 1909) each of 104 writes after another session's read
+/// was on that read's connection. On 19041, 19042 and 20348 (Windows Server 2022) none was. The
+/// build is asked and not an option, since none is known to come with the change.
+pub(crate) const FIRST_MEASURED_BUILD: u32 = 19_041;
+
+/// What keeps a write off a connection that a `GET` left open. The writes have a session of their
+/// own on every Windows, none of whose requests leaves a connection open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Apart {
+    /// One of the two options, whose pages say so. A write's reports are not looked at: two of them
+    /// are deprecated, and a Windows that stopped giving them would fail every write.
+    ByOption,
+    /// The two sessions alone. Microsoft's "About WinHTTP" page says that WinHTTP shares anonymous
+    /// connections "across sessions"; from [`FIRST_MEASURED_BUILD`] on it did not: none of 200
+    /// writes beside four readers was on a kept connection. A page that says otherwise is no ground for a
+    /// promise, so each write's reports are looked at too ([`looks_for_a_new_connection`]).
+    BySession,
+    /// Nothing: the half keeps no connection, and one that another user of WinHTTP in the process
+    /// left open can be given to a write. The same look finds that.
+    Nothing,
+}
+
+/// What keeps a write off a kept connection on a Windows with these `ways`.
+pub(crate) fn kept_apart(ways: Connections) -> Apart {
+    if ways.has_own_pools || ways.has_marks {
+        Apart::ByOption
+    } else if ways.build >= FIRST_MEASURED_BUILD {
+        Apart::BySession
+    } else {
+        Apart::Nothing
+    }
 }
 
 /// Whether the connection of `task` stays open for a later request: a `GET`'s only, and only
-/// where a write is kept off it in one of the two `ways`. So WinHTTP never finds a dead kept
-/// connection under a write, and never sends it again for that.
+/// where something keeps a write off it. So WinHTTP never finds a dead kept connection under a
+/// write, and never sends it again for that.
 pub(crate) fn keeps_connection(task: &TaskSpec, ways: Connections) -> bool {
-    is_get(task) && (ways.has_own_pools || ways.has_marks)
+    is_get(task) && kept_apart(ways) != Apart::Nothing
+}
+
+/// The Windows builds under [`FIRST_MEASURED_BUILD`] whose WinHTTP is known to report each new
+/// connection: Windows 10 1809, which is Windows Server 2019 too, and Windows 10 1903 and 1909.
+///
+/// 17763 and 18363 were measured. 1903 and 1909 "share a common core operating system with an
+/// identical set of system files" (Microsoft's KB4517245). So do Windows 10 2004 to 22H2, builds
+/// 19041 to 19045 (KB5015684), of which 19041 and 19042 were measured.
+pub(crate) const REPORTING_BUILDS: [u32; 3] = [17_763, 18_362, 18_363];
+
+/// Whether `task` is given up unless WinHTTP reports a new connection for it before it goes out: a
+/// write that no option keeps off a kept connection
+/// ([`Progress::needs_a_new_connection`](super::progress::Progress::needs_a_new_connection)).
+///
+/// Only on a build whose reports are known: Microsoft calls them deprecated, and on one that gave
+/// none every write would fail. That is every released Windows from 10 1809 on; a build between, or
+/// one that Windows does not name, goes without the look.
+pub(crate) fn looks_for_a_new_connection(task: &TaskSpec, ways: Connections) -> bool {
+    let has_reports = ways.build >= FIRST_MEASURED_BUILD || REPORTING_BUILDS.contains(&ways.build);
+    !is_get(task) && has_reports && kept_apart(ways) != Apart::ByOption
 }
 
 /// Whether `task` is a `GET`, the one method that can be sent twice with no harm.

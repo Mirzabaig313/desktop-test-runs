@@ -121,7 +121,7 @@ fn style_at(density: Density) -> CheckboxStyle {
 }
 
 fn theme_at(dark: bool, density: Density) -> Theme {
-    DEFAULT_LOOK.theme(LookInput::new(dark, density, false, false, false))
+    DEFAULT_LOOK.theme(LookInput::new(dark, density))
 }
 
 /// The box: the quad of the style's side.

@@ -1,4 +1,4 @@
-//! Core of the native UI framework: the fine-grained reactive runtime (signals, memos, effects
+//! Core of Framebind, a GPU UI framework: the fine-grained reactive runtime (signals, memos, effects
 //! and the scopes that own them), and the element tree built on it, with layout, paint, hit
 //! testing and pointer input. A component function runs once; later changes reach only the
 //! effects that read the changed signal.
@@ -6,6 +6,26 @@
 //! Units: layout and styles are logical pixels (dp); paint multiplies by the viewport scale
 //! into the physical pixels of the [`Scene`], and pointer events arrive in physical pixels.
 //! Text sizes are dp too, also scaled by the user's font scale ([`App::set_font_scale`]).
+//!
+//! A view is a closure that builds elements and binds them to signals. Most screens need none of
+//! their own: `framebind-widgets` has the widgets, and `framebind-test` drives a view in a test.
+//!
+//! ```
+//! use framebind_core::{BuildCx, ElementId, Rgba, TextStyle, View, signal};
+//!
+//! /// A line of text that counts its taps.
+//! fn counter() -> impl View {
+//!     let taps = signal(0_u32);
+//!     move |cx: &mut BuildCx| -> ElementId {
+//!         let line = cx.text(
+//!             move || format!("Taps: {}", taps.get()),
+//!             || (TextStyle::new(16.0), Rgba(0, 0, 0, 255)),
+//!         );
+//!         cx.on_tap(line, move || taps.update(|n| *n += 1));
+//!         line
+//!     }
+//! }
+//! ```
 //!
 //! # What is promised
 //!
@@ -23,10 +43,13 @@
 //!   [`AutofillHint`]. They are exhaustive, as Framebind's hosts must handle each variant. A new one may
 //!   come in any release and is not counted as a break: an app makes these values and has no need to
 //!   match on them all. One that matches on some leaves a `_` arm for the rest.
+//! - **What is behind the Cargo feature `lab`** of any crate: Framebind's own galleries measure with
+//!   it, and an app leaves it off.
 //! - **Hidden names,** which start with `__` or are left out of these docs.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 // Clippy flags every `thread_local!` on Android as "can be made `const`", even one already
 // `const { .. }`: the macro expands to the OS-key implementation there and the lint misreads
 // it. The host's clippy still runs the lint on the same code.
@@ -76,6 +99,7 @@ mod ui_channel;
 mod unwind;
 mod view;
 mod warnings;
+mod window_request;
 mod window_size;
 
 #[cfg(test)]
@@ -147,6 +171,10 @@ pub use ui_channel::{
 };
 pub use view::{BuildCx, Env, Image, ImageFit, ImageState, View, provide};
 pub use warnings::{Warning, warn};
+pub use window_request::{
+    ButtonLayout, MAX_SIDE_BUTTONS, MAX_WINDOW_REQUESTS, ResizeEdge, WindowButton, WindowFrame,
+    WindowRequest,
+};
 pub use window_size::{
     MIN_EXPANDED_WIDTH_DP, MIN_EXTRA_LARGE_WIDTH_DP, MIN_LARGE_WIDTH_DP, MIN_MEDIUM_WIDTH_DP,
     WidthClass, WindowSize,

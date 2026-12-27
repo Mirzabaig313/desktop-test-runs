@@ -1,6 +1,6 @@
 //! The caret and the selection: the blink, word selection, and one line's line breaks.
 
-use framebind_core::{BuildCx, EditBuffer, EditColors, Editable, Rgba, Signal, after, effect};
+use framebind_core::{BuildCx, EditBuffer, EditColors, Editable, Env, Rgba, Signal, after, effect};
 
 use super::{BLINK_MS, Parts, SELECTION_ALPHA, is_read_only, read};
 
@@ -72,15 +72,17 @@ pub(super) fn attach_editable(cx: &mut BuildCx, parts: Parts) -> Editable {
             focused.get() && !is_read_only(read_only) && read(buffer, |b| b.selection().is_empty())
         },
         move || {
-            let c = source.get().colors;
+            let theme = source.get();
+            let c = theme.colors;
             let p = c.primary;
+            let chosen = c.get(theme.controls.accent_fill);
             let caret_alpha = if blink_on.get() { p.3 } else { 0 };
             EditColors::new(
                 Rgba(p.0, p.1, p.2, caret_alpha),
-                // An unfocused field keeps its selection but does not show it (backlog
-                // F-M5): only the field being edited shows one, as on Android.
+                // An unfocused field keeps its selection but does not show it:
+                // only the field being edited shows one, as on Android.
                 if focused.get() {
-                    Rgba(p.0, p.1, p.2, SELECTION_ALPHA)
+                    Rgba(chosen.0, chosen.1, chosen.2, SELECTION_ALPHA)
                 } else {
                     Rgba(0, 0, 0, 0)
                 },
@@ -96,25 +98,36 @@ pub(super) fn attach_editable(cx: &mut BuildCx, parts: Parts) -> Editable {
     )
 }
 
-/// Keeps the caret blinking while the field has the focus.
+/// Whether the app's window has the keyboard: it is the active one, and no sheet or panel over it
+/// took the keys. Always true on a host that does not tell, a phone's among them.
+pub(super) fn has_keyboard(env: Env) -> bool {
+    env.window_active.get() && env.window_focused.get()
+}
+
+/// Keeps the caret blinking while the field has one, in a window that has the keyboard. In another
+/// the keys go elsewhere, so the caret is hidden and no timer runs, as in AppKit.
 pub(super) fn keep_blinking(p: Parts) {
     let Parts {
         buffer,
         blink_on,
         focused,
         read_only,
+        env,
         ..
     } = p;
     // The blink: solid on focus and on every change, then 500 ms on, 500 ms off. The
     // timers belong to this run, so the next run (or losing the focus) drops them.
     effect(move || {
-        // A read-only field has no caret, so nothing blinks and no timer runs.
-        let on = focused.get() && !is_read_only(read_only);
-        read(buffer, |_| ());
-        if !blink_on.get_untracked() {
-            blink_on.set(true);
+        // A read-only field and one with a selection have no caret, so nothing blinks and no timer
+        // runs. The buffer is read with no focus too: a focus move then allocates no subscription.
+        let is_edited = focused.get() && !is_read_only(read_only);
+        let on = read(buffer, |b| b.selection().is_empty()) && is_edited;
+        // A field with no caret does not ask, so the window's change repaints nothing in it.
+        let hidden = on && !has_keyboard(env);
+        if blink_on.get_untracked() == hidden {
+            blink_on.set(!hidden);
         }
-        if on {
+        if on && !hidden {
             blink(blink_on);
         }
     });

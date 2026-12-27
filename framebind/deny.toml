@@ -50,8 +50,8 @@ crate = "framebind-accesskit-android"
 allow = ["BSD-3-Clause"]
 
 [bans]
-# Known duplicates today (`cargo deny check`): jni 0.21/0.22 (so jni-sys 0.3/0.4), syn 2/3,
-# thiserror 1/2 (so thiserror-impl), windows-link 0.2/0.101 and windows-sys 0.45/0.61/0.101. The
+# Known duplicates today (`cargo deny check`): jni-sys 0.3/0.4, syn 2/3,
+# thiserror 1/2 (so thiserror-impl), windows-link 0.2/0.101 and windows-sys 0.61/0.101. The
 # font crates are one version each (read-fonts, font-types, zeno).
 multiple-versions = "warn"
 wildcards = "deny"

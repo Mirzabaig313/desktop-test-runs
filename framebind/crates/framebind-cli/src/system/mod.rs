@@ -21,6 +21,7 @@
     )
 )]
 
+mod deadline;
 mod follow;
 mod real;
 
@@ -53,6 +54,10 @@ pub(crate) const MAX_LINE_BYTES: usize = 64 * 1024;
 
 /// The most bytes [`System::read_line`] reads for one answer to a prompt.
 pub(crate) const MAX_INPUT_LINE_BYTES: u64 = 1024;
+
+/// The longest [`System::run_lines_within`] waits for a desktop app's check run (`--check`), as
+/// `scripts/build-desktop.sh` does (`BUILD_DESKTOP_TIMEOUT_S`).
+pub(crate) const MAX_CHECK_RUN_MS: u32 = 20_000;
 
 /// The operating system whose rules a path, a tool name or a variable follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +223,15 @@ fn lines(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// The mode of a file or folder that every user of a machine may use, for [`System::set_mode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SharedMode {
+    /// 755: a folder, or a file that runs.
+    Runs,
+    /// 644: any other file.
+    Reads,
+}
+
 /// Where a standard error goes in [`System::run_lines`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ErrorTo {
@@ -299,6 +313,46 @@ pub(crate) trait System {
         each: &mut dyn FnMut(&str),
     ) -> io::Result<Captured>;
 
+    /// Runs `invocation` with no standard input for at most `limit_ms` milliseconds, or for as long
+    /// as it takes when there is no limit, and hands each
+    /// line of its standard output and of its standard error, up to [`MAX_LINE_BYTES`] of it, to
+    /// `each` as it is read: the lines of one output in their order, the two outputs mixed as they
+    /// come. The run ends when the started process does, with its status, also when a process it
+    /// started holds an output open: what was printed until then is handed over, for a short
+    /// fixed time. A run that has not ended by the limit is stopped, waited for and reported as
+    /// `ErrorKind::TimedOut`; the lines before it were handed over. Only the started process is
+    /// stopped, not one it started itself.
+    fn run_lines_within(
+        &self,
+        invocation: &Invocation,
+        limit_ms: Option<u32>,
+        each: &mut dyn FnMut(&str),
+    ) -> io::Result<Status>;
+
+    /// The length in bytes of the file at `path`. Anything but a file, a link too, is
+    /// `ErrorKind::InvalidInput`.
+    fn file_size(&self, path: &Path) -> io::Result<u64>;
+
+    /// Exactly `length` bytes from `offset` of the file at `path`, so a file of any size is read
+    /// in parts. A file that ends sooner is `ErrorKind::UnexpectedEof`; a length over
+    /// [`MAX_READ_BYTES`], or anything but a file, a link too, is `ErrorKind::InvalidInput`.
+    fn read_at(&self, path: &Path, offset: u64, length: usize) -> io::Result<Vec<u8>>;
+
+    /// Copies the file at `from` to a new file at `to`, with its read, write and execute bits on
+    /// macOS and Linux. Anything already at `to`, a file, a folder or a link
+    /// (which is not followed, even when it points nowhere), is refused with
+    /// `ErrorKind::AlreadyExists` and left as it is; a copy that fails part way is removed.
+    /// Anything but a file at `from`, a link too, is `ErrorKind::InvalidInput`, and a file that
+    /// grew or shrank meanwhile `ErrorKind::InvalidData`.
+    fn copy_file(&self, from: &Path, to: &Path) -> io::Result<()>;
+
+    /// Runs `invocation`, which starts a server that stays after it, to its end, with no standard
+    /// input and what it prints thrown away. On Windows it is handed nothing the tool holds open:
+    /// a program there passes on what it was handed, so the server would keep the tool's own
+    /// output open, and whoever reads that output to its end would wait for as long as the server
+    /// runs. It then has no output at all there, which `adb` takes and `cmd.exe` does not.
+    fn start_server(&self, invocation: &Invocation) -> io::Result<Status>;
+
     /// Runs `invocation` on the tool's own terminal: its output reaches the developer unchanged,
     /// and it reads the tool's standard input unless it was made [`Invocation::without_input`].
     fn stream(&self, invocation: &Invocation) -> io::Result<Status>;
@@ -341,6 +395,16 @@ pub(crate) trait System {
     /// `ErrorKind::AlreadyExists`, as [`System::write_new`] does.
     fn write_private(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
 
+    /// Makes a new folder beside `path`, hidden and named after it and this run, that no other run has,
+    /// and returns it. The folder `path` is in must exist.
+    fn make_work_folder(&self, path: &Path) -> io::Result<PathBuf>;
+
+    /// Renames the file or folder at `from` to `to`, on one file system. A file at `to` is replaced
+    /// when `from` is a file; a folder that is not empty there is `ErrorKind::DirectoryNotEmpty` or
+    /// `ErrorKind::AlreadyExists`, and nothing changes. A link at either end is renamed or replaced
+    /// itself, never followed.
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+
     /// Removes file `path`; a file that is not there is already removed.
     fn remove_file(&self, path: &Path) -> io::Result<()>;
 
@@ -350,6 +414,10 @@ pub(crate) trait System {
 
     /// Gives file `path` the executable bits on macOS and Linux; does nothing on Windows.
     fn set_executable(&self, path: &Path) -> io::Result<()>;
+
+    /// Gives the file or folder at `path` the mode `mode` names on macOS and Linux, whatever the
+    /// developer's umask is; does nothing on Windows. A link is refused, never followed.
+    fn set_mode(&self, path: &Path, mode: SharedMode) -> io::Result<()>;
 
     /// One line of standard input, read by [`read_answer`]: at most [`MAX_INPUT_LINE_BYTES`]
     /// of it kept, the rest of the line read and dropped; none at the end of input.
@@ -426,6 +494,18 @@ fn too_large() -> io::Error {
         io::ErrorKind::FileTooLarge,
         "the file is larger than the tool reads",
     )
+}
+
+/// The refusal of a ranged read longer than [`MAX_READ_BYTES`], shared by the real port and the
+/// fake.
+fn check_read_length(length: usize) -> io::Result<()> {
+    match u64::try_from(length) {
+        Ok(length) if length <= MAX_READ_BYTES => Ok(()),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a read of more bytes than the tool reads at once",
+        )),
+    }
 }
 
 /// The characters `cmd.exe` gives a meaning inside a batch file's arguments, and the line

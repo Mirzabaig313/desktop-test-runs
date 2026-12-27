@@ -15,7 +15,58 @@ halves, which do.
   1.19.4 and later), so that the desktop knows a program by the same id however it was started. The
   portal takes the id only when the app's `.desktop` file, `<app id>.desktop`, is installed. Without
   an id, or when the portal refuses it, the portal's own guess stands.
+- A half that talks to another service than the portal, as the secure store's does, connects with
+  `connect_without_portal`, which tells the portal nothing.
+- The host sets the id after the app made its halves. A half that needs it before its first call
+  waits for it with `wait_for_app_id`.
 - `async-io`'s reactor thread is one per process and does not end.
+
+## The activation token
+
+A desktop that calls the app for a tap sends a token with the call, by which the compositor lets the
+app's window come to the front. The half that got the call keeps it here
+(`keep_activation_token`), and the host takes it (`take_activation_token`). There is one for the
+process, the newest. It is kept once and taken once. A text that is empty, longer than 1,024 bytes
+or not printable ASCII is not kept. Any program of the user can send one, so it proves nothing.
+
+## Notifications
+
+The module `notification` posts and removes notifications through the portal's
+`org.freedesktop.portal.Notification`, for the halves that do. A half makes one `Notices` with the
+number of its notifications and the start of their names, and says what they hold and when they
+show. A call waits at most 2 seconds, and makes a connection that was lost again within that time.
+
+- **Names.** A notification is `<start>-<app>-<number>`, the same in every run, so a removal reaches
+  what an earlier run left. Halves with different starts never reach each other's.
+- **Removals.** `remove` takes slots side by side, `remove_each` any list of them, in one call with
+  one time limit. A removal is held back until its post is 500 ms old, and once the half closed for
+  no longer than 200 ms after the close: the GTK and the KDE portal lose a notification for good
+  that is removed sooner. The answer to a removal proves nothing about the screen, so a half asks
+  again a second later. The crate has no timer for that: `RemovalAnswer::Asked` has a value for the
+  half to give back then. A second removal that finds no portal has failed, since the notification
+  can be there when the portal is back. So has one that a portal got and did not answer, and every
+  later one until a portal answers.
+- **A portal that does not answer the registration of the app's id** gets no post: it could keep it
+  under another app's id, where no removal reaches it. A removal goes out all the same, and has
+  failed.
+- **A post with no answer in time** can land later. The half waits for its `LateAnswer` on a thread
+  of its own. Until then the slot posts nothing, and its removal fails.
+- **Texts.** A `<` that could start a tag is posted as `‹`. A changed copy is wiped. The message
+  that `zbus` builds from a text is not.
+- **A tap** calls the app itself when the post has a `TapAction`: a name, posted with `app.` in
+  front, and two numbers. Without one the post has neither key, and neither has one to a portal with
+  no registry for app ids (before 1.19.4): there an app that the bus started for a tap would have
+  another id than one from the menu, and its removals would not reach what that one posted.
+- **The connection** lives while something may be on screen, or for each call alone, as the half
+  chooses (`ConnectionLife`).
+- **One show of a slot at a time.** A second one beside it fails, and so does a removal of the slot,
+  which could come too soon behind the post. Once the half closes the removal is made all the same.
+- **A portal of the interface's version 1** refuses a hint about the lock screen, and gets the post
+  without it.
+- **On Plasma** each post is a new notification and a removal reaches the newest alone, so the old
+  one is removed first, and every one is of low priority, which its history does not keep.
+
+`notification::testing` is for the halves' tests: another bus, shorter waits and a lost connection.
 
 The crate forbids `unsafe`, logs nothing and sends nothing of its own. On any system but Linux it is
 empty.

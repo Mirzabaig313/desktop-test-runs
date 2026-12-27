@@ -794,6 +794,7 @@ impl AttachmentPlan {
     /// acquired, so a barrier before the pass moves it to the initial layout, with the read
     /// access the load needs (`ImageUse::ColourReadWrite`); the pass's dependency stays the
     /// production pass's (see [`AttachmentPlan::dependency`]).
+    #[cfg(any(test, feature = "lab"))]
     pub(super) fn colour_loaded(format: vk::Format) -> Self {
         Self {
             load_op: vk::AttachmentLoadOp::LOAD,

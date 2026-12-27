@@ -5,10 +5,14 @@
 //! remove).
 //!
 //! Only 64-bit little-endian files are read, of type `ET_EXEC` or `ET_DYN` (a position-independent
-//! executable). The layout constants are the ELF-64 object file format's (the System V ABI and
-//! its x86-64 and AArch64 supplements); they are written from memory of those documents and
-//! checked against `llvm-readelf -h -l -d` of real ELF files on a Mac, not against the documents.
+//! executable). The source of the layout is the System V gABI (<https://gabi.xinuos.com/>: the
+//! ELF header, the program header, the dynamic section and the machine values). The values of
+//! `DT_VERNEED`, `DT_VERNEEDNUM`, `DT_AUDIT`, `DT_DEPAUDIT`, `DT_AUXILIARY` and `DT_FILTER` are
+//! GNU and Sun additions that the gABI does not list, and they were not compared with a
+//! specification. The readings are also checked against `llvm-readelf -h -l -d` of real ELF files
+//! on a Mac.
 
+use super::elf_versions::newest_glibc;
 use super::{
     BinaryError, ByteSource, add, multiply, name_at, piece, printable_name, to_u64, to_usize,
     u16_at, u32_at, u64_at,
@@ -50,6 +54,9 @@ const TAG_STRING_TABLE: u64 = 5;
 const TAG_STRING_TABLE_BYTES: u64 = 10;
 const TAG_RPATH: u64 = 15;
 const TAG_RUNPATH: u64 = 29;
+/// `DT_VERNEED` and `DT_VERNEEDNUM`: the versions of the libraries' symbols the binary was linked with.
+const TAG_VERSIONS: u64 = 0x6FFF_FFFE;
+const TAG_VERSION_FILES: u64 = 0x6FFF_FFFF;
 /// `DT_DEPAUDIT` and `DT_AUDIT`: audit libraries the loader loads before every other one.
 const TAG_DEPENDENCY_AUDIT: u64 = 0x6FFF_FEFB;
 const TAG_AUDIT: u64 = 0x6FFF_FEFC;
@@ -100,11 +107,14 @@ pub(crate) struct ElfLinks {
     pub(crate) has_audit: bool,
     /// Whether a `DT_FILTER` or `DT_AUXILIARY` entry is present.
     pub(crate) has_filter: bool,
+    /// The newest version of glibc a symbol the binary uses came with, as `(major, minor)`: the
+    /// binary starts on no older one. None when it names no version.
+    pub(crate) glibc: Option<(u32, u32)>,
 }
 
 /// One segment's place in the file and in memory.
 #[derive(Debug, Clone, Copy)]
-struct Segment {
+pub(super) struct Segment {
     offset: u64,
     address: u64,
     file_bytes: u64,
@@ -121,10 +131,13 @@ struct Segments {
 
 /// The entries of the dynamic segment the checks need, before their names are read.
 #[derive(Debug, Default)]
-struct Dynamic {
+pub(super) struct Dynamic {
+    /// `DT_VERNEED` and `DT_VERNEEDNUM`: where the table of needed versions is, and its length.
+    pub(super) versions: Option<u64>,
+    pub(super) version_files: Option<u64>,
     needed: Vec<u64>,
-    string_table: Option<u64>,
-    string_table_bytes: Option<u64>,
+    pub(super) string_table: Option<u64>,
+    pub(super) string_table_bytes: Option<u64>,
     has_rpath: bool,
     has_runpath: bool,
     has_audit: bool,
@@ -151,7 +164,9 @@ pub(crate) fn read<S: ByteSource + ?Sized>(
     };
     let entries = read_dynamic(source, &segments.loads, dynamic)?;
     let needed = read_needed(source, &segments.loads, &entries)?;
+    let glibc = newest_glibc(source, &segments.loads, &entries)?;
     Ok(ElfLinks {
+        glibc,
         interpreter,
         needed,
         has_rpath: entries.has_rpath,
@@ -341,7 +356,7 @@ fn read_interpreter<S: ByteSource + ?Sized>(
 
 /// The file offset of the `length` bytes at memory `address`: the `PT_LOAD` segment whose file
 /// bytes hold all of them, as the loader maps them. An address no segment holds is refused.
-fn file_offset(
+pub(super) fn file_offset(
     loads: &[Segment],
     address: u64,
     length: u64,
@@ -408,6 +423,10 @@ fn read_dynamic<S: ByteSource + ?Sized>(
             TAG_STRING_TABLE_BYTES => {
                 set_once(&mut dynamic.string_table_bytes, value, "string table size")?;
             }
+            TAG_VERSIONS => set_once(&mut dynamic.versions, value, "version table")?,
+            TAG_VERSION_FILES => {
+                set_once(&mut dynamic.version_files, value, "version table length")?;
+            }
             TAG_RPATH => dynamic.has_rpath = true,
             TAG_RUNPATH => dynamic.has_runpath = true,
             TAG_AUDIT | TAG_DEPENDENCY_AUDIT => dynamic.has_audit = true,
@@ -438,30 +457,53 @@ fn read_needed<S: ByteSource + ?Sized>(
     if dynamic.needed.is_empty() {
         return Ok(Vec::new());
     }
-    let (Some(address), Some(table_bytes)) = (dynamic.string_table, dynamic.string_table_bytes)
-    else {
+    let table = string_table(source, loads, dynamic)?;
+    dynamic
+        .needed
+        .iter()
+        .map(|offset| table.name(source, *offset, FIELD))
+        .collect()
+}
+
+/// The string table's place in the file.
+pub(super) struct StringTable {
+    offset: u64,
+    bytes: u64,
+}
+
+impl StringTable {
+    /// The name that starts `offset` bytes into the table and ends inside it.
+    pub(super) fn name<S: ByteSource + ?Sized>(
+        &self,
+        source: &S,
+        offset: u64,
+        field: &'static str,
+    ) -> Result<String, BinaryError> {
+        let available = self
+            .bytes
+            .checked_sub(offset)
+            .filter(|rest| *rest > 0)
+            .ok_or(BinaryError::Malformed { field })?;
+        name_at(source, add(self.offset, offset, field)?, available, field)
+    }
+}
+
+/// The table `DT_STRTAB` and `DT_STRSZ` give, inside the file.
+pub(super) fn string_table<S: ByteSource + ?Sized>(
+    source: &S,
+    loads: &[Segment],
+    dynamic: &Dynamic,
+) -> Result<StringTable, BinaryError> {
+    let (Some(address), Some(bytes)) = (dynamic.string_table, dynamic.string_table_bytes) else {
         return Err(BinaryError::Malformed {
             field: "string table",
         });
     };
-    let table = file_offset(loads, address, table_bytes, "string table address")?;
-    if add(table, table_bytes, "string table")? > source.size() {
+    let offset = file_offset(loads, address, bytes, "string table address")?;
+    if add(offset, bytes, "string table")? > source.size() {
         return Err(BinaryError::PastEnd {
             field: "string table",
         });
     }
-    let mut names = Vec::with_capacity(dynamic.needed.len());
-    for offset in &dynamic.needed {
-        let available = table_bytes
-            .checked_sub(*offset)
-            .filter(|rest| *rest > 0)
-            .ok_or(BinaryError::Malformed { field: FIELD })?;
-        names.push(name_at(
-            source,
-            add(table, *offset, FIELD)?,
-            available,
-            FIELD,
-        )?);
-    }
-    Ok(names)
+    Ok(StringTable { offset, bytes })
 }

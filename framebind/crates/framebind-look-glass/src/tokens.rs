@@ -22,15 +22,17 @@ use crate::blend::{laid_over, matched};
 /// The roles that are see-through in Apple's design, or in a button's pressed state, and are used on
 /// a card more than on anything else. The scrim, which covers the whole page, is black: what draws it
 /// right over a card is close to it on every surface.
-pub(crate) const ON_CARD: [ColorRole; 19] = [
+pub(crate) const ON_CARD: [ColorRole; 21] = [
     ColorRole::SurfacePressed,
     ColorRole::OnSurface,
     ColorRole::OnSurfaceMuted,
+    ColorRole::PrimaryFill,
     ColorRole::PrimaryPressed,
     ColorRole::Scrim,
     ColorRole::Separator,
     ColorRole::Fill,
     ColorRole::Hover,
+    ColorRole::DangerFill,
     ColorRole::DangerHover,
     ColorRole::DangerPressed,
     ColorRole::SegmentTrack,
@@ -139,7 +141,7 @@ const COMPACT_DARK: Palette = Palette {
 
 // Blue, red and green are in the HIG's Color page; the rest is the Mac table. Orange, purple
 // and indigo were measured on macOS 27.3 (`NSColor`, sRGB), as were blue and green.
-// `systemFill` is the design's 4.4 (0.20 and 0.36). Apple has no danger container: a notice's
+// `systemFill` is 0.20 in light and 0.36 in dark. Apple has no danger container: a notice's
 // is `systemRed` at 0.12 over white in light and at 0.20 over the dark `Surface` in dark, made
 // opaque, with text of the red at 0.65 of its value in light and mixed 0.4 towards white in
 // dark (6.14:1 and 6.09:1; derived: there is no Apple value to check them against).
@@ -218,9 +220,15 @@ const fn segment_thumb(dark: bool) -> Rgba {
 ///
 /// Every see-through colour is the one the renderer draws to Apple's result on a card ([`ON_CARD`]),
 /// or one opaque colour for the text of the sidebar, which is on the pane alone.
-fn colors(dark: bool, density: Density, accent: Option<Accent>) -> Colors {
+fn colors(input: LookInput) -> Colors {
+    let (dark, density) = (input.dark, input.density);
     let card = palette(dark, density).surface;
-    let apple = apple_colors(dark, density, accent);
+    let active = apple_colors(dark, density, input.accent);
+    let apple = if input.has_keyboard() {
+        active
+    } else {
+        without_accents(active, dark)
+    };
     let on_pane = |role| laid_over(apple.get(role), apple.chrome);
     ON_CARD
         .into_iter()
@@ -320,8 +328,75 @@ pub(crate) fn apple_colors(dark: bool, density: Density, accent: Option<Accent>)
         .with_role(ColorRole::SidebarIcon, primary)
 }
 
+/// The greys that stand in for the accents in a window without the keyboard, for one theme.
+/// "Measured" is read from pixels and from `NSColor` on macOS 26.6 (2026-12-27).
+struct Unemphasized {
+    /// `unemphasizedSelectedContentBackgroundColor`, for "the selected content in a non-key window
+    /// or view" (HIG, Color): 220 and 70, measured in a table's selected row.
+    selected: Rgba,
+    /// The bezel of every button there, the default, a tinted and a destructive one too:
+    /// `secondarySystemFill`, which measures 236 on white and 62 on 46.
+    bezel: Rgba,
+    /// `bezel` under a press: twice as strong (derived).
+    pressed: Rgba,
+    /// An on switch, a checked box and a slider's track up to the thumb. AppKit's are 216, 219 and
+    /// 197 in light and 74, 75 and 92 in dark (measured), 1.3:1 to 2.2:1 on what is under them.
+    /// These are the nearest greys that keep 3:1 on the card and the page, under the white knob and
+    /// under the check.
+    control: Rgba,
+    /// A sidebar's icon: 136 and 145 (measured), the light one darker to keep 3:1 on the pane.
+    icon: Rgba,
+}
+
+const LIGHT_UNEMPHASIZED: Unemphasized = Unemphasized {
+    selected: rgb(220, 220, 220),
+    bezel: rgba(0, 0, 0, 20),
+    pressed: rgba(0, 0, 0, 40),
+    control: rgb(136, 136, 136),
+    icon: rgb(132, 132, 132),
+};
+const DARK_UNEMPHASIZED: Unemphasized = Unemphasized {
+    selected: rgb(70, 70, 70),
+    bezel: rgba(255, 255, 255, 20),
+    pressed: rgba(255, 255, 255, 40),
+    control: rgb(123, 123, 123),
+    icon: rgb(145, 145, 145),
+};
+
+/// `active` in a window without the keyboard, where AppKit takes the accent from its controls: every
+/// button has the plain bezel and the label's colour, a selection is grey, a sidebar's icons are
+/// dimmer. The accent as text or as an icon stays, a link's and an accent label's (measured: AppKit
+/// changes no pixel of them), as do the red of an error's text, a sidebar's labels and the colours
+/// of icon tiles. No accent is read, so an app's goes as the look's own does.
+fn without_accents(active: Colors, dark: bool) -> Colors {
+    let grey = of(dark, &LIGHT_UNEMPHASIZED, &DARK_UNEMPHASIZED);
+    let label = laid_over(active.on_surface, grey.selected);
+    active
+        .with_role(ColorRole::PrimaryFill, grey.bezel)
+        .with_role(ColorRole::OnPrimary, label)
+        .with_role(ColorRole::PrimaryPressed, grey.pressed)
+        // No ring: the keys go to another window.
+        .with_role(ColorRole::Focus, Rgba(0, 0, 0, 0))
+        .with_role(ColorRole::DangerFill, grey.bezel)
+        .with_role(ColorRole::DangerHover, grey.bezel)
+        .with_role(ColorRole::DangerPressed, grey.pressed)
+        .with_role(ColorRole::OnDanger, label)
+        .with_role(ColorRole::ControlAccent, grey.control)
+        .with_role(ColorRole::SwitchOn, grey.control)
+        .with_role(ColorRole::AccentTint, grey.selected)
+        .with_role(
+            ColorRole::AccentTintStrong,
+            framebind_widgets::pressed_accent(grey.selected),
+        )
+        .with_role(ColorRole::ChipOn, grey.selected)
+        .with_role(ColorRole::OnChipOn, label)
+        .with_role(ColorRole::SidebarSelected, grey.selected)
+        .with_role(ColorRole::OnSidebarSelected, label)
+        .with_role(ColorRole::SidebarIcon, grey.icon)
+}
+
 /// The on and off tracks of a switch: the iPhone's `systemGreen` and `systemFill` at `Touch`;
-/// at `Compact` the Mac's mini switch (L33, measured on macOS 27.3): the accent when on, and
+/// at `Compact` the Mac's mini switch (measured on macOS 27.3): the accent when on, and
 /// `systemFill` when off, black at alpha 25 in light and white at alpha 25 in dark. The Mac's
 /// off track is paler than the iPhone's, and the slider's track, which reads the same role,
 /// follows it.
@@ -392,8 +467,8 @@ fn field_border(dark: bool) -> Rgba {
     }
 }
 
-/// The depth levels. A card is a grouped inset group: its group radius, no line, no shadow
-/// (design 8.4). A menu, a dialog and a snackbar take the values measured on the Mac (macOS 27.3,
+/// The depth levels. A card is a grouped inset group: its group radius, no line, no shadow.
+/// A menu, a dialog and a snackbar take the values measured on the Mac (macOS 27.3,
 /// `NSMenu` and `NSAlert`) and used for the iPhone until it is measured there: a menu's radius is
 /// 12 and an alert's 26, no line, and one black shadow, 10 dp down, sigma 16.5, at 0.20. Apple
 /// has no snackbar, so it takes the menu's values (inferred). The dark shadow fit is rough (0.23,
@@ -424,7 +499,7 @@ fn lift(density: Density) -> Level {
     Level::new(0.0).with_shadow(shadow)
 }
 
-/// The switch on the iPhone: the 61 x 28 track measured on the iPad idiom (design 4.5; 8.3's 51 x 31
+/// The switch on the iPhone: the 61 x 28 track measured on the iPad idiom (51 x 31
 /// is the older iOS size). The 38 x 24 pill knob at an inset of 2 is the mock-up's, and no
 /// widening on press: both to verify on a device. The knob's shadow is the mock-up's `0 2px 6px`
 /// at 0.18.
@@ -437,7 +512,7 @@ const SWITCH: SwitchStyle = SwitchStyle::new(
     ShadowStyle::new(2.0, 3.0, Rgba(0, 0, 0, 46)),
 );
 
-/// The Mac's switch is the mini switch of a grouped form (L33): SwiftUI's `Toggle` in a
+/// The Mac's switch is the mini switch of a grouped form: SwiftUI's `Toggle` in a
 /// `.grouped` `Form` on macOS 27.3 is an `NSSwitch` of control size mini, a 36 x 16 capsule with
 /// a white 21 x 13 capsule knob 1.5 dp inside it (measured from its drawing). The knob's faint
 /// shadow is taken as the Mac's lift (to verify).
@@ -459,8 +534,8 @@ const RADIO_TOUCH: RadioStyle = RadioStyle::new(22.0, 1.5, 8.0)
     .with_border_role(ColorRole::OnSurfaceMuted)
     .with_mark_role(ColorRole::OnPrimary);
 
-/// The Mac's checkbox: the 16 dp box (design 4.5, measured), with a radius of 4, a 1 dp line and
-/// a 2 dp mark inset (to verify). Its empty edge is `OnSurfaceMuted` (L33): the text field's
+/// The Mac's checkbox: the 16 dp box (measured), with a radius of 4, a 1 dp line and
+/// a 2 dp mark inset (to verify). Its empty edge is `OnSurfaceMuted`: the text field's
 /// hairline is 1.11:1 on the dark card and 1.19:1 on the light one, which left an empty box unseen.
 const CHECKBOX_STYLE_COMPACT: CheckboxStyle = CheckboxStyle::new(16.0, 4.0, 1.0, 2.0)
     .with_border_role(ColorRole::OnSurfaceMuted)
@@ -472,7 +547,7 @@ const RADIO_COMPACT: RadioStyle = RadioStyle::new(16.0, 1.0, 5.0)
     .with_border_role(ColorRole::OnSurfaceMuted)
     .with_mark_role(ColorRole::OnPrimary);
 
-/// The slider on the iPhone: 34 dp tall, as `UISlider` on the iPad idiom (design 4.5, measured).
+/// The slider on the iPhone: 34 dp tall, as `UISlider` on the iPad idiom (measured).
 /// A 28 dp white thumb with the switch knob's shadow, a 4 dp track and no growth while pressed
 /// are to verify on a device. The track past the thumb is `systemFill` (`SwitchOff`).
 const SLIDER_TOUCH: SliderStyle = SliderStyle::new(4.0, 28.0, 28.0)
@@ -480,7 +555,7 @@ const SLIDER_TOUCH: SliderStyle = SliderStyle::new(4.0, 28.0, 28.0)
     .with_track_role(ColorRole::SwitchOff)
     .with_thumb(ColorRole::SwitchKnob, Some(SWITCH.knob_shadow));
 
-/// The Mac's slider: 16 dp tall, as `UISlider` on the Mac idiom (design 4.5). Measured on macOS
+/// The Mac's slider: 16 dp tall, as `UISlider` on the Mac idiom. Measured on macOS
 /// 27.3 (`NSSliderCell` in a 200 x 16 frame): a 20 x 16 capsule knob and a bar rect 6 dp tall.
 /// The drawn track's thickness, no growth while pressed and the bordered button's lift
 /// ([`COMPACT_LIFT`]) as the knob's shadow are to verify.
@@ -492,8 +567,8 @@ const SLIDER_COMPACT: SliderStyle = SliderStyle::new(6.0, 16.0, 16.0)
 
 /// The tab bar, for both densities (a narrow `Compact` window shows it too): 62 dp tall, equal
 /// shares, a lozenge as wide as its item and 54 dp tall (inset 4, radius 27) that holds the icon
-/// and the label, 22 dp icons, 26 dp above the bottom and 21 dp from the sides (design 8.7's
-/// estimates). The lozenge is `Fill`, the opaque stand-in for the glass one; the label is 10 dp
+/// and the label, 22 dp icons, 26 dp above the bottom and 21 dp from the sides
+/// (estimates). The lozenge is `Fill`, the opaque stand-in for the glass one; the label is 10 dp
 /// at weight 600 (the mock-up).
 const TAB_BAR: TabBarStyle = TabBarStyle::new(62.0, 0.0, 0.0, 54.0, 22.0, 26.0, 21.0)
     .with_pill_role(ColorRole::Fill)
@@ -515,7 +590,7 @@ const SIDEBAR_LIGHT: SidebarStyle = SIDEBAR.with_focus_role(ColorRole::PrimaryFi
 /// controls get a 24 dp hit area). The iPhone's 34.5 dp control height is the iPad idiom's
 /// (Catalyst, a stand-in); a button draws at it and is tapped over the 44 dp target. The Mac's heights are
 /// measured. A segmented control's track is 32 dp on the iPhone (`UISegmentedControl`'s measured
-/// height) and 24 dp on the Mac (design 8.3's 20 dp thumb in a 2 dp inset, to verify), and its
+/// height) and 24 dp on the Mac (a 20 dp thumb in a 2 dp inset, to verify), and its
 /// chosen label is semibold. The focus ring is 3 dp outside the control with no gap; it shows only after key
 /// input, so the iPhone keeps it for a hardware keyboard.
 fn controls(dark: bool, density: Density) -> Controls {
@@ -570,7 +645,7 @@ fn controls(dark: bool, density: Density) -> Controls {
     }
 }
 
-/// How large a glass surface is: a larger one reads thicker (design 8.7).
+/// How large a glass surface is: a larger one reads thicker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tier {
     /// A bar or a floating control.
@@ -612,7 +687,7 @@ const fn contrast_edge(dark: bool) -> Rgba {
 /// The tint a look reads off a glass surface (it reaches no pixel): whether the glass lets anything
 /// through. Measured by eye for a bar, read off the system's own
 /// sidebar on macOS 27.3 for a panel, an estimate for a sheet; Clear's measured on macOS's glass
-/// at its clearest end in dark, an estimate in light (design 8.7).
+/// at its clearest end in dark, an estimate in light.
 const fn tint(material: GlassMaterial, tier: Tier, dark: bool) -> Rgba {
     match (material, tier) {
         (GlassMaterial::Clear, _) => of(dark, rgba(255, 255, 255, 77), rgba(53, 52, 50, 200)),
@@ -766,13 +841,18 @@ fn materials(input: LookInput) -> Materials {
 /// The Glass look's theme for `input`.
 pub(crate) fn glass_theme(input: LookInput) -> Theme {
     let radius = radius(input.density);
-    Theme::new(
-        colors(input.dark, input.density, input.accent),
-        type_scale(input.density),
-        SPACE,
-        radius,
-    )
-    .with_controls(controls(input.dark, input.density))
-    .with_materials(materials(input))
-    .with_levels(levels(input.density))
+    let controls = controls(input.dark, input.density);
+    let controls = if input.has_keyboard() {
+        controls
+    } else {
+        // What the accent was in and is no text: a tonal button's label is every button's, and a
+        // progress bar and a text selection are grey.
+        controls
+            .with_tinted_ink(ColorRole::OnSurface)
+            .with_accent_fill(ColorRole::ControlAccent)
+    };
+    Theme::new(colors(input), type_scale(input.density), SPACE, radius)
+        .with_controls(controls)
+        .with_materials(materials(input))
+        .with_levels(levels(input.density))
 }

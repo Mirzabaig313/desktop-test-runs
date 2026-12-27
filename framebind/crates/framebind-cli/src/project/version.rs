@@ -14,6 +14,7 @@
 
 use std::path::Path;
 
+use super::workspace::Workspace;
 use super::{App, included};
 use crate::exit::Failure;
 use crate::pins::FRAMEWORK_VERSION;
@@ -22,6 +23,9 @@ use crate::tools::rust_probe;
 
 /// The crate whose version the app's Rust side runs on.
 const ANDROID_CRATE: &str = "framebind-android";
+
+/// The crate whose version the app's desktop program runs on.
+const DESKTOP_CRATE: &str = "framebind-desktop";
 
 /// The Gradle plugin's id on its `plugins { }` line.
 const PLUGIN_ID_CALL: &str = "id(\"dev.framebind.app\")";
@@ -83,21 +87,47 @@ pub(crate) fn crate_version(
     cargo: &Path,
     workspace: &Path,
 ) -> Result<String, Failure> {
-    let invocation = rust_probe(system, cargo, workspace).args([
+    let workspace = Workspace {
+        cargo,
+        folder: workspace,
+        place: "the folder app.rust.workspace names",
+    };
+    version_of(system, verbose, &workspace, ANDROID_CRATE)
+}
+
+/// Checks that the `framebind-desktop` of the app's workspace is this tool's version: another one is
+/// exit 2 with the matching `cargo install` line, a failed or unreadable `cargo pkgid` exit 1.
+pub(crate) fn check_desktop(
+    system: &dyn System,
+    verbose: bool,
+    workspace: &Workspace<'_>,
+) -> Result<(), Failure> {
+    let found = version_of(system, verbose, workspace, DESKTOP_CRATE)?;
+    compare(&found, &found)
+}
+
+/// The version of the package `name` in `workspace`, from `cargo pkgid`.
+fn version_of(
+    system: &dyn System,
+    verbose: bool,
+    workspace: &Workspace<'_>,
+    name: &str,
+) -> Result<String, Failure> {
+    let invocation = rust_probe(system, workspace.cargo, workspace.folder).args([
         "pkgid",
         "--locked",
         "--offline",
-        ANDROID_CRATE,
+        name,
     ]);
     announce(&invocation, verbose);
     let captured = system
         .capture_output(&invocation)
         .map_err(|_| Failure::step_failed("cargo cannot be run"))?;
     if !captured.status.succeeded() {
-        return Err(Failure::step_failed(
-            "cargo pkgid framebind-android failed in the folder app.rust.workspace names; its \
-             error is above",
-        ));
+        return Err(Failure::step_failed(format!(
+            "cargo pkgid {name} failed in {}; its error is above",
+            workspace.place
+        )));
     }
     captured
         .output_lines()
@@ -107,7 +137,9 @@ pub(crate) fn crate_version(
         .and_then(|line| version_from_pkgid(line.trim()))
         .map(str::to_owned)
         .ok_or_else(|| {
-            Failure::step_failed("cargo pkgid framebind-android printed no version this tool reads")
+            Failure::step_failed(format!(
+                "cargo pkgid {name} printed no version this tool reads"
+            ))
         })
 }
 

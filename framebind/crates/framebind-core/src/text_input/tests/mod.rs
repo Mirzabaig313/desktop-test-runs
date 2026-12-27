@@ -680,7 +680,7 @@ fn hideable() -> Hideable {
     }
 }
 
-/// Re-review (Minor 5): only detaching drops the focus; an attached element that is hidden
+/// Only detaching drops the focus; an attached element that is hidden
 /// or moved off screen keeps it.
 #[test]
 fn a_focused_button_hidden_or_moved_off_screen_keeps_the_focus() {
@@ -1469,7 +1469,7 @@ fn paste_inserts_at_selection_respecting_max_len() {
     assert_eq!(f.text(f.a), "hXYZWQlo");
 }
 
-// ---- 2d-3 ---------------------------------------------------------------------------------
+// ---- the goal column -----------------------------------------------------------------------
 
 #[test]
 fn goal_x_goes_with_any_other_key_or_selection_change() {
@@ -1757,7 +1757,7 @@ fn ime_revision_changes_with_the_text_only() {
 
 #[test]
 fn a_value_kept_for_accessibility_is_wiped_when_replaced_or_forgotten() {
-    // M1: not only on the lock path.
+    // Not only on the lock path.
     let mut f = fields(EditBuffer::new("a private note"), InputKind::Text);
     f.app.accessibility_tree();
     assert!(!f.app.a11y_cache_is_empty());
@@ -1803,7 +1803,7 @@ fn key_events_are_built_by_new_and_the_flag_builders() {
     // `new` is a `const fn`.
     const PRESS: KeyEvent = KeyEvent::new(Key::Tab, NONE);
     let press = PRESS;
-    assert_eq!((press.key, press.mods), (Key::Tab, NONE));
+    assert_eq!((press.key, press.modifiers), (Key::Tab, NONE));
     assert!(
         !press.repeat && !press.soft,
         "a hardware press, not a repeat"
@@ -1812,12 +1812,12 @@ fn key_events_are_built_by_new_and_the_flag_builders() {
         ctrl: true,
         ..Modifiers::default()
     };
-    assert_eq!(KeyEvent::new(Key::Char('a'), ctrl).mods, ctrl);
+    assert_eq!(KeyEvent::new(Key::Char('a'), ctrl).modifiers, ctrl);
     let held = KeyEvent::new(Key::Enter, NONE).with_repeat(true);
     assert!(held.repeat && !held.soft);
     let typed = held.with_soft(true).with_repeat(false);
     assert!(typed.soft && !typed.repeat);
-    assert_eq!((typed.key, typed.mods), (Key::Enter, NONE));
+    assert_eq!((typed.key, typed.modifiers), (Key::Enter, NONE));
 }
 
 mod builders;
@@ -1833,3 +1833,4 @@ mod range;
 mod read_only;
 mod secret_buffer;
 mod secret_flip;
+mod secret_mask;

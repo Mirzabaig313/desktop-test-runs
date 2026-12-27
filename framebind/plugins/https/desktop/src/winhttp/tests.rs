@@ -15,15 +15,19 @@ use framebind_plugin_https::platform::{Accepted, AllowedHosts, ErrorCode, accept
 use windows::Win32::Networking::WinHttp;
 use windows::core::PCWSTR;
 
-use super::handle::Handle;
+use super::handle::{Handle, windows_build};
 use super::request::{Context, Request, knows_marks, open_handles};
 use super::{Sessions, Slot, WinHttpTransfer, open_with};
 use crate::engine::{Exchange, Stop, Transfer};
-use crate::tests::{GET, POST, Wire, task_of};
+use crate::tests::{DELETE, GET, POST, Wire, task_of};
 use crate::winhttp_rules::progress::Bounds;
-use crate::winhttp_rules::settings::{Role, Setting, request_settings, set_session};
+use crate::winhttp_rules::settings::{
+    Apart, Connections, FIRST_MEASURED_BUILD, Role, Setting, kept_apart, request_settings,
+    set_session,
+};
 use crate::winhttp_rules::steps::{RequestCalls, run};
 use crate::winhttp_rules::text::{target, verb};
+use crate::winhttp_rules::write_sessions::WriteSessions;
 
 /// A hang guard only.
 const LONG: Duration = Duration::from_secs(20);
@@ -171,7 +175,7 @@ fn refusing_proxy(status: u32) -> (String, Receiver<String>) {
 /// name one: Windows Server 2022 and 2025 answer 12011, "cannot be set".
 fn sessions_through(address: &str) -> Sessions {
     let address: Vec<u16> = address.encode_utf16().chain([0]).collect();
-    let open = || {
+    let open_with = |flags| {
         // SAFETY: the address ends in a NUL and is live for the call; the other texts are null.
         let session = unsafe {
             WinHttp::WinHttpOpen(
@@ -179,27 +183,39 @@ fn sessions_through(address: &str) -> Sessions {
                 WinHttp::WINHTTP_ACCESS_TYPE_NAMED_PROXY,
                 PCWSTR(address.as_ptr()),
                 PCWSTR::null(),
-                WinHttp::WINHTTP_FLAG_SECURE_DEFAULTS,
+                flags,
             )
         };
-        let session = Handle::new(session).expect("a session with a proxy");
-        let set = set_session(true, |setting| session.set(setting));
+        Handle::new(session)
+    };
+    let open = || {
+        // As the half's own: Windows Server 2019 does not know the first flag.
+        let bounded = open_with(WinHttp::WINHTTP_FLAG_SECURE_DEFAULTS);
+        let is_bounded = bounded.is_some();
+        let session = bounded.or_else(|| open_with(WinHttp::WINHTTP_FLAG_ASYNC));
+        let session = session.expect("a session with a proxy");
+        let set = set_session(is_bounded, |setting| session.set(setting));
         let has_own_pool = set.unwrap_or_else(|code| panic!("{code:?}"));
         (session, has_own_pool)
     };
-    let (reads, _) = open();
-    let (writes, has_own_pool) = open();
-    let has_marks = knows_marks(&reads);
+    let (reads, reads_apart) = open();
+    let (writes, writes_apart) = open();
+    let ways = Connections {
+        has_own_pools: reads_apart && writes_apart,
+        has_marks: knows_marks(&writes),
+        build: windows_build(),
+    };
     Sessions {
         reads,
-        writes: has_own_pool.then_some(writes),
-        has_marks,
+        writes: WriteSessions::new(writes),
+        ways,
     }
 }
 
-/// The request of `accepted`, whose server's name is never looked up: the proxy gets it.
+/// The request of `accepted`, whose server's name is never looked up: the proxy gets it. Its
+/// session is the reads', which has the same proxy as the writes' and lives as long as `sessions`.
 fn request_of(sessions: &Sessions, accepted: &Accepted) -> Request {
-    let request = sessions.request(&accepted.task, false);
+    let request = sessions.request(&sessions.reads, &accepted.task, false);
     request.unwrap_or_else(|code| panic!("{code:?}"))
 }
 
@@ -324,4 +340,129 @@ fn a_close_beside_a_request_returns_at_once() {
     let mut exchange = Exchange::new(&accepted.kept, accepted.cap, &late);
     let refused = transfer.perform(&accepted.task, &mut exchange);
     assert_eq!(refused, Err(ErrorCode::Io));
+}
+
+/// The session closes before the write's answer, so a slow close would make the answer late.
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn a_write_given_up_while_it_connects_takes_its_session_along() {
+    // Room for a closed port of `::1` before the server's address, which takes an older Windows
+    // half a second.
+    const BOUND_MS: u32 = 2_000;
+    let (port, taken) = silent_server();
+    let transfer = WinHttpTransfer::new();
+    let mut wire = Wire::new(POST);
+    (wire.host, wire.port) = ("localhost", port);
+    (wire.connect_timeout_ms, wire.deadline_ms) = (BOUND_MS, 60_000);
+    let hosts = AllowedHosts::new(&[&format!("localhost:{port}")]).expect("an entry");
+    let accepted = accept(wire.encode().into(), &hosts).unwrap_or_else(|_| panic!("it passes"));
+    let sessions = transfer.sessions().expect("the sessions");
+    assert_eq!(sessions.writes.spares(), 1);
+    for round in 0..3 {
+        let stop = Stop::default();
+        let mut exchange = Exchange::new(&accepted.kept, accepted.cap, &stop);
+        let start = Instant::now();
+        let ended = transfer.perform(&accepted.task, &mut exchange);
+        let late = start
+            .elapsed()
+            .saturating_sub(Duration::from_millis(BOUND_MS.into()));
+        assert_eq!(ended, Err(ErrorCode::Timeout), "round {round}");
+        assert!(late < Duration::from_secs(1), "round {round}: {late:?}");
+        assert_eq!(sessions.writes.spares(), 0, "round {round}");
+        taken.recv_timeout(LONG).expect("WinHTTP connects");
+    }
+}
+
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn this_windows_keeps_writes_apart_as_its_build_says() {
+    let ways = Sessions::open().expect("a session").ways;
+    let want = match ways.build {
+        // Windows 10 to 1909, Windows Server 2019 among it.
+        17_763..=18_363 => Apart::Nothing,
+        // Windows 10 from 2004 on, and Windows Server 2022.
+        19_041..=20_348 => Apart::BySession,
+        // Windows 11, Windows Server 2025 among it.
+        22_000.. => Apart::ByOption,
+        other => panic!("no known Windows: build {other}"),
+    };
+    assert_eq!(kept_apart(ways), want, "{ways:?}");
+}
+
+/// The look asks for both reports before the sending.
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn a_new_connection_is_reported_before_the_sending() {
+    let accepted = accepted_write();
+    for round in 0..20 {
+        let (address, heads) = refusing_proxy(407);
+        let mut sessions = sessions_through(&address);
+        sessions.ways = NO_OPTION;
+        let mut request = request_of(&sessions, &accepted);
+        let bounds = Bounds::starting_now(&accepted.task);
+        let progress = request.progress();
+        assert_eq!(request.send(0), Ok(()), "round {round}");
+        let sent = progress.wait(&bounds, || false);
+        assert!(sent.is_ok(), "round {round}, wrongly closed: {sent:?}");
+        assert!(heads.recv_timeout(LONG).is_ok_and(|head| !head.is_empty()));
+    }
+}
+
+/// The ways of Windows 10 2004 and Windows Server 2022: neither option, so a write's reports are
+/// looked at.
+const NO_OPTION: Connections = Connections {
+    has_own_pools: false,
+    has_marks: false,
+    build: FIRST_MEASURED_BUILD,
+};
+
+/// The close inside a report, with the write's new connection hidden from the look. The proxy
+/// stands for the server and refuses the tunnel, so what can leave is its `CONNECT`, which names the
+/// server's host and port and is out before the report. That a close stops a write itself on a kept
+/// connection is `every_write_arrives_on_a_connection_of_its_own`'s, with reads and writes in one
+/// session.
+#[test]
+#[ignore = "calls this machine's WinHTTP"]
+fn a_write_with_no_new_connection_is_closed_in_the_report() {
+    let mut empty = Wire::new(DELETE);
+    empty.host = "api.example.com";
+    let hosts = AllowedHosts::new(&["api.example.com"]).expect("an entry");
+    let empty = accept(empty.encode().into(), &hosts).unwrap_or_else(|_| panic!("it passes"));
+    for accepted in [accepted_write(), empty] {
+        for round in 0..50 {
+            let (address, heads) = refusing_proxy(407);
+            let mut sessions = sessions_through(&address);
+            sessions.ways = NO_OPTION;
+            let mut request = request_of(&sessions, &accepted);
+            let context = request.context_for_test();
+            let (progress, stop) = (request.progress(), Stop::default());
+            progress.hide_new_connections();
+            let bounds = Bounds::starting_now(&accepted.task);
+            let mut exchange = Exchange::new(&accepted.kept, accepted.cap, &stop);
+            let start = Instant::now();
+            let ended = run(
+                &mut request,
+                &progress,
+                &bounds,
+                &accepted.task,
+                &mut exchange,
+            );
+            assert_eq!(ended, Err(ErrorCode::Io), "round {round}");
+            assert!(start.elapsed() < LONG, "at once, not at a bound");
+            assert!(progress.was_given_up(), "round {round}, not by the look");
+            drop(request);
+            // `HANDLE_CLOSING`: the handle was closed, and once.
+            wait_for_the_end_of(&context);
+            // The proxy hands over an empty head when the connection closes with no byte.
+            let head = heads.recv_timeout(Duration::from_millis(500));
+            let head = head.unwrap_or_default();
+            assert!(
+                head.is_empty() || head.starts_with("connect api.example.com:443 "),
+                "round {round}: {head}"
+            );
+            for hidden in ["app-token", "app-body", "authorization", "text/plain"] {
+                assert!(!head.contains(hidden), "round {round}: {head}");
+            }
+        }
+    }
 }

@@ -8,10 +8,11 @@
 use std::sync::Arc;
 
 use framebind_host::app_config::CLOSED_EXIT_CODE;
+use framebind_host::driver::BackendChoice;
 use framebind_host::driver::check::{CheckRun, CheckStep};
 use framebind_host::driver::{Configure, Driver, Guarded};
 use framebind_host::host::viewport::Viewport;
-use framebind_host::lab_property::BackendChoice;
+use framebind_host::host::{AccessibilitySync, HostCore};
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::backend::RenderBackend;
@@ -21,9 +22,12 @@ use framebind_render::renderer_config::RendererConfig;
 
 use super::input::{InputAnswer, InputMessage};
 use super::{Answer, ShowAs, WindowAsk, WindowClient, WindowEvent};
+use crate::accessibility::{AccessibilityWork, WindowsSync};
 use crate::backend_choice::{Refusal, StartOrder};
 use crate::background::AppMove;
 use crate::clipboard::requests::{ClipAnswers, ClipRequests, tell_app};
+use crate::tsf::store::{StoreCalls, TextStore};
+use crate::tsf::{TextWork, TsfFocus};
 
 use crate::held_backend::{Release, hold};
 use crate::input::WindowsInput;
@@ -36,7 +40,7 @@ use framebind_core::Cursor;
 mod tests;
 
 /// The exit code when no backend draws into the window: every one of the start order was refused
-/// (desktop spec §6.5, as the Linux host's).
+/// (the Linux host's is the same).
 pub(crate) const NO_DEVICE_EXIT_CODE: i32 = 3;
 
 /// What the client asks of Windows, apart from the window's own calls.
@@ -66,7 +70,7 @@ pub(crate) trait ClientCalls<W> {
 
 /// The app's client of one window (module docs).
 pub(crate) struct DriverClient<W: SurfaceWindow, C> {
-    driver: Driver<W, WindowsInput>,
+    driver: Driver<W, WindowsInput, WindowsSync>,
     /// The window until the first size hands it to the driver.
     window: Option<W>,
     calls: C,
@@ -86,7 +90,7 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
     /// The client of `window`, whose backends `calls` makes in `order`.
     /// The system's settings are written into the app before its first size.
     pub(crate) fn new(
-        mut driver: Driver<W, WindowsInput>,
+        mut driver: Driver<W, WindowsInput, WindowsSync>,
         window: W,
         calls: C,
         order: StartOrder,
@@ -244,6 +248,10 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
                 let answer = driver.key(message, mods, base, now_ns);
                 (answer.taken, Some(answer.next))
             }
+            InputMessage::Eaten(message) => {
+                let answer = driver.eaten(message);
+                (answer.taken, Some(answer.next))
+            }
             InputMessage::Character {
                 msg,
                 wparam,
@@ -266,6 +274,44 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
 
     fn cursor(&self) -> Cursor {
         self.driver.core.cursor()
+    }
+
+    fn text_store(
+        &mut self,
+        body: &mut dyn FnMut(&mut HostCore, &mut TextStore) -> bool,
+        now_ns: i64,
+    ) -> Option<Answer> {
+        let next = self.driver.store_call(body, now_ns);
+        Some(self.answer(next, WindowAsk::Nothing))
+    }
+
+    fn accessibility_activate(&mut self) -> Option<accesskit::TreeUpdate> {
+        let driver = &mut self.driver;
+        Some(driver.accessibility.activate(&mut driver.core.app))
+    }
+
+    fn take_accessibility(&mut self) -> AccessibilityWork {
+        self.driver.accessibility.take_work()
+    }
+
+    /// The tree the action changed goes at once (`now_ns` `None`): the screen reader waits on it.
+    fn accessibility_action(&mut self, request: accesskit::ActionRequest, now_ns: i64) -> Answer {
+        let driver = &mut self.driver;
+        let ran = driver.core.app.accessibility_action(request);
+        let density = driver.core.density();
+        driver
+            .accessibility
+            .sync(&mut driver.core.app, density, None);
+        let next = driver.input(ran, now_ns);
+        self.answer(next, WindowAsk::Nothing)
+    }
+
+    fn text_focus(&self) -> TsfFocus {
+        self.driver.shell_input.store.focus()
+    }
+
+    fn take_text_work(&mut self, moved: bool) -> TextWork {
+        self.driver.text_work(moved)
     }
 
     fn title_dark(&self) -> Option<bool> {
@@ -299,7 +345,7 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
     /// run (`crate::held_backend`), then the driver's finish, which closes the plugins (with a
     /// bounded wait for their platform halves) and stops the render thread, now empty.
     fn close(mut self: Box<Self>) -> i32 {
-        // The background sequence first (desktop spec §14.7): masked, wiped and purged, unless
+        // The background sequence first: masked, wiped and purged, unless
         // the app is there already.
         if !self.driver.is_suspended() {
             self.driver.foreground(false);

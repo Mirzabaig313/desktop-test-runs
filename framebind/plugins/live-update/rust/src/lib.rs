@@ -140,6 +140,48 @@
 //! and the Mac are such platforms, and of what they show only an iPhone's Live Activity draws the
 //! progress. Linux is one too, and draws no progress.
 //!
+//! ## What each mode shows on each system
+//!
+//! **[`LockScreen::Hidden`]**, the default:
+//!
+//! - **Android:** nothing on a secure lock screen and while the screen is shared
+//!   (`VISIBILITY_SECRET`).
+//! - **iPhone, Mac Catalyst and Mac:** the title can show, as Apple has no way to keep one
+//!   notification or Live Activity off the lock screen. A Live Activity draws the progress, a
+//!   notification does not. The text, the chip text and the countdown are not posted, so the
+//!   unlocked screen does not show them either.
+//! - **Linux:** the same, with no progress. The desktop portal has a hint that asks to keep a
+//!   notification off the lock screen, which the desktop may ignore. The plugin sets it. GNOME
+//!   keeps the title on the disk, unencrypted, until the live update ends: after the app was
+//!   killed it is shown again at the next login.
+//! - **Windows:** nothing: no balloon is raised. The title is in the tooltip of an icon in the
+//!   notification area and the progress on the taskbar's button, both on the desktop, in whose
+//!   place a locked session shows another.
+//!
+//! **[`LockScreen::ShownUnlessUserHidesContent`]**, whose `public_title` is at most
+//! [`MAX_TITLE_BYTES`] bytes:
+//!
+//! - **Android:** everything, unless the user turned on "hide sensitive content"; then the app's
+//!   icon and name, and `public_title` when given (`VISIBILITY_PRIVATE` with a public version). No
+//!   text, chip text or progress reaches the public version.
+//! - **iPhone:** the Lock Screen's view of a Live Activity shows `public_title`, or the app's name,
+//!   alone, whatever the user's settings are; the smallest view, which StandBy draws on the Lock
+//!   Screen, shows the app's icon alone; and no view shows the countdown.
+//! - **A notification on Apple systems** shows the title and the text, the user's "Show Previews"
+//!   setting decides what a locked screen shows of them, and `public_title` is not used.
+//! - **Linux:** the notification shows the title and the text, with the portal's hint to hide the
+//!   content on a locked screen, and `public_title` is not used. GNOME keeps both on the disk, as
+//!   for `Hidden`.
+//! - **Windows 11:** a balloon shows `public_title`, or the name of the app's program file, alone,
+//!   whatever the user's settings are. Windows 10 gets no balloon, since it would keep one after
+//!   the live update's end. The title and the progress are on the desktop, as for `Hidden`.
+//!
+//! **[`LockScreen::Shown`]** shows everything (Android's `VISIBILITY_PUBLIC`). On Windows 11 a
+//! balloon shows the name of the app's program file, which a locked screen may show too, and never
+//! the title or the text; Windows 10 gets no balloon.
+//!
+//! ## Characters
+//!
 //! A text may hold no control character, no line or paragraph separator (U+2028, U+2029), no
 //! character that changes the direction of text (U+200E, U+200F, U+061C, U+202A to U+202E,
 //! U+2066 to U+2069) and no invisible character that could hide or pad a text (U+200B, U+2060,
@@ -168,7 +210,7 @@ mod wipe;
 mod wire;
 
 pub use calls::{access, open_promotion_settings, request_notifications, set_channel_name};
-pub use content::{LiveContent, LockScreen, Point, Progress, Segment};
+pub use content::{LiveContent, Point, Progress, Segment};
 pub use error::{ContentError, Field, LiveUpdateError};
 pub use handle::{LiveUpdate, end_all, start};
 pub use limits::{
@@ -180,6 +222,7 @@ pub use limits::{
 pub use status::{Access, LiveState, Promotion, PromotionAccess, Refusal};
 
 use framebind_core::plugin::Channel;
+pub use framebind_core::plugin::LockScreen;
 
 /// The plugin's channel: `framebind.live_update`, sensitive, with `MAX_MESSAGE_BYTES` as its
 /// message limit. The platform half must declare the same name, `sensitive` flag and

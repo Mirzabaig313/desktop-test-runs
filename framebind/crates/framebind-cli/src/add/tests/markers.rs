@@ -170,8 +170,8 @@ fn a_path_with_a_line_break_is_refused() {
     }
 }
 
-/// A path that is not UTF-8 exists only on Unix (`OsStr::from_bytes`), so this test is Unix only
-/// by design; lane K's Windows job covers Windows, where every path the tool reads is UTF-16.
+/// A path that is not UTF-8 exists only on Unix (`OsStr::from_bytes`), so this test is Unix only:
+/// on Windows every path the tool reads is UTF-16.
 #[cfg(unix)]
 #[test]
 fn a_path_that_is_not_utf8_is_refused() {

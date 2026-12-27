@@ -2,6 +2,7 @@
 //! `animated_show` moves its own height with.
 
 use std::cell::Cell;
+use std::fmt;
 
 use framebind_core::{
     Animated, BuildCx, Dimension, Direction, Easing, Edges, ElementId, LayoutFrame, LayoutStyle,
@@ -20,9 +21,17 @@ pub(crate) const SEEN_DP: f32 = 1.0 / 256.0;
 const SAME_SIZE_DP: f32 = 0.01;
 
 /// A box that follows its child's size with motion: see [`animated_size`].
+#[must_use]
 pub struct AnimatedSize {
     child: Box<dyn FnOnce(&mut BuildCx) -> ElementId>,
     timing: Timing,
+}
+
+/// The name alone: the rest is the app's closures.
+impl fmt::Debug for AnimatedSize {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AnimatedSize").finish_non_exhaustive()
+    }
 }
 
 /// A view around `child` that moves to the child's size when that changes, so what lies next to

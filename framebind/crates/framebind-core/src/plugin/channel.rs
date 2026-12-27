@@ -70,6 +70,7 @@ impl Channel {
     /// Sets the largest message, in bytes, either way. A call over it is refused with
     /// [`PluginError::TooLarge`] and not sent; a reply over it becomes `TooLarge`; an event
     /// over it is dropped.
+    #[must_use]
     pub const fn max_message(self, bytes: usize) -> Channel {
         Channel {
             max_message: bytes,

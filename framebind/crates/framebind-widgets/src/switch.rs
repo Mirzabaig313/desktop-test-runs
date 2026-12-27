@@ -56,6 +56,7 @@ impl Options {
 }
 
 /// A switch: see [`switch`].
+#[must_use]
 pub struct Switch {
     label: Reader<String>,
     options: Options,
@@ -76,7 +77,7 @@ pub struct Switch {
 /// that target.
 pub fn switch(label: impl Into<TextValue>) -> Switch {
     Switch {
-        label: label.into().reader(),
+        label: label.into().into_reader(),
         options: Options::new(),
     }
 }
@@ -106,6 +107,7 @@ impl Switch {
 }
 
 /// A switch row: see [`switch_row`].
+#[must_use]
 pub struct SwitchRow {
     title: Reader<String>,
     subtitle: Option<Reader<String>>,
@@ -120,9 +122,23 @@ pub struct SwitchRow {
 /// To accessibility services it is one switch named by the title and on or off, with the
 /// subtitle as its value (read after the name). The row grows with its text at a large font
 /// scale. It keeps no state of its own, as [`switch`] keeps none.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::switch_row;
+///
+/// fn app() -> impl View {
+///     let wifi_only = signal(true);
+///     switch_row("Wi-Fi only")
+///         .subtitle("Sync on Wi-Fi and never on mobile data")
+///         .toggled(move || wifi_only.get())
+///         .on_change(move |on| wifi_only.set(on))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn switch_row(title: impl Into<TextValue>) -> SwitchRow {
     SwitchRow {
-        title: title.into().reader(),
+        title: title.into().into_reader(),
         subtitle: None,
         options: Options::new(),
     }
@@ -131,7 +147,7 @@ pub fn switch_row(title: impl Into<TextValue>) -> SwitchRow {
 impl SwitchRow {
     /// A second line under the title, in the muted caption type.
     pub fn subtitle(mut self, subtitle: impl Into<TextValue>) -> Self {
-        self.subtitle = Some(subtitle.into().reader());
+        self.subtitle = Some(subtitle.into().into_reader());
         self
     }
 

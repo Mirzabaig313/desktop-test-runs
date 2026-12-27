@@ -425,7 +425,10 @@ framebind_host_t framebind_host_create(const FramebindFontEntry *fonts, size_t n
                                        const uint8_t *locale, size_t locale_len,
                                        framebind_log_fn log);
 
-/* framebind_host_create with a lab value, for a measure of a release build: lab is the text after
+/* Framebind's own lab: this function and framebind_host_lab_tick are in the library only when the Rust
+ * crate was built with its feature "lab"; without it a program that calls one does not link.
+ *
+ * framebind_host_create with a lab value, for a measure of a release build: lab is the text after
  * the launch argument --lab, at most 91 bytes, borrowed for the call. It is key=value pairs joined
  * by commas and may choose the page the app starts on (open=list) and turn the frame report on or
  * off (report=0), nothing else. The app starts whatever the value is. A value that is null, empty,
@@ -436,7 +439,7 @@ framebind_host_t framebind_host_create_lab(const FramebindFontEntry *fonts, size
                                            const uint8_t *lab, size_t lab_len,
                                            framebind_log_fn log);
 
-/* One tick of the caller's timer on a host started with a lab value, at time_ns on the clock of
+/* The lab's too (above). One tick of the caller's timer on a host started with a lab value, at time_ns on the clock of
  * framebind_host_frame. Writes one line of numbers to the host's log: "lab at_ms=<n> cpu_us=<n>
  * footprint_bytes=<n> frames=<n> longest_us=<n> over_12500us=<n> over_25000us=<n> flings=<n>". A
  * run that flings its page (open=list_flings) makes its next fling after the line while the app is
@@ -519,6 +522,13 @@ bool framebind_host_set_display(framebind_host_t host, uint32_t flags);
  * sends it. Returns true when it changed, and the caller then asks for a frame. Returns false for
  * no change and for a handle that names no host. */
 bool framebind_host_set_window_active(framebind_host_t host, bool active);
+
+/* Whether the app's window has the keyboard, which a look's controls and a text field's caret
+ * follow as the system's own do: on the Mac, whether it is the key window. Behind a sheet or a
+ * panel it is false while framebind_host_set_window_active stays true. A host starts with true. Send
+ * it with that call; an iPhone never sends it. Returns true when it changed, and the caller then
+ * asks for a frame. Returns false for no change and for a handle that names no host. */
+bool framebind_host_set_window_focused(framebind_host_t host, bool focused);
 
 /* One frame at now_ns, nanoseconds on a monotonic clock (not negative). Returns true when the
  * app wants another frame. */

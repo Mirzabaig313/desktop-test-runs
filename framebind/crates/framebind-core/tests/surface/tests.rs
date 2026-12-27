@@ -362,3 +362,29 @@ fn a_line_that_changes_part_is_a_difference() {
         "{message}"
     );
 }
+
+#[test]
+fn a_lab_item_an_app_would_get_is_found() {
+    let list = "# the lab\n\
+         AppConfig::with_lab_root: pub fn with_lab_root()\n\
+         LabScreen: pub enum LabScreen\n\
+         Stage::PartialRedraw: PartialRedraw\n\
+         Role::Label: Label\n\
+         Env.available: pub available: bool\n\
+         codes::LAB_OFF: pub const LAB_OFF: i32 = -1\n\
+         LabStart: #[cfg(any(test, feature = \"lab\"))] pub enum LabStart\n\
+         Half::with_lab_anchor: #[cfg(framebind_lab)] pub fn with_lab_anchor()\n";
+    let found = unmarked_lab_lines(list);
+    let paths: Vec<&str> = found
+        .iter()
+        .filter_map(|line| line.split(": ").next())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "AppConfig::with_lab_root",
+            "LabScreen",
+            "Stage::PartialRedraw"
+        ]
+    );
+}

@@ -161,8 +161,8 @@ const HEADER: &str = "\
 # on a device without depth) (`weights.rs`). The lines of a target triple are made on that
 # target: the shadow maths calls the platform's `exp` and `sqrt`. A frame with glass has both its
 # images: `hash` with each surface drawn as its solid fallback (every renderer that does not run
-# the glass pass), `glass_hash` with the pass run. Its `modelled` cost holds the fallbacks and no
-# weight of the pass, which `glass=unweighted` says.
+# the glass pass), `glass_hash` with the pass run. Its `modelled` cost holds the pass on top of
+# the fallbacks; `glass=unweighted` would say that it has no weight.
 # Rewrite with: UPDATE_SCENE_SET=1 cargo test -p framebind-gallery scene_set
 ";
 

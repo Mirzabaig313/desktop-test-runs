@@ -28,11 +28,13 @@ use objc2_metal::{
 
 use super::super::METAL_ALLOCATION_FAILED;
 use super::super::atlas;
-use super::super::encode::{EncodeFrame, PushBlock, set_atlas, set_instances};
+use super::super::encode::{
+    EncodeFrame, PushBlock, set_array, set_push, set_samplers, set_texture,
+};
 use super::super::pipelines::slots::{ATLAS_TEXTURE, LINEAR_SAMPLER, PUSH_BUFFER};
 use super::targets::PageTarget;
 use super::{GlassPipelines, LayerTarget};
-use crate::backend::{Atlas, RenderError};
+use crate::backend::{Atlas, RenderError, TextureSlot};
 use crate::clip::PixelRect;
 use crate::color::{Rgba, to_linear_premul};
 use crate::draw_plan::glass::{
@@ -179,12 +181,28 @@ enum Open {
     Blur(BlurPass),
 }
 
+/// What a draw into a backdrop draws, and where.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DrawOf {
+    surface: u16,
+    strip: u16,
+    kind: Kind,
+    /// The slot of a run of pictures.
+    texture: Option<TextureSlot>,
+}
+
+/// What a kind's draws sample: a texture and its width and height in texels, or none and 1 by 1.
+struct Sampled<'a> {
+    texture: Option<&'a ProtocolObject<dyn MTLTexture>>,
+    size: [f32; 2],
+}
+
 struct Walk<'a> {
     command_buffer: &'a ProtocolObject<dyn MTLCommandBuffer>,
     inputs: &'a Inputs<'a>,
     open: Option<Open>,
-    /// The surface, strip and kind whose pipeline, place and instances the backdrop pass has bound.
-    bound: Option<(u16, u16, Kind)>,
+    /// The draw whose pipeline, place, instances and texture the backdrop pass has bound.
+    bound: Option<DrawOf>,
 }
 
 impl Walk<'_> {
@@ -201,9 +219,18 @@ impl Walk<'_> {
                 surface,
                 strip,
                 kind,
+                texture,
                 first,
                 count,
-            } => self.draw_backdrop((surface, strip, kind), (first, count)),
+            } => {
+                let of = DrawOf {
+                    surface,
+                    strip,
+                    kind,
+                    texture,
+                };
+                self.draw_backdrop(of, (first, count))
+            }
             GlassStep::Blur {
                 layer,
                 pass,
@@ -307,35 +334,30 @@ impl Walk<'_> {
         self.inputs.plan.strip(surface, strip).ok_or(BAD_STEP)
     }
 
-    /// Draws `count` instances of `kind` from `first` on strip `strip` of `surface`'s page: the ones the
-    /// ring kept, and no glyph while its atlas has no texture.
-    fn draw_backdrop(
-        &mut self,
-        (surface, strip, kind): (u16, u16, Kind),
-        (first, count): (u32, u32),
-    ) -> Result<(), RenderError> {
-        let frame = self.inputs.frame;
-        let (_, kept) = frame.arrays[kind_index(kind)];
+    /// Draws `count` instances from `first` as `of` says: the ones the ring kept, no glyph while its atlas
+    /// has no texture, and no picture while its slot has none, which the main pass does not draw either.
+    fn draw_backdrop(&mut self, of: DrawOf, (first, count): (u32, u32)) -> Result<(), RenderError> {
+        let (_, kept) = self.inputs.frame.arrays[kind_index(of.kind)];
         let end = (first + count).min(kept);
-        let sampled = match kind {
-            Kind::Glyph => Some(Atlas::Grey),
-            Kind::ColorGlyph => Some(Atlas::Color),
-            _ => None,
-        };
-        let no_atlas = sampled.is_some_and(|which| frame.atlases[atlas::index(which)].is_none());
-        if end <= first || no_atlas {
+        let Some(sampled) = self.sampled(of).filter(|_| end > first) else {
             return Ok(());
-        }
-        if self.bound != Some((surface, strip, kind)) {
-            self.bind_backdrop(&self.strip(surface, strip)?, kind, sampled)?;
-            self.bound = Some((surface, strip, kind));
+        };
+        if self.bound != Some(of) {
+            let strip = self.strip(of.surface, of.strip)?;
+            // From one slot to the next only the texture is another.
+            let texture = of.texture;
+            if self.bound.map(|bound| DrawOf { texture, ..bound }) != Some(of) {
+                self.bind_backdrop(&strip, of.kind)?;
+            }
+            self.bind_sampled(&strip, &sampled)?;
+            self.bound = Some(of);
         }
         let Some(Open::Page(pass, _)) = &self.open else {
             return Err(BAD_STEP);
         };
-        // SAFETY: the pipeline, the instance array and the push block of `kind` are bound (above),
-        // `first..end` lies inside the instances the ring kept of it, and the strip has 4 vertices,
-        // the count the vertex stage's `[[vertex_id]]` reads.
+        // SAFETY: the pipeline, the instance array, the push block and the texture of `of` are bound
+        // (above), `first..end` lies inside the instances the ring kept of its kind, and the strip has 4
+        // vertices, the count the vertex stage's `[[vertex_id]]` reads.
         unsafe {
             pass.0
                 .drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
@@ -349,29 +371,59 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Binds what `kind`'s draws on `strip` read, and scissors them to it: the strips beside it are other
-    /// parts of the page.
-    fn bind_backdrop(
-        &self,
-        strip: &PageStrip,
-        kind: Kind,
-        sampled: Option<Atlas>,
-    ) -> Result<(), RenderError> {
-        let Some(Open::Page(pass, extent)) = &self.open else {
-            return Err(BAD_STEP);
-        };
+    /// What `of`'s draws sample; `None` when that has no texture.
+    fn sampled(&self, of: DrawOf) -> Option<Sampled<'_>> {
         let frame = self.inputs.frame;
-        let side = sampled
-            .and_then(|which| frame.atlases[atlas::index(which)].as_ref())
-            .map_or(1.0, |view| view.side as f32);
-        let push = PushBlock {
-            surface_origin: strip.target_corner(),
-            ..PushBlock::new(*extent, [side; 2])
+        let atlas = |which| {
+            let view = frame.atlases[atlas::index(which)].as_ref()?;
+            Some(Sampled {
+                texture: Some(view.texture),
+                size: [view.side as f32; 2],
+            })
+        };
+        match of.kind {
+            Kind::Glyph => atlas(Atlas::Grey),
+            Kind::ColorGlyph => atlas(Atlas::Color),
+            Kind::Picture => {
+                let texture = frame.picture_slots.texture(of.texture?)?;
+                Some(Sampled {
+                    texture: Some(texture),
+                    size: [texture.width() as f32, texture.height() as f32],
+                })
+            }
+            Kind::Shadow | Kind::Glass | Kind::Quad | Kind::Line => Some(Sampled {
+                texture: None,
+                size: [1.0; 2],
+            }),
+        }
+    }
+
+    /// Binds the pipeline, the instances and the samplers of `kind`'s draws on `strip`, and scissors them to
+    /// it: the strips beside it are other parts of the page.
+    fn bind_backdrop(&self, strip: &PageStrip, kind: Kind) -> Result<(), RenderError> {
+        let Some(Open::Page(pass, _)) = &self.open else {
+            return Err(BAD_STEP);
         };
         let pipeline = self.inputs.pipelines.backdrop(kind).ok_or(BAD_STEP)?;
         pass.scissor(strip.place);
         pass.0.setRenderPipelineState(pipeline);
-        set_instances(&pass.0, frame, kind_index(kind), &push);
+        set_array(&pass.0, self.inputs.frame, kind_index(kind));
+        if matches!(kind, Kind::Glyph | Kind::ColorGlyph | Kind::Picture) {
+            set_samplers(&pass.0, self.inputs.frame.pipelines);
+        }
+        Ok(())
+    }
+
+    /// Binds what the draws that follow on `strip` sample, and pushes its size with the strip's map.
+    fn bind_sampled(&self, strip: &PageStrip, sampled: &Sampled<'_>) -> Result<(), RenderError> {
+        let Some(Open::Page(pass, extent)) = &self.open else {
+            return Err(BAD_STEP);
+        };
+        let push = PushBlock {
+            surface_origin: strip.target_corner(),
+            ..PushBlock::new(*extent, sampled.size)
+        };
+        set_push(&pass.0, &push);
         // SAFETY: the push block is 48 bytes, far below the 4 KiB `setFragmentBytes` takes, copied by
         // Metal before this returns, at `PUSH_BUFFER`, below Metal's 31 buffer slots. The backdrop
         // variants' fragment stages read the map from it.
@@ -382,10 +434,10 @@ impl Walk<'_> {
                 usize::from(PUSH_BUFFER),
             );
         }
-        match sampled {
-            Some(which) => set_atlas(&pass.0, frame, which),
-            None => Ok(()),
+        if let Some(texture) = sampled.texture {
+            set_texture(&pass.0, texture);
         }
+        Ok(())
     }
 }
 

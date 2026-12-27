@@ -7,6 +7,7 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::ZeroOnFree;
+use super::huge_pages::{HUGE_PAGE_BYTES, MIN_BLOCK_BYTES, whole_pages};
 use crate::testing::WAIT;
 
 const KIB: usize = 1024;
@@ -343,6 +344,42 @@ fn realloc_never_calls_the_inner_realloc() {
     assert_eq!(lock(&alloc.inner.freed).len(), 2, "each old block freed");
     // SAFETY: `shrunk` is live with 16 bytes and the old alignment.
     unsafe { alloc.dealloc(shrunk, layout(16, 8)) };
+}
+
+/// On Linux these blocks ask for huge pages.
+#[test]
+fn blocks_that_ask_for_huge_pages_are_wiped() {
+    check_dealloc(layout(MIN_BLOCK_BYTES, 16));
+    check_dealloc(layout(MIN_BLOCK_BYTES + HUGE_PAGE_BYTES + 1, 1));
+    check_realloc(layout(MIB, 16), MIN_BLOCK_BYTES + 5);
+    check_realloc(layout(MIN_BLOCK_BYTES + 5, 16), 100);
+}
+
+#[test]
+fn small_blocks_ask_for_no_huge_page() {
+    for len in [0, 1, HUGE_PAGE_BYTES, MIN_BLOCK_BYTES - 1] {
+        assert_eq!(whole_pages(4 * HUGE_PAGE_BYTES, len), None, "{len}");
+    }
+}
+
+#[test]
+fn whole_pages_stay_inside_the_block() {
+    let (page, least) = (HUGE_PAGE_BYTES, MIN_BLOCK_BYTES);
+    // On a boundary the whole block; past one, what lies between the first and the last boundary.
+    assert_eq!(whole_pages(4 * page, least), Some((4 * page, least)));
+    let from_the_next = Some((5 * page, least - page));
+    assert_eq!(whole_pages(4 * page + 16, least), from_the_next);
+    assert_eq!(whole_pages(5 * page - 1, least), from_the_next);
+    assert_eq!(
+        whole_pages(4 * page + 16, least + page - 16),
+        Some((5 * page, least))
+    );
+}
+
+#[test]
+fn a_range_past_the_last_address_asks_nothing() {
+    assert_eq!(whole_pages(usize::MAX - 5, MIN_BLOCK_BYTES), None);
+    assert_eq!(whole_pages(HUGE_PAGE_BYTES, usize::MAX), None);
 }
 
 /// Threads sharing one allocator, and the rounds each runs.

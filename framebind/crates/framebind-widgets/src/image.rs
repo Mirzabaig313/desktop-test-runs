@@ -26,6 +26,7 @@ type Reader<T> = Rc<dyn Fn() -> T>;
 pub(crate) const CIRCLE_RADIUS_DP: f32 = MAX_DP;
 
 /// An image: see [`image`].
+#[must_use]
 pub struct ImageView {
     image: Image,
     content_fit: ImageFit,
@@ -54,6 +55,21 @@ pub struct ImageView {
 ///
 /// Without a [`label`](ImageView::label) it is decoration, hidden from accessibility services;
 /// with one it is one image named by the label.
+///
+/// ```
+/// use framebind_core::{Image, View};
+/// use framebind_widgets::{column, image, text};
+///
+/// /// A picture from the app's assets, or a line of text when its path is not one.
+/// fn app() -> impl View {
+///     let cover = Image::from_asset("covers/spring.webp");
+///     column(match cover {
+///         Ok(cover) => vec![Box::new(image(cover).label("Spring").radius(12.0)) as Box<dyn View>],
+///         Err(error) => vec![Box::new(text(error.to_string())) as Box<dyn View>],
+///     })
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn image(image: Image) -> ImageView {
     ImageView {
         image,
@@ -102,7 +118,7 @@ impl ImageView {
     /// Accessibility services read it as one image with this name. Leave it off when a text
     /// beside it says the same.
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
-        self.label = Some(label.into().reader());
+        self.label = Some(label.into().into_reader());
         self
     }
 

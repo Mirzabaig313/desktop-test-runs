@@ -3,7 +3,8 @@
 //!
 //! On API 33 and later the frame loop posts `AChoreographer_postVsyncCallback` from Rust instead
 //! of Java's `Choreographer.postFrameCallback`, so the callback can read the frame timelines
-//! and keep a wanted present time for the frame ([`desired_present_ns`]). The NDK calls are in
+//! and keep a wanted present time for the frame ([`desired_present_ns`]). While a finger is down
+//! Java's vsync callback runs the frames and hands its present times over. The NDK calls are in
 //! `jni_exports::choreographer`; what is here has no platform call and runs in the host's tests.
 
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};

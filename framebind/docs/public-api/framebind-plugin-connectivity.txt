@@ -6,7 +6,7 @@ CHANNEL: pub const CHANNEL: Channel
 Connectivity.kind: pub kind: NetworkKind
 Connectivity.metered: pub metered: bool
 Connectivity.online: pub online: bool
-Connectivity: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub struct Connectivity
+Connectivity: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub struct Connectivity
 Connectivity::new: pub const fn new(online: bool, metered: bool, kind: NetworkKind) -> Connectivity
 MAX_MESSAGE_BYTES: pub const MAX_MESSAGE_BYTES: usize = 64
 NetworkKind: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum NetworkKind

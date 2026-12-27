@@ -15,7 +15,9 @@
 #![forbid(unsafe_code)]
 
 /// The screens Framebind's own lab opens an app on,
-/// [outside the version promise](framebind_host#what-is-promised).
+/// [outside the version promise](framebind_host#what-is-promised), and part of a build with the crate's
+/// `lab` feature only.
+#[cfg(feature = "lab")]
 pub use framebind_host::LabScreen;
 pub use framebind_host::app_config::{
     CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE, UNSUPPORTED_PLATFORM_EXIT_CODE, WindowIdentity,

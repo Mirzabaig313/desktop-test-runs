@@ -1,5 +1,5 @@
 //! The checks on a route's own output: the Rust archive defines every function the shell's header
-//! declares and links no UIKit name newer than iOS 16, and the executable is for the right
+//! declares, but for the lab's, and links no UIKit name newer than iOS 16, and the executable is for the right
 //! platform and minimum version.
 //!
 //! Each check reads a table a tool prints, line by line, and keeps only what it looks for. These
@@ -19,6 +19,11 @@ pub(super) const LAUNCH_SYMBOLS: [&str; 3] = [
     "_UIAccessibilitySpeechAttributeAnnouncementPriority",
     "_UIAccessibilityPriorityHigh",
 ];
+
+/// The functions of Framebind's own lab. The header declares them, and the library has them only
+/// when `framebind-apple` was built with its feature `lab`, which an app does not turn on.
+pub(super) const LAB_FUNCTIONS: [&str; 2] =
+    ["framebind_host_create_lab", "framebind_host_lab_tick"];
 
 /// The name that follows `framebind_host_` at `at` in `line`, with its prefix, when a `(` ends it.
 fn call_at(line: &str, at: usize) -> Option<&str> {
@@ -62,16 +67,24 @@ pub(super) fn declared_functions(header: &str) -> Vec<String> {
     names
 }
 
-/// `nm -gU` of the archive defines every name in `declared` (as a text symbol with a leading
+/// The functions an app's library must define: those `header` declares but the lab's
+/// ([`LAB_FUNCTIONS`]).
+pub(super) fn needed_functions(header: &str) -> Vec<String> {
+    let mut names = declared_functions(header);
+    names.retain(|name| !LAB_FUNCTIONS.contains(&name.as_str()));
+    names
+}
+
+/// `nm -gU` of the archive defines every name in `needed` (as a text symbol with a leading
 /// underscore, the whole third field of its line). `suffix` (`-arm64`) keeps the logs of two
 /// archives apart.
 pub(super) fn check_defined(
     build: &Build<'_>,
     archive: &Path,
     suffix: &str,
-    declared: &[String],
+    needed: &[String],
 ) -> Result<(), Failure> {
-    let wanted: BTreeSet<String> = declared.iter().map(|name| format!("_{name}")).collect();
+    let wanted: BTreeSet<String> = needed.iter().map(|name| format!("_{name}")).collect();
     let mut defined = BTreeSet::new();
     let mut has_text = false;
     let invocation = build.tool_invocation("nm").arg("-gU").arg(archive);
@@ -97,7 +110,7 @@ pub(super) fn check_defined(
             build.rel_out
         )));
     }
-    for name in declared {
+    for name in needed {
         if !defined.contains(&format!("_{name}")) {
             return Err(Failure::step_failed(format!(
                 "nm: {name} is not defined in the archive"

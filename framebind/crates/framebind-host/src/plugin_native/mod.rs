@@ -12,7 +12,7 @@
 //! on the pump, and [`QueueNative::wait`] never holds anything the UI thread needs while it
 //! blocks.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -53,7 +53,8 @@ pub const MAX_QUEUED: usize = 1024;
 /// bytes are queued, whatever its size, or when its payload fits what is left; an empty
 /// payload counts 0 bytes and is bounded by [`MAX_QUEUED`] alone. A call that does not fit is
 /// answered [`PluginError::Busy`], its payload wiped. The bytes leave the budget when the
-/// pump takes the call, and all at once at [`close`](QueueNative::close).
+/// pump takes the call, after [`close`](QueueNative::close) too, and all at once at
+/// [`discard`](QueueNative::discard).
 ///
 /// Its Kotlin twin, with the same admission rule, is `MAX_QUEUED_BYTES` in
 /// `android/host/.../plugin/PluginExecutors.kt`; a test in each language checks the two are
@@ -118,7 +119,8 @@ impl QueueNative {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Blocks until a message is queued or a wake is owed; `None` once closed. The bytes are
+    /// Blocks until a message is queued or a wake is owed. Once closed it blocks no more: it
+    /// returns what [`close`](QueueNative::close) kept, then `None`. The bytes are
     /// `encode(message)`, oldest first, then the one-byte wake `[4]` once nothing else is
     /// queued (taking a message leaves the wake owed).
     ///
@@ -130,12 +132,12 @@ impl QueueNative {
             let message = {
                 let mut queue = self.lock();
                 loop {
-                    if queue.closed {
-                        return None;
-                    }
                     if let Some(message) = queue.messages.pop_front() {
                         queue.bytes -= payload_len(&message);
                         break Some(message);
+                    }
+                    if queue.closed {
+                        return None;
                     }
                     if std::mem::take(&mut queue.wake) {
                         break None;
@@ -192,10 +194,30 @@ impl QueueNative {
         self.ready.notify_one();
     }
 
-    /// Wakes `wait` (which returns `None` from now on), drops what is queued (each sensitive
-    /// call wiped), then closes the bridge: its pending calls end with `HostGone`. Later
-    /// messages are dropped as they come. Idempotent.
+    /// Closes the queue and wakes `wait`, which hands over each call that waited, in the order
+    /// they came, and then returns `None`: at most as many as the queue holds. The Android bridge
+    /// runs none of them, and zero-fills a sensitive payload. A call whose cancel waited behind it
+    /// goes with it. A cancel of a call the pump took before is kept, and a listen, an unlisten and an
+    /// owed wake are dropped.
+    ///
+    /// Then closes the bridge: its pending calls end with `HostGone`, those that waited too, and a
+    /// reply answers nothing. Later messages are dropped as they come. It waits for no pump.
+    /// Idempotent. [`discard`](QueueNative::discard) drops what no pump took.
     pub fn close(&self) {
+        let dropped = {
+            let mut queue = self.lock();
+            queue.closed = true;
+            queue.keep_unrun_calls()
+        };
+        self.ready.notify_all();
+        drop(dropped);
+        self.bridge.close();
+    }
+
+    /// [`close`](QueueNative::close), and drops what is queued (each sensitive call wiped): for a
+    /// host that ends, whose pump has ended or takes nothing any more. `wait` returns `None` from
+    /// now on. Idempotent.
+    pub fn discard(&self) {
         let dropped = {
             let mut queue = self.lock();
             queue.closed = true;
@@ -244,6 +266,30 @@ impl NativeSide for QueueNative {
 }
 
 impl Queue {
+    /// Keeps the calls that were not cancelled, and the cancels of calls that are not here. Returns
+    /// the rest, for the caller to drop once it let go of the lock.
+    fn keep_unrun_calls(&mut self) -> Vec<Outgoing> {
+        let mut calls = HashSet::new();
+        let mut cancels = HashSet::new();
+        for message in &self.messages {
+            match message {
+                Outgoing::Call { id, .. } => calls.insert(*id),
+                Outgoing::Cancel { id, .. } => cancels.insert(*id),
+                _ => false,
+            };
+        }
+        let (kept, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut self.messages)
+            .into_iter()
+            .partition(|message| match message {
+                Outgoing::Call { id, .. } => !cancels.contains(id),
+                Outgoing::Cancel { id, .. } => !calls.contains(id),
+                _ => false,
+            });
+        self.bytes = kept.iter().map(payload_len).sum();
+        self.messages = kept.into();
+        dropped
+    }
+
     /// Whether a call with `len` payload bytes may be queued ([`admits`]).
     fn admits(&self, len: usize) -> bool {
         admits(self.messages.len(), self.bytes, len)
@@ -280,7 +326,7 @@ impl fmt::Debug for QueueNative {
     }
 }
 
-/// Wire form of an `Outgoing`, with the Task 3 codec:
+/// Wire form of an `Outgoing`, with core's plugin codec:
 /// u8 kind (0 call, 1 cancel, 2 listen, 3 unlisten), then
 /// call: u64 id, str channel, u32 method, bool sensitive, bytes payload;
 /// cancel: u64 id, str channel;  listen / unlisten: str channel.

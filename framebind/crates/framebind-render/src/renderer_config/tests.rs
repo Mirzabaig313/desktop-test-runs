@@ -534,3 +534,14 @@ fn the_backend_preference_is_set_by_its_builder() {
     assert!(!config.is_stage_on(PARTIAL));
     assert!(!config.wants_frame_report());
 }
+
+#[test]
+fn glass_is_drawn_again_only_when_asked() {
+    let config = RendererConfig::new();
+    assert!(!config.glass_drawn_again());
+    let on = config.with_glass_drawn_again(true);
+    assert!(on.glass_drawn_again());
+    // It allows nothing by itself, and a later call replaces it.
+    assert!(!on.allows_lab_override());
+    assert_eq!(on.with_glass_drawn_again(false), config);
+}

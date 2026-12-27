@@ -14,7 +14,7 @@ use crate::soft::soft_theme;
 /// A named color of the theme. Widgets take a role and resolve it with [`Colors::get`] on a theme
 /// they read through a [`ThemeSource`](crate::ThemeSource) inside a binding, so a theme or look
 /// switch repaints them. More roles may come.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ColorRole {
     /// The screen behind everything.
@@ -48,7 +48,8 @@ pub enum ColorRole {
     /// A control while the pointer is over it: a control with no fill of its own, and an empty box
     /// or a quiet button over its fill. It may be see-through.
     Hover,
-    /// The focus ring.
+    /// The focus ring. A look sets it wholly see-through for no ring, as Glass does in a window
+    /// that is not the active one.
     Focus,
     /// The container of a filled button, which a look may make darker than [`ColorRole::Primary`]
     /// so that its label reads.
@@ -133,7 +134,7 @@ pub enum ColorRole {
 
 /// One color per [`ColorRole`], for the light or the dark theme. Get one from [`default_theme`]; more
 /// fields come with more roles.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Colors {
     /// [`ColorRole::Background`]. The Apple shell's `HostView` repeats the light and the dark
@@ -414,7 +415,7 @@ impl TypeStyle {
 }
 
 /// A named text style of the theme. More roles may come.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TypeRole {
     /// A page's large title, above [`TypeRole::Title`]. Text in it is a heading.
@@ -656,5 +657,5 @@ pub(crate) fn faded(color: Rgba, alpha: f32) -> Rgba {
 /// and the stronger-contrast setting, so it is for a test or a painter with no element tree. A
 /// widget takes [`theme_source`](crate::theme_source) while it is built and calls its `get`.
 pub fn default_theme(dark: bool) -> Theme {
-    soft_theme(LookInput::new(dark, Density::Touch, false, false, false))
+    soft_theme(LookInput::new(dark, Density::Touch))
 }

@@ -10,6 +10,7 @@ use framebind_core::{App, BackEvent};
 use framebind_test::heap;
 
 use super::{act, click, frame_label, holding, shows_chooser, tree};
+use crate::lab::REPORT_WAIT_MS;
 use crate::scene_set::SceneId;
 use crate::tab_form::Tab;
 use crate::tests::{
@@ -97,6 +98,44 @@ fn at_rest_it_allocates_nothing_and_idles() {
         (7..=8).contains(&drawn),
         "{drawn} spinner steps in a second"
     );
+}
+
+#[test]
+fn the_glass_weight_start_draws_long_enough_then_rests() {
+    let (mut app, mut now) = opened(LabStart::GlassWeight);
+    let mut drawn = 0;
+    let mut frame_at = |app: &mut App| {
+        now += FRAME_NS;
+        let (frame, ops) = heap::count(|| app.frame(now));
+        let drawn = frame.is_some();
+        if let Some(frame) = frame {
+            assert_eq!(frame.scene.instance_counts()[1], 1, "one glass surface");
+            app.recycle_scene(frame.scene);
+        }
+        (drawn, ops)
+    };
+    // The build and the first frames fill the scenes that the app then hands round.
+    for _ in 0..10 {
+        drawn += u32::from(frame_at(&mut app).0);
+    }
+    // 600 frames: five seconds at 120 a second, for five reports and thirty replay lines.
+    while drawn < 600 {
+        let (shown, ops) = frame_at(&mut app);
+        assert!(shown, "frame {drawn}: the scene keeps drawing");
+        assert_eq!(ops, 0, "heap operations in frame {drawn}");
+        drawn += 1;
+    }
+    // Then it waits for one report at the most, and rests.
+    let wait_frames = i64::from(REPORT_WAIT_MS) * 1_000_000 / FRAME_NS;
+    for _ in 0..wait_frames + 5 {
+        frame_at(&mut app);
+    }
+    assert_idle_for_a_second(&mut app, &mut now, "after the run");
+    // The Lab page's own frame of the scene still runs 20.
+    let mut p = super::lab();
+    click(&mut p, "Calibration: glass: full surface");
+    let short = (0..400).filter(|_| p.frame().is_some()).count() as i64;
+    assert!(short <= 20 + wait_frames + 10, "{short} frames");
 }
 
 #[test]

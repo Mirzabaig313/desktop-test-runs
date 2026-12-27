@@ -4,7 +4,7 @@
 //! each of those files and fails naming the one that differs.
 
 /// The Rust toolchain: `channel` in `rust-toolchain.toml`.
-pub(crate) const RUST_VERSION: &str = "1.100.1";
+pub(crate) const RUST_VERSION: &str = "1.101.0";
 
 /// The Android targets of the Rust toolchain, each in `targets` of `rust-toolchain.toml`.
 pub(crate) const ANDROID_TARGETS: [&str; 2] = ["aarch64-linux-android", "x86_64-linux-android"];
@@ -35,6 +35,67 @@ pub(crate) fn apple_targets(ios: bool, mac: bool) -> Vec<&'static str> {
     }
     targets
 }
+
+/// The Rust targets a Linux app is built for: a desktop app is built on the system and the
+/// processor it is for, so the toolchain's own triple is one of these.
+pub(crate) const LINUX_TARGETS: [&str; 2] =
+    ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"];
+
+/// The libraries a Linux app may name in its dynamic section: glibc's C and maths libraries, the GCC
+/// unwinder Rust's standard library links, and the dynamic loader of each target. The host loads
+/// every other one itself. The list of `scripts/build-desktop.sh` (`allowed_libraries`).
+pub(crate) const LINUX_LIBRARIES: [&str; 5] = [
+    "libc.so.6",
+    "libm.so.6",
+    "libgcc_s.so.1",
+    "ld-linux-aarch64.so.1",
+    "ld-linux-x86-64.so.2",
+];
+
+/// The Rust targets a Windows app is built for, one for each processor: a desktop app is built on
+/// the processor it is for.
+pub(crate) const WINDOWS_TARGETS: [&str; 2] = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"];
+
+/// The DLLs a Windows app names without a warning, in lowercase, each a part of Windows 10 version 1809.
+/// Another one warns, and fails the build when the PC that builds has it not in `System32`. What the host
+/// loads as the app runs (`vulkan-1.dll`, `dcomp.dll`) is not here.
+///
+/// The first sixteen are what the program of a new app imports, debug and release: read from one built
+/// for x86_64 with LLVM's linker on 2026-12-26, and `d3d11.dll` and `dxgi.dll`, which the Direct3D 11
+/// backend's calls name since. The next four are those of Framebind's own plugins
+/// (HTTPS, connectivity, the file picker, Live Updates), the last two those of Rust's standard library
+/// that such an app does not reach (sockets, the home folder); these six come from the sources.
+pub(crate) const WINDOWS_SYSTEM_DLLS: [&str; 22] = [
+    "advapi32.dll",
+    "api-ms-win-core-synch-l1-2-0.dll",
+    "api-ms-win-core-winrt-l1-1-0.dll",
+    "bcryptprimitives.dll",
+    "combase.dll",
+    "d3d11.dll",
+    "dwmapi.dll",
+    "dwrite.dll",
+    "dxgi.dll",
+    "gdi32.dll",
+    "kernel32.dll",
+    "ntdll.dll",
+    "ole32.dll",
+    "oleaut32.dll",
+    "user32.dll",
+    "wtsapi32.dll",
+    "crypt32.dll",
+    "iphlpapi.dll",
+    "shell32.dll",
+    "winhttp.dll",
+    "userenv.dll",
+    "ws2_32.dll",
+];
+
+/// The most bytes of a window title, and of a label of any platform: the constant of this name in
+/// `framebind-host`, which the desktop hosts check a title with.
+pub(crate) const MAX_WINDOW_TITLE_BYTES: usize = 50;
+
+/// The most bytes of an app id: the constant of this name in `framebind-host`.
+pub(crate) const MAX_APP_ID_BYTES: usize = 247;
 
 /// The Android NDK: `FramebindAppPlugin.NDK_VERSION` in `android/build-logic`, which the Gradle
 /// plugin requires exactly.

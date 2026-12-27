@@ -6,16 +6,16 @@
 # comment line above this one with its reason and a line in D-PROC-18.
 # asset, asset_sha256, plugin, plugin_sha256 and rustc_driver are a Mac's; a Linux build machine
 # reads those five from pin-linux-aarch64.txt or pin-linux-x86_64.txt, and the rest here.
-version=0.2.3
-commit=1a743bd24ca2e8a974fd0e7007f985ef19d27873
-asset=forge-v0.2.3-aarch64-apple-darwin.tar.gz
-asset_sha256=9fd8a1cf9aa30a39a19396dcbc19ee9ab36ffb41aff7a52450598f945d1fffb6
-sums_sha256=6399adf724f360f3fd796a0728917f5a7bcda1968efcbb3c9c83eea54d4d9e59
+version=0.2.4
+commit=8df6d5b6ec4eaeced5cf2ca24384caf62c3503e9
+asset=forge-v0.2.4-aarch64-apple-darwin.tar.gz
+asset_sha256=8f32aa328b6c496d6c080b7b45c9a782bbd586f90020d67dc1e9c9fb363618e9
+sums_sha256=388e65029f4a354ba80b38ab1627aee77490efbc6cb8f5c8aa74c53b1ffdfba1
 plugin=backend/librustc_codegen_forge.dylib
-plugin_sha256=6bf185ef6f8e5bba8108e7fb00dc7e998050759f765179fe106d619344119e5e
-rustc=1.100.1
-rustc_commit=20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
-rustc_driver=librustc_driver-97877d6cb8c2c408.dylib
+plugin_sha256=1952a53cef8b6be77f7d028bbef2affae9cf93bfffb502231a4ca5668c467fde
+rustc=1.101.0
+rustc_commit=4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25
+rustc_driver=librustc_driver-6e544efbe63d5fb8.dylib
 signer=releases@forge.prismsdk.dev
 signer_fingerprint=SHA256:5fpb1Y0tJP7e8RoNyjAgQFWKK8eUx10bqI0J1/6Tyfc
 codegen=forge

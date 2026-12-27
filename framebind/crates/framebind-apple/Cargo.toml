@@ -17,6 +17,11 @@ categories = ["gui", "os::macos-apis"]
 # repository.
 exclude = ["tests/header.rs", "tests/host_actions.rs", "tests/lab_start.rs", "tests/mac_accessibility.rs", "tests/mac_menu.rs", "tests/page_colors.rs", "tests/public_api.rs", "tests/secure_input.rs", "tests/shell_code/"]
 
+# docs.rs builds the docs for the platform this crate is for: elsewhere most of it is left out.
+[package.metadata.docs.rs]
+default-target = "aarch64-apple-darwin"
+targets = []
+
 # The Apple host's Rust half: the C functions the Swift shell calls (iPhone and the Mac), over
 # `framebind-host`. A library: an app's `staticlib` (such as `framebind-gallery-apple`) links it
 # and declares its root view with `framebind_apple::app!`; the C functions are exported from that
@@ -85,7 +90,15 @@ objc2-ui-kit = { workspace = true, features = [
     "UIWindow",
 ] }
 
+[features]
+# Framebind's own lab (`framebind-host`'s feature of that name): the launch argument `--lab` with the two C functions it needs. An app leaves it off, and
+# then the host reads no lab value and has none of this code.
+lab = ["framebind-host/lab"]
+
 [dev-dependencies]
+# The unit tests cover the lab start, which needs the host's and the renderer's lab.
+framebind-host = { path = "../framebind-host", features = ["lab"] }
+framebind-render = { path = "../framebind-render", features = ["lab"] }
 # Tests run the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }
 # `tests/secrets.rs` installs its `FreeSpy` as the allocator, to count blocks freed holding a

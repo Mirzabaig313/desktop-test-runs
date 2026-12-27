@@ -8,7 +8,7 @@ use framebind_core::plugin::PluginError;
 use crate::wire::ErrorCode;
 
 /// Why a configuration is refused; its variants below.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ConfigError {
     /// The allowed-host list is empty.
@@ -55,9 +55,9 @@ impl std::error::Error for ConfigError {}
 /// The checks run in this order and the first refusal wins: the URL (`Url`, `Host`, `Path`),
 /// the request headers, the kept header names, the body, the presence of `Content-Type`, the
 /// deadline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum RequestFault {
+pub enum RequestError {
     /// The URL's form.
     ///
     /// That is a URL over `MAX_URL_BYTES`, one that does not start with `https://` in lower
@@ -111,36 +111,36 @@ pub enum RequestFault {
     PlatformHalf,
 }
 
-impl fmt::Display for RequestFault {
+impl fmt::Display for RequestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            RequestFault::Url => "the URL is not an https URL of the accepted form",
-            RequestFault::Host => "the URL's host or port is not in the allowed list",
-            RequestFault::Path => "the URL's path is refused",
-            RequestFault::Header => "a request header is refused, or a body has no Content-Type",
-            RequestFault::KeptHeader => "a kept header name is refused",
-            RequestFault::Body => "the body is over its cap or on a GET",
-            RequestFault::Limits => "the deadline is 0 or over its cap",
-            RequestFault::PlatformHalf => "the platform half refused the request",
+            RequestError::Url => "the URL is not an https URL of the accepted form",
+            RequestError::Host => "the URL's host or port is not in the allowed list",
+            RequestError::Path => "the URL's path is refused",
+            RequestError::Header => "a request header is refused, or a body has no Content-Type",
+            RequestError::KeptHeader => "a kept header name is refused",
+            RequestError::Body => "the body is over its cap or on a GET",
+            RequestError::Limits => "the deadline is 0 or over its cap",
+            RequestError::PlatformHalf => "the platform half refused the request",
         })
     }
 }
 
-impl std::error::Error for RequestFault {}
+impl std::error::Error for RequestError {}
 
 /// Why a request got no complete answer; its variants below.
 ///
 /// What the channel or the platform half answers maps to one variant each: the platform half's
 /// error codes and the channel's `PluginError`s as the variants' docs say, any other code or
 /// error to `Io`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum HttpsError {
     /// The request was refused before any I/O, by this crate's checks or by the platform half;
     /// nothing was sent.
     ///
-    /// The platform half's refusal (code 6) is `RequestFault::PlatformHalf`.
-    Refused(RequestFault),
+    /// The platform half's refusal (code 6) is `RequestError::PlatformHalf`.
+    Refused(RequestError),
     /// DNS failed, the host refused the connection, or no route led to it.
     ///
     /// The platform half's code 1. Any other failure of the platform's connect step that is not
@@ -228,7 +228,7 @@ impl HttpsError {
             ErrorCode::Tls => HttpsError::Tls,
             ErrorCode::Io => HttpsError::Io,
             ErrorCode::TooLarge => HttpsError::TooLarge,
-            ErrorCode::Refused => HttpsError::Refused(RequestFault::PlatformHalf),
+            ErrorCode::Refused => HttpsError::Refused(RequestError::PlatformHalf),
             ErrorCode::PlatformStores => HttpsError::PlatformStores,
         }
     }

@@ -7,6 +7,7 @@ use crate::exit::Outcome;
 use crate::pins::{
     ANDROID_TARGETS, FRAMEWORK_VERSION, JDK_MAJOR, MIN_SDK, PLATFORM_LEVEL, RUST_VERSION,
 };
+use crate::project::platforms::Platforms;
 use crate::project::properties::parse;
 use crate::system::fake::in_unix_form;
 
@@ -31,7 +32,7 @@ fn text_of<'a>(files: &'a [Rendered], path: &str) -> &'a str {
 
 /// Whether `file` is copied byte for byte: one of the four Gradle wrapper files (the JAR is not
 /// text, and `gradlew.bat` has CRLF lines), a file of the Apple shell (Swift code may hold `{{`)
-/// or a placeholder icon.
+/// or a placeholder icon (PNG or ICO).
 fn is_wrapper(file: &Rendered) -> bool {
     let path = in_unix_form(&file.path.to_string_lossy());
     path == "android/gradlew"
@@ -39,6 +40,7 @@ fn is_wrapper(file: &Rendered) -> bool {
         || path.starts_with("android/gradle/wrapper/")
         || path.starts_with("apple/FramebindHost/")
         || path.ends_with(".png")
+        || path.ends_with(".ico")
 }
 
 /// The rendered files that hold text with placeholders, as `(path, text)`.
@@ -56,10 +58,12 @@ fn text_files(files: Vec<Rendered>) -> Vec<(String, String)> {
 
 #[test]
 fn the_android_file_list_is_complete() {
-    let paths: Vec<PathBuf> = hello()
+    let android = Platforms::parse("android").expect("a platforms list");
+    let values = Values::new("hello-app", "com.example.hello_app", "Hello App");
+    let paths: Vec<PathBuf> = render(&values.with_platforms(android))
+        .expect("rendered")
         .into_iter()
         .map(|file| file.path)
-        .filter(|path| !path.starts_with("apple") && !path.to_string_lossy().contains("-apple"))
         .collect();
     let expected: Vec<PathBuf> = [
         "Cargo.toml",
@@ -142,7 +146,7 @@ fn every_framework_part_is_pinned_exactly() {
     let workspace = text_of(&files, "Cargo.toml");
     let pinned = format!("\"={FRAMEWORK_VERSION}\"");
     let mut named = Vec::new();
-    // Dependency lines are in the three manifests; a comment of another file may start with
+    // Dependency lines are in the manifests; a comment of another file may start with
     // `framebind-`.
     for file in files
         .iter()
@@ -183,6 +187,7 @@ fn every_framework_part_is_pinned_exactly() {
             "framebind-android",
             "framebind-apple",
             "framebind-core",
+            "framebind-desktop",
             "framebind-test",
             "framebind-widgets"
         ]
@@ -542,6 +547,34 @@ fn the_gradle_root_names_no_framework_folder() {
     }
 }
 
+/// Maven Central comes before the Plugin Portal: Gradle stops at a repository that does not
+/// answer, and the framework's plugin is on both. Google's repository is asked for its own groups.
+#[test]
+fn plugins_come_from_google_and_central_before_the_portal() {
+    let files = hello();
+    let settings = text_of(&files, "android/settings.gradle.kts");
+    let plugins = settings
+        .split_once("dependencyResolutionManagement {")
+        .expect("both blocks")
+        .0;
+    let lines: Vec<&str> = plugins
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//") && (line.contains('(') || *line == "google {"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "google {",
+            r#"includeGroupByRegex("com\\.android(\\..*)?")"#,
+            r#"includeGroupByRegex("com\\.google(\\..*)?")"#,
+            r#"includeGroupByRegex("androidx(\\..*)?")"#,
+            "mavenCentral()",
+            "gradlePluginPortal()",
+        ]
+    );
+}
+
 #[test]
 fn a_label_with_percent_signs_is_written_unformatted() {
     let label = "Save 5% */ $x -- 10%";
@@ -569,6 +602,7 @@ fn a_label_with_percent_signs_is_written_unformatted() {
             "apple/App/macOS/Info.plist",
             "crates/hello-app/src/lib.rs",
             "framebind-apple.properties",
+            "framebind-desktop.properties",
         ]
     );
 }

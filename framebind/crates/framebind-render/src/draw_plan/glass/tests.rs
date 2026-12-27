@@ -4,6 +4,7 @@
 use super::page::MAX_PAGE_HEIGHT_PX;
 use super::*;
 use crate::alloc_count::heap_ops;
+use crate::backend::{PictureUpload, TextureSlot, TextureUpload};
 use crate::color::Rgba;
 use crate::damage::{Damage, FrameFacts, Region};
 use crate::draw_plan::GlassForm;
@@ -11,8 +12,9 @@ use crate::geometry::{Rect, Size};
 use crate::glass::{DEEPEST_LEVEL, Pass, level_size};
 use crate::pack::opaque::FrameOrdering;
 use crate::pack::{Ring, SplitFrame, pack_split};
-use crate::scene::{Glass, Glyph, INSTANCE_KINDS, Kind, Quad, Scene, Shadow};
-use crate::test_support::{glass_at, picture_at, rect};
+use crate::picture_plan::{PictureStamps, StampBook};
+use crate::scene::{Glass, Glyph, INSTANCE_KINDS, Kind, Picture, Quad, Scene, Shadow};
+use crate::test_support::{flat_picture, glass_at, picture_at, rect, release_picture};
 use crate::warnings::WarningLog;
 
 const SURFACE: Size = Size { w: 400, h: 800 };
@@ -59,13 +61,17 @@ fn planned(scene: &Scene) -> GlassPlan {
 
 /// One drawn frame: planned, then committed.
 fn draw(plan: &mut GlassPlan, scene: &Scene, facts: FrameFacts, keys: &mut BackdropKeys) {
-    plan.make(scene, facts, keys);
+    plan.make((scene, &PictureStamps::ALL), facts, keys);
     keys.commit();
 }
 
 fn planned_with(scene: &Scene, facts: FrameFacts) -> GlassPlan {
     let mut plan = GlassPlan::new();
-    plan.make(scene, facts, &mut BackdropKeys::new());
+    plan.make(
+        (scene, &PictureStamps::ALL),
+        facts,
+        &mut BackdropKeys::new(),
+    );
     plan
 }
 
@@ -538,6 +544,7 @@ fn steps_draw_then_blur_each_level() {
                 surface,
                 strip: 0,
                 kind: Kind::Quad,
+                texture: None,
                 first,
                 count,
             },
@@ -1264,7 +1271,11 @@ fn plans_and_keys_are_made_once() {
     let plan = GlassPlan::new();
     assert_eq!(plan.capacities(), (MAX_GLASS_SURFACES, MAX_BACKDROP_RUNS));
     let mut plan = plan;
-    plan.make(&mixed_surfaces(), large(), &mut BackdropKeys::new());
+    plan.make(
+        (&mixed_surfaces(), &PictureStamps::ALL),
+        large(),
+        &mut BackdropKeys::new(),
+    );
     assert_eq!(plan.capacities(), (MAX_GLASS_SURFACES, MAX_BACKDROP_RUNS));
 }
 
@@ -1301,7 +1312,7 @@ fn four_full_layers() -> (Scene, FrameFacts) {
 fn four_full_layers_keep_the_room() {
     let (s, facts) = four_full_layers();
     let mut plan = GlassPlan::new();
-    plan.make(&s, facts, &mut BackdropKeys::new());
+    plan.make((&s, &PictureStamps::ALL), facts, &mut BackdropKeys::new());
     assert_eq!(plan.layers().len(), 4);
     for (i, layer) in plan.layers().iter().enumerate() {
         assert_eq!(layer.instances(), MAX_BACKDROP_INSTANCES, "layer {i}");
@@ -1415,14 +1426,14 @@ fn planned_frame_keys_wait_for_commit() {
     draw(&mut plan, &bars(CARD), facts(), &mut keys);
     // Planned and never committed or failed: it may have written the target, so the next
     // frame reuses nothing, though the first frame's key equals its own.
-    plan.make(&bars(WHITE), facts(), &mut keys);
-    plan.make(&bars(CARD), facts(), &mut keys);
+    plan.make((&bars(WHITE), &PictureStamps::ALL), facts(), &mut keys);
+    plan.make((&bars(CARD), &PictureStamps::ALL), facts(), &mut keys);
     assert!(
         !plan.layers()[0].reused(),
         "after a frame neither committed nor failed"
     );
     keys.commit();
-    plan.make(&bars(CARD), facts(), &mut keys);
+    plan.make((&bars(CARD), &PictureStamps::ALL), facts(), &mut keys);
     assert!(plan.layers()[0].reused(), "after a committed frame");
 }
 
@@ -1431,10 +1442,10 @@ fn failed_frame_forgets_its_keys() {
     let mut keys = BackdropKeys::new();
     let mut plan = GlassPlan::new();
     draw(&mut plan, &bars(CARD), facts(), &mut keys);
-    plan.make(&bars(CARD), facts(), &mut keys);
+    plan.make((&bars(CARD), &PictureStamps::ALL), facts(), &mut keys);
     assert!(plan.layers()[0].reused());
     keys.frame_failed();
-    plan.make(&bars(CARD), facts(), &mut keys);
+    plan.make((&bars(CARD), &PictureStamps::ALL), facts(), &mut keys);
     assert!(
         !plan.layers()[0].reused(),
         "a failed frame may have written the target"
@@ -1442,7 +1453,7 @@ fn failed_frame_forgets_its_keys() {
     // A commit with nothing pending changes nothing.
     keys.frame_failed();
     keys.commit();
-    plan.make(&bars(CARD), facts(), &mut keys);
+    plan.make((&bars(CARD), &PictureStamps::ALL), facts(), &mut keys);
     assert!(!plan.layers()[0].reused());
 }
 
@@ -1920,46 +1931,129 @@ fn a_moved_length_never_reads_stale_rungs() {
     }
 }
 
-/// The feed under two bars, with a picture at each of `pictures` in it.
-fn photos_under_bars(pictures: &[Rect]) -> Scene {
+/// A picture of slot `slot`, uploaded `generation` times.
+fn photo_at(bounds: Rect, slot: u32, generation: u32) -> Picture {
+    Picture {
+        texture: TextureSlot::new(slot),
+        generation,
+        ..picture_at(bounds)
+    }
+}
+
+/// The feed under two bars, with `pictures` in it.
+fn photos_under_bars(pictures: impl IntoIterator<Item = Picture>) -> Scene {
     let mut s = Scene::default();
     feed(&mut s, CARD);
-    pictures
-        .iter()
-        .for_each(|&bounds| s.push_picture(picture_at(bounds)));
+    pictures.into_iter().for_each(|p| s.push_picture(p));
     s.push_glass(glass_at(TOP_BAR));
     s.push_glass(glass_at(TAB_BAR));
     s
 }
 
-fn fallbacks(scene: &Scene) -> Vec<bool> {
-    let plan = planned(scene);
-    (0..scene.glass.len())
-        .map(|g| plan.draws_fallback(g))
-        .collect()
+/// The runs of pictures in `surface`'s backdrop, as (slot, first, count).
+fn picture_runs_of(plan: &GlassPlan, surface: usize) -> Vec<(u32, u32, u32)> {
+    let runs = plan
+        .backdrop(surface)
+        .filter(|run| run.kind == Kind::Picture);
+    runs.map(|run| {
+        let slot = run.texture().expect("a run of pictures has a slot");
+        (slot.index(), run.first, run.count)
+    })
+    .collect()
+}
+
+/// What the slots hold after `steps`, from none.
+fn stamps_after(frames: &[Vec<TextureUpload>]) -> PictureStamps {
+    let mut book = StampBook::default();
+    let mut stamps = PictureStamps::NONE;
+    for steps in frames {
+        stamps = book.after(steps);
+        for step in steps {
+            match step {
+                TextureUpload::Picture(PictureUpload::Create { slot, .. }) => book.filled(*slot),
+                TextureUpload::Picture(PictureUpload::Release { slot }) => book.emptied(*slot),
+                _ => {}
+            }
+        }
+    }
+    stamps
+}
+
+fn create(slot: u32) -> TextureUpload {
+    flat_picture(slot, CARD)
 }
 
 #[test]
-fn glass_over_a_picture_draws_its_fallback() {
-    // Under the bar's reach, below its bounds; then the same photo clipped to what the reach leaves out,
-    // one under no reach, and one below the window.
-    let photo = rect(20.0, 80.0, 200.0, 300.0);
-    assert_eq!(fallbacks(&photos_under_bars(&[photo])), [true, false]);
-    let mut clipped = Scene::default();
-    clipped.push_clip(rect(0.0, 120.0, 400.0, 400.0));
-    clipped.push_picture(picture_at(photo));
-    clipped.pop_clip();
-    clipped.push_glass(glass_at(TOP_BAR));
-    assert_eq!(fallbacks(&clipped), [false]);
-    assert_eq!(fallbacks(&photos_under_bars(&[CARD_MIDDLE])), [false; 2]);
-    let below = rect(40.0, 801.0, 200.0, 60.0);
-    assert_eq!(fallbacks(&photos_under_bars(&[below])), [false; 2]);
+fn a_picture_lies_in_the_backdrop_it_meets() {
+    // Under the bar's reach, below its bounds; one under no reach; one clipped to what the reach leaves
+    // out; one below the window; and one under the tab bar.
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    s.push_picture(photo_at(rect(20.0, 80.0, 200.0, 300.0), 3, 1));
+    s.push_picture(photo_at(CARD_MIDDLE, 4, 1));
+    s.push_clip(rect(0.0, 120.0, 400.0, 400.0));
+    s.push_picture(photo_at(rect(20.0, 80.0, 200.0, 300.0), 5, 1));
+    s.pop_clip();
+    s.push_picture(photo_at(rect(40.0, 801.0, 200.0, 60.0), 6, 1));
+    s.push_picture(photo_at(rect(40.0, 700.0, 200.0, 60.0), 7, 1));
+    s.push_glass(glass_at(TOP_BAR));
+    s.push_glass(glass_at(TAB_BAR));
+    let plan = planned(&s);
+    assert!(!plan.draws_fallback(0) && !plan.draws_fallback(1));
+    assert_eq!(plan.layers().len(), 1);
+    assert_eq!(picture_runs_of(&plan, 0), [(3, 0, 1)]);
+    assert_eq!(picture_runs_of(&plan, 1), [(7, 4, 1)]);
+    assert_eq!(warnings_of(&plan), []);
+}
+
+#[test]
+fn pictures_draw_in_order_a_run_for_each_slot() {
+    // Two of one slot side by side in the list, one of another, one of the first again; a glyph over them,
+    // and a fifth over the glyph.
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    for (i, slot) in [2, 2, 9, 2].into_iter().enumerate() {
+        s.push_picture(photo_at(rect(20.0 * i as f32, 0.0, 30.0, 30.0), slot, 1));
+    }
+    s.push_glyph(glyph_at(rect(0.0, 10.0, 90.0, 10.0)));
+    s.push_picture(photo_at(rect(0.0, 0.0, 90.0, 30.0), 9, 1));
+    s.push_glass(glass_at(TOP_BAR));
+    let plan = planned(&s);
+    let draws: Vec<(Kind, Option<u32>, u32, u32)> = steps_of(&plan)
+        .into_iter()
+        .filter_map(|step| match step {
+            GlassStep::BackdropDraw {
+                kind,
+                texture,
+                first,
+                count,
+                ..
+            } => Some((kind, texture.map(TextureSlot::index), first, count)),
+            _ => None,
+        })
+        .collect();
     assert_eq!(
-        fallbacks(&photos_under_bars(&[TOP_BAR, TAB_BAR])),
-        [true; 2]
+        draws,
+        [
+            (Kind::Quad, None, 0, 2),
+            (Kind::Picture, Some(2), 0, 2),
+            (Kind::Picture, Some(9), 2, 1),
+            (Kind::Picture, Some(2), 3, 1),
+            (Kind::Glyph, None, 0, 1),
+            (Kind::Picture, Some(9), 4, 1),
+        ]
     );
-    // No warning: a bound was not reached.
-    assert_eq!(warnings_of(&planned(&photos_under_bars(&[photo]))), []);
+}
+
+#[test]
+fn a_picture_with_no_texture_is_in_no_backdrop() {
+    let photos = [2, 9, 2].map(|slot| photo_at(TOP_BAR, slot, 1));
+    let s = photos_under_bars(photos);
+    let mut plan = GlassPlan::new();
+    let held = stamps_after(&[vec![create(9)]]);
+    plan.make((&s, &held), facts(), &mut BackdropKeys::new());
+    assert!(!plan.draws_fallback(0), "glass over what the screen shows");
+    assert_eq!(picture_runs_of(&plan, 0), [(9, 1, 1)]);
 }
 
 #[test]
@@ -1971,63 +2065,237 @@ fn a_picture_over_glass_changes_nothing() {
     s.push_picture(picture_at(rect(20.0, 20.0, 30.0, 30.0)));
     assert_eq!(planned(&s).layers()[0].key(), key);
     assert_eq!(steps_of(&planned(&s)), steps);
-    // A second surface over that picture is solid, and the first one, drawn before it, stays glass.
+    // A second surface over that picture shows it, from a layer of its own.
     s.push_glass(glass_at(rect(10.0, 10.0, 60.0, 60.0)));
-    assert_eq!(fallbacks(&s), [false, true]);
-}
-
-#[test]
-fn a_solid_surface_lies_in_the_next_ones_backdrop() {
-    // The sheet reaches the bar, which is solid over the photo, and not the photo.
-    let mut s = Scene::default();
-    s.push_picture(picture_at(rect(0.0, 0.0, 400.0, 20.0)));
-    s.push_glass(glass_at(rect(0.0, 0.0, 400.0, 100.0)));
-    s.push_glass(glass_at(rect(0.0, 90.0, 400.0, 200.0)));
     let plan = planned(&s);
-    assert_eq!(fallbacks(&s), [true, false]);
-    assert_eq!(runs_of(&plan, 0), [(Kind::Glass, 0, 1)]);
+    assert_eq!(plan.layers().len(), 2);
+    assert_eq!(picture_runs_of(&plan, 0), []);
+    assert_eq!(picture_runs_of(&plan, 1), [(0, 0, 1)]);
 }
 
 #[test]
-fn no_glass_over_any_of_many_pictures() {
-    // More pictures than the region has rectangles: it joins some, and misses none.
-    let photos: Vec<Rect> = (0..48u8)
-        .map(|i| {
-            rect(
-                f32::from(i % 6) * 66.0,
-                100.0 + f32::from(i / 6) * 80.0,
-                20.0,
-                20.0,
-            )
-        })
-        .collect();
-    for photo in &photos {
-        let mut s = photos_under_bars(&photos);
+fn a_picture_between_splits_glass_layers() {
+    // Drawn after the top bar, inside the tab bar's reach, over a card that lies there from the start: joined
+    // to the top bar's layer, the tab bar would show the card and not the picture that covers it.
+    let mut s = Scene::default();
+    feed(&mut s, CARD);
+    s.push_quad(quad_at(TAB_BAR, CARD));
+    s.push_glass(glass_at(TOP_BAR));
+    s.push_picture(picture_at(TAB_BAR));
+    s.push_glass(glass_at(TAB_BAR));
+    let plan = planned(&s);
+    assert_eq!((plan.layer_of(0), plan.layer_of(1)), (Some(0), Some(1)));
+    assert_eq!(picture_runs_of(&plan, 0), []);
+    assert_eq!(picture_runs_of(&plan, 1), [(0, 0, 1)]);
+}
+
+/// Every way a backdrop's pictures change, each a frame after the last, and one that changes nothing between
+/// them: what the slots hold, then the picture.
+#[test]
+fn a_kept_backdrop_follows_each_picture() {
+    let photo = |slot, generation| photos_under_bars([photo_at(CARD_UNDER_TOP, slot, generation)]);
+    let moved = photos_under_bars([photo_at(rect(20.0, 81.0, 200.0, 60.0), 0, 1)]);
+    let faded = photos_under_bars([Picture {
+        opacity: 200,
+        ..photo_at(CARD_UNDER_TOP, 0, 1)
+    }]);
+    let cropped = photos_under_bars([Picture {
+        uv: rect(0.0, 0.0, 1.0, 1.0),
+        ..photo_at(CARD_UNDER_TOP, 0, 1)
+    }]);
+    let (one, none) = (photo(0, 1), photos_under_bars([]));
+    let mut frames = vec![vec![create(1)]];
+    let (mut plan, mut keys) = (GlassPlan::new(), BackdropKeys::new());
+    for (what, scene, steps) in [
+        ("no picture", &none, vec![]),
+        ("one arrives, not decoded", &one, vec![]),
+        ("its decode finishes", &one, vec![create(0)]),
+        ("it moves", &moved, vec![]),
+        ("it fades", &faded, vec![]),
+        ("it is cropped", &cropped, vec![]),
+        ("back", &one, vec![]),
+        ("it is uploaded again", &photo(0, 2), vec![]),
+        ("another slot", &photo(1, 2), vec![]),
+        ("back again", &one, vec![]),
+        // The scene says nothing of these two: the slot's own number does.
+        (
+            "another picture in the slot",
+            &one,
+            vec![release_picture(0), create(0)],
+        ),
+        ("its slot is freed", &one, vec![release_picture(0)]),
+        ("filled again", &one, vec![create(0)]),
+        ("it goes", &none, vec![]),
+    ] {
+        frames.push(steps);
+        let held = stamps_after(&frames);
+        let same = ["no picture", "one arrives, not decoded"].contains(&what);
+        for kept in [frames.len() > 2 && same, true] {
+            plan.make((scene, &held), facts(), &mut keys);
+            keys.commit();
+            assert_eq!(plan.layers()[0].reused(), kept, "{what}");
+        }
+    }
+}
+
+/// A plan made with no slots to ask ([`PictureStamps::ALL`]) goes by the scene alone.
+#[test]
+fn a_kept_backdrop_follows_the_scenes_pictures() {
+    let (mut plan, mut keys) = (GlassPlan::new(), BackdropKeys::new());
+    for (slot, generation) in [(0, 1), (1, 1), (1, 2), (0, 1)] {
+        let s = photos_under_bars([photo_at(CARD_UNDER_TOP, slot, generation)]);
+        for kept in [false, true] {
+            draw(&mut plan, &s, facts(), &mut keys);
+            assert_eq!(plan.layers()[0].reused(), kept, "{slot}, {generation}");
+        }
+    }
+}
+
+#[test]
+fn a_backdrop_holds_a_bounded_count_of_pictures() {
+    let under = |pictures: usize, at: Rect| {
+        photos_under_bars((0..pictures).map(|i| photo_at(at, i as u32 % 128, 1)))
+    };
+    let most = planned(&under(MAX_BACKDROP_PICTURES, TOP_BAR));
+    assert!(!most.draws_fallback(0) && !most.draws_fallback(1));
+    assert_eq!(picture_runs_of(&most, 0).len(), MAX_BACKDROP_PICTURES);
+    let past = planned(&under(MAX_BACKDROP_PICTURES + 1, TOP_BAR));
+    assert!(
+        past.draws_fallback(0) && past.draws_fallback(1),
+        "the layer"
+    );
+    assert_eq!(warnings_of(&past), [(WARN_GLASS_BACKDROP, 1)]);
+    assert_eq!(steps_of(&past), []);
+    // Counted once for each surface it meets.
+    let both = rect(0.0, 0.0, 400.0, 800.0);
+    let half = MAX_BACKDROP_PICTURES / 2;
+    assert!(!planned(&under(half, both)).draws_fallback(0));
+    assert!(planned(&under(half + 1, both)).draws_fallback(0));
+    // A picture with no texture is none of them.
+    let mut plan = GlassPlan::new();
+    let held = stamps_after(&[vec![create(0)]]);
+    let scene = under(MAX_BACKDROP_PICTURES + 1, TOP_BAR);
+    plan.make((&scene, &held), facts(), &mut BackdropKeys::new());
+    assert!(!plan.draws_fallback(0));
+}
+
+#[test]
+fn planning_pictures_under_glass_allocates_nothing() {
+    let photos = |y: f32| {
+        let at = |i: usize| rect(3.0 * i as f32, y, 3.0, 40.0);
+        photos_under_bars((0..120).map(|i| photo_at(at(i), i as u32, 1)))
+    };
+    let (still, moved, clear) = (photos(80.0), photos(81.0), photos_under_bars([]));
+    let (mut plan, mut keys) = (GlassPlan::new(), BackdropKeys::new());
+    let ops = heap_ops(|| {
+        for scene in [&still, &still, &moved, &clear, &still] {
+            draw(&mut plan, scene, facts(), &mut keys);
+            plan.steps(&mut |_| {});
+        }
+    });
+    assert_eq!(ops, 0);
+}
+
+/// [`photo_at`] of a picture marked as a secret.
+fn secret_at(bounds: Rect) -> Picture {
+    Picture {
+        secret: true,
+        ..photo_at(bounds, 0, 1)
+    }
+}
+
+/// The surfaces whose backdrop the steps draw.
+fn drawn_surfaces(plan: &GlassPlan) -> Vec<u16> {
+    let steps = steps_of(plan).into_iter();
+    let shrinks = steps.filter_map(|step| match step {
+        GlassStep::ShrinkBegin { surface, .. } => Some(surface),
+        _ => None,
+    });
+    shrinks.collect()
+}
+
+/// No surface of these is marked by the paint walk: the picture's own flag does it.
+#[test]
+fn a_secret_picture_turns_the_surfaces_over_it_solid() {
+    let whole = rect(0.0, 0.0, 400.0, 800.0);
+    for (what, bounds, solid) in [
+        ("under the top bar", CARD_UNDER_TOP, [true, false]),
+        ("under the tab bar", TAB_BAR, [false, true]),
+        ("under both", whole, [true, true]),
+        ("under neither", CARD_MIDDLE, [false, false]),
+    ] {
+        let plan = planned(&photos_under_bars([secret_at(bounds)]));
+        let drawn = [0, 1].map(|glass| plan.draws_fallback(glass));
+        assert_eq!(drawn, solid, "{what}");
+        let live = (0..2u16).filter(|&s| !solid[usize::from(s)]);
+        assert_eq!(drawn_surfaces(&plan), live.collect::<Vec<_>>(), "{what}");
+        assert_eq!(plan.layers()[0].is_live(), solid != [true, true], "{what}");
+        assert_eq!(plan.page_target().w == 0, solid == [true, true], "{what}");
+        assert_eq!(warnings_of(&plan), [], "{what}");
+    }
+}
+
+#[test]
+fn a_secret_picture_no_glass_shows_turns_nothing() {
+    // Drawn after the bar; and one whose slot holds no texture, which draws nothing.
+    let mut over = Scene::default();
+    feed(&mut over, CARD);
+    over.push_glass(glass_at(TOP_BAR));
+    over.push_picture(secret_at(TOP_BAR));
+    assert!(!planned(&over).draws_fallback(0));
+    let mut plan = GlassPlan::new();
+    let scene = photos_under_bars([secret_at(CARD_UNDER_TOP)]);
+    let none = PictureStamps::NONE;
+    plan.make((&scene, &none), facts(), &mut BackdropKeys::new());
+    assert!(!plan.draws_fallback(0));
+}
+
+/// The tab bar keeps its layer alive while the top bar turns solid and back, over the same page: the blur
+/// kept from the solid frame has no place for the top bar.
+#[test]
+fn a_surface_that_was_solid_is_blurred_again() {
+    let clear = photos_under_bars([]);
+    let secret = photos_under_bars([secret_at(CARD_UNDER_TOP)]);
+    let (mut plan, mut keys) = (GlassPlan::new(), BackdropKeys::new());
+    for (scene, solid) in [(&clear, false), (&secret, true), (&clear, false)] {
+        for kept in [false, true] {
+            draw(&mut plan, scene, facts(), &mut keys);
+            assert_eq!(plan.draws_fallback(0), solid);
+            assert_eq!(plan.layers()[0].reused(), kept, "solid: {solid}");
+        }
+    }
+}
+
+/// The top bar alone reads the light blur: once it is solid, no texture is asked for it.
+#[test]
+fn a_solid_surface_asks_for_no_light_blur() {
+    let scene = |secret| {
+        let mut s = Scene::default();
+        s.push_picture(Picture {
+            secret,
+            ..photo_at(TOP_BAR, 0, 1)
+        });
+        s.push_glass(glass_at(TOP_BAR));
         s.push_glass(Glass {
             blur_px: 0.0,
             sharp_px: 0.0,
-            ..glass_at(rect(photo.x + 5.0, photo.y + 5.0, 8.0, 8.0))
+            ..glass_at(TAB_BAR)
         });
-        assert_eq!(fallbacks(&s).last(), Some(&true), "{photo:?}");
-    }
+        s
+    };
+    assert!(planned(&scene(false)).layers()[0].has_light_blur());
+    assert!(!planned(&scene(true)).layers()[0].has_light_blur());
 }
 
 #[test]
-fn a_picture_that_comes_or_goes_blurs_again() {
-    let (clear, photo) = (photos_under_bars(&[]), photos_under_bars(&[TOP_BAR]));
+fn turning_surfaces_solid_allocates_nothing() {
+    let scenes = [false, true].map(|secret| {
+        let photo = photo_at(CARD_UNDER_TOP, 0, 1);
+        photos_under_bars([Picture { secret, ..photo }])
+    });
     let (mut plan, mut keys) = (GlassPlan::new(), BackdropKeys::new());
-    for (what, scene, steps) in [
-        ("first", &clear, true),
-        ("kept", &clear, false),
-        ("a photo comes", &photo, true),
-        ("it stays", &photo, false),
-        ("it goes", &clear, true),
-    ] {
-        draw(&mut plan, scene, facts(), &mut keys);
-        assert_eq!(plan.has_steps(), steps, "{what}");
-    }
     let ops = heap_ops(|| {
-        for scene in [&photo, &photo, &clear, &photo] {
+        for scene in scenes.iter().chain(&scenes) {
             draw(&mut plan, scene, facts(), &mut keys);
         }
     });

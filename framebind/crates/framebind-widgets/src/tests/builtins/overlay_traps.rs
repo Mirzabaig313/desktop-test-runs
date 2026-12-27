@@ -1,4 +1,4 @@
-//! The three overlay traps (no window-level overlay layer, open item O-62) each raise a
+//! The three overlay traps (no window-level overlay layer) each raise a
 //! warning for the host's log when they happen: a dialog built inside a scroll view, a
 //! snackbar shown while a dialog is open, and a dialog that opens while another is open (the
 //! chained dialog built before its opener, which leaves the focus on nothing).

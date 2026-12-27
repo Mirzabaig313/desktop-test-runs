@@ -14,7 +14,9 @@ use crate::doctor::fix::package_install;
 use crate::exit::{Failure, Outcome};
 use crate::pins::{ANDROID_TARGETS, CARGO_NDK_VERSION, NDK_VERSION, RUST_VERSION};
 use crate::system::fake::{FakeSystem, RunMode};
-use crate::system::{Captured, ErrorTo, Followed, Invocation, Os, Status, System, is_batch_safe};
+use crate::system::{
+    Captured, ErrorTo, Followed, Invocation, Os, SharedMode, Status, System, is_batch_safe,
+};
 use crate::tools::batch_name;
 
 const FIX: DoctorOptions = DoctorOptions {
@@ -125,7 +127,7 @@ impl Machine {
     /// The pinned toolchain lacks its second Android target; `rustup target add` of it succeeds.
     fn lack_second_target(&mut self) {
         let rustup = self.rustup();
-        let first = format!("{}\n{}", ANDROID_TARGETS[0], self.apple_lines());
+        let first = format!("{}\n{}", ANDROID_TARGETS[0], self.own_lines());
         self.answer(&rustup, &target_list(), 0, &first, "");
         self.then_answer(&rustup, &target_add(&ANDROID_TARGETS[1..]), ok());
     }
@@ -133,18 +135,19 @@ impl Machine {
     /// The checks run after the fixes find both targets.
     fn both_targets_after_fixes(&mut self) {
         let rustup = self.rustup();
-        let both = format!("{}\n{}", ANDROID_TARGETS.join("\n"), self.apple_lines());
+        let both = format!("{}\n{}", ANDROID_TARGETS.join("\n"), self.own_lines());
         self.then_answer(&rustup, &target_list(), Captured::exited(0, &both, ""));
     }
 
-    /// The Apple targets a listing holds on a Mac, one per line; none elsewhere, where the
-    /// Apple row is not applicable.
-    fn apple_lines(&self) -> String {
-        if self.os == Os::MacOs {
-            "aarch64-apple-ios\naarch64-apple-ios-sim\naarch64-apple-darwin\n".to_owned()
-        } else {
-            String::new()
+    /// The targets a listing holds beside Android's, one per line: Apple's on a Mac, the MSVC one
+    /// on Windows, none on Linux.
+    fn own_lines(&self) -> String {
+        match self.os {
+            Os::MacOs => "aarch64-apple-ios\naarch64-apple-ios-sim\naarch64-apple-darwin\n",
+            Os::Windows => "x86_64-pc-windows-msvc\n",
+            Os::Linux => "",
         }
+        .to_owned()
     }
 
     /// The pinned toolchain is not installed; installing it and its targets succeeds.
@@ -262,12 +265,37 @@ impl System for Watched<'_> {
         self.fake.run_lines(invocation, error, each)
     }
 
+    fn run_lines_within(
+        &self,
+        invocation: &Invocation,
+        limit_ms: Option<u32>,
+        each: &mut dyn FnMut(&str),
+    ) -> io::Result<Status> {
+        self.fake.run_lines_within(invocation, limit_ms, each)
+    }
+
+    fn file_size(&self, path: &Path) -> io::Result<u64> {
+        self.fake.file_size(path)
+    }
+
+    fn read_at(&self, path: &Path, offset: u64, length: usize) -> io::Result<Vec<u8>> {
+        self.fake.read_at(path, offset, length)
+    }
+
+    fn copy_file(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.fake.copy_file(from, to)
+    }
+
     fn follow(&self, app: &Invocation, log: &Invocation) -> io::Result<Followed> {
         self.fake.follow(app, log)
     }
 
     fn supervise(&self, tool: &Invocation) -> io::Result<Status> {
         self.fake.supervise(tool)
+    }
+
+    fn start_server(&self, invocation: &Invocation) -> io::Result<Status> {
+        self.fake.start_server(invocation)
     }
 
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {
@@ -302,12 +330,24 @@ impl System for Watched<'_> {
         self.fake.write_private(path, bytes)
     }
 
+    fn make_work_folder(&self, path: &Path) -> io::Result<PathBuf> {
+        self.fake.make_work_folder(path)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.fake.rename(from, to)
+    }
+
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         self.fake.remove_file(path)
     }
 
     fn set_executable(&self, path: &Path) -> io::Result<()> {
         self.fake.set_executable(path)
+    }
+
+    fn set_mode(&self, path: &Path, mode: SharedMode) -> io::Result<()> {
+        self.fake.set_mode(path, mode)
     }
 
     fn read_line(&self) -> io::Result<Option<String>> {

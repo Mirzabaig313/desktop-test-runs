@@ -37,7 +37,7 @@ use crate::element::wipe;
 use crate::reactive::{Scope, extension};
 
 /// How a screen reader treats an [announcement](announce).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Urgency {
     /// Spoken once the reader finishes what it is saying ("Copied", "Saved").

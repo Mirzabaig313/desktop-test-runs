@@ -49,6 +49,7 @@ pub(crate) const PICTURE_SIZES: [[u32; 2]; 3] = [[6, 4], [3, 7], [1, 1]];
 /// splitmix64 (Steele, Lea and Flood, 2014), which is also how `java.util.SplittableRandom`
 /// mixes: a counter stepped by the golden-ratio constant, then mixed. Every seed, even 0 and
 /// consecutive ones, starts a different sequence.
+#[derive(Clone)]
 pub(crate) struct SplitMix64(u64);
 
 impl SplitMix64 {
@@ -989,6 +990,7 @@ fn random_picture(rng: &mut SplitMix64) -> Picture {
         texture: TextureSlot::new(slot),
         generation: 1,
         opaque: false,
+        secret: false,
     }
 }
 

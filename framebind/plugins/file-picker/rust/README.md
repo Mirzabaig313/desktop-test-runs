@@ -46,11 +46,9 @@ app registers it with `AppConfig::platform_half`. A half implements `PickerSourc
 time, passes a cancel on, reads the file into the reply's own buffer up to
 `MAX_PICKED_FILE_BYTES`, and wipes what it does not send.
 
-With no half registered, the Android host answers a call with `PluginError::Missing`: a pick
-answers `PickError::Unavailable` at once. The Apple, Windows and Linux hosts queue the call with
-nothing to answer it: a pick waits until its token is cancelled or the host goes away. An app
-gives every pick a token it cancels, for example on sign-out or when the app goes to the
-background.
+With no half registered, every host answers a call with `PluginError::Missing`: a pick answers
+`PickError::Unavailable` at once. A pick has no deadline, so an app gives every pick a token it
+cancels, for example on sign-out or when the app goes to the background.
 
 ## Registering the plugin in an Android app
 

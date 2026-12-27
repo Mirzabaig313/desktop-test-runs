@@ -4,12 +4,12 @@
 //! shell then sends ([`Outgoing`]). Built on every target, so its tests run on any machine; the
 //! shell's objects are in `client` (Linux only).
 //!
-//! **Secure entry** (desktop spec §8.2). A field that holds a secret (`InputKind::holds_secret`,
+//! **Secure entry**. A field that holds a secret (`InputKind::holds_secret`,
 //! masked or revealed) gets no input method: the host disables text input for it, so no input
 //! method sees its keys, and it types through `wl_keyboard` with xkbcommon. Nothing of it is sent:
 //! no surrounding text, no content type, no cursor rectangle. A `done` that comes while such a
 //! field has the focus changes nothing. Whether the compositor gives the keys back to
-//! `wl_keyboard` once text input is disabled is its own; the spec's VM run checks it.
+//! `wl_keyboard` once text input is disabled is its own, and no test checks it.
 //!
 //! **Every event is hostile input** (`docs/host-contract.md` §14 duty 6). A text is refused when
 //! it is longer than [`MAX_IME_TEXT_BYTES`] or not UTF-8: `wayland-client` decodes an event's

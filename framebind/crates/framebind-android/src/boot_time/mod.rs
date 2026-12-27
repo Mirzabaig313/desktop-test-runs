@@ -1,6 +1,6 @@
 //! The time since the phone booted, counting deep sleep: [`boot_time`] reads `CLOCK_BOOTTIME`.
 //!
-//! `std::time::Instant` on Android follows `CLOCK_MONOTONIC` (Rust 1.100.1,
+//! `std::time::Instant` on Android follows `CLOCK_MONOTONIC` (Rust 1.101.0,
 //! `library/std/src/sys/time/unix.rs`), which stops while the phone sleeps, so a token's expiry or
 //! a short window measured with it runs late by the time slept. `CLOCK_BOOTTIME` keeps counting;
 //! its native twin is `SystemClock.elapsedRealtimeNanos()`.

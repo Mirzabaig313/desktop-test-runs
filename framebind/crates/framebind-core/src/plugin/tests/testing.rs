@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// O-27: a call made while the root was built is answered by an answer set through
+/// A call made while the root was built is answered by an answer set through
 /// `install_with`, with no reply by hand.
 #[test]
 fn install_with_answers_the_calls_held_from_the_build() {

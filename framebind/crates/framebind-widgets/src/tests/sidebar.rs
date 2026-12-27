@@ -105,7 +105,7 @@ fn fixture() -> Fixture {
 }
 
 fn input(dark: bool, density: Density) -> LookInput {
-    LookInput::new(dark, density, false, false, false)
+    LookInput::new(dark, density)
 }
 
 fn soft(dark: bool) -> Theme {

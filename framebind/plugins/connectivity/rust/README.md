@@ -31,10 +31,9 @@ Rust half listens, registers a default network callback.
 The crate's API names no platform. On a platform other than Android the half is written in Rust,
 and the app registers it with `AppConfig::platform_half`.
 
-Where no half is registered, the Android host answers a call with `PluginError::Missing`: there
-`connectivity` answers `Missing` and `watch` stays `None`. The Apple, Windows and Linux hosts
-queue the call with nothing to answer it, so the callback of `connectivity` does not run there and
-`watch` stays `None`. An app treats `Missing` and `None` as "not known", never as "offline".
+Where no half is registered, every host answers a call with `PluginError::Missing`:
+`connectivity` answers `Missing` and `watch` stays `None`. An app treats `Missing` and `None` as
+"not known", never as "offline".
 
 ### Writing a platform half in Rust
 

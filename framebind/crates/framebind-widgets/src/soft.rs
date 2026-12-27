@@ -7,8 +7,7 @@
 //! A part the design draws that no token carries is left out: the hover steps of the primary fill
 //! and the accent on controls (a filled button goes half way to its pressed fill in their place, an
 //! on switch does not change), a secondary button's lift shadow and its text-coloured label, and a
-//! snackbar's own fill and label colours in the dark theme, each need a token for one widget. The
-//! design's table 9.6.5 keeps their values.
+//! snackbar's own fill and label colours in the dark theme, each need a token for one widget.
 
 use framebind_core::{Density, Rgba, ShadowStyle};
 
@@ -182,7 +181,7 @@ const fn style(size: f32, line_dp: f32, weight: u16) -> TypeStyle {
     TypeStyle::new(size, line_dp / size).with_weight(weight)
 }
 
-/// A page's large title and a large figure, `Touch`: 28 / 34 and 32 / 36 at 600 (9.6.1).
+/// A page's large title and a large figure, `Touch`: 28 / 34 and 32 / 36 at 600.
 const DISPLAY_TOUCH: TypeStyle = style(28.0, 34.0, 600);
 const NUMBER_TOUCH: TypeStyle = style(32.0, 36.0, 600);
 /// `Compact`: both 22 / 28 at 600.
@@ -214,30 +213,30 @@ const RADIUS_TOUCH: Radius = Radius::new(8.0, 12.0, 16.0, 999.0);
 /// Menu items 6, button and field 8, card 12.
 const RADIUS_COMPACT: Radius = Radius::new(6.0, 8.0, 12.0, 999.0);
 
-/// A 30 dp segmented track with a 24 dp thumb (the design's 9.6.9).
+/// A 30 dp segmented track with a 24 dp thumb.
 const SEGMENTED_COMPACT: SegmentedStyle =
     SegmentedStyle::new(30.0, 2.0, 2.0, 10.0).with_track_line(1.0, ColorRole::Separator);
 
-/// A 32 x 18 switch with a 14 dp knob (9.6.9).
+/// A 32 x 18 switch with a 14 dp knob.
 const SWITCH_COMPACT: SwitchStyle =
     SwitchStyle::new(32.0, 18.0, 14.0, 2.0, 4.0, TOUCH_SWITCH.knob_shadow);
 
-/// Rows of 32 and 44 dp, 10 dp of padding and a 22 dp tile or avatar (9.6.2, 9.6.9).
+/// Rows of 32 and 44 dp, 10 dp of padding and a 22 dp tile or avatar.
 const LIST_COMPACT: ListStyle = ListStyle::new(32.0, 44.0, 10.0, 22.0, 22.0, 10.0, 16.0)
     .with_leading_gap(10.0)
     .with_tile(6.0, Some((1.0, ColorRole::Separator)));
 
-/// A 24 dp chip (9.6.9).
+/// A 24 dp chip.
 const CHIP_COMPACT: ChipStyle = ChipStyle::new(24.0, 9.0, 6.0, 12.0);
 
-/// The panel header, 48 dp, with 28 dp icon buttons (9.6.9).
+/// The panel header, 48 dp, with 28 dp icon buttons.
 const TOP_BAR_COMPACT: TopBarStyle = TopBarStyle::new(48.0, 48.0, 28.0, 28.0);
 
-/// A 16 dp box of radius 4 with the `Touch` border (9.6.3, 9.6.9) and its mark 2 dp inside it
+/// A 16 dp box of radius 4 with the `Touch` border and its mark 2 dp inside it
 /// (proposed).
 const CHECKBOX_COMPACT: CheckboxStyle = CheckboxStyle::new(16.0, 4.0, 1.5, 2.0);
 
-/// A 16 dp ring (9.6.9) with a 6 dp centre (proposed).
+/// A 16 dp ring with a 6 dp centre (proposed).
 const RADIO_COMPACT: RadioStyle = RadioStyle::new(16.0, 1.5, 6.0);
 
 /// A 4 dp track and a 14 dp thumb that is 16 while pressed (proposed: the design draws no slider).
@@ -288,15 +287,15 @@ const fn shadow_of(
     }
 }
 
-/// The shadow of a menu and a snackbar (E2, the design's 9.6.4): 6 dp down, sigma 10.
+/// The shadow of a menu and a snackbar: 6 dp down, sigma 10.
 pub(crate) const fn menu_shadow(dark: bool) -> ShadowStyle {
     shadow_of(6.0, 10.0, dark, 26, 128)
 }
 
-/// The edges of the design's depth levels (9.6.4), and the control lift: a card has a 1 dp line and no shadow; a menu
-/// and a snackbar (E2) and a dialog (E3) have a 1 dp line (zinc 200, and 700 in the dark theme)
+/// The edges of the depth levels, and the control lift: a card has a 1 dp line and no shadow;
+/// a menu, a snackbar and a dialog have a 1 dp line (zinc 200, and 700 in the dark theme)
 /// and one shadow each, the snackbar without the line because its fill is the inverse colour.
-/// The shadow's sigma is half the design's CSS blur.
+/// The shadow's sigma is half the CSS blur of the design.
 pub(crate) const fn levels(dark: bool, compact: bool) -> Levels {
     let raised_line = if dark {
         ColorRole::Outline
@@ -367,7 +366,7 @@ fn stronger(colors: Colors, dark: bool) -> Colors {
 fn accented(colors: Colors, accent: Accent, dark: bool) -> Colors {
     let color = if dark { accent.dark } else { accent.light };
     let label = crate::look::on_accent(color);
-    // The tints are the accent at 0.08 and 0.14 in light, 0.12 and 0.20 in dark (9.6.5).
+    // The tints are the accent at 0.08 and 0.14 in light, 0.12 and 0.20 in dark.
     let (tint, strong) = if dark { (0.12, 0.20) } else { (0.08, 0.14) };
     colors
         .with_role(crate::ColorRole::Primary, color)

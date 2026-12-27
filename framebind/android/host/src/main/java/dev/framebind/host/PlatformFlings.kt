@@ -7,7 +7,7 @@ fun interface MsClock {
 }
 
 /**
- * The flings the Rust core asked the platform's scroller to run (spec §3.6, §4): at most
+ * The flings the Rust core asked the platform's scroller to run: at most
  * [MAX_FLINGS] at once, each in a slot with its id, its scroller, its start time and its last
  * report. Scrollers are made by [newScroller] on first use and kept for the next fling, never
  * more than [MAX_FLINGS], until the density changes ([useDensity]). Nothing here asks for a
@@ -50,7 +50,7 @@ class PlatformFlings(private val newScroller: () -> FlingScroller, private val c
      *
      * [releaseNs] is the finger `Up`'s event time in ns that Rust checked and sent with the
      * request (0 without one). The fling counts from it, as a platform list's curve counts from
-     * its own start (spec §4.3): every report adds the travel at the current speed from the
+     * its own start: every report adds the travel at the current speed from the
      * `Up` to the clock's start. A time after the start, or more than [MAX_START_LEAD_NS] before
      * it, is not used.
      */
@@ -111,10 +111,10 @@ class PlatformFlings(private val newScroller: () -> FlingScroller, private val c
      *
      * Per fling: a frame not after its start leaves the scroller alone and reports the start
      * speed, with the travel at that speed from the `Up` to the frame time, or 0 without an
-     * `Up` time (spec §4.3). Otherwise the scroller steps; at its final position, or once
-     * it has ended, it reports [STATE_FINISHED] there and its slot is freed (spec §8.2). Else
-     * it reports its position plus the travel in the frame time's part below the pinned ms
-     * (spec §4.2), at most the final position and at least the last report. Allocates nothing.
+     * `Up` time. Otherwise the scroller steps; at its final position, or once
+     * it has ended, it reports [STATE_FINISHED] there and its slot is freed. Else
+     * it reports its position plus the travel in the frame time's part below the pinned ms, at most the final position and at least the
+     * last report. Allocates nothing.
      */
     fun sample(frameTimeNanos: Long, out: FloatArray): Int {
         val pinnedMs = clock.nowMs()

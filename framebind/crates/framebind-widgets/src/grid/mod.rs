@@ -47,6 +47,7 @@ pub enum GridColumns {
 }
 
 /// A lazy grid: see [`virtual_grid`].
+#[must_use]
 pub struct VirtualGrid {
     len: Rc<dyn Fn() -> usize>,
     spec: CellSpec,

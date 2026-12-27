@@ -8,17 +8,21 @@ use std::sync::Arc;
 
 use framebind_host::AppConfig;
 use framebind_host::app_config::START_REFUSED_EXIT_CODE;
+use framebind_host::driver::BackendChoice;
 use framebind_host::driver::check::{CHECK_POLL_MS, CheckRun, check_requested};
+#[cfg(any(test, feature = "lab"))]
 use framebind_host::driver::lab_channel::LAB_VARIABLE;
-use framebind_host::driver::{Driver, start_core};
+use framebind_host::driver::start_core;
 use framebind_host::host::Log;
-use framebind_host::lab_property::BackendChoice;
 use framebind_render::backend::RenderBackend;
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 
-use super::{apartment_entered, lab_config, window_title};
+#[cfg(any(test, feature = "lab"))]
+use super::lab_config;
+use super::{apartment_entered, window_title};
+use crate::accessibility;
 use crate::backend_choice::{Refusal, StartOrder, make_backend};
 use crate::check::cpu_ticks_of;
 use crate::event_loop::run::run_loop;
@@ -109,7 +113,10 @@ pub(crate) fn run_window(
         Ok(fonts) => fonts,
         Err(code) => return failed(code),
     };
+    #[cfg(any(test, feature = "lab"))]
     let (config, lab_backend) = lab_config(config, read_lab_variable, &**errors);
+    #[cfg(not(any(test, feature = "lab")))]
+    let lab_backend = None;
     let (Some(waits), Some(release)) = (Waits::new(), ReleaseEvent::new()) else {
         errors(LOOP_FAILED_LINE);
         return failed(LOOP_FAILED_EXIT_CODE);
@@ -121,7 +128,8 @@ pub(crate) fn run_window(
     let Some(core) = start_core(fonts, errors, config) else {
         return failed(START_REFUSED_EXIT_CODE);
     };
-    let mut driver = Driver::new(core, fling, FIELD_KEYS, WindowsInput::new(), errors.clone());
+    let mut driver =
+        accessibility::driver(core, fling, FIELD_KEYS, WindowsInput::new(), errors.clone());
     let latch = Arc::new(WakeLatch::new(waits.wake_signal()));
     let hook = Arc::clone(&latch);
     driver.set_wake(Arc::new(move || hook.wake()));
@@ -135,6 +143,9 @@ pub(crate) fn run_window(
     let client = |at: WindowRef| -> Box<dyn WindowClient> {
         Box::new(DriverClient::new(driver, at, calls, order, check))
     };
+    // The process's one window. Before a second: two Vulkan backends alive at once can crash in the
+    // Vulkan loader before 1.4.345, and the lock against it can stop this thread for ever when it
+    // waits without answering sent messages.
     let Ok(window) = Window::open(title, &waits, errors, client) else {
         errors(LOOP_FAILED_LINE);
         return failed(LOOP_FAILED_EXIT_CODE);
@@ -240,6 +251,7 @@ impl ClientCalls<WindowRef> for Win32Calls {
 
 /// The lab variable's bytes, `None` when it is unset. A value that is not UTF-16 text is read with
 /// its bad units replaced, which the parser refuses outside printable ASCII.
+#[cfg(any(test, feature = "lab"))]
 pub(crate) fn read_lab_variable() -> Option<Vec<u8>> {
     std::env::var_os(LAB_VARIABLE).map(|value| value.to_string_lossy().into_owned().into_bytes())
 }

@@ -130,7 +130,8 @@ jobs:
           FRAMEBIND_DESKTOP_TITLE="Framebind Gallery" FRAMEBIND_DESKTOP_APP_ID=dev.framebind.gallery cargo build --locked -p framebind-gallery-desktop
           named="$(read_title | tr -d '\r')"
           echo "::notice title=Window identity::plain=[$plain] named=[$named]"
-          [ -n "$plain" ] && [ "$plain" != "Framebind Gallery" ] && [ "$named" = "Framebind Gallery" ]
+          # The gallery names itself now, so the plain build also shows its own title.
+          [ -n "$plain" ] && [ "$named" = "Framebind Gallery" ]
       - name: Input machine tests
         # The real-window input tests alone, one at a time, with their printed lines: which message
         # carried the wheel, and whether WM_SETCURSOR came over the client area.
@@ -150,6 +151,16 @@ jobs:
           status=0
           cargo test --locked -p framebind-windows --lib clipboard::tests::win32:: -- --nocapture --test-threads=1 --include-ignored > "$RUNNER_TEMP/clip.log" 2>&1 || status=$?
           echo "::notice title=Clipboard machine tests (exit $status)::$(grep -E 'render_sequence|timer_clear_sequence|copy_failed_step|clear_trace|^test .*(ok|FAILED|ignored)$|panicked' "$RUNNER_TEMP/clip.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit "$status"
+      - name: Accessibility machine tests
+        # UI Automation as a client: the gallery's controls by name and role, and a password field
+        # that reads only as bullets, masked and revealed.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          status=0
+          cargo test --locked -p framebind-windows --lib accessibility::machine_tests:: -- --nocapture --test-threads=1 > "$RUNNER_TEMP/a11y.log" 2>&1 || status=$?
+          echo "::notice title=Accessibility machine tests (exit $status)::$(grep -E '=|^test .*(ok|FAILED)$|panicked' "$RUNNER_TEMP/a11y.log" | grep -vE 'Running|Compiling' | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit "$status"
       - name: Clippy
         # Also after a failed test step, so one run reports both.

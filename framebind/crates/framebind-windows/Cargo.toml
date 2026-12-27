@@ -15,6 +15,11 @@ categories = ["gui", "os::windows-apis"]
 # repository.
 exclude = ["tests/public_api.rs"]
 
+# docs.rs builds the docs for the platform this crate is for: elsewhere most of it is left out.
+[package.metadata.docs.rs]
+default-target = "x86_64-pc-windows-msvc"
+targets = []
+
 # The Windows host (`rlib`): Win32, over `framebind-host`. An app reaches it through
 # `framebind-desktop`, whose manifest depends on it for `target_os = "windows"` only. It builds
 # on every target, so its pure parts are tested on any machine; only the OS calls are
@@ -31,6 +36,12 @@ framebind-host = { path = "../framebind-host", version = "=0.1.0" }
 framebind-render = { path = "../framebind-render", version = "=0.1.0" }
 # `FontCollection` and its chain, which the system's fonts are built into.
 framebind-text = { path = "../framebind-text", version = "=0.1.0" }
+# The tree and the action requests that `accesskit_windows` takes and gives.
+accesskit = { workspace = true }
+
+# The app's tree as UI Automation's providers (`accessibility`): Windows only.
+[target.'cfg(target_os = "windows")'.dependencies.accesskit_windows]
+workspace = true
 
 # The Win32 and DirectWrite calls: Windows only (D-SCOPE-11). Each feature is a module of bindings,
 # with the calls that need it.
@@ -59,6 +70,7 @@ windows = { workspace = true, features = [
     "Win32_UI_HiDpi",                  # the DPI awareness and the window's DPI
     "Win32_UI_Input_KeyboardAndMouse", # the modifiers held, the keyboard layout's characters
     "Win32_UI_Input_Pointer",          # the mouse as a pointer; each pointer's type, place and time
+    "Win32_UI_TextServices",           # TSF: the thread manager, document managers, the store's sink
     "Win32_UI_WindowsAndMessaging",    # the window, its messages and the loop's wait
     "Foundation",                      # WinRT's TypedEventHandler, for UISettings' event
     "UI_ViewManagement",               # UISettings: TextScaleFactor and its change
@@ -66,15 +78,27 @@ windows = { workspace = true, features = [
 
 [features]
 # A local test build that leaves the window in screen captures and logs `screenshots=allowed` at
-# start (desktop spec §14.1). Never on in a release.
+# start. It works with debug assertions only, so a release never allows it, whichever
+# crate turned the feature on.
 allow-screenshots = []
+# Framebind's own lab (`framebind-host`'s feature of that name): the variable `FRAMEBIND_RENDERER`. An app leaves it off, and
+# then the host reads no lab value and has none of this code.
+lab = ["framebind-host/lab"]
 
 [dev-dependencies]
+# The unit tests cover the lab channel, which needs the host's and the renderer's lab.
+framebind-host = { path = "../framebind-host", features = ["lab"] }
+framebind-render = { path = "../framebind-render", features = ["lab"] }
 # The tests give `run` the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }
 # `free_spy`, under the tests' counting allocator: the clipboard's text and a typed password are
 # wiped.
 framebind-test = { path = "../framebind-test" }
+
+# The machine tests' UI Automation client (`accessibility/machine_tests.rs`): tests only, so no app
+# has it.
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_UI_Accessibility"] }
 
 [lints]
 workspace = true

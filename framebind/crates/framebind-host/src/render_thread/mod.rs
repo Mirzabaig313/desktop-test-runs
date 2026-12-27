@@ -786,6 +786,7 @@ fn run(
         // The backend's first calls into the platform on this thread (acquire, present, a new
         // swapchain) may get it attached to the Java VM, which then renames it `Thread-<n>`.
         keep_name(&name);
+        #[cfg(any(test, feature = "lab"))]
         log_lab_lines(log, backend.as_mut());
         log_warnings(log, backend.take_warnings());
         if !goes_on(&result) {
@@ -864,6 +865,7 @@ fn note_purges_run(shared: &Shared, purges_asked: u64) {
 }
 
 /// Logs the lab's replay, readback and retention lines that are due.
+#[cfg(any(test, feature = "lab"))]
 fn log_lab_lines(log: &LogSink, backend: &mut dyn RenderBackend) {
     if let Some(line) = backend.take_replay_line() {
         log(&line);

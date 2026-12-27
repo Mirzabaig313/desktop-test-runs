@@ -9,8 +9,9 @@
     reason = "each crate that includes this file uses its own part of it"
 )]
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -83,6 +84,41 @@ impl Drop for KilledOnDrop {
     }
 }
 
+/// The daemon's configuration and its socket, in the bus's folder.
+const CONFIG: &str = "bus.conf";
+const SOCKET: &str = "socket";
+
+/// How long a daemon waits for a program that it started, in milliseconds, as in a session's own
+/// configuration.
+const DEFAULT_START_MS: u32 = 120_000;
+
+/// Starts a daemon on the configuration `config`: it and its address.
+fn start_daemon(config: &Path) -> (KilledOnDrop, Address) {
+    let (output, theirs) = UnixStream::pair().expect("a socket pair");
+    output
+        .set_read_timeout(Some(LONG))
+        .expect("the wait for the address is bounded");
+    let daemon = Command::new("sh")
+        .args(["-c", DAEMON_SCRIPT])
+        .arg(config)
+        .stdin(OwnedFd::from(theirs))
+        .spawn()
+        .expect("sh starts");
+    // Held from here on, so nothing below leaves the daemon behind.
+    let daemon = KilledOnDrop(daemon);
+    let mut line = String::new();
+    BufReader::new(output)
+        .read_line(&mut line)
+        .expect("dbus-daemon gives its address in time");
+    let line = line.trim();
+    assert!(
+        !line.is_empty(),
+        "dbus-daemon did not start: this test needs it, and setpriv"
+    );
+    let address = Address::from_str(line).expect("the address parses");
+    (daemon, address)
+}
+
 /// A private `dbus-daemon`, which ends when this drops. It starts no service of the machine's.
 pub(crate) struct TestBus {
     daemon: KilledOnDrop,
@@ -93,58 +129,72 @@ pub(crate) struct TestBus {
 impl TestBus {
     /// A bus that starts nothing.
     pub(crate) fn start() -> TestBus {
-        TestBus::on(TestFolder::new("bus"))
+        TestBus::on(TestFolder::new("bus"), DEFAULT_START_MS)
     }
 
     /// A bus that starts a program for the portal's name: the command line `program` gives for the
     /// bus's folder.
     pub(crate) fn that_starts(program: impl FnOnce(&Path) -> String) -> TestBus {
-        let folder = TestFolder::new("bus");
-        let program = program(&folder.0);
-        let service = format!("[D-BUS Service]\nName={PORTAL}\nExec={program}\n");
-        folder.file("portal.service", service);
-        TestBus::on(folder)
+        TestBus::that_starts_for(PORTAL, program)
     }
 
-    fn on(folder: TestFolder) -> TestBus {
+    /// The same for the service `name`.
+    pub(crate) fn that_starts_for(name: &str, program: impl FnOnce(&Path) -> String) -> TestBus {
+        TestBus::that_waits_for(DEFAULT_START_MS, name, program)
+    }
+
+    /// The same, where the daemon kills a program that did not take the name `start_ms`
+    /// milliseconds after its start.
+    pub(crate) fn that_waits_for(
+        start_ms: u32,
+        name: &str,
+        program: impl FnOnce(&Path) -> String,
+    ) -> TestBus {
+        let folder = TestFolder::new("bus");
+        let program = program(&folder.0);
+        let service = format!("[D-BUS Service]\nName={name}\nExec={program}\n");
+        folder.file("portal.service", service);
+        TestBus::on(folder, start_ms)
+    }
+
+    fn on(folder: TestFolder, start_ms: u32) -> TestBus {
         let path = folder.0.display();
         let text = format!(
-            "<busconfig><type>session</type><listen>unix:dir={path}</listen>\
+            "<busconfig><type>session</type><listen>unix:path={path}/{SOCKET}</listen>\
              <servicedir>{path}</servicedir><policy context=\"default\">\
              <allow send_destination=\"*\"/><allow receive_sender=\"*\"/><allow own=\"*\"/>\
-             </policy></busconfig>"
+             </policy><limit name=\"service_start_timeout\">{start_ms}</limit></busconfig>"
         );
-        let config = folder.file("bus.conf", text);
-        let (output, theirs) = UnixStream::pair().expect("a socket pair");
-        output
-            .set_read_timeout(Some(LONG))
-            .expect("the wait for the address is bounded");
-        let daemon = Command::new("sh")
-            .args(["-c", DAEMON_SCRIPT])
-            .arg(config)
-            .stdin(OwnedFd::from(theirs))
-            .spawn()
-            .expect("sh starts");
-        // Held from here on, so nothing below leaves the daemon behind.
-        let daemon = KilledOnDrop(daemon);
-        let mut line = String::new();
-        BufReader::new(output)
-            .read_line(&mut line)
-            .expect("dbus-daemon gives its address in time");
-        let line = line.trim();
-        assert!(
-            !line.is_empty(),
-            "dbus-daemon did not start: this test needs it, and setpriv"
-        );
+        let config = folder.file(CONFIG, text);
+        let (daemon, address) = start_daemon(&config);
         TestBus {
             daemon,
-            address: Address::from_str(line).expect("the address parses"),
+            address,
             folder,
         }
     }
 
     pub(crate) fn bus(&self) -> Bus {
         Bus::At(self.address.clone())
+    }
+
+    /// The bus's address without the number of the daemon behind it, as a session's address is: it
+    /// holds for the one that [`restart`](TestBus::restart) starts too.
+    pub(crate) fn lasting_address(&self) -> Address {
+        let address = format!("unix:path={}/{SOCKET}", self.folder.0.display());
+        Address::from_str(&address).expect("the address parses")
+    }
+
+    /// Ends the daemon, and with it every connection to it.
+    pub(crate) fn stop(&mut self) {
+        let _ = self.daemon.0.kill();
+        let _ = self.daemon.0.wait();
+    }
+
+    /// Ends the daemon and starts a new one at the same socket.
+    pub(crate) fn restart(&mut self) {
+        self.stop();
+        (self.daemon, self.address) = start_daemon(&self.folder.0.join(CONFIG));
     }
 
     /// Stops the daemon where it is: the bus takes and gives nothing more.
@@ -165,7 +215,12 @@ pub(crate) struct Peer(Option<Connection>);
 
 impl Peer {
     pub(crate) fn join(bus: &TestBus) -> Peer {
-        let connection = bounded(connect(&bus.bus()));
+        Peer::join_at(&bus.address)
+    }
+
+    /// On the bus at `address`, for a process that did not start it.
+    pub(crate) fn join_at(address: &Address) -> Peer {
+        let connection = bounded(connect(&Bus::At(address.clone())));
         Peer(Some(connection.expect("the bus takes the peer")))
     }
 
@@ -225,6 +280,40 @@ impl Drop for Peer {
     }
 }
 
+/// A program that writes its own bytes to the bus, for messages that `zbus` does not make.
+pub(crate) struct RawPeer(UnixStream);
+
+impl RawPeer {
+    pub(crate) fn join(bus: &TestBus) -> RawPeer {
+        let socket = UnixStream::connect(bus.folder.0.join(SOCKET)).expect("the bus takes it");
+        socket.set_read_timeout(Some(LONG)).expect("a bound is set");
+        let uid = std::fs::metadata("/proc/self").expect("Linux").uid();
+        let uid: String = uid
+            .to_string()
+            .bytes()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let peer = RawPeer(socket);
+        peer.send(format!("\0AUTH EXTERNAL {uid}\r\n").as_bytes());
+        let mut answer = String::new();
+        BufReader::new(&peer.0)
+            .read_line(&mut answer)
+            .expect("the bus answers");
+        assert!(answer.starts_with("OK "), "{answer}");
+        peer.send(b"BEGIN\r\n");
+        let bus = "org.freedesktop.DBus";
+        let hello = Message::method_call("/org/freedesktop/DBus", "Hello")
+            .and_then(|call| call.destination(bus)?.interface(bus)?.build(&()));
+        peer.send(hello.expect("a call").data());
+        peer
+    }
+
+    pub(crate) fn send(&self, bytes: &[u8]) {
+        let mut socket = &self.0;
+        socket.write_all(bytes).expect("the bus reads");
+    }
+}
+
 /// The portal's name on a [`TestBus`], held by one thread that drives its connection and has the
 /// test's `answer` take each call. Dropped, it leaves the bus.
 pub(crate) struct PortalService {
@@ -239,6 +328,15 @@ impl PortalService {
         address: &Address,
         answer: impl AsyncFn(&Connection, Message) + Send + 'static,
     ) -> PortalService {
+        PortalService::serve_as(PORTAL, address, answer)
+    }
+
+    /// The same under the service name `name`.
+    pub(crate) fn serve_as(
+        name: &'static str,
+        address: &Address,
+        answer: impl AsyncFn(&Connection, Message) + Send + 'static,
+    ) -> PortalService {
         let (ready_to, ready) = mpsc::channel();
         let (serving, served) = mpsc::channel::<()>();
         let bus = Bus::At(address.clone());
@@ -249,7 +347,7 @@ impl PortalService {
                 let mut messages = MessageStream::from(&connection);
                 let flags = RequestNameFlags::AllowReplacement | RequestNameFlags::ReplaceExisting;
                 connection
-                    .request_name_with_flags(PORTAL, flags)
+                    .request_name_with_flags(name, flags)
                     .await
                     .expect("the bus gives the name");
                 let _ = ready_to.send(connection.clone());

@@ -405,7 +405,7 @@ fn default_snackbar_material_is_the_inverse() {
     assert_eq!(Materials::default().get(MaterialRole::Snackbar), inverse);
     for dark in [false, true] {
         for density in [Density::Touch, Density::Compact] {
-            let input = LookInput::new(dark, density, false, false, false);
+            let input = LookInput::new(dark, density);
             let m = crate::SOFT.theme(input).materials;
             assert_eq!(m.get(MaterialRole::Snackbar), inverse);
         }

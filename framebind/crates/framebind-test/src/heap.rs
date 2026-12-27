@@ -37,6 +37,22 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// What `count` panics with when it is called inside another `count`.
 const NESTED: &str = "heap::count calls do not nest";
 
+/// The heap operations of the first lock of a `std::sync::Mutex`, and again of its drop once it
+/// was locked: 1 on Apple systems, where the standard library boxes the system's lock at its
+/// first use, and 0 on the others.
+///
+/// An exact count recorded on one system holds on all of them with this constant added for each
+/// `Mutex` the counted code locks for the first time and for each one it drops:
+///
+/// ```
+/// use framebind_test::heap::MUTEX_BOX_OPS;
+///
+/// // 17 operations of its own; it makes and locks one `Mutex` and drops an older one.
+/// const TAP_OPS: u64 = 17 + 2 * MUTEX_BOX_OPS;
+/// # let _ = TAP_OPS;
+/// ```
+pub const MUTEX_BOX_OPS: u64 = if cfg!(target_vendor = "apple") { 1 } else { 0 };
+
 const NOT_INSTALLED: &str =
     "framebind_test::heap::CountingAllocator is not this test binary's global allocator";
 

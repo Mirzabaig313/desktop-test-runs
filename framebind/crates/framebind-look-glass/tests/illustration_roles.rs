@@ -34,7 +34,7 @@ fn illustration_roles_read_on_a_glass_card() {
     let mut failures = Vec::new();
     for dark in [false, true] {
         for density in [Density::Touch, Density::Compact] {
-            let theme = GLASS.theme(LookInput::new(dark, density, false, false, false));
+            let theme = GLASS.theme(LookInput::new(dark, density));
             // The card is drawn in the surface colour: what the layers are measured against.
             assert_eq!(
                 theme.materials.get(MaterialRole::Card),

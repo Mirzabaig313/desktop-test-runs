@@ -8,8 +8,8 @@
 # on a device without depth) (`weights.rs`). The lines of a target triple are made on that
 # target: the shadow maths calls the platform's `exp` and `sqrt`. A frame with glass has both its
 # images: `hash` with each surface drawn as its solid fallback (every renderer that does not run
-# the glass pass), `glass_hash` with the pass run. Its `modelled` cost holds the fallbacks and no
-# weight of the pass, which `glass=unweighted` says.
+# the glass pass), `glass_hash` with the pass run. Its `modelled` cost holds the pass on top of
+# the fallbacks; `glass=unweighted` would say that it has no weight.
 # Rewrite with: UPDATE_SCENE_SET=1 cargo test -p framebind-gallery scene_set
 image aarch64-apple-darwin | S1 List | top | Poco X8 Pro | light | size=1268x2756 hash=70903c16587f3ac5 hidden_writes=3804
 image aarch64-apple-darwin | S1 List | top | Poco X8 Pro | dark | size=1268x2756 hash=74b697e6d25d23bd hidden_writes=3804
@@ -641,102 +641,102 @@ modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | 
 modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | clamp | ns=715391.3
 modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | depth | ns=350110.7
 modelled aarch64-apple-darwin | S9 Island dialog half way | settled | Pixel 6 | runs | ns=504172.6
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | 0b | ns=442375.8 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | clamp | ns=438380.1 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | depth | ns=284092.0 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | runs | ns=284092.0 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | 0b | ns=318792.8 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | clamp | ns=316094.0 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | depth | ns=200484.1 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | runs | ns=200484.1 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | 0b | ns=442375.8 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | clamp | ns=438380.1 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | depth | ns=284092.0 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | runs | ns=284092.0 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | 0b | ns=318792.8 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | clamp | ns=316094.1 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | depth | ns=200484.1 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | runs | ns=200484.1 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | 0b | ns=437992.0 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | clamp | ns=433996.3 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | depth | ns=282982.0 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | runs | ns=282982.0 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | 0b | ns=316454.5 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | clamp | ns=313755.7 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | depth | ns=200409.1 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | runs | ns=200784.6 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | 0b | ns=437992.0 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | clamp | ns=433996.3 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | depth | ns=282982.0 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | runs | ns=282982.0 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | 0b | ns=316454.5 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | clamp | ns=313755.7 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | depth | ns=200409.1 glass=unweighted
-modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | runs | ns=200784.6 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | 0b | ns=641125.2 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | clamp | ns=638957.2 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | depth | ns=426655.0 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | runs | ns=480220.8 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | 0b | ns=455134.5 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | clamp | ns=453645.4 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | depth | ns=297360.2 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | runs | ns=335029.6 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | 0b | ns=996249.9 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | clamp | ns=994081.9 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | depth | ns=781534.5 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | runs | ns=835345.5 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | 0b | ns=699439.0 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | clamp | ns=697949.8 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | depth | ns=541809.4 glass=unweighted
-modelled aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | runs | ns=579334.1 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | 0b | ns=392144.7 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | clamp | ns=198076.1 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | depth | ns=133595.4 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | runs | ns=137350.4 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | 0b | ns=264863.8 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | clamp | ns=136122.2 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | depth | ns=91747.4 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | runs | ns=95502.4 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | 0b | ns=391980.7 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | clamp | ns=197912.1 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | depth | ns=133431.4 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | runs | ns=137186.4 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | 0b | ns=264747.4 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | clamp | ns=136005.8 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | depth | ns=91631.1 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | runs | ns=95386.1 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | 0b | ns=391862.5 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | clamp | ns=197793.9 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | depth | ns=133313.2 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | runs | ns=137068.2 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | 0b | ns=264660.3 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | clamp | ns=135918.7 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | depth | ns=91544.0 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | runs | ns=95299.0 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | 0b | ns=393202.5 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | clamp | ns=199133.9 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | depth | ns=134653.2 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | runs | ns=138408.2 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | 0b | ns=265578.4 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | clamp | ns=136836.8 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | depth | ns=92462.0 glass=unweighted
-modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | runs | ns=96217.0 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | 0b | ns=278832.4 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | clamp | ns=278832.4 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | depth | ns=127818.0 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | runs | ns=127818.0 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | 0b | ns=207216.3 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | clamp | ns=207216.3 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | depth | ns=93869.7 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | runs | ns=93869.7 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | 0b | ns=447756.4 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | clamp | ns=443760.7 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | depth | ns=286184.3 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | runs | ns=287165.6 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | 0b | ns=322793.5 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | clamp | ns=320094.7 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | depth | ns=202081.2 glass=unweighted
-modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | runs | ns=202903.6 glass=unweighted
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | 0b | ns=1368814.3
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | clamp | ns=1364818.5
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | depth | ns=1210530.5
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Poco X8 Pro | runs | ns=1210530.5
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | 0b | ns=956129.3
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | clamp | ns=953430.5
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | depth | ns=837820.5
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled | Pixel 6 | runs | ns=837820.5
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | 0b | ns=1368814.3
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | clamp | ns=1364818.5
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | depth | ns=1210530.5
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | runs | ns=1210530.5
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | 0b | ns=956129.3
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | clamp | ns=953430.5
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | depth | ns=837820.6
+modelled aarch64-apple-darwin | S10 Glass bars | scrolled 1 px down | Pixel 6 | runs | ns=837820.6
+modelled aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | 0b | ns=1364430.5
+modelled aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | clamp | ns=1360434.8
+modelled aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | depth | ns=1209420.4
+modelled aarch64-apple-darwin | S10 Glass bars | top | Poco X8 Pro | runs | ns=1209420.4
+modelled aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | 0b | ns=953791.0
+modelled aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | clamp | ns=951092.2
+modelled aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | depth | ns=837745.6
+modelled aarch64-apple-darwin | S10 Glass bars | top | Pixel 6 | runs | ns=838121.1
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | 0b | ns=1364430.5
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | clamp | ns=1360434.8
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | depth | ns=1209420.4
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Poco X8 Pro | runs | ns=1209420.4
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | 0b | ns=953791.0
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | clamp | ns=951092.2
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | depth | ns=837745.6
+modelled aarch64-apple-darwin | S10 Glass bars | spinner only | Pixel 6 | runs | ns=838121.1
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | 0b | ns=1615499.4
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | clamp | ns=1613331.4
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | depth | ns=1401029.3
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Poco X8 Pro | runs | ns=1454595.0
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | 0b | ns=1125323.4
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | clamp | ns=1123834.3
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | depth | ns=967549.1
+modelled aarch64-apple-darwin | S11 Glass sheet | half way | Pixel 6 | runs | ns=1005218.5
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | 0b | ns=2829591.0
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | clamp | ns=2827423.0
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | depth | ns=2614875.6
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Poco X8 Pro | runs | ns=2668686.6
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | 0b | ns=1960545.4
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | clamp | ns=1959056.2
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | depth | ns=1802915.8
+modelled aarch64-apple-darwin | S11 Glass sheet | settled | Pixel 6 | runs | ns=1840440.5
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | 0b | ns=1555213.0
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | clamp | ns=1361144.4
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | depth | ns=1296663.7
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Poco X8 Pro | runs | ns=1300418.7
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | 0b | ns=1073141.0
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | clamp | ns=944399.4
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | depth | ns=900024.7
+modelled aarch64-apple-darwin | S12 Glass materials | regular | Pixel 6 | runs | ns=903779.7
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | 0b | ns=1160199.8
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | clamp | ns=966131.2
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | depth | ns=901650.5
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Poco X8 Pro | runs | ns=905405.5
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | 0b | ns=797294.7
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | clamp | ns=668553.1
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | depth | ns=624178.4
+modelled aarch64-apple-darwin | S12 Glass materials | clear | Pixel 6 | runs | ns=627933.4
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | 0b | ns=1554930.8
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | clamp | ns=1360862.2
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | depth | ns=1296381.5
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Poco X8 Pro | runs | ns=1300136.5
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | 0b | ns=1072937.6
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | clamp | ns=944196.0
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | depth | ns=899821.2
+modelled aarch64-apple-darwin | S12 Glass materials | blur | Pixel 6 | runs | ns=903576.2
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | 0b | ns=2172459.4
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | clamp | ns=1978390.8
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | depth | ns=1913910.1
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Poco X8 Pro | runs | ns=1917665.1
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | 0b | ns=1491509.0
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | clamp | ns=1362767.4
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | depth | ns=1318392.7
+modelled aarch64-apple-darwin | S12 Glass materials | reduce transparency | Pixel 6 | runs | ns=1322147.7
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | 0b | ns=1727622.3
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | clamp | ns=1727622.3
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | depth | ns=1576608.0
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Poco X8 Pro | runs | ns=1576608.0
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | 0b | ns=1221333.4
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | clamp | ns=1221333.4
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | depth | ns=1107986.8
+modelled aarch64-apple-darwin | S13 Glass fallback | five layers | Pixel 6 | runs | ns=1107986.8
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | 0b | ns=886593.1
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | clamp | ns=882597.3
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | depth | ns=725021.0
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Poco X8 Pro | runs | ns=726002.3
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | 0b | ns=624746.1
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | clamp | ns=622047.4
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | depth | ns=504033.8
+modelled aarch64-apple-darwin | S13 Glass fallback | over a secret | Pixel 6 | runs | ns=504856.3
 modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | 0b | ns=239476.6
 modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | clamp | ns=239476.6
 modelled aarch64-apple-darwin | Calibration: plain quad | full surface | Poco X8 Pro | depth | ns=58411.3
@@ -793,19 +793,817 @@ modelled aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | 0b
 modelled aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | clamp | ns=0.0
 modelled aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | depth | ns=0.0
 modelled aarch64-apple-darwin | Calibration: empty | full surface | Pixel 6 | runs | ns=0.0
-modelled aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | 0b | ns=289300.6 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | clamp | ns=282167.1 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | depth | ns=210546.2 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | runs | ns=230823.2 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | 0b | ns=186102.7 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | clamp | ns=181286.1 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | depth | ns=137476.5 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | runs | ns=157753.5 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | 0b | ns=57517.4 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | clamp | ns=57517.4 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | depth | ns=57517.4 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | runs | ns=57517.4 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | 0b | ns=45627.7 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | clamp | ns=45627.7 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | depth | ns=45627.7 glass=unweighted
-modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | runs | ns=45627.7 glass=unweighted
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | 0b | ns=743590.6
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | clamp | ns=736457.1
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | depth | ns=664836.2
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Poco X8 Pro | runs | ns=685113.2
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | 0b | ns=481929.6
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | clamp | ns=477112.9
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | depth | ns=433303.4
+modelled aarch64-apple-darwin | Calibration: glass | full surface | Pixel 6 | runs | ns=453580.4
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | 0b | ns=287126.6
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | clamp | ns=287126.6
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | depth | ns=287126.6
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Poco X8 Pro | runs | ns=287126.6
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | 0b | ns=196845.9
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | clamp | ns=196845.9
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | depth | ns=196845.9
+modelled aarch64-apple-darwin | Calibration: glass lens | full surface | Pixel 6 | runs | ns=196845.9
+image x86_64-unknown-linux-gnu | S1 List | top | Poco X8 Pro | light | size=1268x2756 hash=82731b7a5775a9e9 hidden_writes=3804
+image x86_64-unknown-linux-gnu | S1 List | top | Poco X8 Pro | dark | size=1268x2756 hash=f6aa4acbcea0b656 hidden_writes=3804
+image x86_64-unknown-linux-gnu | S1 List | top | Pixel 6 | light | size=1080x2400 hash=7aa973918852cb06 hidden_writes=2160
+image x86_64-unknown-linux-gnu | S1 List | top | Pixel 6 | dark | size=1080x2400 hash=e031194cc794024f hidden_writes=2160
+image x86_64-unknown-linux-gnu | S1 List | scrolled | Poco X8 Pro | light | size=1268x2756 hash=7c81c8875e1e18be hidden_writes=3804
+image x86_64-unknown-linux-gnu | S1 List | scrolled | Poco X8 Pro | dark | size=1268x2756 hash=9219c872ad986825 hidden_writes=3804
+image x86_64-unknown-linux-gnu | S1 List | scrolled | Pixel 6 | light | size=1080x2400 hash=6189c17d5f152263 hidden_writes=2160
+image x86_64-unknown-linux-gnu | S1 List | scrolled | Pixel 6 | dark | size=1080x2400 hash=cf3d60105a11040b hidden_writes=2160
+image x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Poco X8 Pro | light | size=1268x2756 hash=ce670dd78dbe04f8 hidden_writes=3804
+image x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Poco X8 Pro | dark | size=1268x2756 hash=473ae8fbb75bbdfd hidden_writes=3804
+image x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Pixel 6 | light | size=1080x2400 hash=8e1b7c5d04386d38 hidden_writes=2160
+image x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Pixel 6 | dark | size=1080x2400 hash=1671f4c3e289b265 hidden_writes=2160
+image x86_64-unknown-linux-gnu | S2 Card feed | top | Poco X8 Pro | light | size=1268x2756 hash=bf5810dfd271d556 hidden_writes=97283
+image x86_64-unknown-linux-gnu | S2 Card feed | top | Poco X8 Pro | dark | size=1268x2756 hash=0eafbf5fd501d978 hidden_writes=97283
+image x86_64-unknown-linux-gnu | S2 Card feed | top | Pixel 6 | light | size=1080x2400 hash=5e25949e2fffc5ed hidden_writes=79984
+image x86_64-unknown-linux-gnu | S2 Card feed | top | Pixel 6 | dark | size=1080x2400 hash=293e9cb8695f42e2 hidden_writes=79984
+image x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Poco X8 Pro | light | size=1268x2756 hash=bb3e5d1e4c9b030e hidden_writes=115568
+image x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Poco X8 Pro | dark | size=1268x2756 hash=9ca9cba61aea6bae hidden_writes=115568
+image x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Pixel 6 | light | size=1080x2400 hash=006d8db8483c4f3b hidden_writes=79874
+image x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Pixel 6 | dark | size=1080x2400 hash=4cf3a38828ab23ea hidden_writes=79874
+image x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Poco X8 Pro | light | size=1268x2756 hash=53f8c98d78427a4d hidden_writes=115792
+image x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Poco X8 Pro | dark | size=1268x2756 hash=db0bbc1f20fd6f42 hidden_writes=115792
+image x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Pixel 6 | light | size=1080x2400 hash=d015de375f5d96a4 hidden_writes=79874
+image x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Pixel 6 | dark | size=1080x2400 hash=4d13e329f723b738 hidden_writes=79874
+image x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Poco X8 Pro | light | size=1268x2756 hash=bf5810dfd271d556 hidden_writes=97283
+image x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Poco X8 Pro | dark | size=1268x2756 hash=0eafbf5fd501d978 hidden_writes=97283
+image x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Pixel 6 | light | size=1080x2400 hash=5e25949e2fffc5ed hidden_writes=79984
+image x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Pixel 6 | dark | size=1080x2400 hash=293e9cb8695f42e2 hidden_writes=79984
+image x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Poco X8 Pro | light | size=1268x2756 hash=116d1a527d9e53b7 hidden_writes=2141298
+image x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Poco X8 Pro | dark | size=1268x2756 hash=cb99eacb49b4bf4c hidden_writes=2141298
+image x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Pixel 6 | light | size=1080x2400 hash=52565af38ee7ae24 hidden_writes=1557909
+image x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Pixel 6 | dark | size=1080x2400 hash=aeae12c4a51bd24c hidden_writes=1557909
+image x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Poco X8 Pro | light | size=1268x2756 hash=40f48b27a00f3ff9 hidden_writes=4097216
+image x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Poco X8 Pro | dark | size=1268x2756 hash=d2dc7dd9cae1ea6b hidden_writes=4097216
+image x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Pixel 6 | light | size=1080x2400 hash=bec43fe02914fe3b hidden_writes=2903474
+image x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Pixel 6 | dark | size=1080x2400 hash=a62d1b3e73fec409 hidden_writes=2903474
+image x86_64-unknown-linux-gnu | S4 Text page | top | Poco X8 Pro | light | size=1268x2756 hash=4da70850e084620e hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | top | Poco X8 Pro | dark | size=1268x2756 hash=9d0cadc59f7f741e hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | top | Pixel 6 | light | size=1080x2400 hash=36b2c76d88066ee3 hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | top | Pixel 6 | dark | size=1080x2400 hash=e29629ab71334f98 hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | scrolled | Poco X8 Pro | light | size=1268x2756 hash=fe784cf7cbd0fdf2 hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | scrolled | Poco X8 Pro | dark | size=1268x2756 hash=80b9c0ee60a94b9f hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | scrolled | Pixel 6 | light | size=1080x2400 hash=a1a6b87ae7c4f0e3 hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | scrolled | Pixel 6 | dark | size=1080x2400 hash=e715152a05d145f7 hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Poco X8 Pro | light | size=1268x2756 hash=353b32b431349b11 hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Poco X8 Pro | dark | size=1268x2756 hash=3aa27924d6036cc3 hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Pixel 6 | light | size=1080x2400 hash=f871f73b3d0e1641 hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Pixel 6 | dark | size=1080x2400 hash=6ad19ff9b2accbd1 hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | light | size=1268x2756 hash=30c1584918f513e6 hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | dark | size=1268x2756 hash=1b88fb688fec332e hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | light | size=1080x2400 hash=fecaeac71e5f1450 hidden_writes=0
+image x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | dark | size=1080x2400 hash=80bfe0e1b301fa93 hidden_writes=0
+image x86_64-unknown-linux-gnu | S5 Form | no focus | Poco X8 Pro | light | size=1268x2756 hash=9a00d2a22b6ef69b hidden_writes=0
+image x86_64-unknown-linux-gnu | S5 Form | no focus | Poco X8 Pro | dark | size=1268x2756 hash=3576bf281d588433 hidden_writes=0
+image x86_64-unknown-linux-gnu | S5 Form | no focus | Pixel 6 | light | size=1080x2400 hash=107b400f24b43410 hidden_writes=0
+image x86_64-unknown-linux-gnu | S5 Form | no focus | Pixel 6 | dark | size=1080x2400 hash=79d3213850f293a2 hidden_writes=0
+image x86_64-unknown-linux-gnu | S5 Form | caret on | Poco X8 Pro | light | size=1268x2756 hash=3f2b6784b2915ff3 hidden_writes=462
+image x86_64-unknown-linux-gnu | S5 Form | caret on | Poco X8 Pro | dark | size=1268x2756 hash=0141fe9d2adde0ef hidden_writes=462
+image x86_64-unknown-linux-gnu | S5 Form | caret on | Pixel 6 | light | size=1080x2400 hash=d5a387125ec38df6 hidden_writes=248
+image x86_64-unknown-linux-gnu | S5 Form | caret on | Pixel 6 | dark | size=1080x2400 hash=0c82a025f5656231 hidden_writes=248
+image x86_64-unknown-linux-gnu | S5 Form | caret off | Poco X8 Pro | light | size=1268x2756 hash=7b7ac165fdde9c7f hidden_writes=0
+image x86_64-unknown-linux-gnu | S5 Form | caret off | Poco X8 Pro | dark | size=1268x2756 hash=4026d0ba21d8bcff hidden_writes=0
+image x86_64-unknown-linux-gnu | S5 Form | caret off | Pixel 6 | light | size=1080x2400 hash=bee1ac3262693a58 hidden_writes=0
+image x86_64-unknown-linux-gnu | S5 Form | caret off | Pixel 6 | dark | size=1080x2400 hash=40d98f9063a292be hidden_writes=0
+image x86_64-unknown-linux-gnu | S6 Small change | at rest | Poco X8 Pro | light | size=1268x2756 hash=c92a2a159018c97d hidden_writes=97451
+image x86_64-unknown-linux-gnu | S6 Small change | at rest | Poco X8 Pro | dark | size=1268x2756 hash=86e919038be81fef hidden_writes=97451
+image x86_64-unknown-linux-gnu | S6 Small change | at rest | Pixel 6 | light | size=1080x2400 hash=e8e2e8a84a1ebcd7 hidden_writes=80089
+image x86_64-unknown-linux-gnu | S6 Small change | at rest | Pixel 6 | dark | size=1080x2400 hash=91deb47bb09c44e3 hidden_writes=80089
+image x86_64-unknown-linux-gnu | S6 Small change | step 1 | Poco X8 Pro | light | size=1268x2756 hash=24e2b32cfa5f8148 hidden_writes=97449
+image x86_64-unknown-linux-gnu | S6 Small change | step 1 | Poco X8 Pro | dark | size=1268x2756 hash=d9f2656d3843bb3e hidden_writes=97449
+image x86_64-unknown-linux-gnu | S6 Small change | step 1 | Pixel 6 | light | size=1080x2400 hash=096ae6f826692b19 hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 1 | Pixel 6 | dark | size=1080x2400 hash=8d36c4f79218b438 hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 2 | Poco X8 Pro | light | size=1268x2756 hash=99463fad06455105 hidden_writes=97451
+image x86_64-unknown-linux-gnu | S6 Small change | step 2 | Poco X8 Pro | dark | size=1268x2756 hash=767a5b247e4518cf hidden_writes=97451
+image x86_64-unknown-linux-gnu | S6 Small change | step 2 | Pixel 6 | light | size=1080x2400 hash=f8fcf4a423dd1ced hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 2 | Pixel 6 | dark | size=1080x2400 hash=6db38fb4f7b77eff hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 3 | Poco X8 Pro | light | size=1268x2756 hash=3c0ed700f80367ab hidden_writes=97449
+image x86_64-unknown-linux-gnu | S6 Small change | step 3 | Poco X8 Pro | dark | size=1268x2756 hash=63aaeb7aa962f12b hidden_writes=97449
+image x86_64-unknown-linux-gnu | S6 Small change | step 3 | Pixel 6 | light | size=1080x2400 hash=6a50cbd42810086a hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 3 | Pixel 6 | dark | size=1080x2400 hash=815def8306630887 hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 4 | Poco X8 Pro | light | size=1268x2756 hash=e9c60d8478521e31 hidden_writes=97451
+image x86_64-unknown-linux-gnu | S6 Small change | step 4 | Poco X8 Pro | dark | size=1268x2756 hash=e8eb13138dcaa781 hidden_writes=97451
+image x86_64-unknown-linux-gnu | S6 Small change | step 4 | Pixel 6 | light | size=1080x2400 hash=bbc7a9dfe4b8342b hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 4 | Pixel 6 | dark | size=1080x2400 hash=d01dad9423de3a1e hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 5 | Poco X8 Pro | light | size=1268x2756 hash=e8a7e2e9461750db hidden_writes=97449
+image x86_64-unknown-linux-gnu | S6 Small change | step 5 | Poco X8 Pro | dark | size=1268x2756 hash=a4353fe44c30694a hidden_writes=97449
+image x86_64-unknown-linux-gnu | S6 Small change | step 5 | Pixel 6 | light | size=1080x2400 hash=210dc8e6015b1ecf hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 5 | Pixel 6 | dark | size=1080x2400 hash=4be6220d23ba93e6 hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 6 | Poco X8 Pro | light | size=1268x2756 hash=5e4e6b5f449c75c9 hidden_writes=97451
+image x86_64-unknown-linux-gnu | S6 Small change | step 6 | Poco X8 Pro | dark | size=1268x2756 hash=bdccfe4e30d388dd hidden_writes=97451
+image x86_64-unknown-linux-gnu | S6 Small change | step 6 | Pixel 6 | light | size=1080x2400 hash=572bbc4f4569f99e hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 6 | Pixel 6 | dark | size=1080x2400 hash=bcece09f55e03907 hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 7 | Poco X8 Pro | light | size=1268x2756 hash=b223e57868ea5254 hidden_writes=97449
+image x86_64-unknown-linux-gnu | S6 Small change | step 7 | Poco X8 Pro | dark | size=1268x2756 hash=9e6eccf49e2a79c7 hidden_writes=97449
+image x86_64-unknown-linux-gnu | S6 Small change | step 7 | Pixel 6 | light | size=1080x2400 hash=65cc9e384c1d5126 hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 7 | Pixel 6 | dark | size=1080x2400 hash=7c2d1db5b6b9b012 hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 8 | Poco X8 Pro | light | size=1268x2756 hash=c92a2a159018c97d hidden_writes=97451
+image x86_64-unknown-linux-gnu | S6 Small change | step 8 | Poco X8 Pro | dark | size=1268x2756 hash=86e919038be81fef hidden_writes=97451
+image x86_64-unknown-linux-gnu | S6 Small change | step 8 | Pixel 6 | light | size=1080x2400 hash=e8e2e8a84a1ebcd7 hidden_writes=80089
+image x86_64-unknown-linux-gnu | S6 Small change | step 8 | Pixel 6 | dark | size=1080x2400 hash=91deb47bb09c44e3 hidden_writes=80089
+image x86_64-unknown-linux-gnu | S6 Small change | step 9 | Poco X8 Pro | light | size=1268x2756 hash=24e2b32cfa5f8148 hidden_writes=97449
+image x86_64-unknown-linux-gnu | S6 Small change | step 9 | Poco X8 Pro | dark | size=1268x2756 hash=d9f2656d3843bb3e hidden_writes=97449
+image x86_64-unknown-linux-gnu | S6 Small change | step 9 | Pixel 6 | light | size=1080x2400 hash=096ae6f826692b19 hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 9 | Pixel 6 | dark | size=1080x2400 hash=8d36c4f79218b438 hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 10 | Poco X8 Pro | light | size=1268x2756 hash=99463fad06455105 hidden_writes=97451
+image x86_64-unknown-linux-gnu | S6 Small change | step 10 | Poco X8 Pro | dark | size=1268x2756 hash=767a5b247e4518cf hidden_writes=97451
+image x86_64-unknown-linux-gnu | S6 Small change | step 10 | Pixel 6 | light | size=1080x2400 hash=f8fcf4a423dd1ced hidden_writes=80088
+image x86_64-unknown-linux-gnu | S6 Small change | step 10 | Pixel 6 | dark | size=1080x2400 hash=6db38fb4f7b77eff hidden_writes=80088
+image x86_64-unknown-linux-gnu | S7 Transition | feed | Poco X8 Pro | light | size=1268x2756 hash=bf5810dfd271d556 hidden_writes=97283
+image x86_64-unknown-linux-gnu | S7 Transition | feed | Poco X8 Pro | dark | size=1268x2756 hash=0eafbf5fd501d978 hidden_writes=97283
+image x86_64-unknown-linux-gnu | S7 Transition | feed | Pixel 6 | light | size=1080x2400 hash=5e25949e2fffc5ed hidden_writes=79984
+image x86_64-unknown-linux-gnu | S7 Transition | feed | Pixel 6 | dark | size=1080x2400 hash=293e9cb8695f42e2 hidden_writes=79984
+image x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Poco X8 Pro | light | size=1268x2756 hash=c74157a313462a18 hidden_writes=3320454
+image x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Poco X8 Pro | dark | size=1268x2756 hash=39c7cd7fb2529404 hidden_writes=3320454
+image x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Pixel 6 | light | size=1080x2400 hash=18a7db524703092b hidden_writes=2475093
+image x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Pixel 6 | dark | size=1080x2400 hash=aa1d025e8db65c38 hidden_writes=2475093
+image x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Poco X8 Pro | light | size=1268x2756 hash=fe8d9fe68cae9821 hidden_writes=4013545
+image x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Poco X8 Pro | dark | size=1268x2756 hash=efb26ebb16794ca7 hidden_writes=4013545
+image x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Pixel 6 | light | size=1080x2400 hash=76f96704e424d729 hidden_writes=2990619
+image x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Pixel 6 | dark | size=1080x2400 hash=12a3891630022020 hidden_writes=2990619
+image x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Poco X8 Pro | light | size=1268x2756 hash=611835d09d0cfdf6 hidden_writes=4404667
+image x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Poco X8 Pro | dark | size=1268x2756 hash=b32ff30ca4c929f9 hidden_writes=4404667
+image x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Pixel 6 | light | size=1080x2400 hash=0d6a53caed4b2b2b hidden_writes=3267158
+image x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Pixel 6 | dark | size=1080x2400 hash=f6b1689359745caf hidden_writes=3267158
+image x86_64-unknown-linux-gnu | S7 Transition | text page | Poco X8 Pro | light | size=1268x2756 hash=4da70850e084620e hidden_writes=0
+image x86_64-unknown-linux-gnu | S7 Transition | text page | Poco X8 Pro | dark | size=1268x2756 hash=9d0cadc59f7f741e hidden_writes=0
+image x86_64-unknown-linux-gnu | S7 Transition | text page | Pixel 6 | light | size=1080x2400 hash=36b2c76d88066ee3 hidden_writes=0
+image x86_64-unknown-linux-gnu | S7 Transition | text page | Pixel 6 | dark | size=1080x2400 hash=e29629ab71334f98 hidden_writes=0
+image x86_64-unknown-linux-gnu | S7 Transition | back held half way | Poco X8 Pro | light | size=1268x2756 hash=5ca952694c861c48 hidden_writes=4569406
+image x86_64-unknown-linux-gnu | S7 Transition | back held half way | Poco X8 Pro | dark | size=1268x2756 hash=1ce03102666b5cda hidden_writes=4569406
+image x86_64-unknown-linux-gnu | S7 Transition | back held half way | Pixel 6 | light | size=1080x2400 hash=8074b46858b1ad6a hidden_writes=3385307
+image x86_64-unknown-linux-gnu | S7 Transition | back held half way | Pixel 6 | dark | size=1080x2400 hash=3ec7c50c095cd544 hidden_writes=3385307
+image x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Poco X8 Pro | light | size=1268x2756 hash=aeb73905737242b5 hidden_writes=3954185
+image x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Poco X8 Pro | dark | size=1268x2756 hash=9a3c5473176b9dde hidden_writes=3954185
+image x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Pixel 6 | light | size=1080x2400 hash=d2a255ed00bdfeb9 hidden_writes=2806788
+image x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Pixel 6 | dark | size=1080x2400 hash=17a7ebe68b47897a hidden_writes=2806788
+image x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Poco X8 Pro | light | size=1268x2756 hash=c4950e6a66619998 hidden_writes=2720765
+image x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Poco X8 Pro | dark | size=1268x2756 hash=7e18cfda16b9dd86 hidden_writes=2720765
+image x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Pixel 6 | light | size=1080x2400 hash=972d42e54df4b39d hidden_writes=1932249
+image x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Pixel 6 | dark | size=1080x2400 hash=9dfc82be6f825edb hidden_writes=1932249
+image x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Poco X8 Pro | light | size=1268x2756 hash=40f48b27a00f3ff9 hidden_writes=4097216
+image x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Poco X8 Pro | dark | size=1268x2756 hash=d2dc7dd9cae1ea6b hidden_writes=4097216
+image x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Pixel 6 | light | size=1080x2400 hash=bec43fe02914fe3b hidden_writes=2903474
+image x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Pixel 6 | dark | size=1080x2400 hash=a62d1b3e73fec409 hidden_writes=2903474
+image x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Poco X8 Pro | light | size=1268x2756 hash=521e39941d8f81ac hidden_writes=1066116 glass_hash=b16872dbef287f31
+image x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Poco X8 Pro | dark | size=1268x2756 hash=21a5de107c492c0c hidden_writes=1066116 glass_hash=a1d12310eb39ae9d
+image x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Pixel 6 | light | size=1080x2400 hash=d57664b77a5b6e4b hidden_writes=777999 glass_hash=b8cd9ba848e5126a
+image x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Pixel 6 | dark | size=1080x2400 hash=bbcf02150f4e706a hidden_writes=777999 glass_hash=d59e58b84f2601d6
+image x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | light | size=1268x2756 hash=571aaba3f8ba831e hidden_writes=1066128 glass_hash=fa58c12f1ee738e0
+image x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | dark | size=1268x2756 hash=65ec71f02461c4e1 hidden_writes=1066128 glass_hash=6203e9c2acaa100f
+image x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Pixel 6 | light | size=1080x2400 hash=a0d9d8c3f4b9b309 hidden_writes=777961 glass_hash=2ed3a3695a7bcadc
+image x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Pixel 6 | dark | size=1080x2400 hash=d20bb1ba6e8cd5f2 hidden_writes=777961 glass_hash=453744cf5ff91e9c
+image x86_64-unknown-linux-gnu | S10 Glass bars | top | Poco X8 Pro | light | size=1268x2756 hash=b8fcfe8b11c99d89 hidden_writes=1035830 glass_hash=b291078846167e2f
+image x86_64-unknown-linux-gnu | S10 Glass bars | top | Poco X8 Pro | dark | size=1268x2756 hash=74c7fd6ffa09df79 hidden_writes=1035830 glass_hash=fc7bc0e2c35d86ac
+image x86_64-unknown-linux-gnu | S10 Glass bars | top | Pixel 6 | light | size=1080x2400 hash=0bd5da018b998e8d hidden_writes=687806 glass_hash=2878ce18a18ab085
+image x86_64-unknown-linux-gnu | S10 Glass bars | top | Pixel 6 | dark | size=1080x2400 hash=37092b55101543ca hidden_writes=687806 glass_hash=1f19760d16546e08
+image x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Poco X8 Pro | light | size=1268x2756 hash=7468363dc8fb9cb0 hidden_writes=1035828 glass_hash=2fd3c131c6bbe622
+image x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Poco X8 Pro | dark | size=1268x2756 hash=d74305993af32910 hidden_writes=1035828 glass_hash=6fe61de5ef19ac99
+image x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Pixel 6 | light | size=1080x2400 hash=8cba738e2ce72716 hidden_writes=687805 glass_hash=1120653ade5d4016
+image x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Pixel 6 | dark | size=1080x2400 hash=a58db622ff8cdb48 hidden_writes=687805 glass_hash=68ca50658730665e
+image x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Poco X8 Pro | light | size=1268x2756 hash=64c5729174e0eab1 hidden_writes=2130073 glass_hash=49d4c12b974c63ec
+image x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Poco X8 Pro | dark | size=1268x2756 hash=016eb658dbb3d4d3 hidden_writes=2130073 glass_hash=8451acec81517486
+image x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Pixel 6 | light | size=1080x2400 hash=36acc5091490ef84 hidden_writes=1510153 glass_hash=bc38cfabd43d0f2b
+image x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Pixel 6 | dark | size=1080x2400 hash=9c7a11a32d7e8702 hidden_writes=1510153 glass_hash=055fbaee11e1f743
+image x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Poco X8 Pro | light | size=1268x2756 hash=03af89d5e3dc8603 hidden_writes=4033970 glass_hash=25eff45a5966c654
+image x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Poco X8 Pro | dark | size=1268x2756 hash=bdcf9e5f3d882f5f hidden_writes=4033970 glass_hash=45e5bee0980482f0
+image x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Pixel 6 | light | size=1080x2400 hash=a0a1224ee3a3257e hidden_writes=2821587 glass_hash=68c08491ef02e701
+image x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Pixel 6 | dark | size=1080x2400 hash=1abc279da597e0d6 hidden_writes=2821587 glass_hash=d0a3491116665778
+image x86_64-unknown-linux-gnu | S12 Glass materials | regular | Poco X8 Pro | light | size=1268x2756 hash=5383d7b2bbfee545 hidden_writes=832680 glass_hash=92c35419c93b3892
+image x86_64-unknown-linux-gnu | S12 Glass materials | regular | Poco X8 Pro | dark | size=1268x2756 hash=33d835d84b17a32e hidden_writes=832680 glass_hash=d0c5d9e5fc333b93
+image x86_64-unknown-linux-gnu | S12 Glass materials | regular | Pixel 6 | light | size=1080x2400 hash=4a327678e5bac6bd hidden_writes=566769 glass_hash=8933155eea09e791
+image x86_64-unknown-linux-gnu | S12 Glass materials | regular | Pixel 6 | dark | size=1080x2400 hash=55f6d97aac816c46 hidden_writes=566769 glass_hash=84bc79023495b71f
+image x86_64-unknown-linux-gnu | S12 Glass materials | clear | Poco X8 Pro | light | size=1268x2756 hash=6a21bca427d48e86 hidden_writes=844417 glass_hash=d24364d86c79d6ac
+image x86_64-unknown-linux-gnu | S12 Glass materials | clear | Poco X8 Pro | dark | size=1268x2756 hash=9b8052eeacf726c1 hidden_writes=844417 glass_hash=749b2ae51753f9f2
+image x86_64-unknown-linux-gnu | S12 Glass materials | clear | Pixel 6 | light | size=1080x2400 hash=ae8eb66235f9c2f3 hidden_writes=575068 glass_hash=17b81526106810b0
+image x86_64-unknown-linux-gnu | S12 Glass materials | clear | Pixel 6 | dark | size=1080x2400 hash=fe52e89e854b9350 hidden_writes=575068 glass_hash=f01bb1c8d725dfc5
+image x86_64-unknown-linux-gnu | S12 Glass materials | blur | Poco X8 Pro | light | size=1268x2756 hash=2975643cd4e48731 hidden_writes=832680 glass_hash=796447090b8dd6a0
+image x86_64-unknown-linux-gnu | S12 Glass materials | blur | Poco X8 Pro | dark | size=1268x2756 hash=87d206495fa48411 hidden_writes=832680 glass_hash=f96da9be0bc112d1
+image x86_64-unknown-linux-gnu | S12 Glass materials | blur | Pixel 6 | light | size=1080x2400 hash=0eca83a2503abf39 hidden_writes=566769 glass_hash=e82a82abec6f5fa6
+image x86_64-unknown-linux-gnu | S12 Glass materials | blur | Pixel 6 | dark | size=1080x2400 hash=d71cc5147f58d975 hidden_writes=566769 glass_hash=a822b5700805378b
+image x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Poco X8 Pro | light | size=1268x2756 hash=67402b4fe973f2bd hidden_writes=832680 glass_hash=76fe5437bdf26d90
+image x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Poco X8 Pro | dark | size=1268x2756 hash=69aa1e60eb29f59c hidden_writes=832680 glass_hash=9e1318e8a331fa84
+image x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Pixel 6 | light | size=1080x2400 hash=6c1b02169700b525 hidden_writes=566769 glass_hash=74f57f4f0d7576b8
+image x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Pixel 6 | dark | size=1080x2400 hash=162532bce0ecda2b hidden_writes=566769 glass_hash=31f15d2db6a1d68b
+image x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Poco X8 Pro | light | size=1268x2756 hash=01c99ce3581f69d7 hidden_writes=665329 glass_hash=5fcd0824d6c286ae
+image x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Poco X8 Pro | dark | size=1268x2756 hash=2ae5635cb1bff645 hidden_writes=665329 glass_hash=0aa6e0d5c708a559
+image x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Pixel 6 | light | size=1080x2400 hash=ea5b0a07c00f2433 hidden_writes=458234 glass_hash=c87ff2a5c3f55aa1
+image x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Pixel 6 | dark | size=1080x2400 hash=a5e9f82f1d121fcb hidden_writes=458234 glass_hash=a3f626d0b7cce3c7
+image x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Poco X8 Pro | light | size=1268x2756 hash=bc21db7e60ec8852 hidden_writes=1166095 glass_hash=16f84cdd10c26bc0
+image x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Poco X8 Pro | dark | size=1268x2756 hash=9ee0957b4603b7d6 hidden_writes=1166095 glass_hash=8338c6cf4e649bac
+image x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Pixel 6 | light | size=1080x2400 hash=818f41c96ccc8c86 hidden_writes=778828 glass_hash=bc62228ad40f6e87
+image x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Pixel 6 | dark | size=1080x2400 hash=8705d7f46bf44643 hidden_writes=778828 glass_hash=bf87608c05a0c3e0
+image x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Poco X8 Pro | light | size=1268x2756 hash=d65bfcc22c8fb045 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Poco X8 Pro | dark | size=1268x2756 hash=281db254348e7425 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Pixel 6 | light | size=1080x2400 hash=358dd8fb08a24525 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Pixel 6 | dark | size=1080x2400 hash=ab302b3f835d3325 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Poco X8 Pro | light | size=1268x2756 hash=8a3ed2d6fe2a6c55 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Poco X8 Pro | dark | size=1268x2756 hash=226b31d0c17f6aad hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Pixel 6 | light | size=1080x2400 hash=1a961965be95f89d hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Pixel 6 | dark | size=1080x2400 hash=ba82789d10213fcd hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Poco X8 Pro | light | size=1268x2756 hash=8920e2e1ac276525 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Poco X8 Pro | dark | size=1268x2756 hash=f387222566525225 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Pixel 6 | light | size=1080x2400 hash=87428e6a1535ba95 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Pixel 6 | dark | size=1080x2400 hash=7c38a4b3f3da226d hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Poco X8 Pro | light | size=1268x2756 hash=ad1ce23061ff2ec9 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Poco X8 Pro | dark | size=1268x2756 hash=a8f99382cfe2216d hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Pixel 6 | light | size=1080x2400 hash=03d5b0252567c685 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Pixel 6 | dark | size=1080x2400 hash=d920fe53146b9fad hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: lines | full surface | Poco X8 Pro | light | size=1268x2756 hash=b1f8f66ba960b0fd hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: lines | full surface | Poco X8 Pro | dark | size=1268x2756 hash=91aac0c4c6adc085 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: lines | full surface | Pixel 6 | light | size=1080x2400 hash=1051c89e5691bc76 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: lines | full surface | Pixel 6 | dark | size=1080x2400 hash=9f8382f6a588a04f hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: batches | full surface | Poco X8 Pro | light | size=1268x2756 hash=d2dadd5f90e56f56 hidden_writes=398
+image x86_64-unknown-linux-gnu | Calibration: batches | full surface | Poco X8 Pro | dark | size=1268x2756 hash=9c2a7b45023c9faa hidden_writes=398
+image x86_64-unknown-linux-gnu | Calibration: batches | full surface | Pixel 6 | light | size=1080x2400 hash=f946f01e204cd296 hidden_writes=398
+image x86_64-unknown-linux-gnu | Calibration: batches | full surface | Pixel 6 | dark | size=1080x2400 hash=22aa3eba1f8dd7aa hidden_writes=398
+image x86_64-unknown-linux-gnu | Calibration: empty | full surface | Poco X8 Pro | light | size=1268x2756 hash=bf54e1671d90dbe5 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: empty | full surface | Poco X8 Pro | dark | size=1268x2756 hash=0621e97b9f5242a5 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: empty | full surface | Pixel 6 | light | size=1080x2400 hash=b8efa52b0ca32725 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: empty | full surface | Pixel 6 | dark | size=1080x2400 hash=df7ec3b7087e7b25 hidden_writes=0
+image x86_64-unknown-linux-gnu | Calibration: glass | full surface | Poco X8 Pro | light | size=1268x2756 hash=838a70d2101ef8ed hidden_writes=963807 glass_hash=7aadd9d61e5da9c6
+image x86_64-unknown-linux-gnu | Calibration: glass | full surface | Poco X8 Pro | dark | size=1268x2756 hash=d3820abf27f0ba50 hidden_writes=963807 glass_hash=2b5a12b6c7e8c6ec
+image x86_64-unknown-linux-gnu | Calibration: glass | full surface | Pixel 6 | light | size=1080x2400 hash=03306deb75adaa73 hidden_writes=612724 glass_hash=8714e986bba3ff53
+image x86_64-unknown-linux-gnu | Calibration: glass | full surface | Pixel 6 | dark | size=1080x2400 hash=ca1792a2dce810b9 hidden_writes=612724 glass_hash=266e59bcfee9e81f
+image x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Poco X8 Pro | light | size=1268x2756 hash=b81a9b1e30a01c69 hidden_writes=76576 glass_hash=773a00592c7aeddf
+image x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Poco X8 Pro | dark | size=1268x2756 hash=97440ed9e4552538 hidden_writes=76576 glass_hash=c80461eedef38ed4
+image x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Pixel 6 | light | size=1080x2400 hash=eed2f8aae4b1f32a hidden_writes=50378 glass_hash=1128be7e6c3aa337
+image x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Pixel 6 | dark | size=1080x2400 hash=286efcfe2c19cbda hidden_writes=50378 glass_hash=5e21fd55b12ab278
+cost x86_64-unknown-linux-gnu | S1 List | top | Poco X8 Pro | instances=282 batches=4 draws=4 clip_runs=26 instance_bytes=18784 surface_px=3494608.0 blended_plain.instances=9 blended_plain.area_px=460369.0 rounded.instances=14 rounded.area_px=408212.6 glyph.instances=259 glyph.area_px=196761.0
+cost x86_64-unknown-linux-gnu | S1 List | top | Pixel 6 | instances=308 batches=4 draws=4 clip_runs=28 instance_bytes=20512 surface_px=2592000.0 blended_plain.instances=10 blended_plain.area_px=319473.0 rounded.instances=15 rounded.area_px=283779.6 glyph.instances=283 glyph.area_px=141194.0
+cost x86_64-unknown-linux-gnu | S1 List | scrolled | Poco X8 Pro | instances=358 batches=4 draws=4 clip_runs=28 instance_bytes=23712 surface_px=3494608.0 blended_plain.instances=10 blended_plain.area_px=464321.0 rounded.instances=15 rounded.area_px=404832.6 glyph.instances=333 glyph.area_px=241430.0 outside_clip.instances=21 outside_clip.area_px=28292.0
+cost x86_64-unknown-linux-gnu | S1 List | scrolled | Pixel 6 | instances=391 batches=4 draws=4 clip_runs=28 instance_bytes=25888 surface_px=2592000.0 blended_plain.instances=11 blended_plain.area_px=322197.8 rounded.instances=16 rounded.area_px=281102.1 glyph.instances=364 glyph.area_px=175649.0 outside_clip.instances=19 outside_clip.area_px=18427.5
+cost x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Poco X8 Pro | instances=358 batches=4 draws=4 clip_runs=28 instance_bytes=23712 surface_px=3494608.0 blended_plain.instances=10 blended_plain.area_px=464321.0 rounded.instances=15 rounded.area_px=404832.6 glyph.instances=333 glyph.area_px=241448.0 outside_clip.instances=21 outside_clip.area_px=28274.0
+cost x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Pixel 6 | instances=391 batches=4 draws=4 clip_runs=28 instance_bytes=25888 surface_px=2592000.0 blended_plain.instances=11 blended_plain.area_px=322197.8 rounded.instances=16 rounded.area_px=281102.1 glyph.instances=364 glyph.area_px=175615.0 outside_clip.instances=19 outside_clip.area_px=18461.5
+cost x86_64-unknown-linux-gnu | S2 Card feed | top | Poco X8 Pro | instances=308 batches=2 draws=2 clip_runs=2 instance_bytes=19968 surface_px=3494608.0 rounded.instances=8 rounded.area_px=2841576.4 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S2 Card feed | top | Pixel 6 | instances=313 batches=2 draws=2 clip_runs=2 instance_bytes=20320 surface_px=2592000.0 rounded.instances=9 rounded.area_px=2119041.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=1 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Poco X8 Pro | instances=312 batches=2 draws=2 clip_runs=2 instance_bytes=20224 surface_px=3494608.0 rounded.instances=8 rounded.area_px=2920660.6 glyph.instances=304 glyph.area_px=217994.0 outside_clip.instances=3 outside_clip.area_px=133821.9
+cost x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Pixel 6 | instances=318 batches=2 draws=2 clip_runs=2 instance_bytes=20640 surface_px=2592000.0 rounded.instances=9 rounded.area_px=2160873.1 glyph.instances=309 glyph.area_px=147379.0 outside_clip.instances=7 outside_clip.area_px=88687.8
+cost x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Poco X8 Pro | instances=312 batches=2 draws=2 clip_runs=2 instance_bytes=20224 surface_px=3494608.0 rounded.instances=8 rounded.area_px=2920886.6 glyph.instances=304 glyph.area_px=217994.0 outside_clip.instances=3 outside_clip.area_px=134760.2
+cost x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Pixel 6 | instances=318 batches=2 draws=2 clip_runs=2 instance_bytes=20640 surface_px=2592000.0 rounded.instances=9 rounded.area_px=2160873.2 glyph.instances=309 glyph.area_px=147490.0 outside_clip.instances=7 outside_clip.area_px=89572.8
+cost x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Poco X8 Pro | instances=308 batches=2 draws=2 clip_runs=2 instance_bytes=19968 surface_px=3494608.0 rounded.instances=8 rounded.area_px=2841576.4 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Pixel 6 | instances=313 batches=2 draws=2 clip_runs=2 instance_bytes=20320 surface_px=2592000.0 rounded.instances=9 rounded.area_px=2119041.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=1 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Poco X8 Pro | instances=358 batches=4 draws=4 clip_runs=4 instance_bytes=23232 surface_px=3494608.0 blended_plain.instances=1 blended_plain.area_px=2096764.8 rounded.instances=9 rounded.area_px=3008028.4 glyph.instances=348 glyph.area_px=251271.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Pixel 6 | instances=363 batches=4 draws=4 clip_runs=4 instance_bytes=23584 surface_px=2592000.0 blended_plain.instances=1 blended_plain.area_px=1555200.0 rounded.instances=10 rounded.area_px=2234079.4 glyph.instances=352 glyph.area_px=169933.0 outside_clip.instances=1 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Poco X8 Pro | instances=410 batches=8 draws=8 clip_runs=8 instance_bytes=26624 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5591372.8 rounded.instances=10 rounded.area_px=3651138.4 shadow.instances=1 shadow.area_px=1165260.6 glyph.instances=397 glyph.area_px=286557.0 outside_clip.instances=3 outside_clip.area_px=237128.5
+cost x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Pixel 6 | instances=415 batches=8 draws=8 clip_runs=8 instance_bytes=26976 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=4147200.0 rounded.instances=11 rounded.area_px=2678544.4 shadow.instances=1 shadow.area_px=802044.6 glyph.instances=401 glyph.area_px=193530.0 outside_clip.instances=2 outside_clip.area_px=150893.4
+cost x86_64-unknown-linux-gnu | S4 Text page | top | Poco X8 Pro | instances=920 batches=1 draws=1 clip_runs=1 instance_bytes=58880 surface_px=3494608.0 glyph.instances=920 glyph.area_px=670097.0
+cost x86_64-unknown-linux-gnu | S4 Text page | top | Pixel 6 | instances=972 batches=1 draws=1 clip_runs=1 instance_bytes=62208 surface_px=2592000.0 glyph.instances=972 glyph.area_px=473814.0
+cost x86_64-unknown-linux-gnu | S4 Text page | scrolled | Poco X8 Pro | instances=902 batches=1 draws=1 clip_runs=1 instance_bytes=57728 surface_px=3494608.0 glyph.instances=902 glyph.area_px=652002.0 outside_clip.instances=5 outside_clip.area_px=4352.0
+cost x86_64-unknown-linux-gnu | S4 Text page | scrolled | Pixel 6 | instances=1014 batches=1 draws=1 clip_runs=1 instance_bytes=64896 surface_px=2592000.0 glyph.instances=1014 glyph.area_px=477443.0 outside_clip.instances=42 outside_clip.area_px=18581.0
+cost x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Poco X8 Pro | instances=587 batches=1 draws=1 clip_runs=1 instance_bytes=37568 surface_px=3494608.0 glyph.instances=587 glyph.area_px=709874.0 outside_clip.instances=3 outside_clip.area_px=549.0
+cost x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Pixel 6 | instances=648 batches=1 draws=1 clip_runs=1 instance_bytes=41472 surface_px=2592000.0 glyph.instances=648 glyph.area_px=513426.0
+cost x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | instances=565 batches=1 draws=1 clip_runs=1 instance_bytes=36160 surface_px=3494608.0 glyph.instances=565 glyph.area_px=659104.0 outside_clip.instances=25 outside_clip.area_px=19060.0
+cost x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | instances=675 batches=1 draws=1 clip_runs=1 instance_bytes=43200 surface_px=2592000.0 glyph.instances=675 glyph.area_px=524969.0 outside_clip.instances=27 outside_clip.area_px=10235.0
+cost x86_64-unknown-linux-gnu | S5 Form | no focus | Poco X8 Pro | instances=60 batches=2 draws=2 clip_runs=8 instance_bytes=3968 surface_px=3494608.0 rounded.instances=4 rounded.area_px=665808.0 glyph.instances=56 glyph.area_px=34520.0
+cost x86_64-unknown-linux-gnu | S5 Form | no focus | Pixel 6 | instances=60 batches=2 draws=2 clip_runs=8 instance_bytes=3968 surface_px=2592000.0 rounded.instances=4 rounded.area_px=460152.0 glyph.instances=56 glyph.area_px=22759.0
+cost x86_64-unknown-linux-gnu | S5 Form | caret on | Poco X8 Pro | instances=61 batches=2 draws=2 clip_runs=10 instance_bytes=4064 surface_px=3494608.0 blended_plain.instances=1 blended_plain.area_px=507.0 rounded.instances=4 rounded.area_px=665808.0 glyph.instances=56 glyph.area_px=34520.0
+cost x86_64-unknown-linux-gnu | S5 Form | caret on | Pixel 6 | instances=61 batches=2 draws=2 clip_runs=10 instance_bytes=4064 surface_px=2592000.0 blended_plain.instances=1 blended_plain.area_px=330.8 rounded.instances=4 rounded.area_px=460152.0 glyph.instances=56 glyph.area_px=22759.0
+cost x86_64-unknown-linux-gnu | S5 Form | caret off | Poco X8 Pro | instances=61 batches=2 draws=2 clip_runs=10 instance_bytes=4064 surface_px=3494608.0 blended_plain.instances=1 blended_plain.area_px=507.0 rounded.instances=4 rounded.area_px=665808.0 glyph.instances=56 glyph.area_px=34520.0
+cost x86_64-unknown-linux-gnu | S5 Form | caret off | Pixel 6 | instances=61 batches=2 draws=2 clip_runs=10 instance_bytes=4064 surface_px=2592000.0 blended_plain.instances=1 blended_plain.area_px=330.8 rounded.instances=4 rounded.area_px=460152.0 glyph.instances=56 glyph.area_px=22759.0
+cost x86_64-unknown-linux-gnu | S6 Small change | at rest | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S6 Small change | at rest | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 1 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 1 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 2 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 2 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 3 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 3 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 4 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 4 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 5 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 5 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 6 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 6 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 7 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 7 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 8 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 8 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 9 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 9 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 10 | Poco X8 Pro | instances=316 batches=2 draws=2 clip_runs=4 instance_bytes=20736 surface_px=3494608.0 rounded.instances=16 rounded.area_px=2843523.3 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S6 Small change | step 10 | Pixel 6 | instances=321 batches=4 draws=4 clip_runs=5 instance_bytes=21088 surface_px=2592000.0 rounded.instances=17 rounded.area_px=2120311.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=2 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S7 Transition | feed | Poco X8 Pro | instances=308 batches=2 draws=2 clip_runs=2 instance_bytes=19968 surface_px=3494608.0 rounded.instances=8 rounded.area_px=2841576.4 glyph.instances=300 glyph.area_px=214046.0 outside_clip.instances=2 outside_clip.area_px=108395.0
+cost x86_64-unknown-linux-gnu | S7 Transition | feed | Pixel 6 | instances=313 batches=2 draws=2 clip_runs=2 instance_bytes=20320 surface_px=2592000.0 rounded.instances=9 rounded.area_px=2119041.4 glyph.instances=304 glyph.area_px=145208.0 outside_clip.instances=1 outside_clip.area_px=62748.0
+cost x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Poco X8 Pro | instances=525 batches=2 draws=2 clip_runs=5 instance_bytes=33920 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=3727726.7 rounded.instances=8 rounded.area_px=2799156.9 glyph.instances=515 glyph.area_px=369747.0 outside_clip.instances=2 outside_clip.area_px=106988.9
+cost x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Pixel 6 | instances=561 batches=4 draws=4 clip_runs=5 instance_bytes=36256 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=2783506.4 rounded.instances=9 rounded.area_px=2082992.2 glyph.instances=550 glyph.area_px=260055.0 outside_clip.instances=1 outside_clip.area_px=61636.4
+cost x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Poco X8 Pro | instances=975 batches=4 draws=4 clip_runs=5 instance_bytes=62720 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=4748708.0 rounded.instances=8 rounded.area_px=2435693.3 glyph.instances=965 glyph.area_px=669673.0 outside_clip.instances=2 outside_clip.area_px=88587.5
+cost x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Pixel 6 | instances=1001 batches=4 draws=4 clip_runs=5 instance_bytes=64416 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=3545876.7 rounded.instances=9 rounded.area_px=1806329.5 glyph.instances=990 glyph.area_px=464503.0 outside_clip.instances=1 outside_clip.area_px=54395.4
+cost x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Poco X8 Pro | instances=1114 batches=4 draws=4 clip_runs=5 instance_bytes=71616 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5277345.8 rounded.instances=8 rounded.area_px=2239498.0 glyph.instances=1104 glyph.area_px=779365.0 outside_clip.instances=2 outside_clip.area_px=77687.8
+cost x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Pixel 6 | instances=1142 batches=4 draws=4 clip_runs=5 instance_bytes=73440 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=3940612.4 rounded.instances=9 rounded.area_px=1657254.8 glyph.instances=1131 glyph.area_px=537735.0 outside_clip.instances=1 outside_clip.area_px=50646.2
+cost x86_64-unknown-linux-gnu | S7 Transition | text page | Poco X8 Pro | instances=920 batches=1 draws=1 clip_runs=1 instance_bytes=58880 surface_px=3494608.0 glyph.instances=920 glyph.area_px=670097.0
+cost x86_64-unknown-linux-gnu | S7 Transition | text page | Pixel 6 | instances=972 batches=1 draws=1 clip_runs=1 instance_bytes=62208 surface_px=2592000.0 glyph.instances=972 glyph.area_px=473814.0
+cost x86_64-unknown-linux-gnu | S7 Transition | back held half way | Poco X8 Pro | instances=1122 batches=4 draws=4 clip_runs=5 instance_bytes=72128 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5500381.3 rounded.instances=8 rounded.area_px=2156722.0 glyph.instances=1112 glyph.area_px=792004.0 outside_clip.instances=2 outside_clip.area_px=73089.1
+cost x86_64-unknown-linux-gnu | S7 Transition | back held half way | Pixel 6 | instances=1175 batches=4 draws=4 clip_runs=5 instance_bytes=75552 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=4107153.7 rounded.instances=9 rounded.area_px=1594359.2 glyph.instances=1164 glyph.area_px=553682.0 outside_clip.instances=1 outside_clip.area_px=49064.4
+cost x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Poco X8 Pro | instances=412 batches=8 draws=8 clip_runs=8 instance_bytes=26784 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5591372.8 rounded.instances=11 rounded.area_px=3625175.6 shadow.instances=1 shadow.area_px=1114954.3 glyph.instances=398 glyph.area_px=288607.4 outside_clip.instances=3 outside_clip.area_px=230564.9
+cost x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Pixel 6 | instances=417 batches=8 draws=8 clip_runs=8 instance_bytes=27136 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=4147200.0 rounded.instances=12 rounded.area_px=2659441.9 shadow.instances=1 shadow.area_px=767436.8 glyph.instances=402 glyph.area_px=194945.8 outside_clip.instances=2 outside_clip.area_px=146378.1
+cost x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Poco X8 Pro | instances=362 batches=7 draws=7 clip_runs=7 instance_bytes=23584 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5591372.8 rounded.instances=11 rounded.area_px=3394604.6 shadow.instances=1 shadow.area_px=681857.5 glyph.instances=348 glyph.area_px=251271.0 outside_clip.instances=3 outside_clip.area_px=291257.0
+cost x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Pixel 6 | instances=367 batches=7 draws=7 clip_runs=7 instance_bytes=23936 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=4147200.0 rounded.instances=12 rounded.area_px=2495955.3 shadow.instances=1 shadow.area_px=456483.3 glyph.instances=352 glyph.area_px=169933.0 outside_clip.instances=2 outside_clip.area_px=183245.3
+cost x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Poco X8 Pro | instances=410 batches=8 draws=8 clip_runs=8 instance_bytes=26624 surface_px=3494608.0 blended_plain.instances=2 blended_plain.area_px=5591372.8 rounded.instances=10 rounded.area_px=3651138.4 shadow.instances=1 shadow.area_px=1165260.6 glyph.instances=397 glyph.area_px=286557.0 outside_clip.instances=3 outside_clip.area_px=237128.5
+cost x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Pixel 6 | instances=415 batches=8 draws=8 clip_runs=8 instance_bytes=26976 surface_px=2592000.0 blended_plain.instances=2 blended_plain.area_px=4147200.0 rounded.instances=11 rounded.area_px=2678544.4 shadow.instances=1 shadow.area_px=802044.6 glyph.instances=401 glyph.area_px=193530.0 outside_clip.instances=2 outside_clip.area_px=150893.4
+cost x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Poco X8 Pro | instances=349 batches=9 draws=9 clip_runs=9 instance_bytes=22720 surface_px=3494608.0 rounded.instances=12 rounded.area_px=3783066.9 shadow.instances=1 shadow.area_px=542528.6 glyph.instances=336 glyph.area_px=244058.0 outside_clip.instances=1 outside_clip.area_px=59137.4 glass.surfaces=3 glass.backdrop_instances=111 glass.backdrop_area_px=305415.9 glass.blur_area_px=281624.8 glass.composite_area_px=627578.2
+cost x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Pixel 6 | instances=396 batches=9 draws=9 clip_runs=9 instance_bytes=25728 surface_px=2592000.0 rounded.instances=12 rounded.area_px=2781104.2 shadow.instances=1 shadow.area_px=373434.7 glyph.instances=383 glyph.area_px=185158.0 outside_clip.instances=1 outside_clip.area_px=40475.3 glass.surfaces=3 glass.backdrop_instances=137 glass.backdrop_area_px=208864.0 glass.blur_area_px=199795.8 glass.composite_area_px=431987.1
+cost x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | instances=349 batches=9 draws=9 clip_runs=9 instance_bytes=22720 surface_px=3494608.0 rounded.instances=12 rounded.area_px=3783067.2 shadow.instances=1 shadow.area_px=542528.6 glyph.instances=336 glyph.area_px=244058.0 outside_clip.instances=1 outside_clip.area_px=59137.4 glass.surfaces=3 glass.backdrop_instances=111 glass.backdrop_area_px=305415.9 glass.blur_area_px=281624.8 glass.composite_area_px=627578.2
+cost x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Pixel 6 | instances=396 batches=9 draws=9 clip_runs=9 instance_bytes=25728 surface_px=2592000.0 rounded.instances=12 rounded.area_px=2781104.3 shadow.instances=1 shadow.area_px=373434.7 glyph.instances=383 glyph.area_px=185158.0 outside_clip.instances=1 outside_clip.area_px=40475.3 glass.surfaces=3 glass.backdrop_instances=137 glass.backdrop_area_px=208864.0 glass.blur_area_px=199795.8 glass.composite_area_px=431987.1
+cost x86_64-unknown-linux-gnu | S10 Glass bars | top | Poco X8 Pro | instances=352 batches=9 draws=9 clip_runs=11 instance_bytes=23168 surface_px=3494608.0 rounded.instances=20 rounded.area_px=3724486.1 shadow.instances=1 shadow.area_px=542528.6 glyph.instances=331 glyph.area_px=238406.0 outside_clip.instances=1 outside_clip.area_px=59137.4 glass.surfaces=3 glass.backdrop_instances=119 glass.backdrop_area_px=305415.9 glass.blur_area_px=281624.8 glass.composite_area_px=627578.2
+cost x86_64-unknown-linux-gnu | S10 Glass bars | top | Pixel 6 | instances=393 batches=11 draws=11 clip_runs=12 instance_bytes=25792 surface_px=2592000.0 rounded.instances=20 rounded.area_px=2740542.5 shadow.instances=1 shadow.area_px=373434.7 glyph.instances=372 glyph.area_px=179667.0 outside_clip.instances=2 outside_clip.area_px=40475.3 glass.surfaces=3 glass.backdrop_instances=129 glass.backdrop_area_px=208864.0 glass.blur_area_px=199795.8 glass.composite_area_px=431987.1
+cost x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Poco X8 Pro | instances=352 batches=9 draws=9 clip_runs=11 instance_bytes=23168 surface_px=3494608.0 rounded.instances=20 rounded.area_px=3724486.1 shadow.instances=1 shadow.area_px=542528.6 glyph.instances=331 glyph.area_px=238406.0 outside_clip.instances=1 outside_clip.area_px=59137.4 glass.surfaces=3 glass.backdrop_instances=119 glass.backdrop_area_px=305415.9 glass.blur_area_px=281624.8 glass.composite_area_px=627578.2
+cost x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Pixel 6 | instances=393 batches=11 draws=11 clip_runs=12 instance_bytes=25792 surface_px=2592000.0 rounded.instances=20 rounded.area_px=2740542.5 shadow.instances=1 shadow.area_px=373434.7 glyph.instances=372 glyph.area_px=179667.0 outside_clip.instances=2 outside_clip.area_px=40475.3 glass.surfaces=3 glass.backdrop_instances=129 glass.backdrop_area_px=208864.0 glass.blur_area_px=199795.8 glass.composite_area_px=431987.1
+cost x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Poco X8 Pro | instances=365 batches=6 draws=6 clip_runs=6 instance_bytes=23712 surface_px=3494608.0 rounded.instances=11 rounded.area_px=4243017.0 shadow.instances=1 shadow.area_px=1127921.9 glyph.instances=353 glyph.area_px=254684.0 outside_clip.instances=1 outside_clip.area_px=34200.1 glass.surfaces=1 glass.backdrop_instances=85 glass.backdrop_area_px=296395.0 glass.blur_area_px=197114.3 glass.composite_area_px=989040.0
+cost x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Pixel 6 | instances=406 batches=6 draws=6 clip_runs=6 instance_bytes=26336 surface_px=2592000.0 rounded.instances=11 rounded.area_px=3097872.4 shadow.instances=1 shadow.area_px=776150.1 glyph.instances=394 glyph.area_px=190732.0 outside_clip.instances=1 outside_clip.area_px=23319.9 glass.surfaces=1 glass.backdrop_instances=120 glass.backdrop_area_px=203850.0 glass.blur_area_px=135568.2 glass.composite_area_px=680400.0
+cost x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Poco X8 Pro | instances=365 batches=6 draws=6 clip_runs=6 instance_bytes=23712 surface_px=3494608.0 rounded.instances=11 rounded.area_px=5232057.0 shadow.instances=1 shadow.area_px=2116961.9 glyph.instances=353 glyph.area_px=254684.0 outside_clip.instances=1 outside_clip.area_px=34200.1 glass.surfaces=1 glass.backdrop_instances=183 glass.backdrop_area_px=543655.0 glass.blur_area_px=361551.8 glass.composite_area_px=1978080.0
+cost x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Pixel 6 | instances=406 batches=6 draws=6 clip_runs=6 instance_bytes=26336 surface_px=2592000.0 rounded.instances=11 rounded.area_px=3778272.4 shadow.instances=1 shadow.area_px=1456550.1 glyph.instances=394 glyph.area_px=190732.0 outside_clip.instances=1 outside_clip.area_px=23319.9 glass.surfaces=1 glass.backdrop_instances=201 glass.backdrop_area_px=373950.0 glass.blur_area_px=248691.4 glass.composite_area_px=1360800.0
+cost x86_64-unknown-linux-gnu | S12 Glass materials | regular | Poco X8 Pro | instances=512 batches=8 draws=8 clip_runs=9 instance_bytes=35904 surface_px=3494608.0 blended_plain.instances=91 blended_plain.area_px=1419990.0 rounded.instances=7 rounded.area_px=1230950.5 glyph.instances=414 glyph.area_px=288240.0 outside_clip.instances=3 outside_clip.area_px=2836431.1 glass.surfaces=3 glass.backdrop_instances=363 glass.backdrop_area_px=438886.5 glass.blur_area_px=154724.6 glass.composite_area_px=672204.0
+cost x86_64-unknown-linux-gnu | S12 Glass materials | regular | Pixel 6 | instances=513 batches=8 draws=8 clip_runs=9 instance_bytes=36000 surface_px=2592000.0 blended_plain.instances=92 blended_plain.area_px=971460.0 rounded.instances=7 rounded.area_px=838947.4 glyph.instances=414 glyph.area_px=194010.0 outside_clip.instances=3 outside_clip.area_px=1881636.8 glass.surfaces=3 glass.backdrop_instances=364 glass.backdrop_area_px=301927.5 glass.blur_area_px=123837.5 glass.composite_area_px=465790.5
+cost x86_64-unknown-linux-gnu | S12 Glass materials | clear | Poco X8 Pro | instances=506 batches=8 draws=8 clip_runs=9 instance_bytes=35520 surface_px=3494608.0 blended_plain.instances=91 blended_plain.area_px=1419990.0 rounded.instances=7 rounded.area_px=1230950.5 glyph.instances=408 glyph.area_px=283449.0 outside_clip.instances=3 outside_clip.area_px=2836431.1 glass.surfaces=3 glass.backdrop_instances=208 glass.backdrop_area_px=212848.5 glass.blur_area_px=332575.8 glass.composite_area_px=672204.0
+cost x86_64-unknown-linux-gnu | S12 Glass materials | clear | Pixel 6 | instances=507 batches=8 draws=8 clip_runs=9 instance_bytes=35616 surface_px=2592000.0 blended_plain.instances=92 blended_plain.area_px=971460.0 rounded.instances=7 rounded.area_px=838947.4 glyph.instances=408 glyph.area_px=190611.0 outside_clip.instances=3 outside_clip.area_px=1881636.8 glass.surfaces=3 glass.backdrop_instances=210 glass.backdrop_area_px=147571.9 glass.blur_area_px=230581.1 glass.composite_area_px=465790.5
+cost x86_64-unknown-linux-gnu | S12 Glass materials | blur | Poco X8 Pro | instances=503 batches=8 draws=8 clip_runs=9 instance_bytes=35328 surface_px=3494608.0 blended_plain.instances=91 blended_plain.area_px=1419990.0 rounded.instances=7 rounded.area_px=1230950.5 glyph.instances=405 glyph.area_px=279996.0 outside_clip.instances=3 outside_clip.area_px=2836431.1 glass.surfaces=3 glass.backdrop_instances=363 glass.backdrop_area_px=438886.5 glass.blur_area_px=154724.6 glass.composite_area_px=672204.0
+cost x86_64-unknown-linux-gnu | S12 Glass materials | blur | Pixel 6 | instances=504 batches=8 draws=8 clip_runs=9 instance_bytes=35424 surface_px=2592000.0 blended_plain.instances=92 blended_plain.area_px=971460.0 rounded.instances=7 rounded.area_px=838947.4 glyph.instances=405 glyph.area_px=188067.0 outside_clip.instances=3 outside_clip.area_px=1881636.8 glass.surfaces=3 glass.backdrop_instances=364 glass.backdrop_area_px=301927.5 glass.blur_area_px=123837.5 glass.composite_area_px=465790.5
+cost x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Poco X8 Pro | instances=545 batches=8 draws=8 clip_runs=9 instance_bytes=38016 surface_px=3494608.0 blended_plain.instances=91 blended_plain.area_px=1419990.0 rounded.instances=7 rounded.area_px=1230950.5 glyph.instances=447 glyph.area_px=319143.0 outside_clip.instances=3 outside_clip.area_px=2836431.1 glass.surfaces=3 glass.backdrop_instances=531 glass.backdrop_area_px=718480.5 glass.blur_area_px=242943.2 glass.composite_area_px=672204.0
+cost x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Pixel 6 | instances=546 batches=8 draws=8 clip_runs=9 instance_bytes=38112 surface_px=2592000.0 blended_plain.instances=92 blended_plain.area_px=971460.0 rounded.instances=7 rounded.area_px=838947.4 glyph.instances=447 glyph.area_px=214887.0 outside_clip.instances=3 outside_clip.area_px=1881636.8 glass.surfaces=3 glass.backdrop_instances=532 glass.backdrop_area_px=494707.5 glass.blur_area_px=167277.8 glass.composite_area_px=465790.5
+cost x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Poco X8 Pro | instances=345 batches=12 draws=12 clip_runs=12 instance_bytes=22528 surface_px=3494608.0 rounded.instances=14 rounded.area_px=3722731.0 glyph.instances=331 glyph.area_px=234865.0 glass.surfaces=5 glass.backdrop_instances=255 glass.backdrop_area_px=573267.5 glass.blur_area_px=202099.2 glass.composite_area_px=627770.0
+cost x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Pixel 6 | instances=386 batches=12 draws=12 clip_runs=12 instance_bytes=25152 surface_px=2592000.0 rounded.instances=14 rounded.area_px=2749072.8 glyph.instances=372 glyph.area_px=177304.0 glass.surfaces=5 glass.backdrop_instances=255 glass.backdrop_area_px=396703.1 glass.blur_area_px=162710.3 glass.composite_area_px=441787.5
+cost x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Poco X8 Pro | instances=361 batches=11 draws=11 clip_runs=12 instance_bytes=23520 surface_px=3494608.0 rounded.instances=13 rounded.area_px=3848093.2 shadow.instances=1 shadow.area_px=542528.6 glyph.instances=347 glyph.area_px=243423.0 outside_clip.instances=1 outside_clip.area_px=59137.4 glass.surfaces=2 glass.backdrop_instances=46 glass.backdrop_area_px=166252.9 glass.blur_area_px=58610.7 glass.composite_area_px=248446.2
+cost x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Pixel 6 | instances=402 batches=11 draws=11 clip_runs=12 instance_bytes=26144 surface_px=2592000.0 rounded.instances=13 rounded.area_px=2827629.9 shadow.instances=1 shadow.area_px=373434.7 glyph.instances=388 glyph.area_px=182870.0 outside_clip.instances=1 outside_clip.area_px=40475.3 glass.surfaces=2 glass.backdrop_instances=56 glass.backdrop_area_px=113149.0 glass.blur_area_px=46408.8 glass.composite_area_px=171167.1
+cost x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Poco X8 Pro | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=96 surface_px=3494608.0 blended_plain.instances=1 blended_plain.area_px=3494608.0
+cost x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Pixel 6 | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=96 surface_px=2592000.0 blended_plain.instances=1 blended_plain.area_px=2592000.0
+cost x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Poco X8 Pro | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=96 surface_px=3494608.0 rounded.instances=1 rounded.area_px=3494608.0
+cost x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Pixel 6 | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=96 surface_px=2592000.0 rounded.instances=1 rounded.area_px=2592000.0
+cost x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Poco X8 Pro | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=64 surface_px=3494608.0 shadow.instances=1 shadow.area_px=3494608.0
+cost x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Pixel 6 | instances=1 batches=1 draws=1 clip_runs=1 instance_bytes=64 surface_px=2592000.0 shadow.instances=1 shadow.area_px=2592000.0
+cost x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Poco X8 Pro | instances=1575 batches=1 draws=1 clip_runs=1 instance_bytes=100800 surface_px=3494608.0 glyph.instances=1575 glyph.area_px=1056440.0
+cost x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Pixel 6 | instances=1786 batches=1 draws=1 clip_runs=1 instance_bytes=114304 surface_px=2592000.0 glyph.instances=1786 glyph.area_px=777480.0
+cost x86_64-unknown-linux-gnu | Calibration: lines | full surface | Poco X8 Pro | instances=78 batches=1 draws=1 clip_runs=1 instance_bytes=4992 surface_px=3494608.0 line.instances=78 line.area_px=285122.4
+cost x86_64-unknown-linux-gnu | Calibration: lines | full surface | Pixel 6 | instances=83 batches=1 draws=1 clip_runs=1 instance_bytes=5312 surface_px=2592000.0 line.instances=83 line.area_px=261815.6
+cost x86_64-unknown-linux-gnu | Calibration: batches | full surface | Poco X8 Pro | instances=400 batches=400 draws=400 clip_runs=400 instance_bytes=32000 surface_px=3494608.0 blended_plain.instances=200 blended_plain.area_px=200.0 line.instances=200 line.area_px=750.0
+cost x86_64-unknown-linux-gnu | Calibration: batches | full surface | Pixel 6 | instances=400 batches=400 draws=400 clip_runs=400 instance_bytes=32000 surface_px=2592000.0 blended_plain.instances=200 blended_plain.area_px=200.0 line.instances=200 line.area_px=750.0
+cost x86_64-unknown-linux-gnu | Calibration: empty | full surface | Poco X8 Pro | instances=0 batches=0 draws=0 clip_runs=0 instance_bytes=0 surface_px=3494608.0
+cost x86_64-unknown-linux-gnu | Calibration: empty | full surface | Pixel 6 | instances=0 batches=0 draws=0 clip_runs=0 instance_bytes=0 surface_px=2592000.0
+cost x86_64-unknown-linux-gnu | Calibration: glass | full surface | Poco X8 Pro | instances=445 batches=3 draws=3 clip_runs=3 instance_bytes=42688 surface_px=3494608.0 blended_plain.instances=443 blended_plain.area_px=1444014.0 rounded.instances=1 rounded.area_px=253500.0 shadow.instances=1 shadow.area_px=570654.8 outside_clip.instances=1 outside_clip.area_px=104669.2 glass.surfaces=1 glass.backdrop_instances=331 glass.backdrop_area_px=163056.0 glass.blur_area_px=108438.6 glass.composite_area_px=253500.0
+cost x86_64-unknown-linux-gnu | Calibration: glass | full surface | Pixel 6 | instances=445 batches=3 draws=3 clip_runs=3 instance_bytes=42688 surface_px=2592000.0 blended_plain.instances=443 blended_plain.area_px=896376.0 rounded.instances=1 rounded.area_px=165375.0 shadow.instances=1 shadow.area_px=372752.7 outside_clip.instances=1 outside_clip.area_px=67806.3 glass.surfaces=1 glass.backdrop_instances=331 glass.backdrop_area_px=106143.8 glass.blur_area_px=70589.7 glass.composite_area_px=165375.0
+cost x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Poco X8 Pro | instances=228 batches=3 draws=3 clip_runs=3 instance_bytes=14624 surface_px=3494608.0 rounded.instances=1 rounded.area_px=92950.0 glyph.instances=27 glyph.area_px=16396.0 line.instances=200 line.area_px=274800.0 glass.surfaces=1 glass.backdrop_instances=227 glass.backdrop_area_px=91682.5 glass.blur_area_px=32321.7 glass.composite_area_px=92950.0
+cost x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Pixel 6 | instances=228 batches=3 draws=3 clip_runs=3 instance_bytes=14624 surface_px=2592000.0 rounded.instances=1 rounded.area_px=60637.5 glyph.instances=27 glyph.area_px=11065.0 line.instances=200 line.area_px=222299.9 glass.surfaces=1 glass.backdrop_instances=211 glass.backdrop_area_px=59810.6 glass.blur_area_px=24531.7 glass.composite_area_px=60637.5
+modelled x86_64-unknown-linux-gnu | S1 List | top | Poco X8 Pro | 0b | ns=68935.0
+modelled x86_64-unknown-linux-gnu | S1 List | top | Poco X8 Pro | clamp | ns=68935.0
+modelled x86_64-unknown-linux-gnu | S1 List | top | Poco X8 Pro | depth | ns=35753.2
+modelled x86_64-unknown-linux-gnu | S1 List | top | Poco X8 Pro | runs | ns=36128.7
+modelled x86_64-unknown-linux-gnu | S1 List | top | Pixel 6 | 0b | ns=48492.2
+modelled x86_64-unknown-linux-gnu | S1 List | top | Pixel 6 | clamp | ns=48492.2
+modelled x86_64-unknown-linux-gnu | S1 List | top | Pixel 6 | depth | ns=25836.4
+modelled x86_64-unknown-linux-gnu | S1 List | top | Pixel 6 | runs | ns=26211.9
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled | Poco X8 Pro | 0b | ns=72428.4
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled | Poco X8 Pro | clamp | ns=70492.7
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled | Poco X8 Pro | depth | ns=36679.1
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled | Poco X8 Pro | runs | ns=37054.6
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled | Pixel 6 | 0b | ns=50927.3
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled | Pixel 6 | clamp | ns=49666.5
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled | Pixel 6 | depth | ns=26902.8
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled | Pixel 6 | runs | ns=28029.3
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Poco X8 Pro | 0b | ns=72427.8
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Poco X8 Pro | clamp | ns=70493.3
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Poco X8 Pro | depth | ns=36679.7
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Poco X8 Pro | runs | ns=37055.2
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Pixel 6 | 0b | ns=50928.4
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Pixel 6 | clamp | ns=49665.3
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Pixel 6 | depth | ns=26901.7
+modelled x86_64-unknown-linux-gnu | S1 List | scrolled 1 px down | Pixel 6 | runs | ns=28028.2
+modelled x86_64-unknown-linux-gnu | S2 Card feed | top | Poco X8 Pro | 0b | ns=218752.1
+modelled x86_64-unknown-linux-gnu | S2 Card feed | top | Poco X8 Pro | clamp | ns=211335.8
+modelled x86_64-unknown-linux-gnu | S2 Card feed | top | Poco X8 Pro | depth | ns=72175.6
+modelled x86_64-unknown-linux-gnu | S2 Card feed | top | Poco X8 Pro | runs | ns=72175.6
+modelled x86_64-unknown-linux-gnu | S2 Card feed | top | Pixel 6 | 0b | ns=161589.7
+modelled x86_64-unknown-linux-gnu | S2 Card feed | top | Pixel 6 | clamp | ns=157296.5
+modelled x86_64-unknown-linux-gnu | S2 Card feed | top | Pixel 6 | depth | ns=53456.0
+modelled x86_64-unknown-linux-gnu | S2 Card feed | top | Pixel 6 | runs | ns=53456.0
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Poco X8 Pro | 0b | ns=226283.9
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Poco X8 Pro | clamp | ns=217127.8
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Poco X8 Pro | depth | ns=74024.6
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Poco X8 Pro | runs | ns=74024.6
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Pixel 6 | 0b | ns=166431.1
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Pixel 6 | clamp | ns=160363.0
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Pixel 6 | depth | ns=54259.2
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled | Pixel 6 | runs | ns=54259.2
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Poco X8 Pro | 0b | ns=226364.2
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Poco X8 Pro | clamp | ns=217144.0
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Poco X8 Pro | depth | ns=74032.6
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Poco X8 Pro | runs | ns=74032.6
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Pixel 6 | 0b | ns=166495.4
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Pixel 6 | clamp | ns=160366.8
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Pixel 6 | depth | ns=54263.0
+modelled x86_64-unknown-linux-gnu | S2 Card feed | scrolled 1 px down | Pixel 6 | runs | ns=54263.0
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Poco X8 Pro | 0b | ns=218752.1
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Poco X8 Pro | clamp | ns=211335.8
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Poco X8 Pro | depth | ns=72175.6
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Poco X8 Pro | runs | ns=72175.6
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Pixel 6 | 0b | ns=161589.7
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Pixel 6 | clamp | ns=157296.5
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Pixel 6 | depth | ns=53456.0
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | cards | Pixel 6 | runs | ns=53456.0
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Poco X8 Pro | 0b | ns=376144.3
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Poco X8 Pro | clamp | ns=368727.9
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Poco X8 Pro | depth | ns=93433.0
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Poco X8 Pro | runs | ns=112600.3
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Pixel 6 | 0b | ns=277822.5
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Pixel 6 | clamp | ns=273529.3
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Pixel 6 | depth | ns=69586.6
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | sheet | Pixel 6 | runs | ns=83482.8
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Poco X8 Pro | 0b | ns=1007812.2
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Poco X8 Pro | clamp | ns=991232.3
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Poco X8 Pro | depth | ns=483557.8
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Poco X8 Pro | runs | ns=704458.6
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Pixel 6 | 0b | ns=725912.2
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Pixel 6 | clamp | ns=715391.3
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Pixel 6 | depth | ns=350110.7
+modelled x86_64-unknown-linux-gnu | S3 Stacked sheets | dialog | Pixel 6 | runs | ns=504172.6
+modelled x86_64-unknown-linux-gnu | S4 Text page | top | Poco X8 Pro | 0b | ns=23312.9
+modelled x86_64-unknown-linux-gnu | S4 Text page | top | Poco X8 Pro | clamp | ns=23312.9
+modelled x86_64-unknown-linux-gnu | S4 Text page | top | Poco X8 Pro | depth | ns=23312.9
+modelled x86_64-unknown-linux-gnu | S4 Text page | top | Poco X8 Pro | runs | ns=23312.9
+modelled x86_64-unknown-linux-gnu | S4 Text page | top | Pixel 6 | 0b | ns=16594.2
+modelled x86_64-unknown-linux-gnu | S4 Text page | top | Pixel 6 | clamp | ns=16594.2
+modelled x86_64-unknown-linux-gnu | S4 Text page | top | Pixel 6 | depth | ns=16594.2
+modelled x86_64-unknown-linux-gnu | S4 Text page | top | Pixel 6 | runs | ns=16594.2
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled | Poco X8 Pro | 0b | ns=22991.3
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled | Poco X8 Pro | clamp | ns=22693.5
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled | Poco X8 Pro | depth | ns=22693.5
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled | Poco X8 Pro | runs | ns=22693.5
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled | Pixel 6 | 0b | ns=17989.7
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled | Pixel 6 | clamp | ns=16718.4
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled | Pixel 6 | depth | ns=16718.4
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled | Pixel 6 | runs | ns=16718.4
+modelled x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Poco X8 Pro | 0b | ns=24712.0
+modelled x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Poco X8 Pro | clamp | ns=24674.5
+modelled x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Poco X8 Pro | depth | ns=24674.5
+modelled x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Poco X8 Pro | runs | ns=24674.5
+modelled x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Pixel 6 | 0b | ns=17950.1
+modelled x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Pixel 6 | clamp | ns=17950.1
+modelled x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Pixel 6 | depth | ns=17950.1
+modelled x86_64-unknown-linux-gnu | S4 Text page | top at font scale 1.3 | Pixel 6 | runs | ns=17950.1
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | 0b | ns=24240.7
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | clamp | ns=22936.6
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | depth | ns=22936.6
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Poco X8 Pro | runs | ns=22936.6
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | 0b | ns=19045.5
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | clamp | ns=18345.2
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | depth | ns=18345.2
+modelled x86_64-unknown-linux-gnu | S4 Text page | scrolled at font scale 1.3 | Pixel 6 | runs | ns=18345.2
+modelled x86_64-unknown-linux-gnu | S5 Form | no focus | Poco X8 Pro | 0b | ns=49557.9
+modelled x86_64-unknown-linux-gnu | S5 Form | no focus | Poco X8 Pro | clamp | ns=49557.9
+modelled x86_64-unknown-linux-gnu | S5 Form | no focus | Poco X8 Pro | depth | ns=17231.8
+modelled x86_64-unknown-linux-gnu | S5 Form | no focus | Poco X8 Pro | runs | ns=17231.8
+modelled x86_64-unknown-linux-gnu | S5 Form | no focus | Pixel 6 | 0b | ns=34444.7
+modelled x86_64-unknown-linux-gnu | S5 Form | no focus | Pixel 6 | clamp | ns=34444.7
+modelled x86_64-unknown-linux-gnu | S5 Form | no focus | Pixel 6 | depth | ns=12152.9
+modelled x86_64-unknown-linux-gnu | S5 Form | no focus | Pixel 6 | runs | ns=12152.9
+modelled x86_64-unknown-linux-gnu | S5 Form | caret on | Poco X8 Pro | 0b | ns=49592.6
+modelled x86_64-unknown-linux-gnu | S5 Form | caret on | Poco X8 Pro | clamp | ns=49592.3
+modelled x86_64-unknown-linux-gnu | S5 Form | caret on | Poco X8 Pro | depth | ns=17601.6
+modelled x86_64-unknown-linux-gnu | S5 Form | caret on | Poco X8 Pro | runs | ns=17601.6
+modelled x86_64-unknown-linux-gnu | S5 Form | caret on | Pixel 6 | 0b | ns=34467.3
+modelled x86_64-unknown-linux-gnu | S5 Form | caret on | Pixel 6 | clamp | ns=34467.3
+modelled x86_64-unknown-linux-gnu | S5 Form | caret on | Pixel 6 | depth | ns=12432.4
+modelled x86_64-unknown-linux-gnu | S5 Form | caret on | Pixel 6 | runs | ns=12432.4
+modelled x86_64-unknown-linux-gnu | S5 Form | caret off | Poco X8 Pro | 0b | ns=49592.6
+modelled x86_64-unknown-linux-gnu | S5 Form | caret off | Poco X8 Pro | clamp | ns=49592.3
+modelled x86_64-unknown-linux-gnu | S5 Form | caret off | Poco X8 Pro | depth | ns=17625.7
+modelled x86_64-unknown-linux-gnu | S5 Form | caret off | Poco X8 Pro | runs | ns=17625.7
+modelled x86_64-unknown-linux-gnu | S5 Form | caret off | Pixel 6 | 0b | ns=34467.3
+modelled x86_64-unknown-linux-gnu | S5 Form | caret off | Pixel 6 | clamp | ns=34467.3
+modelled x86_64-unknown-linux-gnu | S5 Form | caret off | Pixel 6 | depth | ns=12432.4
+modelled x86_64-unknown-linux-gnu | S5 Form | caret off | Pixel 6 | runs | ns=12432.4
+modelled x86_64-unknown-linux-gnu | S6 Small change | at rest | Poco X8 Pro | 0b | ns=218891.4
+modelled x86_64-unknown-linux-gnu | S6 Small change | at rest | Poco X8 Pro | clamp | ns=211475.0
+modelled x86_64-unknown-linux-gnu | S6 Small change | at rest | Poco X8 Pro | depth | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | at rest | Poco X8 Pro | runs | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | at rest | Pixel 6 | 0b | ns=162431.6
+modelled x86_64-unknown-linux-gnu | S6 Small change | at rest | Pixel 6 | clamp | ns=158138.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | at rest | Pixel 6 | depth | ns=54297.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | at rest | Pixel 6 | runs | ns=54673.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 1 | Poco X8 Pro | 0b | ns=218891.4
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 1 | Poco X8 Pro | clamp | ns=211475.0
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 1 | Poco X8 Pro | depth | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 1 | Poco X8 Pro | runs | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 1 | Pixel 6 | 0b | ns=162431.6
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 1 | Pixel 6 | clamp | ns=158138.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 1 | Pixel 6 | depth | ns=54297.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 1 | Pixel 6 | runs | ns=54673.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 2 | Poco X8 Pro | 0b | ns=218891.4
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 2 | Poco X8 Pro | clamp | ns=211475.0
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 2 | Poco X8 Pro | depth | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 2 | Poco X8 Pro | runs | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 2 | Pixel 6 | 0b | ns=162431.6
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 2 | Pixel 6 | clamp | ns=158138.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 2 | Pixel 6 | depth | ns=54297.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 2 | Pixel 6 | runs | ns=54673.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 3 | Poco X8 Pro | 0b | ns=218891.4
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 3 | Poco X8 Pro | clamp | ns=211475.0
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 3 | Poco X8 Pro | depth | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 3 | Poco X8 Pro | runs | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 3 | Pixel 6 | 0b | ns=162431.6
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 3 | Pixel 6 | clamp | ns=158138.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 3 | Pixel 6 | depth | ns=54297.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 3 | Pixel 6 | runs | ns=54673.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 4 | Poco X8 Pro | 0b | ns=218891.4
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 4 | Poco X8 Pro | clamp | ns=211475.0
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 4 | Poco X8 Pro | depth | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 4 | Poco X8 Pro | runs | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 4 | Pixel 6 | 0b | ns=162431.6
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 4 | Pixel 6 | clamp | ns=158138.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 4 | Pixel 6 | depth | ns=54297.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 4 | Pixel 6 | runs | ns=54673.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 5 | Poco X8 Pro | 0b | ns=218891.4
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 5 | Poco X8 Pro | clamp | ns=211475.0
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 5 | Poco X8 Pro | depth | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 5 | Poco X8 Pro | runs | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 5 | Pixel 6 | 0b | ns=162431.6
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 5 | Pixel 6 | clamp | ns=158138.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 5 | Pixel 6 | depth | ns=54297.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 5 | Pixel 6 | runs | ns=54673.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 6 | Poco X8 Pro | 0b | ns=218891.4
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 6 | Poco X8 Pro | clamp | ns=211475.0
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 6 | Poco X8 Pro | depth | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 6 | Poco X8 Pro | runs | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 6 | Pixel 6 | 0b | ns=162431.6
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 6 | Pixel 6 | clamp | ns=158138.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 6 | Pixel 6 | depth | ns=54297.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 6 | Pixel 6 | runs | ns=54673.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 7 | Poco X8 Pro | 0b | ns=218891.4
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 7 | Poco X8 Pro | clamp | ns=211475.0
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 7 | Poco X8 Pro | depth | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 7 | Poco X8 Pro | runs | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 7 | Pixel 6 | 0b | ns=162431.6
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 7 | Pixel 6 | clamp | ns=158138.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 7 | Pixel 6 | depth | ns=54297.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 7 | Pixel 6 | runs | ns=54673.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 8 | Poco X8 Pro | 0b | ns=218891.4
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 8 | Poco X8 Pro | clamp | ns=211475.0
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 8 | Poco X8 Pro | depth | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 8 | Poco X8 Pro | runs | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 8 | Pixel 6 | 0b | ns=162431.6
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 8 | Pixel 6 | clamp | ns=158138.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 8 | Pixel 6 | depth | ns=54297.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 8 | Pixel 6 | runs | ns=54673.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 9 | Poco X8 Pro | 0b | ns=218891.4
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 9 | Poco X8 Pro | clamp | ns=211475.0
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 9 | Poco X8 Pro | depth | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 9 | Poco X8 Pro | runs | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 9 | Pixel 6 | 0b | ns=162431.6
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 9 | Pixel 6 | clamp | ns=158138.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 9 | Pixel 6 | depth | ns=54297.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 9 | Pixel 6 | runs | ns=54673.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 10 | Poco X8 Pro | 0b | ns=218891.4
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 10 | Poco X8 Pro | clamp | ns=211475.0
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 10 | Poco X8 Pro | depth | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 10 | Poco X8 Pro | runs | ns=72314.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 10 | Pixel 6 | 0b | ns=162431.6
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 10 | Pixel 6 | clamp | ns=158138.3
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 10 | Pixel 6 | depth | ns=54297.8
+modelled x86_64-unknown-linux-gnu | S6 Small change | step 10 | Pixel 6 | runs | ns=54673.3
+modelled x86_64-unknown-linux-gnu | S7 Transition | feed | Poco X8 Pro | 0b | ns=218752.1
+modelled x86_64-unknown-linux-gnu | S7 Transition | feed | Poco X8 Pro | clamp | ns=211335.8
+modelled x86_64-unknown-linux-gnu | S7 Transition | feed | Poco X8 Pro | depth | ns=72175.6
+modelled x86_64-unknown-linux-gnu | S7 Transition | feed | Poco X8 Pro | runs | ns=72175.6
+modelled x86_64-unknown-linux-gnu | S7 Transition | feed | Pixel 6 | 0b | ns=161589.7
+modelled x86_64-unknown-linux-gnu | S7 Transition | feed | Pixel 6 | clamp | ns=157296.5
+modelled x86_64-unknown-linux-gnu | S7 Transition | feed | Pixel 6 | depth | ns=53456.0
+modelled x86_64-unknown-linux-gnu | S7 Transition | feed | Pixel 6 | runs | ns=53456.0
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Poco X8 Pro | 0b | ns=476002.4
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Poco X8 Pro | clamp | ns=468682.2
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Poco X8 Pro | depth | ns=126636.6
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Poco X8 Pro | runs | ns=137329.1
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Pixel 6 | 0b | ns=354064.8
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Pixel 6 | clamp | ns=349847.6
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Pixel 6 | depth | ns=94773.2
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 3 | Pixel 6 | runs | ns=102518.5
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Poco X8 Pro | 0b | ns=529617.8
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Poco X8 Pro | clamp | ns=523556.6
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Poco X8 Pro | depth | ns=141122.6
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Poco X8 Pro | runs | ns=153144.6
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Pixel 6 | 0b | ns=392939.3
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Pixel 6 | clamp | ns=389217.6
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Pixel 6 | depth | ns=104465.3
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 6 | Pixel 6 | runs | ns=113763.0
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Poco X8 Pro | 0b | ns=554762.4
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Poco X8 Pro | clamp | ns=549447.0
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Poco X8 Pro | depth | ns=147580.6
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Poco X8 Pro | runs | ns=161951.2
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Pixel 6 | 0b | ns=411534.0
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Pixel 6 | clamp | ns=408068.8
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Pixel 6 | depth | ns=109065.4
+modelled x86_64-unknown-linux-gnu | S7 Transition | slide frame 9 | Pixel 6 | runs | ns=119820.3
+modelled x86_64-unknown-linux-gnu | S7 Transition | text page | Poco X8 Pro | 0b | ns=23312.9
+modelled x86_64-unknown-linux-gnu | S7 Transition | text page | Poco X8 Pro | clamp | ns=23312.9
+modelled x86_64-unknown-linux-gnu | S7 Transition | text page | Poco X8 Pro | depth | ns=23312.9
+modelled x86_64-unknown-linux-gnu | S7 Transition | text page | Poco X8 Pro | runs | ns=23312.9
+modelled x86_64-unknown-linux-gnu | S7 Transition | text page | Pixel 6 | 0b | ns=16594.2
+modelled x86_64-unknown-linux-gnu | S7 Transition | text page | Pixel 6 | clamp | ns=16594.2
+modelled x86_64-unknown-linux-gnu | S7 Transition | text page | Pixel 6 | depth | ns=16594.2
+modelled x86_64-unknown-linux-gnu | S7 Transition | text page | Pixel 6 | runs | ns=16594.2
+modelled x86_64-unknown-linux-gnu | S7 Transition | back held half way | Poco X8 Pro | 0b | ns=564219.5
+modelled x86_64-unknown-linux-gnu | S7 Transition | back held half way | Poco X8 Pro | clamp | ns=559218.7
+modelled x86_64-unknown-linux-gnu | S7 Transition | back held half way | Poco X8 Pro | depth | ns=148792.1
+modelled x86_64-unknown-linux-gnu | S7 Transition | back held half way | Poco X8 Pro | runs | ns=164232.3
+modelled x86_64-unknown-linux-gnu | S7 Transition | back held half way | Pixel 6 | 0b | ns=418867.5
+modelled x86_64-unknown-linux-gnu | S7 Transition | back held half way | Pixel 6 | clamp | ns=415510.5
+modelled x86_64-unknown-linux-gnu | S7 Transition | back held half way | Pixel 6 | depth | ns=110374.4
+modelled x86_64-unknown-linux-gnu | S7 Transition | back held half way | Pixel 6 | runs | ns=121752.7
+modelled x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Poco X8 Pro | 0b | ns=991111.6
+modelled x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Poco X8 Pro | clamp | ns=975226.5
+modelled x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Poco X8 Pro | depth | ns=481034.1
+modelled x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Poco X8 Pro | runs | ns=689315.4
+modelled x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Pixel 6 | 0b | ns=714334.6
+modelled x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Pixel 6 | clamp | ns=704446.8
+modelled x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Pixel 6 | depth | ns=348506.8
+modelled x86_64-unknown-linux-gnu | S8 Dialog at 0.95 | settled | Pixel 6 | runs | ns=493864.0
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Poco X8 Pro | 0b | ns=852589.6
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Poco X8 Pro | clamp | ns=832544.6
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Poco X8 Pro | depth | ns=492104.7
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Poco X8 Pro | runs | ns=568083.1
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Pixel 6 | 0b | ns=614522.7
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Pixel 6 | clamp | ns=601811.6
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Pixel 6 | depth | ns=353294.3
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | part way | Pixel 6 | runs | ns=406181.5
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Poco X8 Pro | 0b | ns=1007812.2
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Poco X8 Pro | clamp | ns=991232.3
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Poco X8 Pro | depth | ns=483557.8
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Poco X8 Pro | runs | ns=704458.6
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Pixel 6 | 0b | ns=725912.2
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Pixel 6 | clamp | ns=715391.3
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Pixel 6 | depth | ns=350110.7
+modelled x86_64-unknown-linux-gnu | S9 Island dialog half way | settled | Pixel 6 | runs | ns=504172.6
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Poco X8 Pro | 0b | ns=1368814.3
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Poco X8 Pro | clamp | ns=1364818.5
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Poco X8 Pro | depth | ns=1210530.5
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Poco X8 Pro | runs | ns=1210530.5
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Pixel 6 | 0b | ns=956129.3
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Pixel 6 | clamp | ns=953430.5
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Pixel 6 | depth | ns=837820.5
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled | Pixel 6 | runs | ns=837820.5
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | 0b | ns=1368814.3
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | clamp | ns=1364818.5
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | depth | ns=1210530.5
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Poco X8 Pro | runs | ns=1210530.5
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Pixel 6 | 0b | ns=956129.3
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Pixel 6 | clamp | ns=953430.5
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Pixel 6 | depth | ns=837820.6
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | scrolled 1 px down | Pixel 6 | runs | ns=837820.6
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | top | Poco X8 Pro | 0b | ns=1364430.5
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | top | Poco X8 Pro | clamp | ns=1360434.8
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | top | Poco X8 Pro | depth | ns=1209420.4
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | top | Poco X8 Pro | runs | ns=1209420.4
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | top | Pixel 6 | 0b | ns=953791.0
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | top | Pixel 6 | clamp | ns=951092.2
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | top | Pixel 6 | depth | ns=837745.6
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | top | Pixel 6 | runs | ns=838121.1
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Poco X8 Pro | 0b | ns=1364430.5
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Poco X8 Pro | clamp | ns=1360434.8
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Poco X8 Pro | depth | ns=1209420.4
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Poco X8 Pro | runs | ns=1209420.4
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Pixel 6 | 0b | ns=953791.0
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Pixel 6 | clamp | ns=951092.2
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Pixel 6 | depth | ns=837745.6
+modelled x86_64-unknown-linux-gnu | S10 Glass bars | spinner only | Pixel 6 | runs | ns=838121.1
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Poco X8 Pro | 0b | ns=1615499.4
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Poco X8 Pro | clamp | ns=1613331.4
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Poco X8 Pro | depth | ns=1401029.3
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Poco X8 Pro | runs | ns=1454595.0
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Pixel 6 | 0b | ns=1125323.4
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Pixel 6 | clamp | ns=1123834.3
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Pixel 6 | depth | ns=967549.1
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | half way | Pixel 6 | runs | ns=1005218.5
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Poco X8 Pro | 0b | ns=2829591.0
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Poco X8 Pro | clamp | ns=2827423.0
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Poco X8 Pro | depth | ns=2614875.6
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Poco X8 Pro | runs | ns=2668686.6
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Pixel 6 | 0b | ns=1960545.4
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Pixel 6 | clamp | ns=1959056.2
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Pixel 6 | depth | ns=1802915.8
+modelled x86_64-unknown-linux-gnu | S11 Glass sheet | settled | Pixel 6 | runs | ns=1840440.5
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | regular | Poco X8 Pro | 0b | ns=1555213.0
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | regular | Poco X8 Pro | clamp | ns=1361144.4
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | regular | Poco X8 Pro | depth | ns=1296663.7
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | regular | Poco X8 Pro | runs | ns=1300418.7
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | regular | Pixel 6 | 0b | ns=1073141.0
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | regular | Pixel 6 | clamp | ns=944399.4
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | regular | Pixel 6 | depth | ns=900024.7
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | regular | Pixel 6 | runs | ns=903779.7
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | clear | Poco X8 Pro | 0b | ns=1160199.8
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | clear | Poco X8 Pro | clamp | ns=966131.2
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | clear | Poco X8 Pro | depth | ns=901650.5
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | clear | Poco X8 Pro | runs | ns=905405.5
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | clear | Pixel 6 | 0b | ns=797294.7
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | clear | Pixel 6 | clamp | ns=668553.1
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | clear | Pixel 6 | depth | ns=624178.4
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | clear | Pixel 6 | runs | ns=627933.4
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | blur | Poco X8 Pro | 0b | ns=1554930.8
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | blur | Poco X8 Pro | clamp | ns=1360862.2
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | blur | Poco X8 Pro | depth | ns=1296381.5
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | blur | Poco X8 Pro | runs | ns=1300136.5
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | blur | Pixel 6 | 0b | ns=1072937.6
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | blur | Pixel 6 | clamp | ns=944196.0
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | blur | Pixel 6 | depth | ns=899821.2
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | blur | Pixel 6 | runs | ns=903576.2
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Poco X8 Pro | 0b | ns=2172459.4
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Poco X8 Pro | clamp | ns=1978390.8
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Poco X8 Pro | depth | ns=1913910.1
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Poco X8 Pro | runs | ns=1917665.1
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Pixel 6 | 0b | ns=1491509.0
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Pixel 6 | clamp | ns=1362767.4
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Pixel 6 | depth | ns=1318392.7
+modelled x86_64-unknown-linux-gnu | S12 Glass materials | reduce transparency | Pixel 6 | runs | ns=1322147.7
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Poco X8 Pro | 0b | ns=1727622.3
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Poco X8 Pro | clamp | ns=1727622.3
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Poco X8 Pro | depth | ns=1576608.0
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Poco X8 Pro | runs | ns=1576608.0
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Pixel 6 | 0b | ns=1221333.4
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Pixel 6 | clamp | ns=1221333.4
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Pixel 6 | depth | ns=1107986.8
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | five layers | Pixel 6 | runs | ns=1107986.8
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Poco X8 Pro | 0b | ns=886593.1
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Poco X8 Pro | clamp | ns=882597.3
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Poco X8 Pro | depth | ns=725021.0
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Poco X8 Pro | runs | ns=726002.3
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Pixel 6 | 0b | ns=624746.1
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Pixel 6 | clamp | ns=622047.4
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Pixel 6 | depth | ns=504033.8
+modelled x86_64-unknown-linux-gnu | S13 Glass fallback | over a secret | Pixel 6 | runs | ns=504856.3
+modelled x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Poco X8 Pro | 0b | ns=239476.6
+modelled x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Poco X8 Pro | clamp | ns=239476.6
+modelled x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Poco X8 Pro | depth | ns=58411.3
+modelled x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Poco X8 Pro | runs | ns=58411.3
+modelled x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Pixel 6 | 0b | ns=177720.1
+modelled x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Pixel 6 | clamp | ns=177720.1
+modelled x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Pixel 6 | depth | ns=43570.0
+modelled x86_64-unknown-linux-gnu | Calibration: plain quad | full surface | Pixel 6 | runs | ns=43570.0
+modelled x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Poco X8 Pro | 0b | ns=250344.8
+modelled x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Poco X8 Pro | clamp | ns=250344.8
+modelled x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Poco X8 Pro | depth | ns=69188.6
+modelled x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Poco X8 Pro | runs | ns=69188.6
+modelled x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Pixel 6 | 0b | ns=185781.3
+modelled x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Pixel 6 | clamp | ns=185781.3
+modelled x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Pixel 6 | depth | ns=50963.6
+modelled x86_64-unknown-linux-gnu | Calibration: rounded quad | full surface | Pixel 6 | runs | ns=50963.6
+modelled x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Poco X8 Pro | 0b | ns=1005180.1
+modelled x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Poco X8 Pro | clamp | ns=1005180.1
+modelled x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Poco X8 Pro | depth | ns=1005180.1
+modelled x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Poco X8 Pro | runs | ns=1005180.1
+modelled x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Pixel 6 | 0b | ns=745653.3
+modelled x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Pixel 6 | clamp | ns=745653.3
+modelled x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Pixel 6 | depth | ns=745653.3
+modelled x86_64-unknown-linux-gnu | Calibration: shadow | full surface | Pixel 6 | runs | ns=745653.3
+modelled x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Poco X8 Pro | 0b | ns=36537.4
+modelled x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Poco X8 Pro | clamp | ns=36537.4
+modelled x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Poco X8 Pro | depth | ns=36537.4
+modelled x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Poco X8 Pro | runs | ns=36537.4
+modelled x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Pixel 6 | 0b | ns=26988.6
+modelled x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Pixel 6 | clamp | ns=26988.6
+modelled x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Pixel 6 | depth | ns=26988.6
+modelled x86_64-unknown-linux-gnu | Calibration: glyphs | full surface | Pixel 6 | runs | ns=26988.6
+modelled x86_64-unknown-linux-gnu | Calibration: lines | full surface | Poco X8 Pro | 0b | ns=51403.9
+modelled x86_64-unknown-linux-gnu | Calibration: lines | full surface | Poco X8 Pro | clamp | ns=51403.9
+modelled x86_64-unknown-linux-gnu | Calibration: lines | full surface | Poco X8 Pro | depth | ns=51403.9
+modelled x86_64-unknown-linux-gnu | Calibration: lines | full surface | Poco X8 Pro | runs | ns=51403.9
+modelled x86_64-unknown-linux-gnu | Calibration: lines | full surface | Pixel 6 | 0b | ns=47232.6
+modelled x86_64-unknown-linux-gnu | Calibration: lines | full surface | Pixel 6 | clamp | ns=47232.6
+modelled x86_64-unknown-linux-gnu | Calibration: lines | full surface | Pixel 6 | depth | ns=47232.6
+modelled x86_64-unknown-linux-gnu | Calibration: lines | full surface | Pixel 6 | runs | ns=47232.6
+modelled x86_64-unknown-linux-gnu | Calibration: batches | full surface | Poco X8 Pro | 0b | ns=150347.9
+modelled x86_64-unknown-linux-gnu | Calibration: batches | full surface | Poco X8 Pro | clamp | ns=150347.9
+modelled x86_64-unknown-linux-gnu | Calibration: batches | full surface | Poco X8 Pro | depth | ns=150347.9
+modelled x86_64-unknown-linux-gnu | Calibration: batches | full surface | Poco X8 Pro | runs | ns=150347.9
+modelled x86_64-unknown-linux-gnu | Calibration: batches | full surface | Pixel 6 | 0b | ns=150347.9
+modelled x86_64-unknown-linux-gnu | Calibration: batches | full surface | Pixel 6 | clamp | ns=150347.9
+modelled x86_64-unknown-linux-gnu | Calibration: batches | full surface | Pixel 6 | depth | ns=150347.9
+modelled x86_64-unknown-linux-gnu | Calibration: batches | full surface | Pixel 6 | runs | ns=150347.9
+modelled x86_64-unknown-linux-gnu | Calibration: empty | full surface | Poco X8 Pro | 0b | ns=0.0
+modelled x86_64-unknown-linux-gnu | Calibration: empty | full surface | Poco X8 Pro | clamp | ns=0.0
+modelled x86_64-unknown-linux-gnu | Calibration: empty | full surface | Poco X8 Pro | depth | ns=0.0
+modelled x86_64-unknown-linux-gnu | Calibration: empty | full surface | Poco X8 Pro | runs | ns=0.0
+modelled x86_64-unknown-linux-gnu | Calibration: empty | full surface | Pixel 6 | 0b | ns=0.0
+modelled x86_64-unknown-linux-gnu | Calibration: empty | full surface | Pixel 6 | clamp | ns=0.0
+modelled x86_64-unknown-linux-gnu | Calibration: empty | full surface | Pixel 6 | depth | ns=0.0
+modelled x86_64-unknown-linux-gnu | Calibration: empty | full surface | Pixel 6 | runs | ns=0.0
+modelled x86_64-unknown-linux-gnu | Calibration: glass | full surface | Poco X8 Pro | 0b | ns=743590.6
+modelled x86_64-unknown-linux-gnu | Calibration: glass | full surface | Poco X8 Pro | clamp | ns=736457.1
+modelled x86_64-unknown-linux-gnu | Calibration: glass | full surface | Poco X8 Pro | depth | ns=664836.2
+modelled x86_64-unknown-linux-gnu | Calibration: glass | full surface | Poco X8 Pro | runs | ns=685113.2
+modelled x86_64-unknown-linux-gnu | Calibration: glass | full surface | Pixel 6 | 0b | ns=481929.6
+modelled x86_64-unknown-linux-gnu | Calibration: glass | full surface | Pixel 6 | clamp | ns=477112.9
+modelled x86_64-unknown-linux-gnu | Calibration: glass | full surface | Pixel 6 | depth | ns=433303.4
+modelled x86_64-unknown-linux-gnu | Calibration: glass | full surface | Pixel 6 | runs | ns=453580.4
+modelled x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Poco X8 Pro | 0b | ns=287126.6
+modelled x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Poco X8 Pro | clamp | ns=287126.6
+modelled x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Poco X8 Pro | depth | ns=287126.6
+modelled x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Poco X8 Pro | runs | ns=287126.6
+modelled x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Pixel 6 | 0b | ns=196845.9
+modelled x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Pixel 6 | clamp | ns=196845.9
+modelled x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Pixel 6 | depth | ns=196845.9
+modelled x86_64-unknown-linux-gnu | Calibration: glass lens | full surface | Pixel 6 | runs | ns=196845.9

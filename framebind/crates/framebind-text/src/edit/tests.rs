@@ -34,15 +34,15 @@ fn autocorrect_replaces_composition() {
 #[test]
 fn set_composing_region_on_existing_word() {
     let mut b = EditBuffer::new("hello world");
-    b.set_composing_region(6, 11);
+    b.set_composing_region_utf16(6, 11);
     assert_eq!(state(&b), ("hello world", (11, 11), Some((6, 11))));
     b.set_composing_text("earth", 1);
     assert_eq!(state(&b), ("hello earth", (11, 11), Some((6, 11))));
     // Reversed ends are swapped.
-    b.set_composing_region(5, 0);
+    b.set_composing_region_utf16(5, 0);
     assert_eq!(b.composing_utf16(), Some((0, 5)));
     // Equal ends end the composition.
-    b.set_composing_region(3, 3);
+    b.set_composing_region_utf16(3, 3);
     assert_eq!(b.composing_utf16(), None);
 }
 
@@ -96,7 +96,7 @@ fn empty_composing_text_ends_composition() {
     assert_eq!(state(&b), ("say ", (4, 4), None));
 
     let mut b = EditBuffer::new("hello");
-    b.set_composing_region(0, 5);
+    b.set_composing_region_utf16(0, 5);
     b.finish_composing();
     assert_eq!(state(&b), ("hello", (5, 5), None));
 }
@@ -106,15 +106,15 @@ fn empty_composing_text_ends_composition() {
 #[test]
 fn delete_surrounding_skips_selection_and_composition() {
     let mut b = EditBuffer::new("abcdefgh");
-    b.set_composing_region(2, 4);
+    b.set_composing_region_utf16(2, 4);
     b.set_selection_utf16(5, 6);
     // Deletes one unit before the composing start ("b") and one after the selection end ("g").
-    b.delete_surrounding(1, 1);
+    b.delete_surrounding_utf16(1, 1);
     assert_eq!(state(&b), ("acdefh", (4, 5), Some((1, 3))));
     assert_eq!(b.selected_text(), "f");
 
     let mut b = EditBuffer::new("abcdefgh");
-    b.set_composing_region(2, 4);
+    b.set_composing_region_utf16(2, 4);
     b.set_selection_utf16(5, 6);
     b.delete_surrounding_code_points(1, 1);
     assert_eq!(state(&b), ("acdefh", (4, 5), Some((1, 3))));
@@ -131,7 +131,7 @@ fn backspace_after_emoji_sequences() {
     let text = format!("a{THUMB_MEDIUM}");
     for before in [2, 1] {
         let mut b = EditBuffer::new(&text);
-        b.delete_surrounding(before, 0);
+        b.delete_surrounding_utf16(before, 0);
         // The skin tone is a surrogate pair; one unit rounds out to the whole pair.
         assert_eq!(b.text(), "a\u{1F44D}", "before = {before}");
         assert!(b.text().is_char_boundary(b.focus()));
@@ -215,14 +215,14 @@ fn ime_calls_with_stale_offsets_clamp() {
     assert_eq!(state(&b), ("hello", (5, 5), None));
     b.set_selection_utf16(1, 99);
     assert_eq!(b.selection_utf16(), (5, 5));
-    b.set_composing_region(1, 999);
+    b.set_composing_region_utf16(1, 999);
     assert_eq!(b.composing_utf16(), Some((1, 5)));
-    b.set_composing_region(999, 998);
+    b.set_composing_region_utf16(999, 998);
     assert_eq!(b.composing_utf16(), None);
 
     let mut b = EditBuffer::new("hello world");
     b.set_selection_utf16(4, 7);
-    b.delete_surrounding(1000, 1000);
+    b.delete_surrounding_utf16(1000, 1000);
     assert_eq!(state(&b), ("o w", (0, 3), None));
     b.delete_surrounding_code_points(1000, 1000);
     assert_eq!(state(&b), ("o w", (0, 3), None));
@@ -231,7 +231,7 @@ fn ime_calls_with_stale_offsets_clamp() {
     let mut b = EditBuffer::new("a\u{1F44D}b");
     b.set_selection_utf16(2, 2);
     assert_eq!(b.selection_utf16(), (1, 1));
-    b.set_composing_region(2, 4);
+    b.set_composing_region_utf16(2, 4);
     assert_eq!(b.composing_utf16(), Some((1, 4)));
     assert!(
         b.text()
@@ -374,7 +374,7 @@ fn select_all_then_insert_replaces() {
 
     // An editing command ends the composition first.
     let mut b = EditBuffer::new("ab");
-    b.set_composing_region(0, 2);
+    b.set_composing_region_utf16(0, 2);
     b.insert("c");
     assert_eq!(state(&b), ("abc", (3, 3), None));
 
@@ -390,13 +390,13 @@ fn revision_bumps_only_on_text_change() {
     b.set_caret(1);
     b.select_all();
     b.set_selection_utf16(1, 2);
-    b.set_composing_region(0, 5);
+    b.set_composing_region_utf16(0, 5);
     b.finish_composing();
     b.move_caret(CaretMotion::WordRight, true);
     b.select_word_at(0);
     b.set_caret(0);
     b.backspace();
-    b.delete_surrounding(0, 0);
+    b.delete_surrounding_utf16(0, 0);
     b.cut();
     assert_eq!(b.revision(), r0);
 
@@ -412,7 +412,7 @@ fn revision_bumps_only_on_text_change() {
     changed(&b);
     b.commit_text("y", 1);
     changed(&b);
-    b.delete_surrounding(1, 0);
+    b.delete_surrounding_utf16(1, 0);
     changed(&b);
     b.set_text("other");
     changed(&b);
@@ -466,7 +466,7 @@ fn secret_queries_return_bullets() {
 fn make_secret_moves_the_text_and_sets_the_flag() {
     let mut b = EditBuffer::new("hunter2");
     b.select(1, 4);
-    b.set_composing_region(0, 2);
+    b.set_composing_region_utf16(0, 2);
     let (text, selection, composing) = (b.text().to_owned(), b.selection(), b.composing());
     let (revision, place) = (b.revision(), b.text().as_ptr());
     assert!(!b.is_secret());
@@ -516,13 +516,13 @@ fn debug_prints_no_text_and_no_position() {
     // A secret buffer prints only that it is one: not even its length.
     let mut b = EditBuffer::new_secret();
     b.insert("hunter2");
-    b.set_composing_region(0, 3);
+    b.set_composing_region_utf16(0, 3);
     assert_eq!(format!("{b:?}"), "EditBuffer { secret: true, .. }");
 
     // A plain buffer cannot know whether its field is a secret one: no length either.
     let mut b = EditBuffer::new("plain words");
     b.select(2, 7);
-    b.set_composing_region(1, 4);
+    b.set_composing_region_utf16(1, 4);
     assert_eq!(format!("{b:?}"), "EditBuffer { secret: false, .. }");
 }
 
@@ -556,13 +556,13 @@ fn masked_maps_by_grapheme() {
     assert_eq!(b.masked(), "•••");
     let bullet = '•'.len_utf8();
     for (byte, masked) in [(0, 0), (1, bullet), (9, 2 * bullet), (10, 3 * bullet)] {
-        assert_eq!(b.to_masked(byte), masked, "byte {byte}");
-        assert_eq!(b.from_masked(masked), byte, "masked {masked}");
+        assert_eq!(b.masked_of_byte(byte), masked, "byte {byte}");
+        assert_eq!(b.byte_of_masked(masked), byte, "masked {masked}");
     }
     // Inside a grapheme or a bullet rounds down; past the end clamps.
-    assert_eq!(b.to_masked(5), bullet);
-    assert_eq!(b.from_masked(bullet + 1), 1);
-    assert_eq!(b.from_masked(100), 10);
+    assert_eq!(b.masked_of_byte(5), bullet);
+    assert_eq!(b.byte_of_masked(bullet + 1), 1);
+    assert_eq!(b.byte_of_masked(100), 10);
     assert_eq!(EditBuffer::new_secret().masked(), "");
 }
 
@@ -746,19 +746,19 @@ fn masked_count_follows_the_text() {
     let mut b = EditBuffer::new_secret();
     b.insert(&format!("ab{FAMILY}"));
     assert_eq!(b.masked(), "\u{2022}".repeat(3));
-    let all = b.to_masked(b.text().len());
+    let all = b.masked_of_byte(b.text().len());
     assert_eq!(all, 3 * BULLET.len_utf8());
-    assert_eq!(b.from_masked(all), b.text().len());
+    assert_eq!(b.byte_of_masked(all), b.text().len());
     // A copy shares the count; an edit changes the revision and so the count.
     let copy = b.clone();
     b.backspace();
     assert_eq!(b.masked(), "\u{2022}".repeat(2));
-    assert_eq!(b.to_masked(usize::MAX), 2 * BULLET.len_utf8());
+    assert_eq!(b.masked_of_byte(usize::MAX), 2 * BULLET.len_utf8());
     assert_eq!(copy.masked(), "\u{2022}".repeat(3));
     b.insert("e\u{301}");
     assert_eq!(b.masked().chars().count(), 3);
-    assert_eq!(b.from_masked(2 * BULLET.len_utf8()), 2);
-    assert_eq!(b.from_masked(99), b.text().len());
+    assert_eq!(b.byte_of_masked(2 * BULLET.len_utf8()), 2);
+    assert_eq!(b.byte_of_masked(99), b.text().len());
 }
 
 #[test]

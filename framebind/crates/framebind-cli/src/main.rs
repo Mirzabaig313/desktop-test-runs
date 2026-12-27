@@ -9,7 +9,9 @@ mod apk;
 mod apple;
 mod arguments;
 mod binary;
+mod cargo_report;
 mod create;
+mod desktop;
 mod device;
 mod doctor;
 mod exit;
@@ -68,9 +70,19 @@ fn dispatch(command: Command, verbose: bool, system: &dyn System) -> Result<(), 
         Command::Build(options) if options.platform == Platform::Android => {
             apk::run(&options, verbose, system)
         }
+        Command::Build(options)
+            if matches!(options.platform, Platform::Linux | Platform::Windows) =>
+        {
+            desktop::run(&options, verbose, system)
+        }
         Command::Build(options) => apple::run(&options, verbose, system),
         Command::Run(options) if options.platform == Platform::Android => {
             run::run(&options, verbose, system)
+        }
+        Command::Run(options)
+            if matches!(options.platform, Platform::Linux | Platform::Windows) =>
+        {
+            desktop::run_app(&options, verbose, system)
         }
         Command::Run(options) => apple::run_app(&options, verbose, system),
         Command::Add(options) => add::run(&options, verbose, system),

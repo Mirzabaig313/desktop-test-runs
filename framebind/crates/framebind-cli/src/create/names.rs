@@ -5,24 +5,16 @@
 use std::path::Path;
 
 use crate::exit::Failure;
+use crate::pins::MAX_APP_ID_BYTES;
 use crate::project::apple::is_label;
-use crate::project::{is_application_id, is_bundle_id};
+use crate::project::desktop::is_app_id;
+use crate::project::{is_application_id, is_bundle_id, is_windows_device_name};
 
 /// The most characters a crate name holds: the first letter and 39 more.
 const MAX_CRATE_NAME_CHARS: usize = 40;
 
 /// The framework's own prefix, which no app's crate takes.
 const FRAMEWORK_PREFIX: &str = "framebind";
-
-/// The names Windows keeps for devices, in lowercase: Windows matches them without case and
-/// with or without an extension part (`CON`, `con.txt`), and a file or folder with one of them
-/// as its name cannot be made there, so an app made on another system could not be checked out
-/// on Windows. The list includes `com0` and `lpt0`, which newer Windows versions keep too
-/// (unchecked against a Windows page here).
-const WINDOWS_DEVICE_NAMES: [&str; 24] = [
-    "con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
-    "com8", "com9", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-];
 
 /// The keywords of Kotlin (its hard keywords) and Java (its reserved keywords and its literals
 /// `true`, `false` and `null`). The id is also the Kotlin package of the app's activity, and a
@@ -156,6 +148,11 @@ const RUST_RESERVED: &[&str] = &[
     "yield",
 ];
 
+/// The names cargo refuses for a program, since its build output has a folder of each
+/// (`is_conflicting_artifact_name` in cargo's `src/util/restricted_names.rs`, read at 1.99.0). The
+/// desktop program is named after the app, and cargo's refusal is of the whole workspace.
+const CARGO_FOLDERS: [&str; 4] = ["build", "deps", "examples", "incremental"];
+
 /// The first two names of every id the framework keeps for itself.
 const FRAMEWORK_ID: [&str; 2] = ["dev", "framebind"];
 
@@ -164,7 +161,9 @@ const EXAMPLE_ID: [&str; 2] = ["com", "example"];
 
 /// The app's crate name: the last part of `folder`, a lowercase letter and then at most 39
 /// lowercase letters, digits, `-` or `_`, not starting with `framebind`, not a name Windows
-/// keeps for a device, and not a Rust keyword or built-in crate's name once each `-` is `_`.
+/// keeps for a device, not one of [`CARGO_FOLDERS`], and not a Rust keyword or built-in crate's
+/// name once each `-` is `_`. An app with no desktop half keeps to the same rule, so it can gain
+/// one.
 /// The rule is the same on every system, so an app made on one builds on the others.
 pub(crate) fn crate_name(folder: &Path) -> Result<String, Failure> {
     let name = folder
@@ -183,10 +182,17 @@ pub(crate) fn crate_name(folder: &Path) -> Result<String, Failure> {
              another folder name",
         ));
     }
-    if WINDOWS_DEVICE_NAMES.contains(&name) {
+    if is_windows_device_name(name) {
         return Err(Failure::bad_arguments(
             "the app's crate name is a name Windows keeps for a device (con, prn, aux, nul, com0 \
              to com9, lpt0 to lpt9); pick another folder name",
+        ));
+    }
+    if CARGO_FOLDERS.contains(&name) {
+        return Err(Failure::bad_arguments(
+            "the app's crate name is one cargo keeps for its build output (build, deps, examples, \
+             incremental), and it builds no program of that name; pick another folder name, such \
+             as my-app",
         ));
     }
     if RUST_RESERVED.contains(&name.replace('-', "_").as_str()) {
@@ -217,7 +223,8 @@ pub(crate) fn default_id(crate_name: &str) -> String {
 /// Checks an application id: the Gradle plugin's pattern (`ManifestValidator`), no name that is
 /// a Kotlin or Java keyword, no name that is a Windows device name in any case (each name is a
 /// folder of the activity's Kotlin package, and holds no dot, so a device name with an
-/// extension part cannot be one name), and not under `dev.framebind` in any case.
+/// extension part cannot be one name), at most [`MAX_APP_ID_BYTES`] long (it is a desktop app's id
+/// too), and not under `dev.framebind` in any case.
 pub(crate) fn check_id(id: &str) -> Result<(), Failure> {
     if !is_application_id(id) {
         return Err(Failure::bad_arguments(
@@ -225,14 +232,19 @@ pub(crate) fn check_id(id: &str) -> Result<(), Failure> {
              followed by letters, digits or underscores",
         ));
     }
+    if !is_app_id(id) {
+        return Err(Failure::bad_arguments(format!(
+            "the application id is longer than {MAX_APP_ID_BYTES} bytes, the most a Linux app id \
+             holds"
+        )));
+    }
     if id.split('.').any(|name| KEYWORDS.contains(&name)) {
         return Err(Failure::bad_arguments(
             "the application id has a name that is a Kotlin or Java keyword, and the id is also \
              the app's Kotlin package; pass --id with an id whose names are not keywords",
         ));
     }
-    let device = |name: &str| WINDOWS_DEVICE_NAMES.contains(&name.to_ascii_lowercase().as_str());
-    if id.split('.').any(device) {
+    if id.split('.').any(is_windows_device_name) {
         return Err(Failure::bad_arguments(
             "the application id has a name Windows keeps for a device (con, prn, aux, nul, com0 \
              to com9, lpt0 to lpt9, in any case), and each name is a folder of the app; pass \

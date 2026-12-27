@@ -3,6 +3,8 @@
 //! `set_channel_name` call these functions before anything is encoded or sent, and a platform half
 //! written in Rust applies them to what it decoded.
 
+use framebind_core::plugin::{OutsideTextError, check_outside_text, shows_something};
+
 use crate::content::{LiveContent, Point, Progress, Segment};
 use crate::error::{ContentError, Field};
 use crate::limits::{
@@ -62,69 +64,19 @@ fn check_title(title: &str) -> Result<(), ContentError> {
         return Err(ContentError::EmptyTitle);
     }
     check_text(title, Field::Title, MAX_TITLE_BYTES)?;
-    if title.chars().all(is_blank_character) {
+    if !shows_something(title) {
         return Err(ContentError::EmptyTitle);
     }
     Ok(())
 }
 
-/// A character that shows nothing, for the rule that a title shows something: white space, the
-/// two joiners that emoji and several scripts need, the tag characters and variation selectors
-/// that emoji use (a subdivision flag, a text or emoji form), and a few more characters that
-/// draw nothing (the Mongolian vowel separator, the combining grapheme joiner, the invisible
-/// operators and the Braille blank). A text may hold all of these; only a title made of nothing
-/// else is refused. The characters that hide or pad a text are refused in every text.
-fn is_blank_character(c: char) -> bool {
-    c.is_whitespace()
-        || matches!(
-            c,
-            '\u{200C}'
-                | '\u{200D}'
-                | '\u{E0000}'..='\u{E007F}'
-                | '\u{FE00}'..='\u{FE0F}'
-                | '\u{E0100}'..='\u{E01EF}'
-                | '\u{180E}'
-                | '\u{034F}'
-                | '\u{2061}'..='\u{2064}'
-                | '\u{2800}'
-        )
-}
-
+/// The shared rule for text that leaves the app, with its fault told for `field`.
 fn check_text(text: &str, field: Field, max_bytes: usize) -> Result<(), ContentError> {
-    if text.len() > max_bytes {
-        return Err(ContentError::TooLong(field));
-    }
-    if text.chars().any(is_refused_character) {
-        return Err(ContentError::BadCharacter(field));
-    }
-    Ok(())
-}
-
-/// A character no text may hold. Control characters (C0, DEL and C1) and the line and paragraph
-/// separators could break a line on the lock screen or in the chip; the direction marks and the
-/// embedding, override and isolate characters could reorder the text around them; the zero-width
-/// space, word joiner, byte order mark, soft hyphen and Hangul fillers could hide a text or pad
-/// it with nothing.
-fn is_refused_character(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{2028}'
-                | '\u{2029}'
-                | '\u{200E}'
-                | '\u{200F}'
-                | '\u{061C}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{200B}'
-                | '\u{2060}'
-                | '\u{FEFF}'
-                | '\u{00AD}'
-                | '\u{3164}'
-                | '\u{115F}'
-                | '\u{1160}'
-                | '\u{FFA0}'
-        )
+    check_outside_text(text, max_bytes).map_err(|error| match error {
+        OutsideTextError::TooLong => ContentError::TooLong(field),
+        // `BadCharacter`: the only other fault there is.
+        _ => ContentError::BadCharacter(field),
+    })
 }
 
 fn check_range(value: u32, min: u32, max: u32, field: Field) -> Result<(), ContentError> {

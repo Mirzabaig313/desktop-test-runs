@@ -5,8 +5,10 @@ mod apple;
 mod apple_fix;
 mod fix;
 mod hints;
+mod linux;
 mod platforms;
 mod rows;
+mod windows;
 
 use std::path::{Path, PathBuf};
 
@@ -31,7 +33,7 @@ pub(super) const IDENTITY_ARGUMENTS: [&str; 4] = ["find-identity", "-v", "-p", "
 
 /// The arguments of the installed-targets listing for the pinned toolchain.
 pub(super) const TARGET_LIST: [&str; 5] =
-    ["target", "list", "--installed", "--toolchain", "1.100.1"];
+    ["target", "list", "--installed", "--toolchain", "1.101.0"];
 
 /// The folder `xcode-select -p` prints on a healthy Mac, and the one the fake holds.
 pub(super) const XCODE_DEVELOPER: &str = "/Applications/Xcode.app/Contents/Developer";
@@ -48,6 +50,14 @@ pub(super) const IDENTITIES: &str = "  1) 0A1B2C3D4E5F60718293A4B5C6D7E8F9012345
 /// `xcrun simctl list runtimes` on a healthy Mac.
 pub(super) const RUNTIMES: &str = "== Runtimes ==\niOS 26.1 (26.1 - 23B80) - \
 com.apple.CoreSimulator.SimRuntime.iOS-26-1\n";
+
+/// The libraries a Linux app loads as it starts, in the row's order.
+pub(super) const LINUX_SONAMES: [&str; 4] = [
+    "libwayland-client.so.0",
+    "libxkbcommon.so.0",
+    "libfontconfig.so.1",
+    "libvulkan.so.1",
+];
 
 /// The three registry URLs, at the tool's version.
 fn registry_urls() -> [String; 3] {
@@ -111,6 +121,8 @@ impl Machine {
         machine.install_sdk();
         machine.attach_device("arm64-v8a", "36");
         machine.install_apple();
+        machine.install_linux();
+        machine.install_windows();
         machine
     }
 
@@ -125,6 +137,10 @@ impl Machine {
 
     pub(super) fn rustup(&self) -> PathBuf {
         self.tool(&self.cargo_bin, "rustup")
+    }
+
+    pub(super) fn rustc(&self) -> PathBuf {
+        self.tool(&self.cargo_bin, "rustc")
     }
 
     pub(super) fn adb(&self) -> PathBuf {
@@ -164,12 +180,12 @@ impl Machine {
             &rustup,
             &["toolchain", "list"],
             0,
-            "stable-aarch64-apple-darwin (active, default)\n1.100.1-aarch64-apple-darwin\n",
+            "stable-aarch64-apple-darwin (active, default)\n1.101.0-aarch64-apple-darwin\n",
             "",
         );
         self.answer(
             &rustup,
-            &["target", "list", "--installed", "--toolchain", "1.100.1"],
+            &["target", "list", "--installed", "--toolchain", "1.101.0"],
             0,
             "aarch64-apple-darwin\naarch64-linux-android\nx86_64-linux-android\n",
             "",
@@ -191,7 +207,7 @@ impl Machine {
         for url in registry_urls() {
             self.answer(
                 &curl,
-                &["--head", "--fail", "--max-time", "10", &url],
+                &["--head", "--fail", "--location", "--max-time", "10", &url],
                 0,
                 "HTTP/2 200\n",
                 "",
@@ -273,6 +289,93 @@ impl Machine {
         self.answer(&rustup, &TARGET_LIST, 0, &installed, "");
     }
 
+    /// A Linux desktop with a Wayland session, on Linux only (the Linux rows are not applicable
+    /// elsewhere): the C compiler, the session's socket, the libraries, two Vulkan drivers
+    /// beside lavapipe and three fonts. `ldconfig -p` prints one line for each library, a 32-bit
+    /// one of the same name among them, and `fc-list` one line for each font.
+    fn install_linux(&mut self) {
+        if self.os != Os::Linux {
+            return;
+        }
+        let rustc = self.rustc();
+        let ldconfig = PathBuf::from("/sbin/ldconfig");
+        let fonts = PathBuf::from("/usr/bin/fc-list");
+        for tool in [&rustc, &ldconfig, &fonts, &PathBuf::from("/usr/bin/cc")] {
+            self.fake.executable(tool);
+        }
+        self.fake
+            .variable("WAYLAND_DISPLAY", "wayland-0")
+            .variable("XDG_RUNTIME_DIR", "/run/user/1000")
+            .variable("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
+            .file(Path::new("/run/user/1000/wayland-0"), b"")
+            .file(Path::new("/dev/dri/renderD128"), b"");
+        for driver in ["intel_icd.json", "radeon_icd.json", "lvp_icd.json"] {
+            let file = Path::new("/usr/share/vulkan/icd.d").join(driver);
+            self.fake.file(&file, b"{}");
+        }
+        self.answer(
+            &rustc,
+            &["-vV"],
+            0,
+            "rustc 1.101.0 (stub)\nbinary: rustc\nhost: x86_64-unknown-linux-gnu\n",
+            "",
+        );
+        let libraries: String = LINUX_SONAMES
+            .iter()
+            .flat_map(|name| {
+                [("libc6,x86-64", "x86_64"), ("libc6", "i386")].map(|(flags, folder)| {
+                    format!("\t{name} ({flags}) => /lib/{folder}-linux-gnu/{name}\n")
+                })
+            })
+            .collect();
+        self.answer(&ldconfig, &["-p"], 0, &libraries, "");
+        self.answer(
+            &fonts,
+            &[],
+            0,
+            "/f/a.ttf: A:style=Regular\n/f/b.ttf: B:style=Bold\n/f/c.ttf: C:style=Regular\n",
+            "",
+        );
+    }
+
+    /// A Windows machine that builds and runs a desktop app, on Windows only: the toolchain's host
+    /// and its MSVC target, the C++ build tools, two Windows SDKs, the system's own libraries and
+    /// `tar.exe`, two Vulkan drivers and long paths on. The lines of `reg.exe` and `vswhere.exe`
+    /// are in the form these tools are believed to print; no Windows machine was read for them.
+    fn install_windows(&mut self) {
+        if self.os != Os::Windows {
+            return;
+        }
+        let rustc = self.rustc();
+        let rustup = self.rustup();
+        self.fake
+            .executable(&rustc)
+            .variable("SystemRoot", r"C:\Windows")
+            .variable("ProgramFiles(x86)", windows::PROGRAM_FILES);
+        self.answer(
+            &rustc,
+            &["-vV"],
+            0,
+            "rustc 1.101.0 (stub)\r\nbinary: rustc\r\nhost: x86_64-pc-windows-msvc\r\n",
+            "",
+        );
+        let installed = format!("{ANDROID_TARGETS_LINES}\nx86_64-pc-windows-msvc\n");
+        self.answer(&rustup, &TARGET_LIST, 0, &installed, "");
+        for name in ["reg.exe", "tar.exe", "d3d11.dll", "vulkan-1.dll"] {
+            self.fake.executable(&windows::system32(name));
+        }
+        self.fake
+            .executable(&windows::vswhere())
+            .folder(Path::new(windows::VISUAL_STUDIO));
+        windows::build_tools_answer(self, windows::X64_TOOLS, windows::VISUAL_STUDIO);
+        for version in ["10.0.19041.0", "10.0.26100.0"] {
+            for processor in ["x64", "arm64"] {
+                windows::add_sdk(self, version, processor);
+            }
+        }
+        windows::healthy_registry(self);
+    }
+
     /// Puts the Mac tool `name` in the `PATH` folder and returns its path.
     pub(super) fn apple_tool(&mut self, name: &str) -> PathBuf {
         let program = self.tool(&self.tools_bin.clone(), name);
@@ -320,7 +423,7 @@ impl Machine {
             )
             .file(
                 &app.join("rust-toolchain.toml"),
-                b"[toolchain]\nchannel = \"1.100.1\"\ntargets = [\"aarch64-linux-android\"]\n",
+                b"[toolchain]\nchannel = \"1.101.0\"\ntargets = [\"aarch64-linux-android\"]\n",
             )
             .file(
                 &app.join("android").join("build.gradle.kts"),
@@ -357,6 +460,19 @@ impl Machine {
         );
     }
 
+    /// Gives the app at `/work/hello` a desktop half: `framebind-desktop.properties` with
+    /// `platforms` as its list and every other key valid.
+    pub(super) fn add_desktop_file(&mut self, platforms: &str) {
+        let settings = format!(
+            "desktop.platforms = {platforms}\ndesktop.crate = hello-desktop\n\
+             desktop.title = Hello\ndesktop.id = com.example.hello\n"
+        );
+        self.fake.file(
+            Path::new("/work/hello/framebind-desktop.properties"),
+            settings.as_bytes(),
+        );
+    }
+
     /// The report of this machine, with or without the registries.
     pub(super) fn report(&self, offline: bool) -> Report {
         report(&self.fake, false, offline).expect("the report is made")
@@ -384,8 +500,11 @@ fn a_healthy_machine_passes_every_row() {
     for os in Os::ALL {
         let report = Machine::healthy(os).report(false);
         for row in &report.rows {
-            // The Apple rows hold for a Mac only.
-            let wanted = if row.check.is_apple() && os != Os::MacOs {
+            // The rows of one system hold on that system only.
+            let elsewhere = (row.check.is_apple() && os != Os::MacOs)
+                || (row.check.is_linux() && os != Os::Linux)
+                || (row.check.is_windows() && os != Os::Windows);
+            let wanted = if elsewhere {
                 Level::NotApplicable
             } else {
                 Level::Ok

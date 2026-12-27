@@ -6,7 +6,9 @@ use ash::vk;
 
 use super::depth::DepthTargets;
 use super::device::Gpu;
+#[cfg(any(test, feature = "lab"))]
 use super::partial::ImageHistory;
+#[cfg(any(test, feature = "lab"))]
 use super::present_region::PresentSignal;
 use super::select::{
     choose_composite_alpha, choose_extent, choose_format, choose_image_count, choose_image_usage,
@@ -48,22 +50,28 @@ pub(crate) struct Swapchain {
     pub framebuffers: Vec<vk::Framebuffer>,
     pub render_finished: Vec<vk::Semaphore>,
     /// The surface's `supportedUsageFlags` when the swapchain was made, as a number.
+    #[cfg(any(test, feature = "lab"))]
     pub supported_usage: u32,
     /// Whether the images have `TRANSFER_SRC` usage: only when the lab's retention check asked
     /// for it and the surface allows it.
+    #[cfg(any(test, feature = "lab"))]
     pub transfer_src: bool,
     /// The swapchain's images, listed once when it was made: the partial redraw path needs an
     /// image's handle in every frame, and the driver's list allocates on each call.
+    #[cfg(any(test, feature = "lab"))]
     images: Vec<vk::Image>,
     /// The frame each image was last drawn with, for partial redraw. Empty with the path off,
     /// and made again with each swapchain, so a new swapchain starts with every image unknown
     /// (`PartialRedraw::new_swapchain`).
+    #[cfg(any(test, feature = "lab"))]
     pub history: ImageHistory,
     /// The pre-transform the swapchain was made with ([`choose_pre_transform`]). An incremental
     /// present passes a region only under `IDENTITY` (`present_region::select_present_region`).
+    #[cfg(any(test, feature = "lab"))]
     pub pre_transform: vk::SurfaceTransformFlagsKHR,
     /// What this swapchain's acquires and presents returned, which is how a rotation of the
     /// window shows. A new swapchain starts with none, so its first present passes no region.
+    #[cfg(any(test, feature = "lab"))]
     pub present_signal: PresentSignal,
     /// The depth images, views and the depth pass's framebuffers, one for each image; `None`
     /// unless the opaque path is in depth mode ([`Swapchain::add_depth`]). They live and die with
@@ -149,11 +157,17 @@ impl Swapchain {
             views: Vec::new(),
             framebuffers: Vec::new(),
             render_finished: Vec::new(),
+            #[cfg(any(test, feature = "lab"))]
             supported_usage,
+            #[cfg(any(test, feature = "lab"))]
             transfer_src: usage.transfer_src,
+            #[cfg(any(test, feature = "lab"))]
             images: Vec::new(),
+            #[cfg(any(test, feature = "lab"))]
             history: ImageHistory::default(),
+            #[cfg(any(test, feature = "lab"))]
             pre_transform,
+            #[cfg(any(test, feature = "lab"))]
             present_signal: PresentSignal::default(),
             depth: None,
         };
@@ -203,12 +217,14 @@ impl Swapchain {
     }
 
     /// How many images the swapchain has.
+    #[cfg(any(test, feature = "lab"))]
     pub fn image_count(&self) -> u32 {
         u32::try_from(self.framebuffers.len()).unwrap_or(u32::MAX)
     }
 
     /// The handle of image `index`, from the list made with the swapchain: no call to the driver
     /// and no allocation. `None` for an index the swapchain does not have.
+    #[cfg(any(test, feature = "lab"))]
     pub fn image_handle(&self, index: u32) -> Option<vk::Image> {
         self.images.get(index as usize).copied()
     }
@@ -222,6 +238,7 @@ impl Swapchain {
     /// # Safety
     /// `gpu` is the swapchain's device and the swapchain is not destroyed while the image is
     /// used.
+    #[cfg(any(test, feature = "lab"))]
     pub unsafe fn image(&self, gpu: &Gpu, index: u32) -> Result<Option<vk::Image>, vk::Result> {
         // SAFETY: valid swapchain (caller).
         let images = unsafe { gpu.swapchain_fn.get_swapchain_images(self.handle) }?;
@@ -267,7 +284,10 @@ impl Swapchain {
         }
         // Kept as the driver gave them: the list the loop read is the one that is stored, so
         // listing the images costs no allocation the swapchain did not already make.
-        self.images = images;
+        #[cfg(any(test, feature = "lab"))]
+        {
+            self.images = images;
+        }
         Ok(())
     }
 
@@ -330,6 +350,7 @@ impl Swapchain {
         }
         self.handle = vk::SwapchainKHR::null();
         // The images went with the swapchain.
+        #[cfg(any(test, feature = "lab"))]
         self.images.clear();
     }
 }

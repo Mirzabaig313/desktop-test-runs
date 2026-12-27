@@ -44,6 +44,7 @@
 //! tests, with a fake monitor, run on every host.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 
 mod half;
 #[cfg(target_vendor = "apple")]

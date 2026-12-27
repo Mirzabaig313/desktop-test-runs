@@ -1,6 +1,6 @@
-//! The lab start of the two Swift shells, read as text: `--lab` is read in one place in every
-//! build, its value goes to `framebind_host_create_lab` only, and both shells start the lab
-//! timer, which ends when the host has no lab run.
+//! The lab start of the two Swift shells, read as text: every line of it is in the compilation condition
+//! `FRAMEBIND_LAB`, `--lab` is read in one place, its value goes to `framebind_host_create_lab` only,
+//! and both shells start the lab timer, which ends when the host has no lab run.
 
 mod shell_code;
 
@@ -16,7 +16,7 @@ fn the_argument_is_the_value_after_lab() {
     assert!(code.contains("static let name = \"--lab\""), "{code}");
     assert!(code.contains("firstIndex(of: name)"), "{code}");
     assert!(code.contains("Array(arguments[index + 1].utf8)"), "{code}");
-    // A measure needs a release build, so no build leaves the argument out.
+    // A measure needs a release build, so a debug build is not what decides.
     for file in [ARGUMENT, SESSION] {
         assert!(!code_of(file).contains("#if DEBUG"), "{file}");
     }
@@ -38,6 +38,41 @@ fn the_value_goes_to_the_create_export_only() {
     for file in SHELLS {
         assert_eq!(uses(file), 0, "{file}");
     }
+}
+
+/// `code` without the lines between `#if FRAMEBIND_LAB` and its `#endif`: what an app compiles.
+fn without_the_lab(code: &str) -> String {
+    let mut kept = String::new();
+    let mut in_lab = false;
+    for line in code.lines() {
+        match line.trim() {
+            "#if FRAMEBIND_LAB" => in_lab = true,
+            "#endif" if in_lab => in_lab = false,
+            "#else" => assert!(!in_lab, "a lab condition with another half"),
+            _ if in_lab => {}
+            _ => {
+                kept.push_str(line);
+                kept.push('\n');
+            }
+        }
+    }
+    assert!(!in_lab, "a lab condition with no end");
+    kept
+}
+
+#[test]
+fn an_app_compiles_no_lab_code() {
+    let common = ["Common/HostLog.swift", SESSION, ARGUMENT];
+    for file in common.into_iter().chain(SHELLS) {
+        let code = code_of(file);
+        assert!(code.contains("#if FRAMEBIND_LAB"), "{file}");
+        let app = without_the_lab(&code).to_lowercase();
+        // `label` and `available` hold the three letters and are no lab words.
+        let words = app.replace("label", "").replace("availab", "");
+        assert!(!words.contains("lab"), "{file}: {words}");
+    }
+    let session = without_the_lab(&code_of(SESSION));
+    assert!(session.contains("framebind_host_create("), "{session}");
 }
 
 #[test]

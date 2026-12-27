@@ -1,8 +1,12 @@
-# The changes of this fork against accesskit_android 0.9.1
+# The changes of this fork against accesskit_android 0.10.0
 
 The package `framebind-accesskit-android` is a copy of
-[`accesskit_android` 0.9.1](https://crates.io/crates/accesskit_android/0.9.1) (AccessKit commit
-`f3026222559c7f5f46d8f25cb7404de68eb149f0`, `adapters/android`) with the changes below. It has a
+[`accesskit_android` 0.10.0](https://crates.io/crates/accesskit_android/0.10.0) (AccessKit commit
+`6d0a5fef47a2b4a4395b8689eb6db9d35874f7f8`, `adapters/android`) with the changes below. Until
+2026-12-26 it was a copy of 0.9.1. The one change of 0.10.0 is upstream's move to `jni` 0.22
+([`93c9a5d`](https://github.com/AccessKit/accesskit/commit/93c9a5dc7d3c168a296ecafc01e4d00abaad9535));
+it was taken as upstream wrote it, and the JNI calls of our own changes were moved in the same way
+("The move to jni 0.22" below). Notes below that name 0.9.1 hold for 0.10.0 too. It has a
 name and a version of its own, so it is published on crates.io and reaches every app that uses
 `framebind-android`. The library's name stays `accesskit_android`. In the Framebind repository it
 is in `vendor/accesskit_android`, a workspace member, so the workspace's clippy and tests cover it.
@@ -16,8 +20,9 @@ yanked version, and has to find a newer one.
 ## What was copied, and what was left out
 
 - Kept: `src/` and `CHANGELOG.md` (upstream's).
-- Written for the fork: `Cargo.toml` (the dependencies and their versions are upstream's) and
-  `README.md`.
+- Written for the fork: `Cargo.toml` (the dependencies are upstream's, `jni` at the workspace's
+  version, which is upstream's 0.22.4; `accesskit_consumer` at 0.39.2, where 0.10.0 asks for 0.39.3)
+  and `README.md`.
 - Added: `LICENSE-APACHE`, `LICENSE-MIT` and `LICENSE.chromium` from the root of the AccessKit
   repository. The published upstream crate has no licence files, and the sources name these files
   (`node.rs`, `adapter.rs` and `event.rs` are derived from Chromium and Flutter code).
@@ -28,7 +33,7 @@ yanked version, and has to find a newer one.
   not build without `classes.dex` (see the table). Also left out: `examples/`,
   `Cargo.toml.orig`, `Cargo.lock`, `.cargo_vcs_info.json`.
 
-## Changes against 0.9.1
+## Changes against 0.10.0
 
 Upstream code is otherwise untouched and unformatted by us; only the lines below differ, and one
 line under the header of each changed file that says so.
@@ -104,6 +109,32 @@ Not changed, and why:
 - `next_java_id` in `NodeIdMap` (`util.rs`) is an `i32` with no overflow check, out of reach in
   practice. (0.9.1 also never dropped a node's id; this fork does, see the table.)
 
+## The move to jni 0.22
+
+Taken from upstream's 0.10.0, 2026-12-26:
+
+- Every function that calls Java takes `&mut jni::Env` and returns `jni::errors::Result`. A failed call
+  is an `Err` that goes to the caller at once, where 0.9.1 called `unwrap` and panicked. A Java
+  exception is still pending then, so the caller makes no other JNI call before it clears it.
+- `accessibility_manager` keeps its global reference only after every call before it succeeded, so a
+  failure is tried again at the next call.
+
+Ours, moved in the same way:
+
+- `util.rs`: `sdk_int`, `can_mark_data_sensitive` and `mark_data_sensitive` return a `Result`;
+  `sdk_int` keeps the number only once it was read.
+- `node.rs`: `extras` and `set_checked` return a `Result`; the calls for the hint, the error, the state
+  and role descriptions and the collection infos end `populate_node_info` on the first failure.
+- `event.rs`: `QueuedEvents::raise` stops at the first event that fails. The events after it are
+  dropped, as they were when the panic unwound through it.
+
+`framebind-android` clears a pending exception before it returns to Java (`guarded_a11y` in its
+`lib.rs`), gives the framework the entry's empty answer and logs `a11y_error=<entry>`. Local
+references are freed when the native method returns, as before: no call here runs outside one but
+`InjectingAdapter`'s, which Framebind does not use.
+
+None of it has run on a device yet: the tests reach the decisions, not the JNI layer.
+
 ## Upstream status (checked 2026-11-12; the range, mixed and role rows on 2026-12-12)
 
 - 2026-12-12, AccessKit `main` (`d86ab45`), `adapters/android/src`: `Range::from_node` still refuses a
@@ -124,4 +155,4 @@ Not changed, and why:
   on 2026-12-23): a change is proposed in an issue first, and a contributor with a reasonable plan
   is given repository membership. Nothing has been sent yet.
 - 2026-12-23, AccessKit `main` and `accesskit_android` 0.10.0 (2026-12-06): 0.10.0 moves to `jni`
-  0.22 and has none of these changes.
+  0.22 and has none of these changes. The fork is based on it since 2026-12-26.

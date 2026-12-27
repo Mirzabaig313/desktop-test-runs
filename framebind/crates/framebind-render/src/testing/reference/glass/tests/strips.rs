@@ -6,6 +6,7 @@ use crate::color::Rgba;
 use crate::damage::FrameFacts;
 use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
 use crate::geometry::{Rect, Size};
+use crate::picture_plan::PictureStamps;
 use crate::scene::{Glass, Glyph, Line, Quad, Scene, Shadow};
 use crate::test_support::{glass_at, rect};
 use crate::testing::reference::{Image, ReferenceAtlases};
@@ -81,7 +82,11 @@ fn drawn(size: Size, bounds: Rect, bar: bool) -> ([Image; 2], [usize; 2]) {
         atlas_uploaded: false,
     };
     let mut plan = GlassPlan::new();
-    plan.make(&scene, facts, &mut BackdropKeys::new());
+    plan.make(
+        (&scene, &PictureStamps::ALL),
+        facts,
+        &mut BackdropKeys::new(),
+    );
     assert_eq!(plan.layers().len(), 1, "both read the page alone");
     let strips: Vec<u32> = (0..)
         .map_while(|i| Some(plan.strip(0, i)?.place.x))

@@ -11,8 +11,8 @@ use std::cell::{Cell, RefCell};
 
 use framebind_host::boundary::guard_callback;
 use framebind_host::driver::DISPATCH_PANIC_EXIT_CODE;
-use framebind_host::host::Log;
 use framebind_host::host::viewport::Viewport;
+use framebind_host::host::{HostCore, Log};
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::color::Rgba;
 
@@ -22,6 +22,10 @@ use super::sizing::Sizing;
 use super::{
     Answer, CHECK_TIMER_ID, LOOP_FAILED_EXIT_CODE, LOOP_FAILED_LINE, ShowAs, WM_CLOSE, WM_DESTROY,
     WM_ERASEBKGND, WM_TIMER, WM_VSYNC, WindowAsk, WindowClient, WindowEvent,
+};
+use crate::accessibility::{
+    AccessibilityPort, NoAccessibilityPort, WM_ACCESSIBILITY_ACTION, WM_GETOBJECT, WM_SETFOCUS,
+    asks_for_root,
 };
 use crate::background::{AppMove, Background, WM_WTSSESSION_CHANGE};
 use crate::clipboard::service::ClipboardService;
@@ -35,13 +39,15 @@ use crate::manipulation::{
 use crate::messages::cursor::{over_client, system_cursor};
 use crate::messages::pointer::{PointerStep, is_pointer_message};
 use crate::messages::window::{
-    SessionEnd, SizeChange, WM_ACTIVATE, WM_DPICHANGED, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SIZE,
-    WindowRect, dpi_change, input_lost, session_end, size,
+    SessionEnd, SizeChange, WM_ACTIVATE, WM_DPICHANGED, WM_ENDSESSION, WM_KILLFOCUS,
+    WM_QUERYENDSESSION, WM_SIZE, WindowRect, dpi_change, input_lost, session_end, size,
 };
 use crate::settings::{
     EnergySaver, PBT_POWERSETTINGCHANGE, POWER_SETTING_BYTES, WM_SETTINGCHANGE, WM_TEXT_SCALE,
     energy_saver_of,
 };
+use crate::tsf::store::TextStore;
+use crate::tsf::{E_FAIL, NoTextServices, STORE_ENTRY, TextServicesPort, TsfFocus, WM_MOVE, keys};
 use crate::vsync::VsyncNews;
 
 /// The entry name of a panic in the client's close: `panic=window_close`.
@@ -88,6 +94,21 @@ pub(crate) trait WindowCalls: InputReads {
     /// The window's clipboard; with none, nothing is copied, cleared or read.
     fn clipboard(&self) -> &dyn ClipboardPort {
         &NoClipboard
+    }
+
+    /// The window's text services; with none, no key is offered and nothing is told.
+    fn text_services(&self) -> &dyn TextServicesPort {
+        &NoTextServices
+    }
+
+    /// Puts `WM_CLOSE` in the window's queue, which sends nothing: the message that carries out
+    /// a close held inside a call of the text services.
+    fn post_close(&self) {}
+
+    /// The window's accessibility adapter (`crate::accessibility`); with none, every
+    /// `WM_GETOBJECT` goes to Windows.
+    fn accessibility(&self) -> &dyn AccessibilityPort {
+        &NoAccessibilityPort
     }
 
     /// The window's DirectManipulation viewport; with none, a touchpad scrolls as wheel steps.
@@ -198,8 +219,14 @@ pub(crate) struct WindowState<C> {
     /// The energy saver's last notice (`crate::settings::EnergySaver`).
     energy_saver: Cell<EnergySaver>,
     clipboard: ClipboardService,
+    /// Where the text services were last told the focus is (`crate::tsf`).
+    told: Cell<TsfFocus>,
+    /// The window moved on the screen since the text services' work was last taken.
+    moved: Cell<bool>,
     /// The touchpad's manipulation, and whether its pump runs (`crate::manipulation`).
     manipulation: Cell<Manipulation>,
+    /// A client asked for the tree while the client ran: it is handed over once it returned.
+    a11y_owed: Cell<bool>,
     pub(super) calls: C,
     errors: Log,
 }
@@ -223,7 +250,10 @@ impl<C: WindowCalls> WindowState<C> {
             title: Cell::new((None, None)),
             energy_saver: Cell::new(EnergySaver::default()),
             clipboard: ClipboardService::new(calls.clipboard().window()),
+            told: Cell::new(TsfFocus::Nothing),
+            moved: Cell::new(false),
             manipulation: Cell::new(Manipulation::new()),
+            a11y_owed: Cell::new(false),
             calls,
             errors,
         }
@@ -236,6 +266,9 @@ impl<C: WindowCalls> WindowState<C> {
         #[cfg(test)]
         super::seen::note(msg, lparam);
         if let Some(answer) = self.system_message(msg, wparam, lparam) {
+            return answer;
+        }
+        if let Some(answer) = self.accessibility_message(msg, wparam, lparam) {
             return answer;
         }
         if input_lost(msg, wparam) {
@@ -253,7 +286,8 @@ impl<C: WindowCalls> WindowState<C> {
         }
         let told = self.sizing.get().told();
         let now_ns = self.calls.now_ns();
-        let decoded = decode((msg, wparam, lparam), &self.calls, told, now_ns);
+        let decoded = decode((msg, wparam, lparam), &self.calls, told, now_ns)
+            .map(|input| self.offer_key((msg, wparam, lparam), input));
         let answer = decoded.and_then(|input| self.input(input));
         // Windows leaves an app that takes only some pointer messages undefined: all are answered.
         if is_pointer_message(msg) {
@@ -274,6 +308,12 @@ impl<C: WindowCalls> WindowState<C> {
             WM_QUERYENDSESSION | WM_ENDSESSION => return self.session_message(msg, wparam),
             // Somebody else destroys the window, or the close path below does.
             WM_DESTROY => self.close_path(None, false),
+            // Windows has its own steps for a move: the text services hear of it.
+            WM_MOVE => {
+                self.moved.set(true);
+                self.serve_text();
+                return None;
+            }
             _ => return None,
         }
         Some(0)
@@ -341,6 +381,8 @@ impl<C: WindowCalls> WindowState<C> {
         self.carry_out(answer.answer);
         // A shortcut (Ctrl+C, Ctrl+V) is served in the same message turn.
         self.serve_clipboard();
+        self.serve_text();
+        self.serve_accessibility();
         self.run_held();
         answer.taken.then_some(0)
     }
@@ -359,6 +401,8 @@ impl<C: WindowCalls> WindowState<C> {
             };
             self.carry_out(answer);
             self.serve_clipboard();
+            self.serve_text();
+            self.serve_accessibility();
         }
     }
 
@@ -461,11 +505,7 @@ impl<C: WindowCalls> WindowState<C> {
 
     fn carry_out(&self, answer: Answer) {
         self.update_title();
-        if answer.next == NextWake::Vsync {
-            self.calls.ask_tick();
-        }
-        let timer = TimerSetting::of(answer.next);
-        if timer != TimerSetting::Keep && !self.calls.set_timer(timer) {
+        if !self.arrange(answer.next) {
             self.fail();
             return;
         }
@@ -475,6 +515,16 @@ impl<C: WindowCalls> WindowState<C> {
             WindowAsk::Close => self.close(),
             WindowAsk::CheckIn { delay_ms } => self.check_in(delay_ms),
         }
+    }
+
+    /// Arranges what wakes the client next: a tick asked for, the deadline timer set. False when
+    /// Windows refused the timer.
+    fn arrange(&self, next: NextWake) -> bool {
+        if next == NextWake::Vsync {
+            self.calls.ask_tick();
+        }
+        let timer = TimerSetting::of(next);
+        timer == TimerSetting::Keep || self.calls.set_timer(timer)
     }
 
     /// Paints the background the client asks for, and answers that it is painted; with none,
@@ -670,6 +720,127 @@ impl<C: WindowCalls> WindowState<C> {
         self.carry_out(answer);
     }
 
+    /// One method of the text store (`crate::tsf::methods`): `body` runs on the app's core and
+    /// the store's bookkeeping and answers its result and whether a frame is wanted; then what
+    /// wakes the app next is arranged. `None` with no app, and while the client runs: a call of
+    /// the text services that reaches the store from inside the client, which the order of
+    /// calls of `crate::tsf` rules out. Anything else the client asks waits for its next event:
+    /// the method runs inside a call of the text services. A refused timer closes the window
+    /// once that call returned.
+    pub(crate) fn text_store<R>(
+        &self,
+        body: impl FnOnce(&mut HostCore, &mut TextStore) -> (R, bool),
+    ) -> Option<R> {
+        let mut body = Some(body);
+        let mut result = None;
+        let answer = {
+            let mut client = self.client.try_borrow_mut().ok()?;
+            let client = client.as_mut()?;
+            let mut call = |core: &mut HostCore, store: &mut TextStore| match body.take() {
+                Some(body) => {
+                    let (value, wanted) = body(core, store);
+                    result = Some(value);
+                    wanted
+                }
+                None => false,
+            };
+            let answer = client.text_store(&mut call, self.calls.now_ns());
+            self.after_client(&**client);
+            answer
+        };
+        if let Some(answer) = answer
+            && !self.arrange(answer.next)
+        {
+            (self.errors)(LOOP_FAILED_LINE);
+            self.close_later(LOOP_FAILED_EXIT_CODE);
+        }
+        result
+    }
+
+    /// Runs `body`, the work of one method of the text store, inside the boundary guard
+    /// (desktop spec §14.9): a panic logs `panic=tsf_store` and answers `E_FAIL`, and the window
+    /// closes with [`DISPATCH_PANIC_EXIT_CODE`], since the app's state is not trusted after it,
+    /// at its next message: the method runs inside a call of the text services, which the window
+    /// does not pull from under them.
+    pub(crate) fn store_method(&self, body: impl FnOnce() -> i32) -> i32 {
+        guard_callback(&*self.errors, STORE_ENTRY, None, || Some(body())).unwrap_or_else(|| {
+            self.close_later(DISPATCH_PANIC_EXIT_CODE);
+            E_FAIL
+        })
+    }
+
+    /// Holds a close with `code` and posts `WM_CLOSE`, whose turn carries it out.
+    fn close_later(&self, code: i32) {
+        let mut held = self.held.get();
+        held.hold_close(HeldClose {
+            code: Some(code),
+            destroy: true,
+        });
+        self.held.set(held);
+        self.calls.post_close();
+    }
+
+    /// A key message the text services may eat first (`crate::tsf::keys`), offered with the
+    /// client free; one they ate reaches the client as eaten. A method of the store can have
+    /// moved the app's focus since the last turn (into a secret field, say), so the framework
+    /// hears of the work owed first, and the key is offered only while both the app's focus and
+    /// the one the framework was told are a field the store serves. A key that comes while the
+    /// client runs is not offered: the store could not answer.
+    fn offer_key(
+        &self,
+        (msg, wparam, lparam): (u32, usize, isize),
+        input: InputMessage,
+    ) -> InputMessage {
+        let InputMessage::Key { message, .. } = input else {
+            return input;
+        };
+        self.serve_text();
+        let live = match self.client.try_borrow() {
+            Ok(client) => client.as_ref().map(|client| client.text_focus()),
+            Err(_) => None,
+        };
+        let focus = live.filter(|live| live.is_field() && self.told.get().is_field());
+        let Some(press) = focus.and_then(|focus| keys::offered(msg, wparam, focus)) else {
+            return input;
+        };
+        if self.calls.text_services().key(press, wparam, lparam) {
+            InputMessage::Eaten(message)
+        } else {
+            input
+        }
+    }
+
+    /// Carries out the text services' work the client's calls left (`crate::tsf::TextWork`),
+    /// with the client free: the focus first, then the end of a composition, then the app's
+    /// changes. Nothing while the client runs, and nothing with no work. No heap operation of
+    /// its own.
+    fn serve_text(&self) {
+        let work = match self.client.try_borrow_mut() {
+            Ok(mut client) => match client.as_mut() {
+                Some(client) => client.take_text_work(self.moved.take()),
+                None => return,
+            },
+            Err(_) => return,
+        };
+        if work.is_empty() {
+            return;
+        }
+        let port = self.calls.text_services();
+        // Told only once the framework took it: a refused move keeps no key offered to a field
+        // the framework does not have.
+        if let Some(change) = work.focus
+            && port.set_focus(change.focus, change.fresh)
+        {
+            self.told.set(change.focus);
+        }
+        if work.end_compositions {
+            port.end_compositions();
+        }
+        if let Some(notices) = work.notices {
+            port.notify(notices);
+        }
+    }
+
     /// Windows asks whether a pointer's contact is the window's to manipulate: a touchpad's goes
     /// to the viewport, put at the content's centre first unless a manipulation runs, and the pump
     /// starts. Any other, and one the viewport refuses, is Windows' (`None`).
@@ -729,6 +900,98 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
+    /// Accessibility's messages (`crate::accessibility`): the procedure's answer, or `None` for
+    /// another message. The focus messages go on to the rest.
+    fn accessibility_message(
+        &self,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+    ) -> Option<Option<isize>> {
+        match msg {
+            WM_GETOBJECT => Some(self.root_object(wparam, lparam)),
+            WM_ACCESSIBILITY_ACTION => {
+                self.run_actions();
+                Some(Some(0))
+            }
+            WM_SETFOCUS | WM_KILLFOCUS => {
+                self.calls.accessibility().focus(msg == WM_SETFOCUS);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// `WM_GETOBJECT`: UI Automation's root is the adapter's, made active with the client's tree
+    /// on the first ask; any other object id is Windows'. A client that runs cannot be asked: the
+    /// adapter stands in a placeholder root, and the tree follows once the client returned.
+    fn root_object(&self, wparam: usize, lparam: isize) -> Option<isize> {
+        if !asks_for_root(lparam) {
+            return None;
+        }
+        let mut initial = || {
+            let tree = match self.client.try_borrow_mut() {
+                Ok(mut client) => client.as_mut().and_then(|c| c.accessibility_activate()),
+                Err(_) => None,
+            };
+            self.a11y_owed.set(tree.is_none());
+            tree
+        };
+        self.calls
+            .accessibility()
+            .root_object(wparam, lparam, &mut initial)
+    }
+
+    /// Hands the adapter what the client's calls left (`crate::accessibility::WindowsSync`),
+    /// with the client free: a fresh adapter first, then the tree, whose events can send the
+    /// window `WM_GETOBJECT`. Nothing while the client runs.
+    fn serve_accessibility(&self) {
+        let owed = self.a11y_owed.take();
+        let work = match self.client.try_borrow_mut() {
+            Ok(mut client) => match client.as_mut() {
+                Some(client) => {
+                    let mut work = client.take_accessibility();
+                    if owed {
+                        work.tree = client.accessibility_activate().or(work.tree);
+                    }
+                    work
+                }
+                None => return,
+            },
+            Err(_) => {
+                self.a11y_owed.set(owed);
+                return;
+            }
+        };
+        let port = self.calls.accessibility();
+        if work.fresh {
+            port.fresh();
+        }
+        if let Some(tree) = work.tree {
+            port.update(tree);
+        }
+    }
+
+    /// The actions the adapter queued, each told to the client and its answer carried out.
+    fn run_actions(&self) {
+        for request in self.calls.accessibility().take_actions() {
+            let answer = {
+                let Ok(mut client) = self.client.try_borrow_mut() else {
+                    return;
+                };
+                let Some(client) = client.as_mut() else {
+                    return;
+                };
+                let answer = client.accessibility_action(request, self.calls.now_ns());
+                self.after_client(&**client);
+                answer
+            };
+            self.carry_out(answer);
+            self.serve_accessibility();
+        }
+        self.run_held();
+    }
+
     /// [`WindowState::close`], with `code` in place of the client's.
     fn close_with(&self, code: Option<i32>) {
         self.close_path(code, true);
@@ -738,6 +1001,9 @@ impl<C: WindowCalls> WindowState<C> {
     /// `destroy` says so.
     fn close_path(&self, code: Option<i32>, destroy: bool) {
         if self.close_client(HeldClose { code, destroy }) {
+            self.calls.text_services().end();
+            // UI Automation's providers hold the adapter's tree, not the window: it goes first.
+            self.calls.accessibility().end();
             self.clipboard.exiting(self.calls.clipboard());
             if destroy {
                 self.calls.destroy();

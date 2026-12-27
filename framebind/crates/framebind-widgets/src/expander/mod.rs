@@ -37,6 +37,7 @@ const TITLE_WEIGHT: u16 = 500;
 type BodyBuilder = Box<dyn FnOnce(&mut BuildCx, Signal<bool>) -> ElementId>;
 
 /// An expander: see [`expander`].
+#[must_use]
 pub struct Expander {
     title: Rc<dyn Fn() -> String>,
     body: BodyBuilder,
@@ -63,7 +64,7 @@ pub fn expander<V: View + 'static>(
     body: impl Fn() -> V + 'static,
 ) -> Expander {
     Expander {
-        title: title.into().reader(),
+        title: title.into().into_reader(),
         body: Box::new(move |cx, open| show_when(move || open.get(), body).build(cx)),
         expanded: None,
     }
@@ -131,7 +132,7 @@ fn build_row(
 /// Right opens a closed expander and Left closes an open one, with no modifier held. Any other
 /// key, and an arrow toward the state it is in, goes on.
 fn arrow_key(event: KeyEvent, open: Signal<bool>) -> bool {
-    if event.mods != Modifiers::default() {
+    if event.modifiers != Modifiers::default() {
         return false;
     }
     let want = match event.key {

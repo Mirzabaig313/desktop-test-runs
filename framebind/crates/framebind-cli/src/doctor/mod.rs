@@ -1,5 +1,5 @@
-//! `framebind doctor`: checks the machine and, inside an app's folder, the app, as the spec's
-//! table of checks lists them, and prints one line per check (`ok`, `warn`, `fail` or `n/a`,
+//! `framebind doctor`: checks the machine and, inside an app's folder, the app,
+//! and prints one line per check (`ok`, `warn`, `fail` or `n/a`,
 //! with what it found) and the fix for this OS under each `fail` and under a `warn` that has one.
 //! Exit 0 when no check fails, 2 otherwise. `--fix` then offers the commands that install what a
 //! failed row found missing (`fix`).
@@ -8,11 +8,16 @@
 //! applicable on this OS". The signing identity row prints counts by kind and never a name, a
 //! hash or a team id.
 //!
-//! Inside an app, `app.platforms` of its manifest (no key: an Android app) decides which rows
+//! The Linux rows (`linux`) hold on Linux in the same way: they fail only for what a build needs
+//! and warn for what only running the app needs. The Windows rows (`windows`) hold on Windows, by
+//! the same rule.
+//!
+//! Inside an app, the platforms its files name decide which rows
 //! apply. An app that builds for neither `ios` nor `mac` reads the Apple rows as `n/a` ("not
 //! applicable: the app's platforms do not include ios or mac"), runs none of their tools, and
 //! `--fix` adds no Apple target; an app that has no `android` reads the Android rows and the
-//! app's Gradle rows so. An app that builds for only one of `ios` and `mac` has the Apple
+//! app's Gradle rows so; an app that has no `linux` reads the Linux rows so,
+//! and one that has no `windows` the Windows rows. An app that builds for only one of `ios` and `mac` has the Apple
 //! targets of that one checked and installed; the other Apple rows (Xcode, its tools and SDKs,
 //! the identities, the simulator runtimes) run for any Apple app. The registry rows do not
 //! depend on the platforms. Outside an app, and in an app whose manifest cannot be read, every
@@ -29,6 +34,8 @@ mod apple;
 mod checks;
 mod fix;
 mod hints;
+mod linux;
+mod windows;
 
 #[cfg(test)]
 mod tests;
@@ -47,7 +54,8 @@ enum Level {
     /// needs a part another row reports missing.
     Warn,
     Fail,
-    /// The check holds on another OS only (the Apple rows off a Mac), or for a platform the app
+    /// The check holds on another OS only (the Apple rows off a Mac, the Linux rows off Linux,
+    /// the Windows rows off Windows), or for a platform the app
     /// does not build for (the Apple rows of an Android app); it never fails the run.
     NotApplicable,
 }
@@ -94,6 +102,25 @@ enum Check {
     AppleTargets,
     SigningIdentities,
     SimulatorRuntimes,
+    DesktopSettings,
+    CLibrary,
+    CLinker,
+    WaylandSession,
+    Compositor,
+    RuntimeLibraries,
+    VulkanDriver,
+    Fonts,
+    LoaderVariables,
+    WindowsVersion,
+    MsvcTarget,
+    CppBuildTools,
+    WindowsSdk,
+    Direct3D11,
+    VulkanRuntime,
+    VulkanDrivers,
+    VulkanVariables,
+    LongPaths,
+    ArchiveTool,
 }
 
 impl Check {
@@ -126,6 +153,25 @@ impl Check {
             Self::AppleTargets => "Apple targets",
             Self::SigningIdentities => "signing identities",
             Self::SimulatorRuntimes => "simulator runtimes",
+            Self::DesktopSettings => "desktop settings",
+            Self::CLibrary => "C library",
+            Self::CLinker => "C linker",
+            Self::WaylandSession => "Wayland session",
+            Self::Compositor => "compositor",
+            Self::RuntimeLibraries => "runtime libraries",
+            Self::VulkanDriver => "Vulkan driver",
+            Self::Fonts => "fonts",
+            Self::LoaderVariables => "loader variables",
+            Self::WindowsVersion => "Windows version",
+            Self::MsvcTarget => "MSVC target",
+            Self::CppBuildTools => "C++ build tools",
+            Self::WindowsSdk => "Windows SDK",
+            Self::Direct3D11 => "Direct3D 11",
+            Self::VulkanRuntime => "Vulkan runtime",
+            Self::VulkanDrivers => "Vulkan drivers",
+            Self::VulkanVariables => "Vulkan variables",
+            Self::LongPaths => "long paths",
+            Self::ArchiveTool => "archive tool",
         }
     }
 
@@ -141,6 +187,40 @@ impl Check {
                 | Self::AppleTargets
                 | Self::SigningIdentities
                 | Self::SimulatorRuntimes
+        )
+    }
+
+    /// Whether this is one of the Linux rows, which hold on Linux only.
+    #[cfg(test)]
+    const fn is_linux(self) -> bool {
+        matches!(
+            self,
+            Self::CLibrary
+                | Self::CLinker
+                | Self::WaylandSession
+                | Self::Compositor
+                | Self::RuntimeLibraries
+                | Self::VulkanDriver
+                | Self::Fonts
+                | Self::LoaderVariables
+        )
+    }
+
+    /// Whether this is one of the Windows rows, which hold on Windows only.
+    #[cfg(test)]
+    const fn is_windows(self) -> bool {
+        matches!(
+            self,
+            Self::WindowsVersion
+                | Self::MsvcTarget
+                | Self::CppBuildTools
+                | Self::WindowsSdk
+                | Self::Direct3D11
+                | Self::VulkanRuntime
+                | Self::VulkanDrivers
+                | Self::VulkanVariables
+                | Self::LongPaths
+                | Self::ArchiveTool
         )
     }
 }
@@ -196,7 +276,7 @@ impl Row {
         }
     }
 
-    /// A row of a check for a platform the app does not build for, as `app.platforms` says.
+    /// A row of a check for a platform the app does not build for, as its files say.
     fn not_in_platforms(check: Check, platforms: &str) -> Self {
         Self {
             level: Level::NotApplicable,

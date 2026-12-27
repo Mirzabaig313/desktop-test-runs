@@ -9,15 +9,15 @@ by `scripts/gen-icons.ts`), unchanged from Lucide's repository.
 - Fetched 2026-11-14 as raw files at that commit
   (`https://raw.githubusercontent.com/lucide-icons/lucide/<commit>/icons/<name>.svg`), with the
   repository's `LICENSE`.
-- Licence: ISC, in `LICENSE` here (Lucide's own file, copied unchanged). The icons Lucide took
-  from Feather are under Feather's MIT licence, whose text the same file carries; of the ones
-  here, those are `arrow-left`, `check`, `chevron-down`, `chevron-left`, `chevron-right`,
+- Licence: ISC, in `LICENSE` here (Lucide's own file, copied unchanged). The same file lists the
+  icons Lucide derived from Feather and carries Feather's MIT licence for them. Of the ones here,
+  that list names `arrow-left`, `check`, `chevron-down`, `chevron-left`, `chevron-right`,
   `chevron-up`, `download`, `info`, `link`, `lock`, `log-out`, `minus`, `moon`, `plus`, `search`,
-  `upload` and `x`, and under Lucide's newer names `trash` (Feather's `trash` and `trash-2`),
-  `ellipsis` and `ellipsis-vertical` (`more-horizontal`, `more-vertical`),
-  `circle-exclamation-point` (`alert-circle`) and `triangle-exclamation-point`
-  (`alert-triangle`). Both licences ask that the notice ship with the icons: keep `LICENSE`
-  beside them.
+  `trash`, `type`, `upload` and `x`. It names five more under an older name, which the icon's own
+  `icons/<name>.json` at the commit above lists as an alias: `ellipsis` (`more-horizontal`),
+  `ellipsis-vertical` (`more-vertical`), `circle-exclamation-point` (`alert-circle`),
+  `triangle-exclamation-point` (`alert-triangle`) and `panel-left` (`sidebar`). Both licences ask
+  that the notice ship with the icons: keep `LICENSE` beside them.
 
 ## The set
 
@@ -41,14 +41,13 @@ Twelve more on 2026-12-09 for the gallery redesign's mock-ups (plan
 from the same commit, each under its own 1.73.0 name (none was renamed): `house`, `layout-grid`,
 `text-cursor-input`, `flask-conical`, `list`, `hand`, `audio-waveform`, `type`, `plug`,
 `sliders-horizontal`, `layers` and `panel-left` (the last approved on 2026-12-08 for the sidebar
-toggle). That makes fifty-two. The SVG files are unchanged. Which of these twelve Lucide took from Feather
-(`layers`, `list`, `type` and `sliders-horizontal` may be) is not checked here; `LICENSE` carries both
-licences, so the notice ships either way.
+toggle). That makes fifty-two. The SVG files are unchanged. Of these twelve, the list in `LICENSE` names `type` and
+`panel-left` (above).
 
 One more on 2026-12-19 for the gallery's Images page (images plan, task E5-20):
-`image`, fetched from the same commit, unchanged. Its contributors list Feather's author first, so it
-is one of the icons Lucide took from Feather (Feather's `image`), under Feather's MIT licence, which
-`LICENSE` carries. That makes fifty-three.
+`image`, fetched from the same commit, unchanged. The list in `LICENSE` does not name `image`. Its
+`icons/image.json` names Feather's author first among its contributors, which alone does not put it
+under Feather's licence. That makes fifty-three.
 
 ## Adding an icon
 

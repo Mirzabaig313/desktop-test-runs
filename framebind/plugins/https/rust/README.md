@@ -44,8 +44,8 @@ channel and wire. Where no half is registered, `Https::send` returns `HttpsError
 A platform half written in Rust uses the module `platform`, which an app does not call:
 `decode_request` reads a request off the channel strictly, `WireRequest::check` repeats every
 check `Https::send` makes against the half's own `AllowedHosts` and the framework's caps,
-`WireRequest::url` gives the URL to send once the check passed, `ReplyWriter` writes the reply
-in one buffer and refuses a status, a kept value or a body the wire does not allow, and
+`WireRequest::url` gives the URL to send once the check passed, `ReplyWriter` hands the reply
+on in one buffer and refuses a status, a kept value or a body the wire does not allow, and
 `ErrorCode` names the codes 1 to 7 with their fixed messages. The half treats every request as
 hostile, since any crate of an app can write to the channel: a request that does not decode or
 fails the check is answered `ErrorCode::Refused` before any connection.

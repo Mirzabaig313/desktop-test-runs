@@ -5,7 +5,7 @@
 //! layer whose backdrop is the last frame's has no step.
 //!
 //! **A command buffer of its own.** The steps are recorded into a buffer the frame submits before its own, in
-//! one call, with the atlas uploads that the backdrops sample. The frame's own buffer waits for the
+//! one call, with the atlas uploads and the picture steps that the backdrops sample. The frame's own buffer waits for the
 //! swapchain's image at the colour attachment stage; the glass, which writes other images, does not, so the
 //! GPU can start it early, and its time (below) holds no wait for the display. A frame with no step records
 //! and submits one buffer, as it always did.
@@ -17,10 +17,11 @@
 //! it, when no frame has used it for [`TARGET_IDLE`](crate::draw_plan::glass::TARGET_IDLE), at a purge, and
 //! when the backend is dropped. It is freed only once every frame that read it has finished.
 //!
-//! **A surface that turns to its fallback** ([`Glass::fallback_only`](crate::scene::Glass::fallback_only),
-//! which the paint walk sets over a secret) leaves nothing of what it showed: in the frame where one may
-//! have turned (`draw_plan/glass/marked/mod.rs` compares the frames' surfaces), every image is let go and
-//! made again for what is still glass.
+//! **A surface that turns to its fallback** (over a secret, marked by the paint walk with
+//! [`Glass::fallback_only`](crate::scene::Glass::fallback_only), or over a secret picture, found by the glass
+//! plan) leaves nothing of what it showed: in the frame where one may have turned
+//! (`draw_plan/glass/marked/mod.rs` compares the frames' surfaces), every image is let go and made
+//! again for what is still glass.
 //!
 //! **Partial redraw.** The steps do not depend on what the frame redraws: a kept target always holds the
 //! whole backdrop of its key, and a frame that changes nothing under a surface has no step. What the frame
@@ -57,6 +58,7 @@ use crate::geometry::Size;
 use crate::glass::GlassTime;
 use crate::glass::session::GlassSession;
 use crate::pack::Packed;
+use crate::picture_plan::PictureStamps;
 use crate::scene::Scene;
 use crate::warnings::WarningLog;
 
@@ -189,7 +191,8 @@ impl GlassPass {
         }
     }
 
-    /// Plans `scene`'s glass for a frame of `facts` drawn at `now`, notes the plan's warnings, and makes what
+    /// Plans `scene`'s glass for a frame of `facts` drawn at `now`, whose picture slots hold what `pictures` says
+    /// once its picture steps are recorded, notes the plan's warnings, and makes what
     /// the frame lacks: the pipelines, the target of each layer that is blurred, and the page. With `solid` (a
     /// lab check that draws the scene before the backdrops are) the frame draws every surface as its fallback.
     /// The frame then ends with [`GlassPass::frame_drawn`] or [`GlassPass::frame_failed`].
@@ -199,7 +202,7 @@ impl GlassPass {
     pub(super) unsafe fn begin(
         &mut self,
         (gpu, pool, main): (&Gpu, vk::CommandPool, MainPass),
-        (scene, facts): (&Scene, FrameFacts),
+        (scene, facts, pictures): (&Scene, FrameFacts, impl FnOnce() -> PictureStamps),
         (now, solid): (Instant, bool),
         warnings: &mut WarningLog,
     ) {
@@ -215,14 +218,19 @@ impl GlassPass {
         if !self.running {
             return;
         }
-        let surfaces = MarkedSurfaces::of(scene, facts.surface);
+        let plan = self.plan.get_or_insert_with(|| Box::new(GlassPlan::new()));
+        let pictures = pictures();
+        plan.make((scene, &pictures), facts, &mut self.keys);
+        plan.note_warnings(warnings);
+        let surfaces = MarkedSurfaces::of(scene, plan);
         if surfaces.turned_since(self.surfaces) {
             self.retire_all();
+            // The plan goes by the keys that went with the images.
+            if let Some(plan) = self.plan.as_mut() {
+                plan.make((scene, &pictures), facts, &mut self.keys);
+            }
         }
         self.surfaces = surfaces;
-        let plan = self.plan.get_or_insert_with(|| Box::new(GlassPlan::new()));
-        plan.make(scene, facts, &mut self.keys);
-        plan.note_warnings(warnings);
         // SAFETY: the caller's duties.
         if unsafe { self.prepare(gpu, pool, main, now) }.is_err() {
             warnings.note(WARN_GLASS_PASS_FAILED);
@@ -348,14 +356,14 @@ impl GlassPass {
     ///
     /// # Safety
     /// `cmd` is recording outside a render pass, for a frame of slot `slot`, whose fence was waited on. The
-    /// ring holds the frame's instances where [`GlassPass::note_packed`] said, and each atlas `source` names
-    /// is in `SHADER_READ_ONLY_OPTIMAL` when `cmd` gets here.
+    /// ring holds the frame's instances where [`GlassPass::note_packed`] said, and each atlas and each picture
+    /// slot's texture that `source` names is in `SHADER_READ_ONLY_OPTIMAL` when `cmd` gets here.
     pub(super) unsafe fn record(
         &mut self,
         gpu: &Gpu,
         slot: usize,
         cmd: vk::CommandBuffer,
-        source: &BackdropSource,
+        source: &BackdropSource<'_>,
     ) -> Result<(), RenderError> {
         let draws = self.commands(slot).is_some();
         let d = &gpu.device;
@@ -427,7 +435,7 @@ impl GlassPass {
 
     /// Frees what the last frame of slot `slot` let go, and counts the GPU time of its glass work against the
     /// budget. The time that passes it turns the pass off before the next frame is planned: that frame draws
-    /// every surface as its fallback, and zeroes and lets go every image.
+    /// every surface as its fallback, and zeroes and lets go every image. Gives the time, for the lab.
     ///
     /// # Safety
     /// `d` is the pass's device, and slot `slot`'s fence was waited on.
@@ -436,13 +444,14 @@ impl GlassPass {
         d: &ash::Device,
         slot: usize,
         warnings: &mut WarningLog,
-    ) {
+    ) -> Option<u64> {
         // SAFETY: the caller's duty: the slot's last submission has finished.
         let time = unsafe {
             self.kept.settle(d, slot);
             self.read_time(d, slot)
         };
         self.note_time(time, warnings);
+        time.map(|time| time.gpu_ns)
     }
 
     /// The time of the glass work of slot `slot`'s last frame. Each is given once; `None` for a frame that
@@ -491,6 +500,13 @@ impl GlassPass {
             set: target.composite_set(),
             size: target.size(),
         })
+    }
+
+    /// The layout of the pipelines that draw the surfaces, one for every layer; `None` before the first frame
+    /// that draws glass.
+    pub(super) fn surface_layout(&self) -> Option<vk::PipelineLayout> {
+        let made = self.made.as_ref()?;
+        Some(made.pipelines.surface_layout())
     }
 
     /// Zeroes every image on the GPU with `cmd`, waits for it, and frees them all. On an error they stay, since

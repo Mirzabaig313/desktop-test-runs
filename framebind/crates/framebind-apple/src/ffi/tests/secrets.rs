@@ -150,7 +150,7 @@ fn secret_answers(text: &str) -> (Vec<[f32; 4]>, Vec<i64>, i64) {
 
 #[test]
 fn secret_geometry_ignores_the_text() {
-    // Narrow and wide glyphs, of one length and of two lengths (design 5.11).
+    // Narrow and wide glyphs, of one length and of two lengths.
     let texts = ["iiii", "WWWW", "ii", "WWWWWWWWWWWW"];
     let answers: Vec<_> = texts.iter().map(|text| secret_answers(text)).collect();
     let first = answers[0].0[0];

@@ -113,6 +113,7 @@ pub(crate) fn find_memory_type(type_bits: u32, props: &[u32], want: u32) -> Opti
 /// uncached memory, so the first choice is `HOST_VISIBLE | HOST_CACHED` (with `HOST_COHERENT` if
 /// a type has it); the fallback is `HOST_VISIBLE | HOST_COHERENT`. A cached type that is not
 /// coherent needs an invalidate before the read and a flush after the host writes it.
+#[cfg(any(test, feature = "lab"))]
 pub(crate) fn pick_readback_memory(type_bits: u32, props: &[u32]) -> Option<(u32, bool)> {
     let visible = vk::MemoryPropertyFlags::HOST_VISIBLE.as_raw();
     let cached = vk::MemoryPropertyFlags::HOST_CACHED.as_raw();

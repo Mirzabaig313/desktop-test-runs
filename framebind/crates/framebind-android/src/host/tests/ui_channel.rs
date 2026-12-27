@@ -1,4 +1,4 @@
-//! Values sent through `ui_channel` on the real host (milestone 2.5 part C, task 5b): the
+//! Values sent through `ui_channel` on the real host: the
 //! host's wake hook owes the plugin queue a wake, which Kotlin's pump turns into a delivery.
 //! No Kotlin here: the queue's `wait` stands in for the pump, and `Host::deliver_plugin` for
 //! the delivery the pump posts to the main thread.
@@ -115,7 +115,7 @@ fn value_sent_during_build_wakes_queue_at_start() {
     assert_eq!(seen.get(), 3);
 }
 
-/// Spec §6.4: without a surface no frame delivers, and the delivery Kotlin posts does.
+/// Without a surface no frame delivers, and the delivery Kotlin posts does.
 #[test]
 fn values_are_delivered_without_a_surface() {
     let (config, made, seen) = channel_app(false, None);
@@ -139,7 +139,7 @@ fn a_live_channel_at_rest_wants_no_frame_and_no_deadline() {
     assert_eq!(host.core.progress.submitted(), submitted, "nothing drawn");
 }
 
-/// Roadmap R-CORE-2: a value sent at rest wants one frame, now; that frame runs it and draws
+/// A value sent at rest wants one frame, now; that frame runs it and draws
 /// the changed text, and then nothing more is wanted.
 #[test]
 fn a_value_at_rest_wants_one_frame_then_none() {

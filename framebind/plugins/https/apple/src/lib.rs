@@ -66,6 +66,7 @@
 //! every host.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 
 #[cfg_attr(
     not(any(test, target_vendor = "apple")),

@@ -173,6 +173,7 @@ fn host() -> Option<Rc<Host>> {
 /// snackbar shows, and the bar keeps what it gave: a snackbar is shown once and gone, so
 /// unlike the text of a widget that stays on screen it does not follow the signals the
 /// closure reads.
+#[must_use = "a snackbar is seen only once `show` is called"]
 pub struct Snackbar {
     message: TextValue,
     action: Option<(TextValue, Box<dyn FnOnce()>)>,
@@ -181,6 +182,18 @@ pub struct Snackbar {
 /// A snackbar saying `message`; [`show`](Snackbar::show) it. A closure is read once, when it
 /// shows (the announcement reads the same text), and is not followed while the bar is up; a
 /// snackbar that is never shown never reads it.
+///
+/// ```
+/// use framebind_core::View;
+/// use framebind_widgets::{button, snackbar, snackbar_host};
+///
+/// fn app() -> impl View {
+///     snackbar_host(button("Archive").on_tap(|| {
+///         snackbar("Archived").button("Undo", || { /* put it back */ }).show();
+///     }))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn snackbar(message: impl Into<TextValue>) -> Snackbar {
     Snackbar {
         message: message.into(),
@@ -223,6 +236,7 @@ pub fn show_snackbar(message: impl Into<TextValue>) {
 }
 
 /// A snackbar host: see [`snackbar_host`].
+#[must_use]
 pub struct SnackbarHost {
     content: Box<dyn View>,
 }

@@ -769,3 +769,96 @@ fn a_configure_lets_go_of_a_stale_edge_cursor() {
     let after = decorations.edge_cursor(driver);
     assert_eq!(after.map(|change| change.shape), Some(SHAPE_DEFAULT));
 }
+
+// ---- the app's window requests and the window's state ---------------------------------------
+
+#[test]
+fn a_request_is_drained_while_the_press_is_held() {
+    let mut decorations = pressed(21);
+    assert_eq!(
+        decorations.call_for_request(WindowRequest::Move, Some(21)),
+        Some(ToplevelCall::Move { serial: 21 })
+    );
+    assert_eq!(
+        decorations.call_for_request(
+            WindowRequest::Resize {
+                edge: CoreEdge::BottomRight
+            },
+            Some(21)
+        ),
+        Some(ToplevelCall::Resize {
+            serial: 21,
+            edge: ResizeEdge::BottomRight
+        })
+    );
+    decorations.seat_event(SeatSerial::Release { button: BTN_LEFT });
+    assert_eq!(
+        decorations.call_for_request(WindowRequest::Move, Some(21)),
+        None,
+        "the seat's last press is no held press"
+    );
+}
+
+#[test]
+fn a_window_menu_after_the_release_takes_the_last_press() {
+    let decorations = own_frame_with(&[]);
+    assert_eq!(
+        decorations.call_for_request(
+            WindowRequest::ShowWindowMenu {
+                x_dp: 4.0,
+                y_dp: 9.6
+            },
+            Some(33)
+        ),
+        Some(ToplevelCall::WindowMenu {
+            serial: 33,
+            x: 4,
+            y: 10
+        })
+    );
+    assert_eq!(
+        decorations.call_for_request(
+            WindowRequest::ShowWindowMenu {
+                x_dp: 4.0,
+                y_dp: 9.6
+            },
+            None
+        ),
+        None
+    );
+}
+
+#[test]
+fn requests_without_a_press_map_to_the_toplevel() {
+    let decorations = own_frame_with(&[STATE_MAXIMIZED]);
+    let call = |request| decorations.call_for_request(request, None);
+    assert_eq!(
+        call(WindowRequest::Minimize),
+        Some(ToplevelCall::SetMinimized)
+    );
+    assert_eq!(
+        call(WindowRequest::ToggleMaximize),
+        Some(ToplevelCall::UnsetMaximized)
+    );
+    assert_eq!(call(WindowRequest::Close), Some(ToplevelCall::Close));
+}
+
+#[test]
+fn the_window_frame_follows_the_states_and_capabilities() {
+    let mut decorations = Decorations::new(false);
+    decorations.states_configured(&states(&[STATE_MAXIMIZED, STATE_TILED_LEFT]));
+    // `window_menu` and `minimize`, no `maximize`.
+    decorations.capabilities_sent(&states(&[1, 4]));
+    decorations.apply();
+    let layout = ButtonLayout::parse("close:minimize");
+    let frame = decorations.window_frame(layout);
+    assert!(frame.app_draws_frame && frame.maximized && frame.tiled);
+    assert!(!frame.activated && !frame.fullscreen);
+    assert!(frame.can_show_menu && frame.can_minimize && !frame.can_maximize);
+    assert_eq!(frame.buttons, layout);
+    decorations.states_configured(&states(&[STATE_ACTIVATED]));
+    decorations.apply();
+    assert!(decorations.window_frame(layout).activated);
+    let served = answered(MODE_SERVER_SIDE);
+    assert!(!served.window_frame(layout).app_draws_frame);
+}

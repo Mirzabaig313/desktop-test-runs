@@ -30,6 +30,9 @@ zeroize.workspace = true
 # The glass pass in the renderer (`framebind-render`'s `glass` feature); `framebind-look-glass`
 # turns it on.
 glass = ["framebind-render/glass"]
+# Framebind's own lab in the renderer (`framebind-render`'s `lab` feature): two numbers more in `FrameReport` and two
+# stages more in `RendererStage`. Our galleries turn it on; an app leaves it off.
+lab = ["framebind-render/lab"]
 
 [dev-dependencies]
 # Every test `TreeUpdate` must build a consumer tree, which panics on a malformed one.

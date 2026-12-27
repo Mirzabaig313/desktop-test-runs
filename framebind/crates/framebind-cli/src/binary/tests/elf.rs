@@ -19,6 +19,8 @@ const AUDIT: u64 = 0x6FFF_FEFC;
 const DEPENDENCY_AUDIT: u64 = 0x6FFF_FEFB;
 const FILTER: u64 = 0x7FFF_FFFF;
 const AUXILIARY: u64 = 0x7FFF_FFFD;
+const VERSIONS: u64 = 0x6FFF_FFFE;
+const VERSION_FILES: u64 = 0x6FFF_FFFF;
 const LOAD: u32 = 1;
 const INTERPRETER: u32 = 3;
 const LOADER: &str = "/lib64/ld-linux-x86-64.so.2";
@@ -43,6 +45,59 @@ struct Fixture {
 /// `DT_NULL` in that order.
 fn build(machine: u16, needed: &[&str], extra: &[u64]) -> Fixture {
     build_with(machine, needed, extra, None)
+}
+
+/// A program for x86-64 that needs `needed` and starts with `interpreter`, with an entry of each tag
+/// in `extra`, for the tests of the Linux build.
+pub(crate) fn linux_program(needed: &[&str], extra: &[u64], interpreter: Option<&str>) -> Vec<u8> {
+    build_with(X86_64, needed, extra, interpreter).bytes
+}
+
+/// [`linux_program`] linked with the symbol versions `versions` of its first library.
+pub(crate) fn versioned_program(
+    needed: &[&str],
+    versions: &[&str],
+    interpreter: Option<&str>,
+) -> Vec<u8> {
+    versioned(needed, versions, interpreter).0
+}
+
+/// A program with a version table, and where the table starts: one library's record, then one record
+/// for each version.
+fn versioned(needed: &[&str], versions: &[&str], interpreter: Option<&str>) -> (Vec<u8>, usize) {
+    // The names join the string table as needed libraries do, and their entries are then made ones
+    // the reader passes over.
+    let names = [needed, versions].concat();
+    let fixture = build_with(X86_64, &names, &[VERSIONS, VERSION_FILES], interpreter);
+    let mut bytes = fixture.bytes;
+    let table_at = bytes.len().next_multiple_of(8);
+    let mut offsets = Vec::new();
+    let name = |bytes: &[u8], index: usize| {
+        let at = fixture.dynamic_at + index * 16 + 8;
+        u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
+    };
+    for index in needed.len()..names.len() {
+        offsets.push(name(&bytes, index));
+        put_u64(&mut bytes, fixture.dynamic_at + index * 16, 0x6FFF_FFFB);
+    }
+    let library = name(&bytes, 0);
+    let first_extra = fixture.dynamic_at + (names.len() + 2) * 16 + 8;
+    put_u64(&mut bytes, first_extra, BASE + table_at as u64);
+    bytes.resize(table_at + (versions.len() + 1) * 16, 0);
+    put_u16(&mut bytes, table_at, 1);
+    put_u16(&mut bytes, table_at + 2, versions.len() as u16);
+    put_u32(&mut bytes, table_at + 4, library);
+    put_u32(&mut bytes, table_at + 8, 16);
+    for (index, offset) in offsets.iter().enumerate() {
+        let at = table_at + (index + 1) * 16;
+        put_u32(&mut bytes, at + 8, *offset);
+        let is_last = index + 1 == offsets.len();
+        put_u32(&mut bytes, at + 12, if is_last { 0 } else { 16 });
+    }
+    let total = bytes.len() as u64;
+    put_u64(&mut bytes, PROGRAM_HEADERS_AT + 32, total);
+    put_u64(&mut bytes, PROGRAM_HEADERS_AT + 40, total);
+    (bytes, table_at)
 }
 
 /// [`build`], with `interpreter` as the `PT_INTERP` path after the dynamic entries.
@@ -584,4 +639,63 @@ fn every_read_fits_one_piece() {
     read(&source, ElfMachine::X86_64).expect("read");
     assert!(source.longest() <= MAX_PIECE_BYTES);
     assert!(source.longest() > 0);
+}
+
+#[test]
+fn the_newest_glibc_version_is_read() {
+    for (versions, newest) in [
+        (
+            &["GLIBC_2.2.5", "GLIBC_2.34", "GLIBC_2.9"][..],
+            Some((2, 34)),
+        ),
+        (&["GCC_3.0", "GLIBC_ABI_DT_RELR", "GLIBC_PRIVATE"][..], None),
+        (&["GLIBC_3.1", "GLIBC_2.40"][..], Some((3, 1))),
+    ] {
+        let program = versioned_program(&["libc.so.6"], versions, Some(LOADER));
+        let links = read_x86(&program).expect("read");
+        assert_eq!(links.glibc, newest, "{versions:?}");
+        assert_eq!(links.needed, ["libc.so.6"]);
+    }
+    assert_eq!(read_x86(&usual().bytes).expect("read").glibc, None);
+}
+
+#[test]
+fn a_broken_version_table_is_refused() {
+    let (good, at) = versioned(&["libc.so.6"], &["GLIBC_2.34", "GLIBC_2.2"], Some(LOADER));
+    assert!(read_x86(&good).is_ok());
+    for (place, value) in [
+        // A next record inside this one, a name past the string table, a record past the file.
+        (at + 16 + 12, 8),
+        (at + 16 + 8, 0x00FF_FFFF),
+        (at + 8, 0x00FF_FFFF),
+    ] {
+        let mut bytes = good.clone();
+        put_u32(&mut bytes, place, value);
+        assert_eq!(refused_field(&bytes), "version table", "{place}");
+    }
+    let alone = build(X86_64, &["libc.so.6"], &[VERSIONS]);
+    assert_eq!(refused_field(&alone.bytes), "version table");
+    let mut many = good.clone();
+    let count_at = many
+        .windows(8)
+        .position(|window| window == VERSION_FILES.to_le_bytes())
+        .expect("the entry")
+        + 8;
+    put_u64(&mut many, count_at, 257);
+    assert_eq!(refused_field(&many), "version table's libraries");
+}
+
+#[test]
+fn too_many_versions_are_refused() {
+    let versions = vec!["GLIBC_2.2"; 1_025];
+    let program = versioned_program(&["libc.so.6"], &versions, Some(LOADER));
+    assert_eq!(refused_field(&program), "version table");
+    let program = versioned_program(&["libc.so.6"], &versions[1..], Some(LOADER));
+    assert!(read_x86(&program).is_ok());
+}
+
+#[test]
+fn every_overwrite_of_a_version_table_returns_cleanly() {
+    let (program, _) = versioned(&["libc.so.6"], &["GLIBC_2.34"], Some(LOADER));
+    overwrite_every_run(&program, read_x86);
 }

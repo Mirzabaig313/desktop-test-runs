@@ -295,7 +295,7 @@ fn text_pairs_meet_wcag_aa_in_both_themes() {
                 4.5,
             ),
             // Secondary text on the quiet fill is not a pair of Soft's roles: the design sets it in
-            // zinc 600 there, because zinc 500 on zinc 100 is 4.40:1 (9.6.5).
+            // zinc 600 there, because zinc 500 on zinc 100 is 4.40:1.
             // Pressed tonal: transient, so the 3:1 large-text bar.
             ("primary/outline", c.primary, c.outline, 3.0),
             ("danger/surface", c.danger, c.surface, 4.5),
@@ -310,7 +310,7 @@ fn text_pairs_meet_wcag_aa_in_both_themes() {
 #[test]
 fn type_scale_matches_the_spec() {
     let t = default_theme(false);
-    // Soft's Touch scale (9.6.1): size, line height in dp and weight.
+    // Soft's Touch scale: size, line height in dp and weight.
     let scale = t.type_scale;
     for (role, size, line, weight) in [
         (TypeRole::Title, 20.0, 26.0, 600),
@@ -651,6 +651,9 @@ fn padding_xy_sets_sides_and_ends_separately() {
 
 mod fields;
 
+/// The roles a look may take from the accent: what is drawn on a tint, and a fill that is no text.
+mod accent_roles;
+
 /// The widgets' accessibility semantics, read from the tree a platform adapter is given.
 pub(crate) mod accessibility;
 
@@ -663,6 +666,7 @@ mod accent_contrast;
 mod aspect;
 mod at_rest;
 mod avatar;
+mod builder_debug;
 mod builtins;
 mod checkbox;
 mod chip;

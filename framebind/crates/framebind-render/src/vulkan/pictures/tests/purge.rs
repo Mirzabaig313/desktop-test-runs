@@ -1,5 +1,5 @@
-//! The purge's picture step, and the frames around it: the background purge of the images spec
-//! (its section 6.5) queues a release of every slot, may present the kept scene once with the
+//! The purge's picture step, and the frames around it: the background purge
+//! queues a release of every slot, may present the kept scene once with the
 //! releases applied, then, the device idle, clears and frees what the releases gave up.
 
 use super::*;

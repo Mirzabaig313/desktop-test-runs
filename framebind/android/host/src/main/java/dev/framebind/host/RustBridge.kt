@@ -103,8 +103,9 @@ object RustBridge {
 
     /**
      * Main thread. True when another frame is wanted. [frameTimeNanos] is the frame's vsync time:
-     * when Rust's vsync callback ([nativePostVsync]) kept a present time for exactly that frame
-     * time, the frame's present asks for it; a frame at any other time asks for none.
+     * when Rust's vsync callback ([nativePostVsync]) or [nativeVsyncTimes] kept a present time
+     * for exactly that frame time, the frame's present asks for it; a frame at any other time
+     * asks for none.
      */
     @JvmStatic external fun nativeFrame(host: Long, frameTimeNanos: Long): Boolean
 
@@ -138,6 +139,20 @@ object RustBridge {
      * removed, so it still arrives, and does nothing. Nothing happens when none is posted.
      */
     @JvmStatic external fun nativeCancelVsync(host: Long)
+
+    /**
+     * Main thread. Keeps the present time of the frame at [frameTimeNanos], for the
+     * [nativeFrame] that follows, as Rust's own vsync callback does for its frames: for a frame
+     * of Java's choreographer ([TimedVsync]). [presentNanos] is when the frame is expected on
+     * the screen and [nextPresentNanos] when the refresh after it is, 0 when that is not known:
+     * the frame then asks for no time. All three are on the frame clock.
+     */
+    @JvmStatic external fun nativeVsyncTimes(
+        host: Long,
+        frameTimeNanos: Long,
+        presentNanos: Long,
+        nextPresentNanos: Long,
+    )
 
     /**
      * The platform's fling limits and whether this host runs flings with the platform's

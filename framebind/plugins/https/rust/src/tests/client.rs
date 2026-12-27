@@ -17,7 +17,7 @@ use super::{
 };
 use crate::request::dropped_on_this_thread;
 use crate::{
-    CHANNEL, Https, HttpsConfig, HttpsError, Method, Request, RequestFault, Response, wire,
+    CHANNEL, Https, HttpsConfig, HttpsError, Method, Request, RequestError, Response, wire,
 };
 
 /// The status of every reply `reply_with` writes.
@@ -297,12 +297,12 @@ fn a_refused_request_sends_nothing() {
     let token = CancelToken::new();
     let other_host = request_to(Method::Get, "https://evil.example.com/v1/items");
     let result = status_of(send_and_wait(&https, other_host, &token));
-    assert_eq!(result, Err(HttpsError::Refused(RequestFault::Host)));
+    assert_eq!(result, Err(HttpsError::Refused(RequestError::Host)));
     let body_on_get = plain_request()
         .header("Content-Type", Zeroizing::new("text/plain".to_owned()))
         .body(Zeroizing::new(b"x".to_vec()));
     let result = status_of(send_and_wait(&https, body_on_get, &token));
-    assert_eq!(result, Err(HttpsError::Refused(RequestFault::Body)));
+    assert_eq!(result, Err(HttpsError::Refused(RequestError::Body)));
     assert_eq!(native.take(), []);
 }
 

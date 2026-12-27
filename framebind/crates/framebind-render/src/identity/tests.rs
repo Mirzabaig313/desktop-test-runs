@@ -121,7 +121,7 @@ fn buffers_of_different_lengths_are_refused() {
 
 #[test]
 fn the_check_line_is_numbers_only() {
-    // A position the line must not carry (design 10.4): the first differing pixel.
+    // A position the line must not carry: the first differing pixel.
     let seen = ImageDifference {
         differing_pixels: 7,
         max_channel_delta: 1,

@@ -1,5 +1,5 @@
 //! Gestures: tap, press, long press and pan, and the arena that decides which one wins a touch
-//! (spec §5: list scroll versus row swipe).
+//! (a list that scrolls against a row that swipes, for one).
 //!
 //! Recognizers are set per element with [`BuildCx`](crate::BuildCx): `on_tap`, `on_tap_at`,
 //! `on_double_tap_at`, `on_press_change`, `on_long_press`, `on_long_press_at`,
@@ -33,7 +33,7 @@ pub(crate) use recognizers::participants;
 pub use recognizers::{DOUBLE_TAP_NS, LONG_PRESS_MS};
 
 /// The directions a pan follows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Axis {
     /// Claims a drag that moves more than the slop sideways, and more sideways than up or down.
@@ -45,7 +45,7 @@ pub enum Axis {
 }
 
 /// Where a pan is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PanPhase {
     /// The pan won the arena (the pointer moved past the slop).

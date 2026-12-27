@@ -235,13 +235,26 @@ pub fn gallery_with_looks(start: Look, glass: Look, layout: Layout) -> impl View
     gallery_starting(StartOn::Home, start, glass, layout)
 }
 
+/// [`gallery_with_looks`] with what `overlay` makes put last in the gallery's root, over its
+/// pages: the desktop gallery's window bar (`framebind_widgets::window_bar`), which the desktop
+/// app chooses, so the gallery asks no system which one it runs on. It is a child of the root,
+/// not of a root of its own, so the gallery's background stays the frame's clear colour.
+pub fn gallery_with_overlay(
+    start: Look,
+    glass: Look,
+    layout: Layout,
+    overlay: fn() -> Box<dyn View>,
+) -> impl View {
+    gallery_starting_with(StartOn::Home, start, glass, layout, Some(overlay))
+}
+
 /// A screen the lab app starts on in place of the plain gallery: the lab root's choice for the
 /// key `open` of the lab property `debug.framebind.renderer`. Each app crate maps the host's
 /// `LabScreen` to it in one `match`, since the gallery does not depend on the host; a screen the
 /// app does not map gets its plain gallery. [`LabStart::root`] builds the start with the default
 /// look, and [`LabStart::root_with_looks`] with the looks [`gallery_with_looks`] takes.
 ///
-/// The first six start the gallery on a frame of the Lab page, shown on the whole surface as that
+/// The first seven start the gallery on a frame of the Lab page, shown on the whole surface as that
 /// page shows it; Back from the frame opens the Lab page, as from any frame the page shows. The
 /// last three start it on one of its pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,6 +283,10 @@ pub enum LabStart {
     /// translucent black layer over the page below, not as a darkened page: the way it drew the
     /// dim before it darkened the page, for a lab run that compares the two in one build.
     TransitionBlendedDim,
+    /// `open=glass_weight`: the frame "Calibration: glass: full surface", drawn for 600 frames and not 20,
+    /// then at rest: with the lab's `replay` and `glass` keys, the figures the glass weight of the cost
+    /// model is worked out from (`scripts/glass-weight.sh`).
+    GlassWeight,
     /// `open=https`: [`https_lab`] with the start look, sending to [`MEASURE_HOST`], the measure
     /// server the lab build trusts.
     Https,
@@ -313,6 +330,7 @@ impl LabStart {
             LabStart::IslandDialog => StartOn::Frame(lab::Choice::s9_sheet()),
             LabStart::Transition => StartOn::Frame(lab::Choice::s7_feed()),
             LabStart::TransitionBlendedDim => StartOn::Frame(lab::Choice::s7_feed_blended_dim()),
+            LabStart::GlassWeight => StartOn::Frame(lab::Choice::glass_weight()),
             LabStart::List => StartOn::Page(Page::List),
             LabStart::Text => StartOn::Page(Page::Text),
             LabStart::Fields => StartOn::Page(Page::Fields),
@@ -356,6 +374,17 @@ pub fn images_lab(look: Look, host: Option<&'static str>) -> impl View {
 /// `start` installed, `glass` behind the Lab page's "Glass" button and `layout` as the layout.
 /// Back from a frame shows the Lab tab, also in a gallery started on one.
 fn gallery_starting(start_on: StartOn, start: Look, glass: Look, layout: Layout) -> impl View {
+    gallery_starting_with(start_on, start, glass, layout, None)
+}
+
+/// [`gallery_starting`] with what `overlay` makes last in its root.
+fn gallery_starting_with(
+    start_on: StartOn,
+    start: Look,
+    glass: Look,
+    layout: Layout,
+    overlay: Option<fn() -> Box<dyn View>>,
+) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         // Outside `bind_children`: a shell rebuilt after a Lab frame keeps the look the switch
         // installed.
@@ -390,9 +419,13 @@ fn gallery_starting(start_on: StartOn, start: Look, glass: Look, layout: Layout)
         cx.bind_children(root, move |cx| {
             let shown = lab.shown();
             // The build reads nothing that would rebuild the whole gallery.
-            untrack(|| match shown {
-                Some(frame) => vec![lab::surface(lab, frame).build(cx)],
-                None => vec![shell(cx, state, navigation)],
+            untrack(|| {
+                let mut kids = match shown {
+                    Some(frame) => vec![lab::surface(lab, frame).build(cx)],
+                    None => vec![shell(cx, state, navigation)],
+                };
+                kids.extend(overlay.map(|make| make().build(cx)));
+                kids
             })
         });
         root

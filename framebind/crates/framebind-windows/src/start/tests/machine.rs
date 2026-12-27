@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use framebind_core::FlingCurve;
 use framebind_host::AppConfig;
-use framebind_host::driver::{Driver, start_core};
+use framebind_host::driver::BackendChoice;
+use framebind_host::driver::start_core;
 use framebind_host::host::Log;
-use framebind_host::lab_property::BackendChoice;
 use framebind_host::testing::{FakeBackend, WAIT, lines, recording_log};
 use framebind_render::backend::{
     Backend, FramePacket, FrameStats, Purge, RenderBackend, RenderError, Warning,
@@ -239,7 +239,7 @@ fn a_message_from_the_render_thread_does_not_hang_the_close() {
     let waits = Rc::new(Waits::new().expect("an event and a timer"));
     let config = AppConfig::new(framebind_gallery::gallery);
     let core = start_core(fonts(), &errors, config).expect("the app builds");
-    let driver = Driver::new(
+    let driver = crate::accessibility::driver(
         core,
         FlingCurve::Host,
         FIELD_KEYS,

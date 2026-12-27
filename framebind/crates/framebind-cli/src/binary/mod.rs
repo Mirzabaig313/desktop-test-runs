@@ -1,7 +1,8 @@
 //! Readers of the two kinds of binary a desktop build makes: the ELF file of a Linux build
 //! ([`elf`]) and the PE file of a Windows build ([`pe`]). Each reads only the fields the build's
 //! checks need: the libraries the binary loads, where it searches for them, its processor, and on
-//! Windows its subsystem, its load flags and whether it carries a version resource.
+//! Windows its subsystem, its load flags, whether it carries a version resource and whether it names
+//! a folder of its PDB file.
 //!
 //! A binary is untrusted input. Every offset, size and count read from it is checked against the
 //! file's size with checked arithmetic before a read, every count has a named limit, and a
@@ -13,13 +14,6 @@
 //! [`MAX_PIECE_BYTES`], so a binary of any size is checked without being read whole, and the
 //! tests read bytes built in memory.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the build routes that check a binary land in their own tasks"
-    )
-)]
 // No index and no unchecked arithmetic on a value read from a file: every read goes through the
 // `get`-based readers below, every sum through `checked_*`, so the readers cannot panic.
 #![cfg_attr(
@@ -28,13 +22,17 @@
 )]
 
 pub(crate) mod elf;
+mod elf_versions;
 pub(crate) mod pe;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::fmt;
 use std::io;
+use std::path::Path;
+
+use crate::system::System;
 
 /// The most bytes the readers ask a [`ByteSource`] for at once: the largest piece is the ELF
 /// dynamic segment at [`elf::MAX_DYNAMIC_ENTRIES`] entries of 16 bytes. It is under the port's
@@ -45,7 +43,7 @@ pub(crate) const MAX_PIECE_BYTES: usize = 64 * 1024;
 /// its ending zero byte.
 pub(crate) const MAX_NAME_BYTES: usize = 255;
 
-/// A file read by range: the port's file in the build routes, a byte slice in the tests.
+/// A file read by range: the port's file in the build routes ([`BinaryFile`]), a byte slice in the tests.
 pub(crate) trait ByteSource {
     /// The file's length in bytes.
     fn size(&self) -> u64;
@@ -68,6 +66,35 @@ impl ByteSource for [u8] {
         self.get(start..end)
             .map(<[u8]>::to_vec)
             .ok_or_else(|| io::ErrorKind::UnexpectedEof.into())
+    }
+}
+
+/// A built binary read through the port, for the build routes. Its size is the one it had when
+/// it was opened here, and each piece opens it again: a route checks the copy it ships, in the
+/// folder it just made, and not the file cargo may still replace.
+pub(crate) struct BinaryFile<'a> {
+    system: &'a dyn System,
+    path: &'a Path,
+    size: u64,
+}
+
+impl<'a> BinaryFile<'a> {
+    /// The file at `path`.
+    pub(crate) fn open(system: &'a dyn System, path: &'a Path) -> Result<Self, BinaryError> {
+        let size = system
+            .file_size(path)
+            .map_err(|error| BinaryError::Read(error.kind()))?;
+        Ok(Self { system, path, size })
+    }
+}
+
+impl ByteSource for BinaryFile<'_> {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read_at(&self, offset: u64, length: usize) -> io::Result<Vec<u8>> {
+        self.system.read_at(self.path, offset, length)
     }
 }
 

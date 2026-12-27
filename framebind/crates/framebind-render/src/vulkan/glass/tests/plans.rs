@@ -10,8 +10,11 @@ use super::super::support::{Support, longest_side};
 use crate::clip::PixelRect;
 use crate::geometry::Size;
 use crate::glass::DEEPEST_LEVEL;
+use crate::shaders::PictureForm;
 use crate::shaders::ShaderModuleWords;
-use crate::shaders::glass::{BACKDROP, BLUR_DOWN, BLUR_SHRINK, BLUR_UP, GLASS, GLASS_DEPTH};
+use crate::shaders::glass::{
+    BACKDROP, BLUR_DOWN, BLUR_SHRINK, BLUR_UP, GLASS, GLASS_DEPTH, picture_backdrop,
+};
 use crate::vulkan::timing::TimestampClock;
 
 #[test]
@@ -210,6 +213,11 @@ fn every_glass_shader_fits_its_layout() {
         // The atlas set: the atlas, and its samplers for a glyph as it is and one that is scaled.
         let atlas: &[u32] = if sampled { &[0, 1, 2] } else { &[] };
         check(&format!("{kind:?}"), words, atlas, BOTH_STAGES);
+    }
+    for form in [PictureForm::Unorm, PictureForm::Srgb] {
+        // The same set, with the slot's texture in the atlas's place.
+        let words = picture_backdrop(form);
+        check(&format!("{form:?}"), words, &[0, 1, 2], BOTH_STAGES);
     }
 }
 

@@ -617,10 +617,10 @@ pub(crate) const TOUCH_SEARCH: SearchStyle =
     SearchStyle::new(false, ColorRole::Surface, Some(ColorRole::FieldBorder));
 
 /// The default look's checkbox at `Density::Touch`: a 20 dp box of radius 6 with a 1.5 dp border
-/// (the design's 9.6.3, 9.6.6 and 9.6.9) and its mark 2 dp inside it (proposed).
+/// and its mark 2 dp inside it (proposed).
 pub(crate) const TOUCH_CHECKBOX: CheckboxStyle = CheckboxStyle::new(20.0, 6.0, 1.5, 2.0);
 
-/// The default look's radio at `Density::Touch`: a 20 dp ring of 1.5 dp (9.6.6, 9.6.9) and an
+/// The default look's radio at `Density::Touch`: a 20 dp ring of 1.5 dp and an
 /// 8 dp centre (proposed: the design gives no size).
 pub(crate) const TOUCH_RADIO: RadioStyle = RadioStyle::new(20.0, 1.5, 8.0);
 

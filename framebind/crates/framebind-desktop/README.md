@@ -10,8 +10,9 @@ This crate holds no platform code: its manifest names the host crate of the targ
 On any other target `run` starts nothing and returns `UNSUPPORTED_PLATFORM_EXIT_CODE`, so an app
 still builds there.
 
-The window's title and app id come from the app's `framebind-desktop.properties`, through the
-`framebind` tool.
+The window's title and app id come from the app's `framebind-desktop.properties`: `framebind build`
+and `framebind run` hand them to the compiler. Built by cargo alone, the window has the program's
+file name as its title. `framebind create` writes such a crate.
 
 ## Fixture
 

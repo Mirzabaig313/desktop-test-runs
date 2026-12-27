@@ -108,15 +108,16 @@ fn equal_contrast_setting_wants_no_frame() {
 #[test]
 fn window_and_blur_start_true() {
     let (mut app, env, _) = app_following(compact);
-    let both = app.update(|| {
+    let all = app.update(|| {
         (
             env.window_active.get_untracked(),
+            env.window_focused.get_untracked(),
             env.backdrop_blur_available.get_untracked(),
         )
     });
     assert_eq!(
-        both,
-        (true, true),
+        all,
+        (true, true, true),
         "a host that says nothing changes nothing"
     );
 }
@@ -124,9 +125,10 @@ fn window_and_blur_start_true() {
 type Read = fn(Env) -> bool;
 type Tell = fn(&mut App, bool);
 
-/// Each of the two signals that start true, and the call that sets it.
-const START_TRUE: [(Read, Tell); 2] = [
+/// Each of the three signals that start true, and the call that sets it.
+const START_TRUE: [(Read, Tell); 3] = [
     (|env| env.window_active.get(), App::set_window_active),
+    (|env| env.window_focused.get(), App::set_window_focused),
     (
         |env| env.backdrop_blur_available.get(),
         App::set_backdrop_blur_available,

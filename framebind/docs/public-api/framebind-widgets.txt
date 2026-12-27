@@ -4,7 +4,7 @@
 # Do not edit by hand.
 Accent.dark: pub dark: Rgba
 Accent.light: pub light: Rgba
-Accent: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub struct Accent
+Accent: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub struct Accent
 Accent: impl From<SystemAccent> for Accent
 Accent::new: pub const fn new(light: Rgba, dark: Rgba) -> Self
 Avatar: impl View for Avatar
@@ -12,6 +12,7 @@ Avatar: pub struct Avatar { .. }
 Avatar::label: pub fn label(self, label: impl Into<TextValue>) -> Self
 Avatar::picture: pub fn picture(self, image: Image) -> Self
 Avatar::selected: pub fn selected(self, f: impl Fn() -> bool + 'static) -> Self
+BACKDROP_OPACITY: pub const BACKDROP_OPACITY: f32 = 0.55
 Button: impl View for Button
 Button: pub struct Button { .. }
 Button::enabled: pub fn enabled(self, enabled: impl Into<EnabledValue>) -> Self
@@ -22,7 +23,7 @@ Button::variant: pub fn variant(self, v: ButtonVariant) -> Self
 ButtonShape: #[derive(Clone, Copy, Debug, PartialEq)] #[non_exhaustive] pub enum ButtonShape
 ButtonShape::Capsule: Capsule
 ButtonShape::Rounded: Rounded(f32)
-ButtonVariant: #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)] #[non_exhaustive] pub enum ButtonVariant
+ButtonVariant: #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum ButtonVariant
 ButtonVariant::Danger: Danger
 ButtonVariant::Filled: #[default] Filled
 ButtonVariant::Plain: Plain
@@ -64,7 +65,7 @@ ChipStyle.padding: pub padding: f32
 ChipStyle: #[derive(Clone, Copy, Debug, PartialEq)] #[non_exhaustive] pub struct ChipStyle
 ChipStyle::new: pub const fn new(height: f32, padding: f32, gap: f32, label_size: f32) -> Self
 ChipStyle::with_fill: pub const fn with_fill(self, role: ColorRole) -> Self
-ColorRole: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum ColorRole
+ColorRole: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum ColorRole
 ColorRole::AccentTint: AccentTint
 ColorRole::AccentTintStrong: AccentTintStrong
 ColorRole::Background: Background
@@ -167,7 +168,7 @@ Colors.tile_green: pub tile_green: Rgba
 Colors.tile_indigo: pub tile_indigo: Rgba
 Colors.tile_orange: pub tile_orange: Rgba
 Colors.tile_purple: pub tile_purple: Rgba
-Colors: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub struct Colors
+Colors: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub struct Colors
 Colors::get: pub fn get(&self, role: ColorRole) -> Rgba
 Colors::with_role: pub const fn with_role(self, role: ColorRole, color: Rgba) -> Self
 ContentInset: #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct ContentInset { .. }
@@ -175,6 +176,7 @@ ContentInset::ZERO: pub const ZERO: ContentInset
 ContentInset::end: pub fn end(self) -> f32
 ContentInset::new: pub fn new(start: f32, end: f32) -> ContentInset
 ContentInset::start: pub fn start(self) -> f32
+Controls.accent_fill: pub accent_fill: ColorRole
 Controls.border_width: pub border_width: f32
 Controls.button_shape: pub button_shape: ButtonShape
 Controls.checkbox: pub checkbox: CheckboxStyle
@@ -195,11 +197,13 @@ Controls.sidebar: pub sidebar: SidebarStyle
 Controls.slider: pub slider: SliderStyle
 Controls.switch: pub switch: SwitchStyle
 Controls.tab_bar: pub tab_bar: TabBarStyle
+Controls.tinted_ink: pub tinted_ink: ColorRole
 Controls.toggle_shape: pub toggle_shape: ToggleShape
 Controls.tonal_fill: pub tonal_fill: ColorRole
 Controls.top_bar: pub top_bar: TopBarStyle
 Controls: #[derive(Clone, Copy, Debug, PartialEq)] #[non_exhaustive] pub struct Controls
 Controls::new: pub const fn new(min_target: f32, control_height: f32, row_height: f32, border_width: f32, separator_width: f32, focus_ring_width: f32, focus_ring_offset: f32) -> Self
+Controls::with_accent_fill: pub const fn with_accent_fill(self, role: ColorRole) -> Self
 Controls::with_button_shape: pub const fn with_button_shape(self, shape: ButtonShape) -> Self
 Controls::with_checkbox: pub const fn with_checkbox(self, style: CheckboxStyle) -> Self
 Controls::with_chip: pub const fn with_chip(self, style: ChipStyle) -> Self
@@ -213,6 +217,7 @@ Controls::with_sidebar: pub const fn with_sidebar(self, style: SidebarStyle) -> 
 Controls::with_slider: pub const fn with_slider(self, style: SliderStyle) -> Self
 Controls::with_switch: pub const fn with_switch(self, style: SwitchStyle) -> Self
 Controls::with_tab_bar: pub const fn with_tab_bar(self, style: TabBarStyle) -> Self
+Controls::with_tinted_ink: pub const fn with_tinted_ink(self, role: ColorRole) -> Self
 Controls::with_toggle_shape: pub const fn with_toggle_shape(self, shape: ToggleShape) -> Self
 Controls::with_tonal_fill: pub const fn with_tonal_fill(self, role: ColorRole) -> Self
 Controls::with_top_bar: pub const fn with_top_bar(self, style: TopBarStyle) -> Self
@@ -227,7 +232,7 @@ Dialog::button: pub fn button(self, label: impl Into<TextValue>, f: impl FnMut()
 Dialog::dismissible: pub fn dismissible(self, dismissible: bool) -> Self
 Dialog::island_spring: pub fn island_spring(self, spring: SpringConfig) -> Self
 Dialog::motion: pub fn motion(self, motion: DialogMotion) -> Self
-DialogMotion: #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)] #[non_exhaustive] pub enum DialogMotion
+DialogMotion: #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum DialogMotion
 DialogMotion::Island: Island
 DialogMotion::Platform: #[default] Platform
 EmptyState: impl View for EmptyState
@@ -354,11 +359,17 @@ LookInput.increase_contrast: pub increase_contrast: bool
 LookInput.power_saving: pub power_saving: bool
 LookInput.reduce_transparency: pub reduce_transparency: bool
 LookInput.window_active: pub window_active: bool
+LookInput.window_focused: pub window_focused: bool
 LookInput: #[derive(Clone, Copy, Debug, PartialEq)] #[non_exhaustive] pub struct LookInput
-LookInput::new: pub const fn new(dark: bool, density: Density, reduce_transparency: bool, increase_contrast: bool, power_saving: bool) -> Self
+LookInput::has_keyboard: pub const fn has_keyboard(&self) -> bool
+LookInput::new: pub const fn new(dark: bool, density: Density) -> Self
 LookInput::with_backdrop_blur_available: pub const fn with_backdrop_blur_available(self, available: bool) -> Self
 LookInput::with_glass_material: pub const fn with_glass_material(self, material: GlassMaterial) -> Self
+LookInput::with_increase_contrast: pub const fn with_increase_contrast(self, increase: bool) -> Self
+LookInput::with_power_saving: pub const fn with_power_saving(self, saving: bool) -> Self
+LookInput::with_reduce_transparency: pub const fn with_reduce_transparency(self, reduce: bool) -> Self
 LookInput::with_window_active: pub const fn with_window_active(self, active: bool) -> Self
+LookInput::with_window_focused: pub const fn with_window_focused(self, focused: bool) -> Self
 MAX_CHIPS: pub const MAX_CHIPS: usize = 12
 MAX_GRID_COLUMNS: pub const MAX_GRID_COLUMNS: u16 = 12
 MAX_ILLUSTRATION_LAYERS: pub const MAX_ILLUSTRATION_LAYERS: usize = 8
@@ -372,7 +383,7 @@ Material: #[derive(Clone, Copy, Debug, PartialEq)] #[non_exhaustive] pub enum Ma
 Material::Glass: Glass(GlassTokens)
 Material::Solid: Solid(ColorRole)
 Material::fill: pub fn fill(self, colors: &Colors) -> Rgba
-MaterialRole: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum MaterialRole
+MaterialRole: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum MaterialRole
 MaterialRole::Bar: Bar
 MaterialRole::Card: Card
 MaterialRole::Floating: Floating
@@ -400,7 +411,7 @@ Notice: impl View for Notice
 Notice: pub struct Notice { .. }
 Notice::button: pub fn button(self, label: impl Into<TextValue>, f: impl FnMut() + 'static) -> Self
 Notice::tone: pub fn tone(self, tone: NoticeTone) -> Self
-NoticeTone: #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)] #[non_exhaustive] pub enum NoticeTone
+NoticeTone: #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum NoticeTone
 NoticeTone::Danger: Danger
 NoticeTone::Info: #[default] Info
 ProgressBar: impl View for ProgressBar
@@ -442,7 +453,7 @@ Scaffold::overlay: pub fn overlay(self, v: impl View + 'static) -> Self
 Scaffold::scroll: pub fn scroll(self) -> Self
 Scaffold::snackbars: pub fn snackbars(self) -> Self
 Scaffold::top_bar: pub fn top_bar(self, bar: impl View + 'static) -> Self
-ScrollBar: #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)] #[non_exhaustive] pub enum ScrollBar
+ScrollBar: #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum ScrollBar
 ScrollBar::Always: Always
 ScrollBar::Look: #[default] Look
 ScrollBar::Never: Never
@@ -674,7 +685,7 @@ TextValue: impl From<String> for TextValue
 TextValue: impl fmt::Debug for TextValue
 TextValue: impl<F: Fn() -> String + 'static> From<F> for TextValue
 TextValue::get: pub fn get(&self) -> String
-TextValue::reader: pub fn reader(self) -> Rc<dyn Fn() -> String>
+TextValue::into_reader: pub fn into_reader(self) -> Rc<dyn Fn() -> String>
 Theme.colors: pub colors: Colors
 Theme.controls: pub controls: Controls
 Theme.levels: pub levels: Levels
@@ -689,7 +700,7 @@ Theme::with_levels: pub const fn with_levels(self, levels: Levels) -> Self
 Theme::with_materials: pub const fn with_materials(self, materials: Materials) -> Self
 ThemeSource: #[derive(Clone, Copy, Debug)] pub struct ThemeSource { .. }
 ThemeSource::get: pub fn get(&self) -> Theme
-ToggleShape: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum ToggleShape
+ToggleShape: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum ToggleShape
 ToggleShape::Checkbox: Checkbox
 ToggleShape::Track: Track
 TopBar: impl View for TopBar
@@ -705,7 +716,7 @@ TopBarStyle.large_height: pub large_height: f32
 TopBarStyle.title_inset: pub title_inset: f32
 TopBarStyle: #[derive(Clone, Copy, Debug, PartialEq)] #[non_exhaustive] pub struct TopBarStyle
 TopBarStyle::new: pub const fn new(height: f32, large_height: f32, button_size: f32, title_inset: f32) -> Self
-TypeRole: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum TypeRole
+TypeRole: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum TypeRole
 TypeRole::Body: Body
 TypeRole::Caption: Caption
 TypeRole::Display: Display
@@ -761,6 +772,12 @@ VirtualList::under_bars: pub fn under_bars(self) -> Self
 WidthLayout: impl View for WidthLayout
 WidthLayout: pub struct WidthLayout { .. }
 WidthLayout::grow: pub fn grow(self, g: f32) -> Self
+WindowBar: impl View for WindowBar
+WindowBar: pub struct WindowBar { .. }
+WindowBar::close_name: pub fn close_name(self, name: impl Into<TextValue>) -> Self
+WindowBar::maximize_name: pub fn maximize_name(self, name: impl Into<TextValue>) -> Self
+WindowBar::minimize_name: pub fn minimize_name(self, name: impl Into<TextValue>) -> Self
+WindowBar::restore_name: pub fn restore_name(self, name: impl Into<TextValue>) -> Self
 avatar: pub fn avatar(initials: impl Into<TextValue>) -> Avatar
 bars_inset: pub fn bars_inset<V: View>(inset: Signal<ContentInset>, make: impl FnOnce() -> V) -> impl View
 button: pub fn button(label: impl Into<TextValue>) -> Button
@@ -879,6 +896,7 @@ top_bar: pub fn top_bar(title: impl Into<TextValue>) -> TopBar
 virtual_grid: pub fn virtual_grid<V: View + 'static>(len: impl Fn() -> usize + 'static, columns: GridColumns, cell_height: f32, cell: impl Fn(usize) -> V + 'static) -> VirtualGrid
 virtual_list: pub fn virtual_list<V: View + 'static>(len: impl Fn() -> usize + 'static, row_height: f32, row: impl Fn(usize) -> V + 'static) -> VirtualList
 width_layout: pub fn width_layout<V: View + 'static>(make: impl Fn(WidthClass) -> V + 'static) -> WidthLayout
+window_bar: pub fn window_bar(title: impl Into<TextValue>) -> WindowBar
 
 # Hidden, outside the version promise: `#[doc(hidden)]` or a name that starts with `__`.
 navigator_with_blended_dim: pub fn navigator_with_blended_dim<V: View + 'static>(root: impl FnOnce(Navigator) -> V + 'static) -> (Navigator, impl View)

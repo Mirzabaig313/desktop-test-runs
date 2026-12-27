@@ -334,14 +334,17 @@ impl<S: FrameSurface> RenderBackend for FrameBackend<S> {
         self.inner.frame_report()
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn take_replay_line(&mut self) -> Option<String> {
         self.inner.take_replay_line()
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn take_identity_line(&mut self) -> Option<String> {
         self.inner.take_identity_line()
     }
 
+    #[cfg(any(test, feature = "lab"))]
     fn take_retention_line(&mut self) -> Option<String> {
         self.inner.take_retention_line()
     }

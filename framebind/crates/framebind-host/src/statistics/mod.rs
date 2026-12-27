@@ -4,6 +4,10 @@ use std::collections::VecDeque;
 
 use framebind_core::image::ImageStats;
 
+/// The longest system property value with its NUL (`PROP_VALUE_MAX` of bionic): a value has at
+/// most `MAX_PROP_VALUE_BYTES - 1` bytes, and a read buffer of this size holds any value.
+pub const MAX_PROP_VALUE_BYTES: usize = 92;
+
 /// Number of frames the window keeps.
 pub const WINDOW: usize = 120;
 

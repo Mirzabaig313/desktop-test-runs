@@ -105,11 +105,14 @@ pub(crate) fn made<T>(object: Option<T>) -> Result<T, RenderError> {
 /// nothing.
 pub(crate) fn asks_for_a_stage_d3d_lacks(config: &RendererConfig) -> bool {
     let on = |stage| config.stage_choice(stage) == StageChoice::On;
+    #[cfg(any(test, feature = "lab"))]
+    let lab_stage = on(RendererStage::PartialRedraw) || on(RendererStage::PictureSrgbTexture);
+    #[cfg(not(any(test, feature = "lab")))]
+    let lab_stage = false;
     config.stage_choice(RendererStage::PositionCoordinates) == StageChoice::Off
         || on(RendererStage::ClampedClip)
         || on(RendererStage::OpaquePath)
-        || on(RendererStage::PartialRedraw)
-        || on(RendererStage::PictureSrgbTexture)
+        || lab_stage
 }
 
 /// The largest side of a 2D texture at the feature level `level` (`D3D_FEATURE_LEVEL`'s number):

@@ -142,53 +142,73 @@ fn power_saving_flag_clears_with_the_others() {
     framebind_host_destroy(host);
 }
 
+/// A call that tells the host of its window, the signal it writes and the name it logs.
+type WindowCall = (
+    extern "C" fn(i64, bool) -> bool,
+    fn(&DisplaySignals) -> Signal<bool>,
+    &'static str,
+);
+
+const WINDOW_CALLS: [WindowCall; 2] = [
+    (
+        framebind_host_set_window_active,
+        |s| s.window_active,
+        "window_active",
+    ),
+    (
+        framebind_host_set_window_focused,
+        |s| s.window_focused,
+        "window_focused",
+    ),
+];
+
 #[test]
-fn window_active_reaches_env_once() {
-    let (host, signals) = display_host();
-    assert!(read(host, signals.window_active), "true at the start");
-    take_lines();
-    assert!(
-        !framebind_host_set_window_active(host, true),
-        "the start value is no change"
-    );
-    assert!(
-        !host_of(host).expect("a live host").core_mut().frame_due,
-        "and wants no frame"
-    );
-    for active in [false, true] {
-        assert!(framebind_host_set_window_active(host, active));
-        assert_eq!(read(host, signals.window_active), active);
-        {
-            let mut live = host_of(host).expect("a live host");
-            assert!(live.core_mut().frame_due, "a change wants a frame");
-            live.core_mut().frame_due = false;
-        }
-        assert_eq!(
-            lines_of(LOG_INFO),
-            vec![format!("window_active={active}")],
-            "one line, the value only"
-        );
-        assert!(
-            !framebind_host_set_window_active(host, active),
-            "the same value is no change"
-        );
+fn a_window_state_reaches_env_once() {
+    for (n, (tell, signal, name)) in WINDOW_CALLS.into_iter().enumerate() {
+        let other = WINDOW_CALLS[1 - n].1;
+        let (host, signals) = display_host();
+        assert!(read(host, signal(&signals)), "{name}: true at the start");
+        take_lines();
+        assert!(!tell(host, true), "{name}: the start value is no change");
         assert!(
             !host_of(host).expect("a live host").core_mut().frame_due,
-            "and wants no frame"
+            "{name}: and wants no frame"
         );
-        assert!(lines_of(LOG_INFO).is_empty(), "and logs nothing");
+        for on in [false, true] {
+            assert!(tell(host, on), "{name}");
+            assert_eq!(read(host, signal(&signals)), on, "{name}");
+            assert!(read(host, other(&signals)), "{name}: it alone");
+            {
+                let mut live = host_of(host).expect("a live host");
+                assert!(live.core_mut().frame_due, "{name}: a change wants a frame");
+                live.core_mut().frame_due = false;
+            }
+            assert_eq!(
+                lines_of(LOG_INFO),
+                vec![format!("{name}={on}")],
+                "one line, the value only"
+            );
+            assert!(!tell(host, on), "{name}: the same value is no change");
+            assert!(
+                !host_of(host).expect("a live host").core_mut().frame_due,
+                "{name}: and wants no frame"
+            );
+            assert!(lines_of(LOG_INFO).is_empty(), "{name}: and logs nothing");
+        }
+        framebind_host_destroy(host);
     }
-    framebind_host_destroy(host);
 }
 
 #[test]
-fn window_active_refuses_a_dead_handle() {
+fn a_window_state_refuses_a_dead_handle() {
     let host = new_host();
     framebind_host_destroy(host);
     take_lines();
-    for handle in [0, host] {
-        for active in [false, true] {
-            assert!(!framebind_host_set_window_active(handle, active));
+    for (tell, _, name) in WINDOW_CALLS {
+        for handle in [0, host] {
+            for on in [false, true] {
+                assert!(!tell(handle, on), "{name}");
+            }
         }
     }
     assert!(take_lines().is_empty(), "a refusal logs nothing");
@@ -268,11 +288,13 @@ fn repeated_settings_and_page_color_allocate_nothing() {
     assert!(framebind_host_set_density(host, DENSITY_COMPACT));
     assert!(framebind_host_set_display(host, DISPLAY_INCREASE_CONTRAST));
     assert!(framebind_host_set_window_active(host, false));
+    assert!(framebind_host_set_window_focused(host, false));
     assert_eq!(
         heap::ops_here(|| {
             framebind_host_set_density(host, DENSITY_COMPACT);
             framebind_host_set_display(host, DISPLAY_INCREASE_CONTRAST);
             framebind_host_set_window_active(host, false);
+            framebind_host_set_window_focused(host, false);
         }),
         0,
         "a repeat of what is set"

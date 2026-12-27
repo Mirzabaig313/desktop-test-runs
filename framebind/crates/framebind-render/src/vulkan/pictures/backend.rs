@@ -57,11 +57,11 @@ impl VulkanBackend {
         unsafe { self.pictures.settle(&mut ops, frame) };
     }
 
-    /// Applies the frame's picture steps, recording into `cmd` before its render pass.
+    /// Applies the frame's picture steps, recording into `cmd` before whatever samples a slot.
     ///
     /// # Safety
-    /// As [`super::PictureSlots::apply`]: `cmd` is frame `fi`'s, recording outside its render
-    /// pass, the frame's fence was waited on and its pictures settled, and `staging` holds
+    /// As [`super::PictureSlots::apply`]: `cmd` is frame `fi`'s or goes to the queue before it in the same
+    /// submission, recording outside a render pass, the frame's fence was waited on and its pictures settled, and `staging` holds
     /// `copies`, made from `steps`.
     pub(in crate::vulkan) unsafe fn apply_pictures(
         &mut self,

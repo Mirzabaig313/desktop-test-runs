@@ -212,8 +212,8 @@ impl CallEvents {
             state.reason = Some(Reason::Failed);
             return Flow::Cancel;
         };
-        // The writer's growth frees only its own buffer, wiped first: no code of another party
-        // runs under the lock.
+        // The writer only takes memory for its next piece, and frees none: no code of another
+        // party runs under the lock.
         if writer.push_body(chunk).is_ok() {
             return Flow::Continue;
         }

@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use zeroize::Zeroizing;
 
-use super::{AllowedHosts, Refusal, WireRequest};
+use super::{AllowedHosts, WireRequest, WireRequestError};
 use crate::config::host::HTTPS_PORT;
 use crate::limits::{MAX_BODY_BYTES, MAX_CONNECT_TIMEOUT_MS, MAX_DEADLINE_MS, MAX_URL_BYTES};
 use crate::request::{
@@ -20,32 +20,32 @@ impl WireRequest<'_> {
     ///
     /// # Errors
     ///
-    /// The first refusal, in this order: [`Refusal::Host`], [`Refusal::Path`],
-    /// [`Refusal::Url`], [`Refusal::Header`], [`Refusal::KeptHeader`], [`Refusal::Limits`],
-    /// [`Refusal::Body`], and last [`Refusal::Header`] for a body with no `Content-Type`; each
+    /// The first refusal, in this order: [`WireRequestError::Host`], [`WireRequestError::Path`],
+    /// [`WireRequestError::Url`], [`WireRequestError::Header`], [`WireRequestError::KeptHeader`], [`WireRequestError::Limits`],
+    /// [`WireRequestError::Body`], and last [`WireRequestError::Header`] for a body with no `Content-Type`; each
     /// variant's doc gives its rule.
-    pub fn check(&self, hosts: &AllowedHosts) -> Result<(), Refusal> {
+    pub fn check(&self, hosts: &AllowedHosts) -> Result<(), WireRequestError> {
         if !hosts.allows(&self.host, self.port) {
-            return Err(Refusal::Host);
+            return Err(WireRequestError::Host);
         }
         if !is_path(self.path) {
-            return Err(Refusal::Path);
+            return Err(WireRequestError::Path);
         }
         if self.url_len() > MAX_URL_BYTES {
-            return Err(Refusal::Url);
+            return Err(WireRequestError::Url);
         }
         if !are_headers(&self.headers) {
-            return Err(Refusal::Header);
+            return Err(WireRequestError::Header);
         }
         if !are_kept_names(&self.kept) {
-            return Err(Refusal::KeptHeader);
+            return Err(WireRequestError::KeptHeader);
         }
-        let max_body_bytes = self.checked_body_cap().ok_or(Refusal::Limits)?;
+        let max_body_bytes = self.checked_body_cap().ok_or(WireRequestError::Limits)?;
         if !is_body_allowed(self.method, self.body, max_body_bytes) {
-            return Err(Refusal::Body);
+            return Err(WireRequestError::Body);
         }
         if self.body.is_some() && !has_header(&self.headers, CONTENT_TYPE) {
-            return Err(Refusal::Header);
+            return Err(WireRequestError::Header);
         }
         Ok(())
     }

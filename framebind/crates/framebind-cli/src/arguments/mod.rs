@@ -30,8 +30,8 @@ pub(crate) const HELP: &str = concat!(
     "  doctor [--fix] [--offline]\n",
     "      checks this machine and, inside an app's folder, the app\n",
     "  create <folder> [--id <application id>] [--name <label>] [--platforms <list>] [--offline]\n",
-    "      writes a new app into <folder>; --platforms takes android, ios and mac joined by commas",
-    " (all three by default)\n",
+    "      writes a new app into <folder>; --platforms takes android, ios, mac, linux and windows",
+    " joined by commas (all five by default)\n",
     "  build [debug|release] [--abi arm64-v8a|x86_64|all|device] [--allow-screenshots]",
     " [-- <Gradle arguments>]\n",
     "      builds the app's APK\n",
@@ -39,14 +39,25 @@ pub(crate) const HELP: &str = concat!(
     "      builds the app for an iPhone (.ipa), the iOS Simulator (.zip) or the Mac (.app), on a Mac;",
     " ad hoc signed unless --sign is given (an iPhone takes --sign with --profile, a Mac --sign",
     " alone)\n",
+    "  build linux [debug|release] [--exec <path>] [--allow-screenshots]\n",
+    "      builds the app for Linux, on Linux: a folder with the program and its desktop entry, and for a",
+    " release an archive of it; --exec is the path the program will be installed at (without it",
+    " a release names the program alone)\n",
+    "  build windows [debug|release] [--allow-screenshots]\n",
+    "      builds the app for Windows, on Windows: a folder with the program, and for a release a .zip of",
+    " it\n",
     "  run [debug|release] [--device <serial>]\n",
     "      builds, installs and starts the app on an Android device, then follows its log\n",
     "  run ios|ios-sim|mac [debug|release] [--device <id>] [--sign <identity> [--profile <file>]]\n",
     "      builds the app and runs it on a connected iPhone (needs --sign and --profile), in the booted",
     " iOS Simulator, or on this Mac, then follows its log; --device names an iPhone or a simulator\n",
+    "  run linux|windows [debug|release] [--check]\n",
+    "      builds the app and starts it on this machine with its log on the terminal; --check starts it,",
+    " waits for a frame and for rest, and ends\n",
     "  add <crate> [cargo add options]\n",
     "  add --plugin <folder>\n",
-    "      adds a Rust package, or a plugin package from a local folder\n",
+    "      adds a Rust package, or a plugin package from a local folder; a package whose name ends in\n",
+    "      -apple or -desktop goes to the app's crate of that platform\n",
     "\n",
     "options:\n",
     "  -v           prints each command line before it runs\n",
@@ -110,7 +121,7 @@ pub(crate) struct CreateOptions {
     pub(crate) folder: PathBuf,
     pub(crate) id: Option<String>,
     pub(crate) name: Option<String>,
-    /// The platforms the app builds for, as given: `android`, `ios` and `mac` joined by commas.
+    /// The platforms the app builds for, as given: words such as `ios` joined by commas.
     pub(crate) platforms: Option<String>,
     /// Leave `Cargo.lock` for the first build.
     pub(crate) offline: bool,
@@ -148,7 +159,7 @@ impl Abi {
     }
 }
 
-/// What `build` makes: the Android APK, or an Apple app.
+/// What `build` makes: the Android APK, an Apple app or a program for Linux or Windows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Platform {
     #[default]
@@ -159,6 +170,10 @@ pub(crate) enum Platform {
     IosSim,
     /// A Mac `.app`.
     Mac,
+    /// A Linux program with its desktop entry, and for a release its archive.
+    Linux,
+    /// A Windows program, and for a release its archive.
+    Windows,
 }
 
 impl Platform {
@@ -167,15 +182,17 @@ impl Platform {
             "ios" => Some(Self::Ios),
             "ios-sim" => Some(Self::IosSim),
             "mac" => Some(Self::Mac),
+            "linux" => Some(Self::Linux),
+            "windows" => Some(Self::Windows),
             _ => None,
         }
     }
 }
 
-/// `build [ios|ios-sim|mac] [debug|release] [--abi <abi>] [--allow-screenshots]
-/// [--sign <identity>] [--profile <file>] [-- <Gradle arguments>]`. The Android options go with
-/// no platform, `--sign` and `--profile` with an Apple one, as `build` checks. `Debug` prints no
-/// identity name.
+/// `build [ios|ios-sim|mac|linux|windows] [debug|release] [--abi <abi>] [--allow-screenshots]
+/// [--sign <identity>] [--profile <file>] [--exec <path>] [-- <Gradle arguments>]`. The Android
+/// options go with no platform (`--allow-screenshots` with Linux and Windows too), `--sign` and `--profile` with
+/// an Apple one and `--exec` with Linux, as `build` checks. `Debug` prints no identity name.
 #[derive(Default, PartialEq, Eq)]
 pub(crate) struct BuildOptions {
     pub(crate) platform: Platform,
@@ -188,11 +205,15 @@ pub(crate) struct BuildOptions {
     pub(crate) sign: Option<String>,
     /// `--profile`: the provisioning profile file, as given.
     pub(crate) provisioning_profile: Option<PathBuf>,
+    /// `--exec`: the path a Linux package installs the program at, checked by [`is_exec_path`].
+    pub(crate) exec: Option<String>,
 }
 
-/// `run [ios|ios-sim|mac] [debug|release] [--device <id>] [--sign <identity>] [--profile <file>]`.
+/// `run [ios|ios-sim|mac|linux|windows] [debug|release] [--device <id>] [--sign <identity>]
+/// [--profile <file>] [--check]`.
 /// With no platform the app runs on an Android device and `--device` is its serial; with an
 /// Apple one `--device` names an iPhone or a simulator and the signing options are `build`'s.
+/// `--check` goes with Linux and Windows.
 /// `Debug` prints no identity name.
 #[derive(Default, PartialEq, Eq)]
 pub(crate) struct RunOptions {
@@ -205,6 +226,8 @@ pub(crate) struct RunOptions {
     pub(crate) sign: Option<String>,
     /// `--profile`: the provisioning profile file, as given.
     pub(crate) provisioning_profile: Option<PathBuf>,
+    /// `--check`: a run that ends by itself once the app drew a frame and came to rest.
+    pub(crate) check: bool,
 }
 
 impl RunOptions {
@@ -229,6 +252,7 @@ impl std::fmt::Debug for RunOptions {
             .field("device", &self.device.as_ref().map(|_| "<device>"))
             .field("sign", &self.sign.as_ref().map(|_| "<identity>"))
             .field("provisioning_profile", &self.provisioning_profile)
+            .field("check", &self.check)
             .finish()
     }
 }
@@ -257,6 +281,7 @@ impl std::fmt::Debug for BuildOptions {
             .field("gradle_arguments", &self.gradle_arguments)
             .field("sign", &self.sign.as_ref().map(|_| "<identity>"))
             .field("provisioning_profile", &self.provisioning_profile)
+            .field("exec", &self.exec)
             .finish()
     }
 }
@@ -357,12 +382,12 @@ const CREATE: Spec = Spec {
 const BUILD: Spec = Spec {
     command: "build",
     flags: &["--allow-screenshots"],
-    values: &["--abi", "--sign", "--profile"],
+    values: &["--abi", "--sign", "--profile", "--exec"],
 };
 
 const RUN: Spec = Spec {
     command: "run",
-    flags: &[],
+    flags: &["--check"],
     values: &["--device", "--sign", "--profile"],
 };
 
@@ -519,6 +544,7 @@ fn build(options: &[String], gradle_arguments: Vec<String>) -> Result<BuildOptio
             Word::Value("--profile", value) => {
                 parsed.provisioning_profile = Some(PathBuf::from(value));
             }
+            Word::Value("--exec", value) => parsed.exec = Some(value),
             Word::Flag("--allow-screenshots") => parsed.allow_screenshots = true,
             _ => return Err(not_taken(BUILD.command)),
         }
@@ -549,10 +575,15 @@ fn platform_or_profile(
 
 /// The options `build` takes with each platform: the Android ones with none, `--sign` and
 /// `--profile` as the platform's signing takes them (an iPhone both, a Mac the identity alone,
-/// the simulator neither). The sentences quote no value.
+/// the simulator neither), `--exec` with Linux alone, `--allow-screenshots` with a debug build of
+/// Linux or Windows too. The sentences quote no value.
 fn check_platform_options(parsed: &BuildOptions, abi_given: bool) -> Result<(), Failure> {
     let signing = parsed.sign.is_some() || parsed.provisioning_profile.is_some();
     let refused = match parsed.platform {
+        Platform::Linux | Platform::Windows => {
+            return check_desktop_options(parsed, abi_given || signing);
+        }
+        _ if parsed.exec.is_some() => "--exec is for the Linux build",
         Platform::Android if signing => "--sign and --profile are for the Apple builds",
         Platform::Android => return Ok(()),
         _ if abi_given || parsed.allow_screenshots || !parsed.gradle_arguments.is_empty() => {
@@ -577,6 +608,39 @@ fn check_platform_options(parsed: &BuildOptions, abi_given: bool) -> Result<(), 
     Err(Failure::bad_arguments(refused))
 }
 
+/// The options `build linux` and `build windows` take. `others` is whether an Android or Apple option
+/// was given.
+fn check_desktop_options(parsed: &BuildOptions, others: bool) -> Result<(), Failure> {
+    let is_windows = parsed.platform == Platform::Windows;
+    let refused = if others || !parsed.gradle_arguments.is_empty() {
+        if is_windows {
+            "--abi, --sign, --profile and the arguments after -- are not for the Windows build"
+        } else {
+            "--abi, --sign, --profile and the arguments after -- are not for the Linux build"
+        }
+    } else if is_windows && parsed.exec.is_some() {
+        "--exec is for the Linux build"
+    } else if parsed.allow_screenshots && parsed.profile == Profile::Release {
+        "a release build refuses --allow-screenshots (local test builds only)"
+    } else if !parsed.exec.as_deref().is_none_or(is_exec_path) {
+        "--exec takes the installed program's absolute path in plain ASCII, with no = and no %"
+    } else {
+        return Ok(());
+    };
+    Err(Failure::bad_arguments(refused))
+}
+
+/// Whether `path` can be the program of a desktop entry's `Exec` key: an absolute path of printable
+/// ASCII, the characters of a value of type string, with no `=` (the specification forbids it) and no
+/// `%` (GLib looks the program up before it turns `%%` into `%`, so it finds none). The rule of
+/// `is_exec_path` in `scripts/build-desktop.sh`.
+pub(crate) fn is_exec_path(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.ends_with('/')
+        && path.bytes().all(|byte| matches!(byte, b' '..=b'~'))
+        && !path.contains(['=', '%'])
+}
+
 fn run(options: &[String]) -> Result<RunOptions, Failure> {
     let mut parsed = RunOptions::default();
     let mut profile = None;
@@ -591,6 +655,7 @@ fn run(options: &[String]) -> Result<RunOptions, Failure> {
             Word::Value("--profile", value) => {
                 parsed.provisioning_profile = Some(PathBuf::from(value));
             }
+            Word::Flag("--check") => parsed.check = true,
             _ => return Err(not_taken(RUN.command)),
         }
     }
@@ -599,6 +664,21 @@ fn run(options: &[String]) -> Result<RunOptions, Failure> {
     if parsed.platform == Platform::Mac && parsed.device.is_some() {
         return Err(Failure::bad_arguments(
             "a Mac run has no device; --device is for an iPhone or a simulator",
+        ));
+    }
+    if parsed.platform == Platform::Linux && parsed.device.is_some() {
+        return Err(Failure::bad_arguments(
+            "a Linux run has no device; --device is for a phone or a simulator",
+        ));
+    }
+    if parsed.platform == Platform::Windows && parsed.device.is_some() {
+        return Err(Failure::bad_arguments(
+            "a Windows run has no device; --device is for a phone or a simulator",
+        ));
+    }
+    if !matches!(parsed.platform, Platform::Linux | Platform::Windows) && parsed.check {
+        return Err(Failure::bad_arguments(
+            "--check is for the Linux and the Windows run",
         ));
     }
     check_platform_options(&parsed.build_options(), false)?;

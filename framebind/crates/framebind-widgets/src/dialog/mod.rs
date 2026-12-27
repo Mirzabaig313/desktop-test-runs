@@ -36,6 +36,7 @@ const MAX_ACTIONS: usize = 3;
 type Action = (Rc<dyn Fn() -> String>, Box<dyn FnMut()>);
 
 /// A dialog: see [`dialog`].
+#[must_use]
 pub struct Dialog {
     open: Signal<bool>,
     title: Rc<dyn Fn() -> String>,
@@ -52,7 +53,7 @@ pub struct Dialog {
 /// A dialog built without a choice has [`DialogMotion::Platform`]. The choice is read when the
 /// dialog is built. [`Dialog::animated`] set to false, and `Env::reduce_motion`, turn off either
 /// motion.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DialogMotion {
     /// The platform's own dialog motion, and the default: Android's Material motion on every
@@ -159,6 +160,22 @@ pub enum DialogMotion {
 /// chained dialog after the one that opens it, or open it after the first has closed.
 ///
 /// When its screen goes, it goes with it, with its scrim and its Back.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::{button, column, dialog, text};
+///
+/// fn app() -> impl View {
+///     let asking = signal(false);
+///     column((
+///         button("Delete").on_tap(move || asking.set(true)),
+///         dialog(asking, "Delete this note?", text("It cannot be undone."))
+///             .button("Keep", move || asking.set(false))
+///             .button("Delete", move || asking.set(false)),
+///     ))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn dialog(
     open: Signal<bool>,
     title: impl Into<TextValue>,
@@ -166,7 +183,7 @@ pub fn dialog(
 ) -> Dialog {
     Dialog {
         open,
-        title: title.into().reader(),
+        title: title.into().into_reader(),
         body: Box::new(body),
         actions: Vec::new(),
         dismissible: true,
@@ -183,7 +200,7 @@ impl Dialog {
     /// and the focus stays where it is). Up to three, in the order given; a fourth and later
     /// ones are left out, with a `DialogButtonsCut` warning for the host's log.
     pub fn button(mut self, label: impl Into<TextValue>, f: impl FnMut() + 'static) -> Self {
-        self.actions.push((label.into().reader(), Box::new(f)));
+        self.actions.push((label.into().into_reader(), Box::new(f)));
         self
     }
 

@@ -42,6 +42,8 @@ use super::sizing::default_client_px;
 use super::state::{WindowCalls, WindowState};
 use super::table::WindowTable;
 use super::{CHECK_TIMER_ID, ShowAs, WM_VSYNC, WindowClient, WindowEvent, colorref, show_command};
+use crate::accessibility::AccessibilityPort;
+use crate::accessibility::win32::Win32Accessibility;
 use crate::clipboard::ClipboardPort;
 use crate::clipboard::win32::Win32Clipboard;
 use crate::event_loop::TimerSetting;
@@ -62,6 +64,8 @@ use crate::security::{
 use crate::settings::win32::WindowWatches;
 use crate::settings::{POWER_SETTING_BYTES, end_watches_then};
 use crate::surface::Win32Surface;
+use crate::tsf::win32::TextServices;
+use crate::tsf::{NoTextServices, TextServicesPort};
 use crate::vsync::clock::SystemClock;
 use crate::vsync::{VsyncNews, VsyncSource};
 
@@ -176,7 +180,9 @@ impl Window {
             waits: Rc::clone(waits),
             vsync: RefCell::new(None),
             clipboard: Win32Clipboard::new(at.key()),
+            text: TextServices::start(at.hwnd(), errors),
             manipulation: Win32Manipulation::start(at.hwnd(), errors),
+            accessibility: Win32Accessibility::new(at.key(), errors),
             watches: RefCell::new(Some(WindowWatches::new(at.key(), &**errors))),
         };
         let nudge = move || post(at, WM_VSYNC);
@@ -252,15 +258,20 @@ impl Drop for Window {
 }
 
 /// The calls of one window.
-struct Win32Calls {
+pub(crate) struct Win32Calls {
     /// The window, until it is destroyed.
     at: Cell<Option<WindowRef>>,
     waits: Rc<Waits>,
     /// Until the close. Borrowed for one call of its own only, which runs nothing of a window's.
     vsync: RefCell<Option<VsyncSource>>,
     clipboard: Win32Clipboard,
+    /// `None` when the framework did not start for the window.
+    text: Option<TextServices>,
     /// Ended in the close path, before the window is destroyed.
     manipulation: Win32Manipulation,
+    /// The accessibility adapter, made before the window has a state, so before any
+    /// `WM_GETOBJECT` reaches it; ended in the close path, before the window is destroyed.
+    accessibility: Win32Accessibility,
     /// The text size's and the energy saver's watches, which post to the window
     /// (`crate::settings::win32`); ended before it is destroyed.
     watches: RefCell<Option<WindowWatches>>,
@@ -400,8 +411,25 @@ impl WindowCalls for Win32Calls {
         &self.clipboard
     }
 
+    fn text_services(&self) -> &dyn TextServicesPort {
+        match &self.text {
+            Some(text) => text,
+            None => &NoTextServices,
+        }
+    }
+
+    fn post_close(&self) {
+        if let Some(at) = self.at.get() {
+            post(at, super::WM_CLOSE);
+        }
+    }
+
     fn manipulation(&self) -> &dyn ManipulationPort {
         &self.manipulation
+    }
+
+    fn accessibility(&self) -> &dyn AccessibilityPort {
+        &self.accessibility
     }
 
     fn set_title_dark(&self, dark: bool) {
@@ -449,6 +477,7 @@ impl Drop for Win32Calls {
     fn drop(&mut self) {
         self.end_vsync();
         self.manipulation.end();
+        self.accessibility.end();
         self.destroy();
     }
 }
@@ -493,7 +522,7 @@ fn key_of(hwnd: HWND) -> isize {
 
 /// The state of `hwnd`, or `None` before it has one, after its last message, and while the thread
 /// ends.
-fn state_of(hwnd: HWND) -> Option<Rc<WindowState<Win32Calls>>> {
+pub(crate) fn state_of(hwnd: HWND) -> Option<Rc<WindowState<Win32Calls>>> {
     STATES.try_with(|states| states.get(key_of(hwnd))).ok()?
 }
 
@@ -591,7 +620,7 @@ pub(super) fn set_outer_size(at: WindowRef, width_px: i32, height_px: i32) {
     let _ = unsafe { SetWindowPos(at.hwnd(), None, 0, 0, width_px, height_px, keep) };
 }
 
-/// What a window gets before it is ever shown (desktop spec §14.1, §14.6): it is kept out of
+/// What a window gets before it is ever shown: it is kept out of
 /// captures, and the session's lock messages come to it. A refusal writes its line on `errors`.
 fn guard_window(at: WindowRef, errors: &Log) {
     let affinity = display_affinity(os_build(), ALLOW_SCREENSHOTS);

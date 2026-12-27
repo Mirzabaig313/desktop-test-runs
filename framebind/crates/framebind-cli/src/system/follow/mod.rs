@@ -13,6 +13,8 @@
 
 #[cfg(unix)]
 mod guard;
+#[cfg(unix)]
+pub(super) mod process_id;
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -123,13 +125,14 @@ mod unix {
             wait_on(scope, FirstEnd::App, app, sender.clone());
             wait_on(scope, FirstEnd::Log, log, sender);
             let first = next_end(&receiver)?;
-            let stop = match first.0 {
-                FirstEnd::App => Stop::Log,
-                FirstEnd::Log => Stop::App,
+            let (ended, running) = match first.0 {
+                FirstEnd::App => (Stop::App, Stop::Log),
+                FirstEnd::Log => (Stop::Log, Stop::App),
             };
+            drop(guard.forget(ended));
             // A stop that cannot be written leaves the other tool running, and the wait below
             // with it; the guard's own end, when the tool ends, then stops it.
-            drop(guard.send(stop));
+            drop(guard.send(running));
             let second = next_end(&receiver)?;
             Ok::<_, io::Error>((first, second))
         });

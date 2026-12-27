@@ -45,9 +45,12 @@ pub type OnChange = Arc<dyn Fn(Option<Connectivity>) + Send + Sync>;
 /// a thread that does.
 pub trait NetworkSource: Send + Sync + 'static {
     /// The network's state now, on the thread of a `state` call. It may block, for a time the
-    /// source bounds: later calls wait for it. An error is the call's answer:
-    /// [`PluginError::Missing`] where the platform has no answer, so the app reads "not known"
-    /// rather than "offline".
+    /// source bounds: later calls wait for it.
+    ///
+    /// # Errors
+    ///
+    /// The error is the call's answer: [`PluginError::Missing`] where the platform has no answer,
+    /// so the app reads "not known" rather than "offline".
     fn read(&self) -> Result<Connectivity, PluginError>;
 
     /// Starts reporting: `on_change` with the state now, once the platform answers, and then at
@@ -58,8 +61,11 @@ pub trait NetworkSource: Send + Sync + 'static {
     /// two at once are sent in no promised order. A source whose platform can run two callbacks
     /// at once reads the state and reports it under a lock of its own, which `stop` never takes.
     ///
-    /// Runs on the shared control thread and returns promptly (see the trait's docs). An error is
-    /// a registration the platform refused at once: nothing was started, the engine watches
+    /// Runs on the shared control thread and returns promptly (see the trait's docs).
+    ///
+    /// # Errors
+    ///
+    /// A registration the platform refused at once: nothing was started, the engine watches
     /// nothing until the next listen, and `state` calls [`read`](NetworkSource::read). A source
     /// that learns later that the platform has no answer returned `Ok` and reports `None`.
     fn start(&self, on_change: OnChange) -> Result<(), PluginError>;

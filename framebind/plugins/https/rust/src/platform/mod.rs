@@ -16,6 +16,7 @@
 use std::fmt;
 
 mod check;
+mod pieces;
 mod reader;
 mod reply;
 mod running;
@@ -37,9 +38,9 @@ pub use task::{Accepted, RequestBody, TaskSpec, accept};
 /// with the others, in the order of their checks: the host and port, the path, the URL's
 /// length, the headers, the kept names, the limits, the body, and last a body with no
 /// `Content-Type` (`Header`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum Refusal {
+pub enum WireRequestError {
     /// The message is not a SEND request of the layout: a version other than 1, a method byte
     /// above 4, a message that ends early, holds text that is not UTF-8 or a count longer than
     /// the bytes left, or has a byte after the body.
@@ -73,35 +74,37 @@ pub enum Refusal {
     Body,
 }
 
-impl Refusal {
+impl WireRequestError {
     /// The code a half answers the request with: [`ErrorCode::Refused`] for every refusal.
     pub fn error_code(self) -> ErrorCode {
         ErrorCode::Refused
     }
 }
 
-impl fmt::Display for Refusal {
+impl fmt::Display for WireRequestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Refusal::Malformed => "the request does not decode",
-            Refusal::Host => "the request's host or port is not in the allowed list",
-            Refusal::Path => "the request's path is refused",
-            Refusal::Url => "the request's URL is over its cap",
-            Refusal::Header => "a request header is refused, or a body has no Content-Type",
-            Refusal::KeptHeader => "a kept header name is refused",
-            Refusal::Limits => "a limit of the request is 0 or over its cap",
-            Refusal::Body => "the body is over its cap or on a GET",
+            WireRequestError::Malformed => "the request does not decode",
+            WireRequestError::Host => "the request's host or port is not in the allowed list",
+            WireRequestError::Path => "the request's path is refused",
+            WireRequestError::Url => "the request's URL is over its cap",
+            WireRequestError::Header => {
+                "a request header is refused, or a body has no Content-Type"
+            }
+            WireRequestError::KeptHeader => "a kept header name is refused",
+            WireRequestError::Limits => "a limit of the request is 0 or over its cap",
+            WireRequestError::Body => "the body is over its cap or on a GET",
         })
     }
 }
 
-impl std::error::Error for Refusal {}
+impl std::error::Error for WireRequestError {}
 
 /// Why a platform half answers an error code in place of the reply it was writing. Kotlin twin:
 /// the checks of `Connector` and `ReplyBuffer`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum ReplyFault {
+pub enum ReplyError {
     /// The response's status is outside 100 to 599: [`ErrorCode::Io`].
     Status,
     /// A kept header value is over `MAX_KEPT_VALUE_BYTES` or holds a byte outside printable
@@ -111,24 +114,24 @@ pub enum ReplyFault {
     TooLarge,
 }
 
-impl ReplyFault {
+impl ReplyError {
     /// The code a half answers the call with.
     pub fn error_code(self) -> ErrorCode {
         match self {
-            ReplyFault::Status | ReplyFault::KeptValue => ErrorCode::Io,
-            ReplyFault::TooLarge => ErrorCode::TooLarge,
+            ReplyError::Status | ReplyError::KeptValue => ErrorCode::Io,
+            ReplyError::TooLarge => ErrorCode::TooLarge,
         }
     }
 }
 
-impl fmt::Display for ReplyFault {
+impl fmt::Display for ReplyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            ReplyFault::Status => "the response's status is outside 100 to 599",
-            ReplyFault::KeptValue => "a kept header value is over its cap or holds a refused byte",
-            ReplyFault::TooLarge => "the response body is over its cap",
+            ReplyError::Status => "the response's status is outside 100 to 599",
+            ReplyError::KeptValue => "a kept header value is over its cap or holds a refused byte",
+            ReplyError::TooLarge => "the response body is over its cap",
         })
     }
 }
 
-impl std::error::Error for ReplyFault {}
+impl std::error::Error for ReplyError {}

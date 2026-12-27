@@ -31,6 +31,7 @@ type ChangeHandler = Rc<RefCell<Box<dyn FnMut(usize)>>>;
 
 /// One choice of a [`radio_group`]: a label, and whether it can be chosen. See [`radio`].
 #[derive(Clone)]
+#[must_use]
 pub struct Radio {
     label: Reader<String>,
     enabled: Option<EnabledValue>,
@@ -39,7 +40,7 @@ pub struct Radio {
 /// A radio named `label`: the text its row shows beside the ring, and what a screen reader says.
 pub fn radio(label: impl Into<TextValue>) -> Radio {
     Radio {
-        label: label.into().reader(),
+        label: label.into().into_reader(),
         enabled: None,
     }
 }
@@ -56,6 +57,7 @@ impl Radio {
 }
 
 /// A radio group: see [`radio_group`].
+#[must_use]
 pub struct RadioGroup {
     radios: Vec<Radio>,
     selected: Reader<Option<usize>>,
@@ -80,6 +82,20 @@ pub struct RadioGroup {
 /// Tab enters at the chosen radio, or at the first when none is chosen, and leaves in one step.
 /// The arrow keys move between the radios and stop at the ends, and Enter or Space chooses the
 /// one that has the focus.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::{radio, radio_group};
+///
+/// fn app() -> impl View {
+///     let size = signal(None);
+///     radio_group([radio("Small"), radio("Medium"), radio("Large")])
+///         .label("Size")
+///         .selected(move || size.get())
+///         .on_change(move |index| size.set(Some(index)))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn radio_group(items: impl IntoIterator<Item = Radio>) -> RadioGroup {
     RadioGroup {
         radios: items.into_iter().take(MAX_RADIOS).collect(),
@@ -107,7 +123,7 @@ impl RadioGroup {
 
     /// The name of the whole group for accessibility services ("Contact by").
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
-        self.label = Some(label.into().reader());
+        self.label = Some(label.into().into_reader());
         self
     }
 

@@ -5,8 +5,8 @@
 //! slot, so the driver's tests run on any machine with the fake backend.
 //!
 //! What it owns:
-//! - the app, in [`HostCore`], with the control density set to [`Density::Compact`] (desktop
-//!   spec §13.3) and the field keys the shell names ([`FieldKeyRules`]);
+//! - the app, in [`HostCore`], with the control density set to [`Density::Compact`],
+//!   and the field keys the shell names ([`FieldKeyRules`]);
 //! - the arming of the frame source ([`VsyncArm`]): a tick draws only when a frame was wanted
 //!   (`docs/host-contract.md` §3);
 //! - the size step (`WindowSize`), the scale the app lays out at, and the surface slot, whose
@@ -27,13 +27,13 @@
 //!
 //! Every handler the shell runs for the OS goes through a guard ([`guard_dispatch`], or the
 //! shell's own), so a panic in it is logged, closes the window once, and never unwinds into the
-//! OS's C code (desktop spec §14.9).
+//! OS's C code.
 
 use crate::AppConfig;
 use crate::boundary::guard_callback;
 use crate::host::init::init_guarded;
 use crate::host::viewport::Viewport;
-use crate::host::{HostCore, Log, NoAccessibility};
+use crate::host::{AccessibilitySync, HostCore, Log, NoAccessibility};
 use crate::plugin_halves::ShellPlugins;
 use crate::surface::{SurfaceSlot, SurfaceWindow};
 use crate::vsync_arm::{NextWake, VsyncArm};
@@ -49,6 +49,7 @@ pub use window_size::{Configure, DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP};
 use window_size::{Configured, WindowSize};
 
 pub mod check;
+#[cfg(any(test, feature = "lab"))]
 pub mod lab_channel;
 pub mod testing;
 mod window_size;
@@ -59,6 +60,18 @@ pub const DISPATCH_PANIC_EXIT_CODE: i32 = 101;
 
 /// The entry name a panic in a handler of the event loop logs: `panic=dispatch`.
 const DISPATCH_ENTRY: &str = "dispatch";
+
+/// A renderer a desktop host starts with, for the Windows host's backend order. A
+/// lab run names one with the key `backend`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendChoice {
+    /// Direct3D 11 on the GPU (`backend=d3d11`).
+    Direct3D11,
+    /// Vulkan (`backend=vulkan`).
+    Vulkan,
+    /// Direct3D 11 on WARP, the software renderer of Windows (`backend=warp`).
+    Warp,
+}
 
 /// The scale of a window whose surface pixel is a physical pixel: Wayland's on a compositor
 /// without `wp_viewporter`, which gives the host no way to map a larger buffer back.
@@ -88,8 +101,9 @@ pub trait ShellInput {
 }
 
 /// The app in its window (module docs). `W` is the shell's window, which the surface slot drops
-/// after the render thread has stopped; `I` is the shell's input over it.
-pub struct Driver<W: SurfaceWindow, I: ShellInput> {
+/// after the render thread has stopped; `I` is the shell's input over it; `A` is the shell's
+/// accessibility adapter, none by default.
+pub struct Driver<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync = NoAccessibility> {
     pub core: HostCore,
     /// The shell's input over the window.
     pub shell_input: I,
@@ -101,7 +115,8 @@ pub struct Driver<W: SurfaceWindow, I: ShellInput> {
     empty_ticks: u64,
     /// What the app was last told of the system's text settings, which a new scale repeats.
     settings: TextSettings,
-    accessibility: NoAccessibility,
+    /// The shell's accessibility adapter, which the core hands its tree changes to.
+    pub accessibility: A,
     errors: Log,
     closed: bool,
     /// The process's exit code once the event loop is to end.
@@ -109,18 +124,33 @@ pub struct Driver<W: SurfaceWindow, I: ShellInput> {
 }
 
 impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
-    /// The driver of `core`'s app over the shell's `input`, with no window before its first
-    /// configure; `errors` takes the guard's lines. It sets the desktop's control density, the
-    /// fling of an app that chose `fling` ([`HostCore::run_own_flings`]: the desktops have no
-    /// scroller of their own) and what keys do in a field on the shell's platform (`field_keys`)
-    /// before the first frame.
+    /// The driver of `core`'s app over the shell's `input`, with no accessibility adapter
+    /// ([`Driver::with_accessibility`] has the rest).
     pub fn new(
-        mut core: HostCore,
+        core: HostCore,
         fling: FlingCurve,
         field_keys: FieldKeyRules,
         input: I,
         errors: Log,
     ) -> Driver<W, I> {
+        Driver::with_accessibility(core, fling, field_keys, input, errors, NoAccessibility)
+    }
+}
+
+impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A> {
+    /// The driver of `core`'s app over the shell's `input` and `accessibility` adapter, with no
+    /// window before its first configure; `errors` takes the guard's lines. It sets the desktop's control density, the
+    /// fling of an app that chose `fling` ([`HostCore::run_own_flings`]: the desktops have no
+    /// scroller of their own) and what keys do in a field on the shell's platform (`field_keys`)
+    /// before the first frame.
+    pub fn with_accessibility(
+        mut core: HostCore,
+        fling: FlingCurve,
+        field_keys: FieldKeyRules,
+        input: I,
+        errors: Log,
+        accessibility: A,
+    ) -> Driver<W, I, A> {
         core.control_density(Density::Compact);
         core.run_own_flings(fling);
         core.field_key_rules(field_keys);
@@ -133,7 +163,7 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
             suspended: false,
             empty_ticks: 0,
             settings: TextSettings::default(),
-            accessibility: NoAccessibility,
+            accessibility,
             errors,
             closed: false,
             exit: None,
@@ -384,7 +414,7 @@ impl<W: SurfaceWindow, I: ShellInput> Driver<W, I> {
     }
 }
 
-impl<W: SurfaceWindow, I: ShellInput> Drop for Driver<W, I> {
+impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Drop for Driver<W, I, A> {
     /// The close path, so the window outlives the render thread however the driver goes: after
     /// the close, a panic that unwinds out of the event loop, or a close a panic cut short.
     fn drop(&mut self) {
@@ -420,7 +450,7 @@ pub trait Guarded {
     fn close_after_panic(&mut self);
 }
 
-impl<W: SurfaceWindow, I: ShellInput> Guarded for Driver<W, I> {
+impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Guarded for Driver<W, I, A> {
     fn errors(&self) -> Log {
         self.errors.clone()
     }

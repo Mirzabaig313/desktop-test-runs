@@ -7,8 +7,8 @@ use framebind_core::DEFAULT_MAX_LEN_BYTES;
 pub const MAX_TEXT_UNITS: usize = DEFAULT_MAX_LEN_BYTES / 2;
 
 /// `units` as a `String`, or `None` when there are more than [`MAX_TEXT_UNITS`] of them or a
-/// surrogate is unpaired. Strict on purpose: a password must never be changed silently (spec
-/// §6.1), so a lone surrogate rejects the whole call instead of becoming U+FFFD.
+/// surrogate is unpaired. Strict on purpose: a password must never be changed silently,
+/// so a lone surrogate rejects the whole call instead of becoming U+FFFD.
 ///
 /// The bytes are checked before anything is copied, and the string is allocated once at its
 /// final size, so a failure leaves no partial copy and the caller can wipe the one it gets.

@@ -274,8 +274,8 @@ impl App {
     }
 
     /// Tells the app whether its window is the one the user works in ([`Env::window_active`]): on a
-    /// desktop system that draws inactive windows apart, false when the window stops being the key
-    /// window and true when it is it again. Only a change writes the signal.
+    /// desktop system that draws inactive windows apart, false when another window or another app
+    /// comes to the front, and true when it is in front again. Only a change writes the signal.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_window_active(&mut self, active: bool) {
@@ -283,6 +283,22 @@ impl App {
         self.rt.enter(|| {
             if env.window_active.get_untracked() != active {
                 env.window_active.set(active);
+            }
+        });
+        self.flush_then_wipe();
+    }
+
+    /// Tells the app whether its window has the keyboard ([`Env::window_focused`]): on a desktop
+    /// system that draws the controls of a window without it apart, false when a sheet, a panel or
+    /// another window takes the keyboard, and true when the window has it again. Only a change writes
+    /// the signal.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
+    pub fn set_window_focused(&mut self, focused: bool) {
+        let env = self.env;
+        self.rt.enter(|| {
+            if env.window_focused.get_untracked() != focused {
+                env.window_focused.set(focused);
             }
         });
         self.flush_then_wipe();
@@ -336,7 +352,8 @@ impl App {
 
     /// Tells the app how close together to set its controls ([`Env::density`]): the host
     /// chooses [`Density::Compact`] for a window used with a mouse or a trackpad and
-    /// [`Density::Touch`] for fingers. Only a change writes the signal.
+    /// [`Density::Touch`] for fingers. Only a change writes the signal, and then
+    /// [`Env::touch_input`] too, which holds until the next press or key.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_density(&mut self, density: Density) {
@@ -344,6 +361,7 @@ impl App {
         self.rt.enter(|| {
             if env.density.get_untracked() != density {
                 env.density.set(density);
+                env.touch_input.set(density == Density::Touch);
             }
         });
         self.flush_then_wipe();

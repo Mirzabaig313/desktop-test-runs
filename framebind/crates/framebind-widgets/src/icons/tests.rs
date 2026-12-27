@@ -77,7 +77,7 @@ fn every_bundled_icon_parses_and_has_coverage() {
     assert_eq!(p.take_uploads().len(), 0, "every region taken");
 }
 
-/// The icons the gallery redesign's mock-ups use (plan task 3, M14), each reachable by its constant.
+/// The icons the gallery's design uses, each reachable by its constant.
 #[test]
 fn redesign_icons_are_bundled_under_their_lucide_names() {
     let icons = [

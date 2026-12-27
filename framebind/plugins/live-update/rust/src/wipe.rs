@@ -12,8 +12,8 @@ pub(crate) trait Wipe {
     fn wipe(&mut self);
 }
 
-/// Wipes the owned texts. The public title is a `&'static str` compiled into the app, so it holds
-/// no data of the app's run.
+/// Wipes the owned texts. The public title is a `&'static str`, which nothing can wipe: it is for
+/// the app's own words.
 impl Wipe for LiveContent {
     fn wipe(&mut self) {
         self.title.zeroize();

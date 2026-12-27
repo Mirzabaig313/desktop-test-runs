@@ -2,24 +2,25 @@
 //! `cargo install` installs the binary only.
 //!
 //! A text file's placeholders are `{{crate}}`, `{{crate_snake}}`, `{{library}}`,
-//! `{{apple_library}}`, `{{apple_id}}`, `{{apple_platforms}}`, `{{executable}}`, `{{id}}`, `{{id_path}}`, `{{label}}`, `{{platforms}}`
+//! `{{apple_library}}`, `{{apple_id}}`, `{{apple_platforms}}`, `{{desktop_platforms}}`, `{{executable}}`, `{{id}}`, `{{id_path}}`, `{{label}}`, `{{platforms}}`
 //! and `{{version}}` ([`Values`]). The rendering reads the template once from start to end and
 //! never reads an inserted value again, so a label may hold `{{`; a `{{` in the template that
 //! starts no known placeholder fails the rendering.
 //!
-//! A line that holds only `{{#android}}`, `{{#ios}}`, `{{#mac}}` or `{{#apple}}` (the iPhone or
-//! the Mac) opens a block that is kept when the app builds for that platform and dropped, lines
+//! A line that holds only `{{#android}}`, `{{#ios}}`, `{{#mac}}`, `{{#apple}}` (the iPhone or
+//! the Mac), `{{#linux}}`, `{{#windows}}` or `{{#desktop}}` (Linux or Windows) opens a block that is kept when the app builds for that platform and dropped, lines
 //! and all, when it does not; a line that holds only the matching `{{/name}}` closes it. Blocks
 //! do not nest. A block that is not closed, a close with no open, a nested block and a name that
-//! is none of the four fail the rendering like an unknown placeholder.
+//! is none of the seven fail the rendering like an unknown placeholder.
 //!
 //! A file is stored under the path it is written to, with these exceptions: `gitignore` and
 //! `gitattributes` are written as `.gitignore` and `.gitattributes`, since Git would read them
 //! in this repository; each `Cargo.toml.in` is written as `Cargo.toml`, since `cargo package`
 //! leaves out a folder that holds a `Cargo.toml` (it is another package), and the published tool
 //! would lose its template; the two Kotlin files, stored directly under `java/`, are written
-//! into the folders of the application id (`{{id_path}}`); and the Apple host crate's folder is
-//! `app-apple` in the template and `<app>-apple` in the app.
+//! into the folders of the application id (`{{id_path}}`); `cargo/config.toml` is written as
+//! `.cargo/config.toml`, which cargo would read here; and a host crate's folder is `app-apple` or
+//! `app-desktop` in the template and `<app>-apple` or `<app>-desktop` in the app.
 //!
 //! The four Gradle wrapper files and the Apple shell are bytes, copies of the framework's own
 //! (`tests/pins.rs` compares them), and `gradlew` is the one file that gets the executable bits.
@@ -29,7 +30,7 @@
 use std::path::PathBuf;
 
 use super::files::{Contents, FILES};
-use super::icon::placeholder_png;
+use super::icon::{placeholder_ico, placeholder_png};
 use super::names::apple_id;
 use crate::exit::Failure;
 use crate::pins::FRAMEWORK_VERSION;
@@ -59,10 +60,12 @@ pub(crate) struct Values {
     apple_library: String,
     /// `{{platforms}}` and the blocks: the platforms the app builds for.
     platforms: Platforms,
-    /// `{{platforms}}`: the list (`android,ios,mac`).
+    /// `{{platforms}}`: the list (`android,ios,mac,linux,windows`).
     platform_list: String,
     /// `{{apple_platforms}}`: its Apple part (`ios,mac`), as `apple.platforms` holds it.
     apple_platforms: String,
+    /// `{{desktop_platforms}}`: its desktop part (`linux,windows`), as `desktop.platforms` holds it.
+    desktop_platforms: String,
 }
 
 impl Values {
@@ -82,6 +85,7 @@ impl Values {
             platforms: Platforms::ALL,
             platform_list: Platforms::ALL.list(),
             apple_platforms: Platforms::ALL.apple_list(),
+            desktop_platforms: Platforms::ALL.desktop_list(),
         }
     }
 
@@ -91,6 +95,7 @@ impl Values {
             platforms,
             platform_list: platforms.list(),
             apple_platforms: platforms.apple_list(),
+            desktop_platforms: platforms.desktop_list(),
             ..self
         }
     }
@@ -106,6 +111,7 @@ impl Values {
             "executable" => &self.crate_snake,
             "platforms" => &self.platform_list,
             "apple_platforms" => &self.apple_platforms,
+            "desktop_platforms" => &self.desktop_platforms,
             "id" => &self.id,
             "id_path" => &self.id_path,
             "label" => &self.label,
@@ -138,8 +144,8 @@ pub(super) const ICONS: [(&str, u32); 7] = [
 /// Where the icon files go in an app.
 const ICON_FOLDER: [&str; 4] = ["apple", "App", "Assets.xcassets", "AppIcon.appiconset"];
 
-/// Every file of the template that `values`' platforms need, rendered, and for an Apple app the
-/// placeholder icons.
+/// Every file of the template that `values`' platforms need, rendered, and the placeholder icons of
+/// an Apple app and of a Windows program.
 pub(crate) fn render(values: &Values) -> Result<Vec<Rendered>, Failure> {
     let mut rendered = Vec::with_capacity(FILES.len());
     for file in FILES
@@ -162,6 +168,13 @@ pub(crate) fn render(values: &Values) -> Result<Vec<Rendered>, Failure> {
             bytes: placeholder_png(*size),
             executable: false,
         }));
+    }
+    if values.platforms.windows {
+        rendered.push(Rendered {
+            path: app_path("crates/{{crate}}-desktop/icon.ico", values)?,
+            bytes: placeholder_ico(),
+            executable: false,
+        });
     }
     Ok(rendered)
 }
@@ -212,6 +225,9 @@ fn block_holds(name: &str, platforms: Platforms) -> Option<bool> {
         "ios" => platforms.ios,
         "mac" => platforms.mac,
         "apple" => platforms.apple(),
+        "linux" => platforms.linux,
+        "windows" => platforms.windows,
+        "desktop" => platforms.desktop(),
         _ => return None,
     })
 }

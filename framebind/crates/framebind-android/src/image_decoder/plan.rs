@@ -8,6 +8,8 @@
 use framebind_core::image::{
     DecodeAsk, IMAGE_SIZE_STEP_PX, ImageError, ImageHeader, MAX_DECODED_IMAGE_BYTES,
 };
+pub(crate) use framebind_host::picture_size::Sides;
+use framebind_host::picture_size::{MAX_DECODED_PIXELS, PIXEL_BYTES, Target};
 
 // `AImageDecoder`'s result codes (`imagedecoder.h:75-130`), declared here so that the table
 // below builds on every target; `platform.rs` checks each against `ndk-sys`'s.
@@ -27,12 +29,6 @@ pub(super) const INVALID_STATE: i32 = -11;
 /// The alpha flags of a picture whose header declares no alpha
 /// (`ANDROID_BITMAP_FLAGS_ALPHA_OPAQUE`).
 pub(super) const ALPHA_OPAQUE: i32 = 1;
-
-/// The bytes of one `RGBA_8888` pixel.
-const PIXEL_BYTES: usize = 4;
-
-/// The most pixels of one decoded picture.
-const MAX_DECODED_PIXELS: u64 = (MAX_DECODED_IMAGE_BYTES / PIXEL_BYTES) as u64;
 
 /// A sampled size is close to its target when no side is short of it by more than one part in
 /// this many: a smaller picture is drawn scaled up, and looks soft.
@@ -88,46 +84,6 @@ pub(crate) fn read_header((width, height): (i32, i32)) -> Result<ImageHeader, Im
     ImageHeader::new(side(width)?, side(height)?)
 }
 
-/// The sides to decode at, in px, each 1 or more.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Sides {
-    width_px: u32,
-    height_px: u32,
-}
-
-impl Sides {
-    pub(crate) fn width_px(self) -> u32 {
-        self.width_px
-    }
-
-    pub(crate) fn height_px(self) -> u32 {
-        self.height_px
-    }
-
-    /// These sides shrunk, with their aspect kept, until they hold at most
-    /// [`MAX_DECODED_PIXELS`].
-    fn within_byte_cap(self) -> Sides {
-        let (width, height) = (u64::from(self.width_px), u64::from(self.height_px));
-        if width * height <= MAX_DECODED_PIXELS {
-            return self;
-        }
-        // Both roundings are down, so the product stays within the cap.
-        let narrowed = (MAX_DECODED_PIXELS * width / height).isqrt().max(1);
-        Sides {
-            width_px: narrowed as u32,
-            height_px: (narrowed * height / width).max(1) as u32,
-        }
-    }
-}
-
-/// `side` of a picture whose other side `from` becomes `to`, which is smaller: rounded to the
-/// nearest px, at least 1.
-fn scaled(side: u32, to: u32, from: u32) -> u32 {
-    let (side, to, from) = (u64::from(side), u64::from(to), u64::from(from));
-    // At most `side`, so it fits.
-    ((side * to + from / 2) / from).max(1) as u32
-}
-
 /// The size one picture is decoded at: the largest with the source's aspect that fits the ask,
 /// the source's own sides and [`MAX_DECODED_IMAGE_BYTES`].
 pub(crate) struct Plan {
@@ -140,32 +96,15 @@ pub(crate) struct Plan {
 impl Plan {
     pub(crate) fn new(source: ImageHeader, ask: DecodeAsk) -> Plan {
         let (width_px, height_px) = (source.width_px(), source.height_px());
-        let (max_width_px, max_height_px) = (ask.max_width_px(), ask.max_height_px());
-        // Whether the width meets its bound first as the picture shrinks.
-        let wide = u64::from(width_px) * u64::from(max_height_px)
-            >= u64::from(height_px) * u64::from(max_width_px);
-        let fitted = if width_px <= max_width_px && height_px <= max_height_px {
-            Sides {
-                width_px,
-                height_px,
-            }
-        } else if wide {
-            Sides {
-                width_px: max_width_px,
-                height_px: scaled(height_px, max_width_px, width_px),
-            }
-        } else {
-            Sides {
-                width_px: scaled(width_px, max_height_px, height_px),
-                height_px: max_height_px,
-            }
-        };
-        let target = fitted.within_byte_cap();
+        let Target {
+            sides: target,
+            wide,
+        } = Target::new(source, ask);
         // Read off the side that set the scale: the other one is rounded.
         let sample = if wide {
-            width_px.div_ceil(target.width_px)
+            width_px.div_ceil(target.width_px())
         } else {
-            height_px.div_ceil(target.height_px)
+            height_px.div_ceil(target.height_px())
         };
         Plan {
             source,
@@ -183,8 +122,8 @@ impl Plan {
 
     /// Whether the target is smaller than the source, so that the platform has to be told it.
     pub(crate) fn scales(&self) -> bool {
-        self.target.width_px != self.source.width_px()
-            || self.target.height_px != self.source.height_px()
+        self.target.width_px() != self.source.width_px()
+            || self.target.height_px() != self.source.height_px()
     }
 
     /// The sampling rate to ask the platform's own size for: how many source px one px of the
@@ -202,10 +141,7 @@ impl Plan {
         let fits = width_px <= self.source.width_px().min(self.ask.max_width_px())
             && height_px <= self.source.height_px().min(self.ask.max_height_px())
             && u64::from(width_px) * u64::from(height_px) <= MAX_DECODED_PIXELS;
-        fits.then_some(Sides {
-            width_px,
-            height_px,
-        })
+        fits.then_some(Sides::new(width_px, height_px))
     }
 
     /// Whether `sampled` can stand in for the target: no side is short of it by a whole
@@ -216,8 +152,8 @@ impl Plan {
             let short = target.saturating_sub(side);
             short < IMAGE_SIZE_STEP_PX && short <= target / SHORTFALL_DIVISOR
         };
-        close(sampled.width_px, self.target.width_px)
-            && close(sampled.height_px, self.target.height_px)
+        close(sampled.width_px(), self.target.width_px())
+            && close(sampled.height_px(), self.target.height_px())
     }
 }
 
@@ -240,10 +176,10 @@ impl Rows {
     /// stride means the decoder does not hold the size or the format it was given.
     pub(crate) fn new(sides: Sides, minimum_stride: usize) -> Result<Rows, ImageError> {
         let len = minimum_stride
-            .checked_mul(sides.height_px as usize)
+            .checked_mul(sides.height_px() as usize)
             .filter(|&len| len <= MAX_DECODED_IMAGE_BYTES)
             .ok_or(ImageError::TooManyPixels)?;
-        if minimum_stride != sides.width_px as usize * PIXEL_BYTES {
+        if minimum_stride != sides.width_px() as usize * PIXEL_BYTES {
             return Err(ImageError::Platform);
         }
         Ok(Rows {

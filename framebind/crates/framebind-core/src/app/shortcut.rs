@@ -24,7 +24,7 @@ impl App {
     /// it on a shown element runs. A repeat is taken with no call. The result is `Edited`, so
     /// the keyboard focus ring does not switch on.
     pub(super) fn shortcut_key(&self, e: KeyEvent) -> Routed {
-        let Some((target, index)) = self.shortcut_target(e.key, e.mods) else {
+        let Some((target, index)) = self.shortcut_target(e.key, e.modifiers) else {
             return Routed::Unhandled;
         };
         if e.repeat {

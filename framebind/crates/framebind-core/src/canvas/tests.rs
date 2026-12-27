@@ -666,7 +666,7 @@ fn app_with<S: 'static>(
     app
 }
 
-/// Fix round 1 (Important 1): `frame_time` is made with the app, so a canvas that is the first
+/// `frame_time` is made with the app, so a canvas that is the first
 /// to read it reads, and creates nothing (which debug builds refuse in a paint callback).
 #[test]
 fn a_canvas_may_be_the_first_to_read_the_frame_time() {
@@ -696,7 +696,7 @@ fn a_canvas_may_be_the_first_to_read_the_frame_time() {
     assert_eq!(seen.get(), 17_000);
 }
 
-/// Fix round 1 (Important 2): a paint subscribes to what it reads now, not to what an earlier
+/// A paint subscribes to what it reads now, not to what an earlier
 /// paint read. The branch here is no signal (as a branch on the canvas's size is not), so
 /// nothing but the next paint can drop the read it no longer makes.
 #[test]
@@ -733,7 +733,7 @@ fn a_branch_no_longer_read_does_not_repaint() {
     assert_eq!(runs.get(), painted);
 }
 
-/// Fix round 1 (Important 2): a canvas reading short-lived signals holds no edges to the dead
+/// A canvas reading short-lived signals holds no edges to the dead
 /// ones: its sources stay what its last paint read.
 #[test]
 fn the_source_count_stays_bounded_across_1000_created_and_disposed_signals() {
@@ -767,7 +767,7 @@ fn the_source_count_stays_bounded_across_1000_created_and_disposed_signals() {
     }
 }
 
-/// Fix round 1 (Minor 4): a paint callback may not make a scope or register a cleanup, which
+/// A paint callback may not make a scope or register a cleanup, which
 /// would pile up in its binding's scope every frame.
 #[test]
 #[cfg(debug_assertions)]
@@ -804,7 +804,7 @@ fn a_memo_read_first_in_a_paint_is_computed() {
     assert_eq!(drawn_quads(&frame.scene)[0].bounds[2], 8.0);
 }
 
-/// Fix round 1 (Minor 5): a label that fades through alpha 0 keeps its slot, so neither it
+/// A label that fades through alpha 0 keeps its slot, so neither it
 /// nor the labels after it are laid out again; a text measured and then drawn is laid out
 /// once.
 #[test]
@@ -902,7 +902,7 @@ fn huge_finite_input_stays_finite_and_bounded() {
     assert_eq!(dot.half_width, 3.0);
 }
 
-/// Fix round 1 (Minor 7): one painter text lays out at most `MAX_PAINTER_TEXT_CHARS` chars,
+/// One painter text lays out at most `MAX_PAINTER_TEXT_CHARS` chars,
 /// cut on a char boundary.
 #[test]
 fn a_painter_text_is_capped_at_4096_chars() {
@@ -926,7 +926,7 @@ fn a_painter_text_is_capped_at_4096_chars() {
     assert_eq!(longer, exact, "the chars past the cap are ignored");
 }
 
-/// Fix wave (M10): one paint keeps at most `MAX_PAINTER_TEXTS` text layouts. A later `text`
+/// One paint keeps at most `MAX_PAINTER_TEXTS` text layouts. A later `text`
 /// call in the same paint draws nothing and a later `measure_text` measures `(0, 0)`; the
 /// canvas warns once, not once per paint.
 #[test]
@@ -972,7 +972,7 @@ fn a_new_transform_field_needs_the_canvas_place() {
     assert_eq!((dx, dy, scale, pivot), (5.0, 7.0, 1.0, (0.5, 0.5)));
 }
 
-/// Fix round 1 (Minor 11): a painter's `Debug` shows its box and scale, nothing drawn.
+/// A painter's `Debug` shows its box and scale, nothing drawn.
 #[test]
 fn a_painter_debugs_without_content() {
     let shown = Rc::new(std::cell::RefCell::new(String::new()));
@@ -990,7 +990,7 @@ fn a_painter_debugs_without_content() {
     assert!(!shown.contains("secret"), "{shown}");
 }
 
-/// Fix round 1 (Minor 10): a canvas that is not painted keeps its last reads until a change
+/// A canvas that is not painted keeps its last reads until a change
 /// to one of them, which asks for one frame and drops them; later changes ask for nothing.
 #[test]
 fn a_culled_canvas_asks_for_at_most_one_frame() {
@@ -1043,7 +1043,7 @@ fn a_culled_canvas_asks_for_at_most_one_frame() {
     assert!(app.frame(80).is_some(), "subscribed again");
 }
 
-/// Fix round 2 (Minor G): the memo exemption covers only the memo's run scope: a memo whose
+/// The memo exemption covers only the memo's run scope: a memo whose
 /// computation creates a signal, first read inside a paint callback, still panics in debug.
 #[test]
 #[cfg(debug_assertions)]
@@ -1061,7 +1061,7 @@ fn a_memo_that_creates_a_signal_when_first_read_in_a_paint_panics_in_debug_build
     let _ = app.frame(0);
 }
 
-/// Fix round 2 (Minor F): the room the paint walk, the hit lists and the tickers keep between
+/// The room the paint walk, the hit lists and the tickers keep between
 /// frames is given back on the memory-pressure and lock path, and the next frame paints the
 /// same and grows it again.
 #[test]

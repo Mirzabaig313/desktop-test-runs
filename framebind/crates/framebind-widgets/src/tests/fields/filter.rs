@@ -15,6 +15,8 @@ use crate::{TextField, default_theme, search_field, secret_field, text_field};
 /// handlers, effects and repaint included). Found by running the test once (127 before effect
 /// and memo reruns kept their lists' room, 2026-12-17).
 const PLAIN_KEY_OPS: u64 = 45;
+/// The same for a hardware keyboard's key: it hides the caret's handle, so nothing of the handle runs.
+const HARDWARE_KEY_OPS: u64 = 29;
 /// The same in a field with `accept` and `max_chars` far from their limit: the filter adds none.
 const FILTERED_KEY_OPS: u64 = PLAIN_KEY_OPS;
 
@@ -177,7 +179,8 @@ fn a_one_line_break_is_tested_as_a_space() {
 
 /// The heap operations of one typed character in a field made by `make`, after one has been
 /// typed (so every kept buffer has its room).
-fn key_ops(make: impl FnOnce(Signal<EditBuffer>) -> TextField + 'static) -> u64 {
+fn key_ops(soft: bool, make: impl FnOnce(Signal<EditBuffer>) -> TextField + 'static) -> u64 {
+    let key = |c| key(c).with_soft(soft);
     let mut h = focused(EditBuffer::new("12"), make);
     assert!(h.app.key_event(key('3')));
     h.app.take_requests();
@@ -190,10 +193,15 @@ fn key_ops(make: impl FnOnce(Signal<EditBuffer>) -> TextField + 'static) -> u64 
 
 #[test]
 fn a_filtered_key_costs_its_pinned_count() {
-    assert_eq!(key_ops(text_field), PLAIN_KEY_OPS, "a plain field");
-    assert_eq!(
-        key_ops(|b| digits(text_field(b), 100)),
-        FILTERED_KEY_OPS,
-        "a filtered field costs the same: the filter allocates nothing"
-    );
+    for (soft, plain, filtered) in [
+        (true, PLAIN_KEY_OPS, FILTERED_KEY_OPS),
+        (false, HARDWARE_KEY_OPS, HARDWARE_KEY_OPS),
+    ] {
+        assert_eq!(key_ops(soft, text_field), plain, "a plain field");
+        assert_eq!(
+            key_ops(soft, |b| digits(text_field(b), 100)),
+            filtered,
+            "a filtered field costs the same: the filter allocates nothing"
+        );
+    }
 }
