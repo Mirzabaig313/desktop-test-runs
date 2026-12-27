@@ -104,7 +104,7 @@ kept undeclared: _fstat (no reason of Apple's list fits the two version lookups,
 
 Any other caller of `_fstat`, your own `std::fs::read` included, fails the build, and so does any other file-timestamp API; declaring the file timestamp category does not change that. Limits of the reading: a function held as a plain pointer or in a table of data is not seen, and neither is a call that `otool` shows as a bare address. Whether App Store Connect accepts the undeclared `_fstat` is not known. `C617.1` covers files inside the app's container, so it may fit the backtrace printer's read of the app's own executable, and it does not fit the version lookups. Apple has a form for proposing a new reason. The decision to declare `C617.1` or not is open and waits for the first upload.
 
-An app of your own that calls `stat`, `lstat`, `fstatat` or reads a file's dates sees the build fail whatever the manifest declares; the fix is to remove the call. That includes `std::fs::read` and `std::fs::metadata`, which reach `_fstat` or `_stat`, from any caller but the three above.
+An app of your own that calls `stat`, `lstat`, `fstatat` or reads a file's dates sees the build fail whatever the manifest declares; the fix is to remove the call. That includes `std::fs::read`, `std::fs::metadata` and `std::fs::create_dir`, which reach `_fstat` or `_stat`, from any caller but the three above.
 
 The build also refuses an archive whose `nm -u` lists `UIAccessibilityTraitToggleButton`, `UIAccessibilitySpeechAttributeAnnouncementPriority` or `UIAccessibilityPriorityHigh`: they exist from iOS 17, and a static reference would stop the app at launch on iOS 16.
 

@@ -54,10 +54,12 @@ impl Gallery {
         THEME_MODES.iter().position(|(m, _)| *m == now).unwrap_or(0)
     }
 
-    /// Chooses the `index`th of [`THEME_MODES`]; an index past the end changes nothing.
+    /// Chooses the `index`th of [`THEME_MODES`] and keeps it for the next start; an index past the
+    /// end changes nothing.
     pub(crate) fn choose_theme(self, index: usize) {
         if let Some((mode, _)) = THEME_MODES.get(index) {
             self.env.dark_override.set(mode.dark_override());
+            self.kept_theme.keep(*mode);
         }
     }
 

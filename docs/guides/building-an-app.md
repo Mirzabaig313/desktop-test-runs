@@ -1421,7 +1421,7 @@ fn root() -> impl View {
 }
 ```
 
-- **Where it works.** The file is `framebind-settings/<name>.settings` in the `no_backup()` folder. Where the host gives no folders (Apple's systems, and a Linux or Windows app with no app id), `open` answers `NoFolders`; `Settings::open_in(folder, name)` takes a folder of your own.
+- **Where it works.** The file is `framebind-settings/<name>.settings` in the `no_backup()` folder. Where the host gives no folders (Apple's systems, and a Linux or Windows app with no app id), `open` answers `NoFolders`; `Settings::open_in(folder, name)` takes a folder of your own. On an iPhone make that folder first: a save makes none there and fails with `Io` ([why](apple-signing-and-distribution.md#the-privacy-manifest)).
 - **When it is saved.** A change is there at once and the thread `framebind-settings` writes the file. A save that fails is tried twice more. A change made while the app closes can be lost, and no call prevents that. For a change that must not be lost, call `settings.flush()` in a `spawn` job when it is made. Never flush on the UI thread: it waits for the disk. Settings from `open` panic there in a debug build; settings from `open_in` cannot know the UI thread and only hold the app up. Set a slider's value when the drag ends, not at each step.
 - **A refused file stays on disk** until the first save after `open_empty`. An `UnknownVersion` file was written by a newer version of the app, so replace it only when the user may lose what is in it.
 - **One state for each file.** Clones and every other open of the same file in the process share it, on any thread. `open_empty` on settings that are open clears them. Between two processes the last save wins.

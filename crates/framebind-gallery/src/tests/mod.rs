@@ -1155,6 +1155,7 @@ mod home_glass;
 mod home_glass_control;
 mod home_page;
 mod images_page;
+mod kept_theme;
 mod lab_page;
 mod list_data;
 mod list_glass;

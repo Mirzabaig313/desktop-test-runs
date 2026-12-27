@@ -1,7 +1,8 @@
 //! The hostile card: files the platform decoder must refuse, each made in code from one fixture
 //! (no hostile file is stored), and asset paths the image source must refuse. The fixture itself
 //! is the card's first row, so the card shows the decoder reading the good file beside the
-//! refusals. Each row is a picture box of one size and one line, `<name>: <state>`.
+//! refusals. On Linux and Windows a whole HEIF photo is one more row: the desktop hosts' decoder does
+//! not read that format. Each row is a picture box of one size and one line, `<name>: <state>`.
 
 use std::rc::Rc;
 
@@ -17,6 +18,16 @@ use crate::card_header;
 /// The card's fixture: a PNG with transparency from the page's photos, in the library.
 pub(crate) const FIXTURE: &[u8] =
     include_bytes!("../../../../android/gallery/src/main/assets/images/carnival-mask.png");
+
+/// The row of a format that the desktop hosts' decoder does not read, and the photo it holds.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+const HEIF: Option<(&str, &[u8])> = Some((
+    "HEIF",
+    include_bytes!("../../../../android/gallery/src/main/assets/images/mountain-lake.heic"),
+));
+/// The phones and the Mac read HEIF.
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+const HEIF: Option<(&str, &[u8])> = None;
 
 /// Where a PNG keeps its width and height: after the 8-byte signature, the chunk's length and
 /// type (`IHDR`), 4 bytes each.
@@ -89,7 +100,8 @@ pub(crate) struct HostileRow {
 }
 
 /// The card's rows on `fixture` (the page gives [`FIXTURE`] and [`PNG_SIDES_AT`]): the fixture's
-/// own, one for each file [`derived`] from it and one for each refused path. Made once for the
+/// own, one for each file [`derived`] from it, the HEIF row on a desktop, and one for each refused
+/// path. Made once for the
 /// page, in its scope (each row holds a signal), so a rebuild of the card's list row reads the
 /// same pictures and starts no decode again.
 pub(crate) fn rows(fixture: &'static [u8], sides_at: usize) -> Vec<HostileRow> {
@@ -97,6 +109,7 @@ pub(crate) fn rows(fixture: &'static [u8], sides_at: usize) -> Vec<HostileRow> {
     for file in derived(fixture, sides_at) {
         sources.push((file.name, Image::from_bytes(file.bytes)));
     }
+    sources.extend(HEIF.map(|(name, bytes)| (name, Image::from_static(bytes))));
     for (name, path) in PATH_NAMES.into_iter().zip(refused_paths()) {
         sources.push((name, Image::from_asset(&path)));
     }

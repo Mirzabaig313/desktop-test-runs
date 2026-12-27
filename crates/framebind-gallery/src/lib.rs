@@ -55,7 +55,9 @@
 //! - **Plugins:** the demo plugin (`framebind-plugin-demo`): calls, an error, cancel and events;
 //!   the Live Updates plugin (`framebind-plugin-live-update`): a live update started, stepped
 //!   and ended from buttons, with what the phone allows; and the HTTPS plugin's card
-//!   (`framebind-plugin-https`), which sends one `GET` to [`MEASURE_HOST`] (`plugins`);
+//!   (`framebind-plugin-https`), which sends one `GET` to [`MEASURE_HOST`] (`plugins`); then a card
+//!   for each platform basic, the notifications plugin's, the secure store plugin's, and the App
+//!   settings card, which keeps the theme choice for the next start (`kept_theme`);
 //! - **Drawing:** custom-drawn widgets on the canvas element: a line chart fed by a signal
 //!   and a row of shapes, and the bundled icons at two sizes (`drawing`);
 //! - **Widgets:** icons and icon buttons, a spinner and a progress bar, a dialog and
@@ -106,6 +108,7 @@ use framebind_core::{
     Align, BuildCx, Direction, ElementId, Env, IconData, LayoutStyle, Signal, View, Visual, signal,
     untrack,
 };
+use framebind_plugin_notifications::Tap;
 use framebind_widgets::{
     Children, ColorRole, DEFAULT_LOOK, Flex, Look, Navigator, SPACE, TextValue, TopBar, TypeRole,
     card, divider, icons, row, set_look, spacer, text, theme_source,
@@ -121,6 +124,7 @@ mod home;
 mod home_glass;
 mod home_glass_control;
 mod images;
+mod kept_theme;
 mod lab;
 mod layout;
 mod list;
@@ -137,6 +141,7 @@ mod tab_form;
 mod text;
 mod widgets;
 
+use kept_theme::KeptTheme;
 pub use layout::Layout;
 use tab_form::Navigation;
 
@@ -193,6 +198,10 @@ pub(crate) struct Gallery {
     env: Env,
     count: Signal<u32>,
     last_sample: Signal<&'static str>,
+    /// Where the theme choice is kept for the next start.
+    kept_theme: KeptTheme,
+    /// The last tap on a notification that this run heard.
+    last_tap: Signal<Option<Tap>>,
     /// The home screen's scroll offset, in dp.
     home_offset: Signal<f32>,
     /// What the lab page keeps while a scene fills the surface and the shell is gone.
@@ -393,6 +402,17 @@ fn gallery_starting_with(
         // its own handle, the one it returns.
         let (env, count, last_sample, home_offset) =
             (cx.env(), signal(0), signal("none yet"), signal(0.0));
+        // Heard here, for as long as the app lives: a tap can start the app, before any page shows
+        // it.
+        let last_tap = signal(None);
+        framebind_plugin_notifications::on_tap(move |tap| last_tap.set(Some(tap)));
+        let kept_theme = match start_on {
+            StartOn::Home => KeptTheme::open(),
+            StartOn::Page(_) | StartOn::Frame(_) => KeptTheme::for_lab_start(),
+        };
+        if let Some(mode) = kept_theme.choice() {
+            env.dark_override.set(mode.dark_override());
+        }
         let navigation = Navigation::new(cx, layout);
         let frame = match start_on {
             StartOn::Home => None,
@@ -407,6 +427,8 @@ fn gallery_starting_with(
             env,
             count,
             last_sample,
+            kept_theme,
+            last_tap,
             home_offset,
             lab,
             navigation,

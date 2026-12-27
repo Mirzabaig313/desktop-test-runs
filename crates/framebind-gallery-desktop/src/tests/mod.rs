@@ -8,6 +8,9 @@ use framebind_gallery::{Layout, gallery_with_looks};
 use framebind_test::{Finder, TestApp, TestAppConfig};
 use framebind_widgets::SOFT;
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod images_page;
+
 use crate::{__framebind_desktop_app, FRAMEBIND_ZERO_ON_FREE, lab_root, plain_gallery};
 
 #[test]
@@ -28,10 +31,10 @@ fn the_app_line_names_the_window() {
     assert_eq!(__framebind_desktop_app().window_identity(), Some(identity));
 }
 
-/// The four halves with nothing to allow, and the HTTPS half in a measure build only.
+/// The six halves with nothing to allow, and the HTTPS half in a measure build only.
 #[test]
 fn the_app_line_registers_the_plugins_halves() {
-    let halves = if cfg!(feature = "lab-https") { 5 } else { 4 };
+    let halves = if cfg!(feature = "lab-https") { 7 } else { 6 };
     let config = format!("{:?}", __framebind_desktop_app());
     assert!(
         config.contains(&format!("platform_halves: {halves},")),

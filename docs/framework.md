@@ -97,7 +97,7 @@ Status: **done** (in the code, tested), **partial** (in the code with stated gap
 | Rendering | Glass surfaces that blur what is behind them (the Glass look) | done on Metal and Vulkan; on Direct3D 11, so on most Windows PCs, each is a solid surface |
 | Rendering | Canvas for custom drawing (filled and stroked rects, lines, polylines, shadows, text, icons, clips) | done |
 | Rendering | Arcs and paths on the canvas | planned |
-| Rendering | Images, decoded by the platform's own decoders, on Linux and Windows by decoders in Rust (PNG, JPEG, WebP, the first frame of a GIF) | built; on Linux and Windows run in tests only, and on Windows not with the host |
+| Rendering | Images, decoded by the platform's own decoders, on Linux and Windows by decoders in Rust (PNG, JPEG, WebP, the first frame of a GIF) | built; on Linux and Windows run in tests only |
 | Rendering | Transforms: a uniform scale and a move, which touch and accessibility follow; no rotation | partial (R-CORE-13) |
 | Text | Shaping, line breaking, ellipsis, font fallback through the system's `fonts.xml` | done |
 | Text | Colour emoji (COLRv1) | done |
@@ -131,7 +131,7 @@ Status: **done** (in the code, tested), **partial** (in the code with stated gap
 | Platform | Code generator for plugin interfaces | planned (roadmap item 3) |
 | Platform | Embedded native views (WebView, maps, video) | planned (roadmap item 4) |
 | Platform | Camera, image picker, permissions plugins | planned (roadmap item 5) |
-| Platform | Notifications plugin (`framebind-plugin-notifications`) | partial: the app's half, the half for Android in Kotlin, which ran on Test Lab's virtual phones only, and the half for Linux and Windows in Rust, which ran in its tests only: over a private bus, and on Windows Server and a Windows 11 on Arm. On an iPhone and a Mac every call answers `Unavailable`, and on Windows every post of an app with no app id does |
+| Platform | Notifications plugin (`framebind-plugin-notifications`) | partial: the app's half, the half for Android in Kotlin, which ran on Test Lab's virtual phones only, and the half for Linux and Windows in Rust. On Linux it ran in its tests only, over a private bus; on Windows Server and a Windows 11 on Arm also in a small app, whose notification a click reached. No person has looked at one. On an iPhone and a Mac every call answers `Unavailable`, and on Windows every post of an app with no app id does |
 | Platform | Secure store plugin (`framebind-plugin-secure-store`): small secrets kept by name at a strength the app states, on Android, the iPhone and a Mac app signed with a profile for the app alone; on Linux and Windows any program of the user can read them | built, with a half for each platform; ran in tests: on Test Lab's phones, in a simulator, with GNOME Keyring and KWallet in a container, and on Windows Server and a Windows 11 on Arm. No page of the gallery uses it, and it ran in no signed app of Apple's; a key in a PC's security chip is not built |
 | Platform | Connectivity plugin and file picker plugin, with a half for each platform | built, not measured |
 | Platform | Live Updates plugin: a live status (progress, a journey, a countdown) in the notification shade, the status chip and a phone maker's island; by default its text stays off the lock screen, and Android hides all of it there, while an iPhone, a Mac and a Linux desktop can show its title and progress; a module for platform halves written in Rust | built (D-PLUGIN-16, D-SEC-19); its comparison with a Compose twin and its check on the phone are not done |
@@ -220,7 +220,7 @@ What this test does not show: one simple list app on one phone; no complex or te
 | iPhone | iOS 16 and later, Metal, in Swift and Rust; run on two Firebase Test Lab iPhones by scripted tests, and on a Mac through Mac Catalyst; not measured | `apple/FramebindHost`, `crates/framebind-apple`, `scripts/build-apple.sh` |
 | Mac | macOS 14 and later on Apple silicon, Metal, a native AppKit app | the same; `build-apple.sh mac` |
 | Linux | Wayland, Vulkan; no screen reader support; run with a test display and a software driver only. X11 follows in a 0.1.x release | `crates/framebind-linux`; an app is built with `framebind build linux`, the gallery with `scripts/build-desktop.sh` |
-| Windows | Windows 10 version 1809 and later, Direct3D 11, else Vulkan; no screen reader support; run on GitHub's Windows Server only, with software drivers | `crates/framebind-windows`; an app is built with `framebind build windows` |
+| Windows | Windows 10 version 1809 and later, Direct3D 11, else Vulkan; no screen reader support; run on GitHub's Windows Server and its Windows 11 on Arm only, with software drivers | `crates/framebind-windows`; an app is built with `framebind build windows` |
 
 Web is not a target. Each platform's dependencies stay out of every other platform's build: Apple-only crates are never compiled for Android, and the Vulkan crate (`ash`) is not in an iOS build; `scripts/check-target-deps.sh` proves it for each target ([`decisions.md`](decisions.md#d-scope-11)). The platform-neutral parts of a host are in the crate `framebind-host`, which every host uses.
 

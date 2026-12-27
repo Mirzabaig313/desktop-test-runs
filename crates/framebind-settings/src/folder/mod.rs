@@ -10,12 +10,18 @@
 //! Opening the settings removes the temporary files of other processes. When that takes away the
 //! file another process is about to rename, that process finds it gone and saves once more.
 
+#[cfg_attr(not(target_os = "ios"), path = "reach_by_status.rs")]
+#[cfg_attr(target_os = "ios", path = "reach_by_open.rs")]
+mod reach;
+/// The iPhone's way, tested on the Mac, whose flags it shares.
+#[cfg(all(test, target_os = "macos"))]
+mod reach_by_open;
 #[cfg(test)]
 mod tests;
 
 use std::collections::hash_map::RandomState;
 use std::ffi::OsStr;
-use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -110,32 +116,19 @@ impl SettingsFile {
     /// Refuses a folder that is a link or not the user's own. A missing one is good: a save makes
     /// it.
     pub(crate) fn check(&self) -> Result<(), SettingsError> {
-        match fs::symlink_metadata(&self.folder) {
-            Ok(folder) => check_folder(&folder),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-            Err(_) => Err(SettingsError::Io),
-        }
+        reach::check_folder_at(&self.folder)
     }
 
     /// The settings in the file; none when there is no file.
     pub(crate) fn read(&self) -> Result<Entries, SettingsError> {
-        let path = self.path();
-        match fs::symlink_metadata(&path) {
-            // A link, a folder or a pipe is not what a save leaves, and opening a pipe can wait
-            // for ever.
-            Ok(file) if !file.is_file() => return Err(SettingsError::Corrupt),
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Entries::default()),
-            Err(_) => return Err(SettingsError::Io),
-        }
+        let Some(file) = reach::open_to_read(&self.path())? else {
+            return Ok(Entries::default());
+        };
         let mut bytes = Vec::new();
-        File::open(&path)
-            // One byte more than a file may have shows the reader that the file is too large.
-            .and_then(|file| {
-                file.take(MAX_SETTINGS_FILE_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)
-            })
-            .map_err(|_| SettingsError::Io)?;
+        // One byte more than a file may have shows the reader that the file is too large.
+        file.take(MAX_SETTINGS_FILE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(reach::as_read_error)?;
         Entries::decode(&bytes)
     }
 
@@ -152,8 +145,7 @@ impl SettingsFile {
     }
 
     fn replace_once(&self, bytes: &[u8]) -> io::Result<()> {
-        make_folder(&self.folder)?;
-        check_folder(&fs::symlink_metadata(&self.folder)?).map_err(io::Error::other)?;
+        reach::prepare_folder(&self.folder)?;
         let (temporary, mut file) = self.create_temporary()?;
         #[cfg(test)]
         self.reach(Step::Created)?;
@@ -264,45 +256,6 @@ fn as_settings_error(error: io::Error) -> SettingsError {
         .and_then(|inner| inner.downcast_ref::<SettingsError>())
         .copied()
         .unwrap_or(SettingsError::Io)
-}
-
-/// Makes `folder` and the folders above it that are missing, each for its owner only on Unix
-/// systems. A folder that is there stays as it is.
-fn make_folder(folder: &Path) -> io::Result<()> {
-    let mut builder = DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(folder)
-}
-
-/// Refuses a folder that is a link, that is no folder, or that belongs to another user. `folder`
-/// is what the path itself names, no link followed.
-fn check_folder(folder: &Metadata) -> Result<(), SettingsError> {
-    if !folder.is_dir() {
-        return Err(SettingsError::FolderRefused);
-    }
-    #[cfg(unix)]
-    check_owner(folder, own_user_id().map_err(|_| SettingsError::Io)?)?;
-    Ok(())
-}
-
-#[cfg(unix)]
-fn check_owner(folder: &Metadata, user_id: u32) -> Result<(), SettingsError> {
-    if std::os::unix::fs::MetadataExt::uid(folder) == user_id {
-        Ok(())
-    } else {
-        Err(SettingsError::FolderRefused)
-    }
-}
-
-/// The user this process makes files as. The standard library has no call for it, so this reads
-/// the owner of a pipe the process just made.
-#[cfg(unix)]
-fn own_user_id() -> io::Result<u32> {
-    let (reader, _writer) = io::pipe()?;
-    let pipe = File::from(std::os::fd::OwnedFd::from(reader)).metadata()?;
-    Ok(std::os::unix::fs::MetadataExt::uid(&pipe))
 }
 
 /// The `answer` to a sync. A file system that cannot sync says so (a Mac's network home, for a

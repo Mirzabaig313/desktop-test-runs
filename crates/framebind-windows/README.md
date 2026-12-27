@@ -15,8 +15,8 @@ own folders in the user's local app data; Windows finds that place through the p
 frame of a GIF) are decoded with the feature `pictures`, which `framebind-desktop` turns on.
 
 Not there: screen reader support, HEIF and AVIF pictures, and glass on Direct3D 11, where the
-Glass look draws solid surfaces. The host ran on GitHub's Windows Server only, with software graphics
-drivers and no real input method.
+Glass look draws solid surfaces. The host ran on GitHub's Windows Server and its Windows 11 on Arm only, with software
+graphics drivers and no real input method.
 
 The crate builds on every target, so its pure parts are tested on any machine; only the OS calls
 are `cfg(target_os = "windows")`.

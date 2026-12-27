@@ -6,6 +6,8 @@ import dev.framebind.plugin.demo.DemoPlugin
 import dev.framebind.plugin.filepicker.FilePickerPlugin
 import dev.framebind.plugin.https.HttpsPlugin
 import dev.framebind.plugin.liveupdate.LiveUpdatePlugin
+import dev.framebind.plugin.notifications.NotificationsPlugin
+import dev.framebind.plugin.securestore.SecureStorePlugin
 
 /** The widget gallery, hosted by [HostActivity]; its Rust side is `crates/framebind-gallery-android`. */
 class MainActivity : HostActivity() {
@@ -16,13 +18,16 @@ class MainActivity : HostActivity() {
     override val allowScreenshots = BuildConfig.ALLOW_SCREENSHOTS
 
     // The gallery's Plugins page drives the demo plugin, the Live Updates plugin, the HTTPS
-    // plugin, and in its Platform cards the connectivity and file picker plugins.
+    // plugin, in its Platform cards the connectivity and file picker plugins, and the notifications
+    // and secure store plugins.
     override val plugins = listOf(
         DemoPlugin(),
         LiveUpdatePlugin(),
         httpsPlugin(),
         ConnectivityPlugin(),
         FilePickerPlugin(),
+        NotificationsPlugin(),
+        SecureStorePlugin(),
     )
 }
 

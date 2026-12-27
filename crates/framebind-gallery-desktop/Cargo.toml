@@ -29,6 +29,8 @@ framebind-plugin-file-picker-desktop = { path = "../../plugins/file-picker/deskt
 # Only a measure build (`lab-https` below) registers this one.
 framebind-plugin-https-desktop = { path = "../../plugins/https/desktop", version = "=0.1.0", optional = true }
 framebind-plugin-live-update-desktop = { path = "../../plugins/live-update/desktop", version = "=0.1.0" }
+framebind-plugin-notifications-desktop = { path = "../../plugins/notifications/desktop", version = "=0.1.0" }
+framebind-plugin-secure-store-desktop = { path = "../../plugins/secure-store/desktop", version = "=0.1.0" }
 
 [features]
 # A measure build, never one that is given away: the HTTPS half allows the gallery's `MEASURE_HOST`
@@ -38,9 +40,15 @@ framebind-plugin-live-update-desktop = { path = "../../plugins/live-update/deskt
 # `--all-features`, say) makes no such binary.
 lab-https = ["dep:framebind-plugin-https-desktop"]
 
-# Builds the lab root's screens in the unit tests (`src/tests.rs`).
+# Builds the lab root's screens in the unit tests (`src/tests/`).
 [dev-dependencies]
 framebind-test = { path = "../framebind-test", version = "=0.1.0" }
+
+# The Images page read with the decoder and the asset reader that both desktop hosts install.
+# No other target's tree holds the decoder's packages (`scripts/check-target-deps.sh`).
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dev-dependencies]
+framebind-host = { path = "../framebind-host", version = "=0.1.0" }
+framebind-image-decoder = { path = "../framebind-image-decoder", version = "=0.1.0" }
 
 [lints]
 workspace = true

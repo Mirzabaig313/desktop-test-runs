@@ -1,0 +1,10 @@
+# The desktop gallery's copies of the four photos that the other galleries have as HEIF, which the
+# decoder of the Linux and Windows hosts does not read. The other 32 photos, and the licence note, are in
+# android/gallery/src/main/assets/images/ and its SOURCES.txt.
+# One line per file: name | licence | source file page | how the file here was made.
+# The gallery's test every_photo_has_a_file_on_each_system reads this file.
+
+canyon.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Magnificent_canyon_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, sRGB, longest side 800 px, quality 65, from the gallery's own canyon.heic; its metadata was then removed
+machu-picchu.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Machu_Picchu_In_Mist_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, sRGB, longest side 800 px, quality 65, from the gallery's own machu-picchu.heic; its metadata was then removed
+maldives.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Maldives_tropical_island_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, sRGB, longest side 800 px, quality 65, from the gallery's own maldives.heic; its metadata was then removed
+mountain-lake.jpg | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Majestic_mountain_by_the_lake_(Unsplash).jpg | encoded once with macOS sips-316: JPEG, sRGB, longest side 800 px, quality 65, from the gallery's own mountain-lake.heic; its metadata was then removed

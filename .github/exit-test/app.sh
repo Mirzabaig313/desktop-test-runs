@@ -174,6 +174,7 @@ EOF
       framebind_in_app add "framebind-plugin-$plugin-$half"
       tr -d '\r' <"$last_log" | sed -n 's/^ *\(\.platform_half(.*)\)$/\1/p' >>"$lines"
     done
+    framebind_in_app add framebind-settings
     if [ "$half" = android ]; then
       python "$here/register.py" android "$app"
     else

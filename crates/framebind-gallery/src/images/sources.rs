@@ -1,6 +1,8 @@
 //! Two more ways a picture reaches the Images page: drawn on a canvas through
 //! `Painter::image`, and fetched over the network through the HTTPS plugin's image loader.
 
+use std::borrow::Cow;
+
 use framebind_core::image::ImageError;
 use framebind_core::{
     BuildCx, Dimension, ElementId, Image, ImageFit, ImageState, LayoutStyle, PaintRect, Role,
@@ -24,8 +26,14 @@ pub(crate) const CANVAS_PHOTOS: [&str; 3] = ["Canyon", "Ocean waves", "Forest"];
 /// The canvas's label for screen readers.
 const CANVAS_LABEL: &str = "Canyon, ocean waves and forest, drawn on a canvas";
 
-/// The picture the network card asks the host for: a path on the measure server.
+/// The picture the network card asks the host for: a path on the measure server. The Compose twin's
+/// tests read this line.
 pub(crate) const NETWORK_PATH: &str = "/images/mountain-lake.heic";
+
+/// [`NETWORK_PATH`] for a system that reads HEIF or not.
+pub(crate) fn network_path(reads_heif: bool) -> Cow<'static, str> {
+    photos::file_on(NETWORK_PATH, reads_heif)
+}
 
 /// The network card's line when the page has no picture host.
 pub(crate) const NO_HOST: &str = "No picture host: nothing is sent";
@@ -79,7 +87,7 @@ pub(crate) struct NetworkPicture {
 }
 
 impl NetworkPicture {
-    /// The picture [`NETWORK_PATH`] on `host`, through the HTTPS plugin, or nothing with no host.
+    /// The picture at [`network_path`] on `host`, through the HTTPS plugin, or nothing with no host.
     pub(crate) fn new(host: Option<&'static str>) -> NetworkPicture {
         let picture = host.map(|host| {
             client(host)
@@ -87,7 +95,8 @@ impl NetworkPicture {
                 .and_then(|https| {
                     // No user agent of its own: the platform's default, as the Compose twin's
                     // `HttpsURLConnection` sends.
-                    let url = Zeroizing::new(format!("https://{host}{NETWORK_PATH}"));
+                    let path = network_path(photos::READS_HEIF);
+                    let url = Zeroizing::new(format!("https://{host}{path}"));
                     image_loader(&https, url, None)
                 })
         });

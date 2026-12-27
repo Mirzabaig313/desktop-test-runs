@@ -30,7 +30,10 @@
 //! [`no_backup`](framebind_core::AppFolders::no_backup) folder, on the calling thread. The read is
 //! at most [`MAX_SETTINGS_FILE_BYTES`], so the root's build can make it. Where the host gives the
 //! app no folders it answers [`SettingsError::NoFolders`]. [`Settings::open_in`] takes any folder
-//! and any thread.
+//! and any thread. A save makes the folder when it is missing, but **on an iPhone the folder has to be
+//! there**: what makes one in Rust's standard library also asks for a file's status, and an iPhone
+//! app with that call needs a reason from Apple's list. Without the folder a save is
+//! [`SettingsError::Io`].
 //!
 //! Every open of one file in a process shares one state, and so does every clone. So an app that is
 //! made again while an old save runs (Android recreates an activity) sees the change that is being

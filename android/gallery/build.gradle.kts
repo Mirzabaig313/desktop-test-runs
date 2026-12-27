@@ -125,6 +125,10 @@ dependencies {
     implementation(project(":plugin-connectivity"))
     // The file picker plugin's Kotlin half, which the File card picks a file with.
     implementation(project(":plugin-file-picker"))
+    // The notifications plugin's Kotlin half, which the Notifications card drives.
+    implementation(project(":plugin-notifications"))
+    // The secure store plugin's Kotlin half, which the Secure store card drives.
+    implementation(project(":plugin-secure-store"))
     // JUnit for the unit tests the plugin generates for the manifest's plugin entries.
     testImplementation("junit:junit:4.13.2")
 }

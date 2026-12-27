@@ -97,6 +97,15 @@ def android(app):
     )
 
 
+def settings(app):
+    """The app opens its settings, so that `framebind-settings` is in the program and not only beside it."""
+    change(
+        os.path.join(app, "crates", os.path.basename(app), "src", "lib.rs"),
+        "    let count = signal(0_u32);\n",
+        '    let _ = framebind_settings::Settings::open("app");\n    let count = signal(0_u32);\n',
+    )
+
+
 def rust(platform, app, lines):
     with open(lines, encoding="utf-8") as file:
         halves = [line.strip() for line in file if line.strip()]
@@ -122,6 +131,7 @@ def rust(platform, app, lines):
 
 def main(words):
     app = os.path.abspath(words[1])
+    settings(app)
     if words[0] == "android":
         android(app)
     elif words[0] in ("desktop", "apple"):

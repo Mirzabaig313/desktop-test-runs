@@ -217,6 +217,18 @@ at once with none missing, and the class for taps was called by another program,
 in one that Windows started for the call. The tests read what Windows lists, and all their toasts are
 silent.
 
+**On 2026-12-28 an app posted one through Framebind's Windows host,** on the same three systems. The
+notification center had it, with the window's title as the app's name. A click reached `on_tap` with
+the id and the place 22 to 23 ms later, in the one process that ran, and after the app had ended it
+started one copy within 80 to 160 ms, which heard it. The click was the call that Windows makes for
+one, from another program, and not a mouse. Whether the window was in front afterwards:
+
+| | The app ran | Windows started it |
+| --- | --- | --- |
+| Windows Server 2025 | yes | yes |
+| Windows Server 2022 | yes | no |
+| Windows 11 on Arm | no | no |
+
 **What nobody has looked at:** a Windows 10, a Windows 11 on x64, a banner of this half and what it
 looks like, a locked screen, "do not disturb", a real click and whether the window comes to the front
 for it, and how a text looks that gets a character in front (below). A probe that made the same calls

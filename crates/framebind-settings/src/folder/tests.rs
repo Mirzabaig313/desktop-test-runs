@@ -396,11 +396,11 @@ mod unix {
     fn a_folder_of_another_user_is_refused() {
         let folder = TemporaryFolder::new();
         let metadata = fs::symlink_metadata(&*folder).expect("the folder");
-        let own = own_user_id().expect("a pipe");
+        let own = reach::own_user_id().expect("a pipe");
         assert_eq!(own, metadata.uid(), "a pipe has the owner that files have");
-        assert_eq!(check_owner(&metadata, own), Ok(()));
+        assert_eq!(reach::check_owner(&metadata, own), Ok(()));
         let other = own.wrapping_add(1);
-        let refused = check_owner(&metadata, other);
+        let refused = reach::check_owner(&metadata, other);
         assert_eq!(refused, Err(SettingsError::FolderRefused));
         // The root folder is root's; only a test that runs as root owns it.
         if own != 0 {
