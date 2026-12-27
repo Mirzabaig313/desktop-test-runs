@@ -776,6 +776,7 @@ name = "framebind-plugin-https-desktop"
 version = "0.1.0"
 dependencies = [
  "framebind-core",
+ "framebind-host",
  "framebind-plugin-https",
  "framebind-test",
  "framebind-text",
@@ -842,6 +843,14 @@ dependencies = [
  "objc2-metal",
  "objc2-quartz-core",
  "zeroize",
+]
+
+[[package]]
+name = "framebind-settings"
+version = "0.1.0"
+dependencies = [
+ "framebind-core",
+ "framebind-test",
 ]
 
 [[package]]

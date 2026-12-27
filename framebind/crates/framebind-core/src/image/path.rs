@@ -12,9 +12,10 @@ use super::{ImageError, MAX_ASSET_PATH_BYTES, MAX_FILE_PATH_BYTES};
 /// components, so neither can climb out of the folder; a `:` could name a Windows drive
 /// (`C:x`, `C:\x`) or an NTFS alternate data stream (`a.png:stream`).
 ///
-/// Names compare as written: an APK's assets are case-sensitive, while an Apple bundle on a
-/// case-insensitive volume is not, so name assets in one case. The path is wiped when it
-/// drops; its `Debug` prints the length only.
+/// Names compare as written: an APK's assets are case-sensitive, and so is the asset reader of
+/// Linux and Windows, while an Apple bundle on a case-insensitive volume is not, so name assets
+/// in one case. Split folders with `/`: a `\` is a part of a name on Linux, and Windows' reader
+/// refuses it. The path is wiped when it drops; its `Debug` prints the length only.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AssetPath(Zeroizing<String>);
 
@@ -59,13 +60,14 @@ impl fmt::Debug for AssetPath {
     }
 }
 
-/// The absolute path of a file, checked when made: it starts with `/`, is UTF-8, holds no
-/// NUL and is at most [`MAX_FILE_PATH_BYTES`]. A leading `/` is the absolute form on Unix
-/// (Android, Apple). On a Windows host the check refuses a drive path such as `C:\x` and
-/// passes `//server/share/x`, which Windows reads as a UNC path to a share; accepting a drive
-/// form there is an addition, not a break. Which file it names is the app's choice: the
-/// host's reader reads any regular file the process can read. The path is wiped when it
-/// drops; its `Debug` prints the length only.
+/// The absolute path of a file, checked when made: it starts with `/`, or with a drive (one ASCII
+/// letter, `:`, then `\` or `/`, as in `C:\x`), is UTF-8, holds no NUL and is at most
+/// [`MAX_FILE_PATH_BYTES`]. The two forms are taken on every system, and the host's reader refuses
+/// the one that is not its own ([`ImageError::Io`]): a drive path where `/` is the root, and on
+/// Windows a path that starts with `/`, so `//server/share/x`, which Windows reads as a path to
+/// another machine, is never opened. Which file it names is the app's choice: the host's reader
+/// reads any regular file the process can read. The path is wiped when it drops; its `Debug`
+/// prints the length only.
 #[derive(Clone, PartialEq, Eq)]
 pub struct FilePath(Zeroizing<String>);
 
@@ -75,12 +77,12 @@ impl FilePath {
     /// # Errors
     ///
     /// [`ImageError::TooLarge`] past [`MAX_FILE_PATH_BYTES`], found before any copy;
-    /// [`ImageError::Malformed`] when it does not start with `/` or holds a NUL.
+    /// [`ImageError::Malformed`] when it starts with neither `/` nor a drive, or holds a NUL.
     pub fn new(path: &str) -> Result<FilePath, ImageError> {
         if path.len() > MAX_FILE_PATH_BYTES {
             return Err(ImageError::TooLarge);
         }
-        if !path.starts_with('/') {
+        if !path.starts_with('/') && !starts_with_a_drive(path) {
             return Err(ImageError::Malformed);
         }
         if path.contains('\0') {
@@ -101,6 +103,12 @@ impl fmt::Debug for FilePath {
             .field("len", &self.0.len())
             .finish()
     }
+}
+
+/// Whether `path` starts with a drive and its root: `C:\` or `C:/`. `C:x` does not: it is a path
+/// below the drive's working folder.
+fn starts_with_a_drive(path: &str) -> bool {
+    matches!(path.as_bytes(), [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic())
 }
 
 /// The control characters a path refuses: U+0000 to U+001F and U+007F.

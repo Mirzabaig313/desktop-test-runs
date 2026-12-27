@@ -1,12 +1,17 @@
-//! The file reader the phone hosts install ([`App::set_file_reader`]): it reads the file an
+//! The file reader the hosts install ([`App::set_file_reader`]): it reads the file an
 //! [`Image::from_file`] names, so that no file of another kind can block or flood the image
-//! pool's thread.
+//! pool's thread, and on Windows no name can reach another machine.
 //!
 //! The path is the app's choice: the reader reads any regular file the process can read, and adds
-//! no folder rule. What it refuses, in order:
-//! - before the open, a path that holds a `..` component (it could climb into any folder), and a
-//!   path that, as written, lies under `/proc/` or `/sys/` or is either folder: their files report
-//!   a size unrelated to their content;
+//! no folder rule.
+//!
+//! # On Unix systems (`unix`)
+//!
+//! What it refuses, in order:
+//! - before the open, a path that holds a `..` component (it could climb into any folder), one
+//!   that does not start with `/` (a Windows drive path), and a path that, as written, lies under
+//!   `/proc/` or `/sys/` or is either folder: their files report a size unrelated to their
+//!   content;
 //! - a file it cannot open; the open never waits (`O_NONBLOCK`, so a FIFO with no writer does not
 //!   block), never makes a terminal the process's (`O_NOCTTY`), and closes on `exec` (std's
 //!   `O_CLOEXEC`);
@@ -22,73 +27,79 @@
 //!   into either folder is refused with no gap between the check and the open. A folder mounted
 //!   below them with a device of its own (`/sys/kernel/debug`, a cgroup tree) is not caught by
 //!   this; its files meet the size checks. An iPhone and Mac Catalyst have neither folder;
+//! - then what both halves refuse, below.
+//!
+//! # On Windows (`windows`)
+//!
+//! - before the open, every path but a plain one on a drive (`C:\x`, `C:/x`). Refused are a
+//!   network share, `\\?\` and `\\.\` paths and a path from the root of the current drive (its
+//!   working folder may be on a share): opening a share makes Windows sign in to that machine, so
+//!   a name from outside could send the user's sign-in proof to a stranger. Refused too are a
+//!   second `:` (an NTFS stream), a part that names a device (`NUL.txt`) or ends in a dot or a
+//!   space (`..` among them), and a character no file name holds;
+//! - a file it cannot open, and one that is not regular, asked of the open file.
+//!
+//! A drive letter the user joined to a share is a drive here, and a link on the disk is followed,
+//! also one that points to a share: both were set up on this machine, not by the name.
+//!
+//! # On both
+//!
 //! - a size of 0, which a regular file of `/proc` or a device reports;
 //! - a size past the caller's cap, before any byte is read;
 //! - a file whose size changed while it was read.
 //!
 //! The bytes go into a [`Zeroizing`] buffer of the file's size and one byte more, made once, so
-//! no copy of them is left behind by a buffer that grew. The descriptor closes when the `File`
-//! drops, on every path. No `unsafe`: every call is std's.
+//! no copy of them is left behind by a buffer that grew. The file closes when the `File` drops,
+//! on every path. No `unsafe`: every call is std's.
 //!
 //! [`App::set_file_reader`]: framebind_core::App::set_file_reader
 //! [`Image::from_file`]: framebind_core::Image::from_file
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Read};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Component, Path};
+use std::path::Path;
 
 use framebind_core::image::{FilePath, FileReader, ImageError};
 use framebind_core::plugin::CancelToken;
 use zeroize::Zeroizing;
 
-cfg_select! {
-    any(target_os = "macos", target_os = "ios") => {
-        /// `O_NONBLOCK` in Apple's `<sys/fcntl.h>`.
-        const O_NONBLOCK: i32 = 0x0004;
-        /// `O_NOCTTY` in Apple's `<sys/fcntl.h>`.
-        const O_NOCTTY: i32 = 0x2_0000;
-    }
-    _ => {
-        /// `O_NONBLOCK` in Linux's `asm-generic/fcntl.h`, which aarch64 and x86_64 use.
-        const O_NONBLOCK: i32 = 0o4000;
-        /// `O_NOCTTY` in Linux's `asm-generic/fcntl.h`, which aarch64 and x86_64 use.
-        const O_NOCTTY: i32 = 0o400;
-    }
-}
+#[cfg(unix)]
+mod unix;
+#[cfg(any(windows, test))]
+pub(crate) mod windows;
 
-/// The folders whose files report a size unrelated to their content: refused by path.
-const KERNEL_FOLDERS: [&str; 2] = ["/proc", "/sys"];
+#[cfg(unix)]
+use self::unix as system;
+#[cfg(windows)]
+use self::windows as system;
 
 /// Reads the files [`Image::from_file`](framebind_core::Image::from_file) names: the
-/// [`FileReader`] both phone hosts install. The module's doc lists what it refuses.
+/// [`FileReader`] of every host. The module's doc lists what it refuses.
 #[derive(Debug, Clone, Copy)]
 pub struct HostFiles {
-    /// The device ids of `/proc` and `/sys`, where each exists.
-    kernel_devices: KernelDevices,
+    opener: system::Opener,
 }
-
-/// The device ids of `/proc` and `/sys`, where each exists.
-type KernelDevices = [Option<u64>; 2];
-
-/// No kernel folder's device.
-#[cfg(test)]
-const NO_KERNEL_DEVICES: KernelDevices = [None, None];
 
 impl HostFiles {
     /// A reader. On the targets that ask the open descriptor (Android, Linux, the native Mac) it
-    /// reads the device ids of `/proc` and `/sys` here, once, where each exists; an iPhone and
-    /// Mac Catalyst read none.
+    /// reads the device ids of `/proc` and `/sys` here, once, where each exists; an iPhone, Mac
+    /// Catalyst and Windows read none.
     pub fn new() -> HostFiles {
         HostFiles {
-            kernel_devices: kernel_devices(),
+            opener: system::Opener::new(),
         }
     }
 
-    /// A reader that takes `kernel_devices` for the devices of `/proc` and `/sys`.
-    #[cfg(all(test, not(target_os = "ios")))]
-    fn with_kernel_devices(kernel_devices: KernelDevices) -> HostFiles {
-        HostFiles { kernel_devices }
+    /// The bytes of the file at `path`, which the caller already resolved and checked: no check of
+    /// the name is made.
+    #[cfg(windows)]
+    pub(crate) fn read_resolved(
+        &self,
+        path: &Path,
+        max_bytes: usize,
+        cancel: &CancelToken,
+    ) -> Result<Zeroizing<Vec<u8>>, ImageError> {
+        read_opened(|| self.opener.open(path), max_bytes, cancel)
     }
 }
 
@@ -105,58 +116,49 @@ impl FileReader for HostFiles {
         max_bytes: usize,
         cancel: &CancelToken,
     ) -> Result<Zeroizing<Vec<u8>>, ImageError> {
-        let path = Path::new(path.as_str());
-        if refused_path(path) {
-            return Err(ImageError::Io);
-        }
-        not_cancelled(cancel)?;
-        let mut file = open_without_waiting(path)?;
-        let size = file_size(&mut file, &self.kernel_devices)?;
-        if size == 0 {
-            return Err(ImageError::Io);
-        }
-        let len = usize::try_from(size).map_err(|_| ImageError::TooLarge)?;
-        if len > max_bytes {
-            return Err(ImageError::TooLarge);
-        }
-        not_cancelled(cancel)?;
-        read_exactly(&mut file, len, max_bytes, cancel)
+        let open = |path: &Path| self.opener.open(path);
+        read_named(
+            path.as_str(),
+            system::is_refused_path,
+            open,
+            max_bytes,
+            cancel,
+        )
     }
 }
 
-/// Whether `path` is refused as written, before the open: it holds a `..` component, which
-/// could climb into any folder, or it lies in `/proc` or `/sys` or is one of them. No heap.
-fn refused_path(path: &Path) -> bool {
-    if path.components().any(|part| part == Component::ParentDir) {
-        return true;
+/// The bytes of the file `path` names, opened with `open` unless `is_refused` refuses the name:
+/// then nothing is opened.
+fn read_named(
+    path: &str,
+    is_refused: fn(&str) -> bool,
+    open: impl FnOnce(&Path) -> Result<(File, u64), ImageError>,
+    max_bytes: usize,
+    cancel: &CancelToken,
+) -> Result<Zeroizing<Vec<u8>>, ImageError> {
+    if is_refused(path) {
+        return Err(ImageError::Io);
     }
-    let mut components = path.components();
-    if components.next() != Some(Component::RootDir) {
-        return false;
-    }
-    let Some(Component::Normal(first)) = components.next() else {
-        return false;
-    };
-    KERNEL_FOLDERS
-        .iter()
-        .any(|folder| Path::new(folder).file_name() == Some(first))
+    read_opened(|| open(Path::new(path)), max_bytes, cancel)
 }
 
-cfg_select! {
-    target_os = "ios" => {
-        /// None: an iPhone and Mac Catalyst make no `stat` call, and have no `/proc` or `/sys`.
-        fn kernel_devices() -> KernelDevices {
-            [None, None]
-        }
+/// The bytes of the file that `open` opens and gives the size of, at most `max_bytes` of them.
+fn read_opened(
+    open: impl FnOnce() -> Result<(File, u64), ImageError>,
+    max_bytes: usize,
+    cancel: &CancelToken,
+) -> Result<Zeroizing<Vec<u8>>, ImageError> {
+    not_cancelled(cancel)?;
+    let (mut file, size) = open()?;
+    if size == 0 {
+        return Err(ImageError::Io);
     }
-    _ => {
-        /// The device ids of `/proc` and `/sys`, each `None` where the folder does not exist or
-        /// cannot be read.
-        fn kernel_devices() -> KernelDevices {
-            use std::os::unix::fs::MetadataExt;
-            KERNEL_FOLDERS.map(|folder| std::fs::metadata(folder).ok().map(|m| m.dev()))
-        }
+    let len = usize::try_from(size).map_err(|_| ImageError::TooLarge)?;
+    if len > max_bytes {
+        return Err(ImageError::TooLarge);
     }
+    not_cancelled(cancel)?;
+    read_exactly(&mut file, len, max_bytes, cancel)
 }
 
 /// `Cancelled` once `cancel` is.
@@ -168,58 +170,12 @@ fn not_cancelled(cancel: &CancelToken) -> Result<(), ImageError> {
     }
 }
 
-/// The file at `path` opened for reading without waiting and without taking a terminal.
-fn open_without_waiting(path: &Path) -> Result<File, ImageError> {
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(O_NONBLOCK | O_NOCTTY)
-        .open(path)
-        .map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => ImageError::NotFound,
-            _ => ImageError::Io,
-        })
-}
-
-cfg_select! {
-    target_os = "ios" => {
-        /// The size of the open `file`, from a seek to its end (no `fstat` on iOS targets).
-        fn file_size(file: &mut File, _kernel_devices: &KernelDevices) -> Result<u64, ImageError> {
-            size_by_seek(file)
-        }
+/// What a failed open answers.
+fn open_error(error: &io::Error) -> ImageError {
+    match error.kind() {
+        io::ErrorKind::NotFound => ImageError::NotFound,
+        _ => ImageError::Io,
     }
-    _ => {
-        /// The size of the open `file`, a regular file on no kernel folder's device, asked of its
-        /// descriptor.
-        fn file_size(file: &mut File, kernel_devices: &KernelDevices) -> Result<u64, ImageError> {
-            size_by_metadata(file, kernel_devices)
-        }
-    }
-}
-
-/// The size of `file` from `fstat` on its descriptor; `Io` for anything but a regular file, and
-/// for a file on the device of `/proc` or `/sys` (`kernel_devices`).
-#[cfg(any(not(target_os = "ios"), test))]
-fn size_by_metadata(file: &File, kernel_devices: &KernelDevices) -> Result<u64, ImageError> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = file.metadata().map_err(|_| ImageError::Io)?;
-    if !metadata.is_file() {
-        return Err(ImageError::Io);
-    }
-    // The device of the very file opened: a symbolic link into `/proc` or `/sys` leads here.
-    if kernel_devices.contains(&Some(metadata.dev())) {
-        return Err(ImageError::Io);
-    }
-    Ok(metadata.len())
-}
-
-/// The size of `file` from a seek to its end, then back to its start; `Io` when either seek
-/// fails (a FIFO or a socket cannot seek).
-#[cfg(any(target_os = "ios", test))]
-fn size_by_seek(file: &mut File) -> Result<u64, ImageError> {
-    use std::io::{Seek, SeekFrom};
-    let size = file.seek(SeekFrom::End(0)).map_err(|_| ImageError::Io)?;
-    file.seek(SeekFrom::Start(0)).map_err(|_| ImageError::Io)?;
-    Ok(size)
 }
 
 /// The `len` bytes of `source`, into one buffer of `len + 1` bytes: a source that holds more
@@ -259,4 +215,4 @@ fn read_exactly(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

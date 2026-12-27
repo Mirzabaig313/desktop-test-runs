@@ -1,0 +1,125 @@
+name: pictures-and-notices
+
+# Two questions to Windows. `tests`: the reader of an app's own pictures, the file reader and the
+# settings file on a real Windows, with two breaks that have to be caught. `notices`: what Windows
+# does with a notification of a program that has no package (tools/notice-probe).
+# Started by hand only.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pictures-and-notices-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 60
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        working-directory: framebind
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - name: Tests, then the two breaks
+        working-directory: framebind
+        run: ../tools/asset-tests.sh "$RUNNER_TEMP"
+
+  notices:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 30
+    env:
+      # The runner's own stable Rust; no toolchain file is above this folder.
+      PROBE: tools/notice-probe
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Build the probe
+        run: |
+          rustc --version
+          cd "$PROBE"
+          cargo build --locked
+
+      - name: What this machine is
+        shell: pwsh
+        run: |
+          $lines = @("build $([Environment]::OSVersion.Version)", "interactive $([Environment]::UserInteractive)")
+          $lines += Get-Service -Name "Wpn*" -ErrorAction SilentlyContinue | ForEach-Object { "service $($_.Name -replace '_.*', '') $($_.Status)" }
+          foreach ($name in "explorer", "ShellExperienceHost", "sihost") {
+            $found = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
+            $lines += "process $name $($found.Count), sessions $(($found | ForEach-Object SessionId) -join ' ')"
+          }
+          Write-Output $lines
+          Write-Output "::notice title=Machine::$($lines -join '%0A')"
+
+      - name: Ask
+        run: |
+          code=0
+          pictures="$RUNNER_TEMP/pictures"
+          mkdir -p "$pictures"
+          NOTICE_PROBE_PICTURES="$(cygpath --windows "$pictures")" \
+            timeout 900 "$PROBE/target/debug/notice-probe.exe" >"$RUNNER_TEMP/probe.log" 2>&1 || code=$?
+          tr -d '\r' <"$RUNNER_TEMP/probe.log"
+          say() { # title, the lines that match
+            local text
+            text=$(tr -d '\r' <"$RUNNER_TEMP/probe.log" | grep -E "$2" | cut -c1-300 | head -c 3900) || true
+            text="${text//'%'/%25}"
+            echo "::notice title=$1::${text//$'\n'/%0A}"
+          }
+          # GitHub keeps 4,096 characters a notice and ten notices a step.
+          say "Machine and session" '^machine|^the questions|^no registered'
+          say "1 and 2 Show and history" '^Q1-2'
+          say "3 At a time" '^Q3( |-4 .*(GetHistory|CreateToast))'
+          say "4 Remove" '^Q4|^Q3-4 .*(Scheduled|RemoveFrom)'
+          say "5 Starting the program" '^Q5'
+          say "6 Setting" '^Q6'
+          say "7 The icon" '^Q7'
+          say "Clean up and trouble (exit $code)" '^clean|STOPPED|BROKE|WARNING|panicked|usage|earlier run'
+          exit "$code"
+
+      - name: Clean up again
+        # Finds something only when the step before was ended from outside.
+        if: ${{ always() }}
+        run: |
+          "$PROBE/target/debug/notice-probe.exe" clean
+
+      # A step each: GitHub keeps ten notices a step.
+      - name: Show the screen before the toast
+        if: ${{ !cancelled() }}
+        run: |
+          picture="$RUNNER_TEMP/pictures/before.bmp"
+          [ ! -f "$picture" ] || python tools/notice-picture.py "$picture" "before-${{ matrix.image }}"
+
+      - name: Show the screen with the toast
+        if: ${{ !cancelled() }}
+        run: |
+          picture="$RUNNER_TEMP/pictures/toast.bmp"
+          [ ! -f "$picture" ] || python tools/notice-picture.py "$picture" "toast-${{ matrix.image }}"

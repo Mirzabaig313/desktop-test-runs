@@ -42,10 +42,12 @@
 
 pub mod accessibility_pacing;
 pub mod app_config;
+#[cfg(any(unix, windows))]
+pub mod assets;
 pub mod boundary;
 pub mod clip_policy;
 pub mod driver;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod files;
 pub mod handles;
 pub mod host;
