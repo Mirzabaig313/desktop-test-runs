@@ -16,23 +16,25 @@
 //! the last word on the session's lock and a wake owed, under one lock. A value replaces the one before it, so the slot is bounded
 //! by the number of settings; the first value since the UI thread last took the slot calls the
 //! wake hook once (rule 52). The UI thread takes the slot after a wake and writes it into
-//! `HostCore` ([`SystemSettings::apply`]). The close closes the slot first, so a value that comes
-//! after it reaches nothing.
+//! `HostCore` ([`SystemSettings::apply`]), and the button layout into the window's frame. The
+//! close closes the slot first, so a value that comes after it reaches nothing.
 //!
 //! Each value is decoded inside the boundary guard (`guard_callback`, `panic=dbus`): a panic
 //! there loses that value only. The thread's body runs inside the same guard, and the payload is
 //! dropped with `drop_panic_payload` (guideline 53). The lines are fixed words (rule 7), never a
 //! value, a key or an error's text.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use framebind_host::boundary::guard_callback;
+#[cfg(test)]
 use framebind_host::driver::{Driver, ShellInput};
 use framebind_host::host::Log;
+#[cfg(test)]
 use framebind_host::surface::SurfaceWindow;
 
 mod locks;
@@ -168,7 +170,9 @@ impl SettingsSlot {
     }
 
     /// Writes the settings that came since the last take into the app through `driver`; true
-    /// when one changed.
+    /// when one changed. The shell takes the slot itself (`WindowState::settings_arrived`), so
+    /// the button layout reaches its frame too.
+    #[cfg(test)]
     pub(crate) fn apply<W: SurfaceWindow, I: ShellInput>(&self, driver: &mut Driver<W, I>) -> bool {
         self.take().is_some_and(|settings| settings.apply(driver))
     }
@@ -267,7 +271,7 @@ pub(crate) struct Client {
     errors: Log,
     defaults_logged: AtomicBool,
     /// The keys whose refused value was logged, one bit each (`settings::key_bit`).
-    refused_keys: AtomicU8,
+    refused_keys: AtomicU16,
     session_locks: Mutex<SessionLocks>,
 }
 
@@ -277,7 +281,7 @@ impl Client {
             slot,
             errors,
             defaults_logged: AtomicBool::new(false),
-            refused_keys: AtomicU8::new(0),
+            refused_keys: AtomicU16::new(0),
             session_locks: Mutex::new(SessionLocks::default()),
         }
     }
@@ -305,7 +309,7 @@ impl Client {
     /// Logs [`REFUSED_LINE`] for a key the first time only.
     fn refused(&self, namespace: &str, key: &str) {
         // `decode` refuses only the keys the host reads, and each has a bit.
-        let Some(bit) = settings::key_bit(namespace, key).map(|bit| 1u8 << bit) else {
+        let Some(bit) = settings::key_bit(namespace, key).map(|bit| 1u16 << bit) else {
             return;
         };
         if self.refused_keys.fetch_or(bit, Ordering::AcqRel) & bit == 0 {

@@ -13,9 +13,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use super::settings::{
-    APPEARANCE, Change, Decoded, GNOME_A11Y_INTERFACE, GNOME_INTERFACE, MAX_TEXT_SCALE,
-    MAX_VARIANT_LAYERS, MIN_TEXT_SCALE, PORTAL_KEYS, POWER_PROFILE_MONITOR, POWER_SAVER_ENABLED,
-    PortalValue, SystemSettings, decode,
+    APPEARANCE, Change, Decoded, GNOME_A11Y_INTERFACE, GNOME_INTERFACE, GNOME_WM_PREFERENCES,
+    MAX_BUTTON_LAYOUT_BYTES, MAX_TEXT_SCALE, MAX_VARIANT_LAYERS, MIN_TEXT_SCALE, PORTAL_KEYS,
+    POWER_PROFILE_MONITOR, POWER_SAVER_ENABLED, PortalValue, SystemSettings, decode,
 };
 use super::*;
 use crate::test_support::{Fixture, fixture_of};
@@ -179,6 +179,7 @@ fn typed_value(key: &str) -> PortalValue {
         "text-scaling-factor" => PortalValue::F64(1.5),
         "enable-animations" => PortalValue::Bool(false),
         "high-contrast" => PortalValue::Bool(true),
+        "button-layout" => PortalValue::Str("appmenu:minimize,maximize,close".to_owned()),
         _ => PortalValue::U32(1),
     }
 }
@@ -841,7 +842,14 @@ mod bus {
         );
         assert_eq!(
             portal::portal_value(&Value::from("dark"), 0),
-            PortalValue::Other
+            PortalValue::Str("dark".to_owned()),
+            "a short string is copied for `button-layout`"
+        );
+        let long = "c".repeat(MAX_BUTTON_LAYOUT_BYTES + 1);
+        assert_eq!(
+            portal::portal_value(&Value::from(long.as_str()), 0),
+            PortalValue::Other,
+            "a longer string is not copied"
         );
     }
 
@@ -1258,4 +1266,112 @@ mod bus {
         }
         thread.close();
     }
+}
+
+fn layout(text: &str) -> PortalValue {
+    PortalValue::Variant(Box::new(PortalValue::Str(text.to_owned())))
+}
+
+#[test]
+fn the_button_layout_is_read() {
+    let (client, slot, wakes, log_lines) = client();
+    client.value(
+        GNOME_WM_PREFERENCES,
+        "button-layout",
+        &layout("close,minimize:maximize"),
+    );
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    let settings = slot.take().expect("a value came");
+    assert_eq!(
+        settings.buttons(),
+        framebind_core::ButtonLayout::parse("close,minimize:maximize")
+    );
+    assert!(lines(&log_lines).is_empty());
+}
+
+#[test]
+fn a_button_layout_change_replaces_it() {
+    let (client, slot, wakes, _) = client();
+    client.value(
+        GNOME_WM_PREFERENCES,
+        "button-layout",
+        &layout(":minimize,close"),
+    );
+    let _ = slot.take();
+    client.value(GNOME_WM_PREFERENCES, "button-layout", &layout("close:"));
+    assert_eq!(wakes.load(Ordering::SeqCst), 2, "the change wakes again");
+    let settings = slot.take().expect("the change came");
+    assert_eq!(
+        settings.buttons(),
+        framebind_core::ButtonLayout::parse("close:")
+    );
+}
+
+#[test]
+fn a_missing_button_layout_keeps_close_only() {
+    let (client, slot, _, _) = client();
+    assert_eq!(
+        SystemSettings::default().buttons(),
+        framebind_core::ButtonLayout::CLOSE_ONLY
+    );
+    client.value(APPEARANCE, "color-scheme", &color_scheme(1));
+    let settings = slot.take().expect("a value came");
+    assert_eq!(settings.buttons(), framebind_core::ButtonLayout::CLOSE_ONLY);
+}
+
+#[test]
+fn a_malformed_button_layout_is_refused() {
+    let (client, slot, wakes, log_lines) = client();
+    client.value(
+        GNOME_WM_PREFERENCES,
+        "button-layout",
+        &PortalValue::Bool(true),
+    );
+    let long = "close,".repeat(MAX_BUTTON_LAYOUT_BYTES / 6 + 1);
+    assert!(long.len() > MAX_BUTTON_LAYOUT_BYTES);
+    client.value(GNOME_WM_PREFERENCES, "button-layout", &layout(&long));
+    assert_eq!(wakes.load(Ordering::SeqCst), 0, "nothing reached the slot");
+    assert!(slot.take().is_none());
+    assert_eq!(lines(&log_lines), vec![REFUSED_LINE], "once for the key");
+    // Unknown names count for nothing: a layout with no button, not an error.
+    assert_eq!(
+        decode(
+            GNOME_WM_PREFERENCES,
+            "button-layout",
+            &layout("icon,\u{0}:spacer")
+        ),
+        Decoded::Change(Change::Buttons(framebind_core::ButtonLayout::parse("")))
+    );
+}
+
+#[test]
+fn the_power_saver_and_the_button_layout_log_their_own_refusals() {
+    let (client, _, _, log_lines) = client();
+    client.value(GNOME_WM_PREFERENCES, "button-layout", &PortalValue::U32(1));
+    client.value(
+        POWER_PROFILE_MONITOR,
+        POWER_SAVER_ENABLED,
+        &PortalValue::U32(1),
+    );
+    assert_eq!(lines(&log_lines), vec![REFUSED_LINE; 2], "a bit per key");
+}
+
+#[test]
+fn the_same_button_layout_makes_no_wake_or_frame() {
+    let (mut fixture, _) = settings_app();
+    let (client, slot, wakes, _) = client();
+    // GNOME's default, written another way: the layout the settings hold already.
+    client.value(
+        GNOME_WM_PREFERENCES,
+        "button-layout",
+        &layout("appmenu:close"),
+    );
+    assert_eq!(wakes.load(Ordering::SeqCst), 0, "no wake at rest");
+    assert!(slot.take().is_none());
+    // The frame the shell sets with the same layout again changes nothing in the app.
+    let mut frame = framebind_core::WindowFrame::default();
+    frame.buttons = framebind_core::ButtonLayout::parse("close:minimize");
+    assert!(fixture.driver.core.window_frame(frame));
+    frame.buttons = framebind_core::ButtonLayout::parse("close:minimize");
+    assert!(!fixture.driver.core.window_frame(frame), "no frame owed");
 }

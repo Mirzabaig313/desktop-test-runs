@@ -11,10 +11,10 @@ use wayland_client::protocol::wl_pointer;
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_protocols::xdg::shell::client::xdg_toplevel;
 
+use crate::dbus::SettingsSlot;
 use crate::wayland::client::{State, WindowState};
 use crate::wayland::decorations::{SeatSerial, ToplevelCall};
 use crate::wayland::window::WindowId;
-use framebind_core::ButtonLayout;
 use framebind_host::driver::Guarded;
 
 impl WindowState {
@@ -31,10 +31,21 @@ impl WindowState {
     /// height at the window's density, so again after a configure that changed the scale).
     /// True when either changed: a frame is then owed.
     pub(super) fn frame_to_app(&mut self) -> bool {
-        // The desktop's own layout is not read yet: GNOME's default.
-        let frame = self.decorations.window_frame(ButtonLayout::CLOSE_ONLY);
+        let frame = self.decorations.window_frame(self.buttons);
         let core = &mut self.driver.core;
         core.window_frame(frame) | self.decorations.set_inset(core)
+    }
+
+    /// The settings the D-Bus thread sent since the last take, written into the app: the
+    /// system's settings, and the desktop's button layout into the window's frame. True when one
+    /// changed, so a frame is owed; a take with nothing new changes nothing.
+    pub(super) fn settings_arrived(&mut self, slot: &SettingsSlot) -> bool {
+        let Some(settings) = slot.take() else {
+            return false;
+        };
+        let changed = settings.apply(&mut self.driver);
+        self.buttons = settings.buttons();
+        self.frame_to_app() | changed
     }
 
     /// Carries out the window requests the app queued in its last call, while the press that

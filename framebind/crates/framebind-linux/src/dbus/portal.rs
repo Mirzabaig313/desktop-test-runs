@@ -32,8 +32,8 @@ use zbus::{Connection, Proxy};
 
 use super::session::{follow_logind, follow_screen_savers};
 use super::settings::{
-    MAX_VARIANT_LAYERS, PORTAL_KEYS, PORTAL_NAMESPACES, POWER_PROFILE_MONITOR, POWER_SAVER_ENABLED,
-    PortalValue,
+    MAX_BUTTON_LAYOUT_BYTES, MAX_VARIANT_LAYERS, PORTAL_KEYS, PORTAL_NAMESPACES,
+    POWER_PROFILE_MONITOR, POWER_SAVER_ENABLED, PortalValue,
 };
 use super::{Client, Stop};
 
@@ -243,12 +243,17 @@ fn power_profile_changed(message: &Message, client: &Client) {
 
 /// The decoder's view of `value`: the types the portal's keys use, a variant at most
 /// [`MAX_VARIANT_LAYERS`] deep (one deeper is kept as a variant of [`PortalValue::Other`], which
-/// the decoder refuses), and [`PortalValue::Other`] for the rest.
+/// the decoder refuses), a string of at most [`MAX_BUTTON_LAYOUT_BYTES`] bytes, and
+/// [`PortalValue::Other`] for the rest.
 pub(super) fn portal_value(value: &Value<'_>, depth: usize) -> PortalValue {
     match value {
         Value::U32(number) => PortalValue::U32(*number),
         Value::Bool(on) => PortalValue::Bool(*on),
         Value::F64(number) => PortalValue::F64(*number),
+        // A longer string is not copied: the decoder refuses it as another type.
+        Value::Str(text) if text.len() <= MAX_BUTTON_LAYOUT_BYTES => {
+            PortalValue::Str(text.as_str().to_owned())
+        }
         Value::Structure(structure) => match structure.fields() {
             [Value::F64(red), Value::F64(green), Value::F64(blue)] => {
                 PortalValue::Rgb(*red, *green, *blue)

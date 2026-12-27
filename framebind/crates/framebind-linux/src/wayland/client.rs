@@ -42,6 +42,7 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
+use framebind_core::ButtonLayout;
 use framebind_host::AppConfig;
 use framebind_host::app_config::{CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE, WindowIdentity};
 use framebind_host::boundary::guard_callback;
@@ -179,6 +180,9 @@ pub(super) struct WindowState {
     /// The window's `xdg_toplevel`, for the frame's requests: the driver's surface slot owns
     /// the window's objects from the first configure on. Gone with them at the close.
     pub(super) toplevel: XdgToplevel,
+    /// The frame's buttons: the desktop's `button-layout` from the settings portal, GNOME's
+    /// default (close only) until one comes.
+    pub(super) buttons: ButtonLayout,
 }
 
 /// What the process has one of, whatever its windows. The connection, its globals and the wake
@@ -445,11 +449,10 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
         return NO_DISPLAY_EXIT_CODE;
     }
     state.process.check = check;
-    let driver = &mut state.window.get_mut().driver;
-    driver.set_wake(wake);
+    state.window.get_mut().driver.set_wake(wake);
     // The one wait for another thread at start, bounded: the first configure draws next.
     settings.wait_first_read(FIRST_SETTINGS_WAIT);
-    settings.apply(driver);
+    state.window.get_mut().settings_arrived(&settings);
     let code = run_loop(&conn, queue, &mut state, &latch, &settings, &signals);
     // The close path after the driver's own close, which ended the loop: a signal ends the process
     // from here on; the D-Bus thread; the clipboard's and the driver's close again, which do what a
@@ -564,6 +567,7 @@ fn open_window(
         background: choices.background,
         close_asked: false,
         toplevel: frame_toplevel,
+        buttons: ButtonLayout::CLOSE_ONLY,
     };
     Some(State {
         window: OnlyWindow::new(id, window),
@@ -641,7 +645,7 @@ fn run_loop<S: Fn()>(
             if latch.take() {
                 guard_dispatch(state, |state| {
                     let window = state.window.get_mut();
-                    let changed = settings.apply(&mut window.driver);
+                    let changed = window.settings_arrived(settings);
                     if let Some(locked) = settings.take_session_lock() {
                         window.placed(PlaceEvent::SessionLocked(locked), &state.process);
                     }
