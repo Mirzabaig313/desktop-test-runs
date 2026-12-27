@@ -5,7 +5,9 @@
 //! SDK's `cmdline-tools/latest/bin`, which installs into its own SDK, so no `--sdk_root`). Every
 //! argument is one of the tool's pins or a fixed word, never a value read from a file or a tool,
 //! so nothing the machine holds can put another program or option into a command; only the
-//! program's path and the working folder come from the machine.
+//! program's path comes from the machine, and the name of the toolchain that builds cargo-ndk, in
+//! `RUSTUP_TOOLCHAIN`, from the app. Each command runs in its program's own folder, so no cargo or
+//! rustup setting of the app's folder reaches it.
 //!
 //! The tool lists every command, with a line naming the setting its SDK came from when it runs
 //! `sdkmanager`, and a line saying to accept the licences first when the licence row holds the
@@ -25,49 +27,39 @@ use crate::exit::Failure;
 use crate::pins::{CARGO_NDK_VERSION, RUST_VERSION};
 use crate::project::SdkSource;
 use crate::system::{Invocation, Os, System, announce};
-use crate::tools::{check_batch_argument, rust_probe};
+use crate::tools::{check_batch_argument, own_folder, rust_probe};
 
 /// Where a line the tool prints goes: standard output, or a test's buffer.
 pub(super) type Printer<'a> = &'a mut dyn FnMut(&str) -> Result<(), Failure>;
 
-/// What `--fix` installs for one failed row, with the tool that installs it and the folder it
-/// runs in, as the checks found them. The checks set one only when that tool was found, the
+/// What `--fix` installs for one failed row, with the tool that installs it, as the checks found
+/// it. The checks set one only when that tool was found, the
 /// toolchain and its targets only for the tool's pin (an app's channel of another name keeps
 /// its printed step), cargo-ndk only on a toolchain that is installed or is the pin and with
-/// cargo in `<home>/.cargo/bin`, and the SDK packages only while the licence row passes. The
-/// Rust tools run in the folder the Rust rows checked, where rustup reads an app's
-/// `rust-toolchain.toml`; `sdkmanager` runs in the current folder.
+/// cargo in `<home>/.cargo/bin`, and the SDK packages only while the licence row passes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Install {
     /// The pinned toolchain is missing. The targets of the app's platforms (Android's, and on a
     /// Mac Apple's) are installed with it, since a toolchain installed by name has none of them.
     Toolchain {
         rustup: PathBuf,
-        folder: PathBuf,
         targets: Vec<&'static str>,
     },
     /// These targets of the pinned toolchain (Android's, on a Mac Apple's, on Windows the MSVC
     /// one) are missing.
     Targets {
         rustup: PathBuf,
-        folder: PathBuf,
         missing: Vec<&'static str>,
     },
-    /// cargo-ndk is missing beside cargo or of another version. `pinned` is set when the
-    /// toolchain the Rust rows checked is the pin: `cargo install` then runs on it
-    /// (`RUSTUP_TOOLCHAIN`, the tool's constant), as the cargo-ndk row's probe did, so a machine
-    /// with no default toolchain still builds it after the toolchain's own install.
-    CargoNdk {
-        cargo: PathBuf,
-        folder: PathBuf,
-        pinned: bool,
-    },
+    /// cargo-ndk is missing beside cargo or of another version. `cargo install` runs on the
+    /// toolchain the Rust rows checked (`RUSTUP_TOOLCHAIN`), as the cargo-ndk row's probe did, so a
+    /// machine with no default toolchain still builds it after the toolchain's own install.
+    CargoNdk { cargo: PathBuf, toolchain: String },
     /// These SDK packages, `sdkmanager`'s names built from the pins, are missing or of another
     /// revision. `source` says which setting named the SDK, for the line under the listing.
     Packages {
         sdkmanager: PathBuf,
         source: SdkSource,
-        folder: PathBuf,
         names: Vec<String>,
     },
 }
@@ -178,7 +170,7 @@ fn plan(system: &dyn System, report: &Report) -> Result<Vec<Step>, Failure> {
 }
 
 /// The report's installs, a stable sort on their kind (rustup, cargo-ndk, `sdkmanager`), with
-/// the `Targets` of every row joined into the first: all of them run `rustup` in one folder.
+/// the `Targets` of every row joined into the first.
 fn by_kind(report: &Report) -> Vec<Install> {
     let mut installs: Vec<Install> = report
         .rows
@@ -210,47 +202,26 @@ fn by_kind(report: &Report) -> Vec<Install> {
 
 fn invocations(system: &dyn System, install: &Install) -> Result<Vec<Invocation>, Failure> {
     let invocations = match install {
-        Install::Toolchain {
-            rustup,
-            folder,
-            targets,
-        } => toolchain_install(system, rustup, folder, targets),
-        Install::Targets {
-            rustup,
-            folder,
-            missing,
-        } => vec![target_add(system, rustup, folder, missing)],
-        Install::CargoNdk {
-            cargo,
-            folder,
-            pinned,
-        } => vec![cargo_ndk_install(system, cargo, folder, *pinned)],
+        Install::Toolchain { rustup, targets } => toolchain_install(system, rustup, targets),
+        Install::Targets { rustup, missing } => vec![target_add(system, rustup, missing)],
+        Install::CargoNdk { cargo, toolchain } => vec![cargo_ndk_install(system, cargo, toolchain)],
         Install::Packages {
-            sdkmanager,
-            folder,
-            names,
-            ..
-        } => vec![package_install(system, sdkmanager, folder, names)?],
+            sdkmanager, names, ..
+        } => vec![package_install(system, sdkmanager, names)?],
     };
     Ok(invocations)
 }
 
 /// A Rust tool's command with the probes' environment (`rust_probe`): its `RUSTUP_AUTO_INSTALL=0`
 /// keeps `cargo install` from downloading a toolchain the listing does not show.
-fn rust_command(
-    system: &dyn System,
-    program: &Path,
-    folder: &Path,
-    arguments: &[&str],
-) -> Invocation {
-    rust_probe(system, program, folder).args(arguments.iter().copied())
+fn rust_command(system: &dyn System, program: &Path, arguments: &[&str]) -> Invocation {
+    rust_probe(system, program, own_folder(program)).args(arguments.iter().copied())
 }
 
-fn cargo_ndk_install(system: &dyn System, cargo: &Path, folder: &Path, pinned: bool) -> Invocation {
-    let invocation = rust_command(
+fn cargo_ndk_install(system: &dyn System, cargo: &Path, toolchain: &str) -> Invocation {
+    rust_command(
         system,
         cargo,
-        folder,
         &[
             "install",
             "cargo-ndk",
@@ -258,38 +229,27 @@ fn cargo_ndk_install(system: &dyn System, cargo: &Path, folder: &Path, pinned: b
             CARGO_NDK_VERSION,
             "--locked",
         ],
-    );
-    if pinned {
-        invocation.set("RUSTUP_TOOLCHAIN", RUST_VERSION)
-    } else {
-        invocation
-    }
+    )
+    .set("RUSTUP_TOOLCHAIN", toolchain)
 }
 
 /// The pinned toolchain, then `targets` (those of the app's platforms) when there are any.
-fn toolchain_install(
-    system: &dyn System,
-    rustup: &Path,
-    folder: &Path,
-    targets: &[&str],
-) -> Vec<Invocation> {
+fn toolchain_install(system: &dyn System, rustup: &Path, targets: &[&str]) -> Vec<Invocation> {
     let mut commands = vec![rust_command(
         system,
         rustup,
-        folder,
         &["toolchain", "install", RUST_VERSION],
     )];
     if !targets.is_empty() {
-        commands.push(target_add(system, rustup, folder, targets));
+        commands.push(target_add(system, rustup, targets));
     }
     commands
 }
 
-fn target_add(system: &dyn System, rustup: &Path, folder: &Path, targets: &[&str]) -> Invocation {
+fn target_add(system: &dyn System, rustup: &Path, targets: &[&str]) -> Invocation {
     rust_command(
         system,
         rustup,
-        folder,
         &["target", "add", "--toolchain", RUST_VERSION],
     )
     .args(targets.iter().copied())
@@ -302,7 +262,6 @@ fn target_add(system: &dyn System, rustup: &Path, folder: &Path, targets: &[&str
 pub(super) fn package_install(
     system: &dyn System,
     sdkmanager: &Path,
-    folder: &Path,
     names: &[String],
 ) -> Result<Invocation, Failure> {
     if system.os() == Os::Windows {
@@ -316,7 +275,7 @@ pub(super) fn package_install(
             })?;
         }
     }
-    Ok(Invocation::new(sdkmanager, folder).args(names))
+    Ok(Invocation::new(sdkmanager, own_folder(sdkmanager)).args(names))
 }
 
 /// The listing's form of `invocation`: the program's file name and its arguments, an argument

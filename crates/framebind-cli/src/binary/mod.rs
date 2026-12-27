@@ -12,7 +12,7 @@
 //!
 //! The readers are pure: they read through a [`ByteSource`], in ranges of at most
 //! [`MAX_PIECE_BYTES`], so a binary of any size is checked without being read whole, and the
-//! tests read bytes built in memory.
+//! tests read bytes built in memory. [`any_piece`] searches a file of any kind in the same pieces.
 
 // No index and no unchecked arithmetic on a value read from a file: every read goes through the
 // `get`-based readers below, every sum through `checked_*`, so the readers cannot panic.
@@ -24,6 +24,7 @@
 pub(crate) mod elf;
 mod elf_versions;
 pub(crate) mod pe;
+mod scan;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -33,6 +34,7 @@ use std::io;
 use std::path::Path;
 
 use crate::system::System;
+pub(crate) use scan::any_piece;
 
 /// The most bytes the readers ask a [`ByteSource`] for at once: the largest piece is the ELF
 /// dynamic segment at [`elf::MAX_DYNAMIC_ENTRIES`] entries of 16 bytes. It is under the port's

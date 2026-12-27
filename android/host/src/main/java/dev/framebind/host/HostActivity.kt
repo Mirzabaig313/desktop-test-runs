@@ -105,13 +105,29 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
 
         override fun cancelRust() = RustBridge.nativeCancelVsync(host)
 
-        override fun postJava() = Choreographer.getInstance().postFrameCallback(this@HostActivity)
+        override fun postJava() {
+            val timed = timedVsync
+            if (timed != null) {
+                timed.post()
+            } else {
+                Choreographer.getInstance().postFrameCallback(this@HostActivity)
+            }
+        }
 
         override fun postJavaDelayed(delayMs: Long) =
             Choreographer.getInstance().postFrameCallbackDelayed(this@HostActivity, delayMs)
 
-        override fun removeJava() = Choreographer.getInstance().removeFrameCallback(this@HostActivity)
+        override fun removeJava() {
+            timedVsync?.remove()
+            Choreographer.getInstance().removeFrameCallback(this@HostActivity)
+        }
     })
+    /**
+     * Java's vsync callback with the present times, for the frames while a finger is down
+     * ([FrameScheduling.onTouch]). Null where Rust runs no vsync callback (`rustVsync`):
+     * every frame is then Java's plain frame callback.
+     */
+    private var timedVsync: TimedVsync? = null
     /** The `OnBackInvokedCallback` (API 33+; typed `Any` so older phones never load the class). */
     private var backCallback: Any? = null
     private var backRegistered = false
@@ -245,6 +261,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         } catch (e: UnsatisfiedLinkError) {
             false
         }
+        if (frames.rustVsync) timedVsync = TimedVsync(::timedFrame)
         val view = HostView(this, { host }, { wanted -> scheduleFrame(wanted) })
         // The renderer draws into the window's own surface; the callbacks below come from the
         // window. Only now that the host exists (the messages above need the view hierarchy to
@@ -749,6 +766,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (host == 0L) return false
         var wanted = false
+        frames.onTouch(event.actionMasked)
         val timeNanos = eventTimeNanos(event)
         when (val action = event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN,
@@ -901,14 +919,30 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     }
 
     /**
-     * The frame callback, from Java's choreographer (a delayed deadline post, and every frame
-     * below API 33) and from Rust's vsync callback (`nativePostVsync`, through the interface).
-     * Rust's callback keeps the frame's present time before it calls, and `nativeFrame` gives
-     * it to the frame.
+     * [timedVsync]'s frame: keeps its present time for the frame, as Rust's callback does for
+     * its own, then draws.
+     */
+    private fun timedFrame(frameTimeNanos: Long, presentNanos: Long, nextPresentNanos: Long) {
+        if (host != 0L) {
+            RustBridge.nativeVsyncTimes(host, frameTimeNanos, presentNanos, nextPresentNanos)
+        }
+        doFrame(frameTimeNanos)
+    }
+
+    /**
+     * The frame callback, from Java's choreographer (a delayed deadline post, every frame while
+     * a finger is down, through [timedFrame], and every frame below API 33) and from Rust's
+     * vsync callback (`nativePostVsync`, through the interface). Rust's callback and
+     * [timedFrame] keep the frame's present time first, and `nativeFrame` gives it to the
+     * frame. A vsync that already had its frame draws nothing and asks for the next one.
      */
     override fun doFrame(frameTimeNanos: Long) {
-        frames.onFrame()
+        val first = frames.onFrame(frameTimeNanos)
         if (host != 0L && hasSurface) {
+            if (!first) {
+                requestFrame()
+                return
+            }
             if (flings.active) {
                 val n = flings.sample(frameTimeNanos, flingOut)
                 if (n > 0) RustBridge.nativeFlingSamples(host, frameTimeNanos, flingOut, n)
@@ -1052,18 +1086,21 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
 
     /** Posts (or moves) one frame callback for the next timer deadline, or removes it. */
     private fun requestDeadlineFrame() =
-        frames.requestDeadlineFrame(host != 0L, hasSurface) {
-            val deadline = RustBridge.nativeNextDeadlineNanos(host)
-            if (deadline < 0) {
-                null
-            } else {
-                // Rounded up to whole ms, and capped: a far deadline (a timer of hours, or an
-                // infinite one) wakes once a minute and asks again, instead of overflowing the
-                // delay.
-                val remaining = deadline - System.nanoTime()
-                if (remaining <= 0) 0L else minOf(remaining / 1_000_000L + 1, MAX_DEADLINE_DELAY_MS)
-            }
+        frames.requestDeadlineFrame(host != 0L, hasSurface, deadlineDelayMs)
+
+    /** Kept, not made for each call: every frame and touch that wants no frame asks. */
+    private val deadlineDelayMs: () -> Long? = {
+        val deadline = RustBridge.nativeNextDeadlineNanos(host)
+        if (deadline < 0) {
+            null
+        } else {
+            // Rounded up to whole ms, and capped: a far deadline (a timer of hours, or an
+            // infinite one) wakes once a minute and asks again, instead of overflowing the
+            // delay.
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) 0L else minOf(remaining / 1_000_000L + 1, MAX_DEADLINE_DELAY_MS)
         }
+    }
 
     /** A posted vsync callback of Rust's cannot be removed: it arrives and does nothing. */
     private fun stopFrames() = frames.stop()

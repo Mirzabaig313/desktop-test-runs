@@ -65,6 +65,10 @@ struct Typist {
     focus: Signal<Option<ElementId>>,
     /// Never, until a test sets it.
     hop: Signal<Option<Hop>>,
+    /// The focus comes back to the second field at once when it moved to the first.
+    comes_back: Signal<bool>,
+    /// When the second field becomes a secret, from its buffer. Never, until a test sets it.
+    hides: Signal<Option<Hop>>,
     now_ns: i64,
 }
 
@@ -111,6 +115,8 @@ fn typist(first_config: InputConfig, text: &str) -> Typist {
         Signal<InputConfig>,
         Signal<Option<ElementId>>,
         Signal<Option<Hop>>,
+        Signal<bool>,
+        Signal<Option<Hop>>,
     );
     let made: Rc<std::cell::Cell<Option<Made>>> = Rc::default();
     let kept = Rc::clone(&made);
@@ -133,12 +139,8 @@ fn typist(first_config: InputConfig, text: &str) -> Typist {
                 EditBuffer::new(&text)
             });
             let first = field(cx, 0.0, first_buffer, first_config);
-            let second = field(
-                cx,
-                60.0,
-                signal(EditBuffer::new("other")),
-                signal(config(InputKind::Text)),
-            );
+            let second_config = signal(config(InputKind::Text));
+            let second = field(cx, 60.0, signal(EditBuffer::new("other")), second_config);
             cx.set_edit_filter(second.id, EditFilter::new().with_accept(|c| c != 'x'));
             cx.set_children(root, &[first.id, second.id]);
             let focus = cx.env().focus;
@@ -150,12 +152,35 @@ fn typist(first_config: InputConfig, text: &str) -> Typist {
                     focus.set(Some(first.id));
                 }
             });
-            kept.set(Some((first, second, first_config, focus, hop)));
+            let comes_back = signal(false);
+            effect(move || {
+                if comes_back.get() && focus.get() == Some(first.id) {
+                    focus.set(Some(second.id));
+                }
+            });
+            let hides = signal(None::<Hop>);
+            effect(move || {
+                if let Some(when) = hides.get()
+                    && second.buffer.with(when)
+                {
+                    second_config.set(config(InputKind::Secret { revealed: false }));
+                }
+            });
+            kept.set(Some((
+                first,
+                second,
+                first_config,
+                focus,
+                hop,
+                comes_back,
+                hides,
+            )));
             root
         }
     });
     let fixture = fixture_with(fonts(), app, FIELD_KEYS, WindowsInput::new());
-    let (first, second, first_config, focus, hop) = made.get().expect("the root was built");
+    let (first, second, first_config, focus, hop, comes_back, hides) =
+        made.get().expect("the root was built");
     Typist {
         fixture,
         first,
@@ -163,6 +188,8 @@ fn typist(first_config: InputConfig, text: &str) -> Typist {
         first_config,
         focus,
         hop,
+        comes_back,
+        hides,
         now_ns: T,
     }
 }

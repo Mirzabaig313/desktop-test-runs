@@ -94,8 +94,7 @@ impl App {
         let ran = catch_unwind(AssertUnwindSafe(|| {
             self.route_scroll(input, scale, second_pass);
         }));
-        self.flush_then_finish(ran);
-        self.wipe_if_asked();
+        self.finish_then_wipe(ran);
         true
     }
 

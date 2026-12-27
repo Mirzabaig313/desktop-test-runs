@@ -1,6 +1,7 @@
 //! A text the system puts in place of a range, read from the Swift shell as text, so it runs on any
 //! host: one call into Rust (`framebind_host_ime_replace`), which stops when the app moves the
-//! focus. Two edits of the shell's would put the text into the field the focus moved to.
+//! focus. Two edits of the shell's would put the text into the field the focus moved to. And on the
+//! Mac, one key that brings several texts: once the first moved the focus, the rest is dropped.
 
 mod shell_code;
 
@@ -48,4 +49,58 @@ fn a_text_sent_after_its_range_is_found() {
         &code[open..]
     );
     assert!(!sends_in_one_call(&two));
+}
+
+/// What the Mac's view and drain lack to keep all that one key brings in the field it was for.
+fn one_key_gaps(view: &str, drain: &str) -> Vec<&'static str> {
+    const GUARD: &str = "guard !keyLeftItsField";
+    let mut gaps = Vec::new();
+    let key = body_of(view, "func passToTextInput(");
+    let (before, after) = key.split_once("interpretKeyEvents(").unwrap_or((key, ""));
+    if !before.contains("keyLeftItsField = false") {
+        gaps.push("the key starts in its field");
+    }
+    if !comes_before(
+        after,
+        "if keyLeftItsField { discardInputMethodText() }",
+        "keyLeftItsField = false",
+    ) {
+        gaps.push("the input method drops it too");
+    }
+    for (head, send) in [
+        ("func insertText(", "sendText("),
+        ("func setMarkedText(", "sendText("),
+        ("func doCommand(", ".key(sample)"),
+    ] {
+        if !comes_before(body_of(view, head), GUARD, send) {
+            gaps.push(head);
+        }
+    }
+    let requests = body_of(drain, "private func apply(");
+    let start = requests
+        .split_once("FRAMEBIND_REQUEST_START_INPUT")
+        .and_then(|(_, rest)| rest.split_once("case "))
+        .map_or("", |(start, _)| start);
+    if !comes_before(start, "keyLeftItsField = true", "connectTextInput(") {
+        gaps.push("the drain says so");
+    }
+    gaps
+}
+
+#[test]
+fn what_one_key_brings_stays_in_its_field() {
+    let (view, drain) = (code_of(VIEWS[1]), code_of("macOS/RequestDrain.swift"));
+    assert_eq!(one_key_gaps(&view, &drain), Vec::<&str>::new());
+}
+
+#[test]
+fn a_lost_guard_of_one_key_is_found() {
+    let (view, drain) = (code_of(VIEWS[1]), code_of("macOS/RequestDrain.swift"));
+    let open = view.replace("guard !keyLeftItsField else { return }", "");
+    assert_eq!(
+        one_key_gaps(&open, &drain),
+        ["func setMarkedText(", "func doCommand("]
+    );
+    let silent = drain.replace("keyLeftItsField = true", "");
+    assert_eq!(one_key_gaps(&view, &silent), ["the drain says so"]);
 }

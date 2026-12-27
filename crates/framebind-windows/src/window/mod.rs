@@ -297,8 +297,8 @@ pub(crate) trait WindowClient {
         None
     }
 
-    /// Where the app's requests point the text services now (`crate::tsf::store::TextStore`),
-    /// which the window compares with what it told them before it offers a key. Nothing by
+    /// Where the app's requests point the text services for a key now
+    /// (`crate::tsf::store::TextStore::key_focus`), which the window compares with what it told them before it offers a key. Nothing by
     /// default.
     fn text_focus(&self) -> TsfFocus {
         TsfFocus::Nothing

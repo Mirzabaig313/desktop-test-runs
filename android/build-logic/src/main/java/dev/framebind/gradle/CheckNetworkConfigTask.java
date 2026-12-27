@@ -1,7 +1,9 @@
 package dev.framebind.gradle;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.gradle.api.DefaultTask;
 import org.gradle.api.GradleException;
 import org.gradle.api.file.ConfigurableFileCollection;
@@ -19,7 +21,8 @@ import org.gradle.work.DisableCachingByDefault;
 
 /**
  * {@code checkNetworkConfig<Variant>}: fails when the network security config the variant ships
- * breaks one of the {@link NetworkConfigRules}. It reads the name from the variant's final merged
+ * breaks one of the {@link NetworkConfigRules}, or the file of its data extraction rules one of the
+ * {@link DataExtractionRules}. It reads each name from the variant's final merged
  * manifest and finds the file among the variant's resources as the resource merger does: the app
  * module's resource folders, static and generated, highest priority first (a debug overlay before
  * {@code src/main/res}), then its libraries' resources. AGP 9.5.1 keeps the merged resources only
@@ -107,7 +110,7 @@ public abstract class CheckNetworkConfigTask extends DefaultTask {
     @OutputFile
     public abstract RegularFileProperty getPassedMarker();
 
-    /** Finds the config the variant ships and checks it; every failure is one line. */
+    /** Finds the two files the variant ships and checks them; every failure is one line. */
     @TaskAction
     public void check() {
         // A marker on disk is from a passing run of these inputs, never an older one.
@@ -116,13 +119,19 @@ public abstract class CheckNetworkConfigTask extends DefaultTask {
                 AppManifest.read(getAppManifest().get().getAsFile())
                         .getSecurityOffKeys()
                         .contains(NetworkConfigRules.USER_CA_IN_DEBUG);
+        File mergedManifest = getMergedManifest().get().getAsFile();
+        List<File> appFolders = getResourceFolders().get().stream().map(File::new).toList();
+        Set<File> libraryFolders = getLibraryResources().getFiles();
         List<String> problems =
-                NetworkConfigRules.variantProblems(
-                        getMergedManifest().get().getAsFile(),
-                        getResourceFolders().get().stream().map(File::new).toList(),
-                        getLibraryResources().getFiles(),
-                        getDebuggable().get(),
-                        userCaInDebug);
+                new ArrayList<>(
+                        NetworkConfigRules.variantProblems(
+                                mergedManifest,
+                                appFolders,
+                                libraryFolders,
+                                getDebuggable().get(),
+                                userCaInDebug));
+        problems.addAll(
+                DataExtractionRules.variantProblems(mergedManifest, appFolders, libraryFolders));
         if (!problems.isEmpty()) {
             throw new GradleException(String.join("\n", problems));
         }

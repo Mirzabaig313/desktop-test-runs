@@ -30,7 +30,8 @@
 //! `unsafe_code` is denied at the crate root. The Wayland surface's items
 //! (`wayland::surface`, the Vulkan surface of a Wayland window), and in `wayland::client` the
 //! function that hands it the Wayland pointers and its one caller, allow it on their own items,
-//! with the reason, and so do the modules of `libfontconfig`'s C calls (`fonts::fontconfig`), of
+//! with the reason. So do the function that maps a font file (`fonts::files::open_font`) and the
+//! modules of `libfontconfig`'s C calls (`fonts::fontconfig`), of
 //! `libxkbcommon`'s (`xkb::layout`, `xkb::compose`) and of the objects both libraries hand over
 //! (`owned_object`).
 

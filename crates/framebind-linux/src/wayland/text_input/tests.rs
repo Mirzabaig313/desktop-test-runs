@@ -588,3 +588,86 @@ fn the_requests_go_in_the_protocols_order() {
         .collect();
     assert_eq!(names, [true, false], "a disable, then its commit");
 }
+
+/// [`enabled`], then the focus moved to another plain field, whose enable is sent as commit 2.
+fn moved(preedit_shown: bool) -> TextInputState {
+    let mut state = enabled();
+    state.preedit_applied(preedit_shown);
+    state.focus_moved();
+    state.start(Some(TEXT), FieldView::default);
+    assert!(state.take_outgoing().is_some(), "the new field's enable");
+    state
+}
+
+fn committed(edit: Option<&DoneEdit>) -> Option<&str> {
+    edit?.commit.as_deref().map(String::as_str)
+}
+
+#[test]
+fn a_done_from_before_the_move_changes_no_text_of_the_new_field() {
+    let mut state = moved(false);
+    state.event(preedit("ka", -1, -1), false);
+    assert!(
+        done(&mut state, 1).is_none(),
+        "a preedit of the field before"
+    );
+    let delete = TextInputSignal::Delete {
+        before: 3,
+        after: 0,
+    };
+    state.event(delete, false);
+    state.event(commit("the"), false);
+    assert!(done(&mut state, 1).is_none(), "a correction there");
+}
+
+#[test]
+fn the_end_of_a_preedit_the_field_before_kept_is_dropped_once() {
+    let mut state = moved(true);
+    state.event(preedit("kan", -1, -1), false);
+    assert!(done(&mut state, 1).is_none(), "it still composes");
+    state.event(commit("kan"), false);
+    assert!(done(&mut state, 1).is_none(), "the field before has it");
+    state.event(commit("x"), false);
+    assert_eq!(committed(done(&mut state, 1).as_ref()), Some("x"));
+}
+
+#[test]
+fn text_typed_ahead_of_the_move_is_not_lost() {
+    let mut state = moved(false);
+    for text in ["2", "3"] {
+        state.event(commit(text), false);
+        let edit = done(&mut state, 1);
+        assert_eq!(committed(edit.as_ref()), Some(text), "as a key goes");
+    }
+    // From the first `done` that knew the new field on, everything is for it.
+    state.event(preedit("ka", -1, -1), false);
+    assert!(done(&mut state, 2).is_some_and(|edit| edit.preedit.is_some()));
+    // A serial that then goes back drops nothing either.
+    state.event(preedit("kan", -1, -1), false);
+    assert!(done(&mut state, 1).is_some_and(|edit| edit.preedit.is_some()));
+}
+
+#[test]
+fn a_restart_in_the_same_field_drops_nothing() {
+    let mut state = enabled();
+    state.start(Some(TEXT), FieldView::default);
+    assert!(state.take_outgoing().is_some());
+    state.event(commit("a"), false);
+    state.event(preedit("b", -1, -1), false);
+    let edit = done(&mut state, 1).expect("an older serial, the same field");
+    assert_eq!(committed(Some(&edit)), Some("a"));
+    assert!(edit.preedit.is_some());
+}
+
+#[test]
+fn a_move_is_compared_across_the_counts_end() {
+    let mut state = enabled();
+    state.commits = u32::MAX;
+    state.focus_moved();
+    state.start(Some(TEXT), FieldView::default);
+    assert!(state.take_outgoing().is_some(), "commit 0");
+    state.event(preedit("a", -1, -1), false);
+    assert!(done(&mut state, u32::MAX).is_none(), "before it");
+    state.event(preedit("a", -1, -1), false);
+    assert!(done(&mut state, 0).is_some());
+}

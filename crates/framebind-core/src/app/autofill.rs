@@ -119,11 +119,12 @@ impl App {
                 }
             });
         }));
-        self.flush_then_finish(ran);
-        if filled.get() {
-            self.note_filled(e, &input);
-        }
-        self.wipe_if_asked();
+        self.run_then_wipe(|app| {
+            app.flush_then_finish(ran);
+            if filled.get() {
+                app.note_filled(e, &input);
+            }
+        });
         filled.get()
     }
 

@@ -169,8 +169,7 @@ impl App {
                 keep_first_panic(&mut panic, p);
             }
         }
-        self.flush_then_finish(panic.map_or(Ok(()), Err));
-        self.wipe_if_asked();
+        self.finish_then_wipe(panic.map_or(Ok(()), Err));
     }
 }
 

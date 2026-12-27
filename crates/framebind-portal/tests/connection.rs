@@ -13,8 +13,8 @@ use fixture::{
     open_sockets, thread_names, wait_closed,
 };
 use framebind_portal::{
-    AppIdError, Bus, PORTAL, PORTAL_PATH, app_id, connect, drive, end_connection, portal_object,
-    register, set_app_id, within,
+    AppIdError, Bus, PORTAL, PORTAL_PATH, app_id, connect, connect_without_portal, drive,
+    end_connection, portal_object, register, set_app_id, wait_for_app_id, within,
 };
 use futures_lite::{FutureExt, StreamExt, future};
 
@@ -195,6 +195,65 @@ fn a_connection_tells_the_app_id_first() {
         }
         bounded(end_connection(connection));
     }
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_connection_without_portal_tells_it_nothing() {
+    if !is_alone("a_connection_without_portal_tells_it_nothing") {
+        return;
+    }
+    set_app_id("org.example.App").expect("the first");
+    let bus = TestBus::start();
+    let (_portal, called) = registry(&bus, None);
+    let connection = bounded(connect_without_portal(&bus.bus())).expect("the bus takes it");
+    // The portal has seen all that was sent before this one.
+    let ask = async {
+        let object = portal_object(&connection, PORTAL_PATH, INTERFACE).await?;
+        object.call_method("Method", &()).await.ok()
+    };
+    assert!(bounded(
+        async { ask.await.is_some() }.or(drive(&connection))
+    ));
+    let calls: Vec<_> = called
+        .try_iter()
+        .map(|(_, interface, _)| interface)
+        .collect();
+    assert_eq!(calls, [INTERFACE]);
+    bounded(end_connection(connection));
+}
+
+#[test]
+fn the_app_id_is_waited_for() {
+    if !is_alone("the_app_id_is_waited_for") {
+        return;
+    }
+    let (told_to, told) = mpsc::channel();
+    let wait = |told_to: mpsc::Sender<Option<&'static str>>| {
+        thread::spawn(move || {
+            assert_eq!(
+                bounded(within(100, wait_for_app_id())),
+                None,
+                "there is none"
+            );
+            let _ = told_to.send(None);
+            let _ = told_to.send(Some(bounded(wait_for_app_id())));
+        })
+    };
+    let waits = [wait(told_to.clone()), wait(told_to)];
+    for _ in &waits {
+        assert_eq!(told.recv_timeout(fixture::LONG), Ok(None));
+    }
+    // Both can be waiting again by now; one that is not finds the id at its first look.
+    thread::sleep(Duration::from_millis(100));
+    set_app_id("org.example.App").expect("the first");
+    for _ in &waits {
+        assert_eq!(
+            told.recv_timeout(Duration::from_secs(5)),
+            Ok(Some("org.example.App"))
+        );
+    }
+    assert_eq!(bounded(wait_for_app_id()), "org.example.App");
 }
 
 #[test]

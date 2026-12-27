@@ -27,7 +27,13 @@
 //! likes. The field's text stays where it is, as the Linux host sends no surrounding text of such
 //! a field. This keeps the text from a text service that asks the store; one is a library in the
 //! app's own process, which nothing here keeps from the app's memory. The text read is wiped once
-//! copied out.
+//! copied out. A read counts units, so one that starts or ends inside a surrogate pair gives that
+//! half, and every read with room gets on.
+//!
+//! **Where the text is.** The boxes of single characters, and the places a point falls on, tell
+//! their widths, which hint at the text. So a field that allows no copy answers every range and
+//! the caret with the box of its whole text, and every point with the end of its selection: the
+//! candidate window opens at the text's start. What stays is the width of the whole text.
 
 use std::fmt;
 
@@ -235,11 +241,15 @@ pub(crate) fn text(
         });
     };
     let into = &mut into[..want];
-    let which = ImeText::Range {
-        start: range.start,
-        end: range.start + want,
+    let part = |start, end| {
+        let text = core.app().ime_text(ImeText::Range { start, end });
+        text.map(Zeroizing::new)
     };
-    let text = core.app().ime_text(which).map(Zeroizing::new);
+    // The app rounds an offset inside a surrogate pair down to the pair. One unit more brings the
+    // pair an end is in; a start in one brings the pair whole, and its first half is left out.
+    let in_pair =
+        part(range.start, range.start + 1).is_some_and(|text| text.encode_utf16().count() > 1);
+    let text = part(range.start, range.start + want + 1);
     // A unit of a field that allows no copy is a bullet as it is written: its text never
     // reaches the caller's buffer, but for what the text service itself wrote as it composes.
     let shown = |offset: usize| {
@@ -250,20 +260,26 @@ pub(crate) fn text(
                     .composing
                     .is_some_and(|(from, to)| (from..to).contains(&offset)))
     };
-    let copied = text
-        .as_deref()
-        .map_or(0, |text| copy_units(text, into, range.start, shown));
+    let copied = text.as_deref().map_or(0, |text| {
+        let units = text.encode_utf16().skip(usize::from(in_pair));
+        copy_units(units, into, range.start, shown)
+    });
     Ok(TextRead {
         copied,
         next: range.start + copied,
     })
 }
 
-/// Copies `text`'s UTF-16 units into `into` as far as it reaches, each the unit itself where
-/// `shown` takes its place in the field (counted from `start`) and a bullet elsewhere; how many.
-fn copy_units(text: &str, into: &mut [u16], start: usize, shown: impl Fn(usize) -> bool) -> usize {
+/// Copies `units` into `into` as far as it reaches, each the unit itself where `shown` takes its
+/// place in the field (counted from `start`) and a bullet elsewhere; how many.
+fn copy_units(
+    units: impl Iterator<Item = u16>,
+    into: &mut [u16],
+    start: usize,
+    shown: impl Fn(usize) -> bool,
+) -> usize {
     let mut copied = 0;
-    for ((offset, place), unit) in (start..).zip(into.iter_mut()).zip(text.encode_utf16()) {
+    for ((offset, place), unit) in (start..).zip(into.iter_mut()).zip(units) {
         *place = if shown(offset) { unit } else { BULLET };
         copied += 1;
     }
@@ -359,6 +375,10 @@ fn carry(core: &mut HostCore, store: &mut TextStore, edit: TextEdit) -> (TextCha
     let mut wanted = apply(core, id, edits);
     let field = served_field(core, store).filter(|_| core.focused_element() == id);
     let len = field.as_ref().map_or(0, |field| field.len);
+    if field.is_none() {
+        // Nothing is marked in a field that became a secret.
+        store.composition.forget();
+    }
     let finished = store.composition.finish(open, len);
     let caret = field.map(|field| field.selection.end);
     store.composition.wrote(finished.change, caret);
@@ -399,7 +419,7 @@ pub(crate) fn query_insert(
 }
 
 /// `GetTextExt` over `ends`: the text's box in client px (x, y, width, height). A caret, an
-/// empty range, has one too.
+/// empty range, has one too. A field that allows no copy gives its whole text's (module docs).
 pub(crate) fn text_box(
     core: &HostCore,
     store: &TextStore,
@@ -408,22 +428,30 @@ pub(crate) fn text_box(
     check_read(store)?;
     let field = served_field(core, store).ok_or(StoreError::NoLayout)?;
     let range = TextRange::checked(ends.0, ends.1, field.len)?;
-    core.app()
-        .ime_rect(range.start, range.end)
-        .ok_or(StoreError::NoLayout)
+    let (start, end) = if field.config.copy_allowed {
+        (range.start, range.end)
+    } else {
+        (0, field.len)
+    };
+    core.app().ime_rect(start, end).ok_or(StoreError::NoLayout)
 }
 
-/// `GetACPFromPoint` at `point_px`, in client px: the nearest place between two characters.
+/// `GetACPFromPoint` at `point_px`, in client px: the nearest place between two characters, or the
+/// selection's end in a field that allows no copy (module docs).
 pub(crate) fn offset_at(
     core: &HostCore,
     store: &TextStore,
     (x_px, y_px): (f32, f32),
 ) -> Result<usize, StoreError> {
     check_read(store)?;
-    served_field(core, store).ok_or(StoreError::NoLayout)?;
-    core.app()
-        .ime_offset_at(x_px, y_px)
-        .ok_or(StoreError::NoLayout)
+    let field = served_field(core, store).ok_or(StoreError::NoLayout)?;
+    let nearest = core.app().ime_offset_at(x_px, y_px);
+    let offset = nearest.ok_or(StoreError::NoLayout)?;
+    if field.config.copy_allowed {
+        Ok(offset)
+    } else {
+        Ok(field.selection.end)
+    }
 }
 
 /// `box_px` (x, y, width, height in client px) as a `RECT` on the screen (left, top, right,

@@ -3,22 +3,22 @@
 //! is a renderer over the window's swap chain; the off-screen renderer of the tests is one over an
 //! [`Offscreen`](super::output::Offscreen) target.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use windows::Win32::Graphics::Direct3D11::{D3D11_QUERY_DESC, D3D11_QUERY_EVENT, ID3D11Query};
-use windows::core::BOOL;
+use windows::Win32::Graphics::Direct3D11::ID3D11Query;
 
 use super::atlas::Atlases;
 use super::backend::D3dDevice;
 use super::device::Gpu;
 use super::flow::{D3dLoop, D3dOps};
 use super::frame::{EncodeFrame, begin_pass, encode_draws};
+use super::gpu_wait::{end_query, event_query, wait_for_query};
 use super::output::{Offscreen, Output, clear_view};
 use super::pictures::Pictures;
 use super::pipelines::Pipelines;
-use super::report::{Timing, get_data};
+use super::report::Timing;
 use super::ring::InstanceRing;
-use super::{LATENCY_WAIT_MS, WAIT_TIMED_OUT, call_error, device_error, made};
+use super::{WAIT_TIMED_OUT, device_error};
 use crate::backend::{
     FrameStats, RenderError, SlotSet, TextureUpload, WARN_RING_OVERFLOW, Warning,
 };
@@ -31,15 +31,11 @@ use crate::scene::{Batch, Scene};
 use crate::testing::reference::Image;
 use crate::warnings::WarningLog;
 
-/// How long a wait for the GPU rests between two looks at its event query: Direct3D 11 gives no
-/// bounded wait for one.
-const IDLE_POLL: Duration = Duration::from_micros(50);
-
 /// Everything a renderer draws with but its loop.
 pub(crate) struct Parts<O: Output> {
     pub(crate) gpu: Gpu,
     pipelines: Pipelines,
-    ring: InstanceRing,
+    pub(crate) ring: InstanceRing,
     atlases: Atlases,
     pub(crate) pictures: Pictures,
     batches: Vec<Batch>,
@@ -133,26 +129,15 @@ impl<O: Output> Renderer<O> {
         !pending.is_empty()
     }
 
-    /// Submits the queued work and waits until the GPU has run it, at most [`LATENCY_WAIT_MS`]: past
+    /// Submits the queued work and waits until the GPU has run it, at most `LATENCY_WAIT_MS`: past
     /// it `Device(WAIT_TIMED_OUT)`.
     pub(crate) fn wait_idle(&self) -> Result<(), RenderError> {
         let gpu = &self.parts.gpu;
-        // SAFETY: a live event query on the context the renderer alone uses; the flush submits the
-        // work queued before it.
-        unsafe {
-            gpu.context.End(&self.parts.idle);
-            gpu.context.Flush();
-        }
-        let end = Instant::now() + Duration::from_millis(u64::from(LATENCY_WAIT_MS));
-        loop {
-            let mut done = BOOL(0);
-            if get_data(gpu, &self.parts.idle, &mut done) && done.as_bool() {
-                return Ok(());
-            }
-            if Instant::now() >= end {
-                return Err(device_error(WAIT_TIMED_OUT));
-            }
-            std::thread::sleep(IDLE_POLL);
+        end_query(gpu, &self.parts.idle);
+        if wait_for_query(gpu, &self.parts.idle)? {
+            Ok(())
+        } else {
+            Err(device_error(WAIT_TIMED_OUT))
         }
     }
 
@@ -162,7 +147,7 @@ impl<O: Output> Renderer<O> {
         self.parts.pictures.release_queued(&self.parts.gpu, pending);
     }
 
-    /// Zeroes the memory the ring's next frame gets.
+    /// Zeroes the ring, once the GPU has run every queued draw ([`Renderer::wait_idle`]).
     pub(crate) fn wipe_ring(&mut self) -> Result<(), RenderError> {
         self.parts.ring.wipe(&self.parts.gpu)
     }
@@ -220,8 +205,8 @@ impl Renderer<Offscreen> {
 }
 
 impl<O: Output> Drop for Renderer<O> {
-    /// Clears every texture that holds glyphs, pictures or drawn pixels, zeroes the ring's next
-    /// memory, then unbinds everything and submits: Direct3D frees each resource only after the work
+    /// Clears every texture that holds glyphs, pictures or drawn pixels, waits for the GPU and zeroes
+    /// the ring, then unbinds everything and submits: Direct3D frees each resource only after the work
     /// queued before its release, the clears among them.
     fn drop(&mut self) {
         let gpu = &self.parts.gpu;
@@ -230,8 +215,11 @@ impl<O: Output> Drop for Renderer<O> {
         if let Some(target) = self.parts.output.target() {
             clear_view(gpu, target);
         }
-        // A failed map (a removed device) leaves nothing a later frame can read.
-        let _ = self.parts.ring.wipe(gpu);
+        // The clears above are queued before the wait. A GPU that does not finish in time may still
+        // read the ring, so it goes as it is then, and so it does with a removed device.
+        if self.wait_idle().is_ok() {
+            let _ = self.parts.ring.wipe(gpu);
+        }
         // SAFETY: the context the renderer alone uses, which drops after this; the flush submits the
         // clears.
         unsafe {
@@ -239,18 +227,6 @@ impl<O: Output> Drop for Renderer<O> {
             gpu.context.Flush();
         }
     }
-}
-
-/// An event query, for a wait on the GPU.
-fn event_query(gpu: &Gpu) -> Result<ID3D11Query, RenderError> {
-    let desc = D3D11_QUERY_DESC {
-        Query: D3D11_QUERY_EVENT,
-        MiscFlags: 0,
-    };
-    let mut query = None;
-    // SAFETY: the description and the out pointer outlive the call.
-    unsafe { gpu.device.CreateQuery(&desc, Some(&mut query)) }.map_err(call_error)?;
-    made(query)
 }
 
 /// One frame of a renderer: its parts, and what it draws.
@@ -261,7 +237,12 @@ struct FrameOps<'a, O: Output> {
 }
 
 impl<O: Output> D3dOps for FrameOps<'_, O> {
-    fn wait_frame(&mut self) -> Result<bool, RenderError> {
+    fn wait_frame(&mut self, half: usize) -> Result<bool, RenderError> {
+        // The ring first: a wait for the output that is met and not followed by a present would leave
+        // the next one waiting for a signal that never comes.
+        if !self.parts.ring.wait(&self.parts.gpu, half)? {
+            return Ok(false);
+        }
         self.parts.output.wait()
     }
 
@@ -302,7 +283,10 @@ impl<O: Output> D3dOps for FrameOps<'_, O> {
             pictures: &self.scene.pictures,
             picture_slots: &parts.pictures,
         };
-        let planned = encode_draws(&frame)?;
+        let planned = encode_draws(&frame);
+        // After a failure too: some of its draws may be queued.
+        parts.ring.note_drawn(&parts.gpu, half);
+        let planned = planned?;
         if let Some(kind) = parts.pictures.record().note_planned(planned) {
             parts.warnings.note(kind);
         }

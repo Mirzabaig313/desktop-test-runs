@@ -8,6 +8,11 @@
 //! part is missing. A value read from a file or a tool reaches a row only when it has a
 //! version's shape (`version::is_version`), or is one of a fixed set (a device's ABI); the
 //! app's toolchain channel is passed to rustup and never printed.
+//!
+//! `doctor` may be the first command run in a project somebody else wrote, so no file of the project
+//! decides what runs: each tool runs in its own folder ([`tools::own_folder`]), no program comes from
+//! an SDK that only the app's `local.properties` names, and the one probe that needs the project's
+//! folder, `cargo pkgid`, is given its toolchain by name.
 
 use std::path::{Path, PathBuf};
 
@@ -48,17 +53,11 @@ const APPLE_KEYS_READABLE: &str = "apple.platforms, apple.id, apple.name, apple.
 const DESKTOP_KEYS_READABLE: &str = "desktop.platforms, desktop.crate, desktop.title and \
                                      desktop.id are readable";
 
-/// The machine as the checks see it: the port, the folders tools run in, and the Rust tools
-/// every Rust row shares.
+/// The machine as the checks see it: the port, and the Rust tools every Rust row shares.
 pub(super) struct Machine<'a> {
     pub(super) system: &'a dyn System,
     verbose: bool,
     pub(super) os: Os,
-    /// The current folder, where `java`, `adb` and `curl` run.
-    folder: PathBuf,
-    /// The app's Rust workspace inside an app (so its `rust-toolchain.toml` applies), else the
-    /// current folder: where `cargo` and `rustup` run.
-    rust_folder: PathBuf,
     cargo: Option<PathBuf>,
     rustup: Option<PathBuf>,
     /// The platforms of the app the current folder is in; none outside an app and in one whose
@@ -127,12 +126,14 @@ impl Machine<'_> {
     }
 
     fn rust_invocation(&self, program: &Path, arguments: &[&str]) -> Invocation {
-        tools::rust_probe(self.system, program, &self.rust_folder).args(arguments.iter().copied())
+        tools::rust_probe(self.system, program, tools::own_folder(program))
+            .args(arguments.iter().copied())
     }
 
     /// Runs another tool (`java`, `adb`, `curl`) and captures what it prints.
     pub(super) fn tool(&self, program: &Path, arguments: &[&str]) -> Option<Captured> {
-        let invocation = Invocation::new(program, &self.folder).args(arguments.iter().copied());
+        let invocation =
+            Invocation::new(program, tools::own_folder(program)).args(arguments.iter().copied());
         self.capture(&invocation)
     }
 
@@ -144,7 +145,8 @@ impl Machine<'_> {
         arguments: &[&str],
         each: &mut dyn FnMut(&str),
     ) -> bool {
-        let invocation = Invocation::new(program, &self.folder).args(arguments.iter().copied());
+        let invocation =
+            Invocation::new(program, tools::own_folder(program)).args(arguments.iter().copied());
         announce(&invocation, self.verbose);
         self.system
             .run_lines(&invocation, ErrorTo::Kept, each)
@@ -258,19 +260,11 @@ pub(super) fn report(system: &dyn System, verbose: bool, offline: bool) -> Resul
     let app = app_state(system, located.as_deref())?;
     let apple = apple_state(system, located.as_deref());
     let desktop = desktop_state(system, located.as_deref());
-    let folder = system
-        .current_dir()
-        .map_err(|_| Failure::setup("the current folder cannot be read"))?;
-    let rust_folder = app
-        .rust_workspace()
-        .map_or_else(|| folder.clone(), Path::to_path_buf);
     let cargo = tools::cargo(system);
     let machine = Machine {
         system,
         verbose,
         os: system.os(),
-        folder,
-        rust_folder,
         rustup: tools::rustup(system, cargo.as_deref()),
         cargo,
         platforms: layout_platforms(system, located.as_deref(), &apple, &desktop),
@@ -298,7 +292,7 @@ pub(super) fn report(system: &dyn System, verbose: bool, offline: bool) -> Resul
         || toolchain_host(&machine, &rust.channel, rust.toolchain_ok),
     ));
     rows.extend(registry_rows(&machine, offline));
-    rows.extend(app_rows(&machine, &app, rust.toolchain_ok));
+    rows.extend(app_rows(&machine, &app, &rust.channel, rust.toolchain_ok));
     rows.extend(apple_settings_row(&apple));
     rows.extend(desktop_settings_row(&desktop));
     Ok(Report { rows })
@@ -592,7 +586,6 @@ fn toolchain_row(machine: &Machine<'_>, channel: Option<&Channel>) -> Row {
     }
     row.with_install(Install::Toolchain {
         rustup: rustup.clone(),
-        folder: machine.rust_folder.clone(),
         targets: machine.new_toolchain_targets(),
     })
 }
@@ -682,7 +675,6 @@ pub(super) fn targets_row(
     };
     row.with_install(Install::Targets {
         rustup: rustup.clone(),
-        folder: machine.rust_folder.clone(),
         missing,
     })
 }
@@ -723,8 +715,7 @@ fn cargo_ndk_row(machine: &Machine<'_>, channel: &str, toolchain_ok: bool) -> Ro
         }
         row.with_install(Install::CargoNdk {
             cargo: cargo.clone(),
-            folder: machine.rust_folder.clone(),
-            pinned,
+            toolchain: channel.to_owned(),
         })
     };
     if tools::cargo_ndk(machine.system, cargo).is_none() {
@@ -850,7 +841,7 @@ fn android_rows(machine: &Machine<'_>, app: &AppState) -> Vec<Row> {
         command_line_tools_row(machine, &sdk.folder, needed),
         packages,
         licences,
-        device_row(machine, Some(&sdk.folder)),
+        device_row(machine, Some(&sdk)),
     ]
 }
 
@@ -983,7 +974,6 @@ fn packages_row(machine: &Machine<'_>, sdk: &Sdk, installer: Option<PathBuf>) ->
     row.with_install(Install::Packages {
         sdkmanager,
         source: sdk.source,
-        folder: machine.folder.clone(),
         names: to_install.into_iter().map(str::to_owned).collect(),
     })
 }
@@ -1041,15 +1031,35 @@ struct Devices {
 }
 
 /// The device row. `adb devices` starts an adb server when none runs, and that server keeps
-/// running after the tool exits.
-fn device_row(machine: &Machine<'_>, sdk: Option<&Path>) -> Row {
-    let Some(adb) = tools::adb(machine.system, sdk) else {
+/// running after the tool exits. The SDK's own adb runs only when `ANDROID_HOME` names the SDK:
+/// `sdk.dir` is a line of the app's folder, and could name a program of whoever wrote the app.
+fn device_row(machine: &Machine<'_>, sdk: Option<&Sdk>) -> Row {
+    let from_app = sdk.filter(|sdk| sdk.source == SdkSource::LocalProperties);
+    let own = if from_app.is_some() {
+        project::android_sdk(machine.system, None).ok().flatten()
+    } else {
+        sdk.cloned()
+    };
+    let folder = own.as_ref().map(|sdk| sdk.folder.as_path());
+    let Some(adb) = tools::adb(machine.system, folder) else {
+        if from_app.is_some_and(|sdk| tools::adb_of(machine.system, &sdk.folder).is_some()) {
+            return Row::warn(
+                Check::Device,
+                "not checked: only sdk.dir in local.properties names an adb, and doctor runs no \
+                 program the app's folder names; set ANDROID_HOME or put adb on PATH",
+            );
+        }
         return Row::warn(
             Check::Device,
             "not checked: adb is not in the SDK's platform-tools or on PATH",
         );
     };
-    let Some(listed) = device::list(machine.system, machine.verbose, &adb, &machine.folder) else {
+    let Some(listed) = device::list(
+        machine.system,
+        machine.verbose,
+        &adb,
+        tools::own_folder(&adb),
+    ) else {
         return Row::warn(Check::Device, "not checked: adb devices failed");
     };
     let mut devices = Devices::default();
@@ -1075,7 +1085,7 @@ fn ready_device(machine: &Machine<'_>, adb: &Path, serial: &str) -> Result<Strin
             machine.system,
             machine.verbose,
             adb,
-            &machine.folder,
+            tools::own_folder(adb),
             serial,
             name,
         )
@@ -1217,7 +1227,12 @@ fn registry_row(check: Check, host: &str, code: Option<i32>) -> Row {
 const CURL_HTTP_ERROR: i32 = 22;
 
 /// The version, manifest and wrapper rows inside an app; none outside one.
-fn app_rows(machine: &Machine<'_>, app: &AppState, toolchain_ok: bool) -> Vec<Row> {
+fn app_rows(
+    machine: &Machine<'_>,
+    app: &AppState,
+    channel: &Channel,
+    toolchain_ok: bool,
+) -> Vec<Row> {
     match app {
         AppState::Outside => Vec::new(),
         AppState::Broken(failure) => {
@@ -1237,7 +1252,7 @@ fn app_rows(machine: &Machine<'_>, app: &AppState, toolchain_ok: bool) -> Vec<Ro
             ]
         }
         AppState::Found(app) => vec![
-            app_version_row(machine, app, toolchain_ok),
+            app_version_row(machine, app, channel, toolchain_ok),
             Row::ok(Check::AppManifest, KEYS_READABLE),
             wrapper_row(machine, app),
         ],
@@ -1249,21 +1264,26 @@ fn app_rows(machine: &Machine<'_>, app: &AppState, toolchain_ok: bool) -> Vec<Ro
 
 /// The version check of `build`, as a row: a failed `cargo pkgid` (no lock, crates not
 /// fetched) is a row with `cargo fetch` as its fix, never the end of the report.
-fn app_version_row(machine: &Machine<'_>, app: &App, toolchain_ok: bool) -> Row {
+fn app_version_row(machine: &Machine<'_>, app: &App, channel: &Channel, toolchain_ok: bool) -> Row {
     let Some(cargo) = &machine.cargo else {
         return Row::warn(Check::AppVersion, "not checked: needs cargo");
     };
     if !toolchain_ok {
         return Row::warn(Check::AppVersion, "not checked: needs the Rust toolchain");
     }
-    let crate_found =
-        match version::crate_version(machine.system, machine.verbose, cargo, &app.rust_workspace) {
-            Ok(found) => found,
-            Err(failure) => {
-                let found = failure.message().unwrap_or("cargo pkgid failed");
-                return Row::fail(Check::AppVersion, found, hints::cargo_fetch());
-            }
-        };
+    let crate_found = match version::crate_version(
+        machine.system,
+        machine.verbose,
+        cargo,
+        &app.rust_workspace,
+        Some(&channel.name),
+    ) {
+        Ok(found) => found,
+        Err(failure) => {
+            let found = failure.message().unwrap_or("cargo pkgid failed");
+            return Row::fail(Check::AppVersion, found, hints::cargo_fetch());
+        }
+    };
     let plugin_found =
         match version::plugin_version_or_included(machine.system, &app.android_project) {
             Ok(PluginVersion::Line(found)) => found,

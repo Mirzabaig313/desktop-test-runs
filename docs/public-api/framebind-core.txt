@@ -166,7 +166,15 @@ BuildCx::set_pinned: pub fn set_pinned(&mut self, e: ElementId, on: bool)
 BuildCx::set_scrollable: pub fn set_scrollable(&mut self, e: ElementId, on: bool)
 BuildCx::text: pub fn text(&mut self, content: impl Fn() -> String + 'static, style: impl Fn() -> (TextStyle, Rgba) + 'static) -> ElementId
 BuildCx::text_input: pub fn text_input(&mut self, e: ElementId, config: TextInputConfig)
+BuildCx::window_button: pub fn window_button(&mut self, e: ElementId, request: WindowRequest)
+BuildCx::window_drag_area: pub fn window_drag_area(&mut self, e: ElementId)
 BuildCx::within: pub fn within(&self, root: ElementId) -> impl Fn(ElementId) -> bool + 'static
+ButtonLayout.end: pub end: [Option<WindowButton>; MAX_SIDE_BUTTONS]
+ButtonLayout.start: pub start: [Option<WindowButton>; MAX_SIDE_BUTTONS]
+ButtonLayout: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub struct ButtonLayout
+ButtonLayout: impl Default for ButtonLayout
+ButtonLayout::CLOSE_ONLY: pub const CLOSE_ONLY: ButtonLayout
+ButtonLayout::parse: pub fn parse(value: &str) -> ButtonLayout
 Capitalize: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] pub enum Capitalize
 Capitalize::None: None
 Capitalize::Sentences: Sentences
@@ -293,6 +301,7 @@ Env.system_reduce_motion: pub system_reduce_motion: Signal<bool>
 Env.touch_input: pub touch_input: Signal<bool>
 Env.window_active: pub window_active: Signal<bool>
 Env.window_focused: pub window_focused: Signal<bool>
+Env.window_frame: pub window_frame: Signal<WindowFrame>
 Env.window_size: pub window_size: Signal<WindowSize>
 Env: #[derive(Clone, Copy, Debug)] #[non_exhaustive] pub struct Env
 FOCUS_RING_OFFSET_DP: pub const FOCUS_RING_OFFSET_DP: f32 = 2.0
@@ -730,8 +739,10 @@ MAX_PATH_POINTS: pub const MAX_PATH_POINTS: usize = 4096
 MAX_PATH_VERBS: pub const MAX_PATH_VERBS: usize = 1024
 MAX_POLYLINE_POINTS: pub const MAX_POLYLINE_POINTS: usize = 4096
 MAX_SHARE_TEXT_BYTES: pub const MAX_SHARE_TEXT_BYTES: usize = 65_536
+MAX_SIDE_BUTTONS: pub const MAX_SIDE_BUTTONS: usize = 3
 MAX_TRANSFORM_SCALE: pub const MAX_TRANSFORM_SCALE: f32 = 8.0
 MAX_URL_BYTES: pub const MAX_URL_BYTES: usize = 8_192
+MAX_WINDOW_REQUESTS: pub const MAX_WINDOW_REQUESTS: usize = 16
 MIN_EXPANDED_WIDTH_DP: pub const MIN_EXPANDED_WIDTH_DP: f32 = 840.0
 MIN_EXTRA_LARGE_WIDTH_DP: pub const MIN_EXTRA_LARGE_WIDTH_DP: f32 = 1600.0
 MIN_LARGE_WIDTH_DP: pub const MIN_LARGE_WIDTH_DP: f32 = 1200.0
@@ -856,6 +867,15 @@ RangeValue::new: pub const fn new(value: f32, min: f32, max: f32) -> RangeValue
 RangeValue::with_step: pub const fn with_step(self, step: f32) -> RangeValue
 RendererConfig: pub use framebind_render::renderer_config::RendererConfig
 RendererStage: pub use framebind_render::renderer_config::RendererStage
+ResizeEdge: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] pub enum ResizeEdge
+ResizeEdge::Bottom: Bottom
+ResizeEdge::BottomLeft: BottomLeft
+ResizeEdge::BottomRight: BottomRight
+ResizeEdge::Left: Left
+ResizeEdge::Right: Right
+ResizeEdge::Top: Top
+ResizeEdge::TopLeft: TopLeft
+ResizeEdge::TopRight: TopRight
 Rgba: pub use framebind_render::color::Rgba
 Role: #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum Role
 Role::Button: Button
@@ -1056,6 +1076,29 @@ WidthClass::Expanded: Expanded
 WidthClass::ExtraLarge: ExtraLarge
 WidthClass::Large: Large
 WidthClass::Medium: Medium
+WindowButton: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum WindowButton
+WindowButton::Close: Close
+WindowButton::Maximize: Maximize
+WindowButton::Minimize: Minimize
+WindowFrame.activated: pub activated: bool
+WindowFrame.app_draws_frame: pub app_draws_frame: bool
+WindowFrame.buttons: pub buttons: ButtonLayout
+WindowFrame.can_maximize: pub can_maximize: bool
+WindowFrame.can_minimize: pub can_minimize: bool
+WindowFrame.can_show_menu: pub can_show_menu: bool
+WindowFrame.fullscreen: pub fullscreen: bool
+WindowFrame.maximized: pub maximized: bool
+WindowFrame.tiled: pub tiled: bool
+WindowFrame: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub struct WindowFrame
+WindowFrame: impl Default for WindowFrame
+WindowFrame::offers: pub fn offers(&self, button: WindowButton) -> bool
+WindowRequest: #[derive(Clone, Copy, Debug, PartialEq)] pub enum WindowRequest
+WindowRequest::Close: Close
+WindowRequest::Minimize: Minimize
+WindowRequest::Move: Move
+WindowRequest::Resize: Resize { edge: ResizeEdge }
+WindowRequest::ShowWindowMenu: ShowWindowMenu { x_dp: f32, y_dp: f32 }
+WindowRequest::ToggleMaximize: ToggleMaximize
 WindowSize.height: pub height: f32
 WindowSize.width: pub width: f32
 WindowSize: #[derive(Clone, Copy, Debug, Default, PartialEq)] #[non_exhaustive] pub struct WindowSize
@@ -1264,7 +1307,8 @@ plugin::PluginBridge::close: pub fn close(&self)
 plugin::PluginBridge::event: pub fn event(&self, channel: &str, event: u32, payload: Vec<u8>) -> bool
 plugin::PluginBridge::reply: pub fn reply(&self, id: u64, result: Result<Vec<u8>, PluginError>) -> bool
 plugin::PluginBridge::set_native: pub fn set_native(&self, native: Arc<dyn NativeSide>)
-plugin::PluginError: #[derive(Clone, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum PluginError
+plugin::PluginError: #[derive(Clone, Eq, PartialEq)] #[non_exhaustive] pub enum PluginError
+plugin::PluginError: impl fmt::Debug for PluginError
 plugin::PluginError: impl fmt::Display for PluginError
 plugin::PluginError: impl std::error::Error for PluginError
 plugin::PluginError::BadMessage: BadMessage
@@ -1427,11 +1471,13 @@ App::set_toolkit_name: pub fn set_toolkit_name(&mut self, name: &'static str)
 App::set_wake: pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>)
 App::set_window_active: pub fn set_window_active(&mut self, active: bool)
 App::set_window_focused: pub fn set_window_focused(&mut self, focused: bool)
+App::set_window_frame: pub fn set_window_frame(&mut self, frame: WindowFrame)
 App::shows_frame_stats: pub fn shows_frame_stats(&self) -> bool
 App::take_accessibility_change: pub fn take_accessibility_change(&mut self) -> bool
 App::take_picture_uploads: pub fn take_picture_uploads(&mut self) -> Vec<TextureUpload>
 App::take_purge_request: pub fn take_purge_request(&mut self) -> bool
 App::take_requests: pub fn take_requests(&mut self) -> Vec<PlatformRequest>
+App::take_window_requests: pub fn take_window_requests(&mut self) -> Vec<WindowRequest>
 App::text_painter_mut: pub fn text_painter_mut(&mut self) -> &mut TextPainter
 App::ticker_wake_due: pub fn ticker_wake_due(&self, now_ns: i64) -> bool
 App::wipe_sensitive: pub fn wipe_sensitive(&mut self)

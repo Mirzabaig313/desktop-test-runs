@@ -13,9 +13,15 @@ mod surface;
     reason = "a compile-time check that each public path still exists"
 )]
 mod paths {
+    use framebind_portal::notification::testing::{Desktop, desktop, lose_connection, notices};
+    use framebind_portal::notification::{
+        ConnectionLife, DisplayHint, LateAnswer, MAX_NOTIFY_CALL_MS, Notice, Notices, PostedText,
+        Priority, RemovalAnswer, SECOND_REMOVAL_MS, SecondRemoval, ShowAnswer, TapAction, plain,
+    };
     use framebind_portal::{
-        AppIdError, Bus, MAX_APP_ID_BYTES, PORTAL, PORTAL_PATH, app_id, connect, drive,
-        end_connection, portal_object, register, set_app_id, within,
+        AppIdError, Bus, MAX_ACTIVATION_TOKEN_BYTES, MAX_APP_ID_BYTES, PORTAL, PORTAL_PATH, app_id,
+        connect, connect_without_portal, drive, end_connection, keep_activation_token,
+        portal_object, register, set_app_id, take_activation_token, wait_for_app_id, within,
     };
 }
 

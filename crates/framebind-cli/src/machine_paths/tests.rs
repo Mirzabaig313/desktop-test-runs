@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::super::machine_paths::{Folder, folders, holds_any};
+use super::{Folder, folders, holds_any};
 use crate::binary::MAX_PIECE_BYTES;
 use crate::system::Os;
 use crate::system::fake::FakeSystem;
@@ -96,13 +96,19 @@ fn a_longer_folder_counts_behind_other_text() {
 fn the_folders_are_home_cargos_and_the_apps() {
     let mut fake = FakeSystem::new(Os::Linux);
     fake.variable("HOME", "/home/dev/")
-        .variable("CARGO_HOME", "/opt/cargo");
-    let found = folders(&fake, Path::new("/work/hello"));
-    assert_eq!(found, list(&["/home/dev", "/opt/cargo", "/work/hello"]));
-    // The root folder is in every path, and a relative one names nothing.
-    fake.variable("HOME", "/").variable("CARGO_HOME", "cargo");
+        .variable("CARGO_HOME", "/opt/cargo")
+        .variable("RUSTUP_HOME", "/opt/rustup");
+    let found = folders(&fake, &[Path::new("/work/hello")]);
     assert_eq!(
-        folders(&fake, Path::new("/work/hello")),
+        found,
+        list(&["/home/dev", "/opt/cargo", "/opt/rustup", "/work/hello"])
+    );
+    // The root folder is in every path, and a relative one names nothing.
+    fake.variable("HOME", "/")
+        .variable("CARGO_HOME", "cargo")
+        .variable("RUSTUP_HOME", "");
+    assert_eq!(
+        folders(&fake, &[Path::new("/work/hello")]),
         list(&["/work/hello"])
     );
     assert!(
@@ -162,7 +168,25 @@ fn the_windows_folders_are_both_homes() {
     fake.variable("USERPROFILE", r"C:\Users\dev")
         .variable("HOME", r"D:\home")
         .variable("CARGO_HOME", r"E:\cargo");
-    let found = folders(&fake, Path::new(r"C:\work\hello"));
+    let found = folders(&fake, &[Path::new(r"C:\work\hello")]);
     let wanted = [r"D:\home", r"C:\Users\dev", r"E:\cargo", r"C:\work\hello"];
     assert_eq!(found, list_on(Os::Windows, &wanted));
+}
+
+/// A tool may write the folder a link leads to, and a file URL writes a space as `%20`.
+#[test]
+fn a_linked_folder_and_a_space_count_in_both_forms() {
+    let mut fake = FakeSystem::new(Os::MacOs);
+    fake.variable("HOME", "/home/dev")
+        .link(Path::new("/home/dev"), Path::new("/Volumes/Big Disk/dev"))
+        .folder(Path::new("/Volumes/Big Disk/dev"));
+    assert_eq!(
+        folders(&fake, &[Path::new("/work/hello"), Path::new("/home/dev")]),
+        list(&[
+            "/home/dev",
+            "/Volumes/Big Disk/dev",
+            "/Volumes/Big%20Disk/dev",
+            "/work/hello",
+        ])
+    );
 }

@@ -59,9 +59,17 @@ pub(super) fn mappable_folders(
 
 /// The font `file`: mapped when it is root's and below one of `folders`, else read. `None` when
 /// it cannot be read or is larger than [`MAX_FONT_BYTES`].
+#[expect(
+    unsafe_code,
+    reason = "the mapping's caller answers for the file (`MappedFile::open_root_owned_in`)"
+)]
 pub(super) fn open_font(file: &str, folders: &[&str]) -> Option<FontBytes> {
     let path = Path::new(file);
-    MappedFile::open_root_owned_in(path, MAX_FONT_BYTES, folders)
+    // SAFETY: only root can change the file (the call checks the open file), and what installs fonts
+    // as root, the package managers and Flatpak, writes a new file and renames it, so the mapped one
+    // keeps its bytes. That is the ground every mapped system library stands on too. This process
+    // writes no font.
+    unsafe { MappedFile::open_root_owned_in(path, MAX_FONT_BYTES, folders) }
         .map(FontBytes::Mapped)
         .or_else(|| read_font(path, MAX_FONT_BYTES).map(FontBytes::Read))
 }

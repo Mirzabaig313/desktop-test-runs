@@ -128,7 +128,7 @@ fn fail_surfaces_the_plugin_error() {
     );
     assert_eq!(
         format!("{:?}", seen.borrow()[0].as_ref().unwrap_err()),
-        r#"Plugin { code: 7, message: "demo failure" }"#
+        "Plugin { code: 7, message_len: 12 }"
     );
 
     // An unexpected payload on a reply that carries none is a bad message.

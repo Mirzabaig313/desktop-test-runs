@@ -1058,20 +1058,66 @@ fn cargo_ndk_runs_on_the_checked_toolchain() {
     );
 }
 
+/// A project somebody else wrote can hold a cargo alias named `ndk`, a compiler in its cargo
+/// settings and a toolchain file that names a folder of programs. cargo and rustup read them from the
+/// folder they run in, so nothing runs there but `cargo pkgid`, which is given its toolchain by name.
 #[test]
-fn tools_run_in_their_own_folders() {
+fn no_file_of_the_app_decides_what_runs() {
+    for os in Os::ALL {
+        let mut machine = Machine::healthy(os);
+        let app = machine.enter_app();
+        let _ = machine.report(false);
+        let mut in_the_app = Vec::new();
+        for run in machine.fake.invocations() {
+            if run.folder().starts_with("/work") {
+                in_the_app.push(run);
+            } else {
+                assert_eq!(
+                    Some(run.folder()),
+                    run.program().parent(),
+                    "{os:?}: {run:?}"
+                );
+            }
+        }
+        let [pkgid] = in_the_app.as_slice() else {
+            panic!("{os:?}: {in_the_app:?}");
+        };
+        assert_eq!(pkgid.arguments()[0], "pkgid", "{os:?}");
+        assert_eq!(pkgid.folder(), app.join("."), "{os:?}");
+        assert!(
+            pkgid
+                .variables_set()
+                .contains(&("RUSTUP_TOOLCHAIN".to_owned(), "1.101.0".into())),
+            "{os:?}: {pkgid:?}"
+        );
+    }
+}
+
+/// `sdk.dir` is a line of the app's folder: its adb is not run, one of the developer's own is.
+#[test]
+fn an_adb_only_the_app_names_is_not_run() {
     let mut machine = Machine::healthy(Os::MacOs);
     let app = machine.enter_app();
-    let _ = machine.report(false);
-    let rust_tools = [machine.cargo(), machine.rustup()];
-    for run in machine.fake.invocations() {
-        let expected = if rust_tools.iter().any(|tool| run.program() == tool) {
-            app.join(".")
-        } else {
-            std::path::PathBuf::from("/work/hello/crates/hello")
-        };
-        assert_eq!(run.folder(), expected, "{run:?}");
-    }
+    let own = machine.adb();
+    let theirs = app.join("sdk").join("platform-tools").join("adb");
+    machine.fake.executable(&theirs).file(
+        &app.join("android").join("local.properties"),
+        b"sdk.dir=/work/hello/sdk\n",
+    );
+    let report = machine.report(true);
+    assert_eq!(report.row(Check::Device).level, Level::Ok);
+    machine.fake.remove(&own);
+    let report = machine.report(true);
+    let row = report.row(Check::Device);
+    assert_eq!(row.level, Level::Warn);
+    assert!(
+        row.found
+            .starts_with("not checked: only sdk.dir in local.properties names an adb"),
+        "{row:?}"
+    );
+    let ran = machine.fake.invocations();
+    assert!(ran.iter().any(|run| run.program() == own));
+    assert!(ran.iter().all(|run| run.program() != theirs));
 }
 
 #[test]

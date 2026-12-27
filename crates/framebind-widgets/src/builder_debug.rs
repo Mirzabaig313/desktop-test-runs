@@ -56,6 +56,7 @@ name_only!(
     Text,
     TextField,
     TopBar,
+    WindowBar,
     VirtualGrid,
     VirtualList,
     WidthLayout,

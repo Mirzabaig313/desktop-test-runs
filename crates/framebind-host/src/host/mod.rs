@@ -7,6 +7,7 @@
 
 use std::collections::VecDeque;
 use std::ops::RangeInclusive;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,13 +16,14 @@ use framebind_core::{
     App, BackEdge, BackEvent, Density, Edges, ElementId, ImeEdit, PlatformRequest, PointerEvent,
     PointerKind, PointerPhase, Rgba,
 };
-use framebind_core::{Locale, SystemAccent};
+use framebind_core::{Locale, SystemAccent, WindowFrame};
 use framebind_render::backend::{FramePacket, RenderBackend};
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
 use framebind_render::report::FrameReport;
+use framebind_text::unwind::drop_panic_payload;
 use framebind_text::{FontCollection, TextPainter};
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 use crate::app_config::AppConfig;
 use crate::plugin_halves::{HALF_KEEP_ALIVE_MS, Halves, ShellPlugins};
@@ -204,6 +206,8 @@ pub struct HostCore {
     /// Whether the user asked for opaque surfaces, as last forwarded to the app (see
     /// [`HostCore::reduce_transparency`]).
     reduce_transparency: bool,
+    /// The window's state, as last forwarded to the app (see [`HostCore::window_frame`]).
+    window_frame: WindowFrame,
     /// Whether the user asked for stronger contrast, as last forwarded to the app (see
     /// [`HostCore::increase_contrast`]).
     increase_contrast: bool,
@@ -295,6 +299,13 @@ pub struct HostCore {
     pub(crate) sent: Vec<PointerEvent>,
 }
 
+/// Wipes the text of an edit that goes to no field: it may be a password.
+fn wipe_edit(edit: ImeEdit) {
+    if let ImeEdit::Commit { mut text, .. } | ImeEdit::Compose { mut text, .. } = edit {
+        text.zeroize();
+    }
+}
+
 impl HostCore {
     /// A host running `config`'s app, which is built here, with `fonts`: as
     /// [`HostCore::with_shell_plugins`] with [`ShellPlugins::Queue`].
@@ -382,6 +393,7 @@ impl HostCore {
             power_saving: false,
             reduce_motion: false,
             reduce_transparency: false,
+            window_frame: WindowFrame::default(),
             increase_contrast: false,
             window_active: true,
             window_focused: true,
@@ -748,9 +760,7 @@ impl HostCore {
         if self.focused_element() == field {
             return self.ime_edit(edit);
         }
-        if let ImeEdit::Commit { mut text, .. } | ImeEdit::Compose { mut text, .. } = edit {
-            text.zeroize();
-        }
+        wipe_edit(edit);
         false
     }
 
@@ -760,6 +770,11 @@ impl HostCore {
     /// one, so a composition other than `range` ends first and keeps its text. `select` then
     /// selects a part of the text composed, counted from its start. Returns true when a frame is
     /// wanted.
+    ///
+    /// # Panics
+    ///
+    /// Re-raises the first panic of the app's own code, with the batch closed and a text that did
+    /// not go in wiped: a host whose boundary catches the panic goes on with this app.
     pub fn ime_replace(
         &mut self,
         range: Option<(usize, usize)>,
@@ -767,6 +782,37 @@ impl HostCore {
         select: Option<(usize, usize)>,
     ) -> bool {
         let field = self.focused_element();
+        let mut edit = Some(edit);
+        let steps = catch_unwind(AssertUnwindSafe(|| {
+            self.replace_steps(field, range, &mut edit, select)
+        }));
+        if let Some(edit) = edit {
+            wipe_edit(edit);
+        }
+        let ended = catch_unwind(AssertUnwindSafe(|| {
+            self.ime_edit_in(field, ImeEdit::EndBatch)
+        }));
+        match (steps, ended) {
+            (Ok(wanted), Ok(ended)) => wanted | ended,
+            (Ok(_), Err(panic)) => resume_unwind(panic),
+            (Err(panic), ended) => {
+                if let Err(later) = ended {
+                    drop_panic_payload(later);
+                }
+                resume_unwind(panic)
+            }
+        }
+    }
+
+    /// The steps of [`HostCore::ime_replace`] up to the batch's end, in `field`. `edit` is taken
+    /// when its turn comes, so one that a panic kept out is still there.
+    fn replace_steps(
+        &mut self,
+        field: Option<ElementId>,
+        range: Option<(usize, usize)>,
+        edit: &mut Option<ImeEdit>,
+        select: Option<(usize, usize)>,
+    ) -> bool {
         let composing = self.composing_range();
         let mut wanted = self.ime_edit(ImeEdit::BeginBatch);
         if let Some((start, end)) = range.filter(|&range| Some(range) != composing) {
@@ -775,12 +821,14 @@ impl HostCore {
             }
             wanted |= self.ime_edit_in(field, ImeEdit::SetSelection { start, end });
         }
-        wanted |= self.ime_edit_in(field, edit);
+        if let Some(edit) = edit.take() {
+            wanted |= self.ime_edit_in(field, edit);
+        }
         if let (Some((from, to)), Some((at, _))) = (select, self.composing_range()) {
             let (start, end) = (at.saturating_add(from), at.saturating_add(to));
             wanted |= self.ime_edit_in(field, ImeEdit::SetSelection { start, end });
         }
-        wanted | self.ime_edit_in(field, ImeEdit::EndBatch)
+        wanted
     }
 
     /// The focused field's composing range in UTF-16 units.
@@ -792,12 +840,11 @@ impl HostCore {
     /// The clipboard's text, after a Paste request. Text that is too long or
     /// not valid UTF-16 changes nothing. True when the focused field took it.
     pub fn paste(&mut self, text: &[u16]) -> bool {
-        let Some(mut text) = utf16::decode_utf16(text) else {
+        // It may be a password pasted into a secret field: wiped after a panic of app code too.
+        let Some(text) = utf16::decode_utf16(text).map(Zeroizing::new) else {
             return false;
         };
         let wanted = self.app.paste(&text);
-        // It may be a password pasted into a secret field.
-        text.zeroize();
         self.frame_due |= wanted;
         wanted
     }
@@ -863,6 +910,11 @@ impl HostCore {
     /// again; a purge a wipe asked for in the background is not sent, as nothing was drawn
     /// since the background's purge.
     ///
+    /// # Panics
+    ///
+    /// Re-raises the first panic of app code the move ran, after all of the above: a panic skips no
+    /// step but its own.
+    ///
     /// [`MAX_PURGE_PRESENTS`]: framebind_render::backend::MAX_PURGE_PRESENTS
     pub fn foreground(&mut self, foreground: bool, accessibility: &mut impl AccessibilitySync) {
         if foreground {
@@ -873,20 +925,14 @@ impl HostCore {
         if self.in_background {
             return;
         }
-        self.app.set_foreground(false);
-        let before = accessibility.trees_built();
-        if self.keep_text_in_background {
-            self.frame(self.last_frame_ns, accessibility);
-        } else {
-            self.frame_and_fonts(self.last_frame_ns, accessibility, None);
-        }
-        if accessibility.trees_built() == before {
-            accessibility.update(&mut self.app, self.density);
-        }
+        let masked = self.mask_for_background(accessibility);
         if self.keep_text_in_background {
             self.release_pictures_for_background();
         } else {
             self.wipe_for_background(accessibility);
+        }
+        if let Err(panic) = masked {
+            resume_unwind(panic);
         }
     }
 
@@ -945,6 +991,18 @@ impl HostCore {
         }
         self.reduce_transparency = on;
         self.app.set_reduce_transparency(on);
+        true
+    }
+
+    /// The app's window as the desktop host sees it
+    /// ([`Env::window_frame`](framebind_core::Env::window_frame)). Only a change reaches the app.
+    /// Returns true when it changed, as [`HostCore::power_saving`] does.
+    pub fn window_frame(&mut self, frame: WindowFrame) -> bool {
+        if frame == self.window_frame {
+            return false;
+        }
+        self.window_frame = frame;
+        self.app.set_window_frame(frame);
         true
     }
 

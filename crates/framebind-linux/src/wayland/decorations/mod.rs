@@ -25,6 +25,8 @@ use framebind_host::host::HostCore;
 use framebind_host::host::viewport::Viewport;
 use framebind_host::surface::SurfaceWindow;
 
+use framebind_core::{ButtonLayout, ResizeEdge as CoreEdge, WindowFrame, WindowRequest};
+
 use crate::shell_input::LinuxInput;
 use crate::shell_input::seat::SeatEvents;
 use crate::wayland::cursor::CursorChange;
@@ -37,13 +39,6 @@ use crate::wayland::seat::Devices;
 /// branch `libadwaita-1-8`), the height of an `AdwHeaderBar` in a window's content, where the
 /// app draws its bar. The 46 px rule of that file is a header bar set as a GTK window's own
 /// title bar (`window:not(.ssd-frame) > .titlebar headerbar`), which this frame is not.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the client sets no inset while no header bar of the app fills it"
-    )
-)]
 pub(crate) const HEADER_BAR_HEIGHT_DP: f32 = 47.0;
 
 /// The width of the border along each edge where a press resizes the window, in dp, inside the
@@ -98,7 +93,7 @@ pub(crate) struct WindowStates {
     pub(crate) tiled_top: bool,
     pub(crate) tiled_bottom: bool,
     /// The window has the keyboard's focus: the bar shows its active look, and its backdrop look
-    /// otherwise. Read by the tests alone: the core has no value that carries it to the app.
+    /// otherwise ([`WindowFrame::activated`]).
     pub(crate) activated: bool,
     pub(crate) constrained_left: bool,
     pub(crate) constrained_right: bool,
@@ -373,13 +368,6 @@ impl ResizeEdge {
 /// What the app asks of its window, as plain numbers: the host's form of the core's window
 /// requests. A position is in the surface's units, which are dp in this host.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "outside the tests only a resize edge makes one: the core has no window requests"
-    )
-)]
 pub(crate) enum WindowAction {
     /// A drag of the header bar: the compositor moves the window.
     Move,
@@ -395,6 +383,36 @@ pub(crate) enum WindowAction {
         y: f32,
     },
     Close,
+}
+
+impl From<CoreEdge> for ResizeEdge {
+    fn from(edge: CoreEdge) -> ResizeEdge {
+        match edge {
+            CoreEdge::Top => ResizeEdge::Top,
+            CoreEdge::Bottom => ResizeEdge::Bottom,
+            CoreEdge::Left => ResizeEdge::Left,
+            CoreEdge::Right => ResizeEdge::Right,
+            CoreEdge::TopLeft => ResizeEdge::TopLeft,
+            CoreEdge::TopRight => ResizeEdge::TopRight,
+            CoreEdge::BottomLeft => ResizeEdge::BottomLeft,
+            CoreEdge::BottomRight => ResizeEdge::BottomRight,
+        }
+    }
+}
+
+impl From<WindowRequest> for WindowAction {
+    fn from(request: WindowRequest) -> WindowAction {
+        match request {
+            WindowRequest::Move => WindowAction::Move,
+            WindowRequest::Resize { edge } => WindowAction::Resize(edge.into()),
+            WindowRequest::Minimize => WindowAction::Minimize,
+            WindowRequest::ToggleMaximize => WindowAction::ToggleMaximize,
+            WindowRequest::ShowWindowMenu { x_dp, y_dp } => {
+                WindowAction::WindowMenu { x: x_dp, y: y_dp }
+            }
+            WindowRequest::Close => WindowAction::Close,
+        }
+    }
 }
 
 /// One request on the `xdg_toplevel`, or the host's close path.
@@ -490,13 +508,6 @@ impl Decorations {
     /// The top inset the app's header bar fills, in physical px at `scale` px per dp: the bar's
     /// height while the app draws the frame, except in full screen, where no bar shows, and 0
     /// otherwise or for a scale that is not finite and positive.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the client sets no inset while no header bar of the app fills it"
-        )
-    )]
     pub(crate) fn top_inset_px(&self, scale: f32) -> i32 {
         let shown = self.draws_own_frame() && !self.applied.states.fullscreen;
         if !shown || !scale.is_finite() || scale <= 0.0 {
@@ -508,15 +519,55 @@ impl Decorations {
 
     /// Sets the top inset in `core`'s safe area at its density. True when it changed: then a
     /// frame is owed.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the client sets no inset while no header bar of the app fills it"
-        )
-    )]
     pub(crate) fn set_inset(&self, core: &mut HostCore) -> bool {
         core.insets(0, self.top_inset_px(core.density()), 0, 0)
+    }
+
+    /// The window's state for the app's header bar ([`WindowFrame`]), from what the last
+    /// configure sequence set, with the desktop's button layout `buttons`.
+    pub(crate) fn window_frame(&self, buttons: ButtonLayout) -> WindowFrame {
+        let FrameState {
+            states,
+            capabilities,
+            ..
+        } = self.applied;
+        let mut frame = WindowFrame::default();
+        frame.app_draws_frame = self.draws_own_frame();
+        frame.maximized = states.maximized;
+        frame.fullscreen = states.fullscreen;
+        frame.activated = states.activated;
+        frame.tiled =
+            states.tiled_left || states.tiled_right || states.tiled_top || states.tiled_bottom;
+        frame.can_show_menu = capabilities.window_menu;
+        frame.can_maximize = capabilities.maximize;
+        frame.can_minimize = capabilities.minimize;
+        frame.buttons = buttons;
+        frame
+    }
+
+    /// What the app's `request` becomes on the toplevel ([`Decorations::call_for`]), drained
+    /// right after the app call that queued it. The window menu also takes the seat's `last`
+    /// press when none is held: a secondary click asks for it at the release, and the
+    /// compositor shows the menu for a press already let go, while a move and a resize need one
+    /// still held.
+    pub(crate) fn call_for_request(
+        &self,
+        request: WindowRequest,
+        last: Option<u32>,
+    ) -> Option<ToplevelCall> {
+        let action = WindowAction::from(request);
+        self.call_for(action).or_else(|| match action {
+            WindowAction::WindowMenu { x, y }
+                if self.applied.capabilities.window_menu && x.is_finite() && y.is_finite() =>
+            {
+                Some(ToplevelCall::WindowMenu {
+                    serial: last?,
+                    x: x.round() as i32,
+                    y: y.round() as i32,
+                })
+            }
+            _ => None,
+        })
     }
 
     /// Keeps the presses held from an event of the seat.

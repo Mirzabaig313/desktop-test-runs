@@ -3,6 +3,7 @@
 //! masks and suspends, and the close drops the backend on the render thread before the join.
 
 use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -11,7 +12,7 @@ use std::time::Duration;
 use std::rc::Rc;
 
 use framebind_core::plugin::{Channel, HalfCall, PlatformHalf};
-use framebind_core::{BuildCx, FlingCurve, Modifiers, Signal, View};
+use framebind_core::{BuildCx, FlingCurve, Modifiers, Signal, View, effect};
 use framebind_host::AppConfig;
 use framebind_host::driver::BackendChoice;
 use framebind_host::driver::testing::{FRAME_NS, TestWindow};
@@ -619,6 +620,39 @@ fn the_close_runs_the_background_sequence_first() {
     let Rig { client, probe, .. } = rig;
     let _ = client.close();
     assert_eq!(purges(&probe), 1);
+}
+
+/// The gallery with an effect that panics as the app leaves the screen.
+fn panics_on_leave() -> AppConfig {
+    AppConfig::new(|| {
+        |cx: &mut BuildCx| {
+            let foreground = cx.env().foreground;
+            effect(move || assert!(foreground.get(), "the app's own panic"));
+            framebind_gallery::gallery().build(cx)
+        }
+    })
+}
+
+/// An app's panic in the background sequence stops neither the purge nor the rest of the close: the
+/// backend goes on the render thread and the driver is finished before the panic goes on.
+#[test]
+fn a_panic_in_the_background_sequence_does_not_stop_the_close() {
+    let mut rig = rig_of(panics_on_leave(), true, None);
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    let Rig {
+        client,
+        probe,
+        waits,
+        ..
+    } = rig;
+    let closed = catch_unwind(AssertUnwindSafe(|| client.close()));
+    assert!(closed.is_err(), "the window's guard still sees it");
+    assert_eq!(wiping_purges(&probe), 1);
+    assert_eq!(
+        waits.load(Ordering::SeqCst),
+        1,
+        "the backend's drop waited for"
+    );
 }
 
 #[test]

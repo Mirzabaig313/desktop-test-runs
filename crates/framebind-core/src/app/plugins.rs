@@ -49,9 +49,7 @@ impl App {
             Some(panic) => Err(panic),
             None => Ok(ran),
         };
-        let ran = self.flush_then_finish(ran);
-        self.wipe_if_asked();
-        ran
+        self.finish_then_wipe(ran)
     }
 
     /// Whether [`App::deliver_plugin`] has work: a plugin reply or event, or a value for a

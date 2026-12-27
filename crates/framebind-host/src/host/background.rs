@@ -3,9 +3,11 @@
 //! The sequence of the move is [`HostCore::foreground`]'s; these are its steps, and the purge
 //! after a lock in app code.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
 use framebind_render::backend::{MAX_PURGE_PRESENTS, Purge};
+use framebind_text::unwind::drop_panic_payload;
 
 use super::{AccessibilitySync, HostCore};
 use crate::render_thread::RenderThread;
@@ -25,6 +27,30 @@ impl HostCore {
             .is_none_or(|render| render.wait_for_purges(timeout))
     }
 
+    /// The steps of the move to the background that run app code, each whatever the one before did:
+    /// the app told, the masked frame drawn, and the tree handed over when the frame did not. The
+    /// first panic is returned, for the caller to raise once it has wiped.
+    pub(super) fn mask_for_background(
+        &mut self,
+        accessibility: &mut impl AccessibilitySync,
+    ) -> std::thread::Result<()> {
+        let told = catch_unwind(AssertUnwindSafe(|| self.app.set_foreground(false)));
+        let before = accessibility.trees_built();
+        let drawn = catch_unwind(AssertUnwindSafe(|| {
+            if self.keep_text_in_background {
+                self.frame(self.last_frame_ns, accessibility);
+            } else {
+                self.frame_and_fonts(self.last_frame_ns, accessibility, None);
+            }
+        }));
+        let handed_over = catch_unwind(AssertUnwindSafe(|| {
+            if accessibility.trees_built() == before {
+                accessibility.update(&mut self.app, self.density);
+            }
+        }));
+        first_panic([told, drawn, handed_over])
+    }
+
     /// The steps of the move to the background after the masked frame: the text wipe, the
     /// pictures taken off the GPU (their encoded bytes kept when the app keeps its pictures), a
     /// fresh accessibility adapter, the render thread's spare scenes dropped, one purge that
@@ -34,11 +60,12 @@ impl HostCore {
     /// sent: the backend's drop wiped what it held, and the atlas clear stays queued for the
     /// next surface.
     pub(super) fn wipe_for_background(&mut self, accessibility: &mut impl AccessibilitySync) {
+        // First: whatever follows, no frame fills the caches again.
+        self.in_background = true;
         self.app.wipe_text();
         self.app.release_pictures(self.keep_pictures_in_background);
         let _ = self.app.take_purge_request();
         accessibility.forget_tree();
-        self.in_background = true;
         self.purge_renderer(MAX_PURGE_PRESENTS, false);
     }
 
@@ -142,4 +169,17 @@ impl HostCore {
         }
         render.purge(Purge { uploads, ..purge });
     }
+}
+
+/// The first panic of `steps`; the others' payloads are dropped, one whose `Drop` panics leaked.
+fn first_panic<const N: usize>(steps: [std::thread::Result<()>; N]) -> std::thread::Result<()> {
+    let mut first = Ok(());
+    for step in steps {
+        if first.is_ok() {
+            first = step;
+        } else if let Err(later) = step {
+            drop_panic_payload(later);
+        }
+    }
+    first
 }

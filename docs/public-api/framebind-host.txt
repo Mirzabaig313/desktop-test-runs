@@ -323,6 +323,7 @@ host::HostCore::wait_for_purges: pub fn wait_for_purges(&self, timeout: Duration
 host::HostCore::want_frame: pub fn want_frame(&mut self)
 host::HostCore::window_active: pub fn window_active(&mut self, active: bool) -> bool
 host::HostCore::window_focused: pub fn window_focused(&mut self, focused: bool) -> bool
+host::HostCore::window_frame: pub fn window_frame(&mut self, frame: WindowFrame) -> bool
 host::HostCore::with_shell_plugins: pub fn with_shell_plugins(fonts: FontCollection, log: Log, config: AppConfig, shell: ShellPlugins) -> HostCore
 host::Log: pub type Log = Arc<dyn Fn(&str) + Send + Sync>
 host::NoAccent: impl AccentHold for NoAccent
@@ -441,8 +442,8 @@ mapped_file::MappedFile: #[cfg(target_os = "windows")] #[cfg(any(target_os = "wi
 mapped_file::MappedFile: #[cfg(target_os = "windows")] pub struct MappedFile { .. }
 mapped_file::MappedFile::open: #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos", target_os = "ios"))] pub fn open(path: &Path, max: u64) -> Option<MappedFile>
 mapped_file::MappedFile::open_administrator_owned_in: #[cfg(target_os = "windows")] #[cfg(any(target_os = "windows", test))] pub fn open_administrator_owned_in(path: &Path, max: u64, folders: &[impl AsRef<Path>]) -> Option<MappedFile>
-mapped_file::MappedFile::open_in: #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos", target_os = "ios"))] pub fn open_in(path: &Path, max: u64, folders: &[&str]) -> Option<MappedFile>
-mapped_file::MappedFile::open_root_owned_in: #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos", target_os = "ios"))] #[cfg(not(target_os = "ios"))] pub fn open_root_owned_in(path: &Path, max: u64, folders: &[&str]) -> Option<MappedFile>
+mapped_file::MappedFile::open_in: #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos", target_os = "ios"))] pub unsafe fn open_in(path: &Path, max: u64, folders: &[&str]) -> Option<MappedFile>
+mapped_file::MappedFile::open_root_owned_in: #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos", target_os = "ios"))] #[cfg(not(target_os = "ios"))] pub unsafe fn open_root_owned_in(path: &Path, max: u64, folders: &[&str]) -> Option<MappedFile>
 mapped_file::drop_writable_folders: pub fn drop_writable_folders<'a>(folders: &[&'a str], probe: &impl FolderProbe) -> Vec<&'a str>
 mapped_file::folders: pub mod folders
 mapped_file::folders::FolderProbe: pub use crate::mapped_file::FolderProbe

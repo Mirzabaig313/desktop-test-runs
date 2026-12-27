@@ -134,7 +134,21 @@ fn size_by_metadata(file: &File, kernel_devices: &KernelDevices) -> Result<u64, 
     if kernel_devices.contains(&Some(metadata.dev())) {
         return Err(ImageError::Io);
     }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if is_opened_in_a_kernel_folder(file) {
+        return Err(ImageError::Io);
+    }
     Ok(metadata.len())
+}
+
+/// Whether the open `file` lies below `/proc` or `/sys`, by the path the kernel keeps for its
+/// descriptor. It finds what the device id misses: a part of either folder that is mounted on its
+/// own, as containers do it. False where that path cannot be read.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn is_opened_in_a_kernel_folder(file: &File) -> bool {
+    use std::os::fd::AsRawFd;
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+        .is_ok_and(|real| KERNEL_FOLDERS.iter().any(|folder| real.starts_with(folder)))
 }
 
 /// The size of `file` from a seek to its end, then back to its start; `Io` when either seek

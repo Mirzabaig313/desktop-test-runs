@@ -59,10 +59,20 @@ impl TextInput {
     ) -> Option<PlatformRequest> {
         let view = || field_view(core);
         match request {
-            PlatformRequest::StartInput { config, .. } => {
+            PlatformRequest::StartInput {
+                config,
+                focus_moved,
+                ..
+            } => {
+                if focus_moved {
+                    self.state.focus_moved();
+                }
                 self.state.start(content_type(&config), view);
             }
-            PlatformRequest::HideKeyboard => self.state.start(None, FieldView::default),
+            PlatformRequest::HideKeyboard => {
+                self.state.focus_moved();
+                self.state.start(None, FieldView::default);
+            }
             PlatformRequest::ShowKeyboard => {}
             PlatformRequest::SelectionChanged(selection) => {
                 if self.state.shows_preedit() && selection.composing.is_none() {
@@ -111,11 +121,10 @@ impl TextInput {
     fn apply(&mut self, core: &mut HostCore, done: Option<DoneEdit>) -> Option<bool> {
         let mut wanted = None;
         if let Some(done) = done {
-            let shows = done.preedit.is_some();
             match apply_done(core, done) {
                 Some(applied) => {
-                    self.state.preedit_applied(shows);
-                    wanted = Some(applied);
+                    self.state.preedit_applied(applied.preedit);
+                    wanted = Some(applied.wanted);
                 }
                 None => self.state.done_refused(),
             }
@@ -268,9 +277,17 @@ fn text_of(app: &App, start: usize, end: usize) -> Option<Zeroizing<String>> {
         .map(Zeroizing::new)
 }
 
-/// Makes `done`'s edits on `core` (module docs). `Some` when they applied, true when a frame is
-/// wanted; `None`, with nothing applied, without a field and when the delete is refused.
-fn apply_done(core: &mut HostCore, done: DoneEdit) -> Option<bool> {
+/// What a `done`'s edits did.
+struct Applied {
+    /// A frame is wanted.
+    wanted: bool,
+    /// Its preedit went into the field it was for.
+    preedit: bool,
+}
+
+/// Makes `done`'s edits on `core` (module docs). `None`, with nothing applied, without a field and
+/// when the delete is refused.
+fn apply_done(core: &mut HostCore, done: DoneEdit) -> Option<Applied> {
     let (selection, _) = core.app().ime_selection()?;
     let shown = selection.composing.filter(|_| done.remove_preedit);
     let (start, end) = shown.unwrap_or((selection.start, selection.end));
@@ -291,7 +308,9 @@ fn apply_done(core: &mut HostCore, done: DoneEdit) -> Option<bool> {
         let text = std::mem::take(&mut *text);
         wanted |= core.ime_edit_in(field, ImeEdit::Commit { text, cursor: 1 });
     }
+    let mut shows = false;
     if let Some(mut preedit) = done.preedit {
+        shows = core.focused_element() == field;
         let text = std::mem::take(&mut *preedit.text);
         wanted |= core.ime_edit_in(field, ImeEdit::Compose { text, cursor: 1 });
         let composing = core.app().ime_selection().and_then(|(s, _)| s.composing);
@@ -300,7 +319,11 @@ fn apply_done(core: &mut HostCore, done: DoneEdit) -> Option<bool> {
             wanted |= core.ime_edit_in(field, ImeEdit::SetSelection { start, end });
         }
     }
-    Some(wanted | core.ime_edit_in(field, ImeEdit::EndBatch))
+    wanted |= core.ime_edit_in(field, ImeEdit::EndBatch);
+    Some(Applied {
+        wanted,
+        preedit: shows,
+    })
 }
 
 /// A delete of `before` bytes before `start` and `after` bytes after `end` in UTF-16 units, or

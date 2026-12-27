@@ -56,6 +56,10 @@ final class GradleFixture {
                     "    </application>",
                     "");
 
+    /** The gallery's data extraction rules, from the folder the tests run in. */
+    static final File GALLERY_EXTRACTION_RULES =
+            new File("../gallery/src/main/res/xml/data_extraction_rules.xml");
+
     /** The app crate's library: a cdylib, as an app crate is. */
     static final String APP_LIBRARY = "\n[lib]\ncrate-type = [\"cdylib\"]\n";
 
@@ -133,7 +137,11 @@ final class GradleFixture {
         writeAppLibrary(ENTRY_POINT_SOURCE);
         write("app/framebind-app.properties", VALID_MANIFEST);
         writeAndroidManifest("app", APP_APPLICATION);
-        write("app/src/main/res/xml/data_extraction_rules.xml", "<data-extraction-rules />\n");
+        // The gallery's own file, so the check is run on what an app ships. The tests run in
+        // android/build-logic.
+        write(
+                "app/src/main/res/xml/data_extraction_rules.xml",
+                Files.readString(GALLERY_EXTRACTION_RULES.toPath()));
         writeAppBuildFile("", "");
     }
 

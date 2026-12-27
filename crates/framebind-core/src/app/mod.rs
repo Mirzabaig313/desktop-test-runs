@@ -26,6 +26,7 @@ mod secret;
 mod shortcut;
 #[cfg(test)]
 mod test_access;
+mod window_requests;
 mod wipe;
 
 use std::cell::{Cell, RefCell};
@@ -611,9 +612,11 @@ impl App {
     ///
     /// When `f` panics, or re-raises the first panic of an effect the flush ran.
     pub fn update<R>(&mut self, f: impl FnOnce() -> R) -> R {
-        let r = self.rt.enter(f);
-        self.flush_then_wipe();
-        r
+        self.run_then_wipe(|app| {
+            let r = app.rt.enter(f);
+            app.flush();
+            r
+        })
     }
 
     /// `e`'s box from the last layout, in dp, relative to its parent's border box. `None` once
@@ -738,8 +741,7 @@ impl App {
             keep_first_panic(&mut first, p);
         }
         // The effects the other handlers woke run before the first panic goes on.
-        self.flush_then_finish(first.map_or(Ok(()), Err));
-        self.wipe_if_asked();
+        self.finish_then_wipe(first.map_or(Ok(()), Err));
         self.wants_frame()
     }
 
@@ -1028,10 +1030,12 @@ impl App {
         let Some(target) = self.tree.borrow_mut().back_target() else {
             return false;
         };
-        let mut handled = false;
-        self.call(target, back_slot, |h| handled = h(e));
-        self.flush_then_wipe();
-        handled
+        self.run_then_wipe(|app| {
+            let mut handled = false;
+            app.call(target, back_slot, |h| handled = h(e));
+            app.flush();
+            handled
+        })
     }
 
     /// Whether a back event now would be handled: the active back handler's `enabled` signal
@@ -1182,10 +1186,9 @@ impl App {
         let only_continues = self.only_continues_layout();
         // Timers set during the frame count from its time.
         let _at = self.clock.dispatch_at(now_ns);
-        let ticked = self.deliver_and_tick(now_ns);
-        // Before the layout: a timer's lock lays out the lock screen in this frame, from a
-        // cleared atlas.
-        self.wipe_if_asked();
+        // The wipe comes before the layout: a timer's lock lays out the lock screen in this frame,
+        // from a cleared atlas.
+        let ticked = self.run_then_wipe(|app| app.deliver_and_tick(now_ns));
         // A ticker that ran and goes on draws this frame even when it now sleeps (see
         // `Ticker::sleep`): its call moved what is painted. (A value, not state: nothing of it
         // outlives a frame that panics.)
@@ -1514,6 +1517,11 @@ impl App {
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn accessibility_action(&mut self, req: accesskit::ActionRequest) -> bool {
+        self.run_then_wipe(|app| app.run_accessibility_action(req))
+    }
+
+    /// [`App::accessibility_action`], but for the wipe a panicking handler asked for.
+    fn run_accessibility_action(&mut self, req: accesskit::ActionRequest) -> bool {
         use accesskit::{Action as A, ActionData, ScrollUnit};
         let Some((e, part)) = self.a11y_target(&req) else {
             return false;
@@ -2140,8 +2148,7 @@ impl App {
             return false;
         }
         let ran = catch_unwind(AssertUnwindSafe(|| self.run_ime_edit(id, &input, edit)));
-        self.flush_then_finish(ran);
-        self.wipe_if_asked();
+        self.finish_then_wipe(ran);
         true
     }
 
@@ -2403,15 +2410,16 @@ impl App {
             // is taken flushes.
             self.note_input(false);
         }
-        let mut routed = self.route_key(e);
-        if routed == Routed::Unhandled {
-            routed = self.shortcut_key(e);
-        }
-        if routed == Routed::Moved && !self.key_mode.replace(true) {
-            self.sync_ring();
-        }
-        self.wipe_if_asked();
-        routed != Routed::Unhandled
+        self.run_then_wipe(|app| {
+            let mut routed = app.route_key(e);
+            if routed == Routed::Unhandled {
+                routed = app.shortcut_key(e);
+            }
+            if routed == Routed::Moved && !app.key_mode.replace(true) {
+                app.sync_ring();
+            }
+            routed != Routed::Unhandled
+        })
     }
 
     fn route_key(&self, e: KeyEvent) -> Routed {
@@ -2952,8 +2960,7 @@ impl App {
                 self.paste_insert(id, &input, text);
             }
         }));
-        self.flush_then_finish(ran);
-        self.wipe_if_asked();
+        self.finish_then_wipe(ran);
         true
     }
 

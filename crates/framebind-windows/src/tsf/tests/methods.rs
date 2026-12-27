@@ -569,3 +569,106 @@ fn an_insertion_is_queried_inside_the_text() {
     );
     assert_eq!(asked.1, Err(StoreError::BadArgument), "E_INVALIDARG");
 }
+
+#[test]
+fn a_read_inside_a_surrogate_pair_gives_its_half() {
+    let text = "a\u{1F600}Z\u{1F600}";
+    let all = units(text);
+    for copy in [true, false] {
+        let mut typist = focused_with(config(InputKind::Text).with_copy_allowed(copy), text);
+        for start in 0..all.len() {
+            for end in start + 1..=all.len() {
+                for room in [1, 2, 3, 16] {
+                    let stop = end.min(start + room);
+                    let ends = [start, end].map(|at| i32::try_from(at).expect("small"));
+                    let (read, got) = read_text(&mut typist, (ends[0], ends[1]), room);
+                    let want = if copy {
+                        all[start..stop].to_vec()
+                    } else {
+                        vec![BULLET; stop - start]
+                    };
+                    assert_eq!(got, want, "{start}..{end}, room {room}, copy {copy}");
+                    assert_eq!(read.map(|read| read.next), Ok(stop), "it gets on");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_read_from_inside_a_pair_keeps_what_the_service_wrote_in_its_place() {
+    let no_copy = config(InputKind::Text).with_copy_allowed(false);
+    let mut typist = focused_with(no_copy, "\u{1F600}Z");
+    assert!(compose_over(&mut typist, (3, 0)));
+    assert!(write(&mut typist, (3, 3), "ka").is_ok());
+    let (_, got) = read_text(&mut typist, (1, 5), 16);
+    assert_eq!(shown(&got), "..ka", "not the user's Z");
+    let (_, got) = read_text(&mut typist, (0, 1), 16);
+    assert_eq!(shown(&got), ".", "an end inside the pair");
+}
+
+#[test]
+fn a_field_that_allows_no_copy_tells_no_width_of_a_part() {
+    let places = |copy| {
+        let mut typist = focused_with(config(InputKind::Text).with_copy_allowed(copy), "wide i");
+        typist.draw();
+        typist.locked(TS_LF_READ, |typist| {
+            typist.call(|core, store| {
+                let boxes: Vec<_> = [(0, 1), (0, 6), (5, 6), (2, 2)]
+                    .map(|ends| text_box(core, store, ends).expect("a box"))
+                    .to_vec();
+                let at: Vec<_> = [0.0, 20.0, 300.0]
+                    .map(|x| offset_at(core, store, (x, 5.0)).expect("a place"))
+                    .to_vec();
+                assert_eq!(
+                    text_box(core, store, (0, 9)),
+                    Err(StoreError::BadPosition),
+                    "still checked"
+                );
+                ((boxes, at), false)
+            })
+        })
+    };
+    let (boxes, at) = places(false);
+    assert!(boxes.iter().all(|one| *one == boxes[0]), "one box for all");
+    assert!(boxes[0][2] > 0.0, "the whole text's");
+    assert_eq!(at, [6; 3], "the selection's end for every point");
+    let (boxes, at) = places(true);
+    assert_ne!(boxes[0], boxes[1], "an ordinary field tells each");
+    assert_ne!(at[0], at[2]);
+}
+
+#[test]
+fn an_edit_goes_on_when_the_focus_went_away_and_came_back() {
+    let mut typist = before_a_secret(|second| second.selection_utf16().0 == 0);
+    let comes_back = typist.comes_back;
+    typist.app(|| comes_back.set(true));
+    assert_eq!(
+        write(&mut typist, (0, 0), "k").map(|change| change.new_end),
+        Ok(1)
+    );
+    assert_eq!(typist.second_text(), "kother", "the field it was for");
+    assert_eq!(typist.first_text(), "hunter2");
+}
+
+#[test]
+fn an_edit_that_makes_its_field_a_secret_tells_nothing_more_of_it() {
+    let mut typist = typist(config(InputKind::Text), "abc");
+    typist.focus_second();
+    let _ = typist.work();
+    let hides = typist.hides;
+    typist.app(|| hides.set(Some(|second| second.text().len() > 5)));
+    assert!(compose_over(&mut typist, (0, 5)));
+    typist.locked(TS_LF_READWRITE, |typist| {
+        assert_eq!(set(typist, (5, 5), "k").map(|change| change.new_end), Ok(5));
+        let (len, marked) = typist.call(|core, store| {
+            let selection = core.app().ime_selection();
+            let marked = selection.and_then(|(selection, _)| selection.composing);
+            ((end(core, store), marked), false)
+        });
+        assert_eq!((len, marked), (Ok(0), None));
+    });
+    let (_, got) = read_text(&mut typist, (0, -1), 16);
+    assert!(got.is_empty());
+    assert_eq!(typist.second_text(), "otherk");
+}

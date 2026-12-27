@@ -1576,7 +1576,7 @@ impl TextField {
 | --- | --- | --- |
 | `TextField::placeholder` | none | Shown in `OnSurfaceMuted` while the field is empty. Also the field's accessible name and hint (an empty text gives no name). A closure follows the signals it reads, so a translated placeholder changes with the language, with no rebuild. A `&str` that is not `'static` does not convert: pass `s.to_owned()`. |
 | `TextField::multiline` | one line | Text wraps, Enter types a newline, the field grows from `min_lines` (raised to at least 1) to `max_lines` (`None`: no limit; raised to at least `min_lines`), then scrolls itself to follow the caret. |
-| `TextField::kind` | `InputKind::Text` | The keyboard to ask for: `Email`, `Url` or `Number`. `Secret` and `Multiline` are ignored (and assert in debug builds); use `secret_field` or `multiline`. |
+| `TextField::kind` | `InputKind::Text` | The keyboard to ask for: `Email`, `Url` or `Number`. `Secret` and `Multiline` are ignored (and assert in debug builds); use `secret_field` or `multiline`. A field over a secret buffer asks for a password keyboard whatever this says. |
 | `TextField::capitalize` | sentences for `Text`, none for other kinds | The capitals the keyboard offers. A secret field never asks for any. Android applies it to plain text only. |
 | `TextField::on_enter` | none | The Enter key shows `a` and calls `f` in a one-line field. A multiline field types a newline instead. |
 | `TextField::on_change` | none | Called with a copy of the text after each change of the text (not of the selection alone). No borrow of the buffer is held, so `f` may read or change the buffer; a change calls it again. A secret buffer's copy is wiped after the call. |
@@ -1703,7 +1703,7 @@ let note = text_field(s.note).placeholder("Note").multiline(3, Some(8));
 
 ### Secret fields
 
-`secret_field` is a one-line password field. Its security rules:
+`secret_field` is a one-line password field. A `text_field` whose buffer is secret when it is built (`EditBuffer::new_secret`) is one too, whatever its kind; one whose buffer turns secret later is masked from then on, with no eye. Its security rules:
 
 | Rule | What the code does |
 | --- | --- |
@@ -2705,6 +2705,15 @@ top_bar("Inbox")
     .icon_button(icons::SEARCH, "Search", tap)
     .icon_button(icons::REFRESH_CW, "Refresh", tap)
 ```
+
+### `window_bar`, `WindowBar` and `BACKDROP_OPACITY`
+
+```rust
+pub fn window_bar(title: impl Into<TextValue>) -> WindowBar
+pub const BACKDROP_OPACITY: f32 = 0.55;
+```
+
+The header bar of a desktop window whose frame the app draws: on GNOME, where the compositor draws none, the Linux host says so through `Env::window_frame` (`WindowFrame::app_draws_frame`) and sets the top of `Env::safe_area` to the bar's height, 47 dp. The bar builds nothing otherwise (a phone, Windows, a compositor that draws the frame) and in full screen. It is placed absolutely over the top of its parent, so it goes last in the app's root, over content that keeps inside the safe area (the desktop gallery hands it to `framebind_gallery::gallery_with_overlay`, which puts it last in the gallery's root). The title sits in the middle in `Title` type; the buttons sit at the sides the desktop's `ButtonLayout` names (GNOME's `button-layout`; the host gives GNOME's default, close only, today), each only when the compositor offers it: Close, Minimize, and Maximize, named Restore while the window is maximised. Those names are US English, as GNOME and KDE use; the widgets hold no localised strings, so an app gives its own with `WindowBar::minimize_name`, `maximize_name`, `restore_name` and `close_name`. The bar is a group named by the title (the core has no header role). Its height is the host's inset at every font scale, since the content below starts there; a long or large title is cut to one line. A double click maximises within the core's double tap, 300 ms (`DOUBLE_TAP_NS`), not the desktop's own interval. A tap on one queues its `WindowRequest` (`BuildCx::window_button`); a drag of the bar queues a move, a double click maximises or restores, and a secondary click opens the window menu (`BuildCx::window_drag_area`). While the window does not have the keyboard, the bar's fill is `Background` in place of `Surface` and its title and buttons are drawn at `BACKDROP_OPACITY`, the backdrop look. Sizes come from the look's `Controls` in both densities; a look, density or dark change rebuilds nothing.
 
 ## Icons
 

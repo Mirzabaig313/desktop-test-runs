@@ -12,6 +12,7 @@ Avatar: pub struct Avatar { .. }
 Avatar::label: pub fn label(self, label: impl Into<TextValue>) -> Self
 Avatar::picture: pub fn picture(self, image: Image) -> Self
 Avatar::selected: pub fn selected(self, f: impl Fn() -> bool + 'static) -> Self
+BACKDROP_OPACITY: pub const BACKDROP_OPACITY: f32 = 0.55
 Button: impl View for Button
 Button: pub struct Button { .. }
 Button::enabled: pub fn enabled(self, enabled: impl Into<EnabledValue>) -> Self
@@ -771,6 +772,12 @@ VirtualList::under_bars: pub fn under_bars(self) -> Self
 WidthLayout: impl View for WidthLayout
 WidthLayout: pub struct WidthLayout { .. }
 WidthLayout::grow: pub fn grow(self, g: f32) -> Self
+WindowBar: impl View for WindowBar
+WindowBar: pub struct WindowBar { .. }
+WindowBar::close_name: pub fn close_name(self, name: impl Into<TextValue>) -> Self
+WindowBar::maximize_name: pub fn maximize_name(self, name: impl Into<TextValue>) -> Self
+WindowBar::minimize_name: pub fn minimize_name(self, name: impl Into<TextValue>) -> Self
+WindowBar::restore_name: pub fn restore_name(self, name: impl Into<TextValue>) -> Self
 avatar: pub fn avatar(initials: impl Into<TextValue>) -> Avatar
 bars_inset: pub fn bars_inset<V: View>(inset: Signal<ContentInset>, make: impl FnOnce() -> V) -> impl View
 button: pub fn button(label: impl Into<TextValue>) -> Button
@@ -889,6 +896,7 @@ top_bar: pub fn top_bar(title: impl Into<TextValue>) -> TopBar
 virtual_grid: pub fn virtual_grid<V: View + 'static>(len: impl Fn() -> usize + 'static, columns: GridColumns, cell_height: f32, cell: impl Fn(usize) -> V + 'static) -> VirtualGrid
 virtual_list: pub fn virtual_list<V: View + 'static>(len: impl Fn() -> usize + 'static, row_height: f32, row: impl Fn(usize) -> V + 'static) -> VirtualList
 width_layout: pub fn width_layout<V: View + 'static>(make: impl Fn(WidthClass) -> V + 'static) -> WidthLayout
+window_bar: pub fn window_bar(title: impl Into<TextValue>) -> WindowBar
 
 # Hidden, outside the version promise: `#[doc(hidden)]` or a name that starts with `__`.
 navigator_with_blended_dim: pub fn navigator_with_blended_dim<V: View + 'static>(root: impl FnOnce(Navigator) -> V + 'static) -> (Navigator, impl View)

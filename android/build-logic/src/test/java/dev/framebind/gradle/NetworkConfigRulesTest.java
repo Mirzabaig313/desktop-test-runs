@@ -326,7 +326,7 @@ public class NetworkConfigRulesTest {
 
     private static final String ALIAS_REFUSED =
             "aliases the network security config to another resource, which the check does not"
-                    + " read; keep the config in an xml folder under its own name";
+                    + " read; keep the file in an xml folder under its own name";
 
     private static String values(String body) {
         return "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>" + body + "</resources>\n";

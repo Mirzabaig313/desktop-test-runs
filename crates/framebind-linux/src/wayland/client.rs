@@ -203,6 +203,7 @@ impl WindowState {
             process.seat.text_input.send(out);
         }
         let press = process.seat.last_press();
+        self.drain_window_requests(process.seat.wl_seat(), press);
         process
             .clipboard
             .carry_out(&mut self.driver, press, &process.descriptors);
@@ -237,7 +238,13 @@ impl WindowState {
             },
         );
         match made {
-            Ok(next) => self.apply(process, next),
+            Ok(next) => {
+                // The scale may have changed the inset's pixels.
+                if self.frame_to_app() {
+                    self.frames.ask(&self.driver.core);
+                }
+                self.apply(process, next);
+            }
             Err(error) => {
                 // A fixed word, never the error's code (`error_kind`).
                 (self.driver.errors())(&format!("render_error={}", error_kind(&error)));

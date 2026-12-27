@@ -2,7 +2,7 @@
 
 `framebind-core` is the core of the UI framework. It holds the reactive runtime, the element tree and the view layer that builds it, layout and visual bindings, input and gestures, keyboard focus and text-input glue, animation and time, accessibility, the canvas, icons, the host state, the `App` a host drives, and the plugin channel.
 
-This file lists the public items of the crate, by topic. The checked list is `docs/public-api/framebind-core.txt`; [section 19](#19-completeness) counts it by section and names the 35 items that are not on this page. For a guided start read [`docs/guides/building-an-app.md`](../guides/building-an-app.md) and [`docs/component-contract.md`](../component-contract.md) first.
+This file lists the public items of the crate, by topic. The checked list is `docs/public-api/framebind-core.txt`; [section 19](#19-completeness) counts it by section and names the 80 items that are not on this page. For a guided start read [`docs/guides/building-an-app.md`](../guides/building-an-app.md) and [`docs/component-contract.md`](../component-contract.md) first.
 
 Other crates' references: [`framebind-layout.md`](framebind-layout.md), [`framebind-text.md`](framebind-text.md), [`framebind-render.md`](framebind-render.md), [`framebind-widgets.md`](framebind-widgets.md), [`framebind-android.md`](framebind-android.md).
 
@@ -317,7 +317,7 @@ pub fn wipe_sensitive()
 
 Wipes what the app has shown, for a lock or a sign-out made in app code: what `App::wipe_sensitive` wipes (laid-out text, glyph atlases, accessibility copies, the scenes the app holds or gets back before its next paint), and the host is asked to purge the renderer. Panics outside `Runtime::enter`; the call itself allocates nothing.
 
-- **When it runs.** When the call into the app that ran the current handler, effect, timer or plugin callback has flushed, so the effects that handler woke (the move to the lock screen among them) run first. A request from a timer, a ticker or a plugin callback that a frame runs is done before that frame lays anything out. A request made while a frame lays out or paints (an effect of a frame signal, a reveal handler), and one whose call panicked, wait: the next call into the app that runs app code does it after its flush, or the next frame, which is wanted, does it before its layout, whichever comes first. More calls before the wipe runs add nothing.
+- **When it runs.** When the call into the app that ran the current handler, effect, timer or plugin callback has flushed, so the effects that handler woke (the move to the lock screen among them) run first. A request from a timer, a ticker or a plugin callback that a frame runs is done before that frame lays anything out. A request made while a frame lays out or paints (an effect of a frame signal, a reveal handler) waits: the next call into the app that runs app code does it after its flush, or the next frame, which is wanted, does it before its layout, whichever comes first. More calls before the wipe runs add nothing.
 - **What it leaves.** The app's own state: its signals (a private text in a `Signal<String>`), its buffers, the geometry an editor published. Clear those in the same handler.
 - **A lock, the recipe.** In the lock handler, replace what is shown with the lock screen in the same flush, then call `wipe_sensitive()`:
 
@@ -1697,7 +1697,7 @@ pub fn holds_secret(self, secret_buffer: bool) -> bool
 | `Number` | Digits keyboard. Nothing filters what is typed or pasted. |
 | `Secret { revealed }` | A password; while `revealed` the keyboard gets the visible-password variation. |
 
-**`InputKind::holds_secret`** is the one rule that decides what is secret: a text input holds a secret when its kind is `Secret` or its buffer is a secret one (`EditBuffer::is_secret`). The keyboard, accessibility and the editor's own text all key on it, so a secret field over a plain buffer and a plain field over a secret buffer are both secrets. A field of a secret kind also turns its plain buffer secret (`EditBuffer::make_secret`): when it takes the keyboard, on each flush that finds a new plain value in it, before each edit the keyboard, a key or a paste makes, and before a menu action (Copy, Cut, Paste, Select all) reaches the field's `on_menu`, so its copy reads a secret buffer and is marked sensitive. After the first of these the kind and the buffer agree. A hardware key's character is encoded into a stack buffer that is wiped after the edit. A plain field over a secret buffer stays as it is. A widget that can hold a secret keys on it too for copying, a reveal button or an accessibility value (the component contract's one-secret rule). A secret is always one line to the keyboard: a `Multiline` config over a secret buffer is told as a one-line password.
+**`InputKind::holds_secret`** is the one rule that decides what is secret: a text input holds a secret when its kind is `Secret` or its buffer is a secret one (`EditBuffer::is_secret`). The keyboard, accessibility and the editor's own text all key on it, so a secret field over a plain buffer and a plain field over a secret buffer are both secrets. A field of a secret kind also turns its plain buffer secret (`EditBuffer::make_secret`): when it takes the keyboard, on each flush that finds a new plain value in it, before each edit the keyboard, a key or a paste makes, and before a menu action (Copy, Cut, Paste, Select all) reaches the field's `on_menu`, so its copy reads a secret buffer and is marked sensitive. After the first of these the kind and the buffer agree. A hardware key's character is encoded into a stack buffer that is wiped after the edit. A plain kind over a secret buffer changes nothing in the buffer. A widget that can hold a secret keys on it too for what it draws (`BuildCx::editable` masks only when its `masked` closure says so), for copying, a reveal button or an accessibility value (the component contract's one-secret rule). A secret is always one line to the keyboard: a `Multiline` config over a secret buffer is told as a one-line password.
 
 ### `EnterAction` and `Capitalize`
 
@@ -2664,12 +2664,12 @@ session_token.cancel();
 ### `PluginError`
 
 ```rust
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PluginError { Missing, UnknownMethod, BadMessage, TooLarge, Plugin { code: i32, message: String }, Cancelled, TimedOut, HostGone, Busy }
 ```
 
-Implements `Display` and `std::error::Error`.
+Implements `Debug`, `Display` and `std::error::Error`. `Debug` prints the length of a plugin's message (`message_len`) and `Display` its code only, so neither shows what an outside plugin put there.
 
 | Variant | Meaning |
 | --- | --- |
@@ -3140,7 +3140,7 @@ A screen of pictures asks for no frame at rest, and none while a decode runs: th
 
 ## 19. Completeness
 
-Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,441 items.
+Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,487 items.
 
 **What an item is.** One line of the list that is neither empty nor a `#` line: `command grep -cv -e '^#' -e '^$' docs/public-api/framebind-core.txt`. Since 2026-12-26 a line is `path: signature`, and these have a line of their own: each type, function and constant, each public field, variant and method, each `impl` of a trait for a public type, and each `pub use`. The counts of this section before that date were made on a list of names with no `impl` lines, so they do not compare with these.
 
@@ -3153,8 +3153,8 @@ Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,441 items.
 | Section | Items |
 | --- | --- |
 | 1. Terms and ground rules | 0 |
-| 2. The app and the host contract | 121 |
-| 3. Host state: `Env` | 82 |
+| 2. The app and the host contract | 118 |
+| 3. Host state: `Env` | 86 |
 | 4. Reactive state | 65 |
 | 5. Building views | 15 |
 | 6. Layout and visuals | 118 |
@@ -3167,11 +3167,11 @@ Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,441 items.
 | 13. The canvas | 44 |
 | 14. Icons | 2 |
 | 15. Warnings | 5 |
-| 16. The plugin channel | 135 |
+| 16. The plugin channel | 136 |
 | 17. Values from other threads | 18 |
 | 18. Pictures: the image ports and the image cache | 104 |
-| Not on this page | 36 |
-| **Total** | **1,441** |
+| Not on this page | 80 |
+| **Total** | **1,487** |
 
 `scripts/check-doc-facts.sh` compares the total with the list. The rows are the output of this script, run from the repository's root with `python3`:
 
@@ -3203,8 +3203,8 @@ for number, items in sorted(count.items()):
 print("total", sum(count.values()))
 ```
 
-**What the 1,441 are.** 89 are `impl` lines and 52 are `pub use` lines. 78 stand in the list's part for Framebind's own crates, outside the version promise, and 2 in its part for types that a signature names and no public path reaches.
+**What the 1,487 are.** 92 are `impl` lines and 52 are `pub use` lines. 78 stand in the list's part for Framebind's own crates, outside the version promise, and 2 in its part for types that a signature names and no public path reaches.
 
-**Not on this page: 36.** One is the constant `SENSITIVE_CLIP_MS`. The other 35 belong to `framebind_core::plugin`, the platform half of a plugin written in Rust: `PlatformHalf`, `HalfCall`, `HalfReply`, `HalfEvents`, `HalfEmitter`, `HalfAnswer`, `MAX_HALF_THREADS` and `HALF_FAILED_CODE`; [Writing a plugin](../guides/writing-a-plugin.md) describes such a half.
+**Not on this page: 80.** One is the constant `SENSITIVE_CLIP_MS`. 45 are the items of a desktop window's own frame, added on 2026-12-27 (`WindowRequest`, `ResizeEdge`, `WindowFrame`, `ButtonLayout`, `WindowButton`, `MAX_WINDOW_REQUESTS`, `MAX_SIDE_BUTTONS`, `Env::window_frame`, `App::take_window_requests`, `App::set_window_frame`, `BuildCx::window_drag_area` and `BuildCx::window_button`), described in their item docs and in `docs/host-contract.md`. The other 35 belong to `framebind_core::plugin`, the platform half of a plugin written in Rust: `PlatformHalf`, `HalfCall`, `HalfReply`, `HalfEvents`, `HalfEmitter`, `HalfAnswer`, `MAX_HALF_THREADS` and `HALF_FAILED_CODE`; [Writing a plugin](../guides/writing-a-plugin.md) describes such a half.
 
-**What the count does not say.** It places an item by its type, so it does not show that each member is described. A search for each item's own last name finds 1,311 of the 1,441 on this page before this section. The other 130 are 112 constants of `KeyCode`, which section 9 describes as a group, 17 of the 35 above, and `SENSITIVE_CLIP_MS`. The last reading item by item was on 2026-11-19, at 742 items.
+**What the count does not say.** It places an item by its type, so it does not show that each member is described. A search for each item's own last name finds 1,322 of the 1,487 on this page before this section. The other 130 are 112 constants of `KeyCode`, which section 9 describes as a group, 17 of the 35 above, and `SENSITIVE_CLIP_MS`. The last reading item by item was on 2026-11-19, at 742 items.

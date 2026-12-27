@@ -83,8 +83,12 @@ impl TextStore {
         }
     }
 
-    /// Where the app's requests point the text services.
-    pub(crate) fn focus(&self) -> TsfFocus {
+    /// Where the app's requests point the text services, for a key: nothing while a new field
+    /// waits for its context, since the key would go through the context of the field before.
+    pub(crate) fn key_focus(&self) -> TsfFocus {
+        if self.awaits_context() {
+            return TsfFocus::Nothing;
+        }
         self.focus
     }
 

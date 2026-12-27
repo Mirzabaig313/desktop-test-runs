@@ -256,7 +256,7 @@ impl WindowClient for Client {
             .driver
             .shell_input
             .store
-            .focus()
+            .key_focus()
     }
 
     fn leaves_text_field(&self) -> bool {
@@ -553,6 +553,30 @@ fn a_key_inside_a_lock_after_a_move_is_not_offered() {
         "the app's focus is a secret: no key is offered"
     );
     assert_eq!(rig.typist.borrow_mut().store().locks.release(), None);
+}
+
+#[test]
+fn a_key_inside_a_lock_types_into_the_new_field() {
+    let rig = rig(InputKind::Text, "");
+    rig.focus_second();
+    rig.record.take();
+    rig.record.eat.set(true);
+    let granted = rig.typist.borrow_mut().store().locks.request(TS_LF_READ);
+    assert!(matches!(granted, LockAnswer::Granted(_)));
+    rig.typist.borrow_mut().focus_first();
+    rig.type_a();
+    assert_eq!(rig.calls(), [], "not offered through the old context");
+    assert_eq!(rig.first_text(), "a", "and not lost");
+    assert_eq!(rig.typist.borrow_mut().store().locks.release(), None);
+    rig.type_a();
+    assert_eq!(
+        rig.calls(),
+        [
+            Step::SetFocus(TsfFocus::Field { scope: 0 }, true),
+            Step::Key(true)
+        ],
+        "offered again once the framework knows the field"
+    );
 }
 
 #[test]

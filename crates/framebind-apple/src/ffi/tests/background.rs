@@ -1,6 +1,10 @@
 //! The move to the background on an iPhone: the shell's call returns once the render thread has run the
 //! purge, since the system refuses the app's GPU work after it.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use framebind_core::effect;
+use framebind_host::AppConfig;
 use framebind_host::testing::Call;
 
 use super::*;
@@ -50,5 +54,33 @@ fn a_late_background_purge_is_not_waited_out() {
     assert_eq!(purges(&probe), 0);
     assert!(lines_of(LOG_INFO).contains(&"background_purge=late".to_owned()));
     probe.go.send(()).expect("release the draw");
+    framebind_host_destroy(host);
+}
+
+/// An app's effect that panics as the app leaves the screen, its auto-lock for example, does not
+/// skip the purge or the wait for it: the system refuses the GPU work after the call.
+#[test]
+fn a_panic_on_leaving_still_waits_for_the_purge() {
+    take_lines();
+    let (fake, probe) = FakeBackend::new();
+    let config = AppConfig::new(|| {
+        |cx: &mut BuildCx| {
+            let foreground = cx.env().foreground;
+            effect(move || assert!(foreground.get(), "the app's own panic"));
+            cx.element()
+        }
+    });
+    let host = new_host_of(config, record);
+    host_of(host)
+        .expect("a live host")
+        .attach_backend(Size { w: 400, h: 400 }, Box::new(fake));
+    framebind_host_frame(host, FRAME_NS);
+    let left = catch_unwind(AssertUnwindSafe(|| {
+        host_of(host)
+            .expect("a live host")
+            .foreground_waiting(false, Some(WAIT));
+    }));
+    assert!(left.is_err(), "the entry's guard still sees it");
+    assert_eq!(purges(&probe), 1, "run, not only sent");
     framebind_host_destroy(host);
 }

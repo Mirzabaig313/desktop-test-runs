@@ -4,11 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
-use super::machine_paths;
 use super::route::{DesktopApp, OutFolder, Purpose, Request, rename_when_free};
 use crate::binary::BinaryFile;
 use crate::cargo_report::Program;
 use crate::exit::Failure;
+use crate::machine_paths;
 use crate::system::{Invocation, announce};
 
 /// One system's own part of a build.
@@ -158,14 +158,14 @@ fn warn_of_machine_paths(
     app: &DesktopApp,
     program: &Path,
 ) -> Result<(), Failure> {
-    let folders = machine_paths::folders(request.system, &app.folder);
+    let folders = machine_paths::folders(request.system, &[&app.folder]);
     let found = BinaryFile::open(request.system, program)
         .and_then(|file| machine_paths::holds_any(&file, &folders))
         .map_err(|_| Failure::step_failed("the program cannot be read"))?;
     if found {
         request.warn(
-            "warning: the program holds a path of this machine (your home folder, Cargo's or the \
-             app's), and so perhaps your user name. trim-paths = \"object\" under [profile.release] in \
+            "warning: the program holds a path of this machine (your home folder, Cargo's, rustup's \
+             or the app's), and so perhaps your user name. trim-paths = \"object\" under [profile.release] in \
              the app's Cargo.toml takes out the ones Rust writes",
         );
     }

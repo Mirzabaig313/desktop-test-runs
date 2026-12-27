@@ -117,6 +117,55 @@ fn sensitive_text_is_wiped_when_replaced_and_when_it_goes() {
     }
 }
 
+/// The words bound as the element's semantics (a heading's name, a named text's value) are the same
+/// secret: wiped when replaced, when an equal value is bound again, and when the element goes.
+#[test]
+fn sensitive_words_for_accessibility_are_wiped_too() {
+    for sensitive in [true, false] {
+        let made = slot::<(Signal<String>, Signal<u32>, crate::Scope)>();
+        let m = made.clone();
+        let mut app = App::new(painter(), move || {
+            move |cx: &mut BuildCx| {
+                let root = cx.element();
+                let code = signal("493 201".to_owned());
+                let again = signal(0);
+                let scope = create_scope(None);
+                let t = scope.run(|| {
+                    let style = move || (body().0.with_sensitive(sensitive), body().1);
+                    let t = cx.text(|| "shown elsewhere".to_owned(), style);
+                    cx.bind_semantics(t, move || {
+                        again.get();
+                        crate::Semantics {
+                            label: Some(code.get()),
+                            ..Default::default()
+                        }
+                    });
+                    t
+                });
+                cx.set_children(root, &[t]);
+                m.set(Some((code, again, scope)));
+                root
+            }
+        });
+        app.set_viewport(400, 800, 1.0);
+        app.frame(0).expect("frame");
+        let (code, again, scope) = take(&made);
+        let mut wiped = Vec::new();
+        for step in 0..3 {
+            let before = crate::element::wipes();
+            app.update(|| match step {
+                0 => code.set("118 734".to_owned()),
+                1 => again.set(1),
+                _ => scope.dispose(),
+            });
+            wiped.push(crate::element::wipes() - before);
+        }
+        // The last step wipes the element's text and its words.
+        let expected = if sensitive { [1, 1, 2] } else { [0, 0, 0] };
+        assert_eq!(wiped, expected, "sensitive: {sensitive}");
+    }
+}
+
 // ---- scenes ----------------------------------------------------------------------------------
 
 #[test]

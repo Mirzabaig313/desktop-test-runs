@@ -10,7 +10,7 @@ use framebind_core::{
 
 use super::caret::{extend_by_word, select_word};
 use super::menu::{Controls, Touch};
-use super::{Parts, edit, is_read_only, read};
+use super::{Parts, edit, is_masked, is_read_only, read};
 
 /// Hides the menu on a press outside the field and on an edit, and the handles too when the
 /// field loses the focus.
@@ -80,7 +80,7 @@ pub(super) fn handle_touches(
     if let Some(value) = c.enabled {
         cx.bind_enabled(field, value);
     }
-    let masked = move || secret && !revealed.get_untracked();
+    let masked = move || untrack(|| is_masked(buffer, secret, revealed));
     // Focuses the field, or asks for the keyboard when it already has the focus (a read-only
     // field has none).
     let take_focus = move || {
@@ -103,7 +103,9 @@ pub(super) fn handle_touches(
         let on_text = editable.on_text(x, y) == Some(true);
         if let Some(at) = editable.offset_at(x, y) {
             if on_text {
-                edit(buffer, |b| select_word(b, at, masked()));
+                // Asked before the edit: it reads the buffer, which the edit holds.
+                let masked = masked();
+                edit(buffer, |b| select_word(b, at, masked));
             } else {
                 edit(buffer, |b| b.set_caret(at));
             }
@@ -259,7 +261,11 @@ fn select_by_long_press(
             };
             last = Some(at);
             match word.get() {
-                Some(word) => edit(buffer, |b| extend_by_word(b, word, at, masked())),
+                Some(word) => {
+                    // Before the edit, as above.
+                    let masked = masked();
+                    edit(buffer, |b| extend_by_word(b, word, at, masked));
+                }
                 None => edit(buffer, |b| b.set_caret(at)),
             }
         }

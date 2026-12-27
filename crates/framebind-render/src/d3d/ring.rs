@@ -2,22 +2,24 @@
 //! assembler reads, split in two halves as the other backends split their rings (learn.microsoft.com:
 //! "How to: Use dynamic resources"; "D3D11_MAP").
 //!
-//! The frame of half 0 maps it with `WRITE_DISCARD`: Direct3D hands out memory no queued draw reads,
-//! and the draws of earlier frames keep theirs. The frame of half 1 maps it with
-//! `WRITE_NO_OVERWRITE` and writes only its own half, which no queued draw reads: the draws of the
-//! frame before it read half 0 of the same memory.
+//! Every map is `WRITE_NO_OVERWRITE`, which "will return a pointer to the old data": the buffer keeps
+//! the one memory it was made with. `WRITE_DISCARD` is never used, as it may return "a new region of
+//! memory" and leave the old one, with an earlier frame's instances, to the driver, where no later map
+//! reaches it. `WRITE_NO_OVERWRITE` asks that nothing a queued draw reads is written, so a frame first
+//! waits for the last frame that used its half, by the event query that frame ended after its draws
+//! ([`InstanceRing::wait`]). The swap chain's own wait has let that frame finish already.
 //!
-//! The instances are scene geometry and colours, so a purge and the drop zero the buffer's memory:
-//! a map with `WRITE_DISCARD` written with zeros. That memory is the one the next frame gets; memory
-//! Direct3D handed out to earlier frames is the driver's, as a texture's copies are.
+//! The instances are scene geometry and colours, so a purge and the drop zero the whole buffer, once
+//! the GPU has run every queued draw.
 
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_VERTEX_BUFFER, D3D11_BUFFER_DESC, D3D11_CPU_ACCESS_WRITE, D3D11_MAP,
-    D3D11_MAP_WRITE_DISCARD, D3D11_MAP_WRITE_NO_OVERWRITE, D3D11_MAPPED_SUBRESOURCE,
-    D3D11_USAGE_DYNAMIC, ID3D11Buffer,
+    D3D11_BIND_VERTEX_BUFFER, D3D11_BUFFER_DESC, D3D11_CPU_ACCESS_WRITE,
+    D3D11_MAP_WRITE_NO_OVERWRITE, D3D11_MAPPED_SUBRESOURCE, D3D11_USAGE_DYNAMIC, ID3D11Buffer,
+    ID3D11Query,
 };
 
 use super::device::Gpu;
+use super::gpu_wait::{end_query, event_query, wait_for_query};
 use super::{call_error, made};
 use crate::backend::{RenderError, wipe};
 use crate::draw_plan::GlassForm;
@@ -30,10 +32,28 @@ const RING_BUFFER_BYTES: u32 = RING_BYTES as u32;
 
 const _: () = assert!(RING_BYTES <= u32::MAX as u64);
 
-/// The ring's buffer and how the packer splits it.
+/// The ring's buffer, how the packer splits it, and what tells when each half is free.
 pub(crate) struct InstanceRing {
     buffer: ID3D11Buffer,
     layout: Ring,
+    halves: [Half; FRAMES_IN_FLIGHT as usize],
+}
+
+/// One half of the ring.
+struct Half {
+    /// Ended after the draws of the last frame that used the half.
+    drawn: ID3D11Query,
+    /// Draws were queued that read the half, and no wait has seen them done.
+    in_use: bool,
+}
+
+impl Half {
+    fn new(gpu: &Gpu) -> Result<Half, RenderError> {
+        Ok(Half {
+            drawn: event_query(gpu)?,
+            in_use: false,
+        })
+    }
 }
 
 /// A mapped ring: writes land inside it or nowhere.
@@ -82,6 +102,7 @@ impl InstanceRing {
         Ok(InstanceRing {
             buffer,
             layout: Ring::new(RING_BYTES, FRAMES_IN_FLIGHT),
+            halves: [Half::new(gpu)?, Half::new(gpu)?],
         })
     }
 
@@ -90,20 +111,32 @@ impl InstanceRing {
         &self.buffer
     }
 
-    /// Packs `scene` into half `half` of the ring, mapped as that half's frame maps it, glass
-    /// surfaces as their fallback quads.
+    /// Waits until no queued draw reads half `half`, at most `LATENCY_WAIT_MS`: `Ok(false)` is late.
+    pub(crate) fn wait(&mut self, gpu: &Gpu, half: usize) -> Result<bool, RenderError> {
+        let half = &mut self.halves[half];
+        if half.in_use && !wait_for_query(gpu, &half.drawn)? {
+            return Ok(false);
+        }
+        half.in_use = false;
+        Ok(true)
+    }
+
+    /// Notes that the draws queued so far read half `half`.
+    pub(crate) fn note_drawn(&mut self, gpu: &Gpu, half: usize) {
+        let half = &mut self.halves[half];
+        end_query(gpu, &half.drawn);
+        half.in_use = true;
+    }
+
+    /// Packs `scene` into half `half` of the ring, glass surfaces as their fallback quads. Call it
+    /// once [`InstanceRing::wait`] said the half is free.
     pub(crate) fn pack(
         &self,
         gpu: &Gpu,
         half: usize,
         scene: &Scene,
     ) -> Result<Packed, RenderError> {
-        let map = if half == 0 {
-            D3D11_MAP_WRITE_DISCARD
-        } else {
-            D3D11_MAP_WRITE_NO_OVERWRITE
-        };
-        let mut mapped = self.map(gpu, map)?;
+        let mut mapped = self.map(gpu)?;
         let frame = u32::try_from(half).unwrap_or(0);
         let packed = pack_instances(&self.layout, frame, scene, GlassForm::Fallback, |o, b| {
             mapped.write(o, b);
@@ -112,11 +145,10 @@ impl InstanceRing {
         Ok(packed)
     }
 
-    /// Zeroes the memory the next frame gets (see the module's docs). Call it once no queued draw
-    /// needs the ring's last frame: `WRITE_DISCARD` gives memory no queued draw reads, so it is sound
-    /// at any time, and a purge calls it after its wait for the GPU.
+    /// Zeroes the whole ring, both halves. Call it once the GPU has run every queued draw: a draw
+    /// still queued would read the zeros.
     pub(crate) fn wipe(&self, gpu: &Gpu) -> Result<(), RenderError> {
-        let mapped = self.map(gpu, D3D11_MAP_WRITE_DISCARD)?;
+        let mapped = self.map(gpu)?;
         // SAFETY: the map gave `RING_BYTES` bytes from `base`, valid until the unmap below, and
         // nothing else reads or writes them meanwhile.
         let bytes = unsafe { std::slice::from_raw_parts_mut(mapped.base, RING_BYTES as usize) };
@@ -125,7 +157,9 @@ impl InstanceRing {
         Ok(())
     }
 
-    fn map(&self, gpu: &Gpu, map: D3D11_MAP) -> Result<Mapped, RenderError> {
+    /// Maps the ring's one memory (see the module's docs).
+    fn map(&self, gpu: &Gpu) -> Result<Mapped, RenderError> {
+        let map = D3D11_MAP_WRITE_NO_OVERWRITE;
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         // SAFETY: a dynamic buffer with CPU write access, mapped whole with a write map type; the out
         // pointer outlives the call.
@@ -139,5 +173,17 @@ impl InstanceRing {
     fn unmap(&self, gpu: &Gpu) {
         // SAFETY: the buffer was mapped by `map`, and the `Mapped` that wrote it is not used after.
         unsafe { gpu.context.Unmap(&self.buffer, 0) };
+    }
+
+    /// Where the ring's memory is mapped now, and whether every byte of it is zero. For WARP, whose
+    /// buffers are the process's own memory.
+    #[cfg(test)]
+    pub(crate) fn memory(&self, gpu: &Gpu) -> (usize, bool) {
+        let mapped = self.map(gpu).expect("mapped");
+        // SAFETY: as in `wipe`: the map's `RING_BYTES` bytes, valid until the unmap below.
+        let bytes = unsafe { std::slice::from_raw_parts(mapped.base, RING_BYTES as usize) };
+        let seen = (mapped.base.addr(), bytes.iter().all(|&byte| byte == 0));
+        self.unmap(gpu);
+        seen
     }
 }

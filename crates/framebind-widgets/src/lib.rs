@@ -101,6 +101,7 @@ mod theme_override;
 mod toggle_box;
 mod top_bar;
 mod width_layout;
+mod window_bar;
 
 #[cfg(test)]
 mod tests;
@@ -173,3 +174,4 @@ pub use theme::{
 pub use theme_override::theme_override;
 pub use top_bar::{TopBar, top_bar};
 pub use width_layout::{WidthLayout, width_layout};
+pub use window_bar::{BACKDROP_OPACITY, WindowBar, window_bar};

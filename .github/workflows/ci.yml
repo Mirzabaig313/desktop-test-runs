@@ -627,6 +627,15 @@ jobs:
           "$root/target/debug/framebind" build ios-sim
           # Signed ad hoc: it shows that the app links for a real iPhone, not that one takes it.
           "$root/target/debug/framebind" build ios release
+          # A release names no folder of whoever built it. The tool looks for them itself (`ok paths`);
+          # this looks again with grep, in every file, the executables among them, and for any home folder.
+          for bundle in target/apple/mac/hello.app target/apple/ios/Payload/hello.app; do
+            find "$bundle" -type f -name hello | grep -q .
+            if LC_ALL=C grep -rlaF -e "$HOME" -e /Users/ -e "$root" -e "$PWD" "$bundle"; then
+              echo "error: the files above hold a folder of this machine" >&2
+              exit 1
+            fi
+          done
 
       - name: An app from `framebind create` tests itself on a Mac
         # Its desktop program has no host on a Mac and says so with its exit code.

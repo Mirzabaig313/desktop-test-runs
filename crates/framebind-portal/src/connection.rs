@@ -5,6 +5,7 @@
 //! ended) and a thread of the `blocking` crate's pool, which makes the socket's `connect` and ends
 //! after 500 ms idle.
 
+use std::io::ErrorKind;
 use std::time::Duration;
 
 use futures_lite::FutureExt;
@@ -21,6 +22,9 @@ pub const PORTAL: &str = "org.freedesktop.portal.Desktop";
 
 /// The path of the portal's own object.
 pub const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+
+/// The bus's answer when the portal left it before it answered.
+pub(crate) const NO_REPLY: &str = "org.freedesktop.DBus.Error.NoReply";
 
 /// The longest [`end_connection`] runs a closed connection's last tasks, in milliseconds. They wait
 /// for no other process: every read and write of a closed connection fails at once.
@@ -55,18 +59,48 @@ impl Bus {
 /// half way it leaves nothing. The connection does nothing but in [`drive`], and every one is given
 /// to [`end_connection`].
 pub async fn connect(bus: &Bus) -> Option<Connection> {
-    let address = bus.address()?;
-    if !matches!(address.transport(), Transport::Unix(_)) {
-        return None;
-    }
-    let connection = Builder::address(address)
-        .ok()?
-        .internal_executor(false)
-        .build()
-        .await
-        .ok()?;
+    let connection = connect_without_portal(bus).await?;
     register(&connection).await;
     Some(connection)
+}
+
+/// Why there is no connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoConnection {
+    /// There is no bus: no address that may be used, no socket there, or nobody behind it.
+    NoBus,
+    /// There can be a bus. Something else failed.
+    Failed,
+}
+
+/// [`connect`] for a half that talks to another service than the portal: the portal is told nothing
+/// and is not started. The same rules hold, but for the end: a half that made no stream with a
+/// match rule on the connection may drop its last clone in place of [`end_connection`]. The drop
+/// closes the socket and waits for nothing, so a hook of a half may do it. The secure store's half
+/// does.
+pub async fn connect_without_portal(bus: &Bus) -> Option<Connection> {
+    open(bus).await.ok()
+}
+
+/// [`connect_without_portal`], with the reason when there is none.
+pub(crate) async fn open(bus: &Bus) -> Result<Connection, NoConnection> {
+    let address = bus.address().ok_or(NoConnection::NoBus)?;
+    if !matches!(address.transport(), Transport::Unix(_)) {
+        return Err(NoConnection::NoBus);
+    }
+    let builder = Builder::address(address).map_err(|_| NoConnection::NoBus)?;
+    let made = builder.internal_executor(false).build().await;
+    made.map_err(|error| match error {
+        zbus::Error::Connection(error, _) | zbus::Error::InputOutput(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused
+            ) =>
+        {
+            NoConnection::NoBus
+        }
+        _ => NoConnection::Failed,
+    })
 }
 
 /// Runs the connection's own tasks on the calling thread, and never ends: raced with what uses the

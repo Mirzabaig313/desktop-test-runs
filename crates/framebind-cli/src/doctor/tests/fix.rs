@@ -628,12 +628,11 @@ fn cargo_ndk_installs_on_the_pinned_toolchain() {
 fn an_unsafe_package_name_is_refused_on_windows() {
     let fake = FakeSystem::new(Os::Windows);
     let sdkmanager = Path::new(r"C:\Sdk\cmdline-tools\latest\bin\sdkmanager.bat");
-    let folder = Path::new(r"C:\work");
-    assert!(package_install(&fake, sdkmanager, folder, &[ndk_package()]).is_ok());
+    assert!(package_install(&fake, sdkmanager, &[ndk_package()]).is_ok());
     for name in [
         "ndk&calc", "a|b", "100%", "x\"y", "a^b", "a<b", "a>b", "a!b",
     ] {
-        let refused = package_install(&fake, sdkmanager, folder, &[name.to_owned()])
+        let refused = package_install(&fake, sdkmanager, &[name.to_owned()])
             .expect_err("the name is refused");
         assert_eq!(refused.outcome(), Outcome::Setup, "{name}");
     }
@@ -641,7 +640,6 @@ fn an_unsafe_package_name_is_refused_on_windows() {
     let unix = package_install(
         &FakeSystem::new(Os::Linux),
         Path::new("/sdk/cmdline-tools/latest/bin/sdkmanager"),
-        Path::new("/work"),
         &["a&b".to_owned()],
     );
     assert!(unix.is_ok());
@@ -849,8 +847,12 @@ fn sdkmanager_gets_no_sdk_root() {
         // The arguments are the package names alone, and the SDK's path is in none of them:
         // the sdkmanager in the SDK installs into that SDK.
         assert_eq!(words(&ran[0]), [ndk_package()], "{os:?}");
-        let current = machine.fake.current_dir().expect("the fake has a folder");
-        assert_eq!(ran[0].folder(), current, "{os:?}");
+        // Its own folder: a batch file starts a program of the folder it runs in first.
+        assert_eq!(
+            Some(ran[0].folder()),
+            machine.sdkmanager().parent(),
+            "{os:?}"
+        );
     }
 }
 
@@ -947,8 +949,8 @@ fn an_app_on_the_pin_gets_its_target() {
     let ran = streamed(&machine.fake);
     assert_eq!(ran.len(), 1);
     assert_eq!(words(&ran[0]), target_add(&ANDROID_TARGETS[1..]));
-    // Rust commands run in the app's Rust workspace, where rustup reads its toolchain file.
-    assert_eq!(ran[0].folder(), Path::new("/work/hello"));
+    // Not in the app's folder, whose toolchain file and cargo settings would apply there.
+    assert_eq!(ran[0].folder(), machine.cargo_bin);
 }
 
 #[test]
@@ -1073,15 +1075,15 @@ fn cargo_ndk_installs_on_an_installed_app_toolchain() {
     let ran = streamed(&machine.fake);
     assert_eq!(ran.len(), 1);
     assert_eq!(words(&ran[0]), cargo_ndk_install());
-    // Not the pin: the app's own toolchain file decides, as for the developer's own install.
+    // The toolchain the row checked, by name: the command does not run where the app's file is read.
     assert!(
-        !ran[0]
+        ran[0]
             .variables_set()
-            .iter()
-            .any(|(name, _)| name == "RUSTUP_TOOLCHAIN"),
+            .contains(&("RUSTUP_TOOLCHAIN".to_owned(), "stable".into())),
         "{:?}",
         ran[0]
     );
+    assert_eq!(ran[0].folder(), machine.cargo_bin);
 }
 
 #[test]

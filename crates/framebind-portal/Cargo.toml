@@ -19,6 +19,11 @@ exclude = ["tests/"]
 async-io.workspace = true
 futures-lite.workspace = true
 zbus.workspace = true
+# Wipes a text that was changed before it is posted.
+zeroize.workspace = true
+
+[dev-dependencies]
+framebind-test = { path = "../framebind-test" }
 
 [lints]
 workspace = true

@@ -55,8 +55,13 @@ final class NetworkConfigRules {
     /** The config's root element, also the key of a failure about the file as a whole. */
     static final String ROOT = "network-security-config";
 
+    /** What the key of a failure about an attribute of {@code <application>} starts with. */
+    private static final String APPLICATION_KEY = "application.android:";
+
+    private static final String CONFIG_NAME = "networkSecurityConfig";
+
     /** The key of a failure about the merged manifest's reference to the config. */
-    static final String CONFIG_ATTRIBUTE = "application.android:networkSecurityConfig";
+    static final String CONFIG_ATTRIBUTE = APPLICATION_KEY + CONFIG_NAME;
 
     /**
      * An XML resource as an app names it: {@code @xml/} and a file-based resource name, which AGP
@@ -104,53 +109,87 @@ final class NetworkConfigRules {
         Document manifest = SafeXml.parse(mergedManifest);
         List<String> problems = new ArrayList<>();
         checkTargetSdk(mergedManifest, manifest, problems);
-        for (String name : configNames(mergedManifest, manifest, problems)) {
+        List<File> files =
+                shippedFiles(
+                        mergedManifest,
+                        manifest,
+                        CONFIG_NAME,
+                        "network security config",
+                        appFolders,
+                        libraryFolders,
+                        problems);
+        for (File file : files) {
+            problems.addAll(problems(file, debuggable, userCaInDebug));
+        }
+        return problems;
+    }
+
+    /**
+     * The files the variant ships for the XML resource that {@code <application>} names in one
+     * attribute. A name that is not {@code @xml/<name>}, one no resource folder holds, and an alias
+     * of it add a failure.
+     *
+     * @param mergedManifest the variant's final merged manifest, for the messages
+     * @param manifest its parsed form
+     * @param attribute the attribute's name, without its {@code android:} prefix
+     * @param what what the resource is, for the messages
+     * @param appFolders the app module's resource folders, highest priority first
+     * @param libraryFolders the resource folders of the variant's libraries
+     * @param problems the list the failures are added to
+     * @return the files; none when the attribute is absent
+     */
+    static List<File> shippedFiles(
+            File mergedManifest,
+            Document manifest,
+            String attribute,
+            String what,
+            List<File> appFolders,
+            Collection<File> libraryFolders,
+            List<String> problems) {
+        List<File> shipped = new ArrayList<>();
+        for (String name : resourceNames(mergedManifest, manifest, attribute, problems)) {
             List<File> folders = new ArrayList<>(appFolders);
             folders.addAll(libraryFolders);
             for (File folder : folders) {
-                checkAliases(folder, name, problems);
+                checkAliases(folder, name, what, problems);
             }
             List<File> files = configFiles(name, appFolders, libraryFolders);
             if (files.isEmpty()) {
                 problems.add(
                         FailureMessage.of(
                                 mergedManifest,
-                                CONFIG_ATTRIBUTE,
+                                APPLICATION_KEY + attribute,
                                 "names an XML resource that no xml folder of the app's or its"
                                         + " libraries' resources holds"));
             }
-            for (File file : files) {
-                problems.addAll(problems(file, debuggable, userCaInDebug));
-            }
+            shipped.addAll(files);
         }
-        return problems;
+        return shipped;
     }
 
     /**
-     * The resource names the merged manifest's {@code <application>} elements give as
-     * {@code android:networkSecurityConfig}; a value that is not {@code @xml/<name>} adds a
-     * failure instead.
+     * The resource names the merged manifest's {@code <application>} elements give in
+     * {@code attribute}; a value that is not {@code @xml/<name>} adds a failure instead.
      */
-    private static SortedSet<String> configNames(
-            File mergedManifest, Document manifest, List<String> problems) {
+    private static SortedSet<String> resourceNames(
+            File mergedManifest, Document manifest, String attribute, List<String> problems) {
         SortedSet<String> names = new TreeSet<>();
         NodeList applications = manifest.getElementsByTagName("application");
         for (int index = 0; index < applications.getLength(); index++) {
             Element application = (Element) applications.item(index);
-            if (!application.hasAttributeNS(SafeXml.ANDROID_NAMESPACE, "networkSecurityConfig")) {
+            if (!application.hasAttributeNS(SafeXml.ANDROID_NAMESPACE, attribute)) {
                 continue;
             }
             Matcher reference =
                     XML_REFERENCE.matcher(
-                            application.getAttributeNS(
-                                    SafeXml.ANDROID_NAMESPACE, "networkSecurityConfig"));
+                            application.getAttributeNS(SafeXml.ANDROID_NAMESPACE, attribute));
             if (reference.matches()) {
                 names.add(reference.group(1));
             } else {
                 problems.add(
                         FailureMessage.of(
                                 mergedManifest,
-                                CONFIG_ATTRIBUTE,
+                                APPLICATION_KEY + attribute,
                                 "must name an XML resource as @xml/<name>, the name a lower-case"
                                         + " letter followed by lower-case letters, digits or"
                                         + " underscores"));
@@ -193,14 +232,15 @@ final class NetworkConfigRules {
     }
 
     /**
-     * No {@code values} file of {@code resourceFolder} aliases the config: an
+     * No {@code values} file of {@code resourceFolder} aliases the file: an
      * {@code <item type="xml" name="<name>">} (or {@code <xml name="<name>">}) in a layer above the
-     * config's file, or in a library, replaces that file in the merged resources with whatever it
+     * file, or in a library, replaces that file in the merged resources with whatever it
      * points to, which this check does not read. Every {@code values} and {@code values-*} folder
      * is read, at any priority, so the check fails closed: a file and an alias of one name in one
      * layer is a duplicate AGP refuses anyway. Names and types are read in any XML namespace.
      */
-    private static void checkAliases(File resourceFolder, String name, List<String> problems) {
+    private static void checkAliases(
+            File resourceFolder, String name, String what, List<String> problems) {
         for (File file : valuesFiles(resourceFolder)) {
             Document document = SafeXml.parse(file, "resources");
             NodeList elements = document.getElementsByTagName("*");
@@ -216,9 +256,11 @@ final class NetworkConfigRules {
                             FailureMessage.of(
                                     file,
                                     "item[type=xml]",
-                                    "aliases the network security config to another resource,"
-                                            + " which the check does not read; keep the config in"
-                                            + " an xml folder under its own name"));
+                                    "aliases the "
+                                            + what
+                                            + " to another resource, which the check does not"
+                                            + " read; keep the file in an xml folder under its"
+                                            + " own name"));
                 }
             }
         }

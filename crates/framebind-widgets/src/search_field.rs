@@ -28,8 +28,8 @@ pub struct SearchField {
 /// A one-line search field over `text`: the look's search shape (`Controls::search`: a rounded
 /// rectangle on `Surface` with a `FieldBorder` line in the default look, a capsule on `Fill` in
 /// Glass), a magnifier in `OnSurfaceFaint` before the text, and, while the text is not empty, a
-/// clear button at the end. The text is plain (`InputKind::Text`, no capitals) and is never
-/// secret.
+/// clear button at the end. The text is plain (`InputKind::Text`, no capitals). It is not for a
+/// secret: over a secret buffer it is masked, with a password field's eye in the clear button's place.
 ///
 /// It is a text field in everything else: the same sizes, border while focused, touch, selection
 /// handles and menu, and keyboard. The clear button empties the text and takes no focus, so a

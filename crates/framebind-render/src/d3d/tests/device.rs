@@ -191,6 +191,31 @@ fn a_steady_frame_allocates_nothing() {
     assert_eq!(ops, 0);
 }
 
+/// The ring keeps one memory for every frame, so a purge's wipe reaches what each of them wrote.
+#[test]
+fn a_wipe_of_the_ring_reaches_every_frames_instances() {
+    let mut renderer = warp();
+    let scene = every_kind_scene();
+    let mut mapped = Vec::new();
+    renderer
+        .draw(&scene, uploads(), CLEAR)
+        .expect("first frame");
+    for _ in 0..5 {
+        renderer.draw(&scene, Vec::new(), CLEAR).expect("a frame");
+        renderer.wait_idle().expect("the GPU is done");
+        let (at, zeroed) = renderer.parts.ring.memory(&renderer.parts.gpu);
+        assert!(!zeroed, "the frame's instances are in it");
+        mapped.push(at);
+    }
+    renderer.wipe_ring().expect("wiped");
+    let (at, zeroed) = renderer.parts.ring.memory(&renderer.parts.gpu);
+    assert!(zeroed, "both halves");
+    assert!(mapped.iter().all(|&earlier| earlier == at), "one memory");
+    // And the ring draws on after it.
+    let drawn = draw(&mut renderer, &scene, Vec::new());
+    assert_ne!(drawn, draw(&mut warp(), &Scene::default(), Vec::new()));
+}
+
 #[test]
 fn device_removed_maps_to_device() {
     let mut renderer = warp();

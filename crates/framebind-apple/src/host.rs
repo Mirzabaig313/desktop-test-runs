@@ -7,6 +7,7 @@
 
 use std::ffi::c_void;
 use std::ops::RangeInclusive;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::time::Duration;
@@ -469,12 +470,19 @@ impl AppleHost {
     /// [`AppleHost::foreground`], which waits for the background's purge at most `bound`, when there is
     /// one, and logs a purge that is later.
     pub(crate) fn foreground_waiting(&mut self, foreground: bool, bound: Option<Duration>) {
-        self.core.foreground(foreground, &mut self.accessibility);
+        let moved = catch_unwind(AssertUnwindSafe(|| {
+            self.core.foreground(foreground, &mut self.accessibility);
+        }));
         if let Some(bound) = bound
             && !foreground
             && !self.core.wait_for_purges(bound)
         {
             (self.info)(BACKGROUND_PURGE_LATE_LINE);
+        }
+        // A panic of app code goes on only now: the core wiped before it raised it, and the purge
+        // it sent needs the wait all the same.
+        if let Err(panic) = moved {
+            resume_unwind(panic);
         }
         #[cfg(any(test, feature = "lab"))]
         self.rest_lab();

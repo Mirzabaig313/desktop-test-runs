@@ -8,6 +8,7 @@ mod keys;
 mod merge;
 mod provide;
 mod secondary_click;
+mod window_requests;
 
 use std::cell::RefCell;
 use std::fmt;
@@ -45,6 +46,7 @@ use crate::semantics::{A11yAction, ScrollStep, Semantics};
 use crate::style::{Transform, Visual};
 use crate::system_accent::SystemAccent;
 use crate::text_input::{Key, Modifiers};
+use crate::window_request::WindowFrame;
 use crate::window_size::WindowSize;
 pub use image::{Image, ImageFit, ImageState};
 pub(crate) use image::{ImageContent, fit_picture};
@@ -236,6 +238,11 @@ pub struct Env {
     /// shown, and its app may be the active one. A host whose system draws no such difference never
     /// sets it. Set with [`App::set_window_active`](crate::App::set_window_active).
     pub window_active: Signal<bool>,
+    /// The app's window as a desktop host that leaves its frame to the app tells it:
+    /// [`WindowFrame::default`] at start, where the app draws no frame, and never changed by a
+    /// phone host. A header bar shows while [`WindowFrame::app_draws_frame`] is true and fills the
+    /// top of [`Env::safe_area`]. Set with [`App::set_window_frame`](crate::App::set_window_frame).
+    pub window_frame: Signal<WindowFrame>,
     /// Whether the app's window has the keyboard, true at start: on a Mac, whether it is the key
     /// window. A window can lose it and stay [active](Env::window_active), behind a sheet or a panel
     /// (About). A look that follows such a system then draws its controls without the accent and

@@ -124,3 +124,24 @@ fn the_plain_gallery_starts_soft_and_offers_glass() {
         "the Glass look comes from the app's start"
     );
 }
+
+/// The header bar is the desktop gallery's: hidden until the host says the app draws the frame,
+/// then shown with its Close button over the gallery.
+#[test]
+fn the_window_bar_shows_where_the_app_draws_the_frame() {
+    use framebind_core::{Edges, WindowFrame};
+    let close = Finder::label("Close");
+    let mut app = TestApp::new(plain_gallery);
+    app.settle();
+    assert!(!app.shows(&close));
+    let mut frame = WindowFrame::default();
+    frame.app_draws_frame = true;
+    app.app_mut().set_safe_area(Edges {
+        top: 47.0,
+        ..Edges::default()
+    });
+    app.app_mut().set_window_frame(frame);
+    app.settle();
+    assert!(app.shows(&close));
+    assert!(app.shows(&Finder::label("Framebind Gallery")));
+}

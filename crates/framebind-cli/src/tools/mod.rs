@@ -219,9 +219,14 @@ pub(crate) fn plist_buddy(system: &dyn System) -> Option<PathBuf> {
 
 /// `adb` in the SDK's `platform-tools`, then from the absolute `PATH` entries.
 pub(crate) fn adb(system: &dyn System, sdk: Option<&Path>) -> Option<PathBuf> {
-    let os = system.os();
-    sdk.and_then(|sdk| runnable(system, sdk.join("platform-tools").join(exe_name(os, "adb"))))
+    sdk.and_then(|sdk| adb_of(system, sdk))
         .or_else(|| on_path(system, "adb"))
+}
+
+/// `adb` in the `platform-tools` of the SDK at `sdk`.
+pub(crate) fn adb_of(system: &dyn System, sdk: &Path) -> Option<PathBuf> {
+    let name = exe_name(system.os(), "adb");
+    runnable(system, sdk.join("platform-tools").join(name))
 }
 
 /// `zipalign` of the pinned build-tools in the SDK.
@@ -283,6 +288,15 @@ pub(crate) fn rust_probe(system: &dyn System, program: &Path, folder: &Path) -> 
     Invocation::new(program, folder)
         .set("PATH", entries.join(path_separator(os)))
         .set("RUSTUP_AUTO_INSTALL", "0")
+}
+
+/// The folder a probe runs `program` in when no project's file may decide what runs: the program's
+/// own. cargo reads `.cargo/config.toml` (an alias, a compiler) and rustup `rust-toolchain.toml` (a
+/// folder of programs) from the folder they run in and those above it, and a Windows batch file starts
+/// a program of that folder before one on `PATH`. Every lookup here answers an absolute path, so it has
+/// a parent.
+pub(crate) fn own_folder(program: &Path) -> &Path {
+    program.parent().unwrap_or(program)
 }
 
 /// An argument refused for a batch file. The refusal names no argument; the caller picks the

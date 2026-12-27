@@ -670,6 +670,24 @@ fn build_release_matches_the_script_end_to_end() {
     assert_eq!(run.err, "");
 }
 
+/// The bytes are those of the certificate the Android build tools make.
+#[test]
+fn a_debug_signed_release_is_warned_of_end_to_end() {
+    let machine = BuildMachine::new("build-debug-key");
+    let app = machine.app("app", "");
+    for (profile, warned) in [("release", true), ("debug", false)] {
+        let apk = app.join(format!(
+            "android/app/build/outputs/apk/{profile}/app-{profile}.apk"
+        ));
+        write(&apk, "PK\x06\x03\x55\x04\x03\x0c\x0dAndroid Debug");
+        let run = machine.build(&app.join("app"), &[profile, "--abi", "x86_64"], &[]);
+        assert_eq!(run.code, Some(0), "{}", run.err);
+        assert_eq!(run.out, format!("APK: {}\n", apk.display()));
+        let warning = "warning: this release is signed with Android's debug key";
+        assert_eq!(run.err.starts_with(warning), warned, "{}", run.err);
+    }
+}
+
 #[test]
 fn build_refusals_run_no_tool_end_to_end() {
     let machine = BuildMachine::new("build-refusals");

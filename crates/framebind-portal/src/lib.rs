@@ -1,6 +1,7 @@
 //! The session-bus connection to the Linux desktop portal that Framebind's plugin halves and its
 //! Linux host share: made to a Unix socket only, driven by the thread that uses it, and ended so
-//! that nothing of it stays.
+//! that nothing of it stays. The module `notification` has what the halves that post a notification
+//! share.
 //!
 //! # What is promised
 //!
@@ -44,13 +45,24 @@
 #![warn(missing_docs)]
 
 #[cfg(target_os = "linux")]
+mod activation;
+#[cfg(target_os = "linux")]
 mod connection;
 #[cfg(target_os = "linux")]
 mod identity;
+#[cfg(target_os = "linux")]
+pub mod notification;
+
+// The private bus in `tests/` names this crate, and unit tests include it too.
+#[cfg(all(test, target_os = "linux"))]
+extern crate self as framebind_portal;
 
 #[cfg(target_os = "linux")]
+pub use activation::{MAX_ACTIVATION_TOKEN_BYTES, keep_activation_token, take_activation_token};
+#[cfg(target_os = "linux")]
 pub use connection::{
-    Bus, PORTAL, PORTAL_PATH, connect, drive, end_connection, portal_object, within,
+    Bus, PORTAL, PORTAL_PATH, connect, connect_without_portal, drive, end_connection,
+    portal_object, within,
 };
 #[cfg(target_os = "linux")]
-pub use identity::{AppIdError, MAX_APP_ID_BYTES, app_id, register, set_app_id};
+pub use identity::{AppIdError, MAX_APP_ID_BYTES, app_id, register, set_app_id, wait_for_app_id};

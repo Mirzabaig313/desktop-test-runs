@@ -4,8 +4,8 @@
 //! they live in these tests and in no framework crate.
 //!
 //! The classes hold a glass surface as its fallback quad; [`GlassWeights`] is what the glass pass costs on
-//! top of that. It waits for a run on the phone: `scripts/glass-weight.sh` prints the two numbers, which go
-//! into [`POCO_WEIGHTS`]' field `glass`. Then the golden lines are written again.
+//! top of that: the medians of five rounds of `scripts/glass-weight.sh` on 2026-12-27, which prints the two
+//! numbers. After a new run they go into [`POCO_WEIGHTS`]' field `glass`, and the golden lines are written again.
 
 use framebind_render::cost::{ClassCost, FrameCost, GlassCost};
 use framebind_render::renderer_config::{RendererConfig, RendererStage, StageChoice};
@@ -140,7 +140,10 @@ pub(super) const POCO_WEIGHTS: Weights = Weights {
     hidden: 0.0,
     draw_ns: 375.5,
     // `scripts/glass-weight.sh` prints the line that goes here.
-    glass: None,
+    glass: Some(GlassWeights {
+        pass: 0.414_61,
+        composite: 0.281_29,
+    }),
 };
 
 impl Weights {

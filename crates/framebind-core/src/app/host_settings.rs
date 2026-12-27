@@ -4,6 +4,8 @@
 //! and the flings the host runs, colour emoji, the locale, the system accent, and the frame
 //! statistics line and report.
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
 use framebind_layout::Edges;
 
 use super::lifecycle::write_lifecycle;
@@ -106,6 +108,7 @@ impl App {
     /// others), a link's and a share's text wiped, as the host can carry none out there.
     /// In the same flush it writes [`Env::lifecycle`]: `Background` on false, and on true
     /// `Active` or `Inactive` by the last [`App::set_active`] (only a change writes it).
+    /// An effect's panic goes on only after all of that was dropped.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_foreground(&mut self, foreground: bool) {
@@ -119,12 +122,15 @@ impl App {
             }
             write_lifecycle(env, lifecycle);
         });
-        self.flush_then_wipe();
-        // After the flush: whatever its effects did, nothing is left.
+        let flushed = catch_unwind(AssertUnwindSafe(|| self.flush_then_wipe()));
+        // After the flush: whatever its effects did, a panic included, nothing is left.
         if !foreground {
             self.drop_announcements();
             self.drop_host_flings();
             crate::host_actions::drop_pending(&self.outbox);
+        }
+        if let Err(panic) = flushed {
+            resume_unwind(panic);
         }
     }
 

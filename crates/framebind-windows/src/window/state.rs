@@ -766,7 +766,9 @@ impl<C: WindowCalls> WindowState<C> {
     /// client free; one they ate reaches the client as eaten. A method of the store can have
     /// moved the app's focus since the last turn (into a secret field, say), so the framework
     /// hears of the work owed first, and the key is offered only while both the app's focus and
-    /// the one the framework was told are a field the store serves. A key that comes while the
+    /// the one the framework was told are a field the store serves. While a text service holds a
+    /// lock the framework cannot hear of a new field, so a key for one is not offered: it goes to
+    /// the app and types. A key that comes while the
     /// client runs is not offered: the store could not answer.
     fn offer_key(
         &self,
@@ -794,8 +796,8 @@ impl<C: WindowCalls> WindowState<C> {
 
     /// Carries out the text services' work the client's calls left (`crate::tsf::TextWork`),
     /// with the client free: the old field's context goes while the store still serves nothing,
-    /// then the focus, then the end of a composition, then the app's changes. Nothing while the client runs, and nothing with no work. No heap operation of
-    /// its own.
+    /// then the focus, then the end of a composition, then the app's changes. Nothing while the
+    /// client runs, and nothing with no work. No heap operation of its own.
     fn serve_text(&self) {
         let leaves = match self.client.try_borrow() {
             Ok(client) => client

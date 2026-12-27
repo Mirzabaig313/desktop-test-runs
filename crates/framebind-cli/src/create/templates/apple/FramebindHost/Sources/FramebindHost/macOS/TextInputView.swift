@@ -38,7 +38,12 @@ extension HostView: NSTextInputClient {
             paste(nil)
             return true
         }
+        // One key can bring several calls (a committed syllable, then the next one's marked text).
+        // When the first makes the app move the focus, the rest is dropped, by the input method too.
+        keyLeftItsField = false
         interpretKeyEvents([event])
+        if keyLeftItsField { discardInputMethodText() }
+        keyLeftItsField = false
         return true
     }
 
@@ -113,7 +118,7 @@ extension HostView: NSTextInputClient {
     func insertText(_ string: Any, replacementRange: NSRange) {
         systemCall {
             inputMethodComposing = false
-            guard let text = Self.plainText(string), let info = session?.editorInfo() else { return }
+            guard !keyLeftItsField, let text = Self.plainText(string), let info = session?.editorInfo() else { return }
             if text == "\n", !info.has(Int32(FRAMEBIND_EDITOR_MULTILINE)) {
                 send(op: Int32(FRAMEBIND_EDIT_ACTION), a: Int64(info.returnKey))
                 return
@@ -130,6 +135,7 @@ extension HostView: NSTextInputClient {
             let text = Self.plainText(string) ?? ""
             let marked = text.utf16.count
             inputMethodComposing = marked > 0
+            guard !keyLeftItsField else { return }
             let part = Self.isInside(selectedRange, of: marked) ? selectedRange : nil
             let wanted = sendText(
                 op: Int32(FRAMEBIND_EDIT_COMPOSE), text, replacing: replacementRange, selecting: part)
@@ -159,6 +165,7 @@ extension HostView: NSTextInputClient {
             insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0))
         case #selector(NSResponder.deleteBackward(_:)):
             systemCall {
+                guard !keyLeftItsField else { return }
                 let sample = KeySample(
                     key: Int32(FRAMEBIND_KEY_BACKSPACE), character: 0, modifiers: 0, isRepeat: false, soft: true)
                 afterCall?(session?.key(sample).frame ?? false)

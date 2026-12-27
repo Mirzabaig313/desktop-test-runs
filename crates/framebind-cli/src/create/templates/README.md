@@ -83,7 +83,7 @@ The app asks Windows to keep its window out of screen captures. `framebind build
 
 The application id is `{{id}}`. An id under `com.example` is refused by app stores: set your own in `framebind-app.properties` (`app.android.id`), in `android/app/build.gradle.kts` (`namespace`; the application id comes from the manifest) and in the package of the Kotlin files, or make the app again with `framebind create <folder> --id <your id>`.
 
-A release build is signed with the debug key. A store build needs your own signing key.
+A release build is signed with the debug key, whose password is public, and `framebind build release` warns of it. Give such a build to nobody: a store build, or one you hand out, needs your own signing key.
 {{/android}}
 {{#apple}}
 

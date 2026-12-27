@@ -39,8 +39,10 @@ GALLERY="dev.framebind.gallery"
 RENDERER_PROP="debug.framebind.renderer"
 SOLID="clamp=0,opaque=0,replay=32,open=glass_weight"
 GLASS="$SOLID,glass=again"
-# The replay lines a run waits for: the scene draws 600 frames, a line for each 20.
-WANTED_LINES=28
+# The replay lines a run waits for, a line for each 20 frames drawn. The scene asks for 600 frames, but with 32 passes
+# a frame the renderer keeps up with about half of them (17 lines on the Poco, 2026-12-27), fewer with glass.
+# glass-weight.ts wants more than 5.
+WANTED_LINES=10
 WAIT_S="${GLASS_WEIGHT_WAIT_S:-60}"
 
 fail() {

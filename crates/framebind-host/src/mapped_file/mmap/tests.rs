@@ -35,6 +35,20 @@ impl Drop for TempDir {
     }
 }
 
+/// [`MappedFile::open_in`] on a test's own file, at most 1 MiB.
+fn open_in(path: &Path, folders: &[&str]) -> Option<MappedFile> {
+    // SAFETY: only the test that made the file has it, and none writes it while it is mapped.
+    unsafe { MappedFile::open_in(path, 1 << 20, folders) }
+}
+
+/// [`MappedFile::open_root_owned_in`], at most 1 MiB.
+#[cfg(not(target_os = "ios"))]
+fn open_root_owned_in(path: &Path, folders: &[&str]) -> Option<MappedFile> {
+    // SAFETY: a test's own file, as above, or `/etc/passwd`, which the system's tools replace by a
+    // rename.
+    unsafe { MappedFile::open_root_owned_in(path, 1 << 20, folders) }
+}
+
 /// A few pages and an odd tail, every byte different from its neighbours.
 fn sample() -> Vec<u8> {
     (0..3 * 16384 + 1234)
@@ -158,18 +172,9 @@ fn open_in_takes_the_folders_it_is_given() {
     let real = std::fs::canonicalize(&dir.0).expect("canonical");
     let folder = real.to_str().expect("utf-8 temp folder");
     assert!(MappedFile::open(&path, 1 << 20).is_none(), "android list");
-    assert!(
-        MappedFile::open_in(&path, 1 << 20, &[folder]).is_some(),
-        "own list"
-    );
-    assert!(
-        MappedFile::open_in(&path, 1 << 20, &["/nowhere"]).is_none(),
-        "other list"
-    );
-    assert!(
-        MappedFile::open_in(&path, 1 << 20, &[]).is_none(),
-        "no folders"
-    );
+    assert!(open_in(&path, &[folder]).is_some(), "own list");
+    assert!(open_in(&path, &["/nowhere"]).is_none(), "other list");
+    assert!(open_in(&path, &[]).is_none(), "no folders");
 }
 
 #[test]
@@ -234,8 +239,8 @@ fn a_file_others_can_write_is_not_mapped() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).expect("chmod");
     let real = std::fs::canonicalize(&dir.0).expect("canonical");
     let folder = real.to_str().expect("utf-8 temp folder");
-    assert!(MappedFile::open_in(&path, 1 << 20, &[folder]).is_some());
-    assert!(MappedFile::open_root_owned_in(&path, 1 << 20, &[folder]).is_none());
+    assert!(open_in(&path, &[folder]).is_some());
+    assert!(open_root_owned_in(&path, &[folder]).is_none());
 }
 
 #[test]
@@ -245,10 +250,10 @@ fn a_root_owned_file_is_mapped() {
     let path = std::fs::canonicalize("/etc/passwd").expect("a Unix has one");
     let folder = path.parent().and_then(Path::to_str).expect("its folder");
     let bytes = std::fs::read(&path).expect("readable");
-    let mapped = MappedFile::open_root_owned_in(&path, 1 << 20, &[folder]).expect("mapped");
+    let mapped = open_root_owned_in(&path, &[folder]).expect("mapped");
     assert_eq!(mapped.as_ref(), bytes.as_slice());
     assert!(
-        MappedFile::open_root_owned_in(&path, 1 << 20, &["/nowhere"]).is_none(),
+        open_root_owned_in(&path, &["/nowhere"]).is_none(),
         "the folders count too"
     );
 }
@@ -287,11 +292,9 @@ fn opening_a_pipe_never_waits() {
     let read = opened_in_time(&pipe, |path| {
         super::super::read_font(path, 1 << 20).is_some()
     });
-    let mapped = opened_in_time(&pipe, move |path| {
-        MappedFile::open_in(path, 1 << 20, &[&folder]).is_some()
-    });
+    let mapped = opened_in_time(&pipe, move |path| open_in(path, &[&folder]).is_some());
     let roots = opened_in_time(&pipe, move |path| {
-        MappedFile::open_root_owned_in(path, 1 << 20, &[&root_folder]).is_some()
+        open_root_owned_in(path, &[&root_folder]).is_some()
     });
     // `None`: the open waited for a writer. A pipe is no font either way.
     assert_eq!([read, mapped, roots], [Some(false); 3]);

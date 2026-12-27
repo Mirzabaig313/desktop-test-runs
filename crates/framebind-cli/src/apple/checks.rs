@@ -1,15 +1,18 @@
 //! The checks on a route's own output: the Rust archive defines every function the shell's header
 //! declares, but for the lab's, and links no UIKit name newer than iOS 16, and the executable is for the right
-//! platform and minimum version.
+//! platform and minimum version. A release's bundle names no folder of whoever built it.
 //!
-//! Each check reads a table a tool prints, line by line, and keeps only what it looks for. These
-//! are `check_nm`, `check_launch_symbols` and `check_build_version` of `scripts/build-apple.sh`.
+//! The checks but the last read a table a tool prints, line by line, and keep only what they look
+//! for. These are `check_nm`, `check_launch_symbols`, `check_build_version` and
+//! `check_no_builder_paths` of `scripts/build-apple.sh`.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::steps::Build;
+use crate::binary::BinaryFile;
 use crate::exit::Failure;
+use crate::machine_paths::{self, Folder};
 use crate::system::ErrorTo;
 
 /// UIKit's names newer than the minimum, iOS 16, that the Apple host looks up by name (they
@@ -199,6 +202,56 @@ pub(super) fn check_build_version(
         )));
     }
     Ok(())
+}
+
+/// No file of `bundle` holds one of `folders`. Every file is read as bytes, so its strings, symbols and
+/// property lists are too. The sentence names the file and never the path. A desktop release gets a
+/// warning for the same find; a bundle is signed next, so here it is an error.
+pub(super) fn check_no_machine_paths(
+    build: &Build<'_>,
+    bundle: &Path,
+    folders: &[Folder],
+) -> Result<(), Failure> {
+    let unread = || Failure::step_failed("a file of the bundle cannot be read");
+    for file in files_under(build, bundle)? {
+        let found = BinaryFile::open(build.system, &file)
+            .and_then(|bytes| machine_paths::holds_any(&bytes, folders))
+            .map_err(|_| unread())?;
+        if found {
+            let name = file.strip_prefix(bundle).unwrap_or(&file);
+            return Err(Failure::step_failed(format!(
+                "{} in the release holds a path of this machine (your home folder, Cargo's, rustup's \
+                 or the app's), and so perhaps your user name. trim-paths = \"object\" under \
+                 [profile.release] in the app's Cargo.toml takes out the ones Rust writes; C code of \
+                 a dependency needs -ffile-prefix-map=<folder>=/src in CFLAGS",
+                name.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The files of `bundle`, in its folders too; none at all is a failure, since nothing was checked.
+fn files_under(build: &Build<'_>, bundle: &Path) -> Result<Vec<PathBuf>, Failure> {
+    let mut files = Vec::new();
+    let mut folders = vec![bundle.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let names = build
+            .system
+            .list_dir(&folder)
+            .map_err(|_| Failure::step_failed("a folder of the bundle cannot be read"))?;
+        for path in names.into_iter().map(|name| folder.join(name)) {
+            if build.system.is_file(&path) {
+                files.push(path);
+            } else {
+                folders.push(path);
+            }
+        }
+    }
+    if files.is_empty() {
+        return Err(Failure::step_failed("the bundle holds no file"));
+    }
+    Ok(files)
 }
 
 /// The platform and minimum version of the last `LC_BUILD_VERSION` command of `otool -l`.

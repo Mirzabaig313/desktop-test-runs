@@ -17,9 +17,9 @@ pub(crate) const BUFFER_COUNT: u32 = 2;
 
 /// The Direct3D side of a frame, called by [`D3dLoop`] in order.
 pub(crate) trait D3dOps {
-    /// Waits until the output can take a frame, at most `LATENCY_WAIT_MS`. `Ok(false)` is late: the
-    /// frame is skipped.
-    fn wait_frame(&mut self) -> Result<bool, RenderError>;
+    /// Waits until no queued draw reads ring half `half` and the output can take a frame, each at most
+    /// `LATENCY_WAIT_MS`. `Ok(false)` is late: the frame is skipped.
+    fn wait_frame(&mut self, half: usize) -> Result<bool, RenderError>;
     /// Applies `uploads`, draws the frame with its instances in ring half `half`, and presents it.
     fn encode_and_present(
         &mut self,
@@ -33,8 +33,7 @@ pub(crate) trait D3dOps {
 /// What carries over from one frame to the next.
 #[derive(Default)]
 pub(crate) struct D3dLoop {
-    /// The ring half the next frame packs into: 0 maps the ring with `WRITE_DISCARD`, 1 with
-    /// `WRITE_NO_OVERWRITE`.
+    /// The ring half the next frame packs into, once the last frame that used it is done.
     half: usize,
     /// Uploads no frame has applied; a skipped frame keeps them for the next one.
     pending: Vec<TextureUpload>,
@@ -87,7 +86,7 @@ impl D3dLoop {
         if self.no_area {
             return Ok(FrameStats::default());
         }
-        match ops.wait_frame() {
+        match ops.wait_frame(self.half) {
             Ok(true) => {}
             Ok(false) => {
                 ops.warn(WARN_ACQUIRE_TIMEOUT);

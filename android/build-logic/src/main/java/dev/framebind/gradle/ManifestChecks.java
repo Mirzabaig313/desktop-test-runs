@@ -284,7 +284,7 @@ final class ManifestChecks {
                             project.getBuildFile(),
                             "android.sourceSets.res",
                             "the variant has no res sources to find the network security config"
-                                    + " in"));
+                                    + " and the data extraction rules in"));
         }
         Provider<RegularFile> mergedManifest =
                 variant.getArtifacts().get(SingleArtifact.MERGED_MANIFEST.INSTANCE);
@@ -302,7 +302,8 @@ final class ManifestChecks {
                                             "Fails when the "
                                                     + name
                                                     + " network security config allows clear text"
-                                                    + " or trusts user-installed CAs.");
+                                                    + " or trusts user-installed CAs, or its data"
+                                                    + " extraction rules let data off the device.");
                                     task.getMergedManifest().set(mergedManifest);
                                     task.getAppManifest().set(extension.getManifest());
                                     task.getFilesChecked().from(filesChecked);

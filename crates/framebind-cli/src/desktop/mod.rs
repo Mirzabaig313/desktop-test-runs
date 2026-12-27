@@ -7,14 +7,14 @@
 //! broken still builds. What can be refused without a tool is refused first.
 //!
 //! The parts both systems share are in `route` (the app, cargo's build of its program, the folder that
-//! ships), `ship` (the steps from cargo's program to that folder and the archive), `launch` (the start,
-//! the exit codes and the check run) and `machine_paths` (the builder's folders in a release program).
+//! ships), `ship` (the steps from cargo's program to that folder and the archive) and `launch` (the start,
+//! the exit codes and the check run). The search for the builder's folders in a release is
+//! `crate::machine_paths`, which the Apple routes use too.
 //! What is Linux's own is in `linux` and `entry`, what is Windows' in `windows` and [`resources`].
 
 mod entry;
 mod launch;
 mod linux;
-mod machine_paths;
 pub(crate) mod resources;
 mod route;
 mod ship;

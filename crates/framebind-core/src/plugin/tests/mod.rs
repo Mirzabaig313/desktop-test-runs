@@ -1096,3 +1096,14 @@ fn set_native_off_the_ui_thread_panics_in_debug() {
         .expect("text");
     assert!(message.contains("UI thread"), "{message}");
 }
+
+/// A plugin from outside fills the message, so what an app prints of the error says its length only.
+#[test]
+fn an_errors_debug_prints_no_message() {
+    let error = PluginError::Plugin {
+        code: 7,
+        message: "hunter2".to_owned(),
+    };
+    assert_eq!(format!("{error:?}"), "Plugin { code: 7, message_len: 7 }");
+    assert_eq!(format!("{:?}", PluginError::Busy), "Busy");
+}

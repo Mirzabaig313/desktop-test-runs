@@ -14,6 +14,7 @@ use wayland_protocols::xdg::shell::client::xdg_toplevel;
 use crate::wayland::client::{State, WindowState};
 use crate::wayland::decorations::{SeatSerial, ToplevelCall};
 use crate::wayland::window::WindowId;
+use framebind_core::ButtonLayout;
 use framebind_host::app_config::CLOSED_EXIT_CODE;
 use framebind_host::driver::Guarded;
 
@@ -23,6 +24,28 @@ impl WindowState {
     pub(super) fn frame_configured(&mut self) {
         if self.decorations.apply() {
             (self.driver.errors())(self.decorations.mode_line());
+        }
+        self.frame_to_app();
+    }
+
+    /// Tells the app the window's state and sets the top inset its header bar fills (the bar's
+    /// height at the window's density, so again after a configure that changed the scale).
+    /// True when either changed: a frame is then owed.
+    pub(super) fn frame_to_app(&mut self) -> bool {
+        // The desktop's own layout is not read yet: GNOME's default.
+        let frame = self.decorations.window_frame(ButtonLayout::CLOSE_ONLY);
+        let core = &mut self.driver.core;
+        core.window_frame(frame) | self.decorations.set_inset(core)
+    }
+
+    /// Carries out the window requests the app queued in its last call, while the press that
+    /// made one is held; `last` is the seat's last press, for the window menu.
+    pub(super) fn drain_window_requests(&mut self, seat: Option<&WlSeat>, last: Option<u32>) {
+        let requests = self.driver.core.app_mut().take_window_requests();
+        for request in requests {
+            if let Some(call) = self.decorations.call_for_request(request, last) {
+                self.carry_out(seat, call);
+            }
         }
     }
 

@@ -3,8 +3,8 @@
 
 use super::*;
 use framebind_core::{
-    Capitalize, EditColors, EnterAction, ImeEdit, InputConfig, InputKind, Rgba, TextInputConfig,
-    effect,
+    Capitalize, EditColors, EnterAction, ImeEdit, InputConfig, InputKind, PlatformRequest, Rgba,
+    TextInputConfig, effect,
 };
 use framebind_text::{EditBuffer, TextStyle};
 
@@ -135,4 +135,29 @@ fn a_replacement_stops_where_the_app_moves_the_focus() {
     core.ime_replace(None, compose("ka"), Some((0, 1)));
     assert_eq!(state(&mut core, parts.secret), untouched);
     assert_eq!(state(&mut core, parts.first).0, "otherka");
+}
+
+#[test]
+fn a_panic_in_the_middle_leaves_no_batch_open() {
+    let (mut core, parts) = two_fields();
+    let hop = parts.hop;
+    core.app.update(|| {
+        hop.set(Some(|b| {
+            assert!(b.selection_utf16().0 != 0, "in the app");
+            false
+        }));
+    });
+    // The selection of the range runs the app's code, which panics.
+    let ran = catch_unwind(AssertUnwindSafe(|| {
+        core.ime_replace(Some((0, 1)), commit("k"), None)
+    }));
+    assert!(ran.is_err(), "the app's panic is told on");
+    core.app.update(|| hop.set(None));
+    assert_eq!(state(&mut core, parts.first).0, "other", "nothing went in");
+    while core.next_request().is_some() {}
+    // The host goes on: an edit is reported at once, which an open batch would hold back.
+    assert!(core.ime_edit(commit("!")));
+    let told = std::iter::from_fn(|| core.next_request())
+        .any(|(request, _)| matches!(request, PlatformRequest::SelectionChanged(_)));
+    assert!(told, "no batch is open");
 }

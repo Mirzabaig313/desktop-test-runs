@@ -2,6 +2,8 @@
 # (the licence each file page states, read through the Commons API's extmetadata on 2026-12-19).
 # One line per file: name | licence | source file page | how the file here was made.
 # The gallery's test every_photo_has_a_source_line reads this file.
+# Some files still carry a line of their camera or program that claims a copyright (macaw.jpg,
+# waffles.jpg, blossom-twig.jpg, maldives.heic). The licence is the one on the page named here.
 
 antique-clock.webp | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Antique_Clock_(r-5-005_1).webp | WebP as Wikimedia Commons serves it (its 960 px thumbnail), not encoded again
 moselle-bridge.webp | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Bau_Mosel_km003_BZ-F_08_008_G%C3%BCls.webp | WebP as Wikimedia Commons serves it (its 960 px thumbnail), not encoded again

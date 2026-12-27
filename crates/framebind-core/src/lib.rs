@@ -99,6 +99,7 @@ mod ui_channel;
 mod unwind;
 mod view;
 mod warnings;
+mod window_request;
 mod window_size;
 
 #[cfg(test)]
@@ -170,6 +171,10 @@ pub use ui_channel::{
 };
 pub use view::{BuildCx, Env, Image, ImageFit, ImageState, View, provide};
 pub use warnings::{Warning, warn};
+pub use window_request::{
+    ButtonLayout, MAX_SIDE_BUTTONS, MAX_WINDOW_REQUESTS, ResizeEdge, WindowButton, WindowFrame,
+    WindowRequest,
+};
 pub use window_size::{
     MIN_EXPANDED_WIDTH_DP, MIN_EXTRA_LARGE_WIDTH_DP, MIN_LARGE_WIDTH_DP, MIN_MEDIUM_WIDTH_DP,
     WidthClass, WindowSize,

@@ -87,7 +87,7 @@ has "a locked phone is a failure" "$out" "exit 1"
 restored "a locked phone"
 
 FAKE_LINES=3 run "" 1
-has "a gallery that logs no replay stops it" "$out" "fewer than 28 replay lines"
+has "a gallery that logs no replay stops it" "$out" "fewer than 10 replay lines"
 restored "a gallery that logs no replay"
 
 # Stopped while it waits for lines: the phone is put back all the same.
