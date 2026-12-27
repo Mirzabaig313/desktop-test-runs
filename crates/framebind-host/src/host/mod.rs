@@ -23,7 +23,7 @@ use framebind_render::renderer_config::RendererConfig;
 use framebind_render::report::FrameReport;
 use framebind_text::unwind::drop_panic_payload;
 use framebind_text::{FontCollection, TextPainter};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::app_config::AppConfig;
 use crate::plugin_halves::{HALF_KEEP_ALIVE_MS, Halves, ShellPlugins};
