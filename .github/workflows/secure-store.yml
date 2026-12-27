@@ -2,8 +2,9 @@ name: secure-store
 
 # The secure store plugin's Windows half on a real Windows: its files over Windows' own encryption
 # (DPAPI), a second user of the machine, changed passwords, and whether there is a security chip.
-# Started by hand, or by a change of this file. Upload 2: which bytes of a file are in no check, and
-# the questions about passwords, which the first run could not ask.
+# Started by hand, or by a change of this file.
+# Upload 3: the second user's master key and a reset password, each asked on its own, and through
+# which variable Windows finds the user's folder.
 on:
   push:
     paths:
@@ -65,3 +66,8 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: tools/store-chip.ps1
+
+      - name: Which folder Windows gives
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: tools/store-folder.ps1
