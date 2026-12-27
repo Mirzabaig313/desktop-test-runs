@@ -1,5 +1,4 @@
-# Trial only: the signed build of a release, with a key made on this machine and gone with it. It
-# publishes nothing.
+# Trial only: the TypeScript tests alone.
 name: rehearsal
 on:
   push:
@@ -7,26 +6,36 @@ on:
     paths: [".github/workflows/rehearsal.yml", ".github/rehearsal/**"]
 permissions:
   contents: read
-concurrency:
-  group: rehearsal
-  cancel-in-progress: true
 defaults:
   run:
     shell: bash .github/note-failures.sh {0}
 jobs:
-  sign:
-    name: The signed build of a release
+  bun:
+    name: TypeScript tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: rustup toolchain install && cargo fetch --locked
-      - run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >>"$GITHUB_ENV"
-      - name: Without the switch nothing is signed
-        run: .github/rehearsal/sign.sh plain
-      - name: With the switch and no key the build refuses
-        run: .github/rehearsal/sign.sh refuse
-      - name: With a key every file is signed, and each signature is good
-        run: .github/rehearsal/sign.sh signed
+      - name: Install ksh, xxd and Bun
+        # ksh stands for the phone's shell in battery-ab-test.sh.
+        env:
+          BUN_VERSION: 1.5.0
+          BUN_SHA256: a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ksh xxd
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -sSfL -o bun.zip \
+            "https://github.com/oven-sh/bun/releases/download/bun-v$BUN_VERSION/bun-linux-x64.zip"
+          echo "$BUN_SHA256  bun.zip" | sha256sum --check --strict
+          unzip -q bun.zip
+          echo "$PWD/bun-linux-x64" >>"$GITHUB_PATH"
+
+      - run: |
+          code=0
+          bun test scripts/ >out.log 2>&1 || code=$?
+          grep -n -B40 '^(fail)' out.log | grep -v '(pass)' | head -c 9000 || true
+          grep -E '^ *[0-9]+ (pass|fail)' out.log
+          exit $code
