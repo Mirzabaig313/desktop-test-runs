@@ -732,6 +732,7 @@ pub trait RenderBackend: Backend + Send {
 | `stale` | The last frame may not match the surface (it went to a swapchain of another size). Required. |
 | `redraw` | Draws the last frame again into a swapchain recreated for the surface. Required. |
 | `presented_frames` | How many frames the backend has presented, draws and redraws alike; a skipped or failed frame does not count. Required. |
+| `deadline` | The backend's `BackendDeadline`, shared with the UI thread: `end_by` sets the time its waits end by, and `time_left` cuts a wait to it. `None` by default; `MetalBackend` has one. |
 | `frame_report` | The backend's part of the [frame report](#frame-report), or `None` when the app did not ask for one. Default: `None`. |
 | `take_replay_line`, `take_identity_line`, `take_retention_line` | A line of the lab's replay numbers, readback check or retention check that is due, once, for the render thread to log: fixed keys and numbers only (rule 7). Default: `None`. |
 
@@ -1120,6 +1121,14 @@ The most times `Backend::purge` presents the kept last scene again, whatever `Pu
 
 It is defined in `framebind_render::backend` and re-exported at `framebind_render::vulkan`, so both paths name the same constant.
 
+#### `FAILED_FRAME_FOUND_BY`
+
+```rust
+pub const FAILED_FRAME_FOUND_BY: u32 = FRAMES_IN_FLIGHT + 1; // 3
+```
+
+The number of the frame, counted from a frame whose GPU work the system refuses, by whose draw a backend has found that out and answers `SurfaceLost`: it looks at a frame's result only when it needs that frame's slot again. The host repaints this many frames after a return from the background (D-IOS-24). It is defined in `framebind_render::backend`.
+
 #### Warning kinds
 
 The four named constants are defined in `framebind_render::backend` and re-exported at `framebind_render::vulkan`, so both paths name the same constant.
@@ -1392,7 +1401,8 @@ After an error from the wait, from `begin` or from encoding, `MetalLoop` returns
 | `Backend::draw(frame)` | One frame in one autorelease pool: the slot's wait (at most 1 s; late: skipped, `FenceTimeout`), `nextDrawable` (nil after the layer's 1 s timeout: skipped, `AcquireTimeout`), the staging, the atlas and picture steps, the render pass on the drawable's texture, `presentDrawable:`, the event signal, `commit`. A skipped frame keeps its uploads and stages nothing. A size without area skips before the wait, with no warning. The frame counts as presented when it is committed. The drawable is let go before the pool ends. |
 | `Backend::purge(purge)` | The steps of `run_purge`: queue the uploads, present the kept scene `min(presents, MAX_DRAWABLES - 1, MAX_PURGE_PRESENTS)` times (once when 0 are asked, uploads wait and the size has an area), wait for every slot (at most 1 s each), clear and free the released picture textures only if the wait succeeded, wipe the ring and each staging slot's last upload only if that step succeeded too, wipe the spare scene and the last one unless `keep_last`. A late drawable ends the presents. |
 | `RenderBackend::stale` / `redraw` | The last frame went to a drawable of another size than the wanted one, or was skipped while the size has an area. `redraw` draws the kept scene again, with no uploads, only when `stale()` is true; it clears a size mismatch once the drawable has the wanted size. |
-| `RenderBackend::presented_frames` | The frames committed with a present. A skipped or failed frame does not count. |
+| `RenderBackend::presented_frames` | The frames committed with a present. A skipped or failed frame does not count; one that fails on the GPU after its commit does. |
+| `RenderBackend::deadline` | A wait for the GPU is cut to the time left, a drawable is asked for only while a whole second is left, and past the time no clear is committed (the textures wait in `owed.rs`). |
 | `RenderBackend::frame_report` | `None` unless the config asked for the [frame report](#frame-report) (`with_frame_report(true)`), as for the Vulkan backend. Then: `render_ns` is the CPU time of the last committed draw to record and commit it, `gpu_ns` is the command buffer's `GPUEndTime` less its `GPUStartTime` (host-clock seconds, as ns), read once the buffer's status is `Completed` (no completion handler, no `waitUntilCompleted`): the buffer is taken where the next draw of the same slot waits for it, and one that is not yet `Completed` is kept and read at a later report. The value belongs to a draw two or three before the latest and is `None` until a buffer has been read; a buffer whose times read 0, or whose end is not after its start, leaves the number from the buffer before it. `glass_gpu_ns` is the same for the glass pass's command buffer, of the last frame that had one and no upload. `cost` is the kept scene priced as `Scene::cost` prices it on the layer's size (every fragment shader tests its pixel against the clip), with the surfaces the last frame drew as glass priced so. `ui_ns` is 0, the host sets it. With the report off no time is read from a buffer but the glass pass's, for its budget, and nothing is computed. |
 
 A stage choice that asks for what Metal lacks (the position-coordinates shaders turned off, or the clamped clip, the opaque path, partial redraw or the pictures' colour form S turned on) is ignored and counted once per backend as one `RendererStageNeeds` warning, through `take_warnings`; a stage left at its default asks for nothing.

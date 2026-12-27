@@ -160,6 +160,36 @@ class PluginCall internal constructor(
         return true
     }
 
+    /**
+     * Main thread, at shutdown, for a call that never started: runs [plugin]'s [Plugin.onUnrun] as
+     * the bridge does. Not at all when the call was abandoned or started (false). No answer counts,
+     * the payload is zero-filled whatever [sensitive] says, and a throw goes on to the caller.
+     */
+    internal fun runUnrunOn(plugin: Plugin): Boolean {
+        val isUnrun = synchronized(lock) {
+            val isFree = !cancelled && !running
+            if (isFree) {
+                answered = true
+                running = true
+            }
+            isFree
+        }
+        if (!isUnrun) return false
+        try {
+            plugin.onUnrun(this)
+        } finally {
+            synchronized(lock) {
+                running = false
+                cancelled = true
+                if (!wiped) {
+                    wiped = true
+                    payload.fill(0)
+                }
+            }
+        }
+        return true
+    }
+
     /** Under [lock]: zero-fills a sensitive payload, once. */
     private fun wipePayloadLocked() {
         if (!sensitive || wiped) return

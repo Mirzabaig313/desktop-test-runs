@@ -137,33 +137,35 @@ driver::Configure: impl Default for Configure
 driver::DEFAULT_HEIGHT_DP: pub const DEFAULT_HEIGHT_DP: i32 = 720
 driver::DEFAULT_WIDTH_DP: pub const DEFAULT_WIDTH_DP: i32 = 1024
 driver::DISPATCH_PANIC_EXIT_CODE: pub const DISPATCH_PANIC_EXIT_CODE: i32 = 101
+driver::Driver.accessibility: pub accessibility: A
 driver::Driver.core: pub core: HostCore
 driver::Driver.shell_input: pub shell_input: I
-driver::Driver: impl<W: SurfaceWindow, I: ShellInput> Drop for Driver<W, I>
-driver::Driver: impl<W: SurfaceWindow, I: ShellInput> Guarded for Driver<W, I>
-driver::Driver: pub struct Driver<W: SurfaceWindow, I: ShellInput> { .. }
-driver::Driver::check_counts: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn check_counts(&self) -> CheckCounts
-driver::Driver::close: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn close(&mut self)
-driver::Driver::configure: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn configure<E>(&mut self, asked: Configure, now_ns: i64, window: &mut Option<W>, make: impl FnOnce(&W, Size, &RendererConfig) -> Result<Box<dyn RenderBackend>, E>) -> Result<NextWake, E>
-driver::Driver::deadline_reached: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn deadline_reached(&mut self) -> NextWake
-driver::Driver::empty_ticks: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn empty_ticks(&self) -> u64
-driver::Driver::end_input: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn end_input(&mut self) -> bool
-driver::Driver::exit_code: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn exit_code(&self) -> Option<i32>
-driver::Driver::finish: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn finish(&mut self, code: i32)
-driver::Driver::foreground: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn foreground(&mut self, foreground: bool)
-driver::Driver::input: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn input(&mut self, wanted: bool, now_ns: i64) -> NextWake
-driver::Driver::is_at_rest: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn is_at_rest(&self) -> bool
-driver::Driver::is_closed: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn is_closed(&self) -> bool
-driver::Driver::is_suspended: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn is_suspended(&self) -> bool
+driver::Driver: impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Drop for Driver<W, I, A>
+driver::Driver: impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Guarded for Driver<W, I, A>
+driver::Driver: pub struct Driver<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync = NoAccessibility> { .. }
+driver::Driver::check_counts: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn check_counts(&self) -> CheckCounts
+driver::Driver::close: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn close(&mut self)
+driver::Driver::configure: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn configure<E>(&mut self, asked: Configure, now_ns: i64, window: &mut Option<W>, make: impl FnOnce(&W, Size, &RendererConfig) -> Result<Box<dyn RenderBackend>, E>) -> Result<NextWake, E>
+driver::Driver::deadline_reached: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn deadline_reached(&mut self) -> NextWake
+driver::Driver::empty_ticks: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn empty_ticks(&self) -> u64
+driver::Driver::end_input: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn end_input(&mut self) -> bool
+driver::Driver::exit_code: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn exit_code(&self) -> Option<i32>
+driver::Driver::finish: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn finish(&mut self, code: i32)
+driver::Driver::foreground: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn foreground(&mut self, foreground: bool)
+driver::Driver::input: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn input(&mut self, wanted: bool, now_ns: i64) -> NextWake
+driver::Driver::is_at_rest: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn is_at_rest(&self) -> bool
+driver::Driver::is_closed: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn is_closed(&self) -> bool
+driver::Driver::is_suspended: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn is_suspended(&self) -> bool
 driver::Driver::new: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn new(core: HostCore, fling: FlingCurve, field_keys: FieldKeyRules, input: I, errors: Log) -> Driver<W, I>
-driver::Driver::set_background: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn set_background(&mut self, background: bool, now_ns: i64) -> NextWake
-driver::Driver::set_text_settings: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn set_text_settings(&mut self, font_scale: f32, dark: bool) -> bool
-driver::Driver::set_wake: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn set_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>)
-driver::Driver::show_masked_frame: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn show_masked_frame(&mut self)
-driver::Driver::tick: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn tick(&mut self, now_ns: i64) -> NextWake
-driver::Driver::viewport: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn viewport(&self) -> Option<Viewport>
-driver::Driver::wake: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn wake(&mut self, now_ns: i64) -> NextWake
-driver::Driver::wake_after: [impl<W: SurfaceWindow, I: ShellInput> Driver<W, I>] pub fn wake_after(&mut self, told: bool, now_ns: i64) -> NextWake
+driver::Driver::set_background: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn set_background(&mut self, background: bool, now_ns: i64) -> NextWake
+driver::Driver::set_text_settings: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn set_text_settings(&mut self, font_scale: f32, dark: bool) -> bool
+driver::Driver::set_wake: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn set_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>)
+driver::Driver::show_masked_frame: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn show_masked_frame(&mut self)
+driver::Driver::tick: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn tick(&mut self, now_ns: i64) -> NextWake
+driver::Driver::viewport: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn viewport(&self) -> Option<Viewport>
+driver::Driver::wake: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn wake(&mut self, now_ns: i64) -> NextWake
+driver::Driver::wake_after: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn wake_after(&mut self, told: bool, now_ns: i64) -> NextWake
+driver::Driver::with_accessibility: [impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A>] pub fn with_accessibility(core: HostCore, fling: FlingCurve, field_keys: FieldKeyRules, input: I, errors: Log, accessibility: A) -> Driver<W, I, A>
 driver::Guarded: pub trait Guarded
 driver::Guarded::close_after_panic: fn close_after_panic(&mut self)
 driver::Guarded::errors: fn errors(&self) -> Log
@@ -553,6 +555,7 @@ render_thread::MAX_STALE_REDRAWS: pub const MAX_STALE_REDRAWS: u32 = 6
 render_thread::RenderThread: impl Drop for RenderThread
 render_thread::RenderThread: pub struct RenderThread { .. }
 render_thread::RenderThread::drop_spare_scenes: pub fn drop_spare_scenes(&self)
+render_thread::RenderThread::end_by: pub fn end_by(&self, at: Instant)
 render_thread::RenderThread::is_drawing: pub fn is_drawing(&self) -> bool
 render_thread::RenderThread::last_frame_report: pub fn last_frame_report(&self) -> Option<FrameReport>
 render_thread::RenderThread::last_render_us: pub fn last_render_us(&self) -> Option<u32>
@@ -589,12 +592,16 @@ surface: pub mod surface
 surface::Changed: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum Changed
 surface::Changed::Reattached: Reattached
 surface::Changed::Resized: Resized
+surface::MAX_LEAVE_MS: pub const MAX_LEAVE_MS: u32 = 3_000
 surface::SurfaceSlot: impl<W> Default for SurfaceSlot<W>
 surface::SurfaceSlot: pub struct SurfaceSlot<W> { .. }
 surface::SurfaceSlot::change: [impl<W: SurfaceWindow> SurfaceSlot<W>] pub fn change<E>(&mut self, host: &mut HostCore, window: W, size: Size, make: impl FnOnce(&W, Size, &RendererConfig) -> Result<Box<dyn RenderBackend>, E>) -> Result<Changed, E>
 surface::SurfaceSlot::create: [impl<W: SurfaceWindow> SurfaceSlot<W>] pub fn create<E>(&mut self, host: &mut HostCore, window: W, size: Size, make: impl FnOnce(&W, Size, &RendererConfig) -> Result<Box<dyn RenderBackend>, E>) -> Result<(), E>
 surface::SurfaceSlot::is_attached: [impl<W: SurfaceWindow> SurfaceSlot<W>] pub fn is_attached(&self) -> bool
+surface::SurfaceSlot::is_away: [impl<W: SurfaceWindow> SurfaceSlot<W>] pub fn is_away(&self) -> bool
+surface::SurfaceSlot::leave_screen: [impl<W: SurfaceWindow> SurfaceSlot<W>] pub fn leave_screen(&mut self, host: &mut HostCore, accessibility: &mut impl AccessibilitySync, timeout: Duration) -> bool
 surface::SurfaceSlot::release: [impl<W: SurfaceWindow> SurfaceSlot<W>] pub fn release(&mut self, host: &mut HostCore)
+surface::SurfaceSlot::return_to_screen: [impl<W: SurfaceWindow> SurfaceSlot<W>] pub fn return_to_screen(&mut self, host: &mut HostCore, accessibility: &mut impl AccessibilitySync)
 surface::SurfaceWindow: pub trait SurfaceWindow
 surface::SurfaceWindow::same_window: fn same_window(&self, other: &Self) -> bool
 surface::window_from_surface: pub fn window_from_surface<W>(surface_is_null: bool, lookup: impl FnOnce() -> Option<W>) -> Option<W>
@@ -639,6 +646,7 @@ testing::FakeBackend::new: pub fn new() -> (FakeBackend, Probe)
 testing::PROBE: pub const PROBE: usize = 512
 testing::Probe.called: pub called: Receiver<()>
 testing::Probe.calls: pub calls: Arc<Mutex<Vec<Call>>>
+testing::Probe.deadline: pub deadline: Arc<BackendDeadline>
 testing::Probe.drawn: pub drawn: Receiver<Drawn>
 testing::Probe.dropped: pub dropped: Receiver<String>
 testing::Probe.entered: pub entered: Receiver<()>

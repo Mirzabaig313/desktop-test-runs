@@ -98,7 +98,10 @@ impl BlockingChannel {
         timeout: Duration,
         token: &CancelToken,
     ) -> Result<Payload, PluginError> {
+        // A `Payload` until the assertion has passed, so its panic wipes the bytes.
+        let payload = Payload::new(payload, true);
         self.bridge.assert_off_ui_thread();
+        let payload = std::mem::take(&mut *payload.into_vec());
         // Declared before the token's guard so it drops after it: it may hold a bridge's last
         // reference.
         let mut remembered = None;

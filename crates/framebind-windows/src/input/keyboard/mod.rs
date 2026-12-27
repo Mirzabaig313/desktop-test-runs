@@ -4,6 +4,7 @@
 
 use framebind_core::{KeyEvent, Modifiers};
 use framebind_host::driver::Driver;
+use framebind_host::host::AccessibilitySync;
 use framebind_host::key_codes::windows_key_code;
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
@@ -70,7 +71,7 @@ pub(crate) trait KeyboardEvents {
     ) -> Option<KeyAnswer>;
 }
 
-impl<W: SurfaceWindow> KeyboardEvents for Driver<W, WindowsInput> {
+impl<W: SurfaceWindow, A: AccessibilitySync> KeyboardEvents for Driver<W, WindowsInput, A> {
     fn key(
         &mut self,
         message: KeyMessage,
@@ -117,8 +118,8 @@ impl<W: SurfaceWindow> KeyboardEvents for Driver<W, WindowsInput> {
 }
 
 /// Carries out `step`: the app's key event, finished by `finish`, goes to `App::key_event`.
-fn to_app<W: SurfaceWindow>(
-    driver: &mut Driver<W, WindowsInput>,
+fn to_app<W: SurfaceWindow, A: AccessibilitySync>(
+    driver: &mut Driver<W, WindowsInput, A>,
     step: KeyStep,
     finish: impl FnOnce(KeyEvent) -> KeyEvent,
     now_ns: i64,

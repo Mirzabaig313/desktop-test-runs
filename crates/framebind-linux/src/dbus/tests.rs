@@ -13,9 +13,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use super::settings::{
-    APPEARANCE, Change, Decoded, GNOME_A11Y_INTERFACE, GNOME_INTERFACE, MAX_TEXT_SCALE,
-    MAX_VARIANT_LAYERS, MIN_TEXT_SCALE, PORTAL_KEYS, POWER_PROFILE_MONITOR, POWER_SAVER_ENABLED,
-    PortalValue, SystemSettings, decode,
+    APPEARANCE, Change, Decoded, GNOME_A11Y_INTERFACE, GNOME_INTERFACE, GNOME_WM_PREFERENCES,
+    MAX_BUTTON_LAYOUT_BYTES, MAX_TEXT_SCALE, MAX_VARIANT_LAYERS, MIN_TEXT_SCALE, PORTAL_KEYS,
+    POWER_PROFILE_MONITOR, POWER_SAVER_ENABLED, PortalValue, SystemSettings, decode,
 };
 use super::*;
 use crate::test_support::{Fixture, fixture_of};
@@ -179,6 +179,7 @@ fn typed_value(key: &str) -> PortalValue {
         "text-scaling-factor" => PortalValue::F64(1.5),
         "enable-animations" => PortalValue::Bool(false),
         "high-contrast" => PortalValue::Bool(true),
+        "button-layout" => PortalValue::Str("appmenu:minimize,maximize,close".to_owned()),
         _ => PortalValue::U32(1),
     }
 }
@@ -742,6 +743,10 @@ fn a_panicking_body_ends_the_thread() {
 /// another transport, and a socket that takes the connection and never answers. No session bus
 /// is needed.
 #[cfg(target_os = "linux")]
+#[path = "../../../framebind-portal/tests/fixture/mod.rs"]
+mod fixture;
+
+#[cfg(target_os = "linux")]
 mod bus {
     use std::os::unix::net::UnixListener;
     use std::path::PathBuf;
@@ -749,7 +754,7 @@ mod bus {
 
     use framebind_portal::Bus;
     use zbus::Address;
-    use zbus::zvariant::OwnedValue;
+    use zbus::OwnedVariant;
 
     use crate::test_support::{APP_ID, APP_ID_TURN};
 
@@ -799,12 +804,13 @@ mod bus {
 
     #[test]
     fn the_bus_values_become_the_decoders_values() {
-        use zbus::zvariant::{StructureBuilder, Value};
+        use zbus::Variant;
+        use zbus::wire::StructureBuilder;
 
         let deep = |layers: usize| {
-            let mut value = Value::U32(1);
+            let mut value = Variant::U32(1);
             for _ in 0..layers {
-                value = Value::Value(Box::new(value));
+                value = Variant::Variant(Box::new(value));
             }
             value
         };
@@ -827,7 +833,7 @@ mod bus {
             .build()
             .expect("three fields make a structure");
         assert_eq!(
-            portal::portal_value(&Value::Structure(rgb), 0),
+            portal::portal_value(&Variant::Structure(rgb), 0),
             PortalValue::Rgb(0.25, 0.5, 1.0)
         );
         let pair = StructureBuilder::new()
@@ -836,12 +842,19 @@ mod bus {
             .build()
             .expect("two fields make a structure");
         assert_eq!(
-            portal::portal_value(&Value::Structure(pair), 0),
+            portal::portal_value(&Variant::Structure(pair), 0),
             PortalValue::Other
         );
         assert_eq!(
-            portal::portal_value(&Value::from("dark"), 0),
-            PortalValue::Other
+            portal::portal_value(&Variant::from("dark"), 0),
+            PortalValue::Str("dark".to_owned()),
+            "a short string is copied for `button-layout`"
+        );
+        let long = "c".repeat(MAX_BUTTON_LAYOUT_BYTES + 1);
+        assert_eq!(
+            portal::portal_value(&Variant::from(long.as_str()), 0),
+            PortalValue::Other,
+            "a longer string is not copied"
         );
     }
 
@@ -859,8 +872,10 @@ mod bus {
 
     #[test]
     fn an_address_of_another_transport_is_not_used() {
-        for address in ["unixexec:path=/bin/true", "tcp:host=127.0.0.1,port=9"] {
-            let address = Address::from_str(address).expect("the address parses");
+        let tcp = Address::from_str("tcp:host=127.0.0.1,port=9").expect("the address parses");
+        // `zbus` takes this for an address only with its feature `unixexec`.
+        let program = Address::from_str("unixexec:path=/bin/true").ok();
+        for address in std::iter::once(tcp).chain(program) {
             let (mut thread, log_lines) = serve(address);
             assert!(thread.ended_within(HANG_GUARD));
             thread.close();
@@ -929,16 +944,16 @@ mod bus {
         fn read_all(
             &self,
             namespaces: Vec<String>,
-        ) -> std::collections::HashMap<String, std::collections::HashMap<String, OwnedValue>>
+        ) -> std::collections::HashMap<String, std::collections::HashMap<String, OwnedVariant>>
         {
             let _ = self.reads.try_send(());
             let mut all = std::collections::HashMap::new();
             if namespaces.iter().any(|name| name == APPEARANCE) {
-                let keys = [("color-scheme".to_owned(), OwnedValue::from(1u32))];
+                let keys = [("color-scheme".to_owned(), OwnedVariant::from(1u32))];
                 all.insert(APPEARANCE.to_owned(), keys.into_iter().collect());
             }
             if namespaces.iter().any(|name| name == GNOME_INTERFACE) {
-                let keys = [("text-scaling-factor".to_owned(), OwnedValue::from(1.5f64))];
+                let keys = [("text-scaling-factor".to_owned(), OwnedVariant::from(1.5f64))];
                 all.insert(GNOME_INTERFACE.to_owned(), keys.into_iter().collect());
             }
             all
@@ -949,7 +964,7 @@ mod bus {
             emitter: &zbus::object_server::SignalEmitter<'_>,
             namespace: &str,
             key: &str,
-            value: zbus::zvariant::Value<'_>,
+            value: zbus::Variant<'_>,
         ) -> zbus::Result<()>;
     }
 
@@ -977,7 +992,7 @@ mod bus {
         fn register(
             &self,
             app_id: String,
-            _options: std::collections::HashMap<String, OwnedValue>,
+            _options: std::collections::HashMap<String, OwnedVariant>,
         ) {
             let _ = self.told.try_send(app_id);
         }
@@ -1010,10 +1025,10 @@ mod bus {
     fn fake_portal(address: &Address) -> (zbus::Connection, std::sync::mpsc::Receiver<()>) {
         let (reads_tx, reads) = std::sync::mpsc::sync_channel(4);
         let portal = zbus::block_on(async {
-            zbus::connection::Builder::address(address.clone())?
-                .name("org.freedesktop.portal.Desktop")?
-                .serve_at(PORTAL_PATH, FakeSettings { reads: reads_tx })?
-                .serve_at(PORTAL_PATH, FakePowerProfiles)?
+            zbus::connection::Builder::address(address.clone())
+                .name("org.freedesktop.portal.Desktop")
+                .serve_at(PORTAL_PATH, FakeSettings { reads: reads_tx })
+                .serve_at(PORTAL_PATH, FakePowerProfiles)
                 .build()
                 .await
         })
@@ -1092,7 +1107,7 @@ mod bus {
                 settings.signal_emitter(),
                 APPEARANCE,
                 "contrast",
-                zbus::zvariant::Value::U32(1),
+                zbus::Variant::U32(1),
             )
             .await
         })
@@ -1137,11 +1152,11 @@ mod bus {
 
     #[zbus::interface(name = "org.freedesktop.login1.Manager")]
     impl FakeLogind {
-        fn get_session(&self, id: String) -> zbus::fdo::Result<zbus::zvariant::OwnedObjectPath> {
+        fn get_session(&self, id: String) -> zbus::fdo::Result<zbus::OwnedObjectPath> {
             if id != "7" {
                 return Err(zbus::fdo::Error::Failed("no such session".to_owned()));
             }
-            zbus::zvariant::OwnedObjectPath::try_from(SESSION_PATH)
+            zbus::OwnedObjectPath::try_from(SESSION_PATH)
                 .map_err(|_| zbus::fdo::Error::Failed("no path".to_owned()))
         }
     }
@@ -1180,21 +1195,28 @@ mod bus {
         false
     }
 
+    const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
+
+    /// The fake `systemd-logind` on the bus at `address`.
+    fn fake_logind(address: &Address) -> zbus::Connection {
+        zbus::block_on(async {
+            let session = || FakeSession { locked: false };
+            zbus::connection::Builder::address(address.clone())
+                .name("org.freedesktop.login1")
+                .serve_at("/org/freedesktop/login1", FakeLogind)
+                .serve_at("/org/freedesktop/login1/session/auto", session())
+                .serve_at(SESSION_PATH, session())
+                .build()
+                .await
+        })
+        .expect("the fake logind is on the bus")
+    }
+
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
     fn logind_tells_of_the_sessions_lock() {
         let (_daemon, address) = private_bus();
-        let logind = zbus::block_on(async {
-            let session = || FakeSession { locked: false };
-            zbus::connection::Builder::address(address.clone())?
-                .name("org.freedesktop.login1")?
-                .serve_at("/org/freedesktop/login1", FakeLogind)?
-                .serve_at("/org/freedesktop/login1/session/auto", session())?
-                .serve_at(SESSION_PATH, session())?
-                .build()
-                .await
-        })
-        .expect("the fake logind is on the bus");
+        let logind = fake_logind(&address);
         let (mut thread, slot, wakes) = follow(move |client, stop| {
             portal::serve_system_at(&Bus::At(address), client, stop);
         });
@@ -1220,6 +1242,35 @@ mod bus {
         thread.close();
     }
 
+    /// RUSTSEC-2026-0724: with `zbus` before 6.9.0 the host heard no lock after such a message.
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_message_with_an_unknown_header_field_hides_no_lock() {
+        let bus = super::fixture::TestBus::start();
+        let relay = super::fixture::Relay::before(&bus);
+        let logind = fake_logind(&bus.address);
+        let address = relay.address.clone();
+        let (mut thread, slot, wakes) = follow(move |client, stop| {
+            portal::serve_system_at(&Bus::At(address), client, stop);
+        });
+        let session = zbus::block_on(
+            logind
+                .object_server()
+                .interface::<_, FakeSession>(SESSION_PATH),
+        )
+        .expect("the session is served");
+        let emitter = session.signal_emitter();
+        let lock = || zbus::block_on(FakeSession::lock(emitter));
+        assert!(hears(&slot, &wakes, true, lock), "the host listens");
+        let unlock = || zbus::block_on(FakeSession::unlock(emitter));
+        assert!(hears(&slot, &wakes, false, unlock));
+        let unknown = super::fixture::UNKNOWN_FIELD;
+        let fields = [(2, LOGIND_SESSION), (3, "Odd"), (unknown, "later")];
+        relay.pass_on(&super::fixture::raw_signal(0, SESSION_PATH, &fields));
+        assert!(hears(&slot, &wakes, true, lock), "the host is deaf");
+        thread.close();
+    }
+
     /// The screen saver of KDE's lock screen, as the test serves it.
     struct FakeScreenSaver;
 
@@ -1239,9 +1290,9 @@ mod bus {
         let (_daemon, address) = private_bus();
         let path = "/org/freedesktop/ScreenSaver";
         let saver = zbus::block_on(async {
-            zbus::connection::Builder::address(address.clone())?
-                .name("org.freedesktop.ScreenSaver")?
-                .serve_at(path, FakeScreenSaver)?
+            zbus::connection::Builder::address(address.clone())
+                .name("org.freedesktop.ScreenSaver")
+                .serve_at(path, FakeScreenSaver)
                 .build()
                 .await
         })
@@ -1258,4 +1309,112 @@ mod bus {
         }
         thread.close();
     }
+}
+
+fn layout(text: &str) -> PortalValue {
+    PortalValue::Variant(Box::new(PortalValue::Str(text.to_owned())))
+}
+
+#[test]
+fn the_button_layout_is_read() {
+    let (client, slot, wakes, log_lines) = client();
+    client.value(
+        GNOME_WM_PREFERENCES,
+        "button-layout",
+        &layout("close,minimize:maximize"),
+    );
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    let settings = slot.take().expect("a value came");
+    assert_eq!(
+        settings.buttons(),
+        framebind_core::ButtonLayout::parse("close,minimize:maximize")
+    );
+    assert!(lines(&log_lines).is_empty());
+}
+
+#[test]
+fn a_button_layout_change_replaces_it() {
+    let (client, slot, wakes, _) = client();
+    client.value(
+        GNOME_WM_PREFERENCES,
+        "button-layout",
+        &layout(":minimize,close"),
+    );
+    let _ = slot.take();
+    client.value(GNOME_WM_PREFERENCES, "button-layout", &layout("close:"));
+    assert_eq!(wakes.load(Ordering::SeqCst), 2, "the change wakes again");
+    let settings = slot.take().expect("the change came");
+    assert_eq!(
+        settings.buttons(),
+        framebind_core::ButtonLayout::parse("close:")
+    );
+}
+
+#[test]
+fn a_missing_button_layout_keeps_close_only() {
+    let (client, slot, _, _) = client();
+    assert_eq!(
+        SystemSettings::default().buttons(),
+        framebind_core::ButtonLayout::CLOSE_ONLY
+    );
+    client.value(APPEARANCE, "color-scheme", &color_scheme(1));
+    let settings = slot.take().expect("a value came");
+    assert_eq!(settings.buttons(), framebind_core::ButtonLayout::CLOSE_ONLY);
+}
+
+#[test]
+fn a_malformed_button_layout_is_refused() {
+    let (client, slot, wakes, log_lines) = client();
+    client.value(
+        GNOME_WM_PREFERENCES,
+        "button-layout",
+        &PortalValue::Bool(true),
+    );
+    let long = "close,".repeat(MAX_BUTTON_LAYOUT_BYTES / 6 + 1);
+    assert!(long.len() > MAX_BUTTON_LAYOUT_BYTES);
+    client.value(GNOME_WM_PREFERENCES, "button-layout", &layout(&long));
+    assert_eq!(wakes.load(Ordering::SeqCst), 0, "nothing reached the slot");
+    assert!(slot.take().is_none());
+    assert_eq!(lines(&log_lines), vec![REFUSED_LINE], "once for the key");
+    // Unknown names count for nothing: a layout with no button, not an error.
+    assert_eq!(
+        decode(
+            GNOME_WM_PREFERENCES,
+            "button-layout",
+            &layout("icon,\u{0}:spacer")
+        ),
+        Decoded::Change(Change::Buttons(framebind_core::ButtonLayout::parse("")))
+    );
+}
+
+#[test]
+fn the_power_saver_and_the_button_layout_log_their_own_refusals() {
+    let (client, _, _, log_lines) = client();
+    client.value(GNOME_WM_PREFERENCES, "button-layout", &PortalValue::U32(1));
+    client.value(
+        POWER_PROFILE_MONITOR,
+        POWER_SAVER_ENABLED,
+        &PortalValue::U32(1),
+    );
+    assert_eq!(lines(&log_lines), vec![REFUSED_LINE; 2], "a bit per key");
+}
+
+#[test]
+fn the_same_button_layout_makes_no_wake_or_frame() {
+    let (mut fixture, _) = settings_app();
+    let (client, slot, wakes, _) = client();
+    // GNOME's default, written another way: the layout the settings hold already.
+    client.value(
+        GNOME_WM_PREFERENCES,
+        "button-layout",
+        &layout("appmenu:close"),
+    );
+    assert_eq!(wakes.load(Ordering::SeqCst), 0, "no wake at rest");
+    assert!(slot.take().is_none());
+    // The frame the shell sets with the same layout again changes nothing in the app.
+    let mut frame = framebind_core::WindowFrame::default();
+    frame.buttons = framebind_core::ButtonLayout::parse("close:minimize");
+    assert!(fixture.driver.core.window_frame(frame));
+    frame.buttons = framebind_core::ButtonLayout::parse("close:minimize");
+    assert!(!fixture.driver.core.window_frame(frame), "no frame owed");
 }

@@ -4,7 +4,7 @@ package dev.framebind.host.plugin
  * The native half of a plugin channel; its Rust half wraps the same channel in a typed API. An
  * app lists its plugins in [dev.framebind.host.HostActivity.plugins].
  *
- * Threads: [onAttach], [onDetach] and [onForeground] run on the main thread. [onCall],
+ * Threads: [onAttach], [onUnrun], [onDetach] and [onForeground] run on the main thread. [onCall],
  * [onCancel], [onListen] and [onUnlisten] run on the main thread, in arrival order, when
  * [runsOnMain] is true. Otherwise [onCall] runs on this plugin's own threads: each background
  * plugin has threads of its own, at most [concurrency] at once, so one that blocks in [onCall]
@@ -76,6 +76,21 @@ interface Plugin {
      * as soon as every plugin is attached.
      */
     fun onAttach(host: PluginHost) {}
+
+    /**
+     * After the host closed and before [onDetach]: [call] waited for a thread and never runs. The
+     * bridge hands over each such call of the plugin once, in the order they came, so at most as
+     * many as its queue holds. By default it is dropped, and so is what the app asked for.
+     *
+     * A plugin that has to do something all the same, as one that takes text off the screen, notes
+     * it here and does it in [onDetach]. It returns at once: this runs on the main thread. The app
+     * has its answer ("host gone"), so a reply answers nothing. The payload is zero-filled as this
+     * returns, whether or not it threw and whatever [sensitive] says; a throw is ignored. A call
+     * that Rust cancelled while it waited is not handed over.
+     *
+     * Its Rust twin is `PlatformHalf::unrun` (`framebind_core::plugin::PlatformHalf`).
+     */
+    fun onUnrun(call: PluginCall) {}
 
     /**
      * Last hook, as the activity is destroyed. Calls still pending are answered "host gone" by

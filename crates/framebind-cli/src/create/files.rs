@@ -338,11 +338,13 @@ pub(super) const FILES: &[TemplateFile] = &[
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/HostView.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/KeyInputView.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/KeyPresses.swift"),
+    shell!(Needs::Ios, "Sources/FramebindHost/iOS/MetalView.swift"),
     shell!(
         Needs::Ios,
         "Sources/FramebindHost/iOS/PlatformActions.swift"
     ),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/PointerInput.swift"),
+    shell!(Needs::Ios, "Sources/FramebindHost/iOS/PrivacyCover.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/RequestDrain.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/ScrollInput.swift"),
     shell!(Needs::Ios, "Sources/FramebindHost/iOS/TextPositions.swift"),

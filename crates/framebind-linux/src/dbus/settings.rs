@@ -8,6 +8,7 @@
 //! the text scale to the range the app supports, and refuses a value of the wrong type or one
 //! wrapped in more variants than the portal sends.
 
+use framebind_core::ButtonLayout;
 use framebind_host::driver::{Driver, ShellInput};
 use framebind_host::surface::SurfaceWindow;
 
@@ -18,6 +19,9 @@ pub(crate) const GNOME_INTERFACE: &str = "org.gnome.desktop.interface";
 /// GNOME's accessibility settings, passed through the same way: `high-contrast`, which a portal
 /// without `contrast` still has.
 pub(crate) const GNOME_A11Y_INTERFACE: &str = "org.gnome.desktop.a11y.interface";
+/// GNOME's window manager settings, passed through the same way: `button-layout`, the buttons of
+/// the window's own frame.
+pub(crate) const GNOME_WM_PREFERENCES: &str = "org.gnome.desktop.wm.preferences";
 /// The power profile portal's interface, read as a property; it says whether
 /// `power-profiles-daemon` runs its power-saver profile.
 pub(crate) const POWER_PROFILE_MONITOR: &str = "org.freedesktop.portal.PowerProfileMonitor";
@@ -27,7 +31,7 @@ pub(crate) const POWER_SAVER_ENABLED: &str = "power-saver-enabled";
 /// The settings portal's keys the host reads at start and follows, as (namespace, key), in the
 /// order a read hands them on: GNOME's `high-contrast` before `contrast`, so the portal's own key
 /// wins where both are.
-pub(crate) const PORTAL_KEYS: [(&str, &str); 7] = [
+pub(crate) const PORTAL_KEYS: [(&str, &str); 8] = [
     (GNOME_A11Y_INTERFACE, "high-contrast"),
     (APPEARANCE, "color-scheme"),
     (APPEARANCE, "contrast"),
@@ -35,6 +39,7 @@ pub(crate) const PORTAL_KEYS: [(&str, &str); 7] = [
     (APPEARANCE, "accent-color"),
     (GNOME_INTERFACE, "text-scaling-factor"),
     (GNOME_INTERFACE, "enable-animations"),
+    (GNOME_WM_PREFERENCES, "button-layout"),
 ];
 
 /// The namespaces of [`PORTAL_KEYS`], read with one `ReadAll`.
@@ -42,7 +47,12 @@ pub(crate) const PORTAL_KEYS: [(&str, &str); 7] = [
     not(target_os = "linux"),
     expect(dead_code, reason = "read by the Linux bus code")
 )]
-pub(crate) const PORTAL_NAMESPACES: [&str; 3] = [APPEARANCE, GNOME_INTERFACE, GNOME_A11Y_INTERFACE];
+pub(crate) const PORTAL_NAMESPACES: [&str; 4] = [
+    APPEARANCE,
+    GNOME_INTERFACE,
+    GNOME_A11Y_INTERFACE,
+    GNOME_WM_PREFERENCES,
+];
 
 /// The most variant layers around a value: `SettingChanged` and `ReadAll` put a value inside one,
 /// the deprecated `Read` inside two (the portal's documentation), and the bus code unwraps one.
@@ -53,6 +63,11 @@ pub(crate) const MAX_VARIANT_LAYERS: usize = 2;
 pub(crate) const MIN_TEXT_SCALE: f32 = 0.5;
 /// The largest text scale the host passes on, as [`MIN_TEXT_SCALE`].
 pub(crate) const MAX_TEXT_SCALE: f32 = 3.0;
+
+/// The longest `button-layout` text the host reads, in bytes: GNOME's longest sensible value
+/// (`appmenu:minimize,maximize,close` and the like) is far shorter, and a longer one is refused
+/// before it is copied or parsed.
+pub(crate) const MAX_BUTTON_LAYOUT_BYTES: usize = 256;
 
 /// The portal's number for "prefer dark", "higher contrast" and "reduced motion".
 const PREFERRED: u32 = 1;
@@ -66,6 +81,9 @@ pub(crate) enum PortalValue {
     F64(f64),
     /// A structure of three doubles, `(ddd)`.
     Rgb(f64, f64, f64),
+    /// A string of at most [`MAX_BUTTON_LAYOUT_BYTES`] bytes (the bus code makes a longer one
+    /// [`PortalValue::Other`]).
+    Str(String),
     /// A value inside a variant.
     Variant(Box<PortalValue>),
     /// Any other type.
@@ -83,6 +101,8 @@ pub(crate) enum Change {
     TextScale(f32),
     Animations(bool),
     PowerSaver(bool),
+    /// The window frame's buttons, parsed from GNOME's `button-layout`.
+    Buttons(ButtonLayout),
 }
 
 /// What [`decode`] made of a value.
@@ -108,6 +128,7 @@ pub(crate) fn decode(namespace: &str, key: &str, value: &PortalValue) -> Decoded
         (APPEARANCE, "accent-color") => accent(value).map(Change::Accent),
         (GNOME_INTERFACE, "text-scaling-factor") => text_scale(value).map(Change::TextScale),
         (GNOME_INTERFACE, "enable-animations") => flag(value).map(Change::Animations),
+        (GNOME_WM_PREFERENCES, "button-layout") => buttons(value).map(Change::Buttons),
         (POWER_PROFILE_MONITOR, POWER_SAVER_ENABLED) => flag(value).map(Change::PowerSaver),
         _ => return Decoded::Unknown,
     };
@@ -167,6 +188,18 @@ fn text_scale(value: &PortalValue) -> Option<f32> {
     }
 }
 
+/// A button layout from a string of at most [`MAX_BUTTON_LAYOUT_BYTES`] bytes, through core's
+/// bounded parser, which counts an unknown name for nothing; a longer string or another type is
+/// refused.
+fn buttons(value: &PortalValue) -> Option<ButtonLayout> {
+    match value {
+        PortalValue::Str(text) if text.len() <= MAX_BUTTON_LAYOUT_BYTES => {
+            Some(ButtonLayout::parse(text))
+        }
+        _ => None,
+    }
+}
+
 /// An accent of three doubles; one outside 0..=1 is unset, as the portal's documentation says.
 fn accent(value: &PortalValue) -> Option<Option<[f32; 3]>> {
     let PortalValue::Rgb(red, green, blue) = value else {
@@ -178,7 +211,8 @@ fn accent(value: &PortalValue) -> Option<Option<[f32; 3]>> {
 }
 
 /// The settings the bus reported, each at its default until a value comes: light, normal
-/// contrast, no reduced motion, animations on, a text scale of 1, no power saver.
+/// contrast, no reduced motion, animations on, a text scale of 1, no power saver, and GNOME's
+/// default button layout, close only.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SystemSettings {
     dark: bool,
@@ -190,6 +224,8 @@ pub(crate) struct SystemSettings {
     /// Read and kept: `Env::system_accent` takes a light and a dark colour, and the portal gives
     /// one.
     accent: Option<[f32; 3]>,
+    /// The window frame's buttons, which the shell sets into its `WindowFrame`.
+    buttons: ButtonLayout,
 }
 
 impl Default for SystemSettings {
@@ -202,6 +238,7 @@ impl Default for SystemSettings {
             text_scale: 1.0,
             power_saver: false,
             accent: None,
+            buttons: ButtonLayout::CLOSE_ONLY,
         }
     }
 }
@@ -217,12 +254,18 @@ impl SystemSettings {
             Change::TextScale(scale) => self.text_scale = scale,
             Change::Animations(on) => self.animations = on,
             Change::PowerSaver(on) => self.power_saver = on,
+            Change::Buttons(buttons) => self.buttons = buttons,
         }
     }
 
     /// Whether motion is reduced: the portal's `reduced-motion`, or GNOME's animations off.
     pub(crate) fn reduce_motion(&self) -> bool {
         self.reduced_motion || !self.animations
+    }
+
+    /// The window frame's buttons: the desktop's `button-layout`, or close only.
+    pub(crate) fn buttons(&self) -> ButtonLayout {
+        self.buttons
     }
 
     /// The accent read from the portal, kept for `Env::system_accent`.

@@ -10,7 +10,7 @@ use std::ops::RangeInclusive;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::ptr::NonNull;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use framebind_core::{
     Cursor, Density, FlingConfig, FlingCurve, ImeText, Key, PlatformRequest, PointerButton,
@@ -34,14 +34,15 @@ use crate::accessibility::{AppleAccessibility, ElementPort, Hook, PlatformPort};
 use crate::assets::AppleAssets;
 use crate::back::{BackSwipe, SwipeArgs, SwipePhase, codes_of, finite_in_dp, is_swipe_begin};
 use crate::codes::{
-    BACK_INVOKED, CURSOR_DEFAULT, CURSOR_NOT_ALLOWED, CURSOR_POINTER, CURSOR_RESIZE_HORIZONTAL,
-    CURSOR_RESIZE_VERTICAL, CURSOR_TEXT, DENSITY_COMPACT, DENSITY_TOUCH, DEVICE_IPHONE,
-    DEVICE_OTHER, DISPLAY_INCREASE_CONTRAST, DISPLAY_POWER_SAVING, DISPLAY_REDUCE_TRANSPARENCY,
-    EDGE_NONE, KEY_FRAME, KEY_HANDLED, SCROLL_CANCEL,
+    BACK_INVOKED, COVER_UP, CURSOR_DEFAULT, CURSOR_NOT_ALLOWED, CURSOR_POINTER,
+    CURSOR_RESIZE_HORIZONTAL, CURSOR_RESIZE_VERTICAL, CURSOR_TEXT, DENSITY_COMPACT, DENSITY_TOUCH,
+    DEVICE_IPHONE, DEVICE_OTHER, DISPLAY_INCREASE_CONTRAST, DISPLAY_POWER_SAVING,
+    DISPLAY_REDUCE_TRANSPARENCY, EDGE_NONE, KEY_FRAME, KEY_HANDLED, SCROLL_CANCEL,
 };
 #[cfg(any(test, feature = "lab"))]
 use crate::codes::{LAB_FRAME, LAB_OFF, LAB_REST, SCROLL_BEGIN, SCROLL_END, SCROLL_UPDATE};
 use crate::content_type::content_type;
+use crate::cover::{CoverEvent, PrivacyCover, RendererState};
 use crate::ffi::{AccessibilityHookFn, WakeFn};
 use crate::fonts::Collected;
 use crate::image_decoder::AppleDecoder;
@@ -88,10 +89,6 @@ fn density_of(code: i32) -> Option<(Density, &'static str)> {
 /// or a frame, is a second. UIKit ends an app whose delegate does not return within seconds.
 pub(crate) const MAX_BACKGROUND_PURGE_WAIT_MS: u32 = 1_000;
 
-/// The log line of a purge that did not end within [`MAX_BACKGROUND_PURGE_WAIT_MS`]. It goes on; what
-/// the system no longer lets it clear stays held until the app can use the GPU again.
-const BACKGROUND_PURGE_LATE_LINE: &str = "background_purge=late";
-
 /// The address of the `CAMetalLayer` the renderer draws into. It does not retain the layer: the
 /// backend does, for its own life, and the slot drops this only after the backend is gone.
 struct LayerWindow(NonNull<c_void>);
@@ -110,6 +107,10 @@ pub(crate) struct AppleHost {
     core: HostCore,
     surface: SurfaceSlot<LayerWindow>,
     accessibility: Accessibility,
+    /// When the shell's privacy cover is up.
+    cover: PrivacyCover,
+    /// Where the cover's clock starts.
+    pub(crate) started: Instant,
     /// The layer's width in physical px, 0 while no layer is attached: the width a swipe's
     /// fraction is taken over.
     width_px: u32,
@@ -260,6 +261,8 @@ pub(crate) fn create_with(
         core,
         surface: SurfaceSlot::default(),
         accessibility: Accessibility::new(PlatformPort::default()),
+        cover: PrivacyCover::default(),
+        started: Instant::now(),
         width_px: 0,
         swipe: BackSwipe::default(),
         trackpad_back: false,
@@ -287,7 +290,8 @@ impl AppleHost {
     }
 
     /// Draws into `layer` from now on, at `w_px` by `h_px`; the old layer, if any, is let go
-    /// first. False for a size out of range or when Metal does not start (logged); the first
+    /// first. False for a size out of range, between [`AppleHost::enter_background`] and the return,
+    /// when the system refuses GPU work, or when Metal does not start (logged); the first
     /// layer stays attached and drawing when the size is refused, and is let go when Metal does
     /// not start for the new one (`SurfaceSlot::create` releases it first).
     ///
@@ -302,6 +306,10 @@ impl AppleHost {
         let Some(size) = checked_size(w_px, h_px) else {
             return false;
         };
+        if self.surface.is_away() {
+            return false;
+        }
+        self.cover.attaching();
         let (info, errors) = (&self.info, &self.errors);
         let made = self.surface.create(
             &mut self.core,
@@ -458,31 +466,80 @@ impl AppleHost {
     }
 
     /// The app is shown (`true`) or hidden (`false`). Hidden, it draws nothing and has no
-    /// deadline; `HostCore::foreground` says what each move does. On an iPhone and in Mac Catalyst the
-    /// move to the background returns only once the render thread has run its purge, or after
-    /// [`MAX_BACKGROUND_PURGE_WAIT_MS`]: the shell calls this from `sceneDidEnterBackground`, and once
-    /// that returns the system refuses the app's new GPU work, the clears among it.
+    /// deadline; `HostCore::foreground` says what each move does. The layer stays: this is the move of
+    /// a Mac Catalyst window, which may draw while hidden, and an iPhone leaves with
+    /// [`AppleHost::enter_background`]. On both the move to the background returns only once the render
+    /// thread has run its purge, or after [`MAX_BACKGROUND_PURGE_WAIT_MS`].
     pub(crate) fn foreground(&mut self, foreground: bool) {
         let bound = Duration::from_millis(u64::from(MAX_BACKGROUND_PURGE_WAIT_MS));
         self.foreground_waiting(foreground, cfg!(target_os = "ios").then_some(bound));
     }
 
-    /// [`AppleHost::foreground`], which waits for the background's purge at most `bound`, when there is
-    /// one, and logs a purge that is later.
-    pub(crate) fn foreground_waiting(&mut self, foreground: bool, bound: Option<Duration>) {
-        let moved = catch_unwind(AssertUnwindSafe(|| {
-            self.core.foreground(foreground, &mut self.accessibility);
+    /// The move to the background on an iPhone, which refuses the app's GPU work once
+    /// `sceneDidEnterBackground` has returned: the masked frame, the purge, a wait of at most
+    /// [`MAX_BACKGROUND_PURGE_WAIT_MS`] for both, and the layer let go
+    /// (`SurfaceSlot::leave_screen`). No layer is attached until [`AppleHost::foreground`] says the
+    /// app is shown. False when the privacy cover is up whatever the app chose: the masked frame was not
+    /// committed and completed, so the layer may show an earlier one, or the page showed a secret as it
+    /// left or shortly before ([`crate::cover::LINGERS`]), also one that this frame was the first to draw.
+    pub(crate) fn enter_background(&mut self) -> bool {
+        let bound = Duration::from_millis(u64::from(MAX_BACKGROUND_PURGE_WAIT_MS));
+        let before = self.cover.leaving();
+        let left = catch_unwind(AssertUnwindSafe(|| {
+            self.surface
+                .leave_screen(&mut self.core, &mut self.accessibility, bound)
         }));
-        if let Some(bound) = bound
-            && !foreground
-            && !self.core.wait_for_purges(bound)
-        {
-            (self.info)(BACKGROUND_PURGE_LATE_LINE);
+        // The layer is gone, on a panic too; this ends what went with it (a swipe, the width).
+        self.detach_layer();
+        self.cover.drew(self.core.app().shows_secret());
+        let completed = left.unwrap_or_else(|payload| resume_unwind(payload));
+        if completed {
+            self.cover.masked(before);
         }
-        // A panic of app code goes on only now: the core wiped before it raised it, and the purge
-        // it sent needs the wait all the same.
-        if let Err(panic) = moved {
-            resume_unwind(panic);
+        !self.cover.is_up(false)
+    }
+
+    /// The scene's move `event` (a `COVER_EVENT_*` code) for the privacy cover, as `COVER_*` bits; an
+    /// unknown code changes nothing. `always` is false for an app that opted out of the cover.
+    pub(crate) fn cover(&mut self, event: i32, always: bool) -> i32 {
+        let Some(event) = CoverEvent::of(event) else {
+            return if self.cover.is_up(always) {
+                COVER_UP
+            } else {
+                0
+            };
+        };
+        let committed = self.core.presented_frames();
+        let renderer = RendererState {
+            alive: committed != u64::MAX,
+            away: self.surface.is_away(),
+            secret: self.core.app().shows_secret(),
+            at: self.started.elapsed(),
+            submitted: self.core.submitted_frames(),
+            committed,
+        };
+        self.cover.on(event, always, renderer).bits()
+    }
+
+    /// [`AppleHost::foreground`], which waits for the background's purge at most `bound`, when there is
+    /// one.
+    pub(crate) fn foreground_waiting(&mut self, foreground: bool, bound: Option<Duration>) {
+        if foreground {
+            self.cover.returned();
+            self.surface
+                .return_to_screen(&mut self.core, &mut self.accessibility);
+        } else {
+            let left = catch_unwind(AssertUnwindSafe(|| {
+                self.core.foreground(false, &mut self.accessibility);
+            }));
+            if let Some(bound) = bound {
+                self.core.wait_for_purges(bound);
+            }
+            // A panic of app code goes on only now: the core wiped before it raised it, and the purge
+            // it sent needs the wait all the same.
+            if let Err(panic) = left {
+                resume_unwind(panic);
+            }
         }
         #[cfg(any(test, feature = "lab"))]
         self.rest_lab();
@@ -1168,6 +1225,7 @@ impl AppleHost {
     /// Draws into `backend` at `size` from now on, through the slot `attach_layer` uses. The
     /// window is no layer: it holds an address that nothing reads.
     pub(crate) fn attach_backend(&mut self, size: Size, backend: Box<dyn RenderBackend>) {
+        self.cover.attaching();
         let made = self.surface.create(
             &mut self.core,
             LayerWindow(NonNull::dangling()),

@@ -75,7 +75,7 @@ extension HostView {
     private func send(_ touch: UITouch, phase: Int32, id: Int32, first: Bool) {
         let nanoseconds = Self.nanoseconds(ofSeconds: touch.timestamp) ?? 0
         let point = touch.location(in: self)
-        let scale = layer.contentsScale
+        let scale = pixelsPerPoint
         onTouch?(
             TouchSample(
                 phase: phase, id: id, kind: Self.kind(of: touch),

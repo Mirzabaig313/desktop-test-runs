@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use framebind_render::backend::{
-    Backend, FramePacket, FrameStats, PictureUpload, Purge, RenderBackend, RenderError, SlotSet,
-    TextureUpload, Warning,
+    Backend, BackendDeadline, FramePacket, FrameStats, PictureUpload, Purge, RenderBackend,
+    RenderError, SlotSet, TextureUpload, Warning,
 };
 use framebind_render::color::Rgba;
 use framebind_render::geometry::{Rect, Size};
@@ -90,6 +90,8 @@ pub struct Probe {
     pub calls: Arc<Mutex<Vec<Call>>>,
     /// Signalled once for each call recorded in `calls`.
     pub called: Receiver<()>,
+    /// The time the backend was told to have ended by. The fake waits for nothing it could cut.
+    pub deadline: Arc<BackendDeadline>,
 }
 
 /// Records every call; can block in its first `draw` and return scripted
@@ -147,6 +149,7 @@ pub struct FakeBackend {
     pub fail_pictures: SlotSet,
     /// The slots refused since the last frame's statistics.
     failed_pictures: SlotSet,
+    deadline: Arc<BackendDeadline>,
 }
 
 impl FakeBackend {
@@ -160,6 +163,7 @@ impl FakeBackend {
         let was_dropped = Arc::new(AtomicBool::new(false));
         let calls = Arc::new(Mutex::new(Vec::new()));
         let (called_tx, called) = channel();
+        let deadline = Arc::<BackendDeadline>::default();
         let fake = FakeBackend {
             drawn: drawn_tx,
             dropped: dropped_tx,
@@ -193,6 +197,7 @@ impl FakeBackend {
             grey_regions: Vec::new(),
             fail_pictures: SlotSet::new(),
             failed_pictures: SlotSet::new(),
+            deadline: Arc::clone(&deadline),
         };
         let probe = Probe {
             drawn,
@@ -204,6 +209,7 @@ impl FakeBackend {
             redrawn,
             calls,
             called,
+            deadline,
         };
         (fake, probe)
     }
@@ -434,6 +440,10 @@ impl RenderBackend for FakeBackend {
 
     fn presented_frames(&self) -> u64 {
         self.presented
+    }
+
+    fn deadline(&self) -> Option<Arc<BackendDeadline>> {
+        Some(Arc::clone(&self.deadline))
     }
 
     fn frame_report(&self) -> Option<FrameReport> {

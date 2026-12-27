@@ -2,6 +2,7 @@
 //! API-neutral: the Vulkan implementation lives in `vulkan`.
 
 use std::fmt;
+use std::sync::Arc;
 
 use zeroize::Zeroize;
 
@@ -9,6 +10,15 @@ use crate::color::Rgba;
 use crate::geometry::Size;
 use crate::report::FrameReport;
 use crate::scene::Scene;
+
+mod deadline;
+
+pub use deadline::BackendDeadline;
+
+/// The number of the frame, counted from a frame whose GPU work the system refuses, by whose draw a
+/// backend has found that out and answers [`RenderError::SurfaceLost`]: it looks at a frame's result
+/// only when it needs that frame's slot again.
+pub const FAILED_FRAME_FOUND_BY: u32 = crate::frame::FRAMES_IN_FLIGHT + 1;
 
 /// The two glyph atlas textures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -666,6 +676,13 @@ pub trait RenderBackend: Backend + Send {
     /// How many frames the backend has presented, draws and redraws alike. A skipped or failed
     /// frame does not count.
     fn presented_frames(&self) -> u64;
+
+    /// The time this backend's waits end by, for the UI thread to set while a frame or a purge runs;
+    /// `None` (the default) for a backend that does not cut its waits. Called once, before the backend
+    /// moves to the render thread.
+    fn deadline(&self) -> Option<Arc<BackendDeadline>> {
+        None
+    }
 
     /// The backend's part of the report (the latest numbers it has, see [`FrameReport`]), or
     /// `None` when the app did not ask for one (the default). Called after every draw that

@@ -17,7 +17,7 @@ use crate::connection::Bus;
 
 /// The private bus of this crate's integration tests.
 #[path = "../../tests/fixture/mod.rs"]
-pub(super) mod fixture;
+pub(crate) mod fixture;
 
 use fixture::{Peer, PortalService, TestBus, bounded, lock};
 
@@ -88,7 +88,7 @@ impl Portal {
     }
 }
 
-type Keys<'a> = std::collections::HashMap<String, zbus::zvariant::Value<'a>>;
+type Keys<'a> = std::collections::HashMap<String, zbus::Variant<'a>>;
 
 fn show(notices: &Notices<4>, slot: usize) -> ShowAnswer<4> {
     notices.show(slot, &Notice::new(plain("T"), Priority::Normal))

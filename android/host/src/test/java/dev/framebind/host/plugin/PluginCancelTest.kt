@@ -117,10 +117,16 @@ class PluginCancelTest {
             }
         }
         // onCall keeps the call and returns without answering it.
-        p.onCallDo = { keptByPlugin.set(it) }
+        val isKept = CountDownLatch(1)
+        p.onCallDo = {
+            keptByPlugin.set(it)
+            isKept.countDown()
+        }
         start(p)
         native.messages += call(1, "framebind.kept", 0, ByteArray(0))
         val kept = p.calls.poll(5, TimeUnit.SECONDS)!!
+        // `calls` gets the call before onCallDo runs.
+        assertTrue(isKept.await(5, TimeUnit.SECONDS))
         assertFalse(kept.isCancelled)
         native.messages += cancel(1, "framebind.kept")
         assertEquals(true, seenInOnCancel.poll(5, TimeUnit.SECONDS))

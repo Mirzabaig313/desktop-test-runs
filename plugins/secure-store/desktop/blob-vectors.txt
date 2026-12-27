@@ -1,0 +1,60 @@
+# The file of a secret on Windows, version 1, kind 01 (the layout is in src/blob/mod.rs and
+# src/blob/basic.rs). Read by the crate's tests and by fuzz/seed-secure-store-blobs.sh. Hex is lower
+# case, two digits a byte; `-` is a file of no bytes.
+#
+# The app's id is `com.example.app`, the secret's name `token`, and the secret the 16 bytes 00 to 0f.
+
+# fixed
+# What Windows' encryption is given: the additional entropy, the bytes of the digest, their SHA-256,
+# and what is encrypted. FILES OF APPS IN USE HAVE THIS FORM: no byte here ever changes. What Windows
+# makes of it is different at each call.
+entropy => 6672616d6562696e642e7365637572655f73746f72650001010f00636f6d2e6578616d706c652e6170700500746f6b656e
+digest-input => 6672616d6562696e642e7365637572655f73746f72652e6469676573740001010f00636f6d2e6578616d706c652e6170700500746f6b656e10000000000102030405060708090a0b0c0d0e0f
+digest => c0a85e32ca46c65ac443e60bdd0b05f986c4e621c2144cef00db9e7ca7fd9d6d
+plain => c0a85e32ca46c65ac443e60bdd0b05f986c4e621c2144cef00db9e7ca7fd9d6d0500746f6b656e10000000000102030405060708090a0b0c0d0e0f
+
+# files
+# Whole files, sealed by the stand-in for Windows' encryption in src/blob/stand_in.rs, which has a
+# digest of its own. A file that is read: name => hex. One that is refused: name => hex => the error.
+sixteen-bytes => 01013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0
+one-byte => 0101300000004268dd723c1b5e4a5815485b56ce69595c3b7a45311c1755745ec6592c31351917fffefefaff8b90949a91feffffffff
+
+no-bytes => - => Corrupt
+zeros => 0000000000000000 => Corrupt
+version-zero => 00013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+version-zero-kind-two => 00023f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+kind-zero => 01003f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+version-alone => 01 => Corrupt
+kind-alone => 0101 => Corrupt
+half-a-length => 01010100 => Corrupt
+no-body => 010100000000 => Corrupt
+one-byte-short => 01013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1 => Corrupt
+one-byte-more => 01013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f000 => Corrupt
+length-too-long => 0101400000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+length-too-short => 01013e0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+length-largest => 0101ffffffff4268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+last-bit-turned => 01013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f1 => Corrupt
+first-bit-of-the-digest-turned => 01013f0000004268dd72fc33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+of-another-name => 01013f000000592d99727c33ba93b8239abda090dcbd5c3b7a45311c174e6f5dc6453d31351917fefffefaff908b979a8deffffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+of-another-app => 01013f0000002195beda7c33ba93b8239abda090dcbd5c3b7a45301c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+another-name-inside => 01013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c174e6f5dc6453d31351917fefffefaff908b979a8deffffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+another-name-under-our-digest => 01013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff908b979a8deffffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+inside-one-byte-more => 0101400000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0ff => Corrupt
+inside-one-byte-short => 01013e0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1 => Corrupt
+inside-nothing => 0101040000004268dd72 => Corrupt
+inside-the-digest-alone => 0101240000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffe => Corrupt
+secret-length-too-long => 01013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91eefffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+secret-length-too-short => 01013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91f0fffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+secret-length-largest => 01013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a9100000000fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+name-length-largest => 01013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffe00008b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+name-length-zero => 01013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffeffff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => Corrupt
+no-secret => 01012f0000004268dd723c1b5e4a5815485b56ce69595c3b7a45311c1755745ec6592d3135198bfffefefaff8b90949a91ffffffff => Corrupt
+
+version-two-alone => 02 => UnknownVersion
+version-two => 02013f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => UnknownVersion
+version-two-kind-zero => 0200 => UnknownVersion
+version-255 => ffffff => UnknownVersion
+kind-two-alone => 0102 => UnknownVersion
+kind-two => 01023f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => UnknownVersion
+kind-three => 01033f0000004268dd727c33ba93b8239abda090dcbd5c3b7a45311c1755745ec6593d31351917fefffefaff8b90949a91effffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0 => UnknownVersion
+kind-255 => 01ff00 => UnknownVersion

@@ -478,8 +478,9 @@ object RustBridge {
     /**
      * Pump thread (one thread only). Blocks until Rust sends a message, in the plugin message
      * codec, and returns it: a call, a cancel, a listen, an unlisten, or the one-byte wake,
-     * kind 4, which needs no handling: the delivery posted after it runs the values. Null once
-     * the queue is closed ([nativePluginClose], or the host destroyed), and from then on. A
+     * kind 4, which needs no handling: the delivery posted after it runs the values. Once the
+     * queue is closed ([nativePluginClose]) it blocks no more: it returns each call that still
+     * waited, then null, and null from then on; null at once once the host is destroyed. A
      * sensitive call's bytes are in the returned array only: zero-fill it after handing it on.
      *
      * Every time this returns, the pump posts one [nativePluginDeliver] to the main thread:
@@ -537,8 +538,9 @@ object RustBridge {
     @JvmStatic external fun nativePluginDeliver(host: Long): Boolean
 
     /**
-     * Main thread. Wakes the pump ([nativePluginWait] returns null), drops what is queued, and
-     * fails pending calls with "host gone"; later replies and events are dropped. The plugin
+     * Main thread. Closes the queue and waits for nothing: the pump takes each call that still
+     * waits ([nativePluginWait]) and then gets null, pending calls fail with "host gone", and
+     * later replies and events are dropped. What no pump takes, [nativeDestroy] drops. The plugin
      * bridge calls it (plugins never touch [RustBridge]) before shutting its gate.
      */
     @JvmStatic external fun nativePluginClose(bridge: Long)

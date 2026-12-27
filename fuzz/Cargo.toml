@@ -20,6 +20,8 @@ framebind-plugin-https = { path = "../plugins/https/rust" }
 framebind-plugin-file-picker = { path = "../plugins/file-picker/rust" }
 framebind-plugin-live-update = { path = "../plugins/live-update/rust" }
 framebind-plugin-notifications = { path = "../plugins/notifications/rust" }
+framebind-plugin-secure-store = { path = "../plugins/secure-store/rust" }
+framebind-plugin-secure-store-desktop = { path = "../plugins/secure-store/desktop" }
 framebind-settings = { path = "../crates/framebind-settings" }
 framebind-text = { path = "../crates/framebind-text" }
 
@@ -152,6 +154,27 @@ bench = false
 [[bin]]
 name = "notifications_show"
 path = "fuzz_targets/notifications_show.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secure_store_reply"
+path = "fuzz_targets/secure_store_reply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secure_store_request"
+path = "fuzz_targets/secure_store_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secure_store_blob"
+path = "fuzz_targets/secure_store_blob.rs"
 test = false
 doc = false
 bench = false

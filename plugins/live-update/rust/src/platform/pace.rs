@@ -5,6 +5,9 @@
 //!
 //! It is started when there is work and none runs, and leaves when there is none. It leaves, and
 //! new work looks for it, under the same lock, so no work is stranded and there is one at most.
+//!
+//! When the half closes while the thread is in a removal, which can hang, the thread
+//! `framebind-live-close` makes the close's removal beside it, and ends.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -21,6 +24,7 @@ use crate::MIN_UPDATE_INTERVAL_MS;
 use crate::limits::FIRST_END_RETRY_MS;
 
 const PACE_THREAD: &str = "framebind-live-pace";
+const CLOSE_THREAD: &str = "framebind-live-close";
 
 pub(super) struct Pace {
     /// The shows that wait for their interval: at most one of each slot.
@@ -31,6 +35,8 @@ pub(super) struct Pace {
     pub(super) is_removal_due: bool,
     /// The thread uses the surface.
     pub(super) is_removing: bool,
+    /// The close thread uses it, or is about to.
+    pub(super) is_close_removing: bool,
     /// When a removal that failed is made again.
     pub(super) retry_at: Option<Duration>,
     /// The wait after the next failure.
@@ -44,9 +50,17 @@ impl Default for Pace {
             has_thread: false,
             is_removal_due: false,
             is_removing: false,
+            is_close_removing: false,
             retry_at: None,
             retry_wait_ms: FIRST_END_RETRY_MS,
         }
+    }
+}
+
+impl Pace {
+    /// Whether a removal is made or waits for a thread.
+    pub(super) fn is_busy(&self) -> bool {
+        self.is_removing || self.is_close_removing || self.is_removal_due
     }
 }
 
@@ -124,6 +138,35 @@ impl<S: LiveSurface> Shared<S> {
         }
     }
 
+    /// Has a thread of its own make the close's removal. When the OS refuses it, the pace thread makes
+    /// it once it is back.
+    pub(super) fn start_close_thread(self: &Arc<Self>) {
+        let shared = Arc::clone(self);
+        let body = move || {
+            let removing = CloseRemoval(&shared);
+            // It was the last try.
+            let _still_owed = shared.settle_removals();
+            drop(removing);
+            // The last share of the surface can be this one, and its drop is the surface's code.
+            drop(shared);
+        };
+        #[cfg(test)]
+        if self.lock().seams.refuses_thread {
+            drop(CloseRemoval(self));
+            return;
+        }
+        let started = thread::Builder::new()
+            .name(CLOSE_THREAD.to_owned())
+            .spawn(move || {
+                if let Err(panic) = catch_unwind(AssertUnwindSafe(body)) {
+                    drop_panic_payload(panic);
+                }
+            });
+        if started.is_err() {
+            drop(CloseRemoval(self));
+        }
+    }
+
     fn give_up_pace_thread(&self) {
         let pace = std::mem::take(&mut self.lock().pace);
         self.changed.notify_all();
@@ -196,6 +239,18 @@ struct Removing<'a, S: LiveSurface>(&'a Shared<S>);
 impl<S: LiveSurface> Drop for Removing<'_, S> {
     fn drop(&mut self) {
         self.0.lock().pace.is_removing = false;
+        #[cfg(test)]
+        self.0.seen.notify_all();
+        self.0.changed.notify_all();
+    }
+}
+
+/// The close thread's use of the surface, given back when it drops, by a panic of the surface's too.
+struct CloseRemoval<'a, S: LiveSurface>(&'a Shared<S>);
+
+impl<S: LiveSurface> Drop for CloseRemoval<'_, S> {
+    fn drop(&mut self) {
+        self.0.lock().pace.is_close_removing = false;
         #[cfg(test)]
         self.0.seen.notify_all();
         self.0.changed.notify_all();

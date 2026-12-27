@@ -22,9 +22,9 @@ pub const MAX_CHANNELS: usize = 8;
 pub const MAX_CHANNEL_ID_BYTES: usize = 32;
 
 /// How long after a post the platform half answers a show, in ms, and so the shortest time between
-/// two shows of an app. With four live updates of the Live Updates plugin at one a second, its
-/// shows stay under 5 posts a second, which is Android's limit. A scheduled notification is posted
-/// by the system at its own time and is not counted here.
+/// two shows of an app. Android's limit, 5 posts a second, is the app's for everything it posts:
+/// the Android half spaces its shows, its scheduled notifications and the Live Updates plugin's
+/// together, so beside those a show can wait up to 1.5 s before its post.
 pub const MIN_SHOW_INTERVAL_MS: u32 = 1_250;
 
 /// The most shows that wait for the one on its way. One more answers

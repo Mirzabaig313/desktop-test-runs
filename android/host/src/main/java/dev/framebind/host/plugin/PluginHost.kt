@@ -24,8 +24,12 @@ interface PluginHost {
      * over [Plugin.maxMessage]. Rust copies [payload]; the bridge never keeps it, and
      * zero-fills it before this returns, for every plugin and whether it was sent or dropped:
      * pass a copy if you still need the bytes.
+     *
+     * True when Rust had a listener and took the event, false when it was dropped: a plugin that
+     * must lose none keeps it then, for the next [Plugin.onListen]. The one listener can still
+     * leave before the app's next delivery, and the event goes with it.
      */
-    fun emit(event: Int, payload: ByteArray)
+    fun emit(event: Int, payload: ByteArray): Boolean
 
     /**
      * Any thread. Asks for runtime [permission] (granted at once when it already is); [result]

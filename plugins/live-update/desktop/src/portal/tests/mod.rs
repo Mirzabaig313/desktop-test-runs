@@ -13,12 +13,12 @@ use framebind_plugin_live_update::platform::{
     ACCESS, END, END_ALL, LiveSurface, OPEN_PROMOTION_SETTINGS, REQUEST_NOTIFICATIONS, SHOW,
 };
 use framebind_portal::Bus;
+use framebind_portal::notification::MAX_NOTIFY_CALL_MS;
+use framebind_portal::notification::testing::{Desktop, desktop, notices};
 use framebind_test::plugin::half::{CallTicket, HalfDriver};
 use zbus::Address;
 
-use super::{
-    MAX_NAME_BYTES, MAX_NOTIFY_CALL_MS, PortalSurface, REMOVAL_HOLD_MS, app_name, is_plasma,
-};
+use super::{NAME_PREFIX, PortalSurface, drop_panic_payload};
 use crate::half::LiveUpdateHalf;
 
 mod connection;
@@ -56,8 +56,14 @@ fn surface(address: &Address) -> PortalSurface {
 
 /// A surface that knows its portal to put posts beside each other, or not.
 fn stacking_surface(address: &Address, stacks_posts: bool) -> PortalSurface {
-    let bus = Bus::At(address.clone());
-    PortalSurface::on(bus, stacks_posts, "test app", REMOVAL_HOLD_MS)
+    surface_on(Desktop {
+        stacks_posts,
+        ..desktop(Bus::At(address.clone()), "test app")
+    })
+}
+
+fn surface_on(desktop: Desktop) -> PortalSurface {
+    PortalSurface::over(notices(desktop, NAME_PREFIX, drop_panic_payload))
 }
 
 fn drive(surface: PortalSurface) -> HalfDriver {
@@ -74,10 +80,11 @@ fn driver(address: &Address) -> HalfDriver {
 /// A half whose calls wait `bound_ms` for the portal.
 fn driver_within(address: &Address, bound_ms: u32) -> HalfDriver {
     // A removal is held back for a part of the bound.
-    let bus = Bus::At(address.clone());
-    let mut surface = PortalSurface::on(bus, false, "test app", bound_ms / 4);
-    surface.bound_ms = bound_ms;
-    drive(surface)
+    drive(surface_on(Desktop {
+        bound_ms,
+        hold_ms: bound_ms / 4,
+        ..desktop(Bus::At(address.clone()), "test app")
+    }))
 }
 
 /// A bus with a portal on it, and the half.
@@ -132,7 +139,7 @@ fn keys(pairs: &[(&str, &str)]) -> Notification {
 #[test]
 fn the_other_calls_say_what_linux_has() {
     let folder = TestFolder::new("answers");
-    let [address, ..] = addresses_of_no_bus(&folder);
+    let address = addresses_of_no_bus(&folder).swap_remove(0);
     let driver = driver(&address);
     // Notifications, no promotion, no version of the system's.
     let access = Ok(vec![1, 2, 0, 0, 0, 0]);
@@ -145,33 +152,9 @@ fn the_other_calls_say_what_linux_has() {
 }
 
 #[test]
-fn plasma_is_known_by_its_name() {
-    for (desktop, is_so) in [
-        ("KDE", true),
-        ("ubuntu:kde", true),
-        ("GNOME", false),
-        ("KDEish:XFCE", false),
-        ("", false),
-    ] {
-        assert_eq!(is_plasma(desktop), is_so, "{desktop}");
-    }
-}
-
-#[test]
-fn a_name_is_safe_and_the_apps_own() {
-    let long = "é".repeat(200);
-    for (app_id, program, name) in [
-        (Some("org.example.App"), "app", "org.example.App"),
-        (None, "app-1.2_x", "app-1.2_x"),
-        (None, "my app:é", "my_app__"),
-        (None, "app (deleted)", "app"),
-        (None, &long, &"_".repeat(MAX_NAME_BYTES)),
-        (None, "", ""),
-    ] {
-        assert_eq!(app_name(app_id, program), name, "{program}");
-    }
-    let own = PortalSurface::new();
-    assert!(!own.program.is_empty(), "the test's program has a name");
+fn the_start_of_a_name_never_changes() {
+    // What an earlier version of the app left on screen is found by it alone.
+    assert_eq!(NAME_PREFIX, "framebind-live-update");
 }
 
 #[test]

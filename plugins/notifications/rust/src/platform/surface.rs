@@ -119,11 +119,18 @@ pub enum Removal {
 /// which has its [`LatePost`]: a removal that the system could carry out later still, behind a
 /// newer post, would take that one away.
 pub trait NoticeSurface: Send + Sync + 'static {
-    /// What the system can do for this app now. The engine asks before every schedule, so a surface
-    /// that has to ask the system keeps the answer. What it cannot find out it says is not so.
+    /// What the system can do for this app now. A surface that has to ask the system keeps the
+    /// answer. What it cannot find out it says is not so.
     ///
     /// The engine does as this says, field by field.
     fn abilities(&self) -> SystemAbilities;
+
+    /// [`SystemAbilities::schedules_while_closed`] alone, which the engine asks before every schedule
+    /// and before a show within a second of a removal of its id. A surface whose other abilities
+    /// cost a look at the system answers it without one.
+    fn can_schedule(&self) -> bool {
+        self.abilities().schedules_while_closed
+    }
 
     /// Whether the app may post, with no dialog. `Granted` where the system has no such permission,
     /// or `Blocked` where it says that the user turned notifications off.

@@ -5,13 +5,14 @@
 # Xcode project, signs all of it ad hoc, writes the .xctestrun file, zips them, and prints the
 # `gcloud firebase test ios run` command. With --run it runs that command: one device run per
 # --device.
-# Usage: lab-iphone.sh [--run] [--zip <file>] [--only <test>]...
+# Usage: lab-iphone.sh [--run] [--zip <file>] [--only <test>]... [--timeout <minutes>m]
 #                      [--device model=<id>,version=<ios>]...
 #   --run        runs the printed command. It needs a gcloud signed in to a Firebase project; the
 #                script reads and prints neither, and masks the addresses, bucket, project and
 #                account in what gcloud prints. gcloud's own output is kept in gcloud.log in the
 #                build folder, which git ignores.
 #   --zip        uses this zip, built on another Mac, and builds nothing.
+#   --timeout    ends the run after this long (15m); Test Lab allows 45m on an iPhone.
 #   --only       runs only this test (test2Glass); may be repeated. It is written into the zip.
 #   --device     replaces the default device; may be repeated.
 # LAB_IPHONE_HOME_IS_NOBODY=1 lets a built file hold a path under the home folder, which else ends the
@@ -22,13 +23,14 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [--run] [--zip <file>] [--only <test>]..." \
+  echo "usage: $0 [--run] [--zip <file>] [--only <test>]... [--timeout <minutes>m]" \
     "[--device model=<id>,version=<ios>]..." >&2
   exit 2
 }
 
 do_run=0
 zip_given=""
+timeout=15m
 only=()
 devices=()
 device_pattern='^model=[A-Za-z0-9]+(,version=[0-9]+(\.[0-9]+)*)?$'
@@ -39,6 +41,11 @@ while [ $# -gt 0 ]; do
     --zip)
       [ $# -ge 2 ] && [ -n "$2" ] || usage
       zip_given="$2"
+      shift
+      ;;
+    --timeout)
+      [ $# -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]?m$ ]] || usage
+      timeout="$2"
       shift
       ;;
     --only)
@@ -210,7 +217,7 @@ fi
 
 cmd=(gcloud firebase test ios run --type xctest --test "$archive")
 for device in "${devices[@]}"; do cmd+=(--device "$device"); done
-cmd+=(--timeout 15m --results-dir "framebind-gallery-${LAB_IPHONE_STAMP:-$(date +%Y-%m-%d-%H%M%S)}")
+cmd+=(--timeout "$timeout" --results-dir "framebind-gallery-${LAB_IPHONE_STAMP:-$(date +%Y-%m-%d-%H%M%S)}")
 line="$(printf '%q ' "${cmd[@]}")"
 line="${line//\\,/,}"
 # Unquoted, the shell reads ~ as the home folder again, so the command still runs.

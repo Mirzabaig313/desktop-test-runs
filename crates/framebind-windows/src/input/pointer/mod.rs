@@ -9,7 +9,8 @@
 use framebind_core::{PointerButton, ScrollInput};
 use framebind_host::driver::Driver;
 use framebind_host::host::{
-    ACTION_CANCEL, ACTION_DOWN, ACTION_UP, HostCore, NoAccent, PointerSample, TOOL_TYPE_MOUSE,
+    ACTION_CANCEL, ACTION_DOWN, ACTION_UP, AccessibilitySync, HostCore, NoAccent, PointerSample,
+    TOOL_TYPE_MOUSE,
 };
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
@@ -214,7 +215,7 @@ pub(crate) trait PointerEvents {
     fn touchpad(&mut self, scroll: ScrollInput, now_ns: i64) -> Option<NextWake>;
 }
 
-impl<W: SurfaceWindow> PointerEvents for Driver<W, WindowsInput> {
+impl<W: SurfaceWindow, A: AccessibilitySync> PointerEvents for Driver<W, WindowsInput, A> {
     fn pointer(
         &mut self,
         message: PointerMessage,
@@ -270,6 +271,8 @@ fn is_report(step: PointerStep) -> bool {
 }
 
 /// Whether the window takes input: it has a size and is not closed.
-pub(super) fn takes_input<W: SurfaceWindow>(driver: &Driver<W, WindowsInput>) -> bool {
+pub(super) fn takes_input<W: SurfaceWindow, A: AccessibilitySync>(
+    driver: &Driver<W, WindowsInput, A>,
+) -> bool {
     !driver.is_closed() && driver.viewport().is_some()
 }

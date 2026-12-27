@@ -79,7 +79,7 @@ A pick holds one of the half's two `framebind-plugin` threads until the user is 
 that thread is a single-threaded COM apartment while the dialog shows, and leaves it before the file
 is read. On Linux the pick has one connection to the session bus while the dialog shows. The thread
 ends that connection before the pick is answered. Between two picks the half holds nothing. `zbus`
-starts no executor thread; `async-io`'s reactor thread is one per process, which the Linux host
+starts no thread; `async-io`'s reactor thread is one per process, which the Linux host
 starts too.
 
 ## What it cannot do

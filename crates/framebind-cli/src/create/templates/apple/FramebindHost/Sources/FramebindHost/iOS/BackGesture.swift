@@ -34,7 +34,7 @@ extension HostView {
             moveSwipe(recognizer)
         case .ended:
             moveSwipe(recognizer)
-            let speed = Float(recognizer.velocity(in: self).x * layer.contentsScale)
+            let speed = Float(recognizer.velocity(in: self).x * pixelsPerPoint)
             sendSwipe(BackSwipePhase.end, vxPixelsPerSecond: speed)
         case .cancelled, .failed:
             sendSwipe(BackSwipePhase.cancel)
@@ -48,7 +48,7 @@ extension HostView {
         let translation = recognizer.translation(in: self)
         recognizer.setTranslation(.zero, in: self)
         guard translation.x != 0 else { return }
-        sendSwipe(BackSwipePhase.move, dxPixels: Float(translation.x * layer.contentsScale))
+        sendSwipe(BackSwipePhase.move, dxPixels: Float(translation.x * pixelsPerPoint))
     }
 
     private func sendSwipe(_ phase: Int32, dxPixels: Float = 0, vxPixelsPerSecond: Float = 0) {

@@ -192,8 +192,6 @@ impl State {
         self.last_number += 1;
         let number = self.last_number;
         slot.last_used = number;
-        // Its post replaces what a second removal would be for.
-        slot.second_at = None;
         slot.live = Some(Live {
             id,
             number,
@@ -253,6 +251,8 @@ impl State {
         let was_shown = live.was_shown;
         match reply.map(|reply| (reply.outcome, reply.promotion)) {
             Some((Outcome::Shown, promotion)) => {
+                // It replaced what a second removal would be for. One that was refused did not.
+                slot.second_at = None;
                 live.was_shown = true;
                 live.promotion = promotion;
                 live.stale_at = stale_at;
@@ -467,6 +467,12 @@ impl<S: LiveSurface> Shared<S> {
         })
     }
 
+    /// Notes an end that came in a call that never runs, since the host closed. Each live update ends
+    /// with the close anyway; what an earlier run left goes with it now, as at any first call.
+    pub(super) fn note_unrun_end(&self) {
+        self.lock().was_called = true;
+    }
+
     /// Runs `end`, which marks slots and takes the answers held for them, makes the removals and
     /// then sends those answers.
     ///
@@ -478,7 +484,15 @@ impl<S: LiveSurface> Shared<S> {
         self: &Arc<Self>,
         end: impl FnOnce(&mut State) -> Vec<Held>,
     ) -> Result<(), PluginError> {
-        let turn = self.take_turn()?;
+        // Noted before the turn, which a close can take away: what an earlier run left goes then too.
+        let was_called = mem::replace(&mut self.lock().was_called, true);
+        let turn = self.take_turn();
+        if turn.is_err() && !was_called {
+            // The close came first and knew of no call. After any other call it removed everything.
+            self.lock().pace.is_removal_due = true;
+            self.wake_pace_thread();
+        }
+        let turn = turn?;
         let ended = end(&mut self.lock());
         let settled = self.settle_removals();
         drop(turn);
@@ -556,11 +570,17 @@ impl<S: LiveSurface> Shared<S> {
         state.pace.retry_at = None;
         state.end_every_slot();
         state.pace.is_removal_due |= has_removal;
+        // The pace thread may never come back from the removal that it makes.
+        let needs_another = has_removal && state.pace.is_removing;
+        state.pace.is_close_removing = needs_another;
         drop(state);
         for held in held {
             held.reply.send(Err(PluginError::HostGone));
         }
         self.changed.notify_all();
+        if needs_another {
+            self.start_close_thread();
+        }
         if has_removal {
             self.wake_pace_thread();
         }
@@ -570,9 +590,7 @@ impl<S: LiveSurface> Shared<S> {
     pub(super) fn wait_for_removal(&self) {
         let mut state = self.lock();
         let end = state.clock.now() + Duration::from_millis(MAX_CLOSE_REMOVAL_MS.into());
-        while (state.is_in_call || state.pace.is_removing || state.pace.is_removal_due)
-            && state.clock.now() < end
-        {
+        while (state.is_in_call || state.pace.is_busy()) && state.clock.now() < end {
             state = self.wait_until(state, Some(end));
         }
     }
@@ -662,12 +680,16 @@ impl<S: LiveSurface> Drop for Unsettled<'_, S> {
             state.pace.retry_wait_ms = FIRST_END_RETRY_MS;
             return;
         }
+        let is_closed = state.is_closed;
         for (slot, owed) in state.slots.iter_mut().zip(self.owed) {
-            if owed.is_some() {
-                slot.owe();
+            match owed {
+                None => {}
+                // The close can have made its own removal beside this one, with a second to come.
+                Some(_) if is_closed => slot.owes_removal = true,
+                Some(_) => slot.owe(),
             }
         }
-        if state.is_closed {
+        if is_closed {
             return;
         }
         let wait_ms = state.pace.retry_wait_ms;

@@ -42,6 +42,8 @@ use super::sizing::default_client_px;
 use super::state::{WindowCalls, WindowState};
 use super::table::WindowTable;
 use super::{CHECK_TIMER_ID, ShowAs, WM_VSYNC, WindowClient, WindowEvent, colorref, show_command};
+use crate::accessibility::AccessibilityPort;
+use crate::accessibility::win32::Win32Accessibility;
 use crate::clipboard::ClipboardPort;
 use crate::clipboard::win32::Win32Clipboard;
 use crate::event_loop::TimerSetting;
@@ -180,6 +182,7 @@ impl Window {
             clipboard: Win32Clipboard::new(at.key()),
             text: TextServices::start(at.hwnd(), errors),
             manipulation: Win32Manipulation::start(at.hwnd(), errors),
+            accessibility: Win32Accessibility::new(at.key(), errors),
             watches: RefCell::new(Some(WindowWatches::new(at.key(), &**errors))),
         };
         let nudge = move || post(at, WM_VSYNC);
@@ -266,6 +269,9 @@ pub(crate) struct Win32Calls {
     text: Option<TextServices>,
     /// Ended in the close path, before the window is destroyed.
     manipulation: Win32Manipulation,
+    /// The accessibility adapter, made before the window has a state, so before any
+    /// `WM_GETOBJECT` reaches it; ended in the close path, before the window is destroyed.
+    accessibility: Win32Accessibility,
     /// The text size's and the energy saver's watches, which post to the window
     /// (`crate::settings::win32`); ended before it is destroyed.
     watches: RefCell<Option<WindowWatches>>,
@@ -422,6 +428,10 @@ impl WindowCalls for Win32Calls {
         &self.manipulation
     }
 
+    fn accessibility(&self) -> &dyn AccessibilityPort {
+        &self.accessibility
+    }
+
     fn set_title_dark(&self, dark: bool) {
         if let Some(at) = self.at.get()
             && sets_title_bar(os_build())
@@ -467,6 +477,7 @@ impl Drop for Win32Calls {
     fn drop(&mut self) {
         self.end_vsync();
         self.manipulation.end();
+        self.accessibility.end();
         self.destroy();
     }
 }

@@ -473,10 +473,10 @@ final class KeyInputView: UIView, UITextInput {
 
     // MARK: UITextInput: geometry
 
-    /// Physical pixels per point: the host view's Metal layer's scale, the one touches and frames
+    /// Physical pixels per point: the scale of the host view's Metal layer, the one touches and frames
     /// use. Nil without a host view, and for a scale that is zero or not finite.
     private var pixelScale: CGFloat? {
-        guard let scale = superview?.layer.contentsScale, scale > 0, scale.isFinite else { return nil }
+        guard let scale = (superview as? HostView)?.pixelsPerPoint, scale > 0, scale.isFinite else { return nil }
         return scale
     }
 

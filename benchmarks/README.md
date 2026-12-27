@@ -270,6 +270,8 @@ The runner must be arm64 only and pack no XCTest framework, so that it uses the 
 
 Added 2026-12-25. `scripts/lab-iphone.sh` packs the release gallery beside a UI test (`apple/Gallery/lab/GalleryLab.swift`, lab tooling, never shipped) and prints the `gcloud firebase test ios run` command; `--run` runs it, one device run for each `--device` (an iPhone 16 Pro on 18.3 by default). Build and pack on a Mac with Xcode, run the zip with `--zip` from a Mac with `gcloud`: the commands and the results are in [2026-12-25](results/apple/2026-12-25-testlab-gallery.md). `scripts/lab-iphone-test.sh` tests the script with a stub `gcloud`.
 
+`scripts/lab-cover.sh` (added 2026-12-27) packs the UI test of the iPhone's privacy cover (`apple/Gallery/lab/cover/`, never shipped) for the same route or for the Simulator: a gallery whose scene delegate writes when each scene call ran, the same gallery without the cover as the control, and a probe of Apple's own glass. The tests record pictures and judge nothing; the readers beside them do. The commands and the results: [2026-12-27](results/apple/2026-12-27-testlab-privacy-cover.md).
+
 ## Fairness, in short
 
 Both apps are written as well as their platform allows, built in release, compiled the same way, run on the same phone in the same state, driven by the same input and read through the same counters. What cannot be removed is written down (spec §5.2) and carried into every results file it touches:

@@ -9,7 +9,8 @@
     reason = "each crate that includes this file uses its own part of it"
 )]
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -18,15 +19,15 @@ use std::process::{Child, Command};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use framebind_portal::{Bus, PORTAL, connect, drive, end_connection, within};
+use framebind_portal::{Bus, Connection, PORTAL, block_on, connect, drive, end_connection, within};
 use futures_lite::{FutureExt, StreamExt};
 use zbus::fdo::{DBusProxy, RequestNameFlags};
 use zbus::message::{Message, Type};
-use zbus::{Address, Connection, MessageStream};
+use zbus::{Address, MessageStream};
 
 /// A hang guard only: every wait ends by the event it waits for.
 pub(crate) const LONG: Duration = Duration::from_secs(10);
@@ -207,7 +208,7 @@ impl TestBus {
 
 /// `work`'s value; panics when it has none in time.
 pub(crate) fn bounded<T>(work: impl Future<Output = T>) -> T {
-    zbus::block_on(within(LONG_MS, work)).expect("the test's own work on the bus ends in time")
+    block_on(within(LONG_MS, work)).expect("the test's own work on the bus ends in time")
 }
 
 /// Another program on a [`TestBus`]: a connection of the test's own.
@@ -275,7 +276,7 @@ impl Peer {
 impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(connection) = self.0.take() {
-            zbus::block_on(end_connection(connection));
+            block_on(end_connection(connection));
         }
     }
 }
@@ -303,7 +304,9 @@ impl RawPeer {
         peer.send(b"BEGIN\r\n");
         let bus = "org.freedesktop.DBus";
         let hello = Message::method_call("/org/freedesktop/DBus", "Hello")
-            .and_then(|call| call.destination(bus)?.interface(bus)?.build(&()));
+            .destination(bus)
+            .interface(bus)
+            .build(&());
         peer.send(hello.expect("a call").data());
         peer
     }
@@ -311,6 +314,30 @@ impl RawPeer {
     pub(crate) fn send(&self, bytes: &[u8]) {
         let mut socket = &self.0;
         socket.write_all(bytes).expect("the bus reads");
+    }
+
+    /// Returns once the bus took all that was sent: it answers a call sent behind it, or, when it
+    /// refused some of that, closes the connection.
+    pub(crate) fn wait_for_bus(&self) {
+        let bus = "org.freedesktop.DBus";
+        let fields = [(2, bus), (3, "GetId"), (6, bus)];
+        let mut call = raw_signal(0, "/org/freedesktop/DBus", &fields);
+        // The same bytes as a method call, with a serial of its own.
+        const METHOD_CALL: u8 = 1;
+        const SERIAL: u8 = 201;
+        call[1] = METHOD_CALL;
+        call[8] = SERIAL;
+        self.send(&call);
+        // The answer's `REPLY_SERIAL` field: its code, the signature `u`, and the serial.
+        let answer = [5, 1, b'u', 0, SERIAL, 0, 0, 0];
+        let mut taken: Vec<u8> = Vec::new();
+        let mut bytes = [0; 4_096];
+        while !taken.windows(answer.len()).any(|part| part == answer) {
+            match (&self.0).read(&mut bytes).expect("the bus answers in time") {
+                0 => return,
+                len => taken.extend(&bytes[..len]),
+            }
+        }
     }
 }
 
@@ -345,7 +372,8 @@ impl PortalService {
             let connection = bounded(connect(&bus)).expect("the bus takes the portal");
             let serve = async {
                 let mut messages = MessageStream::from(&connection);
-                let flags = RequestNameFlags::AllowReplacement | RequestNameFlags::ReplaceExisting;
+                let flags =
+                    RequestNameFlags::ALLOW_REPLACEMENT | RequestNameFlags::REPLACE_EXISTING;
                 connection
                     .request_name_with_flags(name, flags)
                     .await
@@ -358,8 +386,8 @@ impl PortalService {
                     }
                 }
             };
-            zbus::block_on(serve.or(drive(&connection)));
-            zbus::block_on(end_connection(connection));
+            block_on(serve.or(drive(&connection)));
+            block_on(end_connection(connection));
         });
         PortalService {
             connection: Some(ready.recv_timeout(LONG).expect("the portal is on the bus")),
@@ -382,7 +410,10 @@ impl Drop for PortalService {
     fn drop(&mut self) {
         if let Some(connection) = self.connection.take() {
             // Bounded, and quiet: this can run while a failed test unwinds.
-            let _ = zbus::block_on(within(LONG_MS, connection.close()));
+            let _ = block_on(within(
+                LONG_MS,
+                zbus::Connection::clone(&connection).close(),
+            ));
             let _ = self.served.recv_timeout(LONG);
         }
     }
@@ -422,27 +453,136 @@ impl SilentBus {
     }
 }
 
+/// A bus that passes on what the test gives it: a socket in front of a [`TestBus`], with every byte
+/// carried both ways. It stands for a bus that passes unknown header fields on, as `dbus-broker` does
+/// and the `dbus-daemon` of the tests does not.
+pub(crate) struct Relay {
+    _folder: TestFolder,
+    pub(crate) address: Address,
+    /// The newest connection's client.
+    client: Arc<Mutex<Option<Client>>>,
+}
+
+/// Locked while a part of a message is written.
+type Client = Arc<Mutex<UnixStream>>;
+
+impl Relay {
+    pub(crate) fn before(bus: &TestBus) -> Relay {
+        let folder = TestFolder::new("relay");
+        let path = folder.0.join(SOCKET);
+        let listener = UnixListener::bind(&path).expect("the socket binds");
+        let bus_path = bus.folder.0.join(SOCKET);
+        let newest = Arc::new(Mutex::new(None));
+        let client = Arc::clone(&newest);
+        thread::spawn(move || {
+            while let Ok((client, _)) = listener.accept() {
+                let Ok(bus) = UnixStream::connect(&bus_path) else {
+                    return;
+                };
+                *lock(&newest) = Some(Relay::carry(client, bus));
+            }
+        });
+        let address = format!("unix:path={}", path.display());
+        Relay {
+            _folder: folder,
+            address: Address::from_str(&address).expect("the address parses"),
+            client,
+        }
+    }
+
+    /// Carries what `client` and `bus` say to the other, on two threads that end with either.
+    fn carry(client: UnixStream, bus: UnixStream) -> Client {
+        let from_client = client.try_clone().expect("a second handle");
+        let to_bus = bus.try_clone().expect("a second handle");
+        thread::spawn(move || {
+            let _ = std::io::copy(&mut &from_client, &mut &to_bus);
+            let _ = to_bus.shutdown(Shutdown::Both);
+        });
+        let client = Arc::new(Mutex::new(client));
+        let to_client = Arc::clone(&client);
+        thread::spawn(move || {
+            let mut bytes = [0; 4_096];
+            while let Ok(len @ 1..) = (&bus).read(&mut bytes) {
+                if lock(&to_client).write_all(&bytes[..len]).is_err() {
+                    break;
+                }
+            }
+            let _ = lock(&to_client).shutdown(Shutdown::Both);
+        });
+        client
+    }
+
+    /// Gives `message` to the client of the newest connection. The bus is quiet then, so that it
+    /// stands between two whole messages.
+    pub(crate) fn pass_on(&self, message: &[u8]) {
+        let client = lock(&self.client).clone().expect("a client connected");
+        let written = lock(&client).write_all(message);
+        written.expect("the client's socket takes it");
+    }
+
+    /// Ends the newest connection.
+    pub(crate) fn cut(&self) {
+        if let Some(client) = lock(&self.client).take() {
+            let _ = lock(&client).shutdown(Shutdown::Both);
+        }
+    }
+}
+
+/// A header field with a code that the D-Bus specification does not have.
+pub(crate) const UNKNOWN_FIELD: u8 = 200;
+
+/// A flag that the D-Bus specification does not have.
+pub(crate) const UNKNOWN_FLAG: u8 = 0x80;
+
+/// The bytes of a signal with `flags` and the text header fields `fields`, each with its code. A
+/// path is of another type than the other texts, so it has a parameter of its own.
+pub(crate) fn raw_signal(flags: u8, path: &str, fields: &[(u8, &str)]) -> Vec<u8> {
+    const PATH_FIELD: u8 = 1;
+    let mut array = Vec::new();
+    let path = (PATH_FIELD, b'o', path);
+    let texts = fields.iter().map(|(code, text)| (*code, b's', *text));
+    for (code, kind, text) in std::iter::once(path).chain(texts) {
+        array.resize(array.len().next_multiple_of(8), 0);
+        array.extend([code, 1, kind, 0]);
+        array.extend(u32::try_from(text.len()).expect("short").to_le_bytes());
+        array.extend(text.as_bytes());
+        array.push(0);
+    }
+    const SIGNAL: u8 = 4;
+    const VERSION: u8 = 1;
+    let mut message = vec![b'l', SIGNAL, flags, VERSION];
+    let array_len = u32::try_from(array.len()).expect("short");
+    // No body, and any serial but 0.
+    for number in [0, 77, array_len] {
+        message.extend(number.to_le_bytes());
+    }
+    message.extend(array);
+    message.resize(message.len().next_multiple_of(8), 0);
+    message
+}
+
 /// Waits until the peer of `stream` closed its end.
 pub(crate) fn wait_closed(mut stream: UnixStream) {
-    use std::io::Read;
-
     stream.set_read_timeout(Some(LONG)).expect("a bound is set");
-    let mut taken = Vec::new();
+    let mut taken: Vec<u8> = Vec::new();
     stream
         .read_to_end(&mut taken)
         .expect("the peer closes in time");
 }
 
-/// Three addresses with no bus that may be used: nothing at the socket, a program to run, which
-/// would make the file `made` in `folder`, and TCP.
-pub(crate) fn addresses_of_no_bus(folder: &TestFolder) -> [Address; 3] {
+/// Addresses with no bus that may be used: nothing at the socket, TCP, and a program to run, which
+/// would make the file `made` in `folder`. `zbus` takes the last for an address only with its feature
+/// `unixexec`, which another crate can turn on; it is left out where nothing did.
+pub(crate) fn addresses_of_no_bus(folder: &TestFolder) -> Vec<Address> {
     let folder = folder.0.display();
-    [
-        format!("unix:path={folder}/missing"),
-        format!("unixexec:path=/usr/bin/touch,argv1={folder}/made"),
-        "tcp:host=127.0.0.1,port=9".to_owned(),
-    ]
-    .map(|address| Address::from_str(&address).expect("the address parses"))
+    let missing = format!("unix:path={folder}/missing");
+    let tcp = "tcp:host=127.0.0.1,port=9".to_owned();
+    let program = format!("unixexec:path=/usr/bin/touch,argv1={folder}/made");
+    [missing, tcp]
+        .map(|address| Address::from_str(&address).expect("the address parses"))
+        .into_iter()
+        .chain(Address::from_str(&program).ok())
+        .collect()
 }
 
 /// The names of this process's threads, as Linux keeps them: 15 bytes of each.
@@ -452,6 +592,31 @@ pub(crate) fn thread_names() -> Vec<String> {
         .filter_map(|task| std::fs::read_to_string(task.ok()?.path().join("comm")).ok())
         .map(|name| name.trim_end().to_owned())
         .collect()
+}
+
+/// Whether a thread of this name is one that `zbus` started, or a library under it other than
+/// `async-io`, whose reactor thread is the one that may run.
+pub(crate) fn is_thread_of_zbus(name: &str) -> bool {
+    ["zbus", "zruntime", "blocking"]
+        .iter()
+        .any(|theirs| name.starts_with(theirs))
+}
+
+/// How often the threads of this process, but the calling one, went to sleep since their start.
+pub(crate) fn sleeps_of_others() -> u64 {
+    let own = std::fs::read_link("/proc/thread-self").expect("Linux names the thread");
+    std::fs::read_dir("/proc/self/task")
+        .expect("Linux lists the threads")
+        .filter_map(Result::ok)
+        .filter(|task| Some(task.file_name().as_os_str()) != own.file_name())
+        .filter_map(|task| std::fs::read_to_string(task.path().join("status")).ok())
+        .filter_map(|status| {
+            let count = status
+                .lines()
+                .find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"))?;
+            count.trim().parse::<u64>().ok()
+        })
+        .sum()
 }
 
 /// How many sockets this process has open.

@@ -30,6 +30,8 @@ internal class FakeNative : RustPluginQueue {
     /** Holds `reply` until counted down, when set. */
     @Volatile var replyGate: CountDownLatch? = null
     @Volatile var replyEntered: CountDownLatch? = null
+    /** What `event` answers: whether Rust has a listener. */
+    @Volatile var takesEvents = true
     /** Runs as the wait returns null (the pump is about to end). */
     @Volatile var onWaitNull: (() -> Unit)? = null
     /** The next `reply` throws instead of recording, once, when set. */
@@ -37,6 +39,14 @@ internal class FakeNative : RustPluginQueue {
     /** The next `reply` throws this very instance instead of recording, once, when set. */
     @Volatile var replyThrowable: Throwable? = null
     @Volatile private var ended = false
+
+    /** A new queue for another bridge, with what the last one recorded gone. */
+    fun reopen() {
+        ended = false
+        listOf(messages, replies, events).forEach { it.clear() }
+        log.clear()
+        releases.set(0)
+    }
 
     private fun checkLive(what: String) {
         if (releases.get() > 0) log += "$what-after-release"
@@ -83,7 +93,7 @@ internal class FakeNative : RustPluginQueue {
         checkLive("event")
         events += Event(channel, event, payload.copyOf())
         log += "event"
-        return true
+        return takesEvents
     }
 
     override fun deliver(): Boolean {

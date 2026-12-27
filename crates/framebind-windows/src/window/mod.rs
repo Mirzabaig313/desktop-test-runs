@@ -84,6 +84,7 @@ use framebind_host::host::viewport::Viewport;
 use framebind_host::vsync_arm::NextWake;
 use framebind_render::color::Rgba;
 
+use crate::accessibility::AccessibilityWork;
 use crate::background::AppMove;
 use crate::clipboard::requests::{ClipAnswers, ClipRequests};
 use crate::tsf::store::TextStore;
@@ -315,6 +316,25 @@ pub(crate) trait WindowClient {
     fn take_text_work(&mut self, moved: bool) -> TextWork {
         let _ = moved;
         TextWork::default()
+    }
+
+    /// The first tree for the accessibility adapter, on UI Automation's first ask: the adapter is
+    /// active from then on (`crate::accessibility::WindowsSync::activate`). It makes no call that
+    /// can send the window a message. `None` with no app.
+    fn accessibility_activate(&mut self) -> Option<accesskit::TreeUpdate> {
+        None
+    }
+
+    /// What the app's calls left for the accessibility adapter, taken. None by default.
+    fn take_accessibility(&mut self) -> AccessibilityWork {
+        AccessibilityWork::default()
+    }
+
+    /// A screen reader's action at `now_ns`, carried out on the app; the tree it changed goes at
+    /// once. It makes no call that can send the window a message.
+    fn accessibility_action(&mut self, request: accesskit::ActionRequest, now_ns: i64) -> Answer {
+        drop((request, now_ns));
+        Answer::new(NextWake::Unchanged, WindowAsk::Nothing)
     }
 
     /// The window goes: stops the render thread, drops every backend that draws into the window,

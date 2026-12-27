@@ -3,6 +3,7 @@ package dev.framebind.host.plugin
 import android.app.Activity
 import android.content.Intent
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
@@ -107,6 +108,12 @@ internal class PluginBridge private constructor(
         /** Pump thread only: the last Listen or Unlisten passed on was a Listen. */
         var listenSent = false
 
+        /**
+         * The calls handed to [executor] and not started, in the order they came. Whoever takes one
+         * out of it runs it: the plugin's thread its onCall, or [shutdown] its onUnrun.
+         */
+        val waiting = ConcurrentLinkedQueue<PluginCall>()
+
         /** Where this plugin's calls answer: a reply over [maxMessage] is not sent. */
         val sink = ReplySink { id, status, code, message, payload ->
             pending.remove(id)
@@ -123,15 +130,16 @@ internal class PluginBridge private constructor(
 
         override val activity: Activity get() = platform.activity
 
-        override fun emit(event: Int, payload: ByteArray) {
+        override fun emit(event: Int, payload: ByteArray): Boolean {
             try {
-                if (!listening || payload.size > maxMessage || !enter()) return
+                if (!listening || payload.size > maxMessage || !enter()) return false
                 val wanted = try {
                     native.event(plugin.channel, event, payload)
                 } finally {
                     exit()
                 }
                 if (wanted) postDeliver()
+                return wanted
             } finally {
                 // Rust has its copy, or the event was dropped. Whatever [sensitive] says: no
                 // message shows a Rust half that only listens and disagrees.
@@ -246,6 +254,10 @@ internal class PluginBridge private constructor(
     /** Tests only: [plugin]'s waiting scheduled blocks ([MAX_SCHEDULED_BLOCKS]). */
     internal fun scheduledBlocks(plugin: Plugin): Int =
         entries.first { it.plugin === plugin }.blocks.waiting
+
+    /** Tests only: [plugin]'s calls that never started and are not ended. */
+    internal fun waitingCalls(plugin: Plugin): Int =
+        entries.first { it.plugin === plugin }.waiting.size
     private val byChannel = entries.associateBy { it.plugin.channel }
 
     /** Calls handed to a plugin and not answered, cancelled or abandoned yet. */
@@ -253,6 +265,9 @@ internal class PluginBridge private constructor(
 
     /** Set once, on the main thread, as [shutdown] begins. */
     private val shut = AtomicBoolean(false)
+
+    /** Set in [shutdown] before it goes through the calls that never started. */
+    @Volatile private var hasTakenWaiting = false
 
     /** The gate: [closed] and [inFlight] change only under [gate]; [idle] signals 0 in flight. */
     private val gate = ReentrantLock()
@@ -309,9 +324,10 @@ internal class PluginBridge private constructor(
     /**
      * Main thread, from the activity's destroy path before `nativeDestroy`; runs once (later
      * calls return at once). Closes the queue (Rust answers pending calls "host gone"), shuts
-     * the gate, joins the pump, lets running background calls and the control thread's hook
-     * or block end (queued hooks are skipped, scheduled blocks not yet due dropped), detaches
-     * the plugins in reverse order, then releases the handle.
+     * the gate, joins the pump, which first takes the calls Rust still had queued, lets running
+     * background calls and the control thread's hook or block end (queued hooks are skipped,
+     * scheduled blocks not yet due dropped), hands each call that never started to its plugin's
+     * [Plugin.onUnrun], detaches the plugins in reverse order, then releases the handle.
      *
      * The waits share one budget ([joinTimeoutMs], 2 s), so the main thread is held at most
      * that long whatever the plugins do. What has not ended by then is left behind: a plugin
@@ -349,12 +365,15 @@ internal class PluginBridge private constructor(
         }
         val pumpEnded = !pump.isAlive
         // A background onCall still running ends before its plugin is detached, within the
-        // budget. Calls queued behind it see `shut` and only wipe their payload; hooks and
-        // blocks queued on the control thread see it too and do nothing.
+        // budget. Calls queued behind it see `shut` and stay in `waiting`; hooks and blocks
+        // queued on the control thread see it too and do nothing.
         executors.shutdownAll()
         executors.awaitAll(deadline, nanoTime)
         // Blocks not due were dropped by shutdownAll without running: their slots go back.
         for (entry in entries) entry.blocks.releaseAll()
+        // Before the first detach: a slow one keeps no plugin from what its app asked for last.
+        hasTakenWaiting = true
+        for (entry in entries) handOverUnrun(entry, ::step)
         for (entry in entries.asReversed()) {
             entry.listening = false
             step { entry.plugin.onDetach() }
@@ -371,6 +390,15 @@ internal class PluginBridge private constructor(
         // for the replies.
         if (pumpEnded && awaitDrained(left())) step { native.release() }
         fatal?.let { throw it }
+    }
+
+    /** Main thread, in [shutdown]: each call of [entry] that never started, in its own [step]. */
+    private fun handOverUnrun(entry: Entry, step: (() -> Unit) -> Unit) {
+        while (true) {
+            val call = entry.waiting.poll() ?: return
+            pending.remove(call.id)
+            step { call.runUnrunOn(entry.plugin) }
+        }
     }
 
     /**
@@ -488,12 +516,13 @@ internal class PluginBridge private constructor(
                     return
                 }
                 val entry = byChannel[channel] ?: return
+                // Once shut no onCancel runs, and the call must not reach onUnrun.
+                if (shut.get()) return pending.remove(id)?.abandon() ?: Unit
                 entry.hooks.execute {
-                    if (shut.get()) return@execute
                     // Rust has dropped the call: a reply is discarded, a payload wiped (after
                     // onCall, if it runs). First, so onCancel finds the call isCancelled.
                     pending.remove(id)?.abandon()
-                    quietly { entry.plugin.onCancel(id) }
+                    if (!shut.get()) quietly { entry.plugin.onCancel(id) }
                 }
             }
             KIND_LISTEN, KIND_UNLISTEN -> {
@@ -617,12 +646,19 @@ internal class PluginBridge private constructor(
      * answered it.
      */
     private fun handOn(entry: Entry, call: PluginCall) {
-        val task = CallTask(call, entry.budget, entry.count) { runCall(entry, call) }
         pending[call.id] = call
+        val task = CallTask(call, entry.budget, entry.count) { runCall(entry, call) }
         if (!task.admit()) {
-            refuse(task, call, REPLY_BUSY)
+            if (shut.get()) {
+                // Rust's queue still had it at the close, within a bound of its own. It never
+                // runs, and "busy" would reach nobody.
+                entry.waiting += call
+                return endIfTooLate(entry, call)
+            }
+            refuse(entry, task, call, REPLY_BUSY)
             return
         }
+        entry.waiting += call
         try {
             entry.executor.execute(task)
         } catch (e: RejectedExecutionException) {
@@ -630,10 +666,23 @@ internal class PluginBridge private constructor(
             // A pool that is shut down belongs to a host going away; any other refusal is its
             // full queue (`AbortPolicy`).
             val shutDown = shut.get() || (entry.executor as? ExecutorService)?.isShutdown == true
-            refuse(task, call, if (shutDown) REPLY_HOST_GONE else REPLY_BUSY)
+            // Left in `waiting`: shutdown hands it to the plugin, as every call that never ran.
+            if (shut.get()) {
+                task.releaseAdmission()
+                return endIfTooLate(entry, call)
+            }
+            refuse(entry, task, call, if (shutDown) REPLY_HOST_GONE else REPLY_BUSY)
         } catch (e: Throwable) {
-            failedHandOff(task, call, e)
+            failedHandOff(entry, task, call, e)
         }
+        endIfTooLate(entry, call)
+    }
+
+    /** Pump thread: ends a call that came once [shutdown] had gone through the waiting ones. */
+    private fun endIfTooLate(entry: Entry, call: PluginCall) {
+        if (!hasTakenWaiting || !entry.waiting.remove(call)) return
+        pending.remove(call.id)
+        call.abandon()
     }
 
     /**
@@ -641,10 +690,15 @@ internal class PluginBridge private constructor(
      * task never started, then rethrows [e]; a throw from that refusal is added to [e] as
      * suppressed, so [e] wins.
      */
-    private fun failedHandOff(task: CallTask, call: PluginCall, e: Throwable): Nothing {
+    private fun failedHandOff(
+        entry: Entry,
+        task: CallTask,
+        call: PluginCall,
+        e: Throwable,
+    ): Nothing {
         if (!task.started) {
             try {
-                refuse(task, call, REPLY_HOST_GONE)
+                refuse(entry, task, call, REPLY_HOST_GONE)
             } catch (t: Throwable) {
                 // The same instance (a runtime's preallocated error) cannot suppress itself.
                 if (t !== e) e.addSuppressed(t)
@@ -654,8 +708,9 @@ internal class PluginBridge private constructor(
     }
 
     /** Pump thread: ends a call whose task never ran with [status]; see [handOn]. */
-    private fun refuse(task: CallTask, call: PluginCall, status: Int) {
+    private fun refuse(entry: Entry, task: CallTask, call: PluginCall, status: Int) {
         task.releaseAdmission()
+        entry.waiting.remove(call)
         pending.remove(call.id)
         call.abandon()
         send(call.id, status, 0, null, null)
@@ -663,11 +718,8 @@ internal class PluginBridge private constructor(
 
     /** On the plugin's thread. */
     private fun runCall(entry: Entry, call: PluginCall) {
-        if (shut.get()) {
-            // Rust has answered it "host gone" already.
-            call.abandon()
-            return
-        }
+        // Rust has answered it "host gone" already; shutdown hands it to the plugin's onUnrun.
+        if (shut.get() || !entry.waiting.remove(call)) return
         // Cancelled before it started: abandon wiped the payload, and the plugin never sees it.
         call.runOn(entry.plugin)
     }

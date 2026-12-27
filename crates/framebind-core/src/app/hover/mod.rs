@@ -2,7 +2,7 @@
 //! routed to the hover handlers of [`BuildCx::on_hover_change`] and the cursors of
 //! [`BuildCx::set_cursor`].
 
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::App;
 use super::handlers::hover_slot;
@@ -102,13 +102,7 @@ impl App {
             return;
         }
         let hovered = self.hover_target_at(x, y);
-        let moved = catch_unwind(AssertUnwindSafe(|| self.move_hover_to(hovered)));
-        if let Err(panic) = moved {
-            // The frame has cleared the paint dirt and its panic drops the scene it painted: the
-            // dirt comes back, or the next frame would draw nothing.
-            self.tree.borrow_mut().paint_dirty = true;
-            resume_unwind(panic);
-        }
+        self.move_hover_to(hovered);
     }
 
     /// Fills the kept hit path under (`x`, `y`) dp and returns the nearest element on it that has

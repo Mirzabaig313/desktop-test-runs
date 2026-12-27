@@ -1833,3 +1833,4 @@ mod range;
 mod read_only;
 mod secret_buffer;
 mod secret_flip;
+mod secret_mask;

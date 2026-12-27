@@ -79,6 +79,10 @@ backend::Backend::draw: fn draw(&mut self, frame: FramePacket) -> Result<FrameSt
 backend::Backend::draw_at: fn draw_at(&mut self, frame: FramePacket, desired_present_ns: Option<u64>) -> Result<FrameStats, RenderError> { .. }
 backend::Backend::purge: fn purge(&mut self, purge: Purge) -> Result<(), RenderError>
 backend::Backend::resize: fn resize(&mut self, size: Size) -> Result<(), RenderError>
+backend::BackendDeadline: #[derive(Debug, Default)] pub struct BackendDeadline { .. }
+backend::BackendDeadline::end_by: pub fn end_by(&self, at: Instant)
+backend::BackendDeadline::time_left: pub fn time_left(&self, at_most: Duration) -> Duration
+backend::FAILED_FRAME_FOUND_BY: pub const FAILED_FRAME_FOUND_BY: u32
 backend::FramePacket.clear: pub clear: Rgba
 backend::FramePacket.scene: pub scene: Scene
 backend::FramePacket.uploads: pub uploads: Vec<TextureUpload>
@@ -103,6 +107,7 @@ backend::Purge.uploads: pub uploads: Vec<TextureUpload>
 backend::Purge: #[derive(Default)] pub struct Purge
 backend::Purge: impl fmt::Debug for Purge
 backend::RenderBackend: pub trait RenderBackend: Backend + Send
+backend::RenderBackend::deadline: fn deadline(&self) -> Option<Arc<BackendDeadline>> { .. }
 backend::RenderBackend::flush_warnings: fn flush_warnings(&mut self) -> Vec<Warning> { .. }
 backend::RenderBackend::frame_report: fn frame_report(&self) -> Option<FrameReport> { .. }
 backend::RenderBackend::presented_frames: fn presented_frames(&self) -> u64

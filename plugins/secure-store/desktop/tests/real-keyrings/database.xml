@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<KeePassFile>
+  <Meta>
+    <Generator>framebind</Generator>
+    <DatabaseName>Test</DatabaseName>
+    <RecycleBinEnabled>RECYCLE_BIN</RecycleBinEnabled>
+    <CustomData>
+      <Item>
+        <Key>FDO_SECRETS_EXPOSED_GROUP</Key>
+        <Value>{00112233-4455-6677-8899-aabbccddeeff}</Value>
+      </Item>
+    </CustomData>
+  </Meta>
+  <Root>
+    <Group>
+      <UUID>ABEiM0RVZneImaq7zN3u/w==</UUID>
+      <Name>Test</Name>
+    </Group>
+  </Root>
+</KeePassFile>

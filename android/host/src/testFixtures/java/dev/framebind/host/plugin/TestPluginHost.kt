@@ -71,17 +71,27 @@ class TestPluginHost(
         plugin.onUnlisten()
     }
 
+    /**
+     * Rust's last listener left, and the plugin has not been told yet: an [emit] is dropped, as on
+     * the bridge. Call [unlisten] after it for the plugin's own hook.
+     */
+    fun leave() {
+        isListening = false
+    }
+
     /** There is no activity in a JVM test: always throws [UnsupportedOperationException]. */
     override val activity: Activity
         get() = throw UnsupportedOperationException("TestPluginHost has no activity")
 
     /**
-     * Records [event] with a copy of [payload] and whether Rust was listening; then
-     * zero-fills [payload].
+     * Records [event] with a copy of [payload] and whether Rust was listening, which it
+     * returns, as the bridge does; then zero-fills [payload].
      */
-    override fun emit(event: Int, payload: ByteArray) {
+    override fun emit(event: Int, payload: ByteArray): Boolean {
         try {
-            events += EmittedEvent(event, payload.copyOf(), isListening)
+            val taken = isListening
+            events += EmittedEvent(event, payload.copyOf(), taken)
+            return taken
         } finally {
             payload.fill(0)
         }

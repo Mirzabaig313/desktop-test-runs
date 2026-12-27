@@ -172,6 +172,24 @@ class PluginBridgeTest {
     }
 
     @Test
+    fun emitSaysWhetherRustTookTheEvent() {
+        val p = TestPlugin("framebind.ticks", native.log, maxMessage = 2)
+        start(p)
+        assertEquals("attach", p.next())
+        val host = p.host!!
+        assertFalse("before the listen", host.emit(1, byteArrayOf(1)))
+        native.messages += listen("framebind.ticks")
+        assertEquals("listen", p.next())
+        assertTrue(host.emit(2, byteArrayOf(2)))
+        assertFalse("over the limit", host.emit(3, byteArrayOf(3, 3, 3)))
+        native.takesEvents = false
+        assertFalse("Rust's listener has left", host.emit(4, byteArrayOf(4)))
+        native.takesEvents = true
+        bridge!!.shutdown()
+        assertFalse("after shutdown", host.emit(5, byteArrayOf(5)))
+    }
+
+    @Test
     fun duplicateChannelNamesFailAtStartUp() {
         for (plugins in listOf(
             listOf(
@@ -263,6 +281,9 @@ class PluginBridgeTest {
         assertArrayEquals(byteArrayOf(4, 4), nextReply().payload)
         // The reply ran on the background thread: once it is idle, the reply has returned.
         background.submit {}.get(5, TimeUnit.SECONDS)
+        // And by the next call's reply, the pump has wiped the message.
+        native.messages += call(4, "framebind.plain", 0, ByteArray(0))
+        assertEquals(4L, nextReply().id)
         assertArrayEquals(
             "the plugin saw the payload",
             secret,

@@ -251,10 +251,6 @@ targets = [
   "x86_64-pc-windows-msvc",
 ]
 
-[advisories]
-# On Linux: merged into zbus 6, which accesskit_unix does not use yet. No known hole.
-ignore = ["RUSTSEC-2026-0370", "RUSTSEC-2026-0371", "RUSTSEC-2026-0372"]
-
 [licenses]
 allow = ["MIT", "Apache-2.0", "ISC", "Zlib", "Unicode-3.0"]
 confidence-threshold = 0.93
@@ -282,7 +278,7 @@ With no device: every behaviour is tested through `TestApp` from `framebind-test
 
 - **Encoded images on Linux and Windows**: `image(Image)` and `Painter::image` exist ([building-an-app.md](building-an-app.md#images)), but only the Android, iPhone and Mac hosts decode a picture file. On Linux and Windows only pixels in memory (`Image::from_rgba`) show. No animated images.
 - **Glass on Direct3D 11**: the Glass look draws solid surfaces on most Windows PCs, which draw with Direct3D 11.
-- **Notifications**: `framebind-plugin-notifications` has the app's half only; every call answers `Unavailable`.
+- **Notifications**: `framebind-plugin-notifications` has a half for Android (Kotlin, `:plugin-notifications`) and one for Linux and Windows (`framebind-plugin-notifications-desktop`). On an iPhone and a Mac every call answers `Unavailable`, and on Windows every post does, since the host sets no app id yet.
 - **Embedded native views**: no map, WebView or video inside a screen (roadmap item 4).
 - **Hot reload**: none; rebuild and reinstall (fast restart, then a hot-reload attempt, are planned: roadmap R-DX-4).
 - **All five platforms finished**: all five have a host, but Linux and Windows have no screen reader support, ran with software graphics drivers only, and nothing outside Android is measured ([status](../status.md#platforms)). Web is not a target. A plugin needs a platform half for each system it runs on: Kotlin on Android, Rust on the others.

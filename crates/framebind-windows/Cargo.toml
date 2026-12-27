@@ -36,6 +36,12 @@ framebind-host = { path = "../framebind-host", version = "=0.1.0" }
 framebind-render = { path = "../framebind-render", version = "=0.1.0" }
 # `FontCollection` and its chain, which the system's fonts are built into.
 framebind-text = { path = "../framebind-text", version = "=0.1.0" }
+# The tree and the action requests that `accesskit_windows` takes and gives.
+accesskit = { workspace = true }
+
+# The app's tree as UI Automation's providers (`accessibility`): Windows only.
+[target.'cfg(target_os = "windows")'.dependencies.accesskit_windows]
+workspace = true
 
 # The Win32 and DirectWrite calls: Windows only (D-SCOPE-11). Each feature is a module of bindings,
 # with the calls that need it.
@@ -89,6 +95,11 @@ framebind-gallery = { path = "../framebind-gallery" }
 # `free_spy`, under the tests' counting allocator: the clipboard's text and a typed password are
 # wiped.
 framebind-test = { path = "../framebind-test" }
+
+# The machine tests' UI Automation client (`accessibility/machine_tests.rs`): tests only, so no app
+# has it.
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_UI_Accessibility"] }
 
 [lints]
 workspace = true

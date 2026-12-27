@@ -54,6 +54,14 @@ extension HostView {
             popover.permittedArrowDirections = []
         }
         top.present(sheet, animated: true)
+        shareSheet = sheet
+    }
+
+    /// Takes the share sheet away, with what it shows of the text and anything presented over it: the
+    /// app is leaving the screen.
+    func dismissShareSheet() {
+        shareSheet?.presentingViewController?.dismiss(animated: false)
+        shareSheet = nil
     }
 
     /// Plays haptic `kind` (`FRAMEBIND_HAPTIC_*`); an unknown kind plays nothing. UIKit follows

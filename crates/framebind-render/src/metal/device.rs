@@ -1,5 +1,7 @@
 //! The Metal device, its queue and event, and the shared buffers the CPU writes.
 
+use std::sync::Arc;
+
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
@@ -8,7 +10,7 @@ use objc2_metal::{
 };
 
 use super::METAL_ALLOCATION_FAILED;
-use crate::backend::{RenderError, wipe};
+use crate::backend::{BackendDeadline, RenderError, wipe};
 
 /// A Metal device.
 pub(crate) type Device = ProtocolObject<dyn MTLDevice>;
@@ -35,6 +37,8 @@ pub(crate) struct Gpu {
     /// Signalled by the command buffer of a frame's glass pass, which is committed before the frame's:
     /// the frame's own signal does not say that the one before it has ended.
     pub(crate) glass_event: Retained<ProtocolObject<dyn MTLSharedEvent>>,
+    /// Shared with the UI thread: when every wait has to have ended.
+    pub(crate) deadline: Arc<BackendDeadline>,
 }
 
 impl Gpu {
@@ -56,6 +60,7 @@ impl Gpu {
             queue,
             event,
             glass_event,
+            deadline: Arc::default(),
         })
     }
 }

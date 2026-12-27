@@ -365,7 +365,7 @@ Categories=Office;
 | `StartupWMClass` | The app id, so that a desktop ties the window to this file | `desktop.id` |
 | `Categories` | Where a menu puts the app, from the [registered categories](https://specifications.freedesktop.org/menu-spec/latest/category-registry.html) | `desktop.categories`. Without that key the file has no such line |
 
-If you write the file yourself, leave out `Hidden=true`, with which the file counts as deleted, and `DBusActivatable=true`: the app does not answer the call that it promises. The rules are those of the [desktop entry specification](https://specifications.freedesktop.org/desktop-entry-spec/latest/).
+If you write the file yourself, leave out `Hidden=true`, with which the file counts as deleted, and `DBusActivatable=true`: with it the menu starts the app over the session bus and waits for an answer that an app gives only while it listens for taps. The rules are those of the [desktop entry specification](https://specifications.freedesktop.org/desktop-entry-spec/latest/).
 
 **3. Put both files where the desktop looks.** `<share>` is `~/.local/share` for one user, and `/usr/share` or `/usr/local/share` for all:
 
@@ -382,6 +382,16 @@ cp -R target/desktop/linux/debug/share/. ~/.local/share/
 ```
 
 A package installs the files with the program, so its build names the program's later place: `framebind build linux release --exec /usr/bin/notes`.
+
+**An app that listens for taps on its notifications** (`on_tap` of `framebind-plugin-notifications`) installs a third file, by which the session bus starts it for a tap when it does not run. Its name is the app id and `.service`, here `com.example.notes.service`, and its place `<share>/dbus-1/services/`:
+
+```ini
+[D-BUS Service]
+Name=com.example.notes
+Exec=/usr/bin/notes
+```
+
+`Name` is the app id, letter for letter. `Exec` is the program's absolute path, the one in the `.desktop` file, with no argument. The tool does not write this file. Without it the app is not told of a tap, and `abilities` says so. **Such an app calls `on_tap` at its start, before any unlock:** `dbus-daemon` ends a program that it started and that has not taken its name on the bus within two minutes, which the plugin does by itself where it can see who started the app. With `xdg-desktop-portal` before 1.19.4 no tap is told. What else holds on Linux is in [the plugin's README](../../plugins/notifications/desktop/README.md#a-tap).
 
 **4. See that it works,** on a GNOME desktop:
 
@@ -1153,7 +1163,7 @@ A memo reads only whether each buffer is empty, so nothing of the password leave
 - Do not copy it into a `String` that outlives the moment you need it. Read it inside `password.with(|b| ..)` and write it straight into where it goes (for a plugin call, a `Writer::sensitive()`; see the plugin guide).
 - Do not give a secret field an `on_change` that stores the text. (The copy `on_change` receives is wiped after the call, but what you keep is yours to wipe.)
 - Clear the buffer once used: `password.update(|b| b.set_text(""))` wipes the old bytes of a secret buffer.
-- Say what else on the screen is a secret, so no glass bar or sheet shows it through: `text(move || code.get()).sensitive()` for one you show as text, `cx.mark_secret(e)` for a code drawn on a canvas, a picture, or a copy in plain text. A secret field needs neither.
+- Say what else on the screen is a secret, so no glass bar or sheet shows it through: `text(move || code.get()).sensitive()` for one you show as text, `cx.mark_secret(e)` for a code drawn on a canvas, a picture, or a copy in plain text. A secret field needs neither. On an iPhone the same marks decide what is covered in the background when the app turned the privacy cover off ([security](../security.md#screen-capture-on-apple-platforms)).
 - A buffer is secret when made with `EditBuffer::new_secret()`; a widget treats text as secret when its kind or its buffer says so (`InputKind::holds_secret`, rule 7 of the contract). So `text_field` over such a buffer is a password field too: masked, with the Show button and a password keyboard, whatever `.kind(..)` says. For a PIN of digits, use `secret_field(pin).accept(|c| c.is_ascii_digit())`.
 
 ## 11. Async work and plugins

@@ -1,0 +1,45 @@
+[package]
+name = "framebind-plugin-secure-store-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The secure store plugin's platform half for desktop systems, over the user's keyring on Linux and DPAPI on Windows, for Framebind apps."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "keyring", "dpapi", "secrets", "plugin"]
+categories = ["authentication", "os::linux-apis", "os::windows-apis"]
+# Left out of the package: every folder `tests`, which read files outside this crate, and the file
+# of vectors that they read. They run in the repository.
+exclude = ["tests/", "blob-vectors.txt"]
+
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-secure-store = { path = "../rust", version = "=0.1.0" }
+# Wipes every copy of a secret; already used by framebind-core.
+zeroize.workspace = true
+
+# The Secret Service (`org.freedesktop.secrets`), over the session bus. Linux only.
+[target.'cfg(target_os = "linux")'.dependencies]
+framebind-portal = { path = "../../../crates/framebind-portal", version = "=0.1.0" }
+futures-lite.workspace = true
+zbus.workspace = true
+
+# DPAPI and the SHA-256 of CNG, the folder of the user's local app data, and the rename and the
+# delete of a file through its handle. Windows only.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
+
+# `framebind-test` gives the tests a host's threads, the allocator that sees an unwiped block and
+# `plugin::assert_no_logging`.
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+[lints]
+workspace = true

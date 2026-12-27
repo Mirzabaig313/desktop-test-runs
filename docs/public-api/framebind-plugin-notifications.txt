@@ -99,6 +99,7 @@ platform::NoticeEngine::new: [impl<S: NoticeSurface> NoticeEngine<S>] pub fn new
 platform::NoticeSurface: pub trait NoticeSurface: Send + Sync + 'static
 platform::NoticeSurface::abilities: fn abilities(&self) -> SystemAbilities
 platform::NoticeSurface::access: fn access(&self) -> Result<PermissionState, SurfaceError>
+platform::NoticeSurface::can_schedule: fn can_schedule(&self) -> bool { .. }
 platform::NoticeSurface::close: fn close(&self) { .. }
 platform::NoticeSurface::open_settings: fn open_settings(&self) -> Result<bool, SurfaceError> { .. }
 platform::NoticeSurface::remove_scheduled: fn remove_scheduled(&self, ids: &[NotificationId]) -> Result<(), SurfaceError>

@@ -202,3 +202,20 @@ fn draw_at_defaults_to_draw_whatever_the_time() {
     assert_eq!(backend.draws, 2, "each draw_at is one draw");
     assert_eq!(backend.last_clear, Some(clear));
 }
+
+#[test]
+fn a_deadline_cuts_later_waits() {
+    use std::time::{Duration, Instant};
+    let second = Duration::from_secs(1);
+    let deadline = BackendDeadline::default();
+    assert_eq!(deadline.time_left(second), second, "no deadline");
+    deadline.end_by(Instant::now() + Duration::from_millis(500));
+    let left = deadline.time_left(second);
+    assert!(left <= Duration::from_millis(500), "{left:?}");
+    // The first deadline counts: a later one does not give time back.
+    deadline.end_by(Instant::now() + 60 * second);
+    assert!(deadline.time_left(second) <= Duration::from_millis(500));
+    let past = BackendDeadline::default();
+    past.end_by(Instant::now());
+    assert_eq!(past.time_left(second), Duration::ZERO);
+}

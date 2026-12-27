@@ -1,0 +1,307 @@
+# Secure store plugin wire vectors: the contract every platform half of the plugin implements.
+# The Rust half's tests (`plugins/secure-store/rust`) read this file, and so does
+# `fuzz/seed-secure-store-vectors.sh`; change it only with every half.
+#
+# The channel is `framebind.secure_store`: sensitive, 16,512 bytes the largest message. Every
+# message is one message of the plugin codec (`plugins/codec-vectors.txt`): a u8 is one byte; a bool
+# is one byte, 0 or 1; a str is a u32 length, little-endian, and that many bytes of UTF-8; bytes are
+# a u32 length and that many bytes. A message that has bytes left after its last field is refused.
+#
+# The version. Every request and every reply starts with a u8 that is 1, also those with nothing
+# behind it. The two halves of an app can be of different versions, since they are published apart.
+# A changed layout or a new value of an enum takes the next number. A reader takes the numbers it
+# knows, and any other number is a bad message: it never guesses at a layout.
+#
+# Methods and their request payloads, after the version:
+#   put       (1) u8 switches, str name, bytes secret
+#   get       (2) u8 switches, str name
+#   delete    (3) str name
+#   clear     (4) nothing
+#   security  (5) u8 switches
+#   unlock    (6) u8 switches
+# The switches: bit 0 (01) is app_only, bit 1 (02) is in_hardware. Every other bit is unknown. A
+# name is 1 to 64 bytes of a to z, 0 to 9, `.`, `_` and `-`, and does not start with a dot. A secret
+# is 1 to 16,384 bytes.
+#
+# Replies, written by the platform half and read by the Rust half, after the version. The reply of a
+# method has the method's name and `-reply` in the vectors:
+#   put-reply, clear-reply, unlock-reply
+#                   nothing
+#   get-reply       u8: 0 no secret has the name, and nothing follows; 1 found, then bytes secret
+#   delete-reply    bool: whether the secret was there
+#   security-reply  u8 readers, u8 key
+# readers: 1 this app, 2 any program of the user. key: 1 StrongBox, 2 trusted environment, 3 Secure
+# Enclave, 4 TPM, 5 software, 6 sign-in password, 7 unknown, 8 not made. 0 is never given out.
+#
+# There is no status byte. In place of a reply a platform half answers an error code with its fixed
+# sentence, which holds no name, no byte of a secret and no text of the system. The app's half reads
+# the code alone; `SecureStoreError` has a variant of each name. Any other code is `Unavailable`:
+#   code 1 BadName: the name of the secret is refused
+#   code 2 Empty: the secret is empty
+#   code 3 TooLarge: the secret is too large
+#   code 4 Full: the secure store is full
+#   code 5 KeyLost: the key of the stored secret is gone
+#   code 6 Corrupt: the stored secret is damaged
+#   code 7 Unavailable: the secure store is not available
+#   code 8 Io: the secure store could not be read or written
+#   code 9 NotSigned: the app is not signed with a provisioning profile, so it has no keychain
+#   code 10 TooWeak: the protection is weaker than the app asked for
+#   code 11 NoHardware: no hardware of this device can hold the key
+#   code 12 Locked: the secure store is locked
+#   code 13 Refused: the user did not unlock the secure store
+#   code 14 UnknownVersion: a newer version of the app stored the secret
+#   code 15 Busy: an earlier call of the secure store still runs
+#   code 16 TimedOut: the secure store did not answer in time
+#   code 17 Cancelled: the call of the secure store was cancelled
+#
+# The order of the checks in a platform half. The first that fits decides:
+#   1. the method is known, else the half answers "unknown method"; the message decodes whole, else
+#      "bad message". Both are the host's own answers and no error code of this file. Behind a call
+#      that still runs in the system and that nobody waits for any more, the answer is then Busy
+#   2. put, get, unlock: a switch it does not know is TooWeak
+#   3. put, get, delete: the name, BadName
+#   4. put: the secret's size, Empty or TooLarge
+#   5. put, get, unlock: app_only where other programs can read the store, TooWeak
+#   6. put, get, unlock: in_hardware where no hardware can hold the key, NoHardware
+#   7. put: a secret of an unknown version is there, UnknownVersion; then a new name past 256 names,
+#      Full. unlock: a second one, Busy
+#   8. what the system answers; for a get with in_hardware, TooWeak for a secret whose key no
+#      hardware holds
+# Where only making a key can tell whether hardware holds it, and no key is there (Android), a get
+# and an unlock pass check 6, and a put makes the key after check 7 and answers NoHardware then.
+# Where the system can close the whole store and the half asks for that first (Android, before the
+# user's first unlock), Locked is judged after check 4 and before 6 and 7. Elsewhere it is what the
+# system says to check 7 or 8, and NoHardware comes before it.
+# `security` with a switch it does not know answers for the ones it knows. The app's half makes
+# checks 3 and 4 before it sends anything.
+#
+# What a platform half does that no line of this file shows:
+#   - One call runs in the system at a time, in the order they came, and an unlock beside it. A call
+#     behind one that somebody waits for waits its turn and is not Busy.
+#   - The app's 10 seconds reach a half as the cancel of the call. A cancelled call lets go at once,
+#     also when the system does not: its work goes on by itself, its answer is wiped, and every call
+#     until it ended is Busy, delete, clear and unlock too.
+#   - A put that is cancelled before its secret is handed to the system stores nothing.
+#   - An unlock has no deadline. A second one while it waits is judged by checks 2, 5 and 6 and is
+#     then Busy.
+#   - A get that finds a secret of no bytes or over 16,384 is Corrupt. A get answers "no secret" only
+#     when nothing is there; for one that is there and cannot be read it answers an error.
+#   - delete, clear and security are never TooWeak or NoHardware.
+#   - After a put that is Io, TimedOut, Unavailable or Cancelled, or that the host ended, the old
+#     secret or the new one is there; after every other error the old one is. No error deletes
+#     anything.
+#   - A put replaces a damaged secret.
+#   - A get says what the stored bytes show by themselves, UnknownVersion and then Corrupt, before
+#     it looks for the key and says KeyLost.
+#   - With in_hardware, Unavailable when the system does not name what holds the key: NoHardware and
+#     TooWeak are for what is certain. security answers "unknown" then.
+#   - A call that still waits for its turn when the host closes never runs, a delete or a clear too.
+#
+# File format (UTF-8, '\n' line ends):
+# - Lines starting with '#' are comments; blank lines are skipped. The line `# invalid`
+#   starts the second section; everything before it is the valid section.
+# - Separators are exactly " => " (space, arrow, space). Nothing is trimmed inside a line.
+# - Hex is lowercase, two digits per byte, no spaces; `-` is an empty payload. A byte followed
+#   by `{n}` stands for that byte n times (`61{3}` is `616161`).
+#
+# Valid section, one vector per line: `name => fields => hex`. Writing what the fields describe
+# must give exactly the hex, and reading the hex must give back the same fields. `fields` is `-` for
+# a message with nothing behind its version, and otherwise `key=value` pairs joined by " | ":
+#   switches=<hex>, name=<text>, secret=<hex>
+#   found=none, or found=<hex of the secret>
+#   deleted=true|false
+#   readers=this-app|any-program-of-the-user, and key= one of the names in the lines below
+# In a text value a character followed by `{n}` stands for that character n times.
+#
+# Invalid section, one vector per line: `name => hex => refusal`. The payload must be refused;
+# nothing may throw or panic. The refusal is `BadMessage` when the bytes do not decode, and
+# otherwise the name of the error code that a platform half answers. The Rust half reads each reply
+# here as `Unavailable`, wipes it, and never reads one as "no secret".
+#
+# Requests. The switches: none, app_only, in_hardware, both.
+put => switches=00 | name=refresh-token | secret=736563726574 => 01000d000000726566726573682d746f6b656e06000000736563726574
+put => switches=01 | name=refresh-token | secret=736563726574 => 01010d000000726566726573682d746f6b656e06000000736563726574
+put => switches=02 | name=a | secret=00 => 010201000000610100000000
+put => switches=03 | name=0.a_b-c.9 | secret=00ff => 010309000000302e615f622d632e390200000000ff
+# Each limit, exactly: the longest name, and the largest secret. The last one is the largest put.
+put => switches=00 | name=n{64} | secret=78 => 0100400000006e{64}0100000078
+put => switches=03 | name=n{64} | secret=78{16384} => 0103400000006e{64}0040000078{16384}
+get => switches=00 | name=refresh-token => 01000d000000726566726573682d746f6b656e
+get => switches=01 | name=refresh-token => 01010d000000726566726573682d746f6b656e
+get => switches=02 | name=refresh-token => 01020d000000726566726573682d746f6b656e
+get => switches=03 | name=refresh-token => 01030d000000726566726573682d746f6b656e
+get => switches=00 | name=n{64} => 0100400000006e{64}
+delete => name=refresh-token => 010d000000726566726573682d746f6b656e
+delete => name=n{64} => 01400000006e{64}
+clear => - => 01
+security => switches=00 => 0100
+security => switches=01 => 0101
+security => switches=02 => 0102
+security => switches=03 => 0103
+# A switch that this version does not know: the platform half answers for the ones it knows. The
+# app's half of this version sends none.
+security => switches=04 => 0104
+security => switches=ff => 01ff
+unlock => switches=00 => 0100
+unlock => switches=01 => 0101
+unlock => switches=02 => 0102
+unlock => switches=03 => 0103
+# Replies.
+put-reply => - => 01
+get-reply => found=none => 0100
+get-reply => found=736563726574 => 010106000000736563726574
+get-reply => found=00 => 01010100000000
+get-reply => found=78{16384} => 01010040000078{16384}
+delete-reply => deleted=false => 0100
+delete-reply => deleted=true => 0101
+clear-reply => - => 01
+security-reply => readers=this-app | key=strong-box => 010101
+security-reply => readers=this-app | key=trusted-environment => 010102
+security-reply => readers=this-app | key=secure-enclave => 010103
+security-reply => readers=this-app | key=tpm => 010104
+security-reply => readers=this-app | key=software => 010105
+security-reply => readers=this-app | key=sign-in-password => 010106
+security-reply => readers=this-app | key=unknown => 010107
+security-reply => readers=this-app | key=not-made => 010108
+security-reply => readers=any-program-of-the-user | key=unknown => 010207
+unlock-reply => - => 01
+
+# invalid
+# Another version, in every message. A message of no bytes has none.
+put => 00000d000000726566726573682d746f6b656e06000000736563726574 => BadMessage
+get => 00000d000000726566726573682d746f6b656e => BadMessage
+delete => 000d000000726566726573682d746f6b656e => BadMessage
+clear => 00 => BadMessage
+security => 0000 => BadMessage
+unlock => 0000 => BadMessage
+put-reply => 00 => BadMessage
+get-reply => 0000 => BadMessage
+delete-reply => 0001 => BadMessage
+clear-reply => 00 => BadMessage
+security-reply => 000102 => BadMessage
+unlock-reply => 00 => BadMessage
+put => 02000d000000726566726573682d746f6b656e06000000736563726574 => BadMessage
+get => 02000d000000726566726573682d746f6b656e => BadMessage
+delete => 020d000000726566726573682d746f6b656e => BadMessage
+clear => 02 => BadMessage
+security => 0200 => BadMessage
+unlock => 0200 => BadMessage
+put-reply => 02 => BadMessage
+get-reply => 0200 => BadMessage
+delete-reply => 0201 => BadMessage
+clear-reply => 02 => BadMessage
+security-reply => 020102 => BadMessage
+unlock-reply => 02 => BadMessage
+get-reply => 020106000000736563726574 => BadMessage
+put => - => BadMessage
+get => - => BadMessage
+delete => - => BadMessage
+clear => - => BadMessage
+security => - => BadMessage
+unlock => - => BadMessage
+put-reply => - => BadMessage
+get-reply => - => BadMessage
+delete-reply => - => BadMessage
+clear-reply => - => BadMessage
+security-reply => - => BadMessage
+unlock-reply => - => BadMessage
+# Cut short, and one byte too many, in every message that has more than its version.
+put => 01000d000000726566726573682d746f6b656e060000007365637265 => BadMessage
+put => 01000d000000726566726573682d746f6b656e0600000073656372657400 => BadMessage
+get => 01000d000000726566726573682d746f6b65 => BadMessage
+get => 01000d000000726566726573682d746f6b656e00 => BadMessage
+delete => 010d000000726566726573682d746f6b65 => BadMessage
+delete => 010d000000726566726573682d746f6b656e00 => BadMessage
+clear => 0100 => BadMessage
+security => 01 => BadMessage
+security => 010000 => BadMessage
+unlock => 01 => BadMessage
+unlock => 010000 => BadMessage
+put-reply => 0100 => BadMessage
+get-reply => 0101060000007365637265 => BadMessage
+get-reply => 01010600000073656372657400 => BadMessage
+delete-reply => 01 => BadMessage
+delete-reply => 010100 => BadMessage
+clear-reply => 0100 => BadMessage
+security-reply => 0101 => BadMessage
+security-reply => 01010200 => BadMessage
+unlock-reply => 0100 => BadMessage
+get-reply => 010000 => BadMessage
+# Cut short at a field's end, a length past the message's end, and the largest length.
+put => 01 => BadMessage
+put => 0100 => BadMessage
+put => 01000d000000726566726573682d746f6b656e => BadMessage
+put => 0100ffffffff726566726573682d746f6b656e => BadMessage
+put => 01000d000000726566726573682d746f6b656effffffff736563726574 => BadMessage
+get => 01000e000000726566726573682d746f6b656e => BadMessage
+get-reply => 0101 => BadMessage
+get-reply => 010107000000736563726574 => BadMessage
+get-reply => 0101ffffffff736563726574 => BadMessage
+# A name that is not UTF-8 is no str.
+put => 010001000000ff06000000736563726574 => BadMessage
+get => 010001000000ff => BadMessage
+delete => 0101000000ff => BadMessage
+# A value that no version 1 has.
+get-reply => 010206000000736563726574 => BadMessage
+delete-reply => 0102 => BadMessage
+security-reply => 010007 => BadMessage
+security-reply => 010307 => BadMessage
+security-reply => 010100 => BadMessage
+security-reply => 010109 => BadMessage
+security-reply => 01ffff => BadMessage
+# A reply whose secret is empty or over 16,384 bytes.
+get-reply => 010100000000 => BadMessage
+get-reply => 01010140000078{16385} => BadMessage
+# A switch that this version does not know.
+put => 01040d000000726566726573682d746f6b656e06000000736563726574 => TooWeak
+put => 01830d000000726566726573682d746f6b656e06000000736563726574 => TooWeak
+get => 01040d000000726566726573682d746f6b656e => TooWeak
+get => 01800d000000726566726573682d746f6b656e => TooWeak
+unlock => 0104 => TooWeak
+unlock => 01ff => TooWeak
+# A name: empty, 65 bytes, a dot in front, a slash, a backslash, upper case, a space, a NUL, é.
+put => 01000000000006000000736563726574 => BadName
+get => 010000000000 => BadName
+delete => 0100000000 => BadName
+put => 0100410000006e{65}06000000736563726574 => BadName
+get => 0100410000006e{65} => BadName
+delete => 01410000006e{65} => BadName
+put => 0100060000002e746f6b656e06000000736563726574 => BadName
+get => 0100060000002e746f6b656e => BadName
+delete => 01060000002e746f6b656e => BadName
+put => 0100010000002e06000000736563726574 => BadName
+get => 0100010000002e => BadName
+delete => 01010000002e => BadName
+put => 0100020000002e2e06000000736563726574 => BadName
+get => 0100020000002e2e => BadName
+delete => 01020000002e2e => BadName
+put => 010003000000612f6206000000736563726574 => BadName
+get => 010003000000612f62 => BadName
+delete => 0103000000612f62 => BadName
+put => 010003000000615c6206000000736563726574 => BadName
+get => 010003000000615c62 => BadName
+delete => 0103000000615c62 => BadName
+put => 010005000000546f6b656e06000000736563726574 => BadName
+get => 010005000000546f6b656e => BadName
+delete => 0105000000546f6b656e => BadName
+put => 01000300000061206206000000736563726574 => BadName
+get => 010003000000612062 => BadName
+delete => 0103000000612062 => BadName
+put => 01000300000061006206000000736563726574 => BadName
+get => 010003000000610062 => BadName
+delete => 0103000000610062 => BadName
+put => 010002000000c3a906000000736563726574 => BadName
+get => 010002000000c3a9 => BadName
+delete => 0102000000c3a9 => BadName
+# A secret: none, and one byte over the cap.
+put => 01000d000000726566726573682d746f6b656e00000000 => Empty
+put => 01000d000000726566726573682d746f6b656e0140000078{16385} => TooLarge
+# Two faults: the first check decides.
+put => 0204020000002e6100000000 => BadMessage
+put => 01040d000000726566726573682d746f6b656e0600000073656372657400 => BadMessage
+put => 0104020000002e6106000000736563726574 => TooWeak
+put => 01040d000000726566726573682d746f6b656e00000000 => TooWeak
+put => 0100020000002e6100000000 => BadName
+put => 0103020000002e610140000078{16385} => BadName
+get => 0104020000002e61 => TooWeak
+get => 0104020000002e6100 => BadMessage

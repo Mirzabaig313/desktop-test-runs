@@ -1,7 +1,8 @@
 # framebind-plugin-notifications
 
-**The app's half only: no platform half exists yet, so every call answers
-`NotificationError::Unavailable` and nothing is shown, on any system.**
+**Android, Linux and Windows have a platform half; an iPhone and a Mac have none yet, and each call
+answers `NotificationError::Unavailable` there. So does each post on Windows, until Framebind's
+Windows host gives the app its id.**
 
 The API of local notifications for Framebind apps: post, replace, remove and schedule them, and learn
 which one the user tapped.
@@ -22,7 +23,11 @@ clear(|_| {});
 ```
 
 This crate is the Rust half of the plugin. A platform half answers on its channel,
-`framebind.notifications`. With none registered every call answers
+`framebind.notifications`. Android's is Kotlin: the app adds the Gradle module
+`:plugin-notifications` (`plugins/notifications/android`), lists `NotificationsPlugin()` in its
+activity's `plugins` and allows `POST_NOTIFICATIONS`. The one for Linux and Windows is the crate
+`framebind-plugin-notifications-desktop`: the app registers its `NotificationsHalf` with
+`AppConfig::platform_half`. With none registered every call answers
 `NotificationError::Unavailable`. The module `platform` is for a half written in Rust: it holds what
 every one of them needs, and an app does not use it.
 

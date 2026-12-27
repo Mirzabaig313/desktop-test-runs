@@ -11,6 +11,7 @@
 //! text, which is an address another process gave.
 
 use framebind_host::driver::{Driver, ShellInput};
+use framebind_host::host::AccessibilitySync;
 use framebind_host::surface::SurfaceWindow;
 
 #[cfg(target_os = "windows")]
@@ -173,7 +174,10 @@ impl WindowsSettings {
     /// Writes these settings into the app: the text scale and the dark setting through the
     /// driver, which repeats them at a new display scale, the rest through `HostCore`'s setters.
     /// True when one changed, so the caller asks for a frame.
-    pub(crate) fn apply<W: SurfaceWindow, I: ShellInput>(&self, driver: &mut Driver<W, I>) -> bool {
+    pub(crate) fn apply<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync>(
+        &self,
+        driver: &mut Driver<W, I, A>,
+    ) -> bool {
         let mut changed = driver.set_text_settings(self.text_scale, self.dark);
         let core = &mut driver.core;
         changed |= core.increase_contrast(self.high_contrast);

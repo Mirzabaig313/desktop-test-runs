@@ -42,11 +42,11 @@ class TestPluginHostTest {
     fun eachEmitRecordsWhetherRustWasListening() {
         val host = TestPluginHost()
         val plugin = ListeningPlugin(host)
-        host.emit(1, byteArrayOf(1))
+        assertFalse(host.emit(1, byteArrayOf(1)))
         host.listen(plugin)
-        host.emit(2, byteArrayOf(2))
+        assertTrue(host.emit(2, byteArrayOf(2)))
         host.unlisten(plugin)
-        host.emit(3, byteArrayOf(3))
+        assertFalse(host.emit(3, byteArrayOf(3)))
         assertEquals(
             listOf(1 to false, 2 to true, 3 to false),
             host.events.map { it.event to it.whileListening },

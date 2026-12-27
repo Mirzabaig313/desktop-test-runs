@@ -1,5 +1,7 @@
 package dev.framebind.plugin.liveupdate
 
+import dev.framebind.host.plugin.LockScreen
+import dev.framebind.host.plugin.Visibility
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

@@ -438,6 +438,9 @@ Setup, once: `cargo install cargo-fuzz --version 0.13.2 --locked` and `rustup to
 | `file_picker_request` | The file picker plugin's request reader, what a platform half written in Rust runs on each request, through `framebind_plugin_file_picker::fuzz_entry::file_picker_request`. The input is a request's payload | `./seed-file-picker-vectors.sh` writes one file per `pick` line of `plugins/file-picker/wire-vectors.txt` too | No panic; a request that decodes has at most `MAX_TYPES` types of at most `MAX_TYPE_BYTES` in the picker's grammar, and is the bytes the Rust half writes for the same types |
 | `live_update_show` | The Live Updates plugin's reader of a show, what a platform half written in Rust runs on each one, through `framebind_plugin_live_update::fuzz_entry::live_update_show`: the decoder, then the content rules. The input is a request's payload | `./seed-live-update-vectors.sh` writes one file per `show` line of `plugins/live-update/wire-vectors.txt` | No panic; a request that decodes is the bytes the app's half writes for the same content, and one that also passes the rules is within every limit of the plugin |
 | `notifications_show` | The notifications plugin's readers of a show, a schedule and a remove, what a platform half written in Rust runs on each one, through `framebind_plugin_notifications::fuzz_entry::notifications_show`: the decoder, then the rules. The input is a request's payload | `./seed-notifications-vectors.sh` writes one file per `show`, `schedule` and `remove` line of `plugins/notifications/wire-vectors.txt` | No panic; a request that decodes is the bytes the app's half writes for the same notification; one that also passes the rules is within every limit of the plugin, and a hidden one has no text for a system that cannot hide it |
+| `secure_store_reply` | The secure store plugin's reply decoder, the reader of a platform half's replies, through `framebind_plugin_secure_store::fuzz_entry::secure_store_reply`. The input is the method in one byte, then the reply | `./seed-secure-store-vectors.sh` writes one file per reply line of `plugins/secure-store/wire-vectors.txt`, valid or refused, behind its method | No panic; a reply that decodes is the bytes a platform half writes for the same answer, and a secret in it has 1 to `MAX_SECRET_BYTES` bytes |
+| `secure_store_request` | The secure store plugin's request reader and the checks that need no store, what a platform half written in Rust runs on each request, through `framebind_plugin_secure_store::fuzz_entry::secure_store_request`. The input is the method in one byte, then the request | `./seed-secure-store-vectors.sh` writes one file per request line of the same file, valid or refused, behind its method | No panic; a request that decodes is the bytes the app's half writes for the same fields; one that also passes the checks has a name and a secret within the rules and no unknown switch |
+| `secure_store_blob` | The reader of a secret's file on Windows, through `framebind_plugin_secure_store_desktop::fuzz_entry::secure_store_blob`, over a stand-in for Windows' encryption whose digest a fuzzer can meet. The input is the file of the secret `token` of the app `com.example.app` | `./seed-secure-store-blobs.sh` writes one file per line of the section `# files` of `plugins/secure-store/desktop/blob-vectors.txt`, read or refused; it needs no `xxd` | No panic; a file that opens is the bytes a put writes for the same secret, which has 1 to `MAX_SECRET_BYTES` bytes; a version above 1, or a kind above 1 of version 1, is `UnknownVersion`, and everything else that does not open is `Corrupt` |
 | `settings_file` | The reader of a settings file, through `framebind_settings::fuzz_entry::settings_file`. The input is the file | `./seed-settings-files.sh` writes one file per line of `crates/framebind-settings/file-vectors.txt` | No panic; a file that is read is within `MAX_SETTINGS_FILE_BYTES` and `MAX_SETTINGS`, and is the bytes the writer gives for the same settings; only a file with the marker and a version above 1 is `UnknownVersion` |
 
 The `MAX_TEXT_UNITS` limit (1 MiB of UTF-16, 524,288 units) of `decode_utf16` and `ime_edit` is outside a useful fuzz input length: only the unit tests cover it (`decode_is_strict_and_capped` in `crates/framebind-host/src/utf16/tests.rs`, and `paste_returns_false_only_for_a_refused_clip` and `jni_rejects_bad_values` in `crates/framebind-android/src/host/tests/text_input.rs`). The two targets check the rule for a string over the limit, but no run reaches one.
@@ -448,6 +451,8 @@ Run from `fuzz/`, after copying the seeds into `corpus/<target>/`:
 ./seed-codec-vectors.sh
 ./seed-https-vectors.sh
 ./seed-settings-files.sh
+./seed-secure-store-vectors.sh
+./seed-secure-store-blobs.sh
 ./seed-font-targets.sh
 ./seed-image-io.sh          # on a Mac: the image_io target runs ImageIO there only
 mkdir -p corpus/fonts_xml corpus/decode_utf16
@@ -474,6 +479,9 @@ cargo fuzz run file_picker_reply -- -max_total_time=600 -timeout=30
 cargo fuzz run file_picker_request -- -max_total_time=600 -timeout=30
 cargo fuzz run live_update_show -- -max_total_time=600 -timeout=30
 cargo fuzz run notifications_show -- -max_total_time=600 -timeout=30
+cargo fuzz run secure_store_reply -- -max_total_time=600 -timeout=30 -max_len=16600
+cargo fuzz run secure_store_request -- -max_total_time=600 -timeout=30 -max_len=16600
+cargo fuzz run secure_store_blob -- -max_total_time=600 -timeout=30 -max_len=33000
 cargo fuzz run settings_file -- -max_total_time=600 -timeout=30 -max_len=70000
 ```
 

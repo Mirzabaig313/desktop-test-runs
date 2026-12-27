@@ -1,7 +1,9 @@
 //! The app: owns the runtime, the element tree and the text painter, and turns platform input
 //! into frames.
 
+mod a11y_mask;
 mod adjust;
+mod after_paint;
 mod autofill;
 mod claimed_keys;
 mod clipboard;
@@ -241,6 +243,8 @@ pub struct App {
     /// Each text input's value and runs from the last tree, reused while unchanged (see
     /// [`FieldText::of`]); entries for inputs the last tree did not have are dropped.
     a11y_cache: RefCell<FxHashMap<ElementId, CachedText>>,
+    /// Revealed secrets are masked in the tree too (see [`App::mask_revealed_secrets`]).
+    a11y_mask_revealed: bool,
     /// A clone of the runtime's "reveal again" request (see [`reveal_focus_again`]).
     reveal_again: Rc<RevealAgain>,
     /// A clone of the runtime's [announcements](crate::announce) waiting for the next tree.
@@ -259,6 +263,7 @@ pub struct App {
     /// A wipe ran and no frame has been painted since: a scene the renderer gives back was
     /// drawn before it, so it is overwritten, not only emptied (see [`App::recycle_scene`]).
     wiped_since_paint: bool,
+    redraw: after_paint::Redraw,
     /// The kept hit path of scroll input and the trackpad scroll in progress (see
     /// [`App::scroll_input`]).
     scroll: ScrollRouting,
@@ -485,6 +490,7 @@ impl App {
             toolkit_name: accessibility::DEFAULT_TOOLKIT,
             a11y_texts: FxHashMap::default(),
             a11y_cache: RefCell::default(),
+            a11y_mask_revealed: false,
             reveal_again,
             announcer,
             warnings,
@@ -493,6 +499,7 @@ impl App {
             wipe_asked,
             purge_asked: false,
             wiped_since_paint: false,
+            redraw: after_paint::Redraw::No,
             scroll: ScrollRouting::default(),
             hover: HoverState::default(),
             buttons: PointerButtons::default(),
@@ -1118,9 +1125,10 @@ impl App {
     /// scrollable, get no such lead, so a frame earlier than their time draws nothing (and
     /// wants no next frame), and the host asks for the deadline again. A timer (or a sleep) set
     /// outside a frame or event waits for the next frame to count from, so it is due at once
-    /// (the time of the last frame or event).
+    /// (the time of the last frame or event). A frame lost to a panic after
+    /// its paint is due again at once, one time.
     pub fn next_deadline_ns(&self) -> Option<i64> {
-        self.clock.next_deadline_ns()
+        self.redraw.due_ns().or(self.clock.next_deadline_ns())
     }
 
     /// Whether the earliest [sleeping](crate::Ticker::sleep) ticker's wake time is at or before
@@ -1174,12 +1182,14 @@ impl App {
     /// that panics does not stop the frame's other steps: every other due timer fires, animations step, every other
     /// ticker runs (one that panicked stops), the gesture timers that fired run, and the
     /// effects all of them woke are flushed; only then is the first panic re-raised. That
-    /// frame draws nothing; the next frame draws as usual. The other payloads are dropped.
+    /// frame draws nothing; the next frame draws as usual, also what a panic after the paint took
+    /// ([`App::next_deadline_ns`] asks for it). The other payloads are dropped.
     ///
     /// A layout that had to leave out elements nested more than 256 levels deep queues a
     /// `LayoutTooDeep` warning ([`App::take_warnings`]).
     pub fn frame(&mut self, now_ns: i64) -> Option<FrameOutput> {
         self.clock.begin_frame(now_ns);
+        self.redraw.begin();
         // Before the tickers: one following a fling the watchdog drops sees it this frame.
         self.flings.begin_frame(now_ns, &self.outbox);
         // Before the frame time is written: what reads it changes in every frame.
@@ -1245,20 +1255,16 @@ impl App {
             });
         }
         tree.paint_dirty = false;
-        self.wiped_since_paint = false;
+        let wiped = std::mem::take(&mut self.wiped_since_paint);
         drop(tree);
         // Refilled in place: the map keeps its allocation from frame to frame.
         self.placements.clear();
         std::mem::swap(&mut self.hits, &mut self.spare_hits);
         self.placements
             .extend(self.hits.iter().map(|h| (h.id, h.placement())));
-        // Before `wants_next` is read: a hover handler may write a signal.
-        self.recheck_hover();
-        self.publish_edit_geometry();
-        self.publish_image_states();
-        self.finish_pending_step();
-        self.reveal_focus(true);
+        self.after_paint(now_ns, wiped);
         self.last_drawn = scene.instance_counts();
+        self.walk.handed_over();
         Some(FrameOutput {
             scene,
             clear,
@@ -1375,7 +1381,7 @@ impl App {
         let mut kept = FxHashMap::with_capacity_and_hasher(inputs.len(), FxBuildHasher::default());
         for (id, input) in inputs {
             let config = self.rt.enter(|| untrack(|| (input.config)()));
-            let (kind, read_only) = (config.kind, config.read_only);
+            let (kind, read_only) = (self.a11y_kind(config.kind), config.read_only);
             let editor = input.editable.id();
             let editor_hit = painted.get(&editor).copied();
             let buffer = input.buffer;
@@ -2209,25 +2215,6 @@ impl App {
     /// Whether `input`'s config is [read-only](InputConfig::read_only) now.
     fn is_read_only_input(&self, input: &TextInputSlot) -> bool {
         self.rt.enter(|| untrack(|| (input.config)())).read_only
-    }
-
-    /// Whether `input` is a secret to the keyboard: its config says so or its buffer is a
-    /// secret one ([`InputConfig::for_keyboard`]). What a secret field hands the keyboard is
-    /// keyed on this, so a secret field over a plain buffer, and a plain field over a secret
-    /// buffer, both answer bullets. A secret is one line to the keyboard, whatever its config
-    /// says (see [`App::input_config`]).
-    fn is_secret_input(&self, input: &TextInputSlot) -> bool {
-        matches!(self.keyboard_config(input).kind, InputKind::Secret { .. })
-    }
-
-    /// `input`'s config as the keyboard is told it ([`InputConfig::for_keyboard`]).
-    fn keyboard_config(&self, input: &TextInputSlot) -> InputConfig {
-        let buffer = input.buffer;
-        self.rt.enter(|| {
-            let config = untrack(|| (input.config)());
-            let secret = untrack(|| buffer.try_with(EditBuffer::is_secret)) == Some(true);
-            config.for_keyboard(secret)
-        })
     }
 
     /// Ends `buffer`'s composition, keeping its text. True when there was one (the buffer was

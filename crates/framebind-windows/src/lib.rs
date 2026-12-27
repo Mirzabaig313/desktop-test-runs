@@ -41,7 +41,7 @@
 //! on themselves, with the reason, and so do the modules that call Windows: `window::win32`,
 //! `event_loop::waits`, `vsync::clock`, of `fonts` `direct_write`, `probe_text` and `files`,
 //! `log_sink::output`, `start::win32`, `clipboard::win32`, `security::win32`,
-//! `settings::win32` and `tsf::win32`.
+//! `settings::win32`, `tsf::win32` and `accessibility::win32`.
 
 #![deny(unsafe_code)]
 
@@ -51,6 +51,11 @@ use framebind_host::app_config::start_declared_app;
 use framebind_host::host::Log;
 use framebind_host::{AppConfig, ZeroOnFreeChoice};
 
+#[cfg_attr(
+    not(any(test, target_os = "windows")),
+    expect(dead_code, reason = "reached by the Windows start and the tests only")
+)]
+mod accessibility;
 #[cfg_attr(
     not(any(test, target_os = "windows")),
     expect(dead_code, reason = "reached by the Windows start and the tests only")

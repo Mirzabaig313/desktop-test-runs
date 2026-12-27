@@ -1,11 +1,12 @@
 // The release publication every published Android library of the framework shares: `:host`,
-// `:plugin-https`, `:plugin-connectivity` and `:plugin-file-picker` apply this file after
-// `maven-publish`, beside publishing.gradle.kts, with `apply(from = ...)` and a path relative to
-// the module, so it holds in every Gradle root that includes the module. The module registers its
-// publication `release` (its artifact id, POM name and description) and its AGP component
-// (`singleVariant("release")`); this file gives that publication the component and an empty javadoc
-// JAR, and passes the release POM and the file repository `unitTest`, which publishing.gradle.kts
-// adds, to the module's unit tests, which check what the publication writes.
+// `:plugin-https`, `:plugin-connectivity`, `:plugin-file-picker`, `:plugin-secure-store` and
+// `:plugin-notifications` apply this file after `maven-publish`, beside publishing.gradle.kts, with
+// `apply(from = ...)` and a path relative to the module, so it holds in every Gradle root that
+// includes the module. The module registers its publication `release` (its artifact id, POM name and
+// description) and its AGP component (`singleVariant("release")`); this file gives that publication
+// the component and an empty javadoc JAR, and passes the release POM and the file repository
+// `unitTest`, which publishing.gradle.kts adds, to the module's unit tests, which check what the
+// publication writes.
 //
 // The script uses Gradle's own API only: a script applied by path cannot see the Android Gradle
 // plugin's types (D-PLUGIN-17).

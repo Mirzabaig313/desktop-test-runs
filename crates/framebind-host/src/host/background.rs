@@ -4,7 +4,7 @@
 //! after a lock in app code.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use framebind_render::backend::{MAX_PURGE_PRESENTS, Purge};
 use framebind_text::unwind::drop_panic_payload;
@@ -20,11 +20,49 @@ impl HostCore {
 
     /// Waits until the render thread has run every purge sent to it, at most `timeout`
     /// ([`RenderThread::wait_for_purges`]): for a platform that refuses GPU work once the shell's call
-    /// for the move to the background has returned. True at once without a render thread.
+    /// for the move to the background has returned. True at once without a render thread. A purge that
+    /// is later is logged as `background_purge=late`; it still runs, unless the surface goes first.
     pub fn wait_for_purges(&self, timeout: Duration) -> bool {
-        self.render
+        let ran = self
+            .render
             .as_ref()
-            .is_none_or(|render| render.wait_for_purges(timeout))
+            .is_none_or(|render| render.wait_for_purges(timeout));
+        if !ran {
+            (self.log)("background_purge=late");
+        }
+        ran
+    }
+
+    /// The surface is let go at `at` at the latest: the renderer's waits end by then.
+    pub(crate) fn end_renderer_by(&self, at: Instant) {
+        if let Some(render) = &self.render {
+            render.end_by(at);
+        }
+    }
+
+    /// After the move to the background, before the surface goes
+    /// ([`SurfaceSlot::leave_screen`](crate::surface::SurfaceSlot::leave_screen)): waits at most
+    /// `timeout` until the masked frame and the purge have run, and returns whether that frame, the
+    /// last one handed over, was committed and the GPU has completed it. False too when the renderer
+    /// stopped, which may have been before it took the masked frame. A frame not completed though the
+    /// wait ended in time is logged as `background_frame=not_completed`. True with no render thread,
+    /// which drew nothing. Whether the frame was displayed is not known here.
+    ///
+    /// An app that keeps its text gets a purge here, as its move sends none that would wait for the
+    /// frame: a detach drops a frame that still waits. It draws the frame again, so the surface's
+    /// other images hold no earlier one.
+    pub(crate) fn finish_masked_frame(&mut self, timeout: Duration) -> bool {
+        if self.keep_text_in_background {
+            self.purge_renderer(MAX_PURGE_PRESENTS, true);
+        }
+        let ran = self.wait_for_purges(timeout);
+        let completed = self.render.as_ref().is_none_or(|render| {
+            ran && render.is_drawing() && self.progress.presented() >= self.progress.submitted()
+        });
+        if ran && !completed {
+            (self.log)("background_frame=not_completed");
+        }
+        completed
     }
 
     /// The steps of the move to the background that run app code, each whatever the one before did:
@@ -62,11 +100,22 @@ impl HostCore {
     pub(super) fn wipe_for_background(&mut self, accessibility: &mut impl AccessibilitySync) {
         // First: whatever follows, no frame fills the caches again.
         self.in_background = true;
-        self.app.wipe_text();
-        self.app.release_pictures(self.keep_pictures_in_background);
-        let _ = self.app.take_purge_request();
-        accessibility.forget_tree();
-        self.purge_renderer(MAX_PURGE_PRESENTS, false);
+        self.wipe_step(|host| host.app.wipe_text());
+        self.wipe_step(|host| {
+            host.app.release_pictures(host.keep_pictures_in_background);
+            let _ = host.app.take_purge_request();
+        });
+        self.wipe_step(|_| accessibility.forget_tree());
+        self.wipe_step(|host| host.purge_renderer(MAX_PURGE_PRESENTS, false));
+    }
+
+    /// Runs one step of the wipe. A panic in it ends here, logged as `background_wipe=panicked`, so the
+    /// steps after it still run.
+    fn wipe_step(&mut self, step: impl FnOnce(&mut Self)) {
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| step(self))) {
+            drop_panic_payload(payload);
+            (self.log)("background_wipe=panicked");
+        }
     }
 
     /// Draws the masked frame of the background once more and wipes again, for a host whose

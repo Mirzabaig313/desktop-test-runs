@@ -28,7 +28,7 @@ On other systems the crate builds, and its half answers every call as with no ha
 
 | | A notification of the portal |
 | --- | --- |
-| Title, text | yes; a `<` that could start a tag shows as `‹` |
+| Title, text | yes; a `<` shows as `‹` |
 | Chip text, progress, countdown | no |
 | Needs a permission | no; a sandboxed app's user can turn its notifications off |
 
@@ -85,7 +85,7 @@ each app.
   seconds, when it left with something on screen, and while a post has no answer yet. The half then asks
   again until it succeeds, for as long as the app runs.
 - **Before it quits: `end_all()`, and wait for its answer.** The portal keeps a notification when its app
-  ends. A close tries the removal once, up to 200 ms behind the last post, and waits for it for at most
+  ends. A close tries the removal once, up to 200 ms after the close, and waits for it for at most
   250 ms.
 - **When it starts: `end_all()`.** It removes what an earlier run left, when the portal knows both runs by
   the same app id. The first live update call of a run does the same.
@@ -256,8 +256,8 @@ Then run it again for each of these:
 - **"Do not disturb" on, on Windows 11.** Look in the notification center at step 2, after step 3 and
   after step 5. If the balloon is never there, or is gone after each end, a balloon at `Shown` could
   have the title and the text: `balloon_text` in `src/tray_rules/mod.rs` is the place, and its docs, this
-  section and `LockScreen::Shown`'s doc change with it. If one stays after an end, Windows 11 gets no
-  balloon either: `raises_balloons` in the same file answers false.
+  section and the lock screen section of the Rust half's crate doc change with it. If one stays
+  after an end, Windows 11 gets no balloon either: `raises_balloons` in the same file answers false.
 - **Lock the screen** (Win+L) after step 1, and once more right after step 2's balloon. Nothing of "1:" may
   show on the locked screen. Write down whether the balloon does. Do it once with a hibernation in
   between, and look at the locked screen after the wake.
@@ -281,8 +281,9 @@ value:
 
 ## Tests
 
-`cargo test -p framebind-plugin-live-update-desktop` runs what each notification holds on every host, and
-on Linux the half against a bus that never answers. The tests that serve a portal need `dbus-daemon` and
+`cargo test -p framebind-plugin-live-update-desktop` runs the rules of the Windows icon on every host, and
+on Linux what each notification holds and the half against a bus that never answers. The names, the
+texts and the wait before a removal have their tests in `crates/framebind-portal`. The tests that serve a portal need `dbus-daemon` and
 `setpriv` (util-linux) and are ignored by default:
 
 ```sh

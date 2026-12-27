@@ -474,6 +474,8 @@ fn a_zero_handle_is_refused() {
     accessibility::refuses_a_handle_that_names_no_host(0);
     assert_eq!(framebind_host_next_deadline_ns(0), -1);
     framebind_host_foreground(0, false);
+    assert!(!framebind_host_enter_background(0));
+    assert_eq!(framebind_host_cover(0, 0, true), crate::codes::COVER_UP);
     framebind_host_destroy(0);
     assert_eq!(framebind_host_abi_version(), crate::ABI_VERSION);
 }

@@ -2,7 +2,7 @@
 //! and `SettingChanged`, the power profile portal's property and the screen savers' signals, and
 //! the system bus for `systemd-logind`'s (`super::session`), through `zbus` on an executor
 //! this thread drives. The connection is `framebind-portal`'s, as the plugins' halves' are: made to
-//! a Unix socket only, with no executor thread, told the app's id before anything else, and ended
+//! a Unix socket only, run by this thread alone, told the app's id before anything else, and ended
 //! so that nothing of it stays.
 //!
 //! Every wait but the connection's end races the host's stop ([`Stop::fired`]), so the close ends
@@ -10,12 +10,8 @@
 //! has [`START_BOUND_MS`], the app's id included, and each call [`CALL_BOUND_MS`], so a portal that
 //! answers one of the two reads and not the other still gives that one.
 //!
-//! Two threads of the crates under `zbus` serve the connection: `async-io`'s reactor thread
-//! (`async-io`, one per process, made on first use and never ended; at rest it blocks in the
-//! reactor) and a thread of the `blocking` crate's pool (`blocking-<n>`), which makes the
-//! socket's `connect` and ends after 500 ms idle. That end holds in `blocking` 1.6.2, the version
-//! the workspace pins: in 1.7.0 the pool's one thread never ends and wakes every 500 ms
-//! (`tests/blocking_pool.rs`).
+//! One thread beside this one serves the connections: `async-io`'s reactor thread (`async-io`, one
+//! per process, made on first use and never ended; at rest it blocks in the reactor).
 //!
 //! The signal streams are `zbus` proxies' streams, which take a signal only from the portal's
 //! current owner, so another peer on the bus cannot send a setting. A proxy's stream has no
@@ -24,16 +20,17 @@
 
 use std::collections::HashMap;
 
-use framebind_portal::{Bus, PORTAL_PATH, connect, drive, end_connection, portal_object, within};
+use framebind_portal::{
+    Bus, Connection, PORTAL_PATH, block_on, connect, drive, end_connection, portal_object, within,
+};
 use futures_lite::{FutureExt, StreamExt};
 use zbus::message::Message;
-use zbus::zvariant::Value;
-use zbus::{Connection, Proxy};
+use zbus::{Proxy, Variant};
 
 use super::session::{follow_logind, follow_screen_savers};
 use super::settings::{
-    MAX_VARIANT_LAYERS, PORTAL_KEYS, PORTAL_NAMESPACES, POWER_PROFILE_MONITOR, POWER_SAVER_ENABLED,
-    PortalValue,
+    MAX_BUTTON_LAYOUT_BYTES, MAX_VARIANT_LAYERS, PORTAL_KEYS, PORTAL_NAMESPACES,
+    POWER_PROFILE_MONITOR, POWER_SAVER_ENABLED, PortalValue,
 };
 use super::{Client, Stop};
 
@@ -55,7 +52,7 @@ const END_BOUND_MS: u32 = 250;
 /// The thread's body: follows the settings and the session's lock on the session bus and the
 /// system bus until the stop fires, or until both buses go.
 pub(super) fn serve(client: &Client, stop: &Stop) {
-    zbus::block_on(futures_lite::future::zip(
+    block_on(futures_lite::future::zip(
         serve_session_bus(&Bus::Session, client, stop),
         serve_system_bus(&Bus::System, client, stop),
     ));
@@ -64,13 +61,13 @@ pub(super) fn serve(client: &Client, stop: &Stop) {
 /// The session bus's half of [`serve`] alone, on `bus`.
 #[cfg(test)]
 pub(super) fn serve_at(bus: &Bus, client: &Client, stop: &Stop) {
-    zbus::block_on(serve_session_bus(bus, client, stop));
+    block_on(serve_session_bus(bus, client, stop));
 }
 
 /// The system bus's half of [`serve`] alone, on `bus`.
 #[cfg(test)]
 pub(super) fn serve_system_at(bus: &Bus, client: &Client, stop: &Stop) {
-    zbus::block_on(serve_system_bus(bus, client, stop));
+    block_on(serve_system_bus(bus, client, stop));
 }
 
 /// Follows the settings portal and the screen savers on `bus`. Without the portal, the savers
@@ -192,7 +189,7 @@ async fn read_all(settings: &Proxy<'_>, properties: &Proxy<'_>, client: &Client)
 /// their order; the other keys are not looked at, and a body of another signature gives nothing.
 fn read_all_reply(reply: &Message, client: &Client) {
     let body = reply.body();
-    let Ok(namespaces) = body.deserialize::<HashMap<&str, HashMap<&str, Value<'_>>>>() else {
+    let Ok(namespaces) = body.deserialize::<HashMap<&str, HashMap<&str, Variant<'_>>>>() else {
         return;
     };
     for (namespace, key) in PORTAL_KEYS {
@@ -206,7 +203,7 @@ fn read_all_reply(reply: &Message, client: &Client) {
 fn read_reply(reply: &Message, namespace: &str, key: &str, client: &Client) {
     let body = reply.body();
     let value = body
-        .deserialize::<Value<'_>>()
+        .deserialize::<Variant<'_>>()
         .map_or(PortalValue::Other, |value| portal_value(&value, 0));
     client.value(namespace, key, &value);
 }
@@ -215,7 +212,7 @@ fn read_reply(reply: &Message, namespace: &str, key: &str, client: &Client) {
 fn setting_changed(message: &Message, client: &Client) {
     client.guarded(|| {
         let body = message.body();
-        let Ok((namespace, key, value)) = body.deserialize::<(&str, &str, Value<'_>)>() else {
+        let Ok((namespace, key, value)) = body.deserialize::<(&str, &str, Variant<'_>)>() else {
             return;
         };
         client.value(namespace, key, &portal_value(&value, 0));
@@ -228,7 +225,7 @@ fn power_profile_changed(message: &Message, client: &Client) {
     client.guarded(|| {
         let body = message.body();
         let Ok((interface, changed, _)) =
-            body.deserialize::<(&str, HashMap<&str, Value<'_>>, Vec<&str>)>()
+            body.deserialize::<(&str, HashMap<&str, Variant<'_>>, Vec<&str>)>()
         else {
             return;
         };
@@ -243,22 +240,27 @@ fn power_profile_changed(message: &Message, client: &Client) {
 
 /// The decoder's view of `value`: the types the portal's keys use, a variant at most
 /// [`MAX_VARIANT_LAYERS`] deep (one deeper is kept as a variant of [`PortalValue::Other`], which
-/// the decoder refuses), and [`PortalValue::Other`] for the rest.
-pub(super) fn portal_value(value: &Value<'_>, depth: usize) -> PortalValue {
+/// the decoder refuses), a string of at most [`MAX_BUTTON_LAYOUT_BYTES`] bytes, and
+/// [`PortalValue::Other`] for the rest.
+pub(super) fn portal_value(value: &Variant<'_>, depth: usize) -> PortalValue {
     match value {
-        Value::U32(number) => PortalValue::U32(*number),
-        Value::Bool(on) => PortalValue::Bool(*on),
-        Value::F64(number) => PortalValue::F64(*number),
-        Value::Structure(structure) => match structure.fields() {
-            [Value::F64(red), Value::F64(green), Value::F64(blue)] => {
+        Variant::U32(number) => PortalValue::U32(*number),
+        Variant::Bool(on) => PortalValue::Bool(*on),
+        Variant::F64(number) => PortalValue::F64(*number),
+        // A longer string is not copied: the decoder refuses it as another type.
+        Variant::Str(text) if text.len() <= MAX_BUTTON_LAYOUT_BYTES => {
+            PortalValue::Str(text.as_str().to_owned())
+        }
+        Variant::Structure(structure) => match structure.fields() {
+            [Variant::F64(red), Variant::F64(green), Variant::F64(blue)] => {
                 PortalValue::Rgb(*red, *green, *blue)
             }
             _ => PortalValue::Other,
         },
-        Value::Value(inner) if depth < MAX_VARIANT_LAYERS => {
+        Variant::Variant(inner) if depth < MAX_VARIANT_LAYERS => {
             PortalValue::Variant(Box::new(portal_value(inner, depth + 1)))
         }
-        Value::Value(_) => PortalValue::Variant(Box::new(PortalValue::Other)),
+        Variant::Variant(_) => PortalValue::Variant(Box::new(PortalValue::Other)),
         _ => PortalValue::Other,
     }
 }

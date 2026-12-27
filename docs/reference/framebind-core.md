@@ -169,7 +169,7 @@ pub struct FrameOutput { pub scene: Scene, pub clear: Rgba, pub wants_next: bool
 pub fn next_deadline_ns(&self) -> Option<i64>
 ```
 
-The earliest pending deadline in ns on the frame clock: an [`after`](#after) timer's (a press delay's included), or a sleeping ticker's wake time. Both run only in `frame`, so the host schedules a frame for this time. A timer due within one frame (16.67 ms) already makes frames wanted; a sleeping ticker and the delay of a press inside a scrollable get no such lead, so a frame before their time draws nothing and the host asks for the deadline again. A timer or sleep set outside a frame or event is due at once (it counts from the next frame).
+The earliest pending deadline in ns on the frame clock: an [`after`](#after) timer's (a press delay's included), or a sleeping ticker's wake time. Both run only in `frame`, so the host schedules a frame for this time. A timer due within one frame (16.67 ms) already makes frames wanted; a sleeping ticker and the delay of a press inside a scrollable get no such lead, so a frame before their time draws nothing and the host asks for the deadline again. A timer or sleep set outside a frame or event is due at once (it counts from the next frame). So is, one time, a frame that a panic in the app's code took after its paint.
 
 #### `App::ticker_wake_due`
 
@@ -258,6 +258,7 @@ pub fn fonts_changed(&mut self)
 pub fn clear_text_caches(&mut self)
 pub fn wipe_sensitive(&mut self)
 pub fn take_purge_request(&mut self) -> bool
+pub fn shows_secret(&self) -> bool
 pub fn plugin_bridge(&self) -> PluginBridge
 pub fn deliver_plugin(&mut self) -> bool
 pub fn plugin_work_pending(&self) -> bool
@@ -273,6 +274,7 @@ pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>)
 - `fonts_changed`: the font reading thread answered. Every text drops its cached layouts and is laid out again at the next frame.
 - `clear_text_caches`: for memory pressure. Wipes the painter's shaped paragraphs and glyph atlases (a clear queued for each GPU texture), every element's cached layouts, the text inputs' values kept for accessibility, the recycled scene (overwritten first with `Scene::wipe`) and the working lists kept between frames, and drops (and wipes) announcements. Nothing on screen changes; the next frame (wanted) lays everything out again. Asks for no renderer purge.
 - `wipe_sensitive`: for the lock path, sign-out and the move to the background. Everything `clear_text_caches` does, and it drops each editor's last painted layout and the text runs of the last accessibility tree, replaces the tables that keyed what was shown (glyphs, paragraph hashes, accessibility values) with new ones so the old ones are freed, overwrites (`Scene::wipe`) every scene given back through `recycle_scene` until the next frame paints, and asks for a renderer purge, which covers the scenes the renderer still holds. Until the next frame paints, an editor's position queries answer `None` and an accessibility action on a text position is refused. It does not touch the app's own signals and buffers. Runs a waiting [`wipe_sensitive`](#wipe_sensitive) request too.
+- `shows_secret`: whether the last frame painted a secret (a text input that holds one, masked or revealed, sensitive text, or what `BuildCx::mark_secret` marked), so that the screen may show one. It is what the paint noted, so it costs nothing to ask; a change no frame has drawn is not in it, and neither a wipe nor a frame lost to a panic changes it. The Apple host covers an app that opted out of the privacy cover by it.
 - `take_purge_request`: whether a wipe asked for a renderer purge since the last call; true once per wipe. Take it after submitting the frame that follows the wipe (the lock screen), then send the purge (`framebind_render::backend::Backend::purge`), so that frame is in place first. `clear_text_caches` asks for none.
 - `plugin_bridge`: the app's [`PluginBridge`](#pluginbridge), for the host to set the native side on and pass replies and events to, from any thread.
 - `deliver_plugin`: runs waiting reply callbacks, then event listeners, in arrival order, then the values waiting for a [`ui_channel`](#ui_channel) receiver (a `spawn`'s `done` included) in the order they were queued, then flushes once, so what an `on_value` changed (a focus request too) is applied in this call. Returns whether any of them ran. A value sent meanwhile, by an `on_value` too, waits for the next call; a value whose receiver's scope ended drops here, unrun. Calls held for a native side that was never set are answered `Missing` here. Events dropped from a full inbox raise one `PluginEventsDropped` warning. Re-raises the first panic, after everything ran and the flush: a reply callback's or listener's, else a value's `on_value` (or a `spawn`'s `work`), else an effect's.
@@ -924,7 +926,7 @@ A negative or non-finite length is 0 (an outline's `ends_dp` may be negative); a
 pub fn mark_secret(&mut self, e: ElementId)
 ```
 
-`BuildCx::mark_secret` marks `e` as a secret for glass, for good: its box counts, and so does everything its descendants draw. Use it for a code drawn on a canvas as shapes, a picture of a document, an icon that stands for a value, or a plain text that shows a copy of a secret. It does nothing else: it wipes nothing and hides nothing from accessibility services.
+`BuildCx::mark_secret` marks `e` as a secret, for good: for glass its box counts, and so does everything its descendants draw. Use it for a code drawn on a canvas as shapes, a picture of a document, an icon that stands for a value, or a plain text that shows a copy of a secret. On an iPhone whose app turned the privacy cover off, the mark also keeps `e` out of the picture iOS keeps of the app. It does nothing else: it wipes nothing and hides nothing from accessibility services.
 
 ### `Transform`
 
@@ -3140,7 +3142,7 @@ A screen of pictures asks for no frame at rest, and none while a decode runs: th
 
 ## 19. Completeness
 
-Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,487 items.
+Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,489 items.
 
 **What an item is.** One line of the list that is neither empty nor a `#` line: `command grep -cv -e '^#' -e '^$' docs/public-api/framebind-core.txt`. Since 2026-12-26 a line is `path: signature`, and these have a line of their own: each type, function and constant, each public field, variant and method, each `impl` of a trait for a public type, and each `pub use`. The counts of this section before that date were made on a list of names with no `impl` lines, so they do not compare with these.
 
@@ -3153,7 +3155,7 @@ Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,487 items.
 | Section | Items |
 | --- | --- |
 | 1. Terms and ground rules | 0 |
-| 2. The app and the host contract | 118 |
+| 2. The app and the host contract | 119 |
 | 3. Host state: `Env` | 86 |
 | 4. Reactive state | 65 |
 | 5. Building views | 15 |
@@ -3171,7 +3173,7 @@ Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,487 items.
 | 17. Values from other threads | 18 |
 | 18. Pictures: the image ports and the image cache | 104 |
 | Not on this page | 80 |
-| **Total** | **1,487** |
+| **Total** | **1,489** |
 
 `scripts/check-doc-facts.sh` compares the total with the list. The rows are the output of this script, run from the repository's root with `python3`:
 
@@ -3203,8 +3205,8 @@ for number, items in sorted(count.items()):
 print("total", sum(count.values()))
 ```
 
-**What the 1,487 are.** 92 are `impl` lines and 52 are `pub use` lines. 78 stand in the list's part for Framebind's own crates, outside the version promise, and 2 in its part for types that a signature names and no public path reaches.
+**What the 1,489 are.** 92 are `impl` lines and 52 are `pub use` lines. 80 stand in the list's part for Framebind's own crates, outside the version promise, and 2 in its part for types that a signature names and no public path reaches.
 
 **Not on this page: 80.** One is the constant `SENSITIVE_CLIP_MS`. 45 are the items of a desktop window's own frame, added on 2026-12-27 (`WindowRequest`, `ResizeEdge`, `WindowFrame`, `ButtonLayout`, `WindowButton`, `MAX_WINDOW_REQUESTS`, `MAX_SIDE_BUTTONS`, `Env::window_frame`, `App::take_window_requests`, `App::set_window_frame`, `BuildCx::window_drag_area` and `BuildCx::window_button`), described in their item docs and in `docs/host-contract.md`. The other 35 belong to `framebind_core::plugin`, the platform half of a plugin written in Rust: `PlatformHalf`, `HalfCall`, `HalfReply`, `HalfEvents`, `HalfEmitter`, `HalfAnswer`, `MAX_HALF_THREADS` and `HALF_FAILED_CODE`; [Writing a plugin](../guides/writing-a-plugin.md) describes such a half.
 
-**What the count does not say.** It places an item by its type, so it does not show that each member is described. A search for each item's own last name finds 1,322 of the 1,487 on this page before this section. The other 130 are 112 constants of `KeyCode`, which section 9 describes as a group, 17 of the 35 above, and `SENSITIVE_CLIP_MS`. The last reading item by item was on 2026-11-19, at 742 items.
+**What the count does not say.** It places an item by its type, so it does not show that each member is described. A search for each item's own last name finds 1,323 of the 1,489 on this page before this section. The other 131 are 112 constants of `KeyCode`, which section 9 describes as a group, 17 of the 35 above, `SENSITIVE_CLIP_MS`, and `App::mask_revealed_secrets`, which the Windows host turns on. The last reading item by item was on 2026-11-19, at 742 items.

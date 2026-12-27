@@ -1,7 +1,10 @@
 package dev.framebind.plugin.liveupdate
 
 import dev.framebind.host.plugin.DecodeException
+import dev.framebind.host.plugin.LockScreen
 import dev.framebind.host.plugin.MessageReader
+import dev.framebind.host.plugin.OutsideText
+import dev.framebind.host.plugin.OutsideTextError
 
 /** Why content is refused: the variants of the Rust `ContentError`. */
 internal enum class Fault { EmptyTitle, TooLong, TooManyItems, OutOfRange, BadCharacter }
@@ -43,18 +46,6 @@ internal sealed interface Progress {
     class Journey(val value: Long, val segments: List<Segment>, val points: List<Point>) : Progress
 }
 
-/** What the lock screen shows of a live update. */
-internal sealed interface LockScreen {
-    /** Nothing on a secure lock screen. */
-    data object Hidden : LockScreen
-
-    /** Everything, unless the user hides sensitive content; then [publicTitle] if given. */
-    class UnlessUserHides(val publicTitle: String?) : LockScreen
-
-    /** Everything. */
-    data object Shown : LockScreen
-}
-
 /**
  * The content of one show, as it was read from the wire. The texts leave the app: they are
  * shown outside it and read by apps with notification access. [toString] prints no text.
@@ -70,9 +61,9 @@ internal class LiveContent(
 ) {
     /** Lengths and kinds only. */
     override fun toString(): String =
-        "LiveContent(titleBytes=${LiveContentModel.utf8Length(title)}, " +
-            "textBytes=${text?.let(LiveContentModel::utf8Length)}, " +
-            "chipBytes=${chipText?.let(LiveContentModel::utf8Length)}, " +
+        "LiveContent(titleBytes=${OutsideText.utf8Length(title)}, " +
+            "textBytes=${text?.let(OutsideText::utf8Length)}, " +
+            "chipBytes=${chipText?.let(OutsideText::utf8Length)}, " +
             "progress=${progress.javaClass.simpleName}, countdown=${countdownMs != null}, " +
             "lock=${lockScreen.javaClass.simpleName}, staleAfterMs=$staleAfterMs)"
 }
@@ -187,7 +178,7 @@ internal object LiveContentModel {
         val chipText = if (reader.option()) reader.str() else null
         val progress = readProgress(reader)
         val countdownMs = if (reader.option()) reader.u32() else null
-        val lockScreen = readLockScreen(reader)
+        val lockScreen = OutsideText.readLockScreen(reader)
         val staleAfterMs = reader.u32()
         reader.finish()
         val content = LiveContent(
@@ -208,14 +199,6 @@ internal object LiveContentModel {
             val points = List(reader.listLen(ITEM_BYTES)) { Point(reader.u32(), reader.u32()) }
             Progress.Journey(value, segments, points)
         }
-        else -> throw DecodeException(DecodeException.Kind.BadTag)
-    }
-
-    private fun readLockScreen(reader: MessageReader): LockScreen = when (reader.u8()) {
-        LOCK_HIDDEN -> LockScreen.Hidden
-        LOCK_UNLESS_USER_HIDES ->
-            LockScreen.UnlessUserHides(if (reader.option()) reader.str() else null)
-        LOCK_SHOWN -> LockScreen.Shown
         else -> throw DecodeException(DecodeException.Kind.BadTag)
     }
 
@@ -263,65 +246,24 @@ internal object LiveContentModel {
         return maxOf(content.staleAfterMs, countdown + COUNTDOWN_GRACE_MS)
     }
 
-    /** The length of [text] in UTF-8 bytes, counted without making a copy of it. */
-    fun utf8Length(text: String): Int {
-        var bytes = 0
-        var at = 0
-        while (at < text.length) {
-            val code = text.codePointAt(at)
-            bytes += when {
-                code < 0x80 -> 1
-                code < 0x800 -> 2
-                code < 0x10000 -> 3
-                else -> 4
-            }
-            at += Character.charCount(code)
-        }
-        return bytes
-    }
-
     /**
-     * The title is required: it holds a character that shows something ([showsNothing]). An
-     * empty title holds none, so it is [Fault.EmptyTitle] too; the length and the characters are
-     * checked first, as in the Rust crate.
+     * The title is required: it holds a character that shows something
+     * ([OutsideText.showsSomething]). An empty title holds none, so it is [Fault.EmptyTitle] too;
+     * the length and the characters are checked first, as in the Rust crate.
      */
     private fun checkTitle(title: String) {
         checkText(title, Field.Title, MAX_TITLE_BYTES)
-        if (title.codePoints().allMatch(::showsNothing)) {
-            throw ContentRefusal(Fault.EmptyTitle, null)
+        if (!OutsideText.showsSomething(title)) throw ContentRefusal(Fault.EmptyTitle, null)
+    }
+
+    /** The shared rule for text that leaves the app, with its fault told for [field]. */
+    private fun checkText(text: String, field: Field, maxBytes: Int) {
+        when (OutsideText.checkOutsideText(text, maxBytes)) {
+            null -> Unit
+            OutsideTextError.TooLong -> throw ContentRefusal(Fault.TooLong, field)
+            OutsideTextError.BadCharacter -> throw ContentRefusal(Fault.BadCharacter, field)
         }
     }
-
-    private fun checkText(text: String, field: Field, maxBytes: Int) {
-        if (utf8Length(text) > maxBytes) throw ContentRefusal(Fault.TooLong, field)
-        if (text.codePoints().anyMatch(::isRefused)) throw ContentRefusal(Fault.BadCharacter, field)
-    }
-
-    /**
-     * A character no text may hold: a control character, a line or paragraph separator, a
-     * direction mark, an embedding, override or isolate, and the invisible characters that hide a
-     * text or pad it with nothing. The two joiners, U+200C and U+200D, are accepted.
-     */
-    private fun isRefused(code: Int): Boolean =
-        code <= 0x1F || code in 0x7F..0x9F || code == 0x2028 || code == 0x2029 ||
-            code == 0x200E || code == 0x200F || code == 0x061C || code in 0x202A..0x202E ||
-            code in 0x2066..0x2069 || code == 0x200B || code == 0x2060 || code == 0xFEFF ||
-            code == 0x00AD || code == 0x3164 || code == 0x115F || code == 0x1160 ||
-            code == 0xFFA0
-
-    /**
-     * A character that shows nothing, for the title rule only (a text may hold them): white space
-     * as Unicode's `White_Space` property has it (`Character.isWhitespace` leaves out the
-     * no-break spaces), the two joiners, the tag characters, the variation selectors, the
-     * Mongolian vowel separator, the combining grapheme joiner, the invisible operators and the
-     * Braille blank. The same set as the Rust `is_blank_character`.
-     */
-    private fun showsNothing(code: Int): Boolean =
-        code in 0x09..0x0D || code == 0x20 || code == 0x85 || code == 0xA0 || code == 0x1680 ||
-            code in 0x2000..0x200A || code == 0x2028 || code == 0x2029 || code == 0x202F ||
-            code == 0x205F || code == 0x3000 || code == 0x200C || code == 0x200D ||
-            code in 0xE0000..0xE007F || code in 0xFE00..0xFE0F || code in 0xE0100..0xE01EF ||
-            code == 0x180E || code == 0x034F || code in 0x2061..0x2064 || code == 0x2800
 
     private fun checkRange(value: Long, min: Long, max: Long, field: Field) {
         if (value !in min..max) throw ContentRefusal(Fault.OutOfRange, field)
@@ -359,8 +301,5 @@ internal object LiveContentModel {
     private const val PROGRESS_INDETERMINATE = 1
     private const val PROGRESS_DETERMINATE = 2
     private const val PROGRESS_JOURNEY = 3
-    private const val LOCK_HIDDEN = 0
-    private const val LOCK_UNLESS_USER_HIDES = 1
-    private const val LOCK_SHOWN = 2
     private const val ITEM_BYTES = 8
 }

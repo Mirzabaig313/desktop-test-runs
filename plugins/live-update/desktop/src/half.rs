@@ -166,6 +166,12 @@ impl PlatformHalf for LiveUpdateHalf {
         }
     }
 
+    fn unrun(&self, call: HalfCall) {
+        if let Some(engine) = &self.engine {
+            engine.unrun(call);
+        }
+    }
+
     fn close(&self) {
         (self.on_close)();
         if let Some(engine) = &self.engine {

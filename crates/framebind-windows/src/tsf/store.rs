@@ -23,7 +23,7 @@ use std::fmt;
 
 use framebind_core::{App, PlatformRequest};
 use framebind_host::driver::Driver;
-use framebind_host::host::HostCore;
+use framebind_host::host::{AccessibilitySync, HostCore};
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
 
@@ -252,7 +252,7 @@ pub(crate) trait StoreCalls {
     fn text_work(&mut self, moved: bool) -> TextWork;
 }
 
-impl<W: SurfaceWindow> StoreCalls for Driver<W, WindowsInput> {
+impl<W: SurfaceWindow, A: AccessibilitySync> StoreCalls for Driver<W, WindowsInput, A> {
     fn store_call(
         &mut self,
         body: &mut dyn FnMut(&mut HostCore, &mut TextStore) -> bool,

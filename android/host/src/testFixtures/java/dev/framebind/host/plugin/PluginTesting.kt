@@ -79,6 +79,20 @@ object PluginTesting {
     fun runOnCall(plugin: Plugin, call: PluginCall): Boolean = call.runOn(plugin)
 
     /**
+     * What the bridge does as it shuts down with [call] still waiting for a thread: runs
+     * [plugin]'s [Plugin.onUnrun] on this thread and returns true, or false when the call was
+     * cancelled first. No answer counts, the payload is zero-filled, and a throw is ignored, except
+     * a [VirtualMachineError]. Then call [Plugin.onDetach] yourself.
+     */
+    fun unrunForTest(plugin: Plugin, call: PluginCall): Boolean =
+        try {
+            call.runUnrunOn(plugin)
+        } catch (e: Throwable) {
+            if (e is VirtualMachineError) throw e
+            true
+        }
+
+    /**
      * What the bridge does when Rust cancels [call], before it runs [Plugin.onCancel]. If the
      * call has not been answered, it becomes [PluginCall.isCancelled], later answers are ignored,
      * and a sensitive payload is zero-filled now, or once [Plugin.onCall] returns if it is

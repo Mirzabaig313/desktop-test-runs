@@ -10,7 +10,10 @@ import dev.framebind.host.RustBridge
  * match `RustBridge.nativePlugin*`, whose KDoc holds their contracts.
  */
 internal interface RustPluginQueue {
-    /** Pump thread only. Blocks for the next message; null once closed, and from then on. */
+    /**
+     * Pump thread only. Blocks for the next message; once closed, each call that still waited, then
+     * null, and null from then on.
+     */
     fun wait(): ByteArray?
 
     /** Any thread, inside the gate. True when [deliver] must run on the main thread. */
@@ -22,7 +25,7 @@ internal interface RustPluginQueue {
     /** Main thread. Runs the UI-side replies and events; true when a frame is wanted. */
     fun deliver(): Boolean
 
-    /** Main thread. Wakes the pump (its wait returns null) and fails pending calls. */
+    /** Main thread. Has the pump take the calls that wait and then end; fails pending calls. */
     fun close()
 
     /**

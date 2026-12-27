@@ -58,16 +58,19 @@ fn the_traits_carry_the_content_type() {
 #[test]
 fn an_inactive_window_keeps_its_page() {
     let code = code_of(SCENE);
-    // Everything becoming inactive does: it ends touches and held keys. A line added here is
-    // looked at with a fill in mind.
+    // Everything becoming inactive does: it covers the app, ends touches and held keys. A line added
+    // here is looked at with a fill in mind: the cover is never the key window and tells the app
+    // nothing, so the field keeps its focus under it.
     assert_eq!(
         squeezed(body_of(&code, "func sceneWillResignActive(")),
-        "{ hostView?.cancelAllTouches(at: ProcessInfo.processInfo.systemUptime) \
+        "{ _ = tellCover(Int32(FRAMEBIND_COVER_EVENT_INACTIVE)) \
+         hostView?.cancelAllTouches(at: ProcessInfo.processInfo.systemUptime) \
          hostView?.releaseHeldKeys() }"
     );
     assert_eq!(
         squeezed(body_of(&code, "func sceneDidBecomeActive(")),
-        "{ hostView?.takeKeyboardIfFree() }"
+        "{ hostView?.takeKeyboardIfFree() \
+         if tellCover(Int32(FRAMEBIND_COVER_EVENT_ACTIVE)) { driver?.scheduleFrame(true) } }"
     );
     let background = body_of(&code, "func sceneDidEnterBackground(");
     assert!(background.contains("session.setForeground(false)"));

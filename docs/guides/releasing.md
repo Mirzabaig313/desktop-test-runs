@@ -6,7 +6,7 @@ Three places take a release:
 
 | Place | What goes there | Tool |
 | --- | --- | --- |
-| [Maven Central](https://central.sonatype.com) | the Kotlin libraries `dev.framebind:host`, `:plugin-https`, `:plugin-connectivity` and `:plugin-file-picker`, and the Gradle plugin `dev.framebind.app` | `scripts/publish-central.ts` |
+| [Maven Central](https://central.sonatype.com) | the Kotlin libraries `dev.framebind:host`, `:plugin-https`, `:plugin-connectivity`, `:plugin-file-picker`, `:plugin-notifications` and `:plugin-secure-store`, and the Gradle plugin `dev.framebind.app` | `scripts/publish-central.ts` |
 | [Gradle Plugin Portal](https://plugins.gradle.org) | the Gradle plugin `dev.framebind.app` once more, where people look for plugins | `./gradlew :build-logic:publishPlugins` |
 | [crates.io](https://crates.io) | every Rust crate of the workspace that is not marked `publish = false` | `scripts/publish-crates.ts` |
 
@@ -33,7 +33,7 @@ Two gaps are part of this order. On the Plugin Portal the Gradle plugin is publi
 
 ### 1. Ask crates.io for a higher limit
 
-crates.io lets one account publish 5 new crates at once and then one every 10 minutes ([its limits](https://crates.io/docs/rate-limits)). For 0.1.0 that is a wait of 10 minutes for every crate after the fifth: with 28 crates about 3 hours 50 minutes. The dry run of step 4 prints the number and the time. New versions of crates that exist have a wider limit: 30 at once, then one a minute, so a later release takes a few minutes.
+crates.io lets one account publish 5 new crates at once and then one every 10 minutes ([its limits](https://crates.io/docs/rate-limits)). For 0.1.0 that is a wait of 10 minutes for every crate after the fifth: with 32 crates about 4 hours 30 minutes. The dry run of step 4 prints the number and the time. New versions of crates that exist have a wider limit: 30 at once, then one a minute, so a later release takes a few minutes.
 
 The crates.io team can raise the number for one account, for a time. Its page says it does so "in exceptional circumstances" only, so plan the day as if the answer is no. Write to [help@crates.io](mailto:help@crates.io) from the address your crates.io account has:
 
@@ -144,7 +144,7 @@ signing.gnupg.keyName=<fingerprint>
 Then:
 
 ```
-(cd android && ./gradlew -Pframebind.sign=true :host:publishReleasePublicationToStagingRepository :plugin-https:publishReleasePublicationToStagingRepository :plugin-connectivity:publishReleasePublicationToStagingRepository :plugin-file-picker:publishReleasePublicationToStagingRepository :build-logic:publishAllPublicationsToStagingRepository)
+(cd android && ./gradlew -Pframebind.sign=true :host:publishReleasePublicationToStagingRepository :plugin-https:publishReleasePublicationToStagingRepository :plugin-connectivity:publishReleasePublicationToStagingRepository :plugin-file-picker:publishReleasePublicationToStagingRepository :plugin-notifications:publishReleasePublicationToStagingRepository :plugin-secure-store:publishReleasePublicationToStagingRepository :build-logic:publishAllPublicationsToStagingRepository)
 ```
 
 GnuPG asks for the passphrase in a window. The task names say "publish", and the files go to folders on this computer only, one `build/staging-repo` for each library and one for the plugin.
@@ -157,6 +157,8 @@ bun scripts/publish-central.ts bundle --version 0.1.0 --key <fingerprint> \
   plugins/https/android/build/staging-repo \
   plugins/connectivity/android/build/staging-repo \
   plugins/file-picker/android/build/staging-repo \
+  plugins/notifications/android/build/staging-repo \
+  plugins/secure-store/android/build/staging-repo \
   android/build-logic/build/staging-repo
 ```
 
@@ -248,7 +250,7 @@ It shows what the deployment holds and asks you to type the version. Central the
 ### 13. Look at each page
 
 - `https://crates.io/crates/framebind-core`, `framebind-widgets` and `framebind-cli`: the version, the owner, the readme, the licence, the repository link. The documentation on docs.rs is built after the upload and can take longer.
-- `https://central.sonatype.com/artifact/dev.framebind/host`, and the same for `plugin-https`, `plugin-connectivity` and `plugin-file-picker`.
+- `https://central.sonatype.com/artifact/dev.framebind/host`, and the same for `plugin-https`, `plugin-connectivity`, `plugin-file-picker`, `plugin-notifications` and `plugin-secure-store`.
 - `https://plugins.gradle.org/plugin/dev.framebind.app`.
 - On a computer without this repository: `cargo install framebind-cli`, `framebind create` and a build of the new app.
 

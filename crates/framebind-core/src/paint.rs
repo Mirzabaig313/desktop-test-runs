@@ -214,6 +214,17 @@ impl Walk {
         &mut self.image_changes
     }
 
+    /// The frame of the last paint is handed over ([`SecretRects::handed_over`]).
+    pub(crate) fn handed_over(&mut self) {
+        self.secrets.handed_over();
+    }
+
+    /// Whether the last frame showed a secret ([`SecretRects::on_screen`]). [`Walk::release`] keeps it,
+    /// as the screen still shows that frame.
+    pub(crate) fn shows_secret(&self) -> bool {
+        self.secrets.on_screen()
+    }
+
     /// The room the lists keep, in entries.
     #[cfg(test)]
     pub(crate) fn capacity(&self) -> usize {
@@ -344,6 +355,7 @@ pub(crate) fn paint(
     }
     cx.push_ring_now();
     cx.set_darken(0.0);
+    cx.secrets.end();
 }
 
 /// `p`, an element that covers the window laid out at `frame` in its parent, to paint from the

@@ -37,3 +37,9 @@ project(":plugin-connectivity").projectDir = file("../plugins/connectivity/andro
 // The file picker plugin's Kotlin half lives beside its Rust half, in plugins/file-picker.
 include(":plugin-file-picker")
 project(":plugin-file-picker").projectDir = file("../plugins/file-picker/android")
+// The secure store plugin's Kotlin half lives beside its Rust half, in plugins/secure-store.
+include(":plugin-secure-store")
+project(":plugin-secure-store").projectDir = file("../plugins/secure-store/android")
+// The notifications plugin's Kotlin half lives beside its Rust half, in plugins/notifications.
+include(":plugin-notifications")
+project(":plugin-notifications").projectDir = file("../plugins/notifications/android")

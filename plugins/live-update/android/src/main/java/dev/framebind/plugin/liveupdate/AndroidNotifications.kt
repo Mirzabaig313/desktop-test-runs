@@ -3,11 +3,11 @@ package dev.framebind.plugin.liveupdate
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
-import android.service.notification.StatusBarNotification
+import dev.framebind.host.plugin.NotificationParts
+import dev.framebind.host.plugin.OwnNotifications
+import dev.framebind.host.plugin.TaggedNotifications
 
 /**
  * [Notifications] on the platform's `NotificationManager` and `Notification.Builder`. No AndroidX
@@ -15,27 +15,18 @@ import android.service.notification.StatusBarNotification
  * method writes too ([PromotedNotifications]). It is checked on a device, since `android.jar`'s
  * stubs throw on the JVM; [NotificationPlan] holds the logic the unit tests cover. Every call runs
  * on the caller's thread and is one binder call or a few; the class doc of [Notifications] names
- * the threads; the two exceptions are the small icon ([SmallIcon]) and the launch intent, each
- * looked up once and kept. Nothing here logs or keeps a text.
+ * the threads; the two exceptions are the small icon and the launch intent, each looked up once
+ * and kept by [NotificationParts]. Nothing here logs or keeps a text.
  */
-internal class AndroidNotifications(private val context: Context) : Notifications {
-    private val manager: NotificationManager =
-        context.getSystemService(NotificationManager::class.java)
+internal class AndroidNotifications(
+    context: Context,
+    private val tagged: TaggedNotifications = TaggedNotifications(context, TAG),
+) : Notifications, OwnNotifications by tagged {
+    private val manager = tagged.manager
 
-    /** The icon the app names in its manifest, else the plugin's own: read once, then kept. */
-    private val smallIcon = SmallIcon(::namedIcon, R.drawable.framebind_live_update_icon)
-
-    /**
-     * Opens the app's launch activity directly: no trampoline, and no intent to change. Looked up
-     * once, then kept: it costs a package-manager and an activity-manager binder call, and a show
-     * builds a notification each time. Null when the app has no launch activity. A lookup that
-     * throws is not kept, so the next build tries again.
-     */
-    private val launchIntent: PendingIntent? by lazy {
-        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
-            PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE)
-        }
-    }
+    /** The icon, the launch intent and the lock screen's part, as every plugin builds them. */
+    private val parts =
+        NotificationParts(context, ICON_META_DATA, R.drawable.framebind_live_update_icon)
 
     override fun areEnabled(): Boolean = manager.areNotificationsEnabled()
 
@@ -49,7 +40,7 @@ internal class AndroidNotifications(private val context: Context) : Notification
         // (and a lower importance), so a rename is the channel made again with the name.
         // IMPORTANCE_MIN stops promotion and IMPORTANCE_HIGH pops up on every post.
         val channel = NotificationChannel(
-            CHANNEL_ID, name ?: appLabel(), NotificationManager.IMPORTANCE_DEFAULT,
+            CHANNEL_ID, name ?: parts.appLabel(), NotificationManager.IMPORTANCE_DEFAULT,
         )
         channel.setSound(null, null)
         channel.enableVibration(false)
@@ -63,32 +54,16 @@ internal class AndroidNotifications(private val context: Context) : Notification
             NotificationManager.IMPORTANCE_NONE
 
     override fun active(): List<ActiveLive> =
-        ours().map { ActiveLive(it.id, isPromoted(it.notification)) }
+        tagged.active().map { ActiveLive(it.id, isPromoted(it.notification)) }
 
-    override fun post(id: Int, plan: NotificationPlan) {
-        manager.notify(TAG, id, build(plan))
-    }
-
-    override fun cancel(id: Int) = manager.cancel(TAG, id)
-
-    override fun cancelAll() = ours().forEach { manager.cancel(TAG, it.id) }
-
-    private fun ours(): List<StatusBarNotification> = manager.activeNotifications.filter {
-        it.tag == TAG && it.notification.channelId == CHANNEL_ID
-    }
+    override fun post(id: Int, plan: NotificationPlan) = tagged.post(id, build(plan))
 
     private fun isPromoted(notification: Notification): Boolean =
         Build.VERSION.SDK_INT >= NotificationPlan.PROMOTION_API &&
             (notification.flags and Notification.FLAG_PROMOTED_ONGOING) != 0
 
-    private fun appLabel(): String =
-        context.applicationInfo.loadLabel(context.packageManager).toString()
-            .ifBlank { context.packageName }
-
     private fun build(plan: NotificationPlan): Notification {
-        val builder = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(smallIcon.id)
-            .setContentTitle(plan.title)
+        val builder = parts.builder(CHANNEL_ID, plan.title)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             // Keeps the notification off a bridged watch: its text leaves the app otherwise.
@@ -96,11 +71,10 @@ internal class AndroidNotifications(private val context: Context) : Notification
             .setCategory(category(plan.category))
             // A colour or a colorized notification is the older promotion rule; the plan sets none.
             .setColorized(false)
-            .setVisibility(visibility(plan.visibility))
             .setTimeoutAfter(plan.timeoutMs)
         plan.text?.let { builder.setContentText(it) }
-        launchIntent?.let { builder.setContentIntent(it) }
-        plan.publicTitle?.let { builder.setPublicVersion(publicVersion(it)) }
+        parts.openAppOnTap(builder)
+        parts.setVisibility(builder, CHANNEL_ID, plan.visibility, plan.publicTitle)
         plan.countdownMs?.let { applyCountdown(builder, it) }
         (plan.progress as? PlanProgress.Plain)?.let {
             builder.setProgress(it.max, it.value, it.indeterminate)
@@ -108,13 +82,6 @@ internal class AndroidNotifications(private val context: Context) : Notification
         if (plan.requestPromotion) PromotedNotifications.apply(builder, plan)
         return builder.build()
     }
-
-    /** The public version of a notification: the icon and a fixed title, nothing else. */
-    private fun publicVersion(title: String): Notification =
-        Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(smallIcon.id)
-            .setContentTitle(title)
-            .build()
 
     /** A system-drawn chronometer that counts down, in the card and in the chip. */
     private fun applyCountdown(builder: Notification.Builder, countdownMs: Long) {
@@ -127,19 +94,6 @@ internal class AndroidNotifications(private val context: Context) : Notification
     private fun category(category: Category): String = when (category) {
         Category.Progress -> Notification.CATEGORY_PROGRESS
         Category.Stopwatch -> Notification.CATEGORY_STOPWATCH
-    }
-
-    private fun visibility(visibility: Visibility): Int = when (visibility) {
-        Visibility.Secret -> Notification.VISIBILITY_SECRET
-        Visibility.Private -> Notification.VISIBILITY_PRIVATE
-        Visibility.Public -> Notification.VISIBILITY_PUBLIC
-    }
-
-    /** The app's manifest entry for the icon, 0 when it names none: one binder call. */
-    private fun namedIcon(): Int {
-        val info = context.packageManager
-            .getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
-        return info.metaData?.getInt(ICON_META_DATA, 0) ?: 0
     }
 
     internal companion object {

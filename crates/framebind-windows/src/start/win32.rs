@@ -12,7 +12,7 @@ use framebind_host::driver::BackendChoice;
 use framebind_host::driver::check::{CHECK_POLL_MS, CheckRun, check_requested};
 #[cfg(any(test, feature = "lab"))]
 use framebind_host::driver::lab_channel::LAB_VARIABLE;
-use framebind_host::driver::{Driver, start_core};
+use framebind_host::driver::start_core;
 use framebind_host::host::Log;
 use framebind_render::backend::RenderBackend;
 use framebind_render::geometry::Size;
@@ -22,6 +22,7 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUn
 #[cfg(any(test, feature = "lab"))]
 use super::lab_config;
 use super::{apartment_entered, window_title};
+use crate::accessibility;
 use crate::backend_choice::{Refusal, StartOrder, make_backend};
 use crate::check::cpu_ticks_of;
 use crate::event_loop::run::run_loop;
@@ -127,7 +128,8 @@ pub(crate) fn run_window(
     let Some(core) = start_core(fonts, errors, config) else {
         return failed(START_REFUSED_EXIT_CODE);
     };
-    let mut driver = Driver::new(core, fling, FIELD_KEYS, WindowsInput::new(), errors.clone());
+    let mut driver =
+        accessibility::driver(core, fling, FIELD_KEYS, WindowsInput::new(), errors.clone());
     let latch = Arc::new(WakeLatch::new(waits.wake_signal()));
     let hook = Arc::clone(&latch);
     driver.set_wake(Arc::new(move || hook.wake()));

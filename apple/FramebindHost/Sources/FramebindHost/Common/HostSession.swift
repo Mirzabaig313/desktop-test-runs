@@ -215,7 +215,7 @@ final class HostSession {
     }
 
     /// Starts drawing into `layer`, a `CAMetalLayer`, at the given size in physical pixels.
-    /// Rust retains the layer until `destroy`.
+    /// Rust retains the layer until `enterBackground` or `destroy`.
     func attach(layer: AnyObject, widthPixels: UInt32, heightPixels: UInt32) -> Bool {
         let pointer = Unmanaged.passUnretained(layer).toOpaque()
         return framebind_host_attach_layer(handle, pointer, widthPixels, heightPixels)
@@ -564,6 +564,28 @@ final class HostSession {
     /// The app is shown or hidden. Hidden, it draws nothing and has no deadline.
     func setForeground(_ foreground: Bool) {
         framebind_host_foreground(handle, foreground)
+    }
+
+    /// The app enters the background on an iPhone: the masked frame, the clears, then the layer is let
+    /// go (`framebind_host_enter_background`). False when the page showed a secret as it left or just
+    /// before, or the masked frame was not completed: the cover is then up whatever the app chose.
+    func enterBackground() -> Bool { framebind_host_enter_background(handle) }
+
+    /// What Rust answers for the privacy cover (`framebind_host_cover`).
+    struct CoverAnswer {
+        /// The cover is up.
+        let isUp: Bool
+        /// The renderer stopped, or did not start: attach the layer again.
+        let attachAgain: Bool
+    }
+
+    /// Tells Rust what the scene did, a `FRAMEBIND_COVER_EVENT_*` code. `always` is false for an app
+    /// that opted out of the cover.
+    func cover(event: Int32, always: Bool) -> CoverAnswer {
+        let bits = framebind_host_cover(handle, event, always)
+        return CoverAnswer(
+            isUp: bits & Int32(FRAMEBIND_COVER_UP) != 0,
+            attachAgain: bits & Int32(FRAMEBIND_COVER_ATTACH) != 0)
     }
 
     /// Ends the host. The view that owns the layer is released after this returns.

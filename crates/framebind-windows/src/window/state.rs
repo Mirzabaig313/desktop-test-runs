@@ -23,6 +23,10 @@ use super::{
     Answer, CHECK_TIMER_ID, LOOP_FAILED_EXIT_CODE, LOOP_FAILED_LINE, ShowAs, WM_CLOSE, WM_DESTROY,
     WM_ERASEBKGND, WM_TIMER, WM_VSYNC, WindowAsk, WindowClient, WindowEvent,
 };
+use crate::accessibility::{
+    AccessibilityPort, NoAccessibilityPort, WM_ACCESSIBILITY_ACTION, WM_GETOBJECT, WM_SETFOCUS,
+    asks_for_root,
+};
 use crate::background::{AppMove, Background, WM_WTSSESSION_CHANGE};
 use crate::clipboard::service::ClipboardService;
 use crate::clipboard::{
@@ -35,8 +39,8 @@ use crate::manipulation::{
 use crate::messages::cursor::{over_client, system_cursor};
 use crate::messages::pointer::{PointerStep, is_pointer_message};
 use crate::messages::window::{
-    SessionEnd, SizeChange, WM_ACTIVATE, WM_DPICHANGED, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SIZE,
-    WindowRect, dpi_change, input_lost, session_end, size,
+    SessionEnd, SizeChange, WM_ACTIVATE, WM_DPICHANGED, WM_ENDSESSION, WM_KILLFOCUS,
+    WM_QUERYENDSESSION, WM_SIZE, WindowRect, dpi_change, input_lost, session_end, size,
 };
 use crate::settings::{
     EnergySaver, PBT_POWERSETTINGCHANGE, POWER_SETTING_BYTES, WM_SETTINGCHANGE, WM_TEXT_SCALE,
@@ -100,6 +104,12 @@ pub(crate) trait WindowCalls: InputReads {
     /// Puts `WM_CLOSE` in the window's queue, which sends nothing: the message that carries out
     /// a close held inside a call of the text services.
     fn post_close(&self) {}
+
+    /// The window's accessibility adapter (`crate::accessibility`); with none, every
+    /// `WM_GETOBJECT` goes to Windows.
+    fn accessibility(&self) -> &dyn AccessibilityPort {
+        &NoAccessibilityPort
+    }
 
     /// The window's DirectManipulation viewport; with none, a touchpad scrolls as wheel steps.
     fn manipulation(&self) -> &dyn ManipulationPort {
@@ -215,6 +225,10 @@ pub(crate) struct WindowState<C> {
     moved: Cell<bool>,
     /// The touchpad's manipulation, and whether its pump runs (`crate::manipulation`).
     manipulation: Cell<Manipulation>,
+    /// A client asked for the tree while the client ran: it is handed over once it returned.
+    a11y_owed: Cell<bool>,
+    /// Actions came while the client ran: they run once it returned.
+    a11y_actions_owed: Cell<bool>,
     pub(super) calls: C,
     errors: Log,
 }
@@ -241,6 +255,8 @@ impl<C: WindowCalls> WindowState<C> {
             told: Cell::new(TsfFocus::Nothing),
             moved: Cell::new(false),
             manipulation: Cell::new(Manipulation::new()),
+            a11y_owed: Cell::new(false),
+            a11y_actions_owed: Cell::new(false),
             calls,
             errors,
         }
@@ -253,6 +269,9 @@ impl<C: WindowCalls> WindowState<C> {
         #[cfg(test)]
         super::seen::note(msg, lparam);
         if let Some(answer) = self.system_message(msg, wparam, lparam) {
+            return answer;
+        }
+        if let Some(answer) = self.accessibility_message(msg, wparam, lparam) {
             return answer;
         }
         if input_lost(msg, wparam) {
@@ -366,6 +385,7 @@ impl<C: WindowCalls> WindowState<C> {
         // A shortcut (Ctrl+C, Ctrl+V) is served in the same message turn.
         self.serve_clipboard();
         self.serve_text();
+        self.serve_accessibility();
         self.run_held();
         answer.taken.then_some(0)
     }
@@ -385,6 +405,7 @@ impl<C: WindowCalls> WindowState<C> {
             self.carry_out(answer);
             self.serve_clipboard();
             self.serve_text();
+            self.serve_accessibility();
         }
     }
 
@@ -893,6 +914,107 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
+    /// Accessibility's messages (`crate::accessibility`): the procedure's answer, or `None` for
+    /// another message. The focus messages go on to the rest.
+    fn accessibility_message(
+        &self,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+    ) -> Option<Option<isize>> {
+        match msg {
+            WM_GETOBJECT => Some(self.root_object(wparam, lparam)),
+            WM_ACCESSIBILITY_ACTION => {
+                self.run_actions();
+                Some(Some(0))
+            }
+            WM_SETFOCUS | WM_KILLFOCUS => {
+                self.calls.accessibility().focus(msg == WM_SETFOCUS);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// `WM_GETOBJECT`: UI Automation's root is the adapter's, made active with the client's tree
+    /// on the first ask; any other object id is Windows'. A client that runs cannot be asked: the
+    /// adapter stands in a placeholder root, and the tree follows once the client returned.
+    fn root_object(&self, wparam: usize, lparam: isize) -> Option<isize> {
+        if !asks_for_root(lparam) {
+            return None;
+        }
+        let mut initial = || {
+            let tree = match self.client.try_borrow_mut() {
+                Ok(mut client) => client.as_mut().and_then(|c| c.accessibility_activate()),
+                Err(_) => None,
+            };
+            self.a11y_owed.set(tree.is_none());
+            tree
+        };
+        self.calls
+            .accessibility()
+            .root_object(wparam, lparam, &mut initial)
+    }
+
+    /// Hands the adapter what the client's calls left (`crate::accessibility::WindowsSync`),
+    /// with the client free: a fresh adapter first, then the tree, whose events can send the
+    /// window `WM_GETOBJECT`. Nothing while the client runs.
+    fn serve_accessibility(&self) {
+        let owed = self.a11y_owed.take();
+        let work = match self.client.try_borrow_mut() {
+            Ok(mut client) => match client.as_mut() {
+                Some(client) => {
+                    let mut work = client.take_accessibility();
+                    if owed {
+                        work.tree = client.accessibility_activate().or(work.tree);
+                    }
+                    work
+                }
+                None => return,
+            },
+            Err(_) => {
+                self.a11y_owed.set(owed);
+                return;
+            }
+        };
+        let port = self.calls.accessibility();
+        if work.fresh {
+            port.fresh();
+        }
+        if let Some(tree) = work.tree {
+            port.update(tree);
+        }
+        if self.a11y_actions_owed.take() {
+            self.run_actions();
+        }
+    }
+
+    /// The actions the adapter queued, each told to the client and its answer carried out.
+    /// A client that runs cannot be told: the requests not told go back to the front of the
+    /// queue, and are run once it returned.
+    fn run_actions(&self) {
+        let mut waiting = self.calls.accessibility().take_actions().into_iter();
+        while let Some(request) = waiting.next() {
+            let answer = {
+                let Ok(mut client) = self.client.try_borrow_mut() else {
+                    let back = std::iter::once(request).chain(waiting).collect();
+                    self.calls.accessibility().put_back(back);
+                    self.a11y_actions_owed.set(true);
+                    return;
+                };
+                let Some(client) = client.as_mut() else {
+                    return;
+                };
+                let answer = client.accessibility_action(request, self.calls.now_ns());
+                self.after_client(&**client);
+                answer
+            };
+            self.carry_out(answer);
+            self.serve_accessibility();
+        }
+        self.run_held();
+    }
+
     /// [`WindowState::close`], with `code` in place of the client's.
     fn close_with(&self, code: Option<i32>) {
         self.close_path(code, true);
@@ -903,6 +1025,8 @@ impl<C: WindowCalls> WindowState<C> {
     fn close_path(&self, code: Option<i32>, destroy: bool) {
         if self.close_client(HeldClose { code, destroy }) {
             self.calls.text_services().end();
+            // UI Automation's providers hold the adapter's tree, not the window: it goes first.
+            self.calls.accessibility().end();
             self.clipboard.exiting(self.calls.clipboard());
             if destroy {
                 self.calls.destroy();

@@ -20,8 +20,6 @@ zeroize.workspace = true
 # The desktop portal's Notification, over the session bus. Linux only.
 [target.'cfg(target_os = "linux")'.dependencies]
 framebind-portal = { path = "../../../crates/framebind-portal", version = "=0.1.0" }
-futures-lite.workspace = true
-zbus.workspace = true
 
 # The notification area's icon and the taskbar button's progress. Windows only.
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -37,6 +35,11 @@ windows = { workspace = true, features = [
 
 [dev-dependencies]
 framebind-test = { path = "../../../crates/framebind-test" }
+
+# The portal that the tests serve on a private bus.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+futures-lite.workspace = true
+zbus.workspace = true
 
 [lints]
 workspace = true

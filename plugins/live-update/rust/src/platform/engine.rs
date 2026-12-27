@@ -129,6 +129,18 @@ impl<S: LiveSurface> PlatformHalf for LiveUpdateEngine<S> {
         call.reply(answer);
     }
 
+    /// An end that waited in the host's queue is made by the close. Anything else is dropped.
+    fn unrun(&self, call: HalfCall) {
+        let is_end = match call.method() {
+            END => read_end(call.payload()).is_ok(),
+            END_ALL => read_empty(call.payload()).is_ok(),
+            _ => false,
+        };
+        if is_end {
+            self.shared.note_unrun_end();
+        }
+    }
+
     fn close(&self) {
         self.shared.begin_close();
         self.shared.wait_for_removal();

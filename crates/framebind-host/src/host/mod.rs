@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use framebind_core::plugin::NativeSide;
 use framebind_core::{
-    App, BackEdge, BackEvent, Density, Edges, ElementId, ImeEdit, PlatformRequest, PointerEvent,
-    PointerKind, PointerPhase, Rgba,
+    App, BackEdge, BackEvent, Density, Edges, ElementId, FrameOutput, ImeEdit, PlatformRequest,
+    PointerEvent, PointerKind, PointerPhase, Rgba,
 };
 use framebind_core::{Locale, SystemAccent, WindowFrame};
 use framebind_render::backend::{FramePacket, RenderBackend};
@@ -46,6 +46,7 @@ pub mod init;
 mod key_input;
 mod pictures;
 mod plugins;
+mod return_check;
 pub mod touch_input;
 pub mod viewport;
 
@@ -289,6 +290,8 @@ pub struct HostCore {
     plugins_closed: bool,
     /// A lock's purge waits for its frame, its request taken by the text-kept move.
     lock_purge_owed: bool,
+    /// The full repaints after a return to the screen (`return_check.rs`); `None` when none is owed.
+    return_check: Option<return_check::ReturnCheck>,
     /// Drops obscured touches unless the app accepts them ([`AppConfig::accept_obscured_touches`]).
     obscured: ObscuredFilter,
     /// The same for the buttons of a mouse other than the primary one, each in a place of its own
@@ -426,6 +429,7 @@ impl HostCore {
             wake: app_wake,
             plugins_closed: false,
             lock_purge_owed: false,
+            return_check: None,
             obscured,
             obscured_buttons,
             #[cfg(test)]
@@ -558,6 +562,7 @@ impl HostCore {
         if let Some(render) = self.render.take() {
             render.stop();
         }
+        self.return_check = None;
         self.reset_stats();
     }
 
@@ -1204,10 +1209,12 @@ impl HostCore {
         if self.in_background {
             return false;
         }
+        self.continue_return_check(now_ns);
         let handed_over = self.submitted_frames();
         let wanted = self.frame_and_fonts(now_ns, accessibility, desired_present_ns);
+        let checks = self.note_return_check(handed_over);
         self.send_lock_purge(self.submitted_frames() != handed_over, accessibility);
-        wanted
+        wanted || checks
     }
 
     /// [`HostCore::frame_at`] without the background's block and the purge step: the masked frame
@@ -1349,28 +1356,19 @@ impl HostCore {
         self.clear_owed_wake();
         self.hand_over_failed_pictures();
         let frame = self.app.frame(now_ns);
+        // Before the app's code runs again (an accessibility build, an effect): the app counts the frame
+        // as drawn, so a panic there must not take it.
+        let wants_next = frame.map(|frame| self.hand_over(frame, desired_present_ns));
         accessibility.sync(&mut self.app, self.density, Some(now_ns));
         // A plugin reply or event that came from another thread after this frame delivered
         // waits for the next one.
         let plugin_work = self.app.plugin_work_pending();
-        let Some(frame) = frame else {
+        let Some(wants_next) = wants_next else {
             self.frame_due = plugin_work;
             self.reset_stats_at_rest(now_ns, plugin_work);
             return plugin_work;
         };
-        if frame.effects_capped {
-            (self.log)("warning=EffectsCapped");
-        }
-        // Both atlases: grey glyphs and color emoji, then the picture slots.
-        let uploads = self.uploads_to_send();
         let color_changed = self.update_color_emoji();
-        self.page_clear = Some(frame.clear);
-        if let Some(render) = &self.render {
-            render.submit_at(
-                FramePacket::new(frame.scene, uploads, frame.clear),
-                desired_present_ns,
-            );
-        }
         let ui = started.elapsed();
         let ui_us = micros_of(ui);
         // The render time is the latest finished draw (normally the previous frame), so the
@@ -1382,10 +1380,28 @@ impl HostCore {
         // After `log_stats`, so a logged report and a report written to the app (earlier in
         // this frame) carry the same UI time: the previous frame's.
         self.last_ui = Some(ui);
-        let wants_next = frame.wants_next || color_changed || plugin_work;
+        let wants_next = wants_next || color_changed || plugin_work;
         self.frame_due = wants_next;
         self.reset_stats_at_rest(now_ns, wants_next);
         wants_next
+    }
+
+    /// Hands `frame` to the render thread with the uploads it needs. Whether the app wants another. Runs
+    /// none of the app's code.
+    fn hand_over(&mut self, frame: FrameOutput, desired_present_ns: Option<u64>) -> bool {
+        if frame.effects_capped {
+            (self.log)("warning=EffectsCapped");
+        }
+        // Both atlases: grey glyphs and color emoji, then the picture slots.
+        let uploads = self.uploads_to_send();
+        self.page_clear = Some(frame.clear);
+        if let Some(render) = &self.render {
+            render.submit_at(
+                FramePacket::new(frame.scene, uploads, frame.clear),
+                desired_present_ns,
+            );
+        }
+        frame.wants_next
     }
 
     /// Logs what the app warned of since the last call: fixed kind names and counts only,

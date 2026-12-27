@@ -1432,6 +1432,7 @@ App::ime_revision: pub fn ime_revision(&self) -> Option<u64>
 App::ime_selection: pub fn ime_selection(&self) -> Option<(ImeSelection, usize)>
 App::ime_text: pub fn ime_text(&self, which: ImeText) -> Option<String>
 App::input_config: pub fn input_config(&self) -> Option<InputConfig>
+App::mask_revealed_secrets: pub fn mask_revealed_secrets(&mut self, on: bool)
 App::menu_keys_wanted: pub fn menu_keys_wanted(&self) -> bool
 App::offer_scroll_begin: pub fn offer_scroll_begin(&mut self, input: ScrollInput) -> bool
 App::paste: pub fn paste(&mut self, text: &str) -> bool
@@ -1473,6 +1474,7 @@ App::set_window_active: pub fn set_window_active(&mut self, active: bool)
 App::set_window_focused: pub fn set_window_focused(&mut self, focused: bool)
 App::set_window_frame: pub fn set_window_frame(&mut self, frame: WindowFrame)
 App::shows_frame_stats: pub fn shows_frame_stats(&self) -> bool
+App::shows_secret: pub fn shows_secret(&self) -> bool
 App::take_accessibility_change: pub fn take_accessibility_change(&mut self) -> bool
 App::take_picture_uploads: pub fn take_picture_uploads(&mut self) -> Vec<TextureUpload>
 App::take_purge_request: pub fn take_purge_request(&mut self) -> bool
