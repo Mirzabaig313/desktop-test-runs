@@ -2,7 +2,7 @@ name: toasts
 
 # The notifications plugin's Windows half on a real Windows: toasts shown, replaced, scheduled and
 # removed, and the app's two keys in the user's registry.
-# Started by hand, or by a change of this file.
+# Started by hand, or by a change of this file. Upload 2.
 on:
   push:
     paths:

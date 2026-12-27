@@ -2,7 +2,8 @@ name: secure-store
 
 # The secure store plugin's Windows half on a real Windows: its files over Windows' own encryption
 # (DPAPI), a second user of the machine, changed passwords, and whether there is a security chip.
-# Started by hand, or by a change of this file.
+# Started by hand, or by a change of this file. Upload 2: which bytes of a file are in no check, and
+# the questions about passwords, which the first run could not ask.
 on:
   push:
     paths:
