@@ -138,6 +138,8 @@ EOF
       # R8 may rename or join a plugin's class in a release, so the debug APK answers for the classes.
       if [ "$profile" = debug ]; then classes=("$@"); else classes=(); fi
       python "$here/checks.py" apk "$(printed APK)" libnotes_android.so ${classes[@]+"${classes[@]}"}
+      # The last one built stays, for a try on a phone.
+      cp "$(printed APK)" "$RUNNER_TEMP/notes.apk"
     done
     ;;
   linux | windows)

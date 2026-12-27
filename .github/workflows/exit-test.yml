@@ -220,6 +220,15 @@ jobs:
           dev.framebind.plugin.filepicker.FilePickerPlugin
           dev.framebind.plugin.https.HttpsPlugin
 
+      - name: Keep the release APK, for a try on a phone
+        # actions/upload-artifact v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: exit-test-apk
+          path: ${{ runner.temp }}/notes.apk
+          if-no-files-found: error
+          retention-days: 3
+
       - name: The generated test of the plugins' two halves
         if: ${{ !cancelled() && steps.plugins.outcome == 'success' }}
         run: .github/exit-test/app.sh metadata
