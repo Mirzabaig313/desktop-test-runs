@@ -3,8 +3,11 @@ name: pictures-and-notices
 # Two questions to Windows. `tests`: the reader of an app's own pictures, the file reader and the
 # settings file on a real Windows, with two breaks that have to be caught. `notices`: what Windows
 # does with a notification of a program that has no package (tools/notice-probe).
-# Started by hand only.
+# Started by hand, or by a change of this file.
 on:
+  push:
+    paths:
+      - ".github/workflows/pictures-and-notices.yml"
   workflow_dispatch:
 
 permissions:
