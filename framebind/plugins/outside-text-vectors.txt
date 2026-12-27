@@ -1,7 +1,9 @@
 # The two sets of characters behind the rule for text that leaves the app (a notification, a live
-# status), read by the Rust test `framebind-core/src/plugin/tests/outside_text.rs` (against
-# `check_outside_text` and `shows_something`). It walks every Unicode scalar value (U+0000 to
-# U+10FFFF without the surrogates) and checks that its set is this one and holds nothing more.
+# status), shared by the Rust test `framebind-core/src/plugin/tests/outside_text.rs` (against
+# `check_outside_text` and `shows_something`) and the Kotlin test `OutsideTextTest` (against
+# `dev.framebind.host.plugin.OutsideText`). Both walk every Unicode scalar value (U+0000 to
+# U+10FFFF without the surrogates) and check that their set is this one and holds nothing more;
+# change it only with both sides.
 #
 # - refused: no text may hold it.
 # - blank: it shows nothing, so a title of such characters alone is refused.

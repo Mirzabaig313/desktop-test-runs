@@ -9,7 +9,7 @@ use super::super::methods::{
     composition_started, composition_updated, end, insert_at_selection, offset_at, query_insert,
     screen_rect, selection, set_selection, set_text, status, text, text_box,
 };
-use super::{TS_LF_READ, TS_LF_READWRITE, Typist, config, typist};
+use super::{Hop, TS_LF_READ, TS_LF_READWRITE, Typist, config, typist};
 use crate::messages::ScreenPoint;
 use crate::tsf_map::{StoreError, TextChange, TextRange};
 
@@ -135,6 +135,123 @@ fn a_field_that_allows_no_copy_reads_as_bullets() {
     });
     let (_, got) = read_text(&mut typist, (4, -1), 16);
     assert_eq!(got, [BULLET, BULLET, u16::from(b'k'), u16::from(b'a')]);
+    // Widened over the field's text, the composition shows no more of it.
+    typist.locked(TS_LF_READWRITE, |typist| {
+        typist.call(|core, store| ((), composition_updated(core, store, Some((0, 8)))));
+    });
+    let (_, got) = read_text(&mut typist, (0, -1), 16);
+    assert_eq!(shown(&got), "......ka");
+}
+
+/// What a read gave, a bullet as a dot.
+fn shown(units: &[u16]) -> String {
+    String::from_utf16_lossy(units).replace('\u{2022}', ".")
+}
+
+/// `OnStartComposition` over `extent`, under a read-write lock; whether it is allowed.
+fn compose_over(typist: &mut Typist, extent: (i32, i32)) -> bool {
+    typist.locked(TS_LF_READWRITE, |typist| {
+        typist.call(|core, store| {
+            let started = composition_started(core, store, Some(extent));
+            (started.0, started.1)
+        })
+    })
+}
+
+#[test]
+fn a_composition_over_text_the_service_did_not_write_reads_as_bullets() {
+    let mut typist = focused_with(config(InputKind::Text).with_copy_allowed(false), "secret");
+    let read = |typist: &mut Typist| shown(&read_text(typist, (0, -1), 16).1);
+    assert!(compose_over(&mut typist, (0, 6)));
+    assert_eq!(read(&mut typist), "......", "it started over the text");
+    assert!(write(&mut typist, (2, 4), "XY").is_ok());
+    assert_eq!(read(&mut typist), "..XY..", "what it wrote alone");
+    assert!(write(&mut typist, (4, 4), "Z").is_ok());
+    assert_eq!(read(&mut typist), "..XYZ..");
+    assert!(write(&mut typist, (0, 0), "a").is_ok());
+    assert_eq!(read(&mut typist), "...XYZ..", "moved by an edit before it");
+    typist.locked(TS_LF_READWRITE, |typist| {
+        typist.call(|core, store| ((), composition_ended(core, store)));
+    });
+    assert!(compose_over(&mut typist, (0, 8)));
+    assert_eq!(read(&mut typist), "........", "another composition");
+    assert_eq!(typist.first_text(), "aseXYZet");
+}
+
+#[test]
+fn an_edit_the_field_rounded_shows_none_of_its_text() {
+    let text = "e\u{301}x";
+    let mut typist = focused_with(config(InputKind::Text).with_copy_allowed(false), text);
+    assert!(compose_over(&mut typist, (0, 3)));
+    // Inside the first character: the field puts it before, so the place asked holds the "e".
+    assert!(write(&mut typist, (1, 1), "k").is_ok());
+    assert_eq!(typist.first_text(), "ke\u{301}x");
+    let (_, got) = read_text(&mut typist, (0, -1), 16);
+    assert_eq!(shown(&got), "....");
+}
+
+/// The second field ("other") with the focus, its work taken, in an app that moves the focus to
+/// the first, a secret one holding "hunter2", once the second is as `when` says.
+fn before_a_secret(when: Hop) -> Typist {
+    let mut typist = typist(config(InputKind::Secret { revealed: false }), "hunter2");
+    typist.focus_second();
+    let _ = typist.work();
+    let hop = typist.hop;
+    typist.app(|| hop.set(Some(when)));
+    typist
+}
+
+#[test]
+fn an_edit_that_moves_the_focus_to_a_secret_tells_and_marks_nothing_of_it() {
+    let mut typist = before_a_secret(|second| second.text().len() > 5);
+    assert!(compose_over(&mut typist, (0, 5)));
+    typist.locked(TS_LF_READWRITE, |typist| {
+        assert_eq!(
+            set(typist, (5, 5), "k"),
+            Ok(TextChange {
+                start: 5,
+                old_end: 5,
+                new_end: 5
+            }),
+            "no length of the secret"
+        );
+        // The same lock goes on.
+        let (len, marked) = typist.call(|core, store| {
+            let selection = core.app().ime_selection();
+            let marked = selection.and_then(|(selection, _)| selection.composing);
+            ((end(core, store), marked), false)
+        });
+        assert_eq!(len, Ok(0));
+        assert_eq!(marked, None, "no composing range in the secret");
+        assert_eq!(set(typist, (0, 0), "x"), Err(StoreError::ReadOnly));
+    });
+    assert_eq!(typist.second_text(), "otherk");
+    assert_eq!(typist.first_text(), "hunter2");
+}
+
+#[test]
+fn a_text_does_not_follow_the_focus_into_a_secret() {
+    // The selection the edit sets first moves the focus, before its text is in.
+    let mut typist = before_a_secret(|second| second.selection_utf16().0 == 0);
+    assert!(write(&mut typist, (0, 0), "k").is_ok());
+    assert_eq!(typist.first_text(), "hunter2");
+    assert_eq!(typist.second_text(), "other");
+}
+
+#[test]
+fn a_new_field_is_not_served_before_the_window_moved_the_focus() {
+    let mut typist = typist(config(InputKind::Text), "abc");
+    typist.focus_second();
+    let _ = typist.work();
+    typist.focus_first();
+    // The text services still have the context of the field before.
+    let (read, got) = read_text(&mut typist, (0, -1), 16);
+    assert_eq!(read.map(|read| read.next), Ok(0));
+    assert!(got.is_empty());
+    assert_eq!(write(&mut typist, (0, 0), "x"), Err(StoreError::ReadOnly));
+    let _ = typist.work();
+    let (_, got) = read_text(&mut typist, (0, -1), 16);
+    assert_eq!(got, units("abc"));
 }
 
 #[test]
@@ -451,4 +568,107 @@ fn an_insertion_is_queried_inside_the_text() {
         "no lock is needed"
     );
     assert_eq!(asked.1, Err(StoreError::BadArgument), "E_INVALIDARG");
+}
+
+#[test]
+fn a_read_inside_a_surrogate_pair_gives_its_half() {
+    let text = "a\u{1F600}Z\u{1F600}";
+    let all = units(text);
+    for copy in [true, false] {
+        let mut typist = focused_with(config(InputKind::Text).with_copy_allowed(copy), text);
+        for start in 0..all.len() {
+            for end in start + 1..=all.len() {
+                for room in [1, 2, 3, 16] {
+                    let stop = end.min(start + room);
+                    let ends = [start, end].map(|at| i32::try_from(at).expect("small"));
+                    let (read, got) = read_text(&mut typist, (ends[0], ends[1]), room);
+                    let want = if copy {
+                        all[start..stop].to_vec()
+                    } else {
+                        vec![BULLET; stop - start]
+                    };
+                    assert_eq!(got, want, "{start}..{end}, room {room}, copy {copy}");
+                    assert_eq!(read.map(|read| read.next), Ok(stop), "it gets on");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_read_from_inside_a_pair_keeps_what_the_service_wrote_in_its_place() {
+    let no_copy = config(InputKind::Text).with_copy_allowed(false);
+    let mut typist = focused_with(no_copy, "\u{1F600}Z");
+    assert!(compose_over(&mut typist, (3, 0)));
+    assert!(write(&mut typist, (3, 3), "ka").is_ok());
+    let (_, got) = read_text(&mut typist, (1, 5), 16);
+    assert_eq!(shown(&got), "..ka", "not the user's Z");
+    let (_, got) = read_text(&mut typist, (0, 1), 16);
+    assert_eq!(shown(&got), ".", "an end inside the pair");
+}
+
+#[test]
+fn a_field_that_allows_no_copy_tells_no_width_of_a_part() {
+    let places = |copy| {
+        let mut typist = focused_with(config(InputKind::Text).with_copy_allowed(copy), "wide i");
+        typist.draw();
+        typist.locked(TS_LF_READ, |typist| {
+            typist.call(|core, store| {
+                let boxes: Vec<_> = [(0, 1), (0, 6), (5, 6), (2, 2)]
+                    .map(|ends| text_box(core, store, ends).expect("a box"))
+                    .to_vec();
+                let at: Vec<_> = [0.0, 20.0, 300.0]
+                    .map(|x| offset_at(core, store, (x, 5.0)).expect("a place"))
+                    .to_vec();
+                assert_eq!(
+                    text_box(core, store, (0, 9)),
+                    Err(StoreError::BadPosition),
+                    "still checked"
+                );
+                ((boxes, at), false)
+            })
+        })
+    };
+    let (boxes, at) = places(false);
+    assert!(boxes.iter().all(|one| *one == boxes[0]), "one box for all");
+    assert!(boxes[0][2] > 0.0, "the whole text's");
+    assert_eq!(at, [6; 3], "the selection's end for every point");
+    let (boxes, at) = places(true);
+    assert_ne!(boxes[0], boxes[1], "an ordinary field tells each");
+    assert_ne!(at[0], at[2]);
+}
+
+#[test]
+fn an_edit_goes_on_when_the_focus_went_away_and_came_back() {
+    let mut typist = before_a_secret(|second| second.selection_utf16().0 == 0);
+    let comes_back = typist.comes_back;
+    typist.app(|| comes_back.set(true));
+    assert_eq!(
+        write(&mut typist, (0, 0), "k").map(|change| change.new_end),
+        Ok(1)
+    );
+    assert_eq!(typist.second_text(), "kother", "the field it was for");
+    assert_eq!(typist.first_text(), "hunter2");
+}
+
+#[test]
+fn an_edit_that_makes_its_field_a_secret_tells_nothing_more_of_it() {
+    let mut typist = typist(config(InputKind::Text), "abc");
+    typist.focus_second();
+    let _ = typist.work();
+    let hides = typist.hides;
+    typist.app(|| hides.set(Some(|second| second.text().len() > 5)));
+    assert!(compose_over(&mut typist, (0, 5)));
+    typist.locked(TS_LF_READWRITE, |typist| {
+        assert_eq!(set(typist, (5, 5), "k").map(|change| change.new_end), Ok(5));
+        let (len, marked) = typist.call(|core, store| {
+            let selection = core.app().ime_selection();
+            let marked = selection.and_then(|(selection, _)| selection.composing);
+            ((end(core, store), marked), false)
+        });
+        assert_eq!((len, marked), (Ok(0), None));
+    });
+    let (_, got) = read_text(&mut typist, (0, -1), 16);
+    assert!(got.is_empty());
+    assert_eq!(typist.second_text(), "otherk");
 }

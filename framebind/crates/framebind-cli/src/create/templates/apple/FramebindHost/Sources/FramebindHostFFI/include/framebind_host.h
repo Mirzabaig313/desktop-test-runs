@@ -254,6 +254,17 @@ extern "C" {
 #define FRAMEBIND_LAB_REST 0
 #define FRAMEBIND_LAB_FRAME 1
 
+/* framebind_host_cover's event: the scene is no longer active, it entered the background
+ * (framebind_host_enter_background follows), it became active, or a frame was asked for. */
+#define FRAMEBIND_COVER_EVENT_INACTIVE 0
+#define FRAMEBIND_COVER_EVENT_BACKGROUND 1
+#define FRAMEBIND_COVER_EVENT_ACTIVE 2
+#define FRAMEBIND_COVER_EVENT_FRAME 3
+
+/* framebind_host_cover's answer, bits. */
+#define FRAMEBIND_COVER_UP 1
+#define FRAMEBIND_COVER_ATTACH 2
+
 /* framebind_host_set_density's code: fingers (the large controls, as on an iPhone), or a window
  * used with a mouse or a trackpad (the small controls, as in a Mac window). Any other number
  * refuses the call. */
@@ -457,11 +468,12 @@ void framebind_host_destroy(framebind_host_t host);
 /* Starts drawing into layer, a CAMetalLayer, at w_px by h_px physical pixels (each from 1 to
  * FRAMEBIND_MAX_SURFACE_SIDE_PX). Rust retains the layer. The layer must stay alive until
  * framebind_host_detach_layer or framebind_host_destroy returns. Returns false when the layer is
- * null, is not a CAMetalLayer, the size is out of range, or Metal cannot start; the reason is a
- * fixed line for the last two.
+ * null, is not a CAMetalLayer, the size is out of range, the app is in the background
+ * (framebind_host_enter_background), or Metal cannot start; Metal's reason and a wrong object's are
+ * a fixed line.
  *
  * A second call replaces the first layer: it is let go before the new one starts. A call refused
- * for a null layer, a size or a handle changes nothing, and the first layer keeps drawing; a
+ * for a null layer, a size, a handle or the background changes nothing, and the first layer keeps drawing; a
  * call refused because the object is not a CAMetalLayer or Metal cannot start leaves no layer
  * attached. */
 bool framebind_host_attach_layer(framebind_host_t host, void *layer, uint32_t w_px,
@@ -477,7 +489,8 @@ void framebind_host_detach_layer(framebind_host_t host);
 /* The number of the last frame handed to the renderer. */
 uint64_t framebind_host_submitted_frames(framebind_host_t host);
 
-/* The number of the newest frame presented. UINT64_MAX when no frame will come (no layer, or the
+/* The number of the newest frame committed to the GPU with its present, displayed or not.
+ * UINT64_MAX when no frame will come (no layer, or the
  * renderer stopped), so nothing waits for one; also for a handle that names no host. */
 uint64_t framebind_host_presented_frames(framebind_host_t host);
 
@@ -659,9 +672,43 @@ int64_t framebind_host_next_deadline_ns(framebind_host_t host);
  * last frame's time with secret text masked, then wipes what the app showed. Hidden, the app
  * draws nothing: a frame is refused (false) and framebind_host_next_deadline_ns gives -1.
  * On iOS and Mac Catalyst, hiding returns once the render thread has cleared what the app showed
- * on the GPU, or has ended, or after 1 s. Call it from sceneDidEnterBackground.
- * Showing ends that; the caller then asks for a frame. */
+ * on the GPU, or has ended, or after 1 s. It keeps the layer: call it from sceneDidEnterBackground
+ * in Mac Catalyst, and framebind_host_enter_background on an iPhone.
+ * Showing ends either one; the caller then attaches a layer if none is, and asks for a frame. After
+ * framebind_host_enter_background that is a new layer, and the old one, which may hold an old frame, is
+ * out of the window before this is called with true. The first frames into it are drawn in full, one
+ * after the other, until the renderer would have found out that the system refused the first. */
 void framebind_host_foreground(framebind_host_t host, bool foreground);
+
+/* The app enters the background on an iPhone; call it from sceneDidEnterBackground, once the cover is
+ * up (framebind_host_cover). The system refuses the app's GPU work once that has returned, so this
+ * hides the app as framebind_host_foreground(host, false) does (the masked frame, then the clears; at
+ * most 1 s of waiting for them) and then lets go of the layer as framebind_host_detach_layer does. Its
+ * waits for the GPU end 3 s after the call began. After it no layer is attached and nothing is drawn
+ * until framebind_host_foreground(host, true); a value for the app still runs its handler, and what it
+ * changes is drawn on the return.
+ *
+ * Returns false when the cover is up until framebind_host_foreground(host, true) also for an app that
+ * opted out, as framebind_host_cover says then: the page showed a secret as it left or lost one too late
+ * to be off the screen, one that the masked frame was the first to draw included, or the masked frame was
+ * not completed in time or the renderer had stopped, so the layer may still show an earlier frame. True
+ * otherwise: the masked frame was committed and the GPU completed it, or no layer was attached; whether it
+ * was displayed is not known, and an iPhone takes its picture of the app before it is. False also for a
+ * handle that names no host. */
+bool framebind_host_enter_background(framebind_host_t host);
+
+/* The privacy cover, an opaque view over the app that the caller owns. event is a
+ * FRAMEBIND_COVER_EVENT_* code for what the scene did; always is false for an app that opted out of the
+ * cover. Returns FRAMEBIND_COVER_* bits. UP: show the cover now, else hide it. It is up while the scene
+ * is not active. With always false it is up only from the BACKGROUND event until
+ * framebind_host_foreground(host, true), and only when the page shows a secret then or showed one since
+ * the INACTIVE event (a secret field, masked or not, sensitive text, what the app marked), or lost one
+ * before that event so late that the screen may show it still (less than 1 s before, or by a frame that is
+ * not committed), or as framebind_host_enter_background says. ATTACH: the renderer
+ * stopped or did not start; attach the layer again and ask for a frame (at most one attach is asked for
+ * and made after each ACTIVE event). An unknown event changes nothing. UP alone for a handle that names
+ * no host. */
+int32_t framebind_host_cover(framebind_host_t host, int32_t event, bool always);
 
 /* The display scale (physical pixels per point, FRAMEBIND_MIN_DISPLAY_SCALE to
  * FRAMEBIND_MAX_DISPLAY_SCALE), the user's font scale (above 0),
@@ -823,6 +870,22 @@ int32_t framebind_host_content_type(framebind_host_t host);
  * returns. */
 bool framebind_host_ime_edit(framebind_host_t host, int32_t op, const uint16_t *units, size_t len,
                              int64_t a, int64_t b);
+
+/* One text from the text system in place of a range, as one batch. op is FRAMEBIND_EDIT_COMMIT or
+ * FRAMEBIND_EDIT_COMPOSE; units points to len UTF-16 units, its text (null with len 0 is the empty
+ * text); the caret goes after it. start and end are the range it replaces, in UTF-16 units, or -1
+ * and -1 for the composition or the selection; a composition that is not the range ends first and
+ * keeps its text. select_start and select_end are the part of a composed text to select, counted
+ * from its start, or -1 and -1. All of it goes to the field that has the focus when the call
+ * begins: when one step makes the app move the focus, the rest is dropped, so no text goes on into
+ * the next field. Use this and not a FRAMEBIND_EDIT_SET_SELECTION with an edit after it. Returns
+ * true when a frame is wanted. Returns false, with nothing changed, for any other op, a negative
+ * offset but for -1 and -1, a reversed range, a selection with a COMMIT or past the text's end, a
+ * text framebind_host_ime_edit refuses, no focused field and a handle that names no host. The
+ * caller zeroes the array it made for units (memset_s) once the call returns. */
+bool framebind_host_ime_replace(framebind_host_t host, int32_t op, const uint16_t *units, size_t len,
+                                int64_t start, int64_t end, int64_t select_start,
+                                int64_t select_end);
 
 /* The focused field's text of the UTF-16 range start..end, as UTF-16 into out, which holds
  * capacity units: returns the units written. A range longer than FRAMEBIND_MAX_IME_QUERY_UNITS

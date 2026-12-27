@@ -1,13 +1,14 @@
 //! The frame source over a recording surface and the fake backend: which requests reach the
 //! surface, between which backend calls, and on which thread.
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use framebind_host::AppConfig;
 use framebind_host::host::{HostCore, NoAccessibility};
 use framebind_host::testing::{Call, FakeBackend, Probe, WAIT, heap, recording_log};
-use framebind_render::backend::{FramePacket, Purge, RenderError, Warning};
+use framebind_render::backend::{FramePacket, Purge, RenderError, TextureUpload, Warning};
 use framebind_render::color::Rgba;
 use framebind_render::geometry::Size;
 use framebind_render::scene::Scene;
@@ -28,6 +29,12 @@ enum Sent {
 struct RecordingSurface {
     sent: Sender<(Sent, usize, String)>,
     calls: Arc<Mutex<Vec<Call>>>,
+    /// Whether the compositor showed every commit; true unless a test says otherwise.
+    shown: AtomicBool,
+    /// How many callbacks were asked for that are no tick.
+    shown_asked: AtomicUsize,
+    /// How many ticks were asked for that no present carries.
+    alone_asked: AtomicUsize,
 }
 
 impl RecordingSurface {
@@ -41,6 +48,19 @@ impl RecordingSurface {
 impl FrameSurface for RecordingSurface {
     fn request_frame(&self) {
         self.record(Sent::Frame);
+    }
+
+    fn request_tick(&self) {
+        self.alone_asked.fetch_add(1, Ordering::SeqCst);
+        self.record(Sent::Frame);
+    }
+
+    fn request_shown(&self) {
+        self.shown_asked.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn is_shown(&self) -> bool {
+        self.shown.load(Ordering::SeqCst)
     }
 
     fn commit(&self) {
@@ -70,6 +90,9 @@ fn frames(probe: &Probe) -> (FrameSource<RecordingSurface>, SentRequests) {
     let surface = RecordingSurface {
         sent,
         calls: Arc::clone(&probe.calls),
+        shown: AtomicBool::new(true),
+        shown_asked: AtomicUsize::new(0),
+        alone_asked: AtomicUsize::new(0),
     };
     (FrameSource::new(surface), requests)
 }
@@ -103,6 +126,113 @@ fn the_present_carries_a_wanted_tick() {
     assert_eq!(sent(&requests), [(Sent::Flush, 2)], "none was wanted");
 }
 
+/// What the background's rule counts on: the tick, or a callback of its own.
+#[test]
+fn every_present_asks_for_one_callback() {
+    let (fake, probe) = FakeBackend::new();
+    let (frames, requests) = frames(&probe);
+    let mut backend = frames.backend(Box::new(fake), SIZE);
+    let shown_asked = || frames.requests.surface.shown_asked.load(Ordering::SeqCst);
+    want(&frames);
+    backend.draw(packet()).expect("drawn");
+    assert_eq!(sent(&requests)[0], (Sent::Frame, 0));
+    assert_eq!(shown_asked(), 0, "the tick is the callback");
+    backend.draw(packet()).expect("drawn");
+    assert_eq!(sent(&requests), [(Sent::Flush, 2)]);
+    assert_eq!(shown_asked(), 1);
+    let alone_asked = || frames.requests.surface.alone_asked.load(Ordering::SeqCst);
+    assert_eq!(alone_asked(), 0, "each went with a present");
+    want(&frames);
+    (frames.send_alone)();
+    assert_eq!(
+        sent(&requests),
+        [(Sent::Frame, 2), (Sent::Commit, 2), (Sent::Flush, 2)]
+    );
+    assert_eq!(
+        (alone_asked(), shown_asked()),
+        (1, 1),
+        "and this one with none"
+    );
+}
+
+/// A purge presents up to twice, and its callback goes with the first: a commit after it asks about
+/// the last.
+#[test]
+fn a_purge_of_two_presents_asks_about_its_last() {
+    let (fake, probe) = FakeBackend::new();
+    let (frames, requests) = frames(&probe);
+    let mut backend = frames.backend(Box::new(fake), SIZE);
+    let purge = Purge {
+        presents: 2,
+        ..Purge::default()
+    };
+    backend.purge(purge).expect("purged");
+    assert_eq!(
+        sent(&requests),
+        [(Sent::Flush, 1), (Sent::Commit, 1), (Sent::Flush, 1)]
+    );
+    let surface = &frames.requests.surface;
+    assert_eq!(surface.shown_asked.load(Ordering::SeqCst), 2);
+}
+
+/// Mesa's present would wait for the frame before, and the close for the render thread.
+#[test]
+fn an_unshown_background_window_gets_no_present() {
+    let (fake, probe) = FakeBackend::new();
+    let (frames, requests) = frames(&probe);
+    let mut backend = frames.backend(Box::new(fake), SIZE);
+    let shown = &frames.requests.surface.shown;
+    let with_upload = || {
+        FramePacket::new(
+            Scene::default(),
+            vec![TextureUpload::Clear],
+            Rgba(0, 0, 0, 255),
+        )
+    };
+    let calls = || std::mem::take(&mut *probe.calls.lock().expect("calls lock"));
+    let whole_purge = || Purge {
+        uploads: vec![TextureUpload::Clear],
+        presents: 2,
+        ..Purge::default()
+    };
+
+    shown.store(false, Ordering::SeqCst);
+    backend.draw(packet()).expect("in the foreground it draws");
+    assert!(matches!(calls().as_slice(), [Call::Draw { .. }]));
+    sent(&requests);
+
+    frames.set_background(true);
+    backend.draw(with_upload()).expect("let go");
+    backend.draw_at(with_upload(), Some(7)).expect("let go");
+    backend.redraw().expect("nothing drawn");
+    let uploads_kept = || Call::PurgeOffScreen {
+        uploads: 1,
+        keep_last: true,
+    };
+    assert_eq!(calls(), [uploads_kept(), uploads_kept()]);
+    assert_eq!(backend.presented_frames(), 1);
+    backend.purge(whole_purge()).expect("purged");
+    let nothing_kept = Call::PurgeOffScreen {
+        uploads: 1,
+        keep_last: false,
+    };
+    assert_eq!(calls(), [nothing_kept]);
+    assert!(sent(&requests).is_empty(), "nothing reached the surface");
+
+    // The frame before was shown after all: this one waits for nothing.
+    shown.store(true, Ordering::SeqCst);
+    backend.draw(with_upload()).expect("drawn");
+    assert!(matches!(calls().as_slice(), [Call::Draw { .. }]));
+    assert_eq!(backend.presented_frames(), 2);
+
+    frames.set_background(false);
+    backend.purge(whole_purge()).expect("purged");
+    assert!(matches!(
+        calls().as_slice(),
+        [Call::Purge { presents: 2, .. }]
+    ));
+}
+
 #[test]
 fn a_redraw_and_a_purge_carry_it_too() {
     let (fake, probe) = FakeBackend::new();
@@ -116,6 +246,7 @@ fn a_redraw_and_a_purge_carry_it_too() {
         uploads: Vec::new(),
         presents: 0,
         keep_last: false,
+        off_screen: false,
     };
     backend.purge(purge).expect("purged");
     assert_eq!(

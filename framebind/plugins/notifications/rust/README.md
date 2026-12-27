@@ -1,7 +1,10 @@
 # framebind-plugin-notifications
 
-Local notifications for Framebind apps: post, replace, remove and schedule them, and learn which one
-the user tapped.
+**Only Android has a platform half yet. On every other system each call answers
+`NotificationError::Unavailable` and nothing is shown.**
+
+The API of local notifications for Framebind apps: post, replace, remove and schedule them, and learn
+which one the user tapped.
 
 ```rust
 use framebind_plugin_notifications::{Notification, NotificationId, Place, clear, on_tap, show};
@@ -19,7 +22,9 @@ clear(|_| {});
 ```
 
 This crate is the Rust half of the plugin. A platform half answers on its channel,
-`framebind.notifications`. With none registered every call answers
+`framebind.notifications`. Android's is Kotlin: the app adds the Gradle module
+`:plugin-notifications` (`plugins/notifications/android`), lists `NotificationsPlugin()` in its
+activity's `plugins` and allows `POST_NOTIFICATIONS`. With none registered every call answers
 `NotificationError::Unavailable`. The module `platform` is for a half written in Rust: it holds what
 every one of them needs, and an app does not use it.
 

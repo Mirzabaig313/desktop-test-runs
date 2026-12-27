@@ -176,8 +176,7 @@ impl App {
                 self.call(target, |el| &mut el.on_secondary_click_at, |h| h(x, y));
             }
         }));
-        self.flush_then_finish(ran);
-        self.wipe_if_asked();
+        self.finish_then_wipe(ran);
     }
 
     /// Where `e` is in `target`'s local dp, or `None` when `target` takes no click: it is not

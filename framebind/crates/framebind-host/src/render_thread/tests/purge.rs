@@ -10,6 +10,7 @@ fn purge_of(n: u8, presents: u32, keep_last: bool) -> Purge {
         uploads: vec![region(n)],
         presents,
         keep_last,
+        off_screen: false,
     }
 }
 
@@ -98,6 +99,25 @@ fn two_purges_merge() {
         );
     }
     assert_eq!(MAX_PENDING_PURGES, 1);
+}
+
+/// One that must not present is not made to by the other, whichever comes first.
+#[test]
+fn a_merged_purge_stays_off_screen() {
+    for first in [true, false] {
+        let (rt, probe) = held();
+        for off_screen in [first, !first] {
+            rt.purge(Purge {
+                off_screen,
+                ..purge_of(9, 1, false)
+            });
+        }
+        let merged = Call::PurgeOffScreen {
+            uploads: 2,
+            keep_last: false,
+        };
+        assert_eq!(release_and_stop(rt, &probe, 2), [drew(1, 1), merged]);
+    }
 }
 
 /// A packet, a purge, then a packet: the newer packet replaces the first as ever, and the
@@ -258,4 +278,90 @@ fn a_wait_for_purges_ends_with_the_thread() {
     assert!(rt.wait_for_purges(WAIT));
     assert!(probe.was_dropped.load(Ordering::SeqCst), "dropped first");
     assert_eq!(probe_purges(&probe.calls), 0);
+}
+
+/// A backend held in each draw, which records what it was asked for.
+struct HeldInDraw {
+    draws: u32,
+    entered: std::sync::mpsc::Sender<()>,
+    go: std::sync::mpsc::Receiver<()>,
+    calls: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl HeldInDraw {
+    fn hold(&self) {
+        self.entered.send(()).expect("the test listens");
+        self.go.recv_timeout(WAIT).expect("the test lets go");
+    }
+}
+
+impl Backend for HeldInDraw {
+    fn resize(&mut self, _: Size) -> Result<(), RenderError> {
+        Ok(())
+    }
+
+    fn draw(&mut self, _: FramePacket) -> Result<FrameStats, RenderError> {
+        self.draws += 1;
+        lock(&self.calls).push("draw");
+        self.hold();
+        Ok(FrameStats::default())
+    }
+
+    fn purge(&mut self, _: Purge) -> Result<(), RenderError> {
+        lock(&self.calls).push("purge");
+        Ok(())
+    }
+}
+
+impl framebind_render::backend::RenderBackend for HeldInDraw {
+    fn take_warnings(&mut self) -> Vec<Warning> {
+        Vec::new()
+    }
+
+    fn stale(&self) -> bool {
+        false
+    }
+
+    fn redraw(&mut self) -> Result<FrameStats, RenderError> {
+        Ok(FrameStats::default())
+    }
+
+    fn presented_frames(&self) -> u64 {
+        u64::from(self.draws)
+    }
+}
+
+/// A purge taken from the inbox together with the packet before it has not started when the stop
+/// comes during that packet's draw: the backend's drop takes its place.
+#[test]
+fn a_stop_during_the_draw_skips_the_purge() {
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let (go, go_rx) = std::sync::mpsc::channel();
+    let calls = Arc::default();
+    let backend = HeldInDraw {
+        draws: 0,
+        entered: entered_tx,
+        go: go_rx,
+        calls: Arc::clone(&calls),
+    };
+    let rt = RenderThread::spawn(Box::new(backend), Box::new(|_: &str| {}));
+    rt.submit(packet(1));
+    entered.recv_timeout(WAIT).expect("draw 1 started");
+    // Both wait while draw 1 is held, so the thread takes them at once.
+    rt.submit(packet(2));
+    rt.purge(purge_of(9, 1, false));
+    go.send(()).expect("release draw 1");
+    entered.recv_timeout(WAIT).expect("draw 2 started");
+    let shared = Arc::clone(&rt.shared);
+    let stopper = std::thread::spawn(move || rt.stop());
+    let inbox = lock(&shared.inbox);
+    let (inbox, _) = shared
+        .wake
+        .wait_timeout_while(inbox, WAIT, |inbox| !inbox.stopping)
+        .unwrap_or_else(PoisonError::into_inner);
+    assert!(inbox.stopping, "the stop came");
+    drop(inbox);
+    go.send(()).expect("release draw 2");
+    stopper.join().expect("stopped");
+    assert_eq!(*lock(&calls), ["draw", "draw"], "no purge");
 }

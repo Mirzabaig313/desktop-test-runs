@@ -14,6 +14,7 @@ framebind_apple-f7ef50165815c548.framebind_apple.e4be53a819090290-cgu.0.rcgu.o:
 00000000000091c0 T _framebind_host_cancel_touches
 00000000000091f0 T _framebind_host_cursor
 0000000000009214 T _framebind_host_config
+000000000000ac68 T _framebind_host_cover
 0000000000008ab8 T _framebind_host_copied
 0000000000006360 T _framebind_host_content_type
 0000000000009298 T _framebind_host_create
@@ -22,11 +23,13 @@ framebind_apple-f7ef50165815c548.framebind_apple.e4be53a819090290-cgu.0.rcgu.o:
 0000000000009318 T _framebind_host_destroy
 0000000000009354 T _framebind_host_detach_layer
 00000000000063d8 T _framebind_host_editor_info
+000000000000ac54 T _framebind_host_enter_background
 0000000000009390 T _framebind_host_foreground
 00000000000093d4 T _framebind_host_frame
 00000000000064c4 T _framebind_host_ime_edit
 0000000000008774 T _framebind_host_ime_offset_at
 00000000000087dc T _framebind_host_ime_rect
+0000000000008818 T _framebind_host_ime_replace
 0000000000008854 T _framebind_host_ime_text
 0000000000009b00 T _framebind_host_hover
 0000000000009b38 T _framebind_host_hover_end

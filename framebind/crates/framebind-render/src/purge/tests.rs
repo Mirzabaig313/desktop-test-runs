@@ -45,6 +45,11 @@ struct FakeOps {
     glass_fails: bool,
     /// How many glass steps had run each time the lab's step ran.
     lab_steps: Vec<usize>,
+    /// How many calls had been made each time the atlases' step ran, and how many picture steps;
+    /// kept apart, as above.
+    atlas_steps: Vec<(usize, usize)>,
+    /// The atlases' step fails (its clear or its wait).
+    atlases_fail: bool,
 }
 
 impl FakeOps {
@@ -62,6 +67,8 @@ impl FakeOps {
             glass_steps: Vec::new(),
             glass_fails: false,
             lab_steps: Vec::new(),
+            atlas_steps: Vec::new(),
+            atlases_fail: false,
         }
     }
 
@@ -130,6 +137,16 @@ impl PurgeOps for FakeOps {
 
     unsafe fn wipe_ring_and_staging(&mut self) {
         self.calls.push(WipeMemory);
+    }
+
+    unsafe fn clear_waiting_atlases(&mut self) -> Result<(), RenderError> {
+        self.atlas_steps
+            .push((self.calls.len(), self.picture_steps.len()));
+        if self.atlases_fail {
+            Err(RenderError::Device(-3))
+        } else {
+            Ok(())
+        }
     }
 
     unsafe fn clear_lab_images(&mut self) {
@@ -327,6 +344,54 @@ fn a_frame_that_does_not_reach_the_screen_ends_the_presents() {
     );
 }
 
+/// A present can wait without limit on a window nobody is shown, so such a purge makes none,
+/// also for an atlas clear that waits: the clear runs on its own.
+#[test]
+fn an_off_screen_purge_presents_nothing() {
+    let mut ops = FakeOps::new();
+    let purge = Purge {
+        uploads: clear_upload(),
+        presents: MAX_PURGE_PRESENTS,
+        off_screen: true,
+        ..Purge::default()
+    };
+    run(&mut ops, purge).expect("no step fails");
+    assert_eq!(
+        ops.calls,
+        [Queue(2), WaitIdle, WipeMemory, WipeScenes(false)]
+    );
+    assert_eq!(ops.pending.len(), 2, "the next draw runs the clear again");
+    let after_the_wipe = (3, 0);
+    assert_eq!(ops.atlas_steps, [after_the_wipe], "before the pictures");
+    assert_eq!((ops.picture_steps.len(), ops.glass_steps.len()), (1, 1));
+}
+
+#[test]
+fn a_purge_that_presents_clears_no_atlas_apart() {
+    let mut ops = FakeOps::new();
+    let purge = Purge {
+        uploads: clear_upload(),
+        presents: 1,
+        ..Purge::default()
+    };
+    run(&mut ops, purge).expect("no step fails");
+    assert!(ops.atlas_steps.is_empty(), "the present carried the clear");
+}
+
+/// The next step would use the command buffer the failed clear may still run on.
+#[test]
+fn a_failed_atlas_clear_ends_the_steps() {
+    let mut ops = FakeOps::new();
+    ops.atlases_fail = true;
+    let purge = Purge {
+        off_screen: true,
+        ..Purge::default()
+    };
+    assert!(matches!(run(&mut ops, purge), Err(RenderError::Device(-3))));
+    assert!(ops.picture_steps.is_empty() && ops.glass_steps.is_empty());
+    assert!(ops.calls.ends_with(&[WipeScenes(false)]));
+}
+
 #[test]
 fn uploads_and_no_presents_draw_once() {
     let mut ops = FakeOps::new();
@@ -334,6 +399,7 @@ fn uploads_and_no_presents_draw_once() {
         uploads: clear_upload(),
         presents: 0,
         keep_last: true,
+        off_screen: false,
     };
     run(&mut ops, purge).expect("no step fails");
     assert_eq!(ops.calls[..2], [Queue(2), Present { uploads: 2 }]);
@@ -570,9 +636,13 @@ fn a_purges_debug_shows_counts_and_never_upload_bytes() {
         )],
         presents: 2,
         keep_last: true,
+        off_screen: false,
     };
     let shown = format!("{purge:?}");
-    assert_eq!(shown, "Purge { uploads: 1, presents: 2, keep_last: true }");
+    assert_eq!(
+        shown,
+        "Purge { uploads: 1, presents: 2, keep_last: true, off_screen: false }"
+    );
     assert!(!shown.contains("201"));
 }
 

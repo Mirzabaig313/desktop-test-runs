@@ -84,6 +84,14 @@ pub(super) fn send(host: i64, op: i32, text: &str, a: i64, b: i64) -> bool {
     unsafe { framebind_host_ime_edit(host, op, pointer, units.len(), a, b) }
 }
 
+/// One replacement through the export, with `text` as UTF-16.
+fn replace(host: i64, op: i32, text: &str, range: (i64, i64), select: (i64, i64)) -> bool {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let (from, len) = (units.as_ptr(), units.len());
+    // SAFETY: the pointer is the start of `units`, live for the call, with its length.
+    unsafe { framebind_host_ime_replace(host, op, from, len, range.0, range.1, select.0, select.1) }
+}
+
 pub(super) fn commit(host: i64, text: &str) -> bool {
     send(host, EDIT_COMMIT, text, 1, 0)
 }
@@ -111,6 +119,7 @@ pub(super) fn refuses_a_handle_that_names_no_host(host: i64) {
     assert_eq!(framebind_host_content_type(host), codes::CONTENT_NONE);
     assert!(!send(host, EDIT_COMMIT, "a", 1, 0));
     assert!(!send(host, EDIT_RESET, "", 0, 0));
+    assert!(!replace(host, EDIT_COMMIT, "a", (-1, -1), (-1, -1)));
     let mut units = [0_u16; 4];
     // SAFETY: `units` is live for the call, with the capacity given.
     assert_eq!(
@@ -647,6 +656,62 @@ fn edit_refuses_bad_values() {
     // SAFETY: the pointer stays inside `bytes`; it is odd, so it is misaligned for `u16`.
     let odd = unsafe { bytes.as_ptr().add(1) }.cast::<u16>();
     assert!(!raw(EDIT_COMMIT, odd, 2, 1, 0), "a misaligned pointer");
+    assert_eq!(snapshot(host), before, "a refused call changes nothing");
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn a_replacement_goes_in_whole() {
+    const NONE: (i64, i64) = (-1, -1);
+    let (host, mut clock) = name_focused();
+    assert!(replace(host, EDIT_COMMIT, "abcd", NONE, NONE));
+    assert!(replace(host, EDIT_COMMIT, "XY", (1, 2), NONE));
+    settle(host, &mut clock);
+    assert_eq!(field_text(host, "Name"), "aXYcd");
+    drain(host);
+    assert!(replace(host, EDIT_COMPOSE, "kana", (0, 1), (1, 3)));
+    let changes = of_kind(&take_all(host), REQUEST_SELECTION_CHANGED);
+    assert_eq!(changes.len(), 1, "one batch, one report");
+    assert_eq!(changes[0].numbers, [1, 3, 0, 4]);
+    settle(host, &mut clock);
+    assert_eq!(field_text(host, "Name"), "kanaXYcd");
+    framebind_host_destroy(host);
+}
+
+#[test]
+fn a_replacement_refuses_bad_values() {
+    const NONE: (i64, i64) = (-1, -1);
+    let (host, mut clock) = name_focused();
+    assert!(commit(host, "abcd"));
+    settle(host, &mut clock);
+    let before = snapshot(host);
+    for op in [EDIT_SET_SELECTION, EDIT_MENU, EDIT_RESET, 2, 12, -1] {
+        assert!(!replace(host, op, "a", NONE, NONE), "op {op}");
+    }
+    for bad in [(-1, 2), (0, -1), (-2, -2), (3, 2), (i64::MIN, 0)] {
+        assert!(!replace(host, EDIT_COMMIT, "a", bad, NONE), "range {bad:?}");
+        assert!(
+            !replace(host, EDIT_COMPOSE, "a", NONE, bad),
+            "select {bad:?}"
+        );
+    }
+    assert!(
+        !replace(host, EDIT_COMPOSE, "a", NONE, (0, 2)),
+        "past the text"
+    );
+    assert!(
+        !replace(host, EDIT_COMMIT, "a", NONE, (0, 1)),
+        "a commit selects nothing"
+    );
+    let lone = [0xD800_u16];
+    // SAFETY: a live array with its length, then null with a length, which is refused unread.
+    let refused = unsafe {
+        [
+            framebind_host_ime_replace(host, EDIT_COMMIT, lone.as_ptr(), 1, -1, -1, -1, -1),
+            framebind_host_ime_replace(host, EDIT_COMMIT, null(), 1, -1, -1, -1, -1),
+        ]
+    };
+    assert_eq!(refused, [false; 2]);
     assert_eq!(snapshot(host), before, "a refused call changes nothing");
     framebind_host_destroy(host);
 }

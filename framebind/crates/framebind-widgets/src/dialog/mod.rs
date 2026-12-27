@@ -65,7 +65,7 @@ pub enum DialogMotion {
     /// the safe area on a slightly bouncy spring, and its content fades in once the shape covers
     /// it. On close the content fades out and the card shrinks back into the pill.
     ///
-    /// On its default spring (stiffness 60, damping ratio 0.7, the maintainer's tuning on the
+    /// On its default spring (stiffness 60, damping ratio 0.7, tuned by eye on a
     /// phone; [`Dialog::island_spring`] sets another) it takes about 1 s to settle at 120 Hz and
     /// 1.5 s at 60 Hz, against 220 ms for the platform motion's enter, so it draws more frames.
     /// A frame that moves only the shape, and a frame in which the content also fades, make no

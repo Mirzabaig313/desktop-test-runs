@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests build-android.sh's argument and manifest handling without Gradle, Cargo or a device. The
-# script is copied into a temporary tree laid out as framebind/ is (scripts/, android/), so its
+# script is copied into a temporary tree laid out as the repository is (scripts/, android/), so its
 # lock folder and its default app are the tree's own. android/gradlew and cargo are stubs that
 # log their arguments and folder: a case that must stop before them checks the logs are empty.
 # Usage: scripts/build-android-test.sh (exits non-zero when a case fails)
@@ -286,7 +286,7 @@ if [[ "$out" != *"APK: $work/nested/android/apps/shell/build/outputs/apk/debug/s
   fail "nested module: printed '$out'"
 fi
 
-# The default app is the gallery: android/gallery, its root android/, its workspace the framebind/
+# The default app is the gallery: android/gallery, its root android/, its workspace the repository's root
 # folder, as the gallery's own manifest names them.
 mkdir -p "$fb/android/gallery"
 : >"$fb/android/settings.gradle.kts"

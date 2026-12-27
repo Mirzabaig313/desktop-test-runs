@@ -3,8 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{bad_lines, build};
+use super::{bad_lines, build, debug_key};
 use crate::arguments::{Abi, BuildOptions, Profile};
+use crate::binary::MAX_PIECE_BYTES;
 use crate::exit::{Failure, Outcome};
 use crate::pins::FRAMEWORK_VERSION;
 use crate::system::fake::{FakeSystem, RunMode};
@@ -204,6 +205,28 @@ fn assert_failure(result: Result<PathBuf, Failure>, outcome: Outcome, message: &
     let failure = result.expect_err("refused");
     assert_eq!(failure.outcome(), outcome);
     assert_eq!(failure.message(), Some(message));
+}
+
+#[test]
+fn a_debug_certificate_is_found_wherever_it_lies() {
+    let mut machine = Machine::new(Os::Linux);
+    let apk = machine.apk("release");
+    for (owner, wanted) in [
+        (&b"\x06\x03\x55\x04\x03\x0c\x0dAndroid Debug"[..], true),
+        (&b"\x06\x03\x55\x04\x03\x13\x0dAndroid Debug"[..], true),
+        (&b"\x06\x03\x55\x04\x03\x0c\x0aExample Co"[..], false),
+        // The words alone, in a text of the app, are no certificate.
+        (&b"Android Debug"[..], false),
+    ] {
+        for before in [0, MAX_PIECE_BYTES - 10, MAX_PIECE_BYTES] {
+            let mut bytes = vec![b'P'; before];
+            bytes.extend_from_slice(owner);
+            bytes.extend_from_slice(&[0; 40]);
+            machine.fake.file(&apk, &bytes);
+            let found = debug_key::signed_with(&machine.fake, &apk).expect("read");
+            assert_eq!(found, wanted, "{owner:?} after {before}");
+        }
+    }
 }
 
 #[test]

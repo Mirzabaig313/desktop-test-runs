@@ -1,7 +1,8 @@
 package dev.framebind.plugin.liveupdate
 
-/** What the lock screen shows: `VISIBILITY_SECRET`, `VISIBILITY_PRIVATE`, `VISIBILITY_PUBLIC`. */
-internal enum class Visibility { Secret, Private, Public }
+import dev.framebind.host.plugin.LockScreen
+import dev.framebind.host.plugin.OutsideText
+import dev.framebind.host.plugin.Visibility
 
 /** The notification's category: `CATEGORY_PROGRESS`, or `CATEGORY_STOPWATCH` for a countdown. */
 internal enum class Category { Progress, Stopwatch }
@@ -53,7 +54,7 @@ internal class NotificationPlan(
 ) {
     /** Lengths and kinds only. */
     override fun toString(): String =
-        "NotificationPlan(titleBytes=${LiveContentModel.utf8Length(title)}, " +
+        "NotificationPlan(titleBytes=${OutsideText.utf8Length(title)}, " +
             "text=${text != null}, chip=${chipText != null}, " +
             "progress=${progress.javaClass.simpleName}, countdown=${countdownMs != null}, " +
             "visibility=$visibility, publicTitle=${publicTitle != null}, category=$category, " +
@@ -63,8 +64,15 @@ internal class NotificationPlan(
         /** The API level that has `ProgressStyle`, the chip text and the promotion request. */
         const val PROMOTION_API = 36
 
-        /** The plan for [content] on a phone at API level [platformLevel]. */
-        fun of(content: LiveContent, platformLevel: Int): NotificationPlan {
+        /**
+         * The plan for [content], which came [waitedMs] ago, on a phone at API level
+         * [platformLevel].
+         */
+        fun of(
+            content: LiveContent,
+            platformLevel: Int,
+            waitedMs: Long = 0,
+        ): NotificationPlan {
             val promotes = platformLevel >= PROMOTION_API
             val lock = content.lockScreen
             return NotificationPlan(
@@ -72,7 +80,7 @@ internal class NotificationPlan(
                 text = content.text,
                 chipText = if (promotes) content.chipText else null,
                 progress = progressOf(content.progress, promotes),
-                countdownMs = content.countdownMs,
+                countdownMs = content.countdownMs?.let { maxOf(it - waitedMs, 0) },
                 visibility = when (lock) {
                     LockScreen.Hidden -> Visibility.Secret
                     is LockScreen.UnlessUserHides -> Visibility.Private

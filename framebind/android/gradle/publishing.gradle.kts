@@ -1,10 +1,11 @@
 // The release metadata every published Gradle artifact of the framework shares: `:host`,
-// `:plugin-https`, `:plugin-connectivity` and `:plugin-file-picker` (Maven Central) and the Gradle
-// plugin in `build-logic` (Maven Central and the Gradle Plugin Portal) apply this file after their
-// publishing plugins. It sets the group and version, the POM fields Maven Central asks for, the
-// plugin's website and VCS URL, the file repositories `staging` and `unitTest`, and signing from
-// the maintainer's own keys. It publishes nothing by itself, and refuses to sign or publish while a
-// `gradle.properties` of the repository sets a signing or Plugin Portal secret.
+// `:plugin-https`, `:plugin-connectivity`, `:plugin-file-picker`, `:plugin-secure-store` and
+// `:plugin-notifications` (Maven Central) and the Gradle plugin in `build-logic` (Maven Central and
+// the Gradle Plugin Portal) apply this file after their publishing plugins. It sets the group and
+// version, the POM fields Maven Central asks for, the plugin's website and VCS URL, the file
+// repositories `staging` and `unitTest`, and signing from the maintainer's own keys. It publishes
+// nothing by itself, and refuses to sign or publish while a `gradle.properties` of the repository
+// sets a signing or Plugin Portal secret.
 
 import org.gradle.plugin.devel.GradlePluginDevelopmentExtension
 import org.gradle.plugins.signing.Sign
@@ -19,10 +20,10 @@ val repositoryUrl: Provider<String> = providers.gradleProperty("framebind.reposi
     .orElse("https://github.com/Framebind/Framebind")
 
 /**
- * The Cargo workspace's manifest, `framebind/Cargo.toml`: the nearest `Cargo.toml` in a folder
+ * The Cargo workspace's manifest, the root `Cargo.toml`: the nearest `Cargo.toml` in a folder
  * above the applying project's own. The projects that apply this file sit at different depths
- * below `framebind/` (`android/host`, `android/build-logic`, `plugins/<name>/android`), and no
- * folder between them and `framebind/` holds a `Cargo.toml`. Each candidate is read through
+ * below the workspace's root (`android/host`, `android/build-logic`, `plugins/<name>/android`), and no
+ * folder between them and the root holds a `Cargo.toml`. Each candidate is read through
  * `providers.fileContents`, so the configuration cache tracks the files the lookup looked at.
  */
 fun findWorkspaceManifest(): RegularFile {
@@ -40,7 +41,7 @@ fun findWorkspaceManifest(): RegularFile {
 val workspaceManifest: RegularFile = findWorkspaceManifest()
 
 /**
- * The version of the Rust workspace (`[workspace.package] version` in `framebind/Cargo.toml`),
+ * The version of the Rust workspace (`[workspace.package] version` in the root `Cargo.toml`),
  * so the crates, the host and the plugin carry one version (D-API-12).
  */
 fun workspaceVersion(): String {
@@ -190,7 +191,7 @@ abstract class CheckSecretProperties : DefaultTask() {
 }
 
 pluginManager.withPlugin("maven-publish") {
-    // The framework's gradle.properties (`framebind/android/`, found from the Cargo workspace,
+    // The framework's gradle.properties (`android/`, found from the Cargo workspace,
     // whatever the module's depth) and the module's own, from every Gradle root that includes
     // the module.
     val frameworkProperties = workspaceManifest.asFile.resolveSibling("android/gradle.properties")

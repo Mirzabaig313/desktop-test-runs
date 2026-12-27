@@ -8,7 +8,7 @@ use std::rc::Rc;
 use framebind_core::image::Zeroizing;
 use framebind_core::{
     BuildCx, Capitalize, Dimension, EditColors, ElementId, EnterAction, InputConfig, InputKind,
-    LayoutStyle, Rgba, Signal, TextInputConfig, signal,
+    LayoutStyle, Rgba, Signal, TextInputConfig, effect, signal,
 };
 use framebind_host::AppConfig;
 use framebind_host::testing::heap;
@@ -40,11 +40,16 @@ struct Field {
     config: Signal<InputConfig>,
 }
 
+type Hop = fn(&EditBuffer) -> bool;
+
 #[derive(Clone, Copy)]
 struct Form {
     first: Field,
     second: Field,
     focus: Signal<Option<ElementId>>,
+    /// When the app moves its focus from the first field to the second, from the first's buffer.
+    /// Never, until a test sets it.
+    hop: Signal<Option<Hop>>,
 }
 
 /// A window with a plain field and a secret one, the text input entered and the plain field
@@ -94,10 +99,17 @@ fn window() -> Window {
             let second = field(cx, EditBuffer::new_secret());
             cx.set_children(root, &[first.id, second.id]);
             let focus = cx.env().focus;
+            let hop = signal(None::<Hop>);
+            effect(move || {
+                if hop.get().is_some_and(|when| first.buffer.with(when)) {
+                    focus.set(Some(second.id));
+                }
+            });
             kept.set(Some(Form {
                 first,
                 second,
                 focus,
+                hop,
             }));
             root
         }
@@ -220,6 +232,28 @@ fn the_enable_carries_the_fields_state() {
     assert_eq!(content.hint, hint::COMPLETION | hint::SPELLCHECK);
     assert_eq!(surrounding_of(&out), Some(("ab", 2, 2)));
     assert!(out.rectangle.is_some());
+}
+
+#[test]
+fn a_done_that_moves_the_focus_stops_at_its_field() {
+    let mut window = window();
+    let (hop, second) = (window.form.hop, window.form.second.buffer);
+    window.app(|| hop.set(Some(|first| !first.text().is_empty())));
+    // One `done` with both, as a Hangul input method sends them: the commit moves the focus.
+    window.commit("k");
+    window.preedit("a", 1, 1);
+    window.done(1);
+    assert_eq!(window.first().0, "k");
+    let app = window.fixture.driver.core.app_mut();
+    let (text, composing) =
+        app.update(|| second.with(|b| (b.text().to_owned(), b.composing().is_some())));
+    assert_eq!(
+        (text.as_str(), composing),
+        ("", false),
+        "none of it in the secret"
+    );
+    let out = window.out().expect("the secret's disable");
+    assert_eq!(out.enable, Some(false));
 }
 
 #[test]
@@ -701,4 +735,81 @@ fn the_caret_stays_put_at_fractional_scales() {
             );
         }
     }
+}
+
+#[test]
+fn a_text_dropped_at_a_move_is_wiped() {
+    let mut window = window();
+    let hop = window.form.hop;
+    window.app(|| hop.set(Some(|first| !first.text().is_empty())));
+    let ((), frees) = watch(MARKER, || {
+        window.commit("k");
+        window.preedit(MARKER, -1, -1);
+        window.done(1);
+        drop(window.out());
+    });
+    assert_eq!(window.first().0, "k");
+    assert_eq!(frees, 0, "the preedit that was not for the secret");
+}
+
+#[test]
+fn a_text_kept_out_by_a_panic_is_wiped() {
+    let mut window = window();
+    window.commit("ab");
+    window.done(1);
+    let hop = window.form.hop;
+    window.app(|| {
+        hop.set(Some(|first| {
+            assert!(first.selection_utf16().0 != 0, "in the app");
+            false
+        }));
+    });
+    let edit = ImeEdit::Commit {
+        text: MARKER.to_owned(),
+        cursor: 1,
+    };
+    let core = &mut window.fixture.driver.core;
+    let (ran, frees) = watch(MARKER, || {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            core.ime_replace(Some((0, 1)), edit, None)
+        }))
+    });
+    assert!(ran.is_err(), "the app's panic is told on");
+    assert_eq!(frees, 0);
+}
+
+/// As below, with a key that kept the preedit before the focus moved, as Tab does.
+#[test]
+fn a_late_done_does_not_repeat_what_a_key_kept() {
+    let mut window = window();
+    window.preedit("ka", -1, -1);
+    window.done(1);
+    window.out();
+    window.key(CODE_A);
+    assert_eq!(window.first().0, "kaa");
+    let first = window.form.first;
+    window.focus(None);
+    window.focus(Some(first));
+    window.commit("ka");
+    window.done(1);
+    assert_eq!(window.first().0, "kaa", "not twice");
+}
+
+#[test]
+fn a_late_done_does_not_repeat_what_the_field_before_kept() {
+    let mut window = window();
+    window.preedit("ka", -1, -1);
+    window.done(1);
+    let first = window.form.first;
+    window.focus(None);
+    window.focus(Some(first));
+    assert_eq!(window.out().expect("the enable").enable, Some(true));
+    assert_eq!(window.first().0, "ka", "kept as typed");
+    // From before the compositor heard of the move: the end of that preedit, then a typed text.
+    window.commit("ka");
+    window.done(1);
+    assert_eq!(window.first().0, "ka", "not twice");
+    window.commit("2");
+    window.done(1);
+    assert_eq!(window.first().0, "ka2", "typed ahead, not lost");
 }

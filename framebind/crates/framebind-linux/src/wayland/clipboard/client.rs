@@ -6,7 +6,7 @@
 //! its user data, never as the strings the compositor sends. The selection's offer is the one
 //! offer kept; a drag-and-drop offer is destroyed when it comes, as the host takes no drops.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -41,6 +41,9 @@ const NO_TIMER_LINE: &str = "clipboard_error=Timer";
 /// app code runs while it is.
 pub(in crate::wayland) struct ClipboardClient {
     objects: RefCell<Objects>,
+    /// The close asked the compositor to drop its copy of a secret
+    /// ([`ClipboardClient::has_last_request`]).
+    has_last_request: Cell<bool>,
 }
 
 /// What [`ClipboardClient`]'s cell holds: the port the clipboard's decisions are carried out on.
@@ -79,6 +82,7 @@ impl ClipboardClient {
                 writers: Writers::default(),
                 wake,
             }),
+            has_last_request: Cell::new(false),
         }
     }
 
@@ -106,13 +110,21 @@ impl ClipboardClient {
         self.objects.borrow_mut().seat_gone();
     }
 
+    /// Whether the compositor has to read our last requests before the connection ends, or a
+    /// secret stays on the clipboard.
+    pub(in crate::wayland) fn has_last_request(&self) -> bool {
+        self.has_last_request.get()
+    }
+
     /// Carries out what `driver`'s clipboard decided since the last step, a copy with `press`,
-    /// the serial of the seat's last press, and sets its timer on `descriptors`. The shell calls
-    /// it after every call into the driver.
+    /// the serial of the seat's last press, and a clear that is owed with `newest`, the serial of
+    /// its last event, and sets its timer on `descriptors`. The shell calls it after every call
+    /// into the driver.
     pub(in crate::wayland) fn carry_out(
         &self,
         driver: &mut Driver<WaylandWindow, LinuxInput>,
         press: Option<u32>,
+        newest: Option<u32>,
         descriptors: &Descriptors,
     ) {
         let mut objects = self.objects.borrow_mut();
@@ -120,12 +132,14 @@ impl ClipboardClient {
         let clipboard = &mut driver.shell_input.clipboard;
         let now_ns = boot_ns();
         clipboard.carry_out(&mut *objects, press, now_ns);
+        clipboard.clear_owed(&mut *objects, newest);
         let Some(setting) = clipboard.timer_change(now_ns) else {
             return;
         };
         if descriptors.set_clip_timer(setting).is_err() {
             errors(NO_TIMER_LINE);
             clipboard.clear_now(&mut *objects);
+            clipboard.clear_owed(&mut *objects, newest);
         }
     }
 
@@ -300,10 +314,17 @@ impl State {
     }
 
     /// The host is closing: a sensitive clip still ours is cleared, and every clip's text wiped.
+    /// Before the window goes, since a compositor that keeps clips lets only the client with the
+    /// keyboard's focus replace one; a second call finds nothing.
     pub(in crate::wayland) fn clipboard_exit(&mut self) {
         let driver = &mut self.window.get_mut().driver;
-        let mut objects = self.process.clipboard.objects.borrow_mut();
-        driver.shell_input.clipboard.exiting(&mut *objects);
+        let newest = self.process.seat.newest_serial();
+        let client = &self.process.clipboard;
+        let mut objects = client.objects.borrow_mut();
+        let clipboard = &mut driver.shell_input.clipboard;
+        if clipboard.exiting(&mut *objects, newest) {
+            client.has_last_request.set(true);
+        }
     }
 
     /// The compositor named a new selection: the offer kept, and our cut confirmed when it is

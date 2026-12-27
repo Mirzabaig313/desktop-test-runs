@@ -432,6 +432,7 @@ fn a_purge_zeroes_and_frees_every_image() {
         uploads: Vec::new(),
         presents: 0,
         keep_last: true,
+        off_screen: false,
     };
     gpu.backend_mut().purge(purge).expect("the purge");
     assert_eq!(headless::releases(), [(used + waiting, 0)]);
@@ -466,6 +467,7 @@ const PURGE: Purge = Purge {
     uploads: Vec::new(),
     presents: 0,
     keep_last: true,
+    off_screen: false,
 };
 
 #[test]

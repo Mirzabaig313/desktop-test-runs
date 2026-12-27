@@ -270,10 +270,15 @@ impl RenderCore {
 
     /// Zeroes `textures` in a command buffer of its own and waits, at most [`WAIT_TIMEOUT_MS`]: `Ok`
     /// only once that buffer has completed without an error, so the textures may be freed. One that did
-    /// not end in time is `Device(METAL_WAIT_TIMED_OUT)` and is kept, as it may still use them.
+    /// not end in time is `Device(METAL_WAIT_TIMED_OUT)` and is kept, as it may still use them. Once the
+    /// renderer is to have ended (`BackendDeadline::end_by`) it commits nothing and gives that error.
     pub(super) fn clear_now(&mut self, textures: &[Texture]) -> Result<(), RenderError> {
         if textures.is_empty() {
             return Ok(());
+        }
+        if wait_limit(&self.gpu).is_zero() {
+            // The renderer is to have ended: no new work for the GPU, whose end nothing could wait for.
+            return Err(RenderError::Device(METAL_WAIT_TIMED_OUT));
         }
         autoreleasepool(|_| {
             let command_buffer = self
@@ -288,8 +293,12 @@ impl RenderCore {
             self.next_value += 1;
             command_buffer.encodeSignalEvent_value(self.gpu.event.as_ref(), value);
             command_buffer.commit();
-            let ended =
-                wait_for_buffer(&self.gpu.event, value, Some(&command_buffer), Until::Ended)?;
+            let ended = wait_for_buffer(
+                &self.gpu,
+                &self.gpu.event,
+                (value, Some(&command_buffer)),
+                Until::Ended,
+            )?;
             if ended {
                 return Ok(());
             }
@@ -352,6 +361,13 @@ fn wait_timeout_ms() -> u64 {
     WAIT_TIMEOUT_MS
 }
 
+/// How long a wait that starts now lasts at most: [`WAIT_TIMEOUT_MS`], cut to the time until the
+/// renderer is to have ended.
+fn wait_limit(gpu: &Gpu) -> Duration {
+    gpu.deadline
+        .time_left(Duration::from_millis(wait_timeout_ms()))
+}
+
 /// What a wait for a command buffer waits for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Until {
@@ -371,29 +387,32 @@ const STATUS_POLL: Duration = Duration::from_micros(50);
 /// late, whatever the other says, and otherwise the first error is the slot's.
 pub(super) fn wait_for_slot(gpu: &Gpu, slot: &Slot, until: Until) -> Result<bool, RenderError> {
     let glass = slot.glass.as_ref().map(|work| &*work.buffer);
-    let glass = wait_for_buffer(&gpu.glass_event, slot.value, glass, until);
-    let frame = wait_for_buffer(&gpu.event, slot.value, slot.buffer.as_deref(), until);
+    let glass = wait_for_buffer(gpu, &gpu.glass_event, (slot.value, glass), until);
+    let frame = (slot.value, slot.buffer.as_deref());
+    let frame = wait_for_buffer(gpu, &gpu.event, frame, until);
     if matches!(glass, Ok(false)) || matches!(frame, Ok(false)) {
         return Ok(false);
     }
     glass.and(frame)
 }
 
-/// Waits at most [`WAIT_TIMEOUT_MS`] for `value` of `event`, then reads the status of the command
+/// Waits at most [`wait_limit`] for `value` of `event`, then reads the status of the command
 /// buffer that signals it, after a timeout too (a failed buffer may never signal), and decides with
 /// [`slot_ready`]; [`Until::Ended`] goes on, within the same time, until the status is no longer open,
 /// and decides by it alone. With no kept buffer there is none, or it was seen done.
 fn wait_for_buffer(
+    gpu: &Gpu,
     event: &ProtocolObject<dyn MTLSharedEvent>,
-    value: u64,
-    buffer: Option<&ProtocolObject<dyn MTLCommandBuffer>>,
+    (value, buffer): (u64, Option<&ProtocolObject<dyn MTLCommandBuffer>>),
     until: Until,
 ) -> Result<bool, RenderError> {
     let Some(buffer) = buffer else {
         return Ok(true);
     };
-    let end = Instant::now() + Duration::from_millis(wait_timeout_ms());
-    let signalled = event.waitUntilSignaledValue_timeoutMS(value, wait_timeout_ms());
+    let limit = wait_limit(gpu);
+    let end = Instant::now() + limit;
+    let limit_ms = u64::try_from(limit.as_millis()).unwrap_or(WAIT_TIMEOUT_MS);
+    let signalled = event.waitUntilSignaledValue_timeoutMS(value, limit_ms);
     if until == Until::Signalled {
         return slot_ready(signalled, buffer_state(buffer));
     }

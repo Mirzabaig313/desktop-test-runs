@@ -21,11 +21,12 @@ use windows::Win32::System::Power::{
     UnregisterPowerSettingNotification,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::System::WinRT::{IActivationFactory, RoGetActivationFactory};
 use windows::Win32::UI::WindowsAndMessaging::{
     DEVICE_NOTIFY_WINDOW_HANDLE, PostMessageW, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
-use windows::core::{BOOL, GUID, IInspectable, PCWSTR, w};
+use windows::core::{BOOL, GUID, HSTRING, IInspectable, Interface, PCWSTR, RuntimeName, w};
 
 use super::{Readings, WM_TEXT_SCALE};
 use crate::log_sink::write_line;
@@ -80,7 +81,20 @@ fn registry_dword(name: PCWSTR) -> Option<u32> {
 
 /// `UISettings.TextScaleFactor`; `None` where WinRT has no `UISettings` or refuses.
 fn text_scale() -> Option<f64> {
-    UISettings::new().ok()?.TextScaleFactor().ok()
+    ui_settings()?.TextScaleFactor().ok()
+}
+
+/// A `UISettings`, on the calling thread's apartment. Not `UISettings::new`: where Windows says
+/// that it has no such class, that goes on to load `Windows.UI.dll` and two names like it from the
+/// folder of the program among others, where a downloaded file can wait (`windows-core` 0.62.2,
+/// `imp/factory_cache.rs`).
+fn ui_settings() -> Option<UISettings> {
+    let class = HSTRING::from(UISettings::NAME);
+    // SAFETY: the name outlives the call, and the interface asked for is the type's own.
+    let factory: IActivationFactory = unsafe { RoGetActivationFactory(&class) }.ok()?;
+    // SAFETY: the factory is live; the call takes nothing and hands over one reference.
+    let made = unsafe { factory.ActivateInstance() }.ok()?;
+    made.cast().ok()
 }
 
 fn system_status_flag() -> Option<u8> {
@@ -102,7 +116,7 @@ impl TextScaleWatch {
     /// handle) at each change of the text size; `None` where `UISettings` or its event is
     /// refused, and the text size is then read at start and on `WM_SETTINGCHANGE` only.
     pub(crate) fn new(hwnd: isize) -> Option<TextScaleWatch> {
-        let settings = UISettings::new().ok()?;
+        let settings = ui_settings()?;
         let handler = TypedEventHandler::<UISettings, IInspectable>::new(move |_, _| {
             guard_callback(&write_line, TEXT_SCALE_ENTRY, (), || post_text_scale(hwnd));
             Ok(())

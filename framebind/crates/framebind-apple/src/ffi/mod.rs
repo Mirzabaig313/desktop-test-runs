@@ -25,7 +25,7 @@ use framebind_text::unwind::drop_panic_payload;
 use crate::back::SwipeArgs;
 #[cfg(any(test, feature = "lab"))]
 use crate::codes::LAB_OFF;
-use crate::codes::{CONTENT_NONE, CURSOR_DEFAULT, MAX_IME_QUERY_UNITS};
+use crate::codes::{CONTENT_NONE, COVER_UP, CURSOR_DEFAULT, MAX_IME_QUERY_UNITS};
 use crate::fonts::{self, FontEntry};
 use crate::host::{AppleHost, create_with};
 use crate::ime::{WireEditorInfo, WireRect, WireRequest};
@@ -389,8 +389,9 @@ pub extern "C" fn framebind_host_destroy(host: i64) {
     });
 }
 
-/// Draws into `layer` from now on. False for a null layer, a size outside the texture, or when
-/// Metal does not start (logged as `render_error=...`).
+/// Draws into `layer` from now on. False for a null layer, a size outside the texture, after
+/// [`framebind_host_enter_background`] until the app is shown again, or when Metal does not start
+/// (logged as `render_error=...`).
 ///
 /// # Safety
 /// `layer` is null or points to a live Objective-C object, and the call is on the thread that
@@ -445,7 +446,7 @@ pub extern "C" fn framebind_host_submitted_frames(host: i64) -> u64 {
     })
 }
 
-/// The number of the newest frame presented; `u64::MAX` when no frame will come (no layer, the
+/// The number of the newest frame committed with its present, displayed or not; `u64::MAX` when no frame will come (no layer, the
 /// renderer stopped, or no such host), so nothing waits. Never blocks.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_presented_frames(host: i64) -> u64 {
@@ -680,7 +681,7 @@ pub extern "C" fn framebind_host_next_deadline_ns(host: i64) -> i64 {
 }
 
 /// The app is shown (`true`) or hidden (`false`). Hidden, it draws nothing and reports no
-/// deadline.
+/// deadline. Hiding keeps the layer: an iPhone hides with [`framebind_host_enter_background`].
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_foreground(host: i64, foreground: bool) {
     guarded("framebind_host_foreground", (), || {
@@ -688,6 +689,36 @@ pub extern "C" fn framebind_host_foreground(host: i64, foreground: bool) {
             host.foreground(foreground);
         }
     });
+}
+
+/// The app enters the background on an iPhone, which refuses GPU work there: draws the frame with
+/// secrets masked, clears what the app showed, waits for both at most 1 s, and lets go of the layer, all
+/// within about 3 s. No layer is attached until [`framebind_host_foreground`] says the app is shown. False
+/// when the cover is up also for an app that opted out: the page showed a secret as it left or less than about
+/// 1 s before, or the
+/// masked frame was not committed and completed, so the layer may show an earlier one. False also for a
+/// handle that names no host. The shell asks [`framebind_host_cover`] before the call.
+#[unsafe(no_mangle)]
+pub extern "C" fn framebind_host_enter_background(host: i64) -> bool {
+    guarded("framebind_host_enter_background", false, || {
+        host_of(host)
+            .as_deref_mut()
+            .is_some_and(AppleHost::enter_background)
+    })
+}
+
+/// The privacy cover: `event` is a `COVER_EVENT_*` code for what the scene did, and the answer
+/// `COVER_*` bits: whether the cover is up, and whether the shell attaches the layer again. `always` is
+/// false for an app that opted out of the cover, which is then up only in the background, over a page that
+/// shows a secret or showed one a moment ago, or a frame that was not masked.
+/// The cover is up for a handle that names no host and after a panic. Allocates nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn framebind_host_cover(host: i64, event: i32, always: bool) -> i32 {
+    guarded("framebind_host_cover", COVER_UP, || {
+        host_of(host)
+            .as_deref_mut()
+            .map_or(COVER_UP, |host| host.cover(event, always))
+    })
 }
 
 /// The display scale, the font scale, the font weight adjustment and the system's dark setting.
@@ -1057,6 +1088,40 @@ pub unsafe extern "C" fn framebind_host_ime_edit(
         host_of(host)
             .as_deref_mut()
             .is_some_and(|host| host.ime_edit(op, Some(text), a, b))
+    })
+}
+
+/// One text from the text system in place of a range, as one batch: `op` is `EDIT_COMMIT` or
+/// `EDIT_COMPOSE` and `units` its text, the caret after it. `start` and `end` are the range it
+/// replaces in UTF-16 units, or -1 and -1 for the composition or the selection; `select_start` and
+/// `select_end` the part of a composed text to select, counted from its start, or -1 and -1. All of
+/// it goes to the field that has the focus when the call begins: when one step makes the app move
+/// the focus, the rest is dropped and its text wiped. True when a frame is wanted. False, with
+/// nothing changed, for any other op, a negative offset but for -1 and -1, a reversed range, a
+/// selection with a commit or past the text's end, a text [`framebind_host_ime_edit`] refuses, and
+/// a handle that names no host.
+///
+/// # Safety
+/// `units` is null or points to `len` readable units for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn framebind_host_ime_replace(
+    host: i64,
+    op: i32,
+    units: *const u16,
+    len: usize,
+    start: i64,
+    end: i64,
+    select_start: i64,
+    select_end: i64,
+) -> bool {
+    guarded("framebind_host_ime_replace", false, || {
+        // SAFETY: the caller's duty for `units` and `len`.
+        let Some(text) = (unsafe { read_units(units, len) }) else {
+            return false;
+        };
+        host_of(host).as_deref_mut().is_some_and(|host| {
+            host.ime_replace(op, text, (start, end), (select_start, select_end))
+        })
     })
 }
 

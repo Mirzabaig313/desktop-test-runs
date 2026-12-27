@@ -11,7 +11,7 @@ import AppKit
 /// gets no notification.
 ///
 /// It keeps no frame of its own between launches (no autosave name), so it writes nothing to the
-/// user's defaults. Closing it ends the app (`HostApp.applicationShouldTerminateAfterLastWindowClosed`).
+/// user's defaults, and it is not restorable, so AppKit saves neither its state nor a picture of it. Closing it ends the app (`HostApp.applicationShouldTerminateAfterLastWindowClosed`).
 final class HostWindow: NSWindow, NSWindowDelegate {
     /// The content's size at launch, in points.
     private static let initialContentSize = NSSize(width: 960, height: 720)
@@ -52,6 +52,10 @@ final class HostWindow: NSWindow, NSWindowDelegate {
         collectionBehavior.insert(.fullScreenPrimary)
         // The app owns the window and releases it at terminate; AppKit must not release it again.
         isReleasedWhenClosed = false
+        // A titled window is restorable by default, and AppKit may then write a picture of what it
+        // shows to the user's Library.
+        isRestorable = false
+        disableSnapshotRestoration()
         delegate = self
     }
 

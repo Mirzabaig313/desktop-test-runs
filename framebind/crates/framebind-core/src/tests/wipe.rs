@@ -297,10 +297,10 @@ fn a_wipe_reaches_only_the_app_that_asked() {
     assert!(!other.app.take_purge_request());
 }
 
-/// A handler that panics after asking: the request waits, a frame is wanted for it, and that
-/// frame wipes before it lays anything out, so its glyphs follow the atlas clear.
+/// A handler that panics after asking: the wipe runs before the panic goes on, and the next frame
+/// draws from the cleared atlas.
 #[test]
-fn a_panicking_handler_wipes_before_the_next_layout() {
+fn a_panicking_handler_still_wipes() {
     let mut s = shown(|| {
         wipe_sensitive();
         panic!("after the request");
@@ -310,13 +310,10 @@ fn a_panicking_handler_wipes_before_the_next_layout() {
     let app = &mut s.app;
     let tapped = catch_unwind(AssertUnwindSafe(|| tap_at(app, LOCK.0, LOCK.1)));
     assert!(tapped.is_err());
-    assert!(
-        !app.take_purge_request(),
-        "not run by the call that panicked"
-    );
-    let f = app.frame(FRAME_NS).expect("a frame is wanted for it");
-    assert!(app.take_purge_request());
+    assert_eq!(app.text_painter_mut().cached_paragraphs(), 0);
     assert_eq!(alive(&layouts), 0);
+    assert!(app.take_purge_request(), "wiped by the call that panicked");
+    let f = app.frame(FRAME_NS).expect("a frame is wanted");
     assert!(!testing::instances(&f.scene).glyphs.is_empty());
     let uploads = app.text_painter_mut().take_uploads();
     assert_eq!(
@@ -325,6 +322,49 @@ fn a_panicking_handler_wipes_before_the_next_layout() {
         "cleared first"
     );
     assert!(uploads.len() > 1, "then the frame's glyphs");
+}
+
+/// The other ways into the app: an effect's panic beside the lock's, a key, a frame's timer and a
+/// value from another thread.
+#[test]
+fn a_panic_beside_a_lock_does_not_stop_its_wipe() {
+    fn wiped(app: &mut App, call: impl FnOnce(&mut App)) {
+        assert!(app.text_painter_mut().cached_paragraphs() > 0);
+        let ran = catch_unwind(AssertUnwindSafe(|| call(app)));
+        assert!(ran.is_err(), "the panic goes on");
+        assert_eq!(app.text_painter_mut().cached_paragraphs(), 0);
+        assert!(app.take_purge_request());
+    }
+    let lock = || {
+        wipe_sensitive();
+        panic!("after the request");
+    };
+    let mut s = shown(wipe_sensitive);
+    let locked = s.locked;
+    s.app.update(|| {
+        effect(move || assert!(!locked.get(), "an effect's own panic"));
+    });
+    wiped(&mut s.app, |app| {
+        tap_at(app, LOCK.0, LOCK.1);
+    });
+
+    let mut s = shown(|| {});
+    wiped(&mut s.app, |app| app.update(lock));
+
+    let mut s = shown(|| {});
+    s.app.update(|| {
+        after(0, lock);
+    });
+    wiped(&mut s.app, |app| {
+        app.frame(FRAME_NS);
+    });
+
+    let mut s = shown(|| {});
+    let sender = s.app.update(|| ui_channel(move |()| lock()));
+    sender.send(()).expect("queued");
+    wiped(&mut s.app, |app| {
+        app.deliver_plugin();
+    });
 }
 
 /// A timer's request runs before the frame that fired it lays out: that frame draws from a

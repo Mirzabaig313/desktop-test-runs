@@ -1,7 +1,7 @@
 SurfaceFlinger TimeStats:
 Legacy stats are as follows:
-statsStart = 1794824354
-statsEnd = 1794824358
+statsStart = 1794791015
+statsEnd = 1794791019
 totalFrames = 233
 missedFrames = 4
 clientCompositionFrames = 4

@@ -72,7 +72,7 @@ androidComponents {
 
 // JniTwinsTest reads Rust sources to compare the codes and
 // limits both sides of JNI share. Declared as inputs, a change on the Rust side alone runs the
-// unit tests again instead of leaving them up to date (approved by the maintainer, 2026-11-23).
+// unit tests again instead of leaving them up to date.
 tasks.withType<Test>().configureEach {
     val crates = listOf("framebind-android", "framebind-core", "framebind-host", "framebind-text")
     for (crate in crates) {
@@ -81,7 +81,7 @@ tasks.withType<Test>().configureEach {
             .withPathSensitivity(PathSensitivity.RELATIVE)
     }
     // ClipClearPolicyTest reads the host's manifest (the receiver is not exported); a manifest-only
-    // change otherwise leaves the unit tests up to date (approved by the maintainer, 2026-12-06).
+    // change otherwise leaves the unit tests up to date.
     inputs.file(layout.projectDirectory.file("src/main/AndroidManifest.xml"))
         .withPropertyName("hostManifest")
         .withPathSensitivity(PathSensitivity.NAME_ONLY)

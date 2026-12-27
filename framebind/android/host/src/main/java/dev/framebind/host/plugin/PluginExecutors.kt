@@ -382,7 +382,7 @@ internal class PluginExecutors(
  * blocks included (`ThreadPoolExecutor.runWorker`, `processWorkerExit`). Any other throwable
  * stays in its future, ignored, as a hook's throw is.
  */
-private class ControlExecutor(
+internal class ControlExecutor(
     threadFactory: ThreadFactory,
 ) : ScheduledThreadPoolExecutor(1, threadFactory) {
     /** `plugin-control`, after each task. */

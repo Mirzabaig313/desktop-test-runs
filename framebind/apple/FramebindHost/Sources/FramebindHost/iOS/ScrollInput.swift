@@ -101,7 +101,7 @@ extension HostView {
         _ phase: Int32, _ recognizer: UIPanGestureRecognizer, delta: CGPoint,
         velocity: CGPoint = .zero
     ) {
-        let scale = layer.contentsScale
+        let scale = pixelsPerPoint
         let point = recognizer.location(in: self)
         onScroll?(
             ScrollSample(

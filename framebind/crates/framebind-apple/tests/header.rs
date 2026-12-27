@@ -262,6 +262,7 @@ fn header_and_exports_have_the_same_parameters() {
         "framebind_host_touch",
         "framebind_host_next_deadline_ns",
         "framebind_host_set_wake",
+        "framebind_host_ime_replace",
         "framebind_host_deliver",
         "framebind_host_accessibility_attach",
         "framebind_host_accessibility_appear",
@@ -308,6 +309,18 @@ fn header_version_matches_abi_version() {
 fn header_codes_match_the_rust_codes() {
     let header = read(&header_path());
     for (name, value) in [
+        (
+            "FRAMEBIND_COVER_EVENT_INACTIVE",
+            codes::COVER_EVENT_INACTIVE,
+        ),
+        (
+            "FRAMEBIND_COVER_EVENT_BACKGROUND",
+            codes::COVER_EVENT_BACKGROUND,
+        ),
+        ("FRAMEBIND_COVER_EVENT_ACTIVE", codes::COVER_EVENT_ACTIVE),
+        ("FRAMEBIND_COVER_EVENT_FRAME", codes::COVER_EVENT_FRAME),
+        ("FRAMEBIND_COVER_UP", codes::COVER_UP),
+        ("FRAMEBIND_COVER_ATTACH", codes::COVER_ATTACH),
         ("FRAMEBIND_FONT_PRIMARY", codes::FONT_PRIMARY),
         ("FRAMEBIND_FONT_FALLBACK", codes::FONT_FALLBACK),
         ("FRAMEBIND_FONT_PROBE_JAPANESE", codes::FONT_PROBE_JAPANESE),

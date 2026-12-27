@@ -34,7 +34,7 @@ extension HostView: UIPointerInteractionDelegate {
         switch recognizer.state {
         case .began, .changed:
             let point = recognizer.location(in: self)
-            let scale = layer.contentsScale
+            let scale = pixelsPerPoint
             let nanoseconds = Self.nanoseconds(ofSeconds: ProcessInfo.processInfo.systemUptime) ?? 0
             onHover?(Float(point.x * scale), Float(point.y * scale), nanoseconds)
         case .ended, .cancelled:

@@ -14,8 +14,8 @@
 //!   them; `build.rs` embeds the bytecode, and no compiler ships in an app.
 //! - **The push block** is a 48-byte dynamic constant buffer at `b0`, written when a bind changes it.
 //! - **The instances** go into a dynamic vertex buffer of `RING_BYTES`, split in two as the other
-//!   backends split their rings: the first half's frame maps it with `WRITE_DISCARD`, the second's
-//!   with `WRITE_NO_OVERWRITE`.
+//!   backends split their rings: every map is `WRITE_NO_OVERWRITE`, after a wait for the frame that
+//!   used the half before, so the buffer keeps one memory and a purge can wipe it (`ring.rs`).
 //! - **Atlases and pictures** are textures the shaders read with loads (`shaders/texel_fetch.wgsl`),
 //!   written with `UpdateSubresource` and made with their pixels. A texture is zeroed by a clear
 //!   before its last reference goes; Direct3D keeps a resource until the GPU work queued before its
@@ -43,6 +43,8 @@ mod backend;
 mod device;
 #[cfg(target_os = "windows")]
 mod frame;
+#[cfg(target_os = "windows")]
+mod gpu_wait;
 #[cfg(target_os = "windows")]
 pub(crate) mod output;
 #[cfg(target_os = "windows")]

@@ -1,6 +1,8 @@
 //! The wipe on the move to the background, the frame block while there, and the purge the
 //! host sends its render thread, for the background and for a lock made in app code.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use super::*;
 use crate::testing::{Call, heap};
 use framebind_core::testing::AppCounts;
@@ -355,4 +357,79 @@ fn without_a_surface_the_wipe_sends_no_purge() {
     assert_eq!(handed(&host), 0, "the new surface gets none");
     host.detach();
     assert_eq!(purges(&first.calls.lock().expect("calls")).len(), 0);
+}
+
+/// [`vault`]'s config with an effect that panics as the app leaves the screen, as an app's
+/// auto-lock may.
+fn panics_on_leave(made: &Made) -> AppConfig {
+    let made = Rc::clone(made);
+    AppConfig::new(move || {
+        let locked = signal(false);
+        let lock = ui_channel(|()| {});
+        *made.borrow_mut() = Some(Handles { locked, lock });
+        move |cx: &mut BuildCx| -> ElementId {
+            let foreground = cx.env().foreground;
+            effect(move || assert!(foreground.get(), "the app's own panic"));
+            let root = cx.element();
+            cx.bind_visual(root, move || {
+                let background = if foreground.get() { SHOWN } else { AWAY };
+                Visual::default().background(background)
+            });
+            let text = framebind_widgets::text("Account number 1234").build(cx);
+            cx.set_children(root, &[text]);
+            root
+        }
+    })
+}
+
+/// A panic of an app's effect on the move to the background skips none of its steps: the masked
+/// frame, the wipe, one purge and the frame block. Then the panic goes on.
+#[test]
+fn a_panic_on_leaving_skips_no_step_of_the_background() {
+    let (mut host, probe, _) = vault_host(panics_on_leave);
+    assert!(host.core.app.text_painter_mut().cached_paragraphs() > 0);
+    let left = catch_unwind(AssertUnwindSafe(|| host.foreground(false)));
+    assert!(left.is_err(), "the shell's guard still sees it");
+    assert_eq!(
+        host.core.app.text_painter_mut().cached_paragraphs(),
+        0,
+        "wiped"
+    );
+    assert!(!host.frame(FRAME_NS), "frames are blocked");
+    assert_eq!(host.next_deadline_ns(), None);
+    let calls = calls_after_first(&mut host, &probe, 1);
+    assert!(
+        matches!(calls.as_slice(), [Call::Draw { clear, .. }, purge]
+            if *clear == AWAY && is_background_purge(purge)),
+        "{calls:?}"
+    );
+}
+
+/// The masked frame itself panics (a timer it fires): the wipe, the purge and the block still come.
+#[test]
+fn a_panic_of_the_masked_frame_skips_no_wipe() {
+    let (mut host, probe, _) = vault_host(plain);
+    host.core.app.update(|| {
+        framebind_core::after(0, || panic!("the app's own panic"));
+    });
+    let left = catch_unwind(AssertUnwindSafe(|| host.foreground(false)));
+    assert!(left.is_err());
+    assert_eq!(host.core.app.text_painter_mut().cached_paragraphs(), 0);
+    assert!(!host.core.frames_come(), "frames are blocked");
+    let calls = calls_after_first(&mut host, &probe, 1);
+    assert!(
+        matches!(calls.as_slice(), [purge] if is_background_purge(purge)),
+        "{calls:?}"
+    );
+}
+
+/// An app that keeps its text still gets its masked frame, and its frames go on.
+#[test]
+fn a_panic_on_leaving_with_kept_text_still_masks() {
+    let (mut host, probe, _) = vault_host(|made| panics_on_leave(made).keep_text_in_background());
+    let left = catch_unwind(AssertUnwindSafe(|| host.foreground(false)));
+    assert!(left.is_err());
+    let masked = probe.drawn.recv_timeout(WAIT).expect("the masked frame");
+    assert_eq!(masked.clear, AWAY);
+    assert!(host.core.frames_come());
 }

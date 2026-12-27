@@ -13,7 +13,8 @@
 //! text), the commit (`Commit`), and the new preedit (`Compose`, then `SetSelection` for its
 //! cursor). A `done` that is refused, by an event the state refused or by a delete that ends
 //! past the field's text or inside a code point, applies nothing, and the input method starts
-//! again with the field's own state.
+//! again with the field's own state. When one of its edits makes the app move the focus, the rest
+//! are dropped: they were for the field before, and the new one may hold a secret.
 //!
 //! **Keys.** The compositor hands a key to the input method first while text input is enabled,
 //! so a key that reaches `wl_keyboard` is one the input method let through: it goes to
@@ -58,10 +59,20 @@ impl TextInput {
     ) -> Option<PlatformRequest> {
         let view = || field_view(core);
         match request {
-            PlatformRequest::StartInput { config, .. } => {
+            PlatformRequest::StartInput {
+                config,
+                focus_moved,
+                ..
+            } => {
+                if focus_moved {
+                    self.state.focus_moved();
+                }
                 self.state.start(content_type(&config), view);
             }
-            PlatformRequest::HideKeyboard => self.state.start(None, FieldView::default),
+            PlatformRequest::HideKeyboard => {
+                self.state.focus_moved();
+                self.state.start(None, FieldView::default);
+            }
             PlatformRequest::ShowKeyboard => {}
             PlatformRequest::SelectionChanged(selection) => {
                 if self.state.shows_preedit() && selection.composing.is_none() {
@@ -83,7 +94,7 @@ impl TextInput {
         if !self.state.shows_preedit() {
             return None;
         }
-        self.state.forget_preedit();
+        self.state.preedit_kept();
         let composing = core
             .typing_field()
             .is_some_and(|field| field.is_composing());
@@ -110,11 +121,10 @@ impl TextInput {
     fn apply(&mut self, core: &mut HostCore, done: Option<DoneEdit>) -> Option<bool> {
         let mut wanted = None;
         if let Some(done) = done {
-            let shows = done.preedit.is_some();
             match apply_done(core, done) {
                 Some(applied) => {
-                    self.state.preedit_applied(shows);
-                    wanted = Some(applied);
+                    self.state.preedit_applied(applied.preedit);
+                    wanted = Some(applied.wanted);
                 }
                 None => self.state.done_refused(),
             }
@@ -267,9 +277,17 @@ fn text_of(app: &App, start: usize, end: usize) -> Option<Zeroizing<String>> {
         .map(Zeroizing::new)
 }
 
-/// Makes `done`'s edits on `core` (module docs). `Some` when they applied, true when a frame is
-/// wanted; `None`, with nothing applied, without a field and when the delete is refused.
-fn apply_done(core: &mut HostCore, done: DoneEdit) -> Option<bool> {
+/// What a `done`'s edits did.
+struct Applied {
+    /// A frame is wanted.
+    wanted: bool,
+    /// Its preedit went into the field it was for.
+    preedit: bool,
+}
+
+/// Makes `done`'s edits on `core` (module docs). `None`, with nothing applied, without a field and
+/// when the delete is refused.
+fn apply_done(core: &mut HostCore, done: DoneEdit) -> Option<Applied> {
     let (selection, _) = core.app().ime_selection()?;
     let shown = selection.composing.filter(|_| done.remove_preedit);
     let (start, end) = shown.unwrap_or((selection.start, selection.end));
@@ -277,32 +295,35 @@ fn apply_done(core: &mut HostCore, done: DoneEdit) -> Option<bool> {
         Some((before, after)) => Some(delete_units(core.app(), start, end, before, after)?),
         None => None,
     };
+    let field = core.focused_element();
     let mut wanted = core.ime_edit(ImeEdit::BeginBatch);
     if shown.is_some() {
-        wanted |= core.ime_edit(ImeEdit::Compose {
-            text: String::new(),
-            cursor: 1,
-        });
+        let text = String::new();
+        wanted |= core.ime_edit_in(field, ImeEdit::Compose { text, cursor: 1 });
     }
     if let Some((before, after)) = delete {
-        wanted |= core.ime_edit(ImeEdit::DeleteSurrounding { before, after });
+        wanted |= core.ime_edit_in(field, ImeEdit::DeleteSurrounding { before, after });
     }
     if let Some(mut text) = done.commit {
         let text = std::mem::take(&mut *text);
-        wanted |= core.ime_edit(ImeEdit::Commit { text, cursor: 1 });
+        wanted |= core.ime_edit_in(field, ImeEdit::Commit { text, cursor: 1 });
     }
+    let mut shows = false;
     if let Some(mut preedit) = done.preedit {
+        shows = core.focused_element() == field;
         let text = std::mem::take(&mut *preedit.text);
-        wanted |= core.ime_edit(ImeEdit::Compose { text, cursor: 1 });
+        wanted |= core.ime_edit_in(field, ImeEdit::Compose { text, cursor: 1 });
         let composing = core.app().ime_selection().and_then(|(s, _)| s.composing);
         if let (Some((begin, end)), Some((at, _))) = (preedit.cursor, composing) {
-            wanted |= core.ime_edit(ImeEdit::SetSelection {
-                start: at + begin,
-                end: at + end,
-            });
+            let (start, end) = (at + begin, at + end);
+            wanted |= core.ime_edit_in(field, ImeEdit::SetSelection { start, end });
         }
     }
-    Some(wanted | core.ime_edit(ImeEdit::EndBatch))
+    wanted |= core.ime_edit_in(field, ImeEdit::EndBatch);
+    Some(Applied {
+        wanted,
+        preedit: shows,
+    })
 }
 
 /// A delete of `before` bytes before `start` and `after` bytes after `end` in UTF-16 units, or

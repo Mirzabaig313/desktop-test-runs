@@ -62,13 +62,13 @@ const SYSTEM_FOLDERS: [&str; 4] = ["/system", "/system_ext", "/product", "/vendo
 
 /// A regular file mapped read-only and private. Unmapped on drop.
 ///
-/// The one hazard of a mapping: if another process truncates the file while it is mapped,
-/// reading the pages past the new end raises `SIGBUS` (and a file rewritten in place may
-/// show its new bytes). [`MappedFile::open`] therefore maps only files under the system
-/// partitions' directories, which on a stock device are mounted read-only and which no app
-/// can change, and [`MappedFile::open_in`] maps only files under the folders its caller names,
-/// which must be read-only in the same way (Apple's system volume is sealed); every other file
-/// is read into memory instead. The gate is a path check, deliberately not a check of the
+/// The one hazard of a mapping: if anything truncates the file while it is mapped,
+/// reading the pages past the new end raises `SIGBUS`, and a file rewritten in place changes the
+/// bytes behind a live `&[u8]`, which is undefined behaviour. [`MappedFile::open`] therefore maps
+/// only on Android, and only files under the system partitions' directories, which on a stock device
+/// are mounted read-only and which no app can change. [`MappedFile::open_in`] and
+/// `MappedFile::open_root_owned_in` are `unsafe`: their caller answers for the files; every
+/// other file is read into memory instead. The gate is a path check, deliberately not a check of the
 /// mount: a rooted device, or a userdebug build whose system partition was remounted writable,
 /// could still truncate a mapped font (root can already kill the app or write its memory). A
 /// storage read error on such a partition raises `SIGBUS` too, where reading the file would have
@@ -79,9 +79,9 @@ pub struct MappedFile {
     len: usize,
 }
 
-// SAFETY: a `MappedFile` is the only owner of a read-only, private mapping of a file under a
-// read-only folder (see `open_in` and the type's doc): this process never writes those bytes
-// and the type has no interior mutability, so reading them from several threads at once is
+// SAFETY: a `MappedFile` is the only owner of a read-only, private mapping of a file that nothing
+// changes while it is mapped (the contract of `open_in` and `open_root_owned_in`; `open` maps from
+// Android's read-only partitions alone): this process never writes those bytes and the type has no interior mutability, so reading them from several threads at once is
 // sound, and `munmap` may be called from any thread, so it may be dropped on another thread
 // than the one that mapped it.
 unsafe impl Send for MappedFile {}
@@ -89,21 +89,35 @@ unsafe impl Send for MappedFile {}
 unsafe impl Sync for MappedFile {}
 
 impl MappedFile {
-    /// `None` when the path is not under a system partition's directory (`/system`,
+    /// `None` off Android, and when the path is not under a system partition's directory (`/system`,
     /// `/system_ext`, `/product` or `/vendor`; `/data/fonts` and `..` that leads out are
     /// not), is not a regular file, is empty, is larger than `max`, or cannot be opened or
     /// mapped. Symbolic links are followed: the file they lead to is the one checked and
     /// mapped, resolved once.
     pub fn open(path: &Path, max: u64) -> Option<MappedFile> {
-        MappedFile::open_in(path, max, &SYSTEM_FOLDERS)
+        // Elsewhere a folder of one of these names is an ordinary one, which anybody may write.
+        if !cfg!(target_os = "android") {
+            return None;
+        }
+        // SAFETY: on Android the four folders are partitions mounted read-only and checked by the
+        // system as it starts, so nothing changes their files while the system runs (the type's
+        // doc has the rooted device).
+        unsafe { MappedFile::open_in(path, max, &SYSTEM_FOLDERS) }
     }
 
     /// [`MappedFile::open`] with the folders the caller names: each an absolute prefix, and
     /// `path`, once its links and `..` are resolved, must lie below one of them with normal
-    /// components only. `None` for an empty list. A path is checked and then opened, so a folder
-    /// the process or another app can write to leaves a window between the two: name only
-    /// folders the process cannot write (a system volume), each an absolute path and not `/`.
-    pub fn open_in(path: &Path, max: u64, folders: &[&str]) -> Option<MappedFile> {
+    /// components only. `None` for an empty list. Each folder is an absolute path and not `/`.
+    ///
+    /// # Safety
+    ///
+    /// Until the [`MappedFile`] is dropped, nothing may write the file that is mapped or cut it
+    /// short: no code of this process and no other process. The bytes are handed out as `&[u8]`, so
+    /// a change is undefined behaviour, and a read past a new end ends the process with `SIGBUS`. A
+    /// path is checked and then opened, so this must hold for every file that `path` can lead to
+    /// below `folders`. Folders of a read-only system volume that neither this process nor another
+    /// program can write meet it.
+    pub unsafe fn open_in(path: &Path, max: u64, folders: &[&str]) -> Option<MappedFile> {
         map_file(&resolve_in(path, folders)?, max)
     }
 
@@ -113,8 +127,19 @@ impl MappedFile {
     /// below them or the files; this checks the very file that is mapped, so a path swapped after
     /// the folder check is judged by what it leads to, and a link put at the resolved path after
     /// that gives `None`. Not on iOS, which makes no `stat` call.
+    ///
+    /// # Safety
+    ///
+    /// As for [`MappedFile::open_in`], which is narrower here, as only root can break it: until the
+    /// [`MappedFile`] is dropped, no program that runs as root, this process included, may write a
+    /// root-owned file below `folders` in place or cut it short. A package manager keeps to this: it
+    /// writes a new file and renames it over the old one, and the mapping keeps the old one.
     #[cfg(not(target_os = "ios"))]
-    pub fn open_root_owned_in(path: &Path, max: u64, folders: &[&str]) -> Option<MappedFile> {
+    pub unsafe fn open_root_owned_in(
+        path: &Path,
+        max: u64,
+        folders: &[&str],
+    ) -> Option<MappedFile> {
         map_root_owned(&resolve_in(path, folders)?, max)
     }
 }
@@ -124,10 +149,10 @@ impl AsRef<[u8]> for MappedFile {
         // SAFETY: `ptr` is the start of `len` bytes mapped readable by `map_opened` (`len` > 0,
         // so at most the file's size, which fits `isize` on 64-bit), and they stay mapped until
         // `drop`, which cannot run while this borrow of `self` lives. This process cannot write
-        // them (the mapping is read-only and private), and `open_in` maps only files under
-        // folders that its caller names as read-only (a stock device mounts the system
-        // partitions so); root could still change them, as it could this process's memory (see
-        // the type's doc). The tests map temporary files that nothing writes while mapped.
+        // them (the mapping is read-only and private), and nothing else changes the file while it is
+        // mapped: `open` maps from read-only partitions alone, and the callers of `open_in` and
+        // `open_root_owned_in` promise it. The tests map temporary files that nothing writes while
+        // mapped.
         unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
     }
 }

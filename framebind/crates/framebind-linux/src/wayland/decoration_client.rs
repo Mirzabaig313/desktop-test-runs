@@ -15,7 +15,6 @@ use crate::wayland::client::{State, WindowState};
 use crate::wayland::decorations::{SeatSerial, ToplevelCall};
 use crate::wayland::window::WindowId;
 use framebind_core::ButtonLayout;
-use framebind_host::app_config::CLOSED_EXIT_CODE;
 use framebind_host::driver::Guarded;
 
 impl WindowState {
@@ -69,7 +68,7 @@ impl WindowState {
             (ToplevelCall::SetMinimized, _) => toplevel.set_minimized(),
             (ToplevelCall::SetMaximized, _) => toplevel.set_maximized(),
             (ToplevelCall::UnsetMaximized, _) => toplevel.unset_maximized(),
-            (ToplevelCall::Close, _) => self.driver.finish(CLOSED_EXIT_CODE),
+            (ToplevelCall::Close, _) => self.close_asked = true,
             // No seat: the press it names is gone with it.
             (ToplevelCall::Move { .. } | ToplevelCall::Resize { .. }, None)
             | (ToplevelCall::WindowMenu { .. }, None) => {}

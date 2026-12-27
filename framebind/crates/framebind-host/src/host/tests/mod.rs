@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use std::cell::RefCell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use framebind_render::geometry::Size;
@@ -28,6 +29,7 @@ mod display;
 mod first_draws;
 mod frame_report;
 mod hover;
+mod ime_replace;
 mod key_input;
 mod keyboard;
 mod pictures;
@@ -121,6 +123,38 @@ fn a_core_without_dead_keys_takes_a_touch() {
     core.touch(down, &mut NoAccent);
     let phases: Vec<_> = core.sent.iter().map(|e| e.phase).collect();
     assert_eq!(phases, [PointerPhase::Cancel, PointerPhase::Down]);
+}
+
+/// An adapter whose build runs app code that panics.
+struct PanickingSync;
+
+impl AccessibilitySync for PanickingSync {
+    fn sync(&mut self, _app: &mut App, _density: f32, _now_ns: Option<i64>) {
+        panic!("a field's config fails");
+    }
+
+    fn update(&mut self, _app: &mut App, _density: f32) {}
+
+    fn trees_built(&self) -> u32 {
+        0
+    }
+
+    fn deadline_ns(&self, _app: &App) -> Option<i64> {
+        None
+    }
+
+    fn forget_tree(&mut self) {}
+}
+
+/// The app counts the frame as drawn once it has returned it, so what runs after must not take it.
+#[test]
+fn a_panic_after_the_app_s_frame_does_not_lose_it() {
+    let mut core = attached_core();
+    let framed = catch_unwind(AssertUnwindSafe(|| {
+        core.frame(FRAME_NS, &mut PanickingSync)
+    }));
+    assert!(framed.is_err(), "the panic goes on");
+    assert_eq!(core.submitted_frames(), 1);
 }
 
 /// An app whose effects write `font` and `dark` to `order` when those settings change.

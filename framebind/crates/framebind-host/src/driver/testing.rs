@@ -197,8 +197,16 @@ pub(crate) fn never(
 pub(crate) struct TestInput;
 
 #[cfg(test)]
+thread_local! {
+    /// Whether [`TestInput::end`] panics, as an app's own code can when its open input ends.
+    pub(crate) static PANIC_AS_INPUT_ENDS: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
 impl ShellInput for TestInput {
     fn end(&mut self, core: &mut HostCore) -> bool {
+        assert!(!PANIC_AS_INPUT_ENDS.take(), "the app's own panic");
         self.after_app_call(core)
     }
 

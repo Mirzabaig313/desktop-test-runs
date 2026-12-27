@@ -38,6 +38,13 @@
 //! (the protocol): it is owed, and sent at the next `done` whose serial is, or with the app's next
 //! change.
 //!
+//! **A `done` from before the app moved the focus** has a serial below the commit that enables the
+//! new field: the input method meant it for the field before. Its delete and its preedit are
+//! dropped, and so is the commit that ends a preedit the field before kept as typed text. Any other
+//! commit is text the user typed ahead of the round trip, and it goes where a key pressed then goes,
+//! to the field with the focus. A field that starts again in place (a filter, the app's own
+//! change) drops nothing.
+//!
 //! The manager is bound at version 1: from version 2 a cursor rectangle applies only at the next
 //! `wl_surface.commit`, which the render thread alone sends (`wayland::frames`). Version 1 has no
 //! `show_input_panel`, so the app's `ShowKeyboard` asks nothing of an on-screen keyboard.
@@ -306,6 +313,11 @@ pub(crate) struct TextInputState {
     restart_owed: bool,
     /// The caret's rectangle last asked to be sent.
     rectangle: Option<[i32; 4]>,
+    /// The commit that enables the field the app moved the focus to, until a `done` that knew it
+    /// came (module docs).
+    moved_at: Option<u32>,
+    /// The field before kept the preedit as typed text, and the input method has not ended it yet.
+    kept_preedit: bool,
     /// An `enable` was asked: the app's field ends its composition, as for a new connection.
     reset_owed: bool,
     out: Outgoing,
@@ -322,8 +334,15 @@ impl TextInputState {
         self.preedit_shown
     }
 
-    /// Forgets the shown preedit: the app ended it, or a key kept it as typed.
+    /// Forgets the shown preedit: the app ended it.
     pub(crate) fn forget_preedit(&mut self) {
+        self.preedit_shown = false;
+    }
+
+    /// A key kept the shown preedit as typed. When it then moves the focus, the input method's end of
+    /// that preedit is not for the new field.
+    pub(crate) fn preedit_kept(&mut self) {
+        self.kept_preedit |= self.preedit_shown;
         self.preedit_shown = false;
     }
 
@@ -375,6 +394,8 @@ impl TextInputState {
         self.last_done_current = None;
         self.owed = false;
         self.restart_owed = false;
+        self.moved_at = None;
+        self.kept_preedit = false;
         std::mem::take(&mut self.preedit_shown)
     }
 
@@ -383,6 +404,15 @@ impl TextInputState {
     pub(crate) fn released(&mut self) -> bool {
         self.commits = 0;
         self.leave()
+    }
+
+    /// The app moved the focus, and [`TextInputState::start`] follows: a `done` from before the
+    /// compositor hears of it was for the field before (module docs).
+    pub(crate) fn focus_moved(&mut self) {
+        if self.entered {
+            self.kept_preedit |= self.preedit_shown;
+            self.moved_at = Some(self.commits.wrapping_add(1));
+        }
     }
 
     /// The app (re)started input on a field of `content`, or on one with no input method (a
@@ -498,9 +528,21 @@ impl TextInputState {
     /// The `done` with `serial` (module docs).
     fn done(&mut self, serial: u32, secret_focused: bool) -> Option<DoneEdit> {
         let pending = std::mem::take(&mut self.pending);
+        let stale = self
+            .moved_at
+            .is_some_and(|at| serial.wrapping_sub(at).cast_signed() < 0);
+        if !stale {
+            self.moved_at = None;
+            self.kept_preedit = false;
+        }
         if !self.enabled || self.wanted.is_none() || secret_focused {
             return None;
         }
+        let pending = if stale {
+            self.typed_ahead(pending)?
+        } else {
+            pending
+        };
         if pending.refused {
             self.done_refused();
             return None;
@@ -512,6 +554,24 @@ impl TextInputState {
             delete: pending.delete,
             commit: pending.commit.filter(|text| !text.is_empty()),
             preedit,
+        })
+    }
+
+    /// What a `done` from before the focus moved leaves for the new field: its commit alone, and
+    /// nothing when it was about the text of the field before (module docs).
+    fn typed_ahead(&mut self, pending: Pending) -> Option<Pending> {
+        let composes = pending.preedit.is_some_and(|p| !p.text.is_empty());
+        let kept = self.kept_preedit;
+        if pending.commit.is_some() || !composes {
+            self.kept_preedit = false;
+        }
+        let commit = pending.commit?;
+        if kept || pending.delete.is_some() || pending.refused {
+            return None;
+        }
+        Some(Pending {
+            commit: Some(commit),
+            ..Pending::default()
         })
     }
 

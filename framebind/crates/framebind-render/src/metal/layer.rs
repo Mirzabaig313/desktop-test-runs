@@ -1,6 +1,8 @@
 //! The layer output: the drawable of a `CAMetalLayer` a frame is drawn into, and the present of
 //! that drawable.
 
+use std::time::Duration;
+
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLCommandBuffer, MTLTexture};
@@ -11,6 +13,10 @@ use super::device::Gpu;
 use super::output::{Acquired, Output};
 use crate::backend::RenderError;
 use crate::geometry::Size;
+
+/// How long `nextDrawable` can wait: the layer's own timeout (`allowsNextDrawableTimeout`), which
+/// cannot be shortened.
+const DRAWABLE_WAIT: Duration = Duration::from_secs(1);
 
 /// The drawable of the layer for the frame in flight, and the sizes it is compared by.
 pub(crate) struct LayerOutput {
@@ -81,10 +87,14 @@ fn texture_size(texture: &ProtocolObject<dyn MTLTexture>) -> Size {
 }
 
 impl Output for LayerOutput {
-    /// The next drawable of the layer: `Ok(None)` when it gives none within its timeout (a second,
-    /// `allowsNextDrawableTimeout`). Called inside the frame's autorelease pool.
-    fn begin(&mut self, _gpu: &Gpu) -> Result<Option<Acquired>, RenderError> {
+    /// The next drawable of the layer: `Ok(None)` when it gives none within its timeout
+    /// ([`DRAWABLE_WAIT`]), and, without asking, when the backend is to have ended before that wait
+    /// could. Called inside the frame's autorelease pool.
+    fn begin(&mut self, gpu: &Gpu) -> Result<Option<Acquired>, RenderError> {
         self.drawable = None;
+        if gpu.deadline.time_left(DRAWABLE_WAIT) < DRAWABLE_WAIT {
+            return Ok(None);
+        }
         let Some(drawable) = self.layer.nextDrawable() else {
             return Ok(None);
         };

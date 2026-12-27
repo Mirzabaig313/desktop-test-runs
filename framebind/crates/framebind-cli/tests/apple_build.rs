@@ -306,6 +306,38 @@ fn a_mac_build_prints_steps_and_path() {
     assert_eq!(text(&output.stderr), "");
 }
 
+/// `swiftc`'s stand-in writes the app's folder into the program, as a compiler with no neutral names
+/// does.
+#[test]
+fn a_release_that_holds_the_apps_folder_is_refused() {
+    let folder = TempFolder::new("apple-paths");
+    let (bin, app) = machine(&folder.path);
+    let output = framebind(&bin, &app, &["build", "mac", "release"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("ok plist\nok paths\nok codesign\n"));
+    fs::remove_file(folder.path.join("codesign.log")).expect("codesign ran");
+    stub(
+        &bin.join("xcrun"),
+        &format!(
+            r#"case "$1" in
+--sdk) echo "{sdk}" ;;
+actool) while [ $# -gt 0 ]; do if [ "$1" = --compile ]; then : > "$2/Assets.car"; fi; shift; done ;;
+swiftc) while [ $# -gt 0 ]; do if [ "$1" = -o ]; then echo "$PWD/a.swift" > "$2"; fi; shift; done ;;
+esac"#,
+            sdk = folder.path.join("sdk").display()
+        ),
+    );
+    let output = framebind(&bin, &app, &["build", "mac", "release"]);
+    assert_eq!(output.status.code(), Some(1));
+    let error = text(&output.stderr);
+    assert!(
+        error.starts_with("Contents/MacOS/hello in the release holds a path of this machine"),
+        "{error}"
+    );
+    assert!(!error.contains(&*app.to_string_lossy()), "{error}");
+    assert!(!folder.path.join("codesign.log").exists());
+}
+
 #[test]
 fn an_identity_reaches_codesign_alone() {
     let folder = TempFolder::new("apple-sign");

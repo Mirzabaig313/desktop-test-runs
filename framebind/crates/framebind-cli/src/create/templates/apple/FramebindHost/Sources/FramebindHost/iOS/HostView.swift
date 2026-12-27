@@ -3,14 +3,19 @@ import FramebindHostFFI
 import QuartzCore
 import UIKit
 
-/// The view whose layer Rust draws into. UIKit code, used on iPhone and through Mac Catalyst.
+/// The app's view: it takes the input and holds the view with the layer Rust draws into
+/// (`MetalView.swift`). UIKit code, used on iPhone and through Mac Catalyst.
 ///
-/// It sets what the view depends on (scale, colour space, opacity, the colour shown before the
-/// first frame and behind a resize); Rust sets the rest of the layer (device, pixel format,
-/// drawable count) when it takes the layer. It never overrides `draw(_:)`, so it has no backing
-/// store of its own.
+/// It sets what the layer depends on (scale, size, the colour shown before the first frame and
+/// behind a resize). It never overrides `draw(_:)`, so it has no backing store of its own.
 final class HostView: UIView {
-    override class var layerClass: AnyClass { CAMetalLayer.self }
+    /// The view with the Metal layer, under the text input view and as large as this one. A return
+    /// from the background puts a new one in its place (`replaceMetalView`).
+    private(set) var metalView = MetalView(frame: .zero)
+
+    /// Physical pixels per point: the Metal layer's scale, which the frames are drawn at. This view's
+    /// own layer is a plain one, whose scale UIKit chooses.
+    var pixelsPerPoint: CGFloat { metalView.metalLayer.contentsScale }
 
     /// Called from `layoutSubviews` once the view is in a window, with the layer's size in
     /// physical pixels (0 by 0 when the bounds have no area) and the display scale.
@@ -99,6 +104,10 @@ final class HostView: UIView {
     /// the view.
     let clipboard = Clipboard()
 
+    /// The share sheet while it is shown (`PlatformActions.swift`): it goes when the app leaves the
+    /// screen.
+    weak var shareSheet: UIActivityViewController?
+
     /// The numbers the touches that are down hold.
     var touchIds = TouchIds()
 
@@ -122,8 +131,6 @@ final class HostView: UIView {
     /// The colour the layer shows now, so a repeat of the same colour sets nothing.
     private var shownPageColor: UInt32?
 
-    private var metalLayer: CAMetalLayer { unsafeDowncast(layer, to: CAMetalLayer.self) }
-
     /// Shows the page colour Rust gives for the current theme. It runs on every set of
     /// `pageIsDark`, which the scene delegate makes after each frame, so a new look that gives the
     /// page another colour in the same theme shows too.
@@ -133,11 +140,28 @@ final class HostView: UIView {
         // 0 is what Rust answers for a host that is gone: the last colour stays.
         guard packed & 0xFF != 0, packed != shownPageColor else { return }
         shownPageColor = packed
-        metalLayer.backgroundColor = Self.color(packed: packed)
+        metalView.metalLayer.backgroundColor = Self.color(packed: packed)
+    }
+
+    /// Puts a fresh Metal layer in the old one's place, for a return from the background: the old
+    /// layer may still hold a picture of the app from before, and the fresh one shows the page's colour
+    /// until its first frame. Rust has let go of the old layer by then. When this returns, the change is
+    /// with the system, or in the transaction the caller has open: the old layer is gone from the screen
+    /// no later than any change made after this.
+    func replaceMetalView() {
+        let old = metalView
+        let fresh = MetalView(frame: bounds)
+        fresh.metalLayer.contentsScale = old.metalLayer.contentsScale
+        fresh.metalLayer.drawableSize = old.metalLayer.drawableSize
+        fresh.metalLayer.backgroundColor = old.metalLayer.backgroundColor
+        insertSubview(fresh, at: 0)
+        old.removeFromSuperview()
+        metalView = fresh
+        CATransaction.flush()
     }
 
     /// A packed colour (red in the top byte, alpha in the low one) as an sRGB colour.
-    private static func color(packed: UInt32) -> CGColor {
+    static func color(packed: UInt32) -> CGColor {
         let fullByte: CGFloat = 255
         func channel(_ shift: UInt32) -> CGFloat { CGFloat((packed >> shift) & 0xFF) / fullByte }
         return CGColor(
@@ -149,6 +173,7 @@ final class HostView: UIView {
         heldKeys = held
         keyInputView = KeyInputView(heldKeys: held)
         super.init(frame: frame)
+        insertSubview(metalView, at: 0)
         addSubview(keyInputView)
         // The text input view lost the keyboard to the system. The host view takes it back one turn
         // later, when nothing else holds it. The host's window holds no other responder (the host
@@ -161,8 +186,6 @@ final class HostView: UIView {
         installScrollRecognizers()
         installBackRecognizer()
         installPointerInput()
-        metalLayer.isOpaque = true
-        metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
     }
 
     @available(*, unavailable)
@@ -272,11 +295,13 @@ final class HostView: UIView {
         super.layoutSubviews()
         guard let window else { return }
         let scale = window.screen.nativeScale
-        metalLayer.contentsScale = scale
+        metalView.frame = bounds
+        metalView.metalLayer.contentsScale = scale
         let width = Self.pixels(bounds.width, scale: scale)
         let height = Self.pixels(bounds.height, scale: scale)
         let hasArea = width > 0 && height > 0
-        metalLayer.drawableSize = hasArea ? CGSize(width: CGFloat(width), height: CGFloat(height)) : .zero
+        metalView.metalLayer.drawableSize =
+            hasArea ? CGSize(width: CGFloat(width), height: CGFloat(height)) : .zero
         onLayout?(hasArea ? width : 0, hasArea ? height : 0, scale)
         reportInsets()
     }

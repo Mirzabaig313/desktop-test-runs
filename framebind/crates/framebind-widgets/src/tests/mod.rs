@@ -583,7 +583,7 @@ fn divider_is_one_dp_in_the_separator_color() {
     assert_eq!(frame_of(&app, &slot).h, 1.0);
 }
 
-/// Maintainer's phone (2026-11-10): in the gallery's counter row the "+1" button came out
+/// Seen on a phone (2026-11-10): in the gallery's counter row the "+1" button came out
 /// narrower than its own label plus padding, so the label was cut to "…".
 #[test]
 fn button_in_a_row_with_a_spacer_keeps_its_content_width() {

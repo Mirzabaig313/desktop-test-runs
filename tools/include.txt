@@ -37,6 +37,7 @@ framebind/android/host/src/main/java/dev/framebind/host/PlatformFlings.kt
 framebind/android/host/src/main/java/dev/framebind/host/Clipboard.kt
 framebind/android/host/src/main/java/dev/framebind/host/HostView.kt
 framebind/android/host/src/main/java/dev/framebind/host/HostActivity.kt
+framebind/android/host/src/main/java/dev/framebind/host/HostAutofill.kt
 framebind/android/host/src/main/java/dev/framebind/host/plugin/PluginBridge.kt
 framebind/android/host/src/main/java/dev/framebind/host/plugin/PluginExecutors.kt
 # The shared request and back codes (src/ime/tests/request_codes.rs).

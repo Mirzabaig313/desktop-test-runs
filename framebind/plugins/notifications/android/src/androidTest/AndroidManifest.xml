@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app that `scripts/lab-notifications.sh` and Firebase Test Lab run: the plugin's own code
+     behind a launcher activity, as an app has it. The instrumentation runs in a process of its own
+     (`:lab`), so that the app's process, where the plugin is, can end and start while a row goes
+     on. It is a test APK and never shipped. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <instrumentation
+        android:name="dev.framebind.plugin.notifications.NoticeLabInstrumentation"
+        android:targetProcesses="${applicationId}:lab" />
+
+    <application
+        android:allowBackup="false"
+        android:label="Notice lab">
+        <activity
+            android:name="dev.framebind.plugin.notifications.LabActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <provider
+            android:name="dev.framebind.plugin.notifications.LabApp"
+            android:authorities="${applicationId}.lab"
+            android:exported="false" />
+    </application>
+
+</manifest>

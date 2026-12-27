@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One short check for a new forge release, before the pin (scripts/forge/pin.txt) moves to it
-# (spec docs/specs/2026-12-14-forge-codegen.md, section 3.3). About 15 to 20 minutes on this Mac,
-# with no agent, no review and no phone. It passes and prints the commands that move the pin, or it
+# (spec docs/specs/2026-12-14-forge-codegen.md, section 3.3). About 15 to 20 minutes on a Mac,
+# with no phone. It passes and prints the commands that move the pin, or it
 # stops at the first failed step with one line that names the step and its log.
 #
 #   scripts/forge-update.sh <version>     for example 0.2.3
@@ -33,8 +33,7 @@ update_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=forge-pin.sh
 . "$update_dir/forge-pin.sh"
 
-# Free disk the check needs to start, and the least it may fall to before a step (the maintainer's
-# stop line for a build).
+# Free disk the check needs to start, and the least it may fall to before a step.
 start_free_gb=15
 step_free_gb=4
 

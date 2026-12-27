@@ -13,8 +13,8 @@ pub(crate) const REPORT_EVERY_FRAMES: u64 = 600;
 /// coordinates from the position. The backend draws as with the stage off. Stage 1 at its
 /// default follows an opt-out of stage 0b without this warning. Reported once more when
 /// `RendererStage::OpaquePath` is on, at its default or chosen `On`, while stage 1 or stage 0b is
-/// opted out, whose clamped quads draw its strips: the stage is not used (the maintainer,
-/// 2026-11-30: unlike stage 1, stage 2 always warns).
+/// opted out, whose clamped quads draw its strips: the stage is not used
+/// (unlike stage 1, stage 2 always warns).
 pub(crate) const WARN_STAGE_NEEDS: &str = "RendererStageNeeds";
 
 /// One kind's occurrences since its last report.

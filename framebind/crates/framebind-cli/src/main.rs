@@ -15,6 +15,7 @@ mod desktop;
 mod device;
 mod doctor;
 mod exit;
+mod machine_paths;
 mod output;
 mod pins;
 mod project;

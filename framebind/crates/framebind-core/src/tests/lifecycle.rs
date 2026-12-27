@@ -3,6 +3,7 @@
 //! [`App::set_foreground`] stays as it was.
 
 use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use super::{FRAME_NS, painter, slot, take};
@@ -128,4 +129,18 @@ fn the_background_wipe_is_unchanged() {
     assert_eq!(AppCounts::of(&inactive).pending_announcements, 0);
     assert_eq!(inactive.take_requests(), []);
     assert_eq!(plain.take_requests(), []);
+}
+
+/// An effect that panics as the app leaves the screen, its auto-lock for example, keeps no
+/// link waiting: it is dropped, wiped, before the panic goes on.
+#[test]
+fn a_panic_on_the_way_out_still_drops_what_waits() {
+    let (mut app, env, _) = app();
+    app.update(|| {
+        effect(move || assert!(env.foreground.get(), "the app's own panic"));
+        open_url("https://example.org").expect("a good link");
+    });
+    let left = catch_unwind(AssertUnwindSafe(|| app.set_foreground(false)));
+    assert!(left.is_err(), "the panic goes on");
+    assert_eq!(app.take_requests(), []);
 }

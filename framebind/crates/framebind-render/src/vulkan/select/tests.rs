@@ -226,7 +226,7 @@ fn readback_memory_prefers_cached_then_coherent() {
     );
 }
 
-/// Maintainer's phone (2026-11-14): the driver's minimum (3) instead of minimum + 1 saved
+/// Seen on a phone (2026-11-14): the driver's minimum (3) instead of minimum + 1 saved
 /// one full-screen image (14 MB) with no change in frame times.
 #[test]
 fn image_count_is_the_minimum_at_least_two_within_max() {

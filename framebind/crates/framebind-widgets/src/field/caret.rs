@@ -56,8 +56,6 @@ pub(super) fn attach_editable(cx: &mut BuildCx, parts: Parts) -> Editable {
     let Parts {
         text,
         buffer,
-        secret,
-        revealed,
         blink_on,
         focused,
         source,
@@ -67,7 +65,7 @@ pub(super) fn attach_editable(cx: &mut BuildCx, parts: Parts) -> Editable {
     cx.editable(
         text,
         buffer,
-        move || secret && !revealed.get(),
+        move || parts.is_masked(),
         move || {
             focused.get() && !is_read_only(read_only) && read(buffer, |b| b.selection().is_empty())
         },

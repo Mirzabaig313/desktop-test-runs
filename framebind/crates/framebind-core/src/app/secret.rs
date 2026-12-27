@@ -8,6 +8,22 @@ use crate::text_input::TextInputSlot;
 use framebind_text::EditBuffer;
 
 impl App {
+    /// Whether the last frame painted a secret, so that the screen may show one: a text input that holds
+    /// one ([`InputKind::holds_secret`](crate::InputKind::holds_secret)), masked or revealed, what
+    /// [`BuildCx::mark_secret`](crate::BuildCx::mark_secret) marked, or text in a
+    /// [`TextStyle::sensitive`](crate::TextStyle) style, each where any of it is inside its clip. A
+    /// masked field counts: its dots tell the length, and what else its widget draws is not known here.
+    ///
+    /// It is what the paint noted, so asking costs nothing, and a page at rest does no work for it. A
+    /// change that no frame has drawn yet is not in it: ask again after the frame. A secret counts from
+    /// the paint that meets it, and is gone only once a frame without it is handed over ([`App::frame`]
+    /// returned it): a frame that a panic took leaves the answer as it leaves the screen. So does a wipe.
+    ///
+    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
+    pub fn shows_secret(&self) -> bool {
+        self.walk.shows_secret()
+    }
+
     /// Turns `input`'s buffer secret ([`EditBuffer::make_secret`]) when the input's kind holds a
     /// secret ([`InputKind::holds_secret`](crate::InputKind::holds_secret) with no buffer) and
     /// the buffer is plain. True when it wrote the buffer, so its effects need a flush.

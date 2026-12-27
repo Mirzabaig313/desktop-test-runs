@@ -1,8 +1,9 @@
-//! Whether a release program holds a path of the machine that built it. Rust keeps the names of
-//! source files for its panic messages, `/home/<name>/.cargo/registry/...` among them, unless the
-//! release profile has `trim-paths`.
+//! Whether a release holds a path of the machine that built it. Rust keeps the names of source
+//! files for its panic messages, `/home/<name>/.cargo/registry/...` among them, unless the release
+//! profile has `trim-paths`, and Swift does unless `swiftc` is told otherwise. The desktop builds look
+//! into the program, the Apple builds into every file of the bundle.
 //!
-//! The program is read in pieces that overlap, so a path that lies across two is found. Neither the
+//! A file is read in pieces that overlap, so a path that lies across two is found. Neither the
 //! paths nor what is found is printed.
 //!
 //! A folder of one part, such as `/src` of a container, is also a part of other paths:
@@ -15,9 +16,12 @@
 //! with either separator, and Windows takes a letter in either case, so both are compared as one. A
 //! path stored in two bytes a letter, or with its backslashes doubled, is not looked for.
 
-use std::path::{Component, Path};
+#[cfg(test)]
+mod tests;
 
-use crate::binary::{BinaryError, ByteSource, MAX_PIECE_BYTES};
+use std::path::{Component, Path, PathBuf};
+
+use crate::binary::{BinaryError, ByteSource, any_piece};
 use crate::system::{Os, System};
 use crate::tools::{absolute_variable, home};
 
@@ -26,7 +30,7 @@ const CONTEXT_BYTES: usize = 3;
 
 /// A folder that would name the builder.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Folder {
+pub(crate) struct Folder {
     /// Its path with a separator behind it, never empty; a Windows path in the form of [`folded`].
     text: Vec<u8>,
     /// Whether the path has one part only, and could be a part of another one.
@@ -46,7 +50,7 @@ fn folded(byte: u8) -> u8 {
 impl Folder {
     /// The folder at `path`; none for the root folder, which is in every path, and for a path that is
     /// not UTF-8.
-    pub(super) fn new(os: Os, path: &Path) -> Option<Self> {
+    pub(crate) fn new(os: Os, path: &Path) -> Option<Self> {
         if os == Os::Windows {
             return Self::on_windows(path.to_str()?);
         }
@@ -123,50 +127,43 @@ fn starts_path(bytes: &[u8], at: usize) -> bool {
 }
 
 /// The folders that would name the builder: the home folder, on Windows the user's profile too (where
-/// Cargo's folder is, also when a shell sets `HOME`), Cargo's own when `CARGO_HOME` moves it, and the
-/// app's.
-pub(super) fn folders(system: &dyn System, app: &Path) -> Vec<Folder> {
+/// Cargo's folder is, also when a shell sets `HOME`), Cargo's own and rustup's when `CARGO_HOME` and
+/// `RUSTUP_HOME` move them, and the build's `own` (the app's, and cargo's target folder where it is
+/// known). A folder reached through a link counts in both forms, since some tools write its real path,
+/// and one with a space also as a file URL writes it.
+pub(crate) fn folders(system: &dyn System, own: &[&Path]) -> Vec<Folder> {
     let os = system.os();
     let home = home(system);
     let profile = (os == Os::Windows)
         .then(|| absolute_variable(system, "USERPROFILE"))
-        .flatten()
-        .filter(|profile| Some(profile) != home.as_ref());
-    let cargo_home = absolute_variable(system, "CARGO_HOME");
-    [home, profile, cargo_home, Some(app.to_path_buf())]
-        .into_iter()
-        .flatten()
-        .filter_map(|folder| Folder::new(os, &folder))
-        .collect()
+        .flatten();
+    let moved = ["CARGO_HOME", "RUSTUP_HOME"].map(|name| absolute_variable(system, name));
+    let named = [home, profile].into_iter().chain(moved).flatten();
+    let mut found: Vec<Folder> = Vec::new();
+    for path in named.chain(own.iter().map(|folder| folder.to_path_buf())) {
+        let real = system.resolve(&path).ok();
+        for form in std::iter::once(path).chain(real) {
+            let url = form
+                .to_str()
+                .filter(|text| text.contains(' '))
+                .map(|text| PathBuf::from(text.replace(' ', "%20")));
+            for text in std::iter::once(form.clone()).chain(url) {
+                let folder = Folder::new(os, &text).filter(|folder| !found.contains(folder));
+                found.extend(folder);
+            }
+        }
+    }
+    found
 }
 
 /// Whether `source` holds one of `folders`.
-pub(super) fn holds_any<S: ByteSource + ?Sized>(
+pub(crate) fn holds_any<S: ByteSource + ?Sized>(
     source: &S,
     folders: &[Folder],
 ) -> Result<bool, BinaryError> {
     let longest = folders.iter().map(|folder| folder.text.len()).max();
     let overlap = longest.unwrap_or(0) + CONTEXT_BYTES;
-    let mut kept: Vec<u8> = Vec::new();
-    let mut offset = 0;
-    while offset < source.size() {
-        let left = source.size() - offset;
-        let length =
-            usize::try_from(left).map_or(MAX_PIECE_BYTES, |left| left.min(MAX_PIECE_BYTES));
-        let piece = source
-            .read_at(offset, length)
-            .map_err(|error| BinaryError::Read(error.kind()))?;
-        if piece.is_empty() {
-            return Err(BinaryError::Read(std::io::ErrorKind::UnexpectedEof));
-        }
-        offset += u64::try_from(piece.len()).unwrap_or(u64::MAX);
-        // What the last piece ended with, then this one.
-        let seen = kept.len();
-        kept.extend_from_slice(&piece);
-        if folders.iter().any(|folder| folder.is_in(&kept, seen)) {
-            return Ok(true);
-        }
-        kept.drain(..kept.len().saturating_sub(overlap));
-    }
-    Ok(false)
+    any_piece(source, overlap, &|bytes, seen| {
+        folders.iter().any(|folder| folder.is_in(bytes, seen))
+    })
 }

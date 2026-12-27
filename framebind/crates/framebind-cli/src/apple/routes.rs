@@ -8,6 +8,7 @@
 //! Apple settings reaches a path.
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::AppleApp;
@@ -21,6 +22,7 @@ use super::steps::Build;
 use crate::arguments::Platform;
 use crate::cargo_report;
 use crate::exit::Failure;
+use crate::machine_paths;
 use crate::system::ErrorTo;
 use crate::tools::{is_absolute_entry, rust_probe};
 
@@ -79,6 +81,13 @@ const PLATFORM_SIMULATOR: u32 = 7;
 /// whose required-reason APIs would otherwise stay in the executable.
 const DEAD_STRIP: [&str; 2] = ["-Xlinker", "-dead_strip"];
 
+/// `#file` is the module and the file's name, in the text of a `fatalError` too, and not the path
+/// `swiftc` was given. In debug builds as well, so that a file means the same in both.
+const SHORT_FILE_NAMES: [&str; 2] = ["-enable-upcoming-feature", "ConciseMagicFile"];
+
+/// The name the app's folder has in a release.
+const NEUTRAL_FOLDER: &str = "/src";
+
 /// The shell's function names the Rust archive must define, read from the header.
 fn needed_functions(build: &Build<'_>, app: &AppleApp) -> Result<Vec<String>, Failure> {
     let bytes = build
@@ -134,6 +143,7 @@ pub(super) fn build_ios(
     let plist = bundle.join("Info.plist");
     write_plist(build, app, "iOS", &plist, false)?;
     add_privacy_manifest(build, &app.privacy_manifest(), &bundle, &executable, &[])?;
+    check_paths(build, &bundle, &archive)?;
     sign_and_check(build, &bundle, Platform::Ios, signing, &app.settings.id)?;
     checks::check_build_version(build, &executable, PLATFORM_IPHONE, IOS_MINIMUM, None)?;
     build.ok("otool")?;
@@ -182,6 +192,7 @@ pub(super) fn build_simulator(
     let plist = bundle.join("Info.plist");
     write_plist(build, app, "iOS", &plist, true)?;
     add_privacy_manifest(build, &app.privacy_manifest(), &bundle, &executable, &[])?;
+    check_paths(build, &bundle, &archive)?;
     sign_and_check(build, &bundle, Platform::IosSim, signing, &app.settings.id)?;
     checks::check_build_version(build, &executable, PLATFORM_SIMULATOR, IOS_MINIMUM, None)?;
     build.ok("otool")?;
@@ -228,6 +239,7 @@ pub(super) fn build_mac(
     build.ok("swiftc")?;
     let plist = bundle.join("Contents/Info.plist");
     write_plist(build, app, "macOS", &plist, false)?;
+    check_paths(build, &bundle, &archive)?;
     sign_and_check(build, &bundle, Platform::Mac, signing, &app.settings.id)?;
     checks::check_build_version(build, &executable, PLATFORM_MAC, MAC_MINIMUM, None)?;
     build.ok("otool")?;
@@ -236,6 +248,25 @@ pub(super) fn build_mac(
         bundle,
         executable,
     })
+}
+
+/// A release's bundle names no folder of whoever built it, checked before the signature, which would
+/// cover it. A debug build keeps the paths for the debugger.
+fn check_paths(build: &Build<'_>, bundle: &Path, archive: &Path) -> Result<(), Failure> {
+    if !build.release {
+        return Ok(());
+    }
+    let own: Vec<&Path> = std::iter::once(build.folder.as_path())
+        .chain(target_folder(archive))
+        .collect();
+    let folders = machine_paths::folders(build.system, &own);
+    checks::check_no_machine_paths(build, bundle, &folders)?;
+    build.ok("paths")
+}
+
+/// Cargo's target folder, which holds the library as `<target>/<triple>/<profile>/<file>`.
+fn target_folder(archive: &Path) -> Option<&Path> {
+    archive.ancestors().nth(3)
 }
 
 fn make_folder(build: &Build<'_>, folder: &Path) -> Result<(), Failure> {
@@ -377,10 +408,15 @@ fn compile(
             "App",
             "-parse-as-library",
             "-warnings-as-errors",
-        ]);
+        ])
+        .args(SHORT_FILE_NAMES);
     if build.release {
-        invocation = invocation.arg("-O");
+        invocation = invocation.arg("-O").args(neutral_names(build, archive));
     }
+    // As paths from the app's folder, where swiftc runs: `#filePath` is the path it is given.
+    let files = files
+        .iter()
+        .map(|file| file.strip_prefix(&build.folder).unwrap_or(file));
     invocation = invocation.args(files).arg(archive);
     let named = named.iter().map(String::as_str);
     let further = named.filter(|name| !every_app.contains(name));
@@ -393,6 +429,27 @@ fn compile(
         invocation = invocation.set("SDKROOT", sdk);
     }
     build.run_tool(label, invocation).map(drop)
+}
+
+/// The arguments that keep the builder's folders out of what `swiftc` and the linker write: the app's
+/// folder has a neutral name, and the linker's note of the library for a debugger leaves out cargo's
+/// target folder.
+fn neutral_names(build: &Build<'_>, archive: &Path) -> Vec<OsString> {
+    let mut map = build.folder.clone().into_os_string();
+    map.push("=");
+    map.push(NEUTRAL_FOLDER);
+    let mut arguments = vec!["-file-prefix-map".into(), map];
+    if let Some(folder) = target_folder(archive) {
+        let mut prefix = folder.as_os_str().to_owned();
+        prefix.push("/");
+        arguments.extend([
+            "-Xlinker".into(),
+            "-oso_prefix".into(),
+            "-Xlinker".into(),
+            prefix,
+        ]);
+    }
+    arguments
 }
 
 /// The bundle's `Info.plist`: the app's own file for the platform, its name and identifier from

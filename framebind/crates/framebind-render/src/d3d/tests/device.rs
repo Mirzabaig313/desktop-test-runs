@@ -26,7 +26,7 @@ use crate::picture_plan::WARN_PICTURE_CREATE_FAILED;
 use crate::scene::{ColorGlyph, Glyph, Line, Picture, Quad, Scene, Shadow};
 use crate::testing::reference::{ReferenceAtlases, compare_rgba, render};
 
-/// The largest channel difference WARP may show against the CPU reference: the maintainer's bound
+/// The largest channel difference WARP may show against the CPU reference: the bound
 /// for Metal on the scene set (D-RENDER-24), which the gallery's Direct3D bound tests hold too.
 const MAX_CHANNEL_DELTA: u8 = 4;
 
@@ -189,6 +189,31 @@ fn a_steady_frame_allocates_nothing() {
         assert!(renderer.frame_report(Some(&scene)).is_some());
     });
     assert_eq!(ops, 0);
+}
+
+/// The ring keeps one memory for every frame, so a purge's wipe reaches what each of them wrote.
+#[test]
+fn a_wipe_of_the_ring_reaches_every_frames_instances() {
+    let mut renderer = warp();
+    let scene = every_kind_scene();
+    let mut mapped = Vec::new();
+    renderer
+        .draw(&scene, uploads(), CLEAR)
+        .expect("first frame");
+    for _ in 0..5 {
+        // Not waited for: a ring that takes new memory while the GPU reads the old shows here.
+        renderer.draw(&scene, Vec::new(), CLEAR).expect("a frame");
+        let (at, zeroed) = renderer.parts.ring.memory(&renderer.parts.gpu);
+        assert!(!zeroed, "the frame's instances are in it");
+        mapped.push(at);
+    }
+    renderer.wipe_ring().expect("wiped");
+    let (at, zeroed) = renderer.parts.ring.memory(&renderer.parts.gpu);
+    assert!(zeroed, "both halves");
+    assert!(mapped.iter().all(|&earlier| earlier == at), "one memory");
+    // And the ring draws on after it.
+    let drawn = draw(&mut renderer, &scene, Vec::new());
+    assert_ne!(drawn, draw(&mut warp(), &Scene::default(), Vec::new()));
 }
 
 #[test]

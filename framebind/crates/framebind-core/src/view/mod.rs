@@ -260,8 +260,8 @@ pub struct Env {
     /// [`App::set_backdrop_blur_available`](crate::App::set_backdrop_blur_available).
     pub backdrop_blur_available: Signal<bool>,
     /// Whether the platform's clipboard takes the copy of a shown secret, true at start. Where it
-    /// does not (a Mac, whose clipboard other apps can keep), the host drops such a copy, and a
-    /// widget offers none. Set with
+    /// does not (a Mac, whose clipboard other apps can keep; GNOME on Linux, which keeps a copy of
+    /// its own), the host drops such a copy, and a widget offers none. Set with
     /// [`App::set_secret_copies`](crate::App::set_secret_copies).
     pub secret_copies: Signal<bool>,
     /// Whether a text field shows a round handle under its caret after a tap, as Android does, true

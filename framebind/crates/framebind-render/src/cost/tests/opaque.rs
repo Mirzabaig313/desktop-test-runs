@@ -268,7 +268,7 @@ fn opaque_cost_for_allocates_nothing() {
 }
 
 /// How far the model's hidden area may differ from the reference's fragment count, as a share
-/// of the count: the maintainer's 0.2% for every frame of the scene set.
+/// of the count: 0.2% for every frame of the scene set.
 const HIDDEN_TOLERANCE: f64 = 0.002;
 
 /// A bordered, rounded or plain opaque quad at a fractional offset, and a later quad whose

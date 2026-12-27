@@ -1,4 +1,4 @@
-//! P2 Task 6: the Widgets page builds, is labelled, is idle when opened, and each control does
+//! The Widgets page builds, is labelled, is idle when opened, and each control does
 //! what its label says. Driven through the accessibility tree, as a screen reader would.
 
 use accesskit::{Action, Live, NodeId, Role, TreeUpdate};
@@ -270,7 +270,7 @@ fn value_of(u: &TreeUpdate, role: Role, name: &str) -> Option<String> {
     node.value().map(str::to_owned)
 }
 
-/// P2 Task 7: the "From an outside crate" card, at the end of the page, shows the widget
+/// The "From an outside crate" card, at the end of the page, shows the widget
 /// pack's three views, each labelled once, and its Stronger button steps the meter.
 #[test]
 fn widgets_page_shows_the_outside_crates_widgets() {

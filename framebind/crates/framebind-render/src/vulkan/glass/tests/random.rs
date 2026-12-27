@@ -285,6 +285,7 @@ fn disturb(gpu: &mut Headless, rng: &mut Rng, size: Size) {
                 uploads: Vec::new(),
                 presents: rng.below(3),
                 keep_last: true,
+                off_screen: false,
             };
             gpu.backend_mut().purge(purge).expect("the purge");
         }

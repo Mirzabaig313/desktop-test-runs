@@ -49,9 +49,9 @@ use crate::settle::spring_toward;
 use crate::theme::RADIUS;
 use crate::theme::SPACE;
 
-/// The default island spring's stiffness (unit mass). It is the maintainer's tuning on the phone:
-/// 600 looked too fast, 160 better but still fast, 100 good, and on 2026-12-05 the maintainer
-/// chose 60 with the longer content fades below. With the damping ratio below, on a travel of
+/// The default island spring's stiffness (unit mass). It was tuned by eye on a phone:
+/// 600 looked too fast, 160 better but still fast, 100 good, and 60 was chosen on 2026-12-05
+/// with the longer content fades below. With the damping ratio below, on a travel of
 /// 440 dp the shape first reaches the card after 425 ms at 120 Hz and the enter ends after
 /// 992 ms; an exit takes 567 ms.
 const ISLAND_STIFFNESS: f32 = 60.0;

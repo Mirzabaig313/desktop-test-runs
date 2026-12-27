@@ -551,7 +551,12 @@ impl System for FakeSystem {
             resolved = to.join(rest);
         }
         // `join` of an empty rest leaves a trailing separator; the components drop it.
-        let resolved: PathBuf = resolved.components().collect();
+        let mut resolved: PathBuf = resolved.components().collect();
+        if self.os != Os::Windows && cfg!(windows) {
+            // Tests of the Mac's and Linux's paths run on Windows too, which joins with its own
+            // separator.
+            resolved = PathBuf::from(resolved.to_string_lossy().replace('\\', "/"));
+        }
         if self.exists(&resolved) {
             Ok(resolved)
         } else {

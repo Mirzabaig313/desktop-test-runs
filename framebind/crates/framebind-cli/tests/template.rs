@@ -41,7 +41,7 @@ use support::TempFolder;
 /// How many lines of a failed step's standard error the failure message keeps.
 const ERROR_TAIL_LINES: usize = 40;
 
-/// The framework's root folder (`framebind/`), two folders above this crate.
+/// The framework's root folder, two folders above this crate.
 fn framework_root() -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")

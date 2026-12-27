@@ -211,9 +211,9 @@ class LiveUpdateCallsTest {
     @Test
     fun attachRemovesWhatAFormerProcessLeft() {
         val rig = Rig()
-        rig.notifications.held[9] = NotificationPlan.of(content(), 36)
+        rig.notifications.seed(9, NotificationPlan.of(content(), 36))
         rig.attach()
-        assertEquals(1, rig.notifications.cancelAllCalls)
+        assertEquals(listOf(9), rig.notifications.cancelled)
         assertTrue(rig.notifications.held.isEmpty())
     }
 

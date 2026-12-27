@@ -31,9 +31,9 @@ describe("the gallery's frames= lines", () => {
   });
 
   test("reads threadtime lines with a year and the device's zone", () => {
-    // 2025-11-30 13:36:41.250 at UTC+5:30 is 08:06:41.250 UTC.
-    const text = `11-30 13:36:41.250  4242  4250 I Framebind: ${line(8, 100, 400)}`;
-    const [parsed] = parseFrameLines(text, { year: 2025, utcOffsetMin: 330 });
+    // 2025-11-30 10:06:41.250 at UTC+2:00 is 08:06:41.250 UTC.
+    const text = `11-30 10:06:41.250  4242  4250 I Framebind: ${line(8, 100, 400)}`;
+    const [parsed] = parseFrameLines(text, { year: 2025, utcOffsetMin: 120 });
     expect(parsed.epochMs).toBe(Date.UTC(2025, 10, 30, 8, 6, 41, 250));
     expect(parseFrameLines(text)).toEqual([]);
   });
@@ -134,7 +134,7 @@ describe("the probe 7 report of a run on disk", () => {
   const meta = [
     "arm=1", "label=S6", "kind=s6", "round=1", "package=dev.framebind.gallery", "window_start_ms=2000", "window_end_ms=42000",
     "arm_ms=40000", "window_start_epoch_ms=1764590000000", "window_end_epoch_ms=1764590040000",
-    "window_start_mono_ns=5000000000000", "window_end_mono_ns=5040000000000", "utc_offset_min=330",
+    "window_start_mono_ns=5000000000000", "window_end_mono_ns=5040000000000", "utc_offset_min=120",
     "events_accepted=0", "events_total=0", "thermal_before=0", "first_row_before_text=Card 1", "first_row_after_text=Card 1",
   ].join("\n");
   writeFileSync(`${prefix}meta.txt`, meta);
@@ -176,13 +176,13 @@ describe("the probe 7 report of a run on disk", () => {
 
   test("uses Test Lab's logcat when an arm has no log of its own", () => {
     rmSync(`${prefix}framebind-log.txt`);
-    // The device's wall clock (UTC+5:30) at epoch 1764590005 s, which is inside the window.
-    const local = new Date(1764590005000 + 330 * 60_000);
+    // The device's wall clock (UTC+2:00) at epoch 1764590005 s, which is inside the window.
+    const local = new Date(1764590005000 + 120 * 60_000);
     const two = (n: number) => String(n).padStart(2, "0");
     const stamp = `${two(local.getUTCMonth() + 1)}-${two(local.getUTCDate())} ${two(local.getUTCHours())}:${two(local.getUTCMinutes())}:${two(local.getUTCSeconds())}.000`;
     const logcat = parseFrameLines(`${stamp}  4242  4250 I Framebind: ${line(12, 7, 9)}`, {
       year: local.getUTCFullYear(),
-      utcOffsetMin: 330,
+      utcOffsetMin: 120,
     });
     const text = formatCpuReport(arms, loadCpuArms(arms), 6, logcat);
     expect(text).toMatch(/1\s+S6\s+s6\s+0\.3\s+7\s+9\s+8\.0/);

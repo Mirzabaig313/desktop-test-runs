@@ -230,8 +230,8 @@ impl PurgeOps for D3dBackend {
         Ok(())
     }
 
-    /// Zeroes the ring's next memory. A failed map (a removed device) leaves nothing a later frame can
-    /// read; the host drops the backend after the purge's error.
+    /// Zeroes the ring; the staging is the driver's own. A failed map (a removed device) leaves it as it
+    /// is; the host drops the backend after that device's next error.
     unsafe fn wipe_ring_and_staging(&mut self) {
         let _ = self.renderer.wipe_ring();
     }

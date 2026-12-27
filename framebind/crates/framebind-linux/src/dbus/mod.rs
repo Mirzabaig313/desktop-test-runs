@@ -1,18 +1,19 @@
 //! The Linux host's D-Bus client: the settings portal's values reach
-//! `Env` from one thread, `framebind-dbus`, which the host starts before its window and ends
-//! with its close.
+//! `Env`, and the session's lock the app's place (`crate::background`), from one thread,
+//! `framebind-dbus`, which the host starts before its window and ends with its close.
 //!
 //! The thread (Linux only, `portal`) connects to the session bus, reads the portal's keys
 //! ([`settings::PORTAL_KEYS`]) and the power-saver property, then follows `SettingChanged` and
-//! the property's changes. It runs `zbus` on its own executor inside `zbus::block_on`, with no
+//! the property's changes. Beside that it follows who says that the session is locked ([`locks`]),
+//! on the session bus and on a connection to the system bus (Linux only, `session`). It runs `zbus` on its own executor inside `zbus::block_on`, with no
 //! executor thread of `zbus`'s, and every wait but the end of its connection races the host's
 //! [`Stop`], so the close ends it wherever it waits, a bus that never answers included. The end of
 //! the connection takes at most 250 ms. A start that has no answer within its
-//! bound, or no bus or portal at all, logs [`DEFAULTS_LINE`] once and ends the thread: the app
-//! keeps the defaults.
+//! bound, or no bus or portal at all, logs [`DEFAULTS_LINE`] once: the app
+//! keeps the defaults. The thread ends by itself once neither bus is left.
 //!
-//! What the thread hands the UI thread is one [`SettingsSlot`]: the latest value of each setting
-//! and a wake owed, under one lock. A value replaces the one before it, so the slot is bounded
+//! What the thread hands the UI thread is one [`SettingsSlot`]: the latest value of each setting,
+//! the last word on the session's lock and a wake owed, under one lock. A value replaces the one before it, so the slot is bounded
 //! by the number of settings; the first value since the UI thread last took the slot calls the
 //! wake hook once (rule 52). The UI thread takes the slot after a wake and writes it into
 //! `HostCore` ([`SystemSettings::apply`]). The close closes the slot first, so a value that comes
@@ -34,12 +35,16 @@ use framebind_host::driver::{Driver, ShellInput};
 use framebind_host::host::Log;
 use framebind_host::surface::SurfaceWindow;
 
+mod locks;
 mod settings;
 
+use locks::{LockSource, SessionLocks};
 use settings::{Decoded, PortalValue, SystemSettings, decode};
 
 #[cfg(target_os = "linux")]
 mod portal;
+#[cfg(target_os = "linux")]
+mod session;
 
 /// The thread's name.
 pub(crate) const THREAD_NAME: &str = "framebind-dbus";
@@ -91,6 +96,9 @@ struct SlotState {
     settings: SystemSettings,
     /// A value came since the UI thread last took the slot.
     fresh: bool,
+    /// The session was locked or unlocked since the UI thread last asked
+    /// ([`SettingsSlot::take_session_lock`]): the last word on it.
+    session_lock: Option<bool>,
     /// The wake hook was called since the UI thread last took the slot.
     wake_owed: bool,
     /// The thread's first read is done, or there is none to wait for.
@@ -127,6 +135,29 @@ impl SettingsSlot {
         if wake {
             (self.wake)();
         }
+    }
+
+    /// The session was locked or unlocked: calls the wake hook when none is owed. A repeated lock
+    /// counts, as the user may have ended the last one for the app; nothing after the close. Any
+    /// thread; no heap operation.
+    fn send_session_lock(&self, locked: bool) {
+        let wake = {
+            let mut state = lock(&self.state);
+            if state.closed {
+                return;
+            }
+            state.session_lock = Some(locked);
+            !std::mem::replace(&mut state.wake_owed, true)
+        };
+        if wake {
+            (self.wake)();
+        }
+    }
+
+    /// Whether the session was locked or unlocked since the last call, the last word on it. The UI
+    /// thread, after [`SettingsSlot::take`] at the same wake, which clears the wake owed.
+    pub(crate) fn take_session_lock(&self) -> Option<bool> {
+        lock(&self.state).session_lock.take()
     }
 
     /// The settings when a value came since the last take. The UI thread; no heap operation.
@@ -237,6 +268,7 @@ pub(crate) struct Client {
     defaults_logged: AtomicBool,
     /// The keys whose refused value was logged, one bit each (`settings::key_bit`).
     refused_keys: AtomicU8,
+    session_locks: Mutex<SessionLocks>,
 }
 
 impl Client {
@@ -246,6 +278,7 @@ impl Client {
             errors,
             defaults_logged: AtomicBool::new(false),
             refused_keys: AtomicU8::new(0),
+            session_locks: Mutex::new(SessionLocks::default()),
         }
     }
 
@@ -258,6 +291,15 @@ impl Client {
             Decoded::Unknown => {}
             Decoded::Refused => self.refused(namespace, key),
         });
+    }
+
+    /// `source` says that the session is `locked` or not. The bus code calls it inside
+    /// [`Client::guarded`].
+    pub(crate) fn session_locked(&self, source: LockSource, locked: bool) {
+        let told = lock(&self.session_locks).says(source, locked);
+        if let Some(locked) = told {
+            self.slot.send_session_lock(locked);
+        }
     }
 
     /// Logs [`REFUSED_LINE`] for a key the first time only.

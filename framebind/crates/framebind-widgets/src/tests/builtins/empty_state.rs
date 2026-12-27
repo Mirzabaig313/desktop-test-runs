@@ -122,7 +122,7 @@ fn the_button_is_a_named_button() {
 fn it_centres_and_wraps_at_font_scale_2() {
     let mut app = phone_app(|| {
         column((empty_state("Nothing here yet, so start with a first note")
-            .message("A note you write is encrypted on this phone before it is saved.")
+            .message("Everything you add here can be renamed or moved again at any time.")
             .button("Add note", || {}),))
     });
     app.app_mut().set_font_scale(2.0);

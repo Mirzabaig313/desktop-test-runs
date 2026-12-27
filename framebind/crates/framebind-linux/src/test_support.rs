@@ -1,5 +1,10 @@
 //! The fixture font of this crate's tests, and the driver's fixture with the Linux shell's input.
 
+#[cfg(target_os = "linux")]
+use std::io::Write;
+#[cfg(target_os = "linux")]
+use std::process::{Command, Stdio};
+
 use framebind_host::AppConfig;
 use framebind_text::{Font, FontCollection};
 
@@ -15,6 +20,34 @@ pub(crate) const APP_ID: &str = "dev.framebind.hosttest";
 /// Held by a test that sets [`APP_ID`] or looks whether it is set.
 #[cfg(target_os = "linux")]
 pub(crate) static APP_ID_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Holds that the C `source`, static assertions over the system's headers, compiles: what this
+/// crate declares by hand is what the headers say. The compiler is `CC` when set, else `cc`, which
+/// a Rust build on `linux-gnu` needs as its linker anyway. Nothing is written to disk.
+#[cfg(target_os = "linux")]
+pub(crate) fn assert_c_compiles(source: &str) {
+    let compiler = std::env::var("CC").unwrap_or_else(|_| String::from("cc"));
+    let mut compiler = Command::new(compiler)
+        .args(["-x", "c", "-fsyntax-only", "-"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("a C compiler and the C library's headers are installed");
+    compiler
+        .stdin
+        .take()
+        .expect("stdin is piped above")
+        .write_all(source.as_bytes())
+        .expect("the compiler reads its input");
+    let output = compiler
+        .wait_with_output()
+        .expect("the compiler runs to its end");
+    assert!(
+        output.status.success(),
+        "a declaration differs from the headers:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
 
 /// The fixture font as the one font of a collection.
 pub(crate) fn fonts() -> FontCollection {

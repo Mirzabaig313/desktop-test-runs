@@ -3,6 +3,7 @@
 
 mod a11y_mask;
 mod adjust;
+mod after_paint;
 mod autofill;
 mod claimed_keys;
 mod clipboard;
@@ -262,6 +263,7 @@ pub struct App {
     /// A wipe ran and no frame has been painted since: a scene the renderer gives back was
     /// drawn before it, so it is overwritten, not only emptied (see [`App::recycle_scene`]).
     wiped_since_paint: bool,
+    redraw: after_paint::Redraw,
     /// The kept hit path of scroll input and the trackpad scroll in progress (see
     /// [`App::scroll_input`]).
     scroll: ScrollRouting,
@@ -497,6 +499,7 @@ impl App {
             wipe_asked,
             purge_asked: false,
             wiped_since_paint: false,
+            redraw: after_paint::Redraw::No,
             scroll: ScrollRouting::default(),
             hover: HoverState::default(),
             buttons: PointerButtons::default(),
@@ -616,9 +619,11 @@ impl App {
     ///
     /// When `f` panics, or re-raises the first panic of an effect the flush ran.
     pub fn update<R>(&mut self, f: impl FnOnce() -> R) -> R {
-        let r = self.rt.enter(f);
-        self.flush_then_wipe();
-        r
+        self.run_then_wipe(|app| {
+            let r = app.rt.enter(f);
+            app.flush();
+            r
+        })
     }
 
     /// `e`'s box from the last layout, in dp, relative to its parent's border box. `None` once
@@ -743,8 +748,7 @@ impl App {
             keep_first_panic(&mut first, p);
         }
         // The effects the other handlers woke run before the first panic goes on.
-        self.flush_then_finish(first.map_or(Ok(()), Err));
-        self.wipe_if_asked();
+        self.finish_then_wipe(first.map_or(Ok(()), Err));
         self.wants_frame()
     }
 
@@ -1033,10 +1037,12 @@ impl App {
         let Some(target) = self.tree.borrow_mut().back_target() else {
             return false;
         };
-        let mut handled = false;
-        self.call(target, back_slot, |h| handled = h(e));
-        self.flush_then_wipe();
-        handled
+        self.run_then_wipe(|app| {
+            let mut handled = false;
+            app.call(target, back_slot, |h| handled = h(e));
+            app.flush();
+            handled
+        })
     }
 
     /// Whether a back event now would be handled: the active back handler's `enabled` signal
@@ -1119,9 +1125,10 @@ impl App {
     /// scrollable, get no such lead, so a frame earlier than their time draws nothing (and
     /// wants no next frame), and the host asks for the deadline again. A timer (or a sleep) set
     /// outside a frame or event waits for the next frame to count from, so it is due at once
-    /// (the time of the last frame or event).
+    /// (the time of the last frame or event). A frame lost to a panic after
+    /// its paint is due again at once, one time.
     pub fn next_deadline_ns(&self) -> Option<i64> {
-        self.clock.next_deadline_ns()
+        self.redraw.due_ns().or(self.clock.next_deadline_ns())
     }
 
     /// Whether the earliest [sleeping](crate::Ticker::sleep) ticker's wake time is at or before
@@ -1175,22 +1182,23 @@ impl App {
     /// that panics does not stop the frame's other steps: every other due timer fires, animations step, every other
     /// ticker runs (one that panicked stops), the gesture timers that fired run, and the
     /// effects all of them woke are flushed; only then is the first panic re-raised. That
-    /// frame draws nothing; the next frame draws as usual. The other payloads are dropped.
+    /// frame draws nothing; the next frame draws as usual, also what a panic after the paint took
+    /// ([`App::next_deadline_ns`] asks for it). The other payloads are dropped.
     ///
     /// A layout that had to leave out elements nested more than 256 levels deep queues a
     /// `LayoutTooDeep` warning ([`App::take_warnings`]).
     pub fn frame(&mut self, now_ns: i64) -> Option<FrameOutput> {
         self.clock.begin_frame(now_ns);
+        self.redraw.begin();
         // Before the tickers: one following a fling the watchdog drops sees it this frame.
         self.flings.begin_frame(now_ns, &self.outbox);
         // Before the frame time is written: what reads it changes in every frame.
         let only_continues = self.only_continues_layout();
         // Timers set during the frame count from its time.
         let _at = self.clock.dispatch_at(now_ns);
-        let ticked = self.deliver_and_tick(now_ns);
-        // Before the layout: a timer's lock lays out the lock screen in this frame, from a
-        // cleared atlas.
-        self.wipe_if_asked();
+        // The wipe comes before the layout: a timer's lock lays out the lock screen in this frame,
+        // from a cleared atlas.
+        let ticked = self.run_then_wipe(|app| app.deliver_and_tick(now_ns));
         // A ticker that ran and goes on draws this frame even when it now sleeps (see
         // `Ticker::sleep`): its call moved what is painted. (A value, not state: nothing of it
         // outlives a frame that panics.)
@@ -1247,20 +1255,16 @@ impl App {
             });
         }
         tree.paint_dirty = false;
-        self.wiped_since_paint = false;
+        let wiped = std::mem::take(&mut self.wiped_since_paint);
         drop(tree);
         // Refilled in place: the map keeps its allocation from frame to frame.
         self.placements.clear();
         std::mem::swap(&mut self.hits, &mut self.spare_hits);
         self.placements
             .extend(self.hits.iter().map(|h| (h.id, h.placement())));
-        // Before `wants_next` is read: a hover handler may write a signal.
-        self.recheck_hover();
-        self.publish_edit_geometry();
-        self.publish_image_states();
-        self.finish_pending_step();
-        self.reveal_focus(true);
+        self.after_paint(now_ns, wiped);
         self.last_drawn = scene.instance_counts();
+        self.walk.handed_over();
         Some(FrameOutput {
             scene,
             clear,
@@ -1519,6 +1523,11 @@ impl App {
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn accessibility_action(&mut self, req: accesskit::ActionRequest) -> bool {
+        self.run_then_wipe(|app| app.run_accessibility_action(req))
+    }
+
+    /// [`App::accessibility_action`], but for the wipe a panicking handler asked for.
+    fn run_accessibility_action(&mut self, req: accesskit::ActionRequest) -> bool {
         use accesskit::{Action as A, ActionData, ScrollUnit};
         let Some((e, part)) = self.a11y_target(&req) else {
             return false;
@@ -2145,8 +2154,7 @@ impl App {
             return false;
         }
         let ran = catch_unwind(AssertUnwindSafe(|| self.run_ime_edit(id, &input, edit)));
-        self.flush_then_finish(ran);
-        self.wipe_if_asked();
+        self.finish_then_wipe(ran);
         true
     }
 
@@ -2288,8 +2296,8 @@ impl App {
     /// [`InputKind::Secret`] whatever kind its config names, and a secret asks for no
     /// suggestions; the [`PlatformRequest::StartInput`] config is the same. A secret is always
     /// one line to the keyboard: a `Multiline` config over a secret buffer is told as a
-    /// one-line password, so the keyboard's Enter is the editor action (every secret widget is
-    /// one line, and Android has no multi-line password input type).
+    /// one-line password, so the keyboard's Enter is the editor action (Android has no multi-line
+    /// password input type).
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn input_config(&self) -> Option<InputConfig> {
@@ -2408,15 +2416,16 @@ impl App {
             // is taken flushes.
             self.note_input(false);
         }
-        let mut routed = self.route_key(e);
-        if routed == Routed::Unhandled {
-            routed = self.shortcut_key(e);
-        }
-        if routed == Routed::Moved && !self.key_mode.replace(true) {
-            self.sync_ring();
-        }
-        self.wipe_if_asked();
-        routed != Routed::Unhandled
+        self.run_then_wipe(|app| {
+            let mut routed = app.route_key(e);
+            if routed == Routed::Unhandled {
+                routed = app.shortcut_key(e);
+            }
+            if routed == Routed::Moved && !app.key_mode.replace(true) {
+                app.sync_ring();
+            }
+            routed != Routed::Unhandled
+        })
     }
 
     fn route_key(&self, e: KeyEvent) -> Routed {
@@ -2957,8 +2966,7 @@ impl App {
                 self.paste_insert(id, &input, text);
             }
         }));
-        self.flush_then_finish(ran);
-        self.wipe_if_asked();
+        self.finish_then_wipe(ran);
         true
     }
 

@@ -27,9 +27,12 @@
 //!   region of an atlas with no clear queued, stay queued with their bytes until the next draw
 //!   records them or the drop wipes them: the CPU atlas counts them as uploaded, and the next
 //!   frame samples them, so wiping them would draw missing glyphs.
-//! - The GPU atlases: cleared by the atlas clear that travels as an upload (the purge never
-//!   clears them itself, so a clear can never land after glyphs uploaded later), and by
-//!   [`clear_now`] before an atlas is freed.
+//! - The GPU atlases: cleared by the atlas clear that travels as an upload (the purge clears
+//!   none that no such upload asks for, so a clear can never land after glyphs uploaded later),
+//!   and by [`clear_now`] before an atlas is freed. A purge that presents nothing
+//!   ([`Purge::off_screen`](crate::backend::Purge::off_screen)) runs the clear that waits in a
+//!   submission of its own (`PurgeOps::clear_waiting_atlases`): the glyphs uploaded after it are
+//!   still queued behind it, and the next draw runs the clear again and then them.
 //! - The picture textures: a release clears its texture in its frame and frees it after that
 //!   frame's fence; the purge's picture step (`PurgeOps::free_released_pictures`), once the idle
 //!   wait succeeded, clears again the textures that wait for a fence (their frame may never have
@@ -61,9 +64,10 @@ use super::atlas_texture::AtlasTexture;
 use super::device::{Gpu, HostBuffer};
 use super::staging::wipe_used_in_all;
 use super::{VulkanBackend, vk_err};
-use crate::backend::{RenderError, TextureUpload};
+use crate::backend::{Atlas, RenderError, TextureUpload};
 use crate::purge::PurgeOps;
 use crate::staging::Staging;
+use crate::upload_plan::plan_uploads;
 
 /// Zeroes the whole of `ring`'s mapping, then each slot's last upload
 /// ([`wipe_used_in_all`]).
@@ -130,6 +134,11 @@ impl PurgeOps for VulkanBackend {
         unsafe { self.wipe_mappings() };
     }
 
+    unsafe fn clear_waiting_atlases(&mut self) -> Result<(), RenderError> {
+        // SAFETY: the device is idle (this method's contract), which is the clear's duty.
+        unsafe { self.clear_queued_atlases() }.map_err(vk_err)
+    }
+
     unsafe fn clear_lab_images(&mut self) {
         // The lab's rotation images hold the frames the purge presented: cleared too, and the
         // next frame, which is full damage, redraws them from nothing.
@@ -185,6 +194,53 @@ impl VulkanBackend {
         unsafe { self.clear_pictures_now() }?;
         // SAFETY: as above, and so did the pictures'.
         unsafe { self.release_glass_now() }
+    }
+
+    /// Zeroes on the GPU each atlas with pixels whose clear waits among the uploads not drawn so
+    /// far, and waits for it. Each stays ready to be sampled, and its queued steps stay queued.
+    /// Nothing without a command buffer (the start failed before it made them).
+    ///
+    /// # Safety
+    /// The device is idle: no submission is pending.
+    unsafe fn clear_queued_atlases(&mut self) -> Result<(), vk::Result> {
+        let Some(cmd) = self.frames.first().map(|f| f.cmd) else {
+            return Ok(());
+        };
+        let steps = [TextureUpload::Clear, TextureUpload::ColorClear];
+        let queued = |clear: &TextureUpload| {
+            let same = std::mem::discriminant(clear);
+            let mut waiting = self.flow.pending.iter();
+            waiting.any(|upload| std::mem::discriminant(upload) == same)
+        };
+        let waits = [queued(&steps[0]), queued(&steps[1])];
+        let max_side = self.gpu.limits.max_image_dimension2_d;
+        let atlases = [
+            (Atlas::Grey, self.atlas.as_mut()),
+            (Atlas::Color, self.color_atlas.as_mut()),
+        ];
+        let mut cleared: Vec<_> = atlases
+            .into_iter()
+            .zip(waits)
+            .filter(|(_, waits)| *waits)
+            .filter_map(|((atlas, texture), _)| Some((atlas, texture?)))
+            .filter(|(_, texture)| texture.holds_pixels())
+            .collect();
+        if cleared.is_empty() {
+            return Ok(());
+        }
+        let d = &self.gpu.device;
+        // SAFETY: the device is idle (this function's contract), so `cmd` is not pending and
+        // nothing uses the textures; `init` allocated `cmd` from a pool that allows its reset. A
+        // plan of a clear alone has no region, so no staging buffer is read, and every texture that
+        // holds pixels is in the layout its uploads leave.
+        unsafe {
+            submit_and_wait(&self.gpu, cmd, |cmd| {
+                for (atlas, texture) in &mut cleared {
+                    let plan = plan_uploads(&steps, *atlas, Some(texture.side), max_side, 0);
+                    texture.record_uploads(d, cmd, vk::Buffer::null(), &plan);
+                }
+            })
+        }
     }
 
     /// Zeroes every image of the glass pass on the GPU, waits for it and frees them. Nothing when the pass

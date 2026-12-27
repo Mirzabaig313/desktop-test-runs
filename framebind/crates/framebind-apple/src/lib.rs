@@ -46,6 +46,8 @@ mod assets;
 mod back;
 #[cfg(any(test, target_vendor = "apple"))]
 mod content_type;
+#[cfg(any(test, target_vendor = "apple"))]
+mod cover;
 #[cfg(target_vendor = "apple")]
 mod ffi;
 #[cfg(target_vendor = "apple")]

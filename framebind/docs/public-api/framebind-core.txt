@@ -1307,7 +1307,8 @@ plugin::PluginBridge::close: pub fn close(&self)
 plugin::PluginBridge::event: pub fn event(&self, channel: &str, event: u32, payload: Vec<u8>) -> bool
 plugin::PluginBridge::reply: pub fn reply(&self, id: u64, result: Result<Vec<u8>, PluginError>) -> bool
 plugin::PluginBridge::set_native: pub fn set_native(&self, native: Arc<dyn NativeSide>)
-plugin::PluginError: #[derive(Clone, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum PluginError
+plugin::PluginError: #[derive(Clone, Eq, PartialEq)] #[non_exhaustive] pub enum PluginError
+plugin::PluginError: impl fmt::Debug for PluginError
 plugin::PluginError: impl fmt::Display for PluginError
 plugin::PluginError: impl std::error::Error for PluginError
 plugin::PluginError::BadMessage: BadMessage
@@ -1473,6 +1474,7 @@ App::set_window_active: pub fn set_window_active(&mut self, active: bool)
 App::set_window_focused: pub fn set_window_focused(&mut self, focused: bool)
 App::set_window_frame: pub fn set_window_frame(&mut self, frame: WindowFrame)
 App::shows_frame_stats: pub fn shows_frame_stats(&self) -> bool
+App::shows_secret: pub fn shows_secret(&self) -> bool
 App::take_accessibility_change: pub fn take_accessibility_change(&mut self) -> bool
 App::take_picture_uploads: pub fn take_picture_uploads(&mut self) -> Vec<TextureUpload>
 App::take_purge_request: pub fn take_purge_request(&mut self) -> bool

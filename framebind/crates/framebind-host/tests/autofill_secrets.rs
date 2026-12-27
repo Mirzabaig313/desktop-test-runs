@@ -1,5 +1,6 @@
 //! The UTF-8 copy the host makes of an autofill service's text leaves no freed block holding it:
 //! when the field takes it, when it is refused at any step, and when the field's own filter panics.
+//! The same for a paste whose filter panics.
 //! It runs on the build machine only, as `tests/half_secrets.rs` does.
 
 #![cfg(not(target_os = "android"))]
@@ -9,7 +10,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use framebind_core::{AutofillHint, BuildCx, EditBuffer, View, signal};
+use framebind_core::{AutofillHint, BuildCx, EditBuffer, PointerEvent, PointerPhase, View, signal};
 use framebind_host::AppConfig;
 use framebind_host::host::HostCore;
 use framebind_host::testing::FakeBackend;
@@ -92,6 +93,25 @@ fn a_panic_wipes_the_text() {
     panics.set(true);
     let (ran, freed) = watch(MARKER, || {
         catch_unwind(AssertUnwindSafe(|| core.autofill(id, &units)))
+    });
+    assert!(ran.is_err());
+    assert_eq!(freed, 0);
+}
+
+#[test]
+fn a_panic_wipes_a_pasted_text() {
+    let panics = Rc::new(Cell::new(false));
+    let (mut core, _) = host(Rc::clone(&panics));
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        core.app_mut()
+            .pointer(PointerEvent::touch(phase, 0, 100.0, 24.0, 1_000_000));
+    }
+    let units = units();
+    let (pasted, freed) = watch(MARKER, || core.paste(&units));
+    assert_eq!((pasted, freed), (true, 0), "the field has the focus");
+    panics.set(true);
+    let (ran, freed) = watch(MARKER, || {
+        catch_unwind(AssertUnwindSafe(|| core.paste(&units)))
     });
     assert!(ran.is_err());
     assert_eq!(freed, 0);

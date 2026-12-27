@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use framebind_core::InputKind;
@@ -28,8 +29,6 @@ use crate::start::win32::run_window;
 const LOOK: Duration = Duration::from_secs(20);
 /// How long the test waits for the client's answer once the window has closed.
 const ANSWER: Duration = Duration::from_secs(5);
-/// The class of every Framebind window (`window::win32`).
-const CLASS: &str = "framebind-window";
 
 /// One element as the client read it.
 #[derive(Debug)]
@@ -44,9 +43,9 @@ struct Seen {
 /// Every element under the window titled `title`, read on a client thread in the
 /// multithreaded apartment. Empty when none came in time. Whatever was read, the client then
 /// closes the window (`close_window`), so the test never waits for ever.
-fn read_window(title: &'static str) -> Receiver<Vec<Seen>> {
+fn read_window(title: &'static str) -> (Receiver<Vec<Seen>>, JoinHandle<()>) {
     let (sent, got) = channel();
-    std::thread::spawn(move || {
+    let client = std::thread::spawn(move || {
         let start = Instant::now();
         // SAFETY: this thread's own apartment, ended below on the same thread.
         let entered = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
@@ -56,18 +55,19 @@ fn read_window(title: &'static str) -> Receiver<Vec<Seen>> {
             unsafe { CoUninitialize() };
         }
         let _ = sent.send(seen);
-        close_window(start);
+        close_window(title, start);
     });
-    got
+    (got, client)
 }
 
-/// Posts `WM_CLOSE` to the test's window, found by the class of every Framebind window (the
-/// test holds `real_window`, so it is the only one), until it is gone or `LOOK + ANSWER` after
-/// `start`. A window that never came needs no close: `run_window` returned without one.
-fn close_window(start: Instant) {
+/// Posts `WM_CLOSE` to this test's window, found by its own title (each test has one, so no
+/// other test's window is closed), until it is gone or `LOOK + ANSWER` after `start`. A window
+/// that never came needs no close: `run_window` returned without one. The test joins this
+/// thread, so no client of an earlier test is still closing windows when the next one starts.
+fn close_window(title: &str, start: Instant) {
     while start.elapsed() < LOOK + ANSWER {
-        // SAFETY: a class name that lives through the call, and no title.
-        let Ok(hwnd) = (unsafe { FindWindowW(&HSTRING::from(CLASS), None) }) else {
+        // SAFETY: a title that lives through the call, and no class.
+        let Ok(hwnd) = (unsafe { FindWindowW(None, &HSTRING::from(title)) }) else {
             return;
         };
         // SAFETY: the message carries nothing; a window that is gone is refused.
@@ -155,11 +155,12 @@ fn run_and_read(config: AppConfig, title: &'static str) -> Vec<Seen> {
     let _alone = crate::window::one_at_a_time::real_window();
     let (_, log) = recording_log();
     let errors: Log = Arc::new(log);
-    let got = read_window(title);
+    let (got, client) = read_window(title);
     let ended = run_window(config, &errors, title, None);
     let seen = got
         .recv_timeout(LOOK + ANSWER)
         .expect("the client answers within its bound");
+    client.join().expect("the client's thread ends");
     println!("{title}: ended {}, read {seen:#?}", ended.code);
     seen
 }

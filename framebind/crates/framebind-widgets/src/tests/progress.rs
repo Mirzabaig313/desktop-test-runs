@@ -42,7 +42,7 @@ fn spinner_app() -> (App, Signal<f32>) {
     (app, out.get().expect("built"))
 }
 
-/// 120 Hz, as the maintainer's phone.
+/// 120 Hz, as the test phone.
 const FRAME_120: i64 = 8_333_333;
 /// One step of the spinner's lead dot.
 const STEP: i64 = 125 * MS;

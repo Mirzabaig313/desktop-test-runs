@@ -603,6 +603,52 @@ fn the_thread_ends_with_the_host() {
     );
 }
 
+/// Every lock is told, a repeated one too: the user's input ended the first for the app, and
+/// `swaylock` never said that it was over.
+#[test]
+fn every_lock_reaches_the_ui_thread() {
+    let (client, slot, wakes, _) = client();
+    assert_eq!(slot.take_session_lock(), None);
+    for wake in 1..=2 {
+        client.session_locked(LockSource::Logind, true);
+        client.session_locked(LockSource::GnomeScreenSaver, true);
+        assert_eq!(wakes.load(Ordering::SeqCst), wake, "one wake for the two");
+        assert!(slot.take().is_none(), "no setting changed");
+        assert_eq!(slot.take_session_lock(), Some(true));
+        assert_eq!(slot.take_session_lock(), None, "taken once");
+    }
+}
+
+#[test]
+fn a_session_is_unlocked_once_nobody_says_locked() {
+    use LockSource::{FreedesktopScreenSaver, Logind};
+
+    let mut locks = SessionLocks::default();
+    assert_eq!(locks.says(Logind, false), None, "it was not locked");
+    assert_eq!(locks.says(Logind, true), Some(true));
+    assert_eq!(locks.says(FreedesktopScreenSaver, true), Some(true));
+    assert_eq!(locks.says(FreedesktopScreenSaver, false), None);
+    assert_eq!(locks.says(Logind, false), Some(false));
+}
+
+#[test]
+fn the_last_word_on_the_lock_wins() {
+    let (client, slot, _, _) = client();
+    client.session_locked(LockSource::Logind, true);
+    client.session_locked(LockSource::Logind, false);
+    assert_eq!(slot.take_session_lock(), Some(false));
+}
+
+#[test]
+fn a_lock_after_the_close_reaches_nothing() {
+    let (slot, wakes) = counted_slot();
+    run_fake(&slot, nothing, |client| {
+        client.session_locked(LockSource::Logind, true);
+    });
+    assert_eq!(slot.take_session_lock(), None);
+    assert_eq!(wakes.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn a_second_close_does_nothing() {
     let (slot, _) = counted_slot();
@@ -1058,5 +1104,158 @@ mod bus {
         assert_eq!(slot.take(), Some(expected));
         thread.close();
         assert!(lines(&log_lines).is_empty(), "{:?}", lines(&log_lines));
+    }
+    /// `systemd-logind`'s session, as the test serves it.
+    struct FakeSession {
+        locked: bool,
+    }
+
+    #[zbus::interface(name = "org.freedesktop.login1.Session")]
+    impl FakeSession {
+        #[zbus(property)]
+        fn id(&self) -> String {
+            "7".to_owned()
+        }
+
+        #[zbus(property)]
+        fn locked_hint(&self) -> bool {
+            self.locked
+        }
+
+        #[zbus(signal)]
+        async fn lock(emitter: &zbus::object_server::SignalEmitter<'_>) -> zbus::Result<()>;
+
+        #[zbus(signal)]
+        async fn unlock(emitter: &zbus::object_server::SignalEmitter<'_>) -> zbus::Result<()>;
+    }
+
+    /// The path of the session `7`, which its signals come from.
+    const SESSION_PATH: &str = "/org/freedesktop/login1/session/_37";
+
+    /// `systemd-logind`'s manager, which knows the session `7`.
+    struct FakeLogind;
+
+    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
+    impl FakeLogind {
+        fn get_session(&self, id: String) -> zbus::fdo::Result<zbus::zvariant::OwnedObjectPath> {
+            if id != "7" {
+                return Err(zbus::fdo::Error::Failed("no such session".to_owned()));
+            }
+            zbus::zvariant::OwnedObjectPath::try_from(SESSION_PATH)
+                .map_err(|_| zbus::fdo::Error::Failed("no path".to_owned()))
+        }
+    }
+
+    /// A slot whose wakes come on a channel, and `body` on the `framebind-dbus` thread.
+    fn follow(
+        body: impl FnOnce(&Client, &Stop) + Send + 'static,
+    ) -> (DbusThread, Arc<SettingsSlot>, std::sync::mpsc::Receiver<()>) {
+        let (wakes_tx, wakes) = std::sync::mpsc::sync_channel(8);
+        let slot = SettingsSlot::new(Arc::new(move || {
+            let _ = wakes_tx.try_send(());
+        }));
+        let (_, log) = recording_log();
+        let thread = DbusThread::spawn(Arc::clone(&slot), Arc::new(log), HANG_GUARD, body);
+        (thread, slot, wakes)
+    }
+
+    /// Whether the UI thread is told that the session is `locked`: `tell` says it again until then,
+    /// since nothing tells the test when the client has subscribed.
+    fn hears(
+        slot: &SettingsSlot,
+        wakes: &std::sync::mpsc::Receiver<()>,
+        locked: bool,
+        tell: impl Fn() -> zbus::Result<()>,
+    ) -> bool {
+        let begun = std::time::Instant::now();
+        while begun.elapsed() < HANG_GUARD {
+            tell().expect("the signal is sent");
+            let woken = wakes.recv_timeout(std::time::Duration::from_millis(50));
+            // As the UI thread does: the take clears the wake owed.
+            let _ = slot.take();
+            if woken.is_ok() && slot.take_session_lock() == Some(locked) {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn logind_tells_of_the_sessions_lock() {
+        let (_daemon, address) = private_bus();
+        let logind = zbus::block_on(async {
+            let session = || FakeSession { locked: false };
+            zbus::connection::Builder::address(address.clone())?
+                .name("org.freedesktop.login1")?
+                .serve_at("/org/freedesktop/login1", FakeLogind)?
+                .serve_at("/org/freedesktop/login1/session/auto", session())?
+                .serve_at(SESSION_PATH, session())?
+                .build()
+                .await
+        })
+        .expect("the fake logind is on the bus");
+        let (mut thread, slot, wakes) = follow(move |client, stop| {
+            portal::serve_system_at(&Bus::At(address), client, stop);
+        });
+        let session = zbus::block_on(
+            logind
+                .object_server()
+                .interface::<_, FakeSession>(SESSION_PATH),
+        )
+        .expect("the session is served");
+        let emitter = session.signal_emitter();
+        let lock = || zbus::block_on(FakeSession::lock(emitter));
+        assert!(hears(&slot, &wakes, true, lock));
+        let unlock = || zbus::block_on(FakeSession::unlock(emitter));
+        assert!(hears(&slot, &wakes, false, unlock));
+        // What GNOME's and KDE's lock screens set.
+        let hint = || {
+            zbus::block_on(async {
+                session.get_mut().await.locked = true;
+                session.get().await.locked_hint_changed(emitter).await
+            })
+        };
+        assert!(hears(&slot, &wakes, true, hint));
+        thread.close();
+    }
+
+    /// The screen saver of KDE's lock screen, as the test serves it.
+    struct FakeScreenSaver;
+
+    #[zbus::interface(name = "org.freedesktop.ScreenSaver")]
+    impl FakeScreenSaver {
+        #[zbus(signal)]
+        async fn active_changed(
+            emitter: &zbus::object_server::SignalEmitter<'_>,
+            active: bool,
+        ) -> zbus::Result<()>;
+    }
+
+    /// On a session bus with no portal, whose end does not end the following of the lock.
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_screen_saver_tells_of_the_lock() {
+        let (_daemon, address) = private_bus();
+        let path = "/org/freedesktop/ScreenSaver";
+        let saver = zbus::block_on(async {
+            zbus::connection::Builder::address(address.clone())?
+                .name("org.freedesktop.ScreenSaver")?
+                .serve_at(path, FakeScreenSaver)?
+                .build()
+                .await
+        })
+        .expect("the fake screen saver is on the bus");
+        let (mut thread, slot, wakes) = follow(move |client, stop| {
+            portal::serve_at(&Bus::At(address), client, stop);
+        });
+        let served = zbus::block_on(saver.object_server().interface::<_, FakeScreenSaver>(path))
+            .expect("the saver is served");
+        let emitter = served.signal_emitter();
+        for active in [true, false] {
+            let tell = || zbus::block_on(FakeScreenSaver::active_changed(emitter, active));
+            assert!(hears(&slot, &wakes, active, tell));
+        }
+        thread.close();
     }
 }

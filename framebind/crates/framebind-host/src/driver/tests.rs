@@ -2,6 +2,7 @@
 //! the close do to the app and its surface.
 
 use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -9,7 +10,8 @@ use std::time::Duration;
 
 use framebind_core::plugin::{Channel, HalfCall, HalfReply, PlatformHalf, PluginError};
 use framebind_core::{
-    BuildCx, Density, FieldKeyRules, FlingCurve, Key, KeyEvent, Modifiers, Signal, View, signal,
+    BuildCx, Density, FieldKeyRules, FlingCurve, Key, KeyEvent, Lifecycle, Modifiers, Signal, View,
+    effect, signal,
 };
 use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
@@ -643,4 +645,142 @@ fn the_check_reads_the_drivers_counts() {
     assert_eq!(counts.submitted, fixture.submitted());
     assert_eq!(counts.presented, fixture.driver.core.presented_frames());
     assert!(counts.at_rest);
+}
+
+/// An app with one line of text, which writes down every change of `Env::lifecycle`.
+fn lifecycle_app(seen: &Rc<RefCell<Vec<Lifecycle>>>) -> AppConfig {
+    let seen = Rc::clone(seen);
+    AppConfig::new(move || {
+        move |cx: &mut BuildCx| {
+            let lifecycle = cx.env().lifecycle;
+            effect(move || seen.borrow_mut().push(lifecycle.get()));
+            framebind_widgets::text("Account number 1234").build(cx)
+        }
+    })
+}
+
+/// The end of the open input runs app code. Its panic goes on, but only after the mask and the
+/// wipe: the close behind it finds the window suspended and wipes no more.
+#[test]
+fn a_panic_as_the_input_ends_does_not_stop_the_wipe() {
+    let seen = Rc::default();
+    let mut fixture = fixture_of(lifecycle_app(&seen));
+    assert!(
+        fixture
+            .driver
+            .core
+            .app
+            .text_painter_mut()
+            .cached_paragraphs()
+            > 0
+    );
+    testing::PANIC_AS_INPUT_ENDS.set(true);
+    let moved = catch_unwind(AssertUnwindSafe(|| {
+        fixture.driver.set_background(true, FRAME_NS * 300)
+    }));
+    assert!(moved.is_err(), "the shell's guard still sees it");
+    assert_eq!(seen.borrow().last(), Some(&Lifecycle::Background));
+    let painter = fixture.driver.core.app.text_painter_mut();
+    assert_eq!(painter.cached_paragraphs(), 0, "wiped");
+    assert!(fixture.driver.is_suspended());
+}
+
+/// The whole move, in one call: the app hears it, its text is wiped, nothing asks for a tick, and
+/// the return lays it out again.
+#[test]
+fn the_background_wipes_and_the_return_lays_out() {
+    let seen = Rc::default();
+    let mut fixture = fixture_of(lifecycle_app(&seen));
+    let now = FRAME_NS * 300;
+    let cached = |fixture: &mut Fixture| {
+        fixture
+            .driver
+            .core
+            .app
+            .text_painter_mut()
+            .cached_paragraphs()
+    };
+    assert!(cached(&mut fixture) > 0);
+    seen.borrow_mut().clear();
+    assert_eq!(fixture.driver.set_background(true, now), NextWake::Nothing);
+    assert_eq!(*seen.borrow(), [Lifecycle::Background]);
+    assert_eq!(cached(&mut fixture), 0, "wiped");
+    assert!(fixture.driver.is_suspended());
+    let hidden = fixture.submitted();
+    assert_eq!(
+        fixture.driver.set_background(true, now),
+        NextWake::Unchanged
+    );
+    assert_eq!(fixture.driver.input(true, now), NextWake::Unchanged);
+    fixture.driver.tick(now);
+    assert_eq!(fixture.submitted(), hidden, "no frame while there");
+
+    assert_eq!(fixture.driver.set_background(false, now), NextWake::Vsync);
+    assert_eq!(seen.borrow().last(), Some(&Lifecycle::Active));
+    fixture.driver.tick(now + FRAME_NS);
+    assert!(fixture.submitted() > hidden);
+    assert!(cached(&mut fixture) > 0, "laid out again");
+}
+
+#[test]
+fn a_masked_frame_is_drawn_again_and_wiped() {
+    let seen = Rc::default();
+    let mut fixture = fixture_of(lifecycle_app(&seen));
+    let before = fixture.submitted();
+    fixture.driver.show_masked_frame();
+    assert_eq!(fixture.submitted(), before, "nothing in the foreground");
+    fixture.driver.set_background(true, FRAME_NS * 300);
+    seen.borrow_mut().clear();
+    let hidden = fixture.submitted();
+    fixture.driver.show_masked_frame();
+    assert_eq!(fixture.submitted(), hidden + 1);
+    let painter = fixture.driver.core.app.text_painter_mut();
+    assert_eq!(painter.cached_paragraphs(), 0, "wiped again");
+    assert!(seen.borrow().is_empty(), "the app hears nothing of it");
+    assert_eq!(
+        fixture.driver.input(true, FRAME_NS * 301),
+        NextWake::Unchanged
+    );
+}
+
+/// An app that keeps its text draws no frame when nothing changed, so a frame the window never
+/// showed has to be asked for again: at the next tick, and at the return.
+#[test]
+fn a_kept_texts_unseen_frame_is_drawn_again() {
+    let (_, log) = recording_log();
+    let log: Log = Arc::new(log);
+    let config = lifecycle_app(&Rc::default()).keep_text_in_background();
+    let core = start_core(fonts(), &log, config).expect("the app builds");
+    let (mut fake, probe) = FakeBackend::new();
+    // The window takes no frame.
+    fake.unpresented = u32::MAX;
+    let window = TestWindow {
+        id: 1,
+        backend_dropped: Arc::clone(&probe.was_dropped),
+        queue: core.plugin_native(),
+        log: Arc::clone(&log),
+    };
+    let mut driver = Driver::new(core, FlingCurve::Host, FIELD_KEYS, TestInput, log);
+    let mut next = driver
+        .configure(sized(0, 0), 0, &mut Some(window), move |_, _, _| {
+            Ok::<_, RenderError>(Box::new(fake) as Box<dyn RenderBackend>)
+        })
+        .expect("the fake backend starts");
+    for _ in 0..100 {
+        if next == NextWake::Vsync {
+            next = driver.tick(0);
+        }
+    }
+    assert!(driver.is_at_rest());
+    driver.set_background(true, FRAME_NS);
+    let hidden = driver.core.submitted_frames();
+    driver.show_masked_frame();
+    assert_eq!(driver.core.submitted_frames(), hidden + 1);
+    assert_eq!(driver.set_background(false, FRAME_NS * 2), NextWake::Vsync);
+    driver.tick(FRAME_NS * 3);
+    assert_eq!(
+        driver.core.submitted_frames(),
+        hidden + 2,
+        "whole at the return"
+    );
 }

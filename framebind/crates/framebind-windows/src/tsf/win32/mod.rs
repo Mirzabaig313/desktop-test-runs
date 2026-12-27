@@ -239,6 +239,12 @@ impl TextServices {
 }
 
 impl TextServicesPort for TextServices {
+    fn leave_field(&self) {
+        if !self.ended.get() {
+            self.pop_context();
+        }
+    }
+
     fn set_focus(&self, focus: TsfFocus, fresh: bool) -> bool {
         if self.ended.get() {
             return false;

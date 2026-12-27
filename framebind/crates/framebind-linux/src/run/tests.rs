@@ -160,7 +160,14 @@ fn log_lines_reach_stderr_with_kinds_only() {
         .expect("the test binary runs again");
     assert!(output.status.success(), "{output:?}");
     let stderr = String::from_utf8(output.stderr).expect("the lines are UTF-8");
-    assert_eq!(stderr, "render_error=AppNotDeclared\n");
+    // Before it comes the page lock's line, with the limit of the machine.
+    let after_the_lock = stderr
+        .lines()
+        .filter(|line| !line.starts_with("memlock_kib="));
+    assert_eq!(
+        after_the_lock.collect::<Vec<_>>(),
+        ["render_error=AppNotDeclared"]
+    );
     for line in stderr.lines() {
         let kinds_only = line.split(' ').all(|pair| {
             pair.split_once('=').is_some_and(|(key, value)| {

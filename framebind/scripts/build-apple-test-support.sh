@@ -4,7 +4,7 @@
 # itself. (SC2034: the names it sets are read by those three.)
 # Tests build-apple.sh's argument handling and its decisions on stub tools and recorded output,
 # with no Xcode, Cargo or window. The script and the header it reads are copied into a temporary
-# tree laid out as framebind/ is. One stub, linked under the names cargo, xcrun, nm, strings, otool,
+# tree laid out as the repository is. One stub, linked under the names cargo, xcrun, nm, strings, otool,
 # codesign, plutil, zip and ditto, logs each call (tool, DEVELOPER_DIR, CARGO_INCREMENTAL,
 # IPHONEOS_DEPLOYMENT_TARGET, arguments) in order, and MACOSX_DEPLOYMENT_TARGET and SDKROOT in logs
 # of their own. The stub xcrun answers `--sdk`, plays actool
@@ -447,7 +447,7 @@ reset_stubs() {
   unset DEVELOPER_DIR SDKROOT MACOSX_DEPLOYMENT_TARGET OTOOL_FIXTURE_arm64 OTOOL_FIXTURE_x86_64 NM_UNDEFINED_X86_64 NM_ARCHIVE_UNDEFINED_X86_64
 }
 
-# Runs the script from framebind/ with the arguments; sets out, err and status.
+# Runs the script from the repository's root with the arguments; sets out, err and status.
 run() {
   rm -rf "$STUB_LOG"
   if [ -z "${KEEP_TARGET-}" ]; then rm -rf "$fb/target"; fi
@@ -515,7 +515,7 @@ expect_plist_key() {
 
 tools_of() { printf '%s\n' "$calls" | awk -F'|' 'NF { print $1 }' | tr '\n' ' '; }
 
-# Where swiftc finds the shell's files: from framebind/, since it writes a path it is given into some
+# Where swiftc finds the shell's files: from the repository's root, since it writes a path it is given into some
 # code of a debug build.
 shell_files="${shell#"$fb"/}"
 xcode="/Applications/Xcode-beta.app/Contents/Developer"

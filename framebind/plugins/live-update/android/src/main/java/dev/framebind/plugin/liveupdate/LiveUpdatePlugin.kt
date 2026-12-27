@@ -2,6 +2,8 @@ package dev.framebind.plugin.liveupdate
 
 import android.content.ActivityNotFoundException
 import dev.framebind.host.plugin.DecodeException
+import dev.framebind.host.plugin.DelayedReply
+import dev.framebind.host.plugin.NoRoomException
 import dev.framebind.host.plugin.Plugin
 import dev.framebind.host.plugin.PluginCall
 import dev.framebind.host.plugin.PluginHost
@@ -16,8 +18,10 @@ import dev.framebind.host.plugin.PluginHost
  * ([runsOnMain] is false and [concurrency] is 1), because posting a notification is a binder call.
  * `onAttach`, `onDetach` and the permission and settings results run on the main thread. A show's
  * answer is sent [LiveContentModel.MIN_UPDATE_INTERVAL_MS] after its post, from `plugin-control`:
- * Rust sends the next show only when the answer arrives, so the system's limit of 5 updates a
- * second for the app holds without a timer on either side.
+ * Rust sends the next show only when the answer arrives. Android's limit of 5 updates a second is
+ * the app's, for everything it posts, so each post also goes through the app's one
+ * [dev.framebind.host.plugin.PostGate]: it can wait there, up to 1.5 s, on the thread
+ * `framebind-notification-post`, and holds up no other call.
  *
  * Privacy: every text is shown outside the app (the shade, the chip, the lock screen, an island)
  * and read by apps with notification access, so the plugin never logs one and keeps none in a
@@ -50,23 +54,58 @@ class LiveUpdatePlugin internal constructor(
     /**
      * The ids of the live updates in play, each with whether Android was given a notification of
      * it. At most [LiveContentModel.MAX_LIVE_UPDATES]; ids only, never a text. Guarded by [lock].
+     * One that ends stays here until its `cancel` returned, so that a `cancel` that throws or
+     * hangs leaves it for the next `end_all` and for [onDetach].
      */
     private val known = HashMap<Long, Boolean>()
 
-    /** Main thread. Removes any notification a former process left. */
+    /** Those of [known] whose end came and did not hold at once. Guarded by [lock]. */
+    private val ended = HashSet<Long>()
+
+    /** Main thread. Removes any notification a former process or an ended activity left. */
     override fun onAttach(host: PluginHost) {
         detached = false
         val platform = makePlatform(host)
         session = Session(host, platform)
-        platform.notifications.cancelAll()
+        // This activity's live updates are numbered from the start again.
+        synchronized(lock) {
+            known.clear()
+            ended.clear()
+        }
+        platform.removals.removeLeftovers()
     }
 
-    /** Main thread. Cancels every live update this plugin posted: no Rust is left to update it. */
+    /**
+     * Main thread. Cancels every live update this plugin posted: no Rust is left to update it. An
+     * end that waited in the bridge's queue and never ran is made by this too. It waits for no
+     * call: one that still hangs in a `cancel` has forgotten none of its ids.
+     */
     override fun onDetach() {
         detached = true
-        val ids = synchronized(lock) { known.keys.toList().also { known.clear() } }
-        val notifications = session?.platform?.notifications ?: return
-        for (id in ids) notifications.cancel(id.toInt())
+        val removals = session?.platform?.removals ?: return
+        removals.removeAtDetach(knownIds().map { it.toInt() }, this)
+    }
+
+    private fun knownIds(): List<Long> = synchronized(lock) { known.keys.toList() }
+
+    /**
+     * `plugin-bg`, with no lock held. Takes [ids] off the screen, and forgets each once its
+     * `cancel` returned. The first failure is thrown at the end.
+     */
+    private fun removeAndForget(removals: LiveRemovals, ids: List<Long>) {
+        synchronized(lock) { ended += ids }
+        try {
+            removals.remove(ids.map { it.toInt() }, this)
+        } finally {
+            val gone = ids.filterNot { removals.owes(it.toInt()) }
+            synchronized(lock) { forget(gone) }
+        }
+    }
+
+    /** Under [lock]. */
+    private fun forget(ids: List<Long>) {
+        known.keys.removeAll(ids.toSet())
+        ended.removeAll(ids.toSet())
     }
 
     /**
@@ -178,16 +217,33 @@ class LiveUpdatePlugin internal constructor(
     }
 
     /**
-     * `plugin-bg`. Posts now and answers [LiveContentModel.MIN_UPDATE_INTERVAL_MS] later. The one
-     * read of what Android holds serves the admission and the outcome.
+     * `plugin-bg`. Posts now, or when the app's gate lets it through; this returns before a post
+     * that waits, so an end that comes next overtakes it. The answer is sent
+     * [LiveContentModel.MIN_UPDATE_INTERVAL_MS] after the post.
      */
     private fun show(call: PluginCall, current: Session) {
         val request = decoding(call, LiveContentModel::readShow)
-        val notifications = current.platform.notifications
-        notifications.ensureChannel(null)
-        val held = notifications.active()
-        if (!admit(request.id, held)) return call.badMessage()
-        replyAfterInterval(call, current.host, post(request, current.platform, held))
+        val platform = current.platform
+        platform.notifications.ensureChannel(null)
+        if (!admit(request.id, platform)) return call.badMessage()
+        var reply: ByteArray? = null
+        platform.removals.post(request.id.toInt(), this, { detached }, { waitedMs ->
+            val (outcome, isPromoted) = post(request, platform, waitedMs)
+            reply = LiveWire.showReply(outcome, promotion(platform, isPromoted))
+            outcome == LiveWire.OUTCOME_SHOWN
+        }) { failure ->
+            if (failure != null) {
+                call.error(ERROR_FAILED, failure.javaClass.simpleName)
+            } else {
+                // With none an end came before the post, and Rust has closed the live update.
+                val said = reply ?: LiveWire.showReply(
+                    LiveWire.OUTCOME_REMOVED, promotion(platform, false),
+                )
+                DelayedReply.replyAfterInterval(
+                    call, current.host, LiveContentModel.MIN_UPDATE_INTERVAL_MS, said,
+                )
+            }
+        }
     }
 
     /**
@@ -196,16 +252,32 @@ class LiveUpdatePlugin internal constructor(
      * update, so a show of an id the plugin never saw is a start.
      *
      * Rust gives up on an `end` after `MAX_BUSY_RETRIES`, and then the id would stay here for
-     * good. When the set is full, the ids that were posted and that [held] no longer lists (the
+     * good. When the set is full, the ids that were posted and that Android no longer lists (the
      * notification timed out, or the user dismissed it) are dropped before the new id is
-     * counted. An id with no posted notification is kept: [held] says nothing about it.
+     * counted. An id with no posted notification is kept: the list says nothing about it.
      */
-    private fun admit(id: Long, held: List<ActiveLive>): Boolean = synchronized(lock) {
+    private fun admit(id: Long, platform: LivePlatform): Boolean {
+        val isFull = synchronized(lock) {
+            id !in known && known.size >= LiveContentModel.MAX_LIVE_UPDATES
+        }
+        val held = if (isFull) platform.notifications.active() else emptyList()
+        return admit(id, held, platform.removals)
+    }
+
+    private fun admit(
+        id: Long,
+        held: List<ActiveLive>,
+        removals: LiveRemovals,
+    ): Boolean = synchronized(lock) {
         when {
             detached -> false
-            id in known -> true
+            id in known -> {
+                // Shown after an end that failed: in play again, so [dropGone] has to keep it.
+                ended.remove(id)
+                true
+            }
             else -> {
-                if (known.size >= LiveContentModel.MAX_LIVE_UPDATES) dropGone(held)
+                if (known.size >= LiveContentModel.MAX_LIVE_UPDATES) dropGone(held, removals)
                 if (known.size >= LiveContentModel.MAX_LIVE_UPDATES) {
                     false
                 } else {
@@ -216,38 +288,46 @@ class LiveUpdatePlugin internal constructor(
         }
     }
 
-    /** Under [lock]: forgets the posted ids that Android no longer holds. */
-    private fun dropGone(held: List<ActiveLive>) {
+    /**
+     * Under [lock]: forgets the posted ids that Android no longer holds, and the ended ones whose
+     * removal the retry has made.
+     */
+    private fun dropGone(held: List<ActiveLive>, removals: LiveRemovals) {
         val heldIds = held.mapTo(HashSet()) { it.id }
-        known.entries.removeAll { (id, posted) -> posted && id.toInt() !in heldIds }
+        val gone = known.filter { (id, posted) ->
+            (posted && id.toInt() !in heldIds) || (id in ended && !removals.owes(id.toInt()))
+        }
+        forget(gone.keys.toList())
     }
 
     /**
-     * `plugin-bg`. Decides the outcome from [held], what Android holds, posts, and returns the
-     * answer's bytes. A notification of an id posted before that is gone is not posted again:
-     * the user dismissed it or its timeout passed.
+     * In the turn of the id, [waitedMs] after the show came. Decides the outcome from what Android
+     * holds now, and posts; returns it with whether the copy before was promoted. A notification of
+     * an id posted before that is gone is not posted again: the user dismissed it or its timeout
+     * passed.
+     * @throws NoRoomException when Android has no room for a new one.
      */
     private fun post(
         request: ShowRequest,
         platform: LivePlatform,
-        held: List<ActiveLive>,
-    ): ByteArray {
+        waitedMs: Long,
+    ): Pair<Int, Boolean> {
         val notifications = platform.notifications
         val id = request.id.toInt()
-        val previous = held.firstOrNull { it.id == id }
+        val previous = notifications.active().firstOrNull { it.id == id }
         val outcome = when {
             wasPosted(request.id) && previous == null -> LiveWire.OUTCOME_REMOVED
             !notifications.areEnabled() -> refused(request.id, LiveWire.OUTCOME_NOTIFICATIONS_OFF)
             notifications.channelIsOff() -> refused(request.id, LiveWire.OUTCOME_CHANNEL_OFF)
             else -> {
-                notifications.post(id, NotificationPlan.of(request.content, platform.platformLevel))
+                if (previous == null && !notifications.hasRoomFor(id)) throw NoRoomException()
+                val level = platform.platformLevel
+                notifications.post(id, NotificationPlan.of(request.content, level, waitedMs))
                 markPosted(request.id)
-                // A detach that ran during the post has cancelled before this notification landed.
-                if (detached) notifications.cancel(id)
                 LiveWire.OUTCOME_SHOWN
             }
         }
-        return LiveWire.showReply(outcome, promotion(platform, previous?.promoted == true))
+        return outcome to (previous?.promoted == true)
     }
 
     private fun wasPosted(id: Long): Boolean = synchronized(lock) { known[id] == true }
@@ -274,36 +354,18 @@ class LiveUpdatePlugin internal constructor(
         else -> LiveWire.PROMOTION_REQUESTED
     }
 
-    /**
-     * `plugin-bg`. Sends [reply] after the update interval, from `plugin-control`, in a block
-     * that only replies. It replies at once when `schedule` throws (it does so only with 1,024
-     * blocks of this plugin waiting, which at most [LiveContentModel.MAX_LIVE_UPDATES] cannot
-     * reach); after the activity is destroyed `schedule` returns a cancelled future and the
-     * answer is moot.
-     */
-    private fun replyAfterInterval(call: PluginCall, host: PluginHost, reply: ByteArray) {
-        var scheduled = false
-        try {
-            host.schedule(LiveContentModel.MIN_UPDATE_INTERVAL_MS) { call.reply(reply) }
-            scheduled = true
-        } finally {
-            if (!scheduled) call.reply(reply)
-        }
-    }
-
     /** `plugin-bg`. The end of an id the plugin does not know succeeds with an empty reply. */
     private fun end(call: PluginCall, platform: LivePlatform) {
         val id = decoding(call, LiveContentModel::readEnd)
-        val wasKnown = synchronized(lock) { known.remove(id) != null }
-        if (wasKnown) platform.notifications.cancel(id.toInt())
+        val isKnown = synchronized(lock) { id in known }
+        if (isKnown) removeAndForget(platform.removals, listOf(id))
         call.reply()
     }
 
     /** `plugin-bg`. Cancels every live update in play. */
     private fun endAll(call: PluginCall, platform: LivePlatform) {
         decoding(call, LiveContentModel::readEmpty)
-        val ids = synchronized(lock) { known.keys.toList().also { known.clear() } }
-        for (id in ids) platform.notifications.cancel(id.toInt())
+        removeAndForget(platform.removals, knownIds())
         call.reply()
     }
 

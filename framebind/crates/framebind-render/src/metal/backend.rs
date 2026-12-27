@@ -2,6 +2,7 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 use objc2::Message;
 use objc2::rc::{Retained, autoreleasepool};
@@ -15,7 +16,8 @@ use super::pipelines::Pipelines;
 use super::render_core::RenderCore;
 use super::{MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED, Renderer};
 use crate::backend::{
-    Backend, FramePacket, FrameStats, Purge, RenderBackend, RenderError, TextureUpload, Warning,
+    Backend, BackendDeadline, FramePacket, FrameStats, Purge, RenderBackend, RenderError,
+    TextureUpload, Warning,
 };
 use crate::frame::RING_BYTES;
 use crate::geometry::Size;
@@ -308,8 +310,14 @@ impl RenderBackend for MetalBackend {
         self.with_failed_pictures(result)
     }
 
+    /// The frames committed with their present encoded, whether or not the GPU has run them or the
+    /// screen has shown them.
     fn presented_frames(&self) -> u64 {
         self.renderer.committed_frames()
+    }
+
+    fn deadline(&self) -> Option<Arc<BackendDeadline>> {
+        Some(Arc::clone(&self.renderer.core.gpu.deadline))
     }
 
     /// The backend's part of a [`FrameReport`], or `None` when the config did not ask for one

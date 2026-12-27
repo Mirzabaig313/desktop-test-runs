@@ -9,7 +9,8 @@ import FramebindHostFFI
 ///
 /// It holds no text and no state of the field: every query reads Rust
 /// (`framebind_host_editor_info`, `framebind_host_ime_text`, `framebind_host_ime_rect`,
-/// `framebind_host_ime_offset_at`) and every edit goes to Rust (`framebind_host_ime_edit`). Offsets
+/// `framebind_host_ime_offset_at`) and every edit goes to Rust (`framebind_host_ime_edit`,
+/// and `framebind_host_ime_replace` for a text). Offsets
 /// are UTF-16 units, as `NSRange`'s are. The `[UInt16]` this file makes for an edit is zeroed with
 /// `memset_s` right after the call; the `String`, `NSString` and `NSAttributedString` AppKit hands in,
 /// and the input method's own copy of what is typed, are out of reach. A secret
@@ -37,7 +38,14 @@ extension HostView: NSTextInputClient {
             paste(nil)
             return true
         }
+        // One key can bring several calls (a committed syllable, then the next one's marked text).
+        // When the first makes the app move the focus, the rest is dropped, by the input method too.
+        keyLeftItsField = false
+        isInterpretingKey = true
         interpretKeyEvents([event])
+        isInterpretingKey = false
+        if keyLeftItsField { discardInputMethodText() }
+        keyLeftItsField = false
         return true
     }
 
@@ -69,40 +77,28 @@ extension HostView: NSTextInputClient {
         afterCall?(wanted)
     }
 
-    /// One edit with `text`, its array zeroed once the call returns. True when a frame is wanted.
-    private func sendText(op: Int32, _ text: String) -> Bool {
+    /// One text, its array zeroed once the call returns, in place of `replacement` when AppKit gave
+    /// one (an accent chosen from the press-and-hold menu replaces the letter before the caret), else
+    /// of the composition or the selection; then `selecting` inside a marked text. One call into
+    /// Rust, which stops when the app moves the focus in the middle. True when a frame is wanted.
+    private func sendText(op: Int32, _ text: String, replacing replacement: NSRange, selecting: NSRange? = nil)
+        -> Bool
+    {
         var units = Array(text.utf16)
-        let wanted = session?.imeEdit(op: op, units: units, a: 1) ?? false
+        let range = Self.ends(Self.checked(replacement))
+        let part = Self.ends(selecting)
+        let wanted =
+            session?.imeReplace(
+                op: op, units: units, start: range.start, end: range.end, selectStart: part.start,
+                selectEnd: part.end) ?? false
         units.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
         return wanted
     }
 
-    private func setSelection(_ range: NSRange) -> Bool {
-        session?.imeEdit(
-            op: Int32(FRAMEBIND_EDIT_SET_SELECTION), units: [], a: Int64(range.location),
-            b: Int64(range.location + range.length)) ?? false
-    }
-
-    /// Runs `body` inside a batch that first selects `replacement`, when AppKit gave one (an accent
-    /// chosen from the press-and-hold menu replaces the letter before the caret). A commit or a
-    /// compose replaces the composition when there is one, so a replacement that is the composing
-    /// range needs no selection, and any other first ends the composition, keeping its text. True
-    /// when a frame is wanted.
-    private func replacing(_ replacement: NSRange, _ body: () -> Bool) -> Bool {
-        guard let replacement = Self.checked(replacement) else { return body() }
-        let composing = session?.editorInfo()?.composing
-        if let composing, composing.start == replacement.location,
-            composing.end == replacement.location + replacement.length
-        {
-            return body()
-        }
-        let began = session?.imeEdit(op: Int32(FRAMEBIND_EDIT_BEGIN_BATCH), units: []) ?? false
-        let finished =
-            composing != nil && (session?.imeEdit(op: Int32(FRAMEBIND_EDIT_FINISH_COMPOSING), units: []) ?? false)
-        let selected = setSelection(replacement)
-        let edited = body()
-        let ended = session?.imeEdit(op: Int32(FRAMEBIND_EDIT_END_BATCH), units: []) ?? false
-        return began || finished || selected || edited || ended
+    /// The two ends of a checked range, -1 and -1 for none.
+    private static func ends(_ range: NSRange?) -> (start: Int, end: Int) {
+        guard let range else { return (-1, -1) }
+        return (range.location, range.location + range.length)
     }
 
     /// A range AppKit gave, nil for `NSNotFound` and for one whose end does not fit.
@@ -124,29 +120,27 @@ extension HostView: NSTextInputClient {
     func insertText(_ string: Any, replacementRange: NSRange) {
         systemCall {
             inputMethodComposing = false
-            guard let text = Self.plainText(string), let info = session?.editorInfo() else { return }
+            guard !keyLeftItsField, let text = Self.plainText(string), let info = session?.editorInfo() else { return }
             if text == "\n", !info.has(Int32(FRAMEBIND_EDITOR_MULTILINE)) {
                 send(op: Int32(FRAMEBIND_EDIT_ACTION), a: Int64(info.returnKey))
                 return
             }
-            let wanted = replacing(replacementRange) { sendText(op: Int32(FRAMEBIND_EDIT_COMMIT), text) }
+            let wanted = sendText(op: Int32(FRAMEBIND_EDIT_COMMIT), text, replacing: replacementRange)
             afterCall?(wanted)
         }
     }
 
     /// The marked text becomes the composing text with the caret after it. A selection inside the
-    /// marked text (an input method's cursor in the middle of its candidate) is a second edit.
+    /// marked text (an input method's cursor in the middle of its candidate) goes with it.
     func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         systemCall {
             let text = Self.plainText(string) ?? ""
             let marked = text.utf16.count
             inputMethodComposing = marked > 0
-            var wanted = replacing(replacementRange) { sendText(op: Int32(FRAMEBIND_EDIT_COMPOSE), text) }
-            if let composing = session?.editorInfo()?.composing, Self.isInside(selectedRange, of: marked) {
-                wanted =
-                    setSelection(NSRange(location: composing.start + selectedRange.location, length: selectedRange.length))
-                    || wanted
-            }
+            guard !keyLeftItsField else { return }
+            let part = Self.isInside(selectedRange, of: marked) ? selectedRange : nil
+            let wanted = sendText(
+                op: Int32(FRAMEBIND_EDIT_COMPOSE), text, replacing: replacementRange, selecting: part)
             afterCall?(wanted)
         }
     }
@@ -173,6 +167,7 @@ extension HostView: NSTextInputClient {
             insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0))
         case #selector(NSResponder.deleteBackward(_:)):
             systemCall {
+                guard !keyLeftItsField else { return }
                 let sample = KeySample(
                     key: Int32(FRAMEBIND_KEY_BACKSPACE), character: 0, modifiers: 0, isRepeat: false, soft: true)
                 afterCall?(session?.key(sample).frame ?? false)

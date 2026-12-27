@@ -4,7 +4,7 @@
 # `--exclude` and `--no-deps` keep the vendored adapter (a fork of upstream code) out
 # of the check; without `--no-deps` clippy lints it as a path dependency anyway.
 #
-# These settings are not in the root of `framebind/` on purpose: `clippy::excessive_nesting` is
+# These settings are not in the repository's root on purpose: `clippy::excessive_nesting` is
 # on by default and only a threshold of 0 holds it off, so a threshold set in the config every
 # clippy run reads would switch the lint on for steps 2 and 4 (test code, the vendored copy).
 # `clippy::too_many_lines` and `clippy::cognitive_complexity` are off by default.

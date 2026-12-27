@@ -1,8 +1,6 @@
 //! `doctor --fix` and the Apple rows: it adds the Apple Rust targets through its existing kind
 //! and consent, and nothing else; every other Apple row keeps its printed step.
 
-use std::path::PathBuf;
-
 use super::{Machine, TARGET_LIST};
 use crate::arguments::DoctorOptions;
 use crate::doctor::{Check, doctor};
@@ -261,7 +259,7 @@ fn the_fix_output_holds_no_identity_name_or_hash() {
 }
 
 #[test]
-fn the_apple_fix_runs_in_the_rust_folder_without_input() {
+fn the_apple_fix_runs_in_rustups_folder_without_input() {
     let mut machine = Machine::healthy(Os::MacOs);
     lack_apple_targets(&mut machine, &[]);
     machine.fake.input("y");
@@ -269,5 +267,5 @@ fn the_apple_fix_runs_in_the_rust_folder_without_input() {
     let ran = streamed(&machine.fake);
     assert_eq!(ran.len(), 1);
     assert!(!ran[0].reads_input());
-    assert_eq!(ran[0].folder(), PathBuf::from("/work"));
+    assert_eq!(ran[0].folder(), machine.cargo_bin);
 }

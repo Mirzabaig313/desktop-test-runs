@@ -25,8 +25,9 @@
 //! - on Android, Linux and the native Mac, a file on the device of `/proc` or of `/sys` (their
 //!   device ids read once by [`HostFiles::new`]), asked of the open descriptor, so a symbolic link
 //!   into either folder is refused with no gap between the check and the open. A folder mounted
-//!   below them with a device of its own (`/sys/kernel/debug`, a cgroup tree) is not caught by
-//!   this; its files meet the size checks. An iPhone and Mac Catalyst have neither folder;
+//!   below them with a device of its own (`/sys/kernel/debug`, a cgroup tree, parts of `/proc` in
+//!   a container) is caught by the path the kernel keeps for the descriptor (Android and Linux).
+//!   An iPhone and Mac Catalyst have neither folder;
 //! - then what both halves refuse, below.
 //!
 //! # On Windows (`windows`)

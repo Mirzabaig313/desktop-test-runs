@@ -66,8 +66,12 @@ pub(crate) struct SecretRects {
     len: usize,
     /// One more was painted than the list holds.
     full: bool,
-    /// [`WARN_GLASS_SECRETS`] was given. The one value kept from paint to paint.
+    /// [`WARN_GLASS_SECRETS`] was given. Kept from paint to paint, as `on_screen` is.
     warned: bool,
+    /// The last whole paint noted a secret. Its frame may still be lost ([`SecretRects::handed_over`]).
+    painted: bool,
+    /// See [`SecretRects::on_screen`].
+    on_screen: bool,
 }
 
 impl SecretRects {
@@ -75,12 +79,33 @@ impl SecretRects {
     pub(crate) fn begin(&mut self) {
         *self = SecretRects {
             warned: self.warned,
+            painted: self.painted,
+            on_screen: self.on_screen,
             ..SecretRects::default()
         };
     }
 
+    /// The paint is over. What it found is kept apart from the boxes, which a wipe in the app's code
+    /// after the paint empties.
+    pub(crate) fn end(&mut self) {
+        self.painted = self.len > 0;
+    }
+
+    /// The frame of the last paint is handed over: only now does a page without a secret count as one. A
+    /// frame that a panic took, in its paint or after it, changes nothing here, as the frame before it
+    /// stays on the screen.
+    pub(crate) fn handed_over(&mut self) {
+        self.on_screen = self.painted;
+    }
+
+    /// Whether the last frame handed over showed a secret, or a paint since has noted one.
+    pub(crate) fn on_screen(&self) -> bool {
+        self.on_screen
+    }
+
     /// Notes a secret drawn in `r` (physical px). A box inside one noted before takes no room.
     pub(crate) fn note(&mut self, r: Rect) {
+        self.on_screen = true;
         let edges = PixelEdges::around(r);
         if self.rects[..self.len].iter().any(|kept| kept.holds(edges)) {
             return;
@@ -118,14 +143,15 @@ thread_local! {
 }
 
 impl BuildCx<'_> {
-    /// Marks `e` as a secret for glass, for good: a glass surface ([`Visual::glass`]) painted
+    /// Marks `e` as a secret, for good: a glass surface ([`Visual::glass`]) painted
     /// after it that could show it draws its solid fallback. `e`'s box counts, and so does
     /// everything its descendants draw, inside the box or past it.
     ///
     /// For what the framework cannot tell is a secret: a code drawn on a canvas as shapes, a
     /// picture of a document, an icon that stands for a value, a plain text that shows a copy of a
     /// secret. A secret field and text in a [`TextStyle::sensitive`](crate::TextStyle) style
-    /// need no mark. The mark does nothing else: it wipes nothing and hides nothing from
+    /// need no mark. On an iPhone whose app turned the privacy cover off, the mark also keeps `e` out of
+    /// the picture iOS keeps of the app. It does nothing else: it wipes nothing and hides nothing from
     /// accessibility services. A removed `e` is ignored.
     ///
     /// [`Visual::glass`]: crate::Visual::glass

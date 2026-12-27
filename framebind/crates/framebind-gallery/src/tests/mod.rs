@@ -899,7 +899,7 @@ fn drawing_page_draws_its_chart_and_shapes() {
     assert!(inst.glyphs.len() > 40, "{} glyphs", inst.glyphs.len());
 }
 
-/// Maintainer's phone (P2 Task 6, fix round 3): the chart's last dot sat on the plot's right
+/// Seen on a phone: the chart's last dot sat on the plot's right
 /// edge, cut in half by the canvas clip. Every dot (a zero-length line in the primary colour)
 /// lies whole inside its clip, for each of six data sets. (No data set reaches 0 or 1; the
 /// next test checks the plot's insets for those.)
@@ -935,7 +935,7 @@ fn drawing_page_draws_every_chart_dot_whole() {
     }
 }
 
-/// Fix round 4: a dot at any edge of the plot (a value of 1.0 at its top, 0.0 at its bottom,
+/// A dot at any edge of the plot (a value of 1.0 at its top, 0.0 at its bottom,
 /// the last point at its right) lies whole inside the canvas, at small and large label sizes
 /// (font scales 0.5 to 3) and on narrow and wide canvases.
 #[test]
@@ -1097,7 +1097,7 @@ fn the_drag_cards_release_is_capped_at_the_hosts_fling_speed() {
     );
 }
 
-/// Maintainer's phone (2026-11-11): the Back button sat 8 dp from the edge while the cards
+/// Seen on a phone (2026-11-11): the Back button sat 8 dp from the edge while the cards
 /// below it sit 16 dp in. The bar's Back is an icon button: its box starts where the cards do,
 /// and its arrow sits further in.
 #[test]

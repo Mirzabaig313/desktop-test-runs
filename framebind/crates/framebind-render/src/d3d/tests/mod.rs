@@ -66,10 +66,13 @@ pub(super) fn refuse_picture_creates(refuse: bool) {
     REFUSE_CREATES.with(|told| told.set(refuse));
 }
 
-#[cfg(not(target_os = "ios"))]
+/// A build for the iPhone has no Vulkan backend to compare with, so the number itself stands there.
 #[test]
 fn the_d3d_timeout_equals_the_vulkan_timeout() {
+    #[cfg(not(target_os = "ios"))]
     let vulkan_ms = crate::vulkan::WAIT_TIMEOUT_NS / 1_000_000;
+    #[cfg(target_os = "ios")]
+    let vulkan_ms = 1_000;
     assert_eq!(u64::from(LATENCY_WAIT_MS), vulkan_ms);
 }
 

@@ -374,9 +374,14 @@ fn swiftc_step(
         "App",
         "-parse-as-library",
         "-warnings-as-errors",
+        "-enable-upcoming-feature",
+        "ConciseMagicFile",
     ];
+    let map = format!("{APP}=/src");
+    let target_folder = app("target/");
     if release {
-        args.push("-O");
+        args.extend(["-O", "-file-prefix-map", &map]);
+        args.extend(["-Xlinker", "-oso_prefix", "-Xlinker", &target_folder]);
     }
     args.extend(files.iter().map(String::as_str));
     args.push(archive);
@@ -394,9 +399,7 @@ fn ios_files() -> Vec<String> {
         "apple/App/iOS/AppDelegate.swift".to_owned(),
         "apple/App/iOS/SceneDelegate.swift".to_owned(),
     ]
-    .iter()
-    .map(|file| app(file))
-    .collect()
+    .into()
 }
 
 fn mac_files() -> Vec<String> {
@@ -407,9 +410,7 @@ fn mac_files() -> Vec<String> {
         format!("{shell}/macOS/D.swift"),
         "apple/App/macOS/AppDelegate.swift".to_owned(),
     ]
-    .iter()
-    .map(|file| app(file))
-    .collect()
+    .into()
 }
 
 /// The `ios` route, debug or release, ad hoc.

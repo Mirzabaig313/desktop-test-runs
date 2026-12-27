@@ -1,6 +1,6 @@
 //! The live update card of the Plugins page: the Live Updates plugin
-//! (`framebind-plugin-live-update`, channel `framebind.live_update`) driven from buttons, so the
-//! maintainer can try one on the phone.
+//! (`framebind-plugin-live-update`, channel `framebind.live_update`) driven from buttons, so that
+//! a person can try one on a phone.
 //!
 //! The text of every live update here is a fixed string of this file (a number only in the chip),
 //! so nothing a user typed leaves the app. Android's lock screen shows nothing unless the lock

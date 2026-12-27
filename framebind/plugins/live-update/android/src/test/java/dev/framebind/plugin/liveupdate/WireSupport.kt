@@ -1,5 +1,6 @@
 package dev.framebind.plugin.liveupdate
 
+import dev.framebind.host.plugin.LockScreen
 import dev.framebind.host.plugin.MessageWriter
 
 /**

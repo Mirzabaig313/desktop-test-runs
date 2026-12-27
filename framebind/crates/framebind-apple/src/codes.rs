@@ -357,3 +357,17 @@ pub const CURSOR_NOT_ALLOWED: i32 = 5;
 /// Android's `MAX_QUERY_UNITS` (`framebind-android`'s `ime` module), which clamps a keyboard's
 /// query the same way; `framebind_host.h` names it `FRAMEBIND_MAX_IME_QUERY_UNITS`.
 pub const MAX_IME_QUERY_UNITS: usize = 32 * 1024;
+
+/// `framebind_host_cover`'s event: the scene is no longer active.
+pub const COVER_EVENT_INACTIVE: i32 = 0;
+/// The scene entered the background; `framebind_host_enter_background` follows.
+pub const COVER_EVENT_BACKGROUND: i32 = 1;
+/// The scene became active.
+pub const COVER_EVENT_ACTIVE: i32 = 2;
+/// A frame was asked for, whether or not it drew.
+pub const COVER_EVENT_FRAME: i32 = 3;
+
+/// `framebind_host_cover`'s answer, a bit: the privacy cover is up.
+pub const COVER_UP: i32 = 1;
+/// A bit: the renderer stopped or did not start, and the caller attaches the layer again.
+pub const COVER_ATTACH: i32 = 2;

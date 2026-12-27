@@ -159,6 +159,21 @@ final class KeyInputView: UIView, UITextInput {
         afterCall?(wanted)
     }
 
+    /// One text, its array zeroed once the call returns, in place of `start..<end` (the composition or
+    /// the selection with -1 and -1), then a part of a marked text selected. One call into Rust, which
+    /// stops when the app moves the focus in the middle. True when a frame is wanted.
+    private func sendText(
+        op: Int32, _ text: String, start: Int = -1, end: Int = -1, selectStart: Int = -1, selectEnd: Int = -1
+    ) -> Bool {
+        var units = Array(text.utf16)
+        let wanted =
+            session?.imeReplace(
+                op: op, units: units, start: start, end: end, selectStart: selectStart, selectEnd: selectEnd)
+            ?? false
+        units.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+        return wanted
+    }
+
     private func sendRange(start: Int, end: Int) {
         let wanted =
             session?.imeEdit(
@@ -308,10 +323,7 @@ final class KeyInputView: UIView, UITextInput {
                 send(op: Int32(FRAMEBIND_EDIT_ACTION), a: info.returnKey)
                 return
             }
-            var units = Array(text.utf16)
-            let wanted = session?.imeEdit(op: Int32(FRAMEBIND_EDIT_COMMIT), units: units, a: 1) ?? false
-            units.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-            afterCall?(wanted)
+            afterCall?(sendText(op: Int32(FRAMEBIND_EDIT_COMMIT), text))
         }
     }
 
@@ -335,17 +347,13 @@ final class KeyInputView: UIView, UITextInput {
         return session?.imeText(start: range.startOffset, end: range.endOffset)
     }
 
-    /// The range is replaced as one batch: select it, commit the text, close the batch.
+    /// The range is replaced in one call (autocorrection, a suggestion, dictation's corrections).
     func replace(_ range: UITextRange, withText text: String) {
         guard let range = range as? FramebindTextRange else { return }
         systemCall {
-            session?.imeEdit(op: Int32(FRAMEBIND_EDIT_BEGIN_BATCH), units: [])
-            sendRange(start: range.startOffset, end: range.endOffset)
-            var units = Array(text.utf16)
-            let wanted = session?.imeEdit(op: Int32(FRAMEBIND_EDIT_COMMIT), units: units, a: 1) ?? false
-            units.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-            let ended = session?.imeEdit(op: Int32(FRAMEBIND_EDIT_END_BATCH), units: []) ?? false
-            afterCall?(wanted || ended)
+            let wanted = sendText(
+                op: Int32(FRAMEBIND_EDIT_COMMIT), text, start: range.startOffset, end: range.endOffset)
+            afterCall?(wanted)
         }
     }
 
@@ -369,19 +377,15 @@ final class KeyInputView: UIView, UITextInput {
     var markedTextStyle: [NSAttributedString.Key: Any]?
 
     /// The marked text becomes the composing text with the caret after it. A selection inside the
-    /// marked text (an input method's cursor in the middle of its candidate) is a second edit, since
-    /// the cursor of a compose cannot say "inside".
+    /// marked text (an input method's cursor in the middle of its candidate) goes with it.
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
         systemCall {
-            var units = Array((markedText ?? "").utf16)
-            let marked = units.count
-            let wanted = session?.imeEdit(op: Int32(FRAMEBIND_EDIT_COMPOSE), units: units, a: 1) ?? false
-            units.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-            if let composing = session?.editorInfo()?.composing, Self.isInside(selectedRange, of: marked) {
-                sendRange(
-                    start: composing.start + selectedRange.location,
-                    end: composing.start + selectedRange.location + selectedRange.length)
-            }
+            let text = markedText ?? ""
+            let inside = Self.isInside(selectedRange, of: text.utf16.count)
+            let wanted = sendText(
+                op: Int32(FRAMEBIND_EDIT_COMPOSE), text,
+                selectStart: inside ? selectedRange.location : -1,
+                selectEnd: inside ? selectedRange.location + selectedRange.length : -1)
             afterCall?(wanted)
         }
     }
@@ -469,10 +473,10 @@ final class KeyInputView: UIView, UITextInput {
 
     // MARK: UITextInput: geometry
 
-    /// Physical pixels per point: the host view's Metal layer's scale, the one touches and frames
+    /// Physical pixels per point: the scale of the host view's Metal layer, the one touches and frames
     /// use. Nil without a host view, and for a scale that is zero or not finite.
     private var pixelScale: CGFloat? {
-        guard let scale = superview?.layer.contentsScale, scale > 0, scale.isFinite else { return nil }
+        guard let scale = (superview as? HostView)?.pixelsPerPoint, scale > 0, scale.isFinite else { return nil }
         return scale
     }
 

@@ -911,10 +911,7 @@ fn the_plugins_page_shows_device_info_and_errors() {
     click(&mut p, "Device info");
     assert_eq!(line(&mut p, "Device info"), "Pixel · 16 · 1.0");
     click(&mut p, "Fail");
-    assert_eq!(
-        line(&mut p, "Fail"),
-        r#"Plugin { code: 7, message: "demo failure" }"#
-    );
+    assert_eq!(line(&mut p, "Fail"), "Plugin { code: 7, message_len: 12 }");
 
     // A reply that does not decode shows as the error.
     native.answer("framebind.demo", |_, _| Ok(vec![1, 2, 3]));

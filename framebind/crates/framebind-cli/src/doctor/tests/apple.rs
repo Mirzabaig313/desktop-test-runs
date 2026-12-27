@@ -1,7 +1,7 @@
 //! The Apple rows: each `fail` and `warn` row with its fix line, the dependent rows that wait
 //! for Xcode, the identity row's privacy, and the rows' "not applicable on this OS" off a Mac.
-//! The tool outputs the fixtures hold are the forms these tools print, unchecked here: the
-//! controller's read-only run of `framebind doctor` on this Mac is their check.
+//! The tool outputs the fixtures hold are the forms these tools print, unchecked here: a
+//! run of `framebind doctor` on a Mac is their check.
 
 use std::path::Path;
 

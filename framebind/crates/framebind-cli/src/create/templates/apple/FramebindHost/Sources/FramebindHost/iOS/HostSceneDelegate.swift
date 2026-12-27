@@ -41,10 +41,35 @@ import UIKit
 /// questions go to the session, and the after-call step begins with the flush that runs what the
 /// elements queued and posts UIKit's notifications.
 ///
-/// `sceneDidEnterBackground` hides the app and `sceneWillEnterForeground` shows it. On
-/// `sceneDidDisconnect` it stops the driver and ends the host first and releases the view after.
+/// `sceneDidEnterBackground` hides the app and `sceneWillEnterForeground` shows it. An iPhone refuses
+/// GPU work in the background, so there the layer is let go too (`HostSession.enterBackground`) and no
+/// layout attaches one before the return. The return first puts a fresh layer in the place of the old
+/// one, which may hold an old picture (`HostView.replaceMetalView`), then attaches it and draws at once.
+/// A renderer that stopped is replaced while the scene is active, once for each time. A Mac Catalyst
+/// window keeps its layer: it may draw while it is hidden.
+///
+/// On an iPhone the privacy cover (`PrivacyCover.swift`) is over the app whenever the scene is not
+/// active: in the app switcher, under Control Centre and a system alert, and in the background. An app
+/// turns that off with `coversWhenInactive`.
+///
+/// On `sceneDidDisconnect` it stops the driver and ends the host first and releases the view after.
 class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+
+    /// Whether the privacy cover is over the app while its scene is not active: true, so the app
+    /// switcher, and the picture iOS keeps of the app, show the page's colour and nothing of the page.
+    ///
+    /// A subclass that answers false keeps the page in sight while the scene is only inactive, a revealed
+    /// secret included: nothing is hidden in the live card of the app switcher, under Control Centre and
+    /// under a system alert. The picture iOS keeps then shows the page as it was, its texts and pictures
+    /// too. Only when a secret is on the page as the app goes to the background, or was a moment before, is
+    /// the cover up all the same, until the return: a secret field, masked or not, sensitive text, or what the app marked with
+    /// `mark_secret`. It is up as well when the last frame was not completed in time.
+    var coversWhenInactive: Bool { true }
+
+    /// The cover; none on Mac Catalyst and for an iPhone app on a Mac, where a window is not active
+    /// whenever another one is.
+    private var privacyCover: PrivacyCover?
 
     private var session: HostSession?
     private var driver: FrameDriver?
@@ -55,6 +80,19 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// host ends.
     private var accessibilityHook: AccessibilityHook?
     private var layerAttached = false
+    /// Whether a layer was attached before: what the first one starts is not started again.
+    private var hasShown = false
+    /// The last layout's size in physical pixels and scale, for the attach on a return.
+    private var lastLayout: (width: UInt32, height: UInt32, scale: CGFloat)?
+    /// Whether the app is in the background, where no layer is attached. An iPhone's scene starts so:
+    /// UIKit calls `sceneWillEnterForeground` for a new scene too, and not for one it connects in the
+    /// background. A Mac Catalyst window is never away.
+    private var isAway = HostSceneDelegate.startsAway
+    #if targetEnvironment(macCatalyst)
+    private static let startsAway = false
+    #else
+    private static let startsAway = true
+    #endif
     /// The display scale the last `config` call sent, so a later layout sends it again only when
     /// the scale changed (a window moved to a screen of another density).
     private var configuredScale: CGFloat = 0
@@ -83,6 +121,11 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
             view.onTraitChange = { [weak self, weak view] in
                 guard let self, let session = self.session, let view else { return }
                 self.afterCall(session.setDensity(code: Self.densityCode(view.traitCollection)))
+                // Light or dark. Away, iOS turns both on in turn for the switcher's pictures; the next
+                // attach sends the one that holds then.
+                if self.layerAttached {
+                    self.afterCall(self.sendConfig(session, view, scale: self.configuredScale))
+                }
             }
             let settings = DisplaySettings()
             session.setDisplay(flags: DisplaySettings.flags)
@@ -157,6 +200,13 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
             connectAccessibility(session, view)
             hostView = view
             controller.view = view
+            #if !targetEnvironment(macCatalyst)
+            if !ProcessInfo.processInfo.isiOSAppOnMac {
+                privacyCover = PrivacyCover(scene: windowScene) { [weak session] dark in
+                    session?.pageColor(dark: dark) ?? 0
+                }
+            }
+            #endif
         } else {
             controller.view = Self.errorView()
             if HostSession.isCheckRun { session.failCheck() }
@@ -171,16 +221,23 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// text input view has it already: a field that holds the keyboard must not lose it here.
     func sceneDidBecomeActive(_ scene: UIScene) {
         hostView?.takeKeyboardIfFree()
+        if tellCover(Int32(FRAMEBIND_COVER_EVENT_ACTIVE)) { driver?.scheduleFrame(true) }
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
+        _ = tellCover(Int32(FRAMEBIND_COVER_EVENT_INACTIVE))
         hostView?.cancelAllTouches(at: ProcessInfo.processInfo.systemUptime)
         hostView?.releaseHeldKeys()
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
         guard let session, let driver else { return }
+        // Before all else, while the cover is still up: the old layer may hold an old picture, and
+        // `setForeground` tells Rust that it is gone.
+        if isAway, hasShown { hostView?.replaceMetalView() }
+        isAway = false
         session.setForeground(true)
+        if !layerAttached { attachAgain() }
         // The move to the background dropped the tree. With VoiceOver running it is built again
         // now, so an announcement made before UIKit's first question is spoken. With none running
         // nothing is said: a tree UIKit asked for on its own stays on.
@@ -191,7 +248,17 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         guard let session, let driver else { return }
+        #if targetEnvironment(macCatalyst)
         session.setForeground(false)
+        #else
+        // The cover first, and on the screen: the rest can take seconds, and the system takes its
+        // picture of the app once this method has returned.
+        _ = tellCover(Int32(FRAMEBIND_COVER_EVENT_BACKGROUND))
+        hostView?.dismissShareSheet()
+        isAway = true
+        layerAttached = false
+        if !session.enterBackground() { privacyCover?.set(up: true) }
+        #endif
         driver.pause()
     }
 
@@ -205,6 +272,10 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         session?.destroy()
         session = nil
         accessibilityHook = nil
+        layerAttached = false
+        hasShown = false
+        lastLayout = nil
+        isAway = Self.startsAway
         hostView?.onAccessibilityElements = nil
         hostView?.onAccessibilityHitTest = nil
         hostView?.onLayout = nil
@@ -227,6 +298,8 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         hostView = nil
         window?.rootViewController = nil
         window = nil
+        // Last: nothing of the page is left under it.
+        privacyCover = nil
     }
 
     /// Whether the after-call step runs inside a frame (`afterFrame`): the frame ends with its own
@@ -279,7 +352,26 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         frameOwed = false
         defer { inFrame = false }
         afterCall(false)
-        return frameOwed
+        return tellCover(Int32(FRAMEBIND_COVER_EVENT_FRAME)) || frameOwed
+    }
+
+    /// Tells Rust what the scene did, puts the cover up or takes it off as it answers, and attaches the
+    /// layer again when the renderer stopped. True when a layer was attached and a frame is wanted.
+    private func tellCover(_ event: Int32) -> Bool {
+        guard let session else { return false }
+        let answer = session.cover(event: event, always: coversWhenInactive)
+        privacyCover?.set(up: answer.isUp)
+        return answer.attachAgain && attachAgain()
+    }
+
+    /// Attaches the layer at the last layout's size and draws; nothing before the first layout. True when
+    /// a layer is attached.
+    @discardableResult
+    private func attachAgain() -> Bool {
+        guard let last = lastLayout else { return false }
+        layerAttached = false
+        layout(widthPixels: last.width, heightPixels: last.height, scale: last.scale)
+        return layerAttached
     }
 
     private func syncBack() {
@@ -289,34 +381,41 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     private func layout(widthPixels: UInt32, heightPixels: UInt32, scale: CGFloat) {
         guard let session, let hostView, let driver else { return }
+        lastLayout = (width: widthPixels, height: heightPixels, scale: scale)
         if layerAttached {
             // The scale first: the host converts the size and the insets that follow with it.
             if scale != configuredScale { sendConfig(session, hostView, scale: scale) }
             if session.resize(widthPixels: widthPixels, heightPixels: heightPixels) { driver.drawNow() }
             return
         }
-        guard widthPixels > 0, heightPixels > 0 else { return }
+        guard !isAway, widthPixels > 0, heightPixels > 0 else { return }
         sendConfig(session, hostView, scale: scale)
         hostView.pageIsDark = session.pageIsDark
-        layerAttached = session.attach(layer: hostView.layer, widthPixels: widthPixels, heightPixels: heightPixels)
+        layerAttached = session.attach(
+            layer: hostView.metalView.layer, widthPixels: widthPixels, heightPixels: heightPixels)
         if layerAttached {
             hostView.takeKeyboardIfFree()
-            if HostSession.isCheckRun { session.startCheckTimer() }
+            if HostSession.isCheckRun, !hasShown { session.startCheckTimer() }
             #if FRAMEBIND_LAB
                 session.startLabTimer()
             #endif
             driver.drawNow()
-            // VoiceOver running at launch gets the tree with no question and no notification.
-            session.accessibilityAppear(running: AssistiveTechnology.isRunning)
+            // VoiceOver running at launch gets the tree with no question and no notification. A return
+            // tells it in `sceneWillEnterForeground`.
+            if !hasShown { session.accessibilityAppear(running: AssistiveTechnology.isRunning) }
+            hasShown = true
         } else if HostSession.isCheckRun {
             session.failCheck()
         }
     }
 
-    private func sendConfig(_ session: HostSession, _ hostView: HostView, scale: CGFloat) {
+    /// Sends the scale and the theme. True when one changed, and the app then wants a frame.
+    @discardableResult
+    private func sendConfig(_ session: HostSession, _ hostView: HostView, scale: CGFloat) -> Bool {
         let dark = hostView.traitCollection.userInterfaceStyle == .dark
-        session.config(scale: Float(scale), fontScale: 1.0, weightAdjustment: 0, dark: dark)
         configuredScale = scale
+        return session.config(
+            scale: Float(scale), fontScale: 1.0, weightAdjustment: 0, dark: dark)
     }
 
     /// The density for a window's traits: a window of the Mac idiom is used with a pointer, so its

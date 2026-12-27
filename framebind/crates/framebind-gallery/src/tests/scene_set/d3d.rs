@@ -12,7 +12,7 @@ use super::{Shown, scene_jobs, theme_name};
 use crate::scene_set::{Config, SceneId};
 
 /// The largest channel difference Direct3D 11 may show against the CPU reference on any pixel, any
-/// number of pixels at 1 to it: the bound the maintainer set for Metal on the scene set
+/// number of pixels at 1 to it: the bound set for Metal on the scene set
 /// (D-RENDER-24), `MAX_METAL_CHANNEL_DELTA` in `metal.rs`; the two change together.
 const MAX_D3D_CHANNEL_DELTA: u8 = 4;
 

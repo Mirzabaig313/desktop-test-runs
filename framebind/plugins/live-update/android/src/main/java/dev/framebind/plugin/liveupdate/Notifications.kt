@@ -1,15 +1,18 @@
 package dev.framebind.plugin.liveupdate
 
+import dev.framebind.host.plugin.OwnNotifications
+
 /** A notification of the plugin that Android holds: its [id] and whether it is promoted. */
 internal class ActiveLive(val id: Int, val promoted: Boolean)
 
 /**
  * The calls the plugin makes on `NotificationManager`, behind an interface because `android.jar`'s
  * stubs throw on the JVM. The real one is [AndroidNotifications]; the unit tests fake this one.
- * Every method runs on the thread that calls it: `plugin-bg` for a call's work, `main` for
- * [cancelAll] in `onAttach` and [cancel] in `onDetach`. The posted texts leave the app.
+ * Every method runs on the thread that calls it: `plugin-bg` for a call's work, `main` for [held]
+ * in `onAttach` and [canceller] there and in `onDetach`, and the retry's thread for that one. The
+ * posted texts leave the app.
  */
-internal interface Notifications {
+internal interface Notifications : OwnNotifications {
     /** Whether the app's notifications are allowed. */
     fun areEnabled(): Boolean
 
@@ -25,17 +28,11 @@ internal interface Notifications {
     /** Whether the user turned the channel off. */
     fun channelIsOff(): Boolean
 
-    /** The plugin's notifications Android holds now: one call. */
+    /** The plugin's notifications Android holds now, with their promotion: one call. */
     fun active(): List<ActiveLive>
 
     /** Posts the notification [id] from [plan], or replaces it. */
     fun post(id: Int, plan: NotificationPlan)
-
-    /** Removes the notification [id]; nothing happens when there is none. */
-    fun cancel(id: Int)
-
-    /** Removes every notification of the plugin, among them any a former process left. */
-    fun cancelAll()
 }
 
 /** The page of Android's settings where the user allows Live Updates for the app. */
@@ -56,6 +53,7 @@ internal interface MainThread {
 /** What the plugin needs from the phone; [platformLevel] is `Build.VERSION.SDK_INT`. */
 internal class LivePlatform(
     val notifications: Notifications,
+    val removals: LiveRemovals,
     val settings: SettingsPage,
     val mainThread: MainThread,
     val platformLevel: Int,

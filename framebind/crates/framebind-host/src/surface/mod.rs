@@ -11,11 +11,18 @@
 //! backend drawing into a window is always dropped, on the render thread, before that window's
 //! reference is released.
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::time::{Duration, Instant};
+
 use framebind_render::backend::RenderBackend;
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
 
-use crate::host::HostCore;
+use crate::host::{AccessibilitySync, HostCore};
+
+/// How long [`SurfaceSlot::leave_screen`] may take from its start, in milliseconds: the renderer's
+/// waits end by then. Apple gives an app about five seconds for its move to the background.
+pub const MAX_LEAVE_MS: u32 = 3_000;
 
 /// A reference to the native window a surface draws into.
 pub trait SurfaceWindow {
@@ -48,11 +55,20 @@ pub enum Changed {
 /// The window the host's renderer draws into, if any.
 pub struct SurfaceSlot<W> {
     window: Option<W>,
+    /// The app left the screen ([`SurfaceSlot::leave_screen`]) and has not returned.
+    away: bool,
+    /// The app left the screen at least once: the frames into a new surface are checked
+    /// ([`HostCore::check_next_frames`]).
+    has_left: bool,
 }
 
 impl<W> Default for SurfaceSlot<W> {
     fn default() -> Self {
-        SurfaceSlot { window: None }
+        SurfaceSlot {
+            window: None,
+            away: false,
+            has_left: false,
+        }
     }
 }
 
@@ -69,6 +85,59 @@ impl<W: SurfaceWindow> SurfaceSlot<W> {
         self.window = None;
     }
 
+    /// The move to the background on a platform that refuses GPU work there (an iPhone), in this
+    /// order: the masked frame and the purge ([`HostCore::foreground`]), a wait of at most `timeout`
+    /// until both have run, and the surface let go as [`Self::release`] does. The backend is gone
+    /// when this returns, so nothing of the app reaches the GPU until a surface is attached again.
+    ///
+    /// Returns whether the masked frame was committed and the GPU completed it, which is not yet a
+    /// frame the user has seen. False: the surface may still show an earlier one, with a secret the
+    /// user had revealed. True when no surface was attached.
+    ///
+    /// `timeout` ends the first wait. The release then lets the backend's running step end and its
+    /// drop clear what the purge did not; a frame that waits is dropped. [`MAX_LEAVE_MS`] after the
+    /// start the backend's waits are over too, when it can cut them, and what it could not clear by
+    /// then it keeps for the next one.
+    ///
+    /// A panic in the app's own code during the move goes on to the caller after the wipe and the
+    /// release.
+    pub fn leave_screen(
+        &mut self,
+        host: &mut HostCore,
+        accessibility: &mut impl AccessibilitySync,
+        timeout: Duration,
+    ) -> bool {
+        self.away = true;
+        self.has_left = true;
+        host.end_renderer_by(Instant::now() + Duration::from_millis(u64::from(MAX_LEAVE_MS)));
+        let moved = catch_unwind(AssertUnwindSafe(|| host.foreground(false, accessibility)));
+        let completed = host.finish_masked_frame(timeout);
+        self.release(host);
+        if let Err(payload) = moved {
+            resume_unwind(payload);
+        }
+        completed
+    }
+
+    /// Whether the app left the screen with [`Self::leave_screen`] and has not returned: the caller
+    /// attaches no surface then.
+    pub fn is_away(&self) -> bool {
+        self.away
+    }
+
+    /// The app is on the screen again ([`HostCore::foreground`]). After a [`Self::leave_screen`] the
+    /// caller attaches a surface next, whose first frame draws all of the app again. A system can refuse
+    /// that frame's GPU work, so from then on the first frames of each new surface are full repaints
+    /// until the renderer would have found that out and stopped; then the page rests.
+    pub fn return_to_screen(
+        &mut self,
+        host: &mut HostCore,
+        accessibility: &mut impl AccessibilitySync,
+    ) {
+        self.away = false;
+        host.foreground(true, accessibility);
+    }
+
     /// A new surface (`surfaceCreated`): releases the old one, then attaches a backend `make`
     /// creates for `window` at `size`, with the config the host keeps for the app's renderer.
     /// When `make` fails, nothing is attached and `window` is released.
@@ -83,6 +152,9 @@ impl<W: SurfaceWindow> SurfaceSlot<W> {
         let backend = make(&window, size, &host.renderer_config())?;
         self.window = Some(window);
         host.attach(backend, size);
+        if self.has_left {
+            host.check_next_frames();
+        }
         Ok(())
     }
 

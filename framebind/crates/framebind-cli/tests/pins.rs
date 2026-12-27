@@ -13,7 +13,7 @@ mod version;
 use support::TempFolder;
 use version::pin;
 
-/// The framework's root folder (`framebind/`), two folders above this crate.
+/// The framework's root folder, two folders above this crate.
 fn framework_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -246,7 +246,13 @@ fn version_matches_the_workspace() {
 /// The dependencies whose exact version was checked for something a newer one can change
 /// (D-PROC-19): any other exact version would keep an app from building beside a crate that needs a
 /// newer patch.
-const EXACT: [&str; 4] = ["blocking", "harfrust", "naga", "read-fonts"];
+const EXACT: [&str; 5] = [
+    "accesskit_windows",
+    "blocking",
+    "harfrust",
+    "naga",
+    "read-fonts",
+];
 
 #[test]
 fn only_dependencies_with_a_reason_are_exact() {

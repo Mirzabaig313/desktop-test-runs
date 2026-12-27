@@ -44,7 +44,7 @@ pub(crate) fn check(
     app: &App,
     cargo: &Path,
 ) -> Result<(), Failure> {
-    let crate_found = crate_version(system, verbose, cargo, &app.rust_workspace)?;
+    let crate_found = crate_version(system, verbose, cargo, &app.rust_workspace, None)?;
     match plugin_version_or_included(system, &app.android_project)? {
         PluginVersion::Line(plugin_found) => compare(&crate_found, &plugin_found),
         // The included plugin is the tree's own, so it stands at the crate's version and only
@@ -80,19 +80,23 @@ pub(crate) fn plugin_version_or_included(
 }
 
 /// The version of `framebind-android` in the workspace at `workspace`, from `cargo pkgid`. On
-/// failure cargo's own error has already reached the terminal; the step fails.
+/// failure cargo's own error has already reached the terminal; the step fails. `toolchain` names the
+/// toolchain that answers; without it the workspace's `rust-toolchain.toml` does, which can name a
+/// folder of programs. `pkgid` itself runs no program the workspace's cargo settings name, and no
+/// alias takes its place.
 pub(crate) fn crate_version(
     system: &dyn System,
     verbose: bool,
     cargo: &Path,
     workspace: &Path,
+    toolchain: Option<&str>,
 ) -> Result<String, Failure> {
     let workspace = Workspace {
         cargo,
         folder: workspace,
         place: "the folder app.rust.workspace names",
     };
-    version_of(system, verbose, &workspace, ANDROID_CRATE)
+    version_of(system, verbose, &workspace, ANDROID_CRATE, toolchain)
 }
 
 /// Checks that the `framebind-desktop` of the app's workspace is this tool's version: another one is
@@ -102,7 +106,7 @@ pub(crate) fn check_desktop(
     verbose: bool,
     workspace: &Workspace<'_>,
 ) -> Result<(), Failure> {
-    let found = version_of(system, verbose, workspace, DESKTOP_CRATE)?;
+    let found = version_of(system, verbose, workspace, DESKTOP_CRATE, None)?;
     compare(&found, &found)
 }
 
@@ -112,13 +116,17 @@ fn version_of(
     verbose: bool,
     workspace: &Workspace<'_>,
     name: &str,
+    toolchain: Option<&str>,
 ) -> Result<String, Failure> {
-    let invocation = rust_probe(system, workspace.cargo, workspace.folder).args([
+    let mut invocation = rust_probe(system, workspace.cargo, workspace.folder).args([
         "pkgid",
         "--locked",
         "--offline",
         name,
     ]);
+    if let Some(toolchain) = toolchain {
+        invocation = invocation.set("RUSTUP_TOOLCHAIN", toolchain);
+    }
     announce(&invocation, verbose);
     let captured = system
         .capture_output(&invocation)

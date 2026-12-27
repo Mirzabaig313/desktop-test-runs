@@ -342,10 +342,16 @@ pub(crate) fn checked_path<'a>(path: &'a str, folders: &[&str]) -> Option<&'a Pa
 /// resolved, and is at most [`MAX_MAPPED_FONT_BYTES`] long. Every file of the chain, the primary
 /// included, comes through here, so both checks are made again at each open: `open_in` resolves
 /// the links, and the as-given check is ours (it refuses a link from outside that leads in).
+/// `folders` are [`allowed_font_dirs`]'s; the tests add folders of their own, whose files nothing
+/// changes while they are mapped.
 pub(crate) fn open_mapped_font(file: &str, folders: &[String]) -> Option<MappedFile> {
     let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
     let path = checked_path(file, &folders)?;
-    MappedFile::open_in(path, MAX_MAPPED_FONT_BYTES, &folders)
+    // SAFETY: `folders` are the system volume's (see above), which is sealed and mounted read-only,
+    // so nothing changes a font there while the system runs. A simulator build adds the runtime's
+    // folders, an image mounted read-only, where the user who names another root controls the
+    // process anyway (`allowed_font_dirs`).
+    unsafe { MappedFile::open_in(path, MAX_MAPPED_FONT_BYTES, &folders) }
 }
 
 /// The font collection for `entries`, from the folders of this process: a simulator build adds

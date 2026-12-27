@@ -43,6 +43,7 @@ check "an unknown argument" "$(exit_of "$script" --nope)" 2
 check "a device with a space" "$(exit_of "$script" --device 'model=a b')" 2
 check "a test name with a slash" "$(exit_of "$script" --only 'x/test1')" 2
 check "--only with a given zip" "$(exit_of "$script" --zip "$zip" --only test2Glass)" 2
+check "a timeout with no unit" "$(exit_of "$script" --timeout 30)" 2
 check "an empty --zip" "$(exit_of "$script" --zip '')" 2
 check "no zip there" "$(exit_of "$script" --zip "$work/none.zip")" 1
 check "no built gallery" "$(exit_of "$script")" 1
@@ -52,6 +53,9 @@ check "prints, runs nothing" "$(exit_of "$script" --zip "$zip" --device model=ip
 # shellcheck disable=SC2088 # the ~ is the text the script prints
 check "the printed command" "$(command cat "$work/out")" \
   "gcloud firebase test ios run --type xctest --test ~/built.zip --device model=iphonese3,version=26.3 --timeout 15m --results-dir framebind-gallery-now"
+
+check "a longer run" "$(exit_of "$script" --zip "$zip" --timeout 30m)" 0
+check "is in the command" "$(command grep -c -e '--timeout 30m ' "$work/out" || true)" 1
 
 check "gcloud's own exit code" "$(STUB_EXIT=10 exit_of "$script" --run --zip "$zip")" 10
 leaks="$(command grep -cE 'madeup-project|https?://|gs://|test-lab-|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.' "$work/out" || true)"

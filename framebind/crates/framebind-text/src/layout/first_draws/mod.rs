@@ -274,8 +274,10 @@ fn is_label(layout: &TextLayout) -> bool {
 #[cfg(fuzzing)]
 impl crate::TextPainter {
     /// Draws `glyphs` as one line, in frames of a budget each until none is owed: each frame starts
-    /// its last new glyph below the budget, and one that owes has drawn one, so there are at most
-    /// as many as glyphs, and one more.
+    /// its last new glyph below the budget, and the frames end. A frame that owes has drawn one, so
+    /// one round takes at most as many frames as glyphs, and one more. A glyph without room is tried
+    /// again once its atlas was packed: a round more for the grey atlas and one for the colour atlas.
+    /// The longest seen was 20 frames for 16 glyphs of 768 px (2026-12-27).
     pub(crate) fn draw_in_frames(&mut self, glyphs: &[crate::ShapedGlyph], px: f32, weight: u16) {
         let run = super::Run {
             px,
@@ -285,7 +287,8 @@ impl crate::TextPainter {
             is_field: false,
             goes_first: false,
         };
-        for _ in 0..=glyphs.len() {
+        const ROUNDS: usize = 3;
+        for _ in 0..ROUNDS * (glyphs.len() + 1) {
             let mut scene = framebind_render::scene::Scene::default();
             self.begin_frame(FirstDraws::Frame);
             self.push_glyphs(&mut scene, glyphs, (0.0, 0.0), run, None);
@@ -294,7 +297,7 @@ impl crate::TextPainter {
                 return;
             }
         }
-        panic!("a frame that owes glyphs drew none");
+        panic!("the frames that draw new glyphs do not end");
     }
 }
 

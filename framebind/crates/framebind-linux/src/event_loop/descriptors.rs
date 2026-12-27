@@ -105,6 +105,12 @@ impl Descriptors {
         }
     }
 
+    /// The wake `eventfd` itself, for a signal's handler, which can call no closure
+    /// (`crate::end_signals`).
+    pub(crate) fn wake_descriptor(&self) -> Arc<OwnedFd> {
+        Arc::clone(&self.wake)
+    }
+
     /// Sets, cancels or keeps the deadline timer.
     pub(crate) fn set_timer(&self, setting: TimerSetting) -> io::Result<()> {
         set(&self.timer, setting)

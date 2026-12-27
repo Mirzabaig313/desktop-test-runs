@@ -5,7 +5,6 @@
 mod entry;
 mod launch;
 mod linux;
-mod machine_paths;
 mod resources;
 mod windows;
 

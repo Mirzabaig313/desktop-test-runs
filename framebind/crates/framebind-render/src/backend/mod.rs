@@ -2,6 +2,7 @@
 //! API-neutral: the Vulkan implementation lives in `vulkan`.
 
 use std::fmt;
+use std::sync::Arc;
 
 use zeroize::Zeroize;
 
@@ -9,6 +10,15 @@ use crate::color::Rgba;
 use crate::geometry::Size;
 use crate::report::FrameReport;
 use crate::scene::Scene;
+
+mod deadline;
+
+pub use deadline::BackendDeadline;
+
+/// The number of the frame, counted from a frame whose GPU work the system refuses, by whose draw a
+/// backend has found that out and answers [`RenderError::SurfaceLost`]: it looks at a frame's result
+/// only when it needs that frame's slot again.
+pub const FAILED_FRAME_FOUND_BY: u32 = crate::frame::FRAMES_IN_FLIGHT + 1;
 
 /// The two glyph atlas textures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -499,6 +509,12 @@ pub struct Purge {
     /// Keep the last scene for a later redraw (the lock screen after a lock); otherwise it is
     /// wiped too.
     pub keep_last: bool,
+    /// Present nothing, whatever [`Purge::presents`] says and whatever waits: for a window
+    /// nobody is shown, where a present can wait without limit (Wayland). An atlas clear among
+    /// the uploads, which otherwise goes with one present, then runs on the Vulkan backend in a
+    /// submission of its own; on the Metal and the Direct3D backend, whose hosts ask for no such
+    /// purge, it waits for the next draw.
+    pub off_screen: bool,
 }
 
 /// Prints how many uploads there are, never their bytes (glyph pixels).
@@ -508,6 +524,7 @@ impl fmt::Debug for Purge {
             .field("uploads", &self.uploads.len())
             .field("presents", &self.presents)
             .field("keep_last", &self.keep_last)
+            .field("off_screen", &self.off_screen)
             .finish()
     }
 }
@@ -659,6 +676,13 @@ pub trait RenderBackend: Backend + Send {
     /// How many frames the backend has presented, draws and redraws alike. A skipped or failed
     /// frame does not count.
     fn presented_frames(&self) -> u64;
+
+    /// The time this backend's waits end by, for the UI thread to set while a frame or a purge runs;
+    /// `None` (the default) for a backend that does not cut its waits. Called once, before the backend
+    /// moves to the render thread.
+    fn deadline(&self) -> Option<Arc<BackendDeadline>> {
+        None
+    }
 
     /// The backend's part of the report (the latest numbers it has, see [`FrameReport`]), or
     /// `None` when the app did not ask for one (the default). Called after every draw that

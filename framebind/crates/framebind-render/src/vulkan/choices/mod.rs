@@ -144,8 +144,8 @@ pub(super) fn clamped_warning(choice: ClampedClipChoice, plan: ClampedPlan, made
 }
 
 /// Whether the backend counts one `RendererStageNeeds` warning for the opaque path: the stage is
-/// on, at its default or chosen `On`, while stage 1 or stage 0b is opted out (the maintainer,
-/// 2026-11-30: unlike stage 1, stage 2 always warns).
+/// on, at its default or chosen `On`, while stage 1 or stage 0b is opted out
+/// (unlike stage 1, stage 2 always warns).
 pub(super) fn opaque_stage_needs_clamped_clip(config: &RendererConfig) -> bool {
     config.opaque_path_plan() == OpaquePathPlan::NeedsClampedClip
 }

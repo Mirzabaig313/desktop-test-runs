@@ -7,21 +7,23 @@
 
 use std::collections::VecDeque;
 use std::ops::RangeInclusive;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use framebind_core::plugin::NativeSide;
 use framebind_core::{
-    App, BackEdge, BackEvent, Density, Edges, ImeEdit, PlatformRequest, PointerEvent, PointerKind,
-    PointerPhase, Rgba,
+    App, BackEdge, BackEvent, Density, Edges, ElementId, FrameOutput, ImeEdit, PlatformRequest,
+    PointerEvent, PointerKind, PointerPhase, Rgba,
 };
 use framebind_core::{Locale, SystemAccent, WindowFrame};
 use framebind_render::backend::{FramePacket, RenderBackend};
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::RendererConfig;
 use framebind_render::report::FrameReport;
+use framebind_text::unwind::drop_panic_payload;
 use framebind_text::{FontCollection, TextPainter};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::app_config::AppConfig;
 use crate::plugin_halves::{HALF_KEEP_ALIVE_MS, Halves, ShellPlugins};
@@ -44,6 +46,7 @@ pub mod init;
 mod key_input;
 mod pictures;
 mod plugins;
+mod return_check;
 pub mod touch_input;
 pub mod viewport;
 
@@ -287,6 +290,8 @@ pub struct HostCore {
     plugins_closed: bool,
     /// A lock's purge waits for its frame, its request taken by the text-kept move.
     lock_purge_owed: bool,
+    /// The full repaints after a return to the screen (`return_check.rs`); `None` when none is owed.
+    return_check: Option<return_check::ReturnCheck>,
     /// Drops obscured touches unless the app accepts them ([`AppConfig::accept_obscured_touches`]).
     obscured: ObscuredFilter,
     /// The same for the buttons of a mouse other than the primary one, each in a place of its own
@@ -295,6 +300,13 @@ pub struct HostCore {
     /// Every pointer event given to the app, in order.
     #[cfg(test)]
     pub(crate) sent: Vec<PointerEvent>,
+}
+
+/// Wipes the text of an edit that goes to no field: it may be a password.
+fn wipe_edit(edit: ImeEdit) {
+    if let ImeEdit::Commit { mut text, .. } | ImeEdit::Compose { mut text, .. } = edit {
+        text.zeroize();
+    }
 }
 
 impl HostCore {
@@ -417,6 +429,7 @@ impl HostCore {
             wake: app_wake,
             plugins_closed: false,
             lock_purge_owed: false,
+            return_check: None,
             obscured,
             obscured_buttons,
             #[cfg(test)]
@@ -549,6 +562,7 @@ impl HostCore {
         if let Some(render) = self.render.take() {
             render.stop();
         }
+        self.return_check = None;
         self.reset_stats();
     }
 
@@ -743,15 +757,99 @@ impl HostCore {
         wanted
     }
 
+    /// One of several edits that belong together, for the field `field`
+    /// ([`HostCore::focused_element`] before the first of them). Each edit runs the app's own
+    /// code, which can move the focus, into a secret field too: once `field` has lost it, the edit
+    /// is dropped and its text wiped. Returns true when a frame is wanted.
+    pub fn ime_edit_in(&mut self, field: Option<ElementId>, edit: ImeEdit) -> bool {
+        if self.focused_element() == field {
+            return self.ime_edit(edit);
+        }
+        wipe_edit(edit);
+        false
+    }
+
+    /// `edit`, a commit or a compose, in place of `range` (UTF-16 units), or of the composition or
+    /// the selection with `None`, as one batch in the field that has the focus now
+    /// ([`HostCore::ime_edit_in`]). A commit and a compose replace the composition when there is
+    /// one, so a composition other than `range` ends first and keeps its text. `select` then
+    /// selects a part of the text composed, counted from its start. Returns true when a frame is
+    /// wanted.
+    ///
+    /// # Panics
+    ///
+    /// Re-raises the first panic of the app's own code, with the batch closed and a text that did
+    /// not go in wiped: a host whose boundary catches the panic goes on with this app.
+    pub fn ime_replace(
+        &mut self,
+        range: Option<(usize, usize)>,
+        edit: ImeEdit,
+        select: Option<(usize, usize)>,
+    ) -> bool {
+        let field = self.focused_element();
+        let mut edit = Some(edit);
+        let steps = catch_unwind(AssertUnwindSafe(|| {
+            self.replace_steps(field, range, &mut edit, select)
+        }));
+        if let Some(edit) = edit {
+            wipe_edit(edit);
+        }
+        let ended = catch_unwind(AssertUnwindSafe(|| {
+            self.ime_edit_in(field, ImeEdit::EndBatch)
+        }));
+        match (steps, ended) {
+            (Ok(wanted), Ok(ended)) => wanted | ended,
+            (Ok(_), Err(panic)) => resume_unwind(panic),
+            (Err(panic), ended) => {
+                if let Err(later) = ended {
+                    drop_panic_payload(later);
+                }
+                resume_unwind(panic)
+            }
+        }
+    }
+
+    /// The steps of [`HostCore::ime_replace`] up to the batch's end, in `field`. `edit` is taken
+    /// when its turn comes, so one that a panic kept out is still there.
+    fn replace_steps(
+        &mut self,
+        field: Option<ElementId>,
+        range: Option<(usize, usize)>,
+        edit: &mut Option<ImeEdit>,
+        select: Option<(usize, usize)>,
+    ) -> bool {
+        let composing = self.composing_range();
+        let mut wanted = self.ime_edit(ImeEdit::BeginBatch);
+        if let Some((start, end)) = range.filter(|&range| Some(range) != composing) {
+            if composing.is_some() {
+                wanted |= self.ime_edit_in(field, ImeEdit::FinishComposing);
+            }
+            wanted |= self.ime_edit_in(field, ImeEdit::SetSelection { start, end });
+        }
+        if let Some(edit) = edit.take() {
+            wanted |= self.ime_edit_in(field, edit);
+        }
+        if let (Some((from, to)), Some((at, _))) = (select, self.composing_range()) {
+            let (start, end) = (at.saturating_add(from), at.saturating_add(to));
+            wanted |= self.ime_edit_in(field, ImeEdit::SetSelection { start, end });
+        }
+        wanted
+    }
+
+    /// The focused field's composing range in UTF-16 units.
+    fn composing_range(&self) -> Option<(usize, usize)> {
+        let (selection, _) = self.app.ime_selection()?;
+        selection.composing
+    }
+
     /// The clipboard's text, after a Paste request. Text that is too long or
     /// not valid UTF-16 changes nothing. True when the focused field took it.
     pub fn paste(&mut self, text: &[u16]) -> bool {
-        let Some(mut text) = utf16::decode_utf16(text) else {
+        // It may be a password pasted into a secret field: wiped after a panic of app code too.
+        let Some(text) = utf16::decode_utf16(text).map(Zeroizing::new) else {
             return false;
         };
         let wanted = self.app.paste(&text);
-        // It may be a password pasted into a secret field.
-        text.zeroize();
         self.frame_due |= wanted;
         wanted
     }
@@ -817,6 +915,11 @@ impl HostCore {
     /// again; a purge a wipe asked for in the background is not sent, as nothing was drawn
     /// since the background's purge.
     ///
+    /// # Panics
+    ///
+    /// Re-raises the first panic of app code the move ran, after all of the above: a panic skips no
+    /// step but its own.
+    ///
     /// [`MAX_PURGE_PRESENTS`]: framebind_render::backend::MAX_PURGE_PRESENTS
     pub fn foreground(&mut self, foreground: bool, accessibility: &mut impl AccessibilitySync) {
         if foreground {
@@ -827,20 +930,14 @@ impl HostCore {
         if self.in_background {
             return;
         }
-        self.app.set_foreground(false);
-        let before = accessibility.trees_built();
-        if self.keep_text_in_background {
-            self.frame(self.last_frame_ns, accessibility);
-        } else {
-            self.frame_and_fonts(self.last_frame_ns, accessibility, None);
-        }
-        if accessibility.trees_built() == before {
-            accessibility.update(&mut self.app, self.density);
-        }
+        let masked = self.mask_for_background(accessibility);
         if self.keep_text_in_background {
             self.release_pictures_for_background();
         } else {
             self.wipe_for_background(accessibility);
+        }
+        if let Err(panic) = masked {
+            resume_unwind(panic);
         }
     }
 
@@ -1112,10 +1209,12 @@ impl HostCore {
         if self.in_background {
             return false;
         }
+        self.continue_return_check(now_ns);
         let handed_over = self.submitted_frames();
         let wanted = self.frame_and_fonts(now_ns, accessibility, desired_present_ns);
+        let checks = self.note_return_check(handed_over);
         self.send_lock_purge(self.submitted_frames() != handed_over, accessibility);
-        wanted
+        wanted || checks
     }
 
     /// [`HostCore::frame_at`] without the background's block and the purge step: the masked frame
@@ -1257,28 +1356,19 @@ impl HostCore {
         self.clear_owed_wake();
         self.hand_over_failed_pictures();
         let frame = self.app.frame(now_ns);
+        // Before the app's code runs again (an accessibility build, an effect): the app counts the frame
+        // as drawn, so a panic there must not take it.
+        let wants_next = frame.map(|frame| self.hand_over(frame, desired_present_ns));
         accessibility.sync(&mut self.app, self.density, Some(now_ns));
         // A plugin reply or event that came from another thread after this frame delivered
         // waits for the next one.
         let plugin_work = self.app.plugin_work_pending();
-        let Some(frame) = frame else {
+        let Some(wants_next) = wants_next else {
             self.frame_due = plugin_work;
             self.reset_stats_at_rest(now_ns, plugin_work);
             return plugin_work;
         };
-        if frame.effects_capped {
-            (self.log)("warning=EffectsCapped");
-        }
-        // Both atlases: grey glyphs and color emoji, then the picture slots.
-        let uploads = self.uploads_to_send();
         let color_changed = self.update_color_emoji();
-        self.page_clear = Some(frame.clear);
-        if let Some(render) = &self.render {
-            render.submit_at(
-                FramePacket::new(frame.scene, uploads, frame.clear),
-                desired_present_ns,
-            );
-        }
         let ui = started.elapsed();
         let ui_us = micros_of(ui);
         // The render time is the latest finished draw (normally the previous frame), so the
@@ -1290,10 +1380,28 @@ impl HostCore {
         // After `log_stats`, so a logged report and a report written to the app (earlier in
         // this frame) carry the same UI time: the previous frame's.
         self.last_ui = Some(ui);
-        let wants_next = frame.wants_next || color_changed || plugin_work;
+        let wants_next = wants_next || color_changed || plugin_work;
         self.frame_due = wants_next;
         self.reset_stats_at_rest(now_ns, wants_next);
         wants_next
+    }
+
+    /// Hands `frame` to the render thread with the uploads it needs. Whether the app wants another. Runs
+    /// none of the app's code.
+    fn hand_over(&mut self, frame: FrameOutput, desired_present_ns: Option<u64>) -> bool {
+        if frame.effects_capped {
+            (self.log)("warning=EffectsCapped");
+        }
+        // Both atlases: grey glyphs and color emoji, then the picture slots.
+        let uploads = self.uploads_to_send();
+        self.page_clear = Some(frame.clear);
+        if let Some(render) = &self.render {
+            render.submit_at(
+                FramePacket::new(frame.scene, uploads, frame.clear),
+                desired_present_ns,
+            );
+        }
+        frame.wants_next
     }
 
     /// Logs what the app warned of since the last call: fixed kind names and counts only,

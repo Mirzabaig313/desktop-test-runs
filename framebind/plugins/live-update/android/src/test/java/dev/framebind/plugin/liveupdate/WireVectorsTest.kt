@@ -1,6 +1,7 @@
 package dev.framebind.plugin.liveupdate
 
 import dev.framebind.host.plugin.DecodeException
+import dev.framebind.host.plugin.LockScreen
 import dev.framebind.host.plugin.MessageWriter
 import dev.framebind.host.plugin.WireVectors
 import dev.framebind.host.plugin.WireVectors.hexField

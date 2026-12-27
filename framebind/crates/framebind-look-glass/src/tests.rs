@@ -542,8 +542,7 @@ fn contrast(text: Rgba, background: Rgba) -> f64 {
 /// that falls under its recorded ratio fails, and so does a pair that is not here and falls
 /// under 4.5:1. The ratios are the measured ones rounded down.
 ///
-/// The maintainer accepted these pairs on 2026-12-09 ("match Apple, record
-/// the rest"): Apple's blue and red stay as they are, and a Tonal button's label reads on the
+/// These pairs were accepted on 2026-12-09, to match Apple: Apple's blue and red stay as they are, and a Tonal button's label reads on the
 /// lighter `Fill` grey, as Apple's bordered button does. The "accent/fill" pairs are measured on
 /// the colour the theme's `Controls::tonal_fill` names, which is what the button draws, so a
 /// look that moves the button's fill moves the pair with it.

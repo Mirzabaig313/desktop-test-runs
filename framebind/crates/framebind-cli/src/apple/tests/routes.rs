@@ -61,16 +61,71 @@ fn a_release_build_adds_release_and_the_optimiser() {
         mac.install(&steps);
         let mut release = options(platform);
         release.profile = Profile::Release;
-        let (outcome, _) = mac.build(&release, false);
+        let (outcome, console) = mac.build(&release, false);
         assert_eq!(outcome, Ok(()), "{platform:?}");
         assert_eq!(mac.ran(), lines(&steps), "{platform:?}");
+        assert!(console.out().contains("\nok paths\nok codesign\n"));
         let ran = mac.ran().join("\n");
         assert!(ran.contains(" --release --message-format"), "{platform:?}");
         assert!(
-            ran.contains(" -warnings-as-errors -O /work"),
+            ran.contains(" ConciseMagicFile -O -file-prefix-map /work/hello=/src "),
             "{platform:?}"
         );
     }
+}
+
+/// The release's program holds `text`, left there by the stand-in of `swiftc`.
+fn release_holding(platform: Platform, steps: &[Step], text: &str) -> (Mac, Option<String>) {
+    let mut swiftc = find(steps, "xcrun", &["swiftc"]).clone();
+    let program = swiftc.args.last().expect("the output").clone();
+    swiftc.effect = Some((program.into(), text.as_bytes().to_vec()));
+    let mut mac = Mac::new();
+    mac.fake.variable("CARGO_HOME", "/opt/cargo");
+    mac.install(&with_answer(steps, swiftc));
+    let mut release = options(platform);
+    release.profile = Profile::Release;
+    let failure = mac.build(&release, false).0.err();
+    (mac, failure.map(|failure| failure.to_string()))
+}
+
+#[test]
+fn a_release_that_names_the_builder_is_not_signed() {
+    for (platform, steps, file) in [
+        (Platform::Ios, ios_steps(true), "hello"),
+        (Platform::IosSim, simulator_steps(true), "hello"),
+        (Platform::Mac, mac_steps(true), "Contents/MacOS/hello"),
+    ] {
+        for path in [
+            "/home/dev/notes.swift",
+            "/opt/cargo/registry/src/x.rs",
+            "/work/hello/apple/App/iOS/AppDelegate.swift",
+        ] {
+            let (mac, failure) = release_holding(platform, &steps, &format!("\0{path}\0"));
+            let failure = failure.expect("the path is found").replace('\\', "/");
+            assert!(
+                failure.starts_with(&format!(
+                    "{file} in the release holds a path of this machine"
+                )),
+                "{failure}"
+            );
+            assert!(!failure.contains(path), "{failure}");
+            assert!(mac.ran().iter().all(|line| !line.contains("codesign")));
+        }
+        let (_, failure) = release_holding(platform, &steps, "App/HostView.swift /src/apple/x");
+        assert_eq!(failure, None, "{platform:?}");
+    }
+}
+
+/// A debug build keeps its paths, for the debugger.
+#[test]
+fn a_debug_build_is_not_searched() {
+    let steps = mac_steps(false);
+    let mut swiftc = find(&steps, "xcrun", &["swiftc"]).clone();
+    let program = swiftc.args.last().expect("the output").clone();
+    swiftc.effect = Some((program.into(), b"/home/dev/x".to_vec()));
+    let (_, outcome, console) = run_steps(Platform::Mac, &with_answer(&steps, swiftc));
+    assert_eq!(outcome, Ok(()));
+    assert!(!console.out().contains("ok paths"));
 }
 
 #[test]

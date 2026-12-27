@@ -62,6 +62,12 @@ pub struct AppConfig {
     /// The desktop hosts move the app to the background when its window loses the focus
     /// ([`AppConfig::mask_on_focus_loss`]); false unless it said so.
     mask_on_focus_loss: bool,
+    /// The app copies a revealed secret even where the desktop keeps a copy of its own
+    /// ([`AppConfig::accept_secret_copies_the_desktop_keeps`]); false unless it said so.
+    accept_kept_secret_copies: bool,
+    /// The app lets a crash write its memory to disk ([`AppConfig::allow_core_dumps`]); false
+    /// unless it said so.
+    allow_core_dumps: bool,
     /// The page colour of each theme, set by [`AppConfig::with_page_colors`].
     page_colors: Option<fn(bool, Density) -> Rgba>,
     /// The plugins' platform halves written in Rust ([`AppConfig::platform_half`]), in the
@@ -108,6 +114,8 @@ impl AppConfig {
             keep_pictures_in_background: false,
             accept_obscured_touches: false,
             mask_on_focus_loss: false,
+            accept_kept_secret_copies: false,
+            allow_core_dumps: false,
             page_colors: None,
             platform_halves: Vec::new(),
             halves_past_bound: 0,
@@ -257,7 +265,9 @@ impl AppConfig {
     /// Moves the app to the background whenever its window loses the focus, on the desktop
     /// hosts: masked, its text wiped and the renderer purged, as when the window is minimised or
     /// the session locked. By default a window that lost the focus stays as it is, since a
-    /// covered window is one click away. Android and Apple have no such state and ignore it.
+    /// covered window is one click away. A picker or a dialog of the desktop takes the focus too.
+    /// On Linux the focus is the keyboard's, so a machine without a keyboard never loses it.
+    /// Android and Apple have no such state and ignore it.
     ///
     /// ```
     /// use framebind_host::AppConfig;
@@ -275,6 +285,69 @@ impl AppConfig {
     /// before the config is handed to the core.
     pub fn masks_on_focus_loss(&self) -> bool {
         self.mask_on_focus_loss
+    }
+
+    /// Copies a revealed secret also on a Linux desktop that keeps a copy of every clip for
+    /// itself, where the 60 s clear is late and can fail. GNOME is the one most people have.
+    ///
+    /// GNOME reads each new clip at once and offers its own copy when the app's goes, the
+    /// `x-kde-passwordManagerHint` notwithstanding. So by default the Linux host refuses such a
+    /// copy there, as the Mac host does: a field offers no Copy of a revealed secret
+    /// ([`Env::secret_copies`](framebind_core::Env::secret_copies)), and one the app asks for is
+    /// dropped and wiped.
+    ///
+    /// With this call the copy goes to the clipboard, and this is what the app accepts:
+    /// - after 60 s nobody can paste the secret while the app runs, but the desktop still holds
+    ///   its copy until the app's window has the keyboard again. Then the host replaces it;
+    /// - when the app ends without the keyboard (closed from another window, killed, crashed), the
+    ///   desktop offers the secret again, until something else is copied or the session ends;
+    /// - a clipboard history that does not know the hint keeps the secret, as anywhere on Linux.
+    ///
+    /// Every other desktop and platform ignores it.
+    ///
+    /// ```
+    /// use framebind_host::AppConfig;
+    ///
+    /// let config = AppConfig::new(framebind_gallery::gallery)
+    ///     .accept_secret_copies_the_desktop_keeps();
+    /// assert!(config.accepts_secret_copies_the_desktop_keeps());
+    /// ```
+    #[must_use]
+    pub fn accept_secret_copies_the_desktop_keeps(mut self) -> AppConfig {
+        self.accept_kept_secret_copies = true;
+        self
+    }
+
+    /// Whether the app asked for [`AppConfig::accept_secret_copies_the_desktop_keeps`]; the Linux
+    /// host reads it before the config is handed to the core.
+    pub fn accepts_secret_copies_the_desktop_keeps(&self) -> bool {
+        self.accept_kept_secret_copies
+    }
+
+    /// Lets a crash of a release build write the app's memory to disk on Linux, for looking into
+    /// a crash with a debugger. Never for an app people use: the file holds whatever the
+    /// app has in memory, passwords and keys among them, and other programs of the user can read it.
+    ///
+    /// By default the Linux host turns core dumps off at the start of a build without debug
+    /// assertions, before the app is built. A build with them leaves the system's setting alone.
+    /// Windows and the other platforms ignore the call.
+    ///
+    /// ```
+    /// use framebind_host::AppConfig;
+    ///
+    /// let config = AppConfig::new(framebind_gallery::gallery).allow_core_dumps();
+    /// assert!(config.allows_core_dumps());
+    /// ```
+    #[must_use]
+    pub fn allow_core_dumps(mut self) -> AppConfig {
+        self.allow_core_dumps = true;
+        self
+    }
+
+    /// Whether the app asked for [`AppConfig::allow_core_dumps`]; the Linux host reads it before
+    /// the config is handed to the core.
+    pub fn allows_core_dumps(&self) -> bool {
+        self.allow_core_dumps
     }
 
     /// With the page colour the platform shows before the app has drawn a frame, for each theme

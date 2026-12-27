@@ -14,6 +14,7 @@
 //! manifest names are tidied of `.` and `..` as the script's `cd` reads them, so the printed
 //! APK path is the script's.
 
+mod debug_key;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -50,13 +51,20 @@ pub(crate) struct Prepared {
     pub(crate) gradlew: PathBuf,
 }
 
-/// Builds the APK and prints its path on standard output.
+/// Builds the APK and prints its path on standard output, after a warning when a release is signed with
+/// the debug key.
 pub(crate) fn run(
     options: &BuildOptions,
     verbose: bool,
     system: &dyn System,
 ) -> Result<(), Failure> {
     let apk = build(options, verbose, system)?;
+    if options.profile == Profile::Release
+        && debug_key::signed_with(system, &apk)
+            .map_err(|_| Failure::step_failed("the APK cannot be read"))?
+    {
+        output::write_error(debug_key::WARNING);
+    }
     output::write_out(&format!("APK: {}\n", apk.display()))
 }
 

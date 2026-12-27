@@ -49,8 +49,8 @@ pub const MAX_PENDING_CALLS: usize = 4096;
 /// The message limit a [`Channel`] starts with: 1 MiB.
 pub(crate) const DEFAULT_MAX_MESSAGE: usize = 1 << 20;
 
-/// Why a plugin call failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Why a plugin call failed. `Debug` prints the length of a plugin's message, never its text.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PluginError {
     /// No native side is registered under the channel's name.
@@ -82,6 +82,29 @@ pub enum PluginError {
     /// host crate documents its bounds). The host is still there: a later call may go
     /// through.
     Busy,
+}
+
+impl fmt::Debug for PluginError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            PluginError::Plugin { code, message } => {
+                return f
+                    .debug_struct("Plugin")
+                    .field("code", code)
+                    .field("message_len", &message.len())
+                    .finish();
+            }
+            PluginError::Missing => "Missing",
+            PluginError::UnknownMethod => "UnknownMethod",
+            PluginError::BadMessage => "BadMessage",
+            PluginError::TooLarge => "TooLarge",
+            PluginError::Cancelled => "Cancelled",
+            PluginError::TimedOut => "TimedOut",
+            PluginError::HostGone => "HostGone",
+            PluginError::Busy => "Busy",
+        };
+        f.write_str(name)
+    }
 }
 
 impl fmt::Display for PluginError {

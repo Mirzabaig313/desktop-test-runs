@@ -106,6 +106,12 @@ final class HostView: NSView {
     var textInputHeld = false
     /// Whether the input method holds marked text it set and has not ended.
     var inputMethodComposing = false
+    /// Whether the app moved the focus to another field while the input method handles one key
+    /// (`passToTextInput`): what the key still brings was for the field before.
+    var keyLeftItsField = false
+    /// Whether the input method handles a key now. A focus that moves at any other time marks no key:
+    /// dictation, the emoji viewer and Voice Control bring their text with none.
+    var isInterpretingKey = false
     /// Whether the focused field asks for the ASCII keyboard (`followInputSources`).
     var asciiInputWanted = false
     /// Whether the input context allows the Roman input sources only.

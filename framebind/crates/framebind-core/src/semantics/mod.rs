@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use crate::element::{ActivateHandler, Element, ElementId, Tree};
+use crate::element::{ActivateHandler, Element, ElementId, TextContent, Tree, wipe};
 
 pub use range::RangeValue;
 
@@ -303,6 +303,37 @@ fn defaults(e: &Element) -> Semantics {
     Semantics::default()
 }
 
+impl Semantics {
+    /// Wipes every text in it.
+    fn wipe_words(&mut self) {
+        for words in [&mut self.label, &mut self.value, &mut self.error]
+            .into_iter()
+            .flatten()
+        {
+            wipe(words);
+        }
+    }
+}
+
+impl Element {
+    /// Whether the element's own text holds a secret ([`TextContent::holds_secret`]).
+    fn shows_secret_text(&self) -> bool {
+        self.text.as_ref().is_some_and(TextContent::holds_secret)
+    }
+}
+
+impl Drop for Element {
+    /// The words bound beside a secret text may be that text (`Text::sensitive` in a heading's
+    /// style): wiped, as the text's own copy is.
+    fn drop(&mut self) {
+        if self.shows_secret_text()
+            && let Some(semantics) = self.semantics.as_mut()
+        {
+            semantics.wipe_words();
+        }
+    }
+}
+
 impl Tree {
     /// `id`'s semantics: the bound ones, or else its defaults. `None` once `id` is removed.
     pub(crate) fn semantics_of(&self, id: ElementId) -> Option<Semantics> {
@@ -310,8 +341,10 @@ impl Tree {
         Some(e.semantics.clone().unwrap_or_else(|| defaults(e)))
     }
 
-    /// Binds `id`'s semantics; a change marks the tree for accessibility only.
-    pub(crate) fn set_semantics(&mut self, id: ElementId, semantics: Semantics) {
+    /// Binds `id`'s semantics; a change marks the tree for accessibility only. The words of a
+    /// replaced value, and of one equal to the bound one, are wiped when the element's text holds a
+    /// secret, since they may be that text.
+    pub(crate) fn set_semantics(&mut self, id: ElementId, mut semantics: Semantics) {
         let Some(e) = self.elements.get_mut(id) else {
             return;
         };
@@ -319,8 +352,13 @@ impl Tree {
             // A live element's change is announced: it goes out at once.
             let live = |s: &Semantics| s.live != LiveRegion::Off;
             self.a11y_urgent |= e.semantics.as_ref().is_some_and(live) || live(&semantics);
-            e.semantics = Some(semantics);
+            let old = e.semantics.replace(semantics);
+            if let Some(mut old) = old.filter(|_| e.shows_secret_text()) {
+                old.wipe_words();
+            }
             self.a11y_dirty = true;
+        } else if e.shows_secret_text() {
+            semantics.wipe_words();
         }
     }
 

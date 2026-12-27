@@ -4,7 +4,7 @@
 #
 #   scripts/forge-units.sh check <log> <target> <package> <profile> [<workspace>]
 #
-# <workspace> is the folder of <package>'s Cargo workspace, this repository's framebind/ without it.
+# <workspace> is the folder of <package>'s Cargo workspace, this one's without it.
 # <log> is $CARGO_TARGET_DIR/framebind-forge-units.log, written by forge-rustc.sh. <profile> is the
 # folder cargo writes the build to (release, debug for the dev profile, android-dev); only lines of
 # that target and that profile count, so the lines another profile's build wrote into the same

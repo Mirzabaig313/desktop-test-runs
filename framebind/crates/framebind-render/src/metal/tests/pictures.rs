@@ -378,6 +378,7 @@ fn purge_of(slots: &[u32], keep_last: bool) -> Purge {
         uploads: slots.iter().copied().map(release).collect(),
         presents: 0,
         keep_last,
+        off_screen: false,
     }
 }
 
@@ -531,6 +532,7 @@ fn a_purge_keeps_a_failure_for_the_next_frame() {
         uploads: vec![create(3, 8)],
         presents: 1,
         keep_last: true,
+        off_screen: false,
     };
     backend.purge(purge).expect("purged");
     assert_eq!(failed_by(&mut backend, &[], Vec::new()), [3]);

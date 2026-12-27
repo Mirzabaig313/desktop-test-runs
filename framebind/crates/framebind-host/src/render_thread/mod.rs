@@ -14,7 +14,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(doc)]
 use framebind_core::App;
@@ -23,8 +23,8 @@ use framebind_render::backend::Backend;
 #[cfg(doc)]
 use framebind_render::backend::FrameStats;
 use framebind_render::backend::{
-    FramePacket, MAX_PICTURE_TEXTURES, PictureUpload, Purge, RenderBackend, RenderError, SlotSet,
-    TextureUpload, Warning,
+    BackendDeadline, FramePacket, MAX_PICTURE_TEXTURES, PictureUpload, Purge, RenderBackend,
+    RenderError, SlotSet, TextureUpload, Warning,
 };
 use framebind_render::geometry::Size;
 use framebind_render::report::FrameReport;
@@ -189,6 +189,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct RenderThread {
     shared: Arc<Shared>,
     progress: Arc<FrameProgress>,
+    /// When the backend's waits end, for this side to set while the thread is busy.
+    deadline: Option<Arc<BackendDeadline>>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -210,6 +212,7 @@ impl RenderThread {
         shared.drawing.store(true, Ordering::SeqCst);
         let worker = Arc::clone(&shared);
         let worker_progress = Arc::clone(&progress);
+        let deadline = backend.deadline();
         let handle = std::thread::Builder::new()
             .name(RENDER_THREAD_NAME.into())
             .spawn(move || {
@@ -233,7 +236,16 @@ impl RenderThread {
         RenderThread {
             shared,
             progress,
+            deadline,
             handle,
+        }
+    }
+
+    /// The caller stops this thread and wants it ended at `at`: the backend's waits end by then, when
+    /// it can cut them ([`BackendDeadline::end_by`]).
+    pub fn end_by(&self, at: Instant) {
+        if let Some(deadline) = &self.deadline {
+            deadline.end_by(at);
         }
     }
 
@@ -486,7 +498,8 @@ impl RenderThread {
 
     /// Discards any pending packet, purge and surface call, lets an in-progress one finish, drops
     /// the backend on the render thread and joins it. The backend's drop wipes what a pending
-    /// purge would have.
+    /// purge would have; one taken from the inbox with the packet in progress has not started and is
+    /// skipped too.
     pub fn stop(mut self) {
         self.shutdown();
     }
@@ -615,6 +628,8 @@ fn queue_purge(inbox: &mut Inbox, mut purge: Purge) -> [Vec<TextureUpload>; 2] {
     pending.uploads.append(&mut purge.uploads);
     pending.presents = pending.presents.max(purge.presents);
     pending.keep_last &= purge.keep_last;
+    // A present that could wait is the worse of the two.
+    pending.off_screen |= purge.off_screen;
     [moved, purge.uploads]
 }
 
@@ -634,6 +649,11 @@ struct Work {
     resize: Option<Size>,
     /// Runs last.
     surface_call: Option<SurfaceCall>,
+}
+
+/// Whether [`RenderThread::stop`] was called: the backend goes next.
+fn is_stopping(shared: &Shared) -> bool {
+    lock(&shared.inbox).stopping
 }
 
 /// Waits for work and takes all of it; `None` once the thread is stopping.
@@ -762,7 +782,7 @@ fn run(
             surface_call,
         } = work;
         let mut result = resize.map_or(Ok(()), |size| backend.resize(size));
-        if purge_first {
+        if purge_first && !is_stopping(shared) {
             result = purge_after(result, purge.take(), backend.as_mut(), progress, &shown);
         }
         if let (true, Some(packet)) = (goes_on(&result), packet) {
@@ -774,6 +794,10 @@ fn run(
                 (packet, epoch, seq),
                 present_ns,
             );
+        }
+        if purge.is_some() && is_stopping(shared) {
+            // The backend's drop clears what the purge would, in one wait and not in several.
+            break;
         }
         result = purge_after(result, purge, backend.as_mut(), progress, &shown);
         // After an error the backend goes first: its drop clears what the purge would have.

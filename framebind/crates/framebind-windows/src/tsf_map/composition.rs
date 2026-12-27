@@ -16,6 +16,9 @@
 //!    and the lock book ([`super::lock::LockBook::service_changed`]) are told;
 //! 3. [`CompositionMap::follow`] with the field's own composing range, which differs where the
 //!    field rounded what was asked.
+//!
+//! Between the first two the shell tells [`CompositionMap::wrote`] where the caret went, so the map
+//! knows which part of the field's text the text service wrote itself.
 
 use framebind_core::ImeEdit;
 use framebind_host::utf16::decode_utf16;
@@ -85,6 +88,9 @@ pub(crate) enum Insertion {
 #[derive(Debug, Default)]
 pub(crate) struct CompositionMap {
     composing: Option<TextRange>,
+    /// A run of the field's text that the text service wrote in this composition: all it may read
+    /// of a field that allows no copy. One run only: a write apart from it is not in it.
+    written: Option<TextRange>,
 }
 
 impl CompositionMap {
@@ -96,6 +102,7 @@ impl CompositionMap {
             return None;
         }
         self.composing = Some(range);
+        self.written = None;
         Some(one_edit(mark(range)))
     }
 
@@ -113,6 +120,7 @@ impl CompositionMap {
 
     /// `OnEndComposition`: the composed text stays. Without a composition it does nothing.
     pub(crate) fn end(&mut self) -> Edits {
+        self.written = None;
         match self.composing.take() {
             Some(_) => one_edit(ImeEdit::FinishComposing),
             None => NO_EDITS,
@@ -123,6 +131,32 @@ impl CompositionMap {
     /// started its input again.
     pub(crate) fn forget(&mut self) {
         self.composing = None;
+        self.written = None;
+    }
+
+    /// Notes `change`, an edit of the text service's just finished, as written by it while a
+    /// composition runs. `caret` is the field's after the text went in, `None` when the field is
+    /// not served any more. It is right after the text: elsewhere, the field put the text at
+    /// another place than asked (it rounds an offset inside a character), so what was written is
+    /// not known and nothing counts as written.
+    pub(crate) fn wrote(&mut self, change: TextChange, caret: Option<usize>) {
+        if self.composing.is_none() || caret != Some(change.new_end) {
+            self.written = None;
+            return;
+        }
+        let written = self.written.filter(|run| run.start < run.end);
+        self.written = Some(written.map_or(change.inserted(), |run| after_change(run, change)));
+    }
+
+    /// The text changed other than by the text service: nothing in it counts as written by it.
+    pub(crate) fn forget_written(&mut self) {
+        self.written = None;
+    }
+
+    /// Whether the text service wrote the unit at `offset` in the composition that runs.
+    pub(crate) fn has_written(&self, offset: usize) -> bool {
+        self.written
+            .is_some_and(|run| (run.start..run.end).contains(&offset))
     }
 
     /// Whether a composition of the text service's runs.

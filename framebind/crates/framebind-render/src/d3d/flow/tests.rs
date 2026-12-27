@@ -27,11 +27,14 @@ use Call::*;
 struct FakeOps {
     calls: Vec<Call>,
     waits: VecDeque<Result<bool, RenderError>>,
+    /// The ring half each wait was for.
+    waited_for: Vec<usize>,
     encodes: VecDeque<Result<(), RenderError>>,
 }
 
 impl D3dOps for FakeOps {
-    fn wait_frame(&mut self) -> Result<bool, RenderError> {
+    fn wait_frame(&mut self, half: usize) -> Result<bool, RenderError> {
+        self.waited_for.push(half);
         self.calls.push(Wait);
         self.waits.pop_front().unwrap_or(Ok(true))
     }
@@ -82,6 +85,10 @@ fn presented_frames_take_the_ring_halves_in_turn() {
         })
         .collect();
     assert_eq!(halves, [0, 1, 0]);
+    assert_eq!(
+        ops.waited_for, halves,
+        "each half is free before it is packed"
+    );
     assert_eq!(flow.presented(), 3);
 }
 

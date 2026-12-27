@@ -5,6 +5,7 @@
 //! What only Windows can do is behind [`ClientCalls`], so the adapter runs in the tests of any
 //! machine with the host's fake backend.
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 
 use framebind_host::app_config::CLOSED_EXIT_CODE;
@@ -142,24 +143,8 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
 
     /// The app goes to the background, masked and suspended, or comes back.
     fn moved(&mut self, to: AppMove, now_ns: i64) -> NextWake {
-        let background = to == AppMove::ToBackground;
-        if !background {
-            self.driver.foreground(true);
-        }
-        let next = match self.driver.viewport() {
-            Some(viewport) => {
-                let asked = configure_of(viewport, background);
-                let no_backend = |_: &W, _, _: &RendererConfig| Err(Refusal::NoneLeft);
-                self.driver
-                    .configure(asked, now_ns, &mut None, no_backend)
-                    .unwrap_or(NextWake::Unchanged)
-            }
-            None => NextWake::Unchanged,
-        };
-        if background {
-            self.driver.foreground(false);
-        }
-        next
+        self.driver
+            .set_background(to == AppMove::ToBackground, now_ns)
     }
 
     /// The plugins are closed, with their bounded wait, before Windows ends the process. The rest
@@ -307,7 +292,11 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
     }
 
     fn text_focus(&self) -> TsfFocus {
-        self.driver.shell_input.store.focus()
+        self.driver.shell_input.store.key_focus()
+    }
+
+    fn leaves_text_field(&self) -> bool {
+        self.driver.shell_input.store.leaves_field()
     }
 
     fn take_text_work(&mut self, moved: bool) -> TextWork {
@@ -346,10 +335,12 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
     /// bounded wait for their platform halves) and stops the render thread, now empty.
     fn close(mut self: Box<Self>) -> i32 {
         // The background sequence first: masked, wiped and purged, unless
-        // the app is there already.
-        if !self.driver.is_suspended() {
-            self.driver.foreground(false);
-        }
+        // the app is there already. A panic of app code in it goes on once the rest is closed.
+        let masked = catch_unwind(AssertUnwindSafe(|| {
+            if !self.driver.is_suspended() {
+                self.driver.foreground(false);
+            }
+        }));
         if let Some(release) = self.release.take()
             && !release.is_released()
         {
@@ -358,6 +349,9 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
         }
         self.driver
             .finish(self.ends_with.unwrap_or(CLOSED_EXIT_CODE));
+        if let Err(panic) = masked {
+            resume_unwind(panic);
+        }
         self.driver.exit_code().unwrap_or(CLOSED_EXIT_CODE)
     }
 }

@@ -5,8 +5,13 @@ through `framebind_desktop::app!`, whose `fn main` calls `run` on Windows.
 
 `run` installs the panic hook and the log sink, starts the app's config, opens the app's Win32
 window and runs it until it closes. The window's title is the app's title, else the program's file
-name. The host reads the system's fonts through DirectWrite and takes the compositor's clock for
-frame timing.
+name. The host draws with Direct3D 11, else with Vulkan. It reads the system's fonts through DirectWrite
+and its settings, takes the compositor's clock for frame timing, takes text input through the Text
+Services Framework and handles the clipboard. It asks Windows to keep the window out of captures.
+
+Not there: screen reader support, the decoding of picture files, and glass on Direct3D 11, where the
+Glass look draws solid surfaces. The host ran on GitHub's Windows Server only, with software graphics
+drivers and no real input method.
 
 The crate builds on every target, so its pure parts are tested on any machine; only the OS calls
 are `cfg(target_os = "windows")`.

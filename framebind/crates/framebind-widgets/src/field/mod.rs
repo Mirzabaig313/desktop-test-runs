@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 use framebind_core::{
     AutofillHint, BuildCx, Capitalize, EditBuffer, Editable, ElementId, EnabledValue, EnterAction,
-    Env, FocusHandle, InputKind, LayoutFrame, Memo, Semantics, Signal, View, memo, signal,
+    Env, FocusHandle, InputKind, LayoutFrame, Memo, Semantics, Signal, View, memo, signal, untrack,
 };
 
 use crate::look::{ThemeSource, theme_source};
@@ -151,6 +151,10 @@ pub struct TextField {
 ///   finger to place the caret: it focuses the field with the caret at the end of the text,
 ///   or, on the field that has the focus, asks for the keyboard and leaves the caret where it
 ///   is (the reader may have moved it by character).
+/// - **A secret buffer** ([`EditBuffer::new_secret`]) makes it a [`secret_field`], whatever its
+///   [kind](TextField::kind): masked, with the eye, a password keyboard and the copy rules of one.
+///   For a PIN, take digits only with [`TextField::accept`]. A buffer that turns secret once the field
+///   is built is masked from then on, with no eye to show it.
 ///
 /// ```
 /// use framebind_core::{EditBuffer, EnterAction, InputKind, View, signal};
@@ -262,6 +266,8 @@ impl TextField {
 
     /// The keyboard to ask for: `Email`, `Url` or `Number` (`Text` by default). Not `Secret`
     /// (use [`secret_field`]) or `Multiline` (use [`TextField::multiline`]); those are ignored.
+    /// A field that holds a secret, by [`secret_field`] or by its buffer, asks for a password
+    /// keyboard whatever this says.
     pub fn kind(mut self, k: InputKind) -> Self {
         debug_assert!(
             !matches!(k, InputKind::Secret { .. } | InputKind::Multiline),
@@ -320,6 +326,8 @@ struct Parts {
     /// The editable text.
     text: ElementId,
     buffer: Signal<EditBuffer>,
+    /// Built as a secret's field ([`secret_field`], or any over a secret buffer), so it has the eye.
+    /// Ask [`Parts::is_masked`] before text shows: a buffer can turn secret later.
     secret: bool,
     multiline: bool,
     env: Env,
@@ -349,6 +357,24 @@ struct Parts {
     filled: Option<Memo<bool>>,
     /// The field is a search field: the look's search shape and room for its slots.
     search: bool,
+}
+
+impl Parts {
+    /// Whether the text shows as bullets now (tracked).
+    fn is_masked(self) -> bool {
+        is_masked(self.buffer, self.secret, self.revealed)
+    }
+}
+
+/// Whether a field over `buffer`, built as a `secret`'s or not, shows bullets now (tracked): the
+/// field or its buffer holds a secret ([`InputKind::holds_secret`]) and it is not `revealed`. Only a
+/// field built as a secret's has an eye to reveal it.
+fn is_masked(buffer: Signal<EditBuffer>, secret: bool, revealed: Signal<bool>) -> bool {
+    if secret {
+        !revealed.get()
+    } else {
+        read(buffer, EditBuffer::is_secret)
+    }
 }
 
 /// Makes the field's box, viewport and text, and the signals the build's steps share.
@@ -497,6 +523,8 @@ impl View for TextField {
             max_chars,
             autofill,
         } = self;
+        // The buffer says so as well as the constructor: the one-secret rule.
+        let secret = secret || untrack(|| read(buffer, EditBuffer::is_secret));
         let multiline = lines.is_some();
         let mut p = create_parts(cx, buffer, secret, multiline);
         p.enabled = enabled;
@@ -529,7 +557,8 @@ impl View for TextField {
         children.push(p.viewport);
         children.extend(enabled.map(|value| build_cursor_cover(cx, value, p.source)));
         children.extend(eye);
-        if let Some(slots) = slots {
+        // A secret has the eye there instead.
+        if let Some(slots) = slots.filter(|_| !secret) {
             children.extend(build_clear(cx, p, slots.clear_label(), enabled));
         }
         // Before the handles and the menu, which stay on top.

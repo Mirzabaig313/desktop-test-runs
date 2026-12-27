@@ -1,7 +1,9 @@
 package dev.framebind.plugin.liveupdate
 
+import dev.framebind.host.plugin.LockScreen
 import dev.framebind.host.plugin.MessageWriter
 import dev.framebind.host.plugin.PluginAnswer
+import dev.framebind.host.plugin.Visibility
 import dev.framebind.host.plugin.WireVectors.hexBytes
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -153,7 +155,7 @@ class LiveUpdateShowTest {
         for (id in 1L..4L) rig.show(id)
         rig.host.runScheduled()
         // Rust gave up on the end of live update 2, and its notification timed out.
-        rig.notifications.held.remove(2)
+        rig.notifications.dismiss(2)
         val next = rig.show(5)
         rig.host.runScheduled()
         assertEquals(listOf(0, 1), rig.replyBytes(next.id).map { it.toInt() })
@@ -164,7 +166,7 @@ class LiveUpdateShowTest {
         val rig = rig()
         for (id in 1L..4L) rig.show(id)
         rig.host.runScheduled()
-        rig.notifications.held.remove(2)
+        rig.notifications.dismiss(2)
         rig.show(5)
         rig.host.runScheduled()
         val sixth = rig.show(6)
@@ -176,7 +178,7 @@ class LiveUpdateShowTest {
         val rig = rig()
         for (id in 1L..4L) rig.show(id)
         rig.host.runScheduled()
-        rig.notifications.held.remove(2)
+        rig.notifications.dismiss(2)
         rig.show(5)
         rig.host.runScheduled()
         // 2 was dropped from the set; Android holds 1, 3, 4 and 5, so 2 has no slot again.
@@ -184,14 +186,15 @@ class LiveUpdateShowTest {
         assertEquals(listOf<PluginAnswer>(PluginAnswer.BadMessage), rig.answersOf(again.id))
     }
 
+    /** Once to admit it, and once when it is posted, which can be later. */
     @Test
-    fun aShowReadsHeldNotificationsOnceWhenFull() {
+    fun aFifthShowReadsTheHeldOnesTwice() {
         val rig = rig()
         for (id in 1L..4L) rig.show(id)
         val before = rig.notifications.activeCalls
-        rig.notifications.held.remove(1)
+        rig.notifications.dismiss(1)
         rig.show(5)
-        assertEquals(before + 1, rig.notifications.activeCalls)
+        assertEquals(before + 2, rig.notifications.activeCalls)
     }
 
     @Test
@@ -343,7 +346,7 @@ class LiveUpdateShowTest {
         val first = rig.show(1)
         rig.host.runScheduled()
         assertEquals(0, rig.replyBytes(first.id)[0].toInt())
-        rig.notifications.held.clear()
+        rig.notifications.dismiss(1)
         val second = rig.show(1)
         assertEquals(1, rig.notifications.posts.size)
         assertEquals(LiveWire.OUTCOME_REMOVED, rig.paced(second.id)[0])

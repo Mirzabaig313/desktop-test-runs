@@ -5,6 +5,7 @@
 //! [`App::release_pictures`] for the background.
 
 use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use super::App;
 use crate::Scene;
@@ -41,11 +42,11 @@ thread_local! {
 /// It runs when the call into the app that ran the current handler, effect, timer or plugin
 /// callback has flushed: the effects that handler woke (the move to the lock screen among
 /// them) run first. A request from a timer, a ticker or a plugin callback that a frame runs is
-/// done before that frame lays anything out. A request made while a frame lays out or paints
-/// (an effect of a [frame signal](crate::BuildCx::frame_signal), a reveal handler), and one
-/// whose call panicked, wait: the next call into the app that runs app code does it when that
-/// call has flushed, or the next frame, which is wanted, does it before its layout, whichever
-/// comes first. More calls before the wipe runs add nothing. The next frame lays out what is on
+/// done before that frame lays anything out. A panic of that call, or of an effect it woke, does not
+/// stop the wipe: it runs before the panic goes on. A request made while a frame lays out or paints
+/// (an effect of a [frame signal](crate::BuildCx::frame_signal), a reveal handler) waits: the next
+/// call into the app that runs app code does it when that call has flushed, or the next frame,
+/// which is wanted, does it before its layout, whichever comes first. More calls before the wipe runs add nothing. The next frame lays out what is on
 /// screen again. The call itself allocates nothing.
 ///
 /// # Panics
@@ -163,10 +164,22 @@ impl App {
         }
     }
 
-    /// [`App::flush`], then [`App::wipe_if_asked`].
+    /// [`App::flush`], then [`App::wipe_if_asked`], after an effect's panic too.
     pub(super) fn flush_then_wipe(&mut self) {
-        self.flush();
+        self.run_then_wipe(|app| app.flush());
+    }
+
+    /// [`App::flush_then_finish`], then [`App::wipe_if_asked`], after a panic too.
+    pub(super) fn finish_then_wipe<R>(&mut self, ran: std::thread::Result<R>) -> R {
+        self.run_then_wipe(|app| app.flush_then_finish(ran))
+    }
+
+    /// `run`, which runs app code, then [`App::wipe_if_asked`], and only then `run`'s panic: a lock
+    /// whose handler or effect panics wipes all the same.
+    pub(super) fn run_then_wipe<R>(&mut self, run: impl FnOnce(&mut App) -> R) -> R {
+        let ran = catch_unwind(AssertUnwindSafe(|| run(self)));
         self.wipe_if_asked();
+        ran.unwrap_or_else(|panic| resume_unwind(panic))
     }
 
     /// Whether a [`wipe_sensitive`] request waits: a frame is wanted for it.

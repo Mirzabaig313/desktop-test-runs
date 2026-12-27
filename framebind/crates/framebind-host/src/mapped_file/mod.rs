@@ -3,8 +3,8 @@
 //! 30 MB).
 //!
 //! `mmap` and `munmap` (and `lseek`, which takes the size on iOS) are declared in this crate, not
-//! taken from another: a few calls and constants are all this needs (the maintainer's decision:
-//! no new dependency). They are checked for the targets this crate builds for: Android on
+//! taken from another: a few calls and constants are all this needs,
+//! which is not worth a new dependency. They are checked for the targets this crate builds for: Android on
 //! aarch64 and x86_64, iOS and Mac Catalyst on aarch64, and the build machine (macOS or Linux,
 //! 64-bit), where the tests run. Windows has its own half (`windows`), with its own calls and its
 //! own check of who can change a file. Elsewhere nothing is mapped and every font file is read.
