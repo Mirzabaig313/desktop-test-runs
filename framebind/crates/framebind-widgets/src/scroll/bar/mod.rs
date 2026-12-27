@@ -36,7 +36,7 @@ pub(crate) use fade::{FADE_HOLD_MS, FADE_STEP_MS, FADE_STEPS};
 
 /// Whether a scroll view draws a bar ([`ScrollView::scroll_bar`](crate::ScrollView::scroll_bar)).
 /// More choices may come.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ScrollBar {
     /// As the look and the density say: at `Density::Compact` the look's

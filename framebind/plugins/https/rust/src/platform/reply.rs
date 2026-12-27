@@ -5,7 +5,7 @@ use std::fmt;
 
 use zeroize::{Zeroize, Zeroizing};
 
-use super::ReplyFault;
+use super::ReplyError;
 use super::pieces::Pieces;
 use crate::limits::{MAX_BODY_BYTES, MAX_KEPT_HEADERS, MAX_KEPT_VALUE_BYTES};
 use crate::request::is_header_value;
@@ -62,7 +62,7 @@ impl ReplyWriter {
     ///
     /// # Errors
     ///
-    /// [`ReplyFault::Status`] for a status outside 100 to 599, and [`ReplyFault::KeptValue`]
+    /// [`ReplyError::Status`] for a status outside 100 to 599, and [`ReplyError::KeptValue`]
     /// for a value over `MAX_KEPT_VALUE_BYTES` or with a byte outside printable ASCII and tab.
     ///
     /// # Panics
@@ -74,7 +74,7 @@ impl ReplyWriter {
         kept: &[Option<&str>],
         size_hint: usize,
         cap: u32,
-    ) -> Result<ReplyWriter, ReplyFault> {
+    ) -> Result<ReplyWriter, ReplyError> {
         // A cap `usize` cannot hold is over `MAX_BODY_BYTES` too.
         let cap = usize::try_from(cap).unwrap_or(usize::MAX);
         assert!(
@@ -84,13 +84,13 @@ impl ReplyWriter {
         let status = u32::try_from(status)
             .ok()
             .filter(|status| (MIN_STATUS..=MAX_STATUS).contains(status))
-            .ok_or(ReplyFault::Status)?;
+            .ok_or(ReplyError::Status)?;
         let values_pass = kept
             .iter()
             .flatten()
             .all(|value| value.len() <= MAX_KEPT_VALUE_BYTES && is_header_value(value.as_bytes()));
         if !values_pass {
-            return Err(ReplyFault::KeptValue);
+            return Err(ReplyError::KeptValue);
         }
         let body_start = prefix_bytes(kept);
         let named = size_hint.min(cap);
@@ -123,11 +123,11 @@ impl ReplyWriter {
     ///
     /// # Errors
     ///
-    /// [`ReplyFault::TooLarge`] when the body would pass the cap; nothing of `chunk` is
+    /// [`ReplyError::TooLarge`] when the body would pass the cap; nothing of `chunk` is
     /// appended, and the half cancels the call and drops the writer, which wipes it.
-    pub fn push_body(&mut self, chunk: &[u8]) -> Result<(), ReplyFault> {
+    pub fn push_body(&mut self, chunk: &[u8]) -> Result<(), ReplyError> {
         if chunk.len() > self.cap - self.body_len() {
-            return Err(ReplyFault::TooLarge);
+            return Err(ReplyError::TooLarge);
         }
         let room = self.body_start + self.named - self.buf.len();
         let (named, past) = chunk.split_at(chunk.len().min(room));

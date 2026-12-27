@@ -33,7 +33,7 @@ const TRANSPARENT: Rgba = Rgba(0, 0, 0, 0);
 ///
 /// More colours may come, so outside this crate it is built with [`EditColors::new`] and
 /// changed with its `with_*` setters; the fields stay readable and assignable.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct EditColors {
     /// The caret. With alpha 0 it is still pushed while `caret_visible()` is true, and paints
@@ -265,6 +265,15 @@ pub struct Editable {
     tree: Signal<TreeRef>,
     buffer: Signal<EditBuffer>,
     geometry: Signal<EditGeometry>,
+}
+
+/// The element and no text: the buffer may hold a secret.
+impl fmt::Debug for Editable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Editable")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A copy of a buffer's text that is wiped when it goes, if it is a secret's (the buffer's or
@@ -532,7 +541,7 @@ impl Editable {
             return None;
         }
         Some(if masked {
-            self.buffer.with(|b| b.to_masked(byte))
+            self.buffer.with(|b| b.masked_of_byte(byte))
         } else {
             byte
         })
@@ -548,14 +557,14 @@ impl Editable {
         Some(self.buffer.with(|b| {
             if p.masked {
                 // Always a boundary: it is the start of a grapheme (or the end).
-                b.from_masked(content)
+                b.byte_of_masked(content)
             } else if p.revision == Some(b.revision()) {
                 // A caret stop of this very text.
                 content
             } else {
-                // `to_masked` counts the whole graphemes before the byte and `from_masked`
+                // `masked_of_byte` counts the whole graphemes before the byte and `byte_of_masked`
                 // gives back where the next one starts: the boundary at or before it.
-                b.from_masked(b.to_masked(content))
+                b.byte_of_masked(b.masked_of_byte(content))
             }
         }))
     }
@@ -584,8 +593,8 @@ impl BuildCx<'_> {
     ///   opacity. The caret is drawn whenever `caret_visible()` says so, selection or not: the
     ///   widget hides it during a selection and blinks it through the caret's colour.
     /// - **Masking:** while `masked()` is true the element lays out and paints
-    ///   [`EditBuffer::masked`]. Offsets cross [`EditBuffer::to_masked`] on the way into the
-    ///   layout and [`EditBuffer::from_masked`] on the way out, so [`Editable`] callers only
+    ///   [`EditBuffer::masked`]. Offsets cross [`EditBuffer::masked_of_byte`] on the way into the
+    ///   layout and [`EditBuffer::byte_of_masked`] on the way out, so [`Editable`] callers only
     ///   ever see real-text offsets.
     /// - **Layout:** the element's text style gets `editable: true`. A change of the text
     ///   relayouts; a change of the selection, the composition, the caret's visibility or the
@@ -681,7 +690,11 @@ fn edit_marks(b: &EditBuffer, masked: bool, caret_visible: bool, colors: EditCol
     let c = composing.clone().unwrap_or(0..0);
     let real = [s.start, s.end, b.focus(), c.start, c.end];
     // One pass over the text for all five, not one each.
-    let [start, end, caret, c_start, c_end] = if masked { b.to_masked_all(real) } else { real };
+    let [start, end, caret, c_start, c_end] = if masked {
+        b.masked_of_bytes(real)
+    } else {
+        real
+    };
     EditMarks {
         selection: start..end,
         caret,

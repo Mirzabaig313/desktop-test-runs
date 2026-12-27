@@ -36,7 +36,7 @@ const MATERIALS: [GlassMaterial; 3] = [
 ];
 
 fn theme(dark: bool, material: GlassMaterial, reduce_transparency: bool) -> Theme {
-    let input = LookInput::new(dark, Density::Touch, reduce_transparency, false, false);
+    let input = LookInput::new(dark, Density::Touch).with_reduce_transparency(reduce_transparency);
     GLASS.theme(input.with_glass_material(material))
 }
 

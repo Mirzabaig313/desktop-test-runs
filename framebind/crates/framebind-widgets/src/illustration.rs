@@ -54,6 +54,7 @@ pub const MAX_ILLUSTRATION_MASK_PX: f32 = 512.0;
 const MAX_DENSITY: f32 = 16.0;
 
 /// An illustration: see [`illustration`].
+#[must_use]
 pub struct Illustration {
     /// The layers in paint order, at most [`MAX_ILLUSTRATION_LAYERS`].
     layers: Vec<(IconData, ColorRole)>,
@@ -113,7 +114,7 @@ impl Illustration {
     /// Accessibility services read it as one image with this name. Leave it off when a text
     /// beside it says the same.
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
-        self.label = Some(label.into().reader());
+        self.label = Some(label.into().into_reader());
         self
     }
 }

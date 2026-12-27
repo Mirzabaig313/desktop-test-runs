@@ -12,7 +12,8 @@ use super::vectors::{
 };
 use super::{checked, encoded, vector_config};
 use crate::platform::{
-    AllowedHosts, ErrorCode, Refusal, ReplyFault, ReplyWriter, SEND, WireRequest, decode_request,
+    AllowedHosts, ErrorCode, ReplyError, ReplyWriter, SEND, WireRequest, WireRequestError,
+    decode_request,
 };
 use crate::{
     ConfigError, MAX_BODY_BYTES, MAX_CONNECT_TIMEOUT_MS, MAX_DEADLINE_MS, MAX_HEADER_BYTES,
@@ -210,12 +211,12 @@ pub(super) fn vector_hosts() -> AllowedHosts {
 }
 
 /// What the reader says of `bytes`, with the request dropped.
-fn decoded(bytes: &[u8]) -> Result<(), Refusal> {
+fn decoded(bytes: &[u8]) -> Result<(), WireRequestError> {
     decode_request(bytes).map(drop)
 }
 
 /// What the check against the vector hosts says of `fields`, which must decode.
-fn check_of(fields: &Fields) -> Result<(), Refusal> {
+fn check_of(fields: &Fields) -> Result<(), WireRequestError> {
     let bytes = write(fields);
     let request = decode_request(&bytes).unwrap_or_else(|r| panic!("{fields:?}: {r:?}"));
     request.check(&vector_hosts())
@@ -277,9 +278,9 @@ fn every_unsent_vector_is_refused_by_its_fault() {
         let bytes = from_hex(hex);
         let request = decode_request(&bytes).unwrap_or_else(|r| panic!("{name}: {r:?}"));
         let refusal = if name == UNSENT_EXPECT {
-            Refusal::Header
+            WireRequestError::Header
         } else {
-            Refusal::Path
+            WireRequestError::Path
         };
         assert_eq!(request.check(&hosts), Err(refusal), "{name}");
     }
@@ -310,7 +311,7 @@ fn a_version_other_than_1_is_refused() {
         let bytes = write_raw(version, 0, &fields);
         assert_eq!(
             decoded(&bytes),
-            Err(Refusal::Malformed),
+            Err(WireRequestError::Malformed),
             "version {version}"
         );
     }
@@ -321,7 +322,11 @@ fn a_method_byte_over_4_is_refused() {
     let fields = to(Method::Get, "/a");
     for method in [5, 6, 255] {
         let bytes = write_raw(1, method, &fields);
-        assert_eq!(decoded(&bytes), Err(Refusal::Malformed), "method {method}");
+        assert_eq!(
+            decoded(&bytes),
+            Err(WireRequestError::Malformed),
+            "method {method}"
+        );
     }
 }
 
@@ -335,7 +340,7 @@ fn a_forged_count_is_refused() {
             bytes[count_at..count_at + 4].copy_from_slice(&count.to_le_bytes());
             assert_eq!(
                 decoded(&bytes),
-                Err(Refusal::Malformed),
+                Err(WireRequestError::Malformed),
                 "{count_at} {count}"
             );
         }
@@ -349,7 +354,7 @@ fn counts_over_their_caps_are_refused_early() {
     let at_cap = with_headers(to(Method::Get, "/a"), &headers[..MAX_HEADERS]);
     assert_eq!(check_of(&at_cap), Ok(()));
     let over = with_headers(to(Method::Get, "/a"), &headers);
-    assert_eq!(decoded(&write(&over)), Err(Refusal::Header));
+    assert_eq!(decoded(&write(&over)), Err(WireRequestError::Header));
     let kept: Vec<String> = (0..=MAX_KEPT_HEADERS).map(|i| format!("K{i}")).collect();
     let at_cap = Fields {
         kept: kept[..MAX_KEPT_HEADERS].to_vec(),
@@ -360,21 +365,25 @@ fn counts_over_their_caps_are_refused_early() {
         kept,
         ..to(Method::Get, "/a")
     };
-    assert_eq!(decoded(&write(&over)), Err(Refusal::KeptHeader));
+    assert_eq!(decoded(&write(&over)), Err(WireRequestError::KeptHeader));
 }
 
 #[test]
 fn a_trailing_byte_is_refused() {
     let mut bytes = vector("request-post-json-bearer");
     bytes.push(0);
-    assert_eq!(decoded(&bytes), Err(Refusal::Malformed));
+    assert_eq!(decoded(&bytes), Err(WireRequestError::Malformed));
 }
 
 #[test]
 fn every_truncated_request_is_refused() {
     let bytes = vector("request-post-json-bearer");
     for len in 0..bytes.len() {
-        assert_eq!(decoded(&bytes[..len]), Err(Refusal::Malformed), "{len}");
+        assert_eq!(
+            decoded(&bytes[..len]),
+            Err(WireRequestError::Malformed),
+            "{len}"
+        );
     }
 }
 
@@ -393,7 +402,11 @@ fn text_that_is_not_utf8_is_refused() {
     for fields in [host, path, header, kept] {
         assert_eq!(decoded(&write(&fields)), Ok(()), "{fields:?}");
         let bytes = not_utf8(write(&fields));
-        assert_eq!(decoded(&bytes), Err(Refusal::Malformed), "{fields:?}");
+        assert_eq!(
+            decoded(&bytes),
+            Err(WireRequestError::Malformed),
+            "{fields:?}"
+        );
     }
 }
 
@@ -402,7 +415,7 @@ fn a_bad_body_option_tag_is_refused() {
     let mut bytes = write(&to(Method::Get, "/a"));
     let last = bytes.len() - 1;
     bytes[last] = 2;
-    assert_eq!(decoded(&bytes), Err(Refusal::Malformed));
+    assert_eq!(decoded(&bytes), Err(WireRequestError::Malformed));
 }
 
 #[test]
@@ -429,7 +442,7 @@ fn an_unlisted_host_or_port_is_refused() {
     ] {
         assert_eq!(
             check_of(&at(host, port)),
-            Err(Refusal::Host),
+            Err(WireRequestError::Host),
             "{host}:{port}"
         );
     }
@@ -444,7 +457,7 @@ fn each_path_rule_is_checked() {
     ] {
         assert_eq!(
             check_of(&to(Method::Get, path)),
-            Err(Refusal::Path),
+            Err(WireRequestError::Path),
             "{path:?}"
         );
     }
@@ -457,13 +470,16 @@ fn a_rebuilt_url_over_its_cap_is_refused() {
     let at_cap = to(Method::Get, &path(MAX_URL_BYTES - 23));
     assert_eq!(check_of(&at_cap), Ok(()));
     let over = to(Method::Get, &path(MAX_URL_BYTES - 22));
-    assert_eq!(check_of(&over), Err(Refusal::Url));
+    assert_eq!(check_of(&over), Err(WireRequestError::Url));
     let on_port = |len| Fields {
         port: 8_443,
         ..to(Method::Get, &path(len))
     };
     assert_eq!(check_of(&on_port(MAX_URL_BYTES - 28)), Ok(()));
-    assert_eq!(check_of(&on_port(MAX_URL_BYTES - 27)), Err(Refusal::Url));
+    assert_eq!(
+        check_of(&on_port(MAX_URL_BYTES - 27)),
+        Err(WireRequestError::Url)
+    );
 }
 
 #[test]
@@ -493,7 +509,11 @@ fn each_header_rule_is_checked() {
     ];
     for headers in cases {
         let fields = get(headers);
-        assert_eq!(check_of(&fields), Err(Refusal::Header), "{fields:?}");
+        assert_eq!(
+            check_of(&fields),
+            Err(WireRequestError::Header),
+            "{fields:?}"
+        );
     }
 }
 
@@ -515,7 +535,7 @@ fn each_kept_name_rule_is_checked() {
     ] {
         assert_eq!(
             check_of(&keeping(kept)),
-            Err(Refusal::KeptHeader),
+            Err(WireRequestError::KeptHeader),
             "{kept:?}"
         );
     }
@@ -545,7 +565,7 @@ fn each_limit_outside_its_range_is_refused() {
     ] {
         assert_eq!(
             check_of(&limits(c, d, b)),
-            Err(Refusal::Limits),
+            Err(WireRequestError::Limits),
             "{c} {d} {b}"
         );
     }
@@ -560,11 +580,17 @@ fn a_get_body_or_oversized_body_is_refused() {
     };
     assert_eq!(check_of(&typed(Method::Post, b"abcd", 4)), Ok(()));
     assert_eq!(check_of(&typed(Method::Delete, b"", 4)), Ok(()));
-    assert_eq!(check_of(&typed(Method::Get, b"", 4)), Err(Refusal::Body));
-    assert_eq!(check_of(&typed(Method::Get, b"a", 4)), Err(Refusal::Body));
+    assert_eq!(
+        check_of(&typed(Method::Get, b"", 4)),
+        Err(WireRequestError::Body)
+    );
+    assert_eq!(
+        check_of(&typed(Method::Get, b"a", 4)),
+        Err(WireRequestError::Body)
+    );
     assert_eq!(
         check_of(&typed(Method::Put, b"abcde", 4)),
-        Err(Refusal::Body)
+        Err(WireRequestError::Body)
     );
 }
 
@@ -574,14 +600,14 @@ fn a_body_without_content_type_is_refused() {
         body: Some(b"a".to_vec()),
         ..with_headers(to(Method::Post, "/a"), &[("X-Type", b"text/plain")])
     };
-    assert_eq!(check_of(&untyped), Err(Refusal::Header));
+    assert_eq!(check_of(&untyped), Err(WireRequestError::Header));
     let lower_case = with_headers(untyped.clone(), &[("content-type", b"a/b")]);
     assert_eq!(check_of(&lower_case), Ok(()));
     let empty_body = Fields {
         body: Some(Vec::new()),
         ..untyped
     };
-    assert_eq!(check_of(&empty_body), Err(Refusal::Header));
+    assert_eq!(check_of(&empty_body), Err(WireRequestError::Header));
 }
 
 #[test]
@@ -670,12 +696,12 @@ fn a_decoded_request_is_wiped_on_every_path() {
     let (good, refused) = (host(false), host(true));
     let ((), freed) = watch(MARKER, || {
         let request = decode_request(&good).expect("decodes");
-        assert_eq!(request.check(&vector_hosts()), Err(Refusal::Host));
+        assert_eq!(request.check(&vector_hosts()), Err(WireRequestError::Host));
         drop(request);
     });
     assert_eq!(freed, 0, "the lower-case host is wiped on drop");
     let (result, freed) = watch(MARKER, || decoded(&refused));
-    assert_eq!(result, Err(Refusal::Malformed));
+    assert_eq!(result, Err(WireRequestError::Malformed));
     assert_eq!(freed, 0, "the lower-case host is wiped on a refusal");
 }
 
@@ -697,8 +723,8 @@ fn a_refused_header_list_leaves_nothing_unwiped() {
     let broken = not_utf8(with(&[("X-A", MARKER.as_bytes()), ("X-~", b"v")]));
     let framing = with(&[("X-A", MARKER.as_bytes()), ("Connection", b"close")]);
     let cases = [
-        (with(&over), Err(Refusal::Header)),
-        (broken, Err(Refusal::Malformed)),
+        (with(&over), Err(WireRequestError::Header)),
+        (broken, Err(WireRequestError::Malformed)),
     ];
     for (i, (bytes, expected)) in cases.into_iter().enumerate() {
         let (result, freed) = watch(MARKER, || decoded(&bytes));
@@ -712,10 +738,14 @@ fn a_refused_header_list_leaves_nothing_unwiped() {
         let request = decode_request(&framing).expect("decodes");
         request.check(&vector_hosts())
     });
-    assert_eq!(result, Err(Refusal::Host), "the host is checked first");
+    assert_eq!(
+        result,
+        Err(WireRequestError::Host),
+        "the host is checked first"
+    );
     assert_eq!(freed, 0, "a request dropped after its check is wiped");
     let listed = with_headers(to(Method::Get, "/a"), &[("Connection", b"close")]);
-    assert_eq!(check_of(&listed), Err(Refusal::Header));
+    assert_eq!(check_of(&listed), Err(WireRequestError::Header));
 }
 
 #[test]
@@ -745,7 +775,7 @@ fn written(
     body: &[u8],
     cap: u32,
     chunk: usize,
-) -> Result<Vec<u8>, ReplyFault> {
+) -> Result<Vec<u8>, ReplyError> {
     let mut writer = ReplyWriter::new(status, kept, 0, cap)?;
     for part in body.chunks(chunk.max(1)) {
         writer.push_body(part)?;
@@ -780,7 +810,7 @@ fn a_status_outside_100_to_599_is_refused() {
     assert!(written(599, &[], b"", 4, 1).is_ok());
     for status in [99, 600, 0, -1, 65_736, i64::MIN, i64::MAX] {
         let result = ReplyWriter::new(status, &[], 0, 4).map(drop);
-        assert_eq!(result, Err(ReplyFault::Status), "{status}");
+        assert_eq!(result, Err(ReplyError::Status), "{status}");
     }
 }
 
@@ -791,19 +821,19 @@ fn a_kept_value_outside_its_rule_is_refused() {
     let over = "a".repeat(MAX_KEPT_VALUE_BYTES + 1);
     for value in [over.as_str(), "a\rb", "a\nb", "a\0b", "a\x7fb", "\u{e9}"] {
         let result = ReplyWriter::new(200, &[None, Some(value)], 0, 4).map(drop);
-        assert_eq!(result, Err(ReplyFault::KeptValue), "{value:?}");
+        assert_eq!(result, Err(ReplyError::KeptValue), "{value:?}");
     }
 }
 
 #[test]
 fn a_body_past_the_cap_is_refused() {
     assert!(written(200, &[], b"abcd", 4, 1).is_ok());
-    assert_eq!(written(200, &[], b"abcde", 4, 1), Err(ReplyFault::TooLarge));
-    assert_eq!(written(200, &[], b"abcde", 4, 5), Err(ReplyFault::TooLarge));
-    assert_eq!(written(200, &[], b"a", 0, 1), Err(ReplyFault::TooLarge));
+    assert_eq!(written(200, &[], b"abcde", 4, 1), Err(ReplyError::TooLarge));
+    assert_eq!(written(200, &[], b"abcde", 4, 5), Err(ReplyError::TooLarge));
+    assert_eq!(written(200, &[], b"a", 0, 1), Err(ReplyError::TooLarge));
     let mut writer = ReplyWriter::new(200, &[], 0, 4).expect("a valid reply");
     writer.push_body(b"abc").expect("within the cap");
-    assert_eq!(writer.push_body(b"de"), Err(ReplyFault::TooLarge));
+    assert_eq!(writer.push_body(b"de"), Err(ReplyError::TooLarge));
     // A refused chunk adds nothing: the reply holds the body read before it.
     writer.push_body(b"d").expect("within the cap");
     assert_eq!(
@@ -856,7 +886,7 @@ fn a_kept_value_is_wiped_when_the_writer_drops() {
     assert_eq!(freed, 0, "a writer dropped with a body in pieces is wiped");
     let ((), freed) = watch(MARKER, || {
         let mut writer = ReplyWriter::new(200, &[Some(MARKER)], 0, 1_000).expect("valid");
-        assert_eq!(writer.push_body(&[0; 1_001]), Err(ReplyFault::TooLarge));
+        assert_eq!(writer.push_body(&[0; 1_001]), Err(ReplyError::TooLarge));
         drop(writer);
     });
     assert_eq!(freed, 0, "a writer dropped after a refusal is wiped");
@@ -931,11 +961,11 @@ fn the_cap_holds_across_pieces() {
             for part in body[..cap].chunks(chunk) {
                 writer.push_body(part).expect("a body of the cap");
             }
-            assert_eq!(writer.push_body(b"b"), Err(ReplyFault::TooLarge), "{hint}");
+            assert_eq!(writer.push_body(b"b"), Err(ReplyError::TooLarge), "{hint}");
             assert!(writer.finish() == laid_out(&[], &body[..cap]), "{hint}");
         }
         let mut writer = ReplyWriter::new(200, &[], hint, wire_cap).expect("valid");
-        assert_eq!(writer.push_body(&body), Err(ReplyFault::TooLarge));
+        assert_eq!(writer.push_body(&body), Err(ReplyError::TooLarge));
         assert!(writer.finish() == laid_out(&[], b""), "a refused chunk");
     }
 }
@@ -978,7 +1008,7 @@ fn every_buffer_of_a_body_is_wiped_before_it_is_freed() {
                                 zeroize::Zeroize::zeroize(&mut reply);
                             }
                             End::Refused => {
-                                assert_eq!(writer.push_body(line), Err(ReplyFault::TooLarge));
+                                assert_eq!(writer.push_body(line), Err(ReplyError::TooLarge));
                             }
                             End::Dropped => drop(writer),
                             // Without the panic hook, whose message is not this test's.
@@ -1047,27 +1077,27 @@ fn each_error_code_has_its_number_and_sentence() {
 #[test]
 fn every_refusal_and_fault_maps_to_one_code() {
     let refusals = [
-        Refusal::Malformed,
-        Refusal::Host,
-        Refusal::Path,
-        Refusal::Url,
-        Refusal::Header,
-        Refusal::KeptHeader,
-        Refusal::Limits,
-        Refusal::Body,
+        WireRequestError::Malformed,
+        WireRequestError::Host,
+        WireRequestError::Path,
+        WireRequestError::Url,
+        WireRequestError::Header,
+        WireRequestError::KeptHeader,
+        WireRequestError::Limits,
+        WireRequestError::Body,
     ];
     let sentences: Vec<String> = refusals.iter().map(ToString::to_string).collect();
     for (i, refusal) in refusals.iter().enumerate() {
         assert_eq!(refusal.error_code(), ErrorCode::Refused, "{refusal:?}");
         assert!(!sentences[..i].contains(&sentences[i]), "{refusal:?}");
     }
-    assert_eq!(ReplyFault::Status.error_code(), ErrorCode::Io);
-    assert_eq!(ReplyFault::KeptValue.error_code(), ErrorCode::Io);
-    assert_eq!(ReplyFault::TooLarge.error_code(), ErrorCode::TooLarge);
+    assert_eq!(ReplyError::Status.error_code(), ErrorCode::Io);
+    assert_eq!(ReplyError::KeptValue.error_code(), ErrorCode::Io);
+    assert_eq!(ReplyError::TooLarge.error_code(), ErrorCode::TooLarge);
     let faults = [
-        ReplyFault::Status,
-        ReplyFault::KeptValue,
-        ReplyFault::TooLarge,
+        ReplyError::Status,
+        ReplyError::KeptValue,
+        ReplyError::TooLarge,
     ];
     let sentences: Vec<String> = faults.iter().map(ToString::to_string).collect();
     assert_ne!(sentences[0], sentences[1]);

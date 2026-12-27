@@ -18,6 +18,11 @@ exclude = ["tests/public_api.rs"]
 [package.metadata.framebind.apple]
 frameworks = ["Network"]
 
+# docs.rs builds the docs for the platform this crate is for: elsewhere most of it is left out.
+[package.metadata.docs.rs]
+default-target = "aarch64-apple-darwin"
+targets = []
+
 [dependencies]
 framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 framebind-plugin-connectivity = { path = "../rust", version = "=0.1.0" }

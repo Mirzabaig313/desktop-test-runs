@@ -40,6 +40,7 @@
 //! The wire format is in `plugins/connectivity/wire-vectors.txt`, which this crate's tests read.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 
 pub mod platform;
 mod wire;
@@ -59,7 +60,7 @@ pub const CHANNEL: Channel =
     Channel::plain("framebind.connectivity").max_message(MAX_MESSAGE_BYTES);
 
 /// The state of the device's default network.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Connectivity {
     /// The default network has internet and the system has validated it. False with no network.

@@ -79,7 +79,7 @@ fn nan_target(_: LookInput, base: Theme) -> Theme {
 }
 
 fn any_input() -> LookInput {
-    LookInput::new(false, Density::Touch, false, false, false)
+    LookInput::new(false, Density::Touch)
 }
 
 /// A text that keeps, in `slot`, the theme source it was built with.
@@ -340,7 +340,7 @@ fn check_contract(case: &Case) {
     app.app_mut().set_density(case.density);
     app.settle();
     let name = case.name;
-    let input = LookInput::new(false, case.density, false, false, false);
+    let input = LookInput::new(false, case.density);
     let fill = premul(case.look.theme(input).colors.on_surface);
     let quads = testing::instances(app.scene()).quads;
     let quad = quads
@@ -373,7 +373,7 @@ fn check_contract(case: &Case) {
 
     app.app_mut().set_system_dark(true);
     app.settle();
-    let dark = LookInput::new(true, case.density, false, false, false);
+    let dark = LookInput::new(true, case.density);
     let dark_fill = premul(case.look.theme(dark).colors.on_surface);
     assert_ne!(
         dark_fill, fill,

@@ -63,6 +63,7 @@
 //! tests read.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 
 mod error;
 #[cfg(fuzzing)]

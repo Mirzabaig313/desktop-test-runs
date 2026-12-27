@@ -1,6 +1,8 @@
 //! A child that fades in and grows into its place when it is shown, and the other way when it is
 //! hidden.
 
+use std::fmt;
+
 use framebind_core::{
     Animated, BuildCx, Dimension, Easing, ElementId, LayoutFrame, LayoutStyle, Memo, Position,
     Signal, Transform, View, Visual, effect, memo, signal, untrack,
@@ -10,12 +12,20 @@ use crate::progress::{Motion, Timing, progress};
 use crate::size::{SEEN_DP, follow_size, jump, seen_height, set_if_changed, sized};
 
 /// A child shown and hidden with motion: see [`animated_show`].
+#[must_use]
 pub struct AnimatedShow {
     cond: Box<dyn Fn() -> bool>,
     make: Box<dyn Fn(&mut BuildCx) -> ElementId>,
     fade: bool,
     expand: bool,
     timing: Timing,
+}
+
+/// The name alone: the rest is the app's closures.
+impl fmt::Debug for AnimatedShow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AnimatedShow").finish_non_exhaustive()
+    }
 }
 
 /// A view that builds `make`'s child when `cond` turns true, fades it in and grows its height

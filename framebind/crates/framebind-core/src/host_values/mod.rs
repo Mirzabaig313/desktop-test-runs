@@ -27,7 +27,7 @@ pub const MAX_DEVICE_TEXT_BYTES: usize = 128;
 /// the value.
 ///
 /// The enum is `#[non_exhaustive]`: match it with a fallback arm.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum HostValueError {
     /// A folder path is not absolute by the rule of the target the app is built for

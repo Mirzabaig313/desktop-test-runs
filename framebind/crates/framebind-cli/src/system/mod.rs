@@ -346,6 +346,13 @@ pub(crate) trait System {
     /// grew or shrank meanwhile `ErrorKind::InvalidData`.
     fn copy_file(&self, from: &Path, to: &Path) -> io::Result<()>;
 
+    /// Runs `invocation`, which starts a server that stays after it, to its end, with no standard
+    /// input and what it prints thrown away. On Windows it is handed nothing the tool holds open:
+    /// a program there passes on what it was handed, so the server would keep the tool's own
+    /// output open, and whoever reads that output to its end would wait for as long as the server
+    /// runs. It then has no output at all there, which `adb` takes and `cmd.exe` does not.
+    fn start_server(&self, invocation: &Invocation) -> io::Result<Status>;
+
     /// Runs `invocation` on the tool's own terminal: its output reaches the developer unchanged,
     /// and it reads the tool's standard input unless it was made [`Invocation::without_input`].
     fn stream(&self, invocation: &Invocation) -> io::Result<Status>;

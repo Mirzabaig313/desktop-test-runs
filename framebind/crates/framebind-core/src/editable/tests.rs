@@ -204,7 +204,7 @@ fn editable_paints_caret_and_selection_quads() {
     // under the caret.
     ed.edit(|b| {
         b.set_caret(11);
-        b.set_composing_region(6, 11);
+        b.set_composing_region_utf16(6, 11);
     });
     let frame = ed.app.frame(0).expect("repaint");
     let i = testing::instances(&frame.scene);
@@ -240,7 +240,7 @@ fn composing_underline_paints_over_the_glyphs() {
     let mut ed = editor_styled(EditBuffer::new("gypsy"), false, tight);
     let visible = ed.caret_visible;
     ed.app.update(move || visible.set(false));
-    ed.edit(|b| b.set_composing_region(0, 5));
+    ed.edit(|b| b.set_composing_region_utf16(0, 5));
     let frame = ed.app.frame(0).expect("first frame");
     let glyphs = testing::instances(&frame.scene).glyphs.len() as u32;
     assert_eq!(glyphs, 5);
@@ -298,7 +298,7 @@ fn masked_selection_and_composition_land_on_their_bullets() {
     // composition on the first grapheme (UTF-16 units 0..1).
     ed.edit(|b| {
         b.select(5, 1);
-        b.set_composing_region(0, 1);
+        b.set_composing_region_utf16(0, 1);
     });
     let bullets = reference("\u{2022}\u{2022}\u{2022}");
     let (ox, oy) = origin_px();
@@ -329,7 +329,7 @@ fn selection_change_does_not_relayout() {
     let visible = ed.caret_visible;
     ed.app.update(move || visible.set(false));
     assert_eq!(ed.quads().len(), 1, "repainted without the caret");
-    ed.edit(|b| b.set_composing_region(0, 5));
+    ed.edit(|b| b.set_composing_region_utf16(0, 5));
     assert_eq!(ed.quads().len(), 2, "repainted with the underline");
     assert_eq!(ed.app.measure_calls(), measured, "no text measured");
     assert_eq!(ed.app.layout_passes(), passes, "no layout");

@@ -6,6 +6,7 @@ use crate::theme::SPACE;
 use crate::{TextValue, column};
 
 /// A view with a caption above it: see [`labelled`].
+#[must_use]
 pub struct Labelled {
     caption: TextValue,
     content: Box<dyn View>,

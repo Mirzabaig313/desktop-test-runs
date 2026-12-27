@@ -84,10 +84,11 @@ impl Default for FlingConfig {
 /// Which motion a fling follows. More curves may come, so a `match` on it outside this crate
 /// needs a wildcard arm; a scroll view treats a curve it does not know as
 /// [`FlingCurve::Spline`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub enum FlingCurve {
     /// Stock Android's `OverScroller` spline, run in the framework (D-ANIM-03). The default.
+    #[default]
     Spline,
     /// The host runs each fling with its platform's own scroller and reports where it is every
     /// frame. A scroll view starts one with [`HostFling::start`] and follows its

@@ -882,6 +882,31 @@ impl Navigator {
 ///
 /// During a predictive back the top screen is not scaled down: it only shifts, and the area it
 /// uncovers shows the screen below or the background.
+///
+/// ```
+/// use framebind_core::View;
+/// use framebind_widgets::{Navigator, button, navigator, scaffold, text, top_bar};
+///
+/// fn app() -> impl View {
+///     let (_nav, screens) = navigator(home);
+///     screens
+/// }
+///
+/// fn home(nav: Navigator) -> impl View {
+///     // One child is a tuple of one.
+///     scaffold((button("Open").on_tap(move || nav.push(move || details(nav))),))
+///         .top_bar(top_bar("Home"))
+/// }
+///
+/// fn details(nav: Navigator) -> impl View {
+///     scaffold((text("The second screen"),)).top_bar(top_bar("Details").back(nav))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
+///
+/// # Panics
+///
+/// Outside [`Runtime::enter`](framebind_core::Runtime::enter), as [`signal`] does.
 pub fn navigator<V: View + 'static>(
     root: impl FnOnce(Navigator) -> V + 'static,
 ) -> (Navigator, impl View) {

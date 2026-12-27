@@ -76,9 +76,20 @@ fn metal_report_holds_render_and_gpu_time() {
             .draw(&scene, Vec::new(), CLEAR)
             .expect("later frame");
     }
-    // A buffer the third draw took before its completion arrived is kept: let the GPU finish it.
-    renderer.core.timing.finish_kept_buffer();
-    let report = renderer.frame_report(Some(&scene)).expect("asked for");
+    // A buffer the third draw took before its completion arrived is kept: let the GPU finish it. A
+    // virtual machine's GPU gives some buffers no time that means anything (`gpu_span_ns`), so a
+    // few more frames may be drawn for one that has it.
+    let mut report = renderer.frame_report(Some(&scene)).expect("asked for");
+    for _ in 0..20 {
+        renderer.core.timing.finish_kept_buffer();
+        report = renderer.frame_report(Some(&scene)).expect("asked for");
+        if report.gpu_ns.is_some() {
+            break;
+        }
+        renderer
+            .draw(&scene, Vec::new(), CLEAR)
+            .expect("one more frame");
+    }
     let gpu_ns = report.gpu_ns.expect("a completed buffer gives a GPU time");
     // One small scene takes well under a second. A time read from the start alone would be the
     // host clock itself, hours of uptime.

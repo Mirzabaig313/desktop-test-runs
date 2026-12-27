@@ -5,6 +5,7 @@ mod adjust;
 mod autofill;
 mod claimed_keys;
 mod clipboard;
+mod debug;
 mod env_and_root;
 mod filter;
 mod handlers;
@@ -49,7 +50,7 @@ use crate::fling::{HostFlings, host_flings};
 use crate::focus_handle::{self, Applied, MAX_FOCUS_TRIES, Synced};
 use crate::gesture::{Action, Arena, Axis, PanEvent, TimerKind, participants};
 use crate::host_values::HostValues;
-use crate::input::{BackEvent, PointerEvent, PointerPhase, SLOP_DP};
+use crate::input::{BackEvent, PointerEvent, PointerKind, PointerPhase, SLOP_DP};
 use crate::paint::{self, Hit, Lift, Placement};
 use crate::plugin::{PluginUi, plugin_ui};
 use crate::reactive::{Runtime, Scope, Signal, effect, extension, untrack};
@@ -764,6 +765,7 @@ impl App {
         {
             return (Vec::new(), None, None);
         }
+        self.note_input(e.kind != PointerKind::Mouse);
         let (mut targets, pressed): (Vec<ElementId>, Option<ElementId>) = {
             let tree = self.tree.borrow();
             let s = tree.scale;
@@ -2153,11 +2155,11 @@ impl App {
                 self.keyboard_insert(id, input, text, cursor, true)
             }
             ImeEdit::ComposeRegion { start, end } => {
-                self.keyboard_edit(input, |b| b.set_composing_region(start, end));
+                self.keyboard_edit(input, |b| b.set_composing_region_utf16(start, end));
             }
             ImeEdit::FinishComposing => self.keyboard_edit(input, EditBuffer::finish_composing),
             ImeEdit::DeleteSurrounding { before, after } => {
-                self.keyboard_edit(input, |b| b.delete_surrounding(before, after));
+                self.keyboard_edit(input, |b| b.delete_surrounding_utf16(before, after));
             }
             ImeEdit::DeleteSurroundingCodePoints { before, after } => {
                 self.keyboard_edit(input, |b| b.delete_surrounding_code_points(before, after));
@@ -2396,6 +2398,11 @@ impl App {
     /// an effect the flush ran.
     pub fn key_event(&mut self, e: KeyEvent) -> bool {
         self.pending_step.set(None);
+        if !e.soft {
+            // No flush here: one before the key would start a field's input early. A key that
+            // is taken flushes.
+            self.note_input(false);
+        }
         let mut routed = self.route_key(e);
         if routed == Routed::Unhandled {
             routed = self.shortcut_key(e);
@@ -2410,7 +2417,7 @@ impl App {
     fn route_key(&self, e: KeyEvent) -> Routed {
         let KeyEvent {
             key,
-            mods,
+            modifiers: mods,
             repeat,
             soft,
             code: _,
@@ -2478,7 +2485,7 @@ impl App {
     fn field_key(&self, id: ElementId, input: &TextInputSlot, e: KeyEvent) -> Routed {
         let config = self.rt.enter(|| untrack(|| (input.config)()));
         let multiline = config.kind == InputKind::Multiline;
-        let Some(command) = key_command(e.key, e.mods, multiline, self.field_key_rules) else {
+        let Some(command) = key_command(e.key, e.modifiers, multiline, self.field_key_rules) else {
             return Routed::Unhandled;
         };
         // Typing and deleting are what a read-only field refuses; its moves, Copy, Select all
@@ -2515,7 +2522,7 @@ impl App {
         }
         if let KeyCommand::Line(lines, false) = command
             && !e.soft
-            && e.mods == Modifiers::default()
+            && e.modifiers == Modifiers::default()
             && self.leaves_field(input, multiline, lines > 0)
             && (self.arrow_taken(if lines > 0 { Key::Down } else { Key::Up })
                 || self.move_focus(Move {

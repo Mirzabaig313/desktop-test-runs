@@ -1,9 +1,36 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
-//! Theme tokens and the basic widgets of the native UI framework: text, row, column, card,
+#![warn(missing_debug_implementations)]
+//! Theme tokens and the basic widgets of Framebind: text, row, column, card,
 //! button, spacer, divider, text fields, the scroll view, the virtual list, the grids and swipe rows;
 //! the icon and icon button, the spinner and progress bar, the dialog and the snackbar; and
 //! the bundled icons ([`icons`]).
+//!
+//! ```
+//! use framebind_core::{Align, View, signal};
+//! use framebind_widgets::{SPACE, TypeRole, button, column, text};
+//!
+//! /// A screen that counts taps. The function runs once; the closure in `text` runs again when
+//! /// `count` changes.
+//! fn app() -> impl View {
+//!     let count = signal(0_u32);
+//!     column((
+//!         text(move || count.get().to_string()).style(TypeRole::Number).name("Count"),
+//!         button("Add one").on_tap(move || count.update(|n| *n += 1)),
+//!     ))
+//!     .align(Align::Center)
+//!     .gap(SPACE.l)
+//!     .safe_area()
+//! }
+//!
+//! // Its test finds what the screen shows as a screen reader does.
+//! use framebind_test::{Finder, TestApp};
+//!
+//! let mut screen = TestApp::new(app);
+//! screen.tap(&Finder::label("Add one"));
+//! screen.settle();
+//! assert_eq!(screen.value_of(&Finder::label("Count")).as_deref(), Some("1"));
+//! ```
 //!
 //! Widgets are built with chained methods and take theme roles, never raw values. Colors are
 //! resolved inside bindings from a [`ThemeSource`], which reads the installed look
@@ -22,6 +49,7 @@
 )]
 
 mod avatar;
+mod builder_debug;
 mod button;
 mod checkbox;
 mod chip;

@@ -600,18 +600,33 @@ a_killed_run_is_found_and_restored_by_stop() {
 }
 # The liveness check counts only another live process: not a dead pid, not its own (a pid the
 # system gave again to the status or stop that reads it). Where /proc exists (the phone) it also
-# requires a worker of this script; this Mac has no /proc, so that branch is a phone check.
+# requires a worker of this script: the last process below is alive and is none. A Mac has no /proc,
+# so there that part runs on Linux only.
 run_alive_counts_only_another_live_process() {
   push_device >/dev/null
   mkdir -p "$RUN_DIR"
   expect own-pid "$(dev_fn "printf '%s\n' \$\$ >\$AB_DIR/pid; if run_alive; then echo alive; else echo not; fi")" not
-  sleep 30 &
+  (exec -a "framebind-battery-ab.sh worker" sleep 30) &
   local other=$!
+  # The name is there once the subshell has become the sleep.
+  local i
+  for ((i = 0; i < 100; i++)); do
+    if [ ! -r "/proc/$other/cmdline" ] || tr '\0' ' ' <"/proc/$other/cmdline" | command grep -q 'worker 30'; then break; fi
+    sleep 0.05
+  done
   printf '%s\n' "$other" >"$RUN_DIR/pid"
   expect other-live "$(dev_fn "if run_alive; then echo alive; else echo not; fi")" alive
   kill "$other"
   wait "$other" 2>/dev/null || true
   expect dead "$(dev_fn "if run_alive; then echo alive; else echo not; fi")" not
+  if [ -r /proc/self/cmdline ]; then
+    sleep 30 &
+    other=$!
+    printf '%s\n' "$other" >"$RUN_DIR/pid"
+    expect stranger "$(dev_fn "if run_alive; then echo alive; else echo not; fi")" not
+    kill "$other"
+    wait "$other" 2>/dev/null || true
+  fi
   # On exit the lock goes before the pid file: a status between the two reads "no run", never
   # "killed". The window is too short for a fake to hold, so the order is read in on_exit.
   expect exit-order "$(awk '/^on_exit\(\)/ { f = 1 } f && /rmdir "\$AB_DIR\/lock"/ { print "lock"; } f && /rm -f "\$AB_DIR\/pid"/ { print "pid" } f && /^}/ { exit }' "$DEVICE" | tr '\n' ' ')" "lock pid "

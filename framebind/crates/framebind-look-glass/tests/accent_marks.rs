@@ -75,7 +75,7 @@ fn check_and_dot_read_on_any_accent() {
                 let app = app(color, dark, density);
                 let controls = GLASS
                     .with_accent(Accent::new(color, color))
-                    .theme(LookInput::new(dark, density, false, false, false))
+                    .theme(LookInput::new(dark, density))
                     .controls;
                 let filled = squares(&app, controls.checkbox.box_size)[0];
                 let ring = *squares(&app, controls.radio.size).last().expect("the ring");
@@ -117,7 +117,7 @@ fn the_switch_knob_stays_white_on_an_accent() {
             for density in [Density::Touch, Density::Compact] {
                 let colors = GLASS
                     .with_accent(Accent::new(color, color))
-                    .theme(LookInput::new(dark, density, false, false, false))
+                    .theme(LookInput::new(dark, density))
                     .colors;
                 assert_eq!(
                     colors.switch_knob,

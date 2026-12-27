@@ -132,6 +132,28 @@ impl From<LayoutFrame> for PaintRect {
 /// are events that may allocate; a frame that repeats the last paint allocates nothing.
 ///
 /// [`Visual::opacity`]: crate::Visual::opacity
+///
+/// ```
+/// use framebind_core::{
+///     BuildCx, Dimension, ElementId, LayoutStyle, PaintRect, Painter, Rgba, View,
+/// };
+///
+/// /// A dot of 8 dp.
+/// fn dot(color: Rgba) -> impl View {
+///     move |cx: &mut BuildCx| -> ElementId {
+///         let style = LayoutStyle {
+///             width: Dimension::Dp(8.0),
+///             height: Dimension::Dp(8.0),
+///             ..LayoutStyle::default()
+///         };
+///         cx.canvas(style, move |painter: &mut Painter<'_>| {
+///             let (width, height) = painter.size();
+///             let all = PaintRect::new(0.0, 0.0, width, height);
+///             painter.fill_rect(all, [width / 2.0; 4], color);
+///         })
+///     }
+/// }
+/// ```
 pub struct Painter<'a> {
     scene: &'a mut Scene,
     text: &'a mut TextPainter,

@@ -27,7 +27,7 @@ pub const MIN_TOUCH_DP: f32 = 48.0;
 pub(crate) const DISABLED_OPACITY: f32 = 0.38;
 
 /// How strongly a [`Button`] stands out. More variants may come.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ButtonVariant {
     /// Primary color with `OnPrimary` text.
@@ -98,10 +98,12 @@ impl ButtonVariant {
         }
     }
 
-    pub(crate) fn label_color(self, c: &Colors) -> Rgba {
+    pub(crate) fn label_color(self, theme: &Theme) -> Rgba {
+        let c = &theme.colors;
         match self {
             ButtonVariant::Filled => c.on_primary,
-            ButtonVariant::Tonal | ButtonVariant::Plain => c.primary,
+            ButtonVariant::Tonal => c.get(theme.controls.tinted_ink),
+            ButtonVariant::Plain => c.primary,
             ButtonVariant::Danger => c.on_danger,
         }
     }
@@ -147,6 +149,7 @@ impl OnContainer {
 }
 
 /// A button: see [`button`].
+#[must_use]
 pub struct Button {
     label: Rc<dyn Fn() -> String>,
     variant: ButtonVariant,
@@ -173,9 +176,26 @@ pub struct Button {
 /// under a finger, but no hover color; it is only left out of the focus order and refuses
 /// accessibility actions.
 /// [`Button::enabled`] is the switch that dims it and stops it on every path.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::{ButtonVariant, button, row};
+///
+/// fn app() -> impl View {
+///     let saved = signal(false);
+///     row((
+///         button("Save").on_tap(move || saved.set(true)),
+///         button("Undo")
+///             .variant(ButtonVariant::Tonal)
+///             .enabled(saved)
+///             .on_tap(move || saved.set(false)),
+///     ))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn button(label: impl Into<TextValue>) -> Button {
     Button {
-        label: label.into().reader(),
+        label: label.into().into_reader(),
         variant: ButtonVariant::Filled,
         on_tap: None,
         selected: None,
@@ -269,10 +289,7 @@ fn label_text(
             let style = theme.type_scale.get(TypeRole::Label);
             (
                 style.text_style().with_max_lines(Some(1)),
-                role.map_or_else(
-                    || variant.label_color(&theme.colors),
-                    |r| theme.colors.get(r),
-                ),
+                role.map_or_else(|| variant.label_color(&theme), |r| theme.colors.get(r)),
             )
         },
     )

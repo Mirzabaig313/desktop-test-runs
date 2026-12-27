@@ -19,7 +19,7 @@ mod tests;
 /// nothing.
 ///
 /// New counts may be added, so outside this crate a value is made with [`AppCounts::of`] only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct AppCounts {
     /// How many times a text was measured since the app was made. A measure count alone misses

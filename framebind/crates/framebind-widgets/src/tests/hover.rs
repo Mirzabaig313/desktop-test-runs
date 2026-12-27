@@ -134,7 +134,7 @@ fn hovered_button_shows_the_hover_fill() {
 
 #[test]
 fn each_button_variant_has_its_hover_fill() {
-    let c = marked_theme(LookInput::new(false, Density::Touch, false, false, false)).colors;
+    let c = marked_theme(LookInput::new(false, Density::Touch)).colors;
     for (variant, want) in [
         (
             ButtonVariant::Filled,

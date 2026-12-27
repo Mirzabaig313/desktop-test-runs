@@ -21,6 +21,19 @@ pub use self::lab::{LabScreen, LabStarted};
 
 /// What an app gives the host. Build it with [`AppConfig::new`]; it is `#[non_exhaustive]`, so
 /// fields can be added without a break.
+///
+/// ```
+/// use framebind_core::{BuildCx, ElementId, View};
+/// use framebind_host::AppConfig;
+///
+/// fn root() -> impl View {
+///     |cx: &mut BuildCx| -> ElementId { cx.element() }
+/// }
+///
+/// // An app writes this in its platform crate's `app!` line.
+/// let config = AppConfig::new(root).mask_on_focus_loss();
+/// assert!(config.masks_on_focus_loss());
+/// ```
 #[non_exhaustive]
 pub struct AppConfig {
     /// Builds the app's [`App`] around its root view, with the host's text painter and the
@@ -489,7 +502,7 @@ impl fmt::Debug for AppConfig {
 ///
 /// The enum is exhaustive on purpose: the host decides on each case, and a new case must not
 /// compile until the host handles it (D-SEC-09).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ZeroOnFreeChoice {
     /// `app!` installed `ZeroOnFree`, over the system allocator or over
     /// the allocator the line named: every block Rust frees through the global allocator is

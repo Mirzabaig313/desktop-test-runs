@@ -27,8 +27,11 @@ use steps::Step;
 /// The app's folder on the fake machine.
 pub(super) const APP: &str = "/work/hello";
 
-/// The header the fake app's shell declares: two functions.
+/// The header the fake app's shell declares: two functions, and the lab's two, which the library
+/// of an app does not define.
 pub(super) const HEADER: &str = "uint32_t framebind_host_abi_version(void);\n\
+                                 int64_t framebind_host_create_lab(const char *lab);\n\
+                                 int32_t framebind_host_lab_tick(int64_t host);\n\
                                  void framebind_host_resize(void *host, uint32_t width);\n";
 
 /// What the console got, read with the Mac's `/` in every path, on whatever machine the tests run.

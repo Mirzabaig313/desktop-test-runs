@@ -148,15 +148,16 @@ impl SpringConfig {
         self.physics().0 as f32
     }
 
-    /// Whether a spring this far from its target and this fast has settled, by the rule
-    /// [`spring`] stops by: within 0.01 of it, slower than 0.01 per second.
-    pub fn is_settled(displacement: f32, velocity: f32) -> bool {
+    /// Whether the spring, `displacement` from its target and moving at `velocity`, has settled, by
+    /// the rule [`spring`] stops by: within 0.01 of it, slower than 0.01 per second. The rule is
+    /// the same for every spring.
+    pub fn is_settled(self, displacement: f32, velocity: f32) -> bool {
         f64::from(displacement).abs() < SETTLE_DISTANCE && f64::from(velocity).abs() < SETTLE_SPEED
     }
 }
 
 /// A tween's curve: progress in 0..=1 to eased progress. More curves may come.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Easing {
     /// Constant speed.
@@ -338,6 +339,25 @@ impl Animated {
 /// overshoots. It has settled when it is within 0.01 of the target and slower than 0.01 per
 /// second; it then snaps to the target and stops asking for frames.
 ///
+/// ```
+/// use framebind_core::{
+///     BuildCx, ElementId, Signal, SpringConfig, Transform, View, spring,
+/// };
+///
+/// /// `panel`, slid 280 dp to the side while `open` is false.
+/// fn drawer(open: Signal<bool>, panel: impl View) -> impl View {
+///     move |cx: &mut BuildCx| -> ElementId {
+///         let x = spring(
+///             move || if open.get() { 0.0 } else { -280.0 },
+///             SpringConfig::SNAPPY,
+///         );
+///         let panel = panel.build(cx);
+///         cx.bind_transform(panel, move || Transform::translate(x.get(), 0.0));
+///         panel
+///     }
+/// }
+/// ```
+///
 /// # Panics
 ///
 /// Outside [`Runtime::enter`](crate::Runtime::enter).
@@ -460,6 +480,19 @@ pub fn frame_time() -> Signal<i64> {
 /// by a handler does, so a timer that sets itself again keeps going. Keep what must last
 /// longer in a scope of its own.
 ///
+/// ```
+/// use framebind_core::{Signal, after};
+///
+/// /// Shows a note for two seconds. Call it from a handler.
+/// fn flash(shown: Signal<bool>) {
+///     shown.set(true);
+///     after(2_000, move || {
+///         // The screen may be gone by then.
+///         let _ = shown.try_set(false);
+///     });
+/// }
+/// ```
+///
 /// # Panics
 ///
 /// Outside [`Runtime::enter`](crate::Runtime::enter).
@@ -514,7 +547,7 @@ fn after_with_lead(delay_ms: u32, lead: bool, f: impl FnOnce() + 'static) -> Tim
 
 /// A handle to an [`after`] timer: `Copy`, and dropping it does not cancel the timer. It panics
 /// when used inside another runtime than the one that made it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Timer {
     key: Key,
     _marker: PhantomData<*const ()>,
@@ -611,7 +644,7 @@ fn add_ticker(f: Rc<RefCell<dyn FnMut(f32) -> bool>>) -> Ticker {
 
 /// A handle to a [`ticker`]: `Copy`; it dies with the scope that made it. It panics when used
 /// inside another runtime than the one that made it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Ticker {
     key: Key,
     _marker: PhantomData<*const ()>,
@@ -1408,7 +1441,7 @@ fn spring_step(x0: f64, v0: f64, omega: f64, zeta: f64, t: f64) -> (f64, f64) {
 
 /// A generational slot key. A removed slot's generation moves on, so old keys are dead.
 /// `runtime` names the runtime whose clock issued it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Key {
     index: u32,
     generation: u32,

@@ -45,6 +45,7 @@ pub(super) fn build_env_and_root<V: View>(
             reduce_transparency: signal(false),
             increase_contrast: signal(false),
             window_active: signal(true),
+            window_focused: signal(true),
             backdrop_blur_available: signal(true),
             secret_copies: signal(true),
             caret_handle: signal(true),
@@ -62,6 +63,7 @@ pub(super) fn build_env_and_root<V: View>(
             locale: signal(start_locale().unwrap_or(Locale::UNDETERMINED)),
             system_accent: signal(start_system_accent()),
             press: signal(None),
+            touch_input: signal(true),
         };
         follow_theme(env);
         follow_reduce_motion(env);

@@ -86,7 +86,7 @@ impl TextValue {
     /// accessibility label, a text element); a closure value is handed on as it is.
     ///
     /// For labels, not secrets: neither the closure nor the text it gives is wiped.
-    pub fn reader(self) -> Rc<dyn Fn() -> String> {
+    pub fn into_reader(self) -> Rc<dyn Fn() -> String> {
         match self.0 {
             Inner::Static(s) => Rc::new(move || s.to_owned()),
             Inner::Owned(s) => Rc::new(move || String::from(&*s)),

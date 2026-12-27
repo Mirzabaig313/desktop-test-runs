@@ -975,8 +975,8 @@ fn spring_step_matches_the_animated_spring() {
         SpringConfig::SNAPPY.step(f32::NAN, f32::INFINITY, -5.0),
         (0.0, 0.0)
     );
-    assert!(SpringConfig::is_settled(0.005, -0.005));
-    assert!(!SpringConfig::is_settled(0.02, 0.0));
+    assert!(SpringConfig::SNAPPY.is_settled(0.005, -0.005));
+    assert!(!SpringConfig::SNAPPY.is_settled(0.02, 0.0));
     // ω is the clamped one the spring uses.
     assert!((SpringConfig::SNAPPY.angular_frequency() - 700.0_f32.sqrt()).abs() < 1e-4);
     let soft = SpringConfig {

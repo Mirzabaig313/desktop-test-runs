@@ -94,7 +94,7 @@ fn lab_look_soft_button_installs_soft() {
     assert!(p.app.back(BackEvent::Invoked));
     // The tonal buttons rest on the look's tonal fill, which Soft sets apart from the default
     // look's `surface_pressed`.
-    let soft = SOFT.theme(LookInput::new(false, Density::Touch, false, false, false));
+    let soft = SOFT.theme(LookInput::new(false, Density::Touch));
     let soft = soft.colors.get(soft.controls.tonal_fill);
     assert_ne!(soft, default_theme(false).colors.surface_pressed);
     assert!(home_fills(&mut p, soft), "Soft's quiet fill");

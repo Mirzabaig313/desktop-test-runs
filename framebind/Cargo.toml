@@ -265,9 +265,6 @@ opt-level = "s"
 [profile.release.package.accesskit_consumer]
 opt-level = "s"
 
-[profile.release.package.combine]
-opt-level = "s"
-
 [profile.release.package.framebind-accesskit-android]
 opt-level = "s"
 

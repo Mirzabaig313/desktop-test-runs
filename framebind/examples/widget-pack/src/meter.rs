@@ -101,7 +101,7 @@ impl View for StrengthMeter {
             words,
             describe,
         } = self;
-        let label = label.reader();
+        let label = label.into_reader();
         let words = Rc::new(words);
         let source = theme_source(cx);
         let root = cx.element();

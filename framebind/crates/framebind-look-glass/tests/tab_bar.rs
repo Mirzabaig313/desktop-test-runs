@@ -16,7 +16,7 @@ const WIDTH_DP: f32 = 400.0;
 const HEIGHT_DP: f32 = 800.0;
 
 fn theme(dark: bool, density: Density) -> Theme {
-    GLASS.theme(LookInput::new(dark, density, false, false, false))
+    GLASS.theme(LookInput::new(dark, density))
 }
 
 /// `top` over the opaque `under`, as the renderer blends: in linear light.

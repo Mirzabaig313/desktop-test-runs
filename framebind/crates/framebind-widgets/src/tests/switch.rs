@@ -223,7 +223,7 @@ fn disabled_switch_ignores_taps_and_keys() {
         f.app.tap(&kind.find());
         assert!(!key(&mut f.app, Key::Tab), "{kind:?}: nothing to focus");
         assert!(!key(&mut f.app, Key::Char(' ')));
-        assert_eq!(*f.changes.borrow(), [], "{kind:?}");
+        assert_eq!(*f.changes.borrow(), [false; 0], "{kind:?}");
         assert!(f.app.node(&kind.find()).disabled);
         f.app.update(|| enabled.set(true));
         f.app.frame();
@@ -638,7 +638,7 @@ fn the_row_is_as_tall_as_the_list_row_tokens() {
 }
 
 fn theme_at(density: Density) -> Theme {
-    DEFAULT_LOOK.theme(LookInput::new(false, density, false, false, false))
+    DEFAULT_LOOK.theme(LookInput::new(false, density))
 }
 
 // ---- rule 11 ----

@@ -542,7 +542,7 @@ fn an_unreachable_registry_is_a_warning() {
     let url = super::registry_urls()[1].clone();
     machine.answer(
         &curl,
-        &["--head", "--fail", "--max-time", "10", &url],
+        &["--head", "--fail", "--location", "--max-time", "10", &url],
         28,
         "",
         "",
@@ -1197,7 +1197,7 @@ fn a_registry_without_the_version_says_so() {
     let url = super::registry_urls()[0].clone();
     machine.answer(
         &curl,
-        &["--head", "--fail", "--max-time", "10", &url],
+        &["--head", "--fail", "--location", "--max-time", "10", &url],
         22,
         "",
         "",

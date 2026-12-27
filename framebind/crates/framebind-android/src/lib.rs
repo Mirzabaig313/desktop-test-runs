@@ -1,4 +1,4 @@
-//! Android host for the UI framework: JNI entry points for `dev.framebind.host.RustBridge`
+//! Android host of Framebind: JNI entry points for `dev.framebind.host.RustBridge`
 //! and Android's wrapper of the UI-thread host (which runs the app's root view). The platform-free
 //! core of that host and the render thread are in `framebind-host`.
 //!

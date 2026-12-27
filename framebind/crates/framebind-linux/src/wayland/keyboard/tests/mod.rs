@@ -157,11 +157,11 @@ fn a_letter_is_a_character() {
     let mut keyboard = keyboard();
     assert_eq!(keyboard.tap(CODE_A), [typed('a')]);
     let event = keyboard.event();
-    assert_eq!(event.mods, Modifiers::default());
+    assert_eq!(event.modifiers, Modifiers::default());
     assert!(!event.repeat && !event.soft);
     keyboard.hold(SHIFT);
     assert_eq!(keyboard.tap(CODE_A), [typed('A')]);
-    assert!(keyboard.event().mods.shift);
+    assert!(keyboard.event().modifiers.shift);
 }
 
 #[test]
@@ -230,7 +230,7 @@ fn a_leave_lets_the_modifiers_go() {
     assert!(keyboard.masks.get() == ModifierMasks::default());
     keyboard.send(KeyboardSignal::Enter);
     assert_eq!(keyboard.tap(CODE_C), [typed('c')]);
-    assert!(!keyboard.event().mods.ctrl);
+    assert!(!keyboard.event().modifiers.ctrl);
 }
 
 #[test]

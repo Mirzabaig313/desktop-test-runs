@@ -13,6 +13,18 @@ use super::{
     read_answer, read_capped, read_lines,
 };
 
+/// Handed nothing of the tool's, a program still runs to its end and its exit code is read. The
+/// program is this test's own: Windows' `cmd.exe` gives up without an output to write to.
+#[test]
+fn a_started_server_reports_its_exit() {
+    let program = std::env::current_exe().expect("this program");
+    for (word, code) in [("--list", 0), ("--no-such-option", 101)] {
+        let invocation = Invocation::new(&program, std::env::temp_dir()).arg(word);
+        let status = RealSystem.start_server(&invocation).expect("runs");
+        assert_eq!(status, Status { code: Some(code) }, "{word}");
+    }
+}
+
 #[test]
 fn a_command_line_quotes_arguments_with_spaces() {
     let invocation = Invocation::new("/sdk/tools/sdkmanager", "/work")

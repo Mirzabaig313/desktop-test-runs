@@ -2,6 +2,7 @@
 //! own tests can use it without a feature.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::bridge::{NativeSide, Outgoing, PluginError, WeakBridge};
@@ -17,6 +18,13 @@ pub struct TestNative {
     sent: Mutex<Vec<Outgoing>>,
     answers: Mutex<HashMap<&'static str, Answer>>,
     bridge: WeakBridge,
+}
+
+/// The name alone: what was sent holds payloads.
+impl fmt::Debug for TestNative {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TestNative").finish_non_exhaustive()
+    }
 }
 
 impl TestNative {

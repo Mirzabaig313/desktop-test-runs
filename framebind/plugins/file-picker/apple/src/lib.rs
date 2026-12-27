@@ -52,6 +52,7 @@
 //! tests, with a fake picker, run on every host.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 
 mod half;
 mod outcome;

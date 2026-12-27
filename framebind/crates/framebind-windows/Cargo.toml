@@ -15,6 +15,11 @@ categories = ["gui", "os::windows-apis"]
 # repository.
 exclude = ["tests/public_api.rs"]
 
+# docs.rs builds the docs for the platform this crate is for: elsewhere most of it is left out.
+[package.metadata.docs.rs]
+default-target = "x86_64-pc-windows-msvc"
+targets = []
+
 # The Windows host (`rlib`): Win32, over `framebind-host`. An app reaches it through
 # `framebind-desktop`, whose manifest depends on it for `target_os = "windows"` only. It builds
 # on every target, so its pure parts are tested on any machine; only the OS calls are

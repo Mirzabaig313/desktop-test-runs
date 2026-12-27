@@ -125,7 +125,7 @@ fn style_at(density: Density) -> RadioStyle {
 }
 
 fn theme_at(dark: bool, density: Density) -> Theme {
-    DEFAULT_LOOK.theme(LookInput::new(dark, density, false, false, false))
+    DEFAULT_LOOK.theme(LookInput::new(dark, density))
 }
 
 /// The quads of a `side` dp square, top to bottom: one ring or dot per radio.

@@ -1803,7 +1803,7 @@ fn key_events_are_built_by_new_and_the_flag_builders() {
     // `new` is a `const fn`.
     const PRESS: KeyEvent = KeyEvent::new(Key::Tab, NONE);
     let press = PRESS;
-    assert_eq!((press.key, press.mods), (Key::Tab, NONE));
+    assert_eq!((press.key, press.modifiers), (Key::Tab, NONE));
     assert!(
         !press.repeat && !press.soft,
         "a hardware press, not a repeat"
@@ -1812,12 +1812,12 @@ fn key_events_are_built_by_new_and_the_flag_builders() {
         ctrl: true,
         ..Modifiers::default()
     };
-    assert_eq!(KeyEvent::new(Key::Char('a'), ctrl).mods, ctrl);
+    assert_eq!(KeyEvent::new(Key::Char('a'), ctrl).modifiers, ctrl);
     let held = KeyEvent::new(Key::Enter, NONE).with_repeat(true);
     assert!(held.repeat && !held.soft);
     let typed = held.with_soft(true).with_repeat(false);
     assert!(typed.soft && !typed.repeat);
-    assert_eq!((typed.key, typed.mods), (Key::Enter, NONE));
+    assert_eq!((typed.key, typed.modifiers), (Key::Enter, NONE));
 }
 
 mod builders;

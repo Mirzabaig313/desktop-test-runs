@@ -73,7 +73,7 @@ fn a_named_keysym_is_its_key() {
             for mods in [NONE, CTRL] {
                 let event = event_of(&bare(*symbol), 0, mods).expect("a named key");
                 assert_eq!(event.key, key, "{symbol:#x}");
-                assert_eq!(event.mods.ctrl, mods.ctrl);
+                assert_eq!(event.modifiers.ctrl, mods.ctrl);
             }
         }
     }
@@ -102,7 +102,7 @@ fn a_key_with_no_use_is_dropped() {
 #[test]
 fn shift_tab_keeps_its_shift() {
     let event = event_of(&bare(ISO_LEFT_TAB), CODE_TAB, NONE).expect("a named key");
-    assert_eq!((event.key, event.mods.shift), (Key::Tab, true));
+    assert_eq!((event.key, event.modifiers.shift), (Key::Tab, true));
     assert_eq!(event.code.usage(), KeyCode::TAB.usage());
 }
 
@@ -123,7 +123,7 @@ fn a_shortcut_names_the_unshifted_key() {
         keyboard.hold(mask | SHIFT);
         assert_eq!(keyboard.tap(CODE_C), [typed('c')], "in lower case");
         assert_eq!(keyboard.tap(CODE_1), [typed('1')], "and not as `!`");
-        let mods = keyboard.event().mods;
+        let mods = keyboard.event().modifiers;
         assert!(mods.shift);
         assert_eq!(
             (mods.ctrl, mods.alt, mods.meta),
@@ -137,7 +137,7 @@ fn a_character_of_alt_gr_is_text() {
     let mut keyboard = keyboard();
     keyboard.hold(LEVEL3);
     assert_eq!(keyboard.tap(CODE_E), [typed('€')]);
-    assert_eq!(keyboard.event().mods, NONE);
+    assert_eq!(keyboard.event().modifiers, NONE);
 }
 
 #[test]
@@ -253,13 +253,13 @@ fn shift_the_keypad_used_is_not_held() {
     ] {
         keyboard.hold(mask);
         assert_eq!(keyboard.tap(CODE_KP_0), [Step::Key(key)], "{mask}");
-        assert_eq!(keyboard.event().mods.shift, shift, "{mask}");
+        assert_eq!(keyboard.event().modifiers.shift, shift, "{mask}");
     }
     // Shift that chose no keysym stays.
     keyboard.hold(SHIFT);
     keyboard.tap(CODE_INSERT);
     let event = keyboard.event();
-    assert_eq!((event.key, event.mods.shift), (Key::Insert, true));
+    assert_eq!((event.key, event.modifiers.shift), (Key::Insert, true));
 }
 
 #[test]

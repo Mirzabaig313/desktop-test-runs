@@ -24,7 +24,7 @@ use crate::{
 };
 
 fn input(dark: bool, density: Density) -> LookInput {
-    LookInput::new(dark, density, false, false, false)
+    LookInput::new(dark, density)
 }
 
 fn soft(dark: bool, density: Density) -> crate::Theme {
@@ -481,7 +481,10 @@ fn soft_is_the_default_look() {
     for dark in [false, true] {
         for density in [Density::Touch, Density::Compact] {
             for flags in [[false; 3], [true; 3]] {
-                let i = LookInput::new(dark, density, flags[0], flags[1], flags[2]);
+                let i = LookInput::new(dark, density)
+                    .with_reduce_transparency(flags[0])
+                    .with_increase_contrast(flags[1])
+                    .with_power_saving(flags[2]);
                 assert_eq!(SOFT.theme(i), DEFAULT_LOOK.theme(i), "{i:?}");
                 assert_eq!(
                     DEFAULT_LOOK.theme(i),
@@ -568,7 +571,7 @@ fn soft_accent_reaches_the_accent_roles() {
 fn increase_contrast_strengthens_separators_and_muted_text() {
     for dark in [false, true] {
         let rest = soft(dark, Density::Touch);
-        let strong = SOFT.theme(LookInput::new(dark, Density::Touch, false, true, false));
+        let strong = SOFT.theme(LookInput::new(dark, Density::Touch).with_increase_contrast(true));
         assert_pairs(
             &strong.colors,
             if dark {
@@ -607,7 +610,11 @@ fn increase_contrast_strengthens_separators_and_muted_text() {
 fn transparency_and_power_settings_leave_soft_alone() {
     for dark in [false, true] {
         let rest = soft(dark, Density::Touch);
-        let themed = SOFT.theme(LookInput::new(dark, Density::Touch, true, false, true));
+        let themed = SOFT.theme(
+            LookInput::new(dark, Density::Touch)
+                .with_reduce_transparency(true)
+                .with_power_saving(true),
+        );
         assert_eq!(themed, rest, "dark {dark}");
     }
 }

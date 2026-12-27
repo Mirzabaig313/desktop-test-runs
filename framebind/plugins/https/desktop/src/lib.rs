@@ -52,7 +52,7 @@
 //! - **A request with a body is sent once.** Every method but `GET` goes over HTTP/1.1 on a new
 //!   connection, which is closed after, because libcurl sends a request again when a kept
 //!   connection dies and when an HTTP/2 server refuses it. It does so after a 417 too when the
-//!   request names `Expect`, which the plugin refuses on every platform (`RequestFault::Header`).
+//!   request names `Expect`, which the plugin refuses on every platform (`RequestError::Header`).
 //!   A server that offers HTTP/2 alone gets no such request. A `GET` can be sent again when a kept
 //!   connection dies or an HTTP/2 server refuses it.
 //! - **A stalled DNS lookup** below libcurl 8.20.0 holds one of the half's pool threads until the
@@ -112,6 +112,7 @@
 //! engine and its tests, with a fake transfer, run on every host.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 
 #[cfg(target_os = "linux")]
 #[expect(

@@ -26,7 +26,7 @@ Tools with "Desktop development with C++"). Install that first.
   Linux or Windows is a folder and an archive of it, with no signature and no installer.
 - `framebind add`: adds a Rust package or a plugin to the app.
 
-The Windows commands are tested on made-up answers of Windows' tools and have not run on Windows.
+The Windows commands ran on GitHub's Windows Server only, not yet on a developer's own PC.
 Linux apps need Wayland: X11 is not supported.
 
 The tool depends on no other `framebind-*` crate and none depends on it, and it has no

@@ -1951,8 +1951,12 @@ read_display() {
 # The conditions of spec 6.6 for the current app, one TSV fragment in COND.
 read_conditions() {
   local commit out
-  commit="$(git -C "$framebind_dir" rev-parse --short HEAD)"
-  if [ -n "$(git -C "$framebind_dir" status --porcelain -- .)" ]; then commit="$commit-dirty"; fi
+  # A copy of the sources with no repository, such as a downloaded archive, has no commit to name.
+  if commit="$(git -C "$framebind_dir" rev-parse --short HEAD 2>/dev/null)"; then
+    if [ -n "$(git -C "$framebind_dir" status --porcelain -- .)" ]; then commit="$commit-dirty"; fi
+  else
+    commit="no-repository"
+  fi
   local model android version filter thermal battery brightness font display theme a11y os_build
   model="$(adb shell getprop ro.product.model | one_line)"
   android="$(adb shell getprop ro.build.version.release | one_line)"

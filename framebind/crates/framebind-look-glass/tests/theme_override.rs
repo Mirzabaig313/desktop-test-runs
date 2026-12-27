@@ -53,9 +53,7 @@ fn a_themed_button_draws_glass_overridden_roles() {
         for dark in [false, true] {
             app.app_mut().set_system_dark(dark);
             app.settle();
-            let colors = GLASS
-                .theme(LookInput::new(dark, density, false, false, false))
-                .colors;
+            let colors = GLASS.theme(LookInput::new(dark, density)).colors;
             let drawn = fills(&app);
             assert_ne!(
                 colors.on_surface, colors.primary_fill,

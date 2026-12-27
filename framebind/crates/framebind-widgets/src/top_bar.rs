@@ -20,6 +20,7 @@ struct BarButton {
 }
 
 /// A screen's top bar: see [`top_bar`].
+#[must_use]
 pub struct TopBar {
     title: TextValue,
     subtitle: Option<TextValue>,

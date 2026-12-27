@@ -11,7 +11,7 @@ use crate::wire::ErrorCode;
 ///
 /// What the channel or the platform half answers maps to one variant each, as the variants'
 /// docs say; any other answer is `Unreadable`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PickError {
     /// The file is over `MAX_PICKED_FILE_BYTES`; nothing of it reaches the app.

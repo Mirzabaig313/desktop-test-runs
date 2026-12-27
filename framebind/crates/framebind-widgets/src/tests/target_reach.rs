@@ -205,7 +205,7 @@ fn a_control_draws_at_the_looks_control_height() {
 }
 
 fn input(case: &Case) -> LookInput {
-    LookInput::new(false, case.density, false, false, false)
+    LookInput::new(false, case.density)
 }
 
 #[test]

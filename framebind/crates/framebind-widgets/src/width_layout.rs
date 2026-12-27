@@ -6,6 +6,7 @@ use framebind_core::{BuildCx, ElementId, LayoutStyle, View, WidthClass, memo, un
 type Make = Box<dyn Fn(WidthClass, &mut BuildCx) -> ElementId>;
 
 /// A view whose child is built for the window's width class: see [`width_layout`].
+#[must_use]
 pub struct WidthLayout {
     make: Make,
     grow: f32,

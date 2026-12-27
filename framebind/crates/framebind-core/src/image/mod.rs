@@ -204,7 +204,7 @@ pub trait FileReader: Send + Sync {
 
 /// The sides a decoder is asked to decode at most at, in physical pixels: the drawn size,
 /// each side within 1 to [`MAX_IMAGE_SIDE_PX`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DecodeAsk {
     max_width_px: u32,
     max_height_px: u32,
@@ -243,7 +243,7 @@ const fn clamp_side(side_px: u32) -> u32 {
 
 /// The upright sides a picture's header declares, checked against [`MAX_SOURCE_SIDE_PX`] and
 /// [`MAX_SOURCE_PIXELS`] when made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImageHeader {
     width_px: u32,
     height_px: u32,

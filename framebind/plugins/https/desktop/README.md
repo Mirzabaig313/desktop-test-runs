@@ -89,7 +89,7 @@ A Linux app's package names libcurl as a dependency (`libcurl4` on Debian and Ub
 - **A request with a body is sent once.** Every method but `GET` goes over HTTP/1.1 on a new
   connection, which is closed after, because libcurl sends a request again when a kept connection
   dies and when an HTTP/2 server refuses it. It does so after a 417 too when the request names
-  `Expect`, which the plugin refuses on every platform (`RequestFault::Header`). A server that offers
+  `Expect`, which the plugin refuses on every platform (`RequestError::Header`). A server that offers
   HTTP/2 alone gets no such request. A `GET` can be sent again when a kept connection dies or an
   HTTP/2 server refuses it.
 - **A stalled DNS lookup** below libcurl 8.20.0 holds one of the half's pool threads until the

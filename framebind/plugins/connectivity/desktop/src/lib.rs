@@ -50,6 +50,7 @@
 //! On other systems the crate builds, and its half answers every call as with no half.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 
 mod half;
 #[cfg(target_os = "windows")]

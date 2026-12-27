@@ -20,7 +20,7 @@ pub const MAX_REPLAY_PASSES: u8 = 64;
 /// See [`RendererConfig::with_identity_check`].
 ///
 /// The enum is `#[non_exhaustive]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum IdentityCheck {
     /// Today's pipelines against stage 0b's position-coordinates pipelines. It passes when no
@@ -74,7 +74,7 @@ pub enum IdentityCheck {
 /// [`RendererConfig::with_retention_check`].
 ///
 /// The enum is `#[non_exhaustive]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RetentionCheck {
     /// Copies the returned image to host memory and compares it with the marker, on a swapchain
@@ -91,7 +91,7 @@ pub enum RetentionCheck {
 }
 
 /// The lab's part of a [`RendererConfig`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct LabChoices {
     pub(super) partial_redraw: StageChoice,
     pub(super) picture_srgb_texture: StageChoice,

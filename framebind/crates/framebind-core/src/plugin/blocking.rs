@@ -55,6 +55,13 @@ impl BlockingChannel {
     /// once: unlike a UI call, it is never held for a native side that may never come, so
     /// with none set yet it is `Missing` at once. On a sensitive channel the [`Payload`] wipes
     /// itself when the caller drops it.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::TimedOut`] after `timeout`; [`PluginError::Missing`] with no native side or no
+    /// such plugin; [`PluginError::TooLarge`] over the channel's limit; [`PluginError::Busy`] when
+    /// the native side's queue is full; [`PluginError::HostGone`] once the bridge is closed; and
+    /// whatever error the plugin answers.
     pub fn call(
         &self,
         method: u32,
@@ -80,6 +87,10 @@ impl BlockingChannel {
     /// nothing sent and `payload` wiped, after a debug assertion. That refusal is the same
     /// `Cancelled` a cancelled token gives: a caller that must tell them apart checks
     /// [`CancelToken::is_cancelled`] before the call.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Cancelled`] as above, and every error of [`BlockingChannel::call`].
     pub fn call_with(
         &self,
         method: u32,

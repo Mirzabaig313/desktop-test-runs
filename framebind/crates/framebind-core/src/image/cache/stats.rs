@@ -6,7 +6,7 @@ const DECODE_TIMES: usize = 64;
 /// What the image cache did since the app was made, for the host's `images=` log line
 /// ([`App::image_stats`](crate::App::image_stats)). The cache keeps the numbers in place, so
 /// reading them allocates nothing. The upload time is the frame report's, not the cache's.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct ImageStats {
     /// How many decodes ended with a picture (a `from_rgba` copy counts as one).

@@ -16,7 +16,7 @@ use crate::{
 };
 
 fn soft(dark: bool, density: Density) -> crate::Theme {
-    SOFT.theme(LookInput::new(dark, density, false, false, false))
+    SOFT.theme(LookInput::new(dark, density))
 }
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba {
@@ -727,7 +727,7 @@ fn the_accent_drives_the_soft_control_roles() {
     for dark in [false, true] {
         let c = SOFT
             .with_accent(accent)
-            .theme(LookInput::new(dark, Density::Touch, false, false, false))
+            .theme(LookInput::new(dark, Density::Touch))
             .colors;
         let color = if dark { accent.dark } else { accent.light };
         let Rgba(r, g, b, _) = color;

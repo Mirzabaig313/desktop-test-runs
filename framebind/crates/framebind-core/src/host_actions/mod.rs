@@ -47,7 +47,7 @@ pub const URL_SCHEMES: [&str; 4] = ["https", "http", "mailto", "tel"];
 /// Exhaustive: it travels in [`PlatformRequest::Haptic`], and a host must handle a new kind.
 ///
 /// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Haptic {
     /// A tap on a control.
     Tap,
@@ -69,7 +69,7 @@ pub enum Haptic {
 
 /// Why a host action was refused. Nothing was queued.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ActionError {
     /// The app is in the background ([`Env::foreground`](crate::Env::foreground) is false),
     /// where the host cannot carry the action out. Also the answer in a runtime with no app.
@@ -122,6 +122,16 @@ impl std::error::Error for ActionError {}
 ///
 /// `Ok` says the link was queued. The Apple hosts drop it while the app is shown but not active
 /// (under a system alert, behind another app's window), and the app is not told.
+///
+/// ```
+/// use framebind_core::{ActionError, open_url};
+///
+/// /// Call it from a handler.
+/// fn open_help() -> Result<(), ActionError> {
+///     open_url("https://example.com/help")?;
+///     Ok(())
+/// }
+/// ```
 ///
 /// # Errors
 ///

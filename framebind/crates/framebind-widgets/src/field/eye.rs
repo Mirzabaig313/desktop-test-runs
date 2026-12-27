@@ -73,9 +73,9 @@ pub(super) fn build_eye(
     let focus = env.focus;
     let name = reveal_label
         .unwrap_or_else(|| TextValue::from(DEFAULT_REVEAL_LABEL))
-        .reader();
+        .into_reader();
     let (show, hide) = reveal_text.unwrap_or_else(|| (DEFAULT_SHOW.into(), DEFAULT_HIDE.into()));
-    let (show, hide) = (show.reader(), hide.reader());
+    let (show, hide) = (show.into_reader(), hide.into_reader());
     let eye = cx.element();
     // Both words are in the eye and only the one for the current state has a height, so the
     // eye is as wide as the wider word in both states and a tap moves nothing.

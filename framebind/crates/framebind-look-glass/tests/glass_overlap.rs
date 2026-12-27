@@ -28,7 +28,7 @@ struct Surface {
 }
 
 fn style(dark: bool, role: MaterialRole) -> GlassStyle {
-    let input = LookInput::new(dark, Density::Touch, false, false, false);
+    let input = LookInput::new(dark, Density::Touch);
     let theme = GLASS.theme(input.with_glass_material(GlassMaterial::Regular));
     let Material::Glass(tokens) = theme.materials.get(role) else {
         panic!("{role:?} is glass");

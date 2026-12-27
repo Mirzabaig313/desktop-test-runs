@@ -148,8 +148,8 @@ wire_vectors::Vector.hex: pub hex: &'a str
 wire_vectors::Vector.line: pub line: &'a str
 wire_vectors::Vector.name: pub name: &'a str
 wire_vectors::Vector.reason: pub reason: &'a str
-wire_vectors::Vector: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub struct Vector<'a>
-wire_vectors::VectorError: #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum VectorError
+wire_vectors::Vector: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] pub struct Vector<'a>
+wire_vectors::VectorError: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum VectorError
 wire_vectors::VectorError: impl fmt::Display for VectorError
 wire_vectors::VectorError: impl std::error::Error for VectorError
 wire_vectors::VectorError::BadLine: BadLine { line: usize }

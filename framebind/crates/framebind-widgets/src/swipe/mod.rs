@@ -65,6 +65,7 @@ type Handler = Box<dyn FnMut()>;
 type Label = Rc<dyn Fn() -> String>;
 
 /// A swipe row: see [`swipe_row`].
+#[must_use]
 pub struct SwipeRow {
     content: Box<dyn FnOnce(&mut BuildCx) -> ElementId>,
     start: Option<Handler>,
@@ -143,7 +144,7 @@ impl SwipeRow {
     /// `label` reads ("Archive", "Delete"). It names nothing while the edge has no handler. One
     /// label per edge: a later call replaces the earlier one.
     pub fn button_label(mut self, edge: SwipeEdge, label: impl Into<TextValue>) -> Self {
-        let label: Label = label.into().reader();
+        let label: Label = label.into().into_reader();
         match edge {
             SwipeEdge::Start => self.start_label = Some(label),
             SwipeEdge::End => self.end_label = Some(label),

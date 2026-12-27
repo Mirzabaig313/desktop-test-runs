@@ -1179,6 +1179,8 @@ fn registry_rows(machine: &Machine<'_>, offline: bool) -> Vec<Row> {
             let arguments = [
                 "--head",
                 "--fail",
+                // The Plugin Portal answers for a file it does not have with a redirect.
+                "--location",
                 "--max-time",
                 timeout.as_str(),
                 url.as_str(),

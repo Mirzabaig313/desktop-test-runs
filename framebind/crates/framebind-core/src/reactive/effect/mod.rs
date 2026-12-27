@@ -14,6 +14,24 @@ use super::runtime::{Kind, NodeId, with_runtime, with_runtime_of};
 /// If the current owner was already disposed (code still running in an effect that disposed its
 /// own scope), the effect is freed at once and never runs.
 ///
+/// ```
+/// use std::cell::RefCell;
+/// use std::rc::Rc;
+///
+/// use framebind_core::{Runtime, effect, signal};
+///
+/// let runtime = Runtime::new();
+/// let seen = Rc::new(RefCell::new(Vec::new()));
+/// runtime.enter(|| {
+///     let count = signal(1);
+///     let log = seen.clone();
+///     effect(move || log.borrow_mut().push(count.get()));
+///     count.set(2);
+/// });
+/// runtime.flush();
+/// assert_eq!(*seen.borrow(), [1, 2]);
+/// ```
+///
 /// # Panics
 ///
 /// Outside [`Runtime::enter`](super::Runtime::enter).

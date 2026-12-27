@@ -8,7 +8,7 @@ use crate::theme::{ColorRole, Colors};
 
 /// The kind of surface a widget asks for, so a look decides what it is made of. A widget asks
 /// for a role, never for glass. More roles may come.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum MaterialRole {
     /// A bar over content: a top bar, a tab bar.

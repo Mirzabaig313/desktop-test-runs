@@ -42,7 +42,7 @@ pub trait PageLock: Send + Sync {
 }
 
 /// Whether secret buffers are kept in RAM, as [`locked_memory`] reports it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum LockedMemory {
     /// No page lock is installed, so no secret buffer is locked.

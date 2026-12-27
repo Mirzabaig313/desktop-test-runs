@@ -710,7 +710,7 @@ pub(crate) struct RuntimeInner {
 }
 
 /// What one [`Runtime::flush`] did.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct FlushReport {
     /// Effects that actually ran (an effect whose memos turned out unchanged is not counted).

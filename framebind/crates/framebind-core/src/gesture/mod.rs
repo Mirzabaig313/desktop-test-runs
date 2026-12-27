@@ -33,7 +33,7 @@ pub(crate) use recognizers::participants;
 pub use recognizers::{DOUBLE_TAP_NS, LONG_PRESS_MS};
 
 /// The directions a pan follows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Axis {
     /// Claims a drag that moves more than the slop sideways, and more sideways than up or down.
@@ -45,7 +45,7 @@ pub enum Axis {
 }
 
 /// Where a pan is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PanPhase {
     /// The pan won the arena (the pointer moved past the slop).

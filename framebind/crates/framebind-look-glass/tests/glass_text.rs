@@ -178,7 +178,7 @@ impl Shares {
             self.bare.borrow_mut().push((dark, height, bare));
             bare
         });
-        let input = LookInput::new(dark, Density::Touch, false, false, false);
+        let input = LookInput::new(dark, Density::Touch);
         let theme = GLASS.theme(input.with_glass_material(material));
         let Material::Glass(tokens) = theme.materials.bar else {
             panic!("a bar is glass in the Glass look");

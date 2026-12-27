@@ -10,6 +10,7 @@ mod provide;
 mod secondary_click;
 
 use std::cell::RefCell;
+use std::fmt;
 use std::hash::Hash;
 use std::rc::{Rc, Weak};
 
@@ -56,6 +57,24 @@ pub use provide::provide;
 ///
 /// A `Box<dyn View>` is a view too, for code that picks a view at run time (a navigator's
 /// screens).
+///
+/// ```
+/// use framebind_core::{BuildCx, Dimension, ElementId, LayoutStyle, Rgba, View, Visual};
+///
+/// /// A square of `side` dp in `color`.
+/// fn swatch(side: f32, color: Rgba) -> impl View {
+///     move |cx: &mut BuildCx| -> ElementId {
+///         let square = cx.element();
+///         cx.bind_layout(square, move || LayoutStyle {
+///             width: Dimension::Dp(side),
+///             height: Dimension::Dp(side),
+///             ..LayoutStyle::default()
+///         });
+///         cx.bind_visual(square, move || Visual::default().background(color));
+///         square
+///     }
+/// }
+/// ```
 pub trait View: BoxedView {
     /// Builds this part of the tree and returns its root element. Runs once: what changes
     /// later goes through the bindings it sets up.
@@ -210,12 +229,21 @@ pub struct Env {
     /// [`App::set_increase_contrast`](crate::App::set_increase_contrast).
     pub increase_contrast: Signal<bool>,
     /// Whether the app's window is the one the user works in, true at start. False while another
-    /// window has the keyboard on a desktop system that draws its inactive windows apart from the
-    /// active one; a look that follows such a system then draws its glass without the lens and the
-    /// light. It says nothing of the app's lifecycle ([`Env::lifecycle`]): an inactive window is
+    /// window or another app is in front, on a desktop system that draws its inactive windows apart
+    /// from the active one; a look that follows such a system then draws its glass without the lens
+    /// and the light. A sheet or a panel over the window leaves it true
+    /// ([`Env::window_focused`]). It says nothing of the app's lifecycle ([`Env::lifecycle`]): an inactive window is
     /// shown, and its app may be the active one. A host whose system draws no such difference never
     /// sets it. Set with [`App::set_window_active`](crate::App::set_window_active).
     pub window_active: Signal<bool>,
+    /// Whether the app's window has the keyboard, true at start: on a Mac, whether it is the key
+    /// window. A window can lose it and stay [active](Env::window_active), behind a sheet or a panel
+    /// (About). A look that follows such a system then draws its controls without the accent and
+    /// keeps its glass, and a text field hides its caret. A window that is not active has no keyboard
+    /// either, whatever this says, so a reader asks for both. A host whose system draws no such
+    /// difference never sets it. Set with
+    /// [`App::set_window_focused`](crate::App::set_window_focused).
+    pub window_focused: Signal<bool>,
     /// Whether the platform blurs what lies behind a surface on this device now, true at start. False
     /// where a host says that it does not; a look then draws opaque surfaces in place of its glass.
     /// No host of the framework sets it. The framework's glass blurs in the app's own frame and does
@@ -231,7 +259,7 @@ pub struct Env {
     pub secret_copies: Signal<bool>,
     /// Whether a text field shows a round handle under its caret after a tap, as Android does, true
     /// at start. The host of a platform that shows none for a plain caret (an iPhone, a Mac) sets it
-    /// false; the two handles of a selection show either way. Set with
+    /// false; the two handles of a finger's selection show either way. Set with
     /// [`App::set_caret_handle`](crate::App::set_caret_handle).
     pub caret_handle: Signal<bool>,
     /// How close together a look sets its controls, [`Density::Touch`] at start. Set with
@@ -326,6 +354,19 @@ pub struct Env {
     /// masks itself again when the press lands outside its field
     /// ([`BuildCx::within`] tells).
     pub press: Signal<Option<ElementId>>,
+    /// Whether the user last acted with a finger or a pen: true after a press of one, false after
+    /// a mouse's or a trackpad's press (its primary or its secondary button) and after a hardware
+    /// key. It is written before [`Env::press`] and before the handlers of the press or the key run
+    /// ([`BuildCx::on_down`]'s among them), only when it changes; what reads it runs with the app's
+    /// next flush, which a key that nothing takes does not make. A hover, a wheel, a soft keyboard's
+    /// key or edit and an accessibility action leave it as it is. At start and after each change of
+    /// [`Env::density`], until the next press or key, it is what the density says: true at
+    /// [`Density::Touch`].
+    ///
+    /// A widget reads it to show touch tools (a text field's selection handles) to a finger only. It
+    /// says nothing of the pointer that hovers now, which may be another. A trackpad on Android
+    /// counts as a finger, as the system reports it.
+    pub touch_input: Signal<bool>,
 }
 
 /// Creates elements in the current scope and binds their properties.
@@ -348,6 +389,13 @@ pub struct Env {
 pub struct BuildCx<'a> {
     pub(crate) tree: &'a Rc<RefCell<Tree>>,
     pub(crate) env: Env,
+}
+
+/// The name alone: it borrows the tree, which may be in use.
+impl fmt::Debug for BuildCx<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BuildCx").finish_non_exhaustive()
+    }
 }
 
 /// `f`, each call run in a fresh scope below the scope current now, disposed before the next

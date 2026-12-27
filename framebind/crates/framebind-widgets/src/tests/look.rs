@@ -44,7 +44,8 @@ fn test_theme(input: LookInput) -> Theme {
     let base = default_theme(input.dark);
     let compact = input.density == Density::Compact;
     let (min_target, control_height) = if compact { (24.0, 30.0) } else { (48.0, 44.0) };
-    let solid = input.reduce_transparency || !input.window_active || !input.backdrop_blur_available;
+    let solid =
+        input.reduce_transparency || !input.has_keyboard() || !input.backdrop_blur_available;
     let bar = if solid {
         Material::Solid(ColorRole::Surface)
     } else {
@@ -86,7 +87,22 @@ fn test_theme(input: LookInput) -> Theme {
 const TEST_LOOK: Look = Look::new(test_theme);
 
 fn input(dark: bool) -> LookInput {
-    LookInput::new(dark, Density::Touch, false, false, false)
+    LookInput::new(dark, Density::Touch)
+}
+
+#[test]
+fn each_ask_of_an_input_has_its_method() {
+    let asks = |i: LookInput| (i.reduce_transparency, i.increase_contrast, i.power_saving);
+    let plain = input(true);
+    assert!(plain.dark && plain.density == Density::Touch);
+    assert_eq!(asks(plain), (false, false, false));
+    let solid = plain.with_reduce_transparency(true);
+    assert_eq!(asks(solid), (true, false, false));
+    let strong = plain.with_increase_contrast(true);
+    assert_eq!(asks(strong), (false, true, false));
+    let saving = plain.with_power_saving(true);
+    assert_eq!(asks(saving), (false, false, true));
+    assert_eq!(saving.with_power_saving(false), plain);
 }
 
 fn page() -> impl View {
@@ -341,8 +357,9 @@ fn reduce_transparency_reaches_the_look() {
 
 #[test]
 fn window_and_blur_reach_the_look() {
-    let tells: [fn(&mut framebind_core::App, bool); 2] = [
+    let tells: [fn(&mut framebind_core::App, bool); 3] = [
         framebind_core::App::set_window_active,
+        framebind_core::App::set_window_focused,
         framebind_core::App::set_backdrop_blur_available,
     ];
     for tell in tells {

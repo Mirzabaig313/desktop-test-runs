@@ -105,9 +105,7 @@ fn danger_button_uses_the_danger_roles() {
 
 #[test]
 fn danger_button_in_soft_is_red_with_a_white_label() {
-    let c = SOFT
-        .theme(LookInput::new(false, Density::Touch, false, false, false))
-        .colors;
+    let c = SOFT.theme(LookInput::new(false, Density::Touch)).colors;
     let mut app = danger_app(SOFT);
     let rest = quads(&mut app);
     let danger = on_fill(&rest, c.danger_fill);

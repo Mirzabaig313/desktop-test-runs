@@ -11,7 +11,7 @@ use framebind_widgets::{LookInput, Theme, avatar, column, set_look};
 const SCALE: f32 = 2.0;
 
 fn theme(dark: bool, density: Density) -> Theme {
-    GLASS.theme(LookInput::new(dark, density, false, false, false))
+    GLASS.theme(LookInput::new(dark, density))
 }
 
 fn premul(c: Rgba) -> [f32; 4] {

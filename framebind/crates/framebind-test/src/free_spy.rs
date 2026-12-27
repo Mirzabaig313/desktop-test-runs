@@ -21,7 +21,8 @@
 //! and the test keeps no heap copy of it.
 //!
 //! A reallocation is a new block, a copy and a free of the old block, so a growing buffer always
-//! frees its old bytes, whatever the system allocator would have done in place. Watching is per
+//! frees its old bytes, whatever the system allocator would have done in place. A new block is
+//! zeroed, so a leftover of an earlier block is never counted. Watching is per
 //! thread, like [`heap`](crate::heap). A binary holds one global allocator, so a test binary
 //! installs this one, or a counting allocator that wraps it and passes every call on to it (as
 //! `framebind-linux`'s tests wrap it in `framebind_host::testing::heap::Counting`).
@@ -68,9 +69,13 @@ unsafe fn scan(ptr: *const u8, size: usize) {
 // shorter size and a free, through those same methods. The scan only reads the block about to
 // be freed and touches const-initialised thread-locals, so it never allocates and never unwinds.
 unsafe impl GlobalAlloc for FreeSpy {
+    /// Zeroed, so what the scan finds in a block was written while the block was in use. A block
+    /// at an address that held the marker before, freed with nobody watching, would else be
+    /// counted for the bytes its new owner never wrote.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract; `layout` is passed on.
-        unsafe { System.alloc(layout) }
+        // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract, which is
+        // `alloc_zeroed`'s too; `layout` is passed on.
+        unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {

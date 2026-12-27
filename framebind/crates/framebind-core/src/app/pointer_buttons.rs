@@ -6,6 +6,9 @@
 //! never reach it: they are followed here, one at a time, and only while no gesture runs. A
 //! secondary press is told to the widgets as a touch is ([`Env::press`]), so what closes or
 //! masks on a press elsewhere does.
+//!
+//! And the note of what the user acts with ([`Env::touch_input`]), for a primary press, a secondary
+//! press and a key.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -13,7 +16,7 @@ use super::App;
 use super::hit_path::{hit_path_into, local};
 use crate::accessibility;
 use crate::element::{ElementId, Tree};
-use crate::input::{BackEvent, PointerButton, PointerEvent, PointerPhase};
+use crate::input::{BackEvent, PointerButton, PointerEvent, PointerKind, PointerPhase};
 // Named only by the doc links.
 #[cfg(doc)]
 use crate::view::{BuildCx, Env};
@@ -86,6 +89,16 @@ impl App {
         Some(self.wants_frame())
     }
 
+    /// Writes to [`Env::touch_input`] whether the user acts with a finger or a pen; only a change.
+    pub(super) fn note_input(&self, touch: bool) {
+        let last = self.env.touch_input;
+        self.rt.enter(|| {
+            if last.get_untracked() != touch {
+                last.set(touch);
+            }
+        });
+    }
+
     /// Follows the button `e` presses, unless a gesture runs, and tells the widgets of a
     /// secondary press. A secondary press at a position that is not finite is on no element: it
     /// tells nothing and its release clicks nothing.
@@ -108,6 +121,7 @@ impl App {
         if on_screen {
             // The path is the one `secondary_target` found.
             let pressed = pressed_on(&self.tree.borrow(), &self.buttons.path);
+            self.note_input(e.kind != PointerKind::Mouse);
             self.note_press(pressed);
             self.flush_then_wipe();
         }

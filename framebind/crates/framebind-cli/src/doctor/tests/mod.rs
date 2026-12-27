@@ -207,7 +207,7 @@ impl Machine {
         for url in registry_urls() {
             self.answer(
                 &curl,
-                &["--head", "--fail", "--max-time", "10", &url],
+                &["--head", "--fail", "--location", "--max-time", "10", &url],
                 0,
                 "HTTP/2 200\n",
                 "",

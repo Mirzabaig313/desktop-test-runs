@@ -106,9 +106,9 @@ enum AppMode {
     IdleMenu,
 }
 
-/// The `Env` signals `framebind_host_set_density`, `framebind_host_set_display` and
-/// `framebind_host_set_window_active` write, and the caret handle's, which the host writes at its
-/// start.
+/// The `Env` signals `framebind_host_set_density`, `framebind_host_set_display`,
+/// `framebind_host_set_window_active` and `framebind_host_set_window_focused` write, and the caret
+/// handle's, which the host writes at its start.
 #[derive(Clone, Copy)]
 struct DisplaySignals {
     density: Signal<framebind_core::Density>,
@@ -116,6 +116,7 @@ struct DisplaySignals {
     increase_contrast: Signal<bool>,
     power_saving: Signal<bool>,
     window_active: Signal<bool>,
+    window_focused: Signal<bool>,
     caret_handle: Signal<bool>,
 }
 
@@ -209,6 +210,7 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
                     increase_contrast: env.increase_contrast,
                     power_saving: env.power_saving,
                     window_active: env.window_active,
+                    window_focused: env.window_focused,
                     caret_handle: env.caret_handle,
                 }));
                 cx.element()

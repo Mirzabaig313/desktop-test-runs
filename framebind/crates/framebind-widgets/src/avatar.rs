@@ -35,6 +35,7 @@ const CHECK_DP: f32 = 16.0;
 type Reader<T> = Rc<dyn Fn() -> T>;
 
 /// An avatar: see [`avatar`].
+#[must_use]
 pub struct Avatar {
     initials: Reader<String>,
     selected: Option<Reader<bool>>,
@@ -55,7 +56,7 @@ pub struct Avatar {
 /// the label, and the initials, the picture and the check are not read.
 pub fn avatar(initials: impl Into<TextValue>) -> Avatar {
     Avatar {
-        initials: initials.into().reader(),
+        initials: initials.into().into_reader(),
         selected: None,
         label: None,
         picture: None,
@@ -72,7 +73,7 @@ impl Avatar {
     /// Makes the avatar an image named `label` for accessibility services, in place of being
     /// hidden ("Ana Brown").
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
-        self.label = Some(label.into().reader());
+        self.label = Some(label.into().into_reader());
         self
     }
 

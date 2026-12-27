@@ -51,10 +51,7 @@ fn lab_root(screen: LabScreen) -> Box<dyn View> {
 /// no edit in the Swift shell. The two densities differ (a Mac window's grey is not the phone's),
 /// so the host's density picks the one that the first frame will draw.
 fn glass_page(dark: bool, density: Density) -> Rgba {
-    GLASS
-        .theme(LookInput::new(dark, density, false, false, false))
-        .colors
-        .background
+    GLASS.theme(LookInput::new(dark, density)).colors.background
 }
 
 /// The HTTPS plugin's half. It allows no host: the gallery's `Info.plist` names none, so every call is

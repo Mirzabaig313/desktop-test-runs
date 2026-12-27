@@ -9,7 +9,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::RefCell;
 
-use framebind_plugin_https::platform::{ReplyFault, ReplyWriter};
+use framebind_plugin_https::platform::{ReplyError, ReplyWriter};
 
 /// The room of one of the writer's pieces, `PIECE_BYTES` of `src/platform/pieces.rs`.
 const PIECE: usize = 64 * 1024;
@@ -169,7 +169,7 @@ fn watch<R>(f: impl FnOnce() -> R) -> (R, Seen) {
 }
 
 /// Pushes a body of `len` bytes, in chunks no piece is a multiple of.
-fn push(writer: &mut ReplyWriter, len: usize) -> Result<(), ReplyFault> {
+fn push(writer: &mut ReplyWriter, len: usize) -> Result<(), ReplyError> {
     let chunk = [BODY; 10_000];
     let mut left = len;
     while left > 0 {
@@ -252,7 +252,7 @@ fn a_length_that_lies_reserves_no_more_than_the_cap() {
         let ((), seen) = watch(|| {
             let mut writer = writer(hint, cap);
             push(&mut writer, cap).expect("a body of the cap");
-            assert_eq!(writer.push_body(&[BODY]), Err(ReplyFault::TooLarge));
+            assert_eq!(writer.push_body(&[BODY]), Err(ReplyError::TooLarge));
         });
         // The list of the pieces is under `WATCHED` here.
         let most = PREFIX + cap;

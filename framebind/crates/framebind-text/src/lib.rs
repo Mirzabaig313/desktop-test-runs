@@ -1,4 +1,4 @@
-//! Text for the native UI: font loading, shaping, line breaking, rasterising and the glyph atlas.
+//! Text for Framebind: font loading, shaping, line breaking, rasterising and the glyph atlas.
 //!
 //! # What is promised
 //!

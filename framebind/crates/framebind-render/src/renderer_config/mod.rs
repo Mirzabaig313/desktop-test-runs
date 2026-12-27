@@ -24,7 +24,7 @@ pub use self::lab::{IdentityCheck, MAX_REPLAY_PASSES, RetentionCheck};
 /// A renderer change that is built behind a [`StageChoice`].
 ///
 /// The enum is `#[non_exhaustive]`: later stages add variants.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RendererStage {
     /// The quad, shadow, glyph and colour-glyph shaders compute their coordinates in the
@@ -113,7 +113,7 @@ pub enum RendererStage {
 /// An app's choice for one [`RendererStage`].
 ///
 /// The enum is `#[non_exhaustive]`: it follows the states a stage can be in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StageChoice {
     /// Follow the stage's state: off in the Lab state, on in the Default state.
@@ -134,7 +134,7 @@ pub enum StageChoice {
 /// whatever the preference says.
 ///
 /// The enum is `#[non_exhaustive]`: a later backend adds a variant.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum BackendPreference {
     /// The platform's own order. On Windows: Direct3D 11 on the GPU, then Vulkan, then
@@ -189,7 +189,7 @@ pub(crate) enum OpaquePathPlan {
 /// assert!(CONFIG.is_stage_on(RendererStage::PositionCoordinates));
 /// assert!(CONFIG.wants_frame_report());
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct RendererConfig {
     position_coordinates: StageChoice,

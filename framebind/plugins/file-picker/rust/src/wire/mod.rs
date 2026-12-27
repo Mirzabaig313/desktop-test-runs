@@ -29,7 +29,7 @@ pub(crate) const PICKED: u8 = 1;
 /// half and listed in `plugins/file-picker/wire-vectors.txt`. `PickError` reads each as the
 /// variant its doc names; the bridge's own code, -1, and any other code are
 /// `PickError::Unreadable`. Kotlin twin `FilePickerErrorCode`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorCode {
     /// Code 1: the file is over `MAX_PICKED_FILE_BYTES`. `PickError::TooLarge`.

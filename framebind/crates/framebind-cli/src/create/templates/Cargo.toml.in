@@ -75,9 +75,6 @@ opt-level = "s"
 opt-level = "s"
 {{#android}}
 
-[profile.release.package.combine]
-opt-level = "s"
-
 [profile.release.package.framebind-accesskit-android]
 opt-level = "s"
 

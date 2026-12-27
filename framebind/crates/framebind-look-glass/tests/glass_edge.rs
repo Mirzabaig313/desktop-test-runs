@@ -17,7 +17,7 @@ const INSET_DP: f32 = 60.0;
 
 /// The style of `role`'s glass at the default level.
 fn style(dark: bool, material: GlassMaterial, role: MaterialRole) -> GlassStyle {
-    let input = LookInput::new(dark, Density::Touch, false, false, false);
+    let input = LookInput::new(dark, Density::Touch);
     let theme = GLASS.theme(input.with_glass_material(material));
     let Material::Glass(tokens) = theme.materials.get(role) else {
         panic!("{role:?} is glass");

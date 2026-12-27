@@ -44,7 +44,7 @@ pub const SENSITIVE_CLIP_MS: u32 = 60_000;
 /// What kind of text a field takes, which picks the keyboard's layout.
 ///
 /// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InputKind {
     /// One line of plain text.
     Text,
@@ -81,7 +81,7 @@ impl InputKind {
 /// What the keyboard's Enter key says and does in a one-line field.
 ///
 /// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EnterAction {
     /// Whatever the keyboard picks for the field.
     Default,
@@ -100,7 +100,7 @@ pub enum EnterAction {
 /// Automatic capitals the keyboard offers.
 ///
 /// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Capitalize {
     /// No automatic capitals.
     None,
@@ -250,7 +250,7 @@ impl InputConfig {
 /// A text-menu action, from the field's own menu, the keyboard, or a Ctrl shortcut.
 ///
 /// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MenuAction {
     /// Copy the selection to the clipboard and delete it.
     Cut,
@@ -269,7 +269,7 @@ pub enum MenuAction {
 /// Its `Debug` output shows the lengths of texts, never the texts.
 ///
 /// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ImeEdit {
     /// `commitText`.
     Commit {
@@ -375,7 +375,7 @@ fn no_fields(f: &mut fmt::Formatter<'_>, name: &str) -> fmt::Result {
 }
 
 /// A keyboard text query (see [`App::ime_text`](crate::App::ime_text)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ImeText {
     /// `getTextBeforeCursor(n)`: up to `n` UTF-16 units before the selection.
@@ -399,7 +399,7 @@ pub enum ImeText {
 ///
 /// Its `Debug` output hides a `Char`'s character: it may be typed into a password. More keys
 /// may come.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Key {
     /// Deletes before the cursor.
@@ -482,13 +482,13 @@ impl fmt::Debug for Key {
 /// One key press for [`App::key_event`](crate::App::key_event). Build one with
 /// [`KeyEvent::new`], and [`KeyEvent::with_repeat`], [`KeyEvent::with_soft`] or
 /// [`KeyEvent::with_code`]; more fields may come.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct KeyEvent {
     /// The key pressed.
     pub key: Key,
     /// The modifier keys held with it.
-    pub mods: Modifiers,
+    pub modifiers: Modifiers,
     /// A repeat of a key held down (Android's repeat count above 0). A held Enter or Space
     /// clicks once; arrows and Backspace act on every repeat.
     pub repeat: bool,
@@ -501,12 +501,12 @@ pub struct KeyEvent {
 }
 
 impl KeyEvent {
-    /// A hardware press of `key` with `mods`, not a repeat.
+    /// A hardware press of `key` with `modifiers`, not a repeat.
     #[must_use]
-    pub const fn new(key: Key, mods: Modifiers) -> KeyEvent {
+    pub const fn new(key: Key, modifiers: Modifiers) -> KeyEvent {
         KeyEvent {
             key,
-            mods,
+            modifiers,
             repeat: false,
             soft: false,
             code: KeyCode::UNKNOWN,
@@ -533,7 +533,7 @@ impl KeyEvent {
 }
 
 /// The modifier keys held with a [`Key`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
     /// Shift is held: Tab goes backwards, and moves in a field extend the selection.
     pub shift: bool,
@@ -553,7 +553,7 @@ pub struct Modifiers {
 /// start before end.
 ///
 /// Its `Debug` prints no field: a selection does not know whether its field is a secret.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct ImeSelection {
     /// Where the selection starts.
@@ -773,6 +773,17 @@ pub struct TextInputConfig {
     /// decides what is allowed (a masked secret never copies) and does it, with
     /// [`clipboard_copy`] and [`clipboard_paste`] for the clipboard.
     pub on_menu: Option<Box<dyn FnMut(MenuAction)>>,
+}
+
+/// Which handlers are set, and no text: the buffer and what the closures hold are the app's.
+impl fmt::Debug for TextInputConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TextInputConfig")
+            .field("editable", &self.editable)
+            .field("on_action", &self.on_action.is_some())
+            .field("on_menu", &self.on_menu.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl TextInputConfig {
@@ -1078,6 +1089,15 @@ pub(crate) fn outbox() -> Rc<Outbox> {
 /// scope: it comes even when the field is gone by then.
 ///
 /// For event handlers and effects: call it inside the app's runtime.
+///
+/// ```
+/// use framebind_core::{EditBuffer, Signal, clipboard_copy};
+///
+/// /// Copies a password: the clip is marked sensitive and cleared after a minute.
+/// fn copy_password(password: Signal<EditBuffer>) {
+///     password.with(|p| clipboard_copy(p.text(), true));
+/// }
+/// ```
 ///
 /// # Panics
 ///

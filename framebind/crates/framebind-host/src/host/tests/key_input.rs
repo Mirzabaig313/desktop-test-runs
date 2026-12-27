@@ -141,7 +141,7 @@ fn the_mark_changes_with_the_field() {
     host.core.app.update(|| {
         buffer.update(|b| {
             b.set_text("two´");
-            b.set_composing_region(3, 4);
+            b.set_composing_region_utf16(3, 4);
         });
     });
     let rewritten = host.core.typing_field();

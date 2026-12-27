@@ -1,6 +1,7 @@
 //! One keyed child at a time, the old one fading out as the new one fades in.
 
 use std::cell::Cell;
+use std::fmt;
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -23,9 +24,17 @@ pub const MAX_CROSS_FADE_CHILDREN: usize = 2;
 type BuildStack = dyn FnOnce(&mut BuildCx, Motion) -> ElementId;
 
 /// One child at a time, with a fade between two: see [`cross_fade`].
+#[must_use]
 pub struct CrossFade {
     build: Box<BuildStack>,
     duration_ms: u32,
+}
+
+/// The name alone: the rest is the app's closures.
+impl fmt::Debug for CrossFade {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CrossFade").finish_non_exhaustive()
+    }
 }
 
 /// A view that shows `make(key)`'s child for the current `key`, and on a new key fades the old

@@ -25,6 +25,7 @@ pub(crate) fn square(side: f32) -> LayoutStyle {
 }
 
 /// An icon: see [`icon`].
+#[must_use]
 pub struct Icon {
     icon: IconData,
     size: f32,
@@ -65,7 +66,7 @@ impl Icon {
     /// as an image with this name. Give it to an icon that stands alone; leave it off one
     /// that a text beside it already explains.
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
-        self.label = Some(label.into().reader());
+        self.label = Some(label.into().into_reader());
         self
     }
 }

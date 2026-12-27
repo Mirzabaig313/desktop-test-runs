@@ -24,7 +24,7 @@ pub(crate) const VERSION: u8 = 1;
 /// half and listed in `plugins/https/wire-vectors.txt`. `HttpsError` reads each as the variant
 /// its doc names; the bridge's own code, -1, and any other code are `HttpsError::Io`. Kotlin
 /// twin `HttpsErrorCode`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorCode {
     /// Code 1: DNS failed, the host refused the connection, or no route led to it.
@@ -42,7 +42,7 @@ pub enum ErrorCode {
     /// Code 5: the response body is over the request's body cap. `HttpsError::TooLarge`.
     TooLarge,
     /// Code 6: the half refused the request before any I/O.
-    /// `HttpsError::Refused(RequestFault::PlatformHalf)`.
+    /// `HttpsError::Refused(RequestError::PlatformHalf)`.
     Refused,
     /// Code 7: the platform's HTTP stack is set up to store cookies or responses.
     /// `HttpsError::PlatformStores`.

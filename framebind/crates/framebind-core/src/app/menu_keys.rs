@@ -25,7 +25,7 @@ fn works_a_menu(e: KeyEvent) -> bool {
             | Key::Char(' ')
     );
     // Tab is never one: it closes the menu through the focus move and moves on.
-    named && e.mods == Modifiers::default()
+    named && e.modifiers == Modifiers::default()
 }
 
 impl App {

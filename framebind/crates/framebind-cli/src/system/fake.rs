@@ -39,6 +39,8 @@ pub(crate) enum RunMode {
     Captured,
     /// [`System::capture_output`]: standard output captured, standard error on the terminal.
     OutputCaptured,
+    /// [`System::start_server`]: nothing captured, and nothing of the tool's handed over.
+    Server,
     /// [`System::stream`]: both on the terminal.
     Streamed,
     /// [`System::run_lines`]: standard output read line by line.
@@ -681,6 +683,16 @@ impl System for FakeSystem {
         }
         self.put(to, file.bytes, file.executable);
         Ok(())
+    }
+
+    /// A server with no answer prepared starts.
+    fn start_server(&self, invocation: &Invocation) -> io::Result<Status> {
+        let run = self.on_this_machine(invocation);
+        self.answers
+            .borrow_mut()
+            .entry((run.program, run.arguments))
+            .or_insert_with(|| VecDeque::from([Captured::exited(0, "", "")]));
+        Ok(self.answer_for(invocation, RunMode::Server)?.status)
     }
 
     fn stream(&self, invocation: &Invocation) -> io::Result<Status> {

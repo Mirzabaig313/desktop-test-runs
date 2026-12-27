@@ -22,15 +22,17 @@ use crate::blend::{laid_over, matched};
 /// The roles that are see-through in Apple's design, or in a button's pressed state, and are used on
 /// a card more than on anything else. The scrim, which covers the whole page, is black: what draws it
 /// right over a card is close to it on every surface.
-pub(crate) const ON_CARD: [ColorRole; 19] = [
+pub(crate) const ON_CARD: [ColorRole; 21] = [
     ColorRole::SurfacePressed,
     ColorRole::OnSurface,
     ColorRole::OnSurfaceMuted,
+    ColorRole::PrimaryFill,
     ColorRole::PrimaryPressed,
     ColorRole::Scrim,
     ColorRole::Separator,
     ColorRole::Fill,
     ColorRole::Hover,
+    ColorRole::DangerFill,
     ColorRole::DangerHover,
     ColorRole::DangerPressed,
     ColorRole::SegmentTrack,
@@ -222,7 +224,7 @@ fn colors(input: LookInput) -> Colors {
     let (dark, density) = (input.dark, input.density);
     let card = palette(dark, density).surface;
     let active = apple_colors(dark, density, input.accent);
-    let apple = if input.window_active {
+    let apple = if input.has_keyboard() {
         active
     } else {
         without_accents(active, dark)
@@ -326,61 +328,71 @@ pub(crate) fn apple_colors(dark: bool, density: Density, accent: Option<Accent>)
         .with_role(ColorRole::SidebarIcon, primary)
 }
 
-/// The greys that stand in for the accents in a window that is not the active one, for one theme.
+/// The greys that stand in for the accents in a window without the keyboard, for one theme.
+/// "Measured" is read from pixels and from `NSColor` on macOS 26.6 (2026-12-27).
 struct Unemphasized {
     /// `unemphasizedSelectedContentBackgroundColor`, for "the selected content in a non-key window
-    /// or view" (HIG, Color). Apple gives no value: this one is reported by others (to verify on
-    /// macOS 27).
-    fill: Rgba,
-    /// What was the accent as text, a line or an icon: neutral, at least 4.5:1 on every surface at
-    /// rest and on `fill` (derived: Apple gives no value).
-    ink: Rgba,
+    /// or view" (HIG, Color): 220 and 70, measured in a table's selected row.
+    selected: Rgba,
+    /// The bezel of every button there, the default, a tinted and a destructive one too:
+    /// `secondarySystemFill`, which measures 236 on white and 62 on 46.
+    bezel: Rgba,
+    /// `bezel` under a press: twice as strong (derived).
+    pressed: Rgba,
+    /// An on switch, a checked box and a slider's track up to the thumb. AppKit's are 216, 219 and
+    /// 197 in light and 74, 75 and 92 in dark (measured), 1.3:1 to 2.2:1 on what is under them.
+    /// These are the nearest greys that keep 3:1 on the card and the page, under the white knob and
+    /// under the check.
+    control: Rgba,
+    /// A sidebar's icon: 136 and 145 (measured), the light one darker to keep 3:1 on the pane.
+    icon: Rgba,
 }
 
 const LIGHT_UNEMPHASIZED: Unemphasized = Unemphasized {
-    fill: rgb(220, 220, 220),
-    ink: rgb(96, 96, 96),
+    selected: rgb(220, 220, 220),
+    bezel: rgba(0, 0, 0, 20),
+    pressed: rgba(0, 0, 0, 40),
+    control: rgb(136, 136, 136),
+    icon: rgb(132, 132, 132),
 };
 const DARK_UNEMPHASIZED: Unemphasized = Unemphasized {
-    fill: rgb(70, 70, 70),
-    ink: rgb(180, 180, 180),
+    selected: rgb(70, 70, 70),
+    bezel: rgba(255, 255, 255, 20),
+    pressed: rgba(255, 255, 255, 40),
+    control: rgb(123, 123, 123),
+    icon: rgb(145, 145, 145),
 };
 
-/// An on switch, a checked box and a slider's track up to the thumb in such a window, in both
-/// themes: 3:1 on the card and the page, under the white knob and under the check (derived, to
-/// verify against `NSSwitch`, `NSButton` and `NSSlider`).
-const UNEMPHASIZED_CONTROL: Rgba = rgb(128, 128, 128);
-
-/// `active` in a window that is not the active one, where AppKit takes the accent away
-/// (SwiftUI's `appearsActive`: the accent is "removed or replaced with a desaturated style", a
-/// selection is grey, a sidebar's text and icons are dimmer, and a destructive button looks
-/// disabled). No accent is read, so an app's goes as the look's own does. The red of an error's text
-/// and the colours of icon tiles carry a meaning of their own and stay.
+/// `active` in a window without the keyboard, where AppKit takes the accent from its controls: every
+/// button has the plain bezel and the label's colour, a selection is grey, a sidebar's icons are
+/// dimmer. The accent as text or as an icon stays, a link's and an accent label's (measured: AppKit
+/// changes no pixel of them), as do the red of an error's text, a sidebar's labels and the colours
+/// of icon tiles. No accent is read, so an app's goes as the look's own does.
 fn without_accents(active: Colors, dark: bool) -> Colors {
-    let Unemphasized { fill, ink } = *of(dark, &LIGHT_UNEMPHASIZED, &DARK_UNEMPHASIZED);
-    let label = laid_over(active.on_surface, fill);
-    let pressed = framebind_widgets::pressed_accent(fill);
+    let grey = of(dark, &LIGHT_UNEMPHASIZED, &DARK_UNEMPHASIZED);
+    let label = laid_over(active.on_surface, grey.selected);
     active
-        .with_role(ColorRole::Primary, ink)
-        .with_role(ColorRole::PrimaryFill, fill)
+        .with_role(ColorRole::PrimaryFill, grey.bezel)
         .with_role(ColorRole::OnPrimary, label)
-        .with_role(ColorRole::PrimaryPressed, pressed)
+        .with_role(ColorRole::PrimaryPressed, grey.pressed)
         // No ring: the keys go to another window.
         .with_role(ColorRole::Focus, Rgba(0, 0, 0, 0))
-        .with_role(ColorRole::DangerFill, fill)
-        .with_role(ColorRole::DangerHover, fill)
-        .with_role(ColorRole::DangerPressed, pressed)
-        .with_role(ColorRole::OnDanger, ink)
-        .with_role(ColorRole::ControlAccent, UNEMPHASIZED_CONTROL)
-        .with_role(ColorRole::SwitchOn, UNEMPHASIZED_CONTROL)
-        .with_role(ColorRole::AccentTint, fill)
-        .with_role(ColorRole::AccentTintStrong, pressed)
-        .with_role(ColorRole::ChipOn, fill)
+        .with_role(ColorRole::DangerFill, grey.bezel)
+        .with_role(ColorRole::DangerHover, grey.bezel)
+        .with_role(ColorRole::DangerPressed, grey.pressed)
+        .with_role(ColorRole::OnDanger, label)
+        .with_role(ColorRole::ControlAccent, grey.control)
+        .with_role(ColorRole::SwitchOn, grey.control)
+        .with_role(ColorRole::AccentTint, grey.selected)
+        .with_role(
+            ColorRole::AccentTintStrong,
+            framebind_widgets::pressed_accent(grey.selected),
+        )
+        .with_role(ColorRole::ChipOn, grey.selected)
         .with_role(ColorRole::OnChipOn, label)
-        .with_role(ColorRole::OnChrome, ink)
-        .with_role(ColorRole::SidebarSelected, fill)
+        .with_role(ColorRole::SidebarSelected, grey.selected)
         .with_role(ColorRole::OnSidebarSelected, label)
-        .with_role(ColorRole::SidebarIcon, ink)
+        .with_role(ColorRole::SidebarIcon, grey.icon)
 }
 
 /// The on and off tracks of a switch: the iPhone's `systemGreen` and `systemFill` at `Touch`;
@@ -829,8 +841,18 @@ fn materials(input: LookInput) -> Materials {
 /// The Glass look's theme for `input`.
 pub(crate) fn glass_theme(input: LookInput) -> Theme {
     let radius = radius(input.density);
+    let controls = controls(input.dark, input.density);
+    let controls = if input.has_keyboard() {
+        controls
+    } else {
+        // What the accent was in and is no text: a tonal button's label is every button's, and a
+        // progress bar and a text selection are grey.
+        controls
+            .with_tinted_ink(ColorRole::OnSurface)
+            .with_accent_fill(ColorRole::ControlAccent)
+    };
     Theme::new(colors(input), type_scale(input.density), SPACE, radius)
-        .with_controls(controls(input.dark, input.density))
+        .with_controls(controls)
         .with_materials(materials(input))
         .with_levels(levels(input.density))
 }

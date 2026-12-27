@@ -8,14 +8,14 @@ use zeroize::Zeroizing;
 
 use crate::config::CheckedConfig;
 use crate::config::host;
-use crate::error::RequestFault;
+use crate::error::RequestError;
 use crate::limits::{
     MAX_DEADLINE_MS, MAX_HEADER_BYTES, MAX_HEADERS, MAX_KEPT_HEADERS, MAX_KEPT_NAME_BYTES,
     MAX_URL_BYTES,
 };
 
 /// An HTTP method the plugin sends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Method {
     /// `GET`; it carries no body.
@@ -137,7 +137,7 @@ impl Request {
     }
 
     /// Sets this request's whole-request deadline in place of the configuration's; 0 or over
-    /// `MAX_DEADLINE_MS` is refused by `Https::send` (`RequestFault::Limits`).
+    /// `MAX_DEADLINE_MS` is refused by `Https::send` (`RequestError::Limits`).
     ///
     /// It counts in whole milliseconds: a deadline under 1 ms is 0.
     #[must_use]
@@ -199,24 +199,24 @@ struct ParsedUrl<'a> {
 pub(crate) fn check<'a>(
     request: &'a Request,
     config: &'a CheckedConfig,
-) -> Result<Checked<'a>, RequestFault> {
+) -> Result<Checked<'a>, RequestError> {
     let url = parse_url(&request.url)?;
     let allowed = config
         .hosts
         .find(&url.host, u32::from(url.port))
-        .ok_or(RequestFault::Host)?;
+        .ok_or(RequestError::Host)?;
     if !are_headers(&request.headers) {
-        return Err(RequestFault::Header);
+        return Err(RequestError::Header);
     }
     if !are_kept_names(&request.kept) {
-        return Err(RequestFault::KeptHeader);
+        return Err(RequestError::KeptHeader);
     }
     let body = request.body.as_ref().map(|body| body.as_slice());
     if !is_body_allowed(request.method, body, config.max_body_bytes) {
-        return Err(RequestFault::Body);
+        return Err(RequestError::Body);
     }
     if body.is_some() && !has_header(&request.headers, CONTENT_TYPE) {
-        return Err(RequestFault::Header);
+        return Err(RequestError::Header);
     }
     let deadline_ms = match request.deadline {
         Some(deadline) => deadline_ms(deadline)?,
@@ -240,24 +240,24 @@ pub(crate) fn check<'a>(
 ///
 /// The authority ends at the first `/` or `?`, as RFC 3986 reads it (a `#` is refused before);
 /// a URL whose authority does not end at a `/` has no path.
-fn parse_url(url: &str) -> Result<ParsedUrl<'_>, RequestFault> {
+fn parse_url(url: &str) -> Result<ParsedUrl<'_>, RequestError> {
     if url.len() > MAX_URL_BYTES || url.contains('#') {
-        return Err(RequestFault::Url);
+        return Err(RequestError::Url);
     }
-    let rest = url.strip_prefix(SCHEME).ok_or(RequestFault::Url)?;
+    let rest = url.strip_prefix(SCHEME).ok_or(RequestError::Url)?;
     let end = rest.find(['/', '?']).unwrap_or(rest.len());
     let (authority, path) = rest.split_at(end);
     if authority.contains('@') {
-        return Err(RequestFault::Url);
+        return Err(RequestError::Url);
     }
     // Lower case before the grammar, which takes lower case only, as the allowed list holds.
     let mut host = Zeroizing::new(authority.to_ascii_lowercase());
     let (host_len, port) = host::parse_entry(&host)
         .map(|(name, port)| (name.len(), port))
-        .ok_or(RequestFault::Host)?;
+        .ok_or(RequestError::Host)?;
     host.truncate(host_len);
     if !is_path(path) {
-        return Err(RequestFault::Path);
+        return Err(RequestError::Path);
     }
     Ok(ParsedUrl { host, port, path })
 }
@@ -337,11 +337,11 @@ pub(crate) fn is_body_allowed(method: Method, body: Option<&[u8]>, max_body_byte
 
 /// The deadline in whole milliseconds, 1 to `MAX_DEADLINE_MS`. Compared as the `u128` that
 /// `as_millis` gives, so no value wraps before the check.
-fn deadline_ms(deadline: Duration) -> Result<u32, RequestFault> {
+fn deadline_ms(deadline: Duration) -> Result<u32, RequestError> {
     u32::try_from(deadline.as_millis())
         .ok()
         .filter(|ms| (1..=MAX_DEADLINE_MS).contains(ms))
-        .ok_or(RequestFault::Limits)
+        .ok_or(RequestError::Limits)
 }
 
 /// Whether `headers` names `name`, ASCII case-insensitive.

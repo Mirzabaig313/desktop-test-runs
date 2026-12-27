@@ -34,7 +34,7 @@ const EMPTY: &str = "-";
 const MAX_EXPANDED_BYTES: usize = 64 * 1024 * 1024;
 
 /// One line of the three-part form, borrowed from the file's text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Vector<'a> {
     /// The first part: the message the line is about.
     pub name: &'a str,
@@ -49,7 +49,7 @@ pub struct Vector<'a> {
 }
 
 /// Why a reader refused its input.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum VectorError {
     /// A vector line of [`sections`] does not have exactly three parts.

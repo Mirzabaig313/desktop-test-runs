@@ -33,7 +33,7 @@ fn app(make: Make, dark: bool, density: Density) -> TestApp {
 /// The red of the control's fill over the look's card, linear, as the renderer blends it. The fills
 /// are greys, so one channel tells them apart.
 fn shown(app: &TestApp, dark: bool, density: Density) -> f32 {
-    let input = LookInput::new(dark, density, false, false, false);
+    let input = LookInput::new(dark, density);
     let card = to_linear_premul(GLASS.theme(input).colors.surface);
     let fill = testing::instances(app.scene())
         .quads

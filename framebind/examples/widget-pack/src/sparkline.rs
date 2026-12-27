@@ -128,8 +128,8 @@ impl View for Sparkline {
             no_data,
             describe,
         } = self;
-        let label = label.reader();
-        let no_data = no_data.reader();
+        let label = label.into_reader();
+        let no_data = no_data.into_reader();
         let source = theme_source(cx);
         let series = memo(move || Series::new(values()));
         // The points of the last paint, kept so a steady paint reuses their room.

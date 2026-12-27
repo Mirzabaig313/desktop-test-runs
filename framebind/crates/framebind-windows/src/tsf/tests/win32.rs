@@ -907,7 +907,8 @@ fn a_move_to_a_secret_mid_composition_reaches_nothing_of_it() {
     });
     print_answers("secret_mid_composition", &steps);
     assert_eq!(started, S_OK);
-    assert_eq!(rig.second_text(), "ka");
+    // The plain field holds "other" (`Typist`), and the composition goes in at its caret.
+    assert_eq!(rig.second_text(), "otherka");
     // The app moves the focus into the secret while the composition runs.
     rig.focus_first();
     print_answers("secret_mid_composition", &Steps::default());
@@ -938,7 +939,7 @@ fn a_move_to_a_secret_mid_composition_reaches_nothing_of_it() {
     assert_eq!(rig.first_text(), "", "nothing reached the secret");
     assert_eq!(
         rig.second_text(),
-        "ka",
+        "otherka",
         "nor the field it left, beyond its composed text"
     );
     assert!(rig.trouble().is_empty(), "{:?}", rig.trouble());

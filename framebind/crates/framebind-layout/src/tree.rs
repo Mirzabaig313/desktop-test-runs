@@ -1,5 +1,7 @@
 //! The layout tree: an arena of nodes with generational ids and per-node caches.
 
+use std::fmt;
+
 use crate::flex;
 use crate::style::{LayoutFrame, LayoutStyle};
 
@@ -82,6 +84,15 @@ pub struct LayoutTree {
     /// Items looked at while breaking wrapping rows into lines, for complexity tests.
     #[cfg(test)]
     pub(crate) line_steps: usize,
+}
+
+/// How many nodes it holds.
+impl fmt::Debug for LayoutTree {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LayoutTree")
+            .field("nodes", &self.node_count())
+            .finish_non_exhaustive()
+    }
 }
 
 impl LayoutTree {

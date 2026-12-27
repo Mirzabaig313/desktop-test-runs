@@ -43,6 +43,7 @@ type Reader<T> = Rc<dyn Fn() -> T>;
 type ValueHandler = Rc<RefCell<Box<dyn FnMut(f32)>>>;
 
 /// A slider: see [`slider`].
+#[must_use]
 pub struct Slider {
     label: Reader<String>,
     value: Option<Reader<f32>>,
@@ -75,9 +76,25 @@ pub struct Slider {
 ///
 /// Every new value is clamped into the range and snapped to the step before
 /// [`Slider::on_change`] sees it.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::slider;
+///
+/// fn app() -> impl View {
+///     let volume = signal(40.0_f32);
+///     slider("Volume")
+///         .range(0.0, 100.0)
+///         .step(1.0)
+///         .value(move || volume.get())
+///         .value_text(|v| format!("{v:.0} percent"))
+///         .on_change(move |v| volume.set(v))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn slider(label: impl Into<TextValue>) -> Slider {
     Slider {
-        label: label.into().reader(),
+        label: label.into().into_reader(),
         value: None,
         on_change: None,
         on_change_end: None,

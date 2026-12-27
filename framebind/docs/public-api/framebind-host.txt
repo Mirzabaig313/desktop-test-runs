@@ -23,14 +23,14 @@ ZeroOnFree: pub struct ZeroOnFree<A = System> { .. }
 ZeroOnFree: unsafe impl<A: GlobalAlloc> GlobalAlloc for ZeroOnFree<A>
 ZeroOnFree::new: [impl<A> ZeroOnFree<A>] pub const fn new(inner: A) -> Self
 ZeroOnFree::system: [impl ZeroOnFree<System>] pub const fn system() -> Self
-ZeroOnFreeChoice: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum ZeroOnFreeChoice
+ZeroOnFreeChoice: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] pub enum ZeroOnFreeChoice
 ZeroOnFreeChoice::NotDeclared: NotDeclared
 ZeroOnFreeChoice::Off: Off
 ZeroOnFreeChoice::On: On
 app_config::CLOSED_EXIT_CODE: pub const CLOSED_EXIT_CODE: i32 = 0
 app_config::START_REFUSED_EXIT_CODE: pub const START_REFUSED_EXIT_CODE: i32 = 2
 app_config::UNSUPPORTED_PLATFORM_EXIT_CODE: pub const UNSUPPORTED_PLATFORM_EXIT_CODE: i32 = 5
-app_config::WindowIdentity: #[derive(Clone, Copy, Eq, PartialEq)] #[non_exhaustive] pub struct WindowIdentity { .. }
+app_config::WindowIdentity: #[derive(Clone, Copy, Eq, Hash, PartialEq)] #[non_exhaustive] pub struct WindowIdentity { .. }
 app_config::WindowIdentity: impl fmt::Debug for WindowIdentity
 app_config::WindowIdentity::app_id: pub const fn app_id(&self) -> &'static str
 app_config::WindowIdentity::is_app_id: pub const fn is_app_id(app_id: &str) -> bool
@@ -314,6 +314,7 @@ host::HostCore::typing_field: pub fn typing_field(&self) -> Option<TypingField>
 host::HostCore::wait_for_purges: pub fn wait_for_purges(&self, timeout: Duration) -> bool
 host::HostCore::want_frame: pub fn want_frame(&mut self)
 host::HostCore::window_active: pub fn window_active(&mut self, active: bool) -> bool
+host::HostCore::window_focused: pub fn window_focused(&mut self, focused: bool) -> bool
 host::HostCore::with_shell_plugins: pub fn with_shell_plugins(fonts: FontCollection, log: Log, config: AppConfig, shell: ShellPlugins) -> HostCore
 host::Log: pub type Log = Arc<dyn Fn(&str) + Send + Sync>
 host::NoAccent: impl AccentHold for NoAccent

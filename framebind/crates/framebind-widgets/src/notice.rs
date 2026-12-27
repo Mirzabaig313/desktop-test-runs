@@ -16,7 +16,7 @@ use crate::{ButtonVariant, TextValue, button, text};
 /// `Fill`, as Glass's tonal buttons are: at `Touch`, about 3.03:1 over a white `Surface` in light
 /// (3.95:1 in dark) and 2.31:1 while pressed, on `FillPressed` (3.51:1 in dark). That is the
 /// `accent/fill` exception Glass records for its buttons, under 4.5:1.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum NoticeTone {
     /// A message to read: `OnSurface` on `Fill`, and a button label in `Primary`.
@@ -47,6 +47,7 @@ struct NoticeButton {
 }
 
 /// A message in a box: see [`notice`].
+#[must_use]
 pub struct Notice {
     message: TextValue,
     tone: NoticeTone,

@@ -36,6 +36,7 @@ type ChangeHandler = Rc<RefCell<Box<dyn FnMut(usize)>>>;
 
 /// One choice of a [`segmented`] control: a label, and optionally an icon. See [`segment`].
 #[derive(Clone)]
+#[must_use]
 pub struct Segment {
     label: Reader<String>,
     icon: Option<IconData>,
@@ -46,7 +47,7 @@ pub struct Segment {
 /// unless [`Segment::icon_only`] is set.
 pub fn segment(label: impl Into<TextValue>) -> Segment {
     Segment {
-        label: label.into().reader(),
+        label: label.into().into_reader(),
         icon: None,
         icon_only: false,
     }
@@ -68,6 +69,7 @@ impl Segment {
 }
 
 /// A segmented control: see [`segmented`].
+#[must_use]
 pub struct Segmented {
     segments: Vec<Segment>,
     selected: Reader<usize>,
@@ -91,6 +93,20 @@ pub struct Segmented {
 /// set. The segments are one Tab stop (a focus group): Tab enters at the chosen segment, or at the
 /// first when none is chosen, and leaves in one step. The arrow keys move between the segments and
 /// stop at the ends, and Enter or Space chooses the one that has the focus.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::{segment, segmented};
+///
+/// fn app() -> impl View {
+///     let range = signal(0_usize);
+///     segmented([segment("Day"), segment("Week"), segment("Month")])
+///         .label("Range")
+///         .selected(move || range.get())
+///         .on_change(move |index| range.set(index))
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn segmented(items: impl IntoIterator<Item = Segment>) -> Segmented {
     Segmented {
         segments: items.into_iter().take(MAX_SEGMENTS).collect(),
@@ -118,7 +134,7 @@ impl Segmented {
 
     /// The name of the whole control for accessibility services ("Theme").
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
-        self.label = Some(label.into().reader());
+        self.label = Some(label.into().into_reader());
         self
     }
 

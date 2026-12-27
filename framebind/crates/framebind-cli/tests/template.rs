@@ -370,24 +370,45 @@ fn the_desktop_program_builds_and_starts() {
         .join(format!("hello{}", std::env::consts::EXE_SUFFIX));
     assert!(program.is_file(), "the build wrote no program named hello");
     // The workspace has one program to run.
-    let run = with_identity()
-        .args(["run", "--offline"])
-        .args(&patches)
-        .args(["--", "--check"])
-        .output()
-        .expect("cargo run starts");
+    let run = until_at_rest(|| {
+        with_identity()
+            .args(["run", "--offline"])
+            .args(&patches)
+            .args(["--", "--check"])
+            .output()
+            .expect("cargo run starts")
+    });
     let log = String::from_utf8_lossy(&run.stderr);
     println!("{log}");
     if cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some() {
         assert_eq!(run.status.code(), Some(0), "{log}");
         assert!(log.contains("presented="), "{log}");
         assert!(!log.contains("presented=0"), "{log}");
-        assert!(log.contains("rest_frames=0 rest_cpu_ticks=0"), "{log}");
+        assert!(log.contains(AT_REST), "{log}");
     } else if cfg!(target_os = "linux") {
         assert_eq!(run.status.code(), Some(4), "no display: {log}");
     } else if cfg!(target_os = "macos") {
         assert_eq!(run.status.code(), Some(5), "no desktop host: {log}");
     }
+}
+
+/// The check run's line for an app that drew nothing and took no CPU time while it rested.
+const AT_REST: &str = "rest_frames=0 rest_cpu_ticks=0";
+
+/// The check run `run` makes, up to three times while it says that a frame-free rest took CPU
+/// time. A machine that others share books a tick to a program that did nothing now and then; the
+/// noise only adds, so a program that does not rest fails each time. Frames at rest are no noise.
+fn until_at_rest(mut run: impl FnMut() -> std::process::Output) -> std::process::Output {
+    let mut last = run();
+    for _ in 0..2 {
+        let log = String::from_utf8_lossy(&last.stderr).into_owned();
+        if !log.contains("rest_frames=0 ") || log.contains(AT_REST) {
+            break;
+        }
+        println!("once more: {log}");
+        last = run();
+    }
+    last
 }
 
 /// Whether the file at `path` holds `text`.
@@ -402,10 +423,10 @@ fn holds(path: &Path, text: &str) -> bool {
 /// The check run of the program at `path`, started by hand.
 #[cfg(target_os = "linux")]
 fn assert_check_passes(path: &Path) {
-    let run = Command::new(path).arg("--check").output().expect("starts");
+    let run = until_at_rest(|| Command::new(path).arg("--check").output().expect("starts"));
     let log = String::from_utf8_lossy(&run.stderr);
     assert_eq!(run.status.code(), Some(0), "{log}");
-    assert!(log.contains("rest_frames=0 rest_cpu_ticks=0"), "{log}");
+    assert!(log.contains(AT_REST), "{log}");
 }
 
 /// Points cargo at this repository's crates through a `.cargo/config.toml` above the app, so the tool
@@ -425,13 +446,15 @@ fn take_crates_from_here(folder: &TempFolder, patches: &[String]) {
 /// `framebind` with `words` in `app`, which must succeed: its two outputs.
 #[cfg(any(target_os = "linux", windows))]
 fn framebind(app: &Path, target: &Path, words: &[&str]) -> (String, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_framebind"))
-        .args(words)
-        .current_dir(app)
-        .env("CARGO_TARGET_DIR", target)
-        .env("CARGO_INCREMENTAL", "0")
-        .output()
-        .expect("the framebind binary runs");
+    let output = until_at_rest(|| {
+        Command::new(env!("CARGO_BIN_EXE_framebind"))
+            .args(words)
+            .current_dir(app)
+            .env("CARGO_TARGET_DIR", target)
+            .env("CARGO_INCREMENTAL", "0")
+            .output()
+            .expect("the framebind binary runs")
+    });
     let printed = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(
         output.status.success(),

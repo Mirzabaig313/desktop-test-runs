@@ -17,6 +17,13 @@ pub struct GlassLevel {
     step: u8,
 }
 
+impl Default for GlassLevel {
+    /// [`GlassLevel::DEFAULT`].
+    fn default() -> GlassLevel {
+        GlassLevel::DEFAULT
+    }
+}
+
 impl GlassLevel {
     /// The clearest glass: fraction 0.
     pub const CLEAR: GlassLevel = GlassLevel { step: 0 };

@@ -651,7 +651,7 @@ fn count_and_value_are_muted_text() {
 // ---- the row height ----
 
 fn theme_at(density: Density) -> Theme {
-    DEFAULT_LOOK.theme(LookInput::new(false, density, false, false, false))
+    DEFAULT_LOOK.theme(LookInput::new(false, density))
 }
 
 #[test]

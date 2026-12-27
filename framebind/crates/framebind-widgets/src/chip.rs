@@ -30,6 +30,7 @@ const ICON_DP: f32 = 16.0;
 const ICON_GAP_DP: f32 = 6.0;
 
 /// A chip: see [`chip`].
+#[must_use]
 pub struct Chip {
     label: Rc<dyn Fn() -> String>,
     icon: Option<IconData>,
@@ -47,7 +48,7 @@ pub struct Chip {
 /// Chips of one [`chip_row`] also carry their position in the row.
 pub fn chip(label: impl Into<TextValue>) -> Chip {
     Chip {
-        label: label.into().reader(),
+        label: label.into().into_reader(),
         icon: None,
         selected: None,
         on_tap: None,
@@ -266,6 +267,7 @@ fn bind_visual(
 }
 
 /// A row of chips: see [`chip_row`].
+#[must_use]
 pub struct ChipRow {
     chips: Vec<Chip>,
     label: Option<Rc<dyn Fn() -> String>>,
@@ -291,7 +293,7 @@ pub fn chip_row(chips: impl IntoIterator<Item = Chip>) -> ChipRow {
 impl ChipRow {
     /// The name of the whole row for accessibility services ("Filter").
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
-        self.label = Some(label.into().reader());
+        self.label = Some(label.into().into_reader());
         self
     }
 }

@@ -189,6 +189,7 @@ impl PaintedClock {
 }
 
 /// A spinner: see [`spinner`].
+#[must_use]
 pub struct Spinner {
     size: f32,
     label: Option<Rc<dyn Fn() -> String>>,
@@ -225,7 +226,7 @@ impl Spinner {
     /// default, or the words of [`text`](Spinner::text) when it has them. Say what is loading
     /// when the screen shows more than one. A label set here wins over the words as the name.
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
-        self.label = Some(label.into().reader());
+        self.label = Some(label.into().into_reader());
         self
     }
 
@@ -246,7 +247,7 @@ impl View for Spinner {
         let Some(words) = words else {
             return build_dots(cx, size, label.unwrap_or_else(default_label));
         };
-        let name = label.unwrap_or_else(|| words.clone().reader());
+        let name = label.unwrap_or_else(|| words.clone().into_reader());
         row((
             move |cx: &mut BuildCx| build_dots(cx, size, name),
             move |cx: &mut BuildCx| {
@@ -315,6 +316,7 @@ fn dots(p: &mut Painter<'_>, ink: Rgba, lead: u8) {
 }
 
 /// A progress bar: see [`progress_bar`].
+#[must_use]
 pub struct ProgressBar {
     value: Rc<dyn Fn() -> Option<f32>>,
     label: Rc<dyn Fn() -> String>,
@@ -333,6 +335,18 @@ pub struct ProgressBar {
 /// To accessibility services it is a progress indicator named "Progress" (see
 /// [`ProgressBar::label`]) whose value is the percentage ("40%"), or none while it has no
 /// measure: a screen reader reads the value where it is, and nothing is announced.
+///
+/// ```
+/// use framebind_core::{View, signal};
+/// use framebind_widgets::progress_bar;
+///
+/// /// `None` is a wait of unknown length.
+/// fn app() -> impl View {
+///     let done = signal(Some(0.4_f32));
+///     progress_bar(move || done.get()).label("Upload")
+/// }
+/// # framebind_test::TestApp::new(app);
+/// ```
 pub fn progress_bar(value: impl Fn() -> Option<f32> + 'static) -> ProgressBar {
     ProgressBar {
         value: Rc::new(value),
@@ -344,7 +358,7 @@ impl ProgressBar {
     /// What accessibility services call it, following what `label` reads; "Progress" by
     /// default. Say what it measures ("Upload").
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
-        self.label = label.into().reader();
+        self.label = label.into().into_reader();
         self
     }
 }
@@ -373,7 +387,9 @@ impl View for ProgressBar {
         };
         let read = Rc::clone(&value);
         let e = cx.canvas(style, move |p| {
-            let c = source.get().colors;
+            let theme = source.get();
+            let c = theme.colors;
+            let accent = c.get(theme.controls.accent_fill);
             let (w, h) = p.size();
             let round = [RADIUS.full.min(h / 2.0); 4];
             p.fill_rect(PaintRect::new(0.0, 0.0, w, h), round, c.outline);
@@ -383,7 +399,7 @@ impl View for ProgressBar {
                     // a paint may set).
                     clock.motion.stop();
                     let filled = w * clamp_share(v);
-                    p.fill_rect(PaintRect::new(0.0, 0.0, filled, h), round, c.primary);
+                    p.fill_rect(PaintRect::new(0.0, 0.0, filled, h), round, accent);
                 }
                 None => {
                     // Only the sweep moves; a measured bar asks for no frames.
@@ -391,7 +407,7 @@ impl View for ProgressBar {
                     let segment = w * SEGMENT_SHARE;
                     let x = -segment + (w + segment) * clock.phase.get();
                     // The canvas clips to its box: the segment slides in and out at the ends.
-                    p.fill_rect(PaintRect::new(x, 0.0, segment, h), round, c.primary);
+                    p.fill_rect(PaintRect::new(x, 0.0, segment, h), round, accent);
                 }
             }
         });

@@ -13,6 +13,11 @@ categories = ["network-programming", "web-programming::http-client"]
 # repository.
 exclude = ["tests/public_api.rs", "tests/loopback/"]
 
+# docs.rs builds the docs for the platform this crate is for: elsewhere most of it is left out.
+[package.metadata.docs.rs]
+default-target = "aarch64-apple-darwin"
+targets = []
+
 # The HTTPS plugin's platform half on Apple: an engine behind a session seam, and NSURLSession
 # under it on Apple targets. It reuses the plugin crate's `platform` module for the wire and the
 # checks, and registers as a `PlatformHalf` on the plugin's channel.

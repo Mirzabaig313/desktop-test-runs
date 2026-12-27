@@ -149,6 +149,11 @@ fn check_fails_on_a_frame_at_rest() {
         ),
         (
             "presented=1\nrest_frames=0 rest_cpu_ticks=1\n",
+            "the app used the processor at rest, for one tick of the system's clock; on a busy \
+             machine that can be chance, so run the check once more",
+        ),
+        (
+            "presented=1\nrest_frames=0 rest_cpu_ticks=2\n",
             "the app used the processor at rest",
         ),
         (

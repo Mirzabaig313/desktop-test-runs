@@ -160,7 +160,7 @@ impl fmt::Debug for Image {
 }
 
 /// How a picture fills its element's content box.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ImageFit {
     /// Scaled with its aspect kept until it covers the box, centred; what passes the box is
@@ -174,7 +174,7 @@ pub enum ImageFit {
 }
 
 /// Where an image element's picture stands, read through [`BuildCx::image_state`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ImageState {
     /// Not shown yet: waiting for a decode, decoding, waiting for its upload, or decoding again

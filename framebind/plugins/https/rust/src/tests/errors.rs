@@ -8,7 +8,7 @@ use framebind_core::plugin::PluginError;
 use super::delivered;
 use super::vectors::VECTORS;
 use crate::wire::ErrorCode;
-use crate::{HttpsError, MAX_BODY_BYTES, RequestFault, wire};
+use crate::{HttpsError, MAX_BODY_BYTES, RequestError, wire};
 
 /// What a platform half's error `code` maps to; the message is the half's and never read.
 fn from_code(code: i32) -> HttpsError {
@@ -21,7 +21,7 @@ fn from_code(code: i32) -> HttpsError {
 /// Every variant, once.
 fn every_variant() -> [HttpsError; 13] {
     [
-        HttpsError::Refused(RequestFault::Url),
+        HttpsError::Refused(RequestError::Url),
         HttpsError::Connect,
         HttpsError::Busy,
         HttpsError::Timeout,
@@ -43,7 +43,7 @@ fn every_error_maps_as_the_table_says() {
     assert_eq!(undecodable, Err(HttpsError::Malformed));
     assert_eq!(
         from_code(6),
-        HttpsError::Refused(RequestFault::PlatformHalf)
+        HttpsError::Refused(RequestError::PlatformHalf)
     );
     assert_eq!(from_code(1), HttpsError::Connect);
     assert_eq!(HttpsError::from_plugin(PluginError::Busy), HttpsError::Busy);
@@ -97,7 +97,7 @@ fn https_errors_say_fixed_sentences() {
         assert!(error.source().is_none(), "{error:?}");
     }
     // A fault or a platform half's message never shows.
-    let refused = [RequestFault::Url, RequestFault::PlatformHalf];
+    let refused = [RequestError::Url, RequestError::PlatformHalf];
     let refused = refused.map(|fault| HttpsError::Refused(fault).to_string());
     assert_eq!(refused[0], refused[1]);
     let from_message = HttpsError::from_plugin(PluginError::Plugin {

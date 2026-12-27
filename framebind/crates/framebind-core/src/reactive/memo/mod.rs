@@ -41,6 +41,18 @@ impl<T> std::fmt::Debug for Memo<T> {
 /// If the current owner was already disposed (code still running in an effect that disposed its
 /// own scope), the memo is freed at once: the handle is dead.
 ///
+/// ```
+/// use framebind_core::{Runtime, memo, signal};
+///
+/// Runtime::new().enter(|| {
+///     let name = signal(String::from("Ada"));
+///     let long = memo(move || name.with(|n| n.len() > 3));
+///     assert!(!long.get());
+///     name.set(String::from("Grace"));
+///     assert!(long.get());
+/// });
+/// ```
+///
 /// # Panics
 ///
 /// Outside [`Runtime::enter`](super::Runtime::enter).

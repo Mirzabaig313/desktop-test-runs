@@ -4,7 +4,7 @@
 /// The host sets it ([`App::set_density`](crate::App::set_density)); a look reads it through
 /// [`Env::density`](crate::Env::density). Not the display scale: that is
 /// [`Env::scale`](crate::Env::scale), set by `set_viewport`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Density {
     /// Fingers: phones and tablets. Targets are large enough to hit with a thumb. The start

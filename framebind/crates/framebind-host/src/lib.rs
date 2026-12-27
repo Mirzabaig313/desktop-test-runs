@@ -1,4 +1,4 @@
-//! The host code every platform shares, for the UI framework: the app's config, the
+//! The host code every platform of Framebind shares: the app's config, the
 //! platform-neutral core of the UI-thread host ([`host::HostCore`]), the render thread, the
 //! surface slot, the plugin queue, the router and threads of plugins' platform halves written
 //! in Rust ([`plugin_halves`]), mapped font files, strict UTF-16 decoding, the handle table,

@@ -410,7 +410,7 @@ fn everything(transform: Option<Transform>) -> String {
     let buffer = super::take(&field);
     app.update(|| {
         buffer.update(|b| {
-            b.set_composing_region(8, 17);
+            b.set_composing_region_utf16(8, 17);
             b.set_selection_utf16(0, 4);
         });
     });

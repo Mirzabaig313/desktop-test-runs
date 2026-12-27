@@ -134,7 +134,7 @@ fn every_kind(d: Option<f32>) -> App {
         });
         let buffer = signal({
             let mut b = EditBuffer::new("Edit me, composing text");
-            b.set_composing_region(8, 17);
+            b.set_composing_region_utf16(8, 17);
             b.set_selection_utf16(0, 4);
             b
         });

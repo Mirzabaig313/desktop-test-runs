@@ -4,7 +4,7 @@ use std::fmt;
 
 /// Why a picture could not be read, decoded or shown. Its `Display` is a fixed sentence per
 /// case and never holds a path, a byte or a pixel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ImageError {
     /// The encoded bytes or a path are over their limit
