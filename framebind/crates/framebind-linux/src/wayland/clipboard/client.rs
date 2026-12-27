@@ -30,6 +30,7 @@ use framebind_host::vsync_arm::NextWake;
 use super::reader::{PasteSource, Pasted, WaitStep, spawn_reader, text_units};
 use super::writer::{ClipSink, Writers};
 use super::{ClipboardPort, Kinds};
+use crate::accessibility::LinuxSync;
 use crate::event_loop::{Descriptors, boot_ms, boot_ns, now_ns};
 use crate::shell_input::LinuxInput;
 use crate::wayland::client::{State, WaylandWindow};
@@ -122,7 +123,7 @@ impl ClipboardClient {
     /// into the driver.
     pub(in crate::wayland) fn carry_out(
         &self,
-        driver: &mut Driver<WaylandWindow, LinuxInput>,
+        driver: &mut Driver<WaylandWindow, LinuxInput, LinuxSync>,
         press: Option<u32>,
         newest: Option<u32>,
         descriptors: &Descriptors,
@@ -144,7 +145,7 @@ impl ClipboardClient {
     }
 
     /// The clipboard's timer fired.
-    fn expired(&self, driver: &mut Driver<WaylandWindow, LinuxInput>) {
+    fn expired(&self, driver: &mut Driver<WaylandWindow, LinuxInput, LinuxSync>) {
         let mut objects = self.objects.borrow_mut();
         driver
             .shell_input
@@ -156,7 +157,7 @@ impl ClipboardClient {
     /// focus moved since the paste was asked for (the bytes are wiped then).
     fn take_paste(
         &self,
-        driver: &mut Driver<WaylandWindow, LinuxInput>,
+        driver: &mut Driver<WaylandWindow, LinuxInput, LinuxSync>,
     ) -> Option<Option<Zeroizing<Vec<u8>>>> {
         let mut objects = self.objects.borrow_mut();
         let pasted = match objects.reading.as_ref()?.try_recv() {

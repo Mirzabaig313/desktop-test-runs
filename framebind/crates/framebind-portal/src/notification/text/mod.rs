@@ -137,30 +137,21 @@ impl fmt::Debug for Notice<'_> {
     }
 }
 
-/// `text` with `‹` for each `<` that a reader of markup takes as the start of a tag.
+/// `text` with `‹` for each `<`.
 ///
 /// The portal's `title` and `body` are plain text, and the GTK and the KDE portal pass them on to a
 /// notification server that can read XML markup in them: a name that somebody else chose for a file
-/// could make a link there. An escape (`&lt;`) shows as it is on a server that reads none.
+/// could make a link there. Readers differ in what may stand between a `<` and the tag's name, so
+/// none is left, not even that of `3 < 5`. An escape (`&lt;`) shows as it is on a server that reads
+/// none.
 pub fn plain(text: &str) -> PostedText<'_> {
-    let starts_tag = |(at, _): &(usize, &str)| {
-        let next = text.as_bytes().get(at + 1);
-        next.is_some_and(|byte| byte.is_ascii_alphabetic() || b"/!?".contains(byte))
-    };
-    let tags = text.match_indices('<').filter(starts_tag);
-    let count = tags.clone().count();
+    let count = text.matches('<').count();
     if count == 0 {
         return PostedText(Text::Same(text));
     }
     // Made at its full length: a copy that grows leaves the shorter one unwiped.
     let len = text.len() + count * ('‹'.len_utf8() - '<'.len_utf8());
     let mut changed = Zeroizing::new(String::with_capacity(len));
-    let mut done = 0;
-    for (at, tag) in tags {
-        changed.push_str(&text[done..at]);
-        changed.push('‹');
-        done = at + tag.len();
-    }
-    changed.push_str(&text[done..]);
+    changed.extend(text.chars().map(|c| if c == '<' { '‹' } else { c }));
     PostedText(Text::Changed(changed))
 }

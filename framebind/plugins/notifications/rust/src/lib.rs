@@ -62,9 +62,10 @@
 //! Only Android can keep one notification off a locked screen. The iPhone, the Mac, Linux and
 //! Windows decide by the user's settings, and [`Abilities::hides_on_lock_screen`] is false there.
 //!
-//! - **[`LockScreen::Hidden`]**, the default: on Android nothing shows on a secure lock screen. On
-//!   the other systems the notification has its title and nothing more, on the unlocked screen
-//!   too.
+//! - **[`LockScreen::Hidden`]**, the default: on Android nothing of it shows on a secure lock
+//!   screen; with several of them Android can show a summary of its own there, the app's name and
+//!   icon and no text. On the other systems the notification has its title and nothing more, on
+//!   the unlocked screen too.
 //! - **[`LockScreen::ShownUnlessUserHidesContent`]**: on Android everything, unless the user hides
 //!   sensitive content; then `public_title`, when given. On the other systems the title and the
 //!   text, and `public_title` is not used.

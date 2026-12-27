@@ -743,6 +743,65 @@ fn a_panicking_body_ends_the_thread() {
 /// another transport, and a socket that takes the connection and never answers. No session bus
 /// is needed.
 #[cfg(target_os = "linux")]
+#[test]
+fn a_screen_reader_that_comes_on_wakes_once_and_is_taken() {
+    let (client, slot, wakes, log_lines) = client();
+    client.screen_reader(&PortalValue::Bool(true));
+    client.screen_reader(&PortalValue::Bool(true));
+    assert_eq!(
+        wakes.load(Ordering::SeqCst),
+        1,
+        "a repeated word wakes nothing"
+    );
+    let _ = slot.take();
+    assert_eq!(slot.take_screen_reader(), Some(true));
+    assert_eq!(slot.take_screen_reader(), None, "taken once");
+    client.screen_reader(&PortalValue::Variant(Box::new(PortalValue::Bool(false))));
+    let _ = slot.take();
+    assert_eq!(
+        slot.take_screen_reader(),
+        Some(false),
+        "a `Get` answer's variant"
+    );
+    assert!(lines(&log_lines).is_empty());
+}
+
+#[test]
+fn no_screen_reader_at_rest_wakes_nothing() {
+    let (client, slot, wakes, _) = client();
+    client.screen_reader(&PortalValue::Bool(false));
+    assert_eq!(wakes.load(Ordering::SeqCst), 0, "off is the start: no wake");
+    assert_eq!(slot.take_screen_reader(), None);
+}
+
+#[test]
+fn a_malformed_screen_reader_switch_is_refused_once() {
+    let (client, slot, wakes, log_lines) = client();
+    let deep = PortalValue::Variant(Box::new(PortalValue::Variant(Box::new(PortalValue::Bool(
+        true,
+    )))));
+    for value in [
+        PortalValue::U32(1),
+        PortalValue::Str("true".to_owned()),
+        PortalValue::Other,
+        deep,
+    ] {
+        client.screen_reader(&value);
+    }
+    assert_eq!(wakes.load(Ordering::SeqCst), 0, "nothing changes");
+    assert_eq!(slot.take_screen_reader(), None);
+    assert_eq!(lines(&log_lines), vec![REFUSED_LINE], "logged once");
+}
+
+#[test]
+fn a_screen_reader_after_the_close_reaches_nothing() {
+    let (client, slot, wakes, _) = client();
+    slot.close();
+    client.screen_reader(&PortalValue::Bool(true));
+    assert_eq!(wakes.load(Ordering::SeqCst), 0);
+    assert_eq!(slot.take_screen_reader(), None);
+}
+
 mod bus {
     use std::os::unix::net::UnixListener;
     use std::path::PathBuf;
@@ -1265,6 +1324,67 @@ mod bus {
             assert!(hears(&slot, &wakes, active, tell));
         }
         thread.close();
+    }
+
+    /// The accessibility bus's switch, as the test serves it.
+    struct FakeStatus {
+        enabled: bool,
+    }
+
+    #[zbus::interface(name = "org.a11y.Status")]
+    impl FakeStatus {
+        #[zbus(property)]
+        fn is_enabled(&self) -> bool {
+            self.enabled
+        }
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn the_screen_readers_switch_reaches_the_slot() {
+        let (_daemon, address) = private_bus();
+        let status = zbus::block_on(async {
+            zbus::connection::Builder::address(address.clone())?
+                .name("org.a11y.Bus")?
+                .serve_at("/org/a11y/bus", FakeStatus { enabled: true })?
+                .build()
+                .await
+        })
+        .expect("the fake launcher is on the bus");
+        let (wakes_tx, wakes) = std::sync::mpsc::sync_channel(8);
+        let slot = SettingsSlot::new(Arc::new(move || {
+            let _ = wakes_tx.try_send(());
+        }));
+        let (log_lines, log) = recording_log();
+        let mut thread = DbusThread::spawn(Arc::clone(&slot), Arc::new(log), HANG_GUARD, {
+            let address = address.clone();
+            move |client, stop| portal::serve_at(&Bus::At(address), client, stop)
+        });
+        wakes
+            .recv_timeout(HANG_GUARD)
+            .expect("the read woke the UI thread");
+        let _ = slot.take();
+        assert_eq!(slot.take_screen_reader(), Some(true));
+        zbus::block_on(async {
+            let iface = status
+                .object_server()
+                .interface::<_, FakeStatus>("/org/a11y/bus")
+                .await?;
+            let mut fake = iface.get_mut().await;
+            fake.enabled = false;
+            fake.is_enabled_changed(iface.signal_emitter()).await
+        })
+        .expect("the change is sent");
+        wakes
+            .recv_timeout(HANG_GUARD)
+            .expect("the change woke the UI thread");
+        let _ = slot.take();
+        assert_eq!(slot.take_screen_reader(), Some(false));
+        thread.close();
+        assert!(
+            !lines(&log_lines).contains(&REFUSED_LINE.to_owned()),
+            "nothing refused"
+        );
     }
 }
 

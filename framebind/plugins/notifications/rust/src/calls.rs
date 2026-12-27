@@ -45,9 +45,12 @@ pub fn show(
 ///
 /// `on_result` runs once with `Ok` when the system took it. A system that schedules nothing (Linux)
 /// answers [`NotOnThisSystem`](NotificationError::NotOnThisSystem) and no timer takes its place;
-/// [`Abilities::schedules_while_closed`] says so before. A system can be late, by minutes on an
-/// idle phone, and Android drops what is scheduled when it restarts. UI thread, inside the
-/// runtime.
+/// [`Abilities::schedules_while_closed`] says so before.
+///
+/// It never shows before its time, and it can be late. Do not count on the minute: Android shows
+/// one of 10 s or more up to 3/4 of its delay late, an hour at most from Android 12 on and with no
+/// such end on Android 11, and later still while the phone idles. Android drops what is scheduled
+/// when it restarts. UI thread, inside the runtime.
 ///
 /// # Panics
 ///

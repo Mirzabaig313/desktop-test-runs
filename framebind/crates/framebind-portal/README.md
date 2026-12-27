@@ -51,7 +51,7 @@ show. A call waits at most 2 seconds, and makes a connection that was lost again
   failed.
 - **A post with no answer in time** can land later. The half waits for its `LateAnswer` on a thread
   of its own. Until then the slot posts nothing, and its removal fails.
-- **Texts.** A `<` that could start a tag is posted as `‹`. A changed copy is wiped. The message
+- **Texts.** Every `<` is posted as `‹`. A changed copy is wiped. The message
   that `zbus` builds from a text is not.
 - **A tap** calls the app itself when the post has a `TapAction`: a name, posted with `app.` in
   front, and two numbers. Without one the post has neither key, and neither has one to a portal with

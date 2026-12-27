@@ -4,11 +4,16 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use framebind_core::plugin::{HalfCall, HalfReply, PlatformHalf};
+use framebind_plugin_live_update::platform::END_ALL;
+use framebind_portal::notification::testing::lose_connection;
+
 use super::fixture::{Peer, bounded};
 use super::{
-    BOUND, FakePortal, IS_SHOWN, SHORT_MS, Serving, TestBus, drive, driver_within, end, end_all,
-    failed, id, post, served, show, stacking_surface, surface,
+    BOUND, FakePortal, HalfDriver, IS_OFF, IS_SHOWN, SHORT_MS, Serving, TestBus, drive,
+    driver_within, end, end_all, failed, id, post, served, show, stacking_surface, surface,
 };
+use crate::half::LiveUpdateHalf;
 
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
@@ -21,6 +26,82 @@ fn a_post_that_an_end_overtook_is_removed() {
     portal.land();
     assert_eq!(portal.titles().len(), 1, "it came after the end");
     portal.wait_until("no further call is needed", |desk| desk.shown.is_empty());
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_second_removal_with_no_portal_is_made_again() {
+    let (_bus, portal, driver) = served();
+    portal.with(|desk| desk.adding = Serving::Overtaken);
+    let _show = show(&driver, 1, "T");
+    assert_eq!(end_all(&driver).answer(), Ok(Vec::new()));
+    portal.land();
+    assert_eq!(portal.titles().len(), 1, "it came after the end");
+    // As the bus answers while the portal is away.
+    let asked = portal.with(|desk| {
+        desk.removing = Serving::Error("org.freedesktop.DBus.Error.ServiceUnknown");
+        desk.removed.len()
+    });
+    portal.wait_until("the second removal", |desk| desk.removed.len() > asked);
+    portal.with(|desk| desk.removing = Serving::AtOnce);
+    portal.wait_until("the engine asks again", |desk| desk.shown.is_empty());
+}
+
+/// Posts four live updates, and ends the first, whose post lands after its removal. The next show
+/// has its slot.
+fn end_an_overtaken_one(portal: &FakePortal, driver: &HalfDriver) {
+    portal.with(|desk| desk.adding = Serving::Overtaken);
+    let _first = post(driver, 1, "old");
+    portal.with(|desk| desk.adding = Serving::AtOnce);
+    let _others = [2, 3, 4].map(|id| post(driver, id, "other"));
+    assert_eq!(end(driver, 1).answer(), Ok(Vec::new()));
+    portal.land();
+    assert_eq!(portal.titles().len(), 4, "it came after the end");
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_refused_show_forgets_no_older_post() {
+    let no_portal = "org.freedesktop.DBus.Error.ServiceUnknown";
+    let turned_off = "org.freedesktop.portal.Error.NotAllowed";
+    for (adding, removing) in [
+        (no_portal, Serving::Error(no_portal)),
+        (turned_off, Serving::AtOnce),
+    ] {
+        let (_bus, portal, driver) = served();
+        end_an_overtaken_one(&portal, &driver);
+        portal.with(|desk| {
+            desk.adding = Serving::Error(adding);
+            desk.removing = removing;
+        });
+        // Before the second removal is due.
+        assert_eq!(show(&driver, 5, "new").answer(), failed(), "{adding}");
+        portal.with(|desk| {
+            desk.adding = Serving::AtOnce;
+            desk.removing = Serving::AtOnce;
+        });
+        portal.wait_until("the engine removes the old one", |desk| {
+            desk.shown
+                .iter()
+                .all(|shown| shown.keys["title"] != "\"old\"")
+        });
+        // The slot is free again.
+        let begun = Instant::now();
+        while show(&driver, 6, "newer").answer() != Ok(IS_SHOWN.to_vec()) {
+            assert!(begun.elapsed() < super::fixture::LONG, "it owes for ever");
+        }
+        assert_eq!(portal.titles().len(), 4, "{adding}");
+    }
+}
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_first_show_says_that_notifications_are_off() {
+    let (_bus, portal, driver) = served();
+    // The portal takes a removal of an app whose notifications are off, so the sweep before the
+    // first show is asked for, and its second removal is still due.
+    portal.with(|desk| desk.adding = Serving::Error("org.freedesktop.portal.Error.NotAllowed"));
+    assert_eq!(show(&driver, 1, "T").answer(), Ok(IS_OFF.to_vec()));
 }
 
 #[test]
@@ -218,13 +299,12 @@ fn a_first_post_that_was_sent_twice_is_removed() {
         desk.adding = Serving::Unanswered;
     });
     let surface = stacking_surface(&bus.address, true);
-    let link = Arc::clone(&surface.link);
+    let notices = Arc::clone(&surface.notices);
     let driver = drive(surface);
     let _show = show(&driver, 1, "T");
     portal.wait_until("the show waits", |desk| desk.added.len() == 1);
     portal.with(|desk| desk.adding = Serving::AtOnce);
-    let connection = bounded(link.connection()).expect("the show has one");
-    bounded(connection.close()).expect("it is closed");
+    assert!(bounded(lose_connection(&notices)), "the show has one");
     driver.wait_for_calls();
     assert_eq!(portal.with(|desk| desk.added.len()), 2, "it was sent again");
     assert_eq!(portal.titles(), ["\"T\""], "in place of the first");
@@ -254,4 +334,24 @@ fn a_slot_used_again_leaves_nothing() {
     assert_eq!(titles, ["\"other\"", "\"last\""]);
     assert_eq!(end_all(&driver).answer(), Ok(Vec::new()));
     assert!(portal.titles().is_empty());
+}
+
+/// The host hands an end that no thread took to the half at its close, with no call. What an earlier
+/// run left goes with it.
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn an_end_that_waits_at_the_close_is_made() {
+    let (_bus, portal, driver) = served();
+    let _show = post(&driver, 1, "an earlier run's");
+    // On a bus that the earlier half does not reach, which removes its own.
+    let bus = TestBus::start();
+    let screen = portal.with(|desk| desk.shown.clone());
+    let portal = FakePortal::serve_again(&bus.address, screen);
+    let surface = surface(&bus.address);
+    let on_close = surface.on_close();
+    let half = LiveUpdateHalf::with_surface(Some((surface, on_close)));
+    let reply = HalfReply::new(1, true, Arc::default(), Arc::new(|_, _| {}));
+    half.unrun(HalfCall::new(1, END_ALL, true, Vec::new(), reply));
+    half.close();
+    portal.wait_until("the close removes it", |desk| desk.shown.is_empty());
 }

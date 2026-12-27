@@ -13,15 +13,22 @@ fn no_text_can_start_a_tag() {
     for (text, posted) in [
         ("plain", "plain"),
         ("", ""),
-        ("3 < 5 & 7 > 5", "3 < 5 & 7 > 5"),
-        ("a<", "a<"),
-        ("<3", "<3"),
+        ("5 & 7 > 5", "5 & 7 > 5"),
+        ("3 < 5", "3 ‹ 5"),
+        ("a<", "a‹"),
+        ("<3", "‹3"),
         ("<b>x</b>", "‹b>x‹/b>"),
         (r#"<a href="https://e.x">y"#, r#"‹a href="https://e.x">y"#),
-        ("<<IMG src=x>", "<‹IMG src=x>"),
+        ("<<IMG src=x>", "‹‹IMG src=x>"),
         ("<!-- x", "‹!-- x"),
         ("<?x ?>", "‹?x ?>"),
-        ("é<é<i>", "é<é‹i>"),
+        ("é<é<i>", "é‹é‹i>"),
+        // Spaces that a reader of markup can skip.
+        ("< a href=x>", "‹ a href=x>"),
+        ("<\ta>", "‹\ta>"),
+        ("<\nimg>", "‹\nimg>"),
+        ("<\u{a0}b>", "‹\u{a0}b>"),
+        ("<\0b>", "‹\0b>"),
     ] {
         assert_eq!(plain(text).as_str(), posted, "{text}");
     }

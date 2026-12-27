@@ -113,6 +113,25 @@ impl<S: LiveSurface> LiveUpdateEngine<S> {
         });
     }
 
+    /// Waits until the close began, and the thread that removes beside the pace thread is over.
+    pub(crate) fn wait_for_close_thread(&self) {
+        self.shared
+            .wait_until_seen("the close thread ends", |state| {
+                state.is_closed && !state.pace.is_close_removing
+            });
+    }
+
+    /// Whether no removal holds the close.
+    pub(crate) fn is_removal_over(&self) -> bool {
+        !self.shared.lock().pace.is_busy()
+    }
+
+    /// Whether no thread of the engine's runs and no call uses the surface.
+    pub(crate) fn is_idle(&self) -> bool {
+        let state = self.shared.lock();
+        !state.pace.has_thread && !state.pace.is_busy() && !state.is_in_call
+    }
+
     pub(crate) fn wait_for_pace_end(&self) {
         self.shared
             .wait_until_seen("the pace thread ends", |s| !s.pace.has_thread);

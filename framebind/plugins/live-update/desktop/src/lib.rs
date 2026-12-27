@@ -55,7 +55,7 @@
 //! lock and at quit, and what else can stay.
 //!
 //! **What leaves the app.** What a show posts goes to the portal and to the desktop's notification
-//! server. A `<` that could start a tag is posted as `‹`, so a server that reads markup in a text
+//! server. Every `<` is posted as `‹`, so a server that reads markup in a text
 //! finds none. The texts are borrowed from the call, which is wiped, and a changed copy is wiped
 //! too. The message that `zbus` builds from them is freed without a wipe. Nothing is logged.
 //!
@@ -88,7 +88,7 @@
 mod half;
 #[cfg(target_os = "linux")]
 mod portal;
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(target_os = "linux")]
 mod portal_notice;
 
 pub use half::LiveUpdateHalf;

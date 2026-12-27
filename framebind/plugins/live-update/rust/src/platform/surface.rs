@@ -33,9 +33,9 @@ pub enum Removal {
 ///
 /// **Threads.** No method runs on the host's control thread or the UI thread, so each may block,
 /// for a time the surface bounds: the calls behind it wait. `end` and `end_all` run on a
-/// `framebind-plugin` thread or on the engine's `framebind-live-pace` thread, every other method on
-/// a `framebind-plugin` thread. Either thread ends when it is idle and another takes its place, so
-/// a surface keeps nothing it set up on a thread (a COM apartment on Windows) from one method to
+/// `framebind-plugin` thread, on the engine's `framebind-live-pace` thread or, at the close, on its
+/// `framebind-live-close` thread, every other method on a `framebind-plugin` thread. Each of them
+/// ends when it is idle and another takes its place, so a surface keeps nothing it set up on a thread (a COM apartment on Windows) from one method to
 /// the next. The surface itself drops on whichever thread lets go of it last.
 ///
 /// **One at a time, with one exception.** `show`, `end` and `end_all` never overlap, but at the

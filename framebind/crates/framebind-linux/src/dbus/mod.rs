@@ -19,6 +19,11 @@
 //! `HostCore` ([`SystemSettings::apply`]), and the button layout into the window's frame. The
 //! close closes the slot first, so a value that comes after it reaches nothing.
 //!
+//! On the session bus the thread also follows whether a screen reader is on (Linux only,
+//! `a11y_status`): `org.a11y.Status`'s `IsEnabled`, read at start and followed by its
+//! `PropertiesChanged`. The slot keeps the last word and wakes the UI thread when it changes,
+//! and the host makes AccessKit's adapter only while it is true (`crate::accessibility`).
+//!
 //! Each value is decoded inside the boundary guard (`guard_callback`, `panic=dbus`): a panic
 //! there loses that value only. The thread's body runs inside the same guard, and the payload is
 //! dropped with `drop_panic_payload` (guideline 53). The lines are fixed words (rule 7), never a
@@ -43,6 +48,8 @@ mod settings;
 use locks::{LockSource, SessionLocks};
 use settings::{Decoded, PortalValue, SystemSettings, decode};
 
+#[cfg(target_os = "linux")]
+mod a11y_status;
 #[cfg(target_os = "linux")]
 mod portal;
 #[cfg(target_os = "linux")]
@@ -101,6 +108,11 @@ struct SlotState {
     /// The session was locked or unlocked since the UI thread last asked
     /// ([`SettingsSlot::take_session_lock`]): the last word on it.
     session_lock: Option<bool>,
+    /// Whether the bus says that a screen reader is on (`a11y_status`): off until it says so.
+    screen_reader: bool,
+    /// The screen reader came on or went off since the UI thread last asked
+    /// ([`SettingsSlot::take_screen_reader`]).
+    screen_reader_moved: bool,
     /// The wake hook was called since the UI thread last took the slot.
     wake_owed: bool,
     /// The thread's first read is done, or there is none to wait for.
@@ -154,6 +166,31 @@ impl SettingsSlot {
         if wake {
             (self.wake)();
         }
+    }
+
+    /// The bus says that a screen reader is `on` or not: calls the wake hook when none is owed. A
+    /// word the slot already holds, and any word after the close, does nothing, so a peer that
+    /// repeats itself wakes nothing. Any thread; no heap operation.
+    fn send_screen_reader(&self, on: bool) {
+        let wake = {
+            let mut state = lock(&self.state);
+            if state.closed || state.screen_reader == on {
+                return;
+            }
+            state.screen_reader = on;
+            state.screen_reader_moved = true;
+            !std::mem::replace(&mut state.wake_owed, true)
+        };
+        if wake {
+            (self.wake)();
+        }
+    }
+
+    /// Whether a screen reader is on, when that changed since the last call. The UI thread, after
+    /// [`SettingsSlot::take`] at the same wake.
+    pub(crate) fn take_screen_reader(&self) -> Option<bool> {
+        let mut state = lock(&self.state);
+        std::mem::take(&mut state.screen_reader_moved).then_some(state.screen_reader)
     }
 
     /// Whether the session was locked or unlocked since the last call, the last word on it. The UI
@@ -272,6 +309,8 @@ pub(crate) struct Client {
     defaults_logged: AtomicBool,
     /// The keys whose refused value was logged, one bit each (`settings::key_bit`).
     refused_keys: AtomicU16,
+    /// The screen reader's refused value was logged.
+    screen_reader_refused: AtomicBool,
     session_locks: Mutex<SessionLocks>,
 }
 
@@ -282,6 +321,7 @@ impl Client {
             errors,
             defaults_logged: AtomicBool::new(false),
             refused_keys: AtomicU16::new(0),
+            screen_reader_refused: AtomicBool::new(false),
             session_locks: Mutex::new(SessionLocks::default()),
         }
     }
@@ -295,6 +335,20 @@ impl Client {
             Decoded::Unknown => {}
             Decoded::Refused => self.refused(namespace, key),
         });
+    }
+
+    /// `org.a11y.Status`'s `IsEnabled`, as the bus gave it: a boolean, in at most one variant,
+    /// reaches the slot; any other value is refused, [`REFUSED_LINE`] the first time only, and
+    /// changes nothing. The bus code calls it inside [`Client::guarded`].
+    pub(crate) fn screen_reader(&self, value: &PortalValue) {
+        match screen_reader_value(value) {
+            Some(on) => self.slot.send_screen_reader(on),
+            None => {
+                if !self.screen_reader_refused.swap(true, Ordering::AcqRel) {
+                    (self.errors)(REFUSED_LINE);
+                }
+            }
+        }
     }
 
     /// `source` says that the session is `locked` or not. The bus code calls it inside
@@ -335,6 +389,19 @@ impl Client {
     /// carried further.
     pub(crate) fn guarded(&self, body: impl FnOnce()) {
         guard_callback(&*self.errors, GUARD_ENTRY, (), body);
+    }
+}
+
+/// The boolean of `IsEnabled`'s value, in at most one variant (a `Get` answer's `v`, as
+/// `portal::portal_value` keeps it); `None` for any other value.
+fn screen_reader_value(value: &PortalValue) -> Option<bool> {
+    match value {
+        PortalValue::Bool(on) => Some(*on),
+        PortalValue::Variant(inner) => match **inner {
+            PortalValue::Bool(on) => Some(on),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

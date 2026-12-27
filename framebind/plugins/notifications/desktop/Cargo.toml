@@ -1,0 +1,63 @@
+[package]
+name = "framebind-plugin-notifications-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
+# only the crates that inherit it.
+license.workspace = true
+description = "The notifications plugin's platform half for desktop systems, for Framebind apps."
+repository = "https://github.com/Framebind/Framebind"
+readme = "README.md"
+keywords = ["framebind", "notifications", "linux", "windows", "plugin"]
+categories = ["gui", "api-bindings"]
+# Left out of the package: tests that read files outside this crate. They run in the
+# repository.
+exclude = ["tests/public_api.rs"]
+
+[dependencies]
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-plugin-notifications = { path = "../rust", version = "=0.1.0" }
+# `unwind::drop_panic_payload`, for the threads and the systems' callbacks that catch a panic
+# (guideline 53).
+framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
+
+# The desktop portal's Notification, over the session bus. Linux only.
+[target.'cfg(target_os = "linux")'.dependencies]
+framebind-portal = { path = "../../../crates/framebind-portal", version = "=0.1.0" }
+# The app's own name on that bus, on which a tap arrives.
+futures-lite.workspace = true
+zbus.workspace = true
+
+# The toasts and the app's two keys in the user's registry. Windows only. Each feature is a module
+# of bindings, with the calls that need it.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = [
+    "Data_Xml_Dom",                 # XmlDocument, what a toast holds
+    "Foundation",                   # DateTime, when a scheduled one comes
+    "UI_Notifications",             # the toasts, their history and their schedule
+    "Win32_Foundation",             # the handles and error numbers of every call
+    "Win32_Security",               # the attributes that RegCreateKeyExW takes
+    "Win32_System_Com",             # COM's use, the class for a tap, CoCreateGuid, CoTaskMemFree
+    "Win32_System_Registry",        # the user's registry; a handle in SHELLEXECUTEINFOW
+    "Win32_UI_Notifications",       # INotificationActivationCallback, the call for a tap
+    "Win32_UI_Shell",               # the process's app id; ShellExecuteExW, the settings page
+    "Win32_UI_WindowsAndMessaging", # the app's window: its title, and to bring it to the front
+] }
+
+[dev-dependencies]
+framebind-test = { path = "../../../crates/framebind-test" }
+
+# The portal that the tests serve on a private bus, and the other half that posts there.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+framebind-plugin-live-update = { path = "../../live-update/rust" }
+framebind-plugin-live-update-desktop = { path = "../../live-update/desktop" }
+
+# Windows starts this program for a tap, with an argument that the test harness does not know.
+[[test]]
+name = "tap_server"
+path = "tests/tap_server/main.rs"
+harness = false
+
+[lints]
+workspace = true

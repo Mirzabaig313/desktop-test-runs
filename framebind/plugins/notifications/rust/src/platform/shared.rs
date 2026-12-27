@@ -240,8 +240,9 @@ impl<S: NoticeSurface> Shared<S> {
         // The system is asked only where the answer decides something: it can cost a trip to the
         // main thread.
         if is_schedule || self.lock().debts.can_be_overtaken(id) {
-            let abilities = self.abilities().map_err(to_plugin_error)?;
-            if abilities.schedules_while_closed {
+            let can_schedule =
+                self.on_surface(Work::Other, |surface, _| Ok(surface.can_schedule()));
+            if can_schedule.map_err(to_plugin_error)? {
                 // For a schedule: a removal that is owed would take away what it shows. For a show:
                 // what was removed can still come, and would come on top of it.
                 self.settle_for_good(id)?;

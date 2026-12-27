@@ -16,8 +16,9 @@
 //! at a time, in arrival order. It owes a removal for each end, for a first show that fails, for a
 //! post that lands after its live update ended, and for a live update that the system ended or that
 //! had no show for its `stale_after_ms`. A removal the surface could not make is made again after a
-//! wait that grows, for as long as the app runs. The close tries once; what is left then, and what
-//! an earlier run of the app left, is removed at the first call of the next run.
+//! wait that grows, for as long as the app runs. The close tries once, also
+//! beside a removal that hangs, and for an end that still waited in the host's queue; what is left
+//! then, and what an earlier run of the app left, is removed at the first call of the next run.
 //!
 //! Its Kotlin twin is the Android half, `LiveUpdatePlugin`, which implements the same contract on
 //! its own; `plugins/live-update/wire-vectors.txt` holds both to one wire.

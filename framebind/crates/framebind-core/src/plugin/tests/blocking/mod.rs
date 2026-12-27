@@ -144,6 +144,24 @@ fn a_blocking_call_on_the_ui_thread_panics_in_debug() {
     let _ = blocking.call(1, vec![], Duration::from_millis(1));
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn a_call_with_a_token_wipes_before_it_panics() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let mut app = app();
+    let native = TestNative::install(&mut app);
+    let blocking = app.update(|| SECRET.blocking());
+    let call = || blocking.call_with(1, vec![7; 8], LONG, &CancelToken::new());
+    let wiped = wiped_by(|| {
+        let panic = catch_unwind(AssertUnwindSafe(call)).expect_err("it is the UI thread");
+        let message = panic.downcast_ref::<String>().expect("a message");
+        assert!(message.contains("UI thread"), "{message}");
+    });
+    assert_eq!(wiped, 8);
+    assert_eq!(native.take(), []);
+}
+
 #[test]
 fn a_blocking_call_without_a_native_side_is_missing_at_once() {
     let mut app = app();

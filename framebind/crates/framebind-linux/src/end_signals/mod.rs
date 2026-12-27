@@ -94,6 +94,17 @@ extern "C" fn end_asked(_: c_int) {
     }
 }
 
+/// Asks the running loop for its close, as a signal would; false when no loop takes signals. The
+/// machine tests' closer (`crate::accessibility`): only this process's window closes.
+#[cfg(test)]
+pub(crate) fn ask_close() -> bool {
+    if WAKE.load(Ordering::Acquire) == NO_FD {
+        return false;
+    }
+    end_asked(0);
+    true
+}
+
 /// The action of `signal` now.
 fn action_of(signal: c_int) -> Option<SigAction> {
     let mut now = SigAction::of(SIG_DFL, 0);

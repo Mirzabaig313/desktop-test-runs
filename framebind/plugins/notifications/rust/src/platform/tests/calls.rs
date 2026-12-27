@@ -210,6 +210,54 @@ fn a_surface_has_defaults_for_what_is_not_there() {
     assert_eq!(driver.call(CLEAR, Vec::new()).answer(), gone());
 }
 
+/// What a surface can do besides scheduling can cost it a look at the system, which no post needs.
+#[test]
+fn a_post_asks_only_whether_the_system_schedules() {
+    struct Costly;
+
+    impl NoticeSurface for Costly {
+        fn abilities(&self) -> SystemAbilities {
+            panic!("a look at the system")
+        }
+
+        fn can_schedule(&self) -> bool {
+            false
+        }
+
+        fn access(&self) -> Result<PermissionState, SurfaceError> {
+            Ok(PermissionState::Granted)
+        }
+
+        fn show(
+            &self,
+            _: NotificationId,
+            _: &PostedNotification<'_>,
+            _: LatePost,
+        ) -> Result<PostAnswer, SurfaceError> {
+            Ok(PostAnswer::ChannelOff)
+        }
+
+        fn remove_shown(&self, _: &[NotificationId]) -> Result<Removal, SurfaceError> {
+            Ok(Removal::Asked)
+        }
+
+        fn remove_scheduled(&self, _: &[NotificationId]) -> Result<(), SurfaceError> {
+            Ok(())
+        }
+    }
+
+    let driver = HalfDriver::new(Arc::new(NoticeEngine::new(|_| Costly)));
+    assert_eq!(driver.call(CLEAR, Vec::new()).answer(), gone());
+    let notification = PostedNotification::new("T");
+    let id = NotificationId::new(1);
+    // The second removal of the clear is still to come.
+    let show = wire::show(id, &notification).finish();
+    assert_eq!(driver.call(SHOW, show).answer(), Ok(vec![2]));
+    let schedule = wire::schedule(id, 60_000, &notification).finish();
+    let not_here = Ok(vec![3]);
+    assert_eq!(driver.call(SCHEDULE, schedule).answer(), not_here);
+}
+
 #[test]
 fn no_text_is_in_an_error_or_a_debug() {
     let desk = Desk::new();

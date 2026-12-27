@@ -4,6 +4,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use framebind_portal::notification::testing::lose_connection;
+
 use super::fixture::{LONG, Peer, bounded, is_alone, open_sockets, thread_names};
 use super::{
     FakePortal, SHORT_MS, Serving, TestBus, drive, driver, driver_within, end_all, failed, post,
@@ -38,12 +40,11 @@ fn a_lost_connection_is_made_again() {
     let bus = TestBus::start();
     let portal = FakePortal::serve(&bus.address);
     let surface = surface(&bus.address);
-    let link = Arc::clone(&surface.link);
+    let notices = Arc::clone(&surface.notices);
     let driver = drive(surface);
     let _show = post(&driver, 1, "first");
     let lose = || {
-        let connection = bounded(link.connection()).expect("one is held");
-        bounded(connection.close()).expect("it is closed");
+        assert!(bounded(lose_connection(&notices)), "one is held");
     };
     lose();
     let _update = post(&driver, 1, "second");
@@ -59,14 +60,13 @@ fn a_connection_lost_in_a_call_is_made_again() {
     let bus = TestBus::start();
     let portal = FakePortal::serve(&bus.address);
     let surface = surface(&bus.address);
-    let link = Arc::clone(&surface.link);
+    let notices = Arc::clone(&surface.notices);
     let driver = drive(surface);
     portal.with(|desk| desk.adding = Serving::Held);
     let _show = show(&driver, 1, "T");
     portal.wait_until("the show waits", |desk| desk.added.len() == 1);
     portal.with(|desk| desk.adding = Serving::AtOnce);
-    let connection = bounded(link.connection()).expect("the show has one");
-    bounded(connection.close()).expect("it is closed");
+    assert!(bounded(lose_connection(&notices)), "the show has one");
     driver.wait_for_calls();
     assert_eq!(portal.titles(), ["\"T\""], "the call sent it again");
 }
@@ -143,15 +143,14 @@ fn a_show_that_was_lost_with_the_portal_has_failed() {
     let bus = TestBus::start();
     let portal = FakePortal::serve(&bus.address);
     let surface = surface(&bus.address);
-    let link = Arc::clone(&surface.link);
+    let notices = Arc::clone(&surface.notices);
     let driver = drive(surface);
     portal.with(|desk| desk.adding = Serving::Unanswered);
     let shown = show(&driver, 1, "T");
     portal.wait_until("the show waits", |desk| desk.added.len() == 1);
     let no_portal = "org.freedesktop.DBus.Error.ServiceUnknown";
     portal.with(|desk| desk.adding = Serving::Error(no_portal));
-    let connection = bounded(link.connection()).expect("the show has one");
-    bounded(connection.close()).expect("it is closed");
+    assert!(bounded(lose_connection(&notices)), "the show has one");
     assert_eq!(shown.answer(), failed(), "the first try may show");
     portal.wait_until("the engine removes it", |desk| desk.shown.is_empty());
 }

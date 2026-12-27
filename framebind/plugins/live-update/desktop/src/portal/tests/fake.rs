@@ -9,8 +9,10 @@ use zbus::message::Message;
 use zbus::zvariant::Value;
 use zbus::{Address, Connection};
 
-use super::super::NOTIFICATION;
 use super::fixture::{LONG, PortalService, bounded, lock};
+
+/// The portal's interface for notifications.
+const NOTIFICATION: &str = "org.freedesktop.portal.Notification";
 
 /// What the portal does with a call.
 #[derive(Clone, Copy, PartialEq, Eq)]

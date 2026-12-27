@@ -51,7 +51,7 @@ jobs:
             gcc libc6-dev binutils \
             mesa-vulkan-drivers libvulkan1 weston xvfb \
             libwayland-client0 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 \
-            libx11-data \
+            libx11-data dbus at-spi2-core \
             fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
 
       # rustup reads the channel, components and targets of framebind/rust-toolchain.toml.
@@ -147,6 +147,17 @@ jobs:
         run: |
           UPDATE_SCENE_SET=1 cargo test -p framebind-gallery --lib scene_set > "$RUNNER_TEMP/golden.log" 2>&1 || tail -40 "$RUNNER_TEMP/golden.log"
           python3 ../tools/golden-diff.py screenshots/reference/scene-set.txt x86_64-unknown-linux-gnu aarch64-apple-darwin
+
+      - name: Accessibility machine tests
+        # AT-SPI as a client on a private session bus: the gallery's controls by role and name, and a
+        # password field that reads only as bullets, masked and revealed; and the D-Bus fakes.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          status=0
+          dbus-run-session -- cargo test --locked -p framebind-linux --lib -- --ignored --nocapture --test-threads=1 accessibility::machine_tests dbus:: > "$RUNNER_TEMP/a11y.log" 2>&1 || status=$?
+          echo "::notice title=Accessibility machine tests (exit $status)::$(grep -E '=|machine_tests::|dbus::|ok$|FAILED|panicked|^test result' "$RUNNER_TEMP/a11y.log" | grep -vE 'Running|Compiling' | tail -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit "$status"
 
       - name: Clippy (Linux desktop crates)
         # Also after a failed test step, so one run reports both.

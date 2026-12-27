@@ -21,8 +21,8 @@
 //! Nothing here allocates: every value is a number, and the configure's arrays are read in place.
 
 use framebind_host::driver::Driver;
-use framebind_host::host::HostCore;
 use framebind_host::host::viewport::Viewport;
+use framebind_host::host::{AccessibilitySync, HostCore};
 use framebind_host::surface::SurfaceWindow;
 
 use framebind_core::{ButtonLayout, ResizeEdge as CoreEdge, WindowFrame, WindowRequest};
@@ -715,9 +715,9 @@ impl Decorations {
     /// What to set so that the cursor shows the resize edge under the pointer, or `driver`'s
     /// app's cursor elsewhere. Asked after every pointer event and every configure: a configure
     /// changes the size and the states the edges follow, with the pointer still.
-    pub(crate) fn edge_cursor<W: SurfaceWindow>(
+    pub(crate) fn edge_cursor<W: SurfaceWindow, A: AccessibilitySync>(
         &self,
-        driver: &mut Driver<W, LinuxInput>,
+        driver: &mut Driver<W, LinuxInput, A>,
     ) -> Option<CursorChange> {
         let shape = self.edge(driver.viewport()).map(ResizeEdge::cursor_shape);
         driver.hold_cursor(shape)

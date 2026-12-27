@@ -24,8 +24,9 @@
 //! on a Mac. So do the system's fonts (`fonts`), but for the call that finds
 //! `libfontconfig` and the checks of the font folders, and the read of the compositor's keymap
 //! (`xkb::keymap_file`), but for `libxkbcommon`, which parses it (`xkb::layout`,
-//! `xkb::compose`), and the decision when the app is in the background (`background`). On Linux
-//! only: the page lock, over the shared kernel calls of `framebind_host::page_lock` with glibc's
+//! `xkb::compose`), the decision when the app is in the background (`background`), and the
+//! accessibility tree's pacing and adapter but for AccessKit's adapter itself (`accessibility`).
+//! On Linux only: the page lock, over the shared kernel calls of `framebind_host::page_lock` with glibc's
 //! constants (`page_lock`), core dumps turned off (`core_dumps`), and `SIGTERM` and `SIGINT` as an
 //! ask for the close (`end_signals`).
 //!
@@ -39,6 +40,14 @@
 
 #![deny(unsafe_code)]
 
+#[cfg_attr(
+    not(any(target_os = "linux", test)),
+    expect(
+        dead_code,
+        reason = "reached only by the Linux event loop and the tests"
+    )
+)]
+mod accessibility;
 #[cfg_attr(
     not(any(target_os = "linux", test)),
     expect(
