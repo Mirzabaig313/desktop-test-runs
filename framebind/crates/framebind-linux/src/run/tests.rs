@@ -13,11 +13,11 @@ use framebind_host::testing::{lines, recording_log};
 use framebind_host::{AppConfig, ZeroOnFreeChoice};
 use framebind_render::renderer_config::RendererConfig;
 
-#[cfg(target_os = "linux")]
-use super::name_app;
 use super::{NO_DISPLAY_EXIT_CODE, X11_UNAVAILABLE_LINE, lab_config, open_display, run, start};
 #[cfg(target_os = "linux")]
-use crate::test_support::{APP_ID, APP_ID_TURN};
+use super::{name_app, prepared};
+#[cfg(target_os = "linux")]
+use crate::test_support::{APP_ID, APP_ID_TURN, Home};
 
 fn plain() -> AppConfig {
     AppConfig::new(framebind_gallery::gallery)
@@ -213,6 +213,81 @@ fn the_identity_names_the_app_to_the_portal() {
     assert_eq!(framebind_portal::app_id(), before, "no identity, no id");
     name_app(Some(WindowIdentity::new("Host test", APP_ID)));
     assert_eq!(framebind_portal::app_id(), Some(APP_ID));
+}
+
+/// The smallest whole PNG: one white pixel.
+#[cfg(target_os = "linux")]
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\0\0\0\0:~\x9bU\0\0\0\nIDATx\x9cc\xf8\x0f\0\x01\x01\x01\0\xb18\xf6\x14\0\0\0\0IEND\xaeB`\x82";
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_host_decodes_picture_files() {
+    use framebind_core::image::ImageError;
+    use framebind_core::{Image, ImageState};
+    use framebind_host::driver::testing::pictures;
+
+    let images = [PNG, &PNG[..PNG.len() - 1]]
+        .map(|png| Image::from_static(png).expect("not empty"))
+        .into();
+    let input = crate::shell_input::LinuxInput::default();
+    let adjust = |config| prepared(config, |_| None, &(Arc::new(|_: &str| {}) as Log));
+    let (_, states) = pictures(crate::test_support::fonts(), images, input, adjust);
+    let cut = ImageState::Failed(ImageError::Malformed);
+    assert_eq!(states, [ImageState::Shown, cut]);
+}
+
+/// The steps of the start in the order they are written, where nothing but a real start runs them.
+#[test]
+fn the_start_prepares_the_app_first() {
+    let source = include_str!("mod.rs");
+    let (_, body) = source
+        .split_once("#[cfg(target_os = \"linux\")]\nfn event_loop(")
+        .expect("the event loop");
+    let (body, _) = body.split_once("\n}").expect("its end");
+    let at = |step: &str| {
+        assert_eq!(body.matches(step).count(), 1, "one {step}");
+        body.find(step)
+    };
+    let name = at("name_app(config.window_identity());");
+    let prepare = at("let config = prepared(config, |name| std::env::var_os(name), errors);");
+    let display = at("return open_display(\n        config,");
+    assert!(name < prepare && prepare < display);
+    assert!(prepare < at("crate::wayland::run(config, errors)"));
+}
+
+/// The settings of an app with an id open in the folder the host found and are saved there.
+#[cfg(target_os = "linux")]
+#[test]
+fn settings_open_in_the_hosts_folder() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use framebind_core::BuildCx;
+    use framebind_host::app_config::WindowIdentity;
+    use framebind_host::driver::start_core;
+    use framebind_settings::Settings;
+
+    let home = Home::new();
+    let opened = Rc::new(RefCell::new(None));
+    let out = Rc::clone(&opened);
+    let config = AppConfig::new(move || {
+        *out.borrow_mut() = Some(Settings::open("app"));
+        |cx: &mut BuildCx| cx.element()
+    })
+    .with_window_identity(WindowIdentity::new("Notes", "dev.example.notes"));
+    let (recorded, log) = recording_log();
+    let log: Log = Arc::new(log);
+    let config = prepared(config, home.variable(), &log);
+    drop(start_core(crate::test_support::fonts(), &log, config).expect("the app builds"));
+    let settings = opened.take().expect("the root ran").expect("opened");
+    settings.set_bool("dark", true).expect("a good key");
+    std::thread::spawn(move || settings.flush())
+        .join()
+        .expect("no panic")
+        .expect("saved");
+    let state = home.path().join(".local/state/dev.example.notes");
+    assert!(state.join("framebind-settings/app.settings").is_file());
+    assert!(lines(&recorded).is_empty());
 }
 
 /// The portal's crate takes every id the start lets through.

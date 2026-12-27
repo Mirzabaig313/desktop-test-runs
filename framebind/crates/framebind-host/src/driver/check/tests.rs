@@ -132,3 +132,11 @@ fn the_check_argument_turns_the_check_on() {
     );
     assert!(!check_requested(args(&["gallery", "--checked"])));
 }
+
+/// Windows adds `-Embedding` when a click on a notification starts the program.
+#[test]
+fn an_argument_of_the_system_changes_nothing() {
+    let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+    assert!(!check_requested(args(&["gallery", "-Embedding"])));
+    assert!(check_requested(args(&["gallery", "-Embedding", "--check"])));
+}

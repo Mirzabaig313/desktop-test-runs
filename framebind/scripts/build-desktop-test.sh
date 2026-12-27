@@ -399,6 +399,14 @@ CHECK_OUT="$fixtures/check-cpu-at-rest.txt" GALLERY_STAYS=1 run linux --check
 expect_status "check fails on cpu at rest" 1
 expect_err "check fails on cpu at rest" "check failed: 3 cpu ticks at rest"
 
+# The gallery has an app id, so it gets its folders and gives its id away: a line that says otherwise
+# is a fault of the host's.
+for line in check-no-folders:limit=folders check-no-app-id:warning=AppId; do
+  CHECK_OUT="$fixtures/${line%%:*}.txt" run linux --check
+  expect_status "check fails on ${line#*:}" 1
+  expect_err "check fails on ${line#*:}" "check failed: the host logged ${line#*:}"
+done
+
 CHECK_OUT="$fixtures/check-no-frame.txt" GALLERY_STAYS=1 run linux --check
 expect_status "a rest line before a frame fails" 1
 expect_err "a rest line before a frame fails" "check failed: a rest line before any presented frame"

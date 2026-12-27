@@ -1,0 +1,4 @@
+warning=AppId
+fonts=24
+presented=1
+rest_frames=0 rest_cpu_ticks=0

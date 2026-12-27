@@ -4,6 +4,7 @@
 # Do not edit by hand.
 AppConfig: pub use framebind_host::AppConfig
 BackendPreference: pub use framebind_render::renderer_config::BackendPreference
+CaptureHiding: pub use framebind_host::CaptureHiding
 RendererConfig: pub use framebind_render::renderer_config::RendererConfig
 RendererStage: pub use framebind_render::renderer_config::RendererStage
 StageChoice: pub use framebind_render::renderer_config::StageChoice

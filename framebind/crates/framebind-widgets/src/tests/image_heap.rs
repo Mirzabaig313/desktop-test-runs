@@ -13,7 +13,7 @@ use framebind_core::image::ImageDecoder;
 use framebind_core::plugin::CancelToken;
 use framebind_core::{
     BuildCx, Dimension, ElementId, Image, ImageFit, ImageState, LayoutStyle, Memo, Offsets,
-    PaintRect, Position, Signal, signal,
+    PaintRect, Position, Rgba, Signal, TextStyle, signal,
 };
 use framebind_test::images::FakeDecoder;
 use framebind_test::{TestApp, heap};
@@ -234,6 +234,61 @@ fn an_image_element_arrival_costs_its_pinned_count() {
             ARRIVAL_FRAME_OPS
         ),
         "heap operations of the delivery and of the frame"
+    );
+}
+
+/// While secrets are hidden a canvas with sensitive text runs its callback and gives the scene nothing of
+/// it: that takes no heap operation in a steady frame.
+#[test]
+fn a_hidden_canvas_paint_allocates_nothing() {
+    let encoded = FakeDecoder::encode(32, 32, [9, 0, 0, 255]);
+    let image = Image::from_bytes(encoded).expect("within the cap");
+    let decoder: Arc<dyn ImageDecoder> = Arc::new(FakeDecoder::new());
+    let view = move || {
+        move |cx: &mut BuildCx| {
+            let image = image.clone();
+            cx.canvas(placed(0, true), move |p| {
+                let style = TextStyle::new(12.0).with_sensitive(true);
+                let ink = Rgba(1, 2, 3, 255);
+                for i in 0..30 {
+                    let x = (i % 6) as f32 * 4.0;
+                    p.fill_rect(PaintRect::new(x, i as f32, 4.0, 1.0), [0.0; 4], ink);
+                }
+                p.text("4711", (0.0, 0.0), &style, ink);
+                p.image(
+                    &image,
+                    PaintRect::new(0.0, 0.0, 64.0, 64.0),
+                    [8.0; 4],
+                    ImageFit::Cover,
+                );
+            })
+        }
+    };
+    let mut app = TestApp::with_decoder(view, decoder);
+    let (tx, woke) = mpsc::channel();
+    app.app_mut().set_wake(Arc::new(move || {
+        tx.send(()).ok();
+    }));
+    while app.scene().picture_instances().len() == 0 {
+        woke.recv_timeout(WAIT).expect("a decode wakes the host");
+        app.app_mut().deliver_plugin();
+        app.settle();
+        app.app_mut().take_picture_uploads();
+    }
+    app.app_mut().set_secrets_hidden(true);
+    for n in 0..12 {
+        app.app_mut().repaint_all();
+        let (drawn, ops) = heap::count(|| app.frame());
+        assert!(drawn, "a repainted frame draws");
+        if n >= 2 {
+            assert_eq!(ops, 0, "frame {n}: {ops} heap operations");
+        }
+    }
+    let counts = app.scene().instance_counts();
+    assert_eq!(
+        counts.iter().sum::<usize>(),
+        1,
+        "the shape alone: {counts:?}"
     );
 }
 

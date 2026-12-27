@@ -6,7 +6,8 @@
 //! config from its `app!` line and the start-up check; then `start` opens the app's window and
 //! runs it until it closes.
 //!
-//! - `start` is the start's steps, the window's title and the lab channel's backend;
+//! - `start` is the start's steps, the window's title, the process's app id, the app's own folders
+//!   and the lab channel's backend;
 //! - `window` is the window, its state, its close path and the app's client of it
 //!   (`window::adapter`, over the desktop driver). Its module docs describe the seam
 //!   (`WindowClient`), and which calls of Windows run the window procedure;
@@ -40,7 +41,7 @@
 //! `unsafe_code` is denied at the crate root. The items of the Win32 surface (`surface`) allow it
 //! on themselves, with the reason, and so do the modules that call Windows: `window::win32`,
 //! `event_loop::waits`, `vsync::clock`, of `fonts` `direct_write`, `probe_text` and `files`,
-//! `log_sink::output`, `start::win32`, `clipboard::win32`, `security::win32`,
+//! `log_sink::output`, `start::win32`, `start::known_folder`, `clipboard::win32`, `security::win32`,
 //! `settings::win32`, `tsf::win32` and `accessibility::win32`.
 
 #![deny(unsafe_code)]

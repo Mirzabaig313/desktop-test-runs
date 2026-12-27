@@ -60,7 +60,8 @@ fn an_inactive_window_keeps_its_page() {
     let code = code_of(SCENE);
     // Everything becoming inactive does: it covers the app, ends touches and held keys. A line added
     // here is looked at with a fill in mind: the cover is never the key window and tells the app
-    // nothing, so the field keeps its focus under it.
+    // nothing, so the field keeps its focus under it. `syncCapture` does nothing unless a capture
+    // started or ended meanwhile, and then masks a shown secret and moves no focus.
     assert_eq!(
         squeezed(body_of(&code, "func sceneWillResignActive(")),
         "{ _ = tellCover(Int32(FRAMEBIND_COVER_EVENT_INACTIVE)) \
@@ -69,7 +70,7 @@ fn an_inactive_window_keeps_its_page() {
     );
     assert_eq!(
         squeezed(body_of(&code, "func sceneDidBecomeActive(")),
-        "{ hostView?.takeKeyboardIfFree() \
+        "{ hostView?.takeKeyboardIfFree() syncCapture() \
          if tellCover(Int32(FRAMEBIND_COVER_EVENT_ACTIVE)) { driver?.scheduleFrame(true) } }"
     );
     let background = body_of(&code, "func sceneDidEnterBackground(");

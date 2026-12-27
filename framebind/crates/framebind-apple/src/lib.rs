@@ -16,8 +16,8 @@
 //! # What is promised
 //!
 //! What an app names follows the [version promise](framebind_core#what-is-promised): [`app!`],
-//! [`AppConfig`], [`ZeroOnFree`], [`ZeroOnFreeChoice`], [`RendererConfig`], [`RendererStage`],
-//! [`StageChoice`] and [`BackendPreference`]. The C functions, the [`codes`], [`ABI_VERSION`] and the
+//! [`AppConfig`], [`CaptureHiding`], [`ZeroOnFree`], [`ZeroOnFreeChoice`], [`RendererConfig`],
+//! [`RendererStage`], [`StageChoice`] and [`BackendPreference`]. The C functions, the [`codes`], [`ABI_VERSION`] and the
 //! limits are between Framebind's Swift shell and this crate, and may change in any release.
 //!
 //! # Unsafe code
@@ -82,7 +82,17 @@ mod touch;
 /// `lab` feature only.
 #[cfg(feature = "lab")]
 pub use framebind_host::LabScreen;
-pub use framebind_host::{AppConfig, ZeroOnFree, ZeroOnFreeChoice};
+/// An app names all of these through this crate alone:
+///
+/// ```
+/// use framebind_apple::{AppConfig, CaptureHiding};
+///
+/// fn config() -> AppConfig {
+///     AppConfig::new(framebind_gallery::gallery).hide_in_capture(CaptureHiding::App)
+/// }
+/// # let _ = config();
+/// ```
+pub use framebind_host::{AppConfig, CaptureHiding, ZeroOnFree, ZeroOnFreeChoice};
 pub use framebind_render::renderer_config::{
     BackendPreference, RendererConfig, RendererStage, StageChoice,
 };

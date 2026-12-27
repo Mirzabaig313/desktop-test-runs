@@ -1381,6 +1381,51 @@ mod bus {
         assert!(lines(&log_lines).is_empty(), "nothing refused");
     }
 
+    /// The path of a real desktop's first screen reader: the launcher is not on the bus when the
+    /// thread subscribes, and comes later with the switch on. On the host's own `framebind-dbus`
+    /// thread, with its stack, where a GitHub run overflowed (2026-12-28).
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_launcher_that_comes_later_switches_on_the_hosts_thread() {
+        let (_daemon, address) = private_bus();
+        let (wakes_tx, wakes) = std::sync::mpsc::sync_channel(8);
+        let slot = SettingsSlot::new(Arc::new(move || {
+            let _ = wakes_tx.try_send(());
+        }));
+        let (log_lines, log) = recording_log();
+        let mut thread = DbusThread::spawn(Arc::clone(&slot), Arc::new(log), HANG_GUARD, {
+            let address = address.clone();
+            move |client, stop| portal::serve_at(&Bus::At(address), client, stop)
+        });
+        // Time for the subscription with no owner, a hang guard only.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let status = zbus::block_on(async {
+            zbus::connection::Builder::address(address.clone())?
+                .serve_at("/org/a11y/bus", FakeStatus { enabled: false })?
+                .name("org.a11y.Bus")?
+                .build()
+                .await
+        })
+        .expect("the fake launcher comes on the bus");
+        zbus::block_on(async {
+            let iface = status
+                .object_server()
+                .interface::<_, FakeStatus>("/org/a11y/bus")
+                .await?;
+            let mut fake = iface.get_mut().await;
+            fake.enabled = true;
+            fake.is_enabled_changed(iface.signal_emitter()).await
+        })
+        .expect("the switch is turned on");
+        wakes
+            .recv_timeout(HANG_GUARD)
+            .expect("the switch woke the UI thread");
+        let _ = slot.take();
+        assert_eq!(slot.take_screen_reader(), Some(true));
+        thread.close();
+        assert!(!lines(&log_lines).contains(&REFUSED_LINE.to_owned()));
+    }
+
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
     fn the_screen_readers_switch_reaches_the_slot() {

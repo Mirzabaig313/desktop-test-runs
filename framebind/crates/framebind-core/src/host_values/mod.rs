@@ -116,7 +116,9 @@ impl AppFolders {
         &self.cache
     }
 
-    /// As [`files`](Self::files), and left out of the platform's automatic backup.
+    /// As [`files`](Self::files), and left out of the platform's automatic backup where the platform
+    /// has one: Android's. On Linux and Windows it is only a folder of its own, and a backup of the
+    /// user's files holds it.
     pub fn no_backup(&self) -> &Path {
         &self.no_backup
     }
@@ -353,6 +355,12 @@ impl HostValues {
     pub fn with_system_accent(mut self, accent: SystemAccent) -> HostValues {
         self.system_accent = SystemAccent::opaque(Some(accent));
         self
+    }
+
+    /// The app's folders these values give, `None` when they hold none. For a host that looks for
+    /// the folders only when the app's own code named none.
+    pub fn folders(&self) -> Option<&AppFolders> {
+        self.folders.as_ref()
     }
 
     /// The start value of [`Env::locale`](crate::Env::locale) these values give, `None` when

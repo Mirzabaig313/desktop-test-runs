@@ -3,8 +3,11 @@
 use std::fmt;
 use std::sync::Arc;
 
+use framebind_core::image::ImageDecoder;
 use framebind_core::plugin::PlatformHalf;
-use framebind_core::{App, Density, FlingCurve, HostValues, Locale, Rgba, SystemAccent, View};
+use framebind_core::{
+    App, AppFolders, Density, FlingCurve, HostValues, Locale, Rgba, SystemAccent, View,
+};
 use framebind_render::renderer_config::RendererConfig;
 use framebind_text::TextPainter;
 
@@ -68,6 +71,8 @@ pub struct AppConfig {
     /// The app lets a crash write its memory to disk ([`AppConfig::allow_core_dumps`]); false
     /// unless it said so.
     allow_core_dumps: bool,
+    /// What the app hides in a capture ([`AppConfig::hide_in_capture`]); the secrets unless it said so.
+    hide_in_capture: CaptureHiding,
     /// The page colour of each theme, set by [`AppConfig::with_page_colors`].
     page_colors: Option<fn(bool, Density) -> Rgba>,
     /// The plugins' platform halves written in Rust ([`AppConfig::platform_half`]), in the
@@ -82,6 +87,26 @@ pub struct AppConfig {
     /// The window's title and app id ([`AppConfig::with_window_identity`]); the desktop hosts
     /// name the window after the program's file when there is none.
     window_identity: Option<WindowIdentity>,
+    /// The decoder of the app's picture files, set by a host that brings one
+    /// ([`AppConfig::__with_image_decoder`]).
+    image_decoder: Option<Arc<dyn ImageDecoder>>,
+}
+
+/// What an app hides while its screen is recorded, mirrored or shared
+/// ([`AppConfig::hide_in_capture`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CaptureHiding {
+    /// The secrets: a secret field is masked and cannot be revealed, and a solid shape is drawn in
+    /// place of what the app marked ([`BuildCx::mark_secret`](framebind_core::BuildCx::mark_secret))
+    /// and of sensitive text. All else shows, a note's plain text too, and the app can be used.
+    #[default]
+    Secrets,
+    /// The whole app: the iPhone's privacy cover is over it. Where the shell has no cover (Mac
+    /// Catalyst, an iPhone app on a Mac) the secrets are hidden.
+    App,
+    /// Nothing. [`Env::screen_captured`](framebind_core::Env::screen_captured) still tells the app.
+    Nothing,
 }
 
 /// The most platform halves one app registers ([`AppConfig::platform_half`]). Past it a half
@@ -116,11 +141,13 @@ impl AppConfig {
             mask_on_focus_loss: false,
             accept_kept_secret_copies: false,
             allow_core_dumps: false,
+            hide_in_capture: CaptureHiding::Secrets,
             page_colors: None,
             platform_halves: Vec::new(),
             halves_past_bound: 0,
             host_values: HostValues::new(),
             window_identity: None,
+            image_decoder: None,
         }
     }
 
@@ -350,6 +377,31 @@ impl AppConfig {
         self.allow_core_dumps
     }
 
+    /// Chooses what the app hides while the system says that its screen is recorded, mirrored or shared:
+    /// [`CaptureHiding::Secrets`] without this call.
+    ///
+    /// The iPhone's host reads it, as iOS tells of a capture and blocks none. It can be late, it misses
+    /// some captures, and a screenshot is told of only once it is taken. It loosens nothing elsewhere:
+    /// Android and Windows keep the whole window out of a capture whatever is chosen here, with a switch
+    /// of their own for test builds; the native Mac and Linux are told of no capture and hide nothing.
+    ///
+    /// ```
+    /// use framebind_host::{AppConfig, CaptureHiding};
+    ///
+    /// let config = AppConfig::new(framebind_gallery::gallery).hide_in_capture(CaptureHiding::App);
+    /// # let _ = config;
+    /// ```
+    #[must_use]
+    pub fn hide_in_capture(mut self, hiding: CaptureHiding) -> AppConfig {
+        self.hide_in_capture = hiding;
+        self
+    }
+
+    /// What the app hides in a capture.
+    pub(crate) fn hides_in_capture(&self) -> CaptureHiding {
+        self.hide_in_capture
+    }
+
     /// With the page colour the platform shows before the app has drawn a frame, for each theme
     /// and density: `page_colors(dark, density)` is the colour of the page behind everything,
     /// normally the installed look's background, which can differ between `Touch` and `Compact`.
@@ -433,7 +485,8 @@ impl AppConfig {
     /// [`app_version`](framebind_core::app_version) answer from them in the root's build. A config without this call gives the app [`HostValues::new`], and
     /// those readers answer `None`. A later call replaces the values of an earlier one.
     ///
-    /// An app has no reason to call it: the host fills the values from the platform.
+    /// An app has no reason to call it: the host fills the values from the platform. The Linux and
+    /// Windows hosts fill the folders alone, and only when these values have none.
     ///
     /// ```
     /// use framebind_core::{AppVersion, HostValues};
@@ -452,8 +505,9 @@ impl AppConfig {
         self
     }
 
-    /// With the title the desktop hosts give the app's window, and the app id the Linux host
-    /// gives it (the Wayland toplevel's), in place of the program's file name. A later call
+    /// With the title the desktop hosts give the app's window, and the app id: the Wayland
+    /// toplevel's on Linux, in place of the program's file name, the process's on Windows, and the
+    /// name of the app's own folders on both. A later call
     /// replaces an earlier one. The Android and Apple hosts do not read it.
     ///
     /// The host checks both values when it starts ([`WindowIdentity`] gives the rules) and
@@ -489,6 +543,32 @@ impl AppConfig {
         if self.window_identity.is_none() {
             self.window_identity = declared;
         }
+        self
+    }
+
+    /// With the decoder of the app's picture files, which [`start_core`](crate::driver::start_core)
+    /// installs. Called only by the Linux and Windows hosts: an app has the decoder of the system
+    /// it runs on.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __with_image_decoder(mut self, decoder: Arc<dyn ImageDecoder>) -> AppConfig {
+        self.image_decoder = Some(decoder);
+        self
+    }
+
+    /// The picture decoder, taken out before the app is built.
+    pub(crate) fn take_image_decoder(&mut self) -> Option<Arc<dyn ImageDecoder>> {
+        self.image_decoder.take()
+    }
+
+    /// Whether the app's own code named its folders ([`AppConfig::with_host_values`]).
+    pub(crate) fn has_folders(&self) -> bool {
+        self.host_values.folders().is_some()
+    }
+
+    /// With `folders` beside the other host values, which stay.
+    pub(crate) fn with_folders(mut self, folders: AppFolders) -> AppConfig {
+        self.host_values = self.host_values.with_folders(folders);
         self
     }
 

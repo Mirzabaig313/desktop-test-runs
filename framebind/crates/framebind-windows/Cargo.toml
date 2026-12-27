@@ -43,6 +43,13 @@ accesskit = { workspace = true }
 [target.'cfg(target_os = "windows")'.dependencies.accesskit_windows]
 workspace = true
 
+# The decoder of the app's picture files, with the feature `pictures`. For Windows only, so an
+# Android or iOS app has none of its packages.
+[target.'cfg(target_os = "windows")'.dependencies.framebind-image-decoder]
+path = "../framebind-image-decoder"
+version = "=0.1.0"
+optional = true
+
 # The Win32 and DirectWrite calls: Windows only (D-SCOPE-11). Each feature is a module of bindings,
 # with the calls that need it.
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -55,7 +62,7 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Gdi",              # WNDCLASSEXW's brush, with which RegisterClassExW comes
     "Win32_Security",                  # the attributes CreateEventW and CreateWaitableTimerExW take
     "Win32_Storage_FileSystem",        # GetDriveTypeW, whether a font is on a disk of this machine
-    "Win32_System_Com",                # CoInitializeEx, the UI thread's apartment
+    "Win32_System_Com",                # CoInitializeEx, the UI thread's apartment; CoTaskMemFree
     "Win32_System_DataExchange",       # the clipboard: its open, formats, data, owner and number
     "Win32_System_Diagnostics_Debug",  # ReadProcessMemory, for an address in a message; OutputDebugStringW
     "Win32_System_LibraryLoader",      # GetModuleHandleW, LoadLibraryExW, GetProcAddress
@@ -71,6 +78,7 @@ windows = { workspace = true, features = [
     "Win32_UI_HiDpi",                  # the DPI awareness and the window's DPI
     "Win32_UI_Input_KeyboardAndMouse", # the modifiers held, the keyboard layout's characters
     "Win32_UI_Input_Pointer",          # the mouse as a pointer; each pointer's type, place and time
+    "Win32_UI_Shell",                  # the process's app id; SHGetKnownFolderPath, the local app data
     "Win32_UI_TextServices",           # TSF: the thread manager, document managers, the store's sink
     "Win32_UI_WindowsAndMessaging",    # the window, its messages and the loop's wait
     "Foundation",                      # WinRT's TypedEventHandler, for UISettings' event
@@ -85,6 +93,9 @@ allow-screenshots = []
 # Framebind's own lab (`framebind-host`'s feature of that name): the variable `FRAMEBIND_RENDERER`. An app leaves it off, and
 # then the host reads no lab value and has none of this code.
 lab = ["framebind-host/lab"]
+# The decoder of picture files (PNG, JPEG, WebP, a still GIF). `framebind-desktop` turns it on by
+# default. Without it a picture file is `ImageError::Unavailable`, and the app links no decoder.
+pictures = ["dep:framebind-image-decoder"]
 
 [dev-dependencies]
 # The unit tests cover the lab channel, which needs the host's and the renderer's lab.
@@ -96,9 +107,13 @@ framebind-gallery = { path = "../framebind-gallery" }
 # wiped.
 framebind-test = { path = "../framebind-test" }
 
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+# The unit tests cover the pictures, whatever the features.
+framebind-image-decoder = { path = "../framebind-image-decoder" }
+# An app's settings, in the folder the host found.
+framebind-settings = { path = "../framebind-settings" }
 # The machine tests' UI Automation client (`accessibility/machine_tests.rs`): tests only, so no app
 # has it.
-[target.'cfg(target_os = "windows")'.dev-dependencies]
 windows = { workspace = true, features = ["Win32_UI_Accessibility"] }
 
 [lints]

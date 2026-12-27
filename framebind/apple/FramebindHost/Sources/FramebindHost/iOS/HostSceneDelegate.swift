@@ -52,6 +52,11 @@ import UIKit
 /// active: in the app switcher, under Control Centre and a system alert, and in the background. An app
 /// turns that off with `coversWhenInactive`.
 ///
+/// Whether the screen is recorded, mirrored or shared goes to Rust at connect, on each change
+/// (`CaptureWatch.swift`), and once more on a return and when the scene is active, since the system is
+/// reported to miss some changes. Rust then leaves the app's secrets out of every frame it makes, or
+/// says that the cover is up, as the app chose in `AppConfig::hide_in_capture`.
+///
 /// On `sceneDidDisconnect` it stops the driver and ends the host first and releases the view after.
 class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -61,11 +66,20 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     ///
     /// A subclass that answers false keeps the page in sight while the scene is only inactive, a revealed
     /// secret included: nothing is hidden in the live card of the app switcher, under Control Centre and
-    /// under a system alert. The picture iOS keeps then shows the page as it was, its texts and pictures
-    /// too. Only when a secret is on the page as the app goes to the background, or was a moment before, is
-    /// the cover up all the same, until the return: a secret field, masked or not, sensitive text, or what the app marked with
-    /// `mark_secret`. It is up as well when the last frame was not completed in time.
+    /// under a system alert. The picture iOS keeps then shows the page, its texts and pictures too,
+    /// or an empty page when iOS takes it while the renderer lets go. Only when a secret is on the page as
+    /// the app goes to the background, or was a moment before, is the cover up all the same, until the
+    /// return: a secret field, masked or not, sensitive text, or what the app marked with `mark_secret`. It is up as well when the last frame was not completed in time.
     var coversWhenInactive: Bool { true }
+
+    /// What the cover says while it is up because the screen is recorded, mirrored or shared, in the app's
+    /// own words: nil, so it is empty. It shows only in an app that hides all of itself then
+    /// (`CaptureHiding::App`), and VoiceOver speaks it, as the cover itself is no accessibility element.
+    var captureCoverText: String? { nil }
+
+    private var captureWatch: CaptureWatch?
+    /// `captureCoverText` was spoken since the scene was active and the cover of a capture was up.
+    private var hasSpoken = false
 
     /// The cover; none on Mac Catalyst and for an iPhone app on a Mac, where a window is not active
     /// whenever another one is.
@@ -207,6 +221,9 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
                 }
             }
             #endif
+            // Before the first frame: a recording may run already.
+            captureWatch = CaptureWatch(scene: windowScene) { [weak self] in self?.syncCapture() }
+            syncCapture()
         } else {
             controller.view = Self.errorView()
             if HostSession.isCheckRun { session.failCheck() }
@@ -221,6 +238,7 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// text input view has it already: a field that holds the keyboard must not lose it here.
     func sceneDidBecomeActive(_ scene: UIScene) {
         hostView?.takeKeyboardIfFree()
+        syncCapture()
         if tellCover(Int32(FRAMEBIND_COVER_EVENT_ACTIVE)) { driver?.scheduleFrame(true) }
     }
 
@@ -237,6 +255,7 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         if isAway, hasShown { hostView?.replaceMetalView() }
         isAway = false
         session.setForeground(true)
+        syncCapture()
         if !layerAttached { attachAgain() }
         // The move to the background dropped the tree. With VoiceOver running it is built again
         // now, so an announcement made before UIKit's first question is spoken. With none running
@@ -265,6 +284,8 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidDisconnect(_ scene: UIScene) {
         driver?.stop()
         driver = nil
+        captureWatch?.stop()
+        captureWatch = nil
         displaySettings?.stop()
         displaySettings = nil
         assistiveTechnology?.stop()
@@ -360,8 +381,31 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     private func tellCover(_ event: Int32) -> Bool {
         guard let session else { return false }
         let answer = session.cover(event: event, always: coversWhenInactive)
+        privacyCover?.text = answer.isCaptured ? captureCoverText : nil
         privacyCover?.set(up: answer.isUp)
+        coverCapture(answer.isCaptured)
         return answer.attachAgain && attachAgain()
+    }
+
+    /// Ends editing while the cover hides the whole app for a capture, and says why. Nothing where the
+    /// shell has no cover: the app is used there as ever.
+    private func coverCapture(_ isCaptured: Bool) {
+        guard privacyCover != nil, let hostView else { return }
+        hostView.isCovered = isCaptured
+        let speaks = isCaptured && hostView.window?.windowScene?.activationState == .foregroundActive
+        if speaks, !hasSpoken, let captureCoverText {
+            UIAccessibility.post(notification: .announcement, argument: captureCoverText)
+        }
+        hasSpoken = speaks
+    }
+
+    /// Sends whether the screen is captured. On a change the cover is asked for again and a frame is drawn
+    /// now, not at the next tick: it is the first one without the secrets.
+    private func syncCapture() {
+        guard let session, let captureWatch, session.setCaptured(captureWatch.isCaptured) else { return }
+        _ = tellCover(Int32(FRAMEBIND_COVER_EVENT_FRAME))
+        if layerAttached { driver?.drawNow() }
+        afterCall(true)
     }
 
     /// Attaches the layer at the last layout's size and draws; nothing before the first layout. True when

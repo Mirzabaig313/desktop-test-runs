@@ -247,13 +247,15 @@ fn version_matches_the_workspace() {
 /// (D-PROC-19): any other exact version would keep an app from building beside a crate that needs a
 /// newer patch. Each reason stands beside its line in `Cargo.toml`: `accesskit_unix` and
 /// `accesskit_windows` are the releases built against the hosts' `accesskit_consumer`.
-const EXACT: [&str; 6] = [
+const EXACT: [&str; 8] = [
     "accesskit_unix",
     "accesskit_windows",
     "blocking",
     "harfrust",
+    "image-webp",
     "naga",
     "read-fonts",
+    "zune-jpeg",
 ];
 
 #[test]

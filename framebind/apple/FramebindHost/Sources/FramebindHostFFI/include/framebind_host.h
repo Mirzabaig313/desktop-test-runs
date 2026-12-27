@@ -264,6 +264,7 @@ extern "C" {
 /* framebind_host_cover's answer, bits. */
 #define FRAMEBIND_COVER_UP 1
 #define FRAMEBIND_COVER_ATTACH 2
+#define FRAMEBIND_COVER_CAPTURED 4
 
 /* framebind_host_set_density's code: fingers (the large controls, as on an iPhone), or a window
  * used with a mouse or a trackpad (the small controls, as in a Mac window). Any other number
@@ -529,6 +530,13 @@ bool framebind_host_set_density(framebind_host_t host, int32_t code);
  * changes, not even a named bit beside it) and for a handle that names no host. */
 bool framebind_host_set_display(framebind_host_t host, uint32_t flags);
 
+/* Whether the system says that the screen is recorded, mirrored or shared. A host starts with false.
+ * Send it before the first frame and on each change. From the return on, no frame that is made shows a
+ * secret while it is true, unless the app chose to hide nothing. Returns true when it changed: the
+ * caller then asks framebind_host_cover, which may cover the whole app, and draws a frame at once. True
+ * too after a panic in the app's code. Returns false for no change and for a handle that names no host. */
+bool framebind_host_set_captured(framebind_host_t host, bool captured);
+
 /* Whether the app's window looks like the one the user works in, which a look follows as the
  * system's own materials do: on the Mac, whether it is the app's key or main window. A host starts
  * with true. Send it once the window is ordered front, and when either changes; an iPhone never
@@ -702,9 +710,15 @@ bool framebind_host_enter_background(framebind_host_t host);
  * cover. Returns FRAMEBIND_COVER_* bits. UP: show the cover now, else hide it. It is up while the scene
  * is not active. With always false it is up only from the BACKGROUND event until
  * framebind_host_foreground(host, true), and only when the page shows a secret then or showed one since
- * the INACTIVE event (a secret field, masked or not, sensitive text, what the app marked), or lost one
+ * the INACTIVE event (a secret field, masked or not, sensitive text, what the app marked, none of them while
+ * a plain shape stands in its place for a capture), or lost one
  * before that event so late that the screen may show it still (less than 1 s before, or by a frame that is
- * not committed), or as framebind_host_enter_background says. ATTACH: the renderer
+ * not committed), or as framebind_host_enter_background says. It is up in either case while the screen is
+ * captured (framebind_host_set_captured) in an app that hides all of itself then, and CAPTURED says so: the
+ * caller may say why on it. A capture that starts while it is up keeps it up until the frames without the
+ * secrets show, for at most a second while the renderer draws: framebind_host_frame then asks for the next
+ * frame by itself. It is up too while the renderer has stopped and the layer holds a secret of before the
+ * capture. ATTACH: the renderer
  * stopped or did not start; attach the layer again and ask for a frame (at most one attach is asked for
  * and made after each ACTIVE event). An unknown event changes nothing. UP alone for a handle that names
  * no host. */

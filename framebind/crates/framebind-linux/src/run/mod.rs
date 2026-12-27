@@ -1,5 +1,7 @@
 //! The process's start on Linux: what `framebind_desktop::app!`'s `fn main` calls.
 
+#[cfg(target_os = "linux")]
+use std::ffi::OsString;
 use std::sync::Arc;
 
 use framebind_host::AppConfig;
@@ -7,12 +9,16 @@ use framebind_host::ZeroOnFreeChoice;
 #[cfg(target_os = "linux")]
 use framebind_host::app_config::WindowIdentity;
 use framebind_host::app_config::{start_declared_app, write_stderr_line};
+#[cfg(target_os = "linux")]
+use framebind_host::app_folders::with_app_folders;
 #[cfg(any(test, all(target_os = "linux", feature = "lab")))]
 use framebind_host::driver::lab_channel;
 use framebind_host::host::Log;
 #[cfg(any(test, all(target_os = "linux", feature = "lab")))]
 use framebind_host::lab_property::DisplayChoice;
 
+#[cfg(target_os = "linux")]
+mod folders;
 #[cfg(test)]
 mod tests;
 
@@ -88,6 +94,25 @@ fn name_app(identity: Option<WindowIdentity>) {
     }
 }
 
+/// `config` with what this host gives the app before it is built: its own folders, by the variables
+/// `variable` reads (`folders`; one line on `errors` when it gets none), and the decoder of its
+/// picture files, in a build with the crate's `pictures` feature.
+#[cfg(target_os = "linux")]
+fn prepared(
+    config: AppConfig,
+    variable: impl Fn(&str) -> Option<OsString>,
+    errors: &Log,
+) -> AppConfig {
+    let config = with_app_folders(
+        config,
+        |app_id| folders::own_folders(app_id, variable),
+        errors,
+    );
+    #[cfg(any(test, feature = "pictures"))]
+    let config = config.__with_image_decoder(Arc::new(framebind_image_decoder::RustDecoder::new()));
+    config
+}
+
 /// The event loop: the Wayland window, after the lab channel's display choice in a build with the
 /// crate's `lab` feature. Without the feature no lab variable is read.
 #[cfg(target_os = "linux")]
@@ -96,6 +121,7 @@ fn event_loop(config: AppConfig, errors: &Log) -> i32 {
     if config.allows_core_dumps() {
         crate::core_dumps::allow();
     }
+    let config = prepared(config, |name| std::env::var_os(name), errors);
     #[cfg(any(test, feature = "lab"))]
     return open_display(
         config,

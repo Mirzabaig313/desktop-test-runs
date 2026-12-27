@@ -1,5 +1,6 @@
 //! On Windows: the gallery in a real window on Vulkan and on Direct3D 11, each run alone in a
-//! process of its own, and a close whose render thread sends the window a message.
+//! process of its own, a close whose render thread sends the window a message, and what the start
+//! gives the process and the app: the app id, the folders and the picture decoder.
 
 use std::process::{Command, Stdio};
 use std::rc::Rc;
@@ -19,7 +20,8 @@ use framebind_render::backend::{
 use framebind_render::geometry::Size;
 use framebind_render::renderer_config::{BackendPreference, RendererConfig};
 
-use super::super::win32::{Apartment, run_window, wait_for_release};
+use super::super::known_folder::own_folders;
+use super::super::win32::{Apartment, prepared, run_window, set_process_app_id, wait_for_release};
 use crate::backend_choice::{Refusal, StartOrder};
 use crate::event_loop::waits::{ReleaseEvent, Waits};
 use crate::held_backend::Release;
@@ -96,6 +98,7 @@ fn presents_and_rests(name: &str, preference: BackendPreference, started: &str) 
 /// `preference`; prints the log, each line after [`LOG_PREFIX`].
 fn run_gallery_check(preference: BackendPreference) {
     let _alone = crate::window::one_at_a_time::real_window();
+    assert!(declare_dpi_awareness(), "the process has another awareness");
     let (recorded, log) = recording_log();
     let errors: Log = Arc::new(log);
     let renderer = RendererConfig::new().with_backend_preference(preference);
@@ -269,6 +272,147 @@ fn a_message_from_the_render_thread_does_not_hang_the_close() {
     guard.join().expect("the guard thread");
     assert_eq!(window.exit_code(), Some(0), "{:?}", lines(&recorded));
 }
+
+/// The process's app id as the notifications plugin's half reads it.
+#[test]
+#[expect(
+    unsafe_code,
+    reason = "the read of the process's app id and the free of its text"
+)]
+fn the_process_answers_with_its_app_id() {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::GetCurrentProcessExplicitAppUserModelID;
+
+    assert!(set_process_app_id("dev.framebind.hosttest"));
+    // SAFETY: the call takes nothing but the place for its answer.
+    let id = unsafe { GetCurrentProcessExplicitAppUserModelID() }.expect("one is set");
+    // SAFETY: the call succeeded, so the text ends in a zero and is this test's alone.
+    let read = unsafe { id.to_string() }.expect("UTF-16");
+    // SAFETY: the text is freed once, with the function its page names, and not used again.
+    unsafe { CoTaskMemFree(Some(id.0.cast_const().cast())) };
+    assert_eq!(read, "dev.framebind.hosttest");
+}
+
+/// The folders of an app of this test's own, removed when the value drops.
+struct OwnFolders(framebind_core::AppFolders);
+
+impl OwnFolders {
+    /// The app's one folder, above the three.
+    fn app(&self) -> &std::path::Path {
+        self.0.files().parent().expect("three below one")
+    }
+}
+
+impl Drop for OwnFolders {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.app());
+    }
+}
+
+/// Everyone, and the PC's users, as Windows numbers them in every language.
+const OPEN_TO: [&str; 2] = ["S-1-1-0", "S-1-5-32-545"];
+
+/// Prints the number of each account the access list of the folder in the variable
+/// `FRAMEBIND_FOLDER` names, one on a line.
+const READ_ACCESS: &str = "$ErrorActionPreference = 'Stop'; \
+    (Get-Acl -LiteralPath $env:FRAMEBIND_FOLDER).GetAccessRules($true, $true, \
+    [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value }";
+
+/// The accounts in `folder`'s access list. A failure prints nothing of the machine.
+fn accounts_with_access(folder: &std::path::Path) -> Vec<String> {
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", READ_ACCESS])
+        .env("FRAMEBIND_FOLDER", folder)
+        .stdin(Stdio::null())
+        .output()
+        .expect("PowerShell runs");
+    assert!(output.status.success(), "the access list was not read");
+    let listed = String::from_utf8(output.stdout).expect("numbers");
+    listed.lines().map(|line| line.trim().to_owned()).collect()
+}
+
+/// An id whose first part is a device's name gets a real folder in the user's local app data, which
+/// inherits an access list that lets in neither everyone nor the PC's other users.
+#[test]
+fn the_folder_is_the_local_one() {
+    let folders = OwnFolders(own_folders("com1.framebind.hosttest").expect("made"));
+    for folder in [folders.0.files(), folders.0.no_backup(), folders.0.cache()] {
+        assert!(folder.is_dir());
+    }
+    let local = std::env::var_os("LOCALAPPDATA").expect("every user's program has it");
+    let expected = std::path::Path::new(&local).join("_com1.framebind.hosttest");
+    // No `assert_eq`: a failure would print the user's folder.
+    assert!(
+        folders.app() == expected,
+        "another folder than the local one"
+    );
+    let accounts = accounts_with_access(folders.app());
+    assert!(
+        accounts
+            .iter()
+            .any(|account| account.starts_with("S-1-5-21-")),
+        "the user has access"
+    );
+    for open in OPEN_TO {
+        assert!(!accounts.iter().any(|account| account == open), "{open}");
+    }
+}
+
+/// The settings of an app with an id open in the folder the host found and are saved there.
+#[test]
+fn settings_open_in_the_hosts_folder() {
+    use std::cell::RefCell;
+
+    use framebind_core::BuildCx;
+    use framebind_host::app_config::WindowIdentity;
+    use framebind_settings::Settings;
+
+    const APP_ID: &str = "dev.framebind.hosttest.settings";
+    let folders = OwnFolders(own_folders(APP_ID).expect("made"));
+    let opened = Rc::new(RefCell::new(None));
+    let out = Rc::clone(&opened);
+    let config = AppConfig::new(move || {
+        *out.borrow_mut() = Some(Settings::open("app"));
+        |cx: &mut BuildCx| cx.element()
+    })
+    .with_window_identity(WindowIdentity::new("Notes", APP_ID));
+    let (recorded, log) = recording_log();
+    let log: Log = Arc::new(log);
+    let config = prepared(config, &log);
+    drop(start_core(fonts(), &log, config).expect("the app builds"));
+    let settings = opened.take().expect("the root ran").expect("opened");
+    settings.set_bool("dark", true).expect("a good key");
+    std::thread::spawn(move || settings.flush())
+        .join()
+        .expect("no panic")
+        .expect("saved");
+    let file = folders
+        .0
+        .no_backup()
+        .join("framebind-settings/app.settings");
+    assert!(file.is_file());
+    assert!(lines(&recorded).is_empty(), "{:?}", lines(&recorded));
+}
+
+/// A whole PNG shows, and one cut by a byte is refused.
+#[test]
+fn the_host_decodes_picture_files() {
+    use framebind_core::image::ImageError;
+    use framebind_core::{Image, ImageState};
+    use framebind_host::driver::testing::pictures;
+
+    let images = [PNG, &PNG[..PNG.len() - 1]]
+        .map(|png| Image::from_static(png).expect("not empty"))
+        .into();
+    let errors: Log = Arc::new(|_: &str| {});
+    let adjust = |config| prepared(config, &errors);
+    let (_, states) = pictures(fonts(), images, WindowsInput::new(), adjust);
+    let cut = ImageState::Failed(ImageError::Malformed);
+    assert_eq!(states, [ImageState::Shown, cut]);
+}
+
+/// The smallest whole PNG: one white pixel.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\0\0\0\0:~\x9bU\0\0\0\nIDATx\x9cc\xf8\x0f\0\x01\x01\x01\0\xb18\xf6\x14\0\0\0\0IEND\xaeB`\x82";
 
 /// A thread enters its apartment, enters it again (`S_FALSE`), and ends it once for each, with no
 /// line written.

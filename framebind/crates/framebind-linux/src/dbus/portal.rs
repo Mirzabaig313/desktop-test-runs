@@ -79,13 +79,16 @@ pub(super) fn serve_system_at(bus: &Bus, client: &Client, stop: &Stop) {
 /// (`super::a11y_status`) on `bus`. Without the portal, the other two alone.
 async fn serve_session_bus(bus: &Bus, client: &Client, stop: &Stop) {
     let settings_and_savers = async |connection: &Connection| {
-        let settings = async {
+        // Each follower on the heap: `zbus`'s futures are large, a debug build's most of all, and
+        // three of them inline in one state machine, polled on this thread's default stack,
+        // overflowed it once the accessibility bus was activated (a GitHub run, 2026-12-28).
+        let settings = Box::pin(async {
             if follow_portal(connection, client).await.is_none() {
                 client.unavailable();
             }
-        };
-        let savers = follow_screen_savers(connection, client);
-        let screen_reader = follow_a11y_status(connection, client);
+        });
+        let savers = Box::pin(follow_screen_savers(connection, client));
+        let screen_reader = Box::pin(follow_a11y_status(connection, client));
         futures_lite::future::zip(futures_lite::future::zip(settings, savers), screen_reader).await;
     };
     if !on_bus(bus, stop, settings_and_savers).await {

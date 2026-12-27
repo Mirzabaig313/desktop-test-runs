@@ -11,6 +11,10 @@
 //! which its `zero_on_free = off` form runs on the app's `framebind-app.toml`, and the check of
 //! the window title and app id it reads from `FRAMEBIND_DESKTOP_TITLE` and
 //! `FRAMEBIND_DESKTOP_APP_ID`.
+//!
+//! The default feature `pictures` brings the decoder of picture files: PNG, JPEG, WebP and the
+//! first frame of a GIF. An app that shows none leaves it out with `default-features = false`; a
+//! picture file is then `ImageError::Unavailable`.
 
 #![forbid(unsafe_code)]
 
@@ -22,7 +26,7 @@ pub use framebind_host::LabScreen;
 pub use framebind_host::app_config::{
     CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE, UNSUPPORTED_PLATFORM_EXIT_CODE, WindowIdentity,
 };
-pub use framebind_host::{AppConfig, ZeroOnFree, ZeroOnFreeChoice};
+pub use framebind_host::{AppConfig, CaptureHiding, ZeroOnFree, ZeroOnFreeChoice};
 /// What an app asks of the renderer, passed with [`AppConfig::with_renderer`].
 pub use framebind_render::renderer_config::{
     BackendPreference, RendererConfig, RendererStage, StageChoice,
@@ -379,8 +383,9 @@ pub const fn __declared_identity(
 /// set one itself with [`AppConfig::with_window_identity`]. A `const` item checks them with the
 /// host's rules, so a bad value, or one variable set without the other, fails the build (error
 /// E0080) with a fixed message that names the variable, never its value. With neither set (a
-/// plain `cargo build`), the config has no identity and the host names the window after the
-/// program's file.
+/// plain `cargo build`), the config has no identity: the host names the window after the
+/// program's file, and the app has no folders of its own (`framebind_core::app_folders`) and posts
+/// no notification on Windows.
 ///
 /// A crate with no `app!` line has no `fn main`, and rustc's own error says so.
 #[macro_export]

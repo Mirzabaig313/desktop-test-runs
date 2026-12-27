@@ -1,8 +1,8 @@
 # framebind-plugin-notifications
 
 **Android, Linux and Windows have a platform half; an iPhone and a Mac have none yet, and each call
-answers `NotificationError::Unavailable` there. So does each post on Windows, until Framebind's
-Windows host gives the app its id.**
+answers `NotificationError::Unavailable` there. So does each post on Windows of an app with no app id,
+or with one over 128 characters.**
 
 The API of local notifications for Framebind apps: post, replace, remove and schedule them, and learn
 which one the user tapped.

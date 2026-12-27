@@ -30,9 +30,15 @@
 //! OS's C code.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+#[cfg(any(unix, windows))]
+use std::sync::Arc;
 
 use crate::AppConfig;
+#[cfg(any(unix, windows))]
+use crate::assets::FolderAssets;
 use crate::boundary::guard_callback;
+#[cfg(any(unix, windows))]
+use crate::files::HostFiles;
 use crate::host::init::init_guarded;
 use crate::host::viewport::Viewport;
 use crate::host::{AccessibilitySync, HostCore, Log, NoAccessibility};
@@ -82,10 +88,28 @@ pub const UNSCALED: f32 = 1.0;
 /// The core of a desktop's `config` with `fonts`, or `None` after the fixed line of an app whose
 /// build panicked ([`init_guarded`]). Nothing on a desktop drains the plugin queue, so a call on a
 /// channel with no platform half is answered `Missing` at once ([`ShellPlugins::None`]).
-pub fn start_core(fonts: FontCollection, errors: &Log, config: AppConfig) -> Option<HostCore> {
-    init_guarded(errors, || {
+///
+/// The app has its picture ports before its first frame: the decoder the host put into `config`,
+/// or none, with which a picture file is `Unavailable`; the reader of files; and the reader of the
+/// program's own `assets` folder, which on Linux is found by the app id of `config`'s window
+/// identity for a program in a folder named `bin`.
+pub fn start_core(fonts: FontCollection, errors: &Log, mut config: AppConfig) -> Option<HostCore> {
+    let decoder = config.take_image_decoder();
+    #[cfg(any(unix, windows))]
+    let app_id = config
+        .window_identity()
+        .map_or("", |identity| identity.app_id());
+    let mut core = init_guarded(errors, || {
         HostCore::with_shell_plugins(fonts, errors.clone(), config, ShellPlugins::None)
-    })
+    })?;
+    let app = core.app_mut();
+    app.set_image_decoder(decoder);
+    #[cfg(any(unix, windows))]
+    {
+        app.set_file_reader(Some(Arc::new(HostFiles::new())));
+        app.set_asset_reader(Some(Arc::new(FolderAssets::of_program(app_id))));
+    }
+    Some(core)
 }
 
 /// What a desktop shell keeps of one window's input beside the driver: the presses, the held key

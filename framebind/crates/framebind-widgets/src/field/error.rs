@@ -68,15 +68,17 @@ pub(super) fn room_below(line: Option<ErrorLine>) -> f32 {
     }
 }
 
-/// Makes the error line under the box: `message` in `Danger` caption type, placed
+/// Makes the line under the box for the app's error `message` and the eye's `notice`, which shows in its
+/// place, in `OnSurfaceMuted`, while it gives one: caption type, placed
 /// `SPACE.xs` under the box and 0 tall with no message, hidden from accessibility (the box
 /// carries the message), passing touches through, and inside the reveal of the focused
 /// field's caret (asked for again when the line appears under a focused field); and the
-/// effect that announces each new message.
+/// effect that announces each new error (the eye announces its own).
 pub(super) fn build_error_line(
     cx: &mut BuildCx,
     p: Parts,
-    message: Memo<Option<String>>,
+    message: Option<Memo<Option<String>>>,
+    notice: Option<Memo<Option<String>>>,
 ) -> ErrorLine {
     let Parts {
         field,
@@ -84,14 +86,22 @@ pub(super) fn build_error_line(
         focus,
         ..
     } = p;
-    let shown = memo(move || message.with(Option::is_some));
+    let is_notice = move || notice.is_some_and(|n| n.with(Option::is_some));
+    let shown = memo(move || is_notice() || message.is_some_and(|m| m.with(Option::is_some)));
     let text = cx.text(
-        move || message.get().unwrap_or_default(),
+        move || {
+            let from = if is_notice() { notice } else { message };
+            from.and_then(|m| m.get()).unwrap_or_default()
+        },
         move || {
             let t = source.get();
             (
                 t.type_scale.get(TypeRole::Caption).text_style(),
-                t.colors.danger,
+                if is_notice() {
+                    t.colors.on_surface_muted
+                } else {
+                    t.colors.danger
+                },
             )
         },
     );
@@ -120,7 +130,9 @@ pub(super) fn build_error_line(
     // A touch on the message reaches what is painted below it, never the field.
     cx.set_pass_through(line, true);
     cx.set_pass_through(text, true);
-    announce_each_new(message);
+    if let Some(message) = message {
+        announce_each_new(message);
+    }
     // The keyboard's reveal of the caret also shows the line, so the keyboard does not
     // cover the message.
     cx.bind_reveal_below(field, move || room_below(Some(error_line)));

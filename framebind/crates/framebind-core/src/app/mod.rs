@@ -2,6 +2,7 @@
 //! into frames.
 
 mod a11y_mask;
+mod a11y_target;
 mod adjust;
 mod after_paint;
 mod autofill;
@@ -263,7 +264,6 @@ pub struct App {
     /// A wipe ran and no frame has been painted since: a scene the renderer gives back was
     /// drawn before it, so it is overwritten, not only emptied (see [`App::recycle_scene`]).
     wiped_since_paint: bool,
-    redraw: after_paint::Redraw,
     /// The kept hit path of scroll input and the trackpad scroll in progress (see
     /// [`App::scroll_input`]).
     scroll: ScrollRouting,
@@ -499,7 +499,6 @@ impl App {
             wipe_asked,
             purge_asked: false,
             wiped_since_paint: false,
-            redraw: after_paint::Redraw::No,
             scroll: ScrollRouting::default(),
             hover: HoverState::default(),
             buttons: PointerButtons::default(),
@@ -1125,10 +1124,9 @@ impl App {
     /// scrollable, get no such lead, so a frame earlier than their time draws nothing (and
     /// wants no next frame), and the host asks for the deadline again. A timer (or a sleep) set
     /// outside a frame or event waits for the next frame to count from, so it is due at once
-    /// (the time of the last frame or event). A frame lost to a panic after
-    /// its paint is due again at once, one time.
+    /// (the time of the last frame or event).
     pub fn next_deadline_ns(&self) -> Option<i64> {
-        self.redraw.due_ns().or(self.clock.next_deadline_ns())
+        self.clock.next_deadline_ns()
     }
 
     /// Whether the earliest [sleeping](crate::Ticker::sleep) ticker's wake time is at or before
@@ -1182,14 +1180,13 @@ impl App {
     /// that panics does not stop the frame's other steps: every other due timer fires, animations step, every other
     /// ticker runs (one that panicked stops), the gesture timers that fired run, and the
     /// effects all of them woke are flushed; only then is the first panic re-raised. That
-    /// frame draws nothing; the next frame draws as usual, also what a panic after the paint took
-    /// ([`App::next_deadline_ns`] asks for it). The other payloads are dropped.
+    /// frame draws nothing; the next one draws as usual, also what a panic after the paint took, and a
+    /// host asks for it itself. The other payloads are dropped.
     ///
     /// A layout that had to leave out elements nested more than 256 levels deep queues a
     /// `LayoutTooDeep` warning ([`App::take_warnings`]).
     pub fn frame(&mut self, now_ns: i64) -> Option<FrameOutput> {
         self.clock.begin_frame(now_ns);
-        self.redraw.begin();
         // Before the tickers: one following a fling the watchdog drops sees it this frame.
         self.flings.begin_frame(now_ns, &self.outbox);
         // Before the frame time is written: what reads it changes in every frame.
@@ -1262,7 +1259,7 @@ impl App {
         std::mem::swap(&mut self.hits, &mut self.spare_hits);
         self.placements
             .extend(self.hits.iter().map(|h| (h.id, h.placement())));
-        self.after_paint(now_ns, wiped);
+        self.after_paint(wiped);
         self.last_drawn = scene.instance_counts();
         self.walk.handed_over();
         Some(FrameOutput {
@@ -1593,57 +1590,6 @@ impl App {
             self.flush_then_wipe();
         }
         ran
-    }
-
-    /// The element and part `req` aims at, or `None` when it is refused before its kind is
-    /// looked at (see [`App::accessibility_action`]): another tree, a node not in the last
-    /// tree, an element no longer shown, or a disabled one.
-    fn a11y_target(&self, req: &accesskit::ActionRequest) -> Option<(ElementId, Part)> {
-        if req.target_tree != accesskit::TreeId::ROOT {
-            return None;
-        }
-        let (e, part) = self.a11y_ids.built(req.target_node)?;
-        if !accessibility::shown(&self.tree.borrow(), &self.hits, e) {
-            return None;
-        }
-        // A disabled element offers nothing: neither its own node nor its extra actions'.
-        if self
-            .tree
-            .borrow()
-            .elements
-            .get(e)
-            .is_some_and(accessibility::disabled)
-        {
-            return None;
-        }
-        Some((e, part))
-    }
-
-    /// Whether a service may click and focus `e` (see `accessibility::focusable`).
-    fn a11y_focusable(&self, e: ElementId) -> bool {
-        let input_alive = self.input_of(e).is_some();
-        let tree = self.tree.borrow();
-        tree.elements
-            .get(e)
-            .is_some_and(|el| accessibility::focusable(el, input_alive))
-    }
-
-    /// Whether a service may focus `e`: it is [focusable](accessibility::focusable) or
-    /// [adjustable](accessibility::adjustable), or a scroller that is a focus stop of its own
-    /// (see `accessibility::scroll_stops`).
-    fn a11y_takes_focus(&self, e: ElementId) -> bool {
-        let adjustable = self
-            .tree
-            .borrow()
-            .elements
-            .get(e)
-            .is_some_and(accessibility::adjustable);
-        if adjustable || self.a11y_focusable(e) {
-            return true;
-        }
-        let tree = self.tree.borrow();
-        let alive = |e| self.input_of(e).is_some();
-        accessibility::scroll_stops(&tree, &self.hits, &alive).contains(&e)
     }
 
     /// An accessibility click on `e` (see [`App::accessibility_action`]), which is

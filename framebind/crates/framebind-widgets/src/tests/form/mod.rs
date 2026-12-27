@@ -9,6 +9,7 @@ use super::accessibility::{all, tree};
 use super::painter;
 
 mod button_enabled;
+mod field_captured;
 mod field_copy;
 mod field_enabled;
 mod field_error;

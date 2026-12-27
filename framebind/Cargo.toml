@@ -14,6 +14,8 @@ members = [
     # The gallery as a desktop binary (`framebind-gallery-desktop`), on `framebind-desktop`.
     "crates/framebind-gallery-desktop",
     "crates/framebind-host",
+    # The picture decoder of the Linux and Windows hosts; built on every target.
+    "crates/framebind-image-decoder",
     # The Linux host (Wayland and X11); built on every target, its OS calls behind `cfg`.
     "crates/framebind-linux",
     "crates/framebind-layout",
@@ -103,7 +105,7 @@ accesskit = "0.25.2"
 # as the Android adapter's. MIT OR Apache-2.0.
 accesskit_consumer = "0.39.2"
 # framebind-windows: AccessKit's UI Automation adapter, Windows targets only (desktop spec §10,
-# D-DESKTOP-08; no other target's tree holds it, `scripts/check-target-deps.sh`). Exact: 0.35.2 is
+# D-DESKTOP-09; no other target's tree holds it, `scripts/check-target-deps.sh`). Exact: 0.35.2 is
 # the release built against `accesskit_consumer` 0.39.2, and 0.35.3 asks for 0.39.3, a bump of
 # every host's consumer. Its `windows` 0.62 is the host's own. MIT OR Apache-2.0.
 accesskit_windows = "=0.35.2"
@@ -136,6 +138,10 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 # close, and `StreamExt`, over zbus's signal streams. The version zbus 5.19.0 already builds;
 # nothing more is compiled. Linux targets only. Apache-2.0 OR MIT.
 futures-lite = { version = "2.7.0", default-features = false, features = ["std"] }
+# framebind-image-decoder: the first frame of a GIF. Without `color_quant` and `raii_no_panic`,
+# which only its encoder uses. Forbids `unsafe`. 0.14.2 is the latest release (2026-04-09). MIT OR
+# Apache-2.0.
+gif = { version = "0.14.2", default-features = false, features = ["std"] }
 # Exact, as is read-fonts: the checks that keep a hostile font from stalling or crashing the text
 # crate (D-TEXT-11, D-TEXT-12) were made against the code of these versions.
 # framebind-text shaping, on read-fonts' font model (D-TEXT-10, D-TEXT-11), with work bounds
@@ -143,6 +149,11 @@ futures-lite = { version = "2.7.0", default-features = false, features = ["std"]
 # (`font/probe.rs`).
 # Default features. 0.16.2 is the latest release (2026-11-27). MIT.
 harfrust = "=0.16.2"
+# framebind-image-decoder: WebP, lossy and lossless. Forbids `unsafe`. Exact: what it holds for a
+# picture's code tables, and how long a lossy picture takes it, are worked out from this version's
+# code before it decodes. Before the pin moves, do what the head of `webp/tables.rs` there says.
+# 0.2.5 is the latest release (2026-12-02). MIT OR Apache-2.0.
+image-webp = "=0.2.5"
 jni = "0.22.4"
 # Exact: it writes the shaders while an app builds, and our picture tests ran with what this
 # version writes.
@@ -175,6 +186,11 @@ objc2-quartz-core = { version = "0.3.2", default-features = false }
 # only, Mac Catalyst included (`cfg(target_os = "ios")`); no Android build holds it
 # (`scripts/check-target-deps.sh`). Without default features. Zlib OR Apache-2.0 OR MIT.
 objc2-ui-kit = { version = "0.3.2", default-features = false }
+# framebind-image-decoder: PNG, row by row. Forbids `unsafe`; the packages below it use it for
+# checksums (`crc32fast`, `simd-adler32`). Its `flate2` names `zlib-rs` as an optional package, so
+# that is in the lock file and never compiled. 0.18.1 is the latest release (2026-02-14). MIT OR
+# Apache-2.0.
+png = "0.18.1"
 # framebind-text font reading: the font model (`read_fonts::model::Font`) every font keeps
 # (`font/probe.rs`), which harfrust shapes with and which outlines, `COLR` paint graphs and
 # color bitmaps are read from (D-TEXT-10, D-TEXT-11). The version harfrust 0.16.2 needs;
@@ -231,6 +247,12 @@ zeno = "0.3.3"
 # (zbus 6 needs Rust 1.89). MIT.
 zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
 zeroize = "1.9.1"
+# framebind-image-decoder: JPEG, decoded at a fraction of its size (`scaled`). Without `x86` and
+# `neon`, its processor instructions, it forbids `unsafe`. Exact: the reduced decode and the cancel
+# are new in its latest releases, and crafted files made earlier ones panic, so a newer version is
+# taken by choice (D-RENDER-30). 0.5.19 is the latest release (2026-12-23). MIT OR Apache-2.0 OR
+# Zlib.
+zune-jpeg = { version = "=0.5.19", default-features = false, features = ["std", "scaled"] }
 
 # Lints every framework crate opts into with `[lints] workspace = true` (AGENTS.md guideline 57):
 # an `allow` must say why. The vendored adapter does not opt in. The checks run with

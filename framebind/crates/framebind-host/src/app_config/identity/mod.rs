@@ -1,8 +1,8 @@
 //! The window's title and app id an app may name ([`WindowIdentity`]), and their checks.
 //!
 //! Both values reach the compositor or the OS (the Wayland toplevel's title and app id, the
-//! Windows window's title), so the host checks them at start as input it does not trust. The
-//! checks are `const fn`s, so `framebind_desktop::app!` runs the same ones at compile time.
+//! Windows window's title and process's app id), and the app id names the app's own folders, so the
+//! host checks them at start as input it does not trust. The checks are `const fn`s, so `framebind_desktop::app!` runs the same ones at compile time.
 
 use std::fmt;
 
@@ -20,8 +20,10 @@ pub const MIN_APP_ID_BYTES: usize = 3;
 /// The fixed line a desktop host writes when it refuses the app's identity. It names no value.
 pub(crate) const BAD_WINDOW_IDENTITY_LINE: &str = "start_error=BadWindowIdentity";
 
-/// The title the desktop hosts give the app's window, and the app id the Linux host gives it,
-/// in place of the program's file name. Set it with
+/// The title the desktop hosts give the app's window, and the app id: the Linux host gives it to
+/// the window in place of the program's file name, the Windows host to the process (an id of at
+/// most 128 characters, which notifications and the taskbar go by), and on both it names the app's
+/// own folders ([`app_folders`](framebind_core::app_folders)). Set it with
 /// [`AppConfig::with_window_identity`](super::AppConfig::with_window_identity); a desktop app
 /// built by `framebind build` gets it from `framebind-desktop.properties` through `app!`.
 ///
@@ -95,7 +97,7 @@ impl WindowIdentity {
         true
     }
 
-    /// Whether `app_id` is an app id the Linux host sets: [`MIN_APP_ID_BYTES`] to
+    /// Whether `app_id` is an app id the desktop hosts take: [`MIN_APP_ID_BYTES`] to
     /// [`MAX_APP_ID_BYTES`] bytes of ASCII letters, digits, `_` and `.`, at least two segments
     /// split by `.`, each starting with a letter (so none is empty).
     pub const fn is_app_id(app_id: &str) -> bool {

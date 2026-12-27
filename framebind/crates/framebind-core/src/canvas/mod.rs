@@ -181,6 +181,9 @@ pub struct Painter<'a> {
     opacity: f32,
     /// The canvas, or a box it lies in, is marked as a secret, and so is each picture drawn on it.
     secret: bool,
+    /// Sensitive text is laid out and not drawn, so no letter of it is rasterised
+    /// ([`Env::secrets_hidden`](crate::Env::secrets_hidden)). The caller takes the rest back.
+    hide_secrets: bool,
 }
 
 /// Shows the box and the scale only: never what is drawn.
@@ -330,7 +333,9 @@ impl Painter<'_> {
             return;
         };
         let mut turn = self.texts.slots[slot].1;
-        if let Some(layout) = self.texts.layout(slot, self.text, text, style, self.adjust) {
+        if let Some(layout) = self.texts.layout(slot, self.text, text, style, self.adjust)
+            && !(self.hide_secrets && style.sensitive)
+        {
             let at = (at[0], at[1]);
             self.text
                 .draw_text_layout(self.scene, layout, at, 1.0, color, &mut turn);
@@ -533,6 +538,8 @@ pub(crate) struct Place {
     pub adjust: TextAdjust,
     /// See `Painter::secret`.
     pub secret: bool,
+    /// See `Painter::hide_secrets`.
+    pub hide_secrets: bool,
 }
 
 impl Canvas {
@@ -579,6 +586,7 @@ impl Canvas {
             scale: place.scale,
             opacity: place.opacity,
             secret: place.secret,
+            hide_secrets: place.hide_secrets,
         };
         let paint = &self.paint;
         let mut run = || read_only(PAINT_CALLBACK, || paint(&mut painter));

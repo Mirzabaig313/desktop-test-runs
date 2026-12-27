@@ -3,7 +3,7 @@
 //! The sequence of the move is [`HostCore::foreground`]'s; these are its steps, and the purge
 //! after a lock in app code.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
 
 use framebind_render::backend::{MAX_PURGE_PRESENTS, Purge};
@@ -122,15 +122,22 @@ impl HostCore {
     /// window did not show it at the move ([`HostCore::foreground`]) or has more buffers with an
     /// older frame. The app hears nothing: it stays in the background. An app that keeps its text
     /// ([`AppConfig::keep_text_in_background`](crate::AppConfig::keep_text_in_background)) draws
-    /// only a masked frame its window never showed.
+    /// only a masked frame its window never showed. A panic of app code in the frame goes on once
+    /// the wipe is done.
     pub fn show_masked_frame(&mut self, accessibility: &mut impl AccessibilitySync) {
-        if std::mem::take(&mut self.in_background) {
+        let drawn = if std::mem::take(&mut self.in_background) {
             // The wipe dropped every layout, so this is a whole frame.
-            self.frame_and_fonts(self.last_frame_ns, accessibility, None);
+            let drawn = self.try_frame(self.last_frame_ns, accessibility, None);
             self.wipe_for_background(accessibility);
+            drawn
         } else if self.last_frame_unseen() {
             self.repaint_unseen_frame();
-            self.frame_and_fonts(self.last_frame_ns, accessibility, None);
+            self.try_frame(self.last_frame_ns, accessibility, None)
+        } else {
+            return;
+        };
+        if let Err(panic) = drawn {
+            resume_unwind(panic);
         }
     }
 

@@ -3,7 +3,8 @@ import QuartzCore
 import UIKit
 
 /// The privacy cover: an opaque window of its own over everything the scene shows, the host's view, a
-/// share sheet and an alert among it, in the page's colour and with nothing on it. The picture iOS
+/// share sheet and an alert among it, in the page's colour and with nothing on it but the app's `text`
+/// while the screen is captured. The picture iOS
 /// takes of the app for the app switcher, and the app's live card there, show it in place of the page.
 ///
 /// It decides nothing: Rust says when it is up (`HostSession.cover`). It is never the key window, so
@@ -13,6 +14,13 @@ import UIKit
 final class PrivacyCover {
     private let window: UIWindow
     private let color: UIColor
+    private let label = UILabel()
+
+    /// What the cover says, in its middle; nil for an empty one.
+    var text: String? {
+        get { label.text }
+        set { if newValue != label.text { label.text = newValue } }
+    }
 
     /// A cover for `scene`, not shown. `pageColor` gives the packed page colour for the dark or the
     /// light theme; it is asked again for each, so the picture iOS takes for the other setting has that
@@ -25,7 +33,15 @@ final class PrivacyCover {
         window = UIWindow(windowScene: scene)
         window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 1)
         window.accessibilityElementsHidden = true
-        window.rootViewController = UIViewController()
+        let controller = UIViewController()
+        label.font = .preferredFont(forTextStyle: .body)
+        label.adjustsFontForContentSizeCategory = true
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        label.frame = controller.view.bounds.insetBy(dx: 24, dy: 0)
+        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        controller.view.addSubview(label)
+        window.rootViewController = controller
         window.isHidden = true
     }
 

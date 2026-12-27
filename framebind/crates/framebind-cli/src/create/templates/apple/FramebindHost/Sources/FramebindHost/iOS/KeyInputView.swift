@@ -68,8 +68,11 @@ final class KeyInputView: UIView, UITextInput {
 
     // MARK: first responder
 
-    /// True while a field has the focus in the app.
-    override var canBecomeFirstResponder: Bool { session?.editorInfo() != nil }
+    /// See `HostView.isCovered`, which sets it.
+    var isCovered = false
+
+    /// True while a field has the focus in the app and no cover hides the app for a capture.
+    override var canBecomeFirstResponder: Bool { !isCovered && session?.editorInfo() != nil }
 
     /// Becoming first responder anew is a new keyboard connection: Rust finishes any composition
     /// and closes any open batch first.

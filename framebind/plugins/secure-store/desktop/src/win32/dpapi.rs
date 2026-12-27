@@ -166,7 +166,8 @@ pub(crate) fn local_app_data() -> Result<PathBuf, ErrorCode> {
 /// The same, or the code of the call.
 pub(super) fn known_folder() -> Result<PathBuf, u32> {
     // SAFETY: the folder's id is a constant that lives for ever, and no token means this process's
-    // user.
+    // user. The call's page has the caller free its text on a failure too. The `windows` crate drops
+    // that pointer, so a text there would stay until the process ends.
     let found = unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None) };
     let text = found.map_err(|error| code_of(&error))?;
     // SAFETY: the call succeeded, so `text` is a text with an ending zero that nothing else writes.

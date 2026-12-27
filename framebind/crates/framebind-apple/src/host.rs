@@ -378,7 +378,20 @@ impl AppleHost {
         if now_ns < 0 {
             return false;
         }
-        let wanted = self.core.frame(now_ns, &mut self.accessibility);
+        if self.cover.is_masking() {
+            // A page at rest draws no frame by itself, and the cover waits for masked ones.
+            let (app, due) = self.core.app_and_frame_due();
+            app.repaint_all();
+            *due = true;
+        }
+        let drawn = catch_unwind(AssertUnwindSafe(|| {
+            self.core.frame(now_ns, &mut self.accessibility)
+        }));
+        // Also after a panic of the app's code: the wait ends in time whatever the app does.
+        self.cover.frame_asked(now_ns, self.core.presented_frames());
+        // A wait with no end is for a new renderer, and no frame of this one brings it nearer.
+        let wanted = drawn.unwrap_or_else(|panic| resume_unwind(panic))
+            || self.cover.masking_ends_ns().is_some();
         #[cfg(any(test, feature = "lab"))]
         if let Some(lab) = &mut self.lab {
             lab.frame(now_ns, wanted);
@@ -458,10 +471,15 @@ impl AppleHost {
 
     /// When the app next needs a frame for a timer or a sleeping ticker, in ns on the frame
     /// clock, or -1 for none: nothing can be drawn (no layer) or the app is in the background.
-    /// A time the clock cannot hold, a negative one, reads as 0, so -1 stays "none".
+    /// A time the clock cannot hold, a negative one, reads as 0, so -1 stays "none". The end of the cover's
+    /// wait for masked frames is one too: a frame that panicked wants no next one.
     pub(crate) fn next_deadline_ns(&self) -> i64 {
+        let masking = self.cover.masking_ends_ns();
         self.core
             .next_deadline_ns(&self.accessibility)
+            .into_iter()
+            .chain(masking.filter(|_| self.core.frames_come()))
+            .min()
             .map_or(-1, |deadline| deadline.max(0))
     }
 
@@ -509,14 +527,14 @@ impl AppleHost {
                 0
             };
         };
-        let committed = self.core.presented_frames();
         let renderer = RendererState {
-            alive: committed != u64::MAX,
+            alive: self.core.presented_frames() != u64::MAX,
             away: self.surface.is_away(),
             secret: self.core.app().shows_secret(),
             at: self.started.elapsed(),
             submitted: self.core.submitted_frames(),
-            committed,
+            // Read last: a renderer that just stopped commits no more.
+            committed: self.core.progress.presented(),
         };
         self.cover.on(event, always, renderer).bits()
     }
@@ -1111,6 +1129,26 @@ impl AppleHost {
         changed
     }
 
+    /// Whether the system says that the screen is recorded, mirrored or shared
+    /// (`HostCore::screen_captured`), for the app and for the cover of one that hides all of itself.
+    /// True when it changed, and then a frame is wanted and `screen_captured=<true|false>` is logged.
+    pub(crate) fn set_captured(&mut self, captured: bool) -> bool {
+        // Before the app hears of it: a panic in its code leaves the cover up and the frame wanted.
+        let hiding = self.core.capture_hiding();
+        let submitted = self.core.submitted_frames();
+        if !self.cover.capture(captured, hiding, submitted) {
+            return false;
+        }
+        self.core.want_frame();
+        (self.info)(if captured {
+            "screen_captured=true"
+        } else {
+            "screen_captured=false"
+        });
+        self.core.screen_captured(captured);
+        true
+    }
+
     /// The page colour of the dark or light theme (`HostCore::page_color`) as four bytes, red in
     /// the top byte and alpha in the low one. Allocates nothing.
     pub(crate) fn page_color(&self, dark: bool) -> u32 {
@@ -1222,6 +1260,11 @@ impl AppleHost {
 /// export fills, and the core.
 #[cfg(test)]
 impl AppleHost {
+    /// Whether the next frame is wanted whatever the app says.
+    pub(crate) fn owes_a_frame(&mut self) -> bool {
+        *self.core.app_and_frame_due().1
+    }
+
     /// Draws into `backend` at `size` from now on, through the slot `attach_layer` uses. The
     /// window is no layer: it holds an address that nothing reads.
     pub(crate) fn attach_backend(&mut self, size: Size, backend: Box<dyn RenderBackend>) {

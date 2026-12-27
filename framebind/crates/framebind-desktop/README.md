@@ -14,6 +14,9 @@ The window's title and app id come from the app's `framebind-desktop.properties`
 and `framebind run` hand them to the compiler. Built by cargo alone, the window has the program's
 file name as its title. `framebind create` writes such a crate.
 
+The default feature `pictures` brings the decoder of picture files (PNG, JPEG, WebP, the first frame
+of a GIF), about 0.8 MB. An app that shows none turns it off with `default-features = false`.
+
 ## Fixture
 
 `framebind-app.toml` is a test fixture for this crate's own doc tests, not an app's manifest.

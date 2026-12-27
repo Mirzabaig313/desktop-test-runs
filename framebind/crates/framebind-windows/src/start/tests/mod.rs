@@ -1,14 +1,17 @@
-//! The window's title and the lab channel's backend.
+//! The window's title, the process's app id and the lab channel's backend.
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::sync::Arc;
 
 use framebind_host::AppConfig;
 use framebind_host::app_config::WindowIdentity;
 use framebind_host::driver::BackendChoice;
+use framebind_host::host::Log;
 use framebind_host::testing::{lines, recording_log};
 use framebind_render::renderer_config::RendererConfig;
 
-use super::{apartment_entered, lab_config, window_title};
+use super::{apartment_entered, lab_config, name_process, window_title};
 
 #[test]
 fn the_title_is_the_programs_name() {
@@ -43,6 +46,79 @@ fn a_bad_identity_is_never_the_title() {
 fn a_program_with_no_name_gets_the_fallback() {
     assert_eq!(window_title(None, None), "Framebind");
     assert_eq!(window_title(None, Some(Path::new("/"))), "Framebind");
+}
+
+/// The ids [`name_process`] handed over for the app id `app_id`, and its lines. `taken` is what
+/// Windows answers.
+fn named(app_id: Option<&'static str>, taken: bool) -> (Vec<String>, Vec<String>) {
+    let (recorded, log) = recording_log();
+    let log: Log = Arc::new(log);
+    let asked = RefCell::new(Vec::new());
+    let set = |id: &str| {
+        asked.borrow_mut().push(id.to_owned());
+        taken
+    };
+    name_process(app_id.map(|id| WindowIdentity::new("Notes", id)), set, &log);
+    (asked.into_inner(), lines(&recorded))
+}
+
+#[test]
+fn the_process_gets_the_apps_id() {
+    let (asked, logged) = named(Some("dev.example.Notes_2"), true);
+    assert_eq!(asked, ["dev.example.Notes_2"]);
+    assert!(logged.is_empty(), "{logged:?}");
+}
+
+#[test]
+fn an_id_windows_takes_not_is_not_given() {
+    const FULL: &str = concat!(
+        "dev.",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    );
+    const LONG: &str = concat!(
+        "dev.",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbc",
+    );
+    assert_eq!((FULL.len(), LONG.len()), (128, 129));
+    assert_eq!(named(Some(FULL), true).0, [FULL]);
+    let (asked, logged) = named(Some(LONG), true);
+    assert!(asked.is_empty(), "too long for Windows");
+    assert_eq!(logged, ["limit=app_id"], "without the id");
+    let none = (Vec::new(), Vec::new());
+    for id in [None, Some("dev.my notes"), Some("notes"), Some("")] {
+        assert_eq!(named(id, false), none, "no call and no line");
+    }
+}
+
+#[test]
+fn a_refused_app_id_leaves_one_fixed_line() {
+    let (asked, logged) = named(Some("dev.example.notes"), false);
+    assert_eq!(asked.len(), 1, "one try");
+    assert_eq!(logged, ["warning=AppId"], "without the id");
+}
+
+/// The steps of the start in the order they are written: only Windows runs them.
+#[test]
+fn the_start_names_the_process_first() {
+    let source = include_str!("../win32.rs");
+    let (_, body) = source
+        .split_once("pub(crate) fn start(config: AppConfig, errors: &Log) -> i32 {")
+        .expect("the start");
+    let (body, _) = body.split_once("\n}").expect("its end");
+    let steps = [
+        "if !declare_dpi_awareness() {",
+        "name_process(config.window_identity(), set_process_app_id, errors);",
+        "let config = prepared(config, errors);",
+        "window_title(",
+        "run_window(config, errors, &title, check)",
+    ];
+    let places = steps.map(|step| {
+        assert_eq!(body.matches(step).count(), 1, "one {step}");
+        body.find(step)
+    });
+    assert!(places.is_sorted(), "{places:?}");
 }
 
 fn lab_app() -> AppConfig {

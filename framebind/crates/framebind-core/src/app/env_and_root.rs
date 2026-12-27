@@ -50,6 +50,8 @@ pub(super) fn build_env_and_root<V: View>(
             window_focused: signal(true),
             backdrop_blur_available: signal(true),
             secret_copies: signal(true),
+            screen_captured: signal(false),
+            secrets_hidden: signal(false),
             caret_handle: signal(true),
             density: signal(Density::default()),
             fling: signal(FlingConfig::default()),
