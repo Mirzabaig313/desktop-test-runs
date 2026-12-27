@@ -20,7 +20,7 @@ on:
   pull_request:
   push:
     branches: [main, ci-trial]
-    paths-ignore: [".github/workflows/exit-test.yml", ".github/exit-test/**", ".github/workflows/rehearsal.yml", ".github/rehearsal/**"]
+    paths-ignore: [".github/workflows/exit-test.yml", ".github/exit-test/**", ".github/workflows/rehearsal.yml", ".github/rehearsal/**", ".github/workflows/weekly.yml", ".github/weekly-now", ".github/workflows/ci.yml", ".github/note-failures.sh"]
   workflow_dispatch:
 
 permissions:

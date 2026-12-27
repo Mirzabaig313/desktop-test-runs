@@ -6,7 +6,7 @@ bash --noprofile --norc -eo pipefail "$1" 2>&1 | tee "$log"
 code=${PIPESTATUS[0]}
 if [ "$code" -ne 0 ]; then
   plain=$(sed -E 's/\x1b\[[0-9;]*m//g; s/\r$//' "$log")
-  picked=$(printf '%s\n' "$plain" | grep -E -A3 '^(error|warning: unused)|panicked at|\.\.\. FAILED|^FAIL|FAILED$|^not ok|^e: |What went wrong|^test result: FAILED' | grep -v '^--$' | head -c 45000)
+  picked=$(printf '%s\n' "$plain" | grep -E -A3 '^(error|warning: unused)|panicked at|\.\.\. FAILED|^FAIL|^\(fail\)|^error: |FAILED$|^not ok|^e: |What went wrong|^test result: FAILED' | grep -v '^--$' | head -c 45000)
   text="exit $code
 == picked
 $picked
