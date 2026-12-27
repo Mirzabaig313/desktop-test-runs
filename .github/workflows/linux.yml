@@ -156,7 +156,7 @@ jobs:
         run: |
           status=0
           dbus-run-session -- cargo test --locked -p framebind-linux --lib -- --ignored --nocapture --test-threads=1 accessibility::machine_tests dbus:: > "$RUNNER_TEMP/a11y.log" 2>&1 || status=$?
-          echo "::notice title=Accessibility machine tests (exit $status)::$(grep -E '=|machine_tests::|dbus::|ok$|FAILED|panicked|^test result' "$RUNNER_TEMP/a11y.log" | grep -vE 'Running|Compiling' | tail -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          echo "::notice title=Accessibility machine tests (exit $status)::$(grep -E '=|machine_tests::|dbus::|ok$|FAILED|panicked|^test result' "$RUNNER_TEMP/a11y.log" | grep -vE 'Running|Compiling' | tail -40; echo '-- log tail --'; tail -25 "$RUNNER_TEMP/a11y.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit "$status"
 
       - name: Clippy (Linux desktop crates)

@@ -27,7 +27,7 @@
 use framebind_core::image::Zeroizing;
 use framebind_core::{App, ImeEdit, ImeText, InputConfig, PlatformRequest};
 use framebind_host::driver::Driver;
-use framebind_host::host::{AccessibilitySync, HostCore};
+use framebind_host::host::HostCore;
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
 
@@ -158,7 +158,7 @@ pub(crate) trait TextInputEvents {
     fn text_input_requests(&mut self) -> Option<Outgoing>;
 }
 
-impl<W: SurfaceWindow, A: AccessibilitySync> TextInputEvents for Driver<W, LinuxInput, A> {
+impl<W: SurfaceWindow> TextInputEvents for Driver<W, LinuxInput> {
     fn text_input(&mut self, signal: TextInputSignal, now_ns: i64) -> NextWake {
         if self.is_closed() {
             return NextWake::Unchanged;

@@ -16,7 +16,7 @@
 //! the next key makes it a character, and is dropped when no such key comes.
 
 use framebind_core::{App, ElementId, ImeEdit};
-use framebind_host::host::{AccentHold, AccessibilitySync, HostCore, TypingField};
+use framebind_host::host::{AccentHold, HostCore, TypingField};
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
 
@@ -114,7 +114,7 @@ pub(crate) trait KeyboardEvents {
     fn repeat_timer(&mut self) -> Option<TimerSetting>;
 }
 
-impl<W: SurfaceWindow, A: AccessibilitySync> KeyboardEvents for Driver<W, LinuxInput, A> {
+impl<W: SurfaceWindow> KeyboardEvents for Driver<W, LinuxInput> {
     fn keyboard(&mut self, signal: KeyboardSignal, now_ns: i64) -> NextWake {
         if self.is_closed() {
             return NextWake::Unchanged;
@@ -178,8 +178,8 @@ impl<W: SurfaceWindow, A: AccessibilitySync> KeyboardEvents for Driver<W, LinuxI
 }
 
 /// What wakes the app next after the steps of a key; `wanted` is `None` when there was none.
-fn after_key<W: SurfaceWindow, A: AccessibilitySync>(
-    driver: &mut Driver<W, LinuxInput, A>,
+fn after_key<W: SurfaceWindow>(
+    driver: &mut Driver<W, LinuxInput>,
     wanted: Option<bool>,
     now_ns: i64,
 ) -> NextWake {

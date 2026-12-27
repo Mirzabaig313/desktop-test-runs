@@ -239,6 +239,7 @@ impl ActionQueue {
     }
 
     /// Puts `requests` back before the others, in their order; past [`MAX_ACTIONS`] the newest go.
+    #[cfg(target_os = "windows")]
     pub(crate) fn put_back(&self, requests: Vec<ActionRequest>) {
         let mut queue = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         for request in requests.into_iter().rev() {

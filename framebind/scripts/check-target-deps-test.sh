@@ -208,13 +208,6 @@ check x11-zbus-on-arm-windows-spares-x11rb-protocol "$(has "$err" "x11rb-protoco
 check x11-zbus-on-arm-windows-spares-x86-windows "$(has "$err" "$winx:")" no
 unset WINA_FIXTURE
 
-WINX_FIXTURE=windows-atspi run clean clean
-check atspi-on-windows-status "$status" 1
-check atspi-on-windows-names-the-adapter "$(has "$err" "on accesskit_unix;")" yes
-check atspi-on-windows-names-atspi "$(has "$err" "on atspi;")$(has "$err" "on atspi-proxies;")" yesyes
-check atspi-on-windows-spares-the-shared-crates "$(has "$err" "on accesskit;")$(has "$err" "on accesskit_atspi_common;")$(has "$err" "on accesskit_windows;")" nonono
-unset WINX_FIXTURE
-
 # a windows crate in a linux tree fails
 LINX_FIXTURE=linux-windows run clean clean
 check windows-on-linux-status "$status" 1

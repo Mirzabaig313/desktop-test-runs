@@ -9,7 +9,7 @@
 # under `cfg(not(target_os = "ios"))`. For each desktop target (`x86_64-pc-windows-msvc`,
 # `aarch64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) the graph
 # holds no `objc2`, `objc2-*` or `block2` crate or feature either; a Windows graph holds no
-# `wayland-*`, `x11rb`, `zbus`, `accesskit_unix` or `atspi*` crate (the Linux host's), and a Linux graph no `windows` or
+# `wayland-*`, `x11rb` or `zbus` crate (the Linux host's), and a Linux graph no `windows` or
 # `windows-*` crate except `windows-sys` and `windows-link`, which cross-platform crates may list.
 #
 # Usage: scripts/check-target-deps.sh
@@ -47,12 +47,11 @@ ash_crates() {
 }
 
 # The crate names in a `cargo tree` listing on stdin that belong to the Linux host (`wayland-*`,
-# `x11rb`, `zbus`, `accesskit_unix`, `atspi*`), one per line (same line format as above).
+# `x11rb`, `zbus`), one per line (same line format as above).
 linux_host_crates() {
   awk '
     { sub(/^[^[:alnum:]_]+/, "") }
     $1 ~ /^wayland-[[:alnum:]_-]+$/ || $1 == "x11rb" || $1 == "zbus" { print $1 }
-    $1 == "accesskit_unix" || $1 ~ /^atspi(-[[:alnum:]_-]+)?$/ { print $1 }
   ' | sort -u
 }
 
@@ -114,4 +113,4 @@ done
 
 if [ "$failed" -ne 0 ]; then exit 2; fi
 if [ "$found" -ne 0 ]; then exit 1; fi
-echo "target deps: no objc2 or block2 crate for ${android_targets[0]}, ${android_targets[1]}, ${windows_targets[0]}, ${windows_targets[1]}, ${linux_targets[0]} or ${linux_targets[1]}, no ash crate for ${ios_targets[0]}, ${ios_targets[1]}, ${ios_targets[2]} or ${ios_targets[3]}, no wayland, x11rb, zbus, accesskit_unix or atspi crate for ${windows_targets[0]} or ${windows_targets[1]}, no windows crate but windows-sys and windows-link for ${linux_targets[0]} or ${linux_targets[1]}"
+echo "target deps: no objc2 or block2 crate for ${android_targets[0]}, ${android_targets[1]}, ${windows_targets[0]}, ${windows_targets[1]}, ${linux_targets[0]} or ${linux_targets[1]}, no ash crate for ${ios_targets[0]}, ${ios_targets[1]}, ${ios_targets[2]} or ${ios_targets[3]}, no wayland, x11rb or zbus crate for ${windows_targets[0]} or ${windows_targets[1]}, no windows crate but windows-sys and windows-link for ${linux_targets[0]} or ${linux_targets[1]}"

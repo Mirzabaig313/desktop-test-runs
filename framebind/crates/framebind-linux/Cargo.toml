@@ -24,8 +24,6 @@ name = "framebind_linux"
 crate-type = ["rlib"]
 
 [dependencies]
-# The accessibility tree's types and the adapter's handlers (`accessibility`), the core's own.
-accesskit = { workspace = true }
 # `Density`, for the desktop's control density.
 framebind-core = { path = "../framebind-core", version = "=0.1.0" }
 framebind-host = { path = "../framebind-host", version = "=0.1.0" }
@@ -37,8 +35,6 @@ framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 # The Wayland connection, the event loop's descriptors and the keyboard's layout: Linux only
 # (D-SCOPE-11).
 [target.'cfg(target_os = "linux")'.dependencies]
-# AccessKit's AT-SPI adapter, made only while a screen reader is on (D-DESKTOP-10).
-accesskit_unix = { workspace = true }
 blocking = { workspace = true }
 # The session bus's connection, the app's id told to the portal, and the connection's end: shared
 # with the plugins' halves.
