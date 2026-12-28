@@ -38,7 +38,7 @@
 //!   compressed `Content-Length` stay in the response's headers. A header the server sent twice
 //!   reads as both values joined by `, `, and the joined value is held to the same limits.
 //! - **`Authorization`** is on Apple's list of headers the system may change or not send. A
-//!   `Bearer` value set by an app arrives over HTTP/1.1. Other cases are not verified.
+//!   `Bearer` value set by an app arrives over HTTP/1.1. Do not count on other cases.
 //! - **A 401.** For a scheme the platform handles (Basic, Digest, NTLM, Negotiate, and a proxy's
 //!   407), any answer to its challenge but a cancel makes the platform send the request once more,
 //!   body included. The half cancels the challenge and answers the 401's status and kept headers

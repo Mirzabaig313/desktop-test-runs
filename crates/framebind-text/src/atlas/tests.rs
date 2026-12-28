@@ -520,30 +520,51 @@ fn growing_keeps_generation() {
     assert_eq!(atlas.generation(), g);
 }
 
-#[test]
-fn reupload_all_replays_whole_atlas() {
-    let mut atlas = GlyphAtlas::new(64, 64);
-    assert!(matches!(
-        atlas.take_uploads()[..],
-        [AtlasUpload::Resize(64)]
-    ));
-    fill(&mut atlas, 0..3);
+/// Queues every glyph again and returns the rows that are copied.
+fn reuploaded_rows(atlas: &mut GlyphAtlas) -> u32 {
     atlas.take_uploads();
     atlas.reupload_all();
+    let side = atlas.size();
     let ups = atlas.take_uploads();
-    match &ups[..] {
+    assert!(matches!(ups[0], AtlasUpload::Resize(size) if size == side));
+    let (rows, copied) = match &ups[1..] {
+        [] => (0, &[][..]),
         [
-            AtlasUpload::Resize(64),
             AtlasUpload::Region {
                 x: 0,
                 y: 0,
-                w: 64,
-                h: 64,
+                w,
+                h,
                 data,
             },
-        ] => assert_eq!(data, &atlas.pixels),
+        ] if *w == side => (*h, &data[..]),
         _ => panic!("unexpected {ups:?}"),
+    };
+    let (same, rest) = atlas.pixels.split_at(copied.len());
+    assert_eq!(copied, same);
+    assert!(
+        rest.iter().all(|&pixel| pixel == 0),
+        "the texture is zero there"
+    );
+    rows
+}
+
+#[test]
+fn reupload_all_replays_every_row_with_a_glyph() {
+    let mut atlas = GlyphAtlas::new(64, 128);
+    assert_eq!(reuploaded_rows(&mut atlas), 0, "no glyph yet");
+    fill(&mut atlas, 0..3);
+    let few = reuploaded_rows(&mut atlas);
+    assert!((1..64).contains(&few), "{few}");
+    // Through every way of making room: a larger side, an eviction and a new packing.
+    for step in 1..40 {
+        atlas.begin_frame();
+        fill(&mut atlas, step * 7..step * 7 + 9);
+        reuploaded_rows(&mut atlas);
     }
+    assert_eq!(atlas.size(), 128);
+    atlas.clear();
+    assert_eq!(reuploaded_rows(&mut atlas), 0, "cleared");
 }
 
 #[test]
@@ -611,13 +632,10 @@ fn color_atlas_packs_four_bytes_per_pixel() {
         [
             AtlasUpload::Resize(128),
             AtlasUpload::Region {
-                w: 128,
-                h: 128,
-                data,
-                ..
+                w: 128, h, data, ..
             },
         ] => {
-            assert_eq!(data.len(), 128 * 128 * 4);
+            assert_eq!(data.len(), 128 * *h as usize * 4);
             let at = |x: f32, y: f32| ((y as usize) * 128 + x as usize) * 4;
             assert_eq!(data[at(e.uv.x, e.uv.y)..at(e.uv.x, e.uv.y) + 4], [7; 4]);
         }

@@ -1,6 +1,6 @@
 # The iPhone's privacy cover on Firebase Test Lab, 2026-12-27
 
-What two iPhones show while the gallery leaves the screen and comes back ([D-IOS-24](../../../docs/decisions.md#d-ios-24)). The cover holds: the app switcher shows the page's colour, on the live card and in the picture iOS keeps, and no return showed an old picture. An app that turned the cover off did leak: the kept picture held a revealed password. That is changed since, and on both phones the picture no longer shows it (section 5).
+What two iPhones show while the gallery leaves the screen and comes back. The cover holds: the app switcher shows the page's colour, on the live card and in the picture iOS keeps, and no return showed an old picture. An app that turned the cover off did leak: the kept picture held a revealed password. That is changed since, and on both phones the picture no longer shows it (section 5).
 
 | | iPhone 16 Pro | iPhone SE (third generation) |
 | --- | --- | --- |

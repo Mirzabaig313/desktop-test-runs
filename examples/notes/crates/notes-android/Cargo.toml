@@ -1,0 +1,19 @@
+[package]
+name = "framebind-notes-example-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The app as the native library MainActivity loads.
+[lib]
+name = "framebind_notes_example_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+framebind-android = { path = "../../../../crates/framebind-android", version = "=0.1.0" }
+framebind-notes-example = { path = "../notes", version = "=0.1.0" }
+
+[lints]
+workspace = true

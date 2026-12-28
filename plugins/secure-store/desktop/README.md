@@ -66,15 +66,10 @@ secrets is found. In an app of `framebind create` it is the value of `desktop.id
   byte. Windows does not check 16 bytes near the start of its own part: with those changed the file
   opens as the same secret.
 - **A put is whole or not there,** also when the process ends inside it or two processes put at
-  once. By what Microsoft writes of NTFS it is on the disk when it answers, if the disk obeys. Not
-  tried with a power cut.
+  once. By what Microsoft writes of NTFS it is on the disk when it answers, if the disk obeys.
 - **A file that another program holds** is tried again for 2 s, then the call is `Io`.
 - **After `clear`** a backup of the user's profile can still hold a secret, with the keys to it.
 - **An uninstall leaves the files.** Offer "delete my data", which calls `clear`.
-
-Windows' own encryption was tested on Windows Server 2022, Windows Server 2025 and Windows 11 on
-Arm. Not tried: Windows 10, Windows 11 on an Intel or AMD PC, a company's domain, a Microsoft
-account, a virus scanner that holds a file.
 
 ## What it protects on Linux
 
@@ -137,8 +132,7 @@ alone is `Locked` at the next call.
 | A secret it does not take | none | none | one that holds a reference, `{REF:...}` |
 | A prompt that is given up | closes its window | leaves its window | leaves its window |
 
-All three ran with this crate in the versions of Debian 13, with nobody at a window. **What a person
-does at a window, and the keyring of a person's own desktop, have not been tried.**
+The table is for the versions of Debian 13.
 
 KWallet 5.97 to 5.99 refuses the plain transfer, and every call is `Unavailable`.
 

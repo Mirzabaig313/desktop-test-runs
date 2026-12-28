@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use framebind_portal::Connection;
 use framebind_portal::notification::Notices;
-use framebind_portal::notification::testing::lose_connection;
+use framebind_portal::notification::testing::{Clock, lose_connection};
 use framebind_portal::{PORTAL, PORTAL_PATH};
 use zbus::Address;
 use zbus::Variant;
@@ -109,6 +109,11 @@ pub(super) struct Desk {
     pub(super) is_frozen: bool,
     /// After how many calls it works again.
     pub(super) calls_left: Option<u32>,
+    /// What the notification server takes its time by.
+    pub(super) clock: Clock,
+    /// The half's call waits for an answer that comes only at [`FakePortal::settle`]. The test
+    /// clears it as a call begins; two never run at once.
+    pub(super) is_withholding: bool,
     now_ms: u64,
     unread: Vec<Message>,
     unanswered: Vec<Message>,
@@ -135,6 +140,8 @@ impl Desk {
             removing: Removing::Works,
             is_frozen: false,
             calls_left: None,
+            clock: Clock::default(),
+            is_withholding: false,
             now_ms: 0,
             unread: Vec::new(),
             unanswered: Vec::new(),
@@ -149,7 +156,7 @@ impl Desk {
 
     /// In the place of the one of its name, or beside it.
     fn post(&mut self, name: String, keys: Keys, number_after: Duration) {
-        let numbered_at = Instant::now() + number_after;
+        let numbered_at = self.clock.now() + number_after;
         let mut named = self.shown.iter_mut();
         let known = named.find(|shown| shown.name == name && !shown.is_forgotten);
         match known {
@@ -174,7 +181,7 @@ impl Desk {
         let Some(at) = self.shown.iter().position(named) else {
             return;
         };
-        if Instant::now() < self.shown[at].numbered_at {
+        if self.clock.now() < self.shown[at].numbered_at {
             self.shown[at].is_forgotten = true;
         } else {
             self.shown.remove(at);
@@ -210,6 +217,7 @@ impl Desk {
         self.adding = Adding::Works;
         self.removing = Removing::Works;
         self.is_frozen = false;
+        self.is_withholding = false;
         self.calls_left = None;
         let mut replies = self.land(|post| post.message.is_some());
         for message in std::mem::take(&mut self.unanswered) {
@@ -242,6 +250,7 @@ impl Desk {
     fn take(&mut self, message: Message) -> Vec<Reply> {
         let mut replies = if self.is_frozen {
             self.unread.push(message);
+            self.is_withholding = true;
             Vec::new()
         } else {
             self.carry_out(message)
@@ -304,11 +313,14 @@ impl Desk {
                 if adding == Adding::ThenLost {
                     self.adding = Adding::Works;
                     self.loses_connection = true;
+                } else {
+                    self.is_withholding = true;
                 }
                 return replies;
             }
         };
         let is_answered = held.is_none();
+        self.is_withholding |= !is_answered;
         self.late.push(Late {
             name,
             keys,
@@ -347,6 +359,7 @@ impl Desk {
         self.remove(&name);
         if self.removing == Removing::Unanswered {
             self.unanswered.push(message);
+            self.is_withholding = true;
         } else {
             let answer = Answer::Done;
             replies.push(Reply { message, answer });
@@ -379,7 +392,13 @@ impl Shared {
     /// Drops the calls that were not read of callers that left the bus. A portal asks the bus first
     /// who calls, and carries nothing out for one that is gone.
     fn drop_calls_of_the_gone(&self) {
-        if lock(&self.desk).unread.is_empty() {
+        let caller_of = |message: &Message| {
+            let header = message.header();
+            header.sender().expect("the bus names it").to_string()
+        };
+        // Read before the bus is asked: one that joins it meanwhile is not gone.
+        let mut gone: Vec<String> = lock(&self.desk).unread.iter().map(caller_of).collect();
+        if gone.is_empty() {
             return;
         }
         let watcher = &self.watcher;
@@ -387,11 +406,10 @@ impl Shared {
             let bus = DBusProxy::new(watcher.connection()).await?;
             Ok(bus.list_names().await?)
         });
-        lock(&self.desk).unread.retain(|message| {
-            let header = message.header();
-            let caller = header.sender().expect("the bus names it");
-            on_bus.iter().any(|name| name.as_str() == caller.as_str())
-        });
+        gone.retain(|caller| on_bus.iter().all(|name| name.as_str() != caller));
+        let mut desk = lock(&self.desk);
+        desk.unread
+            .retain(|message| !gone.contains(&caller_of(message)));
     }
 }
 
@@ -490,7 +508,7 @@ impl FakePortal {
         self.settle();
         let replies = self.with(|desk| {
             let replies = desk.land(|_| true);
-            let now = Instant::now();
+            let now = desk.clock.now();
             for shown in &mut desk.shown {
                 shown.numbered_at = now;
             }

@@ -191,7 +191,7 @@ fn carry_out<'a>(
 ) -> impl FnMut(KeyStep<'_>) + use<'a> {
     move |step| {
         let wants = match step {
-            KeyStep::Key(event) => core.key_event(event),
+            KeyStep::Key(event) => core.key_or_back(event),
             _ => edit_of(step, core.typing_field()).is_some_and(|edit| core.ime_edit(edit)),
         };
         *wanted = Some(wanted.unwrap_or(false) | wants);

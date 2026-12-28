@@ -1,6 +1,6 @@
 # The late frame at a fling's start, 2026-12-27
 
-While a finger is down, a frame now runs right after the moves of its vsync ([D-PERF-11](../../../docs/decisions.md#d-perf-11), update of 2026-12-27). On the test phone every vsync that delivered a move also drew it, and no late frame came.
+While a finger is down, a frame now runs right after the moves of its vsync. On the test phone every vsync that delivered a move also drew it, and no late frame came.
 
 **Setting.** Poco 2511FPC34I (Mali-G720, 120 Hz), Android 17, on a cable, release builds, font scale 0.9, ten scripted flings in 40 s (`scripts/compare.sh run page:list` and `page:glass`, `--apps gallery`).
 

@@ -1,6 +1,6 @@
 # The glass bar against Jetpack Compose on the test phone, 2026-12-26
 
-Task 12, the Android half, of the glass plan. Ten flings of the List page's rows under a floating glass bar, in 40 s. Framebind takes less than half of Compose's processor time for each frame (4.49 against 9.62 ms) and about 12 MB less memory. The GPU memory is level, and neither side stalls. **Behind Compose:** late frames at the start of a fling, 13 against 2 in 50 flings, and the native heap, 20.2 against 13.8 MB. The GPU time is not comparable.
+Ten flings of the List page's rows under a floating glass bar, in 40 s. Framebind takes less than half of Compose's processor time for each frame (4.49 against 9.62 ms) and about 12 MB less memory. The GPU memory is level, and neither side stalls. **Behind Compose:** late frames at the start of a fling, 13 against 2 in 50 flings, and the native heap, 20.2 against 13.8 MB. The GPU time is not comparable.
 
 **Setting.** Poco 2511FPC34I (Mali-G720 MC8, 120 Hz, 1,268 x 2,756 px), Android 17, on the USB cable, font scale 0.9, dark, brightness automatic, thermal status 0, release against release, the two apps in turn. `scripts/compare.sh run page:glass --apps gallery,compose --runs 6`, then `page:glass-gpu` with `--runs 4`.
 
@@ -54,11 +54,11 @@ Compose's figure (HWUI's, in steps of 1 ms, over every frame) runs from the swap
 
 ## What is behind
 
-- **The start of a fling.** All 13 late frames of Framebind came among the first 8 frames after a rest: 1, 0, 1, 7 and 4 in the five rounds. Compose had 2 there, and its other 59 during the motion. The display may still be at its resting rate at that moment, for both apps. It is the known open defect of the first frames of a fling ([`status.md`](../../../docs/status.md), "Baseline defect"); whether glass adds to it is not measured. The computer that ran the script was busy (load average 28 in the mean, 78 at most), but during the round with 7 it was at 3 to 5, so that does not explain it.
+- **The start of a fling.** All 13 late frames of Framebind came among the first 8 frames after a rest: 1, 0, 1, 7 and 4 in the five rounds. Compose had 2 there, and its other 59 during the motion. The display may still be at its resting rate at that moment, for both apps. It is the known open defect of the first frames of a fling; whether glass adds to it is not measured. The computer that ran the script was busy (load average 28 in the mean, 78 at most), but during the round with 7 it was at 3 to 5, so that does not explain it.
 - **The native heap**, by 6.4 MB. The Java heap is 12.1 MB smaller, and the memory in total is less. Framebind keeps its views and text in the native heap, Compose most of its own in the Java heap; what the two kept pages take of it is not measured.
 - **The longest gap** is level in the median. The 66.5 ms gap of the round left out is the worst of the sitting on either side.
 
-By rule 17 the start of a fling stays open until it is level or the maintainer accepts it.
+By rule 16 the start of a fling stays open until it is level or is accepted as it is.
 
 **Not measured:** energy, the glass weight of the cost model, Clear and Blur, a light theme, photos under the bar, and any other phone. The iPhone and Mac half of task 12 is open.
 

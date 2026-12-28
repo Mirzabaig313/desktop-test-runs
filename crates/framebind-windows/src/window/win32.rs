@@ -60,7 +60,7 @@ use crate::security::{
 use crate::settings::win32::WindowWatches;
 use crate::settings::{POWER_SETTING_BYTES, end_watches_then};
 use crate::surface::Win32Surface;
-use crate::tsf::win32::TextServices;
+use crate::tsf::win32::{TextServices, attach_input_method};
 use crate::tsf::{NoTextServices, TextServicesPort};
 use crate::vsync::clock::SystemClock;
 use crate::vsync::{VsyncNews, VsyncSource};
@@ -392,6 +392,12 @@ impl WindowCalls for Win32Calls {
             Some(text) => text,
             None => &NoTextServices,
         }
+    }
+
+    fn attach_input_method(&self, attach: bool) -> bool {
+        self.at
+            .get()
+            .is_some_and(|at| attach_input_method(at.hwnd(), attach))
     }
 
     fn post_close(&self) {

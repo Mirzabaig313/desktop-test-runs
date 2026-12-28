@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::sync::Condvar;
 
 use super::*;
-use crate::platform::{END, END_ALL};
+use crate::platform::{END, END_ALL, MAX_CLOSE_REMOVAL_MS};
 
 const SEED: u64 = 0x6c69_7665_2075_7064;
 
@@ -357,7 +357,9 @@ impl Order {
         let engine = Arc::clone(&self.engine);
         // Its own thread catches the panic of a show, as a host does.
         let running = std::thread::spawn(move || engine.call(call));
+        let begun = std::time::Instant::now();
         while !running.is_finished() {
+            assert!(begun.elapsed() < 3 * HANG_GUARD, "the call never returns");
             if self.model.lock().is_stuck {
                 return self.close_beside_a_hang().map(|()| None);
             }
@@ -367,11 +369,15 @@ impl Order {
         Ok(answers.try_recv().ok())
     }
 
-    /// When the pace thread hangs in a removal by now, the app closes.
+    /// Waits until the pace thread did what was due. When it hangs in a removal, the app closes.
     fn look_for_a_hang(&mut self) -> Result<(), String> {
-        std::thread::sleep(Duration::from_micros(200));
-        if self.model.lock().is_stuck {
-            return self.close_beside_a_hang();
+        let begun = std::time::Instant::now();
+        while !self.engine.has_paused() {
+            if self.model.lock().is_stuck {
+                return self.close_beside_a_hang();
+            }
+            assert!(begun.elapsed() < HANG_GUARD, "the pace thread never pauses");
+            std::thread::sleep(Duration::from_micros(50));
         }
         Ok(())
     }
@@ -396,10 +402,20 @@ impl Order {
         let engine = Arc::clone(&self.engine);
         let running = std::thread::spawn(move || engine.close());
         let mut looks = 0_u32;
+        let begun = std::time::Instant::now();
         while !running.is_finished() {
+            assert!(begun.elapsed() < 3 * HANG_GUARD, "the close never returns");
             looks += 1;
-            // Real time for the threads, then the engine's own.
-            if looks.is_multiple_of(20) {
+            // Real time for the threads, then the engine's own. The close waits its bound for the
+            // removal beside one that hangs, so the clock stands still until that one is over. One
+            // that plainly does not come has the whole bound pass at once, well before the hang
+            // itself ends and all is removed after it.
+            let awaits_removal = self.model.kind == Kind::Prompt
+                && self.model.lock().is_stuck
+                && !self.model.titles().is_empty();
+            if awaits_removal && begun.elapsed() > HANG_GUARD / 2 {
+                self.engine.advance(MAX_CLOSE_REMOVAL_MS);
+            } else if looks.is_multiple_of(20) && !awaits_removal {
                 self.engine.advance(50);
             }
             std::thread::sleep(Duration::from_micros(50));
@@ -414,7 +430,9 @@ impl Order {
     }
 
     fn wait_until_idle(&self) {
+        let begun = std::time::Instant::now();
         while !self.engine.is_idle() {
+            assert!(begun.elapsed() < HANG_GUARD, "the engine is never idle");
             std::thread::sleep(Duration::from_micros(100));
             self.pass(500);
         }

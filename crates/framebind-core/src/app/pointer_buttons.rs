@@ -8,6 +8,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::App;
+use super::handlers::secondary_click_slot;
 use super::hit_path::{hit_path_into, local};
 use crate::accessibility;
 use crate::element::{ElementId, Tree};
@@ -37,10 +38,10 @@ pub(super) struct PointerButtons {
 fn pressed_on(tree: &Tree, path: &[ElementId]) -> Option<ElementId> {
     let takes_press = |id: &ElementId| {
         tree.elements.get(*id).is_some_and(|el| {
-            el.on_tap.is_some()
-                || el.on_tap_at.is_some()
-                || el.on_double_tap_at.is_some()
-                || el.on_press.is_some()
+            el.rare.on_tap.is_some()
+                || el.rare.on_tap_at.is_some()
+                || el.rare.on_double_tap_at.is_some()
+                || el.rare.on_press.is_some()
         })
     };
     path.iter()
@@ -144,7 +145,7 @@ impl App {
         self.buttons.path.iter().copied().find(|&id| {
             tree.elements
                 .get(id)
-                .is_some_and(|el| el.on_secondary_click_at.is_some())
+                .is_some_and(|el| el.rare.on_secondary_click_at.is_some())
         })
     }
 
@@ -160,7 +161,7 @@ impl App {
         };
         let ran = catch_unwind(AssertUnwindSafe(|| {
             if self.activation_open(target) {
-                self.call(target, |el| &mut el.on_secondary_click_at, |h| h(x, y));
+                self.call(target, secondary_click_slot, |h| h(x, y));
             }
         }));
         self.finish_then_wipe(ran);

@@ -1011,7 +1011,7 @@ fn grid_drag_frame_costs_a_lists() {
 }
 
 /// The heap operations of a drag move that brings in a row of three cells.
-const ROW_ENTRY_OPS: u64 = 168;
+const ROW_ENTRY_OPS: u64 = 177;
 
 #[test]
 fn grid_row_entry_costs_its_pinned_count() {

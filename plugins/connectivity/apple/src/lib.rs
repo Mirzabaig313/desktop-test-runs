@@ -25,7 +25,7 @@
 //!   Data Mode).
 //! - **`kind`:** the first of Wi-Fi, cellular and wired that the path uses, else `Other`. A VPN
 //!   reads as the network beneath it only when the system lists that network's interface on the
-//!   path, and as `Other` when it lists the VPN's alone. Which of the two it does is not verified.
+//!   path, and as `Other` when it lists the VPN's alone. Handle both.
 //! - **Offline** is always `online` false, `metered` false and kind `None`.
 //!
 //! While the app listens, one path monitor runs and a call answers its last path. Otherwise each

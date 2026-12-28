@@ -72,7 +72,7 @@ impl App {
         if !self.activation_open(e) {
             return false;
         }
-        self.call_at(e, &|el| Some(adjust_slot(el)), |h| h(adjust))
+        self.call_at(e, &adjust_slot, |h| h(adjust))
     }
 }
 

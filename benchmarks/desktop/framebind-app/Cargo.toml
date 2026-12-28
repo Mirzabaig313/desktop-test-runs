@@ -1,0 +1,45 @@
+# The crate with the app's views, and one crate for each platform.
+[workspace]
+resolver = "3"
+members = [
+    "crates/dashboard",
+    "crates/dashboard-apple",
+    "crates/dashboard-desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+publish = false
+
+# Framebind from this checkout. An app of your own names the published version instead.
+[workspace.dependencies]
+framebind-apple = { path = "../../../crates/framebind-apple", version = "=0.1.0" }
+framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
+framebind-desktop = { path = "../../../crates/framebind-desktop", version = "=0.1.0" }
+framebind-test = { path = "../../../crates/framebind-test", version = "=0.1.0" }
+framebind-widgets = { path = "../../../crates/framebind-widgets", version = "=0.1.0" }
+
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3
+# Keeps paths of your machine, and so your user name, out of the finished app.
+trim-paths = "object"
+
+# Built for size, since these crates do little work in each frame. Remove an entry when the app no
+# longer uses the crate, or Cargo warns about it.
+[profile.release.package.accesskit]
+opt-level = "s"
+
+[profile.release.package.accesskit_consumer]
+opt-level = "s"
+
+[profile.release.package.framebind-host]
+opt-level = "s"
+
+[profile.release.package.framebind-widgets]
+opt-level = "s"

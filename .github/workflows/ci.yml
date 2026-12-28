@@ -316,7 +316,6 @@ jobs:
       - &windows-line-ends
         # Tests embed and compare files byte for byte.
         name: Check files out as they are
-        shell: bash
         run: git config --global core.autocrlf false
       - *checkout
       - *cargo-cache
@@ -528,6 +527,7 @@ jobs:
 
   mac:
     name: Mac tests
+    needs: quick
     # macOS 27 on Apple silicon with Xcode 27: the system the recorded values come from.
     # `xcode-27` is GitHub's own label for that machine.
     runs-on: xcode-27
@@ -551,6 +551,7 @@ jobs:
 
   mac-build:
     name: iPhone, Mac and Catalyst builds
+    needs: quick
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -713,7 +714,6 @@ jobs:
 
       - name: Kotlin unit tests
         working-directory: android
-        shell: bash ../.github/note-failures.sh {0}
         run: >-
           ./gradlew --console=plain --continue
           :host:testDebugUnitTest :plugin-demo:testDebugUnitTest :plugin-live-update:testDebugUnitTest
@@ -723,7 +723,6 @@ jobs:
       - name: Tests of the Gradle plugin
         if: ${{ !cancelled() }}
         working-directory: android
-        shell: bash ../.github/note-failures.sh {0}
         run: ./gradlew --console=plain :build-logic:compileJava :build-logic:test
 
       - name: Keep the downloads
@@ -781,7 +780,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Every job passed
-        shell: bash
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |

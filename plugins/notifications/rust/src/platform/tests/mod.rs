@@ -437,11 +437,18 @@ impl Desk {
     /// Schedules `id` behind a removal, whose second one it waits for, and has that time pass.
     fn schedule_behind_a_removal(&self, id: u32) -> Result<Vec<u8>, PluginError> {
         let ticket = self.schedule(id);
+        // Sooner, the time would pass for the pace thread alone.
+        self.engine.wait_for_a_waiting_schedule();
+        let start = std::time::Instant::now();
         loop {
             if let Some(answer) = ticket.try_answer() {
                 return answer;
             }
-            self.engine.advance(100);
+            assert!(start.elapsed() < HANG_GUARD, "the schedule has no answer");
+            // A method that runs has real time: the engine would give up on it.
+            if self.engine.counts().1 == 0 {
+                self.engine.advance(100);
+            }
             std::thread::sleep(Duration::from_micros(100));
         }
     }

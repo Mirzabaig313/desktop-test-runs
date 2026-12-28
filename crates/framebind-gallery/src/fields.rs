@@ -1,5 +1,5 @@
-//! The Fields page: a sign-in form, a note, a field in each state, and a custom widget that takes
-//! the arrow keys.
+//! The Fields page: a sign-in form, a note, what a capture of the screen hides, a field in each
+//! state, and a custom widget that takes the arrow keys.
 //!
 //! [`FieldsState`] is made once in the page's scope. The Soft tree here and the Glass tree in
 //! `fields_glass.rs` are built from the same field functions over it, so a layout switch keeps
@@ -9,13 +9,13 @@
 use std::cell::Cell;
 
 use framebind_core::{
-    Adjust, Align, AutofillHint, BuildCx, Capitalize, Edges, EditBuffer, ElementId, EnterAction,
-    FocusHandle, InputKind, Key, KeyEvent, LayoutStyle, Memo, RangeValue, Role, Semantics, Signal,
-    View, Visual, memo, signal,
+    Adjust, Align, AutofillHint, BuildCx, Capitalize, CaptureHiding, Edges, EditBuffer, ElementId,
+    EnterAction, FocusHandle, InputKind, Key, KeyEvent, LayoutStyle, Memo, RangeValue, Role,
+    Semantics, Signal, View, Visual, memo, signal,
 };
 use framebind_widgets::{
-    ButtonVariant, ColorRole, MIN_TOUCH_DP, RADIUS, SPACE, TypeRole, button, caption, card, row,
-    search_field, secret_field, text, text_field, theme_source,
+    ButtonVariant, ColorRole, MIN_TOUCH_DP, RADIUS, SPACE, TypeRole, button, caption, card, column,
+    row, search_field, secret_field, segment, segmented, text, text_field, theme_source,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -143,6 +143,11 @@ fn soft_tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
                 ),
                 space(NOTE_DROP_DP),
                 section("Note", Some("the keyboard opens over it"), note_card(s)),
+                section(
+                    "Screen capture",
+                    Some("what an iPhone hides then"),
+                    card((capture_choice(g),)),
+                ),
                 section(
                     "States",
                     Some("a code, and a field in each state"),
@@ -414,6 +419,53 @@ pub(crate) fn keys_box(s: FieldsState) -> impl View {
         });
         hide_from_readers(cx, shown);
         e
+    }
+}
+
+/// In the order of the control.
+const CAPTURE_CHOICES: [(CaptureHiding, &str); 3] = [
+    (CaptureHiding::Secrets, "Secrets"),
+    (CaptureHiding::App, "Whole app"),
+    (CaptureHiding::Nothing, "Nothing"),
+];
+
+/// Chooses what a capture of the screen hides. It lasts for this run of the gallery.
+pub(crate) fn capture_choice(g: Gallery) -> impl View {
+    let choice = g.env.hide_in_capture;
+    column((
+        segmented(CAPTURE_CHOICES.map(|(_, name)| segment(name)))
+            .selected(move || {
+                let now = choice.get();
+                CAPTURE_CHOICES
+                    .iter()
+                    .position(|(c, _)| *c == now)
+                    .unwrap_or(0)
+            })
+            .on_change(move |index| {
+                if let Some((hiding, _)) = CAPTURE_CHOICES.get(index) {
+                    choice.set(*hiding);
+                }
+            })
+            .label("Hidden while the screen is recorded or shared"),
+        caption(move || capture_words(g).to_owned()),
+    ))
+    .gap(SPACE.s)
+}
+
+fn capture_words(g: Gallery) -> &'static str {
+    match g.env.hide_in_capture.get() {
+        CaptureHiding::App => {
+            "Hides the whole app under a cover while the screen is recorded or shared"
+        }
+        CaptureHiding::Nothing if g.env.secrets_hidden.get() => {
+            "The secrets stay hidden until this recording or call has ended"
+        }
+        CaptureHiding::Nothing => {
+            "Hides nothing: a password that you reveal is in the recording. Android and Windows keep the \
+             window out of it all the same"
+        }
+        // `CaptureHiding` is `#[non_exhaustive]`.
+        _ => "Hides passwords and codes while the screen is recorded or shared. The rest shows",
     }
 }
 

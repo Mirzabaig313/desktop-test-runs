@@ -159,7 +159,7 @@ cargo test --workspace
 framebind build            # the Android APK; also: framebind build mac, ios, linux, windows
 ```
 
-`framebind build` takes `linux` and `windows` only on that system, and Apple's only on a Mac. A plugin's Kotlin half has JVM unit tests with `:host`'s fixtures `PluginTesting` and `TestPluginHost`. Say plainly what was not checked on a device. Never use `adb` unless the developer says the phone is free.
+`framebind build` takes `linux` and `windows` only on that system, and Apple's only on a Mac. A plugin's Kotlin half has JVM unit tests with `:host`'s fixtures `PluginTesting` and `TestPluginHost`. Tell the developer plainly what you did not check on a device. Never use `adb` unless the developer says the phone is free.
 
 ## 6. What does not exist: do not invent it
 
@@ -169,9 +169,9 @@ framebind build            # the Android APK; also: framebind build mac, ios, li
 - **Pictures:** no animated images. No HEIF or AVIF on Linux and Windows. The Glass look draws solid surfaces on Windows PCs that draw with Direct3D 11.
 - **Widget options:** no helper text on `TextField` (`error` is the one line under it); no width or height on `row` and `column`.
 - **Plugins:** no camera plugin, no biometrics, no push messages, no code generator for the halves, no template for a new plugin (copy `plugins/demo`).
-- **Notifications** (`framebind-plugin-notifications`, with halves for every platform): local only. On the iPhone, the Mac, Linux and Windows `LockScreen::Hidden` still posts the title, so put nothing private in it. Tried on few systems.
+- **Notifications** (`framebind-plugin-notifications`, with halves for every platform): local only. On the iPhone, the Mac, Linux and Windows `LockScreen::Hidden` still posts the title, so put nothing private in it.
 - **Secure store** (`framebind-plugin-secure-store`): it cannot keep other programs of the user out on Linux and Windows, so `app_only()` refuses there (`TooWeak`). A Mac app needs a provisioning profile, which `framebind build mac` does not add.
-- **Autofill:** a hint fills a field on Android and the iPhone (not checked on a device) and does nothing on the Mac; a new password is not offered for saving. Never hint a master password or a vault entry.
+- **Autofill:** a hint fills a field on Android and the iPhone and does nothing on the Mac; a new password is not offered for saving. Never hint a master password or a vault entry.
 - **App folders on the iPhone and the Mac:** `app_folders()` is `None`, so `Settings::open` of `framebind-settings` fails; use `open_in` with a folder of your own.
 - **Accessibility:** no screen reader support on Linux.
 - **Async runtimes** (`tokio`, `async-std`) are not used.

@@ -26,8 +26,7 @@ Tools with "Desktop development with C++"). Install that first.
   Linux or Windows is a folder and an archive of it, with no signature and no installer.
 - `framebind add`: adds a Rust package or a plugin to the app.
 
-The Windows commands were tested on Windows Server only. Linux apps need Wayland: X11 is not
-supported.
+Linux apps need Wayland: X11 is not supported.
 
 The tool has no dependencies. A new app carries the Gradle wrapper (the JAR, `gradlew` and
 `gradlew.bat`) and the Swift shell it needs.

@@ -356,19 +356,16 @@ fn no_surface_means_no_frames_and_no_queued_uploads() {
         .filter(|u| matches!(u, TextureUpload::Resize(_)))
         .count();
     assert_eq!(d.uploads[0], TextureUpload::Resize(1024));
-    assert!(matches!(
-        d.uploads[1],
-        TextureUpload::Region {
-            w: 1024,
-            h: 1024,
-            ..
-        }
-    ));
+    let rest = &d.uploads[1..];
+    assert!(!rest.is_empty(), "the first frame's glyphs");
+    // The new texture is zero, so an atlas without a glyph is not copied.
+    let is_glyph = |upload: &TextureUpload| matches!(upload, TextureUpload::Region { w, h, .. } if *w < 256 && *h < 256);
+    assert!(rest.iter().all(is_glyph), "{rest:?}");
     assert_eq!(resizes, 1);
 }
 
 #[test]
-fn a_new_surface_redraws_everything_and_gets_the_whole_atlas() {
+fn a_new_surface_redraws_everything_and_gets_every_glyph() {
     let (mut host, first, _) = attached();
     let (_, before) = draw(&mut host, &first, 0);
     host.detach();
@@ -380,14 +377,22 @@ fn a_new_surface_redraws_everything_and_gets_the_whole_atlas() {
     assert_eq!(d.quads, before.quads);
     assert_eq!(d.glyph_uvs, before.glyph_uvs);
     assert_eq!(d.uploads[0], TextureUpload::Resize(1024));
-    assert!(matches!(
-        d.uploads[1],
-        TextureUpload::Region {
-            w: 1024,
-            h: 1024,
-            ..
-        }
-    ));
+    let TextureUpload::Region {
+        x: 0,
+        y: 0,
+        w: 1024,
+        h: rows,
+        ..
+    } = d.uploads[1]
+    else {
+        panic!("the kept glyphs come in one region: {:?}", d.uploads[1]);
+    };
+    let bottoms = d.glyph_uvs.iter().map(|uv| uv[1] + uv[3]);
+    let lowest = bottoms.fold(0.0, f32::max);
+    assert!(
+        lowest <= rows as f32 && rows < 1024,
+        "{rows} rows hold glyphs down to {lowest}"
+    );
 }
 
 #[test]

@@ -195,24 +195,6 @@ impl App {
         self.write_if_changed(self.env.increase_contrast, on);
     }
 
-    /// Tells the app whether its screen is recorded, mirrored or shared ([`Env::screen_captured`]).
-    /// It hides nothing: call [`App::set_secrets_hidden`] first.
-    ///
-    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
-    pub fn set_screen_captured(&mut self, captured: bool) {
-        self.write_if_changed(self.env.screen_captured, captured);
-    }
-
-    /// Hides the app's secrets for a capture of the screen ([`Env::secrets_hidden`]). While
-    /// `hidden` is true, the paint itself leaves secrets out of every frame, whatever a widget does
-    /// and even if app code panics on the change.
-    ///
-    /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
-    pub fn set_secrets_hidden(&mut self, hidden: bool) {
-        self.tree.borrow_mut().set_hide_secrets(hidden);
-        self.write_if_changed(self.env.secrets_hidden, hidden);
-    }
-
     /// Writes `now` to `signal` when it differs, then runs the effects.
     pub(super) fn write_if_changed<T: Clone + PartialEq>(&mut self, signal: Signal<T>, now: T) {
         self.rt.enter(|| {

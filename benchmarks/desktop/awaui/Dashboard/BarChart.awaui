@@ -1,0 +1,16 @@
+<div class="chart">
+    @foreach (var bar in Bars)
+    {
+        @(Bar(bar))
+    }
+</div>
+
+@code {
+    public State<int>[] Bars { get; set; } = [];
+
+    static Node Bar(State<int> percent) => new Div
+    {
+        Class = "bar",
+        BindStyle = () => "height:" + percent.Value.ToString(CultureInfo.InvariantCulture) + "%",
+    };
+}

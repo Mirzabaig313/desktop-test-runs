@@ -38,7 +38,7 @@ pub(crate) struct TextContent {
     /// What became of the text in the last frame that drew it, for the painter.
     pub turn: TextTurn,
     /// Set for an editor ([`BuildCx::editable`](crate::BuildCx::editable)).
-    pub edit: Option<EditDecor>,
+    pub edit: Option<Box<EditDecor>>,
     /// Whether this is the editor of a secret text input. Never cleared, so a content kept from
     /// then on is wiped.
     pub secret_input: bool,

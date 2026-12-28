@@ -190,7 +190,7 @@ pub(crate) fn build(
             semantics.label = merges.name(tree, hit.id);
         }
         let bounds = rect(hit);
-        let field = element.text_input.as_ref().and(fields.get(&hit.id));
+        let field = element.rare.text_input.as_ref().and(fields.get(&hit.id));
         match field {
             Some(f) => ids.note_masked(hit.id, f.masked),
             // Its buffer is gone.
@@ -228,7 +228,7 @@ pub(crate) fn build(
         let actions = if semantics.disabled {
             &[][..]
         } else {
-            &element.a11y_actions[..]
+            &element.rare.a11y_actions[..]
         };
         let owner = (hit, bounds, index);
         push_extra_actions(ids, owner, actions, &mut nodes, &mut extras);
@@ -392,7 +392,7 @@ fn add_actions(
         node.add_action(Action::Decrement);
         node.add_action(Action::SetValue);
     }
-    if element.on_scroll_page.is_some() && !semantics.disabled {
+    if element.rare.on_scroll_page.is_some() && !semantics.disabled {
         scroll_actions(node, element);
     }
 }
@@ -570,7 +570,7 @@ fn scroll_actions(node: &mut Node, element: &Element) {
 
 /// The axis a scroller pages along: horizontal only for a horizontal pan.
 pub(crate) fn scroll_axis(element: &Element) -> Axis {
-    if element.on_pan.is_some() && element.pan_axis == Axis::Horizontal {
+    if element.rare.on_pan.is_some() && element.rare.pan_axis == Axis::Horizontal {
         Axis::Horizontal
     } else {
         Axis::Vertical
@@ -581,6 +581,7 @@ pub(crate) fn scroll_axis(element: &Element) -> Axis {
 /// `0..=max`. `None` without a finite one.
 pub(crate) fn scroll_position(element: &Element) -> Option<(f32, f32)> {
     element
+        .rare
         .scroll_position
         .filter(|(offset, max)| offset.is_finite() && max.is_finite())
         .map(|(offset, max)| {
@@ -606,7 +607,7 @@ pub(crate) fn disabled(element: &Element) -> bool {
 /// is alive.
 pub(crate) fn focusable(element: &Element, input_alive: bool) -> bool {
     !disabled(element)
-        && match element.text_input {
+        && match element.rare.text_input {
             Some(_) => input_alive,
             None => runs_on_click(element),
         }
@@ -614,12 +615,14 @@ pub(crate) fn focusable(element: &Element, input_alive: bool) -> bool {
 
 /// Whether a click on `element` runs anything. A press handler only shows a pressed look.
 pub(crate) fn runs_on_click(element: &Element) -> bool {
-    element.on_activate.is_some() || element.on_tap.is_some() || element.on_tap_at.is_some()
+    element.rare.on_activate.is_some()
+        || element.rare.on_tap.is_some()
+        || element.rare.on_tap_at.is_some()
 }
 
 /// The action a [disclosure](crate::Semantics::expanded) offers, which is carried out as a click.
 pub(crate) fn expand_action(element: &Element) -> Option<Action> {
-    if disabled(element) || element.text_input.is_some() || !runs_on_click(element) {
+    if disabled(element) || element.rare.text_input.is_some() || !runs_on_click(element) {
         return None;
     }
     match element.semantics.as_ref()?.expanded? {
@@ -631,7 +634,7 @@ pub(crate) fn expand_action(element: &Element) -> Option<Action> {
 /// Whether `element` is adjustable ([`BuildCx::on_adjust`](crate::BuildCx::on_adjust)) and not
 /// disabled.
 pub(crate) fn adjustable(element: &Element) -> bool {
-    element.on_adjust.is_some() && !disabled(element)
+    element.rare.on_adjust.is_some() && !disabled(element)
 }
 
 /// The range of an [`adjustable`] element. `None` when it has none that makes sense.
@@ -854,9 +857,9 @@ pub(crate) fn out_of_view(
         if left_out(element) {
             continue;
         }
-        let alive = element.text_input.is_some() && input_alive(id);
+        let alive = element.rare.text_input.is_some() && input_alive(id);
         let asked = match wanted {
-            Member::Chosen => element.semantics.as_ref().is_some_and(is_chosen),
+            Member::Chosen => element.semantics.as_deref().is_some_and(is_chosen),
             Member::After(from) => passed && from != id,
             Member::Before(_) | Member::First => true,
         };
@@ -889,7 +892,7 @@ fn can_be_revealed(tree: &Tree, e: ElementId) -> bool {
         };
         let (at, size) = (tree.layout.frame(cur.node), tree.layout.frame(parent.node));
         lift = lift.up((at.x, at.y), (size.w, size.h), &parent.transform);
-        if parent.on_reveal.is_some() {
+        if parent.rare.on_reveal.is_some() {
             return true;
         }
         let seen = (lift.at.0, lift.at.1, lift.k * own.w, lift.k * own.h);
@@ -964,7 +967,7 @@ pub(crate) fn focus_order(
             continue;
         };
         let tool = tool || (inside && element.on_top);
-        let alive = element.text_input.is_some() && input_alive(id);
+        let alive = element.rare.text_input.is_some() && input_alive(id);
         let reached = !tool
             && last.contains_key(&id)
             && (!inputs_only || alive)
@@ -975,7 +978,7 @@ pub(crate) fn focus_order(
             from_group = group;
         }
         if reached {
-            let chosen = element.semantics.as_ref().is_some_and(is_chosen);
+            let chosen = element.semantics.as_deref().is_some_and(is_chosen);
             order.push(Stop { id, group, chosen });
         }
         let inside = inside || Some(id) == from;
@@ -1036,7 +1039,7 @@ pub(crate) fn scroll_stops(
         let Some(el) = tree.elements.get(id) else {
             continue;
         };
-        if !takes_control_focus(el, el.text_input.is_some() && input_alive(id)) || !shown(id) {
+        if !takes_control_focus(el, el.rare.text_input.is_some() && input_alive(id)) || !shown(id) {
             continue;
         }
         let mut cur = el.parent;
@@ -1054,7 +1057,7 @@ pub(crate) fn scroll_stops(
         .filter(|&id| {
             tree.elements.get(id).is_some_and(|el| {
                 let (back, forward) = page_room(el);
-                el.on_scroll_page.is_some() && !disabled(el) && (back || forward)
+                el.rare.on_scroll_page.is_some() && !disabled(el) && (back || forward)
             }) && shown(id)
         })
         .collect()

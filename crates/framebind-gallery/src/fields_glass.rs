@@ -1,13 +1,13 @@
-//! The Fields page in the Glass layout: four inset groups of form rows, over the state and the
+//! The Fields page in the Glass layout: five inset groups of form rows, over the state and the
 //! field functions of `fields.rs`.
 
 use framebind_core::{Align, BuildCx, Dimension, ElementId, LayoutStyle, View};
 use framebind_widgets::{SPACE, TypeRole, column, list_section, row, text, top_bar};
 
 use crate::fields::{
-    FieldsState, code_field, continue_button, digits_field, disable_button, disabled_field,
-    echo_text, email_field, error_field, keys_box, keys_hint, name_field, nickname_counter,
-    nickname_field, note_field, password_field, read_only_field, search,
+    FieldsState, capture_choice, code_field, continue_button, digits_field, disable_button,
+    disabled_field, echo_text, email_field, error_field, keys_box, keys_hint, name_field,
+    nickname_counter, nickname_field, note_field, password_field, read_only_field, search,
 };
 use crate::home::room_below;
 use crate::layout::{fixed_bar_page, page_bar, scrolling_title_page};
@@ -23,6 +23,7 @@ pub(crate) fn tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
         let groups = (
             account_group(g, s),
             note_group(s),
+            capture_group(g),
             states_group(s),
             keys_group(s),
             room_below(),
@@ -76,6 +77,10 @@ fn keys_group(s: FieldsState) -> impl View {
         "Keys",
         (padded(column((keys_hint(), keys_box(s))).gap(SPACE.s)),),
     )
+}
+
+fn capture_group(g: Gallery) -> impl View {
+    list_section("Screen capture", (padded(capture_choice(g)),))
 }
 
 /// `label` beside `field`. The field names itself, so the label is hidden from screen readers.

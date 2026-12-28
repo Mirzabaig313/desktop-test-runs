@@ -7,6 +7,7 @@ use super::Notices;
 use crate::connection::Bus;
 
 pub use super::desktop::Desktop;
+pub use crate::clock::Clock;
 
 /// A desktop whose portal is on `bus` and replaces posts, with the usual limits.
 pub fn desktop(bus: Bus, program: &str) -> Desktop {

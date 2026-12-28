@@ -1,7 +1,7 @@
 //! Keys a focused element claims, and the ones a text field gives up while its own menu shows.
 
 use super::{BuildCx, owned};
-use crate::element::{ArrowHandler, ElementId, KeyHandler, MenuKeys, RareKeys};
+use crate::element::{ArrowHandler, ElementId, KeyHandler, MenuKeys};
 use crate::reactive::Memo;
 use crate::text_input::{Key, KeyEvent};
 
@@ -21,7 +21,7 @@ impl BuildCx<'_> {
     /// A later call replaces the handler. A claimed key shows the focus ring.
     pub fn on_key(&mut self, e: ElementId, f: impl FnMut(KeyEvent) -> bool + 'static) {
         let handler: KeyHandler = Box::new(owned(f));
-        self.set_handler(e, handler, |el| &mut el.on_key);
+        self.set_handler(e, handler, |el| &mut el.rare.on_key);
     }
 
     /// Offers `f` each arrow key about to move the focus from inside a child of `e`, so that a
@@ -45,10 +45,7 @@ impl BuildCx<'_> {
                 f(key, child)
             })));
         if let Some(element) = self.tree.borrow_mut().elements.get_mut(e) {
-            let keys = element
-                .rare_keys
-                .get_or_insert_with(Box::<RareKeys>::default);
-            std::mem::swap(&mut keys.arrow, &mut handler);
+            std::mem::swap(&mut element.rare.on_arrow, &mut handler);
         }
         // The replaced or refused handler drops with no borrow held.
         drop(handler);
@@ -79,10 +76,7 @@ impl BuildCx<'_> {
             handler: Some(Box::new(owned(f))),
         });
         if let Some(element) = self.tree.borrow_mut().elements.get_mut(field) {
-            let rare = element
-                .rare_keys
-                .get_or_insert_with(Box::<RareKeys>::default);
-            std::mem::swap(&mut rare.menu, &mut keys);
+            std::mem::swap(&mut element.rare.menu_keys, &mut keys);
         }
         // The replaced or refused handler drops with no borrow held.
         drop(keys);

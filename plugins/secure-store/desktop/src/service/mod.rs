@@ -19,6 +19,8 @@ use framebind_portal::within;
 use crate::app_id::AppId;
 use crate::half::OnClose;
 
+#[cfg(fuzzing)]
+pub(crate) mod fuzz_entry;
 mod items;
 mod line;
 mod link;

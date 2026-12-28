@@ -1,0 +1,5 @@
+# `file_picker_request`.
+"image/png"
+"*/*"
+"image/*"
+"text/plain"

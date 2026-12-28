@@ -75,7 +75,8 @@ mod zero_on_free;
 
 #[cfg(any(test, feature = "lab"))]
 pub use app_config::LabScreen;
-pub use app_config::{AppConfig, CaptureHiding, ZeroOnFreeChoice};
+pub use app_config::{AppConfig, ZeroOnFreeChoice};
+pub use framebind_core::CaptureHiding;
 pub use zero_on_free::ZeroOnFree;
 
 #[cfg(test)]

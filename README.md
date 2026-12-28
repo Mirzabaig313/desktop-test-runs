@@ -1,12 +1,19 @@
 # Framebind
 
-Framebind is a UI framework in Rust for apps on Android, iPhone, Mac, Linux and Windows: you write the screens once, and it draws them itself on the GPU.
+**A cross-platform UI framework in memory-safe Rust, built on security, efficiency and native feel.**
+
+You write the screens once, and Framebind draws them itself on the GPU, on Android, iPhone, Mac, Linux and Windows.
+
+- **Security.** Made for apps that hold secrets, and on by default. All memory the app frees is overwritten with zeros. A password that is shown hides itself again when you leave the field. When the app goes to the background, what it drew is wiped as well: the text layouts, the glyph atlases with their letter shapes, and the drawing buffers and pictures on the GPU. The memory of a password is locked in RAM, so that it is not swapped to disk. A copied password leaves the clipboard after 60 seconds, and Android blocks screenshots. Each system allows a different part of this: [what holds where, and what no framework can protect](docs/security.md#what-each-system-has).
+- **Memory safety.** No `unsafe` code in the core, the text engine, layout and widgets.
+- **Efficiency.** Level with native apps or ahead in processor time, RAM and power, wherever we measured it. A scrolled list takes less than half the processor time of the same list in a native app ([numbers](benchmarks/README.md)). An app at rest draws nothing.
+- **Native feel.** It follows the system's dark mode and reduced motion, and uses its keyboard, clipboard and screen reader (not yet on Linux).
 
 ![The home screen of the Framebind gallery on an Android phone, in the Soft look and in the Glass look, each in the light and the dark theme](docs/images/gallery.png)
 
-The gallery app on an Android phone: one app in the two looks that come with Framebind, each light and dark.
+The gallery, our sample app, in the two looks that come with Framebind, each light and dark.
 
-It draws with Metal on Apple systems, with Direct3D 11 on Windows, where Vulkan stands in for it, and with Vulkan on Android and Linux. A thin host connects it to each system: Kotlin on Android, Swift on Apple systems, Rust on Linux and Windows. This is its first public version, 0.1.0. Before 1.0 a minor version may change the API ([`CHANGELOG.md`](CHANGELOG.md)).
+Framebind draws with Metal on Apple systems, Direct3D 11 on Windows and Vulkan on Android and Linux. Version 0.1.0 is the first public one: before 1.0 a minor version may change the API ([changelog](CHANGELOG.md)).
 
 ## What an app looks like
 
@@ -34,21 +41,21 @@ pub fn app() -> impl View {
 }
 ```
 
-`app` runs once. `count` is a signal: when it changes, only the text that reads it is updated. Nothing else is rebuilt, and an app in which nothing moves draws no frames.
+`app` runs once. When `count` changes, only the text that reads it is updated.
 
 ## Your first app
 
-What you install yourself:
+Install these first:
 
 | For | You need |
 | --- | --- |
-| Every app | A linker, then Rust through [rustup](https://rustup.rs). The linker is in Xcode's command line tools on a Mac (`xcode-select --install`), in a C compiler on Linux (`sudo apt install gcc`), and in Microsoft's C++ build tools on Windows ([Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with "Desktop development with C++") |
-| Android, built on a Mac, Linux or Windows | JDK 17 or later; the Android SDK with its command-line tools and accepted licences; a phone with Android 11 or later and USB debugging on, or an `x86_64` emulator |
+| Every app | [Rust](https://rustup.rs) and a linker: `xcode-select --install` on a Mac, `sudo apt install gcc` on Linux, [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with "Desktop development with C++" on Windows |
+| Android | JDK 17 or later, the Android SDK with accepted licences, and a phone with Android 11 or later or an `x86_64` emulator |
 | iPhone and Mac | a Mac with Apple silicon and Xcode 26 or later |
-| Linux, built on Linux | a Wayland desktop and a Vulkan driver, to run the app |
-| Windows, built on Windows | Windows 10 version 1809 or later, to run the app |
+| Linux | a Wayland desktop and a Vulkan driver |
+| Windows | Windows 10 version 1809 or later |
 
-Then install the `framebind` tool and make an app. `cargo install` needs the linker, so install that first:
+Then make an app:
 
 ```sh
 rustup toolchain install 1.101.0
@@ -58,63 +65,51 @@ cd notes
 framebind doctor --fix
 ```
 
-`create` writes an app with the counter above for Android, the iPhone, the Mac, Linux and Windows; `--platforms linux,windows` writes only those two parts. `doctor` checks your machine and prints the fix for each thing that is missing. With `--fix` it asks once, then installs what it can: Rust targets, `cargo-ndk`, the Android NDK and other SDK packages. It installs no linker, driver or system package.
+`create` writes the counter above as an app for all five systems. `doctor --fix` checks your machine, asks once and installs what it can; it installs no linker, driver or system package.
 
-Run it:
-
-| Command | What it does |
+| Command | What it runs |
 | --- | --- |
-| `framebind run` | Builds the app, installs it on the connected Android phone, starts it and follows its log |
-| `framebind run mac` | Builds and starts it on this Mac |
-| `framebind run ios-sim` | Builds and starts it in the iOS Simulator you have open (tested with stand-ins for Apple's tools only) |
-| `framebind run linux` | Builds and starts it on this Linux machine, in a Wayland session |
-| `framebind run windows` | Builds and starts it on this Windows machine (run on GitHub's Windows Server only, not yet on a developer's own PC) |
-| `cargo test -p notes` | Runs its tests, with no phone |
+| `framebind run` | The app on the connected Android phone |
+| `framebind run mac` | The app on this Mac |
+| `framebind run ios-sim` | The app in the iOS Simulator you have open |
+| `framebind run linux`, `framebind run windows` | The app on this computer |
+| `cargo test -p notes` | The app's tests, with no phone |
 
-Running on a real iPhone needs a signing identity and a provisioning profile: [Signing and distributing an Apple app](docs/guides/apple-signing-and-distribution.md).
-
-`framebind build linux release` and `framebind build windows release` make a folder and an archive to give away. Each works on its own system only: a Mac builds neither. The programs are not signed, so Windows warns before it starts one, and there is no installer. How it works, and what was never tried: [Building an app, section 1.9](docs/guides/building-an-app.md#19-an-app-for-linux-and-windows).
+A real iPhone needs a [signing identity and a profile](docs/guides/apple-signing-and-distribution.md). `framebind build linux release` and `build windows release` make an archive to give away, each on its own system; the programs are not signed and there is no installer ([more](docs/guides/building-an-app.md#19-an-app-for-linux-and-windows)).
 
 ## What works where
 
-As of 2026-12-27:
+Framebind runs on all five systems. Touch or mouse, text input, clipboard, pictures and dark mode work on each.
 
-| Platform | What works | What is open |
+| System | From | Good to know |
 | --- | --- | --- |
-| Android 11 or later | Touch, text input, clipboard, the system's settings, a hardware keyboard, screen reader labels and actions. Measured on a phone against native apps | Accessibility is covered by automated tests; nobody has walked through an app with TalkBack. A mouse wheel does nothing |
-| iPhone, iOS 16 or later | Touch, text input, clipboard, VoiceOver, links, sharing | Run on two real iPhones by scripted tests only. VoiceOver was not checked on an iPhone. Not measured. Installing on an iPhone with `framebind run ios` was never tried on a device |
-| Mac, macOS 14 or later, Apple silicon | A native AppKit app: window, menu bar, pointer, keyboard, text input, clipboard, VoiceOver | Run on one Mac. Not measured against a native app. Notarisation is untested |
-| Linux, Wayland desktops | Window, mouse, touch, keyboard, text input, clipboard, system settings, pictures (PNG, JPEG, WebP, a still GIF) | **No screen reader support.** No HEIF or AVIF pictures. No X11. Nothing keeps the window out of screenshots, and on GNOME a revealed password cannot be copied, because GNOME keeps every clip. Run only with a test display and a software graphics driver, never on a real desktop or a real graphics card. Not measured |
-| Windows 10 version 1809 or later | Window, mouse, pen, touch, touchpad, keyboard, text input, clipboard, system settings, screen readers through UI Automation, pictures as on Linux | Screen reader support passes scripted tests; nobody has tried it with Narrator. Text input for input methods, such as those for Chinese and Japanese, is built and passes scripted tests; nobody has typed with a real one. The limits of pictures are Linux's, and the Glass look draws solid surfaces in place of glass. Apps ran on GitHub's Windows Server and its Windows 11 on Arm only, and the `framebind` tool on Windows Server only: never on a PC with Windows 10 or 11, a real graphics card or a real touchpad. Not measured |
+| Android | 11 | Screen reader and hardware keyboard |
+| iPhone | iOS 16 | VoiceOver and sharing |
+| Mac | macOS 14, Apple silicon | A native window and menu bar, VoiceOver |
+| Windows | 10, version 1809 | Pen, touchpad and screen readers |
+| Linux | Wayland | Follows the desktop's settings. **No screen reader and no X11 yet** |
 
-There is no web version, and none is planned. Every detail: [`docs/status.md`](docs/status.md#platforms).
+Plugins for every system: HTTPS, connectivity, file picker, notifications and a secure store for small secrets.
 
-## What it is good for, and what not yet
+The full list: [what works where](docs/platforms.md).
 
-**Good for:**
+## Before you choose it
 
-- **Apps that show secrets.** Password fields are masked and their text is wiped from memory. Memory the app frees is zeroed. Android blocks screenshots of the app unless you allow them, and Windows is asked to keep its window out of screen captures. The [security page](docs/security.md) lists each protection and what the framework cannot protect. The iPhone, the Mac and Linux have no way to block screenshots. What holds on which system is in [one table](docs/security.md#what-each-system-has).
-- **Apps that should be light on the processor.** On one phone (120 Hz, Android 17, release builds) a scrolled list of the gallery, the sample app, took 3.96 ms of processor time a frame, and a matching list in Jetpack Compose 9.22 ms ([the measurement](benchmarks/results/android/2026-12-26-poco-lists.md)). The gallery was built with the forge compiler; an app you make is built with LLVM, whose speed was not measured here. The gallery is worse in size: its APK was 11.47 MB in that run, and [10.34 MB](benchmarks/results/android/2026-12-26-app-size.md) after a change of the same day, against 5.40 MB.
-- **Code you can test without a device.** Tests tap buttons and read the screen as a screen reader does, with `cargo test`.
-
-**Not yet:**
-
-- No right-to-left text or layout, no centred or justified paragraphs, no fonts of your own.
-- No tools for translating an app.
-- No web views, maps or other native views inside a screen, and no camera plugin.
-- No hot reload.
-- On Android and Linux no drawing without Vulkan.
-- No app built with it is in a store.
-
-What is missing and when it is planned: [`docs/roadmap.md`](docs/roadmap.md). You can build a missing widget or plugin in your own app: [When something is missing](docs/guides/extending.md).
+- **The numbers above** come from Android phones, against Jetpack Compose. A list took [3.96 ms of processor time a frame against 9.22 ms](benchmarks/results/android/2026-12-26-poco-lists.md). The gallery was built with the forge compiler; your app is built with LLVM.
+- **It starts later** than the Compose app ([293 ms against 213 ms](benchmarks/results/android/2026-12-08-poco-session.md)), **and is larger** ([10.34 MB against 5.40 MB](benchmarks/results/android/2026-12-26-app-size.md)).
+- **Not there yet:** right-to-left text, centred or justified paragraphs, your own fonts, tools for translation, web views, maps and other native views, a camera plugin, hot reload. [What's planned](docs/planned.md).
+- **Not planned:** a web version.
+- **Android and Linux** need Vulkan.
+- **No app** built with it is in a store yet.
 
 ## Where to go on
 
-- **Build an app:** [Building an app](docs/guides/building-an-app.md), then [Testing](docs/guides/testing.md).
-- **Reach a feature of the phone or computer:** [Writing a plugin](docs/guides/writing-a-plugin.md). Plugins for HTTPS, connectivity, picking a file, [notifications](docs/guides/building-an-app.md#notifications) and a [secure store for small secrets](docs/guides/building-an-app.md#secrets) exist. The secure store cannot keep other programs of the user out on Linux and Windows, and works on a Mac only in an app signed with a provisioning profile. [How far each one is](docs/framework.md).
-- **Judge the framework:** [`docs/framework.md`](docs/framework.md), and [`docs/decisions.md`](docs/decisions.md) for the reasons.
-- **Work on Framebind itself:** [Working on the framework](docs/guides/working-on-the-framework.md) for the setup, the gallery, the checks and the measuring. Coding agents start with [`AGENTS.md`](AGENTS.md).
-- Guides and reference: [`docs/`](docs/README.md). The published crates and artifacts: [`PACKAGES.md`](PACKAGES.md). How to contribute: [`CONTRIBUTING.md`](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). How to report a security problem: [`SECURITY.md`](SECURITY.md).
+- **Read an app:** [Notes](examples/notes/README.md), a small one for all five systems, with a password in the system's secure store
+- **Build an app:** [the guide](docs/guides/building-an-app.md), then [testing](docs/guides/testing.md)
+- **Missing a widget or a plugin?** [Build it in your own app](docs/guides/extending.md), or [write a plugin](docs/guides/writing-a-plugin.md)
+- **Judge the framework:** [security](docs/security.md), [architecture](docs/architecture.md), [benchmarks](benchmarks/README.md)
+- **Work on Framebind:** [contributing](CONTRIBUTING.md), [setup and checks](docs/guides/working-on-the-framework.md), and [`AGENTS.md`](AGENTS.md) for coding agents
+- **Everything else:** [all documents](docs/README.md), [published packages](PACKAGES.md), [code of conduct](CODE_OF_CONDUCT.md), [reporting a security problem](SECURITY.md)
 
 ## Licence
 

@@ -34,7 +34,13 @@ impl Drop for Insertion {
 
 impl App {
     fn edit_filter(&self, id: ElementId) -> Option<Rc<EditFilter>> {
-        self.tree.borrow().elements.get(id)?.edit_filter.clone()
+        self.tree
+            .borrow()
+            .elements
+            .get(id)?
+            .rare
+            .edit_filter
+            .clone()
     }
 
     /// Commits `text` into `input`, or sets its composition with `compose`, through `id`'s filter.

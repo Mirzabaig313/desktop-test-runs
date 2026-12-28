@@ -263,7 +263,7 @@ fn a_hidden_canvas_paint_allocates_nothing() {
         app.settle();
         app.app_mut().take_picture_uploads();
     }
-    app.app_mut().set_secrets_hidden(true);
+    app.app_mut().set_screen_captured(true);
     for n in 0..12 {
         app.app_mut().repaint_all();
         let (drawn, ops) = heap::count(|| app.frame());

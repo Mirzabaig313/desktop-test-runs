@@ -4,12 +4,13 @@
 use std::mem::size_of;
 
 use super::super::Renderer;
+use super::super::render_core::FIRST_RING_BYTES;
 use super::{
     CLEAR, assert_within_metal_bound, atlas_uploads, bias_colours, draw_image, has_edge_tie,
     has_non_finite, metal_or_skip, quad, quad_off_surface, surface, whole_pixel_quad,
 };
 use crate::backend::WARN_RING_OVERFLOW;
-use crate::backend::Warning;
+use crate::backend::{Warning, wiped_by};
 use crate::color::Rgba;
 use crate::frame::{FRAMES_IN_FLIGHT, RING_BYTES};
 use crate::geometry::Rect;
@@ -93,6 +94,35 @@ fn an_empty_scene_draws_the_clear() {
         let expected = render(&scene, clear, surface(16), &ReferenceAtlases::new()).image;
         assert!(image.pixels == expected.pixels, "the clear bytes");
     }
+}
+
+/// A page with more on it than a slot's first buffer holds.
+#[test]
+fn a_frame_that_needs_more_room_grows_its_buffer() {
+    const SIDE: u32 = 64;
+    let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(SIDE))) else {
+        return;
+    };
+    let mut scene = Scene::default();
+    for i in 0..FIRST_RING_BYTES / size_of::<QuadInstance>() as u64 + 1 {
+        scene.push_quad(quad((i % 60) as f32, 0.0, 4.0, 16.0, RED));
+    }
+    // The last instance would be the first one dropped.
+    scene.push_quad(quad(8.0, 32.0, 48.0, 24.0, GREEN));
+    let read_back = u64::from(4 * SIDE * SIDE);
+    // One frame for each slot, and one that finds the larger buffer.
+    for replaced in [FIRST_RING_BYTES, FIRST_RING_BYTES, 0] {
+        let mut image = None;
+        let wiped = wiped_by(|| {
+            image = Some(draw_image(&mut renderer, &scene, Vec::new(), BLACK));
+        });
+        assert_eq!(wiped as u64, replaced + read_back, "the old buffer");
+        let expected = render(&scene, BLACK, surface(SIDE), &ReferenceAtlases::new()).image;
+        let texel = (4 * (44 * SIDE + 32)) as usize;
+        let of = |image: &Image| image.pixels[texel..texel + 4].to_vec();
+        assert_eq!(of(&image.expect("drawn")), of(&expected), "the last quad");
+    }
+    assert!(renderer.take_warnings().is_empty(), "nothing was dropped");
 }
 
 #[test]

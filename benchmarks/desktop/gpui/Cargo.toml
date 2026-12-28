@@ -1,0 +1,24 @@
+[package]
+name = "dashboard"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+unicode-segmentation = "=1.14.0"
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "test-support"] }
+gpui_platform_apple = "=0.3.0"
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+
+# `lto` and `codegen-units` are those of GPUI's own workspace.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[workspace]

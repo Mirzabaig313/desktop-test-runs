@@ -121,7 +121,7 @@ check_inline_test_modules() {
     while read -r line name; do
       [ -n "$line" ] || continue
       if is_known_inline "$file:$name"; then continue; fi
-      echo "error: $file:$line: an inline test module \`$name\`; a test module is a file of its own (AGENTS.md rule 18)." >&2
+      echo "error: $file:$line: an inline test module \`$name\`; a test module is a file of its own." >&2
       failed=1
     done <<<"$hits"
   done < <(list_files | grep '\.rs$')

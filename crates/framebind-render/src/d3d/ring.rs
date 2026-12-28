@@ -15,9 +15,11 @@ use super::device::Gpu;
 use super::gpu_wait::{end_query, event_query, wait_for_query};
 use super::{call_error, made};
 use crate::backend::{RenderError, wipe};
-use crate::draw_plan::GlassForm;
+use crate::draw_plan::{GlassForm, PackRequest, Packing, pack_frame};
 use crate::frame::{FRAMES_IN_FLIGHT, RING_BYTES};
-use crate::pack::{Packed, Ring, pack_instances};
+use crate::geometry::Size;
+use crate::pack::opaque::Run;
+use crate::pack::{Packed, Ring};
 use crate::scene::Scene;
 
 const RING_BUFFER_BYTES: u32 = RING_BYTES as u32;
@@ -114,19 +116,32 @@ impl InstanceRing {
         half.in_use = true;
     }
 
-    /// Packs `scene` into `half`, with glass surfaces as their fallback quads. Call it only once
-    /// [`InstanceRing::wait`] said the half is free.
+    /// The layout of the ring's arrays.
+    pub(crate) fn layout(&self) -> &Ring {
+        &self.layout
+    }
+
+    /// Packs `scene` into `half` as `packing` says, with glass surfaces as their fallback quads. A
+    /// split frame writes its runs into `runs`. Call it only once [`InstanceRing::wait`] said the
+    /// half is free.
     pub(crate) fn pack(
         &self,
         gpu: &Gpu,
         half: usize,
-        scene: &Scene,
+        (scene, surface): (&Scene, Size),
+        packing: Packing,
+        runs: &mut Vec<Run>,
     ) -> Result<Packed, RenderError> {
         let mut mapped = self.map(gpu)?;
-        let frame = u32::try_from(half).unwrap_or(0);
-        let packed = pack_instances(&self.layout, frame, scene, GlassForm::Fallback, |o, b| {
-            mapped.write(o, b);
-        });
+        let request = PackRequest {
+            ring: &self.layout,
+            frame: u32::try_from(half).unwrap_or(0),
+            scene,
+            glass: GlassForm::Fallback,
+            packing,
+            surface,
+        };
+        let packed = pack_frame(request, None, |o, b| mapped.write(o, b), runs);
         self.unmap(gpu);
         Ok(packed)
     }

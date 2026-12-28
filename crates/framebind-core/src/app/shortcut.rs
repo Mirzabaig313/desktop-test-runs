@@ -31,7 +31,13 @@ impl App {
         let ran = catch_unwind(AssertUnwindSafe(|| {
             self.call_at(
                 target,
-                &|el| el.shortcuts.get_mut(index).map(|s| &mut s.handler),
+                &|el| {
+                    el.rare
+                        .made()?
+                        .shortcuts
+                        .get_mut(index)
+                        .map(|s| &mut s.handler)
+                },
                 |h| h(),
             )
         }));
@@ -48,6 +54,7 @@ impl App {
         tree.shortcut_targets.iter().rev().find_map(|&id| {
             let element = tree.elements.get(id)?;
             let index = element
+                .rare
                 .shortcuts
                 .iter()
                 .position(|s| s.key == key && s.mods == mods)?;

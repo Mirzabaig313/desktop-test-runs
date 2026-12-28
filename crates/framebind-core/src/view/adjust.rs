@@ -24,6 +24,6 @@ impl BuildCx<'_> {
     /// A later call replaces the handler.
     pub fn on_adjust(&mut self, e: ElementId, f: impl FnMut(Adjust) + 'static) {
         let handler: AdjustHandler = Box::new(owned(f));
-        self.set_handler(e, handler, |el| &mut el.on_adjust);
+        self.set_handler(e, handler, |el| &mut el.rare.on_adjust);
     }
 }

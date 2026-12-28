@@ -107,7 +107,7 @@ Debug builds enable `VK_LAYER_KHRONOS_validation` when the layer is available. A
    adb shell settings put global gpu_debug_layers VK_LAYER_KHRONOS_validation
    ```
 
-4. Start the app and watch the log. A clean run has no `VALIDATION` errors while it animates, rotates, and goes home and back. The two log tags have not been checked on a device.
+4. Start the app and watch the log. A clean run has no `VALIDATION` errors while it animates, rotates, and goes home and back.
 
    ```sh
    adb logcat -c && adb logcat -s VALIDATION vulkan Framebind

@@ -65,7 +65,9 @@ mod animation;
 mod announce;
 mod app;
 mod autofill;
+mod blocks;
 mod canvas;
+mod capture_hiding;
 mod cursor;
 mod density;
 mod editable;
@@ -116,6 +118,7 @@ pub use canvas::{
     MAX_PAINTER_IMAGES, MAX_PAINTER_TEXT_CHARS, MAX_PAINTER_TEXTS, MAX_POLYLINE_POINTS, PaintRect,
     Painter,
 };
+pub use capture_hiding::CaptureHiding;
 pub use cursor::Cursor;
 pub use density::Density;
 pub use editable::{EditColors, EditGeometry, Editable};

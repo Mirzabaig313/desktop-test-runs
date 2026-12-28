@@ -220,7 +220,7 @@ async fn read_all(settings: &Proxy<'_>, properties: &Proxy<'_>, client: &Client)
 }
 
 /// Decodes `a{sa{sv}}` and passes the [`PORTAL_KEYS`] on in their order.
-fn read_all_reply(reply: &Message, client: &Client) {
+pub(super) fn read_all_reply(reply: &Message, client: &Client) {
     let body = reply.body();
     let Ok(namespaces) = body.deserialize::<HashMap<&str, HashMap<&str, Variant<'_>>>>() else {
         return;
@@ -233,7 +233,7 @@ fn read_all_reply(reply: &Message, client: &Client) {
 }
 
 /// Decodes `v`. Another type is refused.
-fn read_reply(reply: &Message, namespace: &str, key: &str, client: &Client) {
+pub(super) fn read_reply(reply: &Message, namespace: &str, key: &str, client: &Client) {
     let body = reply.body();
     let value = body
         .deserialize::<Variant<'_>>()
@@ -242,7 +242,7 @@ fn read_reply(reply: &Message, namespace: &str, key: &str, client: &Client) {
 }
 
 /// Decodes `(ssv)`.
-fn setting_changed(message: &Message, client: &Client) {
+pub(super) fn setting_changed(message: &Message, client: &Client) {
     client.guarded(|| {
         let body = message.body();
         let Ok((namespace, key, value)) = body.deserialize::<(&str, &str, Variant<'_>)>() else {
@@ -253,7 +253,7 @@ fn setting_changed(message: &Message, client: &Client) {
 }
 
 /// Decodes `(sa{sv}as)` and passes the power-saver property on.
-fn power_profile_changed(message: &Message, client: &Client) {
+pub(super) fn power_profile_changed(message: &Message, client: &Client) {
     client.guarded(|| {
         let body = message.body();
         let Ok((interface, changed, _)) =

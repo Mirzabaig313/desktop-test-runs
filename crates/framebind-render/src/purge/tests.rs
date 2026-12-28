@@ -40,6 +40,8 @@ struct FakeOps {
     /// The number of `calls` and of `picture_steps`.
     atlas_steps: Vec<(usize, usize)>,
     atlases_fail: bool,
+    /// The atlases are cleared without the GPU.
+    always_clears_atlases: bool,
 }
 
 impl FakeOps {
@@ -59,6 +61,7 @@ impl FakeOps {
             lab_steps: Vec::new(),
             atlas_steps: Vec::new(),
             atlases_fail: false,
+            always_clears_atlases: false,
         }
     }
 
@@ -137,6 +140,10 @@ impl PurgeOps for FakeOps {
         } else {
             Ok(())
         }
+    }
+
+    fn always_clears_atlases(&self) -> bool {
+        self.always_clears_atlases
     }
 
     unsafe fn clear_lab_images(&mut self) {
@@ -360,6 +367,48 @@ fn a_purge_that_presents_clears_no_atlas_apart() {
     };
     run(&mut ops, purge).expect("no step fails");
     assert!(ops.atlas_steps.is_empty(), "the present carried the clear");
+}
+
+#[test]
+fn a_clear_without_the_gpu_runs_in_every_purge() {
+    let hide: [fn(&mut FakeOps); 3] = [
+        |ops| ops.images = 0,
+        |ops| ops.last_scene = false,
+        |ops| ops.presents.push_back(Ok(false)),
+    ];
+    for hide in hide {
+        let mut ops = FakeOps::new();
+        ops.always_clears_atlases = true;
+        hide(&mut ops);
+        let purge = Purge {
+            uploads: clear_upload(),
+            presents: 1,
+            ..Purge::default()
+        };
+        run(&mut ops, purge).expect("no step fails");
+        assert_eq!(ops.pending.len(), 2, "no frame carried the clear");
+        let before_the_scenes = ops.calls.len() - 1;
+        assert_eq!(ops.atlas_steps, [(before_the_scenes, 0)]);
+        assert_eq!(
+            ops.calls[before_the_scenes - 2..],
+            [WaitIdle, WipeMemory, WipeScenes(false)]
+        );
+    }
+}
+
+#[test]
+fn a_busy_device_keeps_its_atlases() {
+    for off_screen in [false, true] {
+        let mut ops = FakeOps::new();
+        (ops.always_clears_atlases, ops.idle_fails) = (true, true);
+        let purge = Purge {
+            uploads: clear_upload(),
+            off_screen,
+            ..Purge::default()
+        };
+        assert!(run(&mut ops, purge).is_err());
+        assert!(ops.atlas_steps.is_empty(), "a frame may still read them");
+    }
 }
 
 /// The next step would reuse the command buffer that the failed clear may still run on.

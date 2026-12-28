@@ -3,7 +3,7 @@
 `framebind-test` is the test harness for apps, widgets and plugins built on Framebind. A test
 builds a `TestApp`, which owns one `App`, a fake clock and a Latin fixture font. The test draws
 frames, settles with a bound, taps, drags and long-presses in dp, finds accessibility nodes by label
-and role, clicks them as a screen reader does, and checks rule 11 of `AGENTS.md` (`assert_steady`,
+and role, clicks them as a screen reader does, and checks rule 8 of `AGENTS.md` (`assert_steady`,
 `assert_at_rest`). An optional counting allocator gives exact heap counts. How to write tests with it
 is in [`guides/testing.md`](../guides/testing.md); this page lists the whole surface.
 
@@ -31,7 +31,7 @@ Terms used on this page:
 - [Time and frames](#time-and-frames)
 - [Pointer input](#pointer-input)
 - [Finders and the accessibility tree](#finders-and-the-accessibility-tree)
-- [The scene, state and rule 11](#the-scene-state-and-rule-11)
+- [The scene, state and rest](#the-scene-state-and-rest)
 - [Plugins](#plugins)
 - [Plugin checks: `plugin`, `wire_vectors`](#plugin-checks)
 - [Pictures: `images`](#pictures)
@@ -166,7 +166,7 @@ empty rectangle for a node with no size (an announcement).
   clickable). `accessibility_action` returns the app's answer: false when it refuses, for the negative
   tests of a rejected action.
 
-## The scene, state and rule 11
+## The scene, state and rest
 
 | Method | Does | Fails |
 | --- | --- | --- |
@@ -321,7 +321,7 @@ driver fails no test.
 ## Pictures
 
 The fake image ports, so a test shows pictures with no platform. The ports are
-`framebind_core::image`'s ([core reference, section 18](framebind-core.md#18-pictures-the-image-ports-and-the-image-cache)).
+`framebind_core::image`'s ([`framebind-core`](https://docs.rs/framebind-core/0.1.0/framebind_core/)).
 
 ```rust
 pub mod images {
@@ -387,7 +387,7 @@ pub mod heap {
 
 An opt-in global allocator that wraps the system's and counts the allocations, zeroed allocations,
 reallocations and frees of the calling thread while `count` runs. Counting per thread keeps parallel
-tests apart with no lock, and the UI thread is the thread rule 11 is about; work on other threads is
+tests apart with no lock, and the UI thread is the thread that rule is about; work on other threads is
 not counted.
 
 ```rust

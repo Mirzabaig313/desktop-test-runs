@@ -7,8 +7,13 @@
 //! [`TextServicesPort`].
 //!
 //! **Secure entry.** For a secret field ([`InputKind::holds_secret`]) the window's focus moves to a
-//! second document manager, whose context has no text store, and no key is offered to a text
-//! service. If one calls the store anyway, it finds an empty text it cannot change.
+//! second document manager, whose context has no text store and is marked as closed to the
+//! keyboard, and no key is offered to a text service. If one calls the store anyway, it finds an
+//! empty text it cannot change.
+//!
+//! Input methods of the older kind (IMM32) get keys through the window's input context, with TSF or
+//! without it. The window has none while a secret field has the keyboard's focus
+//! ([`WindowCalls::attach_input_method`]). The keyboard layout stays, with its dead keys.
 //!
 //! A field that gets the focus gets a new context, so a text service cannot reach it through the
 //! context of the field before.
@@ -16,6 +21,8 @@
 use framebind_core::{InputConfig, InputKind};
 
 use crate::tsf_map::lock::Notices;
+#[cfg(doc)]
+use crate::window::state::WindowCalls;
 
 pub(crate) mod keys;
 pub(crate) mod methods;

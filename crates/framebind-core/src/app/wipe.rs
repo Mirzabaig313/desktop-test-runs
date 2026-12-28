@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
-use super::App;
+use super::{App, both};
 use crate::Scene;
 use crate::element::wipe;
 use crate::reactive::extension;
@@ -137,12 +137,22 @@ impl App {
         self.run_then_wipe(|app| app.flush_then_finish(ran))
     }
 
-    /// Runs `run`, then the wipe if asked, and only then raises `run`'s panic: a lock whose handler
-    /// panics still wipes.
+    /// Runs `run`, then follows the app's choice for a capture, then wipes if asked, and only then
+    /// raises the first panic: a lock whose handler panics still wipes, and a stricter choice still
+    /// hides.
     pub(super) fn run_then_wipe<R>(&mut self, run: impl FnOnce(&mut App) -> R) -> R {
         let ran = catch_unwind(AssertUnwindSafe(|| run(self)));
+        let followed = self.follow_then_wipe();
+        let (value, ()) = both(ran, followed).unwrap_or_else(|panic| resume_unwind(panic));
+        value
+    }
+
+    // Not generic, so that it is compiled once and not for every call into the app.
+    #[inline(never)]
+    fn follow_then_wipe(&mut self) -> std::thread::Result<()> {
+        let followed = catch_unwind(AssertUnwindSafe(|| self.follow_capture_choice()));
         self.wipe_if_asked();
-        ran.unwrap_or_else(|panic| resume_unwind(panic))
+        followed
     }
 
     /// Whether a [`wipe_sensitive`] request waits. A frame is wanted for it.

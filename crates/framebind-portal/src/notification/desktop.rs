@@ -3,6 +3,7 @@
 use super::MAX_NOTIFY_CALL_MS;
 use super::names::{program_name, stacks_posts};
 use super::slots::{ConnectionLife, REMOVAL_HOLD_MS};
+use crate::clock::Clock;
 use crate::connection::Bus;
 
 /// The desktop that a half's notifications are posted on, or a test's stand-in for it.
@@ -21,6 +22,8 @@ pub struct Desktop {
     pub test_id: Option<&'static str>,
     /// How long the connection lives.
     pub connection_life: ConnectionLife,
+    /// What the limits, the age of a post and the second removal go by.
+    pub clock: Clock,
 }
 
 impl Desktop {
@@ -41,6 +44,7 @@ impl Desktop {
             hold_ms: REMOVAL_HOLD_MS,
             test_id: None,
             connection_life: ConnectionLife::WhileShown,
+            clock: Clock::default(),
         }
     }
 }

@@ -78,8 +78,11 @@ run_count items-differ.md
 check count-differs-status "$status" 1
 check count-differs-says "$(if [[ $out == *'row `Total`'*'is 1,002 in the doc and 1003 in docs/public-api/framebind-core.txt'* ]]; then echo yes; else echo "no: $out"; fi)" yes
 run_count ''
-check count-no-page-status "$status" 1
-check count-no-page-says "$(if [[ $out == *'row `Total`'*'no single row'* ]]; then echo yes; else echo "no: $out"; fi)" yes
+check count-no-page-status "$status" 0
+check count-no-page-summary "$out" "check-doc-facts: 12 rows, 15 constants agree"
+run_count agree.md
+check count-no-row-status "$status" 1
+check count-no-row-says "$(if [[ $out == *'row `Total`'*'no single row'* ]]; then echo yes; else echo "no: $out"; fi)" yes
 
 run_doc "$fixtures/differs.md"
 check differs-status "$status" 1

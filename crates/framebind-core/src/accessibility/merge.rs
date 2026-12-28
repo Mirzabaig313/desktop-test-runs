@@ -125,10 +125,10 @@ pub(super) fn keeps_node(element: &Element) -> bool {
 fn stands_alone(element: &Element) -> bool {
     element.text.as_ref().is_some_and(|t| t.holds_secret())
         || runs_on_click(element)
-        || element.text_input.is_some()
-        || element.on_adjust.is_some()
-        || element.on_scroll_page.is_some()
-        || !element.a11y_actions.is_empty()
+        || element.rare.text_input.is_some()
+        || element.rare.on_adjust.is_some()
+        || element.rare.on_scroll_page.is_some()
+        || !element.rare.a11y_actions.is_empty()
         || element
             .semantics
             .as_ref()

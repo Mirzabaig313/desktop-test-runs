@@ -12,29 +12,29 @@ use framebind_render::color::Rgba;
 use framebind_text::hash::{FxHashMap, FxHashSet};
 use framebind_text::{EditBuffer, TextStyle};
 
-use crate::activation::EnabledValue;
 use crate::autofill::AutofillSlot;
+use crate::blocks::Blocks;
 use crate::canvas::Canvas;
 use crate::cursor::Cursor;
 use crate::editable::{EditDecor, EditGeometry, EditMarks};
 use crate::icon::IconContent;
 use crate::view::ImageContent;
 
-use crate::gesture::{Axis, PanEvent};
+use crate::gesture::PanEvent;
 use crate::input::BackEvent;
 use crate::reactive::{Memo, Scope, Signal};
 use crate::scroll_input::AxisScroll;
-use crate::semantics::{A11yAction, Adjust, ScrollStep, Semantics};
+use crate::semantics::{Adjust, ScrollStep, Semantics};
 use crate::style::{
     GlassStyle, PlainVisual, Transform, Visual, clamped_edges, clamped_transform, length, offset,
     opacity,
 };
-use crate::text_input::{
-    EditFilter, EnterAction, Key, KeyEvent, MenuAction, Modifiers, TextInputSlot,
-};
+use crate::text_input::{EnterAction, Key, KeyEvent, MenuAction, Modifiers};
 
+mod rare;
 mod text_content;
 
+pub(crate) use rare::RareBox;
 pub(crate) use text_content::{TextAdjust, TextContent, wipe};
 #[cfg(test)]
 pub(crate) use text_content::{wipe_counter_gone, wipes};
@@ -104,13 +104,6 @@ pub(crate) struct MenuKeys {
     pub handler: Option<KeyHandler>,
 }
 
-/// Key handlers that few elements have, boxed together to keep the others small.
-#[derive(Default)]
-pub(crate) struct RareKeys {
-    pub menu: Option<MenuKeys>,
-    pub arrow: Option<ArrowHandler>,
-}
-
 /// One shortcut of an element. The handler is `None` while a call has it out.
 pub(crate) struct ShortcutSlot {
     pub key: Key,
@@ -131,29 +124,18 @@ pub(crate) struct Element {
     pub style: LayoutStyle,
     /// Its [`Visual`] without the glass ([`Visual::split`]).
     pub visual: PlainVisual,
-    /// [`Visual::glass`], boxed because few elements have one.
-    pub glass: Option<Box<GlassStyle>>,
     pub text: Option<TextContent>,
-    pub canvas: Option<Canvas>,
-    pub icon: Option<IconContent>,
-    /// Boxed because few elements are images.
+    // Boxed, because most elements have none of the next five.
+    /// [`Visual::glass`].
+    pub glass: Option<Box<GlassStyle>>,
+    pub canvas: Option<Box<Canvas>>,
+    pub icon: Option<Box<IconContent>>,
     pub image: Option<Box<ImageContent>>,
-    pub on_tap: Option<TapHandler>,
-    pub on_tap_at: Option<PointHandler>,
-    pub on_double_tap_at: Option<PointHandler>,
-    pub on_press: Option<PressHandler>,
-    pub on_long_press: Option<LongPressHandler>,
-    pub on_long_press_at: Option<PointHandler>,
-    /// Gets the moves after the element's long press won.
-    pub on_long_press_drag: Option<PanHandler>,
-    pub on_pan: Option<PanHandler>,
-    /// The axis `on_pan` follows.
-    pub pan_axis: Axis,
+    /// `None` gives the defaults ([`Tree::semantics_of`]).
+    pub semantics: Option<Box<Semantics>>,
+    pub rare: RareBox,
     /// A scroll container. Presses below it show late.
     pub scrollable: bool,
-    /// Called when a touch goes down on the element or below it, and when one it swallowed ends.
-    pub on_down: Option<DownHandler>,
-    pub on_hover_change: Option<HoverHandler>,
     pub cursor: Option<Cursor>,
     /// The paint transform of the element's children, clamped and finite.
     pub transform: Transform,
@@ -166,11 +148,6 @@ pub(crate) struct Element {
     pub on_top: bool,
     /// Painted on top from the window's corner.
     pub covers_window: bool,
-    pub on_back: Option<BackHandler>,
-    pub back_enabled: Option<Signal<bool>>,
-    /// The element's layout frame, made on first request.
-    pub frame_signal: Option<Signal<LayoutFrame>>,
-    pub text_input: Option<TextInputSlot>,
     /// Whether the element is or once was a secret's, so that no glass may show it or its
     /// descendants ([`Tree::mark_secret_box`]).
     pub secret_box: bool,
@@ -180,48 +157,16 @@ pub(crate) struct Element {
     /// Its text input masks its secret while secrets are hidden, so it is drawn then
     /// ([`BuildCx::mark_self_masking`](crate::BuildCx::mark_self_masking)).
     pub masks_itself: bool,
-    pub on_ime_action: Option<ActionHandler>,
-    pub on_menu: Option<MenuHandler>,
-    /// Shared, so it runs with no tree borrow held.
-    pub edit_filter: Option<Rc<EditFilter>>,
-    /// Scrolls to show the focused element.
-    pub on_reveal: Option<RevealHandler>,
-    pub reveal_below: Option<RevealBelow>,
-    /// `None` gives the defaults ([`Tree::semantics_of`]).
-    pub semantics: Option<Semantics>,
+    /// Whether its members are one Tab stop.
+    pub focus_group: bool,
+    /// Whether it is one accessibility node, named by its descendants.
+    pub merge_semantics: bool,
     // The scopes the current bindings run in. A later binding of the same kind disposes the old
     // one.
     pub semantics_binding: Option<Scope>,
     pub layout_binding: Option<Scope>,
     pub visual_binding: Option<Scope>,
-    pub transform_binding: Option<Scope>,
-    pub pass_through_binding: Option<Scope>,
-    pub hit_outset_binding: Option<Scope>,
-    pub editable_binding: Option<Scope>,
-    /// What an accessibility click does.
-    pub on_activate: Option<ActivateHandler>,
-    pub on_scroll_page: Option<ScrollPageHandler>,
-    pub on_scroll_input: Option<ScrollInputHandler>,
-    /// The axis `on_scroll_input` follows.
-    pub scroll_input_axis: Axis,
-    pub on_secondary_click_at: Option<PointHandler>,
-    pub on_context_key: Option<ActivateHandler>,
-    pub on_key: Option<KeyHandler>,
-    pub rare_keys: Option<Box<RareKeys>>,
-    pub on_adjust: Option<AdjustHandler>,
-    /// Whether its members are one Tab stop.
-    pub focus_group: bool,
-    /// Whether it is one accessibility node, named by its descendants.
-    pub merge_semantics: bool,
-    /// At most one for each key with its modifiers.
-    pub shortcuts: Vec<ShortcutSlot>,
-    /// `(offset, max)` along the scroll axis, in dp.
-    pub scroll_position: Option<(f32, f32)>,
-    pub scroll_position_binding: Option<Scope>,
     pub children_binding: Option<Scope>,
-    pub a11y_actions: Vec<A11yAction>,
-    /// `None` runs the activation handlers always.
-    pub enabled: Option<EnabledValue>,
     /// Scratch stamp for [`Tree::set_children`].
     mark: u32,
 }
@@ -235,7 +180,7 @@ struct Slot {
 static NEXT_TREE: AtomicU32 = AtomicU32::new(1);
 
 pub(crate) struct Elements {
-    slots: Vec<Slot>,
+    slots: Blocks<Slot>,
     free: Vec<u32>,
     by_node: FxHashMap<NodeId, ElementId>,
     /// This arena's id, stamped on every handle it hands out.
@@ -245,7 +190,7 @@ pub(crate) struct Elements {
 impl Default for Elements {
     fn default() -> Self {
         Elements {
-            slots: Vec::new(),
+            slots: Blocks::default(),
             free: Vec::new(),
             by_node: FxHashMap::default(),
             tree: NEXT_TREE.fetch_add(1, Ordering::Relaxed),
@@ -284,7 +229,7 @@ impl Elements {
     fn insert(&mut self, element: Element) -> ElementId {
         let node = element.node;
         let id = if let Some(index) = self.free.pop() {
-            let slot = &mut self.slots[index as usize];
+            let slot = (self.slots.get_mut(index as usize)).expect("a freed slot stays");
             slot.element = Some(element);
             ElementId {
                 index,
@@ -462,61 +407,24 @@ impl Tree {
             canvas: None,
             icon: None,
             image: None,
-            on_tap: None,
-            on_tap_at: None,
-            on_double_tap_at: None,
-            on_press: None,
-            on_long_press: None,
-            on_long_press_at: None,
-            on_long_press_drag: None,
-            on_pan: None,
-            pan_axis: Axis::Both,
+            semantics: None,
+            rare: RareBox::default(),
             scrollable: false,
-            on_down: None,
-            on_hover_change: None,
             cursor: None,
             transform: Transform::IDENTITY,
             pass_through: false,
             hit_outset: Edges::ZERO,
             on_top: false,
             covers_window: false,
-            on_back: None,
-            back_enabled: None,
-            frame_signal: None,
-            text_input: None,
             secret_box: false,
             marked_secret: false,
             masks_itself: false,
-            on_ime_action: None,
-            on_menu: None,
-            edit_filter: None,
-            on_reveal: None,
-            reveal_below: None,
-            semantics: None,
+            focus_group: false,
+            merge_semantics: false,
             semantics_binding: None,
             layout_binding: None,
             visual_binding: None,
-            transform_binding: None,
-            pass_through_binding: None,
-            hit_outset_binding: None,
-            editable_binding: None,
-            on_activate: None,
-            on_scroll_page: None,
-            on_scroll_input: None,
-            scroll_input_axis: Axis::Both,
-            on_secondary_click_at: None,
-            on_context_key: None,
-            on_key: None,
-            rare_keys: None,
-            on_adjust: None,
-            focus_group: false,
-            merge_semantics: false,
-            shortcuts: Vec::new(),
-            scroll_position: None,
-            scroll_position_binding: None,
             children_binding: None,
-            a11y_actions: Vec::new(),
-            enabled: None,
             mark: 0,
         });
         self.unpainted.insert(id);
@@ -726,7 +634,7 @@ impl Tree {
         framed.retain(|&id| {
             match elements
                 .get(id)
-                .and_then(|e| e.frame_signal.map(|s| (s, e.node)))
+                .and_then(|e| e.rare.frame_signal.map(|s| (s, e.node)))
             {
                 Some((s, node)) => {
                     out.push((s, layout.frame(node)));
@@ -744,7 +652,7 @@ impl Tree {
         let Some(e) = self.elements.get_mut(id) else {
             return;
         };
-        if let Some(icon) = e.icon {
+        if let Some(icon) = &e.icon {
             let p = style.padding;
             if style.width == Dimension::Auto {
                 style.width = Dimension::Dp(length(icon.size + length(p.start) + length(p.end)));
@@ -828,7 +736,7 @@ impl Tree {
         let Some(e) = self.elements.get_mut(id) else {
             return Some(canvas);
         };
-        e.canvas = Some(canvas);
+        e.canvas = Some(Box::new(canvas));
         self.paint_dirty = true;
         None
     }
@@ -839,11 +747,11 @@ impl Tree {
         let Some(e) = self.elements.get_mut(id) else {
             return;
         };
-        e.icon = Some(IconContent {
+        e.icon = Some(Box::new(IconContent {
             data: icon,
             size: length(size),
             color: Rgba(0, 0, 0, 0),
-        });
+        }));
         self.paint_dirty = true;
     }
 
@@ -897,22 +805,30 @@ impl Tree {
     pub fn register_back_target(&mut self, e: ElementId) {
         let elements = &self.elements;
         self.back_targets
-            .retain(|&t| t != e && elements.get(t).is_some_and(|el| el.on_back.is_some()));
+            .retain(|&t| t != e && elements.get(t).is_some_and(|el| el.rare.on_back.is_some()));
         self.back_targets.push(e);
     }
 
     /// Makes `e` the latest shortcut target and forgets every id that has no shortcut any more.
     pub fn register_shortcut_target(&mut self, e: ElementId) {
         let elements = &self.elements;
-        self.shortcut_targets
-            .retain(|&t| t != e && elements.get(t).is_some_and(|el| !el.shortcuts.is_empty()));
+        self.shortcut_targets.retain(|&t| {
+            t != e
+                && elements
+                    .get(t)
+                    .is_some_and(|el| !el.rare.shortcuts.is_empty())
+        });
         self.shortcut_targets.push(e);
     }
 
     /// The live element whose back handler was registered last.
     pub fn back_target(&mut self) -> Option<ElementId> {
         while let Some(&id) = self.back_targets.last() {
-            if self.elements.get(id).is_some_and(|e| e.on_back.is_some()) {
+            if self
+                .elements
+                .get(id)
+                .is_some_and(|e| e.rare.on_back.is_some())
+            {
                 return Some(id);
             }
             self.back_targets.pop();
@@ -1021,7 +937,7 @@ impl Tree {
         let first = text.edit.is_none();
         let mut decor = EditDecor::new(geometry);
         decor.secret = secret;
-        text.edit = Some(decor);
+        text.edit = Some(Box::new(decor));
         if !text.style.editable {
             text.style.editable = true;
             text.invalidate();

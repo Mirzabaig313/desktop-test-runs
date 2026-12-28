@@ -1,2 +1,0 @@
-prop=
-apps=dev.framebind.gallery dev.framebind.gallery

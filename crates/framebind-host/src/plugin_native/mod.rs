@@ -1,16 +1,9 @@
-//! The platform end of the plugin channel: a queue of what Rust sends ([`Outgoing`]), which
-//! the host's one pump thread takes with `wait`, and the wire forms both sides agree on.
-//! Besides the messages, the queue owes at most one wake ([`QueueNative::wake`]): a one-byte
-//! message (kind 4) that `wait` returns once nothing else is queued, so the pump returns and
-//! the platform side posts the delivery that runs the values waiting for the UI thread.
+//! The platform end of the plugin channel: the queue of what Rust sends ([`Outgoing`]), which the
+//! host's pump thread takes with `wait`, and the wire forms both sides agree on.
 //!
-//! The queue, its encoding and the reply mapping are plain Rust, tested on the build machine;
-//! a platform host crate wraps them in its own calls.
-//!
-//! Lock discipline: the queue's `Mutex` is held only to push, pop or close, never while the
-//! bridge runs, so [`QueueNative::send`] (called by the bridge from any thread) never waits
-//! on the pump, and [`QueueNative::wait`] never holds anything the UI thread needs while it
-//! blocks.
+//! The queue's lock is held only to push, pop or close, never while the bridge runs, so
+//! [`QueueNative::send`] never waits on the pump and the UI thread never waits on a blocked
+//! [`QueueNative::wait`].
 
 use std::collections::{HashSet, VecDeque};
 use std::fmt;
@@ -26,42 +19,35 @@ pub const REPLY_BAD_MESSAGE: i32 = 2;
 pub const REPLY_PLUGIN_ERROR: i32 = 3;
 pub const REPLY_MISSING: i32 = 4;
 pub const REPLY_HOST_GONE: i32 = 5;
-/// Kotlin refused a reply over the plugin's `maxMessage`, or a call whose payload was over it.
+/// Kotlin refused a reply, or a call's payload, over the plugin's `maxMessage`.
 pub const REPLY_TOO_LARGE: i32 = 6;
-/// Kotlin refused a call because a queue in front of its plugin was full
-/// (`PluginExecutors.kt`: `MAX_QUEUED_CALLS`, `MAX_QUEUED_BYTES`); maps to
-/// [`PluginError::Busy`], as a call this queue refuses does.
+/// Kotlin refused a call as the queue in front of its plugin was full (`PluginExecutors.kt`).
+/// Maps to [`PluginError::Busy`].
 pub const REPLY_BUSY: i32 = 7;
 
-/// The largest payload array JNI copies in. Which channel a reply or event is for, and so its
-/// limit, is not known until the bridge looks, so JNI refuses only what no channel should
-/// take; the bridge then applies the channel's own limit.
+/// The largest payload array JNI copies in. The bridge applies each channel's own limit; this
+/// only refuses what no channel should take.
 pub const MAX_JNI_PAYLOAD: usize = 64 << 20;
 
-/// The most messages the queue holds while the pump has not taken them. A call past it is not
-/// queued but answered [`PluginError::Busy`] (its payload wiped); a cancel, listen or unlisten
-/// is always queued: each is a few bytes, and dropping one would leave the native side out of
-/// step.
+/// A call that finds this many messages waiting for the pump is not queued: it is answered
+/// [`PluginError::Busy`] and its payload wiped. A cancel, listen or unlisten is always queued, as
+/// dropping one would leave the native side out of step.
 ///
-/// Its Kotlin twin is `MAX_QUEUED_CALLS` in `android/host/.../plugin/PluginExecutors.kt`, the
-/// bound of each background plugin's queue and of a main-thread plugin's posted calls, so a
-/// burst this queue accepted fits one plugin's queue. A test in each language reads the other's
-/// source and checks the two are equal.
+/// Equal to `MAX_QUEUED_CALLS` in `android/host/.../plugin/PluginExecutors.kt`, so a burst this
+/// queue accepted fits one plugin's queue. A test on each side checks it.
 pub const MAX_QUEUED: usize = 1024;
 
-/// The most payload bytes the queued calls hold: 16 MiB. A call is admitted while no payload
-/// bytes are queued, whatever its size, or when its payload fits what is left; an empty
-/// payload counts 0 bytes and is bounded by [`MAX_QUEUED`] alone. A call that does not fit is
-/// answered [`PluginError::Busy`], its payload wiped. The bytes leave the budget when the
-/// pump takes the call, after [`close`](QueueNative::close) too, and all at once at
-/// [`discard`](QueueNative::discard).
+/// The most payload bytes the queued calls hold. A call is admitted when no payload bytes are
+/// queued, whatever its size, or when its payload fits what is left; empty payloads are bounded by
+/// [`MAX_QUEUED`] alone. A call that does not fit is answered [`PluginError::Busy`], its payload
+/// wiped. A call's bytes are freed when the pump takes it, after [`close`](QueueNative::close)
+/// too, and all at once on [`discard`](QueueNative::discard).
 ///
-/// Its Kotlin twin, with the same admission rule, is `MAX_QUEUED_BYTES` in
-/// `android/host/.../plugin/PluginExecutors.kt`; a test in each language checks the two are
-/// equal.
+/// Equal to `MAX_QUEUED_BYTES` in `android/host/.../plugin/PluginExecutors.kt`, which has the same
+/// rule. A test on each side checks it.
 pub const MAX_QUEUED_BYTES: usize = 16 << 20;
 
-/// The longest plugin error message kept, in chars; the rest is cut.
+/// The longest plugin error message kept, in chars.
 pub const MAX_ERROR_MESSAGE_CHARS: usize = 256;
 
 /// Wire kinds: the first byte of an encoded [`Outgoing`].
@@ -69,34 +55,32 @@ const KIND_CALL: u8 = 0;
 const KIND_CANCEL: u8 = 1;
 const KIND_LISTEN: u8 = 2;
 const KIND_UNLISTEN: u8 = 3;
-/// The wake: one byte, no body; only `wait` makes it, for a value waiting for the UI thread.
+/// One byte, no body. Only `wait` makes it, for a value waiting for the UI thread.
 const KIND_WAKE: u8 = 4;
 
-/// The queue Kotlin's pump thread waits on. Not Android-only: its tests run on the host.
+/// The queue Kotlin's pump thread waits on.
 ///
-/// It holds the app's bridge, so the bridge outlives the host while a JNI handle to this
-/// queue lives: a late reply then finds no pending call and is dropped (and wiped).
+/// It holds the app's bridge, so the bridge outlives the host while a JNI handle to this queue
+/// lives: a late reply then finds no pending call and is dropped and wiped.
 pub struct QueueNative {
     queue: Mutex<Queue>,
-    /// Wakes the pump: a message was queued, a wake is owed, or the queue closed.
+    /// Signalled when a message is queued, a wake is owed or the queue closes.
     ready: Condvar,
     bridge: PluginBridge,
-    /// Pumps blocked in `wait` on `ready` now, for tests that must send only once the pump
-    /// waits (guideline 67): counted under the queue's lock, so a test that sees it and then
-    /// takes the lock finds the pump inside the condvar's wait.
+    /// Pumps blocked in `wait`, for tests. Counted under the lock, so a test that sees the count
+    /// and then takes the lock finds the pump inside the condvar's wait.
     #[cfg(test)]
     waiting: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Default)]
 struct Queue {
-    /// Oldest first. A sensitive `Call` wipes its payload when it drops.
+    /// Oldest first. A sensitive `Call` wipes its payload on drop.
     messages: VecDeque<Outgoing>,
-    /// The payload bytes of the queued calls, at most [`MAX_QUEUED_BYTES`] (see its rule).
+    /// The payload bytes of the queued calls.
     bytes: usize,
-    /// A wake is owed: `wait` returns it once nothing else is queued. Only returning it clears
-    /// it, since `nativePluginWait`'s retry loop may take a message without returning to
-    /// Kotlin, and a message taken there posts no delivery.
+    /// `wait` returns the wake once nothing else is queued, and only that clears it: a message
+    /// taken in `nativePluginWait`'s retry loop does not return to Kotlin, so it posts no delivery.
     wake: bool,
     closed: bool,
 }
@@ -113,22 +97,21 @@ impl QueueNative {
         })
     }
 
-    /// The queue. Never poisoned in practice (no user code runs under the lock); a poisoned
-    /// lock is taken over rather than spreading the panic.
+    /// No user code runs under the lock, so a poisoned one is taken over.
     fn lock(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Blocks until a message is queued or a wake is owed. Once closed it blocks no more: it
-    /// returns what [`close`](QueueNative::close) kept, then `None`. The bytes are
-    /// `encode(message)`, oldest first, then the one-byte wake `[4]` once nothing else is
-    /// queued (taking a message leaves the wake owed).
+    /// Blocks until a message is queued or a wake is owed, and returns the message's [`encode`]d
+    /// bytes, oldest first, or the one-byte wake `[4]` once no message is left. After
+    /// [`close`](QueueNative::close) it no longer blocks: it returns what `close` kept, then
+    /// `None`.
     ///
-    /// For a sensitive call the bytes hold the payload: they are wiped when the returned value
-    /// drops. The message itself (and its payload) is wiped here.
+    /// A sensitive call's payload is wiped here, and the returned bytes that hold it are wiped when
+    /// they drop.
     pub fn wait(&self) -> Option<Zeroizing<Vec<u8>>> {
         loop {
-            // `None`: the wake, taken under the lock; its one byte is made after letting go.
+            // `None` is the wake; its byte is made after the lock is released.
             let message = {
                 let mut queue = self.lock();
                 loop {
@@ -149,16 +132,14 @@ impl QueueNative {
                 return Some(Zeroizing::new(vec![KIND_WAKE]));
             };
             let bytes = encode(&message);
-            // A sensitive call's payload is wiped as the message drops.
             drop(message);
-            // Empty only for a kind this host does not know: Kotlin would not know it either.
+            // Empty only for a kind this host does not know, which Kotlin would not know either.
             if !bytes.is_empty() {
                 return Some(bytes);
             }
         }
     }
 
-    /// Waits on `ready`, letting go of the queue's lock meanwhile.
     fn block<'a>(&'a self, queue: MutexGuard<'a, Queue>) -> MutexGuard<'a, Queue> {
         #[cfg(test)]
         self.waiting
@@ -179,10 +160,9 @@ impl QueueNative {
         self.waiting.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Owes the pump one wake, for a value waiting for the UI thread; any thread. Wakes asked
-    /// for before the pump takes one make one. Never refused for a full queue (the wake takes
-    /// no room); after [`close`](QueueNative::close) it does nothing. No heap operation:
-    /// it holds the queue's lock only to set a flag.
+    /// Owes the pump one wake, for a value waiting for the UI thread; any thread. Wakes asked for
+    /// before the pump takes one make one. A full queue does not refuse it, and after
+    /// [`close`](QueueNative::close) it does nothing. It does no heap operation.
     pub fn wake(&self) {
         {
             let mut queue = self.lock();
@@ -194,15 +174,14 @@ impl QueueNative {
         self.ready.notify_one();
     }
 
-    /// Closes the queue and wakes `wait`, which hands over each call that waited, in the order
-    /// they came, and then returns `None`: at most as many as the queue holds. The Android bridge
-    /// runs none of them, and zero-fills a sensitive payload. A call whose cancel waited behind it
-    /// goes with it. A cancel of a call the pump took before is kept, and a listen, an unlisten and an
-    /// owed wake are dropped.
+    /// Closes the queue and wakes `wait`, which hands over the waiting calls in order and then
+    /// returns `None`. The Android bridge runs none of them and zero-fills a sensitive payload. A
+    /// call whose cancel waited behind it is dropped with that cancel. A cancel of a call the pump
+    /// already took is kept; listens, unlistens and an owed wake are dropped.
     ///
-    /// Then closes the bridge: its pending calls end with `HostGone`, those that waited too, and a
-    /// reply answers nothing. Later messages are dropped as they come. It waits for no pump.
-    /// Idempotent. [`discard`](QueueNative::discard) drops what no pump took.
+    /// Then closes the bridge: its pending calls, the waiting ones too, end with `HostGone`, and a
+    /// reply answers nothing. Later messages are dropped. It waits for no pump. Idempotent.
+    /// [`discard`](QueueNative::discard) also drops the waiting calls.
     pub fn close(&self) {
         let dropped = {
             let mut queue = self.lock();
@@ -214,9 +193,9 @@ impl QueueNative {
         self.bridge.close();
     }
 
-    /// [`close`](QueueNative::close), and drops what is queued (each sensitive call wiped): for a
-    /// host that ends, whose pump has ended or takes nothing any more. `wait` returns `None` from
-    /// now on. Idempotent.
+    /// For a host that ends, whose pump takes nothing any more: [`close`](QueueNative::close), but
+    /// everything queued is dropped, sensitive calls wiped. `wait` returns `None` from now on.
+    /// Idempotent.
     pub fn discard(&self) {
         let dropped = {
             let mut queue = self.lock();
@@ -229,17 +208,16 @@ impl QueueNative {
         self.bridge.close();
     }
 
-    /// The app's bridge, which replies and events from Kotlin go to (from any thread).
+    /// The app's bridge, which replies and events from Kotlin go to, from any thread.
     pub fn bridge(&self) -> &PluginBridge {
         &self.bridge
     }
 }
 
 impl NativeSide for QueueNative {
-    /// Queues `message` for the pump; after [`close`](QueueNative::close) it is dropped
-    /// (wiped, if a sensitive call) instead. A call that finds [`MAX_QUEUED`] messages waiting,
-    /// or whose payload does not fit [`MAX_QUEUED_BYTES`], is answered
-    /// [`PluginError::Busy`] through the bridge instead, its payload wiped.
+    /// Queues `message` for the pump; after [`close`](QueueNative::close) drops it instead. A call
+    /// past [`MAX_QUEUED`] or [`MAX_QUEUED_BYTES`] is answered [`PluginError::Busy`] through the
+    /// bridge and its payload wiped.
     fn send(&self, mut message: Outgoing) {
         let mut queue = self.lock();
         if queue.closed {
@@ -266,8 +244,8 @@ impl NativeSide for QueueNative {
 }
 
 impl Queue {
-    /// Keeps the calls that were not cancelled, and the cancels of calls that are not here. Returns
-    /// the rest, for the caller to drop once it let go of the lock.
+    /// Keeps the calls not cancelled and the cancels of calls not here. Returns the rest, to drop
+    /// after the lock is released.
     fn keep_unrun_calls(&mut self) -> Vec<Outgoing> {
         let mut calls = HashSet::new();
         let mut cancels = HashSet::new();
@@ -290,23 +268,20 @@ impl Queue {
         dropped
     }
 
-    /// Whether a call with `len` payload bytes may be queued ([`admits`]).
     fn admits(&self, len: usize) -> bool {
         admits(self.messages.len(), self.bytes, len)
     }
 }
 
-/// Whether a queue holding `queued` calls with `queued_bytes` payload bytes may take one more
-/// with `len` bytes: under [`MAX_QUEUED`] calls, and its bytes fit [`MAX_QUEUED_BYTES`] (always
-/// when none are queued, or `len` is 0). The same rule as Kotlin's `QueuedBytes.tryAdmit`;
-/// this queue and each platform half's queue (`plugin_halves`) apply it.
+/// Whether a queue with `queued` entries and `queued_bytes` payload bytes may take a call of
+/// `len` bytes: the rule of [`MAX_QUEUED_BYTES`], the same as Kotlin's `QueuedBytes.tryAdmit`.
+/// The platform halves' queues (`plugin_halves`) use it too.
 pub(crate) fn admits(queued: usize, queued_bytes: usize, len: usize) -> bool {
     queued < MAX_QUEUED
         && (len == 0 || queued_bytes == 0 || queued_bytes.saturating_add(len) <= MAX_QUEUED_BYTES)
 }
 
-/// The payload bytes `message` counts against [`MAX_QUEUED_BYTES`]: a call's payload, 0 for
-/// anything else.
+/// What `message` counts against [`MAX_QUEUED_BYTES`].
 fn payload_len(message: &Outgoing) -> usize {
     match message {
         Outgoing::Call { payload, .. } => payload.len(),
@@ -326,16 +301,15 @@ impl fmt::Debug for QueueNative {
     }
 }
 
-/// Wire form of an `Outgoing`, with core's plugin codec:
-/// u8 kind (0 call, 1 cancel, 2 listen, 3 unlisten), then
-/// call: u64 id, str channel, u32 method, bool sensitive, bytes payload;
-/// cancel: u64 id, str channel;  listen / unlisten: str channel.
-/// Kind 4 is the wake: one byte, no body; only `wait` makes it, for a value waiting for the
-/// UI thread, never this function.
+/// The wire form of `message`, in core's plugin codec. A `u8` kind, then:
 ///
-/// A sensitive call is built in a sensitive [`Writer`], so no copy left behind as the buffer
-/// grows holds its payload; the bytes returned are wiped when they drop. A kind this host does
-/// not know (`Outgoing` may grow) encodes as nothing.
+/// - 0, call: `u64` id, `str` channel, `u32` method, `bool` sensitive, `bytes` payload
+/// - 1, cancel: `u64` id, `str` channel
+/// - 2, listen, and 3, unlisten: `str` channel
+///
+/// Kind 4, the wake, is made only by `wait`. A sensitive call is built in a sensitive [`Writer`],
+/// so buffer growth leaves no copy of the payload, and the returned bytes are wiped on drop. A
+/// kind this host does not know (`Outgoing` may grow) encodes as empty.
 pub fn encode(message: &Outgoing) -> Zeroizing<Vec<u8>> {
     Zeroizing::new(match message {
         Outgoing::Call {
@@ -386,10 +360,11 @@ pub fn call_id(encoded: &[u8]) -> Option<u64> {
     r.u64().ok()
 }
 
-/// Any other status is `BadMessage`. `message` is cut to 256 chars.
+/// The result of a reply from Kotlin. `status` is a `REPLY_*` code, and any other is
+/// `BadMessage`. `code` and `message` are a plugin error's, the message cut to
+/// [`MAX_ERROR_MESSAGE_CHARS`] chars.
 ///
-/// A payload that comes with a failure is wiped: it is not passed on, and the channel may be
-/// sensitive.
+/// A payload that comes with a failure is wiped, as the channel may be sensitive.
 pub fn reply_result(
     status: i32,
     code: i32,
@@ -417,8 +392,7 @@ pub fn reply_result(
     Err(error)
 }
 
-/// `message` cut to [`MAX_ERROR_MESSAGE_CHARS`] chars: a Kotlin half's message here, and a
-/// Rust platform half's in `plugin_halves`.
+/// `message` cut to [`MAX_ERROR_MESSAGE_CHARS`] chars.
 pub(crate) fn cut(mut message: String) -> String {
     if let Some((at, _)) = message.char_indices().nth(MAX_ERROR_MESSAGE_CHARS) {
         message.truncate(at);

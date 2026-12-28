@@ -16,12 +16,17 @@ libfuzzer-sys = "=0.4.13"
 framebind-android = { path = "../crates/framebind-android" }
 framebind-core = { path = "../crates/framebind-core" }
 framebind-image-decoder = { path = "../crates/framebind-image-decoder" }
+framebind-linux = { path = "../crates/framebind-linux" }
+framebind-plugin-connectivity-desktop = { path = "../plugins/connectivity/desktop" }
 framebind-plugin-https = { path = "../plugins/https/rust" }
 framebind-plugin-file-picker = { path = "../plugins/file-picker/rust" }
+framebind-plugin-file-picker-desktop = { path = "../plugins/file-picker/desktop" }
 framebind-plugin-live-update = { path = "../plugins/live-update/rust" }
 framebind-plugin-notifications = { path = "../plugins/notifications/rust" }
+framebind-plugin-notifications-desktop = { path = "../plugins/notifications/desktop" }
 framebind-plugin-secure-store = { path = "../plugins/secure-store/rust" }
 framebind-plugin-secure-store-desktop = { path = "../plugins/secure-store/desktop" }
+framebind-portal = { path = "../crates/framebind-portal" }
 framebind-settings = { path = "../crates/framebind-settings" }
 framebind-text = { path = "../crates/framebind-text" }
 
@@ -189,6 +194,55 @@ bench = false
 [[bin]]
 name = "secure_store_blob"
 path = "fuzz_targets/secure_store_blob.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "portal_answer"
+path = "fuzz_targets/portal_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "network_status"
+path = "fuzz_targets/network_status.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "file_dialog_response"
+path = "fuzz_targets/file_dialog_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keyring_answer"
+path = "fuzz_targets/keyring_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "app_call"
+path = "fuzz_targets/app_call.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "toast_launch"
+path = "fuzz_targets/toast_launch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "host_bus_message"
+path = "fuzz_targets/host_bus_message.rs"
 test = false
 doc = false
 bench = false

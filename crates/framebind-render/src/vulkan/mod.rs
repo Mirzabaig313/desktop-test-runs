@@ -78,7 +78,10 @@ use crate::report::FrameReport;
 use crate::scene::{Batch, Scene};
 use crate::shaders::PictureForm;
 use crate::staging::Staging;
-use crate::warnings::{WARN_STAGE_NEEDS, WarningLog};
+use crate::warnings::{
+    WARN_CLAMPED_UNAVAILABLE, WARN_DEPTH_UNAVAILABLE, WARN_OPAQUE_UNAVAILABLE, WARN_STAGE_NEEDS,
+    WarningLog,
+};
 
 pub use self::surface::{PlatformSurface, RegionOrigin};
 pub use crate::backend::{
@@ -88,14 +91,6 @@ pub use crate::backend::{
 
 /// The device could not make the position pipelines. The backend draws with the interpolated ones.
 const WARN_POSITION_UNAVAILABLE: &str = "PositionPipelinesFailed";
-/// The device could not make the clamped pipelines, or the position pipelines had failed. The
-/// backend draws with the set it had.
-const WARN_CLAMPED_UNAVAILABLE: &str = "ClampedPipelinesFailed";
-/// The device could not make the flat pipeline, so the opaque path stays off.
-const WARN_OPAQUE_UNAVAILABLE: &str = "OpaquePipelineFailed";
-/// The device could not give its depth mode, so the opaque path keeps paint order with runs. Also
-/// reported when the lab asked for depth on a device without it.
-const WARN_DEPTH_UNAVAILABLE: &str = "DepthModeFailed";
 /// A present went without a fence, because the pool was empty or could not be made. The swapchain
 /// is then replaced after a device wait.
 const WARN_PRESENT_FENCES_EMPTY: &str = "PresentFencesEmpty";

@@ -38,7 +38,13 @@ use files::{GifFrame, Scans, WebPKind};
 use heap::{live, peak_of};
 
 fn decode(encoded: &[u8], ask: DecodeAsk) -> Result<DecodedImage, ImageError> {
-    RustDecoder::new().decode(encoded, ask, &CancelToken::new())
+    // The memory is what is measured, so the clock stands still.
+    static START: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
+    let limits = Limits {
+        clock: || *START,
+        ..Limits::SHIPPED
+    };
+    RustDecoder::with_limits(limits).decode(encoded, ask, &CancelToken::new())
 }
 
 const WHOLE: DecodeAsk = DecodeAsk::new(4_096, 4_096);

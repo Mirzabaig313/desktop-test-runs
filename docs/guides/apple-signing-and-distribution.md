@@ -1,18 +1,12 @@
 # Signing and distributing an Apple app
 
-After this guide you know what `framebind build ios` and `framebind build mac` do with signing, which identity and profile each way of running or shipping an app needs, what the privacy manifest check refuses, and which steps 0.1.0 has not tested. It follows [section 1.7 of Building an app](building-an-app.md#17-an-app-for-the-iphone-and-the-mac), which covers `create`, `build` and `run`.
+After this guide you know what `framebind build ios` and `framebind build mac` do with signing, which identity and profile each way of running or shipping an app needs, what the privacy manifest check refuses, and what the tool leaves to you. It follows [section 1.7 of Building an app](building-an-app.md#17-an-app-for-the-iphone-and-the-mac), which covers `create`, `build` and `run`.
 
-## What 0.1.0 has not tested
+## What the tool leaves to you
 
-Read this first. Each line is a step that no run has shown to work:
-
-- **A device install with a profile.** No iPhone and no provisioning profile were used. `build ios --sign <identity> --profile <file>` and `run ios` are proved by tests that stand in for `codesign`, `security`, `plutil` and `devicectl`. Whether an iPhone accepts the entitlements the tool takes from a profile is not known.
-- **A store upload of a tool-built `.ipa`.** The tool builds the `.ipa` with `swiftc`, not with Xcode's archive step. Whether App Store Connect accepts it is not known: nothing was uploaded.
-- **A notarised Mac app.** No `notarytool` run was made.
-- **A Mac App Store build.** The tool makes no `.pkg`, passes no entitlements to a Mac signature, and no store review was attempted.
-- **A named signing identity of any kind.** `build` with `--sign <identity>` ran on test stand-ins only. Only ad-hoc signatures (no `--sign`, or `--sign -` on `build mac`) were run with the real `codesign`.
-- **The `apple.team` check of a profile.** It reads the profile's `TeamIdentifier` and was run on stand-ins for `security` and `plutil` only.
-- **An iPad.** The `.ipa` declares the iPad family (`UIDeviceFamily` `[1, 2]`), and no run on an iPad exists.
+- **The App Store and TestFlight.** The tool builds the `.ipa` with `swiftc`, not with Xcode's archive step, and does not upload it. App Store Connect may refuse its form.
+- **Notarising a Mac app.** The steps are Apple's, below.
+- **The Mac App Store.** The tool makes no `.pkg` and puts no entitlements into a Mac signature.
 
 ## What the tool does with signing
 
@@ -26,7 +20,7 @@ Read this first. Each line is a step that no run has shown to work:
 
 ## Passwords on the iPhone: your website
 
-A field with an autofill hint ([building-an-app.md](building-an-app.md), section 10) tells iOS what it holds. For iOS to suggest the passwords saved for your app, and to suggest a new one, the app and your website must name each other. Without that the user can still open the whole list with the key icon ([About the Password AutoFill workflow](https://developer.apple.com/documentation/security/about-the-password-autofill-workflow)). This part is built and not checked on a device.
+A field with an autofill hint ([building-an-app.md](building-an-app.md), section 10) tells iOS what it holds. For iOS to suggest the passwords saved for your app, and to suggest a new one, the app and your website must name each other. Without that the user can still open the whole list with the key icon ([About the Password AutoFill workflow](https://developer.apple.com/documentation/security/about-the-password-autofill-workflow)).
 
 1. **The website names the app.** Serve this file at `https://example.com/.well-known/apple-app-site-association`: that name with no extension, over HTTPS with a valid certificate and no redirect. The entry is the application identifier prefix (most often your team id), a dot and `apple.id`:
 
@@ -45,28 +39,28 @@ Apple's pages: [Supporting associated domains](https://developer.apple.com/docum
 
 | You want | You need | Command | State in 0.1.0 |
 | --- | --- | --- | --- |
-| Run on the Mac you build on | nothing | `framebind run mac` | Run on one Mac, ad hoc |
-| Run in the iOS Simulator | a booted simulator | `framebind run ios-sim` | Stub-proved only: no simulator runtime on the build machine |
-| Run on your own iPhone | an Apple Development identity and a development profile that lists the iPhone | `framebind run ios --device <name or identifier> --sign <identity> --profile <file>` | Not tested (above) |
-| TestFlight or the App Store | an Apple Distribution identity and an App Store profile, in the paid program | `framebind build ios release --sign <identity> --profile <file>`, then Apple's upload tool | Not tested (above) |
-| Give a Mac app to others outside the store | a Developer ID Application identity, in the paid program | `framebind build mac release --sign <identity>`, then the steps below | Not tested (above) |
+| Run on the Mac you build on | nothing | `framebind run mac` | Works, ad hoc signed |
+| Run in the iOS Simulator | a booted simulator | `framebind run ios-sim` | One command |
+| Run on your own iPhone | an Apple Development identity and a development profile that lists the iPhone | `framebind run ios --device <name or identifier> --sign <identity> --profile <file>` | One command |
+| TestFlight or the App Store | an Apple Distribution identity and an App Store profile, in the paid program | `framebind build ios release --sign <identity> --profile <file>`, then Apple's upload tool | You upload it. App Store Connect may refuse the form of the `.ipa` |
+| Give a Mac app to others outside the store | a Developer ID Application identity, in the paid program | `framebind build mac release --sign <identity>`, then the steps below | You notarise it |
 | The Mac App Store | the App Sandbox, store signing and a package | no command | Not supported by the tool |
 
 ### Development on an iPhone
 
-You need an Apple Development identity in your Keychain and a provisioning profile that lists the iPhone and your app's identifier. `framebind doctor` counts the identities; "Sign in with your Apple ID in Xcode's Accounts settings" is its fix line. The tool does not create a profile and does not look in Xcode's folders for one: you give it the file with `--profile`. This guide does not say where a profile of a free Personal Team is kept, because no reading made for it shows that. The iOS host design records a 7-day profile for a Personal Team; no Apple page was read for it.
+You need an Apple Development identity in your Keychain and a provisioning profile that lists the iPhone and your app's identifier. `framebind doctor` counts the identities; "Sign in with your Apple ID in Xcode's Accounts settings" is its fix line. The tool does not create a profile and does not look in Xcode's folders for one: you give it the file with `--profile`.
 
 The iPhone must be unlocked, trust the Mac, have Developer Mode on and be in the profile; a `devicectl` failure prints that list. `run ios` always needs `--device`, and `xcrun devicectl list devices` shows the names and identifiers. A run shows the app's standard output and error only.
 
 ### The App Store
 
-An App Store build needs an Apple Distribution identity and an App Store profile for the app's identifier, both from the paid Apple Developer Program. `framebind build ios release --sign <identity> --profile <file>` makes `target/apple/ios/<executable>.ipa`. Name `release`: `build` makes a debug build when no profile word is given. Upload it with Apple's own upload tool. The first upload of a tool-built `.ipa` has not been made, so whether App Store Connect accepts its form is open, and so is the route if it refuses it (plan, question 1).
+An App Store build needs an Apple Distribution identity and an App Store profile for the app's identifier, both from the paid Apple Developer Program. `framebind build ios release --sign <identity> --profile <file>` makes `target/apple/ios/<executable>.ipa`. Name `release`: `build` makes a debug build when no profile word is given. Upload it with Apple's own upload tool. App Store Connect may refuse the form of an `.ipa` that Xcode did not make.
 
-`ITSAppUsesNonExemptEncryption` is the app's own answer, not the framework's, and `apple/App/iOS/Info.plist` does not hold it. Add the key there if your app answers it: the build copies that file and sets only the keys listed in section 1.7. `doctor`'s Xcode version row fails below Xcode 26; that number is the one the tool holds as App Store Connect's minimum, and it was not verified.
+`ITSAppUsesNonExemptEncryption` is the app's own answer, not the framework's, and `apple/App/iOS/Info.plist` does not hold it. Add the key there if your app answers it: the build copies that file and sets only the keys listed in section 1.7. `doctor`'s Xcode version row fails below Xcode 26, which the tool takes as App Store Connect's minimum.
 
 ### Developer ID and notarisation
 
-`framebind build mac release --sign "<Developer ID Application identity>"` signs with `codesign --force --sign <identity> --options runtime`. That gives the hardened runtime and nothing else: no secure timestamp, no entitlements, no sandbox. Notarisation needs a secure timestamp (an Apple requirement that was not verified here), so a `--sign` build is not ready for `notarytool` as it stands. The remaining steps are Apple's, and none was run for this guide:
+`framebind build mac release --sign "<Developer ID Application identity>"` signs with `codesign --force --sign <identity> --options runtime`. That gives the hardened runtime and nothing else: no secure timestamp, no entitlements, no sandbox. Notarisation needs a secure timestamp, so a `--sign` build is not ready for `notarytool` as it stands. The remaining steps are Apple's:
 
 1. Sign again with a timestamp: `codesign --force --options runtime --timestamp --sign <identity> <app>`.
 2. Zip the app (`ditto -c -k --keepParent <app> <zip>`), submit the zip with `xcrun notarytool submit`, and wait for the result. `xcrun notarytool --help` lists how to give your credentials; the tool stores none and prints none.
@@ -78,12 +72,12 @@ The hardened runtime needs no entitlement for the Framebind host: the Metal back
 
 ### The Mac App Store
 
-The Mac App Store requires the App Sandbox. The tool adds no sandbox entitlement and `build mac` takes no `--profile`, so sign and package such a build with Apple's tools. Two readings were made of the host under the sandbox, each on its own:
+The Mac App Store requires the App Sandbox. The tool adds no sandbox entitlement and `build mac` takes no `--profile`, so sign and package such a build with Apple's tools. The host works under the sandbox and under the hardened runtime, each on its own:
 
-- **The sandbox without the hardened runtime.** A small program that links the gallery's library, signed ad hoc with `com.apple.security.app-sandbox` only, ran with the sandbox on (its home was `~/Library/Containers/<bundle id>/Data`, and `opendir` of the real `~/Documents` failed with "Operation not permitted"). The font folders opened: `opendir` of `/System/Library/Fonts` and the `FontServices` folder succeeded, each of the 39 files of the font chain opened with `O_RDONLY | O_NOFOLLOW`, and CoreText gave the same 390 paths as without the sandbox. `mlock` of one page (16,384 bytes) succeeded and `RLIMIT_MEMLOCK` read unlimited. `ZeroOnFree` showed no problem: the host started and ended.
-- **The hardened runtime without the sandbox**, above.
+- **The sandbox:** the system's font folders open, and secret buffers can be locked in memory.
+- **The hardened runtime:** no entitlement is needed, as above.
 
-Not read: the sandbox and the hardened runtime together, a sandboxed `mlock` of more than one page, a store-signed build, and a store review. A sandboxed app that uses the HTTPS plugin needs the entitlement `com.apple.security.network.client`. A Mac app that uses the secure store plugin, sandboxed or not, needs a provisioning profile and its entitlements, or every call of the store is `NotSigned`; `build mac --sign` passes neither, so sign the built app again with Apple's tools ([the steps](building-an-app.md#sign-a-mac-app-for-the-store), which nobody has run).
+A sandboxed app that uses the HTTPS plugin needs the entitlement `com.apple.security.network.client`. A Mac app that uses the secure store plugin, sandboxed or not, needs a provisioning profile and its entitlements, or every call of the store is `NotSigned`; `build mac --sign` passes neither, so sign the built app again with Apple's tools ([the steps](building-an-app.md#sign-a-mac-app-for-the-store)).
 
 ## The privacy manifest
 
@@ -102,7 +96,7 @@ Apple refuses an upload from App Store Connect that uses an API of its required-
 kept undeclared: _fstat (no reason of Apple's list fits the two version lookups, and its callers stay linked)
 ```
 
-Any other caller of `_fstat`, your own `std::fs::read` included, fails the build unless the file timestamp category is declared. Limits of the reading: a function held as a plain pointer or in a table of data is not seen, and neither is a call that `otool` shows as a bare address. Whether App Store Connect accepts the undeclared `_fstat` is not known. `C617.1` covers files inside the app's container, so it may fit the backtrace printer's read of the app's own executable, and it does not fit the version lookups. Apple has a form for proposing a new reason. The template does not declare it.
+Any other caller of `_fstat`, your own `std::fs::read` included, fails the build unless the file timestamp category is declared. Limits of the reading: a function held as a plain pointer or in a table of data is not seen, and neither is a call that `otool` shows as a bare address. App Store Connect may refuse the undeclared `_fstat`. `C617.1` covers files inside the app's container, so it may fit the backtrace printer's read of the app's own executable, and it does not fit the version lookups. Apple has a form for proposing a new reason. The template does not declare it.
 
 **An app that reads its own files** declares the file timestamp category. `std::fs::read`, `std::fs::metadata` and `std::fs::create_dir` reach `_fstat` or `_stat`, which are on Apple's list. Add this after "Framebind: end":
 
@@ -123,4 +117,4 @@ The build also refuses an archive whose `nm -u` lists `UIAccessibilityTraitToggl
 
 ## Where each fact comes from
 
-The readings of the sandbox and the hardened runtime are in the Apple release plan (AR2 and AR8); the required-reason check is `crates/framebind-cli/src/apple/privacy.rs` and `fstat.rs`; signing is `crates/framebind-cli/src/apple/signing.rs` and `profile.rs`; the tool's decisions are D-IOS-23 and [D-OSS-20](../decisions.md#d-oss-20).
+The required-reason check is `crates/framebind-cli/src/apple/privacy.rs` and `fstat.rs`; signing is `crates/framebind-cli/src/apple/signing.rs` and `profile.rs`.

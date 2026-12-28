@@ -3,7 +3,8 @@ import Foundation
 import QuartzCore
 
 /// Draws frames while the app wants them: a display link runs until a frame wants no other, and
-/// then one timer waits for the app's next deadline. At rest nothing wakes the process.
+/// then one timer waits for the app's next deadline, unless the link's next tick is the frame for
+/// it. At rest nothing wakes the process.
 ///
 /// Call `stop()` before the session ends. A driver released without it leaves a display link that
 /// fires into nothing.
@@ -66,17 +67,25 @@ final class FrameDriver {
 
     fileprivate func tick(_ link: CADisplayLink) {
         guard let now = HostView.nanoseconds(ofSeconds: link.timestamp) else { return }
-        drawFrame(at: now)
+        drawFrame(at: now, nextTick: HostView.nanoseconds(ofSeconds: link.targetTimestamp))
     }
 
-    private func drawFrame(at nanoseconds: Int64) {
+    /// `nextTick` is when a running link fires next, nil outside its tick.
+    private func drawFrame(at nanoseconds: Int64, nextTick: Int64? = nil) {
         // `drawNow` and the link's clock can differ a little, and time never goes back.
         lastFrameNanoseconds = max(lastFrameNanoseconds, nanoseconds)
         let wanted = session.frame(nowNanoseconds: lastFrameNanoseconds)
         let followUp = onFrame?() ?? false
         // Only a frame's own answer pauses the link.
         link?.isPaused = true
-        scheduleFrame(wanted || followUp)
+        scheduleFrame(wanted || followUp || isDue(by: nextTick))
+    }
+
+    /// Whether the app's next deadline comes no later than the link's next tick. The timer can fire
+    /// 2 ms late, after that tick, and the app would get its frame one refresh later.
+    private func isDue(by nextTick: Int64?) -> Bool {
+        guard let nextTick, let deadline = session.nextDeadlineNanoseconds else { return false }
+        return deadline <= nextTick
     }
 
     private func armTimer() {

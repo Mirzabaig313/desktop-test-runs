@@ -1,8 +1,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use super::super::Kind;
 use super::super::inherited::{provide_here, provide_to};
+use super::super::{Kind, Slot};
 use crate::reactive::CallScopes;
 use crate::tests::inherited::{Level, level};
 use crate::{
@@ -432,4 +432,11 @@ fn a_drop_may_dispose_a_scope() {
 #[cfg(target_pointer_width = "64")]
 fn a_node_kind_is_48_bytes() {
     assert_eq!(size_of::<Kind>(), 48);
+}
+
+/// Every signal, memo, effect and run of an effect is a node.
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn a_node_with_its_slot_is_168_bytes() {
+    assert_eq!(size_of::<Slot>(), 168);
 }

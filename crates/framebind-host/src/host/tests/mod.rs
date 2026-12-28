@@ -20,6 +20,7 @@ use std::cell::Cell;
 use std::sync::Mutex;
 
 mod back;
+mod capture_choice;
 mod desktop_input;
 mod display;
 mod first_draws;

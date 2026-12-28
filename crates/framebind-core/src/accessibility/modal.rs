@@ -83,7 +83,7 @@ pub(crate) fn reachable_inputs(tree: &Tree, order: &mut PaintOrder, out: &mut Ve
         if marked_modal(element) {
             modal = Some(id);
         }
-        if element.text_input.is_some() {
+        if element.rare.text_input.is_some() {
             out.push(id);
         }
     });

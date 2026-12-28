@@ -6,7 +6,9 @@
 //!   which every feature level from 10_0 runs. `build.rs` embeds the bytecode.
 //! - A texture is cleared before its last reference goes. Direct3D frees a resource only once the
 //!   GPU work queued before its release is done, so the clear reaches the memory.
-//! - Every glass surface is drawn as its fallback quad, and the Vulkan backend's other stages do
+//! - Stage 1 (the clamped set) and stage 2 (the opaque path) draw as on Vulkan: a split frame
+//!   with depth in a D16 buffer, which every feature level has, or in runs when the lab turns depth
+//!   off. Every glass surface is drawn as its fallback quad, and the Vulkan backend's lab stages do
 //!   not exist here. A config that asks for one gets a `RendererStageNeeds` warning.
 
 pub(crate) mod flow;
@@ -18,6 +20,8 @@ pub(crate) mod shaders;
 mod atlas;
 #[cfg(target_os = "windows")]
 mod backend;
+#[cfg(target_os = "windows")]
+mod depth;
 #[cfg(target_os = "windows")]
 mod device;
 #[cfg(target_os = "windows")]
@@ -44,8 +48,12 @@ mod tests;
 #[cfg(target_os = "windows")]
 pub use self::backend::{D3dBackend, D3dDevice};
 
+use self::shaders::ShaderGroup;
 use crate::backend::RenderError;
-use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
+use crate::pack::opaque::opaque_path_choice;
+use crate::pipelines::PipelineSet;
+use crate::renderer_config::{OpaquePathPlan, RendererConfig, RendererStage, StageChoice};
+use crate::warnings::{WARN_CLAMPED_UNAVAILABLE, WARN_OPAQUE_UNAVAILABLE};
 
 /// The longest wait for the swap chain and for the GPU. The twin of `vulkan::WAIT_TIMEOUT_NS` and
 /// Metal's `WAIT_TIMEOUT_MS`.
@@ -74,17 +82,86 @@ pub(crate) fn made<T>(object: Option<T>) -> Result<T, RenderError> {
     object.ok_or_else(|| device_error(windows::Win32::Foundation::E_NOTIMPL.0))
 }
 
-/// Whether `config` turns the position-coordinates shaders off, the only ones this backend has, or
-/// turns another stage on. A stage at its default asks for nothing.
-pub(crate) fn asks_for_a_stage_d3d_lacks(config: &RendererConfig) -> bool {
-    let on = |stage| config.stage_choice(stage) == StageChoice::On;
+/// The stages of a config that this backend draws with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct D3dStages {
+    /// Stage 1: the clamped set draws.
+    pub(crate) clamped: bool,
+    /// Stage 2: frames are split and numbered, and the flat shader and pass B are made.
+    pub(crate) opaque: bool,
+    /// A split frame is drawn with depth. Off only by the lab's override, which draws it in runs.
+    pub(crate) depth: bool,
+}
+
+impl D3dStages {
+    /// The set of the colour-only pass.
+    pub(crate) fn set(self) -> PipelineSet {
+        if self.clamped {
+            PipelineSet::Clamped
+        } else {
+            PipelineSet::Position
+        }
+    }
+}
+
+pub(crate) fn stages_of(config: &RendererConfig) -> D3dStages {
+    let opaque = opaque_path_choice(config);
     #[cfg(any(test, feature = "lab"))]
-    let lab_stage = on(RendererStage::PartialRedraw) || on(RendererStage::PictureSrgbTexture);
+    let runs = config.allows_lab_override() && config.depth_choice() == Some(false);
+    #[cfg(not(any(test, feature = "lab")))]
+    let runs = false;
+    D3dStages {
+        clamped: config.clamps_clip(),
+        opaque,
+        depth: opaque && !runs,
+    }
+}
+
+/// The stages that start, given `add`, which makes a group's pipelines and says whether the device
+/// took them. A refused group stays off with its warning, and the opaque path, which draws its
+/// strips with the clamped set, stays off with its own when that set is off.
+pub(crate) fn started_stages(
+    wanted: D3dStages,
+    mut add: impl FnMut(ShaderGroup) -> bool,
+    mut warn: impl FnMut(&'static str),
+) -> D3dStages {
+    let mut start = |group, warning| {
+        let made = add(group);
+        if !made {
+            warn(warning);
+        }
+        made
+    };
+    let clamped = wanted.clamped && start(ShaderGroup::Clamped, WARN_CLAMPED_UNAVAILABLE);
+    let opaque = wanted.opaque
+        && if clamped {
+            start(ShaderGroup::Opaque, WARN_OPAQUE_UNAVAILABLE)
+        } else {
+            warn(WARN_OPAQUE_UNAVAILABLE);
+            false
+        };
+    D3dStages {
+        clamped,
+        opaque,
+        depth: opaque && wanted.depth,
+    }
+}
+
+/// Whether `config` turns the position-coordinates shaders off, which every other stage needs,
+/// turns the opaque path on without the clamped set it needs, or turns on a lab stage. A stage at
+/// its default asks for nothing, but the opaque path, as on Vulkan.
+pub(crate) fn asks_for_a_stage_d3d_lacks(config: &RendererConfig) -> bool {
+    #[cfg(any(test, feature = "lab"))]
+    let lab_stage = [
+        RendererStage::PartialRedraw,
+        RendererStage::PictureSrgbTexture,
+    ]
+    .into_iter()
+    .any(|stage| config.stage_choice(stage) == StageChoice::On);
     #[cfg(not(any(test, feature = "lab")))]
     let lab_stage = false;
     config.stage_choice(RendererStage::PositionCoordinates) == StageChoice::Off
-        || on(RendererStage::ClampedClip)
-        || on(RendererStage::OpaquePath)
+        || config.opaque_path_plan() == OpaquePathPlan::NeedsClampedClip
         || lab_stage
 }
 

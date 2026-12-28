@@ -119,7 +119,6 @@ fn faded_out_glass_draws_nothing() {
 #[test]
 fn element_keeps_its_glass_apart() {
     // Every element pays for what is inline in it, and few have glass.
-    use crate::element::Element;
     use crate::style::PlainVisual;
     let sizes = (size_of::<PlainVisual>(), size_of::<Visual>());
     assert_eq!(sizes.0, 76);
@@ -127,8 +126,6 @@ fn element_keeps_its_glass_apart() {
         sizes.1 > 2 * sizes.0,
         "the glass is the larger part: {sizes:?}"
     );
-    // 1,720 and three pointer-sized fields.
-    assert!(size_of::<Element>() <= 1_744, "{}", size_of::<Element>());
 }
 
 #[test]

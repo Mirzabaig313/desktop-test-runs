@@ -147,7 +147,7 @@ They attach a `FakeBackend` that gives each scene back (`fake.recycles = true`),
 
 ### An area budget: overdraw and area per class
 
-`Scene::cost(surface)` gives what a scene costs the GPU as area per shader class ([cost model](../reference/framebind-render.md#cost-model), with its limits), so a test can pin that a change draws no more than before. It needs `framebind-render` under `[dev-dependencies]` for its `Size`. The result has a count and an area per class, and `overdraw()`. The surface is in physical pixels (`framebind_render::geometry::Size`):
+`Scene::cost(surface)` gives what a scene costs the GPU as area per shader class ([cost model](https://docs.rs/framebind-render/0.1.0/framebind_render/), with its limits), so a test can pin that a change draws no more than before. It needs `framebind-render` under `[dev-dependencies]` for its `Size`. The result has a count and an area per class, and `overdraw()`. The surface is in physical pixels (`framebind_render::geometry::Size`):
 
 ```rust
 let cost = scene.cost(Size { w: 1080, h: 2400 });
@@ -346,6 +346,9 @@ Setup, once: `cargo install cargo-fuzz --version 0.13.2 --locked` and `rustup to
 | `settings_file` | a settings file | `seed-settings-files.sh` |
 | `image_plan`, `image_io` | Android's decode sizes; Apple's ImageIO decoder (a Mac only) | `seed-image-io.sh` |
 | `image_profile`, `image_decode` | the desktop picture decoder | `seed-image-profile.sh`, `seed-image-decode.sh` |
+| `portal_answer`, `network_status`, `file_dialog_response` | answers of the Linux desktop portal | `seed-bus-messages.sh` |
+| `keyring_answer`, `app_call`, `host_bus_message` | a keyring's answers, taps and system signals on Linux's buses | `seed-bus-messages.sh` |
+| `toast_launch` | the launch text of a Windows notification | `seed-bus-messages.sh` |
 
 Each target checks more than "no panic"; its source in `fuzz/fuzz_targets/` says what. The 1 MiB UTF-16 limit of `decode_utf16` and `ime_edit` is past a useful input length, so only unit tests cover it.
 
@@ -364,6 +367,7 @@ Run from `fuzz/`:
 ./seed-image-io.sh          # on a Mac: the image_io target runs ImageIO there only
 ./seed-image-profile.sh
 ./seed-image-decode.sh
+./seed-bus-messages.sh
 mkdir -p corpus/fonts_xml corpus/decode_utf16
 cp ../crates/framebind-android/tests/fixtures/fonts.xml corpus/fonts_xml/
 awk 'BEGIN { print "<familyset>"; for (i = 0; i < 2048; i++) print "<family><font>a.ttf</font></family>"; print "</familyset>" }' > corpus/fonts_xml/many-families    # 2,048 families, the limit
@@ -394,11 +398,15 @@ cargo fuzz run secure_store_blob -- -max_total_time=600 -timeout=30 -max_len=330
 cargo fuzz run settings_file -- -max_total_time=600 -timeout=30 -max_len=70000
 cargo fuzz run image_profile -- -max_total_time=600 -timeout=30
 for format in png jpeg webp gif; do
-  cargo fuzz run image_decode corpus/image_decode/$format -- -max_total_time=600 -timeout=5 -max_len=300000
+  cargo fuzz run image_decode corpus/image_decode/$format -- -max_total_time=600 -timeout=30 -max_len=300000
 done
+for target in portal_answer network_status file_dialog_response keyring_answer app_call host_bus_message; do    # on Linux
+  cargo fuzz run $target -- -max_total_time=600 -timeout=30 -dict=dictionaries/bus_message.dict
+done
+cargo fuzz run toast_launch -- -max_total_time=600 -timeout=30
 ```
 
-`-max_len` is at or above each target's largest seed: libFuzzer cuts a longer seed, which would remove the tail a font target reads. `-timeout=30` turns an input that takes longer into a `timeout-*` finding. `corpus/`, `artifacts/` and `target/` are git-ignored; delete them when you are done.
+`-max_len` is at or above each target's largest seed: libFuzzer cuts a longer seed, which would remove the tail a font target reads. `-timeout=30` turns an input that takes longer into a `timeout-*` finding. `fuzz/dictionaries/` holds the words of each format, for `-dict=`; the first line of a file names its targets. `corpus/`, `artifacts/` and `target/` are git-ignored; delete them when you are done.
 
 Private decoders are reached through `fuzz_entry` modules that exist only under `cfg(fuzzing)`, so no stable check compiles them. After you rename or change a decoder, compile them on stable, in a separate target folder that you delete afterwards: `RUSTFLAGS="--cfg fuzzing" CARGO_TARGET_DIR=<a scratch folder> cargo check -p <crate>`.
 

@@ -125,6 +125,24 @@ fn create_values_reach_the_app() {
     assert_eq!(accent, Some(the_accent()));
 }
 
+/// `Clipboard.copy` in Kotlin refuses a sensitive copy below API 33, so no widget may offer one.
+#[test]
+fn a_shown_secret_can_be_copied_from_android_13_on() {
+    for (level, taken) in [
+        (30, false),
+        (32, false),
+        (33, true),
+        (36, true),
+        (-1, false),
+    ] {
+        let (mut host, seen) = started(HostValues::new());
+        host.set_os_level(level);
+        let env = env_of(&seen);
+        let offered = host.core.app.update(|| env.secret_copies.get_untracked());
+        assert_eq!(offered, taken, "API {level}");
+    }
+}
+
 #[test]
 fn a_short_info_array_gives_no_values() {
     let slots = info();

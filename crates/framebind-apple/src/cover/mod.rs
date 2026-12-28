@@ -11,7 +11,9 @@
 //! - An app that hides all of itself in a capture (`CaptureHiding::App`) has the cover as long as
 //!   the screen is recorded or mirrored.
 //! - A capture that starts while the cover is up keeps it up until the page is on the display with
-//!   its secrets hidden, at most [`MAX_MASKING_NS`] while the renderer draws.
+//!   its secrets hidden, at most [`MAX_MASKING_NS`] while the renderer draws. An app that changes
+//!   its choice during a capture gets the same: one that hides something from now on, and one that
+//!   hides its secrets in place of the whole app.
 //! - When the renderer stops before it drew without the secrets of a capture, the layer keeps the
 //!   old frame. The cover goes up and stays until a new renderer draws or the capture ends.
 //! - A stopped renderer is replaced once for each time the scene is active.
@@ -143,6 +145,8 @@ pub(crate) struct PrivacyCover {
     up: bool,
     /// The screen is captured, whatever the app hides.
     heard: bool,
+    /// The screen is captured and the frames hide something.
+    masks: bool,
     /// The last frame before a capture that hides something, until a later one is committed or the
     /// layer is a fresh one.
     unmasked_until: Option<u64>,
@@ -219,25 +223,31 @@ impl PrivacyCover {
         renderer.secret || self.hidden.is_some_and(|hidden| hidden.lingers(renderer))
     }
 
-    /// The screen is captured or not, and the app hides `hiding` then. `submitted` is the last
-    /// frame handed to the renderer. False when nothing changed.
-    pub(crate) fn capture(
-        &mut self,
-        captured: bool,
-        hiding: CaptureHiding,
-        submitted: u64,
-    ) -> bool {
-        if captured == self.heard {
-            return false;
-        }
+    pub(crate) fn hears_a_capture(&self) -> bool {
+        self.heard
+    }
+
+    /// The screen is captured or not, and the app hides `hiding` then, which it may change at any
+    /// time. `unmasked` is the last frame handed to the renderer with its secrets in it.
+    pub(crate) fn capture(&mut self, captured: bool, hiding: CaptureHiding, unmasked: u64) {
+        let hid = self.masks;
+        let covered = self.captured && self.up;
         self.heard = captured;
         self.captured = captured && hiding == CaptureHiding::App;
-        // In the background the layer goes, and the return brings a fresh one with masked frames
-        // only.
-        let masks = captured && hiding != CaptureHiding::Nothing && !self.away;
-        self.unmasked_until = masks.then_some(submitted);
-        self.masking = (masks && self.up).then(|| Masking::after(submitted));
-        true
+        self.masks = captured && hiding != CaptureHiding::Nothing;
+        if !self.masks {
+            self.unmasked_until = None;
+            self.masking = None;
+        } else if self.away {
+            // The layer goes, and the return brings a fresh one with masked frames only.
+        } else if !hid {
+            self.unmasked_until = Some(unmasked);
+            self.masking = self.up.then(|| Masking::after(unmasked));
+        } else if covered && !self.captured {
+            // From the whole app to its secrets: the page comes out from under the cover.
+            let after = self.unmasked_until.unwrap_or(0);
+            self.masking.get_or_insert(Masking::after(after));
+        }
     }
 
     /// While this is true, a frame that is asked for has to be drawn even when nothing changed.

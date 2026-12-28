@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The app draws with Vulkan 1.1. Google Play does not offer it to phones without that. -->
+    <uses-feature
+        android:name="android.hardware.vulkan.version"
+        android:version="0x401000"
+        android:required="true" />
+
+    <!-- List each permission the app requests in framebind-app.properties too. An app that requests
+         INTERNET also needs android:networkSecurityConfig. -->
+
+    <!-- allowBackup, dataExtractionRules: the app's data is not backed up or moved to a new phone.
+         memtagMode: finds memory errors on phones with Arm memory tagging. Set in build.gradle.kts;
+         a release must name a value, and off is allowed.
+         enableOnBackInvokedCallback: needed for the back gesture's preview.
+         usesCleartextTraffic: only encrypted connections. -->
+    <application
+        android:allowBackup="false"
+        android:memtagMode="${framebindMemtag}"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
+        android:hasCode="true"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.App"
+        android:usesCleartextTraffic="false">
+
+        <!-- configChanges: Framebind handles these itself, so the activity is not recreated. A debug
+             build does not start without the first four.
+             hardwareAccelerated: must be false, since Framebind draws the window itself.
+             windowSoftInputMode: the keyboard is closed at the start, and the page gets its height
+             when it opens. -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|density|fontWeightAdjustment|keyboard|keyboardHidden|navigation"
+            android:exported="true"
+            android:hardwareAccelerated="false"
+            android:screenOrientation="unspecified"
+            android:windowSoftInputMode="stateHidden|adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

@@ -14,7 +14,8 @@ use futures_lite::FutureExt;
 use futures_lite::future::poll_fn;
 use zbus::Variant;
 
-use crate::connection::{Connection, NO_REPLY, PORTAL, PORTAL_PATH, drive, error_name, within};
+use crate::clock::Clock;
+use crate::connection::{Connection, NO_REPLY, PORTAL, PORTAL_PATH, drive, error_name};
 
 /// The longest app id, in bytes. With `.desktop` it makes a file name of 255 bytes, the limit on
 /// Linux.
@@ -81,7 +82,7 @@ pub fn app_id() -> Option<&'static str> {
 /// Waits until the host has set the app's id. An app makes its halves before that, so a half that
 /// needs the id before its first call waits for it here.
 ///
-/// There is no time limit: wrap it in [`within`]. Poll it on one thread.
+/// There is no time limit: wrap it in [`within`](crate::within). Poll it on one thread.
 pub async fn wait_for_app_id() -> &'static str {
     poll_fn(|cx| {
         let mut waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -118,7 +119,7 @@ fn is_app_id(id: &str) -> bool {
 /// answered with one, and a portal without a registry or without a `.desktop` file for the id goes
 /// on with the id it found itself.
 pub async fn register(connection: &Connection) {
-    let _ = register_as(app_id(), connection).await;
+    let _ = register_as(app_id(), connection, &Clock::default()).await;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +147,11 @@ const NO_REGISTRY: [&str; 3] = [
 
 const PORTAL_ERROR: &str = "org.freedesktop.portal.Error.";
 
-pub(crate) async fn register_as(id: Option<&str>, connection: &Connection) -> Registration {
+pub(crate) async fn register_as(
+    id: Option<&str>,
+    connection: &Connection,
+    clock: &Clock,
+) -> Registration {
     let Some(id) = id else {
         return Registration::NotTold;
     };
@@ -171,7 +176,9 @@ pub(crate) async fn register_as(id: Option<&str>, connection: &Connection) -> Re
             },
         }
     };
-    let answered = within(MAX_REGISTER_MS, register.or(drive(connection))).await;
+    let answered = clock
+        .within(MAX_REGISTER_MS, register.or(drive(connection)))
+        .await;
     answered.unwrap_or(Registration::Unanswered)
 }
 

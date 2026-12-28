@@ -164,13 +164,34 @@ const fn name(choice: BackendChoice) -> &'static str {
     }
 }
 
-/// Makes one backend for the window, without a fallback. Off Windows both Direct3D choices are
+/// The line a window logs when its Direct3D device draws on the CPU: WARP, or a `Hardware` device on
+/// the Basic Render Driver of a machine with no GPU driver. The `render_backend=` line alone cannot
+/// tell the second from a GPU, so a report of a slow frame says where it was drawn.
+#[cfg_attr(
+    not(target_os = "windows"),
+    expect(
+        dead_code,
+        reason = "only the Direct3D kinds log it, and they are not built off Windows"
+    )
+)]
+pub(crate) const RENDER_CPU_LINE: &str = "render_cpu=1";
+
+/// Makes one backend for the window, without a fallback, and logs [`RENDER_CPU_LINE`] on `log` for
+/// a Direct3D device that draws on the CPU. Off Windows both Direct3D choices are
 /// [`Refusal::NotBuilt`].
 pub(crate) fn make_backend(
     choice: BackendChoice,
     surface: &Win32Surface,
     size: Size,
     config: &RendererConfig,
+    #[cfg_attr(
+        not(target_os = "windows"),
+        expect(
+            unused_variables,
+            reason = "only the Direct3D kinds log, and they are not built off Windows"
+        )
+    )]
+    log: &dyn Fn(&str),
 ) -> Result<Box<dyn RenderBackend>, Refusal> {
     let made: Result<Box<dyn RenderBackend>, RenderError> = match choice {
         BackendChoice::Vulkan => surface
@@ -182,9 +203,12 @@ pub(crate) fn make_backend(
                 BackendChoice::Warp => framebind_render::d3d::D3dDevice::Warp,
                 _ => framebind_render::d3d::D3dDevice::Hardware,
             };
-            surface
-                .d3d_backend(device, size, config)
-                .map(|backend| Box::new(backend) as Box<dyn RenderBackend>)
+            surface.d3d_backend(device, size, config).map(|backend| {
+                if backend.is_software() {
+                    log(RENDER_CPU_LINE);
+                }
+                Box::new(backend) as Box<dyn RenderBackend>
+            })
         }
         #[cfg(not(target_os = "windows"))]
         BackendChoice::Direct3D11 | BackendChoice::Warp => return Err(Refusal::NotBuilt),

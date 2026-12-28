@@ -1,5 +1,5 @@
-//! The shared buffers that uploads pass through. They hold glyph and picture pixels until the
-//! slot's next use, which wipes them (`Staging::stage_into`).
+//! The shared buffers that pictures pass through. They hold a picture's pixels until the slot's next
+//! use, which wipes them (`Staging::stage_into`).
 
 use super::device::{Device, SharedBuffer};
 use crate::backend::RenderError;

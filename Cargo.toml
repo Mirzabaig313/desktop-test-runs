@@ -36,6 +36,11 @@ members = [
     "crates/framebind-widgets",
     # The Windows host (Win32). Builds on every target, its OS calls behind `cfg`.
     "crates/framebind-windows",
+    # An example app: a crate for its views and one for each platform.
+    "examples/notes/crates/notes",
+    "examples/notes/crates/notes-android",
+    "examples/notes/crates/notes-apple",
+    "examples/notes/crates/notes-desktop",
     # An example pack of widgets and a plugin wrapper, built from the public API only.
     "examples/widget-pack",
     # A plugin has platform halves for Apple and desktop systems and a Rust half. Its Kotlin half is

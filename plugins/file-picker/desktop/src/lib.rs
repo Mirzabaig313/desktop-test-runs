@@ -100,6 +100,9 @@ mod shell_source;
 mod wide_path;
 
 pub use half::FilePickerHalf;
+#[cfg(all(fuzzing, target_os = "linux"))]
+#[doc(hidden)]
+pub use portal::fuzz_entry;
 
 #[cfg(test)]
 mod tests;

@@ -688,9 +688,9 @@ fn snackbar_role() -> crate::ColorRole {
 const PULL_FRAME_OPS: u64 = 0;
 /// The release that starts a refresh, and the frame after it, in which the spinner replaces the
 /// arrow.
-const TRIGGER_OPS: u64 = 91;
+const TRIGGER_OPS: u64 = 95;
 /// The frame in which the indicator goes.
-const GONE_FRAME_OPS: u64 = 75;
+const GONE_FRAME_OPS: u64 = 78;
 
 /// The heap operations of a move of 2 dp, after ten such moves from `dp` dp on.
 fn move_ops(r: &mut Rig, dp: f32) -> u64 {

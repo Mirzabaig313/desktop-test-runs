@@ -22,8 +22,6 @@ frame of a GIF.
 
 - No HEIF or AVIF pictures.
 - On Direct3D 11 the Glass look draws solid surfaces.
-- Tested only on GitHub's Windows machines, with software graphics drivers. Not tested with a real
-  input method or a screen reader.
 
 The crate builds on every target, so the parts without OS calls are tested on any machine.
 

@@ -181,7 +181,7 @@ fn glass_fields_keep_their_names_and_order() {
     );
     assert_eq!(
         lists(&u),
-        ["Account", "Note", "States", "Keys"],
+        ["Account", "Note", "Screen capture", "States", "Keys"],
         "four inset groups"
     );
     let buttons = named(&u, &[Role::Button]);
@@ -387,7 +387,7 @@ fn layout_switch_keeps_the_shared_state() {
     let u = tree(&mut p.app);
     assert_eq!(
         lists(&u),
-        ["Account", "Note", "States", "Keys"],
+        ["Account", "Note", "Screen capture", "States", "Keys"],
         "the Glass tree"
     );
     assert_eq!(

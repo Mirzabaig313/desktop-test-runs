@@ -7,9 +7,6 @@ over the app's notification center (UserNotifications). It answers the Rust half
 In a program with no bundle identifier, such as a command line tool, and on every other system,
 every call is `NotificationError::Unavailable`.
 
-**No person has looked at the lock screen, the sounds, the taps and the settings.** Shows, removes,
-clears and schedules were tried on a Mac and in the iPhone simulator.
-
 ## Registering the half in an Apple app
 
 The app's crate depends on `framebind-plugin-notifications` (the Rust half, which asks) and on this

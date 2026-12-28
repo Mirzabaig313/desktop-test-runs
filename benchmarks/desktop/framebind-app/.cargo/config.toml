@@ -1,0 +1,4 @@
+# Puts Microsoft's C runtime into the program, so it starts on a PC without the Visual C++
+# Redistributable. A RUSTFLAGS variable replaces this line.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

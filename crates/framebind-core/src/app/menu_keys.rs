@@ -55,7 +55,7 @@ impl App {
         let ran = catch_unwind(AssertUnwindSafe(|| {
             self.call_at(
                 field,
-                &|el| Some(&mut el.rare_keys.as_mut()?.menu.as_mut()?.handler),
+                &|el| Some(&mut el.rare.made()?.menu_keys.as_mut()?.handler),
                 |h| taken = h(e),
             );
             taken
@@ -76,7 +76,7 @@ impl App {
         let shown = {
             let tree = self.tree.borrow();
             let el = tree.elements.get(field)?;
-            let shown = el.rare_keys.as_ref()?.menu.as_ref()?.shown;
+            let shown = el.rare.menu_keys.as_ref()?.shown;
             let open = !accessibility::disabled(el)
                 && accessibility::shown_or_new(&tree, &self.hits, field);
             open.then_some(shown)?

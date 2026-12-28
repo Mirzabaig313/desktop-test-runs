@@ -1,0 +1,3 @@
+# The reasons for protections the program turns off, one line for each, such as
+# security.off.zero-on-free = "<reason>" for `app!(.., zero_on_free = off)`. The build fails without
+# the reason. This app turns nothing off.

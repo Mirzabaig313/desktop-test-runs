@@ -27,6 +27,7 @@ use crate::codes::{CONTENT_NONE, COVER_UP, CURSOR_DEFAULT, MAX_IME_QUERY_UNITS};
 use crate::fonts::{self, FontEntry};
 use crate::host::{AppleHost, create_with};
 use crate::ime::{WireEditorInfo, WireRect, WireRequest};
+use crate::keyboard::KeyboardPlace;
 #[cfg(any(test, feature = "lab"))]
 use crate::lab::LabRun;
 use crate::log::{self, LogFn, error_log, info_log};
@@ -712,6 +713,29 @@ pub extern "C" fn framebind_host_insets(
         host_of(host)
             .as_deref_mut()
             .is_some_and(|host| host.insets(left_px, top_px, right_px, bottom_px))
+    })
+}
+
+/// Where the soft keyboard is, in physical px down from the view's top. It counts only when it
+/// reaches the screen's bottom, and what it covers of the view replaces a smaller bottom of the
+/// safe area. All 0 for no keyboard. True when a frame is wanted.
+#[unsafe(no_mangle)]
+pub extern "C" fn framebind_host_keyboard(
+    host: i64,
+    view_height_px: f32,
+    screen_bottom_px: f32,
+    keyboard_top_px: f32,
+    keyboard_bottom_px: f32,
+) -> bool {
+    guarded("framebind_host_keyboard", false, || {
+        host_of(host).as_deref_mut().is_some_and(|host| {
+            host.keyboard(KeyboardPlace {
+                view_height: view_height_px,
+                screen_bottom: screen_bottom_px,
+                top: keyboard_top_px,
+                bottom: keyboard_bottom_px,
+            })
+        })
     })
 }
 

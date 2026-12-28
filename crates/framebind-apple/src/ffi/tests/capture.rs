@@ -43,7 +43,12 @@ fn a_capture_hides_what_the_app_chose() {
 }
 
 /// After one frame. With `panics` the app's own code panics on a capture.
-fn host_that(hiding: CaptureHiding, panics: bool, fake: FakeBackend, probe: &Probe) -> i64 {
+pub(super) fn host_that(
+    hiding: CaptureHiding,
+    panics: bool,
+    fake: FakeBackend,
+    probe: &Probe,
+) -> i64 {
     APP_MODE.set(if panics {
         AppMode::PanicsInCapture(hiding)
     } else {
@@ -114,7 +119,7 @@ fn a_capture_under_the_cover_shows_masked_frames_only() {
 }
 
 /// Its timer panics before the paint.
-fn lose_next_frame(host: i64) {
+pub(super) fn lose_next_frame(host: i64) {
     app_update(host, || {
         framebind_core::after(0, || panic!("the app's mistake"));
     });

@@ -38,7 +38,7 @@ impl App {
             let tree = self.tree.borrow();
             tree.elements
                 .iter()
-                .filter_map(|e| e.text_input.clone())
+                .filter_map(|e| e.rare.text_input.clone())
                 .collect()
         };
         // Read with no tree borrow held: a field's config is app code.

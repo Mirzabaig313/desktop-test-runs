@@ -6,7 +6,8 @@ use std::sync::Arc;
 use framebind_core::image::ImageDecoder;
 use framebind_core::plugin::PlatformHalf;
 use framebind_core::{
-    App, AppFolders, Density, FlingCurve, HostValues, Locale, Rgba, SystemAccent, View,
+    App, AppFolders, CaptureHiding, Density, FlingCurve, HostValues, Locale, Rgba, SystemAccent,
+    View,
 };
 use framebind_render::renderer_config::RendererConfig;
 use framebind_text::TextPainter;
@@ -59,25 +60,6 @@ pub struct AppConfig {
     host_values: HostValues,
     window_identity: Option<WindowIdentity>,
     image_decoder: Option<Arc<dyn ImageDecoder>>,
-}
-
-/// What an app hides while its screen is recorded, mirrored or shared
-/// ([`AppConfig::hide_in_capture`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum CaptureHiding {
-    /// The secrets: a secret field stays masked and cannot be revealed, and a solid shape covers
-    /// sensitive text and what the app marked with
-    /// [`BuildCx::mark_secret`](framebind_core::BuildCx::mark_secret). Everything else shows, and
-    /// the app can be used.
-    #[default]
-    Secrets,
-    /// The whole app, under the iPhone's privacy cover. Where the shell has no cover (Mac Catalyst,
-    /// an iPhone app on a Mac) only the secrets are hidden.
-    App,
-    /// Nothing. The app can still read
-    /// [`Env::screen_captured`](framebind_core::Env::screen_captured).
-    Nothing,
 }
 
 /// The most platform halves of one app ([`AppConfig::platform_half`]). Another one is refused with
@@ -315,8 +297,12 @@ impl AppConfig {
         self.allow_core_dumps
     }
 
-    /// Chooses what the app hides while its screen is recorded, mirrored or shared. The default is
-    /// [`CaptureHiding::Secrets`].
+    /// Chooses what the app hides while its screen is recorded, mirrored or shared, from the start
+    /// on. The default is [`CaptureHiding::Secrets`]. The app changes it while it runs with
+    /// [`Env::hide_in_capture`](framebind_core::Env::hide_in_capture).
+    ///
+    /// An app that lets its user choose passes the strictest choice it offers here: the user's is
+    /// known only once the settings are read.
     ///
     /// Only the iPhone's host uses it. iOS reports a capture but does not block it: the report can
     /// be late, some captures are missed, and a screenshot is reported after it was taken. Android
@@ -335,6 +321,7 @@ impl AppConfig {
         self
     }
 
+    #[cfg(test)]
     pub(crate) fn hides_in_capture(&self) -> CaptureHiding {
         self.hide_in_capture
     }
@@ -536,7 +523,8 @@ impl AppConfig {
     }
 
     pub(crate) fn build(self, text: TextPainter) -> App {
-        (self.root)(text, self.host_values)
+        let values = self.host_values.with_capture_hiding(self.hide_in_capture);
+        (self.root)(text, values)
     }
 }
 

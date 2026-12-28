@@ -10,16 +10,15 @@ use objc2::runtime::AnyObject;
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::CAMetalLayer;
 
-use super::device::{Device, Gpu, SharedBuffer, apple_family};
+use super::device::{Device, Gpu, apple_family};
 use super::layer::LayerOutput;
 use super::pipelines::Pipelines;
-use super::render_core::RenderCore;
+use super::render_core::{RenderCore, first_rings};
 use super::{MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED, Renderer};
 use crate::backend::{
     Backend, BackendDeadline, FramePacket, FrameStats, Purge, RenderBackend, RenderError,
     TextureUpload, Warning,
 };
-use crate::frame::RING_BYTES;
 use crate::geometry::Size;
 use crate::purge::{Kept, PurgeOps, run_purge};
 use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
@@ -121,8 +120,8 @@ impl MetalBackend {
         let gpu = Gpu::new()?;
         configure(&layer, &gpu.device)?;
         let pipelines = Pipelines::new(&gpu.device, LAYER_FORMAT)?;
-        let ring = SharedBuffer::new(&gpu.device, RING_BYTES)?;
-        let mut core = RenderCore::new(gpu, pipelines, ring);
+        let rings = first_rings(&gpu.device)?;
+        let mut core = RenderCore::new(gpu, pipelines, rings);
         core.flow.set_size(size);
         core.set_report(config.wants_frame_report());
         core.glass.limit_on(&core.gpu.device, &mut core.warnings);
@@ -250,7 +249,8 @@ impl Backend for MetalBackend {
 
     fn purge(&mut self, purge: Purge) -> Result<(), RenderError> {
         // SAFETY: this backend's `PurgeOps::wait_idle` is `wait_all_slots`, which returns `Ok` only
-        // once every slot's frame is done, so no command buffer reads the ring or a staging buffer.
+        // once every slot's frame is done, so no command buffer reads an instance buffer, a staging
+        // buffer or an atlas.
         unsafe { run_purge(self, purge) }
     }
 }
@@ -379,6 +379,16 @@ impl PurgeOps for MetalBackend {
         // SAFETY: `run_purge` calls this only after `wait_idle`, which is `wait_all_slots`,
         // returned `Ok`.
         unsafe { self.renderer.core.wipe_ring_and_staging() };
+    }
+
+    unsafe fn clear_waiting_atlases(&mut self) -> Result<(), RenderError> {
+        // SAFETY: as above.
+        unsafe { self.renderer.core.zero_waiting_atlases() };
+        Ok(())
+    }
+
+    fn always_clears_atlases(&self) -> bool {
+        true
     }
 
     fn wipe_scenes(&mut self, keep_last: bool) {

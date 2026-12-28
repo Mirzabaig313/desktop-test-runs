@@ -46,10 +46,7 @@ app_config::WindowIdentity::title: pub const fn title(&self) -> &'static str
 
 # For Framebind's own crates, outside the version promise.
 AppConfig::with_lab_root: #[cfg(any(test, feature = "lab"))] pub fn with_lab_root<V: View + 'static>(self, root: impl FnOnce(LabScreen) -> V + 'static) -> AppConfig
-CaptureHiding: #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum CaptureHiding
-CaptureHiding::App: App
-CaptureHiding::Nothing: Nothing
-CaptureHiding::Secrets: #[default] Secrets
+CaptureHiding: pub use framebind_core::CaptureHiding
 LabScreen: #[cfg(any(test, feature = "lab"))] #[derive(Clone, Copy, Debug, Eq, PartialEq)] #[non_exhaustive] pub enum LabScreen
 LabScreen::CardFeed: #[cfg(any(test, feature = "lab"))] CardFeed
 LabScreen::Fields: #[cfg(any(test, feature = "lab"))] Fields
@@ -87,7 +84,6 @@ accessibility_pacing::PendingEvents::push: [impl<E> PendingEvents<E>] pub fn pus
 accessibility_pacing::PendingEvents::take: [impl<E> PendingEvents<E>] pub fn take(&mut self) -> Vec<E>
 app_config: pub mod app_config
 app_config::AppConfig: pub use crate::AppConfig
-app_config::CaptureHiding: pub use crate::CaptureHiding
 app_config::LabScreen: #[cfg(any(test, feature = "lab"))] pub use crate::LabScreen
 app_config::MAX_APP_ID_BYTES: pub const MAX_APP_ID_BYTES: usize = 247
 app_config::MAX_PLATFORM_HALVES: pub const MAX_PLATFORM_HALVES: usize = 32
@@ -313,9 +309,11 @@ host::HostCore::ime_replace: pub fn ime_replace(&mut self, range: Option<(usize,
 host::HostCore::increase_contrast: pub fn increase_contrast(&mut self, on: bool) -> bool
 host::HostCore::insets: pub fn insets(&mut self, left: i32, top: i32, right: i32, bottom: i32) -> bool
 host::HostCore::key_event: pub fn key_event(&mut self, event: KeyEvent) -> bool
+host::HostCore::key_or_back: pub fn key_or_back(&mut self, event: KeyEvent) -> bool
 host::HostCore::keyboard_inset: pub fn keyboard_inset(&mut self, px: i32) -> bool
 host::HostCore::last_frame_ns: pub fn last_frame_ns(&self) -> i64
 host::HostCore::last_touch_ns: pub fn last_touch_ns(&self) -> i64
+host::HostCore::last_unmasked_frame: pub fn last_unmasked_frame(&self) -> u64
 host::HostCore::locale: pub fn locale(&mut self, locale: Locale) -> bool
 host::HostCore::mouse_button: pub fn mouse_button(&mut self, sample: PointerSample, button: PointerButton, accent: &mut impl AccentHold) -> bool
 host::HostCore::new: pub fn new(fonts: FontCollection, log: Log, config: AppConfig) -> HostCore

@@ -87,6 +87,3 @@ twin's table (`../README.md`) applies to everything not listed here.
 | Images | Platform `ImageDecoder` and `LruCache` with the gallery's limits; the gallery's page of hostile files is not built |
 | Platform | A permission refusal is remembered only until the process ends |
 | Reduce motion | The switch keeps its state and nothing follows it |
-
-Not checked on a device: the Lists screens, the keyboard hiding the tab bar, and keyboard focus
-order in the radio group and the tab bar.

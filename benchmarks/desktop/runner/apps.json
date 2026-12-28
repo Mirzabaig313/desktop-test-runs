@@ -1,0 +1,27 @@
+[
+  {
+    "name": "Framebind",
+    "zip": "framebind.zip",
+    "first_frame": "The app's code at the start of the second frame, when the first is with the system. The framework may leave some lines of text of the first frame to the next ones."
+  },
+  {
+    "name": "GPUI",
+    "zip": "gpui.zip",
+    "first_frame": "A task that the first frame's callback starts. It runs once that frame has been drawn and handed to the system."
+  },
+  {
+    "name": "Rune",
+    "zip": "rune.zip",
+    "first_frame": "Rune's `on_ready`, once the first frame has been handed to the system."
+  },
+  {
+    "name": "AwAUI",
+    "zip": "awaui.zip",
+    "first_frame": "The host's `FrameCompleted` after the first drawn frame, when the frame went to the renderer."
+  },
+  {
+    "name": "One",
+    "zip": "one.zip",
+    "first_frame": "The first `requestAnimationFrame` callback after the content was mounted."
+  }
+]

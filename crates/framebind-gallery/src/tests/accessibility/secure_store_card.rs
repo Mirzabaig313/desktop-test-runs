@@ -1,8 +1,6 @@
 //! The Secure store card, driven through `TestApp` with a small store in `TestNative` as the
-//! platform half of `framebind.secure_store`: what each button asks, the value masked until the eye
-//! is pressed, another program's value never shown, each refusal in words, and rest. That no freed
-//! block holds the value is in `tests/secure_store_wipes.rs`, a test binary with an allocator of its
-//! own.
+//! platform half of `framebind.secure_store`. `tests/secure_store_wipes.rs` checks that no freed
+//! block holds the value.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -389,8 +387,8 @@ fn a_touch_on_the_shown_value_keeps_it_shown() {
     assert_eq!(app.value_of(&shown_value()).as_deref(), Some(SAMPLE));
 }
 
-/// The card over a half that answers nothing by itself, shown while the signal is true. The receiver
-/// gets one message for each one the half gets.
+/// The card over a half that answers nothing by itself, shown while the signal is true. The
+/// receiver gets one message for each one the half gets.
 fn held_card() -> (
     TestApp,
     Signal<bool>,
@@ -452,15 +450,17 @@ fn a_second_press_takes_the_place_of_the_first() {
 #[test]
 fn leaving_the_page_cancels_the_call() {
     let (mut app, shown, native, sent) = held_card();
-    press_button(&mut app, "Read it back");
-    let call = next_call(&native, &sent, GET);
+    // The one call that has no limit of its own, at which a cancel goes out too.
+    press_button(&mut app, "Unlock the store");
+    let call = next_call(&native, &sent, UNLOCK);
     app.update(|| shown.set(false));
     app.settle();
-    let cancelled = native
-        .take()
-        .iter()
-        .any(|m| matches!(m, Outgoing::Cancel { id, .. } if *id == call));
-    assert!(cancelled, "the call ends with the page");
+    // The call's own thread sends the cancel, once it woke.
+    let is_cancel = |m: &Outgoing| matches!(m, Outgoing::Cancel { id, .. } if *id == call);
+    while !native.take().iter().any(is_cancel) {
+        sent.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the call ends with the page");
+    }
     app.assert_at_rest();
 }
 

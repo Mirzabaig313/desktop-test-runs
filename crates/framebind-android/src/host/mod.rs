@@ -58,6 +58,10 @@ struct Accents {
     dead_at: Option<AccentAt>,
 }
 
+/// Android 13, the first with `ClipDescription.EXTRA_IS_SENSITIVE`. `ClipClearPolicy.copyAllowed` in
+/// Kotlin has the same limit.
+const SENSITIVE_COPY_LEVEL: i32 = 33;
+
 /// Where a held accent was put in the focused field, to tell whether it is still there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct AccentAt {
@@ -114,6 +118,16 @@ impl Host {
 
     pub(crate) fn core_mut(&mut self) -> &mut HostCore {
         &mut self.core
+    }
+
+    /// What depends on `Build.VERSION.SDK_INT`. Called once, before the first frame.
+    ///
+    /// Below API 33 the system has no mark for a sensitive copy, so Kotlin refuses to copy a shown
+    /// secret and the app offers no Copy for one.
+    pub fn set_os_level(&mut self, os_level: i32) {
+        self.core
+            .app_mut()
+            .set_secret_copies(os_level >= SENSITIVE_COPY_LEVEL);
     }
 
     /// See [`HostCore::set_frame_stats_logged`].

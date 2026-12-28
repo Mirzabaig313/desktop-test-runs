@@ -69,23 +69,43 @@ fn cleared() -> FramePacket {
 fn vulkan_presents_cleared_frames_in_a_window() {
     let order = StartOrder::new(BackendPreference::Vulkan, None);
     let lines = ["render_backend=Vulkan"];
-    presents_cleared_frames("framebind-vulkan", order, BackendChoice::Vulkan, &lines);
+    let on_cpu = Some(false);
+    presents_cleared_frames(
+        "framebind-vulkan",
+        order,
+        BackendChoice::Vulkan,
+        &lines,
+        on_cpu,
+    );
 }
 
 #[test]
 fn direct3d_presents_cleared_frames_in_a_window() {
     let order = StartOrder::new(BackendPreference::Default, None);
     let lines = ["render_backend=Direct3D11"];
+    // On the GPU's driver no CPU line, on the Basic Render Driver (GitHub's machine) one: the run
+    // prints which.
+    let on_cpu = None;
     presents_cleared_frames(
         "framebind-direct3d",
         order,
         BackendChoice::Direct3D11,
         &lines,
+        on_cpu,
     );
 }
 
-/// `order` has to start `choice` and log `expected`. Then it presents cleared frames until the
-/// window closes.
+#[test]
+fn warp_presents_cleared_frames_and_says_it_draws_on_the_cpu() {
+    let order = StartOrder::new(BackendPreference::Default, Some(BackendChoice::Warp));
+    let lines = ["render_backend=Warp"];
+    let on_cpu = Some(true);
+    presents_cleared_frames("framebind-warp", order, BackendChoice::Warp, &lines, on_cpu);
+}
+
+/// `order` has to start `choice` and log `expected` (its `render_` lines but the CPU line), and
+/// [`RENDER_CPU_LINE`] once when `on_cpu` is `Some(true)`, never when it is `Some(false)`. Then it
+/// presents cleared frames until the window closes.
 #[expect(
     unsafe_code,
     reason = "the window's surface, for a backend the client drops"
@@ -95,6 +115,7 @@ fn presents_cleared_frames(
     mut order: StartOrder,
     choice: BackendChoice,
     expected: &[&str],
+    on_cpu: Option<bool>,
 ) {
     let _alone = crate::window::one_at_a_time::real_window();
     assert!(declare_dpi_awareness(), "the process has another awareness");
@@ -129,7 +150,7 @@ fn presents_cleared_frames(
     let refusals = RefCell::new(Vec::new());
     let made = order.start(
         |choice| {
-            let made = make_backend(choice, &surface, size, &config);
+            let made = make_backend(choice, &surface, size, &config, &*log);
             if let Err(refusal) = &made {
                 refusals
                     .borrow_mut()
@@ -163,10 +184,18 @@ fn presents_cleared_frames(
     assert_eq!(
         lines(&recorded)
             .into_iter()
-            .filter(|line| line.starts_with("render_"))
+            .filter(|line| line.starts_with("render_") && line != RENDER_CPU_LINE)
             .collect::<Vec<_>>(),
         expected
     );
+    let cpu_lines = lines(&recorded)
+        .iter()
+        .filter(|line| *line == RENDER_CPU_LINE)
+        .count();
+    assert!(cpu_lines <= 1, "{RENDER_CPU_LINE} {cpu_lines} times");
+    if let Some(on_cpu) = on_cpu {
+        assert_eq!(cpu_lines == 1, on_cpu, "{RENDER_CPU_LINE} logged");
+    }
     // A draw skips its present only after a timeout, which warns, or for a window without a size or
     // with a new one.
     assert_eq!(presented, FRAMES, "frames on screen");

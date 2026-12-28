@@ -412,7 +412,7 @@ The UI thread must stay free: a frame has about 8 ms at 120 Hz. Anything longer 
 | A signal touched from another thread | Not possible: signals, scopes and elements are `!Send`. Send plain data |
 | An async runtime (`tokio`, `async-std`) | Not used, by design: plain threads and bounded channels |
 
-A value sent while the app is at rest wakes the host, which delivers it with or without a surface. Nothing polls. The [reference](../reference/framebind-core.md#17-values-from-other-threads) has the details.
+A value sent while the app is at rest wakes the host, which delivers it with or without a surface. Nothing polls. The [reference](https://docs.rs/framebind-core/0.1.0/framebind_core/) has the details.
 
 **`spawn`.** `spawn(work, done)` runs `work` on a pool thread of the app and `done` with its result on the UI thread. It returns `false` when nothing was queued, and then neither closure runs: 64 jobs already wait, the OS refuses the first pool thread, the calling scope is disposed, or the app is being dropped. `done` belongs to the scope that outlives the handler call, so a later tap does not cancel it; when that scope ends first, the result is dropped. Two jobs may run at once, so results come in no promised order: use one worker thread where order matters.
 
@@ -500,7 +500,7 @@ Never pass secrets to another app in an intent's extras.
 ## 10. Images
 
 - **Pictures:** `image(..)` shows an asset, a file, bytes, pixels or a loader of your own ([Building an app](building-an-app.md#images)). Android, the iPhone and the Mac decode with the system's decoder; Linux and Windows read PNG, JPEG, WebP and a GIF's first frame, not HEIF or AVIF.
-- **Vector icons:** `IconData::new(name, view_box, paths, stroke)` takes SVG path data and draws it stroked (`Some(width)`) or filled (`None`) in one colour. It is a `const fn`. Limits: 4,096 path commands and 64 KiB of path data ([reference](../reference/framebind-text.md#icondata)).
+- **Vector icons:** `IconData::new(name, view_box, paths, stroke)` takes SVG path data and draws it stroked (`Some(width)`) or filled (`None`) in one colour. It is a `const fn`. Limits: 4,096 path commands and 64 KiB of path data ([reference](https://docs.rs/framebind-text/0.1.0/framebind_text/)).
 - **Logos and illustrations:** convert the paths to `IconData`; `illustration()` stacks up to 8, each in its own colour.
 
 ## 11. More than one platform

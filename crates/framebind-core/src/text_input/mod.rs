@@ -1,13 +1,10 @@
-//! Focus and the keyboard: what a text field registers ([`BuildCx::text_input`]), the
-//! keyboard (IME) and hardware-key calls the [`App`](crate::App) takes for the focused field,
-//! and the requests it queues for the platform ([`PlatformRequest`]).
+//! Focus and the keyboard: what a text field registers ([`BuildCx::text_input`]), the keyboard
+//! (IME) and hardware-key calls the [`App`](crate::App) takes for the focused field, and the
+//! requests it queues for the platform ([`PlatformRequest`]).
 //!
-//! Offsets crossing to the platform are UTF-16 code units, as Android's `InputConnection`
-//! speaks them; [`EditBuffer`] converts them.
-//!
-//! The outbox the requests wait in belongs to the app's runtime, so event handlers (which run
-//! inside the runtime but have no `App`) queue into it through [`clipboard_copy`],
-//! [`clipboard_paste`] and [`show_keyboard`].
+//! Offsets crossing to the platform are UTF-16 code units, as Android's `InputConnection` uses;
+//! [`EditBuffer`] converts them. The request queue belongs to the runtime, so event handlers, which
+//! have no `App`, can add to it.
 
 mod filter;
 mod key_code;
@@ -35,10 +32,9 @@ pub use key_code::KeyCode;
 pub(crate) use key_command::{KeyCommand, key_command};
 pub use key_rules::FieldKeyRules;
 
-/// How long a sensitive copy stays on the clipboard (ms): [`clipboard_copy`] queues
-/// [`PlatformRequest::ClearClipboard`] this long after a sensitive copy, and the desktop hosts'
-/// clip policy (`framebind_host::clip_policy`) times its own clear from it. The twin of
-/// Kotlin's `Clipboard.SENSITIVE_CLEAR_MS`.
+/// How long a sensitive copy stays on the clipboard, in ms, before [`clipboard_copy`] queues
+/// [`PlatformRequest::ClearClipboard`]. The desktop hosts' `framebind_host::clip_policy` times its
+/// clear from it too. Equal to Kotlin's `Clipboard.SENSITIVE_CLEAR_MS`.
 pub const SENSITIVE_CLIP_MS: u32 = 60_000;
 
 /// What kind of text a field takes, which picks the keyboard's layout.
@@ -64,15 +60,10 @@ pub enum InputKind {
 }
 
 impl InputKind {
-    /// Whether a text input of this kind holds a secret over a buffer that is, or is not, a
-    /// secret one ([`EditBuffer::is_secret`]): either says so. Every side keys on this, so a
-    /// secret field over a plain buffer and a plain field over a secret buffer are a secret to
-    /// each: the keyboard (`InputConfig::for_keyboard`), accessibility (`FieldText::of`) and
-    /// the editor's own text (laid out sensitive and wiped, see [`BuildCx::text_input`]).
-    ///
-    /// A widget that can hold a secret keys on this too, for anything it shows or hands on
-    /// (copying, a reveal button, an accessibility value): the component contract's
-    /// one-secret rule.
+    /// Whether an input of this kind holds a secret, over a buffer that is or is not a secret one
+    /// ([`EditBuffer::is_secret`]): either is enough. The keyboard, accessibility and the editor's
+    /// own text all follow this rule, and a widget that can hold a secret must follow it for
+    /// anything it shows or hands on (copying, a reveal button, an accessibility value).
     pub fn holds_secret(self, secret_buffer: bool) -> bool {
         matches!(self, InputKind::Secret { .. }) || secret_buffer
     }
@@ -125,28 +116,22 @@ pub struct InputConfig {
     pub suggestions: bool,
     /// The automatic capitals the keyboard offers.
     pub capitalize: Capitalize,
-    /// The field shows its text and keeps its selection, but takes no edit: it starts no
-    /// keyboard, and the keyboard's edits and the Backspace, Delete, character and (in several
-    /// lines) Enter keys change nothing. Selecting, moving, Copy, Select all and the Enter
-    /// action still work, and accessibility services are told the field is read-only. False
-    /// unless [`InputConfig::with_read_only`] says so.
+    /// The field shows its text and keeps its selection but takes no edit: it starts no keyboard,
+    /// and keyboard edits and the Backspace, Delete, character and (multiline) Enter keys change
+    /// nothing. Selecting, moving, Copy, Select all and the Enter action still work, and
+    /// accessibility services are told it is read-only. False by default.
     pub read_only: bool,
-    /// Whether the field's text may be copied or cut. Where it is false, Copy and Cut do nothing,
-    /// from a key, from the keyboard's menu and from the platform's. True unless
-    /// [`InputConfig::with_copy_allowed`] says otherwise. A secret keeps its own rules either way.
+    /// Whether the text may be copied or cut. Where false, Copy and Cut do nothing, from a key, the
+    /// keyboard's menu or the platform's. True by default. A secret keeps its own rules either way.
     pub copy_allowed: bool,
-    /// What the field holds, for the user's password manager to fill it; `None` unless
-    /// [`InputConfig::with_autofill`] says so, and then the platform's autofill is told nothing
-    /// about the field. A hint that does not [fit](AutofillHint::fits) the field is ignored.
+    /// What the field holds, so the user's password manager can fill it. With `None`, the default,
+    /// the platform's autofill is told nothing about the field. A hint that does not
+    /// [fit](AutofillHint::fits) the field is ignored.
     pub autofill: Option<AutofillHint>,
 }
 
 impl InputConfig {
-    /// A keyboard config, its arguments in this order: `kind`, what the field holds (plain
-    /// text, an email address, a secret, ...), which picks the keyboard's layout; `action`,
-    /// what the Enter key does and shows; `suggestions`, whether the keyboard may suggest and
-    /// correct words (keep it false for a secret); `capitalize`, the automatic capitals it
-    /// offers.
+    /// An editable, copyable config with no autofill hint.
     pub const fn new(
         kind: InputKind,
         action: EnterAction,
@@ -164,20 +149,19 @@ impl InputConfig {
         }
     }
 
-    /// With [`InputConfig::kind`] set: what the field holds.
+    /// With [`InputConfig::kind`] set.
     #[must_use]
     pub const fn with_kind(self, kind: InputKind) -> InputConfig {
         InputConfig { kind, ..self }
     }
 
-    /// With [`InputConfig::action`] set: what the Enter key does and shows.
+    /// With [`InputConfig::action`] set.
     #[must_use]
     pub const fn with_action(self, action: EnterAction) -> InputConfig {
         InputConfig { action, ..self }
     }
 
-    /// With [`InputConfig::suggestions`] set: whether the keyboard may suggest and correct
-    /// words.
+    /// With [`InputConfig::suggestions`] set.
     #[must_use]
     pub const fn with_suggestions(self, suggestions: bool) -> InputConfig {
         InputConfig {
@@ -186,19 +170,19 @@ impl InputConfig {
         }
     }
 
-    /// With [`InputConfig::capitalize`] set: the automatic capitals the keyboard offers.
+    /// With [`InputConfig::capitalize`] set.
     #[must_use]
     pub const fn with_capitalize(self, capitalize: Capitalize) -> InputConfig {
         InputConfig { capitalize, ..self }
     }
 
-    /// With [`InputConfig::read_only`] set: whether the field takes no edit.
+    /// With [`InputConfig::read_only`] set.
     #[must_use]
     pub const fn with_read_only(self, read_only: bool) -> InputConfig {
         InputConfig { read_only, ..self }
     }
 
-    /// With [`InputConfig::copy_allowed`] set: whether the field's text may be copied or cut.
+    /// With [`InputConfig::copy_allowed`] set.
     #[must_use]
     pub const fn with_copy_allowed(self, copy_allowed: bool) -> InputConfig {
         InputConfig {
@@ -218,17 +202,14 @@ impl InputConfig {
         }
     }
 
-    /// Whether the field refuses the menu action `action`, whoever asks for it: Copy and Cut where
-    /// it [allows no copy](InputConfig::copy_allowed).
+    /// Whether the menu action is refused here, whoever asks for it.
     pub(crate) fn refuses_menu(&self, action: MenuAction) -> bool {
         !self.copy_allowed && matches!(action, MenuAction::Copy | MenuAction::Cut)
     }
 
-    /// What the keyboard is told for this config over a buffer that is, or is not, a secret
-    /// ([`EditBuffer::new_secret`]). The field is a secret when either says so: a secret buffer
-    /// under any other kind is a masked `Secret`, so the keyboard never gets a plain-text field
-    /// it may show, suggest from or learn from (a `Secret` kind keeps its `revealed`). A secret
-    /// never asks for suggestions. An autofill hint that does not fit the field is left out.
+    /// What the keyboard is told. A secret buffer under any other kind becomes a masked `Secret`,
+    /// so the keyboard never shows, suggests from or learns from it. A secret gets no suggestions.
+    /// An autofill hint that does not fit the field is left out.
     pub(crate) fn for_keyboard(self, secret_buffer: bool) -> InputConfig {
         let secret = self.kind.holds_secret(secret_buffer);
         let kind = match self.kind {
@@ -266,7 +247,8 @@ pub enum MenuAction {
 /// [`App::ime_edit`](crate::App::ime_edit)). Offsets and counts are UTF-16 code units, except
 /// `DeleteSurroundingCodePoints`, which counts code points.
 ///
-/// Its `Debug` output shows the lengths of texts, never the texts.
+/// Its `Debug` output names the kind of edit only: an edit does not know whether its field is a
+/// secret, so no text, position, length or count is printed.
 ///
 /// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
 #[derive(Clone, PartialEq, Eq)]
@@ -323,17 +305,13 @@ pub enum ImeEdit {
     Action(EnterAction),
     /// `performContextMenuAction`.
     Menu(MenuAction),
-    /// The platform made a new connection to the keyboard (`onCreateInputConnection`), on a
-    /// restart it asked for or one of its own (the notification shade, an app switch). The
-    /// keyboard starts it with nothing composing and no batch open, so the field's
-    /// composition ends (its text stays) and any batch the old connection left open closes.
+    /// The platform made a new keyboard connection (`onCreateInputConnection`), after a restart it
+    /// asked for or one of its own, such as an app switch. The field's composition ends (its text
+    /// stays) and any batch left open closes.
     Reset,
 }
 
 impl fmt::Debug for ImeEdit {
-    /// The kind of edit only: never the text, a position in it (a cursor, a region's or a
-    /// selection's ends) or a length or count of it. An edit does not know whether its field
-    /// is a secret, so it prints no length either.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ImeEdit::Commit { .. } => no_fields(f, "Commit"),
@@ -355,8 +333,7 @@ impl fmt::Debug for ImeEdit {
 }
 
 impl ImeEdit {
-    /// Whether the call changes the text or starts a composition: what a read-only field
-    /// refuses.
+    /// Whether a read-only field refuses the call.
     pub(crate) fn changes_text(&self) -> bool {
         matches!(
             self,
@@ -384,9 +361,8 @@ pub enum ImeText {
     After(usize),
     /// `getSelectedText`.
     Selected,
-    /// The text between two UTF-16 offsets, `start` to `end`, held to the text (a keyboard
-    /// that names text by range asks for it: iOS's `text(in:)`). An `end` before `start`
-    /// gives `Some("")`.
+    /// The text between two UTF-16 offsets, held to the text (iOS's `text(in:)`). An `end` before
+    /// `start` gives `Some("")`.
     Range {
         /// The first UTF-16 offset.
         start: usize,
@@ -513,19 +489,19 @@ impl KeyEvent {
         }
     }
 
-    /// With [`KeyEvent::repeat`] set: true for a repeat of a key held down.
+    /// With [`KeyEvent::repeat`] set.
     #[must_use]
     pub const fn with_repeat(self, repeat: bool) -> KeyEvent {
         KeyEvent { repeat, ..self }
     }
 
-    /// With [`KeyEvent::soft`] set: true for a key a soft keyboard sent.
+    /// With [`KeyEvent::soft`] set.
     #[must_use]
     pub const fn with_soft(self, soft: bool) -> KeyEvent {
         KeyEvent { soft, ..self }
     }
 
-    /// With [`KeyEvent::code`] set: where the key is on the keyboard.
+    /// With [`KeyEvent::code`] set.
     #[must_use]
     pub const fn with_code(self, code: KeyCode) -> KeyEvent {
         KeyEvent { code, ..self }
@@ -576,8 +552,6 @@ impl ImeSelection {
 }
 
 impl fmt::Debug for ImeSelection {
-    /// No field: a selection does not know whether its field is a secret, so it prints not
-    /// even its length.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ImeSelection").finish_non_exhaustive()
     }
@@ -720,8 +694,7 @@ impl fmt::Debug for PlatformRequest {
     }
 }
 
-/// A start of input: a field of a secret kind prints its config and whether the focus moved,
-/// never its length.
+/// A field of a secret kind prints no selection and no length.
 fn fmt_start_input(
     f: &mut fmt::Formatter<'_>,
     config: &InputConfig,
@@ -740,7 +713,7 @@ fn fmt_start_input(
         .finish()
 }
 
-/// A copy: a sensitive one prints no length.
+/// A sensitive copy prints no length.
 fn fmt_copy(f: &mut fmt::Formatter<'_>, text: &str, sensitive: bool, serial: u64) -> fmt::Result {
     let mut s = f.debug_struct("Copy");
     if sensitive {
@@ -763,19 +736,18 @@ pub struct TextInputConfig {
     pub editable: Editable,
     /// The text, selection and composing range the field edits.
     pub buffer: Signal<EditBuffer>,
-    /// Read after every flush while the field has focus: a change in what the keyboard is told
-    /// (the config as the keyboard sees it, where a secret buffer always counts as a secret)
-    /// restarts input.
+    /// Read after every flush while the field has focus. Input restarts when what the keyboard is
+    /// told changes; to it, a secret buffer always counts as a secret.
     pub input_config: Box<dyn Fn() -> InputConfig>,
     /// Enter in a one-line field, and the keyboard's editor action.
     pub on_action: Option<Box<dyn FnMut(EnterAction)>>,
-    /// Cut, Copy, Paste and Select all, from Ctrl shortcuts and the keyboard. The widget
-    /// decides what is allowed (a masked secret never copies) and does it, with
-    /// [`clipboard_copy`] and [`clipboard_paste`] for the clipboard.
+    /// Cut, Copy, Paste and Select all, from Ctrl shortcuts and the keyboard. The widget decides
+    /// what is allowed (a masked secret never copies) and does it, with [`clipboard_copy`] and
+    /// [`clipboard_paste`].
     pub on_menu: Option<Box<dyn FnMut(MenuAction)>>,
 }
 
-/// Which handlers are set, and no text: the buffer and what the closures hold are the app's.
+/// Shows which handlers are set, and no text.
 impl fmt::Debug for TextInputConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TextInputConfig")
@@ -787,8 +759,7 @@ impl fmt::Debug for TextInputConfig {
 }
 
 impl TextInputConfig {
-    /// A text input that edits `buffer`, shown by `editable`, asking for the keyboard
-    /// `input_config` says, with no handler for Enter or the menu.
+    /// A text input that edits `buffer`, with no handler for Enter or the menu.
     #[must_use]
     pub fn new(
         editable: Editable,
@@ -819,7 +790,7 @@ impl TextInputConfig {
     }
 }
 
-/// What an element's [`TextInputConfig`] leaves on it (the handlers go to their own slots).
+/// What a [`TextInputConfig`] leaves on its element; the handlers have their own slots.
 #[derive(Clone)]
 pub(crate) struct TextInputSlot {
     pub editable: Editable,
@@ -829,22 +800,20 @@ pub(crate) struct TextInputSlot {
 }
 
 impl BuildCx<'_> {
-    /// Makes `e` a text input: while [`Env::focus`](crate::Env::focus) is `e`, the keyboard
-    /// and hardware keys edit `config.buffer` (see [`App::ime_edit`](crate::App::ime_edit) and
-    /// [`App::key_event`](crate::App::key_event)). The widget sets the focus itself, in its
-    /// tap handler.
+    /// Makes `e` a text input: while [`Env::focus`](crate::Env::focus) is `e`, the keyboard and
+    /// hardware keys edit `config.buffer` (see [`App::ime_edit`](crate::App::ime_edit) and
+    /// [`App::key_event`](crate::App::key_event)). The widget sets the focus itself, in its tap
+    /// handler.
     ///
-    /// Each handler call runs in a fresh scope below the scope current now, as the other event
-    /// handlers do. One text input per element: a later call replaces the earlier one (its
-    /// config and handlers are dropped). If `e` has focus, input restarts when the keyboard
-    /// would see a change: a different config, or a buffer at another revision (another
-    /// buffer, or this one edited). The same buffer with an equal config does not restart: the
-    /// keyboard has nothing new to learn. A removed `e` is ignored.
+    /// Each handler call runs in a fresh scope below the current one. An element has one text
+    /// input: a later call drops the earlier config and handlers. If `e` has focus, input restarts
+    /// when the config the keyboard sees or the buffer's revision differs. A removed `e` is
+    /// ignored.
     ///
-    /// A secret kind makes the editor's text a secret for good, whatever the buffer, as it is to
-    /// the keyboard and to accessibility: while revealed it is laid out sensitive (no paragraph
-    /// cache entry, nothing sent to the font reading thread), and every copy of it the element
-    /// drops, and [`Editable::with_text`] gives, is wiped.
+    /// A secret kind makes the editor's text a secret for good, whatever the buffer: while revealed
+    /// it is laid out sensitive (no paragraph cache entry, nothing sent to the font reading
+    /// thread), and every copy of it that the element drops or [`Editable::with_text`] gives is
+    /// wiped.
     pub fn text_input(&mut self, e: ElementId, config: TextInputConfig) {
         let TextInputConfig {
             editable,
@@ -854,12 +823,9 @@ impl BuildCx<'_> {
             on_menu,
         } = config;
         let config: Rc<dyn Fn() -> InputConfig> = Rc::from(input_config);
-        // The accessibility tree shows the kind (the role, and whether the text is masked)
-        // and the buffer's text, either of which can change with nothing repainted (a reveal
-        // over a plain buffer, an edit that keeps the same bullets): each change marks it.
-        // Weak, so a replaced or removed input's config goes, and this then reads nothing.
-        // It watches from `e`'s scope, so it lasts as long as `e` whatever scope this call
-        // came from; none is made for a removed `e`.
+        // A reveal or an edit can change the accessibility tree with nothing repainted, so each
+        // marks it. The effect runs in `e`'s scope, and holds the config weakly so that a
+        // replaced one is dropped.
         let weak = Rc::downgrade(&config);
         let tree = Rc::downgrade(self.tree);
         let editor = editable.id();
@@ -876,8 +842,7 @@ impl BuildCx<'_> {
                 {
                     tree.borrow_mut().mark_secret_box(e);
                 }
-                // A secret buffer already makes its editor's content a secret; a secret kind
-                // must too, before a reveal lays its text out.
+                // A secret kind must mark the editor before a reveal lays its text out.
                 if kind.holds_secret(false)
                     && let Some(tree) = tree.upgrade()
                 {
@@ -907,48 +872,47 @@ impl BuildCx<'_> {
             let mut tree = self.tree.borrow_mut();
             let tree = &mut *tree;
             if let Some(element) = tree.elements.get_mut(e) {
-                std::mem::swap(&mut element.text_input, &mut slot);
-                std::mem::swap(&mut element.on_ime_action, &mut on_action);
-                std::mem::swap(&mut element.on_menu, &mut on_menu);
+                std::mem::swap(&mut element.rare.text_input, &mut slot);
+                std::mem::swap(&mut element.rare.on_ime_action, &mut on_action);
+                std::mem::swap(&mut element.rare.on_menu, &mut on_menu);
                 // A text input is a node of its own kind to accessibility.
                 tree.a11y_dirty = true;
-                // Another field from now on: a fill meant for the old one does not reach it.
+                // A fill meant for the old input does not reach the new one.
                 if let Some(autofill) = tree.autofill.get_mut(&e) {
                     autofill.id = None;
                 }
             }
         }
-        // The replaced (or refused) values go with no borrow held: they are user closures.
+        // Dropped with no borrow held: they are user closures.
         drop((slot, on_action, on_menu));
     }
 }
 
-/// The requests waiting for the platform: one per runtime, so handlers reach it without the
-/// app.
+/// The requests waiting for the platform, one queue per runtime.
 #[derive(Default)]
 pub(crate) struct Outbox {
     requests: RefCell<Vec<PlatformRequest>>,
     /// The last copy serial handed out.
     serial: Cell<u64>,
-    /// Owns the clipboard-clear timers. A root scope nobody disposes, so removing the field
+    /// Owns the clipboard-clear timers. A root scope that is never disposed, so removing the field
     /// that copied a secret cannot cancel the clear.
     timers: Cell<Option<Scope>>,
-    /// The last [`clipboard_cut`], waiting for the platform to confirm its copy.
+    /// The last [`clipboard_cut`], until the platform confirms its copy.
     cut: RefCell<Option<PendingCut>>,
-    /// [`Env::foreground`](crate::Env::foreground), registered by the app as it builds its env;
-    /// `None` in a runtime with no app, which counts as the background.
+    /// [`Env::foreground`](crate::Env::foreground); `None` in a runtime with no app, which counts
+    /// as the background.
     foreground: Cell<Option<Signal<bool>>>,
 }
 
-/// A cut whose text goes once its copy is on the clipboard: what was selected, and in which
-/// text (a later edit or selection change cancels it), and the field it was cut in.
+/// A cut whose text goes once its copy is on the clipboard. A later edit or selection change
+/// cancels it.
 pub(crate) struct PendingCut {
     serial: u64,
     pub buffer: Signal<EditBuffer>,
     pub revision: u64,
     pub range: Range<usize>,
-    /// The focused field whose buffer is `buffer`, named by the flush that follows the cut
-    /// (a free function cannot see the focus); `None` until then.
+    /// The focused field whose buffer is `buffer`. `None` until the flush after the cut names it,
+    /// as [`clipboard_cut`] cannot see the focus.
     pub element: Option<ElementId>,
 }
 
@@ -961,10 +925,9 @@ impl Outbox {
         std::mem::take(&mut *self.requests.borrow_mut())
     }
 
-    /// Queues `r` last and takes out the pending request of its kind, which it hands back for
-    /// the caller to wipe: at most [`MAX_PENDING_PER_KIND`] of a kind queued this way wait.
-    // Takes out one request, so it keeps the bound only while `MAX_PENDING_PER_KIND` is 1; a
-    // larger bound needs this to take out the oldest past it.
+    /// Queues `r` last and hands back the pending request of its kind, taken out for the caller to
+    /// wipe.
+    // Takes out one request, so it keeps the bound only while `MAX_PENDING_PER_KIND` is 1.
     pub(crate) fn replace_kind(&self, r: PlatformRequest) -> Option<PlatformRequest> {
         let kind = std::mem::discriminant(&r);
         let mut requests = self.requests.borrow_mut();
@@ -991,20 +954,17 @@ impl Outbox {
         }
     }
 
-    /// Registers [`Env::foreground`](crate::Env::foreground), which
-    /// [`in_foreground`](Self::in_foreground) reads.
     pub(crate) fn set_foreground(&self, foreground: Signal<bool>) {
         self.foreground.set(Some(foreground));
     }
 
-    /// Whether the app is in the foreground, read untracked; false in a runtime with no app.
-    /// Reads a signal: call it with no borrow held.
+    /// Whether the app is in the foreground, read untracked; false in a runtime with no app. It
+    /// reads a signal: call it with no borrow held.
     pub(crate) fn in_foreground(&self) -> bool {
         self.foreground.get().and_then(|f| f.try_get_untracked()) == Some(true)
     }
 
-    /// The pending cut, if its copy is the one with `serial`. Taken either way only when it
-    /// matches: a confirmation of another copy leaves it waiting.
+    /// The pending cut, if its copy is `serial`'s. Another copy's confirmation leaves it waiting.
     pub(crate) fn take_cut(&self, serial: u64) -> Option<PendingCut> {
         let mut cut = self.cut.borrow_mut();
         if cut.as_ref().is_some_and(|c| c.serial == serial) {
@@ -1014,12 +974,10 @@ impl Outbox {
         }
     }
 
-    /// The waiting cut's buffer and element, if a cut waits.
     pub(crate) fn waiting_cut(&self) -> Option<(Signal<EditBuffer>, Option<ElementId>)> {
         self.cut.borrow().as_ref().map(|c| (c.buffer, c.element))
     }
 
-    /// Names the field the waiting cut was cut in.
     pub(crate) fn name_cut_field(&self, e: ElementId) {
         if let Some(cut) = self.cut.borrow_mut().as_mut() {
             cut.element = Some(e);
@@ -1031,8 +989,8 @@ impl Outbox {
         self.cut.borrow_mut().take();
     }
 
-    /// Drops the waiting cut and the copy it queued, if the platform has not taken it: the
-    /// text of a secret never goes out as a plain copy. The copy's text is wiped.
+    /// Drops the waiting cut, and wipes and drops the copy it queued if the platform has not taken
+    /// it: a secret never goes out as a plain copy.
     pub(crate) fn refuse_cut(&self) {
         let Some(cut) = self.cut.borrow_mut().take() else {
             return;
@@ -1049,7 +1007,6 @@ impl Outbox {
         }
     }
 
-    /// The next copy serial.
     fn next_serial(&self) -> u64 {
         let serial = self.serial.get() + 1;
         self.serial.set(serial);
@@ -1058,8 +1015,7 @@ impl Outbox {
 }
 
 impl Drop for Outbox {
-    /// A request no host took goes with the app: its text (a copy's, a link's, a share's) is
-    /// wiped first.
+    /// Wipes the text of the requests no host took.
     fn drop(&mut self) {
         for r in self.requests.get_mut().drain(..) {
             wipe_request(r);
@@ -1067,7 +1023,7 @@ impl Drop for Outbox {
     }
 }
 
-/// Drops `r`, wiping the text it holds first: a copy's, a link's or a share's.
+/// Drops `r`, wiping the text of a copy, a link or a share first.
 pub(crate) fn wipe_request(r: PlatformRequest) {
     match r {
         PlatformRequest::Copy { mut text, .. }
@@ -1077,18 +1033,16 @@ pub(crate) fn wipe_request(r: PlatformRequest) {
     }
 }
 
-/// The current runtime's outbox.
 pub(crate) fn outbox() -> Rc<Outbox> {
     extension::<Outbox>()
 }
 
 /// Queues a [`PlatformRequest::Copy`] of `text`. A `sensitive` copy (a revealed password) is
 /// marked so the platform keeps it out of previews, and 60 s later a
-/// [`PlatformRequest::ClearClipboard`] with the copy's serial is queued, so the platform clears
-/// it if it is still on the clipboard. The clear is owned by the app, not by the caller's
-/// scope: it comes even when the field is gone by then.
+/// [`PlatformRequest::ClearClipboard`] with its serial is queued, to clear it if it is still on
+/// the clipboard. The app owns that timer, so it fires even when the caller's field is gone.
 ///
-/// For event handlers and effects: call it inside the app's runtime.
+/// For event handlers and effects.
 ///
 /// ```
 /// use framebind_core::{EditBuffer, Signal, clipboard_copy};
@@ -1124,21 +1078,19 @@ pub fn clipboard_copy(text: &str, sensitive: bool) {
     }
 }
 
-/// Cuts `buffer`'s selection (nothing when it is empty): queues a plain
-/// [`PlatformRequest::Copy`] of it, and deletes it only once the platform confirms that copy
-/// with [`App::confirm_copy`](crate::App::confirm_copy), as Android's `TextView` deletes only after the
-/// clip is set. A copy the system refuses (a clip too large for it) is never confirmed, so
-/// nothing is lost; nor is anything deleted when the text or selection changed in between.
-/// The cut belongs to the focused field whose buffer is `buffer`: it is dropped, and nothing
-/// deleted, when no such field has the focus when the cut is made, or when that field loses
-/// the focus or turns [disabled](crate::Semantics::disabled) or its
-/// [enabled value](crate::BuildCx::bind_enabled) false before the confirmation, even if it
-/// is focused and enabled again by then. Only the latest cut waits. A secret is never cut:
-/// the copy would be plaintext and not marked sensitive. This does nothing for a secret
-/// buffer. It sees the buffer alone, so a plain buffer shown by a field of a secret kind
-/// ([`InputKind::holds_secret`]) queues its copy, and the flush that follows withdraws the
-/// copy (its text wiped) and drops the cut, with nothing deleted. The platform never sees it.
-/// Does nothing for a disposed buffer.
+/// Cuts `buffer`'s selection: queues a plain [`PlatformRequest::Copy`] of it, and deletes it only
+/// once [`App::confirm_copy`](crate::App::confirm_copy) confirms that copy, so a copy the system
+/// refuses (too large, say) loses nothing.
+///
+/// Nothing is deleted if the text or selection changed in between, if no focused field has
+/// `buffer` at the cut, or if that field loses focus, turns [disabled](crate::Semantics::disabled)
+/// or gets a false [enabled value](crate::BuildCx::bind_enabled) before the confirmation, even if
+/// it recovers. Only the latest cut waits.
+///
+/// A secret is never cut, as the copy would be plaintext and not marked sensitive. This does
+/// nothing for a secret buffer. For a plain buffer in a field of a secret kind
+/// ([`InputKind::holds_secret`]), the next flush withdraws and wipes the queued copy before the
+/// platform sees it. Does nothing for an empty selection or a disposed buffer.
 ///
 /// # Panics
 ///
@@ -1184,7 +1136,7 @@ pub fn clipboard_paste() {
     outbox().push(PlatformRequest::Paste);
 }
 
-/// Queues a [`PlatformRequest::ShowKeyboard`], for a tap on the field that already has focus:
+/// Queues a [`PlatformRequest::ShowKeyboard`], for a tap on the field that already has focus, as
 /// the user may have closed the keyboard.
 ///
 /// # Panics
@@ -1194,14 +1146,14 @@ pub fn show_keyboard() {
     outbox().push(PlatformRequest::ShowKeyboard);
 }
 
-/// What the keyboard was last told about the focused field, in bytes (cheap to compare on
-/// every flush; UTF-16 is only worked out for a report).
+/// What the keyboard was last told about the focused field, in bytes, which are cheap to compare
+/// on every flush.
 ///
 /// Its `Debug` prints the config, the revision and, for a field not of a secret kind, the
 /// selection's length; never a position.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Reported {
-    /// The config as the keyboard has it ([`InputConfig::for_keyboard`]).
+    /// As [`InputConfig::for_keyboard`] gives it.
     pub config: InputConfig,
     pub revision: u64,
     pub selection: Range<usize>,
@@ -1209,7 +1161,6 @@ pub(crate) struct Reported {
 }
 
 impl fmt::Debug for Reported {
-    /// A field of a secret kind prints no selection length.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut s = f.debug_struct("Reported");
         s.field("config", &self.config)
@@ -1222,7 +1173,6 @@ impl fmt::Debug for Reported {
 }
 
 impl Reported {
-    /// What the keyboard is told for a field with `config` over `b`.
     pub(crate) fn of(config: InputConfig, b: &EditBuffer) -> Reported {
         Reported {
             config: config.for_keyboard(b.is_secret()),
@@ -1241,15 +1191,13 @@ pub(crate) struct ImeState {
     pub reported: Option<Reported>,
     /// Open `beginBatchEdit`s: selection reports wait until the outermost end.
     pub batch: u32,
-    /// A keyboard edit or key command ran since the last report: report the selection even
-    /// when it ends up where it was, since the keyboard may expect it elsewhere (a caret it
-    /// placed inside a grapheme is rounded).
+    /// An edit or key command ran since the last report: report even an unchanged selection, as the
+    /// keyboard may expect another (a caret it put inside a grapheme is rounded).
     pub pending: bool,
-    /// The edit filter changed a keyboard edit, so the keyboard's idea of the text is wrong:
-    /// the next report restarts input.
+    /// The edit filter changed a keyboard edit: the next report restarts input.
     pub restart: bool,
-    /// The x Up and Down aim for, valid while the caret is still where the last of them put it
-    /// in the same text, so any other move or edit drops it.
+    /// The x that Up and Down aim for, valid only while the caret is where the last of them put it
+    /// in the same text.
     pub goal: Option<Goal>,
 }
 
@@ -1270,13 +1218,13 @@ impl fmt::Debug for Goal {
 }
 
 impl ImeState {
-    /// Forgets the field (focus left it): its batch and goal go too.
+    /// Forgets the field, its batch and its goal.
     pub(crate) fn clear(&mut self) {
         *self = ImeState::default();
     }
 }
 
-/// The selection and length the keyboard is told about.
+/// The selection and text length the keyboard is told, in UTF-16 code units.
 pub(crate) fn ime_selection(b: &EditBuffer) -> (ImeSelection, usize) {
     let (start, end) = b.selection_utf16();
     (

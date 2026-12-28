@@ -104,11 +104,11 @@ impl<S: NoticeSurface> Shared<S> {
     /// `PluginError::HostGone` once closed.
     pub(super) fn take_turn(&self) -> Result<Turn<'_, S>, PluginError> {
         let is_taken =
-            |state: &mut State| !state.is_closed && (state.has_turn || state.is_pace_removing);
-        let mut state = self
-            .changed
-            .wait_while(self.lock(), is_taken)
-            .unwrap_or_else(PoisonError::into_inner);
+            |state: &State| !state.is_closed && (state.has_turn || state.is_pace_removing);
+        let mut state = self.lock();
+        while is_taken(&state) {
+            state = self.wait_for_change(state);
+        }
         if state.is_closed {
             return Err(PluginError::HostGone);
         }
@@ -322,6 +322,15 @@ impl<S: NoticeSurface> Shared<S> {
         }
     }
 
+    /// Waits for one change of the state. It may return early.
+    fn wait_for_change<'a>(&'a self, mut state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+        state.clock.begin_wait();
+        let waited = self.changed.wait(state);
+        let mut state = waited.unwrap_or_else(PoisonError::into_inner);
+        state.clock.end_wait();
+        state
+    }
+
     /// Waits for one change of the state, or until `end`. It may return early.
     pub(super) fn wait_until<'a>(
         &'a self,
@@ -333,10 +342,7 @@ impl<S: NoticeSurface> Shared<S> {
         // A held clock tells of each new time itself.
         let end = end.filter(|_| state.clock.held.is_none());
         let Some(end) = end else {
-            return self
-                .changed
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
+            return self.wait_for_change(state);
         };
         let left = end.saturating_sub(state.clock.now());
         let waited = self.changed.wait_timeout(state, left);

@@ -17,13 +17,16 @@ use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use futures_lite::{FutureExt, future};
+use futures_lite::FutureExt;
+use zbus::message::Message;
 use zbus::{OwnedVariant, Variant};
 
-use crate::connection::{Connection, block_on, drive, within};
+use crate::connection::{Connection, block_on, drive};
 
 mod call;
 mod desktop;
+#[cfg(fuzzing)]
+pub(crate) mod fuzz_entry;
 mod late;
 mod names;
 mod slots;
@@ -135,14 +138,16 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         prefix: &'static str,
         drop_payload: fn(Box<dyn Any + Send>),
     ) -> Notices<SLOTS> {
+        let mut link = Link::new(
+            desktop.bus,
+            desktop.hold_ms,
+            desktop.connection_life,
+            desktop.test_id,
+            drop_payload,
+        );
+        link.clock = desktop.clock;
         Notices {
-            link: Arc::new(Link::new(
-                desktop.bus,
-                desktop.hold_ms,
-                desktop.connection_life,
-                desktop.test_id,
-                drop_payload,
-            )),
+            link: Arc::new(link),
             prefix,
             program: desktop.program,
             name: OnceLock::new(),
@@ -310,7 +315,7 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         };
         // A panic comes from `zbus`, and leaves unknown what the portal did.
         let link = &*self.link;
-        link.caught(|| block_on(within(self.bound_ms, attempts)))
+        link.caught(|| block_on(link.clock.within(self.bound_ms, attempts)))
             .unwrap_or(Some(Err(Failure::PortalLeft)))
     }
 
@@ -449,7 +454,9 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         let mut held = Duration::ZERO;
         for (hold, slot) in holds {
             if hold > held {
-                pause(hold - held).await;
+                let time = (hold - held).as_micros().div_ceil(1_000);
+                let time_ms = u32::try_from(time).unwrap_or(u32::MAX);
+                self.link.clock.hold_removal(time_ms).await;
                 held = hold;
             }
             let message =
@@ -458,11 +465,6 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         }
         answers.wait().await.map(drop)
     }
-}
-
-async fn pause(time: Duration) {
-    let time_ms = u32::try_from(time.as_micros().div_ceil(1_000)).unwrap_or(u32::MAX);
-    within(time_ms, future::pending::<()>()).await;
 }
 
 async fn version<const SLOTS: usize>(
@@ -474,7 +476,10 @@ async fn version<const SLOTS: usize>(
     let mut answers = Answers::of(connection);
     answers.send(link, message).await?;
     let answer = answers.wait().await?.ok_or(Failure::Failed)?;
-    let version = answer.body().deserialize::<OwnedVariant>();
-    let version = version.ok().and_then(|version| u32::try_from(version).ok());
-    version.ok_or(Failure::Failed)
+    read_version(&answer).ok_or(Failure::Failed)
+}
+
+fn read_version(answer: &Message) -> Option<u32> {
+    let version = answer.body().deserialize::<OwnedVariant>().ok()?;
+    u32::try_from(version).ok()
 }

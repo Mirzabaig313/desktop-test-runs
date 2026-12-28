@@ -299,7 +299,7 @@ fn place(tree: &Tree, hits: &[Hit], now: Option<ElementId>, to: &FocusTo) -> Opt
 }
 
 fn input_alive(element: &Element) -> bool {
-    let input = element.text_input.as_ref();
+    let input = element.rare.text_input.as_ref();
     input.is_some_and(|input| input.buffer.is_alive())
 }
 

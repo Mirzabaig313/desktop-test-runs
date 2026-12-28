@@ -44,6 +44,7 @@ use crate::ffi::{AccessibilityHookFn, WakeFn};
 use crate::fonts::Collected;
 use crate::image_decoder::AppleDecoder;
 use crate::ime::{self, Traits, WireEditorInfo, WireRect, WireRequest};
+use crate::keyboard::KeyboardPlace;
 use crate::keys::{FieldState, KeyAction, key_action, state_for_menu};
 #[cfg(any(test, feature = "lab"))]
 use crate::lab::{FLING_DP_PER_S, LabRun, Usage};
@@ -109,6 +110,10 @@ pub(crate) struct AppleHost {
     /// Whether the running swipe began as a trackpad scroll and not as a left-edge pan. Means
     /// nothing while no swipe runs.
     scroll_swipe: bool,
+    /// The safe area's sides as the shell sent them: left, top, right and bottom, in physical px.
+    safe_area: [i32; 4],
+    /// The height that the soft keyboard covers, in physical px.
+    keyboard_px: i32,
     /// The touches that are down, a bit per id.
     pressed: u32,
     /// Whether the shell's text input view holds the keyboard. While a field has the focus without
@@ -235,6 +240,8 @@ pub(crate) fn create_with(
         swipe: BackSwipe::default(),
         trackpad_back: false,
         scroll_swipe: false,
+        safe_area: [0; 4],
+        keyboard_px: 0,
         pressed: 0,
         text_view: false,
         traits: None,
@@ -353,7 +360,9 @@ impl AppleHost {
         let drawn = catch_unwind(AssertUnwindSafe(|| {
             self.core.frame(now_ns, &mut self.accessibility)
         }));
-        // Also after a panic of the app's code, so that the cover's wait ends.
+        // Also after a panic of the app's code: a choice for a capture holds in this frame, one that
+        // a timer made in it too, and the cover's wait ends.
+        self.follow_capture_choice();
         self.cover.frame_asked(now_ns, self.core.presented_frames());
         // A wait with no end is for a new renderer, and no frame of this one ends it.
         let wanted = drawn.unwrap_or_else(|panic| resume_unwind(panic))
@@ -464,6 +473,7 @@ impl AppleHost {
         }));
         // The layer is gone, on a panic too. This ends the swipe and clears the width.
         self.detach_layer();
+        self.follow_capture_choice();
         self.cover.drew(self.core.app().shows_secret());
         let completed = left.unwrap_or_else(|payload| resume_unwind(payload));
         if completed {
@@ -482,6 +492,7 @@ impl AppleHost {
                 0
             };
         };
+        self.follow_capture_choice();
         let renderer = RendererState {
             alive: self.core.presented_frames() != u64::MAX,
             away: self.surface.is_away(),
@@ -652,7 +663,26 @@ impl AppleHost {
 
     /// The insets of the system bars in physical px. True when they changed, and a frame is wanted.
     pub(crate) fn insets(&mut self, left: i32, top: i32, right: i32, bottom: i32) -> bool {
-        let changed = self.core.insets(left, top, right, bottom);
+        self.safe_area = [left, top, right, bottom];
+        self.apply_insets()
+    }
+
+    /// Where the soft keyboard is. True when it covers another height than before, and a frame is
+    /// wanted.
+    pub(crate) fn keyboard(&mut self, place: KeyboardPlace) -> bool {
+        self.keyboard_px = place.covered_px();
+        self.apply_insets()
+    }
+
+    /// The keyboard counts as a bottom inset, so that the page shrinks above it. The app also gets
+    /// its height alone, to tell it from the bars.
+    fn apply_insets(&mut self) -> bool {
+        let [left, top, right, bottom] = self.safe_area;
+        let insets = self
+            .core
+            .insets(left, top, right, bottom.max(self.keyboard_px));
+        let keyboard = self.core.keyboard_inset(self.keyboard_px);
+        let changed = insets || keyboard;
         if changed {
             self.core.want_frame();
         }
@@ -1035,13 +1065,12 @@ impl AppleHost {
 
     /// Whether the screen is recorded, mirrored or shared. True when it changed.
     pub(crate) fn set_captured(&mut self, captured: bool) -> bool {
-        // Before the app hears of it, so a panic in its code leaves the cover up and the frame
-        // wanted.
-        let hiding = self.core.capture_hiding();
-        let submitted = self.core.submitted_frames();
-        if !self.cover.capture(captured, hiding, submitted) {
+        if captured == self.cover.hears_a_capture() {
             return false;
         }
+        // Before the app hears of it, so a panic in its code leaves the cover up and the frame
+        // wanted.
+        self.tell_cover(captured);
         self.core.want_frame();
         (self.info)(if captured {
             "screen_captured=true"
@@ -1050,6 +1079,16 @@ impl AppleHost {
         });
         self.core.screen_captured(captured);
         true
+    }
+
+    /// Tells the cover what the app hides in a capture now. The app may change it in any call.
+    fn follow_capture_choice(&mut self) {
+        self.tell_cover(self.cover.hears_a_capture());
+    }
+
+    fn tell_cover(&mut self, captured: bool) {
+        let (hiding, unmasked) = (self.core.capture_hiding(), self.core.last_unmasked_frame());
+        self.cover.capture(captured, hiding, unmasked);
     }
 
     /// The page colour of a theme, red in the top byte and alpha in the low one.

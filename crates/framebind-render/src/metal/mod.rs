@@ -48,12 +48,11 @@ use self::owed::{Owed, Texture};
 use self::pipelines::Pipelines;
 #[cfg(test)]
 use self::render_core::Slot;
-use self::render_core::{RenderCore, Until, wait_for_slot};
+use self::render_core::{RenderCore, Until, first_rings, wait_for_slot};
 use self::target::Offscreen;
 use crate::backend::{FrameStats, RenderError, SlotSet, TextureUpload, Warning};
 use crate::color::Rgba;
 use crate::cost::ClipRouting;
-use crate::frame::RING_BYTES;
 use crate::geometry::Size;
 use crate::report::FrameReport;
 use crate::scene::Scene;
@@ -133,9 +132,9 @@ impl Renderer {
         let gpu = Gpu::new()?;
         let pipelines = Pipelines::new(&gpu.device, MTLPixelFormat::RGBA8Unorm_sRGB)?;
         let output = Offscreen::new(&gpu.device, surface)?;
-        let ring = SharedBuffer::new(&gpu.device, RING_BYTES)?;
+        let rings = first_rings(&gpu.device)?;
         Ok(Renderer::assemble(
-            RenderCore::new(gpu, pipelines, ring),
+            RenderCore::new(gpu, pipelines, rings),
             output,
         ))
     }
@@ -226,6 +225,17 @@ impl<O: Output> Renderer<O> {
         textures
     }
 
+    /// Waits for the frames, for the drop. Returns whether the GPU is idle. The CPU has then zeroed
+    /// the atlases and let them go, whatever becomes of the clear of the other textures.
+    fn end_frames(&mut self) -> bool {
+        let idle = self.core.gpu_is_idle();
+        if idle {
+            // SAFETY: every slot's frame is done, and no frame is drawn after this.
+            unsafe { self.core.atlases.zero_and_free() };
+        }
+        idle
+    }
+
     /// Zeroes every texture and waits. `true` only when the clear completed without an error, so
     /// that the textures may be freed.
     fn clear_textures_and_wait(&mut self) -> bool {
@@ -240,7 +250,7 @@ impl<O: Output> Renderer<O> {
     /// # Safety
     /// `idle` is true only when the GPU is done with every slot that keeps a command buffer, and
     /// `cleared` only when [`RenderCore::clear_now`] returned `Ok` for every texture. No field
-    /// dropped here (`staging`, `ring`, `output`, `atlases`, `pictures`, `glass`, `released`) is
+    /// dropped here (`staging`, `rings`, `output`, `atlases`, `pictures`, `glass`, `released`) is
     /// used afterwards.
     unsafe fn release(&mut self, idle: bool, cleared: bool) {
         if std::mem::replace(&mut self.released, true) {
@@ -253,10 +263,10 @@ impl<O: Output> Renderer<O> {
         // that `drops_while_busy` owns nothing a running frame needs. `textures` keeps a reference
         // to each texture that was not cleared.
         let buffers = unsafe {
-            let ring = ManuallyDrop::take(&mut self.core.ring);
+            let rings = ManuallyDrop::take(&mut self.core.rings);
             let staging = ManuallyDrop::take(&mut self.core.staging);
             let staged = staging.into_iter().filter_map(|slot| slot.buffer);
-            let buffers: Vec<SharedBuffer> = staged.chain([ring]).collect();
+            let buffers: Vec<SharedBuffer> = staged.chain(rings).collect();
             if idle || self.output.drops_while_busy() {
                 ManuallyDrop::drop(&mut self.output);
             }
@@ -286,7 +296,7 @@ impl<O: Output> Drop for Renderer<O> {
         autoreleasepool(|_| {
             if !self.released {
                 // After the last frame, so that no frame draws into a cleared texture.
-                let idle = self.core.gpu_is_idle();
+                let idle = self.end_frames();
                 let cleared = idle && self.clear_textures_and_wait();
                 // SAFETY: `idle` comes from the waits on every slot, `cleared` from the end of the
                 // clear, and the code below uses none of the fields that `release` drops.

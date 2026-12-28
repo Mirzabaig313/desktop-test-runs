@@ -193,7 +193,7 @@ impl BuildCx<'_> {
     pub fn set_edit_filter(&mut self, e: ElementId, filter: EditFilter) {
         let mut slot = Some(Rc::new(filter));
         if let Some(element) = self.tree.borrow_mut().elements.get_mut(e) {
-            std::mem::swap(&mut element.edit_filter, &mut slot);
+            std::mem::swap(&mut element.rare.edit_filter, &mut slot);
         }
         // The old filter holds a closure of the app, so it is dropped with the tree not borrowed.
         drop(slot);

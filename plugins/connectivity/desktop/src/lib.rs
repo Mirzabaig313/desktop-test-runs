@@ -67,6 +67,9 @@ mod portal;
 mod portal_rules;
 
 pub use half::ConnectivityHalf;
+#[cfg(all(fuzzing, target_os = "linux"))]
+#[doc(hidden)]
+pub use portal::fuzz_entry;
 
 #[cfg(test)]
 mod tests;

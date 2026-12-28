@@ -82,7 +82,7 @@ impl BuildCx<'_> {
     pub fn bind_enabled(&mut self, e: ElementId, enabled: impl Into<EnabledValue>) {
         let enabled = enabled.into();
         if let Some(element) = self.tree.borrow_mut().elements.get_mut(e) {
-            element.enabled = Some(enabled);
+            element.rare.enabled = Some(enabled);
         }
     }
 }
@@ -90,7 +90,7 @@ impl BuildCx<'_> {
 /// Whether `e`'s activation handlers may run now. The value is read with the tree not borrowed,
 /// because a memo can run app code. Call inside [`Runtime::enter`](crate::Runtime::enter).
 pub(crate) fn activation_open(tree: &RefCell<Tree>, e: ElementId) -> bool {
-    let enabled = tree.borrow().elements.get(e).and_then(|el| el.enabled);
+    let enabled = tree.borrow().elements.get(e).and_then(|el| el.rare.enabled);
     enabled.is_none_or(EnabledValue::get_untracked)
 }
 

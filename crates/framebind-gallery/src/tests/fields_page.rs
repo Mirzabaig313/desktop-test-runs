@@ -7,8 +7,8 @@ use accesskit::{
 use framebind_core::testing;
 use framebind_core::testing::AppCounts;
 use framebind_core::{
-    AutofillHint, Capitalize, Density, EnterAction, ImeEdit, InputConfig, InputKind, Key, KeyEvent,
-    MenuAction, Modifiers, PlatformRequest, Rgba, Scene,
+    AutofillHint, Capitalize, CaptureHiding, Density, EnterAction, ImeEdit, InputConfig, InputKind,
+    Key, KeyEvent, MenuAction, Modifiers, PlatformRequest, Rgba, Scene,
 };
 use framebind_render::color::to_linear_premul;
 use framebind_widgets::default_theme;
@@ -792,10 +792,12 @@ fn fields_page_reads_as_its_sections() {
             assert_eq!(accessibility::holding(u, hint), [], "{name}'s hint");
         }
     }
-    assert!(
-        trees.iter().any(|u| groups_named(u, "Keys") == 1),
-        "a group named Keys"
-    );
+    for name in ["Keys", "Screen capture"] {
+        assert!(
+            trees.iter().any(|u| groups_named(u, name) == 1),
+            "a group named {name}"
+        );
+    }
     accessibility::one(&trees[0], Role::Heading, "Fields");
 }
 
@@ -1276,4 +1278,31 @@ fn only_the_sign_in_fields_can_be_filled() {
     assert_eq!(filled, ["ann@example.org", "hunter2", "123456"]);
     // The echo line hears of the filled email, and of nothing else.
     assert_eq!(p.echo(s), "name 0 · email 15 <ann@example.org> · note 0");
+}
+
+/// The line under the choice says what holds, also when that is not the choice.
+#[test]
+fn the_capture_choice_is_the_apps() {
+    let mut p = phone();
+    p.open_fields();
+    let env = probe().expect("the gallery is built").env;
+    let chosen = |p: &mut Phone, label: &str| {
+        click(p, label);
+        p.app.update(|| env.hide_in_capture.get_untracked())
+    };
+    let says = |p: &mut Phone, words: &str| {
+        let u = p.tree();
+        let starts = |n: &Node| n.value().is_some_and(|v| v.starts_with(words));
+        u.nodes.iter().any(|(_, n)| starts(n))
+    };
+    for captured in [false, true] {
+        p.app.set_screen_captured(captured);
+        assert_eq!(chosen(&mut p, "Whole app"), CaptureHiding::App);
+        assert!(says(&mut p, "Hides the whole app"));
+        assert_eq!(chosen(&mut p, "Nothing"), CaptureHiding::Nothing);
+        assert_eq!(says(&mut p, "Hides nothing: "), !captured);
+        assert_eq!(says(&mut p, "The secrets stay hidden"), captured);
+        assert_eq!(chosen(&mut p, "Secrets"), CaptureHiding::Secrets);
+        assert!(says(&mut p, "Hides passwords and codes"));
+    }
 }

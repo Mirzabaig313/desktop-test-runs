@@ -1,0 +1,17 @@
+[package]
+name = "dashboard-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The app as a program for Linux and Windows. The name is that of the program's file.
+[[bin]]
+name = "dashboard"
+path = "src/main.rs"
+# The views crate has the same name, and cargo doc would write both to one folder.
+doc = false
+
+[dependencies]
+framebind-desktop.workspace = true
+dashboard = { path = "../dashboard" }

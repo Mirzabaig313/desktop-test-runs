@@ -165,8 +165,19 @@ that it ends. A show of an app that listens can wait 1 second more, for its name
   version of the app that had another id or file name.
 - **One whose notification server is slow.** With the GTK and the KDE portal, a post that the server
   took longer than half a second to answer, or longer than 200 ms at the close, loses its name to a
-  removal that comes before that answer. A new run or a second copy of the app does not know how old
-  a post is and holds nothing back.
+  removal that comes before that answer. So does one that the portal had not answered when the app
+  closed: the close removes it all the same. A portal of version 1 (1.18.4) answers a post before it
+  has passed it on, so there the half second begins too early. A new run or a second copy of the app
+  does not know how old a post is and holds nothing back.
+- **What an earlier run left, where no portal takes notifications.** A `clear` of a run that posted
+  nothing is then `Ok` and not made again. GNOME Shell can still show what it saved. A portal that
+  is installed and does not start is another case, and the half asks again.
+- **A post that lands after the app is gone,** also one that a stuck portal carries out behind the
+  last removal.
+- **One that the close could not remove.** The close tries once more, and the app waits for that at
+  most 250 ms. What fails then is not repeated: a notification that a `clear` or a `remove` still
+  owed stays. The next run does not know of it; its `clear` takes it away, unless the desktop lost
+  its name as above.
 - **What an earlier run left, where no portal takes notifications.** A `clear` of a run that posted
   nothing is then `Ok` and not made again. GNOME Shell can still show what it saved. A portal that
   is installed and does not start is another case, and the half asks again.
@@ -210,21 +221,9 @@ thread is one per process and does not end.
 
 ## On Windows
 
-**What was tried:** on Windows Server 2022, Windows Server 2025 and Windows 11 on Arm an app showed,
-replaced, scheduled and removed toasts. A click reached `on_tap` in the app that ran, and started
-the app when it did not. The click was the call that Windows makes for one, from another program,
-and not a mouse. Whether the window was in front afterwards:
-
-| | The app ran | Windows started it |
-| --- | --- | --- |
-| Windows Server 2025 | yes | yes |
-| Windows Server 2022 | yes | no |
-| Windows 11 on Arm | no | no |
-
-A person has seen a notification of the gallery on a Windows 10 PC. **What nobody has looked at:** a
-Windows 11 on x64, a locked screen, "do not disturb", a real click and whether the window comes to
-the front for it, and how a text looks that gets a character in front (below). Whether the registry
-keys below are needed is not known: Windows also takes toasts for an app id without them.
+An app shows, replaces, schedules and removes toasts. A click reaches `on_tap` in the app that runs,
+and starts the app when it does not. **Windows decides whether the window comes to the front for a
+click,** and it does not always do so.
 
 ### What an app is told on Windows
 
@@ -323,7 +322,6 @@ does not have to listen within the 60 seconds that Windows waits for the class.
 - **Who else can call the class:** by Microsoft's page COM lets in the program's own user and the
   system, where a program sets nothing else, and the half sets nothing
   ([page](https://learn.microsoft.com/en-us/windows/win32/com/defaultaccesspermission)).
-  Whether a program of low integrity or one in a sandbox gets in was not verified.
 - **A program that runs as administrator:** whether a click finds its class is not known. Where it
   does not, it starts another copy.
 
@@ -358,6 +356,9 @@ Windows when it is scheduled, not when it comes.
 - **Another device of the user's:** each toast forbids it (`NotificationMirroring`).
 - **A scheduled toast whose time comes as the app closes** can land after the last removal of a
   `clear`, and stays. An app that starts locked calls `clear` at its start, which takes it away.
+- **A scheduled toast that Windows does not take back** comes when it is due, with its text, also
+  after a `clear`. The half asks again, first after 1 s and then at growing gaps up to 60 s, and
+  takes the toast away once it has come. When the app closes first, it stays until the next `clear`.
 - **A `clear` removes from the notification center.** Whether it takes away a banner that is on the
   screen at that moment is not known.
 

@@ -269,8 +269,12 @@ impl RawPeer {
         RawPeer::greet(bus, "")
     }
 
+    /// One that may send file descriptors. The bus is done with its greeting: a descriptor that comes
+    /// during it is lost, and the bus closes for that and not for the message.
     pub(crate) fn with_descriptors(bus: &TestBus) -> RawPeer {
-        RawPeer::greet(bus, "NEGOTIATE_UNIX_FD\r\n")
+        let peer = RawPeer::greet(bus, "NEGOTIATE_UNIX_FD\r\n");
+        peer.wait_for_bus();
+        peer
     }
 
     pub(crate) fn socket(&self) -> &UnixStream {

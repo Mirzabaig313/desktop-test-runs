@@ -1,0 +1,25 @@
+<div class="window">
+    <div class="sidebar">
+        <text class="nav chosen">Overview</text>
+        <text class="nav">Orders</text>
+        <text class="nav">Messages</text>
+    </div>
+    <div class="content">
+        <div class="top-bar">
+            <TextBox Class="search" Watermark="Search orders" Text="@Model.Query.Value" TextChanged="Model.Search" />
+            <Button @onclick="Model.ToggleSort">Sort by amount</Button>
+        </div>
+        <div class="cards">
+            @foreach (var metric in Model.Metrics)
+            {
+                <MetricCard @key="metric.Label" Metric="@metric" />
+            }
+        </div>
+        <BarChart Bars="@Model.Bars" />
+        <OrdersTable Model="@Model" />
+    </div>
+</div>
+
+@code {
+    public DashboardState Model { get; set; } = null!;
+}

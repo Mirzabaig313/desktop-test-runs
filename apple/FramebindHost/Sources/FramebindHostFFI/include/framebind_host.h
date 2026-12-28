@@ -581,6 +581,13 @@ bool framebind_host_config(framebind_host_t host, float scale, float font_scale,
 bool framebind_host_insets(framebind_host_t host, int32_t left_px, int32_t top_px,
                            int32_t right_px, int32_t bottom_px);
 
+/* Where the soft keyboard is, in physical pixels down from the view's top. Send it on each change
+ * of the keyboard and of the view's place. All 0 is no keyboard. It counts only when it reaches the
+ * screen's bottom, so not one that floats. What it covers of the view replaces a smaller bottom of
+ * the safe area. Returns true when a frame is wanted. */
+bool framebind_host_keyboard(framebind_host_t host, float view_height_px, float screen_bottom_px,
+                             float keyboard_top_px, float keyboard_bottom_px);
+
 /* One back event. kind is a FRAMEBIND_BACK_* code, fraction the progress from 0 to 1 of a PROGRESS,
  * and edge a FRAMEBIND_EDGE_* code for a STARTED. Returns true when the app handled it, and a frame
  * is wanted. When it is false, the back is the platform's. */

@@ -12,6 +12,7 @@ const WM_SYSCHAR: u32 = 0x0106;
 
 /// Virtual keys and their scan codes on a US keyboard.
 const BACKSPACE: (u16, u8) = (0x08, 0x0E);
+const ESCAPE: (u16, u8) = (0x1B, 0x01);
 const F4: (u16, u8) = (0x73, 0x3E);
 const F5: (u16, u8) = (0x74, 0x3F);
 const LETTER_Q: (u16, u8) = (0x51, 0x10);
@@ -53,6 +54,20 @@ fn alt_f4_is_passed_on() {
     let mut window = window();
     let answer = window.key(WM_SYSKEYDOWN, F4, ALT);
     assert!(!answer.taken, "Windows closes the window");
+}
+
+#[test]
+fn escape_goes_back_once_no_field_has_the_focus() {
+    let mut window = window();
+    window.focus_field();
+    assert!(!window.key(WM_KEYDOWN, ESCAPE, NONE).taken);
+    assert!(window.seen().is_empty());
+    window.focus_target();
+    assert!(window.key(WM_KEYDOWN, ESCAPE, NONE).taken);
+    assert_eq!(window.seen(), ["back"]);
+    // Windows also makes a character of the press.
+    let character = window.character(WM_CHAR, 0x1B, NONE);
+    assert!(character.is_some_and(|answer| answer.taken));
 }
 
 #[test]

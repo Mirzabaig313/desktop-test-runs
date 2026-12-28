@@ -424,7 +424,7 @@ mod jni_exports {
             match fonts {
                 Ok((fonts, source)) => {
                     logcat::info(source.log_line());
-                    start_app(fonts, values)
+                    start_app(fonts, values, os_level)
                 }
                 Err(e) => {
                     logcat::error(&format!("font_error={e:?}"));
@@ -435,7 +435,7 @@ mod jni_exports {
     }
 
     /// Builds the app and hands out its host, or returns 0 when it could not start.
-    fn start_app(fonts: FontCollection, values: HostValues) -> jlong {
+    fn start_app(fonts: FontCollection, values: HostValues, os_level: jint) -> jlong {
         let log: crate::host::Log = Arc::new(logcat::info);
         let errors: crate::host::Log = Arc::new(logcat::error);
         // A panic here is logged as `render_error=AppInit`. A config that does not come from `app!`
@@ -461,6 +461,7 @@ mod jni_exports {
             None => return 0,
         };
         host.set_frame_stats_logged(frame_stats_switch());
+        host.set_os_level(os_level);
         let app = host.core_mut().app_mut();
         app.set_image_decoder(Some(Arc::new(AndroidDecoder)));
         app.set_file_reader(Some(Arc::new(HostFiles::new())));

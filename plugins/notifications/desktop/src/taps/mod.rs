@@ -39,6 +39,8 @@ use futures_lite::FutureExt;
 use futures_lite::future::{pending, poll_fn};
 
 mod call;
+#[cfg(fuzzing)]
+pub(crate) mod fuzz_entry;
 mod line;
 #[cfg(test)]
 pub(crate) mod tests;

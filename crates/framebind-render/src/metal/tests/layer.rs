@@ -12,14 +12,13 @@ use objc2_quartz_core::CAMetalLayer;
 use super::super::Renderer;
 use super::super::backend::MetalBackend;
 use super::super::layer::dropped_by;
+use super::super::render_core::FIRST_RINGS_BYTES;
 use super::super::{MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED};
-use super::wipe::staged_bytes;
 use super::{CLEAR, atlas_uploads, cost_with_glass, every_kind_scene, metal_or_skip, surface};
 use crate::alloc_count::heap_ops;
 use crate::backend::{
     Backend, FramePacket, Purge, RenderBackend, RenderError, TextureUpload, wiped_by,
 };
-use crate::frame::RING_BYTES;
 use crate::geometry::Size;
 use crate::glass::session::{GLASS_BUDGET_FRAMES, ToldTimes, WARN_GLASS_BUDGET};
 use crate::purge::PurgeOps;
@@ -235,8 +234,6 @@ fn purge_presents_and_wipes() {
         return;
     };
     let uploads = atlas_uploads();
-    let staged = staged_bytes(&uploads);
-    assert!(staged > 0);
     backend.draw(packet(uploads)).expect("the frame draws");
     let purge = Purge {
         uploads: vec![TextureUpload::Clear, TextureUpload::ColorClear],
@@ -245,8 +242,8 @@ fn purge_presents_and_wipes() {
         off_screen: false,
     };
     let wiped = wiped_by(|| backend.purge(purge).expect("the purge runs"));
-    // The whole ring, and the one staging slot with the upload.
-    assert_eq!(wiped as u64, RING_BYTES + staged);
+    // Both instance buffers. The glyphs left nothing in a staging buffer.
+    assert_eq!(wiped as u64, FIRST_RINGS_BYTES);
     // Asked for 5, but one of the layer's two drawables shows the scene already.
     assert_eq!(backend.presented_frames(), 2);
     assert!(!backend.stale());

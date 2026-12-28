@@ -1,39 +1,27 @@
 //! What the Metal renderer wipes, and when.
 
 use super::super::Renderer;
-use super::super::atlas::Atlases;
 use super::super::owed;
+use super::super::render_core::FIRST_RINGS_BYTES;
 use super::{atlas_uploads, draw_image, metal_or_skip, surface};
 use crate::backend::{Atlas, TextureUpload, wiped_by};
 use crate::color::Rgba;
-use crate::frame::RING_BYTES;
 use crate::scene::Scene;
-use crate::staging::KEEP_STAGING_BYTES;
 
 const CLEAR: Rgba = Rgba(0, 0, 0, 255);
 
-pub(super) fn staged_bytes(uploads: &[TextureUpload]) -> u64 {
-    Atlases::new().plans(uploads)[1].staging_bytes
-}
-
+/// The CPU writes them into the atlas, so there is no copy to wipe.
 #[test]
-fn staging_is_wiped_before_its_next_use() {
+fn glyphs_pass_through_no_staging_buffer() {
     let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(8))) else {
         return;
     };
-    let uploads = atlas_uploads();
-    let staged = staged_bytes(&uploads);
-    assert!(staged > 0);
     let scene = Scene::default();
-    // Slot 0 uploads, slot 1 does not, slot 0 is used again.
-    draw_image(&mut renderer, &scene, uploads, CLEAR);
-    draw_image(&mut renderer, &scene, Vec::new(), CLEAR);
-    let wiped = wiped_by(|| {
-        renderer
-            .draw(&scene, Vec::new(), CLEAR)
-            .expect("the frame draws");
-    });
-    assert_eq!(wiped as u64, staged);
+    for uploads in [atlas_uploads(), Vec::new(), Vec::new()] {
+        draw_image(&mut renderer, &scene, uploads, CLEAR);
+        let staging = &renderer.core.staging;
+        assert!(staging.iter().all(|slot| slot.buffer.is_none()));
+    }
 }
 
 /// A second frame replaces the filled atlas with a larger one.
@@ -85,7 +73,7 @@ fn drop_wipes_ring_staging_and_readback() {
     };
     draw_image(&mut renderer, &Scene::default(), atlas_uploads(), CLEAR);
     let wiped = wiped_by(move || drop(renderer));
-    assert_eq!(wiped as u64, RING_BYTES + KEEP_STAGING_BYTES + 4 * 16 * 16);
+    assert_eq!(wiped as u64, FIRST_RINGS_BYTES + 4 * 16 * 16);
 }
 
 #[test]
@@ -110,7 +98,7 @@ fn a_failed_drop_wait_wipes_nothing() {
     draw_image(&mut renderer, &Scene::default(), atlas_uploads(), CLEAR);
     let wiped = wiped_by(move || renderer.drop_after_failed_wait());
     assert_eq!(wiped, 0);
-    let kept = "the target and two atlas textures, the ring and one staging buffer";
+    let kept = "the target and two atlas textures, and two instance buffers";
     assert_eq!(owed::waiting(), (3, 2), "{kept}");
 }
 
@@ -187,8 +175,8 @@ fn a_failed_clear_wipes_buffers_and_keeps_textures() {
     draw_image(&mut renderer, &Scene::default(), atlas_uploads(), DRAWN);
     let target = renderer.target_texture();
     let wiped = wiped_by(move || renderer.drop_after_failed_clear());
-    assert_eq!(wiped as u64, RING_BYTES + KEEP_STAGING_BYTES + 4 * 16 * 16);
-    assert_eq!(owed::waiting(), (3, 0), "the target and two atlas textures");
+    assert_eq!(wiped as u64, FIRST_RINGS_BYTES + 4 * 16 * 16);
+    assert_eq!(owed::waiting(), (1, 0), "the target");
     let Some(mut reader) = metal_or_skip(|| Renderer::new(surface(16))) else {
         return;
     };

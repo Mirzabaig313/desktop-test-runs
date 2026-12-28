@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use framebind_text::hash::FxHashSet;
 
+use crate::blocks::Blocks;
 use crate::unwind::keep_first_panic;
 use room::{Peaks, Queued, enqueue};
 
@@ -204,12 +205,13 @@ struct Node {
     /// a `None`, since cleanups run by that order. Compacted once the gaps are most of it.
     owned: Vec<Option<NodeId>>,
     /// The `None`s in `owned`.
-    owned_gaps: usize,
+    owned_gaps: u32,
     /// What this memo or effect read in its last run, in reading order. `at` is the index in the
     /// source's `subscribers`. A source freed meanwhile stays listed until the next run.
     sources: Vec<Edge>,
-    /// The ids in `sources`, once a run has read more than `SOURCE_SCAN_MAX` of them.
-    source_set: Option<FxHashSet<NodeId>>,
+    /// The ids in `sources`, once a run has read more than `SOURCE_SCAN_MAX` of them. Boxed, since
+    /// few do.
+    source_set: Option<Box<FxHashSet<NodeId>>>,
     /// The memos and effects that read this node in their last run, in no particular order. `at` is
     /// the index in the reader's `sources`.
     subscribers: Vec<Edge>,
@@ -258,7 +260,7 @@ struct Slot {
 
 #[derive(Default)]
 struct Arena {
-    slots: Vec<Slot>,
+    slots: Blocks<Slot>,
     free: Vec<u32>,
     runtime: u32,
 }
@@ -266,7 +268,7 @@ struct Arena {
 impl Arena {
     fn insert(&mut self, node: Node) -> NodeId {
         if let Some(index) = self.free.pop() {
-            let slot = &mut self.slots[index as usize];
+            let slot = (self.slots.get_mut(index as usize)).expect("a freed slot stays");
             slot.node = Some(node);
             return NodeId {
                 index,
@@ -461,7 +463,7 @@ impl Graph {
                     let mut set: FxHashSet<NodeId> =
                         node.sources.iter().map(|edge| edge.node).collect();
                     set.insert(source);
-                    node.source_set = Some(set);
+                    node.source_set = Some(Box::new(set));
                 }
                 found
             }
@@ -572,7 +574,8 @@ impl Graph {
         }
         parent.owned[slot] = None;
         parent.owned_gaps += 1;
-        if parent.owned.len() >= COMPACT_MIN && parent.owned_gaps * 2 > parent.owned.len() {
+        if parent.owned.len() >= COMPACT_MIN && parent.owned_gaps as usize * 2 > parent.owned.len()
+        {
             let mut owned = std::mem::take(&mut parent.owned);
             parent.owned_gaps = 0;
             owned.retain(Option::is_some);
@@ -791,7 +794,7 @@ impl Runtime {
         let nodes = || graph.arena.slots.iter().filter_map(|s| s.node.as_ref());
         let sources = nodes().map(|n| n.sources.capacity()).max().unwrap_or(0);
         let sets = nodes()
-            .filter_map(|n| n.source_set.as_ref().map(FxHashSet::capacity))
+            .filter_map(|n| n.source_set.as_ref().map(|set| set.capacity()))
             .max()
             .unwrap_or(0);
         (sources, sets)

@@ -1,0 +1,10 @@
+<div class="card">
+    <text class="card-label">@Metric.Label</text>
+    <div class="card-value">
+        @(Text.BindFormatted(() => Metric.Value.Value, Metric.Format, CultureInfo.InvariantCulture))
+    </div>
+</div>
+
+@code {
+    public Metric Metric { get; set; } = null!;
+}

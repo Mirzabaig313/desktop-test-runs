@@ -128,6 +128,11 @@ fn window() -> Window {
                 alt: true,
                 ..Modifiers::default()
             };
+            let back = Rc::clone(&log);
+            cx.on_back(root, signal(true), move |_| {
+                back.borrow_mut().push("back".into());
+                true
+            });
             let log = Rc::clone(&log);
             cx.on_shortcut(root, Key::Char('a'), alt, move || {
                 log.borrow_mut().push("shortcut".into());
@@ -710,4 +715,21 @@ fn a_dead_key_then_tab_stays_behind() {
     assert_eq!(window.focused(), Some(second.id));
     assert_eq!(window.first(), text("´"));
     assert_eq!(window.text(second), text(""));
+}
+
+#[test]
+fn escape_goes_back_once_no_field_has_the_focus() {
+    let mut window = window();
+    window.tap(CODE_ESCAPE);
+    assert_eq!(window.seen(), [""; 0], "it stays with the field");
+    window.tap(CODE_ACUTE);
+    window.tap(CODE_ESCAPE);
+    assert_eq!(window.seen(), [""; 0], "it ends the dead key");
+    let focus = window.form.focus;
+    window.app(|| focus.set(None));
+    window.fixture.settle(NextWake::Vsync, T);
+    assert_eq!(window.down(CODE_ESCAPE), NextWake::Vsync);
+    window.fixture.driver.key_repeated(T);
+    window.up(CODE_ESCAPE);
+    assert_eq!(window.seen(), ["back"]);
 }

@@ -3,7 +3,8 @@
 
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_VIEWPORT, ID3D11Buffer, ID3D11RenderTargetView, ID3D11ShaderResourceView,
+    D3D11_VIEWPORT, ID3D11Buffer, ID3D11DepthStencilView, ID3D11RenderTargetView,
+    ID3D11ShaderResourceView,
 };
 
 use super::atlas;
@@ -11,6 +12,7 @@ use super::device::Gpu;
 use super::pictures::Pictures;
 use super::pipelines::Pipelines;
 use super::push::PushBlock;
+use super::shaders::DrawState;
 use crate::backend::{Atlas, RenderError, TextureSlot};
 use crate::color::{Rgba, to_linear_premul};
 use crate::draw_plan::{
@@ -20,6 +22,7 @@ use crate::frame::AtlasUse;
 use crate::geometry::Size;
 use crate::lines::LineRoutes;
 use crate::pack::ARRAYS;
+use crate::pack::opaque::Run;
 use crate::pipelines::PipelineSet;
 use crate::scene::{Batch, Clipped, Picture};
 
@@ -29,6 +32,10 @@ pub(crate) struct EncodeFrame<'a> {
     pub(crate) ring: &'a ID3D11Buffer,
     /// Where each ring array starts and how many instances it kept.
     pub(crate) arrays: [(u64, u32); ARRAYS],
+    /// How the packer laid the frame out, and its runs when it split it.
+    pub(crate) layout: (FrameLayout, &'a [Run]),
+    /// The set of the colour-only pass, and the routes of its lines when it is the clamped one.
+    pub(crate) set: (PipelineSet, &'a LineRoutes),
     pub(crate) batches: &'a [Batch],
     pub(crate) viewport: Size,
     /// Grey, then colour, each with its side.
@@ -38,17 +45,19 @@ pub(crate) struct EncodeFrame<'a> {
     pub(crate) picture_slots: &'a Pictures,
 }
 
-/// Remembers the push block of the last bind, so that an equal one is not written again.
+/// Remembers the push block and the state of the last bind, so that equal ones are not set again.
 struct Encoder<'a, 'f> {
     frame: &'a EncodeFrame<'f>,
     pushed: Option<PushBlock>,
+    state: Option<DrawState>,
 }
 
-/// Clears `target` and sets the states every draw of the frame shares.
+/// Clears `target` and sets the states every draw of the frame shares. A frame drawn with depth
+/// binds `depth`, which the caller cleared.
 pub(crate) fn begin_pass(
-    gpu: &Gpu,
-    pipelines: &Pipelines,
+    (gpu, pipelines): (&Gpu, &Pipelines),
     target: &ID3D11RenderTargetView,
+    depth: Option<&ID3D11DepthStencilView>,
     size: Size,
     clear: Rgba,
 ) {
@@ -64,11 +73,10 @@ pub(crate) fn begin_pass(
     // context, which keeps references to what it binds.
     unsafe {
         let context = &gpu.context;
-        context.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
+        context.OMSetRenderTargets(Some(&[Some(target.clone())]), depth);
         context.ClearRenderTargetView(target, &to_linear_premul(clear));
         context.RSSetViewports(Some(&[viewport]));
         context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        context.OMSetBlendState(&pipelines.blend, None, u32::MAX);
         context.RSSetState(&pipelines.raster);
         context.VSSetConstantBuffers(0, Some(&[Some(pipelines.push.clone())]));
     }
@@ -77,18 +85,18 @@ pub(crate) fn begin_pass(
 /// Encodes every draw of the frame. Returns what the plan found of the pictures: the slots it drew
 /// nothing for.
 pub(crate) fn encode_draws(frame: &EncodeFrame<'_>) -> Result<PlannedFrame, RenderError> {
-    let routes = LineRoutes::new();
+    let ((layout, runs), (set, routes)) = (frame.layout, frame.set);
     let plan = DrawPlan {
-        layout: FrameLayout::Plain,
-        set: PipelineSet::Position,
+        layout,
+        set,
         atlases: AtlasUse {
             grey: frame.atlases[atlas::index(Atlas::Grey)].is_some(),
             color: frame.atlases[atlas::index(Atlas::Color)].is_some(),
         },
         glass: GlassForm::Fallback,
         counts: frame.arrays.map(|(_, count)| count),
-        runs: &[],
-        routes: &routes,
+        runs,
+        routes,
         textures: PictureTextures {
             pictures: frame.pictures,
             held: frame.picture_slots.held(),
@@ -97,6 +105,7 @@ pub(crate) fn encode_draws(frame: &EncodeFrame<'_>) -> Result<PlannedFrame, Rend
     let mut encoder = Encoder {
         frame,
         pushed: None,
+        state: None,
     };
     let mut result = Ok(());
     let planned = plan_draws(&plan, frame.batches, &mut |step| {
@@ -107,9 +116,10 @@ pub(crate) fn encode_draws(frame: &EncodeFrame<'_>) -> Result<PlannedFrame, Rend
     result.map(|()| planned)
 }
 
-/// The plan of a plain frame has no such step.
+/// A plan without the glass pass has no such step, and the backend plans only with pipelines it
+/// made.
 fn refuse_step() -> Result<(), RenderError> {
-    debug_assert!(false, "the plain position plan has no such step");
+    debug_assert!(false, "the plan has no such step for this backend");
     Err(RenderError::Unsupported("d3d step"))
 }
 
@@ -124,7 +134,13 @@ impl Encoder<'_, '_> {
                 unsafe { self.frame.gpu.context.DrawInstanced(4, count, 0, first) };
                 Ok(())
             }
-            Step::GlyphBase(_) | Step::GlassBase(_) => refuse_step(),
+            Step::GlyphBase(base) => self.push(&PushBlock {
+                sequence_base: base,
+                ..self
+                    .pushed
+                    .unwrap_or_else(|| PushBlock::of_bind(self.frame.viewport, None))
+            }),
+            Step::GlassBase(_) => refuse_step(),
             Step::Texture(slot) => self.bind_picture(slot),
         }
     }
@@ -132,12 +148,9 @@ impl Encoder<'_, '_> {
     /// Binds what a kind draws with. A picture's texture and its push block come with the
     /// [`Step::Texture`] that follows.
     fn bind(&mut self, pipeline: PipelineRef, array: usize) -> Result<(), RenderError> {
-        let PipelineRef::Kind(PipelineSet::Position, kind) = pipeline else {
-            return refuse_step();
-        };
         let frame = self.frame;
-        let (Some(state), Some(&(offset, _))) =
-            (frame.pipelines.kind(kind), frame.arrays.get(array))
+        let (Some((state, draw_state)), Some(&(offset, _))) =
+            (frame.pipelines.pipeline(pipeline), frame.arrays.get(array))
         else {
             return refuse_step();
         };
@@ -163,6 +176,7 @@ impl Encoder<'_, '_> {
                 Some(std::ptr::from_ref(&offset)),
             );
         }
+        self.set_state(draw_state);
         self.push(&PushBlock::of_bind(frame.viewport, side))?;
         match binding.set {
             Some(sampled) => {
@@ -196,6 +210,22 @@ impl Encoder<'_, '_> {
         self.frame.pipelines.write_push(self.frame.gpu, block)?;
         self.pushed = Some(*block);
         Ok(())
+    }
+
+    /// Sets the blending and the depth test of `state`.
+    fn set_state(&mut self, state: DrawState) {
+        if self.state == Some(state) {
+            return;
+        }
+        self.state = Some(state);
+        let pipelines = self.frame.pipelines;
+        // SAFETY: the states are live, and the context keeps its own references. Only the renderer
+        // uses the context.
+        unsafe {
+            let context = &self.frame.gpu.context;
+            context.OMSetBlendState(pipelines.blend_of(state), None, u32::MAX);
+            context.OMSetDepthStencilState(pipelines.depth_of(state), 0);
+        }
     }
 
     fn set_texture(&self, view: &ID3D11ShaderResourceView) {

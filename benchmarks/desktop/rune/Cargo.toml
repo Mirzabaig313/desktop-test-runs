@@ -1,0 +1,18 @@
+[package]
+name = "dashboard"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "e63df0ba87b88cdaeef2bdb9182fdeec8bc96f8a" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "e63df0ba87b88cdaeef2bdb9182fdeec8bc96f8a", default-features = false, features = ["chart", "shell-layout", "table"] }
+
+# The release profile of Rune's own workspace.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[workspace]

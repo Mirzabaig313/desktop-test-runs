@@ -9,15 +9,32 @@
 //! - each `textureSampleLevel` becomes a texel fetch, since naga reads every sampler from Direct3D
 //!   12's sampler heap.
 
-/// The shaders the backend draws with, in the order of the scene kinds: shadow, quad (also for the
-/// fallback of a glass surface), picture, line, glyph and colour glyph.
-pub const HLSL_SHADERS: [&str; 6] = [
+/// The shaders the backend draws with. First the position set, in the order of the scene kinds:
+/// shadow, quad (also for the fallback of a glass surface), picture, line, glyph and colour glyph.
+/// Then the clamped set in the same order, whose line has no clip test (stage 1). Then the flat
+/// shader of opaque interiors, and pass B's depth variants with the line that keeps its clip test
+/// last (stage 2).
+pub const HLSL_SHADERS: [&str; 20] = [
     "shadow_position",
     "quad_position",
     "picture_position",
     "line",
     "glyph_position",
     "color_glyph_position",
+    "shadow_clamped",
+    "quad_clamped",
+    "picture_clamped",
+    "line_clamped",
+    "glyph_clamped",
+    "color_glyph_clamped",
+    "opaque",
+    "shadow_depth",
+    "quad_depth",
+    "picture_depth",
+    "line_clamped_depth",
+    "glyph_depth",
+    "color_glyph_depth",
+    "line_depth",
 ];
 
 /// The folder of the HLSL, its bytecode and the manifest of their hashes.

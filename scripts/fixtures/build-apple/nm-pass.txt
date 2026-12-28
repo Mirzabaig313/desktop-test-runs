@@ -34,6 +34,7 @@ framebind_apple-f7ef50165815c548.framebind_apple.e4be53a819090290-cgu.0.rcgu.o:
 0000000000009b00 T _framebind_host_hover
 0000000000009b38 T _framebind_host_hover_end
 0000000000009b70 T _framebind_host_insets
+0000000000009bd4 T _framebind_host_keyboard
 0000000000009c38 T _framebind_host_key
 000000000000ac10 T _framebind_host_lab_tick
 000000000000a7f0 T _framebind_host_menu_enabled

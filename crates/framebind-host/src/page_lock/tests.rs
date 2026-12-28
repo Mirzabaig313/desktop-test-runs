@@ -274,6 +274,58 @@ fn the_windows_limit_is_the_raise_of_the_working_set() {
     );
 }
 
+/// The variable that makes this test binary, run again as a child, install the lock.
+#[cfg(target_os = "linux")]
+const CHILD: &str = "FRAMEBIND_HOST_PAGE_LOCK_CHILD";
+
+/// A second caller finds the lock installed, also while the first has made it and not yet installed
+/// it. In a process of its own, since the lock is the process's.
+#[cfg(target_os = "linux")]
+#[test]
+fn no_install_returns_before_the_lock_is_there() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    use framebind_text::{LockedMemory, locked_memory};
+
+    if std::env::var_os(CHILD).is_none() {
+        let test = "page_lock::tests::no_install_returns_before_the_lock_is_there";
+        let output = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", test, "--test-threads=1"])
+            .env(CHILD, "1")
+            .output()
+            .expect("the test binary runs again");
+        let shown = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{shown}");
+        assert!(shown.contains("1 passed"), "the test ran: {shown}");
+        return;
+    }
+    // glibc's values, as `framebind-linux` gives them.
+    const GLIBC: Constants = Constants {
+        rlimit_memlock: 8,
+        sc_pagesize: 30,
+        rlim_infinity: u64::MAX,
+    };
+    // A hang guard only.
+    const LONG: Duration = Duration::from_secs(10);
+    let (made, is_made) = channel();
+    let (go, may_go) = channel::<()>();
+    *posix::BEFORE_INSTALL.lock().expect("no test panicked") = Some(Box::new(move || {
+        made.send(()).expect("the test waits");
+        let _ = may_go.recv_timeout(LONG);
+    }));
+    let first = std::thread::spawn(|| install(&GLIBC, &|_| {}));
+    is_made
+        .recv_timeout(LONG)
+        .expect("the first makes the lock");
+    assert_eq!(locked_memory(), LockedMemory::NotAvailable, "not yet");
+    install(&GLIBC, &|line| panic!("a second line: {line}"));
+    let after_the_second = locked_memory();
+    go.send(()).expect("the first waits");
+    first.join().expect("the first installs");
+    assert_ne!(after_the_second, LockedMemory::NotAvailable);
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn virtual_lock_logs_its_limit() {

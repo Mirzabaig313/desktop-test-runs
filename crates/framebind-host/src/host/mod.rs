@@ -303,7 +303,6 @@ impl HostCore {
         let obscured = ObscuredFilter::new(config.accepts_obscured_touches());
         let obscured_buttons = ObscuredFilter::new(config.accepts_obscured_touches());
         let page_colors = config.page_colors();
-        let capture = capture::Capture::new(config.hides_in_capture());
         let (locale, system_accent) = config.start_env();
         let mut app = config.build(TextPainter::with_collection(fonts));
         app.set_keep_pictures_in_background(keep_pictures_in_background);
@@ -350,7 +349,7 @@ impl HostCore {
             increase_contrast: false,
             window_active: true,
             window_focused: true,
-            capture,
+            capture: capture::Capture::default(),
             control_density: Density::Touch,
             locale,
             system_accent,
@@ -1034,13 +1033,18 @@ impl HostCore {
 
     /// When the app next needs a frame, in ns on the frame clock: for a timer, a sleeping ticker, a
     /// held accessibility change, or an extra frame of a new surface. A time in the past means now.
-    /// `None` while nothing can be drawn.
+    /// `None` while nothing can be drawn, but for a new choice of what a capture hides
+    /// ([`HostCore::capture_hiding`]), which the shell's cover follows after a frame.
     ///
     /// Ask after every call that wanted no frame. Waiting plugin work, which such a call may have
     /// queued, makes this now. So does a frame in which the app's code panicked, once.
     pub fn next_deadline_ns(&self, accessibility: &impl AccessibilitySync) -> Option<i64> {
-        if !self.frames_come() {
+        if self.in_background {
             return None;
+        }
+        let choice = self.capture_choice_due_ns();
+        if !self.is_drawing() {
+            return choice;
         }
         let timers = [self.app.next_deadline_ns(), self.draw_again_ns()];
         let timer = timers.into_iter().flatten().min();
@@ -1049,7 +1053,7 @@ impl HostCore {
             .app
             .plugin_work_pending()
             .then(|| self.last_frame_ns.max(self.last_touch_ns));
-        [timer, a11y, plugin, self.retry.due_ns()]
+        [timer, a11y, plugin, self.retry.due_ns(), choice]
             .into_iter()
             .flatten()
             .min()
@@ -1195,12 +1199,13 @@ impl HostCore {
         desired_present_ns: Option<u64>,
     ) -> bool {
         if !self.is_drawing() {
-            // Nothing can receive uploads. The next surface gets the whole atlas, and pictures
+            // Nothing can receive uploads. The next surface gets every glyph, and pictures
             // decode again.
             drop(self.app.text_painter_mut().take_uploads());
             self.app.images_lost();
             self.reset_stats();
             self.frame_due = false;
+            self.note_capture_choice();
             return false;
         }
         // Build this frame in a scene that the renderer is done with.
@@ -1217,6 +1222,7 @@ impl HostCore {
         self.clear_owed_wake();
         self.hand_over_failed_pictures();
         let frame = self.app.frame(now_ns);
+        self.note_capture_choice();
         // Before any more app code runs: the app counts the frame as drawn, so a panic must not
         // lose it.
         let wants_next = frame.map(|frame| self.hand_over(frame, desired_present_ns));
@@ -1257,6 +1263,8 @@ impl HostCore {
                 FramePacket::new(frame.scene, uploads, frame.clear),
                 desired_present_ns,
             );
+            self.capture
+                .handed_over(self.progress.submitted(), frame.hides_secrets);
         }
         frame.wants_next
     }

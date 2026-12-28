@@ -11,6 +11,7 @@ mod orders;
 
 use std::sync::PoisonError;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 pub use orders::{TestSystem, check_random_orders};
@@ -64,6 +65,17 @@ pub fn pass_time<S: NoticeSurface>(engine: &NoticeEngine<S>, millis: u32) {
 pub fn run_until_idle<S: NoticeSurface>(
     engine: &NoticeEngine<S>,
     step_ms: u32,
+    before_step: impl FnMut(),
+) {
+    run_until_idle_beside(engine, step_ms, || false, before_step);
+}
+
+/// [`run_until_idle`] that has time pass also while a method of the surface runs and `is_hanging`: it
+/// waits for that time.
+fn run_until_idle_beside<S: NoticeSurface>(
+    engine: &NoticeEngine<S>,
+    step_ms: u32,
+    is_hanging: impl Fn() -> bool,
     mut before_step: impl FnMut(),
 ) {
     let start = Instant::now();
@@ -77,11 +89,34 @@ pub fn run_until_idle<S: NoticeSurface>(
         }
         assert!(start.elapsed() < HANG_GUARD, "the engine is never idle");
         std::thread::sleep(LOOK);
-        if !is_working {
+        if !is_working || is_hanging() {
             before_step();
             pass_time(engine, step_ms);
         }
     }
+}
+
+/// What a call that does not go on waits for.
+enum Awaited {
+    /// A method of the surface, which runs or hangs.
+    Method,
+    Time,
+}
+
+/// What the call on `caller` waits for; `None` while it, or the pace thread that removes ahead of it,
+/// has something to do or has not seen the time that it is.
+fn awaited<S: NoticeSurface>(engine: &NoticeEngine<S>, caller: ThreadId) -> Option<Awaited> {
+    let state = engine.shared.lock();
+    let concerned = 1 + usize::from(state.is_pace_removing);
+    if !state.clock.has_waiting(caller) || state.clock.count_waiting() < concerned {
+        return None;
+    }
+    let is_method_awaited = state.jobs.iter().any(|job| !job.is_given_up);
+    Some(if is_method_awaited {
+        Awaited::Method
+    } else {
+        Awaited::Time
+    })
 }
 
 /// What became of a [`LatePost`] that a surface was given.

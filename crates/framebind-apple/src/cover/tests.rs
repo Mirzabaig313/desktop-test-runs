@@ -140,8 +140,8 @@ fn a_try_counts_once_it_is_made() {
 fn a_capture_covers_in_every_state() {
     for always in [true, false] {
         let mut cover = shown();
-        assert!(cover.capture(true, CaptureHiding::App, 0));
-        assert!(!cover.capture(true, CaptureHiding::App, 0), "told before");
+        cover.capture(true, CaptureHiding::App, 0);
+        assert!(cover.hears_a_capture());
         for event in [
             CoverEvent::Frame,
             CoverEvent::Inactive,
@@ -362,7 +362,7 @@ fn a_capture_that_starts_while_away_waits_for_nothing() {
         cover.on(CoverEvent::Background, always, SECRET);
         let before = cover.leaving();
         cover.masked(before);
-        assert!(cover.capture(true, CaptureHiding::Secrets, 7));
+        cover.capture(true, CaptureHiding::Secrets, 7);
         assert!(cover.on(CoverEvent::Frame, always, AWAY).up);
         assert!(!cover.is_masking());
         come_back(&mut cover);
@@ -407,6 +407,95 @@ fn a_secret_hidden_by_a_capture_lingers_as_any_other() {
         assert!(!cover.on(CoverEvent::Frame, false, masked).up, "in sight");
         let leaves = later(masked, waited);
         assert_eq!(cover.on(CoverEvent::Background, false, leaves).up, covered);
+    }
+}
+
+/// The host tells the choice before and after each frame.
+#[test]
+fn the_same_choice_again_changes_nothing() {
+    for hiding in [
+        CaptureHiding::Secrets,
+        CaptureHiding::App,
+        CaptureHiding::Nothing,
+    ] {
+        let mut cover = captured_under_the_cover();
+        assert!(up_after(&mut cover, 5, 8), "one masked frame");
+        cover.capture(true, hiding, 8);
+        let once = format!("{cover:?}");
+        cover.capture(true, hiding, 30);
+        assert_eq!(format!("{cover:?}"), once, "{hiding:?}");
+    }
+}
+
+#[test]
+fn a_stricter_choice_under_the_cover_waits_like_a_capture_that_starts() {
+    let mut cover = shown();
+    cover.on(CoverEvent::Inactive, true, DRAWS);
+    cover.capture(true, CaptureHiding::Nothing, 3);
+    assert!(!cover.is_masking());
+    cover.capture(true, CaptureHiding::Secrets, 7);
+    assert!(cover.on(CoverEvent::Active, true, DRAWS).up);
+    for (presented, up) in [(7, true), (8, true), (9, false)] {
+        assert_eq!(up_after(&mut cover, 5, presented), up, "{presented}");
+    }
+}
+
+/// The page under the cover is masked since the capture began. The display shows it only after the
+/// second frame.
+#[test]
+fn from_the_app_to_its_secrets_the_cover_waits_for_masked_frames() {
+    let mut cover = shown();
+    cover.on(CoverEvent::Frame, false, shows(7, 7));
+    cover.capture(true, CaptureHiding::App, 7);
+    assert!(cover.on(CoverEvent::Frame, false, shows(7, 7)).captured);
+    cover.capture(true, CaptureHiding::Secrets, 7);
+    for (presented, up) in [(7, true), (8, true), (9, false)] {
+        cover.frame_asked(5, presented);
+        let answer = cover.on(CoverEvent::Frame, false, shows(9, presented));
+        assert_eq!((answer.up, answer.captured), (up, false), "{presented}");
+    }
+    // Not longer than for a capture that starts.
+    cover.capture(true, CaptureHiding::App, 9);
+    cover.on(CoverEvent::Frame, false, DRAWS);
+    cover.capture(true, CaptureHiding::Secrets, 9);
+    assert!(up_after(&mut cover, 5, 9));
+    assert!(!up_after(&mut cover, 5 + MAX_MASKING_NS, 9));
+}
+
+#[test]
+fn a_cover_that_was_not_up_yet_leaves_nothing_to_wait_for() {
+    let mut cover = shown();
+    cover.on(CoverEvent::Frame, true, DRAWS);
+    cover.capture(true, CaptureHiding::App, 7);
+    cover.capture(true, CaptureHiding::Secrets, 7);
+    assert!(!cover.is_masking());
+}
+
+#[test]
+fn a_stricter_choice_over_a_stopped_renderer_is_covered() {
+    let mut cover = shown();
+    cover.on(CoverEvent::Frame, false, shows(7, 7));
+    cover.capture(true, CaptureHiding::Nothing, 7);
+    assert!(!cover.on(CoverEvent::Frame, false, stopped(7, 7)).up);
+    cover.capture(true, CaptureHiding::Secrets, 7);
+    assert!(cover.on(CoverEvent::Frame, false, stopped(7, 7)).up);
+}
+
+#[test]
+fn a_choice_while_away_waits_for_nothing() {
+    for (hiding, up) in [
+        (CaptureHiding::Secrets, false),
+        (CaptureHiding::App, true),
+        (CaptureHiding::Nothing, false),
+    ] {
+        let mut cover = shown();
+        cover.capture(true, CaptureHiding::Nothing, 7);
+        leave(&mut cover, true, true);
+        cover.capture(true, hiding, 7);
+        assert!(!cover.is_masking());
+        come_back(&mut cover);
+        let answer = cover.on(CoverEvent::Active, true, DRAWS);
+        assert_eq!((answer.up, answer.captured), (up, up), "{hiding:?}");
     }
 }
 

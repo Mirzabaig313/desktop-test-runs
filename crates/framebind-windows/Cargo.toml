@@ -50,6 +50,7 @@ windows = { workspace = true, features = [
     "Win32_System_DataExchange",       # the clipboard: its open, formats, data, owner and number
     "Win32_System_Diagnostics_Debug",  # ReadProcessMemory, for an address in a message; OutputDebugStringW
     "Win32_System_LibraryLoader",      # GetModuleHandleW, LoadLibraryExW, GetProcAddress
+    "Win32_System_Ole",                # with Variant: ITfCompartment's SetValue
     "Win32_System_Memory",             # GlobalAlloc, GlobalLock, GlobalSize: the clipboard's blocks
     "Win32_System_Performance",        # QueryPerformanceCounter
     "Win32_System_ErrorReporting",     # WerSetFlags, crash dumps without the heap
@@ -57,9 +58,11 @@ windows = { workspace = true, features = [
     "Win32_System_Registry",           # RegGetValueW, the theme's and transparency's values
     "Win32_System_RemoteDesktop",      # WTSRegisterSessionNotification, the session lock's messages
     "Win32_System_SystemInformation",  # GetSystemWindowsDirectoryW
+    "Win32_System_Variant",            # VARIANT, the value a compartment of TSF takes
     "Win32_System_WinRT",              # RoGetActivationFactory, for UISettings
     "Win32_System_Threading",          # the wake, release and timer handles; GetProcessTimes
     "Win32_UI_HiDpi",                  # the DPI awareness and the window's DPI
+    "Win32_UI_Input_Ime",              # ImmAssociateContextEx, no input method in a secret field
     "Win32_UI_Input_KeyboardAndMouse", # the modifiers held, the keyboard layout's characters
     "Win32_UI_Input_Pointer",          # the mouse as a pointer; each pointer's type, place and time
     "Win32_UI_Shell",                  # the process's app id; SHGetKnownFolderPath, the local app data

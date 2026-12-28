@@ -15,11 +15,27 @@ fn the_linux_constants_match_the_headers() {
     ));
 }
 
-/// The only test that installs the lock, which happens once per process.
+/// The variable that makes this test binary, run again as a child, install the lock.
+const CHILD: &str = "FRAMEBIND_LINUX_PAGE_LOCK_CHILD";
+
+/// Runs in a process of its own: the lock is per process, and a test of `run` installs it too.
 #[test]
 fn the_host_installs_the_page_lock() {
     use framebind_text::{LockedMemory, locked_memory};
 
+    if std::env::var_os(CHILD).is_none() {
+        let test = "page_lock::tests::the_host_installs_the_page_lock";
+        let output = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", test, "--test-threads=1"])
+            .env(CHILD, "1")
+            .output()
+            .expect("the test binary runs again");
+        let shown = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{shown}");
+        assert!(shown.contains("1 passed"), "the test ran: {shown}");
+        return;
+    }
+    assert_eq!(locked_memory(), LockedMemory::NotAvailable, "no lock yet");
     let lines = std::cell::RefCell::new(Vec::new());
     super::install(&|line| lines.borrow_mut().push(line.to_owned()));
     let lines = lines.into_inner();

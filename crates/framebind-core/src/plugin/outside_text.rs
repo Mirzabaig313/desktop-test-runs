@@ -1,10 +1,8 @@
-//! What a plugin that hands an app's text to the system needs: the rule every such text keeps, and
-//! what the lock screen may show of it.
+//! The rule for text a plugin hands to the system, and what the lock screen may show of it.
 //!
-//! A notification or a live status is drawn outside the app, beside text of others, so a character
-//! that hides, breaks or reorders a text is refused there. A plugin's Rust half checks a text
-//! with [`check_outside_text`] before it sends it, and its platform half checks it again.
-//! `plugins/outside-text-vectors.txt` lists both sets of characters, and the tests read it.
+//! Notifications and live statuses are drawn outside the app, beside other apps' text. A plugin's
+//! Rust half checks each such text with [`check_outside_text`] and its platform half checks it
+//! again. `plugins/outside-text-vectors.txt` lists the character sets, and the tests read it.
 
 use std::fmt;
 
@@ -30,8 +28,8 @@ impl fmt::Display for OutsideTextError {
 
 impl std::error::Error for OutsideTextError {}
 
-/// Checks a text that leaves the app: at most `max_bytes` UTF-8 bytes, and no character that could
-/// hide, break or reorder it where the system shows it. The length is checked first.
+/// Checks a text that leaves the app: at most `max_bytes` UTF-8 bytes, and no character that
+/// could hide, break or reorder it where the system shows it. The length is checked first.
 ///
 /// Refused are the control characters (C0, DEL and C1), the line and paragraph separators (U+2028,
 /// U+2029), the characters that change the direction of text (U+200E, U+200F, U+061C, U+202A to
@@ -54,22 +52,17 @@ pub fn check_outside_text(text: &str, max_bytes: usize) -> Result<(), OutsideTex
     Ok(())
 }
 
-/// Whether `text` holds a character that shows something, which a title needs. An empty text does
-/// not, and neither does one of white space, joiners, tag characters, variation selectors, U+180E,
-/// U+034F, U+2061 to U+2064 and U+2800 alone.
+/// Whether `text` holds a character that shows something, which a title needs. False for an empty
+/// text and for one of only white space, joiners, tag characters, variation selectors, U+180E,
+/// U+034F, U+2061 to U+2064 and U+2800.
 ///
-/// It is a rule beside [`check_outside_text`], not part of it: the characters that check refuses
-/// count as shown here, unless they are white space.
+/// It is separate from [`check_outside_text`]: a character that check refuses counts as shown here
+/// unless it is white space.
 pub fn shows_something(text: &str) -> bool {
     !text.chars().all(is_blank_character)
 }
 
-/// A character that shows nothing, for the rule that a title shows something: white space, the
-/// two joiners that emoji and several scripts need, the tag characters and variation selectors
-/// that emoji use (a subdivision flag, a text or emoji form), and a few more characters that
-/// draw nothing (the Mongolian vowel separator, the combining grapheme joiner, the invisible
-/// operators and the Braille blank). A text may hold all of these; only a title made of nothing
-/// else is refused. The characters that hide or pad a text are refused in every text.
+/// A character that draws nothing but that a text may hold.
 fn is_blank_character(c: char) -> bool {
     c.is_whitespace()
         || matches!(
@@ -86,11 +79,7 @@ fn is_blank_character(c: char) -> bool {
         )
 }
 
-/// A character no text may hold. Control characters (C0, DEL and C1) and the line and paragraph
-/// separators could break a line on the lock screen or in the chip; the direction marks and the
-/// embedding, override and isolate characters could reorder the text around them; the zero-width
-/// space, word joiner, byte order mark, soft hyphen and Hangul fillers could hide a text or pad
-/// it with nothing.
+/// A character that could break, reorder, hide or pad a text.
 fn is_refused_character(c: char) -> bool {
     c.is_control()
         || matches!(

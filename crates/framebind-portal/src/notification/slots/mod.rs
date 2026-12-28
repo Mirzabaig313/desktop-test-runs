@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
 use std::time::{Duration, Instant};
 
+use crate::clock::Clock;
 use crate::connection::{Bus, Connection, NoConnection, block_on, end_connection, open};
 use crate::identity::{Registration, app_id, register_as};
 use crate::notification::call::Failure;
@@ -55,6 +56,7 @@ pub(super) struct Link<const SLOTS: usize> {
     life: ConnectionLife,
     test_id: Option<&'static str>,
     drop_payload: fn(Box<dyn Any + Send>),
+    pub(super) clock: Clock,
     state: Mutex<LinkState<SLOTS>>,
 }
 
@@ -114,6 +116,7 @@ impl<const SLOTS: usize> Link<SLOTS> {
             life,
             test_id,
             drop_payload,
+            clock: Clock::default(),
             state: Mutex::new(LinkState {
                 connection: None,
                 given_up: Vec::new(),
@@ -183,7 +186,7 @@ impl<const SLOTS: usize> Link<SLOTS> {
 
     /// Registers the app on `connection`. Returns whether the portal can know the app.
     async fn register(&self, connection: &Connection) -> bool {
-        let registration = register_as(self.app_id(), connection).await;
+        let registration = register_as(self.app_id(), connection, &self.clock).await;
         match registration {
             Registration::Answered => self.lock().has_registry = Some(true),
             Registration::NoRegistry => self.lock().has_registry = Some(false),
@@ -247,7 +250,7 @@ impl<const SLOTS: usize> Link<SLOTS> {
     pub(super) fn end_post(&self, slot: usize) {
         let slot = &mut self.lock().slots[slot];
         if matches!(slot.post, Post::Sent) {
-            slot.post = Post::Over(Instant::now());
+            slot.post = Post::Over(self.clock.now());
         }
     }
 
@@ -255,7 +258,11 @@ impl<const SLOTS: usize> Link<SLOTS> {
         let slot = &mut self.lock().slots[slot];
         slot.may_show = true;
         slot.forget_removal();
-        slot.post = Post::Over(Instant::now());
+        slot.post = Post::Over(self.clock.now());
+    }
+
+    fn age_of(&self, at: Instant) -> Duration {
+        self.clock.now().saturating_duration_since(at)
     }
 
     /// How much longer the removal of `slot` is held back.
@@ -265,13 +272,13 @@ impl<const SLOTS: usize> Link<SLOTS> {
         let left = match state.slots[slot].post {
             Post::None => Duration::ZERO,
             Post::Sent => hold,
-            Post::Over(at) => hold.saturating_sub(at.elapsed()),
+            Post::Over(at) => hold.saturating_sub(self.age_of(at)),
         };
         let Some(closed_at) = state.closed_at else {
             return left;
         };
         let at_close = Duration::from_millis(CLOSE_REMOVAL_HOLD_MS.into());
-        left.min(at_close.saturating_sub(closed_at.elapsed()))
+        left.min(at_close.saturating_sub(self.age_of(closed_at)))
     }
 
     /// Takes and clears whether a post of `slots` may be on screen. Called before a removal is
@@ -318,10 +325,13 @@ impl<const SLOTS: usize> Link<SLOTS> {
             if slot.posts != taken.posts[*at] {
                 continue;
             }
-            if slot.asked_at.is_some_and(|asked| asked.elapsed() >= second) {
+            if slot
+                .asked_at
+                .is_some_and(|asked| self.age_of(asked) >= second)
+            {
                 slot.forget_removal();
             } else {
-                slot.asked_at = Some(Instant::now());
+                slot.asked_at = Some(self.clock.now());
                 slot.asked_for_post |= taken.may_show[*at];
                 owed[*at] = Some(slot.posts);
             }
@@ -365,7 +375,7 @@ impl<const SLOTS: usize> Link<SLOTS> {
     /// Closes the half: no show posts any more, and waits for late answers end. It does not block.
     pub(super) fn close(&self) {
         let mut state = self.lock();
-        state.closed_at.get_or_insert_with(Instant::now);
+        state.closed_at.get_or_insert_with(|| self.clock.now());
         let wakers = state.slots.each_mut().map(|slot| slot.waker.take());
         drop(state);
         for waker in wakers.into_iter().flatten() {

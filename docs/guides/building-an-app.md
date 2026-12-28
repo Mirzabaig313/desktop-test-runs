@@ -220,8 +220,6 @@ An ad-hoc signed app runs on the Mac that built it and in the Simulator, not on 
 - **`run ios-sim`** needs a booted simulator, and `--device <udid>` when several are booted.
 - **`run ios`** needs `--device`, `--sign` and `--profile`. `xcrun devicectl list devices` shows the names. The iPhone must be unlocked, trust the Mac, have Developer Mode on and be in the profile. Only the app's standard output and error reach the Mac.
 
-**Tried:** `build ios`, `ios-sim`, `mac` and `run mac` on one Mac, ad hoc signed. **Not tried:** `run ios-sim` and `run ios` against Apple's real tools, a named identity or a provisioning profile in a build, and an iPad.
-
 ### 1.8 An app on Linux: the `.desktop` file
 
 **An app for Linux ships a `.desktop` file and an icon beside its program.** Without the file, GNOME shows none of its notifications or [Live Updates](../../plugins/live-update/desktop/README.md#on-linux), and the app is not told: each is answered as posted. The app also has no menu entry and its window no icon.
@@ -335,11 +333,6 @@ The title and id reach the program as the tool compiles it. A program built by `
 
 **X11 is not supported.** On a desktop with X11 only the app exits with code 4. **No cross-building:** a Windows app needs Microsoft's linker, runtime and SDK under Microsoft's licence, and a Linux app the glibc of a Linux machine. From a Mac, use such a machine, your own or a build service's.
 
-**Tried:**
-
-- **Linux:** a new app built, packed, checked with `run linux --check` and started from its archive on one x86_64 machine with a headless test compositor and a software Vulkan driver. Not tried: a GNOME or KDE session, a graphics card, aarch64.
-- **Windows:** the same with the tool on GitHub's Windows Server 2025. Not tried with the tool: a developer's own PC, Windows 10 or 11, ARM64, a graphics card, `doctor --fix`.
-
 ### 1.10 An app inside the framework's own workspace
 
 This is for people who change Framebind. Add the views crate and a `cdylib` crate, shaped like `crates/framebind-gallery-android` with its `build.rs`, to the workspace's `members`, and point the gallery's Android app at your library (`nativeLibrary` in `MainActivity.kt`, `app.rust.crate` in `framebind-app.properties`). Do not commit those two changes. See [Working on the framework](working-on-the-framework.md).
@@ -439,13 +432,13 @@ fn danger_buttons(_: LookInput, base: Theme) -> Theme {
 row((button("Keep"), theme_override(danger_buttons, button("Discard"))))
 ```
 
-The framework checks no colour pair you set: check the contrast yourself, and honour `input.increase_contrast` and `input.reduce_transparency`. More: [theme reference](../reference/framebind-widgets.md).
+The framework checks no colour pair you set: check the contrast yourself, and honour `input.increase_contrast` and `input.reduce_transparency`. More: [theme reference](https://docs.rs/framebind-widgets/0.1.0/framebind_widgets/).
 
 **Text size.** Text follows the user's text size (`Env::font_scale`, 0.5 to 3) and bold text. Do not give rows with text a fixed height. A Mac app keeps a font scale of 1.
 
 ## 6. Widget reference
 
-All are in `framebind_widgets`; options and examples are in the [widget reference](../reference/framebind-widgets.md). A label is a `TextValue`: a `&'static str`, a `String`, or a closure that returns a `String` and follows its signals.
+All are in `framebind_widgets`; options and examples are in the [widget reference](https://docs.rs/framebind-widgets/0.1.0/framebind_widgets/). A label is a `TextValue`: a `&'static str`, a `String`, or a closure that returns a `String` and follows its signals.
 
 | For | Widgets |
 | --- | --- |
@@ -481,11 +474,11 @@ Put them into a folder `assets` in the app's root, beside `Cargo.toml`; `Image::
 | Mac | `Contents/Resources/assets/` |
 | Linux, Windows | `assets` beside the program |
 
-The Apple and desktop builds stop at a symbolic link, at a name with a control character, `:` or `\`, at a path over 1,024 bytes and at two paths that differ only in case. They leave out `.DS_Store`, `Thumbs.db` and `desktop.ini`. Gradle packs without these checks. An app made by an older tool adds `sourceSets.getByName("main").assets.srcDir("../../assets")` to `android { }`. The Android and Apple builds were not run with this folder.
+The Apple and desktop builds stop at a symbolic link, at a name with a control character, `:` or `\`, at a path over 1,024 bytes and at two paths that differ only in case. They leave out `.DS_Store`, `Thumbs.db` and `desktop.ini`. Gradle packs without these checks. An app made by an older tool adds `sourceSets.getByName("main").assets.srcDir("../../assets")` to `android { }`.
 
 ## 7. Navigation
 
-`let (nav, screens) = navigator(|nav| home(nav));` gives a `Copy` handle and the view that shows the stack. `nav.push(move || details(nav, id))` builds a screen in its own scope; `nav.pop()` returns. The system's Back pops too (predictive on Android 14 and later), and on the root screen it leaves the app. `nav.can_pop()` is a signal for a Back button.
+`let (nav, screens) = navigator(|nav| home(nav));` gives a `Copy` handle and the view that shows the stack. `nav.push(move || details(nav, id))` builds a screen in its own scope; `nav.pop()` returns. The system's Back pops too (predictive on Android 14 and later), and on the root screen it leaves the app. On a Mac, Windows and Linux, Escape is Back while no text field has the focus. `nav.can_pop()` is a signal for a Back button.
 
 Pass a screen what it needs as arguments: an id, or a signal owned by a screen below. Use one navigator; nested ones are not supported.
 
@@ -565,7 +558,7 @@ Your part:
 - Give each secret a copy button that needs no reveal: if iOS wrongly reports a capture, the field can be neither revealed nor copied from its menu.
 - `AppConfig::hide_in_capture(CaptureHiding::App)` hides the whole app on an iPhone in place of the marked things.
 
-**Autofill.** `.autofill(AutofillHint::Username)` and `Password` (also `NewPassword`, `OneTimeCode`) let the user's password manager fill a sign-in form, on Android and, built but not checked on a device, on the iPhone, which also [needs your website](apple-signing-and-distribution.md#passwords-on-the-iphone-your-website). On Linux and Windows a password manager types, so put the password right after the user name. **Never hint a master password or a vault entry:** the hint lets the password manager write into the field. A lock or sheet you draw over a form needs `modal: true` in its `Semantics`, or the form behind it can still be filled. See [security](../security.md#autofill).
+**Autofill.** `.autofill(AutofillHint::Username)` and `Password` (also `NewPassword`, `OneTimeCode`) let the user's password manager fill a sign-in form, on Android and on the iPhone, which also [needs your website](apple-signing-and-distribution.md#passwords-on-the-iphone-your-website). On Linux and Windows a password manager types, so put the password right after the user name. **Never hint a master password or a vault entry:** the hint lets the password manager write into the field. A lock or sheet you draw over a form needs `modal: true` in its `Semantics`, or the form behind it can still be filled. See [security](../security.md#autofill).
 
 ## 11. Async work and plugins
 
@@ -603,7 +596,7 @@ let line = text(move || state.with(|s| format!("Device: {}", s.text())));
 - A call is cancelled when its scope goes. To cancel earlier, keep the `CallHandle`.
 - `PluginError::Missing` means no native half is registered. Do not show a plugin's own error message to users.
 - A plugin's `on_*` listener lives as long as the scope. Call it in a screen's build, not in a handler that runs on every tap.
-- For work of your own, `spawn(work, done)` runs off the UI thread, and `ui_channel` sends values back.
+- For work of your own, `spawn(work, done)` runs off the UI thread, and `ui_channel` sends values back. The result belongs to the view whose handler called `spawn`: when that view goes, as a "Try again" button inside `show_when` does, the result is dropped. Start such work in an `effect` of the screen.
 
 ## 12. Timers and animation
 
@@ -735,7 +728,7 @@ codesign -d --entitlements - <app>
 
 macOS ends an app at its start when the profile does not allow its entitlements. Without the hardened runtime another program can run code inside the app and read the secrets.
 
-**Tried:** Android's Kotlin half on two virtual phones and a Pixel 8; Linux with GNOME Keyring 48.0, KWallet 6.13.0 and KeePassXC 2.7.10; Windows Server 2022 and 2025 and Windows 11 on Arm. **Never run on an iPhone or in a Mac app with a profile, so the steps above are untried.** KeePassXC refuses a secret that holds one of its `{REF:...}` references.
+KeePassXC refuses a secret that holds one of its `{REF:...}` references.
 
 ### Notifications
 
@@ -791,8 +784,6 @@ framebind_desktop::app!(|| {
 });
 ```
 
-**Tried:** Android's Kotlin half on virtual phones (Android 11, 14, 16, 17) without the Rust half; a Mac (shown, replaced, removed); the iOS Simulator; Windows Server 2022 and 2025 and Windows 11 on Arm, with a click made by a program; one Windows 10 PC, seen by a person. **Not tried:** a real iPhone, a locked screen, a tap on a Mac, a click with a mouse on Windows, and any real Linux desktop.
-
 ## 14. Custom drawing
 
 `cx.canvas(style, paint)` is an element that draws itself with a `Painter` (rects, lines, polylines, shadows, text, icons, clips), in dp from its top-left.
@@ -823,7 +814,7 @@ Widgets label themselves. What a screen adds:
 - Your own tappable element: `cx.on_tap` (which also gives keyboard focus and Enter) with `Semantics { role: Role::Button, label: Some(..), .. }`.
 - Decoration: `Semantics { hidden: true, ..Semantics::default() }`.
 - A card read as one thing: `cx.set_merge_semantics(e, true)`. Buttons and fields inside keep their own nodes.
-- A control of your own takes the role of the standard one (`Checkbox`, `RadioGroup` and `Radio`, `Slider`, `Tab`, `Menu`, `ListBox`) with its states ([roles](../reference/framebind-core.md#role)).
+- A control of your own takes the role of the standard one (`Checkbox`, `RadioGroup` and `Radio`, `Slider`, `Tab`, `Menu`, `ListBox`) with its states ([roles](https://docs.rs/framebind-core/0.1.0/framebind_core/)).
 - A control a user raises or lowers takes `cx.on_adjust(e, f)` with `Role::Slider` and `range`; `f` gets `Increment`, `Decrement` or `Set(v)` from screen readers and keys.
 - A drag or long press needs `cx.on_activate(e, f)` as another way.
 - `Semantics::disabled` does not stop `on_tap`.

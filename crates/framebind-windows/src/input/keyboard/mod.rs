@@ -120,7 +120,7 @@ fn to_app<W: SurfaceWindow, A: AccessibilitySync>(
         KeyStep::Stop => KeyAnswer::STOP,
         KeyStep::PassOn => KeyAnswer::PASS_ON,
         KeyStep::App(event) => {
-            let taken = driver.core.key_event(finish(event));
+            let taken = driver.core.key_or_back(finish(event));
             KeyAnswer {
                 taken,
                 next: driver.input(taken, now_ns),

@@ -13,7 +13,7 @@ use objc2_metal::{
 };
 
 use super::atlas::{Atlases, encode_clear};
-use super::device::{Gpu, SharedBuffer};
+use super::device::{Device, Gpu, SharedBuffer};
 use super::encode::{EncodeFrame, encode_draws};
 use super::flow::{Begun, BufferState, MetalLoop, MetalOps, slot_ended, slot_idle, slot_ready};
 use super::glass::GlassPass;
@@ -34,13 +34,36 @@ use crate::color::{Rgba, to_linear_premul};
 use crate::damage::{FrameFacts, atlas_uploaded};
 use crate::draw_plan::PlannedFrame;
 use crate::frame::{FRAMES_IN_FLIGHT, RING_BYTES};
-use crate::pack::{Packed, Ring, pack_instances};
+use crate::pack::{Packed, Ring, pack_instances, wanted_bytes};
 use crate::picture_plan::picture_copies;
 use crate::scene::{Batch, Scene};
 use crate::staging::Staging;
 use crate::warnings::WarningLog;
 
 type CommandBuffer = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
+
+/// The instance buffer of each frame slot.
+pub(super) type Rings = [SharedBuffer; FRAMES_IN_FLIGHT as usize];
+
+/// What a slot's instance buffer starts with. A page of text and boxes needs less.
+pub(super) const FIRST_RING_BYTES: u64 = 128 << 10;
+
+/// All of them in a renderer whose frames were small.
+#[cfg(test)]
+pub(super) const FIRST_RINGS_BYTES: u64 = FIRST_RING_BYTES * FRAMES_IN_FLIGHT as u64;
+
+/// What it can grow to: the room the other backends give each frame from the start.
+const MAX_RING_BYTES: u64 = RING_BYTES / FRAMES_IN_FLIGHT as u64;
+
+pub(super) fn first_rings(device: &Device) -> Result<Rings, RenderError> {
+    let ring = || SharedBuffer::new(device, FIRST_RING_BYTES);
+    Ok([ring()?, ring()?])
+}
+
+/// The size of a buffer for `wanted` bytes of instances.
+fn ring_size(wanted: u64) -> u64 {
+    wanted.min(MAX_RING_BYTES).next_power_of_two()
+}
 
 /// The last frame of a frame slot: the event value it signals, and its command buffer until the
 /// slot is ready again.
@@ -56,7 +79,8 @@ pub(super) struct Slot {
 pub(super) struct GlassWork {
     pub(super) buffer: CommandBuffer,
     pub(super) drawn: Instant,
-    /// It carried the frame's uploads too, so its time is not the glass pass's.
+    /// The frame brought uploads. A picture's copy runs in this buffer, so its time is not the glass
+    /// pass's alone. A frame with only new glyphs is not timed either.
     uploads: bool,
 }
 
@@ -77,7 +101,7 @@ pub(super) struct RenderCore {
     pub(super) gpu: ManuallyDrop<Gpu>,
     pub(super) pipelines: ManuallyDrop<Pipelines>,
     // Dropping these wipes them, so they go only in `Renderer::release`.
-    pub(super) ring: ManuallyDrop<SharedBuffer>,
+    pub(super) rings: ManuallyDrop<Rings>,
     pub(super) staging: ManuallyDrop<[Staging<SharedBuffer>; FRAMES_IN_FLIGHT as usize]>,
     pub(super) atlases: ManuallyDrop<Atlases>,
     pub(super) pictures: ManuallyDrop<Pictures>,
@@ -86,7 +110,6 @@ pub(super) struct RenderCore {
     pub(super) released: ManuallyDrop<Released>,
     /// The command buffers of clears that did not end in time.
     pub(super) unended: Vec<CommandBuffer>,
-    ring_layout: Ring,
     pub(super) flow: MetalLoop,
     pub(super) slots: [Slot; FRAMES_IN_FLIGHT as usize],
     /// The value the next frame's command buffer signals.
@@ -99,20 +122,19 @@ pub(super) struct RenderCore {
 }
 
 impl RenderCore {
-    pub(super) fn new(gpu: Gpu, pipelines: Pipelines, ring: SharedBuffer) -> RenderCore {
+    pub(super) fn new(gpu: Gpu, pipelines: Pipelines, rings: Rings) -> RenderCore {
         let glass = GlassPass::new(pipelines.format());
         let released = Released::new(owed::take(&gpu.device));
         RenderCore {
             gpu: ManuallyDrop::new(gpu),
             pipelines: ManuallyDrop::new(pipelines),
-            ring: ManuallyDrop::new(ring),
+            rings: ManuallyDrop::new(rings),
             staging: ManuallyDrop::new(Default::default()),
             atlases: ManuallyDrop::new(Atlases::new()),
             pictures: ManuallyDrop::new(Pictures::new()),
             glass: ManuallyDrop::new(glass),
             released: ManuallyDrop::new(released),
             unended: Vec::new(),
-            ring_layout: Ring::new(RING_BYTES, FRAMES_IN_FLIGHT),
             flow: MetalLoop::default(),
             slots: Default::default(),
             next_value: 1,
@@ -183,13 +205,12 @@ impl RenderCore {
                 pipelines: &self.pipelines,
                 output: &mut *output,
                 texture: None,
-                ring: &mut self.ring,
+                rings: &mut self.rings,
                 staging: &mut self.staging,
                 atlases: &mut self.atlases,
                 pictures: &mut self.pictures,
                 glass: &mut self.glass,
                 released: &mut self.released,
-                ring_layout: &self.ring_layout,
                 slots: &mut self.slots,
                 next_value: &mut self.next_value,
                 last: &mut self.last,
@@ -217,18 +238,30 @@ impl RenderCore {
         Ok(())
     }
 
-    /// Zeroes the instance ring and each staging slot's last upload.
+    /// Zeroes the instance buffers and each staging slot's last upload.
     ///
     /// # Safety
-    /// No command buffer reads the ring or a staging buffer: [`RenderCore::wait_all_slots`]
+    /// No command buffer reads an instance or a staging buffer: [`RenderCore::wait_all_slots`]
     /// returned `Ok`, or every slot's frame is otherwise known to be done.
     pub(super) unsafe fn wipe_ring_and_staging(&mut self) {
-        // SAFETY: the GPU is done with the ring (this function's contract).
-        unsafe { self.ring.wipe_front(u64::MAX) };
+        for ring in self.rings.iter_mut() {
+            // SAFETY: the GPU is done with every slot's buffer (this function's contract).
+            unsafe { ring.wipe_front(u64::MAX) };
+        }
         for slot in self.staging.iter_mut() {
             // SAFETY: the GPU is done with every slot's buffer (this function's contract).
             unsafe { slot.wipe_used() };
         }
+    }
+
+    /// Zeroes each atlas whose clear or replacement no frame has carried. The CPU writes them, so
+    /// this works in the background too, where iOS refuses GPU work.
+    ///
+    /// # Safety
+    /// As [`RenderCore::wipe_ring_and_staging`], for the atlases.
+    pub(super) unsafe fn zero_waiting_atlases(&mut self) {
+        // SAFETY: the GPU is done with every slot's frame (this function's contract).
+        unsafe { self.atlases.zero_waiting(self.flow.pending_mut()) };
     }
 
     /// Whether the GPU is done with every committed frame. A frame that failed is done, whether or
@@ -413,13 +446,12 @@ struct SlotFrame<'a> {
     output: &'a mut dyn Output,
     /// From `begin` until the render pass uses it.
     texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
-    ring: &'a mut SharedBuffer,
+    rings: &'a mut Rings,
     staging: &'a mut [Staging<SharedBuffer>; FRAMES_IN_FLIGHT as usize],
     atlases: &'a mut Atlases,
     pictures: &'a mut Pictures,
     glass: &'a mut GlassPass,
     released: &'a mut Released,
-    ring_layout: &'a Ring,
     slots: &'a mut [Slot; FRAMES_IN_FLIGHT as usize],
     next_value: &'a mut u64,
     last: &'a mut Option<usize>,
@@ -435,7 +467,7 @@ impl MetalOps for SlotFrame<'_> {
         if self.slots[slot].buffer.is_none() {
             return Ok(true);
         }
-        // The ring and the staging buffer are free once the event signals. Textures the frame
+        // The instance and the staging buffer are free once the event signals. Textures the frame
         // zeroed are not: the buffer must have completed without an error.
         let until = if self.released.waits_for(slot) {
             Until::Ended
@@ -495,8 +527,8 @@ impl MetalOps for SlotFrame<'_> {
 
 impl SlotFrame<'_> {
     /// Encodes the frame and commits it. A frame that blurs a backdrop commits a second command
-    /// buffer first. That one also carries the uploads, since the backdrops sample the atlases and
-    /// the pictures. `now` is the time the frame is drawn at.
+    /// buffer first. That one also carries the pictures' steps, since the backdrops sample the
+    /// pictures. `now` is the time the frame is drawn at.
     fn encode(
         &mut self,
         slot: usize,
@@ -547,8 +579,8 @@ impl SlotFrame<'_> {
             self.warnings.note(WARN_RING_OVERFLOW);
         }
         self.scene.batches_into(self.batches);
-        let planned =
-            self.encode_passes(&command_buffer, glass_buffer.as_deref(), &packed, &texture)?;
+        let buffers = (&*command_buffer, glass_buffer.as_deref());
+        let planned = self.encode_passes(slot, buffers, &packed, &texture)?;
         if let Some(kind) = self.pictures.record().note_planned(planned) {
             self.warnings.note(kind);
         }
@@ -592,14 +624,17 @@ impl SlotFrame<'_> {
 
     fn encode_passes(
         &self,
-        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
-        glass_buffer: Option<&ProtocolObject<dyn MTLCommandBuffer>>,
+        slot: usize,
+        (command_buffer, glass_buffer): (
+            &ProtocolObject<dyn MTLCommandBuffer>,
+            Option<&ProtocolObject<dyn MTLCommandBuffer>>,
+        ),
         packed: &Packed,
         texture: &ProtocolObject<dyn MTLTexture>,
     ) -> Result<PlannedFrame, RenderError> {
         let frame = EncodeFrame {
             pipelines: self.pipelines,
-            ring: self.ring.buffer(),
+            ring: self.rings[slot].buffer(),
             arrays: packed.arrays,
             batches: self.batches,
             viewport: self.output.size(),
@@ -614,8 +649,8 @@ impl SlotFrame<'_> {
         self.encode_pass(command_buffer, &frame, texture)
     }
 
-    /// Stages this frame's uploads, the pictures after the atlases, and encodes the steps that copy
-    /// them out. Staging wipes what the slot's last upload left.
+    /// Writes this frame's glyphs into the atlases, stages its pictures and encodes the steps that
+    /// copy them out. Staging wipes what the slot's last upload left.
     fn encode_uploads(
         &mut self,
         slot: usize,
@@ -626,22 +661,22 @@ impl SlotFrame<'_> {
         for &warning in plans[0].warnings.iter().chain(&plans[1].warnings) {
             self.warnings.note(warning);
         }
-        let pictures = picture_copies(uploads, plans[1].staging_bytes);
-        let regions = plans[0].regions.iter().chain(&plans[1].regions);
         let device = &self.gpu.device;
+        // SAFETY: a plan with a step means that the loop waited for every slot before this frame
+        // (`MetalOps::wait_slot`), and this frame is not committed.
+        unsafe { self.atlases.write_uploads(device, &plans) }?;
+        let pictures = picture_copies(uploads, 0);
         // SAFETY: `wait_slot(slot)` saw the last frame of this slot done, so no command buffer
         // reads its staging buffer, and no other slot's is touched. `ensure_shared` may drop the
         // buffer for the same reason.
         let staged = unsafe {
             self.staging[slot].stage_into(
                 pictures.staging_bytes,
-                regions.chain(&pictures.regions),
+                pictures.regions.iter(),
                 |buffer, bytes, shrink| ensure_shared(device, buffer, bytes, shrink),
             )
         }?;
         let staging = staged.map(SharedBuffer::buffer);
-        self.atlases
-            .encode_uploads(device, command_buffer, &plans, staging)?;
         self.pictures.encode_steps(
             device,
             command_buffer,
@@ -652,15 +687,26 @@ impl SlotFrame<'_> {
         )
     }
 
+    /// Writes the frame's instances into the slot's buffer. When Metal makes no larger one, the
+    /// instances that do not fit are dropped.
     fn pack(&mut self, slot: usize) -> Packed {
-        let ring = &mut *self.ring;
+        let glass = self.glass.form();
+        let ring = &mut self.rings[slot];
+        let size = ring_size(wanted_bytes(self.scene, glass));
+        if size > ring.size()
+            && let Ok(larger) = SharedBuffer::new(&self.gpu.device, size)
+        {
+            // The old one is wiped as it drops. `wait_slot(slot)` saw the last frame that read it
+            // done.
+            *ring = larger;
+        }
+        let layout = Ring::new(ring.size(), 1);
         let write = |offset: u64, bytes: &[u8]| {
-            // SAFETY: the packer writes only inside `Ring::slice(slot, ..)`. `wait_slot(slot)` saw
-            // the last frame that read this part done, and the other slot's part is not written.
+            // SAFETY: `wait_slot(slot)` saw the last frame that read this buffer done, and no other
+            // slot's is written.
             unsafe { ring.write(offset, bytes) }
         };
-        let glass = self.glass.form();
-        pack_instances(self.ring_layout, slot as u32, self.scene, glass, write)
+        pack_instances(&layout, 0, self.scene, glass, write)
     }
 
     fn encode_pass(

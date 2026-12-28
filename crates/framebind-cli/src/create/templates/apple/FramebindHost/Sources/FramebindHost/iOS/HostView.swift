@@ -20,6 +20,15 @@ final class HostView: UIView {
     /// a pixel.
     var onInsets: ((_ left: Int32, _ top: Int32, _ right: Int32, _ bottom: Int32) -> Void)?
 
+    /// The soft keyboard in physical pixels down from this view's top, all 0 for none.
+    var onKeyboard:
+        ((_ viewHeight: Float, _ screenBottom: Float, _ top: Float, _ bottom: Float) -> Void)?
+
+    /// Kept, since a layout moves the view under a keyboard that stays.
+    var keyboard: KeyboardFrame? {
+        didSet { reportKeyboard() }
+    }
+
     var onTraitChange: (() -> Void)?
 
     var onTouch: ((TouchSample) -> Void)?
@@ -264,6 +273,7 @@ final class HostView: UIView {
             hasArea ? CGSize(width: CGFloat(width), height: CGFloat(height)) : .zero
         onLayout?(hasArea ? width : 0, hasArea ? height : 0, scale)
         reportInsets()
+        reportKeyboard()
     }
 
     override func safeAreaInsetsDidChange() {
@@ -278,6 +288,21 @@ final class HostView: UIView {
         onInsets?(
             Self.insetPixels(insets.left, scale: scale), Self.insetPixels(insets.top, scale: scale),
             Self.insetPixels(insets.right, scale: scale), Self.insetPixels(insets.bottom, scale: scale))
+    }
+
+    private func reportKeyboard() {
+        guard let window else { return }
+        let screen = window.screen
+        guard let keyboard, keyboard.screen == nil || keyboard.screen === screen else {
+            onKeyboard?(0, 0, 0, 0)
+            return
+        }
+        let space = screen.coordinateSpace
+        let frame = convert(keyboard.end, from: space)
+        let scale = screen.nativeScale
+        onKeyboard?(
+            Float(bounds.height * scale), Float(convert(space.bounds, from: space).maxY * scale),
+            Float(frame.minY * scale), Float(frame.maxY * scale))
     }
 
     /// Rounded up, and 0 for a value that is not a length.

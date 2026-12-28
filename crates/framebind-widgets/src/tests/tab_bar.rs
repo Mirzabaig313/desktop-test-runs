@@ -575,8 +575,8 @@ fn tab_bar_at_rest_wants_no_frame() {
 /// write that shows it again and its frame. The event reruns the bindings that read the choice, so
 /// it is counted with the frame.
 const CHOICE_OPS: u64 = 37;
-const HIDE_OPS: u64 = 403;
-const SHOW_OPS: u64 = 619;
+const HIDE_OPS: u64 = 425;
+const SHOW_OPS: u64 = 641;
 
 #[test]
 fn choosing_a_tab_costs_its_pinned_count() {

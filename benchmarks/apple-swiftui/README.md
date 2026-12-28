@@ -39,8 +39,7 @@ ids are `dev.framebind.swiftuitwin` and, for macOS, `dev.framebind.swiftuitwin.m
 The window has one of two forms:
 
 - **iPhone and iPad:** a `TabView` with the gallery's tabs, Home, Pages, Fields and Lab, each a
-  `NavigationStack`. A tab switch drops the pushed pages. Lab is a title only. Not checked on a
-  device or a Simulator.
+  `NavigationStack`. A tab switch drops the pushed pages. Lab is a title only.
 - **Mac (Catalyst and macOS):** a `NavigationSplitView` with Home and the gallery's pages in the
   sidebar. A page the twin lacks shows its title only.
 
@@ -99,6 +98,6 @@ rows and order. Use a scratch path, or it leaves a `.build/` in this folder:
 | Images | None, so no hero photo or tiles |
 | List | The system's row heights and selection (a click on the Mac, Edit on an iPhone) |
 | Fields | SwiftUI has no read-only field and no revealed secure field: a `Text` and a plain `TextField` stand in |
-| Secret fields on macOS | Masking on Done is not checked. A revealed field has no Secure Event Input |
+| Secret fields on macOS | A revealed field has no Secure Event Input |
 | Controls | No tokens, top bar, search field, tab bar, checkbox or radio cards |
 | Platform | Platform actions and values are not built. A hidden live update still shows its title |

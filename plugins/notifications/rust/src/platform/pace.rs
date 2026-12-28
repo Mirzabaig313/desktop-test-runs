@@ -138,7 +138,10 @@ impl<S: NoticeSurface> Shared<S> {
             if !state.has_paced_work() {
                 state.has_pace_thread = false;
                 #[cfg(test)]
-                self.seen.notify_all();
+                {
+                    state.seams.looked_at = now;
+                    self.seen.notify_all();
+                }
                 return None;
             }
             // The end of a call that is in the way wakes this.

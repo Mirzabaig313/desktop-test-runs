@@ -230,7 +230,7 @@ impl ClientCalls<WindowRef> for Win32Calls {
         // SAFETY: the window outlives the backend: the client's `close` waits until its backend is
         // dropped, and the window is destroyed only after that. The module is the program's own.
         let surface = unsafe { window.surface() };
-        make_backend(choice, &surface, size, config)
+        make_backend(choice, &surface, size, config, &*self.errors)
     }
 
     fn release_signal(&self) -> Box<dyn Fn() + Send + Sync> {

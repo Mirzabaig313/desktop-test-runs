@@ -1,17 +1,18 @@
 //! Atlas uploads on a real Metal device, compared byte for byte with the reference atlases.
 
+use objc2::Message;
 use objc2::rc::Retained;
-use objc2_metal::MTLCommandQueue;
+use objc2::runtime::ProtocolObject;
+use objc2_metal::MTLTexture;
 
 use super::super::atlas::Atlases;
 use super::super::released::Released;
 use super::super::{MAX_TEXTURE_SIDE_PX, Renderer};
-use super::{draw_image, metal_or_skip, surface, with_gpu};
-use crate::backend::{Atlas, TextureUpload, Warning, wiped_by};
+use super::{draw_image, holds_pixels, metal_or_skip, surface, with_gpu};
+use crate::backend::{Atlas, TextureUpload, Warning};
 use crate::color::Rgba;
 use crate::geometry::Rect;
 use crate::scene::{ColorGlyph, Glyph, Scene};
-use crate::staging::KEEP_STAGING_BYTES;
 use crate::testing::reference::ReferenceAtlases;
 
 const CLEAR: Rgba = Rgba(0, 0, 0, 255);
@@ -44,10 +45,7 @@ impl Steps {
     }
 }
 
-fn texture_of(
-    renderer: &Renderer,
-    atlas: Atlas,
-) -> Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLTexture>> {
+fn texture_of(renderer: &Renderer, atlas: Atlas) -> Retained<ProtocolObject<dyn MTLTexture>> {
     renderer
         .atlas_texture(atlas)
         .expect("the atlas has a texture")
@@ -230,8 +228,6 @@ fn a_large_upload_reaches_the_atlas() {
     };
     let steps = Steps(Atlas::Color);
     let uploads = vec![steps.resize(256), steps.region([0, 0, 256, 256], 7)];
-    let bytes = 256 * 256 * 4;
-    assert!(bytes > KEEP_STAGING_BYTES);
     let mut reference = ReferenceAtlases::new();
     reference.apply(&uploads);
     draw_image(&mut renderer, &Scene::default(), uploads, CLEAR);
@@ -239,14 +235,6 @@ fn a_large_upload_reaches_the_atlas() {
         matches_reference(&mut renderer, Atlas::Color, &reference),
         "texels"
     );
-    // The next use of the upload's slot wipes its bytes.
-    draw_image(&mut renderer, &Scene::default(), Vec::new(), CLEAR);
-    let wiped = wiped_by(|| {
-        renderer
-            .draw(&Scene::default(), Vec::new(), CLEAR)
-            .expect("the frame draws");
-    });
-    assert_eq!(wiped as u64, bytes);
 }
 
 #[test]
@@ -254,12 +242,11 @@ fn an_uncommitted_resize_keeps_the_old_texture() {
     with_gpu(|gpu| {
         let mut atlases = Atlases::new();
         let encode = |atlases: &mut Atlases, side: u32| {
-            let uploads = [TextureUpload::Resize(side)];
+            let glyph = TextureUpload::region(Atlas::Grey, 1, 1, 2, 2, vec![0xff; 4]);
+            let uploads = [TextureUpload::Resize(side), glyph];
             let plans = atlases.plans(&uploads);
-            let command_buffer = gpu.queue.commandBuffer().expect("a command buffer");
-            atlases
-                .encode_uploads(&gpu.device, &command_buffer, &plans, None)
-                .expect("the resize encodes");
+            // SAFETY: no command buffer was made.
+            unsafe { atlases.write_uploads(&gpu.device, &plans) }.expect("Metal makes the texture");
         };
         encode(&mut atlases, 4);
         assert!(atlases.texture(Atlas::Grey).is_none(), "not current yet");
@@ -269,8 +256,18 @@ fn an_uncommitted_resize_keeps_the_old_texture() {
             .texture(Atlas::Grey)
             .expect("current after the commit");
         encode(&mut atlases, 8);
-        assert_eq!(atlases.views()[0].as_ref().map(|view| view.side), Some(8));
+        let fresh = atlases.views()[0]
+            .as_ref()
+            .expect("staged")
+            .texture
+            .retain();
+        assert_eq!(fresh.width(), 8);
+        assert!(
+            holds_pixels(&fresh),
+            "the glyph is written before the commit"
+        );
         atlases.discard_staged();
+        assert!(!holds_pixels(&fresh), "zeroed before it is freed");
         let kept = atlases.texture(Atlas::Grey).expect("still current");
         assert_eq!(
             Retained::as_ptr(&old),

@@ -40,6 +40,8 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var driver: FrameDriver?
     private var hostView: HostView?
     private var displaySettings: DisplaySettings?
+    /// Nil on a Mac, which has no soft keyboard.
+    private var keyboardWatch: KeyboardWatch?
     private var assistiveTechnology: AssistiveTechnology?
     /// Rust keeps only its address, so it is released after the host has ended.
     private var accessibilityHook: AccessibilityHook?
@@ -149,6 +151,13 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
                 self?.afterCall(
                     session.insets(leftPixels: left, topPixels: top, rightPixels: right, bottomPixels: bottom))
             }
+            view.onKeyboard = { [weak self] viewHeight, screenBottom, top, bottom in
+                guard let session = self?.session else { return }
+                self?.afterCall(
+                    session.keyboard(
+                        viewHeightPixels: viewHeight, screenBottomPixels: screenBottom, topPixels: top,
+                        bottomPixels: bottom))
+            }
             view.onLayout = { [weak self] width, height, scale in
                 self?.layout(widthPixels: width, heightPixels: height, scale: scale)
             }
@@ -160,6 +169,7 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
                 privacyCover = PrivacyCover(scene: windowScene) { [weak session] dark in
                     session?.pageColor(dark: dark) ?? 0
                 }
+                keyboardWatch = KeyboardWatch { [weak view] frame in view?.keyboard = frame }
             }
             #endif
             // Before the first frame, since a recording may already run.
@@ -226,6 +236,8 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         captureWatch = nil
         displaySettings?.stop()
         displaySettings = nil
+        keyboardWatch?.stop()
+        keyboardWatch = nil
         assistiveTechnology?.stop()
         assistiveTechnology = nil
         session?.destroy()
@@ -241,6 +253,7 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         hostView?.onTraitChange = nil
         hostView?.pageColor = nil
         hostView?.onInsets = nil
+        hostView?.onKeyboard = nil
         hostView?.onTouch = nil
         hostView?.onHover = nil
         hostView?.onHoverEnd = nil

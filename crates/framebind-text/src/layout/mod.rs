@@ -243,7 +243,8 @@ impl TextPainter {
         out
     }
 
-    /// Queues both atlases again in full. Call it whenever the GPU textures are recreated.
+    /// Queues every glyph of both atlases again. Call it whenever the GPU textures are recreated:
+    /// they must start as zeros, since rows without a glyph are not sent.
     pub fn reupload_all(&mut self) {
         // Gives glyphs that did not fit another try.
         self.unpackable.clear();

@@ -178,11 +178,11 @@ fn a_secret_hidden_in_a_capture_is_gone_with_its_frame() {
         let (mut app, ..) = page(part);
         app.frame(0).expect("the first frame");
         assert!(app.shows_secret(), "{what}");
-        app.set_secrets_hidden(true);
+        app.set_screen_captured(true);
         assert!(app.shows_secret(), "{what}: still on the screen");
         app.frame(FRAME_NS).expect("the masked frame");
         assert_eq!(app.shows_secret(), !hidden, "{what}");
-        app.set_secrets_hidden(false);
+        app.set_screen_captured(false);
         app.frame(2 * FRAME_NS).expect("the capture is over");
         assert!(app.shows_secret(), "{what}: back");
     }

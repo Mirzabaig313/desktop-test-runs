@@ -6,7 +6,8 @@ use super::*;
 use crate::instances::sequence_offset;
 use crate::lines::LineRoute;
 use crate::pipelines::{
-    COLOR_GLYPH_LAYOUT, LINE_LAYOUT, OPAQUE_LAYOUT, QUAD_LAYOUT, RenderPassUse, SHADOW_LAYOUT,
+    COLOR_GLYPH_LAYOUT, F1, F4, LINE_LAYOUT, OPAQUE_LAYOUT, QUAD_LAYOUT, RenderPassUse,
+    SHADOW_LAYOUT, U1,
 };
 use crate::shaders::{
     COLOR_GLYPH_DEPTH, GLYPH_DEPTH, LINE_CLAMPED_DEPTH, LINE_DEPTH, OPAQUE, QUAD_DEPTH,

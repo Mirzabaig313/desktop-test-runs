@@ -15,6 +15,10 @@ use crate::style::Transform;
 use crate::view::BuildCx;
 
 impl App {
+    pub(crate) fn env_for_test(&self) -> crate::Env {
+        self.env
+    }
+
     /// The modal element that counts, by the last paint and by the tree alone.
     pub(crate) fn modal_by_paint_and_by_tree(&self) -> (Option<ElementId>, Option<ElementId>) {
         let tree = self.tree.borrow();
@@ -44,6 +48,12 @@ impl App {
 
     pub(crate) fn spare_scene_room(&self) -> Option<[usize; INSTANCE_KINDS]> {
         self.spare_scene.as_ref().map(Scene::instance_capacities)
+    }
+
+    /// Whether `e` holds the parts that few elements have.
+    pub(crate) fn has_rare_parts(&self, e: ElementId) -> bool {
+        let tree = self.tree.borrow();
+        tree.elements.get(e).is_some_and(|el| el.rare.is_made())
     }
 
     /// The number of layouts text element `e` keeps.
@@ -175,8 +185,7 @@ impl App {
     /// Calls `e`'s `on_activate` and flushes. False without one, or while its enabled value is
     /// false.
     pub(crate) fn activate(&mut self, e: ElementId) -> bool {
-        let ran =
-            self.activation_open(e) && self.call_at(e, &|el| Some(activate_slot(el)), |h| h());
+        let ran = self.activation_open(e) && self.call_at(e, &activate_slot, |h| h());
         self.flush();
         ran
     }
@@ -192,7 +201,11 @@ impl App {
     pub(crate) fn a11y_action_labels(&self, e: ElementId) -> Vec<String> {
         let tree = self.tree.borrow();
         tree.elements.get(e).map_or_else(Vec::new, |el| {
-            el.a11y_actions.iter().map(|a| a.label.clone()).collect()
+            el.rare
+                .a11y_actions
+                .iter()
+                .map(|a| a.label.clone())
+                .collect()
         })
     }
 }

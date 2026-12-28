@@ -24,10 +24,6 @@ use self::manifest::{Folder, MANIFEST};
 
 // The build and the backend include the same files.
 #[path = "../../shaders/compose.rs"]
-#[expect(
-    dead_code,
-    reason = "only the picture composition and the rounded rectangle's list are read here"
-)]
 mod compose;
 #[path = "../../shaders/hlsl.rs"]
 mod hlsl;
@@ -56,6 +52,21 @@ fn wgsl(name: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
+/// What `build.rs` puts before shader `name`: `common`, then `clamp.wgsl` and
+/// `rounded_rect.wgsl` for the shaders that need them.
+fn prelude_of(common: &str, name: &str) -> String {
+    let mut prelude = common.to_owned();
+    for (with, file) in [
+        (&compose::WITH_CLAMP[..], "clamp"),
+        (&compose::WITH_ROUNDED_RECT[..], "rounded_rect"),
+    ] {
+        if with.contains(&name) {
+            prelude = format!("{prelude}\n{}", wgsl(file));
+        }
+    }
+    prelude
+}
+
 /// Shader `name`'s WGSL as naga reads it for Direct3D 11.
 fn shader_source(name: &str) -> String {
     let common = msl::msl_prelude(&wgsl("common"));
@@ -77,10 +88,16 @@ fn shader_source(name: &str) -> String {
             };
             compose::picture_source(variant, &files)
         }
-        None if compose::WITH_ROUNDED_RECT.contains(&name) => {
-            format!("{common}\n{}\n{}", wgsl("rounded_rect"), wgsl(name))
-        }
-        None => format!("{common}\n{}", wgsl(name)),
+        None => match compose::DEPTH_VARIANTS.iter().find(|(v, _)| *v == name) {
+            Some(&(_, base)) => compose::depth_variant_source(
+                name,
+                &prelude_of(&common, base),
+                &wgsl("depth"),
+                &wgsl(base),
+                &wgsl(name),
+            ),
+            None => format!("{}\n{}", prelude_of(&common, name), wgsl(name)),
+        },
     };
     direct3d_source(&composed, &wgsl("texel_fetch"))
 }
@@ -119,7 +136,7 @@ fn hlsl_of(name: &str) -> String {
     let reflection = Writer::new(&mut text, &options, &pipeline)
         .write(&module, &info, None)
         .unwrap_or_else(|e| panic!("{name}: HLSL: {e}"));
-    let names: Vec<&str> = reflection
+    let mut names: Vec<&str> = reflection
         .entry_point_names
         .iter()
         .map(|entry| {
@@ -128,9 +145,11 @@ fn hlsl_of(name: &str) -> String {
                 .unwrap_or_else(|e| panic!("{name}: an entry point has no HLSL: {e}"))
         })
         .collect();
+    // A depth variant's vertex stage comes after its base's fragment stage.
+    names.sort_unstable();
     assert_eq!(
         names,
-        ["vs_main", "fs_main"],
+        ["fs_main", "vs_main"],
         "{name}: the HLSL entry point names"
     );
     text

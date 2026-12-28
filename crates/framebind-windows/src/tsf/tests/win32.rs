@@ -17,13 +17,17 @@ use framebind_host::host::Log;
 use framebind_host::testing::recording_log;
 use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, E_NOINTERFACE, E_POINTER, POINT, S_OK};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::UI::Input::Ime::{
+    ImmGetContext, ImmGetConversionStatus, ImmGetOpenStatus, ImmReleaseContext,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, SetFocus};
 use windows::Win32::UI::TextServices::{
-    CLSID_TF_ThreadMgr, ITextStoreACP, ITextStoreACPSink, ITextStoreACPSink_Vtbl, ITfClientId,
-    ITfComposition, ITfCompositionSink, ITfCompositionSink_Vtbl, ITfContext, ITfContextComposition,
-    ITfEditSession, ITfEditSession_Vtbl, ITfInsertAtSelection, ITfRange, ITfThreadMgr,
-    TEXT_STORE_LOCK_FLAGS, TEXT_STORE_TEXT_CHANGE_FLAGS, TF_CONTEXT_EDIT_CONTEXT_FLAGS,
-    TF_DEFAULT_SELECTION, TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION,
-    TS_TEXTCHANGE, TsLayoutCode,
+    CLSID_TF_ThreadMgr, GUID_COMPARTMENT_KEYBOARD_DISABLED, ITextStoreACP, ITextStoreACPSink,
+    ITextStoreACPSink_Vtbl, ITfClientId, ITfCompartmentMgr, ITfComposition, ITfCompositionSink,
+    ITfCompositionSink_Vtbl, ITfContext, ITfContextComposition, ITfEditSession,
+    ITfEditSession_Vtbl, ITfInsertAtSelection, ITfRange, ITfThreadMgr, TEXT_STORE_LOCK_FLAGS,
+    TEXT_STORE_TEXT_CHANGE_FLAGS, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_READ,
+    TF_ES_READWRITE, TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION, TS_TEXTCHANGE, TsLayoutCode,
 };
 use windows::core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, PCWSTR, PWSTR};
 
@@ -514,6 +518,77 @@ fn a_secret_field_is_invisible_to_text_services() {
         offered,
         "no key offered"
     );
+    assert!(rig.trouble().is_empty(), "{:?}", rig.trouble());
+}
+
+/// The thread's keyboard layout and, when the window has an input context, whether the input method
+/// is on, its conversion mode and its sentence mode.
+fn input_state(rig: &Rig) -> (isize, Option<(bool, u32, u32)>) {
+    let hwnd = rig.window.window_ref().hwnd();
+    // SAFETY: no pointer. 0 is the calling thread.
+    let layout = unsafe { GetKeyboardLayout(0) }.0.addr().cast_signed();
+    // SAFETY: the window belongs to this thread. The context is released below.
+    let context = unsafe { ImmGetContext(hwnd) };
+    if context.is_invalid() {
+        return (layout, None);
+    }
+    let (mut conversion, mut sentence) = Default::default();
+    // SAFETY: the context is held. Both numbers outlive the call.
+    let open = unsafe {
+        let _ = ImmGetConversionStatus(context, Some(&mut conversion), Some(&mut sentence));
+        ImmGetOpenStatus(context).as_bool()
+    };
+    // SAFETY: matches the `ImmGetContext` above.
+    let _ = unsafe { ImmReleaseContext(hwnd, context) };
+    (layout, Some((open, conversion.0, sentence.0)))
+}
+
+/// Whether the context that has TSF's focus is marked as closed to the keyboard.
+fn closed_to_keyboard(rig: &Rig) -> bool {
+    let marks = rig
+        .focused_context()
+        .and_then(|context| context.cast::<ITfCompartmentMgr>().ok());
+    marks.is_some_and(|marks| {
+        // SAFETY: the context is this thread's, and the id outlives the calls.
+        let value = unsafe {
+            marks
+                .GetCompartment(&GUID_COMPARTMENT_KEYBOARD_DISABLED)
+                .and_then(|mark| mark.GetValue())
+        };
+        value.is_ok_and(|value| i32::try_from(&value) == Ok(1))
+    })
+}
+
+/// The test machine may have no input context at all, so the state is compared with the one before.
+#[test]
+fn a_secret_field_leaves_the_input_method_as_it_was() {
+    let rig = rig(InputKind::Secret { revealed: false }, "");
+    rig.in_front();
+    rig.focus_second();
+    let before = input_state(&rig);
+    println!("input_method: before={before:?}");
+    assert!(!closed_to_keyboard(&rig), "a plain field");
+    let secret = (before.0, None);
+    rig.focus_first();
+    assert_eq!(input_state(&rig), secret, "the layout alone");
+    assert!(closed_to_keyboard(&rig));
+    rig.focus_second();
+    assert_eq!(input_state(&rig), before);
+    assert!(!closed_to_keyboard(&rig));
+
+    // The keyboard leaves the window and comes back.
+    rig.focus_first();
+    let hwnd = rig.window.window_ref().hwnd();
+    // SAFETY: the window belongs to this thread. Without a window the thread has no focus.
+    let _ = unsafe { SetFocus(None) };
+    assert_eq!(
+        input_state(&rig),
+        before,
+        "back while the window has no focus"
+    );
+    // SAFETY: as above.
+    let _ = unsafe { SetFocus(Some(hwnd)) };
+    assert_eq!(input_state(&rig), secret);
     assert!(rig.trouble().is_empty(), "{:?}", rig.trouble());
 }
 

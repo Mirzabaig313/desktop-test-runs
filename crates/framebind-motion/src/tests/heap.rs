@@ -43,13 +43,13 @@ const EXPAND_LAST_FRAME_OPS: u64 = 40;
 /// The first frame of a shrink: the child is held at its whole height.
 const SHRINK_FIRST_FRAME_OPS: u64 = 26;
 /// The frame that disposes the panel after a fade.
-const HIDE_LAST_FRAME_OPS: u64 = 40;
+const HIDE_LAST_FRAME_OPS: u64 = 42;
 /// The frame that disposes the panel after a fade and a shrink.
-const SHRINK_LAST_FRAME_OPS: u64 = 50;
+const SHRINK_LAST_FRAME_OPS: u64 = 52;
 /// The frame that lays the new child out over the old one.
 const SWAP_FIRST_FRAME_OPS: u64 = 48;
 /// The frame that disposes the old child.
-const SWAP_LAST_FRAME_OPS: u64 = 109;
+const SWAP_LAST_FRAME_OPS: u64 = 112;
 /// The frame that finds a child's new height.
 const RESIZE_FIRST_FRAME_OPS: u64 = 46;
 /// The same with a new width, which is measured in a box with no width first.
@@ -58,14 +58,14 @@ const RESIZE_BOTH_FIRST_FRAME_OPS: u64 = 140;
 const RESIZE_BOTH_LAST_FRAME_OPS: u64 = 80;
 
 const SPRING_SHOW_LAST_FRAME_OPS: u64 = 2;
-const SPRING_HIDE_LAST_FRAME_OPS: u64 = 41;
+const SPRING_HIDE_LAST_FRAME_OPS: u64 = 43;
 const SPRING_EXPAND_FIRST_FRAME_OPS: u64 = 31;
 /// The frame that ends the fade while the height still moves.
 const SPRING_FADE_ENDS_OPS: u64 = 20;
 /// A frame that moves the height alone, after the fade.
 const SPRING_HEIGHT_FRAME_OPS: u64 = 20;
 const SPRING_EXPAND_LAST_FRAME_OPS: u64 = 40;
-const SPRING_SHRINK_LAST_FRAME_OPS: u64 = 51;
+const SPRING_SHRINK_LAST_FRAME_OPS: u64 = 53;
 const SPRING_RESIZE_FIRST_FRAME_OPS: u64 = 46;
 const SPRING_RESIZE_LAST_FRAME_OPS: u64 = 20;
 

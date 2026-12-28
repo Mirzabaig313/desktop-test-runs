@@ -55,7 +55,7 @@
 //!   chip.
 //! - **A put is whole or not there,** also when the process ends inside it or two processes put at
 //!   once: the last one wins. A put that is `Io` can have stored. When it answers, its new name is
-//!   written through to the disk on NTFS, if the disk obeys that. Not tried with a power cut.
+//!   written through to the disk on NTFS, if the disk obeys that.
 //! - **A file that another program holds,** such as a virus scanner, is tried again for 2 s in each
 //!   question to the files, of which a put asks three. Then the call is `Io` and the old secret is
 //!   there.

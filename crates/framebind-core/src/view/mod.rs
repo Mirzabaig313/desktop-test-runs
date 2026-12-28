@@ -22,6 +22,7 @@ use framebind_text::{IconData, TextStyle};
 
 use crate::accessibility;
 use crate::canvas::{Canvas, Painter};
+use crate::capture_hiding::CaptureHiding;
 use crate::cursor::Cursor;
 use crate::density::Density;
 use crate::element::{
@@ -219,8 +220,8 @@ pub struct Env {
     /// frame, so Android's `WindowManager.isCrossWindowBlurEnabled` does not apply to it.
     pub backdrop_blur_available: Signal<bool>,
     /// Whether the platform accepts the copy of a shown secret, true at start. Where other programs
-    /// can keep what is copied (a Mac, GNOME on Linux), the host drops such a copy and widgets
-    /// offer none.
+    /// can keep what is copied (a Mac, GNOME on Linux), or the system has no mark for a sensitive
+    /// copy (Android 11 and 12), the host drops such a copy and widgets offer none.
     pub secret_copies: Signal<bool>,
     /// Whether the system says that the screen is recorded, mirrored or shared. Set on the iPhone.
     /// It can come late or miss a capture, and a screenshot is never announced.
@@ -232,6 +233,42 @@ pub struct Env {
     /// Marked elements show again when the capture ends. An app that shows a secret on demand
     /// should close it when this turns true.
     pub secrets_hidden: Signal<bool>,
+    /// What the app hides while the screen is captured. The app writes it, for example from a
+    /// setting, and never a host. It starts with `AppConfig::hide_in_capture`.
+    ///
+    /// Only an iPhone uses it. Android and Windows keep the window out of a capture whatever it
+    /// says, and a native Mac and Linux hide nothing.
+    ///
+    /// A stricter choice holds from the next frame on, also while a capture runs. From
+    /// [`CaptureHiding::App`] to [`CaptureHiding::Secrets`] the cover goes at once.
+    /// [`CaptureHiding::Nothing`], chosen while a capture hides something, holds only once the
+    /// capture has ended, and hides the secrets until then: somebody who sees the screen could have
+    /// asked the user for it. A capture that runs when the app is opened counts as one that hides
+    /// something, unless `AppConfig::hide_in_capture` started with `Nothing`.
+    /// [`Env::secrets_hidden`] tells which holds.
+    ///
+    /// The choice of the user is known only once the app has read its settings. Start with the
+    /// strictest choice your app offers, and write the user's when it is read.
+    ///
+    /// ```
+    /// use framebind_core::{BuildCx, CaptureHiding};
+    ///
+    /// /// The user turned "Hide the whole app while the screen is recorded" on or off.
+    /// fn hide_the_app(cx: &BuildCx, on: bool) {
+    ///     let hiding = if on { CaptureHiding::App } else { CaptureHiding::Secrets };
+    ///     cx.env().hide_in_capture.set(hiding);
+    /// }
+    /// ```
+    ///
+    /// It is a signal of the UI thread, so nothing outside the app's Rust code can write it. A
+    /// dependency's widget can.
+    ///
+    /// ```compile_fail,E0277
+    /// fn leaves_the_ui_thread(env: framebind_core::Env) {
+    ///     std::thread::spawn(move || drop(env.hide_in_capture));
+    /// }
+    /// ```
+    pub hide_in_capture: Signal<CaptureHiding>,
     /// Whether a text field shows a handle under its caret after a tap, true at start. False on an
     /// iPhone and a Mac. The two handles of a selection show either way.
     pub caret_handle: Signal<bool>,
@@ -610,7 +647,7 @@ impl BuildCx<'_> {
         let tree = self.weak();
         self.rebind(
             e,
-            |element| &mut element.transform_binding,
+            |element| &mut element.rare.transform_binding,
             move || {
                 effect(move || {
                     let t = f();
@@ -643,7 +680,7 @@ impl BuildCx<'_> {
         let tree = self.weak();
         self.rebind(
             e,
-            |element| &mut element.hit_outset_binding,
+            |element| &mut element.rare.hit_outset_binding,
             move || {
                 effect(move || {
                     let outset = f();
@@ -670,7 +707,7 @@ impl BuildCx<'_> {
         let tree = self.weak();
         self.rebind(
             e,
-            |element| &mut element.pass_through_binding,
+            |element| &mut element.rare.pass_through_binding,
             move || {
                 effect(move || {
                     let through = f();
@@ -703,8 +740,8 @@ impl BuildCx<'_> {
         {
             let mut tree = self.tree.borrow_mut();
             if let Some(element) = tree.elements.get_mut(e) {
-                std::mem::swap(&mut element.on_back, &mut handler);
-                element.back_enabled = Some(enabled);
+                std::mem::swap(&mut element.rare.on_back, &mut handler);
+                element.rare.back_enabled = Some(enabled);
                 tree.register_back_target(e);
             }
         }
@@ -720,7 +757,7 @@ impl BuildCx<'_> {
     pub fn on_down(&mut self, e: ElementId, mut f: impl FnMut() -> bool + 'static) {
         let mut f = owned(move |()| f());
         let handler: DownHandler = Box::new(move |call| call == DownCall::Down && f(()));
-        self.set_handler(e, handler, |el| &mut el.on_down);
+        self.set_handler(e, handler, |el| &mut el.rare.on_down);
     }
 
     /// [`on_down`](BuildCx::on_down) with `down`. Also calls `end` when a touch that `down`
@@ -746,7 +783,7 @@ impl BuildCx<'_> {
                 false
             }
         });
-        self.set_handler(e, handler, |el| &mut el.on_down);
+        self.set_handler(e, handler, |el| &mut el.rare.on_down);
     }
 
     /// Puts `handler` in `e`'s `slot`. The replaced or refused handler drops with no borrow held.
@@ -790,7 +827,7 @@ impl BuildCx<'_> {
     /// A later call replaces the handler.
     pub fn on_hover_change(&mut self, e: ElementId, f: impl FnMut(bool) + 'static) {
         let handler: HoverHandler = Box::new(owned(f));
-        self.set_handler(e, handler, |el| &mut el.on_hover_change);
+        self.set_handler(e, handler, |el| &mut el.rare.on_hover_change);
     }
 
     /// Sets the cursor shown while the pointer is over `e` or a descendant that sets none
@@ -809,7 +846,7 @@ impl BuildCx<'_> {
         let mut f = owned(move |()| f());
         let handler: TapHandler = Box::new(move || f(()));
         // It may make a button of `e` (see `BuildCx::bind_semantics`).
-        self.set_a11y_handler(e, handler, |el| &mut el.on_tap);
+        self.set_a11y_handler(e, handler, |el| &mut el.rare.on_tap);
     }
 
     /// [`on_tap`](BuildCx::on_tap) with the point where the pointer went down, in `e`'s local dp.
@@ -817,7 +854,7 @@ impl BuildCx<'_> {
     ///
     /// A later call replaces the handler.
     pub fn on_tap_at(&mut self, e: ElementId, f: impl FnMut(f32, f32) + 'static) {
-        self.set_point_handler(e, f, |el| &mut el.on_tap_at);
+        self.set_point_handler(e, f, |el| &mut el.rare.on_tap_at);
     }
 
     /// Calls `f` for a double tap on `e`: a second tap that goes down within 300 ms and 100 dp of
@@ -828,7 +865,7 @@ impl BuildCx<'_> {
     ///
     /// A later call replaces the handler.
     pub fn on_double_tap_at(&mut self, e: ElementId, f: impl FnMut(f32, f32) + 'static) {
-        self.set_point_handler(e, f, |el| &mut el.on_double_tap_at);
+        self.set_point_handler(e, f, |el| &mut el.rare.on_double_tap_at);
     }
 
     /// [`on_long_press`](BuildCx::on_long_press) with the point where the pointer went down, in
@@ -836,7 +873,7 @@ impl BuildCx<'_> {
     ///
     /// A later call replaces the handler.
     pub fn on_long_press_at(&mut self, e: ElementId, f: impl FnMut(f32, f32) + 'static) {
-        self.set_point_handler(e, f, |el| &mut el.on_long_press_at);
+        self.set_point_handler(e, f, |el| &mut el.rare.on_long_press_at);
     }
 
     /// Calls `f` with the pointer's moves after a long press on `e` won the gesture, for example to
@@ -850,7 +887,7 @@ impl BuildCx<'_> {
     /// A later call replaces the handler.
     pub fn on_long_press_drag(&mut self, e: ElementId, f: impl FnMut(PanEvent) + 'static) {
         let handler: PanHandler = Box::new(owned(f));
-        self.set_handler(e, handler, |el| &mut el.on_long_press_drag);
+        self.set_handler(e, handler, |el| &mut el.rare.on_long_press_drag);
     }
 
     fn set_point_handler(
@@ -873,7 +910,7 @@ impl BuildCx<'_> {
     /// call replaces the handler.
     pub fn on_press_change(&mut self, e: ElementId, f: impl FnMut(bool) + 'static) {
         let handler: PressHandler = Box::new(owned(f));
-        self.set_a11y_handler(e, handler, |el| &mut el.on_press);
+        self.set_a11y_handler(e, handler, |el| &mut el.rare.on_press);
     }
 
     /// Calls `f` when a press on `e` or an element below it stays within the touch slop for 500 ms.
@@ -883,7 +920,7 @@ impl BuildCx<'_> {
     pub fn on_long_press(&mut self, e: ElementId, mut f: impl FnMut() + 'static) {
         let mut f = owned(move |()| f());
         let handler: LongPressHandler = Box::new(move || f(()));
-        self.set_handler(e, handler, |el| &mut el.on_long_press);
+        self.set_handler(e, handler, |el| &mut el.rare.on_long_press);
     }
 
     /// Calls `f` with the steps of a drag on `e` or an element below it along `axis`.
@@ -898,8 +935,8 @@ impl BuildCx<'_> {
     pub fn on_pan(&mut self, e: ElementId, axis: Axis, f: impl FnMut(PanEvent) + 'static) {
         let mut handler: Option<PanHandler> = Some(Box::new(owned(f)));
         if let Some(element) = self.tree.borrow_mut().elements.get_mut(e) {
-            std::mem::swap(&mut element.on_pan, &mut handler);
-            element.pan_axis = axis;
+            std::mem::swap(&mut element.rare.on_pan, &mut handler);
+            element.rare.pan_axis = axis;
         }
         drop(handler);
     }
@@ -1016,7 +1053,7 @@ impl BuildCx<'_> {
     pub fn on_activate(&mut self, e: ElementId, mut f: impl FnMut() + 'static) {
         let mut f = owned(move |()| f());
         let handler: ActivateHandler = Box::new(move || f(()));
-        self.set_a11y_handler(e, handler, |el| &mut el.on_activate);
+        self.set_a11y_handler(e, handler, |el| &mut el.rare.on_activate);
     }
 
     /// Makes the elements inside `e` one Tab stop, or one stop each again with `false`.
@@ -1058,12 +1095,13 @@ impl BuildCx<'_> {
             let tree = &mut *tree;
             if let Some(element) = tree.elements.get_mut(e) {
                 match element
+                    .rare
                     .shortcuts
                     .iter_mut()
                     .find(|s| s.key == key && s.mods == mods)
                 {
                     Some(slot) => std::mem::swap(&mut slot.handler, &mut handler),
-                    None => element.shortcuts.push(ShortcutSlot {
+                    None => element.rare.shortcuts.push(ShortcutSlot {
                         key,
                         mods,
                         handler: handler.take(),
@@ -1085,7 +1123,7 @@ impl BuildCx<'_> {
     pub fn on_context_key(&mut self, e: ElementId, mut f: impl FnMut() + 'static) {
         let mut f = owned(move |()| f());
         let handler: ActivateHandler = Box::new(move || f(()));
-        self.set_handler(e, handler, |el| &mut el.on_context_key);
+        self.set_handler(e, handler, |el| &mut el.rare.on_context_key);
     }
 
     /// Scrolls `e` by a page, for an accessibility service and the keyboard. `f` gets the
@@ -1094,7 +1132,7 @@ impl BuildCx<'_> {
     /// A later call replaces the handler.
     pub fn on_scroll_page(&mut self, e: ElementId, f: impl FnMut(ScrollStep) -> bool + 'static) {
         let handler: ScrollPageHandler = Box::new(owned(f));
-        self.set_a11y_handler(e, handler, |el| &mut el.on_scroll_page);
+        self.set_a11y_handler(e, handler, |el| &mut el.rare.on_scroll_page);
     }
 
     /// Calls `f` with the wheel and trackpad scrolling that reaches `e` along `axis`, in dp and
@@ -1114,8 +1152,8 @@ impl BuildCx<'_> {
     ) {
         let mut handler: Option<ScrollInputHandler> = Some(Box::new(owned(f)));
         if let Some(element) = self.tree.borrow_mut().elements.get_mut(e) {
-            std::mem::swap(&mut element.on_scroll_input, &mut handler);
-            element.scroll_input_axis = axis;
+            std::mem::swap(&mut element.rare.on_scroll_input, &mut handler);
+            element.rare.scroll_input_axis = axis;
         }
         drop(handler);
     }
@@ -1131,7 +1169,7 @@ impl BuildCx<'_> {
         let tree = self.weak();
         self.rebind(
             e,
-            |element| &mut element.scroll_position_binding,
+            |element| &mut element.rare.scroll_position_binding,
             move || {
                 effect(move || {
                     let position = f();
@@ -1200,12 +1238,12 @@ impl BuildCx<'_> {
                     element.scope,
                     "accessibility_action outside the scope that built its element"
                 );
-                element.a11y_actions.push(A11yAction {
+                element.rare.a11y_actions.push(A11yAction {
                     label: String::new(),
                     run: run.take(),
                 });
                 tree.a11y_dirty = true;
-                element.a11y_actions.len() - 1
+                element.rare.a11y_actions.len() - 1
             })
         };
         // A refused handler drops with no borrow held.
@@ -1277,7 +1315,7 @@ impl BuildCx<'_> {
     pub fn on_reveal(&mut self, e: ElementId, mut f: impl FnMut(f32, f32) + 'static) {
         let mut f = owned(move |(top, bottom)| f(top, bottom));
         let handler: RevealHandler = Box::new(move |t, b| f((t, b)));
-        self.set_handler(e, handler, |el| &mut el.on_reveal);
+        self.set_handler(e, handler, |el| &mut el.rare.on_reveal);
     }
 
     /// Makes a reveal of the text input `e`'s caret reach `below()` dp further down, for what the
@@ -1286,7 +1324,7 @@ impl BuildCx<'_> {
     /// reveal ignores it. A later call replaces it.
     pub fn bind_reveal_below(&mut self, e: ElementId, below: impl Fn() -> f32 + 'static) {
         let below: RevealBelow = Rc::new(below);
-        self.set_handler(e, below, |el| &mut el.reveal_below);
+        self.set_handler(e, below, |el| &mut el.rare.reveal_below);
     }
 
     /// Rebuilds the children of `parent` whenever a signal that `build` reads changes. The elements
@@ -1376,7 +1414,7 @@ impl BuildCx<'_> {
             let tree = self.tree.borrow();
             tree.elements
                 .get(e)
-                .map(|el| (el.frame_signal, tree.layout.frame(el.node)))
+                .map(|el| (el.rare.frame_signal, tree.layout.frame(el.node)))
         };
         let frame = match found {
             Some((Some(existing), _)) => return existing,
@@ -1392,7 +1430,7 @@ impl BuildCx<'_> {
         let s = scope.run(|| signal(frame));
         let mut tree = self.tree.borrow_mut();
         if let Some(el) = tree.elements.get_mut(e) {
-            el.frame_signal = Some(s);
+            el.rare.frame_signal = Some(s);
             tree.framed.push(e);
         }
         s

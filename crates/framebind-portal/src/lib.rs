@@ -44,7 +44,12 @@
 #[cfg(target_os = "linux")]
 mod activation;
 #[cfg(target_os = "linux")]
+mod clock;
+#[cfg(target_os = "linux")]
 mod connection;
+#[cfg(all(fuzzing, target_os = "linux"))]
+#[doc(hidden)]
+pub mod fuzz_entry;
 #[cfg(target_os = "linux")]
 mod identity;
 #[cfg(target_os = "linux")]

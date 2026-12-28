@@ -2,7 +2,9 @@ use std::collections::VecDeque;
 
 use super::*;
 use crate::backend::WARN_FENCE_TIMEOUT;
-use crate::backend::{Atlas, MAX_PURGE_PRESENTS, Purge, WARN_ACQUIRE_TIMEOUT};
+use crate::backend::{
+    Atlas, MAX_PURGE_PRESENTS, PictureUpload, Purge, TextureSlot, WARN_ACQUIRE_TIMEOUT,
+};
 use crate::geometry::Size;
 use crate::purge::{PurgeOps, run_purge};
 
@@ -110,6 +112,48 @@ fn is_device(result: Result<FrameStats, RenderError>, code: i32) -> bool {
     matches!(result, Err(RenderError::Device(c)) if c == code)
 }
 
+/// The CPU writes the atlases, and the other slot's frame may still read them.
+#[test]
+fn a_frame_that_writes_an_atlas_waits_for_every_slot_the_oldest_first() {
+    let mut flow = MetalLoop::default();
+    let mut ops = FakeOps::new();
+    let waits = |ops: &mut FakeOps| {
+        let calls = std::mem::take(&mut ops.calls);
+        let at = calls.iter().position(|call| *call == Begin);
+        let (before, after) = calls.split_at(at.unwrap_or(calls.len()));
+        assert!(!after.iter().any(|call| matches!(call, Wait(_))));
+        let slot = |call: &Call| match call {
+            Wait(slot) => Some(*slot),
+            _ => None,
+        };
+        before.iter().filter_map(slot).collect::<Vec<_>>()
+    };
+    let picture = || {
+        TextureUpload::Picture(PictureUpload::Release {
+            slot: TextureSlot::new(0),
+        })
+    };
+    let steps = [
+        (vec![TextureUpload::Resize(64), region(0)], vec![0, 1]),
+        (Vec::new(), vec![1]),
+        (vec![picture()], vec![0]),
+        (vec![TextureUpload::ColorClear], vec![1, 0]),
+    ];
+    for (uploads, waited) in steps {
+        flow.draw(&mut ops, uploads).unwrap();
+        assert_eq!(waits(&mut ops), waited);
+    }
+
+    // The other slot is late: the frame is skipped, and its uploads wait.
+    ops.waits.extend([Ok(true), Ok(false)]);
+    flow.draw(&mut ops, vec![region(4)]).unwrap();
+    assert_eq!(ops.calls, [Wait(0), Wait(1), Warn(WARN_FENCE_TIMEOUT)]);
+    assert!(flow.stale());
+    ops.calls.clear();
+    flow.draw(&mut ops, Vec::new()).unwrap();
+    assert_eq!(waits(&mut ops), [0, 1]);
+}
+
 #[test]
 fn frames_alternate_between_two_slots() {
     let mut flow = MetalLoop::default();
@@ -140,9 +184,8 @@ fn a_late_slot_skips_and_keeps_uploads() {
     assert_eq!(ops.calls, [Wait(0), Warn(WARN_FENCE_TIMEOUT)]);
     assert_eq!(flow.committed(), 0);
     flow.draw(&mut ops, Vec::new()).unwrap();
-    assert_eq!(ops.calls[2], Wait(0));
-    assert_eq!(ops.calls[3], Begin);
-    assert!(matches!(ops.calls[4], Encode { slot: 0, .. }));
+    assert_eq!(ops.calls[2..5], [Wait(0), Wait(1), Begin]);
+    assert!(matches!(ops.calls[5], Encode { slot: 0, .. }));
     assert_eq!(flow.committed(), 1);
 }
 
@@ -156,7 +199,7 @@ fn kept_uploads_draw_with_the_next_frame() {
     flow.draw(&mut ops, vec![region(2)]).unwrap();
     let expected = texts(&[TextureUpload::Resize(64), region(0), region(2)]);
     assert_eq!(
-        ops.calls[4],
+        ops.calls[5],
         Encode {
             slot: 0,
             uploads: expected
@@ -164,7 +207,7 @@ fn kept_uploads_draw_with_the_next_frame() {
     );
     flow.draw(&mut ops, Vec::new()).unwrap();
     assert_eq!(
-        ops.calls[7],
+        ops.calls[8],
         Encode {
             slot: 1,
             uploads: Vec::new()
@@ -248,7 +291,7 @@ fn a_late_drawable_skips_and_keeps_uploads() {
     assert_eq!(stats, FrameStats::default());
     assert_eq!(
         ops.calls,
-        [Wait(0), Begin, Warn(WARN_ACQUIRE_TIMEOUT)],
+        [Wait(0), Wait(1), Begin, Warn(WARN_ACQUIRE_TIMEOUT)],
         "no encode, one warning"
     );
     assert_eq!(flow.committed(), 0);
@@ -256,7 +299,7 @@ fn a_late_drawable_skips_and_keeps_uploads() {
     flow.draw(&mut ops, vec![region(2)]).unwrap();
     let expected = texts(&[region(0), region(2)]);
     assert_eq!(
-        ops.calls[5],
+        ops.calls[7],
         Encode {
             slot: 0,
             uploads: expected

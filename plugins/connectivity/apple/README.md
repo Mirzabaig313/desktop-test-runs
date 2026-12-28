@@ -37,7 +37,7 @@ its half answers every call as with no half (`PluginError::Missing`).
 
 - Offline is always `online` false, `metered` false and kind `None`.
 - A VPN reads as the network beneath it only when the system lists that network's interface on the
-  path, and as `Other` when it lists the VPN's alone. Which of the two it does is not verified.
+  path, and as `Other` when it lists the VPN's alone. Handle both.
 - A path the system calls invalid, or whose status this crate does not know, is "not known": a call
   answers `PluginError::Missing` and no event goes out.
 

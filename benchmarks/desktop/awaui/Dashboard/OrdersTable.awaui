@@ -1,0 +1,47 @@
+<div class="table">
+    <div class="order header">
+        <text class="id">Order</text>
+        <text class="customer">Customer</text>
+        <text class="city">City</text>
+        <text class="status">Status</text>
+        <text class="amount">Amount</text>
+    </div>
+    @if (Model.EveryRow)
+    {
+        <ScrollViewer Class="rows" ScrollController="@Model.Scroll">
+            @foreach (var order in Model.Visible.Value)
+            {
+                @(s_row(order))
+            }
+        </ScrollViewer>
+    }
+    else
+    {
+        <ItemsRepeater Class="rows" Plain="true" ItemHeight="32" ScrollController="@Model.Scroll"
+                       ItemsSource="@Model.Visible.Value" ItemTemplate="@s_row" ItemKey="@s_key" />
+    }
+</div>
+
+@code {
+    public DashboardState Model { get; set; } = null!;
+
+    static readonly Func<object?, object> s_key = static item => Node.BoxKey(((Order)item!).Index);
+
+    static readonly Func<object?, Node> s_row = static item =>
+    {
+        var order = (Order)item!;
+        return new Div
+        {
+            Key = Node.BoxKey(order.Index),
+            Class = "order",
+            Children =
+            [
+                new Text(order.Id) { Class = "id" },
+                new Text(order.Customer) { Class = "customer" },
+                new Text(order.City) { Class = "city" },
+                new Text(order.Status) { Class = "status" },
+                new Text(order.Amount) { Class = "amount" },
+            ],
+        };
+    };
+}

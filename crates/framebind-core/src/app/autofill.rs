@@ -244,7 +244,7 @@ fn reachable_box(tree: &Tree, e: ElementId, window: (f32, f32)) -> Option<[f32; 
             step.k * shown.3,
         );
         unclipped |= cur.on_top;
-        if !unclipped && parent.on_reveal.is_some() {
+        if !unclipped && parent.rare.on_reveal.is_some() {
             if !has_size(size.w, size.h) {
                 return None;
             }

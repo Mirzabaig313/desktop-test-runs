@@ -1,0 +1,20 @@
+[package]
+name = "framebind-notes-example-apple"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The app as the static library the Swift code in `apple/` links.
+[lib]
+name = "framebind_notes_example_apple"
+crate-type = ["staticlib"]
+
+[dependencies]
+framebind-apple = { path = "../../../../crates/framebind-apple", version = "=0.1.0" }
+framebind-notes-example = { path = "../notes", version = "=0.1.0" }
+framebind-plugin-secure-store-apple = { path = "../../../../plugins/secure-store/apple", version = "=0.1.0" }
+
+[lints]
+workspace = true

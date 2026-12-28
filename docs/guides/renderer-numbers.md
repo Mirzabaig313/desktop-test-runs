@@ -28,7 +28,7 @@ On Android: `vulkan=<major>.<minor> gpu=<name> driver=0x<hex> depth=<1|0> occlus
 
 It follows each `frames=` line when the app asked for it, with `RendererConfig::with_frame_report(true)` in the config given to `AppConfig::with_renderer`. In the gallery the lab property `debug.framebind.renderer` value `report=1` does the same. An app can also read the numbers in `Env::frame_report` while it sets `Env::show_frame_stats`.
 
-The numbers do not all describe one frame, and `--` means unknown. [`FrameReport`](../reference/framebind-render.md#frame-report) says what each one is.
+The numbers do not all describe one frame, and `--` means unknown. [`FrameReport`](https://docs.rs/framebind-render/0.1.0/framebind_render/) says what each one is.
 
 | Keys | What they say |
 | --- | --- |

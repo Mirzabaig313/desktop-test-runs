@@ -1,5 +1,6 @@
-//! The textures a renderer has let go of and not freed. Each is zeroed on the GPU first, and freed
-//! only once that command buffer has completed without an error.
+//! The textures a renderer has let go of and not freed. Each is zeroed first, a replaced atlas by the
+//! CPU and any other on the GPU, and freed only once the frame's command buffer has completed without
+//! an error.
 //!
 //! A frame zeroes what is pending ([`Released::encode_clears`]). Once committed, the textures wait
 //! for its frame slot ([`Released::committed`]) and are freed when that slot is ready again
@@ -20,7 +21,8 @@ pub(super) const MAX_RELEASED_PICTURES: usize = MAX_PICTURE_TEXTURES as usize;
 pub(super) struct Released {
     /// Not known to be zeroed.
     pending: Vec<Texture>,
-    /// Zeroed by the last command buffer of the frame slot, which is not known to have completed.
+    /// Zeroed by the last command buffer of the frame slot, which is not known to have completed, or
+    /// by the CPU before it.
     slots: [Vec<Texture>; FRAMES_IN_FLIGHT as usize],
 }
 
@@ -43,7 +45,8 @@ impl Released {
         self.pending.append(textures);
     }
 
-    /// Adds a texture that the command buffer just committed for `slot` zeroes.
+    /// Adds a texture that is zeroed already, which frees it once `slot`'s last command buffer has
+    /// completed.
     pub(super) fn push_cleared(&mut self, slot: usize, texture: Texture) {
         self.slots[slot].push(texture);
     }

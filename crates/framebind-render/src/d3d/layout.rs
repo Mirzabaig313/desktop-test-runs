@@ -4,10 +4,10 @@
 use std::ffi::CStr;
 
 use crate::pipelines::{
-    COLOR_GLYPH_LAYOUT, GLYPH_LAYOUT, InstanceLayout, LINE_LAYOUT, PICTURE_LAYOUT, QUAD_LAYOUT,
-    SHADOW_LAYOUT,
+    COLOR_GLYPH_DEPTH_LAYOUT, COLOR_GLYPH_LAYOUT, GLYPH_LAYOUT, InstanceLayout, LINE_DEPTH_LAYOUT,
+    LINE_LAYOUT, OPAQUE_LAYOUT, PICTURE_DEPTH_LAYOUT, PICTURE_LAYOUT, QUAD_DEPTH_LAYOUT,
+    QUAD_LAYOUT, SHADOW_DEPTH_LAYOUT, SHADOW_LAYOUT,
 };
-use crate::scene::Kind;
 use crate::vertex_format::VertexFormat;
 
 /// The semantic naga gives a vertex input at `@location(n)` is `LOC` with index `n`.
@@ -61,15 +61,23 @@ pub(crate) fn input_elements(
     Some(elements)
 }
 
-/// `None` for glass, which is drawn as its fallback quads.
-pub(crate) fn layout_of(kind: Kind) -> Option<&'static InstanceLayout> {
-    match kind {
-        Kind::Shadow => Some(&SHADOW_LAYOUT),
-        Kind::Quad => Some(&QUAD_LAYOUT),
-        Kind::Picture => Some(&PICTURE_LAYOUT),
-        Kind::Line => Some(&LINE_LAYOUT),
-        Kind::Glyph => Some(&GLYPH_LAYOUT),
-        Kind::ColorGlyph => Some(&COLOR_GLYPH_LAYOUT),
-        Kind::Glass => None,
-    }
+/// The instance layout of shader `name`, `None` for a name not in the HLSL list. The Vulkan
+/// backend's twins of the clamped set, the flat pipeline and pass B take the same.
+pub(crate) fn layout_of(name: &str) -> Option<&'static InstanceLayout> {
+    Some(match name {
+        "shadow_position" | "shadow_clamped" => &SHADOW_LAYOUT,
+        "quad_position" | "quad_clamped" => &QUAD_LAYOUT,
+        "picture_position" | "picture_clamped" => &PICTURE_LAYOUT,
+        "line" | "line_clamped" => &LINE_LAYOUT,
+        // A grey glyph has no spare bytes: its depth variant reads the number from the push block.
+        "glyph_position" | "glyph_clamped" | "glyph_depth" => &GLYPH_LAYOUT,
+        "color_glyph_position" | "color_glyph_clamped" => &COLOR_GLYPH_LAYOUT,
+        "opaque" => &OPAQUE_LAYOUT,
+        "shadow_depth" => &SHADOW_DEPTH_LAYOUT,
+        "quad_depth" => &QUAD_DEPTH_LAYOUT,
+        "picture_depth" => &PICTURE_DEPTH_LAYOUT,
+        "line_depth" | "line_clamped_depth" => &LINE_DEPTH_LAYOUT,
+        "color_glyph_depth" => &COLOR_GLYPH_DEPTH_LAYOUT,
+        _ => return None,
+    })
 }

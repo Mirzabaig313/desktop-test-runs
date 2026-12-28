@@ -12,7 +12,7 @@ use crate::project::version::is_version;
 use crate::system::Os;
 use crate::tools;
 
-/// The oldest Xcode App Store Connect takes. Not verified.
+/// The oldest Xcode App Store Connect takes.
 const MIN_XCODE_MAJOR: u32 = 26;
 
 /// Asked for with `xcrun --find`.

@@ -1897,14 +1897,16 @@ fn focus_on_the_page_runs_no_row() {
 }
 
 /// A tap that opens a row and its frame: the write of the choice, and the four bindings (fill,
-/// ring, label and semantics) of each of the two rows that change.
-const OPEN_OPS: u64 = 54;
+/// ring, label and semantics) of each of the two rows that change. Counted after a first row was
+/// opened: the first one also makes room that is kept, and how much depends on what the app made.
+const OPEN_OPS: u64 = 50;
 
 #[test]
 fn opening_a_row_costs_its_pinned_count() {
     let mut f = fixture();
-    let (x, y) = f.app.node(&row("Text")).middle_dp();
     f.opened.borrow_mut().reserve(8);
+    tap(&mut f.app, &row("List"));
+    let (x, y) = f.app.node(&row("Text")).middle_dp();
     let (_, ops) = heap::count(|| {
         f.app.tap_at(x, y);
         f.app.frame()

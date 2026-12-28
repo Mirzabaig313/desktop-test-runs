@@ -1,0 +1,7 @@
+<Project>
+  <!-- NativeAOT. It has to stand here: AwAUI's package reads it before the project file's own properties, and
+       leaves its release settings out without a word when it is set there. -->
+  <PropertyGroup>
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+</Project>

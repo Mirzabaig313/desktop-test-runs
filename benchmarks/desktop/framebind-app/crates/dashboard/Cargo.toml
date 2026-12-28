@@ -1,0 +1,15 @@
+[package]
+name = "dashboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The app's views. They hold no platform code, so they build and test on any computer.
+[dependencies]
+framebind-core.workspace = true
+framebind-widgets.workspace = true
+
+[dev-dependencies]
+# Runs the app in a test, without a device.
+framebind-test.workspace = true

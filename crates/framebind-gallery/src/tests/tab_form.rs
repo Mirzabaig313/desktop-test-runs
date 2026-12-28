@@ -440,7 +440,7 @@ fn tab_form_at_rest_wants_no_frame() {
 }
 
 /// The heap operations of a tap on a tab, from the touch down to the settled frame.
-const TAB_SWITCH_OPS: u64 = 6062;
+const TAB_SWITCH_OPS: u64 = 6307;
 
 #[test]
 fn tab_switch_costs_its_pinned_count() {
@@ -457,7 +457,7 @@ fn tab_switch_costs_its_pinned_count() {
 
 /// The heap operations of a tap on the chosen tab with the List page pushed, from the touch down
 /// until the page has slid out.
-const RETAP_POP_OPS: u64 = 5905;
+const RETAP_POP_OPS: u64 = 6158;
 
 #[test]
 fn retap_pop_costs_its_pinned_count() {
@@ -576,10 +576,10 @@ fn focused_field_without_a_keyboard_keeps_the_bar() {
 }
 
 /// The heap operations of the keyboard showing, from the host's two calls to the settled frame.
-const KEYBOARD_SHOW_OPS: u64 = 492;
+const KEYBOARD_SHOW_OPS: u64 = 514;
 /// The heap operations of the keyboard going again with the field still focused, which builds the
 /// bar again.
-const KEYBOARD_HIDE_OPS: u64 = 746;
+const KEYBOARD_HIDE_OPS: u64 = 768;
 
 #[test]
 fn keyboard_show_and_hide_cost_their_pinned_counts() {

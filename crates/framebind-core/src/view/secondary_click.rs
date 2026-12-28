@@ -34,6 +34,6 @@ impl BuildCx<'_> {
     /// }
     /// ```
     pub fn on_secondary_click_at(&mut self, e: ElementId, f: impl FnMut(f32, f32) + 'static) {
-        self.set_point_handler(e, f, |el| &mut el.on_secondary_click_at);
+        self.set_point_handler(e, f, |el| &mut el.rare.on_secondary_click_at);
     }
 }

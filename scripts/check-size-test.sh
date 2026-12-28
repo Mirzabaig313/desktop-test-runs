@@ -206,7 +206,7 @@ inline_passes inline-test-item-module test-item-module.rs
 new_tree inline-says-why
 put_fixture inline-module.rs crates/demo/src/lib.rs
 run
-check inline-says-why-rule "$(has "$err" 'a test module is a file of its own (AGENTS.md rule 18)')" yes
+check inline-says-why-rule "$(has "$err" 'a test module is a file of its own.')" yes
 
 new_tree inline-rs-only
 put_fixture inline-module.rs crates/demo/src/Lib.kt

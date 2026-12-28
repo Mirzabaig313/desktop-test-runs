@@ -16,11 +16,16 @@ use super::{DEVICE_REMOVED, DEVICE_RESET, fail_next_finish, refuse_picture_creat
 use crate::alloc_count::heap_ops;
 use crate::backend::{PictureUpload, RenderError, TextureSlot, TextureUpload};
 use crate::color::Rgba;
+use crate::cost::ClipRouting;
+use crate::draw_plan::FrameLayout;
+use crate::draw_plan::GlassForm;
 use crate::geometry::Size;
 use crate::picture_plan::WARN_PICTURE_CREATE_FAILED;
+use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
 use crate::scene::{ColorGlyph, Glyph, Line, Picture, Quad, Scene, Shadow};
 use crate::test_support::rect;
 use crate::testing::reference::{ReferenceAtlases, compare_rgba, render};
+use crate::warnings::WARN_STAGE_NEEDS;
 
 /// The largest channel difference WARP may show against the CPU reference.
 const MAX_CHANNEL_DELTA: u8 = 4;
@@ -29,7 +34,11 @@ const SURFACE: Size = Size { w: 64, h: 64 };
 const CLEAR: Rgba = Rgba(10, 20, 30, 255);
 
 fn warp() -> Renderer<Offscreen> {
-    open_offscreen(SURFACE, D3dDevice::Warp).unwrap_or_else(|e| panic!("WARP opens: {e}"))
+    warp_with(&RendererConfig::new())
+}
+
+fn warp_with(config: &RendererConfig) -> Renderer<Offscreen> {
+    open_offscreen(SURFACE, D3dDevice::Warp, config).unwrap_or_else(|e| panic!("WARP opens: {e}"))
 }
 
 /// One of each kind, with a glyph at its size and one scaled. The glass surface is its fallback
@@ -83,6 +92,42 @@ fn every_kind_scene() -> Scene {
     });
     scene.push_glass(crate::test_support::glass_at(rect(44.0, 4.0, 16.0, 12.0)));
     scene
+}
+
+/// Every kind, then an opaque card over the left half that hides part of what came before.
+fn covered_scene() -> Scene {
+    let mut scene = every_kind_scene();
+    scene.push_quad(Quad {
+        bounds: rect(0.0, 10.0, 30.0, 40.0),
+        radii: [0.0; 4],
+        fill: Rgba(30, 90, 160, 255),
+        border_width: 0.0,
+        border: Rgba(0, 0, 0, 0),
+    });
+    scene
+}
+
+/// The stage choices with the layout each draws in and the warning it counts: the default, depth
+/// turned off by the lab, the opaque path off, every stage off, and the opaque path without the
+/// clamped set it needs.
+fn stage_choices() -> [(RendererConfig, FrameLayout, Option<&'static str>); 5] {
+    let off = StageChoice::Off;
+    let default = RendererConfig::new();
+    let runs = default.with_depth(false).with_lab_override(true);
+    let clamped_only = default.with_stage(RendererStage::OpaquePath, off);
+    let position_only = clamped_only.with_stage(RendererStage::ClampedClip, off);
+    let opaque_without_clamp = default.with_stage(RendererStage::ClampedClip, off);
+    [
+        (default, FrameLayout::Depth, None),
+        (runs, FrameLayout::Runs, None),
+        (clamped_only, FrameLayout::Plain, None),
+        (position_only, FrameLayout::Plain, None),
+        (
+            opaque_without_clamp,
+            FrameLayout::Plain,
+            Some(WARN_STAGE_NEEDS),
+        ),
+    ]
 }
 
 /// Both atlases filled, and a picture in slot 5.
@@ -153,6 +198,50 @@ fn warp_draws_every_kind_as_the_reference_does() {
     );
     // Not the clear alone.
     assert_ne!(drawn, draw(&mut warp(), &Scene::default(), Vec::new()));
+}
+
+#[test]
+fn warp_draws_each_stage_choice_as_the_reference_does() {
+    let scene = covered_scene();
+    let mut atlases = ReferenceAtlases::new();
+    atlases.apply(&uploads());
+    let reference = render(&scene, CLEAR, SURFACE, &atlases).image;
+    for (config, layout, warning) in stage_choices() {
+        let mut renderer = warp_with(&config);
+        renderer.draw(&scene, uploads(), CLEAR).expect("drawn");
+        let kinds: Vec<&str> = renderer.take_warnings().iter().map(|w| w.kind).collect();
+        assert_eq!(kinds, Vec::from_iter(warning), "{config:?}");
+        let drawn = renderer.read_image().expect("read back").pixels;
+        assert_eq!(renderer.parts.layout, layout, "{config:?}");
+        let difference = compare_rgba(&reference.pixels, &drawn, SURFACE.w);
+        assert!(
+            difference.max_channel_delta <= MAX_CHANNEL_DELTA,
+            "{layout:?}: {difference:?}"
+        );
+    }
+}
+
+/// As Vulkan's: the clip routing of the set in use, and no opaque path.
+#[test]
+fn the_report_prices_the_scene_as_vulkan_does() {
+    let scene = covered_scene();
+    for (config, layout, _) in stage_choices() {
+        let mut renderer = warp_with(&config);
+        renderer.parts.timing.set_on(true);
+        renderer.draw(&scene, uploads(), CLEAR).expect("drawn");
+        let cost = renderer.frame_report(Some(&scene)).expect("a report").cost;
+        let routing = if renderer.parts.stages.clamped {
+            ClipRouting::Clamped {
+                kept_lines: u32::MAX,
+            }
+        } else {
+            ClipRouting::FragmentTest
+        };
+        let wanted = scene.cost_routed(SURFACE, routing, GlassForm::Fallback);
+        assert_eq!(cost, wanted, "{layout:?}");
+        assert_eq!(cost.opaque_flat.instances, 0, "{layout:?}");
+        assert_eq!(cost.hidden.instances, 0, "{layout:?}");
+    }
 }
 
 #[test]

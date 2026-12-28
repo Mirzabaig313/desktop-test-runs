@@ -1,5 +1,5 @@
 use super::*;
-use crate::app_config::CaptureHiding;
+use crate::CaptureHiding;
 use crate::testing::Call;
 use framebind_core::{Density, Rgba};
 use framebind_widgets::{DEFAULT_LOOK, Look, LookInput, Theme, set_look};
@@ -322,7 +322,7 @@ fn a_capture_hides_what_the_app_chose() {
     }
 }
 
-fn glyphs_since(host: &TestHost, probe: &Probe, seen: &mut u64) -> Vec<usize> {
+pub(super) fn glyphs_since(host: &TestHost, probe: &Probe, seen: &mut u64) -> Vec<usize> {
     let handed = host.submitted_frames();
     let new = handed - std::mem::replace(seen, handed);
     let drawn = |_| probe.drawn.recv_timeout(WAIT).expect("a frame").glyphs;

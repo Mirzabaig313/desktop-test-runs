@@ -17,7 +17,8 @@ pub(crate) const NOT_PERMITTED: i32 = 7;
 
 /// The Metal side of a frame, called by [`MetalLoop`] in this order.
 pub(crate) trait MetalOps {
-    /// Waits for `slot`'s last frame. `Ok(false)` is a timeout.
+    /// Waits for `slot`'s last frame. `Ok(false)` is a timeout. A frame that writes an atlas waits
+    /// for every slot, the one of the oldest frame first.
     fn wait_slot(&mut self, slot: usize) -> Result<bool, RenderError>;
     /// Takes the texture this frame draws into. `Ok(None)` when the layer has no drawable in time.
     fn begin(&mut self) -> Result<Option<Begun>, RenderError>;
@@ -114,10 +115,18 @@ impl MetalLoop {
             return Ok(FrameStats::default());
         }
         let slot = self.slot;
-        match ops.wait_slot(slot) {
-            Ok(true) => {}
-            Ok(false) => return Ok(self.skip(ops, WARN_FENCE_TIMEOUT)),
-            Err(error) => return Err(self.poison(error)),
+        // The CPU writes the atlases, so no frame that reads them may still run.
+        let writes_atlas = self.pending.iter().any(|step| step.atlas().is_some());
+        let slots = FRAMES_IN_FLIGHT as usize;
+        let waits = if writes_atlas { slots } else { 1 };
+        // This slot's frame is the oldest. A wait reads the frame's GPU time, and the glass budget
+        // needs those in the order the frames were drawn.
+        for after in 0..waits {
+            match ops.wait_slot((slot + after) % slots) {
+                Ok(true) => {}
+                Ok(false) => return Ok(self.skip(ops, WARN_FENCE_TIMEOUT)),
+                Err(error) => return Err(self.poison(error)),
+            }
         }
         let begun = match ops.begin() {
             Ok(Some(begun)) => begun,

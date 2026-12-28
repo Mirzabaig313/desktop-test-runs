@@ -64,6 +64,10 @@ impl Arrivals {
             let mut own_left = arrival.due.take();
             for waiting in found.iter().filter(|waiting| waiting.id == *id) {
                 own_left = None;
+                if waiting.is_refused {
+                    // It stays scheduled, and a later look has to know of it as it comes due.
+                    arrival.due = Some(waiting.due);
+                }
                 if waiting.is_refused || waiting.due <= soon {
                     arrival.expect(waiting.due, looked_at);
                 }

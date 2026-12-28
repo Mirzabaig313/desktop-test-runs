@@ -1,0 +1,25 @@
+[package]
+name = "framebind-notes-example"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The app's views. They hold no platform code, so they build and test on any computer.
+[lib]
+name = "notes"
+
+[dependencies]
+framebind-core = { path = "../../../../crates/framebind-core", version = "=0.1.0" }
+framebind-look-glass = { path = "../../../../crates/framebind-look-glass", version = "=0.1.0" }
+framebind-plugin-secure-store = { path = "../../../../plugins/secure-store/rust", version = "=0.1.0" }
+framebind-settings = { path = "../../../../crates/framebind-settings", version = "=0.1.0" }
+framebind-widgets = { path = "../../../../crates/framebind-widgets", version = "=0.1.0" }
+
+[dev-dependencies]
+# Runs the app in a test, without a device.
+framebind-test = { path = "../../../../crates/framebind-test", version = "=0.1.0" }
+
+[lints]
+workspace = true

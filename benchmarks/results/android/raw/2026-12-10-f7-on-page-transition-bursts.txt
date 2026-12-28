@@ -1,2 +1,0 @@
-gallery run 1 invocation=20261210-b push_bursts=10 push_first_interval_p50_ms=8.27 push_first_interval_p90_ms=16.41 push_long_intervals=2 push_slow_at_burst_start=2 pop_bursts=10 pop_first_interval_p50_ms=8.25 pop_first_interval_p90_ms=8.34 pop_long_intervals=1 pop_slow_at_burst_start=1
-compose run 1 invocation=20261210-b push_bursts=10 push_first_interval_p50_ms=8.28 push_first_interval_p90_ms=8.30 push_long_intervals=0 push_slow_at_burst_start=0 pop_bursts=10 pop_first_interval_p50_ms=8.28 pop_first_interval_p90_ms=8.31 pop_long_intervals=3 pop_slow_at_burst_start=0

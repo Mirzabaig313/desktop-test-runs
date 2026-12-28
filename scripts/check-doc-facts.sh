@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the limits table of docs/architecture.md section 14 against the code: finds every constant
 # a row names in the row's files and compares the value. Without --doc it also compares the "Total"
-# of docs/reference/framebind-core.md, "Completeness", with the items of
+# of docs/reference/framebind-core.md, "Completeness", where that page is there, with the items of
 # docs/public-api/framebind-core.txt. Each problem prints one line and makes the exit status 1, a
 # row it cannot read included. No build.
 #
@@ -614,6 +614,7 @@ check_row() {
 check_item_count() {
   local page="docs/reference/framebind-core.md" list="docs/public-api/framebind-core.txt" total
   local label="\`Total\` of $page"
+  if [ ! -f "$ROOT/$page" ]; then return; fi
   PUBLIC_ITEMS="$(grep -cv -e '^#' -e '^$' "$ROOT/$list" 2>/dev/null || true)"
   total="$(sed -nE 's/^\| \*\*Total\*\* \| \*\*([0-9,]+)\*\* \|$/\1/p' "$ROOT/$page" 2>/dev/null || true)"
   if [ -z "$total" ] || [ "$total" != "${total%%$'\n'*}" ]; then

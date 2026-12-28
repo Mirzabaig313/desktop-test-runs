@@ -233,6 +233,13 @@ pub(crate) fn kept_line_count(ring: &Ring, scene: &Scene) -> u32 {
     wanted_and_kept(ring, scene, GlassForm::Fallback).1[kind_index(Kind::Line)]
 }
 
+/// The bytes of all instances of a frame, whether or not a ring has room for them. The Metal backend
+/// sizes its buffers by it.
+#[cfg(target_vendor = "apple")]
+pub(crate) fn wanted_bytes(scene: &Scene, glass: GlassForm<'_>) -> u64 {
+    arrays_bytes(&wanted_counts(scene, 0, glass))
+}
+
 /// Packs without damage tracking. See [`pack_with`].
 pub(crate) fn pack_instances(
     ring: &Ring,

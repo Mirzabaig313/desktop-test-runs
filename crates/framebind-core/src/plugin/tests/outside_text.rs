@@ -38,7 +38,6 @@ fn code_point(hex: &str) -> u32 {
     u32::from_str_radix(hex, 16).unwrap_or_else(|_| panic!("{hex:?} is not a code point"))
 }
 
-/// Every character there is for which `holds` is true.
 fn characters(holds: impl Fn(&str) -> bool) -> BTreeSet<u32> {
     ('\0'..=char::MAX)
         .filter(|c| holds(c.encode_utf8(&mut [0; 4])))

@@ -106,6 +106,9 @@ mod wayland;
 )]
 mod xkb;
 
+#[cfg(all(fuzzing, target_os = "linux"))]
+#[doc(hidden)]
+pub use dbus::fuzz_entry;
 pub use run::run;
 
 #[cfg(test)]

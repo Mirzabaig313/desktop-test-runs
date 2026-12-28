@@ -19,7 +19,7 @@ pub(super) struct Seams {
     /// How many times a thread was about to wait for time to pass or for a change.
     waits: usize,
     /// The held time at which the last of them looked at the clock.
-    looked_at: Duration,
+    pub(super) looked_at: Duration,
     pub(super) awaits_second: bool,
     pub(super) is_close_waiting: bool,
 }

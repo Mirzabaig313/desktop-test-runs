@@ -9,14 +9,13 @@ use objc2_quartz_core::CALayer;
 
 use super::super::Renderer;
 use super::super::backend::MetalBackend;
-use super::super::device::{Gpu, SharedBuffer};
+use super::super::device::Gpu;
 use super::super::flow::NOT_PERMITTED;
 use super::super::pipelines::Pipelines;
-use super::super::render_core::RenderCore;
+use super::super::render_core::{RenderCore, first_rings};
 use super::super::target::Offscreen;
 use super::{CLEAR, atlas_uploads, draw_image, every_kind_scene, metal_or_skip, surface, with_gpu};
 use crate::backend::{RenderBackend, RenderError};
-use crate::frame::RING_BYTES;
 use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
 
 const BGRA: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm_sRGB;
@@ -33,9 +32,9 @@ fn bgra_renderer(side: u32) -> Result<Renderer, RenderError> {
     let gpu = Gpu::new()?;
     let pipelines = Pipelines::new(&gpu.device, BGRA)?;
     let output = Offscreen::with_format(&gpu.device, surface(side), BGRA)?;
-    let ring = SharedBuffer::new(&gpu.device, RING_BYTES)?;
+    let rings = first_rings(&gpu.device)?;
     Ok(Renderer::assemble(
-        RenderCore::new(gpu, pipelines, ring),
+        RenderCore::new(gpu, pipelines, rings),
         output,
     ))
 }

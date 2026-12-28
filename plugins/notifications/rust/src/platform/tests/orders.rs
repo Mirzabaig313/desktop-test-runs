@@ -72,12 +72,19 @@ impl Model {
         self.things.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn hang(&self) {
+    /// The next trouble of the kind that `of` names. A hang counts from here on: a recovery between the
+    /// two would be missed, and the method would hang for good.
+    fn take_trouble(&self, of: fn(&mut Things) -> &mut Option<Trouble>) -> Option<Trouble> {
         let mut things = self.lock();
-        things.is_stuck = true;
+        let trouble = of(&mut things).take();
+        things.is_stuck |= trouble == Some(Trouble::Hangs);
+        trouble
+    }
+
+    fn hang(&self) {
         let waited = self
             .recovered
-            .wait_timeout_while(things, HANG_GUARD, |things| things.is_stuck);
+            .wait_timeout_while(self.lock(), HANG_GUARD, |things| things.is_stuck);
         drop(waited);
     }
 
@@ -132,6 +139,7 @@ impl Model {
                 return Err(SurfaceError::Failed);
             }
             Some(Trouble::Hangs) => {
+                things.is_stuck = true;
                 drop(things);
                 // Only the call holds the id.
                 drop(late);
@@ -232,6 +240,10 @@ impl TestSystem for Model {
         self.land(|post| post.left_ms == Some(0));
     }
 
+    fn is_hanging(&self) -> Option<bool> {
+        Some(self.lock().is_stuck)
+    }
+
     fn recover(&self) {
         let mut things = self.lock();
         things.post = None;
@@ -278,7 +290,7 @@ impl NoticeSurface for Handle {
     }
 
     fn remove_shown(&self, ids: &[NotificationId]) -> Result<Removal, SurfaceError> {
-        let trouble = self.0.lock().remove_shown.take();
+        let trouble = self.0.take_trouble(|things| &mut things.remove_shown);
         self.0.begin_removal(trouble)?;
         self.0.lock().shown.retain(|(id, _)| !ids.contains(id));
         Ok(match self.0.kind {
@@ -288,7 +300,7 @@ impl NoticeSurface for Handle {
     }
 
     fn remove_scheduled(&self, ids: &[NotificationId]) -> Result<(), SurfaceError> {
-        let trouble = self.0.lock().remove_scheduled.take();
+        let trouble = self.0.take_trouble(|things| &mut things.remove_scheduled);
         self.0.begin_removal(trouble)?;
         let is_kept = |(id, ..): &(NotificationId, String, bool)| !ids.contains(id);
         self.0.lock().scheduled.retain(is_kept);

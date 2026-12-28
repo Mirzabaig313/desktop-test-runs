@@ -4,9 +4,9 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 
 use super::device::Gpu;
+use super::device_error;
 use super::renderer::Renderer;
 use super::swapchain::Swapchain;
-use super::{asks_for_a_stage_d3d_lacks, device_error};
 use crate::backend::{
     Backend, FramePacket, FrameStats, Purge, RenderBackend, RenderError, TextureUpload, Warning,
 };
@@ -16,7 +16,6 @@ use crate::purge::{Kept, PurgeOps, run_purge};
 use crate::renderer_config::RendererConfig;
 use crate::report::FrameReport;
 use crate::scene::Scene;
-use crate::warnings::WARN_STAGE_NEEDS;
 
 /// The device a [`D3dBackend`] draws on. The backend never falls back from one to the other. That
 /// is the host's decision.
@@ -68,7 +67,7 @@ impl D3dBackend {
         if size.w > gpu.max_side() || size.h > gpu.max_side() {
             return Err(device_error(windows::Win32::Foundation::E_INVALIDARG.0));
         }
-        let renderer = Renderer::new(gpu, |gpu| {
+        let renderer = Renderer::new(gpu, config, |gpu| {
             // SAFETY: the window outlives the backend, which owns the swap chain (this function's
             // contract).
             unsafe { Swapchain::new(gpu, hwnd, size) }
@@ -80,9 +79,6 @@ impl D3dBackend {
         backend.renderer.flow.set_size(size);
         let parts = &mut backend.renderer.parts;
         parts.timing.set_on(config.wants_frame_report());
-        if asks_for_a_stage_d3d_lacks(config) {
-            parts.warnings.note(WARN_STAGE_NEEDS);
-        }
         Ok(backend)
     }
 

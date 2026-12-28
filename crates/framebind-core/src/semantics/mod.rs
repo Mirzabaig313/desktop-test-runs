@@ -262,7 +262,7 @@ fn defaults(e: &Element) -> Semantics {
             ..Semantics::default()
         };
     }
-    if e.on_tap.is_some() || e.on_tap_at.is_some() || e.on_press.is_some() {
+    if e.rare.on_tap.is_some() || e.rare.on_tap_at.is_some() || e.rare.on_press.is_some() {
         return Semantics {
             role: Role::Button,
             ..Semantics::default()
@@ -303,7 +303,12 @@ impl Tree {
     /// The bound semantics or the defaults. `None` once `id` is removed.
     pub(crate) fn semantics_of(&self, id: ElementId) -> Option<Semantics> {
         let e = self.elements.get(id)?;
-        Some(e.semantics.clone().unwrap_or_else(|| defaults(e)))
+        Some(
+            e.semantics
+                .as_deref()
+                .cloned()
+                .unwrap_or_else(|| defaults(e)),
+        )
     }
 
     /// When the element's text holds a secret, the texts of the value that is not kept are wiped,
@@ -312,11 +317,17 @@ impl Tree {
         let Some(e) = self.elements.get_mut(id) else {
             return;
         };
-        if e.semantics.as_ref() != Some(&semantics) {
+        if e.semantics.as_deref() != Some(&semantics) {
             // A live region is announced at once.
             let live = |s: &Semantics| s.live != LiveRegion::Off;
-            self.a11y_urgent |= e.semantics.as_ref().is_some_and(live) || live(&semantics);
-            let old = e.semantics.replace(semantics);
+            self.a11y_urgent |= e.semantics.as_deref().is_some_and(live) || live(&semantics);
+            let old = match e.semantics.as_deref_mut() {
+                Some(kept) => Some(std::mem::replace(kept, semantics)),
+                None => {
+                    e.semantics = Some(Box::new(semantics));
+                    None
+                }
+            };
             if let Some(mut old) = old.filter(|_| e.shows_secret_text()) {
                 old.wipe_words();
             }
@@ -332,8 +343,8 @@ impl Tree {
         };
         // By bits, so that a NaN written twice is no change.
         let bits = |(a, b): (f32, f32)| (a.to_bits(), b.to_bits());
-        if e.scroll_position.map(bits) != Some(bits(position)) {
-            e.scroll_position = Some(position);
+        if e.rare.scroll_position.map(bits) != Some(bits(position)) {
+            e.rare.scroll_position = Some(position);
             self.a11y_dirty = true;
         }
     }
@@ -342,7 +353,7 @@ impl Tree {
         let Some(action) = self
             .elements
             .get_mut(id)
-            .and_then(|e| e.a11y_actions.get_mut(index))
+            .and_then(|e| e.rare.made()?.a11y_actions.get_mut(index))
         else {
             return;
         };

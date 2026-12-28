@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+use accesskit::{Action, ActionRequest, NodeId, TreeId, TreeUpdate};
 use framebind_core::{InputKind, Modifiers};
 use framebind_host::driver::DISPATCH_PANIC_EXIT_CODE;
 use framebind_host::host::{HostCore, Log};
@@ -15,12 +16,13 @@ use super::super::methods::{end, query_insert, text};
 use super::super::store::{StoreCalls, TextStore};
 use super::super::{E_FAIL, TextServicesPort, TextWork, TsfFocus};
 use super::{TS_LF_READ, Typist, config, typist};
+use crate::accessibility::{AccessibilityPort, WM_ACCESSIBILITY_ACTION, WM_SETFOCUS};
 use crate::event_loop::TimerSetting;
 use crate::input::keyboard::KeyboardEvents;
 use crate::messages::ScreenPoint;
 use crate::messages::character::WM_CHAR;
 use crate::messages::key::WM_KEYDOWN;
-use crate::messages::window::WindowRect;
+use crate::messages::window::{WM_KILLFOCUS, WindowRect};
 use crate::tsf_map::lock::Notices;
 use crate::tsf_map::lock::{LockAnswer, WholeTextChange};
 use crate::vsync::VsyncNews;
@@ -38,6 +40,8 @@ enum Step {
     /// Whether the store served a field when it was called back meanwhile.
     LeaveField(bool),
     SetFocus(TsfFocus, bool),
+    /// The window's input method: given back (`true`) or taken away.
+    Method(bool),
     EndCompositions,
     Notify(Notices),
     Key(bool),
@@ -63,6 +67,12 @@ pub(super) struct Record {
     refuse_timer: Cell<bool>,
     /// The framework refuses to move the focus.
     refuse_focus: Cell<bool>,
+    /// Windows refuses to give or take the input method.
+    refuse_method: Cell<bool>,
+    /// This message comes from inside the client's next event.
+    message_inside: Cell<Option<u32>>,
+    /// A screen reader's queued action, which focuses the first field.
+    action: Cell<Option<ActionRequest>>,
 }
 
 impl Record {
@@ -117,9 +127,35 @@ impl WindowCalls for Calls {
     fn text_services(&self) -> &dyn TextServicesPort {
         self
     }
+    fn accessibility(&self) -> &dyn AccessibilityPort {
+        self
+    }
+    fn attach_input_method(&self, attach: bool) -> bool {
+        self.0.push(Step::Method(attach));
+        !self.0.refuse_method.get()
+    }
     fn post_close(&self) {
         self.0.push(Step::PostClose);
     }
+}
+
+impl AccessibilityPort for Calls {
+    fn root_object(
+        &self,
+        _wparam: usize,
+        _lparam: isize,
+        _initial: &mut dyn FnMut() -> Option<TreeUpdate>,
+    ) -> Option<isize> {
+        None
+    }
+    fn update(&self, _tree: TreeUpdate) {}
+    fn focus(&self, _focused: bool) {}
+    fn fresh(&self) {}
+    fn take_actions(&self) -> Vec<ActionRequest> {
+        self.0.action.take().into_iter().collect()
+    }
+    fn put_back(&self, _requests: Vec<ActionRequest>) {}
+    fn end(&self) {}
 }
 
 impl TextServicesPort for Calls {
@@ -188,6 +224,9 @@ impl WindowClient for Client {
         if self.record.key_inside.take() {
             let answer = self.record.window().message(WM_KEYDOWN, VK_A, A_LPARAM);
             assert_eq!(answer, None, "to Windows: the client cannot take it");
+        }
+        if let Some(msg) = self.record.message_inside.take() {
+            assert_eq!(self.record.window().message(msg, 0, 0), None);
         }
         if let Some(asked) = self.record.from_inside.take() {
             let answered = self
@@ -259,6 +298,11 @@ impl WindowClient for Client {
         typist.fixture.driver.shell_input.store.leaves_field()
     }
 
+    fn accessibility_action(&mut self, _request: ActionRequest, _now_ns: i64) -> Answer {
+        self.typist.borrow_mut().focus_first();
+        Answer::new(NextWake::Unchanged, WindowAsk::Nothing)
+    }
+
     fn take_text_work(&mut self, moved: bool) -> TextWork {
         self.typist.borrow_mut().fixture.driver.text_work(moved)
     }
@@ -312,6 +356,13 @@ impl Rig {
         self.window.deliver(WindowEvent::Wake);
     }
 
+    /// The window gets the keyboard's focus, or loses it.
+    fn keyboard(&self, comes: bool) {
+        let msg = if comes { WM_SETFOCUS } else { WM_KILLFOCUS };
+        let answer = self.window.message(msg, 0, 0);
+        assert_eq!(answer, None, "Windows' own steps run too");
+    }
+
     /// Sends the key A and its character, and returns both answers.
     fn type_a(&self) -> (Option<isize>, Option<isize>) {
         let key = self.window.message(WM_KEYDOWN, VK_A, A_LPARAM);
@@ -343,6 +394,125 @@ fn a_secret_field_detaches_the_document_manager() {
         "a",
         "typed as on a window with no text services"
     );
+}
+
+const SECRET_FOCUS: Step = Step::SetFocus(TsfFocus::Secret, true);
+const PLAIN_FOCUS: Step = Step::SetFocus(TsfFocus::Field { scope: 0 }, true);
+
+/// A window with the keyboard, whose app has the focus in a secret field.
+fn in_a_secret(revealed: bool) -> Rig {
+    let rig = rig(InputKind::Secret { revealed }, "");
+    rig.keyboard(true);
+    assert_eq!(rig.record.take(), [], "no field yet");
+    rig.focus_first();
+    assert_eq!(rig.record.take(), [Step::Method(false), SECRET_FOCUS]);
+    rig
+}
+
+#[test]
+fn a_secret_field_has_no_input_method() {
+    for revealed in [false, true] {
+        let rig = in_a_secret(revealed);
+        rig.type_a();
+        assert_eq!(rig.calls(), [], "taken once, and no key offered");
+        assert_eq!(rig.first_text(), "a", "typed by the keyboard's layout");
+        rig.focus_second();
+        assert_eq!(rig.record.take(), [Step::Method(true), PLAIN_FOCUS]);
+    }
+}
+
+/// A password tool focuses the field through UI Automation and sends its keys at once.
+#[test]
+fn a_secret_focused_by_a_screen_reader_loses_the_method_before_a_key() {
+    let rig = rig(InputKind::Secret { revealed: false }, "");
+    rig.keyboard(true);
+    rig.record.action.set(Some(ActionRequest {
+        action: Action::Focus,
+        target_tree: TreeId::ROOT,
+        target_node: NodeId(0),
+        data: None,
+    }));
+    let answer = rig.window.message(WM_ACCESSIBILITY_ACTION, 0, 0);
+    assert_eq!(answer, Some(0));
+    assert_eq!(rig.record.take(), [Step::Method(false), SECRET_FOCUS]);
+}
+
+#[test]
+fn a_field_that_turns_secret_loses_the_method() {
+    let rig = rig(InputKind::Text, "");
+    rig.keyboard(true);
+    rig.focus_first();
+    assert_eq!(rig.record.take(), [PLAIN_FOCUS]);
+    let secret = config(InputKind::Secret { revealed: false });
+    rig.typist.borrow_mut().set_first_config(secret);
+    rig.window.deliver(WindowEvent::Wake);
+    assert_eq!(rig.record.take(), [Step::Method(false), SECRET_FOCUS]);
+}
+
+/// As when the focused field is removed.
+#[test]
+fn without_a_field_the_method_is_back() {
+    let rig = in_a_secret(false);
+    rig.typist.borrow_mut().blur();
+    rig.window.deliver(WindowEvent::Wake);
+    let nothing = Step::SetFocus(TsfFocus::Nothing, true);
+    assert_eq!(rig.record.take(), [Step::Method(true), nothing]);
+}
+
+#[test]
+fn the_method_follows_the_keyboards_focus() {
+    let rig = in_a_secret(false);
+    rig.keyboard(false);
+    assert_eq!(rig.record.take(), [Step::Method(true)]);
+    rig.window.deliver(WindowEvent::Wake);
+    assert_eq!(rig.record.take(), [], "not while another window has it");
+    rig.keyboard(true);
+    assert_eq!(rig.record.take(), [Step::Method(false)], "before a key");
+}
+
+#[test]
+fn the_method_is_back_while_the_client_runs() {
+    let rig = in_a_secret(false);
+    rig.record.message_inside.set(Some(WM_KILLFOCUS));
+    rig.window.deliver(WindowEvent::Wake);
+    assert_eq!(rig.record.take(), [Step::Method(true)]);
+    rig.record.message_inside.set(Some(WM_SETFOCUS));
+    rig.window.deliver(WindowEvent::Wake);
+    assert_eq!(rig.record.take(), [Step::Method(false)], "once it returned");
+}
+
+#[test]
+fn a_refused_step_is_tried_again() {
+    let rig = in_a_secret(false);
+    rig.record.refuse_method.set(true);
+    rig.focus_second();
+    assert_eq!(rig.record.take(), [Step::Method(true), PLAIN_FOCUS]);
+    rig.record.refuse_method.set(false);
+    rig.window.deliver(WindowEvent::Wake);
+    assert_eq!(rig.record.take(), [Step::Method(true)]);
+    rig.window.deliver(WindowEvent::Wake);
+    assert_eq!(rig.record.take(), [], "given back once");
+}
+
+#[test]
+fn the_method_goes_without_the_text_services() {
+    let rig = rig(InputKind::Secret { revealed: false }, "");
+    rig.record.refuse_focus.set(true);
+    rig.keyboard(true);
+    rig.focus_first();
+    assert_eq!(rig.record.take(), [Step::Method(false), SECRET_FOCUS]);
+    rig.focus_second();
+    assert_eq!(rig.record.take(), [Step::Method(true), PLAIN_FOCUS]);
+}
+
+#[test]
+fn the_close_gives_the_method_back() {
+    let rig = in_a_secret(false);
+    rig.window.close();
+    let steps = [Step::Method(true), Step::End, Step::Destroy];
+    assert_eq!(rig.record.take(), steps);
+    rig.keyboard(false);
+    assert_eq!(rig.record.take(), [], "nothing left to do");
 }
 
 #[test]

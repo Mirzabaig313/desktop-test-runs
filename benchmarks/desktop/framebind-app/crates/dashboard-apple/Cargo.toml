@@ -1,0 +1,15 @@
+[package]
+name = "dashboard-apple"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The app as the static library the Swift code in `apple/` links, libdashboard_apple.a.
+[lib]
+name = "dashboard_apple"
+crate-type = ["staticlib"]
+
+[dependencies]
+framebind-apple.workspace = true
+dashboard = { path = "../dashboard" }

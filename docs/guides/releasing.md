@@ -120,13 +120,9 @@ The POMs, the crates and the plugin all point to the public repository, and the 
 
 | File | Line today | Line in the release commit |
 | --- | --- | --- |
-| `CHANGELOG.md` | the heading `## Unreleased (before 0.1.0)` | `## 0.1.0 (<date>)`, and below it: "The first public release. The entries below are the history before it; nobody has to migrate." |
-| `docs/status.md`, title | `# Status:` with the last day of work | the date of the release |
-| `docs/status.md`, "Platforms" | "Nothing is released; the first public release, 0.1.0, ships all five platforms" | "0.1.0, the first public release (<date>), ships all five platforms" |
-| the same section, the table | the column "Still open for 0.1.0", and "the release steps" in Android's row | "Open", and "nothing of the list above" or what is open then |
-| `docs/desktop-capabilities.md`, the row "Stable 1.0 or later API" | "no: not released" | "no: 0.1.0" |
+| `CHANGELOG.md` | the heading `## 0.1.0 (not released yet)` | `## 0.1.0 (<date>)` |
 
-`README.md`, `docs/framework.md` and `docs/guides/grapheneos.md` are worth one more look for a sentence that the release makes untrue.
+`README.md`, `docs/planned.md` and `docs/guides/grapheneos.md` are worth one more look for a sentence that the release makes untrue.
 
 > **From this push on, the names are public.** Everybody can read the names of the crates, and a free name on crates.io belongs to whoever publishes it first. The crates follow in step 11, days later when you wait for the review. The tool notices a name that was taken and stops, and it cannot bring it back. Two things make this time shorter: push only when steps 6 to 9 can follow the same day, or publish [a release candidate first](#a-release-candidate-first-optional).
 
@@ -294,7 +290,7 @@ The signing key stays, for the next release.
 
 ## A release candidate first (optional)
 
-Whether 0.1.0 has one is not decided. A release candidate is a real, small release of the crates alone, `0.1.0-rc.1`, a few days before 0.1.0. It does two things:
+A release candidate is a real, small release of the crates alone, `0.1.0-rc.1`, a few days before 0.1.0. It does two things:
 
 - **It holds the names.** Once a crate exists, only its owners can publish it.
 - **It makes the day short.** The crates of 0.1.0 are then new versions of existing crates, 30 at once and then one a minute: a few minutes in place of hours.

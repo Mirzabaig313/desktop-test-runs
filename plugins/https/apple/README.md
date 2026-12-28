@@ -65,7 +65,7 @@ half (`PluginError::Missing`).
   compressed `Content-Length` stay in the response's headers. A header the server sent twice reads
   as both values joined by `, `.
 - **`Authorization`** is on Apple's list of headers the system may change or not send. A `Bearer`
-  value set by an app arrives over HTTP/1.1. Other cases are not verified.
+  value set by an app arrives over HTTP/1.1. Do not count on other cases.
 - **Process-wide state.** A class registered with `NSURLProtocol` and the shared cookie store, URL
   cache and credential store do not reach the half's session. The system's proxy, VPN and DNS
   settings apply.

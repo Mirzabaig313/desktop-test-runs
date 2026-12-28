@@ -464,7 +464,8 @@ pub struct Purge {
     pub keep_last: bool,
     /// Present nothing, whatever the other fields say. A present to a hidden Wayland window can
     /// block forever. The Vulkan backend then runs a waiting atlas clear in its own submission. The
-    /// Metal and Direct3D backends leave it to the next draw.
+    /// Metal backend runs it on the CPU, as in every purge. The Direct3D backend leaves it to the
+    /// next draw.
     pub off_screen: bool,
 }
 

@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::capture_hiding::CaptureHiding;
 use crate::locale::Locale;
 use crate::reactive::extension;
 use crate::system_accent::SystemAccent;
@@ -268,6 +269,7 @@ pub struct HostValues {
     app_version: Option<AppVersion>,
     locale: Option<Locale>,
     system_accent: Option<SystemAccent>,
+    capture_hiding: Option<CaptureHiding>,
 }
 
 impl HostValues {
@@ -279,6 +281,7 @@ impl HostValues {
             app_version: None,
             locale: None,
             system_accent: None,
+            capture_hiding: None,
         }
     }
 
@@ -316,6 +319,14 @@ impl HostValues {
     #[must_use]
     pub fn with_system_accent(mut self, accent: SystemAccent) -> HostValues {
         self.system_accent = SystemAccent::opaque(Some(accent));
+        self
+    }
+
+    /// Sets the start value of [`Env::hide_in_capture`](crate::Env::hide_in_capture), which is
+    /// [`CaptureHiding::Secrets`] otherwise. An app sets it with `AppConfig::hide_in_capture`.
+    #[must_use]
+    pub fn with_capture_hiding(mut self, hiding: CaptureHiding) -> HostValues {
+        self.capture_hiding = Some(hiding);
         self
     }
 
@@ -362,6 +373,11 @@ pub(crate) fn start_locale() -> Option<Locale> {
 /// The start value of [`Env::system_accent`](crate::Env::system_accent).
 pub(crate) fn start_system_accent() -> Option<SystemAccent> {
     read(|values| &values.system_accent)
+}
+
+/// The start value of [`Env::hide_in_capture`](crate::Env::hide_in_capture).
+pub(crate) fn start_capture_hiding() -> CaptureHiding {
+    read(|values| &values.capture_hiding).unwrap_or_default()
 }
 
 /// The app's folders, or `None` when the host gave none.

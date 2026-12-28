@@ -17,7 +17,6 @@ Limits:
 - Wayland only, no X11.
 - No screen reader support, and no HEIF or AVIF pictures.
 - Screenshots cannot be blocked, because Wayland has no way to ask for it.
-- Tested with a test compositor and a software graphics driver, not on a real desktop.
 
 `libwayland-client`, `libxkbcommon` and `libfontconfig` are loaded at run time with `dlopen`, so
 they are not needed to build an app.

@@ -53,6 +53,13 @@ impl<'a> UploadPlan<'a> {
     /// The regions of each copy command. Within a command none overlap, as Vulkan requires
     /// (VUID-vkCmdCopyBufferToImage-pRegions-12483). A command may overlap an earlier one, so it
     /// needs a barrier before it.
+    #[cfg_attr(
+        all(not(test), target_os = "ios"),
+        expect(
+            dead_code,
+            reason = "Metal writes the regions one by one, and iOS builds no other backend"
+        )
+    )]
     pub fn copies(&self) -> impl Iterator<Item = &[CopyRegion<'a>]> {
         let starts = std::iter::once(0).chain(self.copy_cuts.iter().copied());
         let ends = self.copy_cuts.iter().copied().chain([self.regions.len()]);

@@ -5,9 +5,9 @@
 //! timer.
 //!
 //! A lost frame leaves the previous one on screen. If the lost frame was to hide a secret (after a
-//! lock, or when a capture began), an empty page is handed over in its place
-//! ([`HostCore::blank_for_lost_frame`]). Touches still reach the page of the last completed frame
-//! until then.
+//! lock, when a capture began, or when the app chose to hide more in one), an empty page is handed
+//! over in its place ([`HostCore::blank_for_lost_frame`]). Touches still reach the page of the last
+//! completed frame until then.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -58,8 +58,11 @@ impl HostCore {
             (Err(_), false) => Retry::Due(now_ns),
             (Err(_), true) => Retry::Tried,
         };
-        if drawn.is_err() && self.submitted_frames() == handed_over {
-            self.blank_for_lost_frame();
+        if drawn.is_err() {
+            self.note_capture_choice();
+            if self.submitted_frames() == handed_over {
+                self.blank_for_lost_frame();
+            }
         }
         drawn
     }
@@ -69,8 +72,7 @@ impl HostCore {
     fn blank_for_lost_frame(&mut self) {
         // Kept for the purge that follows this page.
         self.lock_purge_owed |= self.app.take_purge_request();
-        let captured = self.capture.is_unmasked(self.submitted_frames());
-        if !(self.lock_purge_owed || captured) {
+        if !(self.lock_purge_owed || self.may_show_unmasked()) {
             return;
         }
         let clear = self.page_clear.unwrap_or(Rgba(0, 0, 0, 255));

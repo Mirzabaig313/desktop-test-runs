@@ -6,6 +6,7 @@ mod a11y_target;
 mod adjust;
 mod after_paint;
 mod autofill;
+mod capture;
 mod claimed_keys;
 mod clipboard;
 mod debug;
@@ -72,6 +73,7 @@ use crate::unwind::{drop_panic_payload, keep_first_panic};
 use crate::view::BuildCx;
 use crate::view::{Env, View};
 use crate::warnings::{Warning, Warnings, warnings};
+use capture::Capture;
 use env_and_root::build_env_and_root;
 use handlers::{
     activate_slot, back_slot, context_key_slot, double_tap_slot, down_slot, ime_action_slot,
@@ -150,6 +152,9 @@ pub struct FrameOutput {
     /// continues. After 8 such frames in a row the layout rests as last painted until something
     /// else changes it.
     pub effects_capped: bool,
+    /// Whether the secrets were left out of [`FrameOutput::scene`] for a capture of the screen
+    /// ([`Env::secrets_hidden`]). The app may have chosen anew since the paint.
+    pub hides_secrets: bool,
 }
 
 /// A UI: the element tree built once from a root view, and all that is needed to lay it out, paint
@@ -235,6 +240,7 @@ pub struct App {
     /// See [`App::set_first_draws_bounded`].
     first_draws_bounded: bool,
     autofill_lists: autofill::Lists,
+    capture: Capture,
 }
 
 /// A waiting [`reveal_focus_again`] request.
@@ -393,7 +399,7 @@ impl App {
         // Decoded pictures wake the host through the inbox.
         let images =
             crate::image::cache::ImageCache::new(std::sync::Arc::downgrade(&ui_inbox.shared));
-        let app = App {
+        let mut app = App {
             clock,
             outbox,
             flings,
@@ -444,8 +450,12 @@ impl App {
             active: true,
             first_draws_bounded: false,
             autofill_lists: autofill::Lists::default(),
+            capture: Capture::default(),
         };
         app.flush();
+        // After the view's build, which may have read the user's setting.
+        let start = app.rt.enter(crate::host_values::start_capture_hiding);
+        app.capture = Capture::new(start, app.chosen_hiding());
         app
     }
 
@@ -673,7 +683,11 @@ impl App {
             let pressed = participants(&tree, &path).press.or(path.first().copied());
             let targets = path
                 .into_iter()
-                .filter(|&id| tree.elements.get(id).is_some_and(|el| el.on_down.is_some()))
+                .filter(|&id| {
+                    tree.elements
+                        .get(id)
+                        .is_some_and(|el| el.rare.on_down.is_some())
+                })
                 .collect();
             (targets, pressed)
         };
@@ -835,8 +849,8 @@ impl App {
     fn call_both<A, B>(
         &self,
         e: ElementId,
-        first: fn(&mut Element) -> &mut Option<A>,
-        second: fn(&mut Element) -> &mut Option<B>,
+        first: fn(&mut Element) -> Option<&mut Option<A>>,
+        second: fn(&mut Element) -> Option<&mut Option<B>>,
         run_first: impl FnOnce(&mut A),
         run_second: impl FnOnce(&mut B),
     ) {
@@ -850,10 +864,10 @@ impl App {
     fn call<H>(
         &self,
         e: ElementId,
-        slot: fn(&mut Element) -> &mut Option<H>,
+        slot: fn(&mut Element) -> Option<&mut Option<H>>,
         run: impl FnOnce(&mut H),
     ) {
-        self.call_at(e, &|el| Some(slot(el)), run);
+        self.call_at(e, &slot, run);
     }
 
     /// [`App::call`] for a slot `e` may not have. Returns whether a handler ran.
@@ -926,7 +940,7 @@ impl App {
             let mut tree = self.tree.borrow_mut();
             tree.back_target()
                 .and_then(|t| tree.elements.get(t))
-                .and_then(|el| el.back_enabled)
+                .and_then(|el| el.rare.back_enabled)
         };
         enabled.is_some_and(|s| self.rt.enter(|| s.try_get_untracked() == Some(true)))
     }
@@ -951,6 +965,7 @@ impl App {
             || self.gesture_active()
             || self.clock.wants_frame()
             || self.wipe_waits()
+            || self.capture_choice_waits()
             || self.images.wants_frame()
             || self.text.owes_glyphs()
     }
@@ -974,7 +989,7 @@ impl App {
             let Some(el) = cur.and_then(|id| tree.elements.get(id)) else {
                 break;
             };
-            if el.on_reveal.is_some() {
+            if el.rare.on_reveal.is_some() {
                 return true;
             }
             cur = el.parent;
@@ -1090,12 +1105,14 @@ impl App {
             });
         }
         tree.paint_dirty = false;
+        let hides_secrets = tree.hide_secrets;
         let wiped = std::mem::take(&mut self.wiped_since_paint);
         drop(tree);
         self.placements.clear();
         std::mem::swap(&mut self.hits, &mut self.spare_hits);
         self.placements
             .extend(self.hits.iter().map(|h| (h.id, h.placement())));
+        self.capture.painted();
         self.after_paint(wiped);
         self.last_drawn = scene.instance_counts();
         self.walk.handed_over();
@@ -1104,6 +1121,7 @@ impl App {
             clear,
             wants_next: self.wants_frame(),
             effects_capped: self.capped.replace(false),
+            hides_secrets,
         })
     }
 
@@ -1324,7 +1342,13 @@ impl App {
                 let index = usize::try_from(n).unwrap_or(usize::MAX);
                 self.call_at(
                     e,
-                    &|el| el.a11y_actions.get_mut(index).map(|a| &mut a.run),
+                    &|el| {
+                        el.rare
+                            .made()?
+                            .a11y_actions
+                            .get_mut(index)
+                            .map(|a| &mut a.run)
+                    },
                     |h| h(),
                 )
             }
@@ -1373,7 +1397,7 @@ impl App {
         if !self.activation_open(e) {
             return false;
         }
-        if self.call_at(e, &|el| Some(activate_slot(el)), |h| h()) {
+        if self.call_at(e, &activate_slot, |h| h()) {
             return true;
         }
         let (input, tap) = {
@@ -1382,8 +1406,8 @@ impl App {
                 return false;
             };
             (
-                el.text_input.is_some(),
-                el.on_tap.is_some() || el.on_tap_at.is_some(),
+                el.rare.text_input.is_some(),
+                el.rare.on_tap.is_some() || el.rare.on_tap_at.is_some(),
             )
         };
         // A click has no position for the caret, so it only focuses.
@@ -1449,7 +1473,7 @@ impl App {
         let mut steps = 0;
         loop {
             let el = cur.and_then(|id| tree.elements.get(id))?;
-            if el.on_scroll_page.is_some()
+            if el.rare.on_scroll_page.is_some()
                 && axis.is_none_or(|a| a == accessibility::scroll_axis(el))
             {
                 return cur.filter(|_| !accessibility::disabled(el));
@@ -1662,7 +1686,7 @@ impl App {
             let tree = self.tree.borrow();
             tree.elements
                 .get(field)
-                .and_then(|e| e.reveal_below.clone())
+                .and_then(|e| e.rare.reveal_below.clone())
         };
         let Some(below) = below else {
             return 0.0;
@@ -2133,10 +2157,10 @@ impl App {
         if command == KeyCommand::Action && e.repeat {
             let has_action = self
                 .tree
-                .borrow_mut()
+                .borrow()
                 .elements
-                .get_mut(id)
-                .is_some_and(|el| ime_action_slot(el).is_some());
+                .get(id)
+                .is_some_and(|el| el.rare.on_ime_action.is_some());
             return if has_action {
                 Routed::Edited
             } else {
@@ -2389,10 +2413,10 @@ impl App {
     /// A click on `e`, which has no painted box yet: its `on_activate`, else its `on_tap`. A
     /// handler that needs a position gets no click. The caller has checked the enabled value.
     fn new_click(&self, e: ElementId) -> bool {
-        if self.call_at(e, &|el| Some(activate_slot(el)), |h| h()) {
+        if self.call_at(e, &activate_slot, |h| h()) {
             return true;
         }
-        self.call_at(e, &|el| Some(tap_slot(el)), |h| h())
+        self.call_at(e, &tap_slot, |h| h())
     }
 
     /// Calls the nearest [`on_context_key`](BuildCx::on_context_key) handler from the focus up. A
@@ -2411,7 +2435,7 @@ impl App {
                 let Some(el) = cur.and_then(|id| tree.elements.get(id)) else {
                     break;
                 };
-                if el.on_context_key.is_some() {
+                if el.rare.on_context_key.is_some() {
                     found = cur.filter(|_| !accessibility::disabled(el));
                     break;
                 }
@@ -2426,7 +2450,7 @@ impl App {
             return Routed::Moved;
         }
         let ran = catch_unwind(AssertUnwindSafe(|| {
-            self.call_at(target, &|el| Some(context_key_slot(el)), |h| h())
+            self.call_at(target, &context_key_slot, |h| h())
         }));
         Routed::moved(self.flush_then_finish(ran))
     }
@@ -2654,7 +2678,7 @@ impl App {
     fn input_of(&self, id: ElementId) -> Option<TextInputSlot> {
         let input = {
             let tree = self.tree.borrow();
-            tree.elements.get(id)?.text_input.clone()?
+            tree.elements.get(id)?.rare.text_input.clone()?
         };
         let buffer = input.buffer;
         self.rt.enter(|| buffer.is_alive()).then_some(input)
@@ -2923,7 +2947,7 @@ fn reveal_request(
             (parent_frame.w, parent_frame.h),
             &parent.transform,
         );
-        if parent.on_reveal.is_some() {
+        if parent.rare.on_reveal.is_some() {
             break (parent_id, parent);
         }
         cur = parent_id;
@@ -2946,7 +2970,7 @@ fn reveal_request(
         let f = tree.layout.frame(el.node);
         [0.0, 0.0, f.w, f.h]
     });
-    let horizontal = target.on_pan.is_some() && target.pan_axis == Axis::Horizontal;
+    let horizontal = target.rare.on_pan.is_some() && target.rare.pan_axis == Axis::Horizontal;
     let tf = tree.layout.frame(target.node);
     // The extent along the axis as drawn, with every scale on the way.
     let (start, len, offset, length, below) = if horizontal {

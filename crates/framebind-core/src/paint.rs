@@ -504,11 +504,11 @@ impl Painting<'_> {
             .text
             .as_mut()
             .and_then(|t| self.paint_text(t, element.style.padding, &at, scroller));
-        if let Some(icon) = element.icon
+        if let Some(icon) = &element.icon
             && w > 0.0
             && h > 0.0
         {
-            self.paint_icon(&icon, element.style.padding, &at);
+            self.paint_icon(icon, element.style.padding, &at);
         }
         if let Some(image) = element.image.as_deref_mut()
             && w > 0.0
@@ -620,7 +620,7 @@ impl Painting<'_> {
         let secret = element.secret_box
             || (at.secret && draws(element))
             || element.text.as_ref().is_some_and(TextContent::holds_secret)
-            || element.canvas.as_ref().is_some_and(Canvas::shows_secret);
+            || element.canvas.as_deref().is_some_and(Canvas::shows_secret);
         if !secret {
             return;
         }

@@ -41,20 +41,22 @@ pub(crate) fn participants(tree: &Tree, path: &[ElementId]) -> Participants {
             continue;
         };
         if p.press.is_none()
-            && (e.on_tap.is_some()
-                || e.on_tap_at.is_some()
-                || e.on_double_tap_at.is_some()
-                || e.on_press.is_some())
+            && (e.rare.on_tap.is_some()
+                || e.rare.on_tap_at.is_some()
+                || e.rare.on_double_tap_at.is_some()
+                || e.rare.on_press.is_some())
         {
             p.press = Some(id);
-            p.double_tap = e.on_double_tap_at.is_some();
+            p.double_tap = e.rare.on_double_tap_at.is_some();
         }
-        if p.long_press.is_none() && (e.on_long_press.is_some() || e.on_long_press_at.is_some()) {
+        if p.long_press.is_none()
+            && (e.rare.on_long_press.is_some() || e.rare.on_long_press_at.is_some())
+        {
             p.long_press = Some(id);
-            p.long_press_drag = e.on_long_press_drag.is_some();
+            p.long_press_drag = e.rare.on_long_press_drag.is_some();
         }
-        if e.on_pan.is_some() {
-            p.pans.push((id, e.pan_axis));
+        if e.rare.on_pan.is_some() {
+            p.pans.push((id, e.rare.pan_axis));
         }
         p.scrollable |= e.scrollable;
     }

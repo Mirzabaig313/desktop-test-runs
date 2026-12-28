@@ -3,7 +3,7 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLHazardTrackingMode, MTLPixelFormat, MTLResource, MTLTexture};
+use objc2_metal::{MTLHazardTrackingMode, MTLPixelFormat, MTLResource, MTLStorageMode, MTLTexture};
 use objc2_quartz_core::CAMetalLayer;
 
 use super::super::atlas::sampled_texture;
@@ -39,7 +39,12 @@ type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 #[test]
 fn metal_tracks_a_sampled_textures_hazards() {
     with_gpu(|gpu| {
-        let texture = sampled_texture(&gpu.device, MTLPixelFormat::RGBA8Unorm, [4, 4]);
+        let texture = sampled_texture(
+            &gpu.device,
+            MTLPixelFormat::RGBA8Unorm,
+            [4, 4],
+            MTLStorageMode::Private,
+        );
         let mode = texture.expect("a texture").hazardTrackingMode();
         assert_ne!(mode, MTLHazardTrackingMode::Untracked);
     });

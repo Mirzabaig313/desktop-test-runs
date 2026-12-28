@@ -765,7 +765,7 @@ fn scroll_within_a_section_costs_a_plain_frame() {
 const LAYOUT_OPS: u64 = 16;
 
 /// What a new section adds: one copy goes, and the next is built and laid out.
-const CROSSING_OPS: u64 = 115;
+const CROSSING_OPS: u64 = 121;
 
 #[test]
 fn crossing_a_section_costs_its_pinned_count() {

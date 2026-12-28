@@ -49,10 +49,6 @@
 //!
 //! # On Windows
 //!
-//! The crate's tests pass on Windows Server 2022 and 2025 and on Windows 11 on Arm, and a person has
-//! seen a notification on a Windows 10 PC. **Nobody has looked at** the locked screen, a real click
-//! or a Windows 11 on x64.
-//!
 //! - **An app with no app id, or one over 128 characters,** gets `Unavailable` from every post. The
 //!   app id is the process's explicit AppUserModelID, which Framebind's Windows host sets.
 //! - **`schedule`** follows the clock of the machine. One that comes due while the machine is off
@@ -72,6 +68,9 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzz_entry;
 mod half;
 #[cfg(target_os = "linux")]
 mod portal;
@@ -86,7 +85,11 @@ mod registration;
               the shell"
 )]
 mod toast;
-#[cfg(any(test, target_os = "windows"))]
+#[cfg(any(test, fuzzing, target_os = "windows"))]
+#[cfg_attr(
+    all(fuzzing, not(target_os = "windows")),
+    allow(dead_code, reason = "a fuzz target reads the launch text alone")
+)]
 mod toast_rules;
 #[cfg(any(test, target_os = "windows"))]
 mod toast_surface;

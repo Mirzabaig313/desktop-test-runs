@@ -612,7 +612,7 @@ impl BuildCx<'_> {
         let mut made = None;
         self.rebind(
             e,
-            |element| &mut element.editable_binding,
+            |element| &mut element.rare.editable_binding,
             || made = Some(build()),
         );
         match made {

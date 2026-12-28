@@ -7,12 +7,13 @@ use std::rc::Rc;
 use framebind_core::Modifiers;
 
 use super::keys::{
-    ALT_L, BACKSPACE, CONTROL_L, DEAD_ACUTE, DEAD_CIRCUMFLEX, DELETE, F1, INSERT, ISO_LEFT_TAB,
-    ISO_LEVEL3_SHIFT, KP_0, KP_INSERT, MULTI_KEY, RETURN, RIGHT, SHIFT_L, TAB,
+    ALT_L, BACKSPACE, CONTROL_L, DEAD_ACUTE, DEAD_CIRCUMFLEX, DELETE, ESCAPE, F1, INSERT,
+    ISO_LEFT_TAB, ISO_LEVEL3_SHIFT, KP_0, KP_INSERT, MULTI_KEY, RETURN, RIGHT, SHIFT_L, TAB,
 };
 use super::{ComposeKeys, Fed, KeyLayout, ModifierMasks, PressedKey};
 
 /// Evdev codes of the fake layout's keys.
+pub(crate) const CODE_ESCAPE: u32 = 1;
 pub(crate) const CODE_1: u32 = 2;
 pub(crate) const CODE_BACKSPACE: u32 = 14;
 pub(crate) const CODE_TAB: u32 = 15;
@@ -68,6 +69,7 @@ fn entry(code: u32, held: u32) -> Option<(u32, Option<char>, Option<char>)> {
     match code {
         CODE_1 if shift => Some((u32::from('!'), Some('!'), Some('1'))),
         CODE_1 => letter('1'),
+        CODE_ESCAPE => Some((ESCAPE, Some('\u{1b}'), Some('\u{1b}'))),
         // libxkbcommon gives these keys their control characters.
         CODE_BACKSPACE => Some((BACKSPACE, Some('\u{8}'), Some('\u{8}'))),
         CODE_ENTER => Some((RETURN, Some('\r'), Some('\r'))),

@@ -7,7 +7,7 @@ Thank you for looking at the code. This page is the short way in. [`AGENTS.md`](
 - **A bug:** open an issue with the platform, the version and the smallest code that shows it. A pull request with a failing test is even better.
 - **A security problem:** do not open an issue. See [`SECURITY.md`](SECURITY.md).
 - **How we treat each other:** [the code of conduct](CODE_OF_CONDUCT.md). Report a problem with it to conduct@framebind.dev.
-- **A new feature, a new public name or a new dependency:** open an issue first and wait for an answer. [`docs/roadmap.md`](docs/roadmap.md) says what is planned, and [`docs/decisions.md`](docs/decisions.md) says what was decided and why.
+- **A new feature, a new public name or a new dependency:** open an issue first and wait for an answer. [`docs/planned.md`](docs/planned.md) says what is planned.
 - **A widget or a plugin of your own** does not have to be in this repository. A crate on the public API works the same way: [When something is missing](docs/guides/extending.md).
 
 ## Set up

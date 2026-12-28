@@ -520,12 +520,24 @@ impl GlyphAtlas {
         self.generation
     }
 
-    /// Discards queued uploads and queues the whole atlas again. Call it whenever the GPU texture
+    /// Discards queued uploads and queues every glyph again. Call it whenever the GPU texture
     /// is recreated, and while no surface exists.
     pub(crate) fn reupload_all(&mut self) {
         self.drop_uploads();
         self.uploads.push(AtlasUpload::Resize(self.size));
-        self.push_full_region(self.pixels.clone());
+        // The new texture is zero, so the rows below the lowest shelf need no copy.
+        let rows = match self.packer.next_y {
+            0 => return,
+            end => (end + 1).min(self.size),
+        };
+        let used = rows as usize * self.size as usize * self.bpp as usize;
+        self.push_region(AtlasUpload::Region {
+            x: 0,
+            y: 0,
+            w: self.size,
+            h: rows,
+            data: self.pixels[..used].to_vec(),
+        });
     }
 
     /// The current side in pixels. It doubles as glyphs need room, up to [`GlyphAtlas::max_size`].

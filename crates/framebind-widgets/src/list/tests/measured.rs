@@ -666,10 +666,10 @@ fn row_entry_ops(m: &mut MeasuredList) -> u64 {
 }
 
 /// In a fixed list. The reactive arena is warmed, so a node leaked per row would not show here.
-const FIXED_ENTRY_OPS: u64 = 95;
-/// What measuring the row adds. Two values, and the cause of the difference is not known: 44 on an
-/// Apple silicon Mac and 46 on x86_64 Linux.
-const MEASURING_OPS: u64 = if cfg!(target_arch = "x86_64") { 46 } else { 44 };
+const FIXED_ENTRY_OPS: u64 = 97;
+/// What measuring the row adds. Two values, and the cause of the difference is not known: 45 on an
+/// Apple silicon Mac and 47 on x86_64 Linux.
+const MEASURING_OPS: u64 = if cfg!(target_arch = "x86_64") { 47 } else { 45 };
 
 /// [`measured_with`] with a warmed arena, so the counts do not depend on how many nodes the app
 /// makes at start-up.
@@ -710,7 +710,7 @@ fn step_ops(estimate: f32, keys: Keys, step: f32) -> (u64, usize) {
 
 /// What measuring adds for each row that comes in: its frame signal, its effect and the write of
 /// its height.
-const MEASURING_ROW_OPS: u64 = 23;
+const MEASURING_ROW_OPS: u64 = 24;
 /// What measuring adds once per frame: the range, the content's height and the second layout.
 const MEASURING_FRAME_OPS: u64 = 26;
 

@@ -3,7 +3,8 @@
 //!
 //! The window's focus is associated with one of two document managers. The first has a context over
 //! the store. The second has a context without a text store, so TSF has something to focus that no
-//! text service can read or write through.
+//! text service can read or write through. That context is also marked as closed to the keyboard,
+//! which turns the input methods off while it has the focus.
 //!
 //! `AssociateFocus` takes no reference to its document manager, and TSF keeps the store until its
 //! context is popped. [`TextServices`] therefore owns both managers and a reference to the store,
@@ -21,9 +22,12 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Input::Ime::{HIMC, IACE_DEFAULT, ImmAssociateContextEx};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::TextServices::{
-    CLSID_TF_ThreadMgr, ITfContext, ITfContextOwnerCompositionServices, ITfDocumentMgr,
+    CLSID_TF_ThreadMgr, GUID_COMPARTMENT_EMPTYCONTEXT, GUID_COMPARTMENT_KEYBOARD_DISABLED,
+    ITfCompartmentMgr, ITfContext, ITfContextOwnerCompositionServices, ITfDocumentMgr,
     ITfKeystrokeMgr, ITfThreadMgr, TF_POPF_ALL,
 };
 use windows::core::{BOOL, HRESULT, IUnknown, Interface, s, w};
@@ -34,7 +38,7 @@ use crate::tsf_map::lock::Notices;
 
 pub(crate) mod object;
 
-/// TSF did not start, so the window has no input method and gets typed characters only.
+/// TSF did not start, so the window gets typed characters only, from an older input method too.
 const NO_TEXT_SERVICES_LINE: &str = "limit=text_services";
 
 /// `inputscope.h`. The Win32 metadata does not have it.
@@ -315,11 +319,44 @@ fn push_empty_context(manager: &ITfDocumentMgr, client: u32) -> Option<()> {
     #[cfg(test)]
     note_call("create_empty_context", answer(&made));
     let context = made.ok().and(context)?;
+    // A refusal is no reason to go without text services: the context has no text either way.
+    let closed = close_to_keyboard(&context, client);
+    #[cfg(test)]
+    note_call("close_to_keyboard", answer(&closed));
+    #[cfg(not(test))]
+    let _ = closed;
     // SAFETY: the context was just made by this document manager.
     let pushed = unsafe { manager.Push(Some(&context)) };
     #[cfg(test)]
     note_call("push_empty_context", answer(&pushed));
     pushed.ok()
+}
+
+/// Turns the input methods off while `context` has the focus. The marks belong to this context
+/// alone, so the person's input method, its mode and the keyboard layout stay as they are.
+fn close_to_keyboard(context: &ITfContext, client: u32) -> windows::core::Result<()> {
+    let marks: ITfCompartmentMgr = context.cast()?;
+    let on = VARIANT::from(1_i32);
+    for mark in [
+        GUID_COMPARTMENT_KEYBOARD_DISABLED,
+        GUID_COMPARTMENT_EMPTYCONTEXT,
+    ] {
+        // SAFETY: the context is this thread's. The id and the value outlive the calls, and the
+        // client id is from this thread's `Activate`.
+        unsafe { marks.GetCompartment(&mark)?.SetValue(client, &on)? };
+    }
+    Ok(())
+}
+
+/// Takes the window's input context away, and with it an input method that works through IMM32, or
+/// gives the default one back. False when Windows refuses.
+///
+/// The default context is the thread's. It keeps the method and its mode meanwhile.
+pub(crate) fn attach_input_method(hwnd: HWND, attach: bool) -> bool {
+    let flags = if attach { IACE_DEFAULT } else { 0 };
+    // SAFETY: the window belongs to this thread. A null context is allowed: it means none, and is
+    // not read with `IACE_DEFAULT`.
+    unsafe { ImmAssociateContextEx(hwnd, HIMC::default(), flags) }.as_bool()
 }
 
 /// Looks the function up in `msctf.dll`, once per process.

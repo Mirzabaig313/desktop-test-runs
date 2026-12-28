@@ -210,7 +210,7 @@ fn a_within_class_resize_costs_the_recipes_memo() {
 }
 
 /// A change from compact to medium with `two_buttons`: the column's disposal and the row's build.
-const CLASS_CHANGE_OPS: u64 = 341;
+const CLASS_CHANGE_OPS: u64 = 353;
 
 #[test]
 fn a_class_change_costs_at_most_the_recipe() {

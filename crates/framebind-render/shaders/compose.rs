@@ -5,6 +5,15 @@
 /// so no other shader includes it. The picture shaders get it through [`picture_source`].
 pub const WITH_ROUNDED_RECT: [&str; 4] = ["quad", "quad_position", "quad_clamped", "glass"];
 
+/// The shaders that need `clamp.wgsl` after `common.wgsl`. Only these, since naga writes unused
+/// functions into the output. The depth variants of a clamped base get it through their base.
+pub const WITH_CLAMP: [&str; 4] = [
+    "shadow_clamped",
+    "quad_clamped",
+    "glyph_clamped",
+    "color_glyph_clamped",
+];
+
 /// The depth-writing variants, each `(name, base shader)`. A variant wraps the base's vertex stage
 /// and writes the depth of the instance's paint-order number. The fragment stage is the base's.
 pub const DEPTH_VARIANTS: [(&str, &str); 7] = [

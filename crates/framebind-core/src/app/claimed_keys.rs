@@ -54,7 +54,7 @@ impl App {
         for _ in 0..=tree.elements.len() {
             let here = cur?;
             let el = tree.elements.get(here)?;
-            if el.on_key.is_some()
+            if el.rare.on_key.is_some()
                 && !accessibility::disabled(el)
                 && accessibility::shown_or_new(&tree, &self.hits, here)
             {
@@ -72,7 +72,7 @@ impl App {
             return false;
         }
         let mut taken = false;
-        self.call_at(claimant, &|el| Some(key_slot(el)), |h| taken = h(e));
+        self.call_at(claimant, &key_slot, |h| taken = h(e));
         taken
     }
 
@@ -84,11 +84,9 @@ impl App {
         };
         let ran = catch_unwind(AssertUnwindSafe(|| {
             let mut taken = false;
-            self.call_at(
-                container,
-                &|el| Some(&mut el.rare_keys.as_mut()?.arrow),
-                |h| taken = h((key, child)),
-            );
+            self.call_at(container, &|el| Some(&mut el.rare.made()?.on_arrow), |h| {
+                taken = h((key, child))
+            });
             taken
         }));
         self.flush_then_finish(ran)
@@ -107,8 +105,7 @@ impl App {
                 return None;
             }
             let parent = element.parent?;
-            let keys = tree.elements.get(parent)?.rare_keys.as_ref();
-            if keys.is_some_and(|keys| keys.arrow.is_some()) {
+            if tree.elements.get(parent)?.rare.on_arrow.is_some() {
                 return accessibility::shown_or_new(&tree, &self.hits, parent)
                     .then_some((parent, child));
             }

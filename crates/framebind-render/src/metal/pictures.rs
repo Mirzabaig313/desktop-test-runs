@@ -7,10 +7,13 @@
 //! A picture can be secret: nothing here prints a texel, a size or a slot.
 
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLPixelFormat, MTLTexture};
+use objc2_metal::{
+    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLOrigin,
+    MTLPixelFormat, MTLSize, MTLStorageMode, MTLTexture,
+};
 
 use super::METAL_ALLOCATION_FAILED;
-use super::atlas::{copy_region, sampled_texture};
+use super::atlas::sampled_texture;
 use super::device::Device;
 use super::owed::Texture;
 use super::released::Released;
@@ -115,7 +118,8 @@ impl Pictures {
         if self.refuse_creates {
             return None;
         }
-        sampled_texture(device, PICTURE_FORMAT, [region.w, region.h]).ok()
+        let size = [region.w, region.h];
+        sampled_texture(device, PICTURE_FORMAT, size, MTLStorageMode::Private).ok()
     }
 
     /// A slot has at most one create in a frame, so no two copies share a texture.
@@ -136,7 +140,7 @@ impl Pictures {
         for (slot, region) in slots.zip(&copies.regions) {
             // A create that Metal refused left its slot empty.
             if let Some(texture) = self.texture(slot) {
-                copy_region(&blit, staging, PICTURE_TEXEL_BYTES, region, texture);
+                copy_region(&blit, staging, region, texture);
             }
         }
         blit.endEncoding();
@@ -173,5 +177,39 @@ impl Pictures {
 
     pub(super) fn textures(&self) -> impl Iterator<Item = &Texture> {
         self.textures.iter().flatten()
+    }
+}
+
+/// Copies `region` from `staging` to `texture`.
+fn copy_region(
+    blit: &ProtocolObject<dyn MTLBlitCommandEncoder>,
+    staging: &ProtocolObject<dyn MTLBuffer>,
+    region: &CopyRegion<'_>,
+    texture: &ProtocolObject<dyn MTLTexture>,
+) {
+    let row_bytes = region.w as usize * PICTURE_TEXEL_BYTES;
+    // SAFETY: `Staging::stage_into` wrote the region's `row_bytes * h` bytes at `region.offset`, so
+    // no byte past the buffer is read. The texture has its region's size. The offset is a multiple
+    // of 4, the texel size. The command buffer retains both objects.
+    unsafe {
+        blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+            staging,
+            region.offset as usize,
+            row_bytes,
+            row_bytes * region.h as usize,
+            MTLSize {
+                width: region.w as usize,
+                height: region.h as usize,
+                depth: 1,
+            },
+            texture,
+            0,
+            0,
+            MTLOrigin {
+                x: region.x as usize,
+                y: region.y as usize,
+                z: 0,
+            },
+        );
     }
 }

@@ -181,8 +181,8 @@ impl App {
     fn follows_scroll(&self, e: ElementId, axis: Axis) -> bool {
         let tree = self.tree.borrow();
         tree.elements.get(e).is_some_and(|el| {
-            el.on_scroll_input.is_some()
-                && (el.scroll_input_axis == Axis::Both || el.scroll_input_axis == axis)
+            el.rare.on_scroll_input.is_some()
+                && (el.rare.scroll_input_axis == Axis::Both || el.rare.scroll_input_axis == axis)
         })
     }
 }

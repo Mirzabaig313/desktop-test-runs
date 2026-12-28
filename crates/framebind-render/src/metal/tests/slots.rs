@@ -4,6 +4,7 @@
 use objc2::rc::autoreleasepool;
 use objc2_metal::MTLCommandQueue;
 
+use super::super::render_core::RenderCore;
 use super::super::{NO_UNREAD_FRAME, Renderer, Slot};
 use super::{CLEAR, draw_image, metal_or_skip, surface, with_short_waits};
 use crate::backend::RenderError;
@@ -12,10 +13,15 @@ use crate::scene::Scene;
 
 /// Gives `slot` a command buffer that is never committed, so a wait on it times out.
 pub(crate) fn stall_slot(renderer: &mut Renderer, slot: usize) {
+    stall_core_slot(&mut renderer.core, slot);
+}
+
+/// [`stall_slot`] for a renderer over a layer.
+pub(super) fn stall_core_slot(core: &mut RenderCore, slot: usize) {
     let command_buffer =
-        autoreleasepool(|_| renderer.core.gpu.queue.commandBuffer()).expect("a command buffer");
-    renderer.core.slots[slot] = Slot {
-        value: renderer.core.next_value + 1_000_000,
+        autoreleasepool(|_| core.gpu.queue.commandBuffer()).expect("a command buffer");
+    core.slots[slot] = Slot {
+        value: core.next_value + 1_000_000,
         buffer: Some(command_buffer),
         glass: None,
     };

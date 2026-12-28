@@ -148,6 +148,6 @@ fn nearest_with_handler(tree: &Tree, path: &[ElementId]) -> Option<ElementId> {
     path.iter().copied().find(|&e| {
         tree.elements
             .get(e)
-            .is_some_and(|el| el.on_hover_change.is_some())
+            .is_some_and(|el| el.rare.on_hover_change.is_some())
     })
 }

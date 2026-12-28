@@ -11,7 +11,7 @@ impl App {
     /// ([`InputKind::holds_secret`](crate::InputKind::holds_secret)), masked or revealed, an
     /// element marked with [`BuildCx::mark_secret`](crate::BuildCx::mark_secret), or text in a
     /// [`TextStyle::sensitive`](crate::TextStyle) style. A masked field counts, since its dots show
-    /// the length. A secret hidden for a capture ([`App::set_secrets_hidden`]) does not.
+    /// the length. A secret hidden for a capture ([`App::set_screen_captured`]) does not.
     ///
     /// It describes the last painted frame, so ask again after a change is drawn. A secret counts
     /// from the paint that meets it until [`App::frame`] has returned a frame without it.

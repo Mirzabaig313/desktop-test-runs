@@ -268,7 +268,7 @@ fn direct3d_and_warp_are_not_built_off_windows() {
     let size = Size { w: 64, h: 64 };
     let config = RendererConfig::new();
     for choice in [D3D, WARP] {
-        let made = make_backend(choice, &surface(), size, &config);
+        let made = make_backend(choice, &surface(), size, &config, &|_| {});
         assert_eq!(made.map(|_| ()).map_err(|r| r.kind()), Err("NotBuilt"));
     }
 }

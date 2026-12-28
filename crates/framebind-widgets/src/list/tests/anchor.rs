@@ -1220,7 +1220,7 @@ fn correction_frame_costs_its_pinned_count() {
 /// What a row call adds to a frame of an animated scroll that brings one row in.
 const GOAL_OPS: u64 = 0;
 /// With 14 rows built.
-const ROW_CALL_ENTRY_OPS: u64 = 124;
+const ROW_CALL_ENTRY_OPS: u64 = 127;
 
 /// The first frame of the scroll in which one row comes in.
 fn animated_entry_ops(scroll: impl FnOnce(Handles)) -> u64 {

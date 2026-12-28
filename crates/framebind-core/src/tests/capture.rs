@@ -1,4 +1,4 @@
-//! `App::set_secrets_hidden`: the paint draws a solid shape in place of each secret and leaves the
+//! `App::set_screen_captured`: the paint draws a solid shape in place of each secret and leaves the
 //! layout and the touches as they are.
 
 use std::sync::{Arc, mpsc};
@@ -9,20 +9,29 @@ use super::*;
 use crate::image::cache::tests::WAIT;
 use crate::testing::InstanceData;
 use crate::{
-    Capitalize, EditColors, EnterAction, Image, ImageFit, InputConfig, InputKind, PaintRect,
-    TextInputConfig, effect,
+    Capitalize, CaptureHiding, EditColors, EnterAction, HostValues, Image, ImageFit, InputConfig,
+    InputKind, PaintRect, TextInputConfig, effect,
 };
 
-type Place = (f32, f32, f32, f32);
+pub(super) type Place = (f32, f32, f32, f32);
 type Make = fn(&mut BuildCx, Place) -> ElementId;
 
-const AT: Place = (20.0, 40.0, 120.0, 30.0);
-const PIN: &str = "4711";
+pub(super) const AT: Place = (20.0, 40.0, 120.0, 30.0);
+pub(super) const PIN: &str = "4711";
 
-fn app_of(children: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static) -> (App, Env) {
+pub(super) fn app_of(children: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static) -> (App, Env) {
+    app_starting(CaptureHiding::Secrets, children)
+}
+
+/// `start` is the developer's `AppConfig::hide_in_capture`.
+pub(super) fn app_starting(
+    start: CaptureHiding,
+    children: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static,
+) -> (App, Env) {
     let kept = slot::<Env>();
     let keep = Rc::clone(&kept);
-    let mut app = App::new(painter(), move || {
+    let values = HostValues::new().with_capture_hiding(start);
+    let mut app = App::with_host_values(painter(), values, move || {
         move |cx: &mut BuildCx| {
             keep.set(Some(cx.env()));
             let root = cx.element();
@@ -36,8 +45,16 @@ fn app_of(children: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static) -> (App, 
     (app, take(&kept))
 }
 
+/// `hidden` is false for an app that hides nothing.
 fn capture(app: &mut App, captured: bool, hidden: bool) {
-    app.set_secrets_hidden(hidden);
+    let choice = app.env_for_test().hide_in_capture;
+    app.update(|| {
+        choice.set(if hidden || !captured {
+            CaptureHiding::Secrets
+        } else {
+            CaptureHiding::Nothing
+        });
+    });
     app.set_screen_captured(captured);
 }
 
@@ -46,7 +63,7 @@ fn at(cx: &mut BuildCx, e: ElementId, place: Place) -> ElementId {
     e
 }
 
-fn plain_text(cx: &mut BuildCx, place: Place) -> ElementId {
+pub(super) fn plain_text(cx: &mut BuildCx, place: Place) -> ElementId {
     let e = cx.text(|| PIN.to_owned(), body);
     at(cx, e, place)
 }
@@ -55,7 +72,7 @@ fn sensitive() -> TextStyle {
     TextStyle::new(16.0).with_sensitive(true)
 }
 
-fn sensitive_text(cx: &mut BuildCx, place: Place) -> ElementId {
+pub(super) fn sensitive_text(cx: &mut BuildCx, place: Place) -> ElementId {
     let e = cx.text(|| PIN.to_owned(), || (sensitive(), INK));
     at(cx, e, place)
 }
@@ -384,7 +401,7 @@ fn a_panic_on_the_news_shows_no_secret() {
         effect(move || assert!(!env.secrets_hidden.get(), "the app's mistake"));
     });
     let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        app.set_secrets_hidden(true);
+        app.set_screen_captured(true);
     }));
     assert!(told.is_err());
     let frame = app.frame(0).expect("the change asks for a frame");

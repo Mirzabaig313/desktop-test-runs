@@ -22,19 +22,11 @@ mod compose;
 #[path = "../shaders/backdrop.rs"]
 mod backdrop;
 
-/// As `build.rs` lists them.
-const WITH_CLAMP: [&str; 4] = [
-    "shadow_clamped",
-    "quad_clamped",
-    "glyph_clamped",
-    "color_glyph_clamped",
-];
-
 /// What `build.rs` puts before shader `name`.
 fn prelude_of(name: &str) -> String {
     let mut prelude = COMMON.to_owned();
     for (with, text) in [
-        (&WITH_CLAMP[..], CLAMP),
+        (&compose::WITH_CLAMP[..], CLAMP),
         (&compose::WITH_ROUNDED_RECT[..], ROUNDED_RECT),
     ] {
         if with.contains(&name) {

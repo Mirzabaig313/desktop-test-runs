@@ -61,14 +61,20 @@ pub(crate) trait PurgeOps {
     ///
     /// The device is idle.
     unsafe fn wipe_ring_and_staging(&mut self);
-    /// Clears each atlas whose clear is still queued, for a purge that presents nothing. The queue
-    /// stays as it is, so the next draw clears again. On an error the device may be busy.
+    /// Clears each atlas whose clear is still queued. The queue stays as it is, so the next draw
+    /// clears again. On an error the device may be busy.
     ///
     /// # Safety
     ///
     /// The device is idle.
     unsafe fn clear_waiting_atlases(&mut self) -> Result<(), RenderError> {
         Ok(())
+    }
+    /// Whether [`PurgeOps::clear_waiting_atlases`] runs in every purge, also in one that was to
+    /// present: its frame may not have reached the screen. For a backend that clears without the
+    /// GPU.
+    fn always_clears_atlases(&self) -> bool {
+        false
     }
     /// Clears the images of the lab's checks.
     ///
@@ -112,7 +118,7 @@ pub(crate) unsafe fn run_purge(ops: &mut impl PurgeOps, purge: Purge) -> Result<
         unsafe { ops.wipe_ring_and_staging() };
     }
     let cleared = idle.and_then(|()| {
-        if off_screen {
+        if off_screen || ops.always_clears_atlases() {
             // SAFETY: `wait_idle` returned `Ok`, so the device is idle.
             unsafe { ops.clear_waiting_atlases() }
         } else {

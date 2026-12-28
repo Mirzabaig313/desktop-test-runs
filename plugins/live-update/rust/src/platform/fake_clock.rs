@@ -127,6 +127,14 @@ impl<S: LiveSurface> LiveUpdateEngine<S> {
         !state.pace.has_thread && !state.pace.is_busy() && !state.is_in_call
     }
 
+    /// Whether the pace thread is gone, or looked at the time that it is and waits for a later one.
+    pub(crate) fn has_paused(&self) -> bool {
+        let state = self.shared.lock();
+        let has_looked = |fake: &FakeTime| fake.looked_at == fake.now;
+        !state.pace.has_thread
+            || !state.pace.is_busy() && state.clock.fake.as_ref().is_some_and(has_looked)
+    }
+
     pub(crate) fn wait_for_pace_end(&self) {
         self.shared
             .wait_until_seen("the pace thread ends", |s| !s.pace.has_thread);

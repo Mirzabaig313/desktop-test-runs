@@ -8,22 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+mod stubs;
 mod support;
 
+use stubs::{output_of, start, stub, write};
 use support::TempFolder;
 
 const SETTINGS: &str = "desktop.platforms = linux\ndesktop.crate = hello-desktop\n\
                         desktop.title = Hello App\ndesktop.id = com.example.hello\n";
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().expect("a parent")).expect("the folder is created");
-    fs::write(path, text).expect("the file is written");
-}
-
-fn stub(path: &Path, body: &str) {
-    write(path, &format!("#!/bin/sh\n{body}\n"));
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("the stub runs");
-}
 
 fn app(folder: &TempFolder, program: &Path) -> PathBuf {
     let root = folder.path.canonicalize().expect("the folder");
@@ -75,8 +67,7 @@ fn command(app: &Path, words: &[&str]) -> Command {
 }
 
 fn framebind(app: &Path, words: &[&str]) -> Output {
-    let output = command(app, words).output();
-    output.expect("the framebind binary runs")
+    output_of(&mut command(app, words))
 }
 
 fn names(folder: &Path) -> Vec<String> {
@@ -122,7 +113,7 @@ fn a_release_ships_a_folder_and_an_archive() {
     let tar = |words: &[&str]| {
         let mut command = Command::new("tar");
         command.args(words).arg(&archive).current_dir(&unpacked);
-        let output = command.output().expect("tar starts");
+        let output = output_of(&mut command);
         assert!(output.status.success(), "{}", text(&output.stderr));
         text(&output.stdout)
     };
@@ -238,14 +229,13 @@ fn two_builds_at_once_both_succeed() {
     let out = app.join("target/desktop/linux");
     let archive = format!("hello-0.3.0-linux-{}.tar.gz", std::env::consts::ARCH);
     for pair in 0..40 {
-        let start = || {
+        let start_build = || {
             let mut build = command(&app, &["build", "linux", "release"]);
-            build.stdout(Stdio::piped()).stderr(Stdio::piped());
-            build.spawn().expect("the framebind binary runs")
+            start(build.stdout(Stdio::piped()).stderr(Stdio::piped()))
         };
-        let first = start();
+        let first = start_build();
         std::thread::sleep(Duration::from_millis(pair * 90 / 39));
-        let second = start();
+        let second = start_build();
         for build in [first, second] {
             let output = build.wait_with_output().expect("it ends");
             let error = text(&output.stderr);
@@ -253,11 +243,7 @@ fn two_builds_at_once_both_succeed() {
         }
         assert_eq!(names(&out), [archive.as_str(), "release"], "pair {pair}");
         assert_eq!(names(&out.join("release")), ["hello", "share"]);
-        let listed = Command::new("tar")
-            .arg("-tzf")
-            .arg(out.join(&archive))
-            .output()
-            .expect("tar starts");
+        let listed = output_of(Command::new("tar").arg("-tzf").arg(out.join(&archive)));
         assert!(listed.status.success(), "pair {pair}");
         assert_eq!(text(&listed.stdout).lines().count(), 10, "pair {pair}");
     }
@@ -267,10 +253,8 @@ fn two_builds_at_once_both_succeed() {
 fn a_closed_pipe_leaves_a_whole_build() {
     let folder = TempFolder::new("linux-pipe");
     let app = app(&folder, own_binary());
-    let mut build = command(&app, &["build", "linux", "release"])
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("the framebind binary runs");
+    let mut build = command(&app, &["build", "linux", "release"]);
+    let mut build = start(build.stdout(Stdio::piped()));
     drop(build.stdout.take());
     assert_eq!(build.wait().expect("it ends").code(), Some(0));
     let out = app.join("target/desktop/linux");
@@ -301,17 +285,11 @@ fn a_stopped_tool_takes_the_app_with_it() {
     let folder = TempFolder::new("linux-stop");
     let app = app(&folder, Path::new("/usr/bin/yes"));
     let program = app.join("target/desktop/linux/debug/hello");
-    let mut tool = command(&app, &["run", "linux"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the framebind binary runs");
+    let mut tool = command(&app, &["run", "linux"]);
+    let mut tool = start(tool.stdout(Stdio::null()).stderr(Stdio::null()));
     wait_until("the app starts", || !running(&program).is_empty());
-    let sent = Command::new("kill")
-        .args(["-s", "TERM", "--", &tool.id().to_string()])
-        .status()
-        .expect("kill starts");
-    assert!(sent.success());
+    let sent = output_of(Command::new("kill").args(["-s", "TERM", "--", &tool.id().to_string()]));
+    assert!(sent.status.success());
     assert_eq!(tool.wait().expect("it ends").code(), None, "a signal");
     wait_until("the app ends with the tool", || {
         running(&program).is_empty()

@@ -1,3 +1,4 @@
+mod atlas_wipe;
 mod backend;
 mod deadline;
 mod device;
@@ -20,18 +21,20 @@ mod uploads;
 mod wipe;
 
 use std::mem::{offset_of, size_of};
+use std::ptr::NonNull;
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
     MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLOrigin,
-    MTLPixelFormat, MTLSize, MTLTexture,
+    MTLPixelFormat, MTLRegion, MTLResource, MTLSize, MTLStorageMode, MTLTexture,
 };
 
 use super::device::{Gpu, SharedBuffer};
 use super::encode::PushBlock;
 use super::flow::BufferState;
 use super::output::Output;
+use super::render_core::FIRST_RINGS_BYTES;
 use super::{
     MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED, METAL_WAIT_TIMED_OUT, Renderer, SKIP_VARIABLE,
     Slot, Until, skip_missing_device, skips_metal, wait_for_slot,
@@ -42,7 +45,6 @@ use crate::cost::{ClipRouting, FrameCost};
 use crate::damage::FrameFacts;
 use crate::draw_plan::GlassForm;
 use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
-use crate::frame::RING_BYTES;
 use crate::geometry::{Rect, Size};
 pub(super) use crate::glass_scenes::{atlas_uploads, every_kind_scene};
 use crate::instances::{QuadInstance, ShadowInstance};
@@ -321,7 +323,7 @@ fn a_dropped_renderer_wipes_its_buffers() {
         Rgba(0, 0, 0, 255),
     );
     let wiped = crate::backend::wiped_by(move || drop(renderer));
-    assert_eq!(wiped as u64, RING_BYTES + 4 * 16 * 16);
+    assert_eq!(wiped as u64, FIRST_RINGS_BYTES + 4 * 16 * 16);
 }
 
 /// The cost of `scene` as Metal draws it, with the surfaces the glass plan places priced as glass.
@@ -475,6 +477,35 @@ fn quad_off_surface() -> Scene {
     scene
 }
 
+/// The texels of a glyph atlas, read by the CPU. No frame that uses it may still run.
+pub(super) fn texels_of(texture: &ProtocolObject<dyn MTLTexture>) -> Vec<u8> {
+    let (width, height) = (texture.width(), texture.height());
+    let row_bytes = match texture.pixelFormat() {
+        MTLPixelFormat::R8Unorm => width,
+        _ => width * 4,
+    };
+    assert_eq!(texture.storageMode(), MTLStorageMode::Shared);
+    let mut texels = vec![0_u8; row_bytes * height];
+    let region = MTLRegion {
+        origin: MTLOrigin { x: 0, y: 0, z: 0 },
+        size: MTLSize {
+            width,
+            height,
+            depth: 1,
+        },
+    };
+    let bytes = NonNull::from(texels.as_mut_slice()).cast();
+    // SAFETY: `texels` has room for `height` rows of `row_bytes` bytes, and the texture is in
+    // shared storage.
+    unsafe { texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(bytes, row_bytes, region, 0) };
+    texels
+}
+
+/// Whether [`texels_of`] a glyph atlas has a byte that is not zero.
+pub(super) fn holds_pixels(texture: &ProtocolObject<dyn MTLTexture>) -> bool {
+    texels_of(texture).iter().any(|byte| *byte != 0)
+}
+
 impl<O: Output> Renderer<O> {
     /// Drops the renderer as if the wait for the GPU had failed.
     pub(crate) fn drop_after_failed_wait(mut self) {
@@ -484,7 +515,7 @@ impl<O: Output> Renderer<O> {
 
     /// Drops the renderer as if the clear of its textures had failed on an idle GPU.
     pub(crate) fn drop_after_failed_clear(mut self) {
-        let idle = self.core.gpu_is_idle();
+        let idle = self.end_frames();
         // SAFETY: `idle` comes from the waits on every slot, and `self` is not used afterwards.
         unsafe { self.release(idle, false) };
     }

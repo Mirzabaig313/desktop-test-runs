@@ -11,7 +11,7 @@ use crate::element::{ElementId, Tree};
 use crate::fling::{FlingConfig, host_flings};
 use crate::glass_level::{GlassLevel, follow_glass_level};
 use crate::glass_material::GlassMaterial;
-use crate::host_values::{start_locale, start_system_accent};
+use crate::host_values::{start_capture_hiding, start_locale, start_system_accent};
 use crate::lifecycle::Lifecycle;
 use crate::locale::Locale;
 use crate::reactive::{Scope, create_root_scope, create_scope, effect, signal};
@@ -51,6 +51,7 @@ pub(super) fn build_env_and_root<V: View>(
             secret_copies: signal(true),
             screen_captured: signal(false),
             secrets_hidden: signal(false),
+            hide_in_capture: signal(start_capture_hiding()),
             caret_handle: signal(true),
             density: signal(Density::default()),
             fling: signal(FlingConfig::default()),

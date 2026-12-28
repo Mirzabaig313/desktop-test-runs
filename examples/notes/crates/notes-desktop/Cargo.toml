@@ -1,0 +1,22 @@
+[package]
+name = "framebind-notes-example-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The app as a program for Linux and Windows. The name is that of the program's file.
+[[bin]]
+name = "notes"
+path = "src/main.rs"
+# The views crate has the same name, and cargo doc would write both to one folder.
+doc = false
+
+[dependencies]
+framebind-desktop = { path = "../../../../crates/framebind-desktop", version = "=0.1.0" }
+framebind-notes-example = { path = "../notes", version = "=0.1.0" }
+framebind-plugin-secure-store-desktop = { path = "../../../../plugins/secure-store/desktop", version = "=0.1.0" }
+
+[lints]
+workspace = true

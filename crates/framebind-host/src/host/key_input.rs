@@ -2,9 +2,11 @@
 
 use std::fmt;
 
-use framebind_core::{App, ElementId, FieldKeyRules, ImeSelection, InputKind, KeyEvent};
+use framebind_core::{
+    App, ElementId, FieldKeyRules, ImeSelection, InputKind, Key, KeyEvent, Modifiers,
+};
 
-use super::HostCore;
+use super::{BACK_INVOKED, EDGE_NONE, HostCore, NoAccent};
 
 /// The state of the field that typing goes to. Two equal values mean that its text, caret and
 /// composition did not change in between. `Debug` prints nothing of the text.
@@ -58,6 +60,24 @@ impl HostCore {
         let handled = self.app.key_event(event);
         self.frame_due |= handled;
         handled
+    }
+
+    /// [`HostCore::key_event`] for a desktop, which has no Back of its own: a first Escape with no
+    /// modifier that the app does not take is Back, while the app can go back and typing goes to
+    /// no field. False leaves the key to the platform.
+    pub fn key_or_back(&mut self, event: KeyEvent) -> bool {
+        // Read first: the app may move the focus while it handles the key.
+        let typing = self.typing_field().is_some();
+        if self.key_event(event) {
+            return true;
+        }
+        let plain =
+            event.key == Key::Escape && event.modifiers == Modifiers::default() && !event.repeat;
+        // A dead key waits only in a field, so there is no accent to drop.
+        plain
+            && !typing
+            && self.can_go_back()
+            && self.back(BACK_INVOKED, 0.0, EDGE_NONE, &mut NoAccent)
     }
 
     /// Sets which keys a focused field has on this platform. Call it once at the start.
