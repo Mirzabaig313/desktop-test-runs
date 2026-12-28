@@ -1,16 +1,13 @@
-//! How the app is used and shown, through the exports: the control density, the display settings
-//! (Reduce Transparency, Increase Contrast, power saving), the active window and the page colour
-//! before the first frame.
+//! Density, display settings, the active window and the page colours, through the exports.
 
 use framebind_core::Density;
 
 use super::*;
 use crate::codes::{
     DENSITY_COMPACT, DENSITY_TOUCH, DISPLAY_INCREASE_CONTRAST, DISPLAY_POWER_SAVING,
-    DISPLAY_REDUCE_TRANSPARENCY,
+    DISPLAY_REDUCE_MOTION, DISPLAY_REDUCE_TRANSPARENCY,
 };
 
-/// A host whose root keeps the `Env` signals these exports write, and those signals.
 fn display_host() -> (i64, DisplaySignals) {
     APP_MODE.set(AppMode::Display);
     let host = new_host();
@@ -27,12 +24,12 @@ fn read<T: Clone + 'static>(host: i64, signal: Signal<T>) -> T {
         .update(|| signal.get_untracked())
 }
 
-/// The three display settings in `Env`, in the order of the bits.
-fn settings(host: i64, signals: DisplaySignals) -> [bool; 3] {
+fn settings(host: i64, signals: DisplaySignals) -> [bool; 4] {
     [
         read(host, signals.reduce_transparency),
         read(host, signals.increase_contrast),
         read(host, signals.power_saving),
+        read(host, signals.reduce_motion),
     ]
 }
 
@@ -82,17 +79,21 @@ fn unknown_density_code_is_refused() {
 #[test]
 fn display_flags_reach_env() {
     let (host, signals) = display_host();
-    assert_eq!(settings(host, signals), [false; 3], "the start");
+    assert_eq!(settings(host, signals), [false; 4], "the start");
     take_lines();
     for (flags, expected) in [
-        (DISPLAY_REDUCE_TRANSPARENCY, [true, false, false]),
-        (DISPLAY_INCREASE_CONTRAST, [false, true, false]),
-        (DISPLAY_POWER_SAVING, [false, false, true]),
+        (DISPLAY_REDUCE_TRANSPARENCY, [true, false, false, false]),
+        (DISPLAY_INCREASE_CONTRAST, [false, true, false, false]),
+        (DISPLAY_POWER_SAVING, [false, false, true, false]),
+        (DISPLAY_REDUCE_MOTION, [false, false, false, true]),
         (
-            DISPLAY_REDUCE_TRANSPARENCY | DISPLAY_INCREASE_CONTRAST | DISPLAY_POWER_SAVING,
-            [true; 3],
+            DISPLAY_REDUCE_TRANSPARENCY
+                | DISPLAY_INCREASE_CONTRAST
+                | DISPLAY_POWER_SAVING
+                | DISPLAY_REDUCE_MOTION,
+            [true; 4],
         ),
-        (0, [false; 3]),
+        (0, [false; 4]),
     ] {
         assert!(framebind_host_set_display(host, flags), "flags {flags}");
         assert_eq!(settings(host, signals), expected, "flags {flags}");
@@ -114,12 +115,12 @@ fn display_flags_reach_env() {
 fn unknown_display_bits_are_refused() {
     let (host, signals) = display_host();
     take_lines();
-    for flags in [8, 16, 1 << 31, u32::MAX, DISPLAY_REDUCE_TRANSPARENCY | 8] {
+    for flags in [16, 32, 1 << 31, u32::MAX, DISPLAY_REDUCE_TRANSPARENCY | 16] {
         assert!(!framebind_host_set_display(host, flags), "flags {flags}");
         assert_eq!(
             settings(host, signals),
-            [false; 3],
-            "flags {flags} change none of the three, not even a known bit beside the unknown one"
+            [false; 4],
+            "flags {flags} change none of the four, not even a known bit beside the unknown one"
         );
     }
     assert!(take_lines().is_empty(), "a refusal logs nothing");
@@ -136,13 +137,30 @@ fn power_saving_flag_clears_with_the_others() {
     assert!(framebind_host_set_display(host, DISPLAY_INCREASE_CONTRAST));
     assert_eq!(
         settings(host, signals),
-        [false, true, false],
+        [false, true, false, false],
         "a bit that is gone is off"
     );
     framebind_host_destroy(host);
 }
 
-/// A call that tells the host of its window, the signal it writes and the name it logs.
+#[test]
+fn the_text_settings_reach_the_app_once() {
+    let (host, signals) = display_host();
+    assert!(framebind_host_config(host, 2.0, 1.0, 0, false));
+    // The largest accessibility size of iOS is a little above the largest font scale.
+    for (sent, expected) in [(1.35, 1.35), (0.82, 0.82), (3.12, 3.0), (1.0, 1.0)] {
+        assert!(framebind_host_config(host, 2.0, sent, 0, false), "{sent}");
+        assert_eq!(read(host, signals.font_scale), expected, "{sent}");
+        assert!(!framebind_host_config(host, 2.0, sent, 0, false), "{sent}");
+    }
+    for weight in [300, 0] {
+        assert!(framebind_host_config(host, 2.0, 1.0, weight, false));
+        assert!(!framebind_host_config(host, 2.0, 1.0, weight, false));
+    }
+    framebind_host_destroy(host);
+}
+
+/// The export, the signal it writes and the name it logs.
 type WindowCall = (
     extern "C" fn(i64, bool) -> bool,
     fn(&DisplaySignals) -> Signal<bool>,
@@ -214,8 +232,7 @@ fn a_window_state_refuses_a_dead_handle() {
     assert!(take_lines().is_empty(), "a refusal logs nothing");
 }
 
-/// The page colours `AppMode::PageColors` gives: unequal channels, so a wrong byte order or a
-/// swapped theme shows.
+/// Unequal channels, so that a wrong byte order shows.
 const PAGE_LIGHT: u32 = 0xC9_CA_CB_FF;
 const PAGE_DARK: u32 = 0x09_12_1B_FF;
 

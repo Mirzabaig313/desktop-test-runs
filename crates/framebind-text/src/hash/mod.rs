@@ -1,27 +1,14 @@
-//! A fast, non-cryptographic hasher for the framework's own hot maps: glyph keys, element and
-//! node ids, looked up for every glyph and element on every frame. Std's `HashMap` hashes with
-//! SipHash, which resists chosen keys but cost a fifth of a frame's paint on a phone.
+//! A fast, non-cryptographic hasher (FxHash, as in `rustc-hash` 2) for maps that are read for every
+//! glyph and element of a frame.
 //!
-//! The FxHash scheme (rustc's `rustc-hash` 2): each word is added to the state, which is then
-//! multiplied by an odd constant; `finish` rotates, so the well-mixed high bits reach the low
-//! bits a table indexes by. It is not keyed, so an attacker who chooses the keys can make them
-//! collide: never use it for keys of unbounded variety from outside the framework, such as text
-//! or user keys.
-//!
-//! Element and node ids are the framework's own. Glyph keys are not wholly so: their glyph ids
-//! come from shaping note text, which an attacker can write. What bounds them is their domain:
-//! at most 65,536 glyphs per font, times 4 sub-pixel buckets, at the sizes and weights on
-//! screen, in a table the atlas's capacity keeps small (it evicts what does not fit). However
-//! they collide, such a table cannot grow into a slow one.
-//!
-//! Icon keys are the framework's: a painter-made id and an even pixel size up to a quarter of
-//! the atlas, in a map of their own beside the glyphs'. The painter's tables that make those
-//! ids key compiled-in icon data (its address, or its path text), at most 1,024 entries each.
+//! It is not keyed, so whoever chooses the keys can make them collide. Never use it for unbounded
+//! keys from outside, such as text. Glyph ids do come from outside text, but there are at most
+//! 65,536 per font and the atlas's capacity keeps their table small.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
-/// The multiplier `rustc-hash` 2 uses: odd, with its bits spread evenly.
+/// The multiplier of `rustc-hash` 2.
 const K: u64 = 0xf135_7aea_2e62_a9c5;
 
 /// See the [module](self) docs. Not for keys an attacker chooses.
@@ -78,9 +65,9 @@ impl Hasher for FxHasher {
 
 /// Builds [`FxHasher`]s.
 pub type FxBuildHasher = BuildHasherDefault<FxHasher>;
-/// A `HashMap` with [`FxHasher`]: for framework-made keys only.
+/// A `HashMap` with [`FxHasher`], for the framework's own keys only.
 pub type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
-/// A `HashSet` with [`FxHasher`]: for framework-made keys only.
+/// A `HashSet` with [`FxHasher`], for the framework's own keys only.
 pub type FxHashSet<T> = HashSet<T, FxBuildHasher>;
 
 #[cfg(test)]

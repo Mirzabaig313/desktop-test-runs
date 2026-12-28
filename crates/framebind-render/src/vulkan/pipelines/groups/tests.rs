@@ -1,8 +1,7 @@
 use super::*;
 
-/// The six groups in table order.
 const EVERY_GROUP: [PipelineGroup; 6] = [
-    PipelineGroup::Today,
+    PipelineGroup::Interpolated,
     PipelineGroup::Position,
     PipelineGroup::Clamped,
     PipelineGroup::OpaqueRuns,
@@ -19,11 +18,10 @@ fn less_and_write(write: bool) -> Option<DepthState> {
 
 #[test]
 fn each_pipeline_matches_its_pass() {
-    // The plan's table, one row for each group: the pass, whether it blends, its depth state.
     use PipelineGroup::*;
     use RenderPassUse::*;
     let table = [
-        (Today, "today", ColourOnly, true, None),
+        (Interpolated, "today", ColourOnly, true, None),
         (Position, "position", ColourOnly, true, None),
         (Clamped, "clamped", ColourOnly, true, None),
         (OpaqueRuns, "opaque_runs", ColourOnly, false, None),
@@ -44,8 +42,7 @@ fn each_pipeline_matches_its_pass() {
         assert_eq!(plan.pass, pass, "{name}: pass");
         assert_eq!(plan.state, FixedState { blend, depth }, "{name}: state");
     }
-    // Only the colour-plus-depth pass has a depth attachment to test against, so a group has
-    // depth state exactly when it is made for that pass.
+    // Only the depth pass has a depth attachment.
     for group in EVERY_GROUP {
         let plan = group_plan(group);
         assert_eq!(
@@ -64,7 +61,6 @@ fn opaque_pipelines_do_not_blend() {
         assert!(!plan.state.blend, "{}: blend in the plan", plan.name);
         let [attachment] = blend_attachments(plan.state.blend);
         assert_eq!(attachment.blend_enable, vk::FALSE, "{}", plan.name);
-        // An interior writes every channel of its pixels.
         assert_eq!(
             attachment.color_write_mask,
             vk::ColorComponentFlags::RGBA,
@@ -72,9 +68,8 @@ fn opaque_pipelines_do_not_blend() {
             plan.name
         );
     }
-    // Every other group blends premultiplied over, as today's pipelines do.
     for group in [
-        PipelineGroup::Today,
+        PipelineGroup::Interpolated,
         PipelineGroup::Position,
         PipelineGroup::Clamped,
         PipelineGroup::PassB,
@@ -85,7 +80,6 @@ fn opaque_pipelines_do_not_blend() {
     }
 }
 
-/// Fails unless all eight fields of the two blend states are equal.
 fn assert_same_blend(
     got: &vk::PipelineColorBlendAttachmentState,
     want: &vk::PipelineColorBlendAttachmentState,
@@ -118,11 +112,9 @@ fn assert_same_blend(
 
 #[test]
 fn existing_sets_keep_their_pipeline_state() {
-    // What `create_pipeline` puts in its create info for today's, the position and the clamped
-    // sets is what it did before the groups: premultiplied over in all eight fields, no depth.
     let [over] = premultiplied_over();
     for group in [
-        PipelineGroup::Today,
+        PipelineGroup::Interpolated,
         PipelineGroup::Position,
         PipelineGroup::Clamped,
     ] {
@@ -131,7 +123,6 @@ fn existing_sets_keep_their_pipeline_state() {
         assert_same_blend(&blend, &over, plan.name);
         assert!(depth.is_none(), "{}: depth state", plan.name);
     }
-    // The state of the opaque groups reaches the create info too.
     let ([flat], none) = fixed_state_parts(group_plan(PipelineGroup::OpaqueRuns).state);
     assert_eq!(flat.blend_enable, vk::FALSE);
     assert!(none.is_none());
@@ -160,10 +151,8 @@ fn pass_b_tests_depth_without_writing() {
     assert_eq!(info.depth_test_enable, vk::TRUE);
     assert_eq!(info.depth_write_enable, vk::FALSE);
     assert_eq!(info.depth_compare_op, vk::CompareOp::LESS);
-    // No bounds test, no stencil: nothing else decides a pixel's fate.
     assert_eq!(info.depth_bounds_test_enable, vk::FALSE);
     assert_eq!(info.stencil_test_enable, vk::FALSE);
-    // Pass B draws the clamped set: it blends, as the set does in the colour pass.
     assert!(plan.state.blend);
 }
 
@@ -172,8 +161,7 @@ fn the_opaque_depth_pipeline_tests_less_and_writes() {
     let plan = group_plan(PipelineGroup::OpaqueDepth);
     assert_eq!(plan.pass, RenderPassUse::ColourDepth);
     let depth = plan.state.depth.expect("pass A tests depth");
-    // LESS, not LESS_OR_EQUAL: interiors of one quad's numbers never tie with a later one, and
-    // an equal depth must lose so a number is never drawn over itself.
+    // Not `LESS_OR_EQUAL`: a number must not draw over itself.
     assert_eq!(depth.compare, vk::CompareOp::LESS);
     assert!(depth.write);
     let info = depth_stencil_info(depth);
@@ -184,8 +172,6 @@ fn the_opaque_depth_pipeline_tests_less_and_writes() {
 
 #[test]
 fn opaque_runs_has_no_depth_state() {
-    // `opaque_runs` is made in today's colour-only pass, which has no depth attachment, and is
-    // the pipeline of runs mode, the overflow frame and `depth=0`.
     let plan = group_plan(PipelineGroup::OpaqueRuns);
     assert_eq!(plan.pass, RenderPassUse::ColourOnly);
     assert_eq!(plan.state.depth, None);
@@ -197,8 +183,7 @@ fn no_depth_pipeline_without_depth_mode() {
         for depth_mode in [false, true] {
             let made = opaque_make(opaque_path, depth_mode);
             let context = format!("path {opaque_path}, depth mode {depth_mode}");
-            // `opaque_runs` exists whenever the path is on, in depth mode too: the overflow
-            // frame draws it in the colour-only pass.
+            // Also in depth mode, for a frame with too many instances for depth.
             assert_eq!(made.runs, opaque_path, "{context}");
             assert_eq!(made.depth, opaque_path && depth_mode, "{context}");
             for group in EVERY_GROUP {
@@ -215,7 +200,6 @@ fn no_depth_pipeline_without_depth_mode() {
                     "{context}: {}",
                     plan.name
                 );
-                // A group with depth state exists only in depth mode with the path on.
                 if plan.state.depth.is_some() {
                     assert_eq!(
                         plan.made.holds(opaque_path, depth_mode),
@@ -231,8 +215,6 @@ fn no_depth_pipeline_without_depth_mode() {
 
 #[test]
 fn depth_groups_need_the_flat_runs_pipeline() {
-    // The overflow frame draws in the colour-only pass with `opaque_runs`, so a depth frame
-    // without it has no pipeline for that frame: the depth groups are not made.
     assert!(depth_groups_wanted(opaque_make(true, true), true));
     assert!(
         !depth_groups_wanted(opaque_make(true, true), false),
@@ -247,7 +229,7 @@ fn depth_groups_need_the_flat_runs_pipeline() {
 }
 
 #[test]
-fn with_the_path_off_nothing_new_is_made() {
+fn with_the_path_off_no_opaque_group_is_made() {
     for depth_mode in [false, true] {
         assert_eq!(
             opaque_make(false, depth_mode),

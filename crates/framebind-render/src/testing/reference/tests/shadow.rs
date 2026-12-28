@@ -1,5 +1,4 @@
-//! The shadow's vertex replica: the quad it draws, against the scene's extent and the cost
-//! model, and its source snapshot.
+//! The replica of the shadow shader.
 
 use super::*;
 use crate::scene::shadow_extent;
@@ -15,14 +14,12 @@ fn shadow(bounds: Rect, blur: f32) -> Shadow {
     }
 }
 
-/// Runs the Rust replica of `vs_main`, not the WGSL: this test pins the clamp of a negative
-/// blur in the replica, the scene's extent and the cost model; the WGSL's own clamp is pinned
-/// by `the_shadow_vertex_replica_matches_the_shader_source`.
+/// Tests the replica. `the_shadow_vertex_replica_matches_the_shader_source` pins the WGSL's own
+/// clamp of a negative blur.
 #[test]
 fn the_shader_the_scene_and_the_cost_model_agree_on_a_shadows_quad() {
     let bounds = rect(10.0, 20.0, 30.0, 40.0);
-    // Blur 2 reaches 6 px past each edge; a negative blur reaches nowhere past the bounds:
-    // it draws a hard edge there, as blur 0 does, and its quad is the bounds.
+    // A blur of 2 reaches 6 px past each edge, a negative one nowhere.
     for (blur, drawn) in [
         (2.0, rect(4.0, 14.0, 42.0, 52.0)),
         (0.0, bounds),
@@ -49,7 +46,7 @@ fn the_shader_the_scene_and_the_cost_model_agree_on_a_shadows_quad() {
 
 const SHADOW_WGSL: &str = include_str!("../../../../shaders/shadow.wgsl");
 
-/// `vs_main` of shadow.wgsl as the replica copies it (the quad's corners).
+/// As the replica copies it.
 const SHADOW_VS_MAIN: &str = "@vertex
     fn vs_main(@builtin(vertex_index) vertex_index: u32, shadow: ShadowInput) -> ShadowVarying {
         let corner = unit_corner(vertex_index);
@@ -78,8 +75,7 @@ fn the_shadow_vertex_replica_matches_the_shader_source() {
     );
 }
 
-/// The shader functions the fragment replica copies, as they were when it was last brought in
-/// line with them (`outside_clip` is checked with the quad's, `vs_main` above).
+/// The functions the fragment replica copies. `outside_clip` is checked with the quad's.
 const SHADOW_FRAGMENT_REPLICATED_WGSL: [(&str, &str); 8] = [
     (
         "gaussian",
@@ -171,7 +167,6 @@ fn the_shadow_replica_matches_the_shader_source() {
              this snapshot (fn {name} in shaders/shadow.wgsl)"
         );
     }
-    // The two constants the replica copies.
     for constant in [
         "const PI: f32 = 3.141592653589793;",
         "const MIN_SIGMA: f32 = 0.001;",
@@ -183,8 +178,7 @@ fn the_shadow_replica_matches_the_shader_source() {
     }
 }
 
-/// `erf2` of shadow.wgsl in f64 with `sign`'s WGSL meaning (0 at 0): the form the replica is
-/// checked against.
+/// `erf2` of shadow.wgsl in `f64`, with WGSL's `sign`.
 pub(super) fn erf_f64(v: f64) -> f64 {
     let s = if v > 0.0 {
         1.0
@@ -199,8 +193,8 @@ pub(super) fn erf_f64(v: f64) -> f64 {
     s - s / (x * x)
 }
 
-/// The blurred coverage `fs_main` gives the pixel centre `p`, relative to the shadow's centre,
-/// in f64: four samples down the column, exact blur along the row.
+/// At `p` relative to the shadow's centre, in `f64`: four samples down the column, exact blur along
+/// the row.
 fn shadow_alpha_f64(p: [f64; 2], half: [f64; 2], radius: f64, sigma: f64) -> f64 {
     let gaussian = |x: f64| {
         (-(x * x) / (2.0 * sigma * sigma)).exp() / ((2.0 * std::f64::consts::PI).sqrt() * sigma)
@@ -213,8 +207,7 @@ fn shadow_alpha_f64(p: [f64; 2], half: [f64; 2], radius: f64, sigma: f64) -> f64
         integral(curved) - integral(-curved)
     };
     let (low, high) = (p[1] - half[1], p[1] + half[1]);
-    // WGSL's `clamp` is `min(max(e, low), high)` when `low <= high`; `f64::clamp` panics
-    // otherwise, so the form is written out.
+    // `f64::clamp` panics when `low > high`.
     let start = (-3.0 * sigma).max(low).min(high);
     let end = (3.0 * sigma).max(low).min(high);
     let step = (end - start) / 4.0;
@@ -226,7 +219,6 @@ fn shadow_alpha_f64(p: [f64; 2], half: [f64; 2], radius: f64, sigma: f64) -> f64
         .sum()
 }
 
-/// The shadow `bounds` with `radius` and `blur`, as the scene hands it to the shader.
 pub(super) fn shadow_instance(
     bounds: Rect,
     radius: f32,
@@ -242,7 +234,6 @@ pub(super) fn shadow_instance(
     s.shadow_instances().next().expect("kept")
 }
 
-/// The alpha the replica writes at the pixel centre `position`.
 fn replica_alpha(shadow: &crate::instances::ShadowInstance, position: [f32; 2]) -> f32 {
     let varying = shadow_flat_outputs(shadow);
     shadow_fs_main(&varying, position).expect("inside the clip")[3]
@@ -250,7 +241,7 @@ fn replica_alpha(shadow: &crate::instances::ShadowInstance, position: [f32; 2]) 
 
 #[test]
 fn a_shadow_pixel_matches_the_formula_in_f64() {
-    // Bounds (10, 10, 20, 12): centre (20, 16), half size (10, 6), radius 4, sigma 3.
+    // Centre (20, 16), half size (10, 6).
     let shadow = shadow_instance(rect(10.0, 10.0, 20.0, 12.0), 4.0, 3.0);
     let points = [
         [20.5, 16.5],
@@ -280,7 +271,7 @@ fn a_shadow_pixel_matches_the_formula_in_f64() {
 
 #[test]
 fn a_shadow_is_symmetric_about_its_centre() {
-    // Centre (16, 16) on a 32 px surface: pixel x mirrors to 31 - x, and y to 31 - y.
+    // The centre is (16, 16), so pixel x mirrors to 31 - x.
     let image = draw(Size { w: 32, h: 32 }, BLACK, |s| {
         s.push_shadow(shadow(rect(4.0, 4.0, 24.0, 24.0), 3.0));
     });
@@ -289,8 +280,7 @@ fn a_shadow_is_symmetric_about_its_centre() {
         for x in 0..32 {
             let here = image.pixel(x, y);
             for there in [image.pixel(31 - x, y), image.pixel(x, 31 - y)] {
-                // Equal up to the rounding of the four-sample sum, which depends on the order
-                // the samples are added in.
+                // The four-sample sum depends on the order the samples are added in.
                 for c in 0..4 {
                     assert!(here[c].abs_diff(there[c]) <= 1, "({x}, {y}) channel {c}");
                 }
@@ -312,8 +302,8 @@ fn a_shadow_is_symmetric_about_its_centre() {
 
 #[test]
 fn a_shadow_is_invisible_at_three_sigma() {
-    // Past the drawn quad's edge, 3 sigma out from a long straight edge, the alpha is under
-    // half a level of the 8-bit alpha channel, so the quad's cut loses nothing visible.
+    // 3 sigma out from a long edge the alpha is under half a level, so cutting the quad there loses
+    // nothing visible.
     let sigma = 4.0;
     let shadow = shadow_instance(rect(0.0, 0.0, 200.0, 200.0), 0.0, sigma);
     let (right_edge, middle) = (200.0, 100.5);
@@ -332,8 +322,7 @@ fn a_shadow_is_invisible_at_three_sigma() {
 
 #[test]
 fn a_zero_blur_shadow_is_a_hard_rectangle() {
-    // `MIN_SIGMA` keeps the maths finite: inside, the four samples cover the whole Gaussian
-    // (alpha 0.998); the quad is the bounds, so nothing is drawn outside them.
+    // `MIN_SIGMA` keeps the maths finite.
     let image = draw(Size { w: 8, h: 8 }, BLACK, |s| {
         s.push_shadow(Shadow {
             radius: 0.0,
@@ -353,8 +342,7 @@ fn a_zero_blur_shadow_is_a_hard_rectangle() {
 
 #[test]
 fn a_shadow_is_cut_by_its_clip() {
-    // The clip also cuts the blur that spreads past the bounds: the bounds are (6, 6, 4, 4),
-    // the blur reaches 6 px past them, and the clip keeps the columns 4 and 5 only.
+    // The blur reaches 6 px past the bounds, and the clip keeps the columns 4 and 5 only.
     let image = draw(Size { w: 16, h: 16 }, BLACK, |s| {
         s.push_clip(rect(4.0, 0.0, 2.0, 16.0));
         s.push_shadow(shadow(rect(6.0, 6.0, 4.0, 4.0), 2.0));
@@ -374,14 +362,12 @@ fn a_shadow_is_cut_by_its_clip() {
 
 #[test]
 fn a_negative_height_shadow_matches_the_f64_form() {
-    // The scene keeps a shadow of negative height when its blur makes the drawn quad positive
-    // (`rect(4, 4, 8, -2)` with blur 3 reaches 9 px each way). Its half height is -1, so the
-    // column's `low` lies above its `high`: the replica must not panic there (`f32::clamp`
-    // does), and takes `min(max(e, low), high)`.
+    // The scene keeps a shadow of negative height when its blur makes the drawn quad positive. The
+    // column's `low` then lies above its `high`.
     let bounds = rect(4.0, 4.0, 8.0, -2.0);
     let shadow = shadow_instance(bounds, 2.0, 3.0);
     let [cx, cy] = [8.0_f64, 3.0];
-    // `vs_main` limits the radius to the smaller half side, here the negative -1.
+    // The radius is limited to the smaller half side, here -1.
     let radius = f64::from(shadow.radius).min(4.0_f64.min(-1.0));
     assert_eq!(radius, -1.0);
     for [x, y] in [
@@ -404,17 +390,15 @@ fn a_negative_height_shadow_matches_the_f64_form() {
             (got - want).abs() < 1e-5,
             "({x}, {y}): {got} against {want}"
         );
-        // With `low > high`, `min(max(e, low), high)` is `high` for both ends: the column has
-        // no height, so the shadow draws nothing. A GPU may return the median instead.
+        // A GPU may return the median instead.
         assert_eq!(got, 0.0, "({x}, {y})");
     }
 }
 
 #[test]
 fn the_shadow_replica_keeps_its_exact_f32_result() {
-    // The bits of the replica's alpha at a few points of one shadow. They pin the order of
-    // the f32 operations, so a change shows here before it moves a golden hash; they hold for
-    // the platform's `exp` and `sqrt` that the hashes also bind to (aarch64-apple-darwin).
+    // These bits pin the order of the `f32` operations. They hold for the `exp` and `sqrt` of
+    // aarch64-apple-darwin.
     let shadow = shadow_instance(rect(10.0, 10.0, 20.0, 12.0), 4.0, 3.0);
     let points = [
         [20.5, 16.5],

@@ -1,27 +1,21 @@
-//! The render thread's name, and putting it back when the platform changes it.
+//! Keeps the render thread's name.
 //!
-//! The thread names itself when it starts (`std::thread::Builder::name`). On some Android
-//! devices a platform library or the GPU driver attaches the thread to the Java VM on its first
-//! call into the platform, and the VM renames an attached thread that gave it no name to
-//! `Thread-<n>`. [`keep_name`] reads the thread's name and sets it again when it differs, so
-//! profiles and `/proc` keep showing the framework's name.
+//! On some Android devices a library attaches the thread to the Java VM, which renames a thread
+//! that has no Java name to `Thread-<n>`. [`keep_name`] restores the name for profilers and
+//! `/proc`.
 
-/// The render thread's name, for the thread builder and for [`KernelName::of`].
 pub(crate) const RENDER_THREAD_NAME: &str = "framebind-render";
 
-/// The most bytes of a thread's name that Linux keeps; it cuts a longer name to this length.
+/// Linux cuts a longer name.
 const MAX_THREAD_NAME_BYTES: usize = 15;
 
-/// A thread name as the kernel stores it: at most [`MAX_THREAD_NAME_BYTES`] bytes of UTF-8, then
-/// NUL bytes to the end of the buffer. The terminating NUL is part of the buffer, so it is
-/// always a valid C string.
+/// A thread name as the kernel stores it, padded with NUL bytes. The last byte is always NUL.
 pub(crate) struct KernelName {
     bytes: [u8; MAX_THREAD_NAME_BYTES + 1],
 }
 
 impl KernelName {
-    /// `name` cut to the kernel's length at a character boundary, and at its first NUL byte
-    /// (a C string ends there).
+    /// Cuts `name` at the kernel's limit, on a character boundary, and at its first NUL.
     pub(crate) fn of(name: &str) -> KernelName {
         let mut bytes = [0u8; MAX_THREAD_NAME_BYTES + 1];
         let mut len = 0;
@@ -36,12 +30,10 @@ impl KernelName {
         KernelName { bytes }
     }
 
-    /// The name's bytes, without the NUL that ends them.
     fn text(&self) -> &[u8] {
         until_nul(&self.bytes)
     }
 
-    /// Whether `current`, a buffer the kernel filled with a thread's name, holds this name.
     fn matches(&self, current: &[u8; MAX_THREAD_NAME_BYTES + 1]) -> bool {
         until_nul(current) == self.text()
     }
@@ -52,8 +44,7 @@ fn until_nul(bytes: &[u8]) -> &[u8] {
     &bytes[..end]
 }
 
-/// Sets the calling thread's name to `name` when the thread has another one. Android only; a
-/// no-op elsewhere. The name is for diagnostics, so a failed read or write is ignored.
+/// Restores the calling thread's name on Android. Does nothing elsewhere. Errors are ignored.
 pub(crate) fn keep_name(name: &KernelName) {
     #[cfg(target_os = "android")]
     platform::keep(name);
@@ -67,34 +58,26 @@ mod platform {
 
     use super::{KernelName, MAX_THREAD_NAME_BYTES};
 
-    /// `PR_SET_NAME` in Linux's `linux/prctl.h`, the same on every architecture.
+    /// `linux/prctl.h`.
     const PR_SET_NAME: c_int = 15;
-    /// `PR_GET_NAME` in Linux's `linux/prctl.h`, the same on every architecture.
+    /// `linux/prctl.h`.
     const PR_GET_NAME: c_int = 16;
 
     unsafe extern "C" {
-        /// `int prctl(int option, ...)`. For `PR_SET_NAME` the second argument is a
-        /// NUL-terminated name of at most 15 bytes (the kernel cuts a longer one); for
-        /// `PR_GET_NAME` it is a buffer of at least 16 bytes that receives the name and its NUL.
-        /// Both act on the calling thread.
+        /// `int prctl(int option, ...)`. Both options act on the calling thread and take a pointer
+        /// to a name of up to 16 bytes with its NUL.
         fn prctl(option: c_int, ...) -> c_int;
     }
 
-    /// Reads the calling thread's name, and sets it to `name` when it differs.
     pub(super) fn keep(name: &KernelName) {
         let mut current = [0u8; MAX_THREAD_NAME_BYTES + 1];
-        // SAFETY: `PR_GET_NAME` writes at most 16 bytes, the NUL included, into the buffer it is
-        // given, and `current` holds `MAX_THREAD_NAME_BYTES + 1` (16); it names the calling
-        // thread, so no other thread's name is touched.
+        // SAFETY: `PR_GET_NAME` writes at most 16 bytes, which is the size of `current`.
         let read = unsafe { prctl(PR_GET_NAME, current.as_mut_ptr()) };
         if read != 0 || name.matches(&current) {
             return;
         }
-        // SAFETY: `name.bytes` is NUL-terminated by construction (`KernelName::of` leaves its last
-        // byte 0) and holds at most 15 bytes before the NUL, the longest the kernel keeps;
-        // `PR_SET_NAME` renames the calling thread only and reads the buffer during the call.
-        // A failure leaves the old name, which only profiles and `/proc` show, so the result is
-        // not checked.
+        // SAFETY: `PR_SET_NAME` reads a NUL-terminated string, and the last byte of `name.bytes` is
+        // always 0.
         let _ = unsafe { prctl(PR_SET_NAME, name.bytes.as_ptr()) };
     }
 }

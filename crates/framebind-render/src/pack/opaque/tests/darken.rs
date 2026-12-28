@@ -1,6 +1,3 @@
-//! A darkened opaque quad stays opaque: the opaque path splits it as before, and the interior it
-//! draws flat carries the darkened fill.
-
 use super::*;
 use crate::color::to_linear_premul;
 
@@ -19,7 +16,6 @@ fn a_darkened_opaque_quad_splits_with_darkened_fill() {
     let k = 1.0 - 77.0 / 255.0;
     assert_eq!(interior.fill, [r * k, g * k, b * k, a]);
     assert_eq!(interior.fill[3], 1.0, "still opaque");
-    // The strips carry the darkened colour too.
     let quads = packed.arrays[kind_index(Kind::Quad)];
     assert!(quads.1 > 0);
     for i in 0..quads.1 {

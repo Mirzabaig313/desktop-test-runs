@@ -1,4 +1,4 @@
-//! One keyed child at a time, the old one fading out as the new one fades in.
+//! [`cross_fade`].
 
 use std::cell::Cell;
 use std::fmt;
@@ -13,57 +13,48 @@ use framebind_core::{
 use crate::DEFAULT_MOTION_MS;
 use crate::progress::{Motion, progress};
 
-/// The most children a cross-fade holds at once: the one fading in and the one fading out. A
-/// key that comes while both are there disposes one at once: the one that was fading out, or the
-/// one that was fading in when nothing of it was drawn yet (a key that changed twice before a
-/// frame).
+/// The most children a cross-fade holds at once. A new key that comes while both are there drops
+/// the one fading out, or the one fading in if it was never drawn.
 pub const MAX_CROSS_FADE_CHILDREN: usize = 2;
 
-/// Builds the stack with the fade's tween. It holds the app's closures, so that [`CrossFade`]
-/// names no key type.
+/// Builds the stack. Boxed so that [`CrossFade`] names no key type.
 type BuildStack = dyn FnOnce(&mut BuildCx, Motion) -> ElementId;
 
-/// One child at a time, with a fade between two: see [`cross_fade`].
+/// Shows one keyed child at a time. Made by [`cross_fade`].
 #[must_use]
 pub struct CrossFade {
     build: Box<BuildStack>,
     duration_ms: u32,
 }
 
-/// The name alone: the rest is the app's closures.
 impl fmt::Debug for CrossFade {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CrossFade").finish_non_exhaustive()
     }
 }
 
-/// A view that shows `make(key)`'s child for the current `key`, and on a new key fades the old
-/// child out while the new one fades in over it. The first child is there at once. The fade is
-/// Compose's `tween()`: 300 ms ([`DEFAULT_MOTION_MS`]) along `FastOutSlowInEasing`.
+/// Shows the child `make(key)` for the current `key`. On a new key the old child fades out while
+/// the new one fades in over it. The first child appears at once. The fade is Compose's `tween()`:
+/// [`DEFAULT_MOTION_MS`] along [`Easing::FastOutSlowIn`].
 ///
-/// `key` runs in a memo: it follows every signal it reads, and a read that gives an equal key
-/// rebuilds nothing. Each child is built once per stay: a signal that `make` reads while it
-/// builds does not rebuild it. The old child is disposed, with its bindings, handlers and
-/// tickers, when its fade has ended. When its key comes back before that, the same child fades
-/// back in, and keeps its place in the box. A third key during a fade disposes a child at once
-/// ([`MAX_CROSS_FADE_CHILDREN`]): the one that was fading out.
-///
-/// Both children lie in one box, each at its top start corner, in the order their keys came, so
-/// the newer one is on top. A child that comes back keeps its place, as in Compose: it does not
-/// jump over the other one, which stays on top and takes the taps both cover. While both are
-/// there the box is at least as wide and as high as the old child was; after that it is the
-/// size of the one that stays. A `grow` a child asks for stops at that box.
-///
-/// Each child is blended on its own, so parts of one child that overlap show through each other
-/// while it fades; Compose fades a child as one layer.
+/// `key` runs in a memo, so an equal key rebuilds nothing. Signals that `make` reads while it
+/// builds do not rebuild the child. The old child is disposed when its fade ends. If its key comes
+/// back before that, the same child fades back in. A third key during a fade disposes one child at
+/// once, see [`MAX_CROSS_FADE_CHILDREN`].
 ///
 /// **A child that is fading out is still there.** As in Compose's `Crossfade`, it takes the taps
-/// that the new child does not cover, keeps the keyboard focus and stays in the accessibility
-/// tree until it is disposed at the end of the fade.
+/// the new child does not cover, keeps the keyboard focus and stays in the accessibility tree until
+/// the fade ends.
 ///
-/// It asks for frames only while it fades. With
-/// [`Env::reduce_motion`](framebind_core::Env::reduce_motion) the new child replaces the old one
-/// at once.
+/// Both children start at the top start corner of one box, the newer one on top. A child that comes
+/// back keeps its place in that order. During a fade the box is at least as large as the old child
+/// was. A `grow` of a child stops at the box.
+///
+/// Unlike in Compose, a child does not fade as one layer: its overlapping parts show through each
+/// other.
+///
+/// With [`Env::reduce_motion`](framebind_core::Env::reduce_motion) the new child replaces the old
+/// one at once.
 ///
 /// ```
 /// use framebind_core::{BuildCx, ElementId, Signal, View};
@@ -86,8 +77,7 @@ where
 }
 
 impl CrossFade {
-    /// How long a fade takes, in ms; [`DEFAULT_MOTION_MS`] (300) by default, and 0 changes at
-    /// once.
+    /// Sets the length of a fade in ms, [`DEFAULT_MOTION_MS`] by default. 0 changes at once.
     pub fn duration_ms(mut self, duration_ms: u32) -> Self {
         self.duration_ms = duration_ms;
         self
@@ -104,9 +94,9 @@ impl View for CrossFade {
 /// One child of the stack.
 struct Layer<K> {
     key: K,
-    /// A newer key has come, so it fades out. Exactly one layer is not leaving: the current one.
+    /// Fading out. Exactly one layer is not leaving: the current one.
     leaving: bool,
-    /// The width and height it was laid out with when it started to leave; not read before.
+    /// The size it had when it started to leave.
     size_at_exit: (f32, f32),
     /// Its fade, once built.
     opacity: Cell<Option<Animated>>,
@@ -122,7 +112,7 @@ impl<K> Layer<K> {
         }
     }
 
-    /// Whether nothing of it was drawn yet: it is not built, or still at opacity 0.
+    /// Whether nothing of it was drawn yet.
     fn never_showed(&self) -> bool {
         self.opacity
             .get()
@@ -130,8 +120,7 @@ impl<K> Layer<K> {
     }
 }
 
-/// The children there are, in the order their keys came; the one that is not leaving is the
-/// current one. A key that comes back keeps its place.
+/// The children in the order their keys came.
 type Layers<K> = Signal<Vec<Layer<K>>>;
 
 fn build_stack<K, V>(
@@ -146,7 +135,7 @@ where
 {
     let current = memo(key);
     let layers: Layers<K> = signal(vec![Layer::new(current.get_untracked())]);
-    // The current child's size as last laid out, kept by that child (`build_layer`).
+    // The current child's size as last laid out, kept by `keep_size`.
     let current_size = Rc::new(Cell::new((0.0, 0.0)));
     let size = Rc::clone(&current_size);
     effect(move || {
@@ -181,9 +170,8 @@ fn is_current<K: PartialEq>(layers: Layers<K>, key: &K) -> bool {
     })
 }
 
-/// Makes `key` the current one: the layer that was current, laid out at `size`, starts to leave.
-/// A key that is still leaving comes back with its layer, in its place, so nothing is repainted
-/// over another and a tap reaches the same layer as before. A new key's layer goes on top.
+/// Makes `key` the current one. The layer that was current, laid out at `size`, starts to leave. A
+/// returning key keeps its place, so that the paint order and the target of a tap do not change.
 fn make_current<K: PartialEq>(layers: &mut Vec<Layer<K>>, key: K, size: (f32, f32)) {
     let returning = layers.iter().position(|layer| layer.key == key);
     if returning.is_none() {
@@ -199,9 +187,8 @@ fn make_current<K: PartialEq>(layers: &mut Vec<Layer<K>>, key: K, size: (f32, f3
     }
 }
 
-/// Drops layers until one more fits under [`MAX_CROSS_FADE_CHILDREN`]: the current layer when
-/// nothing of it was drawn (a key that changed twice before a frame, which would leave the box
-/// blank), otherwise the oldest of the ones leaving.
+/// Makes room for one more layer. Drops the current one if it was never drawn, since keeping it
+/// would leave the box blank. Otherwise drops the oldest one leaving.
 fn make_room<K>(layers: &mut Vec<Layer<K>>) {
     while layers.len() >= MAX_CROSS_FADE_CHILDREN {
         let victim = match layers.iter().position(|layer| !layer.leaving) {
@@ -212,8 +199,8 @@ fn make_room<K>(layers: &mut Vec<Layer<K>>) {
     }
 }
 
-/// The box around the children: the current one is in its flow and gives it its size, and the
-/// ones leaving, which are not, give it the least it may be.
+/// The current child is in the flow and sizes the box. The ones leaving are not, and set its
+/// minimum size.
 fn stack_layout<K>(layers: &[Layer<K>]) -> LayoutStyle {
     let (width, height) = layers
         .iter()
@@ -228,8 +215,7 @@ fn stack_layout<K>(layers: &[Layer<K>]) -> LayoutStyle {
     }
 }
 
-/// The box of one child, with its fade: in from 0 when `fades_in`, out once its key is not the
-/// current one, and off `layers` when nothing of it shows.
+/// Builds the box of one child with its fade. It fades in from 0 when `fades_in`.
 fn build_layer<K: Eq + Clone + 'static>(
     cx: &mut BuildCx,
     layers: Layers<K>,
@@ -263,8 +249,8 @@ fn build_layer<K: Eq + Clone + 'static>(
     layer
 }
 
-/// The current layer in the stack's flow; a leaving one over it, at the size it had, so its
-/// content does not wrap again when the stack's width changes under it.
+/// A leaving layer keeps the size it had, so its content does not wrap again when the stack
+/// changes.
 fn layer_layout<K: PartialEq>(layers: &[Layer<K>], key: &K) -> LayoutStyle {
     let Some(layer) = layers
         .iter()
@@ -280,7 +266,7 @@ fn layer_layout<K: PartialEq>(layers: &[Layer<K>], key: &K) -> LayoutStyle {
     }
 }
 
-/// Keeps `layer`'s laid-out size in `size` while it is the current one.
+/// Keeps the size of `layer` in `size` while it is the current one.
 fn keep_size(cx: &mut BuildCx, layer: ElementId, current: Memo<bool>, size: Rc<Cell<(f32, f32)>>) {
     let frame = cx.frame_signal(layer);
     effect(move || {
@@ -291,8 +277,8 @@ fn keep_size(cx: &mut BuildCx, layer: ElementId, current: Memo<bool>, size: Rc<C
     });
 }
 
-/// Takes `key` off `layers` once its layer has faded out, which disposes the layer. It goes by
-/// the opacity on screen, not by a timer, so a stalled frame does not cut the fade.
+/// Removes and so disposes the layer of `key` once it has faded out. It checks the opacity instead
+/// of using a timer, which would cut the fade after a stalled frame.
 fn remove_once_faded<K: PartialEq + 'static>(
     layers: Layers<K>,
     key: K,

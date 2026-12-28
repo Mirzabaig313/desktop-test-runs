@@ -1,5 +1,4 @@
-//! The expanded state of a disclosure ([`Semantics::expanded`]): the node's state, the expand
-//! and collapse actions offered exactly where a click runs, and what each action does.
+//! The expanded state of a disclosure ([`Semantics::expanded`]) and its actions.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -9,8 +8,7 @@ use accesskit::{Action, Node};
 use super::{Consumer, act, node_of, painter, sized};
 use crate::{App, BuildCx, ElementId, Role, Semantics, signal};
 
-/// One element bound to `expanded` and `disabled`, a button when `clickable`; its click flips
-/// `expanded` and is counted.
+/// An element whose click flips `expanded`. It has no click handler unless `clickable`.
 struct Disclosure {
     app: App,
     e: ElementId,
@@ -59,20 +57,18 @@ fn disclosure(start: Option<bool>, clickable: bool, disabled: bool) -> Disclosur
     }
 }
 
-/// The element's node in a fresh tree a consumer accepts.
 fn node(d: &mut Disclosure) -> Node {
     let update = Consumer::default().take(&mut d.app);
     node_of(&d.app, &update, d.e).1.clone()
 }
 
-/// Sends `action` to the element's node of the last tree.
 fn send(d: &mut Disclosure, action: Action) -> bool {
     let update = Consumer::default().take(&mut d.app);
     let id = node_of(&d.app, &update, d.e).0;
     act(&mut d.app, action, id, None)
 }
 
-/// Whether `node` offers Expand and whether it offers Collapse.
+/// Whether `node` offers Expand and Collapse.
 fn offers(node: &Node) -> (bool, bool) {
     (
         node.supports_action(Action::Expand),

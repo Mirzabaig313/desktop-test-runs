@@ -1,6 +1,4 @@
-//! `provide` and `inherited` through views: what finds the value (a child, a handler, a timer,
-//! children bound later, a canvas, results from other threads), what does not (a sibling, the
-//! view around it), and when the value drops.
+//! `provide` and `inherited`: what finds a value, what does not, and when the value drops.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -19,15 +17,12 @@ const MS: i64 = 1_000_000;
 
 pub(crate) struct Level(pub(crate) u32);
 
-/// The nearest [`Level`], as its number.
 pub(crate) fn level() -> Option<u32> {
     inherited::<Level>().map(|found| found.0)
 }
 
-/// What each reader found, in the order they read.
 type Found = Rc<RefCell<Vec<Option<u32>>>>;
 
-/// A view that notes the nearest [`Level`] as it builds.
 fn reader(found: &Found) -> impl View + use<> {
     let found = Rc::clone(found);
     move |cx: &mut BuildCx| {
@@ -36,7 +31,6 @@ fn reader(found: &Found) -> impl View + use<> {
     }
 }
 
-/// `parts` under one element, each built in the scope this view builds in.
 fn group(parts: Vec<Box<dyn View>>) -> impl View {
     move |cx: &mut BuildCx| {
         let root = cx.element();
@@ -46,7 +40,6 @@ fn group(parts: Vec<Box<dyn View>>) -> impl View {
     }
 }
 
-/// An app over the view `root` returns, with a first frame drawn.
 fn app<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> App {
     let mut app = App::new(painter(), root);
     app.set_viewport(400, 800, 1.0);
@@ -64,7 +57,7 @@ fn a_child_view_reads_the_nearest_value() {
             group(vec![
                 Box::new(reader(&f)),
                 Box::new(provide(Level(2), move || reader(&inner))),
-                // After the nested one: the outer value is as it was.
+                // The outer value again.
                 Box::new(reader(&f)),
             ])
         })
@@ -116,7 +109,7 @@ fn a_view_functions_body_finds_the_value() {
     let found = Found::default();
     let (f, g) = (Rc::clone(&found), Rc::clone(&found));
     let _app = app(move || {
-        // Made here, so its body has run before the value is there.
+        // Its body has run before the value is there.
         let early = in_body(&f);
         group(vec![
             Box::new(provide(Level(1), move || in_body(&g))),
@@ -242,8 +235,6 @@ fn children_bound_later_see_the_value() {
     assert_eq!(*found.borrow(), [Some(1)]);
 }
 
-/// What is bound to an element runs below the scope that made the element, whichever scope
-/// bound it.
 #[test]
 fn bindings_look_from_their_elements_scope() {
     let found = Found::default();
@@ -344,7 +335,6 @@ fn provide_without_an_owner_panics_with_its_message() {
     });
 }
 
-/// A value whose `Drop` reads a signal of the app and notes what it saw.
 struct ReadsOnDrop(Signal<u32>, Rc<RefCell<Vec<&'static str>>>);
 
 impl Drop for ReadsOnDrop {

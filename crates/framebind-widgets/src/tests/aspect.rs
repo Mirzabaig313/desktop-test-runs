@@ -1,5 +1,4 @@
-//! A box sized by its aspect ratio ([`Flex::aspect_ratio`](crate::Flex::aspect_ratio)), and a
-//! layout that picks its form by the window's width class.
+//! A box sized by its aspect ratio, and a layout that follows the window's width class.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -46,9 +45,7 @@ fn aspect_box_relayouts_on_resize_only() {
     assert_eq!(AppCounts::of(&app).layout_passes, resized);
 }
 
-/// The recipe of the guide: a memo of the width class, read by `bind_children`, so the
-/// children are built again only when the class changes. Counts each build in `builds` and
-/// records the class it was built for in `seen`.
+/// Counts each build in `builds` and records the class it was built for in `seen`.
 fn by_class(builds: Rc<Cell<u32>>, seen: Rc<Cell<WidthClass>>) -> impl View + 'static {
     move |cx: &mut BuildCx| {
         let size = cx.env().window_size;

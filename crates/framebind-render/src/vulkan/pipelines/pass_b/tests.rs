@@ -14,7 +14,7 @@ use crate::shaders::{
 };
 use crate::vulkan::pictures::PictureVariant;
 
-/// The layout each kind has under today's pipelines.
+/// The layout of the kind's colour-only pipeline.
 fn base_layout(kind: Kind) -> &'static InstanceLayout {
     match kind {
         Kind::Shadow => &SHADOW_LAYOUT,
@@ -42,8 +42,6 @@ fn pass_b_has_the_six_depth_variants() {
         assert_eq!(variant.words.vertex, vertex, "{kind:?}");
         assert_eq!(variant.samples_atlas, samples_atlas, "{kind:?}");
     }
-    // The two lines are the clamped one and the clip-tested one, in the slots the pass B line
-    // lookup reads.
     assert_eq!(
         PASS_B_VARIANTS[PASS_B_CLAMPED_LINE].words.vertex,
         LINE_CLAMPED_DEPTH.vertex
@@ -65,16 +63,12 @@ fn a_variant_layout_adds_only_the_sequence() {
         );
         match sequence_offset(variant.kind) {
             Some(offset) => {
-                // The base's attributes in their places, then the number as one `u32` at the
-                // instance's `sequence` offset: inside the padding, so inside the stride.
                 let (last, rest) = variant.layout.attrs.split_last().expect("attributes");
                 assert_eq!(rest, base.attrs, "{:?}", variant.kind);
                 assert_eq!(*last, (U1, offset), "{:?}", variant.kind);
                 assert!(offset + 4 <= base.stride, "{:?}", variant.kind);
-                // No base attribute overlaps the number's four bytes. It is not "every base
-                // attribute ends at or before the number", because the colour glyph's darken
-                // factor sits after its number, at byte 56, and the number's place is fixed by
-                // `sequence_offset` and by `color_glyph_depth.wgsl`'s comment.
+                // The colour glyph's darken factor comes after its number in the instance, so this
+                // checks for overlap and not for the order.
                 for &(format, at) in base.attrs {
                     let bytes = if format == F4 { 16 } else { 4 };
                     assert!(
@@ -97,8 +91,7 @@ fn a_variant_layout_adds_only_the_sequence() {
 fn colour_glyph_factor_is_four_and_number_five() {
     use crate::instances::ColorGlyphInstance;
     use std::mem::offset_of;
-    // Attribute `i` is location `i`: the base shaders read the darken factor at 4, so the depth
-    // variant's number moves to 5, after it, though the number sits first in the instance.
+    // The number has the last location, although it comes before the darken factor in the instance.
     assert_eq!(COLOR_GLYPH_LAYOUT.attrs.len(), 5);
     assert_eq!(
         COLOR_GLYPH_LAYOUT.attrs[4],
@@ -114,8 +107,6 @@ fn colour_glyph_factor_is_four_and_number_five() {
 
 #[test]
 fn each_pass_b_pipeline_tests_less_without_writing() {
-    // `create_depth_groups` makes the six pipelines of the table entry with the state of the
-    // entry's row, so the row read through the entry is the state of each.
     let entry = depth_group(PipelineGroup::PassB);
     let DepthGroupPipelines::Variants(variants) = entry.pipelines else {
         panic!("pass B is a set of variants");
@@ -131,11 +122,9 @@ fn each_pass_b_pipeline_tests_less_without_writing() {
         "pass B writes no depth"
     );
     assert_eq!(depth.stencil_test_enable, vk::FALSE);
-    // Blended work: pass B draws everything that is not an interior, premultiplied over.
     assert_eq!(blend[0].blend_enable, vk::TRUE);
 }
 
-/// The table entry of `group`.
 fn depth_group(group: PipelineGroup) -> &'static DepthGroupPlan {
     DEPTH_GROUP_PLANS
         .iter()
@@ -145,8 +134,6 @@ fn depth_group(group: PipelineGroup) -> &'static DepthGroupPlan {
 
 #[test]
 fn the_depth_table_reads_the_right_rows() {
-    // Two groups, each made for the colour-plus-depth pass: pass A's flat pipeline writes depth,
-    // pass B's six do not.
     assert_eq!(DEPTH_GROUP_PLANS.len(), 2);
     for entry in &DEPTH_GROUP_PLANS {
         assert_eq!(group_plan(entry.group).pass, RenderPassUse::ColourDepth);
@@ -160,7 +147,6 @@ fn the_depth_table_reads_the_right_rows() {
     };
     assert!(writes(PipelineGroup::OpaqueDepth));
     assert!(!writes(PipelineGroup::PassB));
-    // Pass A is the flat shader with its 32-byte layout, pass B the six variants.
     let DepthGroupPipelines::One { words, layout } =
         depth_group(PipelineGroup::OpaqueDepth).pipelines
     else {
@@ -188,7 +174,6 @@ fn the_line_pipeline_takes_the_pass() {
         *slot = handle(30 + i as u64);
     }
     use RenderPassUse::{ColourDepth, ColourOnly};
-    // The colour-only pass: today's line and the clamped set's.
     assert_eq!(
         p.line_pipeline(LineRoute::WithClipTest, ColourOnly),
         handle(3)
@@ -197,7 +182,6 @@ fn the_line_pipeline_takes_the_pass() {
         p.line_pipeline(LineRoute::WithoutClipTest, ColourOnly),
         handle(24)
     );
-    // The colour-plus-depth pass: pass B's two depth-writing lines, never the colour-only ones.
     assert_eq!(
         p.line_pipeline(LineRoute::WithClipTest, ColourDepth),
         handle(35)

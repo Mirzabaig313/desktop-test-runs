@@ -1,5 +1,3 @@
-# The desktop program's security settings, read at compile time by `framebind_desktop::app!`.
-#
-# A `security.off.<name> = "<reason>"` line gives the reason for a protection the app turns off in
-# its Rust code: `security.off.zero-on-free` for `app!(.., zero_on_free = off)`. This app turns
-# none off, so the file holds no such line.
+# The reasons for protections the program turns off, one line for each, such as
+# security.off.zero-on-free = "<reason>" for `app!(.., zero_on_free = off)`. The build fails without
+# the reason. This app turns nothing off.

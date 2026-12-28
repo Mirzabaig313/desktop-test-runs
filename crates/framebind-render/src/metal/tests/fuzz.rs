@@ -1,5 +1,5 @@
-//! How far Metal's images differ from the reference renderer's on the fuzzer's scenes, by what
-//! kind of input a scene holds. Counts and seeds only: no pixel, no position, no image (rule 7).
+//! How far Metal's images differ from the reference on the fuzzer's scenes, by what a scene holds.
+//! It prints counts and seeds only, never a pixel.
 
 use std::time::{Duration, Instant};
 
@@ -18,32 +18,27 @@ use crate::testing::instances;
 use crate::testing::reference::ReferenceAtlases;
 use crate::testing::reference::fuzz::{Case, Darkening, SURFACE, generate_with};
 
-/// Which kinds of input a scene holds. A scene is in every class it holds.
+/// What a scene holds. It can be in several classes.
 pub(super) struct InputClasses {
-    /// A quad with a NaN or infinite value.
     pub(super) non_finite_quad: bool,
-    /// A shadow of negative height, where WGSL leaves `clamp` undefined.
+    /// Where WGSL leaves `clamp` undefined.
     pub(super) negative_shadow: bool,
-    /// A colour glyph, whose texel the sampler decodes from sRGB.
+    /// The sampler decodes its texels from sRGB.
     pub(super) color_glyph: bool,
-    /// A glyph or colour glyph whose bounds differ in size from its source, which the vertex
-    /// stage flags and the fragment stage reads with the linear sampler.
+    /// The bounds differ in size from the source, so the linear sampler reads it.
     pub(super) scaled_glyph: bool,
 }
 
 impl InputClasses {
-    /// Whether the scene holds none of the four.
     pub(super) fn plain(&self) -> bool {
         !(self.non_finite_quad || self.negative_shadow || self.color_glyph || self.scaled_glyph)
     }
 }
 
-/// The vertex stage's flag: the bounds and the source differ in width or height.
 fn is_scaled(bounds: [f32; 4], uv: [f32; 4]) -> bool {
     bounds[2..4] != uv[2..4]
 }
 
-/// The classes of `scene`, read from its instances.
 pub(super) fn input_classes(scene: &Scene) -> InputClasses {
     let data = instances(scene);
     InputClasses {
@@ -55,8 +50,7 @@ pub(super) fn input_classes(scene: &Scene) -> InputClasses {
     }
 }
 
-/// The uploads that give a renderer the atlases the fuzzer fed the reference: for each atlas
-/// with a texture, its resize and one region of every texel.
+/// The uploads that give a renderer the atlases of the fuzzer's reference.
 pub(super) fn fuzz_uploads(case: &Case) -> Vec<TextureUpload> {
     let mut uploads = Vec::new();
     let atlases = [
@@ -103,7 +97,6 @@ fn glyph(w: f32) -> Glyph {
     }
 }
 
-/// The four flags of `scene`, in the order of the struct's fields.
 fn flags(scene: &Scene) -> [bool; 4] {
     let classes = input_classes(scene);
     [
@@ -180,13 +173,11 @@ fn fuzz_uploads_rebuild_the_reference_atlases() {
     }
 }
 
-/// The seeds of each darkening the measurement draws.
 const MEASURED_SEEDS: u64 = 10_000;
 
 /// How many of the lowest seeds beyond the bound a class keeps.
 const KEPT_BEYOND: usize = 5;
 
-/// The names of the five classes, in the order [`class_flags`] gives them.
 const CLASS_NAMES: [&str; 5] = [
     "plain",
     "non_finite_quad",
@@ -195,7 +186,6 @@ const CLASS_NAMES: [&str; 5] = [
     "scaled_glyph",
 ];
 
-/// Whether a scene is in each class of [`CLASS_NAMES`].
 fn class_flags(scene: &Scene) -> [bool; 5] {
     let classes = input_classes(scene);
     [
@@ -207,18 +197,17 @@ fn class_flags(scene: &Scene) -> [bool; 5] {
     ]
 }
 
-/// The spread of one class: counts only.
 #[derive(Default)]
 struct Spread {
     scenes: u64,
     beyond: u64,
-    /// Scenes with 0, 1, 2 to 6, 7 to 40 and more than 40 differing pixels.
+    /// Scenes with 0, 1, 2 to 6, 7 to 40 and more differing pixels.
     pixel_buckets: [u64; 5],
     most_pixels: u64,
-    /// Scenes with a largest channel difference of 0, 1, 2, 3, 4 and above 4.
+    /// Scenes with a largest channel difference of 0, 1, 2, 3, 4 and above.
     delta_buckets: [u64; 6],
     most_delta: u8,
-    /// The lowest seeds beyond the bound with their pixel count and channel difference.
+    /// Seed, pixel count and channel difference of the lowest seeds beyond the bound.
     lowest_beyond: Vec<(u64, u64, u8)>,
 }
 
@@ -279,8 +268,8 @@ impl Spread {
     }
 }
 
-/// Draws seeds `0..seeds` of `darkening` on one renderer and returns each class's spread, the
-/// time spent in the draw and readback, and the time of the whole loop.
+/// Returns each class's spread, the time of the draws with their readback, and the time of the
+/// whole loop.
 fn measure(
     renderer: &mut Renderer,
     darkening: Darkening,
@@ -307,15 +296,14 @@ fn measure(
     (spreads, drawing, start.elapsed())
 }
 
-/// A measurement to run by hand: `cargo test -p framebind-render fuzz_spread_by_input_class --
-/// --ignored --nocapture`. It asserts nothing: a person reads the spread and decides the
-/// population and the seed count the bound tests use.
+/// Run by hand: `cargo test -p framebind-render fuzz_spread_by_input_class -- --ignored
+/// --nocapture`.
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn fuzz_spread_by_input_class() {
     for darkening in [Darkening::Off, Darkening::Mixed] {
-        // One renderer per darkening: an `Off` scene feeds no colour atlas, so a colour atlas
-        // left by a `Mixed` scene would draw where the reference draws nothing.
+        // One renderer for each darkening: `Off` scenes have no colour atlas, and one left by
+        // `Mixed` would draw where the reference draws nothing.
         let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(SURFACE.w))) else {
             return;
         };
@@ -332,21 +320,19 @@ fn fuzz_spread_by_input_class() {
     }
 }
 
-/// The pixels of the fuzzer's surface.
 const SURFACE_PIXELS: u64 = SURFACE.w as u64 * SURFACE.h as u64;
 
 /// The most differing pixels the device bound allows on the fuzzer's surface.
 const MOST_PIXELS: u64 =
     SURFACE_PIXELS * crate::identity::MAX_DEVICE_DIFFERING_PIXELS_PER_TEN_THOUSAND / 10_000;
 
-/// The names of the candidate rules, in the order [`LevelCounts::passes`] gives them.
 const RULE_NAMES: [&str; 4] = ["R0", "R1", "R2", "R3"];
 
 impl LevelCounts {
-    /// R0: the device bound as it stands (at most 6 differing pixels, none above 4 levels).
-    /// R1: any number of pixels at 1 level, at most 6 at 2 to 4, none above 4.
-    /// R2: any number of pixels at 1 level, none at 2 or more.
-    /// R3: none above 4, any count.
+    /// - R0: the device bound, at most 6 differing pixels and none above 4 levels.
+    /// - R1: any number of pixels at 1 level, at most 6 at 2 to 4, none above 4.
+    /// - R2: any number of pixels at 1 level, none above.
+    /// - R3: any number of pixels up to 4 levels, none above.
     fn passes(&self) -> [bool; 4] {
         [
             self.at_least_1 <= MOST_PIXELS && self.above_bound == 0,
@@ -374,10 +360,9 @@ fn edge_ties_follow_the_drawn_edges() {
         });
         scene
     };
-    // The rectangle's edges (10.5 and 18.5) are on centre lines; the drawn edges, 1.5 further
-    // out (9 and 20), are not.
+    // The rectangle's edges (10.5 and 18.5) are on centre lines, the drawn ones (9 and 20) are not.
     assert!(!has_edge_tie(&shadow(10.5, 0.5)));
-    // The rectangle's edges (10 and 18) are not; the drawn edges (8.5 and 19.5) are.
+    // Here the drawn edges (8.5 and 19.5) are, the rectangle's are not.
     assert!(has_edge_tie(&shadow(10.0, 0.5)));
     // With no blur the drawn quad is the rectangle.
     assert!(has_edge_tie(&shadow(10.5, 0.0)));
@@ -409,7 +394,7 @@ fn edge_ties_follow_the_drawn_edges() {
     assert!(!has_edge_tie(&glyph_at(10.0)));
 }
 
-/// The rows of the report: all scenes, the five classes, and E1 read as a class.
+/// The last row reads E1 as a class.
 const ROW_NAMES: [&str; 7] = [
     "all scenes",
     "plain",
@@ -420,13 +405,11 @@ const ROW_NAMES: [&str; 7] = [
     "non_finite_any",
 ];
 
-/// The exclusion sets, applied cumulatively, and E3 alone.
+/// E1 is a non-finite value, E2 an edge tie and E3 a clear colour that is not opaque.
 const SET_NAMES: [&str; 5] = ["no exclusion", "E1", "E1+E2", "E1+E2+E3", "E3 alone"];
 
-/// What the extended measurement keeps of one scene.
 struct Record {
     counts: LevelCounts,
-    /// E1, E2 and E3.
     excluded_by: [bool; 3],
     rows: [bool; 7],
 }
@@ -457,7 +440,6 @@ fn record_of(case: &Case, counts: LevelCounts) -> Record {
     }
 }
 
-/// Draws seeds `0..seeds` of `darkening` on one renderer and keeps a [`Record`] of each.
 fn measure_records(renderer: &mut Renderer, darkening: Darkening, seeds: u64) -> Vec<Record> {
     let mut records = Vec::new();
     for seed in 0..seeds {
@@ -543,12 +525,10 @@ fn print_row(darkening: Darkening, row: usize, records: &[Record]) {
     }
 }
 
-/// The reference's image of `scene` over `clear`, with no atlas.
 fn reference_of(scene: &Scene, clear: Rgba) -> crate::testing::reference::Image {
     crate::testing::reference::render(scene, clear, SURFACE, &ReferenceAtlases::new()).image
 }
 
-/// A tally of images that differ from the reference: how many, how many pixels, the largest.
 #[derive(Default)]
 struct BiasTally {
     images: u64,
@@ -575,8 +555,7 @@ impl BiasTally {
     }
 }
 
-/// Whether Metal is exact where nothing blends: an opaque whole-pixel quad over an opaque clear,
-/// and an opaque clear alone, with and without a draw.
+/// Whether Metal is exact where nothing blends.
 fn print_uniform_bias(renderer: &mut Renderer) {
     let fixed_clear = Rgba(40, 80, 120, 255);
     let (greys, mid_tones) = bias_colours();
@@ -607,10 +586,9 @@ fn print_uniform_bias(renderer: &mut Renderer) {
     }
 }
 
-/// A measurement to run by hand: `cargo test -p framebind-render --release fuzz_spread_by_rule --
-/// --ignored --nocapture`. It asserts nothing about the spread: it prints, per darkening and per
-/// row, the pixel counts by size of difference and each candidate rule's scenes within and beyond,
-/// with the exclusions applied cumulatively, and then the check for a uniform bias.
+/// Run by hand: `cargo test -p framebind-render --release fuzz_spread_by_rule -- --ignored
+/// --nocapture`. It prints, for each darkening and row, the pixel counts by size of difference and
+/// how many scenes each candidate rule passes.
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn fuzz_spread_by_rule() {
@@ -635,11 +613,9 @@ fn fuzz_spread_by_rule() {
     print_uniform_bias(&mut renderer);
 }
 
-/// The seeds of each darkening the bound test draws: 10,000 are measured by hand above, and 2,000
-/// keep the default run short.
+/// Fewer than the measurement by hand draws, to keep the default run short.
 const METAL_FUZZ_SEEDS: u64 = 2_000;
 
-/// The names of the classes a scene is in, joined: the names of [`CLASS_NAMES`] it holds.
 fn class_list(scene: &Scene) -> String {
     let held = class_flags(scene);
     let names: Vec<&str> = CLASS_NAMES
@@ -650,7 +626,7 @@ fn class_list(scene: &Scene) -> String {
     names.join(", ")
 }
 
-/// The lowest seed of a run that went beyond the bound, with what it held and how far.
+/// The lowest seed beyond the bound.
 struct Failure {
     seed: u64,
     darkening: Darkening,
@@ -659,7 +635,6 @@ struct Failure {
     largest: u8,
 }
 
-/// What one darkening's seeds gave.
 struct FuzzRun {
     compared: u64,
     skipped: u64,
@@ -668,11 +643,10 @@ struct FuzzRun {
     drawing: Duration,
 }
 
-/// Draws seeds `0..seeds` of `darkening` on one renderer, as `fuzzed_scenes_stay_within_the_metal_bound`
-/// does, or `None` when the machine has no Metal device and the run is told to skip.
+/// `None` when the machine has no Metal device and the run may skip.
 fn run_metal_fuzz(darkening: Darkening, seeds: u64) -> Option<FuzzRun> {
-    // One renderer per darkening: an `Off` scene feeds no colour atlas, so a colour atlas left by
-    // a `Mixed` scene would draw where the reference draws nothing.
+    // As in `fuzz_spread_by_input_class`: `Off` scenes must not find a colour atlas of `Mixed`
+    // ones.
     let mut renderer = metal_or_skip(|| Renderer::new(surface(SURFACE.w)))?;
     let mut run = FuzzRun {
         compared: 0,
@@ -708,9 +682,8 @@ fn run_metal_fuzz(darkening: Darkening, seeds: u64) -> Option<FuzzRun> {
     Some(run)
 }
 
-/// The fewest seeds a darkening compares, as a share of its seeds: half. The reader of an
-/// excluded class that always answered "yes" would leave every seed out and pass the run with
-/// nothing compared.
+/// At least half of the seeds must be compared. Otherwise a check that excludes every scene would
+/// pass the test.
 fn require_compared_floor(darkening: Darkening, compared: u64, seeds: u64) {
     assert!(
         compared * 2 >= seeds,
@@ -733,14 +706,8 @@ fn a_run_that_compares_few_seeds_fails() {
     );
 }
 
-/// Every seed of `Darkening::Off` and `Darkening::Mixed` that has neither a non-finite value nor
-/// an edge tie draws within `MAX_METAL_CHANNEL_DELTA` of the reference. Two classes of scene are
-/// left out, as decided on 2026-12-06 from the measurement above: a scene with a
-/// NaN or infinite value in any instance (the "Non-finite values" row of the reference's table),
-/// and a scene with a quad, shadow or glyph whose drawn edge lies within 1/256 px of a
-/// pixel-centre line (the "Coverage" row). A left-out scene is not drawn. The test runs every
-/// seed and then fails with the lowest failing seed, its darkening and classes, its pixel count
-/// above the bound and its largest difference, how many seeds failed and how many were compared.
+/// Leaves out scenes with a non-finite value and scenes with a drawn edge within 1/256 px of a
+/// pixel-centre line, where the reference does not promise a GPU's result.
 #[test]
 fn fuzzed_scenes_stay_within_the_metal_bound() {
     let mut runs = Vec::new();

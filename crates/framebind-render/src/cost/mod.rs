@@ -1,60 +1,42 @@
-//! What a scene costs the GPU, as area per shader class: the arithmetic of the gallery's
-//! List-frame meter, for every kind and class.
+//! What a scene costs the GPU, as the area each class of shader shades.
 //!
-//! The model's limits are the meter's: areas are continuous (the area of each rectangle,
-//! clipped), not counts of the fragments the rasteriser makes. Helper lanes (the 2 × 2 quads
-//! a GPU shades at edges), edge rasterisation (which pixels an edge through a pixel takes)
-//! and the GPU's own culling are not modelled. A primitive counts where it is rasterised and
-//! shaded, whatever it writes there: a quad of negative size covers its area leftwards or
-//! upwards, though its shader writes zero alpha there.
+//! It is a model, not a measurement. Areas are those of the clipped shapes, not counts of
+//! fragments. Helper fragments at edges and the GPU's own culling are left out.
 //!
-//! [`Scene::cost`](crate::scene::Scene::cost) is the scene with every stage off, so
-//! `opaque_flat` and `hidden` are zero. [`Scene::cost_for`](crate::scene::Scene::cost_for) is
-//! the scene as the renderer draws it under a config. Under the clamped pipelines of stage 1 a
-//! quad, shadow, glyph or colour glyph no longer rasterises its area outside the snapped clip; a
-//! line inside its clip shades its whole quad on the surface in `line`; and line batches split
-//! into runs. Instances, bytes, batches and clip runs do not change. Under the opaque path of
-//! stage 2 (`opaque`) the frame is the cut one: interiors are `opaque_flat`, strips keep their
-//! quad's class, and with depth the area under a later interior is `hidden`.
+//! [`Scene::cost`](crate::scene::Scene::cost) prices the scene with every renderer stage off, and
+//! [`Scene::cost_for`](crate::scene::Scene::cost_for) as it is drawn under a config.
 
 use std::mem::size_of;
 
 use crate::clip::{PixelRect, snap_clip};
-use crate::draw_plan::GlassForm;
-use crate::draw_plan::picture_runs;
+use crate::draw_plan::{GlassForm, picture_runs};
 use crate::geometry::{Rect, Size};
-use crate::instances::PictureInstance;
 use crate::instances::{
-    ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, QuadInstance, ShadowInstance,
-    glass_fallback_quad,
+    ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, PictureInstance, QuadInstance,
+    ShadowInstance, glass_fallback_quad,
 };
 use crate::lines::{LineRoute, extra_line_draws};
 use crate::pack::opaque::{FrameOrdering, RunCount, Split, frame_ordering};
 use crate::renderer_config::{OpaquePathPlan, RendererConfig};
 use crate::scene::{
-    Bounds, Clipped, ColorGlyph, Glyph, Kind, LINE_FEATHER_PAD, Line, Quad, Scene, Shadow,
-    line_half_width, shadow_extent,
+    Bounds, Clipped, Kind, LINE_FEATHER_PAD, Line, Quad, Scene, line_half_width, shadow_extent,
 };
-
-use crate::scene::Picture;
 
 pub use self::glass::GlassCost;
 use self::opaque::{Region, RunTally};
 
 /// The instances of one class and the area they shade.
-///
-/// New fields may be added, so outside this crate a value is made with [`ClassCost::new`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct ClassCost {
     /// How many instances shade pixels in this class.
     pub instances: usize,
-    /// The area they shade, in square physical pixels, summed over the instances.
+    /// The sum of their areas, in square physical pixels.
     pub area_px: f64,
 }
 
 impl ClassCost {
-    /// A class of `instances` instances that shade `area_px` square physical pixels.
+    /// A class of `instances` instances that shade `area_px`.
     pub const fn new(instances: usize, area_px: f64) -> Self {
         Self { instances, area_px }
     }
@@ -65,76 +47,62 @@ impl ClassCost {
     }
 }
 
-/// What one frame's scene costs, by where each pixel is shaded: [`Scene::cost`] makes one.
+/// What one frame costs. Made by [`Scene::cost`] and [`Scene::cost_for`]. The [module](crate::cost)
+/// says what the areas mean.
 ///
-/// Areas are in square physical pixels, counted as continuous areas and not as the fragments
-/// a GPU runs; the [module](crate::cost) states the limits. Every
-/// instance the frame draws is in exactly one of the eight shaded classes, and [`hidden`](Self::hidden)
-/// is the area taken out of them. New fields may be added, so
-/// outside this crate a value is made with [`FrameCost::new`] and its fields are set.
+/// Every instance is in exactly one of the shaded classes, from [`opaque_flat`](Self::opaque_flat)
+/// to [`picture`](Self::picture).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct FrameCost {
-    /// Opaque interiors drawn without blending, under stage 2: each is an instance of the opaque
-    /// pipeline, over whole pixels. Zero when the stage is off and from [`Scene::cost`].
+    /// Interiors of opaque quads, drawn without blending. Zero without the opaque path.
     pub opaque_flat: ClassCost,
-    /// Quads with no radius and no visible border, opaque or not.
+    /// Quads without a radius or a visible border.
     pub blended_plain: ClassCost,
     /// Quads with a radius or a visible border.
     pub rounded: ClassCost,
     /// Shadows, over their blurred extent.
     pub shadow: ClassCost,
-    /// Grey-atlas glyphs, over their whole rectangles.
+    /// Grey glyphs, over their whole rectangles.
     pub glyph: ClassCost,
-    /// Colour-atlas glyphs, over their whole rectangles.
+    /// Colour glyphs, over their whole rectangles.
     pub color_glyph: ClassCost,
-    /// Lines, over the shader's rotated rectangle.
+    /// Lines, over their rotated rectangle.
     pub line: ClassCost,
-    /// Pictures, over their rectangles: the rounded quad's coverage and a texture read. No
-    /// calibration scene measures this class, so the gallery's model prices it with a stand-in
-    /// weight, the rounded quad's.
+    /// Pictures, over their rectangles.
     pub picture: ClassCost,
-    /// Rasterised on the surface but outside the instance's clip, so discarded; its
-    /// instances are those with any such area.
+    /// Area that is rasterised but discarded, because it lies outside the instance's clip.
     pub outside_clip: ClassCost,
-    /// The area of fragments that the depth test rejects before they are shaded, because the
-    /// interior of a later primitive covers their pixels (stage 2 with depth). The area is
-    /// taken out of the class the fragments would be shaded in, so it is in no other class and
-    /// not in [`FrameCost::overdraw`]; its `instances` are the instances with any such area,
-    /// counted in their class too. A fragment is counted for each primitive under the interior:
-    /// three primitives under one pixel of an interior are 3 px². Interiors hidden under a nearer
-    /// interior stay in `opaque_flat`. Zero in runs, where nothing is hidden, and when the stage
-    /// is off.
+    /// Area that the depth test rejects before it is shaded, because the interior of a later quad
+    /// covers it.
+    ///
+    /// It is not in any other class and not in [`FrameCost::overdraw`]. It counts once for each
+    /// primitive under the interior. The instances are counted in their own class too. Zero unless
+    /// the opaque path orders the frame by depth.
     pub hidden: ClassCost,
     /// The surface's area, in square physical pixels.
     pub surface_px: f64,
-    /// Every instance the frame draws: the scene's, and under stage 2 an opaque quad with an
-    /// interior is its interior and its strips.
+    /// Every instance drawn. A split quad counts as its interior and its strips.
     pub instances: usize,
-    /// The bytes of instance data the frame uploads: each instance's size, summed.
+    /// The bytes of instance data the frame uploads.
     pub instance_bytes: u64,
     /// The scene's batches.
     pub batches: usize,
-    /// Draw calls: one per batch, one more for each change of slot among the pictures of a batch,
-    /// and under the clamped pipelines one more for each change of route among the lines of a
-    /// batch ([`Scene::cost_for`]). Under stage 2 the quads are drawn
-    /// by run, not by batch, as the draw plan draws them: a run that reaches into the next quad
-    /// batch is one draw. Each run with strips or whole quads is one draw; in runs each run with
-    /// an interior is one more, and with depth the interiors are one more draw in all.
+    /// Draw calls. A picture batch needs one per run of one slot, and a line batch one per run of
+    /// lines that do or do not need a clip test. The opaque path draws quads by run and not by
+    /// batch.
     pub draws: usize,
-    /// Runs of instances under one clip in a batch: a run ends where the clip, intersected
-    /// with the surface, changes, and every batch starts one.
+    /// How often the clip changes from one instance to the next, counted within each batch.
     pub clip_runs: usize,
-    /// What the glass pass costs for the scene's glass surfaces. From [`Scene::cost`] and
-    /// [`Scene::cost_for`], and on a backend that does not run the pass, it is what the pass would
-    /// cost: the classes, counts and areas above hold each surface as the fallback quad it is drawn
-    /// as, and none of this. On a backend that runs it, a surface drawn as glass is one of
-    /// [`FrameCost::instances`] and in no class: its pixels are here.
+    /// What the glass pass costs. [`Scene::cost`] and [`Scene::cost_for`] give what it would cost,
+    /// and also count each surface as the fallback quad in the classes above. In the report of a
+    /// backend that runs the pass, a surface drawn as glass is only here and in
+    /// [`FrameCost::instances`].
     pub glass: GlassCost,
 }
 
 impl FrameCost {
-    /// A cost of nothing: every count and area 0.
+    /// A cost with every count and area 0.
     pub const fn new() -> Self {
         Self {
             opaque_flat: ClassCost::new(0, 0.0),
@@ -157,9 +125,8 @@ impl FrameCost {
         }
     }
 
-    /// The area every class shades, summed, over the surface's area: 1.0 means each pixel is
-    /// shaded once on average, 2.0 twice. The clear of the surface and the area outside clips
-    /// are not counted. It is 0.0 for an empty scene and for a surface with no area.
+    /// The shaded area over the surface's area: 2.0 means that each pixel is shaded twice on
+    /// average. 0.0 for a surface without area.
     pub fn overdraw(&self) -> f64 {
         if self.surface_px <= 0.0 {
             return 0.0;
@@ -183,76 +150,37 @@ impl FrameCost {
 
 #[cfg(test)]
 thread_local! {
-    /// How many times a cost was computed on this thread ([`Scene::cost`] and
-    /// [`Scene::cost_for`] both count): a test reads it before and after to
-    /// tell whether code that should not compute a cost did (a test seam, compiled only for
-    /// tests; it changes nothing the function returns).
+    /// Counts the costs computed on this thread.
     pub(crate) static COST_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 impl Scene {
-    /// What drawing this scene on a surface of `surface` physical pixels costs with every
-    /// renderer stage off, walked in batch order. It allocates nothing, so a host can read it
-    /// every frame. [`Scene::cost_for`] gives the cost under a config.
+    /// The cost on a surface of this size with every renderer stage off. Does not allocate, so a
+    /// host can call it for every frame.
     pub fn cost(&self, surface: Size) -> FrameCost {
         self.cost_routed(surface, ClipRouting::FragmentTest, GlassForm::Fallback)
     }
 
-    /// What drawing this scene on a surface of `surface` physical pixels costs as the renderer
-    /// draws it under `config`, walked in batch order. It allocates nothing. With the opaque
-    /// path of stage 2 on, it also finds the interiors and the area they hide, which takes time
-    /// for each pair of a primitive and a later quad whose bounds meet: it is for tests and
-    /// tools, not for every frame of a host.
+    /// The cost on a surface of this size, drawn under `config`.
     ///
-    /// With [`RendererStage::ClampedClip`](crate::renderer_config::RendererStage::ClampedClip)
-    /// on, and [`RendererStage::PositionCoordinates`](crate::renderer_config::RendererStage::PositionCoordinates)
-    /// on too (both are on by default; the backend ignores stage 1 without 0b), the clamped
-    /// pipelines draw:
+    /// [`RendererStage::ClampedClip`](crate::renderer_config::RendererStage::ClampedClip) cuts
+    /// shapes to the clip before they are rasterised, so [`FrameCost::outside_clip`] only holds
+    /// lines that cross their clip.
+    /// [`RendererStage::OpaquePath`](crate::renderer_config::RendererStage::OpaquePath) moves the
+    /// interiors of opaque quads to [`FrameCost::opaque_flat`] and what they cover to
+    /// [`FrameCost::hidden`].
     ///
-    /// - a quad, shadow, glyph or colour glyph is cut to the clip snapped to whole pixels
-    ///   (`clip::snap_clip`) before it is rasterised, so it shades its area inside the snapped
-    ///   clip and none of it is outside the clip. The snapped clip holds the pixels the clip
-    ///   test keeps, which can be up to half a pixel more than the clip's own area on each
-    ///   edge, so a class's area can be larger than under [`Scene::cost`] while the total
-    ///   rasterised (the classes plus [`FrameCost::outside_clip`]) is not;
-    /// - a line whose quad lies inside its snapped clip draws with no clip test and shades its
-    ///   whole quad on the surface; a line that crosses its clip keeps the test, the same areas
-    ///   and the same outside-clip area as under [`Scene::cost`];
-    /// - a line batch draws as one draw per run of lines of one route, in the order they were
-    ///   pushed, so [`FrameCost::draws`] is higher by one for each change of route.
-    ///
-    /// With the opaque path ([`RendererStage::OpaquePath`](crate::renderer_config::RendererStage::OpaquePath))
-    /// on as well (it is by default, so [`RendererConfig::new`] prices this), and the two stages
-    /// above on too (the backend ignores it without them), the frame is the one the packer cuts:
-    ///
-    /// - an opaque quad with an interior is a flat interior, counted in
-    ///   [`FrameCost::opaque_flat`], and up to four strips in the quad's own class, each over
-    ///   the part of the quad inside the strip, so the quad's area is the same in total;
-    /// - with depth, the area of every other instance under the interior of a later quad is
-    ///   [`FrameCost::hidden`], out of its class. Depth orders the frame unless the config
-    ///   forces runs (the lab's `RendererConfig::with_depth(false)`, honoured only when the config
-    ///   allows the lab override) or the frame needs more paint-order numbers than depth holds; a
-    ///   config that leaves it open is priced with depth, as a device that has it draws;
-    /// - [`FrameCost::instances`] and [`FrameCost::instance_bytes`] are the cut frame's, and
-    ///   [`FrameCost::draws`] counts the runs the packer closes, found by the packer's own run
-    ///   rule.
-    ///
-    /// With any of the three stages off, the stages that are on decide the result. The model
-    /// sees no ring, so it counts every line, as [`Scene::cost`] counts every instance; a frame
-    /// whose ring drops lines draws fewer line runs, and a cut frame that does not fit its slice
-    /// of the ring is packed unsplit but priced here as cut. Without the opaque path,
-    /// instances, bytes, batches and clip runs do not depend on the config.
-    ///
-    /// It prices what the config asks for. A device that cannot make stage 0b's pipelines or
-    /// the clamped set draws as [`Scene::cost`] prices.
+    /// With the opaque path on, every primitive is compared with the quads after it. That is too
+    /// slow for every frame of a host. It prices a device that supports every stage and an instance
+    /// ring that holds the whole frame.
     pub fn cost_for(&self, surface: Size, config: &RendererConfig) -> FrameCost {
         let routing = ClipRouting::of(config, u32::MAX);
         let fallback = GlassForm::Fallback;
         self.cost_walk(surface, routing, fallback, opaque_ordering(self, config))
     }
 
-    /// [`Scene::cost_for`] with stages 0b, 1 and 2 on and the frame drawn in runs, whatever depth the
-    /// device has: a frame in runs hides nothing, so every class has its whole area.
+    /// The cost of the frame drawn in runs, with the clamped pipelines. Nothing is hidden, so every
+    /// class has its whole area.
     #[cfg_attr(
         all(not(test), target_os = "ios"),
         expect(
@@ -268,9 +196,8 @@ impl Scene {
         self.cost_walk(surface, routing, GlassForm::Fallback, runs)
     }
 
-    /// [`Scene::cost_for`] with the routing itself, which also says how many lines the ring
-    /// kept, and how the glass surfaces are drawn: the backend reports what it draws with. The
-    /// opaque path is not priced.
+    /// The cost as a backend draws the scene, with its clip routing and its glass. Without the
+    /// opaque path.
     pub(crate) fn cost_routed(
         &self,
         surface: Size,
@@ -280,8 +207,7 @@ impl Scene {
         self.cost_walk(surface, routing, glass, None)
     }
 
-    /// The walk behind both: `opaque` is how the opaque path orders the frame, `None` for a
-    /// frame that is not cut.
+    /// `opaque` is how the opaque path orders the frame, or `None` without it.
     fn cost_walk(
         &self,
         surface: Size,
@@ -309,22 +235,20 @@ impl Scene {
             surface_px: f64::from(surface.w) * f64::from(surface.h),
             ..FrameCost::default()
         };
-        // The quads of the batches walked so far: a primitive of another kind is drawn after
-        // them and before the quads that follow.
+        // The end of the last quad batch. Quads from here on draw after any other primitive.
         let mut quads_before = 0;
         let mut tally = opaque.map(RunTally::new);
         self.for_each_batch(|batch| {
             cost.batches += 1;
             let mut run = None;
             let quad_batch = batch.kind == Kind::Quad;
-            // Under the opaque path the draws of a quad batch are its runs', counted below: a
-            // run that reaches into the next quad batch is drawn once.
+            // The quads of the opaque path are drawn by run, counted at the end.
             if batch.kind == Kind::Glass {
                 cost.draws += glass.runs(batch.range.clone(), u32::MAX).count();
             } else if !(quad_batch && tally.is_some()) {
                 cost.draws += 1;
             }
-            // A picture batch draws once for each run of one slot, as the draw plan draws it.
+            // One draw per run of one slot.
             if batch.kind == Kind::Picture {
                 let runs = picture_runs(&self.pictures, batch.range.clone()).count();
                 cost.draws += runs.saturating_sub(1);
@@ -367,9 +291,7 @@ impl Scene {
 }
 
 impl FrameCost {
-    /// The draws of the cut frame's quads, as the draw plan makes them: a run with pieces is one
-    /// draw of them; in a frame drawn in runs a run with interiors is one more, and with depth
-    /// pass A draws every interior in one instanced draw.
+    /// Counts the draws of the opaque path's quads. With depth all interiors are one draw.
     fn add_run_draws(&mut self, ordering: FrameOrdering, runs: RunCount) {
         self.draws += runs.with_pieces;
         match ordering {
@@ -379,7 +301,7 @@ impl FrameCost {
     }
 }
 
-/// How `config` has the opaque path order `scene`, or `None` when the path is not in use.
+/// How the opaque path orders `scene` under `config`, or `None` when it is off.
 fn opaque_ordering(scene: &Scene, config: &RendererConfig) -> Option<FrameOrdering> {
     if config.opaque_path_plan() != OpaquePathPlan::On {
         return None;
@@ -391,21 +313,18 @@ fn opaque_ordering(scene: &Scene, config: &RendererConfig) -> Option<FrameOrderi
     Some(frame_ordering(scene))
 }
 
-/// How the clip reaches the pixels in a cost: in each fragment shader, or in the clamped
-/// pipelines of stage 1.
+/// Where the clip is applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ClipRouting {
-    /// Every fragment stage tests its pixel against the clip: today's pipelines and stage 0b's.
+    /// In the fragment shaders.
     FragmentTest,
-    /// The clamped set draws. `kept_lines` is how many lines the ring keeps; the lines past it
-    /// are not drawn, so they add no draw.
+    /// By the clamped pipelines. The ring keeps the first `kept_lines` lines, and only they are
+    /// drawn.
     Clamped { kept_lines: u32 },
 }
 
 impl ClipRouting {
-    /// The routing the config asks for, with `kept_lines` lines kept: clamped exactly when
-    /// `RendererConfig::clamps_clip` says so. The backend draws differently from this when
-    /// stage 0b's pipelines or the clamped set could not be made.
+    /// The routing `config` asks for. A device without the clamped pipelines draws otherwise.
     pub(crate) fn of(config: &RendererConfig, kept_lines: u32) -> Self {
         if config.clamps_clip() {
             Self::Clamped { kept_lines }
@@ -415,25 +334,23 @@ impl ClipRouting {
     }
 }
 
-/// What a cost walk reads besides the instance.
+/// What the walk knows besides the instance.
 #[derive(Clone, Copy)]
 struct View<'s> {
-    /// The surface as bounds.
+    /// The surface as [`Bounds`].
     screen: Bounds,
     surface: Size,
     /// Whether the clamped pipelines draw.
     clamped: bool,
-    /// The scene being priced.
     scene: &'s Scene,
-    /// How its glass surfaces are drawn.
     glass: GlassForm<'s>,
-    /// How the opaque path orders the frame; `None` when the frame is not cut.
+    /// How the opaque path orders the frame. `None` without it.
     opaque: Option<FrameOrdering>,
-    /// For the instance being priced: the scene's quads from this index on are drawn after it.
+    /// The quads from this index on draw after the current instance.
     later_quads: usize,
 }
 
-/// The class a pixel of an instance is shaded in.
+/// The class an instance is shaded in.
 #[derive(Clone, Copy)]
 enum Class {
     OpaqueFlat,
@@ -447,7 +364,7 @@ enum Class {
 }
 
 impl FrameCost {
-    /// Adds instance `i` of `kind`'s list and returns its clip.
+    /// Adds instance `i` of `kind` and returns its clip.
     fn add_instance(
         &mut self,
         kind: Kind,
@@ -459,7 +376,8 @@ impl FrameCost {
         match kind {
             Kind::Shadow => {
                 let s = &scene.shadows[i];
-                self.add_shadow(&s.item, s.clip, view);
+                let extent = shadow_extent(&s.item);
+                self.add_rect::<ShadowInstance>(Class::Shadow, extent, s.clip, view);
                 s.clip
             }
             Kind::Quad => {
@@ -470,12 +388,11 @@ impl FrameCost {
             }
             Kind::Picture => {
                 let p = &scene.pictures[i];
-                self.add_picture(&p.item, p.clip, view);
+                self.add_rect::<PictureInstance>(Class::Picture, p.item.bounds, p.clip, view);
                 p.clip
             }
-            // Drawn as its fallback quad, which the packer never cuts, or as glass, whose pixels are
-            // in the pass's own numbers. Those are the model of a frame that does not run the pass
-            // too; one that does holds none for a surface its plan did not place.
+            // A frame without the glass pass reports what the pass would cost. A frame with it
+            // reports nothing for a surface that turned to its fallback.
             Kind::Glass => {
                 let c = &scene.glass[i];
                 let placed = view.glass.placed(i).is_some();
@@ -497,26 +414,27 @@ impl FrameCost {
             }
             Kind::Glyph => {
                 let g = &scene.glyphs[i];
-                self.add_glyph(&g.item, g.clip, view);
+                self.add_rect::<GlyphInstance>(Class::Glyph, g.item.bounds, g.clip, view);
                 g.clip
             }
             Kind::ColorGlyph => {
                 let g = &scene.color_glyphs[i];
-                self.add_color_glyph(&g.item, g.clip, view);
+                let bounds = g.item.bounds;
+                self.add_rect::<ColorGlyphInstance>(Class::ColorGlyph, bounds, g.clip, view);
                 g.clip
             }
         }
     }
 
-    fn add_shadow(&mut self, s: &Shadow, clip: Rect, view: View) {
-        let extent = shadow_extent(s);
-        self.record::<ShadowInstance>(Class::Shadow, rect_areas(extent, clip, view));
-        self.hide(Class::Shadow, view, || {
+    /// Adds an instance of type `T` that covers `extent`.
+    fn add_rect<T>(&mut self, class: Class, extent: Rect, clip: Rect, view: View) {
+        self.record::<T>(class, rect_areas(extent, clip, view));
+        self.hide(class, view, || {
             Region::Rect(kept_bounds(extent, clip, view))
         });
     }
 
-    /// Adds quad `q`; `cut` is how the packer cuts it, when the opaque path is on.
+    /// `cut` is how the packer cuts the quad, with the opaque path on.
     fn add_quad(&mut self, q: &Clipped<Quad>, view: View, cut: Option<Split>) {
         let class = if is_rounded(&q.item) {
             Class::Rounded
@@ -528,16 +446,13 @@ impl FrameCost {
         {
             return;
         }
-        self.record::<QuadInstance>(class, rect_areas(q.item.bounds, q.clip, view));
-        self.hide(class, view, || {
-            Region::Rect(kept_bounds(q.item.bounds, q.clip, view))
-        });
+        self.add_rect::<QuadInstance>(class, q.item.bounds, q.clip, view);
     }
 
     fn add_line(&mut self, l: &Line, clip: Rect, view: View) {
         let quad = line_quad(l);
         let raster = polygon_area_in(&quad, view.screen);
-        // A line the clamped set draws with no clip test shades its whole quad on the surface.
+        // A line inside its clip is drawn without a clip test, so its whole quad is shaded.
         let tested =
             !view.clamped || LineRoute::of(l, clip, view.surface) == LineRoute::WithClipTest;
         let shaded = if tested {
@@ -553,32 +468,7 @@ impl FrameCost {
         });
     }
 
-    fn add_glyph(&mut self, g: &Glyph, clip: Rect, view: View) {
-        let areas = rect_areas(g.bounds, clip, view);
-        self.record::<GlyphInstance>(Class::Glyph, areas);
-        self.hide(Class::Glyph, view, || {
-            Region::Rect(kept_bounds(g.bounds, clip, view))
-        });
-    }
-
-    fn add_color_glyph(&mut self, g: &ColorGlyph, clip: Rect, view: View) {
-        let areas = rect_areas(g.bounds, clip, view);
-        self.record::<ColorGlyphInstance>(Class::ColorGlyph, areas);
-        self.hide(Class::ColorGlyph, view, || {
-            Region::Rect(kept_bounds(g.bounds, clip, view))
-        });
-    }
-
-    fn add_picture(&mut self, p: &Picture, clip: Rect, view: View) {
-        let areas = rect_areas(p.bounds, clip, view);
-        self.record::<PictureInstance>(Class::Picture, areas);
-        self.hide(Class::Picture, view, || {
-            Region::Rect(kept_bounds(p.bounds, clip, view))
-        });
-    }
-
-    /// Counts one instance of type `T` in `class`, with its `(clipped, raster)` areas: the
-    /// clipped area is shaded in the class, the rest of the raster area is outside the clip.
+    /// Counts an instance of type `T` with its `(clipped, raster)` areas.
     fn record<T>(&mut self, class: Class, (clipped, raster): (f64, f64)) {
         self.instances += 1;
         self.instance_bytes += size_of::<T>() as u64;
@@ -603,27 +493,21 @@ impl FrameCost {
     }
 }
 
-/// Whether a quad runs more than the plain rectangle's maths: a radius, or a border that
-/// shows (a width and a colour that is not transparent).
+/// Whether a quad has a radius or a visible border.
 fn is_rounded(q: &Quad) -> bool {
     let border_shows = q.border_width != 0.0 && q.border.3 != 0;
     border_shows || q.radii.iter().any(|r| *r != 0.0)
 }
 
-/// The `(clipped, raster)` areas of a rectangle the rasteriser covers: inside the clip and
-/// the surface, and inside the surface alone. A negative size covers leftwards or upwards.
-///
-/// For the clamped pipelines the rectangle is cut to the snapped clip before it is
-/// rasterised, so the area rasterised is the area inside the snapped clip and none of it is
-/// outside the clip.
+/// The `(clipped, raster)` areas of a rectangle. The clamped pipelines rasterise only what is
+/// inside the clip, so there both are the same.
 fn rect_areas(extent: Rect, clip: Rect, view: View) -> (f64, f64) {
     if view.clamped {
         let kept = area(kept_bounds(extent, clip, view));
         return (kept, kept);
     }
     let covered = Bounds::covered(extent);
-    // Checked before intersecting: `f32::max` and `min` would replace a NaN edge with the
-    // other rectangle's edge.
+    // Before intersecting: `f32::max` and `min` would replace a NaN edge.
     if covered.is_empty() {
         return (0.0, 0.0);
     }
@@ -632,11 +516,10 @@ fn rect_areas(extent: Rect, clip: Rect, view: View) -> (f64, f64) {
     (area(clipped), area(raster))
 }
 
-/// What a clamped pipeline rasterises of `extent`: the part on the surface and inside the
-/// snapped clip. Empty when the extent has no area or is NaN.
+/// What a clamped pipeline rasterises of `extent`. Empty when an edge is NaN.
 fn kept_bounds(extent: Rect, clip: Rect, view: View) -> Bounds {
     let covered = Bounds::covered(extent);
-    // Checked before intersecting, as in `rect_areas`.
+    // As in [`rect_areas`].
     if covered.is_empty() {
         return Bounds::default();
     }
@@ -645,13 +528,11 @@ fn kept_bounds(extent: Rect, clip: Rect, view: View) -> Bounds {
         .intersect(snapped_bounds(clip, view.surface))
 }
 
-/// The pixels `clip` keeps on `surface` (`snap_clip`) as bounds; they hold no area when it
-/// keeps none.
+/// The pixels `clip` keeps.
 fn snapped_bounds(clip: Rect, surface: Size) -> Bounds {
     pixel_bounds(snap_clip(clip.to_array(), surface))
 }
 
-/// The whole pixels of `rect` as bounds.
 fn pixel_bounds(rect: PixelRect) -> Bounds {
     Bounds {
         x0: rect.x as f32,
@@ -665,12 +546,11 @@ fn area(b: Bounds) -> f64 {
     if b.is_empty() {
         return 0.0;
     }
-    // Widened first: an f32 difference of two far edges rounds.
+    // In `f64`, since the difference of two large `f32` edges would round.
     (f64::from(b.x1) - f64::from(b.x0)) * (f64::from(b.y1) - f64::from(b.y0))
 }
 
-/// Vertices of a convex polygon clipped to an axis-aligned box: a quadrilateral cut by four
-/// edges has at most 8, so it fits on the stack.
+/// A convex polygon. A quadrilateral cut by the four edges of a box has at most 8 vertices.
 #[derive(Clone, Copy)]
 pub(crate) struct Polygon {
     points: [[f64; 2]; 8],
@@ -688,10 +568,8 @@ impl Polygon {
     }
 }
 
-/// The quad `line.wgsl`'s vertex shader draws for `l`, corners in order around it: the
-/// segment's own rectangle grown by the drawn half-width plus [`LINE_FEATHER_PAD`] on every
-/// side, turned along the segment. A zero-length line takes the direction (1, 0), as the
-/// shader does. The stage 1 line router reads its corners too (`lines::line_inside_clip`).
+/// The quad `line.wgsl` draws for `l`: the segment's rectangle grown by the half-width and the
+/// feather, turned along the segment. A dot has the direction (1, 0), as in the shader.
 pub(crate) fn line_quad(l: &Line) -> Polygon {
     let [ax, ay] = l.from.map(f64::from);
     let (dx, dy) = (f64::from(l.to[0]) - ax, f64::from(l.to[1]) - ay);
@@ -721,7 +599,7 @@ pub(crate) fn line_quad(l: &Line) -> Polygon {
     quad
 }
 
-/// The area of `polygon` (convex) inside `b`.
+/// The area of a convex polygon inside `b`.
 fn polygon_area_in(polygon: &Polygon, b: Bounds) -> f64 {
     if b.is_empty() {
         return 0.0;
@@ -739,8 +617,8 @@ fn polygon_area_in(polygon: &Polygon, b: Bounds) -> f64 {
     shoelace(cut.points())
 }
 
-/// Sutherland–Hodgman against one edge: the part of `polygon` with coordinate `axis` at or
-/// above `at` (`keep_above`), or at or below it.
+/// Sutherland-Hodgman against one edge. Keeps what is at or above `at` on `axis`, or at or below
+/// it.
 fn clip_to_half_plane(polygon: &Polygon, axis: usize, at: f64, keep_above: bool) -> Polygon {
     let inside = |p: [f64; 2]| {
         if keep_above {
@@ -767,7 +645,7 @@ fn clip_to_half_plane(polygon: &Polygon, axis: usize, at: f64, keep_above: bool)
     out
 }
 
-/// The area of a simple polygon from its vertices in order.
+/// The area of a simple polygon.
 fn shoelace(points: &[[f64; 2]]) -> f64 {
     let twice: f64 = (0..points.len())
         .map(|i| {

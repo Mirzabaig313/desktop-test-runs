@@ -1,4 +1,4 @@
-//! `MetalBackend`: the Metal renderer that presents to a `CAMetalLayer`.
+//! [`MetalBackend`]: the renderer that presents to a `CAMetalLayer`.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -27,71 +27,57 @@ use crate::report::FrameReport;
 use crate::scene::Scene;
 use crate::warnings::WARN_STAGE_NEEDS;
 
-/// How many drawables the layer keeps: `maximumDrawableCount`, the fewer of the two counts Metal
-/// allows (2 and 3). A purge presents at most this minus one times, since the drawable on screen
-/// shows the kept scene already.
-/// `framebind-apple`'s privacy cover (`cover::PrivacyCover::frame_asked`) counts on two: with more, more
-/// masked frames would have to follow the first before it is known to show.
+/// The layer's `maximumDrawableCount`, which may be 2 or 3. `cover::PrivacyCover` in
+/// `framebind-apple` relies on 2: with more, its second masked frame would not prove that the first
+/// one is on the screen.
 pub(crate) const MAX_DRAWABLES: u32 = 2;
 
-/// The pixel format of the layer, and so of the pipelines: BGRA, sRGB-encoded on write, the order
-/// `CAMetalLayer` takes.
+/// `CAMetalLayer` takes BGRA, not RGBA.
 const LAYER_FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm_sRGB;
 
-/// The `Unsupported` text of a layer property that reads back other than it was set.
 const LAYER_UNSUPPORTED: &str = "metal layer";
 
-/// The renderer for a window's `CAMetalLayer`: it draws each frame into the layer's next
-/// drawable and presents it. The render thread owns it, as it owns the Vulkan backend on
-/// Android.
+/// The renderer for a window's `CAMetalLayer`. It draws each frame into the layer's next drawable
+/// and presents it. The render thread owns it.
 pub struct MetalBackend {
     renderer: Renderer<LayerOutput>,
     kept: Kept,
 }
 
-// SAFETY: the backend is used from one thread at a time: the host builds it on the thread that
-// owns the layer (the main thread, for a layer in a view), moves it to the render thread, and
-// does not touch it from two threads at once. Off the building thread it calls only
-// `nextDrawable` on the layer, command buffer encoding and the present. The SDK's
-// `CAMetalLayer.h` has no thread note for `nextDrawable`; a windowless layer handed out drawables
-// to another thread on macOS 27.0 (the layer tests), and a layer in a window is checked by the
-// Catalyst `--check` run. The layer's properties are set and read in `new`, before the move, and
-// never again. The Metal objects it holds (buffers, textures, command buffers, the drawable of a
-// frame in flight) are not `Send` in the bindings because Metal does not promise concurrent use
-// of one object, which one thread at a time does not need; the drawable never outlives its
-// frame, so none is held across a move. Releasing a retained object is thread-safe, and the
-// backend's release of the layer is never the last one: the view owns the layer and the shell
-// destroys the host (and so this backend, on the render thread) before it releases the view, so
-// the layer is not freed on a thread that is not its own.
+// SAFETY: one thread at a time uses the backend. The host builds it on the thread that owns the
+// layer and then moves it to the render thread. The Metal objects are not `Send` because Metal does
+// not promise concurrent use of one object, which this never does. The layer's properties are set
+// and read in `new`, before the move. Afterwards the backend only calls `nextDrawable`, encodes and
+// presents. No drawable outlives its frame, so none is held across a move. Retain and release are
+// thread-safe, and the caller of `new` keeps its own reference to the layer, so the layer is not
+// freed on the render thread.
 unsafe impl Send for MetalBackend {}
 
 impl MetalBackend {
-    /// A backend that draws to `layer`, for a surface of `size` physical pixels (a size without
-    /// area is allowed: nothing is drawn until [`Backend::resize`] gives it one). It checks that
-    /// the object is a `CAMetalLayer`, retains it for the backend's life, sets its `device`,
-    /// `pixelFormat` (`BGRA8Unorm_sRGB`), `framebufferOnly`, `maximumDrawableCount` (2),
-    /// `allowsNextDrawableTimeout` and `presentsWithTransaction` (off), and reads each back. The
-    /// view sets the rest (`contentsScale`, `drawableSize`, `colorspace`, `isOpaque`).
+    /// A backend that draws to `layer`, for a surface of `size` physical pixels. A size without
+    /// area is allowed: nothing is drawn until [`Backend::resize`] gives it one.
     ///
-    /// The config's stage choices beyond the position-coordinates shaders are not honoured: a
-    /// choice that asks for one is ignored and counted once as a `RendererStageNeeds` warning.
+    /// It retains the layer and sets its `device`, `pixelFormat` (`BGRA8Unorm_sRGB`),
+    /// `framebufferOnly`, `maximumDrawableCount` (2), `allowsNextDrawableTimeout` and
+    /// `presentsWithTransaction` (off). The view sets the rest: `contentsScale`, `drawableSize`,
+    /// `colorspace` and `isOpaque`. When `new` fails, the layer keeps what was set.
+    ///
+    /// A stage choice in `config` that Metal does not have is ignored, with one
+    /// `RendererStageNeeds` warning.
     ///
     /// # Errors
     ///
-    /// [`RenderError::SurfaceLost`] when the object is not a `CAMetalLayer`;
-    /// [`RenderError::Unsupported`] when the machine has no Metal device or a layer property
-    /// reads back other than it was set; [`RenderError::Device`] for a side above the largest
-    /// texture Metal makes here, or when Metal makes no pipeline, buffer or queue. A layer whose
-    /// properties read back other than they were set keeps the values `new` set.
+    /// - [`RenderError::SurfaceLost`]: the object is not a `CAMetalLayer`.
+    /// - [`RenderError::Unsupported`]: there is no Metal device, or the layer did not keep a
+    ///   property.
+    /// - [`RenderError::Device`]: a side is above the largest texture, or Metal makes no pipeline,
+    ///   buffer or queue.
     ///
     /// # Safety
     ///
-    /// `layer` points to a live Objective-C object for the whole call, and the call runs on the
-    /// thread that owns the layer (the main thread, for a layer in a view). After it returns the
-    /// backend may move to another thread, which then calls only `nextDrawable` on the layer.
-    /// The caller keeps its own strong reference to the layer until the backend is dropped (a view
-    /// owns its layer, and the shell destroys the host before it releases the view), so the
-    /// backend's release of the layer is never the last one.
+    /// `layer` points to a live Objective-C object, and the call runs on the thread that owns the
+    /// layer: the main thread, for a layer in a view. The caller keeps its own strong reference to
+    /// the layer until the backend is dropped, so that the backend's release is never the last one.
     pub unsafe fn new(
         layer: NonNull<c_void>,
         size: Size,
@@ -102,14 +88,12 @@ impl MetalBackend {
     }
 
     /// The highest `n` for which the device supports the GPU family `Apple<n>`, or 0 when it
-    /// supports none (the host logs it as `metal=apple<n>`). It asks about families up to
-    /// `Apple10`, the last one the bindings name, so a later family reads as 10.
+    /// supports none. A family above 10 reads as 10.
     pub fn gpu_family(&self) -> u32 {
         apple_family(&self.renderer.core.gpu.device)
     }
 
-    /// [`MetalBackend::new`] for a pointer that may be null, which is `SurfaceLost`: the
-    /// check the C entry point shares.
+    /// [`MetalBackend::new`] for a pointer that may be null, which is `SurfaceLost`.
     ///
     /// # Safety
     /// As [`MetalBackend::new`], except that `layer` may be null.
@@ -120,7 +104,7 @@ impl MetalBackend {
     ) -> Result<MetalBackend, RenderError> {
         let usable = |side: u32| side <= MAX_TEXTURE_SIDE_PX;
         autoreleasepool(|_| {
-            // SAFETY: the caller's contract: a live object (or null, which `layer_of` checks).
+            // SAFETY: `layer` is null or a live object (this function's contract).
             let layer = unsafe { layer_of(layer) }?;
             if !usable(size.w) || !usable(size.h) {
                 return Err(RenderError::Device(METAL_ALLOCATION_FAILED));
@@ -129,9 +113,6 @@ impl MetalBackend {
         })
     }
 
-    /// A backend over `layer`. When `configure` fails with `Unsupported("metal layer")`, the
-    /// layer has already been changed: its device, pixel format and the other properties hold
-    /// what was set, and the caller's layer is left so.
     fn attach(
         layer: Retained<CAMetalLayer>,
         size: Size,
@@ -155,8 +136,7 @@ impl MetalBackend {
     }
 }
 
-/// The `CAMetalLayer` `object` points to, retained. A null pointer, or an object of another
-/// class, is `SurfaceLost`, with nothing retained.
+/// The layer at `object`, retained. Null, or an object of another class, is `SurfaceLost`.
 ///
 /// # Safety
 /// `object` is null or points to a live Objective-C object.
@@ -164,7 +144,7 @@ unsafe fn layer_of(object: *mut c_void) -> Result<Retained<CAMetalLayer>, Render
     if object.is_null() {
         return Err(RenderError::SurfaceLost);
     }
-    // SAFETY: not null (checked above) and live (this function's contract), for this call.
+    // SAFETY: not null, and live (this function's contract).
     let object = unsafe { &*object.cast::<AnyObject>() };
     object
         .downcast_ref::<CAMetalLayer>()
@@ -172,9 +152,7 @@ unsafe fn layer_of(object: *mut c_void) -> Result<Retained<CAMetalLayer>, Render
         .ok_or(RenderError::SurfaceLost)
 }
 
-/// The layer properties the renderer depends on, as set or as read back. The device is its
-/// address: a layer holds the one device it was given, and two device objects are equal only
-/// when they are the same object.
+/// The layer properties the renderer depends on. The device is compared by its address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct LayerProperties {
     pub(super) device: Option<*const ()>,
@@ -186,7 +164,6 @@ pub(super) struct LayerProperties {
 }
 
 impl LayerProperties {
-    /// What `configure` sets on a layer for the device at `device`.
     pub(super) fn wanted(device: *const ()) -> LayerProperties {
         LayerProperties {
             device: Some(device),
@@ -198,7 +175,6 @@ impl LayerProperties {
         }
     }
 
-    /// What `layer` holds now.
     fn read_from(layer: &CAMetalLayer) -> LayerProperties {
         LayerProperties {
             device: layer.device().map(|set| address_of(&set)),
@@ -210,9 +186,8 @@ impl LayerProperties {
         }
     }
 
-    /// `Ok` when `self`, read back from a layer, is what was wanted; a layer that keeps another
-    /// value (a layer class that overrides a setter, or a count Metal ignores) is
-    /// `Unsupported("metal layer")`.
+    /// A layer class can override a setter, and Metal can ignore a value, so the caller compares
+    /// what it reads back.
     pub(super) fn check_against(self, wanted: LayerProperties) -> Result<(), RenderError> {
         if self == wanted {
             Ok(())
@@ -222,13 +197,10 @@ impl LayerProperties {
     }
 }
 
-/// The address of the object `device` points to.
 fn address_of(device: &Device) -> *const () {
     std::ptr::from_ref(device).cast()
 }
 
-/// Sets the layer properties the renderer depends on and reads each back
-/// ([`LayerProperties::check_against`]).
 fn configure(layer: &CAMetalLayer, device: &Device) -> Result<(), RenderError> {
     let wanted = LayerProperties::wanted(address_of(device));
     layer.setDevice(Some(device));
@@ -240,9 +212,8 @@ fn configure(layer: &CAMetalLayer, device: &Device) -> Result<(), RenderError> {
     LayerProperties::read_from(layer).check_against(wanted)
 }
 
-/// Whether `config` chooses a stage this backend does not have: the position-coordinates
-/// shaders turned off (it has only those), or any other stage turned on. A stage left at its
-/// default asks for nothing.
+/// Whether `config` turns the position-coordinates shaders off, the only ones Metal has, or turns
+/// another stage on. A stage at its default asks for nothing.
 pub(super) fn asks_for_a_stage_metal_lacks(config: &RendererConfig) -> bool {
     let on = |stage| config.stage_choice(stage) == StageChoice::On;
     #[cfg(any(test, feature = "lab"))]
@@ -255,9 +226,8 @@ pub(super) fn asks_for_a_stage_metal_lacks(config: &RendererConfig) -> bool {
 }
 
 impl Backend for MetalBackend {
-    /// Records the size the host wants. The layer's `drawableSize` is the view's to set, on the
-    /// main thread, before this call. A side above the largest texture Metal makes is
-    /// `Device(METAL_ALLOCATION_FAILED)`, and the size is not recorded.
+    /// The view sets the layer's `drawableSize` on the main thread before this call. A side above
+    /// the largest texture is `Device(METAL_ALLOCATION_FAILED)`.
     fn resize(&mut self, size: Size) -> Result<(), RenderError> {
         if size.w > MAX_TEXTURE_SIDE_PX || size.h > MAX_TEXTURE_SIDE_PX {
             return Err(RenderError::Device(METAL_ALLOCATION_FAILED));
@@ -279,9 +249,8 @@ impl Backend for MetalBackend {
     }
 
     fn purge(&mut self, purge: Purge) -> Result<(), RenderError> {
-        // SAFETY: `PurgeOps::wait_idle` of this backend is `wait_all_slots`, which returns `Ok`
-        // only once every slot's frame is done, so no command buffer reads the ring or a staging
-        // buffer.
+        // SAFETY: this backend's `PurgeOps::wait_idle` is `wait_all_slots`, which returns `Ok` only
+        // once every slot's frame is done, so no command buffer reads the ring or a staging buffer.
         unsafe { run_purge(self, purge) }
     }
 }
@@ -312,8 +281,7 @@ impl RenderBackend for MetalBackend {
         self.with_failed_pictures(result)
     }
 
-    /// The frames committed with their present encoded, whether or not the GPU has run them or the
-    /// screen has shown them.
+    /// Counts the frames whose present was committed, whether or not the screen has shown them.
     fn presented_frames(&self) -> u64 {
         self.renderer.committed_frames()
     }
@@ -322,17 +290,10 @@ impl RenderBackend for MetalBackend {
         Some(Arc::clone(&self.renderer.core.gpu.deadline))
     }
 
-    /// The backend's part of a [`FrameReport`], or `None` when the config did not ask for one
-    /// (`RendererConfig::wants_frame_report`), decided as the Vulkan backend decides it. The
-    /// numbers are the latest the backend has, and not all of one frame: `render_ns` is the last
-    /// committed draw's CPU time to record and commit, `gpu_ns` is the GPU time of a draw two or
-    /// three before the latest (`GPUEndTime - GPUStartTime` of a command buffer whose status is
-    /// `Completed`: the buffer is taken where the next draw of the same slot waits for it and,
-    /// when it is not yet `Completed` then, kept and read at a later report), `None` before one
-    /// was read, and `cost` is the cost of the kept scene on the layer's size as Metal draws it
-    /// ([`Scene::cost`]). A draw skipped at the slot wait leaves both times; one skipped for its
-    /// drawable leaves `render_ns`; a read of 0 keeps the earlier `gpu_ns`. The kept scene is the
-    /// last one handed over. `ui_ns` is 0: the host sets it.
+    /// `None` when the config asked for no report. The numbers are not all of one frame:
+    /// `render_ns` is of the last committed draw, `gpu_ns` of a draw two or three before it (`None`
+    /// until one was read), and `cost` is the last scene handed over, on the layer's size. The host
+    /// sets `ui_ns`.
     fn frame_report(&self) -> Option<FrameReport> {
         let kept = self.kept.last.as_ref().map(|(scene, _)| scene);
         self.renderer.frame_report(kept)
@@ -340,8 +301,7 @@ impl RenderBackend for MetalBackend {
 }
 
 impl MetalBackend {
-    /// `result` with the picture slots marked failed since the last frame's statistics, on success. A
-    /// frame that failed keeps them for the next one that succeeds, as the Vulkan backend does.
+    /// A frame that failed leaves the failed slots for the next one that succeeds.
     fn with_failed_pictures(
         &mut self,
         result: Result<FrameStats, RenderError>,
@@ -352,7 +312,7 @@ impl MetalBackend {
         })
     }
 
-    /// Runs `step` over the kept last scene, keeping it; `None` without one.
+    /// Runs `step` over the last scene, if there is one, and keeps the scene.
     fn on_last_scene<R>(
         &mut self,
         step: impl FnOnce(&mut Renderer<LayerOutput>, &Scene, crate::color::Rgba) -> R,
@@ -366,18 +326,14 @@ impl MetalBackend {
 
 #[cfg(test)]
 impl MetalBackend {
-    /// Drops the backend as if the wait for the GPU had failed: by value, so nothing uses it
-    /// afterwards.
     pub(super) fn drop_after_failed_wait(self) {
         self.renderer.drop_after_failed_wait();
     }
 
-    /// The renderer's core.
     pub(super) fn core(&mut self) -> &mut RenderCore {
         &mut self.renderer.core
     }
 
-    /// The textures of the glass pass's targets.
     pub(super) fn glass_textures(
         &self,
     ) -> Vec<Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLTexture>>> {
@@ -420,8 +376,8 @@ impl PurgeOps for MetalBackend {
     }
 
     unsafe fn wipe_ring_and_staging(&mut self) {
-        // SAFETY: `run_purge` calls this only after `wait_idle` returned `Ok`, which is
-        // `wait_all_slots` (this method's contract).
+        // SAFETY: `run_purge` calls this only after `wait_idle`, which is `wait_all_slots`,
+        // returned `Ok`.
         unsafe { self.renderer.core.wipe_ring_and_staging() };
     }
 
@@ -429,12 +385,12 @@ impl PurgeOps for MetalBackend {
         self.kept.wipe_scenes(keep_last);
     }
 
-    /// Metal keeps no damage state: every frame is drawn in full. What it keeps of the screen is the
-    /// glass pass's backdrops: they are zeroed and let go before the presents, which may draw new ones.
-    /// Those go in [`PurgeOps::free_glass_images`], so after it there is nothing left here.
+    /// Metal draws every frame in full and keeps no damage. The glass backdrops are what it keeps
+    /// of the screen. They go before the presents, which may draw new ones, and those go in
+    /// [`PurgeOps::free_glass_images`].
     fn forget_damage(&mut self) {
-        // An error is not lost: what was not cleared still waits, and the purge's picture step clears it
-        // with its own textures and returns that clear's error.
+        // What was not cleared still waits, and the purge's picture step clears it and returns the
+        // error.
         let _ = self.renderer.core.release_glass_targets();
     }
 }

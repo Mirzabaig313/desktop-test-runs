@@ -1,25 +1,19 @@
-//! Text that was laid out, drawn and wiped is in no block the painter frees: a sensitive layout
-//! shapes in a buffer of its own and zeroes it, and `TextPainter::wipe` zeroes the kept one
-//! before it drops it. The spy allocator is this binary's global allocator, so it is its own test
-//! binary; `watch` counts the blocks freed holding a marker.
+//! No block that a painter frees still holds text it laid out: a sensitive layout wipes the buffer
+//! it shapes in, and `TextPainter::wipe` wipes the rest.
 //!
 //! Three forms of the text are watched:
-//! - its UTF-8 bytes, which the painter keeps in paragraphs it wipes;
-//! - the items of the shaper's buffer, which harfrust 0.16.2 lays out as 20 bytes each (the glyph
-//!   id, a mask, the cluster, two more words), so the first item of a text of one letter is a
-//!   marker of 20 bytes whose glyph id is that letter's in the fixture font;
-//! - a code point, as the four bytes of a `u32`: a paragraph cache entry is a struct with enums
-//!   in it, and the bytes under an enum's unused variant or an empty `Option` were once a
-//!   character of its text (the stack slot they were built in held it).
 //!
-//! The item marker depends on harfrust's layout of an item. `a_plain_painter_drop_frees_the_item_marker`
-//! is the control: a painter dropped without a wipe frees a block that holds it, so a harfrust
-//! that lays items out differently fails there and does not leave the other tests passing
-//! on nothing.
+//! - its UTF-8 bytes,
+//! - the items of harfrust's shaping buffer, 20 bytes each (a glyph id, a mask, a cluster and two
+//!   more words),
+//! - a code point as the four bytes of a `u32`, which can survive in the unused bytes of a
+//!   cache entry.
 //!
-//! What no call reaches stays out of this watch: harfrust's digest and glyph set, the room its
-//! lists used past the most items a run showed, the caches of the font's old model and the paint
-//! budget's tables (D-SEC-12).
+//! The second marker depends on harfrust's layout. If that changes, the control
+//! `a_plain_painter_drop_frees_the_item_marker` fails.
+//!
+//! Some of harfrust's own memory cannot be wiped and is not covered: its digest and glyph set,
+//! unused room in its lists, the font model's caches and the paint budget's tables.
 
 use framebind_core::{EditBuffer, Rgba, Scene, TextPainter, TextStyle};
 use framebind_test::free_spy::{FreeSpy, watch};
@@ -28,24 +22,21 @@ use framebind_test::painter;
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// The text, whose UTF-8 bytes are the marker.
 const WORD: &str = "zorpwipemarker77";
 
-/// Eight letters `q`, and the marker that is the first item of their shaped buffer: glyph id 82
-/// (`R`), mask 0, cluster 0, then the words 2 and 5. A `'static` literal, so the test keeps no
-/// heap copy of it.
+/// The first item of the shaped [`LETTERS`]: glyph id 82 (`R`), mask 0, cluster 0, then the words 2
+/// and 5.
 const LETTERS: &str = "qqqqqqqq";
 const FIRST_ITEM: &str = "R\0\0\0\0\0\0\0\0\0\0\0\u{2}\0\0\0\u{5}\0\0\0";
 
-/// A character the fixture font lacks (`U+5A4B`), eight times, and its code point as four bytes:
-/// the letters `KZ` and two zeros.
+/// A character that the fixture font lacks, and its code point `U+5A4B` as four bytes.
 const CHARACTERS: &str = "\u{5a4b}\u{5a4b}\u{5a4b}\u{5a4b}\u{5a4b}\u{5a4b}\u{5a4b}\u{5a4b}";
 const CODE_POINT: &str = "KZ\0\0";
 
 const INK: Rgba = Rgba(0, 0, 0, 255);
 
-/// How many blocks were freed holding `marker`, while `text` was laid out sensitive, drawn,
-/// let go of and wiped.
+/// Lays out `text` as sensitive, draws it and wipes the painter. Returns the blocks freed with
+/// `marker` in them.
 fn freed_by_a_sensitive_layout(text: &'static str, marker: &'static str) -> u32 {
     let mut painter = painter();
     let style = TextStyle::new(17.0).with_sensitive(true);
@@ -59,7 +50,8 @@ fn freed_by_a_sensitive_layout(text: &'static str, marker: &'static str) -> u32 
     freed
 }
 
-/// How many blocks `wipe` freed holding `marker`, after `text` was laid out plain and drawn.
+/// Lays out `text` as plain and draws it. Returns the blocks that `wipe` freed with `marker` in
+/// them.
 fn freed_by_the_wipe_of_plain_text(text: &'static str, marker: &'static str) -> u32 {
     let mut painter: TextPainter = painter();
     let layout = painter.layout(text, &TextStyle::new(17.0), None);
@@ -72,7 +64,6 @@ fn freed_by_the_wipe_of_plain_text(text: &'static str, marker: &'static str) -> 
     freed
 }
 
-/// The marker of a shaped item is the first item of `LETTERS` in the fixture font.
 #[test]
 fn the_item_marker_is_what_the_shaper_makes() {
     let font = framebind_text::Font::from_bytes(framebind_test::FIXTURE_FONT.to_vec(), 0)
@@ -81,7 +72,7 @@ fn the_item_marker_is_what_the_shaper_makes() {
     assert_eq!(glyphs[0].id, 82, "the glyph id the marker holds");
 }
 
-/// The control of the item markers: with no wipe the buffer is freed as it is.
+/// The control: without a wipe the watch sees the item marker.
 #[test]
 fn a_plain_painter_drop_frees_the_item_marker() {
     let mut painter = painter();
@@ -118,7 +109,7 @@ fn a_wiped_painter_frees_no_cached_code_point() {
     assert_eq!(freed_by_the_wipe_of_plain_text(CHARACTERS, CODE_POINT), 0);
 }
 
-/// The buffer lives past the watch: a plain one keeps its text's bytes in its own block.
+/// The buffer outlives the watch, because a plain one keeps its text in its own block.
 #[test]
 fn dropped_cut_text_frees_no_utf8_text() {
     let mut buffer = EditBuffer::new(WORD);

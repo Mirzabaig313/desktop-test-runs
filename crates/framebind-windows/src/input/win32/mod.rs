@@ -1,6 +1,4 @@
-//! What Windows is asked about the input, on Windows: the mouse as a pointer, a pointer's
-//! samples, the modifiers held, a key's own character, the wheel's setting and the system cursor.
-//! Each call sends the window nothing.
+//! What the input code asks Windows. No call here sends the window a message.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,17 +26,16 @@ use crate::messages::ScreenPoint;
 use crate::messages::pointer::counter_ns;
 use crate::window::input::{PointerReading, Readings};
 
-/// The lines a notch scrolls where Windows does not say: its own default.
+/// Windows' own default, for when it does not answer.
 const DEFAULT_WHEEL_UNITS: u32 = 3;
 
-/// Whether the mouse sends pointer messages: [`take_mouse_as_pointer`] was taken.
 static MOUSE_IS_POINTER: AtomicBool = AtomicBool::new(false);
 
-/// Makes the mouse send pointer messages (`WM_POINTER*`) as the pen and touch do, for the rest
-/// of the process. False when Windows refuses: the mouse then sends its old messages, which the
-/// window leaves to Windows. Called once, before the first window.
+/// Makes the mouse send `WM_POINTER*` messages like a pen, for the rest of the process. False when
+/// Windows refuses: the window then leaves the old mouse messages to Windows. Call it once, before
+/// the first window.
 pub(crate) fn take_mouse_as_pointer() -> bool {
-    // SAFETY: it takes a flag; a second call is refused and changes nothing.
+    // SAFETY: it takes a flag. A second call is refused.
     let taken = unsafe { EnableMouseInPointer(true) }.is_ok();
     if taken {
         MOUSE_IS_POINTER.store(true, Ordering::Relaxed);
@@ -46,28 +43,27 @@ pub(crate) fn take_mouse_as_pointer() -> bool {
     taken
 }
 
-/// Whether [`take_mouse_as_pointer`] was taken in this process.
 pub(crate) fn mouse_is_pointer() -> bool {
     MOUSE_IS_POINTER.load(Ordering::Relaxed)
 }
 
-/// Where the cursor was when Windows queued the message being handled.
+/// Where the cursor was when Windows queued the current message.
 pub(crate) fn message_position() -> ScreenPoint {
-    // SAFETY: it reads one number of this thread's queue.
+    // SAFETY: no argument. It reads one number of this thread's queue.
     let packed = unsafe { GetMessagePos() };
-    // Two signed 16-bit halves, as `GET_X_LPARAM` and `GET_Y_LPARAM` read them.
+    // Two signed 16-bit halves, as for `GET_X_LPARAM` and `GET_Y_LPARAM`.
     ScreenPoint {
         x_px: i32::from((packed & 0xFFFF) as u16 as i16),
         y_px: i32::from((packed >> 16) as u16 as i16),
     }
 }
 
-/// The samples of pointer `id`'s message into `into`, oldest first: its history (at most
-/// [`MAX_POINTER_SAMPLES`], the newest) when `history`, else the newest. Nothing when Windows
-/// refuses the id.
+/// Reads the samples of the current message of pointer `id`, oldest first: at most
+/// [`MAX_POINTER_SAMPLES`] with `history`, else the newest only. Reads none when Windows refuses
+/// the id.
 pub(crate) fn pointer_readings(id: u16, history: bool, into: &mut Readings) {
     let mut newest = POINTER_INFO::default();
-    // SAFETY: `newest` takes one record; an id Windows does not know is refused.
+    // SAFETY: `newest` outlives the call. An unknown id is refused.
     if unsafe { GetPointerInfo(u32::from(id), &mut newest) }.is_err() {
         return;
     }
@@ -76,10 +72,10 @@ pub(crate) fn pointer_readings(id: u16, history: bool, into: &mut Readings) {
         return;
     }
     let mut entries = [POINTER_INFO::default(); MAX_POINTER_SAMPLES];
-    // Within `u32`: the room is 16.
+    // At most 16, so it fits a `u32`.
     let mut count = (newest.historyCount as usize).min(entries.len()) as u32;
-    // SAFETY: Windows writes at most `count` records, which `entries` has room for; they are the
-    // newest, newest first.
+    // SAFETY: Windows writes at most `count` records, and `entries` has room for them. They are the
+    // newest ones, newest first.
     let read =
         unsafe { GetPointerInfoHistory(u32::from(id), &mut count, Some(entries.as_mut_ptr())) };
     if read.is_err() {
@@ -105,10 +101,10 @@ fn reading_of(info: &POINTER_INFO) -> PointerReading {
     }
 }
 
-/// The top left of `hwnd`'s client area on the screen; `None` when Windows refuses.
+/// The corner of the client area on the screen.
 pub(crate) fn client_origin(hwnd: HWND) -> Option<ScreenPoint> {
     let mut corner = POINT::default();
-    // SAFETY: `corner` takes the two numbers; a window that is gone is refused.
+    // SAFETY: `corner` outlives the call. A window that is gone is refused.
     let placed = unsafe { ClientToScreen(hwnd, &mut corner) }.as_bool();
     placed.then_some(ScreenPoint {
         x_px: corner.x,
@@ -116,10 +112,10 @@ pub(crate) fn client_origin(hwnd: HWND) -> Option<ScreenPoint> {
     })
 }
 
-/// The modifiers held for the message being handled.
+/// The modifiers held when the current message was sent.
 pub(crate) fn modifiers_held() -> Modifiers {
     let state = |key: u16| {
-        // SAFETY: it reads one key's state from this thread's message queue.
+        // SAFETY: no pointer. It reads this thread's keyboard state.
         unsafe { GetKeyState(i32::from(key)) }
     };
     modifiers([
@@ -131,9 +127,9 @@ pub(crate) fn modifiers_held() -> Modifiers {
     ])
 }
 
-/// The character `virtual_key` types with nothing held, under this thread's keyboard layout.
+/// The character a key types with nothing held, under this thread's keyboard layout.
 pub(crate) fn key_character(virtual_key: u16) -> Option<char> {
-    // SAFETY: both read one number; a key the layout has no character for answers 0.
+    // SAFETY: no pointers. A key without a character answers 0.
     let mapped = unsafe {
         let layout = GetKeyboardLayout(0);
         MapVirtualKeyExW(u32::from(virtual_key), MAPVK_VK_TO_CHAR, Some(layout))
@@ -141,7 +137,7 @@ pub(crate) fn key_character(virtual_key: u16) -> Option<char> {
     base_character(mapped)
 }
 
-/// The lines a wheel's notch scrolls, or the characters for a horizontal one.
+/// Lines per notch, or characters for a horizontal wheel.
 pub(crate) fn wheel_units(horizontal: bool) -> u32 {
     let action = if horizontal {
         SPI_GETWHEELSCROLLCHARS
@@ -149,7 +145,7 @@ pub(crate) fn wheel_units(horizontal: bool) -> u32 {
         SPI_GETWHEELSCROLLLINES
     };
     let mut units = DEFAULT_WHEEL_UNITS;
-    // SAFETY: both settings write one `u32`, which `units` is, and it outlives the call.
+    // SAFETY: both settings write one `u32`, and `units` outlives the call.
     let read = unsafe {
         SystemParametersInfoW(
             action,
@@ -164,11 +160,11 @@ pub(crate) fn wheel_units(horizontal: bool) -> u32 {
     units
 }
 
-/// Shows the system cursor of that number (`messages::cursor::system_cursor`).
+/// `system_cursor` is one of `messages::cursor::system_cursor`'s numbers.
 pub(crate) fn show_cursor(system_cursor: u16) {
     let name = PCWSTR(std::ptr::without_provenance(usize::from(system_cursor)));
-    // SAFETY: the name is the number of a cursor of Windows' own (`MAKEINTRESOURCE`), which
-    // Windows shares and never frees, and an unknown number is refused. `SetCursor` sends nothing.
+    // SAFETY: the name is the number of a system cursor (`MAKEINTRESOURCE`), which is shared and
+    // never freed. An unknown number is refused.
     unsafe {
         if let Ok(cursor) = LoadCursorW(None, name) {
             SetCursor(Some(cursor));

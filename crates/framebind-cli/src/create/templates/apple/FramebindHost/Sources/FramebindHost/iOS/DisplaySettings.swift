@@ -3,16 +3,13 @@ import FramebindHostFFI
 import Foundation
 import UIKit
 
-/// The system's display settings the app follows: Reduce Transparency, Increase Contrast (iOS's
-/// Darker System Colors) and Low Power Mode. `flags` packs the three as the header's
-/// `FRAMEBIND_DISPLAY_*` bits, and `start` calls back on the main queue after the system changes
-/// any of them. The owner calls `stop()` before it ends the session.
+/// Reduce Transparency, Increase Contrast (Darker System Colors in UIKit), Reduce Motion and Low
+/// Power Mode, as `FRAMEBIND_DISPLAY_*` bits. Call `stop()` before the session ends.
 final class DisplaySettings {
     private var observers: [NSObjectProtocol] = []
 
     deinit { stop() }
 
-    /// The three settings now, each as its bit.
     static var flags: UInt32 {
         var flags: UInt32 = 0
         if UIAccessibility.isReduceTransparencyEnabled {
@@ -24,16 +21,20 @@ final class DisplaySettings {
         if ProcessInfo.processInfo.isLowPowerModeEnabled {
             flags |= UInt32(FRAMEBIND_DISPLAY_POWER_SAVING)
         }
+        if UIAccessibility.isReduceMotionEnabled {
+            flags |= UInt32(FRAMEBIND_DISPLAY_REDUCE_MOTION)
+        }
         return flags
     }
 
-    /// Starts calling `onChange` on the main queue when one of the three changes. Low Power Mode's
-    /// notification may arrive on another thread, and every call into the host is on the main one,
-    /// so each observer names the main queue.
+    /// Calls `onChange` on the main queue after each change, one of Bold Text too. The power notification can arrive on
+    /// another thread.
     func start(onChange: @escaping () -> Void) {
         let names: [Notification.Name] = [
             UIAccessibility.reduceTransparencyStatusDidChangeNotification,
             UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
+            UIAccessibility.reduceMotionStatusDidChangeNotification,
+            UIAccessibility.boldTextStatusDidChangeNotification,
             .NSProcessInfoPowerStateDidChange,
         ]
         observers = names.map { name in
@@ -41,7 +42,6 @@ final class DisplaySettings {
         }
     }
 
-    /// Stops the callbacks.
     func stop() {
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers = []

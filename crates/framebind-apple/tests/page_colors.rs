@@ -1,7 +1,5 @@
-//! The layer's colour before the first present is the app's page colour, which Rust answers
-//! (`framebind_host_page_color`). The Swift shell keeps no copy of a theme's background, so a
-//! change of the look reaches it with no Swift edit. The files are read as text, so this builds
-//! and runs on any host and fails when a colour is written into the shell again.
+//! The layer's colour before the first frame is the app's page colour, and the Swift shell has no
+//! colour of its own. Read as text.
 
 use std::fs;
 use std::path::Path;
@@ -13,8 +11,7 @@ fn read(relative: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|_| panic!("a repository file is readable"))
 }
 
-/// Whether `line` writes a colour out in numbers: a `CGColor` made from literals, a list of
-/// `CGFloat`s, or a `UIColor` or `NSColor` built from them.
+/// Whether `line` makes a colour from numbers.
 fn writes_a_colour(line: &str) -> bool {
     let code = line.split("//").next().unwrap_or("");
     let makes_colour = ["CGColor(", "UIColor(", "NSColor(", "[CGFloat]"]
@@ -23,7 +20,6 @@ fn writes_a_colour(line: &str) -> bool {
     makes_colour && code.chars().any(|c| c.is_ascii_digit())
 }
 
-/// The lines of `source` that write a colour out.
 fn colour_lines(source: &str) -> Vec<&str> {
     source
         .lines()
@@ -31,7 +27,6 @@ fn colour_lines(source: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Whether a line of code in `source` holds `needle`: a comment that names it does not count.
 fn code_has(source: &str, needle: &str) -> bool {
     source
         .lines()
@@ -39,12 +34,10 @@ fn code_has(source: &str, needle: &str) -> bool {
         .any(|code| code.contains(needle))
 }
 
-/// Whether `source` calls the export in code.
 fn asks_rust(source: &str) -> bool {
     code_has(source, "framebind_host_page_color(")
 }
 
-/// Whether `source` gives the view the session's page colour in code.
 fn gives_the_view_rusts_colour(source: &str) -> bool {
     code_has(source, "session?.pageColor(dark:")
 }
@@ -74,8 +67,7 @@ fn the_session_asks_the_export() {
     );
 }
 
-/// Whether `line` names a fixed colour of the system's in code (`NSColor.windowBackgroundColor`,
-/// `CGColor.black`): a colour the shell chose, which a look of the app's cannot change.
+/// Whether `line` names a colour of the system's, which a look of the app could not change.
 fn names_a_fixed_colour(line: &str) -> bool {
     let code = line.split("//").next().unwrap_or("");
     [
@@ -89,7 +81,6 @@ fn names_a_fixed_colour(line: &str) -> bool {
     .any(|name| code.contains(name))
 }
 
-/// The Mac shell's files that colour the window or the layer.
 const MAC_FILES: [&str; 3] = ["HostView.swift", "HostWindow.swift", "HostApp.swift"];
 
 #[test]

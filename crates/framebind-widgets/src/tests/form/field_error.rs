@@ -1,6 +1,5 @@
-//! `TextField::error`: a message under the field in `Danger` caption type that pushes what is
-//! below it down, is the field's error in the accessibility tree, is announced once per new
-//! message, takes no touch, and changes with no rebuild and nothing allocated at rest.
+//! `TextField::error`: a message under the field that pushes what is below it down, is the field's
+//! error in the accessibility tree and is announced once per new message.
 
 use framebind_core::testing;
 use std::cell::Cell;
@@ -24,10 +23,8 @@ const MESSAGE: &str = "Enter an email address";
 const OTHER: &str = "Use the form name@example.com";
 /// One caption line at font scale 1: 13 dp on an 18 dp line.
 const CAPTION_LINE: f32 = 18.0;
-/// What the secret test types.
 const SECRET: &str = "hunter2";
 
-/// Which field the form holds.
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     /// A text field that never calls `error`.
@@ -38,11 +35,9 @@ enum Kind {
     Secret,
 }
 
-/// Handles made inside the root's build, handed out to the test.
 type Made = Rc<Cell<Option<(Signal<Option<&'static str>>, Signal<EditBuffer>, Env)>>>;
 
-/// A column holding the field (placeholder "Email") and a "Below" button that counts its taps,
-/// at a scale of 2, so layout numbers are dp.
+/// A column holding the field (placeholder "Email") and a "Below" button that counts its taps.
 struct Form {
     app: App,
     message: Signal<Option<&'static str>>,
@@ -101,7 +96,7 @@ impl Form {
         Self::new(Kind::Plain, EditBuffer::new(""), start)
     }
 
-    /// Sets the message (no frame drawn).
+    /// Draws no frame.
     fn set(&mut self, m: Option<&'static str>) {
         let message = self.message;
         self.app.update(move || message.set(m));
@@ -130,7 +125,6 @@ impl Form {
     }
 }
 
-/// The glyphs of a frame drawn now in the theme's `Danger`: the error line's.
 fn line_glyphs(app: &mut App, dark: bool) -> Vec<GlyphInstance> {
     app.repaint_all();
     let drawn = app.frame(0).expect("drawn");
@@ -150,7 +144,7 @@ fn extent(glyphs: &[GlyphInstance]) -> [f32; 4] {
     e
 }
 
-/// Whether any node of `u` says `text` as its name, value or description.
+/// How many nodes of `u` say `text` as their name, value or description.
 fn saying(u: &TreeUpdate, text: &str) -> usize {
     u.nodes
         .iter()
@@ -158,7 +152,6 @@ fn saying(u: &TreeUpdate, text: &str) -> usize {
         .count()
 }
 
-/// The announcements in `u`: each live node's text and politeness.
 fn announced(u: &TreeUpdate) -> Vec<(&str, Live)> {
     u.nodes
         .iter()
@@ -166,7 +159,6 @@ fn announced(u: &TreeUpdate) -> Vec<(&str, Live)> {
         .collect()
 }
 
-/// The field's text input node (masked or not): its description and invalid state.
 fn field_error(u: &TreeUpdate) -> (Option<&str>, Option<Invalid>) {
     let inputs: Vec<_> = [Role::TextInput, Role::PasswordInput]
         .into_iter()
@@ -330,7 +322,7 @@ fn a_tap_on_or_below_the_line_reaches_the_widget_below() {
     tap(&mut f.app, middle.0 * SCALE, middle.1 * SCALE);
     assert_eq!(f.taps.get(), 1, "the button below");
 
-    // With no message the button sits right under the box, where the line would be.
+    // The button sits right under the box, where the line would be.
     f.show(None);
     let field = f.frame_of(f.field);
     let where_the_line_was = field.y + field.h + SPACE.xs + CAPTION_LINE / 2.0;
@@ -417,7 +409,6 @@ fn a_field_with_an_error_at_rest_allocates_nothing() {
     assert_steady(&mut f.app);
     f.show(Some(OTHER));
     assert_steady(&mut f.app);
-    // The same message set again does no work.
     f.set(Some(OTHER));
     assert_steady(&mut f.app);
 
@@ -455,17 +446,16 @@ fn a_secret_field_error_never_holds_the_secret() {
     );
     assert_eq!(held(&u), 0);
 
-    // The line draws the message, whatever the field holds.
     let mut empty = Form::new(Kind::Secret, EditBuffer::new_secret(), Some(MESSAGE));
-    // Where each glyph is drawn (its place in the atlas depends on what was drawn before).
+    // A glyph's place in the atlas depends on what was drawn before, so its bounds are compared.
     let line = |g: Vec<GlyphInstance>| g.iter().map(|g| g.bounds).collect::<Vec<_>>();
     assert_eq!(
         line(line_glyphs(&mut f.app, false)),
         line(line_glyphs(&mut empty.app, false))
     );
 
-    // Revealed, the field's value is its text, as without an error; the error and the
-    // announcements still hold the message only.
+    // Revealed, the field's value is its text. The error and the announcements still hold the
+    // message only.
     let u = tree(&mut f.app);
     let eye = labelled(&u, Role::Button, "Show password").0;
     assert!(act(&mut f.app, eye, Action::Click));
@@ -495,8 +485,8 @@ fn a_secret_field_error_never_holds_the_secret() {
     }
 }
 
-/// An app at scale 2 whose field (with `MESSAGE` set from its build) is built only once the
-/// returned switch is set: a screen that opens with an error already showing.
+/// An app whose field is built, with `MESSAGE` as its error, once the returned switch is set: a
+/// screen that opens with an error already showing.
 fn field_built_later() -> (App, Signal<bool>) {
     let made: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
     let m = made.clone();
@@ -546,7 +536,6 @@ fn build_time_error_is_announced_once_with_accessibility() {
     );
 }
 
-/// An app at scale 2 over `root`, drawn once; its field and the element after it.
 fn form_in<V: View + 'static>(root: impl FnOnce(Slot, Slot) -> V + 'static) -> (App, Slot, Slot) {
     let (field, after) = (Slot::default(), Slot::default());
     let (f, a) = (field.clone(), after.clone());
@@ -557,7 +546,6 @@ fn form_in<V: View + 'static>(root: impl FnOnce(Slot, Slot) -> V + 'static) -> (
     (app, field, after)
 }
 
-/// A field with `MESSAGE` under it, placeholder "Email".
 fn email_with_error() -> crate::TextField {
     text_field(signal(EditBuffer::new("")))
         .placeholder("Email")
@@ -617,8 +605,7 @@ fn at_font_scale_2_the_box_grows_and_the_error_stays_under_it() {
         assert!(!drawn.effects_capped, "the new scale settles");
     }
     let field = f.frame_of(f.field);
-    // One body line at font scale 2 (16 dp on a 24 dp line × 2 = 48 dp) and the box's padding no
-    // longer fit in 48 dp.
+    // One body line at font scale 2 (48 dp) and the box's padding no longer fit in 48 dp.
     assert!(field.h > 48.0, "the box grows: {}", field.h);
     let [_, top, _, bottom] = extent(&line_glyphs(&mut f.app, false));
     assert!(

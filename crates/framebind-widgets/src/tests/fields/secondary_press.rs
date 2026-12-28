@@ -1,5 +1,5 @@
-//! A mouse's right click beside a field: it is a press elsewhere as a tap is, so a shown secret
-//! masks again and the field's menu goes, while the focus stays where it is.
+//! A mouse's right click beside a field is a press elsewhere, as a tap is: a shown secret masks
+//! again and the field's menu goes, while the focus stays.
 
 use framebind_core::{EditBuffer, PointerButton, PointerEvent, PointerKind, PointerPhase};
 

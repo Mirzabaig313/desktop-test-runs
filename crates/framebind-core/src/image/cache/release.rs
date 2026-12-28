@@ -1,19 +1,16 @@
-//! How entries go: an eviction, the last handle's drop, the background's and the lock's
-//! release, a lost surface, a failed upload, memory pressure and the cache's drop.
+//! The ways an entry or its texture goes.
 
 use framebind_render::backend::{PictureUpload, SlotSet, TextureSlot, TextureUpload};
 
 use super::{ImageCache, ImageError, State, shown};
 
 impl ImageCache {
-    /// Drops entry `index` at a bound, counting the eviction.
     pub(super) fn evict(&mut self, index: u32) {
         self.stats.evictions += 1;
         self.drop_entry(index);
     }
 
-    /// Drops entry `index` with its key and kept bytes: its job is cancelled, its texture
-    /// released, its pixels wiped, and it leaves the cache's queues.
+    /// Drops entry `index` with its job, texture and place in the queues.
     pub(super) fn drop_entry(&mut self, index: u32) {
         self.stop_job(index);
         self.release_gpu(index);
@@ -28,12 +25,10 @@ impl ImageCache {
             State::Decoded(_) => self.uploads_due.retain(|&due| due != index),
             _ => {}
         }
-        // The key, the kept bytes and the pixels are wiped as they drop.
         drop(entry);
     }
 
-    /// Cancels entry `index`'s running job, which then delivers a result that drops; a job
-    /// waiting for the permit wakes and ends.
+    /// Cancels the job of entry `index`. Its result is ignored.
     fn stop_job(&mut self, index: u32) {
         let Some(entry) = self.entries[index as usize].as_mut() else {
             return;
@@ -45,9 +40,8 @@ impl ImageCache {
         }
     }
 
-    /// Takes entry `index` off the GPU, if it is on it, and leaves it lost: a create the host
-    /// has not taken is taken back (wiped), with no release; otherwise a release is queued.
-    /// True when a release was queued.
+    /// Takes entry `index` off the GPU. A create that the host has not taken is removed from the
+    /// queue, otherwise a release is queued. True in the second case.
     fn release_gpu(&mut self, index: u32) -> bool {
         let Some(entry) = self.entries[index as usize].as_mut() else {
             return false;
@@ -76,7 +70,7 @@ impl ImageCache {
         }
     }
 
-    /// Takes entry `index`'s pixels away and leaves it lost, its key and kept bytes kept.
+    /// Drops the pixels of entry `index` and keeps its key and encoded bytes.
     fn lose(&mut self, index: u32) {
         let Some(entry) = self.entries[index as usize].as_mut() else {
             return;
@@ -89,7 +83,7 @@ impl ImageCache {
         self.free_bytes(bytes);
     }
 
-    /// Drops the entries no handle holds any more: the frame after the last one dropped.
+    /// Drops the entries that no handle holds.
     pub(super) fn drop_unheld(&mut self) {
         for index in 0..self.entries.len() {
             let Some(entry) = self.entries[index].as_mut() else {
@@ -102,11 +96,9 @@ impl ImageCache {
         }
     }
 
-    /// The background's and the lock's release: cancels every running job, drops the waiting
-    /// ones and the results not yet taken (wiped), and takes every picture off the GPU. With
-    /// `keep_encoded`, the entries drawn in the last two frames that hold kept bytes stay,
-    /// lost, with their key and bytes; every other entry drops with its key. True when a
-    /// release was queued, so the host's purge must carry it.
+    /// Releases every picture and cancels every job, for the background and the lock. With
+    /// `keep_encoded`, the shown entries that have encoded bytes stay as lost. True when the host
+    /// has releases to carry out.
     pub(crate) fn release(&mut self, keep_encoded: bool) -> bool {
         let mut released = false;
         let frame = self.frame;
@@ -127,15 +119,13 @@ impl ImageCache {
         self.pending.clear();
         let mut late = std::mem::take(&mut self.spare);
         self.results.take(&mut late);
-        // Results that came in before this call: their pixels and bytes are wiped here.
         late.clear();
         self.spare = late;
         released
     }
 
-    /// A new surface: every picture on the GPU is lost with it and decodes again when drawn,
-    /// from its kept bytes when it has some. The queued steps were for the old surface: they
-    /// drop, wiped.
+    /// The surface is new, so the textures of the old one are gone. The pictures decode again when
+    /// drawn.
     pub(crate) fn lost(&mut self) {
         for index in 0..self.entries.len() as u32 {
             let on_gpu = self.entries[index as usize]
@@ -143,7 +133,7 @@ impl ImageCache {
                 .is_some_and(|entry| matches!(entry.state, State::OnGpu(_)));
             if on_gpu {
                 self.lose(index);
-                // Its upload worked on the old surface: a failure on the new one is a first.
+                // The retry was used up on the old surface.
                 self.entry_mut(index).retried = false;
             }
         }
@@ -151,13 +141,10 @@ impl ImageCache {
         self.uploads.clear();
     }
 
-    /// The renderer refused the creates of `slots`: each picture is decoded and sent again
-    /// once, then fails `OutOfMemory`. The renderer holds no failed slot, so none is released.
-    /// A slot whose create the host has not taken yet is skipped: the report is about the
-    /// slot's earlier picture, and the new create goes out as it is. A picture that leaves
-    /// the GPU with a surface or the background's release after its retry gets a retry again.
-    /// A failed slot asks for a frame, so the elements that draw its picture show it loading
-    /// or failed, and a lost one decodes again with no other frame needed.
+    /// The renderer refused the creates of `slots`. Each picture is decoded and sent a second time,
+    /// then fails with `OutOfMemory`. The renderer holds nothing for a failed slot, so none is
+    /// released. A slot with a create that the host has not taken is skipped, because the report is
+    /// about the slot's earlier picture.
     pub(crate) fn failed(&mut self, slots: SlotSet) {
         for slot in slots.iter() {
             if self.uploads.iter().any(|upload| is_create_of(upload, slot)) {
@@ -181,12 +168,11 @@ impl ImageCache {
             } else {
                 entry.retried = true;
             }
-            // Its elements show it lost or failed, and a lost one decodes again, at a frame.
             self.failed_since_frame = true;
         }
     }
 
-    /// Memory pressure: evicts what the last frame did not draw and drops every kept byte.
+    /// Memory pressure: evicts what the last frame did not draw and drops the encoded bytes.
     pub(crate) fn trim(&mut self) {
         let frame = self.frame;
         for index in 0..self.entries.len() as u32 {
@@ -200,7 +186,6 @@ impl ImageCache {
         self.drop_kept();
     }
 
-    /// Drops every kept byte, wiped.
     fn drop_kept(&mut self) {
         for entry in self.entries.iter_mut().flatten() {
             entry.kept = None;
@@ -210,9 +195,7 @@ impl ImageCache {
 }
 
 impl Drop for ImageCache {
-    /// Closes the result queue (a later result drops on its pool thread, wiped), cancels every
-    /// running job, wakes a job waiting for the permit, and closes the pool, whose threads end
-    /// after the job they run.
+    /// A result sent after this is dropped on its pool thread.
     fn drop(&mut self) {
         self.results.close();
         for entry in self.entries.iter().flatten() {
@@ -227,7 +210,6 @@ impl Drop for ImageCache {
     }
 }
 
-/// Whether `upload` is a create of `slot`.
 fn is_create_of(upload: &TextureUpload, slot: TextureSlot) -> bool {
     matches!(
         upload,

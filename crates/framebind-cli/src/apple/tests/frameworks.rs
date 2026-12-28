@@ -1,6 +1,3 @@
-//! The frameworks the app's crates name: the table's spellings, the names refused, and the link
-//! line of each route.
-
 use std::path::Path;
 
 use super::steps::{Step, find, ios_steps, mac_steps, simulator_steps, with_answer};
@@ -10,7 +7,6 @@ use crate::arguments::Platform;
 use crate::cargo_report::manifest_in;
 use crate::exit::{Failure, Outcome};
 
-/// A manifest as cargo writes it into a package, with `list` as the table's `frameworks`.
 fn manifest(list: &str) -> String {
     format!(
         "[package]\nname = \"half\"\n\n[package.metadata.framebind.apple]\nframeworks = {list}\n\n\
@@ -117,8 +113,8 @@ fn only_an_artifact_line_names_a_manifest() {
     }
 }
 
-/// `steps` with cargo reporting a crate for each of `crates` (its folder under `/deps`) before the
-/// app's static library, and with `extra` in `swiftc`'s frameworks.
+/// Adds a crate to cargo's report for each of `crates`, and `extra` to the frameworks that are
+/// linked.
 fn with_crates(steps: &[Step], crates: &[&str], extra: &[&str]) -> Vec<Step> {
     let cargo = find(steps, "cargo", &["build"]).clone();
     let report: String = crates
@@ -148,7 +144,6 @@ fn with_crates(steps: &[Step], crates: &[&str], extra: &[&str]) -> Vec<Step> {
     steps
 }
 
-/// A build of `platform` whose cargo reports `crates`, each with its manifest.
 fn build_with(
     platform: Platform,
     crates: &[(&str, String)],
@@ -175,7 +170,6 @@ fn build_with(
 fn each_route_links_the_frameworks_its_crates_name() {
     let plain = "[package]\nname = \"plain\"\n".to_owned();
     for platform in [Platform::Ios, Platform::IosSim, Platform::Mac] {
-        // One crate; then two with a name in common and one every app links already.
         for (crates, extra) in [
             (
                 vec![
@@ -238,8 +232,7 @@ fn a_table_in_a_text_or_a_list_is_not_read() {
         );
         assert_eq!(names(&text), some(&["Network"]), "{text}");
     }
-    // The table's own list comes after an open list of lists, a text that ends in a quote of its
-    // own, escaped quotes and a comment with an open bracket.
+    // The table comes after things a simple search would stumble over.
     for before in [
         "[package.metadata.other]\nlists = [\n[\"package\"],\n[ # [\n\"x\"],\n]\n",
         "[package]\ndescription = \"\"\"a \\\"\"\" b\"\"\"\"\"\n",
@@ -258,7 +251,7 @@ fn another_tools_inline_table_is_passed_over() {
     assert_eq!(names(text), some(&[]));
 }
 
-/// A manifest that names `count` frameworks, `<letter>0` and so on.
+/// A manifest with `count` frameworks: `<letter>0`, `<letter>1` and so on.
 fn many(letter: char, count: usize) -> String {
     let list: Vec<String> = (0..count).map(|at| format!("\"{letter}{at}\"")).collect();
     manifest(&format!("[{}]", list.join(", ")))
@@ -272,7 +265,7 @@ fn an_app_names_at_most_64_frameworks() {
         named
     };
     let extra: Vec<&str> = named.iter().map(String::as_str).collect();
-    // The same 64 from two crates are 64.
+    // The same 64 names from two crates count once.
     let crates = [("a", many('F', 64)), ("b", many('F', 64))];
     let (_, _, outcome) = build_with(Platform::Mac, &crates, &extra);
     assert_eq!(outcome, Ok(()));

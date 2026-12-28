@@ -1,5 +1,3 @@
-//! Which prefixes there are, and which slot a name is.
-
 use std::panic::catch_unwind;
 
 use super::{MAX_NOTICE_NAMES, Names};

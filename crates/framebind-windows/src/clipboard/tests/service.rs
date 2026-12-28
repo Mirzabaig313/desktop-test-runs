@@ -1,6 +1,4 @@
-//! The window's clipboard over a fake clipboard: the formats a copy places, the delayed render,
-//! the clear at its deadline and its timer, what another app's copy and the close do, and that
-//! the host's copy of the text is wiped.
+//! The window's clipboard over a fake one.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -15,14 +13,13 @@ use super::super::*;
 
 const OURS: isize = 0x1234;
 const OTHER: isize = 0x9999;
-/// The clipboard's clock at the copy, in ns.
+/// The clock at the copy, in ns.
 const T0: i64 = 5_000_000_000;
 /// `SENSITIVE_CLIP_MS` in ns.
 const SIXTY_S: i64 = 60_000_000_000;
-/// A secret no other code holds, as a `'static` literal so the test keeps no heap copy of it.
+/// A literal, so the test itself keeps no copy on the heap.
 const SECRET: &str = "hunter2-marker";
 
-/// What the fake clipboard was asked, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Asked {
     Open,
@@ -34,19 +31,16 @@ enum Asked {
     Pause(u32),
 }
 
-/// The clipboard as the fake keeps it.
 #[derive(Default)]
 struct Board {
     owner: isize,
     sequence: u32,
     formats: Vec<Format>,
-    /// The text on the clipboard, rendered.
+    /// Rendered text only.
     text: Option<Vec<u16>>,
 }
 
-/// A clipboard that writes down what it is asked and sends the window's messages back the way
-/// Windows does: `EmptyClipboard` of our clip sends `WM_DESTROYCLIPBOARD`, a read of our clip
-/// not rendered sends `WM_RENDERFORMAT`.
+/// Records its calls and sends the window's messages back from inside a call, as Windows does.
 struct FakePort {
     asked: RefCell<Vec<Asked>>,
     board: RefCell<Board>,
@@ -55,13 +49,13 @@ struct FakePort {
     can_set_timer: Cell<bool>,
     /// A format `SetClipboardData` refuses.
     refused: Cell<Option<Format>>,
-    /// What `GetClipboardOwner` and `GetClipboardSequenceNumber` say, in place of the board's.
+    /// Replaces what the board reports.
     reports: Cell<Option<(isize, u32)>>,
-    /// What `InSendMessageEx` answers: [`ISMEX_SEND`] while another app's call sends.
+    /// The answer of `InSendMessageEx`.
     in_send: Cell<u32>,
-    /// How far `CloseClipboard` moves the sequence number, as Windows does after a change.
+    /// How far `CloseClipboard` moves the sequence number.
     close_moves: Cell<u32>,
-    /// How many of the next opens fail, before `can_open` answers again.
+    /// How many of the next opens fail.
     busy_opens: Cell<u32>,
     window: RefCell<Weak<ClipboardService>>,
 }
@@ -75,7 +69,7 @@ impl FakePort {
         self.asked.borrow_mut().push(asked);
     }
 
-    /// Sends the window `msg`, as Windows would from inside the call that runs.
+    /// Sends the window a message from inside the call that runs.
     fn send(&self, msg: u32, wparam: usize) {
         let window = self.window.borrow().upgrade();
         if let Some(window) = window {
@@ -83,11 +77,11 @@ impl FakePort {
         }
     }
 
-    /// Another app copies `text`: our clip, if it was ours, is gone.
+    /// Another app copies `text`.
     fn other_copies(&self) {
         let ours = self.board.borrow().owner == OURS;
         if ours {
-            // Another process's `EmptyClipboard` sends it from its thread.
+            // From the other process's thread.
             self.in_send.set(ISMEX_SEND);
             self.send(WM_DESTROYCLIPBOARD, 0);
             self.in_send.set(0);
@@ -196,7 +190,7 @@ impl ClipboardPort for FakePort {
     }
 }
 
-/// A window's clipboard over a fake one that opens, at `T0`.
+/// The clipboard opens, and the time is `T0`.
 fn window() -> (Rc<ClipboardService>, FakePort) {
     let service = Rc::new(ClipboardService::new(OURS));
     let port = FakePort {
@@ -243,14 +237,13 @@ fn paste() -> ClipRequests {
     }
 }
 
-/// The text a paste reads, as a `String`.
 fn pasted(answers: ClipAnswers) -> Option<String> {
     answers
         .pasted
         .map(|pasted| String::from_utf16(&pasted.units).expect("UTF-16"))
 }
 
-/// The window with our sensitive clip of serial 1 on the clipboard.
+/// Our sensitive clip has the serial 1.
 fn with_a_secret() -> (Rc<ClipboardService>, FakePort) {
     let (window, port) = window();
     let answers = window.serve(copy("secret", true, 1), &port);
@@ -326,7 +319,7 @@ fn another_app_pastes_our_secret_from_our_copy() {
 #[test]
 fn a_rendered_secret_is_still_cleared() {
     let (window, port) = with_a_secret();
-    // The render moves the sequence number; the clip stays ours under the new one.
+    // The render moves the sequence number, and the clip stays ours.
     assert!(window.message(WM_RENDERFORMAT, CF_UNICODETEXT as usize, &port));
     port.take();
     window.serve(clear(1), &port);
@@ -428,7 +421,7 @@ fn a_refused_format_empties_the_clipboard() {
 #[test]
 fn a_secret_under_another_owner_is_refused() {
     let (window, port) = window();
-    // Windows reports a sequence number of 0 to a process that may not read it.
+    // A process that may not read the sequence number gets 0.
     port.reports.set(Some((OURS, 0)));
     FAILED_STEP.with(|failed| failed.set(None));
     let answers = window.serve(copy("secret", true, 1), &port);
@@ -468,12 +461,12 @@ fn a_busy_clipboard_is_tried_again_until_it_clears() {
     port.now_ns.set(T0 + SIXTY_S);
     window.expired(&port);
     assert_eq!(port.take(), [Asked::Open, Asked::Timer(Some(100))]);
-    // Each try that finds it busy waits twice as long, up to 5 s.
+    // Each wait is twice as long, up to 5 s.
     for wait_ms in [200, 400, 800, 1_600, 3_200, 5_000] {
         window.expired(&port);
         assert_eq!(port.take(), [Asked::Open, Asked::Timer(Some(wait_ms))]);
     }
-    // At the cap the timer, which repeats, is left as it is.
+    // The timer repeats, so it needs no change once the wait is at its longest.
     window.expired(&port);
     assert_eq!(port.take(), [Asked::Open]);
     port.can_open.set(true);
@@ -557,7 +550,7 @@ fn render_all_formats_tries_a_busy_clipboard_again() {
 #[test]
 fn a_posted_destroy_keeps_the_clip_and_its_clear() {
     let (window, port) = with_a_secret();
-    // Posted: neither inside our own empty nor sent by another thread.
+    // Neither sent from our own `EmptyClipboard` nor by another thread.
     assert!(window.message(WM_DESTROYCLIPBOARD, 0, &port));
     assert_eq!(port.take(), [], "the timer stays");
     assert!(window.holds_text());
@@ -670,7 +663,7 @@ fn the_clear_comes_before_the_copy() {
 #[test]
 fn a_clip_never_rendered_is_cleared_at_its_deadline() {
     let (window, port) = window();
-    // Windows moves the sequence number when the clipboard closes, not at `SetClipboardData`.
+    // Windows moves the sequence number when the clipboard closes.
     port.close_moves.set(1);
     window.serve(copy("secret", true, 1), &port);
     port.take();

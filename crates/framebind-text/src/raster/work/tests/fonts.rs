@@ -1,5 +1,5 @@
 //! Fonts whose "O" does one costly step many times, one for each step a font can ask of the
-//! rasteriser, and the builders of their tables. `font/fuzz_seeds.rs` makes seeds of them.
+//! rasteriser. `font/fuzz_seeds.rs` makes seeds of them.
 
 use crate::font::tests::{cff2_index, cs_operand};
 use crate::raster::png::tests::fonts::{
@@ -25,10 +25,10 @@ pub(super) fn replaced(font: &[u8], tag: &[u8; 4], table: Vec<u8>) -> Vec<u8> {
     out
 }
 
-/// `font`, a variable one, with `axes` axes that are all `wght`: a weight moves each of them.
+/// A variable `font` with `axes` axes that are all `wght`, so a weight moves each of them.
 pub(super) fn with_axes(font: &[u8], axes: u16) -> Vec<u8> {
     let mut fvar = Vec::new();
-    // No instances: their size, which a font of many axes has no room for, is not read.
+    // No instances. A font of many axes has no room for their size, which is not read then.
     for v in [
         1u16,
         0,
@@ -51,8 +51,7 @@ pub(super) fn with_axes(font: &[u8], axes: u16) -> Vec<u8> {
     replaced(font, b"fvar", fvar)
 }
 
-/// An `avar` of `axes` axes, the first with a map of `records` places and the others with none,
-/// and in a version 2 table the store that moves each axis by the others.
+/// An `avar` whose first axis has a map of `records` places. With a `store` it is version 2.
 pub(super) fn avar_table(axes: u16, records: u16, store: Option<Vec<u8>>) -> Vec<u8> {
     let version = if store.is_some() { 2 } else { 1 };
     let mut t = vec![0, version, 0, 0, 0, 0];
@@ -83,8 +82,8 @@ pub(super) fn glyf(outline: &[u8], part: &[u8]) -> Vec<u8> {
     with_glyphs(&with_wght_axis(100, 400, 900), &glyphs)
 }
 
-/// A simple glyph of `n` points that go up and down between y 0 and `height`, each `dx` further
-/// right, in contours of `contour` points, all of them with the flags `flags`.
+/// `n` points that go up and down between y 0 and `height`, each `dx` further right, in contours of
+/// `contour` points.
 pub(super) fn zigzag_of(n: usize, dx: i16, height: i16, contour: usize, flags: u8) -> Vec<u8> {
     let contours = n.div_ceil(contour);
     let ends = (1..=contours).map(|c| ((c * contour).min(n) - 1) as u16);
@@ -93,13 +92,12 @@ pub(super) fn zigzag_of(n: usize, dx: i16, height: i16, contour: usize, flags: u
     })
 }
 
-/// [`zigzag_of`] of points on the curve.
 pub(crate) fn zigzag(n: usize, dx: i16, height: i16, contour: usize) -> Vec<u8> {
     zigzag_of(n, dx, height, contour, 1)
 }
 
-/// A simple glyph whose contours end at `ends`, with `n` points stored, each `dx` right of the
-/// one before and `dy` of its index above it.
+/// A simple glyph whose contours end at `ends`, with `n` points stored, each `dx` right of the one
+/// before and `dy` of its index above it.
 pub(super) fn simple(
     ends: impl Iterator<Item = u16>,
     n: usize,
@@ -120,8 +118,8 @@ pub(super) fn simple(
     g
 }
 
-/// A composite glyph of `count` parts, each `glyph` turned a little and moved by (1, 1): every
-/// point of it is multiplied and moved.
+/// `count` parts, each `glyph` turned a little and moved by (1, 1), so that every point is
+/// multiplied and moved.
 pub(super) fn turned_parts(glyph: u16, count: usize) -> Vec<u8> {
     const ARGS_ARE_XY_VALUES: u16 = 0x0002;
     const MORE_COMPONENTS: u16 = 0x0020;
@@ -144,8 +142,8 @@ pub(super) fn turned_parts(glyph: u16, count: usize) -> Vec<u8> {
     g
 }
 
-/// One tuple of a glyph's variation data: its index with its flags, the coordinates it states
-/// (its peak, then the start and the end of its range, as the flags say) and its data.
+/// One tuple of a glyph's variation data: its index with its flags, the coordinates that the flags
+/// ask for (peak, start, end) and its data.
 #[derive(Clone)]
 pub(super) struct Tuple {
     pub index: u16,
@@ -159,7 +157,7 @@ pub(super) const RANGE: u16 = 0x4000;
 pub(super) const OWN_POINTS: u16 = 0x2000;
 
 impl Tuple {
-    /// A tuple of one axis that applies between the default and the heaviest weight.
+    /// One axis, applying between the default and the heaviest weight.
     pub(super) fn of(flags: u16, data: Vec<u8>) -> Tuple {
         Tuple {
             index: PEAK | flags,
@@ -169,15 +167,13 @@ impl Tuple {
     }
 }
 
-/// The variation data of a glyph: `n` times `tuple`, with the packed point numbers `shared` for
-/// all of them where there are some.
+/// `n` times `tuple`, with the packed point numbers `shared` when there are some.
 pub(super) fn variations(shared: Option<&[u8]>, tuple: &Tuple, n: usize) -> Vec<u8> {
     let flag = if shared.is_some() { 0x8000 } else { 0 };
     let headers = n * (4 + 2 * tuple.coords.len());
     let mut data = Vec::new();
     data.extend((n as u16 | flag).to_be_bytes());
-    // Where there is no data its place does not matter, and the headers can be longer than the
-    // place can say.
+    // Without data its place does not matter, and the headers can be longer than the place can say.
     let at = if tuple.data.is_empty() && shared.is_none() {
         4
     } else {
@@ -194,8 +190,8 @@ pub(super) fn variations(shared: Option<&[u8]>, tuple: &Tuple, n: usize) -> Vec<
     data
 }
 
-/// `font` with a `gvar` of `axes` axes that holds the variation data of `glyphs`, and `shared`,
-/// the peaks its tuples can name by index.
+/// `font` with a `gvar` that holds the variation data of `glyphs`. `shared` are the peaks that
+/// tuples can name by index.
 pub(super) fn with_gvar(
     font: &[u8],
     axes: u16,
@@ -225,13 +221,13 @@ pub(super) fn with_gvar(
     replaced(font, b"gvar", t)
 }
 
-/// `font` with `n` times `tuple` as the variation data of "O".
+/// `n` times `tuple` as the variation data of "O".
 pub(super) fn varied(font: &[u8], shared: Option<&[u8]>, tuple: &Tuple, n: usize) -> Vec<u8> {
     let own = variations(shared, tuple, n);
     with_gvar(font, 1, &[], &[(latin_glyph('O'), own)])
 }
 
-/// The packed point numbers `numbers`, which ascend, in runs of `run` numbers of two bytes.
+/// Ascending point numbers, packed in runs of `run` two-byte numbers.
 pub(super) fn packed_points(numbers: &[u16], run: usize) -> Vec<u8> {
     let mut out = (numbers.len() as u16 | 0x8000).to_be_bytes().to_vec();
     let mut last = 0;
@@ -249,13 +245,12 @@ pub(super) fn packed_points(numbers: &[u16], run: usize) -> Vec<u8> {
 pub(super) struct Store<'a> {
     pub axes: u16,
     pub regions: u16,
-    /// The regions each subtable names, one after another from region 0 and around.
+    /// How many regions each subtable names, one after another from region 0 and around.
     pub subtables: &'a [u16],
 }
 
 impl Store<'_> {
-    /// The store's bytes; each region rises from the default to its peak at half the axis and
-    /// falls to 0 at its end.
+    /// Each region rises from the default to its peak at half the axis and falls to 0 at its end.
     pub(super) fn bytes(&self) -> Vec<u8> {
         self.with_rows(0)
     }
@@ -289,24 +284,21 @@ impl Store<'_> {
 /// A `CFF2` table and the font around it.
 #[derive(Clone, Default)]
 pub(super) struct Cff2 {
-    /// The variation stores the top DICT names, in order, and whether it gives each place as a
-    /// real number, which no reader takes for an offset.
+    /// The stores the top DICT names, in order, and whether it gives each place as a real number,
+    /// which no reader takes for an offset.
     pub stores: Vec<(Vec<u8>, bool)>,
-    /// The charstring of "O".
     pub glyph: Vec<u8>,
     /// Bytes before the first entry of the top DICT.
     pub top: Vec<u8>,
     pub subrs: Vec<Vec<u8>>,
-    /// The Private DICT.
     pub private: Vec<u8>,
     /// The tag the table goes under.
     pub tag: Option<[u8; 4]>,
-    /// How many Font DICTs there are; every glyph uses the last.
+    /// Every glyph uses the last one.
     pub font_dicts: usize,
 }
 
 impl Cff2 {
-    /// A font with one store.
     pub(super) fn new(glyph: Vec<u8>, store: &Store<'_>) -> Cff2 {
         Cff2 {
             stores: vec![(store.bytes(), false)],
@@ -315,7 +307,7 @@ impl Cff2 {
         }
     }
 
-    /// The variable Latin fixture with these outlines in place of its `glyf`.
+    /// The variable Latin fixture with these outlines.
     pub(super) fn font(&self) -> Vec<u8> {
         let mut tables = charstring_tables(&with_wght_axis(100, 400, 900));
         tables.push((self.tag.unwrap_or(*b"CFF2"), self.table()));
@@ -326,7 +318,7 @@ impl Cff2 {
 
     fn table(&self) -> Vec<u8> {
         let int = |v: usize| [&[29][..], &(v as u32).to_be_bytes()].concat();
-        // A real number as long as an integer: `at` in decimal, with spare zeros before it.
+        // A real number as long as an integer: `at` in decimal, padded with zeros.
         let real = |v: usize| {
             let mut nibbles: Vec<u8> = format!("{v:07}").bytes().map(|b| b - b'0').collect();
             nibbles.push(0xF);
@@ -376,7 +368,7 @@ impl Cff2 {
     }
 }
 
-/// The tables of `font` but for its outlines, with the `maxp` of a font of charstrings.
+/// Without its outlines, and with the `maxp` of a font of charstrings.
 fn charstring_tables(font: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     let mut tables = tables(font);
     tables.retain(|t| &t.0 != b"glyf" && &t.0 != b"loca");
@@ -386,8 +378,8 @@ fn charstring_tables(font: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     tables
 }
 
-/// The Latin fixture with `CFF ` outlines whose "O" is `glyph`, with `charset` as the charset and
-/// `top` before the entries of the top DICT.
+/// The Latin fixture with `CFF ` outlines whose "O" is `glyph`. `top` goes before the entries of
+/// the top DICT.
 pub(super) fn cff_with(glyph: &[u8], charset: &[u8], top: &[u8]) -> Vec<u8> {
     let int = |v: usize| [&[29][..], &(v as u32).to_be_bytes()].concat();
     let o = latin_glyph('O');
@@ -428,17 +420,17 @@ pub(super) fn cff_with(glyph: &[u8], charset: &[u8], top: &[u8]) -> Vec<u8> {
     font
 }
 
-/// `dx dy rmoveto` and a square of 500 units, as a charstring with no `endchar`.
+/// `dx dy rmoveto` and a square of 500 units, without an `endchar`.
 pub(super) fn square() -> Vec<u8> {
     let mut c = square_charstring();
     c.pop();
     c
 }
 
-/// A charstring that draws [`square`], pushes and drops 16 zeros, does `step` `n` times and drops
-/// what that left. An operator with too few numbers takes the ones that were there before.
+/// Draws [`square`], pushes and drops 16 zeros, does `step` `n` times and drops what that left. An
+/// operator with too few numbers takes those that were there before.
 pub(super) fn repeated(step: &[u8], n: usize) -> Vec<u8> {
-    // An operator no charstring has: it only empties the stack.
+    // No charstring has this operator. It only empties the stack.
     const DROP_ALL: u8 = 2;
     let zeros = [vec![139; 16], vec![DROP_ALL]].concat();
     [square(), zeros, step.repeat(n), vec![DROP_ALL]].concat()
@@ -450,12 +442,11 @@ pub(super) fn accented(base: u8, accent: u8) -> Vec<u8> {
     [square(), vec![139, 139], codes.concat(), vec![14]].concat()
 }
 
-/// A charset by which glyph `n` has the `n`th standard name.
+/// Glyph `n` has the `n`th standard name.
 pub(super) fn names_in_order() -> Vec<u8> {
     [&[2, 0, 1][..], &latin_num_glyphs().to_be_bytes()].concat()
 }
 
-/// One region on one axis.
 pub(super) const SMALL_STORE: Store = Store {
     axes: 1,
     regions: 1,
@@ -467,7 +458,7 @@ pub(super) fn steps(step: &[u8], n: usize) -> Vec<u8> {
     Cff2::new(repeated(step, n), &SMALL_STORE).font()
 }
 
-/// `n` lines of a `CFF` glyph across the em and back.
+/// `n` lines across the em and back.
 pub(super) fn dense_lines(n: usize) -> Vec<u8> {
     let mut c = [cs_number(0), cs_number(0), vec![21]].concat();
     for i in 0..n {
@@ -477,7 +468,7 @@ pub(super) fn dense_lines(n: usize) -> Vec<u8> {
     cff_font(&[(latin_glyph('O'), c)])
 }
 
-/// `roll` of the whole stack: 511 numbers, then `n` rolls by 1.
+/// 511 numbers, then `n` rolls of the whole stack by 1.
 pub(super) fn full_rolls(n: usize) -> Vec<u8> {
     let roll = [cs_operand(511), cs_operand(1), vec![12, 30]].concat();
     let glyph = [square(), vec![139; 511], roll.repeat(n), vec![2]].concat();

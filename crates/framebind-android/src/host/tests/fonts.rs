@@ -1,5 +1,4 @@
-//! Font tests: background font answers, the wait for them, and secrets kept from the font
-//! worker.
+//! Answers of the font worker, the wait for them, and secrets kept from the worker.
 
 use super::*;
 
@@ -7,9 +6,8 @@ const LATIN: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/M
 const CJK: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 const FONTS_XML: &str = include_str!("../../../tests/fixtures/fonts.xml");
 
-/// The fixture chain: a Latin-only primary font and a Japanese fallback, read on a worker
-/// that waits for `gate` (when given) before it can read the Japanese file, and signals
-/// `notified` after each answer. Inline (no worker) without `notified`.
+/// A Latin primary font and a Japanese fallback. The worker waits for `gate` before it reads the
+/// fallback and signals `notified` after each answer. Without `notified` there is no worker.
 fn fixture_fonts(
     gate: Option<std::sync::mpsc::Receiver<()>>,
     notified: Option<std::sync::mpsc::Sender<()>>,
@@ -17,8 +15,7 @@ fn fixture_fonts(
     fixture_fonts_with(gate, None, notified)
 }
 
-/// [`fixture_fonts`], with the Hebrew file (which this device lacks: it reads as missing)
-/// waiting for `hebrew_gate` too, when given.
+/// [`fixture_fonts`], where the Hebrew file, which is missing, can wait for `hebrew_gate`.
 fn fixture_fonts_with(
     gate: Option<std::sync::mpsc::Receiver<()>>,
     hebrew_gate: Option<std::sync::mpsc::Receiver<()>>,
@@ -51,8 +48,8 @@ fn fixture_fonts_with(
     fonts
 }
 
-/// How many font answers the worker gives before Japanese typed into a field over a plain
-/// buffer shows in its font: a `secret_field` (revealed) or a `text_field`.
+/// How many answers the worker gives before Japanese typed into a revealed `secret_field` or a
+/// `text_field` shows in its font.
 fn rounds_until_japanese_shows(secret: bool) -> usize {
     let (notify, notified) = std::sync::mpsc::channel();
     let fonts = fixture_fonts(None, Some(notify));
@@ -70,7 +67,7 @@ fn rounds_until_japanese_shows(secret: bool) -> usize {
     });
     app.set_viewport(800, 1600, 2.0);
     let mut t = 0;
-    // Frames until no font is owed, the worker's answers taken in between; the answers.
+    // Draws until no font is owed, and counts the answers.
     let mut settle = |app: &mut App| {
         let mut rounds = 0;
         loop {
@@ -80,7 +77,7 @@ fn rounds_until_japanese_shows(secret: bool) -> usize {
             if !app.text_painter_mut().fonts_pending() {
                 return rounds;
             }
-            // One notification per answer; a poll takes every answer in so far.
+            // One notification per answer. A poll takes every answer so far.
             loop {
                 notified.recv_timeout(WAIT).expect("the worker answers");
                 if app.text_painter_mut().poll_fonts() {
@@ -93,8 +90,7 @@ fn rounds_until_japanese_shows(secret: bool) -> usize {
     };
     settle(&mut app);
     if secret {
-        // A tap on the field focuses it, then one on its eye (at the trailing edge of the
-        // 400 dp wide field) reveals it.
+        // One tap focuses the field, one on its eye at the end of the 400 dp reveals it.
         for (x, at_ms) in [(100.0, 0), (400.0 - 24.0, 1_000)] {
             let (x, y, down) = (2.0 * x, 2.0 * 24.0, at_ms * 1_000_000);
             app.pointer(PointerEvent::touch(PointerPhase::Down, 0, x, y, down));
@@ -113,11 +109,8 @@ fn rounds_until_japanese_shows(secret: bool) -> usize {
     settle(&mut app)
 }
 
-/// I2 end to end, as `framebind-text`'s `sensitive_text_never_reaches_the_font_worker` checks the
-/// painter: a revealed password in a secret field over a plain buffer is laid out
-/// sensitive, so the worker is told no characters. It is asked to probe the fallback
-/// file's faces, then to load the one that covers, where plain text gets the font it
-/// needs in one answer.
+/// The worker is told no characters of a secret, so it first probes the faces of the fallback file
+/// and then loads one. Plain text gets its font in one answer.
 #[test]
 fn a_revealed_password_never_reaches_the_font_worker() {
     assert_eq!(
@@ -132,12 +125,10 @@ fn a_revealed_password_never_reaches_the_font_worker() {
     );
 }
 
-/// An attached host whose app shows a line of Japanese above the gallery, with `fonts`.
 fn japanese_host(fonts: FontCollection) -> (Host, Probe) {
     line_host(fonts, "日本語の文字")
 }
 
-/// An attached host whose app shows `line` above the gallery, with `fonts`.
 fn line_host(fonts: FontCollection, line: &'static str) -> (Host, Probe) {
     let (mut host, probe, _) = attached();
     host.core.app = App::new(TextPainter::with_collection(fonts), || {
@@ -159,8 +150,7 @@ fn distinct_glyphs(d: &Drawn) -> usize {
     uvs.len()
 }
 
-/// A font answer that never comes: frames keep coming to look for it for 5 s of frame
-/// time, then stop, with one warning; a later frame still picks up a late answer.
+/// Frames look for the answer for 5 s, then stop with one warning.
 #[test]
 fn frames_stop_looking_for_a_font_that_never_comes() {
     const SECOND: i64 = 1_000_000_000;
@@ -184,7 +174,7 @@ fn frames_stop_looking_for_a_font_that_never_comes() {
     assert!(!host.frame(5 * SECOND), "given up after 5 s");
     assert!(!host.frame(6 * SECOND));
     assert_eq!(owed(&log_lines), 1, "said once");
-    // The answer comes late: the next frame (wanted for anything) still takes it.
+    // The next frame, wanted for anything, still takes it.
     gate.send(()).expect("gate");
     notified.recv_timeout(WAIT).expect("the worker answers");
     host.frame(7 * SECOND);
@@ -196,8 +186,7 @@ fn frames_stop_looking_for_a_font_that_never_comes() {
     assert_eq!(owed(&log_lines), 1);
 }
 
-/// A chain of slow reads that is still making progress: an answer at 4 s starts the
-/// 5 s wait again, so frames keep coming past 5 s while the next read is owed.
+/// An answer at 4 s starts the 5 s wait again.
 #[test]
 fn an_answer_restarts_the_wait_for_the_next_font() {
     const SECOND: i64 = 1_000_000_000;
@@ -211,7 +200,7 @@ fn an_answer_restarts_the_wait_for_the_next_font() {
     for t in 1..4 {
         assert!(host.frame(t * SECOND));
     }
-    // One of the two reads answers at 4 s; the other is still owed.
+    // One of the two reads answers at 4 s. The other is still owed.
     cjk.send(()).expect("gate");
     notified.recv_timeout(WAIT).expect("the worker answers");
     host.frame(4 * SECOND);
@@ -226,9 +215,8 @@ fn an_answer_restarts_the_wait_for_the_next_font() {
     hebrew.send(()).expect("gate");
 }
 
-/// Fallback fonts read off the UI thread. Text that waited on its font is laid out
-/// again once the font comes, with nothing of the primary font's `.notdef` left: the frame
-/// draws as many distinct glyphs as one whose fonts were all there from the start.
+/// No `.notdef` is left: the frame draws as many distinct glyphs as one that had its fonts from the
+/// start.
 #[test]
 fn text_waiting_on_a_background_font_shows_in_it_once_it_comes() {
     let (mut reference, probe) = japanese_host(fixture_fonts(None, None));
@@ -247,7 +235,7 @@ fn text_waiting_on_a_background_font_shows_in_it_once_it_comes() {
     assert!(host.frame(FRAME_NS), "still owed");
     gate.send(()).expect("gate");
     notified.recv_timeout(WAIT).expect("the worker answers");
-    // Frames as the host's loop draws them: each one wanted by the one before.
+    // Each frame is wanted by the one before.
     let brief = std::time::Duration::from_millis(100);
     let (mut n, mut shown, mut wants) = (2, false, true);
     while wants && !shown && n < 60 {
@@ -257,13 +245,11 @@ fn text_waiting_on_a_background_font_shows_in_it_once_it_comes() {
             shown |= distinct_glyphs(&d) == want;
         }
     }
-    // The frame that shows the font may be the last one wanted, drawn after the brief
-    // wait by a slow render thread: its draws are waited for in full before giving up.
+    // A slow render thread may draw the last wanted frame after the brief wait.
     while !shown && let Ok(d) = probe.drawn.recv_timeout(WAIT) {
         shown |= distinct_glyphs(&d) == want;
     }
     assert!(shown, "the text shows in its font, no .notdef left");
-    // Nothing owed any more: the frames stop.
     while wants && n < 60 {
         wants = host.frame(n * FRAME_NS);
         n += 1;

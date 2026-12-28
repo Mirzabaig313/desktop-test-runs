@@ -27,7 +27,6 @@ const BAR: IconData = IconData {
     stroke: Some(2.0),
 };
 
-/// A `side` px square at `(x, y)`.
 fn at(x: f32, y: f32, side: f32) -> Rect {
     Rect {
         x,
@@ -41,14 +40,13 @@ fn painter() -> TextPainter {
     TextPainter::new(font())
 }
 
-/// The coverage of `icon` at `px` (drawn by `rasterise` directly), as rows.
 fn mask(icon: &IconData, px: u32) -> Vec<u8> {
     let bmp = rasterise(icon, px, &mut FillGrid::default(), &Work::unbounded()).expect("draws");
     assert_eq!((bmp.w, bmp.h), (px, px));
     bmp.data
 }
 
-/// The one region queued for the atlas since the last take, as (w, h, data).
+/// The one region queued since the last take, as (w, h, data).
 fn region(p: &mut TextPainter) -> (u32, u32, Vec<u8>) {
     let regions: Vec<(u32, u32, Vec<u8>)> = p
         .atlas_mut()
@@ -76,7 +74,6 @@ fn an_icon_is_rasterised_once_per_size() {
     let (w, h, data) = region(&mut p);
     assert_eq!((w, h), (24, 24), "one 24 px mask");
     assert!(data.iter().any(|&c| c > 0));
-    // The second request hits the atlas: no raster, no upload, the same quad.
     let mut again = Scene::default();
     assert_eq!(
         p.draw_icon(&mut again, &SQUARE, at(10.0, 20.0, 24.0), INK),
@@ -95,7 +92,6 @@ fn an_icon_is_rasterised_once_per_size() {
     assert_eq!(first[0].bounds, second[0].bounds);
     assert_eq!(first[0].uv, second[0].uv);
     assert_eq!(first[0].bounds, [10.0, 20.0, 24.0, 24.0]);
-    // Another size is another mask; the same size elsewhere is not.
     p.draw_icon(&mut again, &SQUARE, at(100.0, 0.0, 24.0), INK);
     assert_eq!(p.icon_rasters(), 1);
     p.draw_icon(&mut again, &SQUARE, at(0.0, 0.0, 32.0), INK);
@@ -105,7 +101,6 @@ fn an_icon_is_rasterised_once_per_size() {
 
 #[test]
 fn stroked_and_filled_outlines_give_coverage_where_expected() {
-    // The filled square: full inside, empty outside, at scale 1 and 2.
     let m = mask(&SQUARE, 24);
     let px = |m: &[u8], side: usize, x: usize, y: usize| m[y * side + x];
     assert_eq!(px(&m, 24, 12, 12), 255);
@@ -115,18 +110,16 @@ fn stroked_and_filled_outlines_give_coverage_where_expected() {
     assert_eq!(px(&m, 24, 20, 12), 0, "just right of it");
     let m = mask(&SQUARE, 48);
     assert_eq!((px(&m, 48, 24, 24), px(&m, 48, 7, 24)), (255, 0));
-    // The stroked line, 2 wide at scale 1 (24 px for a 24 box): it covers exactly the two
-    // pixel rows either side of y = 12, fully, and nothing above or below.
+    // 2 px wide, so it fully covers the two pixel rows either side of y = 12.
     let m = mask(&BAR, 24);
     let column: Vec<u8> = (0..24).map(|y| px(&m, 24, 12, y)).collect();
     let mut expected = vec![0u8; 24];
     expected[11] = 255;
     expected[12] = 255;
     assert_eq!(column, expected);
-    // Round caps reach one unit past each end: a quarter disc in the pixel before it.
+    // Round caps reach one unit past each end.
     assert!(px(&m, 24, 3, 11) > 128, "the cap at the start");
     assert_eq!(px(&m, 24, 2, 11), 0, "and no further");
-    // Two filled paths lay over each other: the overlap is fully covered, not cancelled.
     const CROSS: IconData = IconData {
         name: "cross",
         view_box: 24.0,
@@ -152,8 +145,7 @@ fn sizes_snap_to_2_px() {
         assert_eq!(icon_px(nothing), None, "{nothing}");
     }
     assert_eq!(icon_px(1e30), Some(65_536), "held far past any atlas");
-    // An animated size from 20 to 30 px makes one entry per even size, and each quad is
-    // the mask's own size, centred in the box asked for.
+    // An animated size from 20 to 30 px makes one entry per even size.
     let mut p = painter();
     let mut scene = Scene::default();
     for tenth in 200..=300 {
@@ -170,7 +162,6 @@ fn sizes_snap_to_2_px() {
         [10.0, 10.0, 24.0, 24.0],
         "24 px, from 23 px"
     );
-    // A box that is not square: the icon is as big as its short side, centred.
     let mut scene = Scene::default();
     let wide = Rect {
         x: 0.0,
@@ -187,7 +178,7 @@ fn sizes_snap_to_2_px() {
 
 #[test]
 fn an_oversized_icon_is_refused_with_a_warning() {
-    // A 128 px atlas at its largest: icons up to 32 px (a quarter of it) are drawn.
+    // A 128 px atlas at its largest draws icons of up to 32 px.
     let mut p = TextPainter::with_atlas(font(), 64, 128);
     drop(p.atlas_mut().take_uploads());
     let mut scene = Scene::default();
@@ -198,7 +189,6 @@ fn an_oversized_icon_is_refused_with_a_warning() {
     );
     assert_eq!(IconProblem::TooBig.kind(), "IconTooBig");
     assert_eq!(p.icon_rasters(), 0, "refused before any mask is made");
-    // Reported once: the next frames draw nothing and say nothing.
     for _ in 0..3 {
         p.atlas_mut().begin_frame();
         assert_eq!(p.draw_icon(&mut scene, &SQUARE, big, INK), None);
@@ -206,7 +196,6 @@ fn an_oversized_icon_is_refused_with_a_warning() {
     assert_eq!(testing::instances(&scene).glyphs.len(), 0, "nothing drawn");
     assert!(p.atlas_mut().take_uploads().is_empty(), "nothing packed");
     assert_eq!(p.atlas().size(), 64, "nor grown for it");
-    // A quarter of the atlas is fine.
     assert_eq!(
         p.draw_icon(&mut scene, &SQUARE, at(0.0, 0.0, 32.0), INK),
         None
@@ -250,7 +239,6 @@ fn a_malformed_path_draws_nothing_and_warns() {
             "{:?}",
             icon.paths
         );
-        // Once: then it is known malformed, and not parsed again.
         assert_eq!(p.draw_icon(&mut scene, icon, at(0.0, 0.0, 24.0), INK), None);
         assert_eq!(
             testing::instances(&scene).glyphs.len(),
@@ -260,7 +248,6 @@ fn a_malformed_path_draws_nothing_and_warns() {
         );
         assert!(p.atlas_mut().take_uploads().is_empty());
     }
-    // Empty path data is not malformed: it draws nothing, quietly.
     let mut p = painter();
     let mut scene = Scene::default();
     let empty = bad(&[""], 24.0, Some(2.0));
@@ -293,8 +280,8 @@ fn the_path_parser_reads_svg_path_data() {
         let zeno: Vec<Command> = s.commands().collect();
         assert_eq!(parse(s), Some(zeno), "{s:?}");
     }
-    // Arcs: zeno's parser splits them into cubics with a slightly wrong pi (3.141579),
-    // so it may use one segment more; both end where the arc does.
+    // zeno's parser splits arcs with a slightly wrong pi (3.141579), so it may use one segment
+    // more.
     for s in ["M2.062 12.348a1 1 0 0 1 0-.696", "M0 0a1 1 0 011 1"] {
         let ours = parse(s).expect("parses");
         let zeno: Vec<Command> = s.commands().collect();
@@ -305,14 +292,13 @@ fn the_path_parser_reads_svg_path_data() {
             other => panic!("{s:?}: {other:?}"),
         }
     }
-    // Repeated arc groups, as Lucide writes them, which zeno's parser fails on: the same
-    // as the arcs written one by one.
+    // Repeated arc groups, as Lucide writes them, which zeno's parser fails on.
     assert_eq!(
         parse("M2 12a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0"),
         parse("M2 12a1 1 0 0 1 0-.696a10.75 10.75 0 0 1 19.876 0"),
     );
     assert!(zeno::validate_svg("M2 12a1 1 0 0 1 0-1 2 2 0 0 1 3 3").is_err());
-    // Exponents, and a zero radius (a line).
+    // Exponents, and a zero radius.
     assert_eq!(parse("M1e1 2E-1"), parse("M10 .2"));
     assert_eq!(parse("M0 0a0 5 0 0 1 4 4"), parse("M0 0L4 4"));
     for bad in [
@@ -353,7 +339,7 @@ fn an_arc_takes_its_size_and_sweep_from_its_flags() {
         let path = format!("M0 0A4 4 0 {flags} 4 4");
         parse_path(&path, MAX_ICON_COMMANDS, &mut out).expect("parses");
         assert_eq!(out, arc(size, sweep), "{flags}");
-        // The four arcs differ, so a flag read the wrong way gives another curve.
+        // A flag read the wrong way would give another curve.
         assert!(!seen.contains(&out), "{flags}");
         seen.push(out);
     }
@@ -374,7 +360,7 @@ fn a_command_after_a_close_starts_at_the_subpath_start() {
             Command::LineTo(p(4.0, 4.0)),
         ]
     );
-    // Drawn: the segment after the close goes down from (4, 4) to (4, 12).
+    // The segment after the close goes down from (4, 4) to (4, 12).
     let after = IconData {
         name: "after",
         view_box: 24.0,
@@ -388,8 +374,8 @@ fn a_command_after_a_close_starts_at_the_subpath_start() {
 
 #[test]
 fn a_hostile_path_stays_linear_or_is_refused() {
-    // A close then an arc, over and over: each arc starts at a written move, so finding
-    // its start point never walks back over the closes before it.
+    // Each arc starts at a written move, so finding its start point never walks back over the
+    // closes before it.
     let chain = |n: usize| {
         let mut s = String::from("M0 0");
         for _ in 0..n {
@@ -404,7 +390,6 @@ fn a_hostile_path_stays_linear_or_is_refused() {
             assert!(matches!(pair[1], Command::MoveTo(_)), "{pair:?}");
         }
     }
-    // Past the command cap: malformed, before more is read.
     let mut out = Vec::new();
     assert_eq!(parse_path(&chain(5_000), MAX_ICON_COMMANDS, &mut out), None);
     assert!(
@@ -423,7 +408,6 @@ fn a_hostile_path_stays_linear_or_is_refused() {
         rasterise(&many, 24, &mut FillGrid::default(), &Work::unbounded()),
         Err(IconProblem::Malformed)
     ));
-    // Past the byte cap, across paths: malformed before anything is parsed.
     let half: &'static str = String::leak(format!("M0 0{}", " ".repeat(MAX_ICON_PATH_BYTES / 2)));
     let wide = IconData {
         name: "wide",
@@ -447,7 +431,6 @@ fn a_hostile_path_stays_linear_or_is_refused() {
 
 #[test]
 fn closes_count_towards_the_command_cap() {
-    // Nothing but closes: few bytes, many commands. The cap holds for them too.
     let closes = format!("M0 0{}", "z".repeat(5_000));
     let mut out = Vec::new();
     assert_eq!(parse_path(&closes, MAX_ICON_COMMANDS, &mut out), None);
@@ -456,7 +439,7 @@ fn closes_count_towards_the_command_cap() {
         "stopped at the cap: {}",
         out.len()
     );
-    // Such a path followed by another one: malformed, never an arithmetic overflow.
+    // Such a path followed by another one must not overflow the arithmetic.
     let first: &'static str = String::leak(closes);
     let after = IconData {
         name: "closes",
@@ -468,7 +451,7 @@ fn closes_count_towards_the_command_cap() {
         rasterise(&after, 24, &mut FillGrid::default(), &Work::unbounded()),
         Err(IconProblem::Malformed)
     ));
-    // Exactly at the cap is fine: a move, then closes up to it.
+    // A move, then closes up to the cap.
     let at_cap = format!("M0 0{}", "z".repeat(MAX_ICON_COMMANDS - 1));
     let mut out = Vec::new();
     assert!(parse_path(&at_cap, MAX_ICON_COMMANDS, &mut out).is_some());
@@ -477,7 +460,6 @@ fn closes_count_towards_the_command_cap() {
 
 #[test]
 fn one_problem_report_per_icon_at_any_size() {
-    // A malformed icon whose size animates: parsed once, reported once, nothing kept.
     let bad = IconData {
         name: "bad",
         view_box: 24.0,
@@ -494,7 +476,6 @@ fn one_problem_report_per_icon_at_any_size() {
     assert_eq!(reported, [IconProblem::Malformed]);
     assert_eq!(p.icon_rasters(), 1, "parsed once");
     assert!(p.atlas().is_empty(), "no blank entries");
-    // An oversized one: reported once over every size too big, and still drawn small.
     let mut p = TextPainter::with_atlas(font(), 64, 128);
     let mut reported = Vec::new();
     for side in 33..=80 {
@@ -512,9 +493,8 @@ fn one_problem_report_per_icon_at_any_size() {
 
 #[test]
 fn icon_pixels_are_wiped_on_eviction() {
-    // Nine 16 px masks (17 px cells with their gap) fill a 64 px atlas; at its largest
-    // already, so a tenth after they went stale evicts them and repacks: the old pixels
-    // are wiped.
+    // Nine 16 px masks fill a 64 px atlas at its largest. A tenth, after they went stale, evicts
+    // them.
     const LINES: [&[&str]; 10] = [
         &["M2 2h4"],
         &["M2 3h4"],
@@ -552,10 +532,8 @@ fn icon_pixels_are_wiped_on_eviction() {
     });
     assert_eq!(wiped, 0, "the new pixels are written over the old ones");
     assert_eq!(p.atlas().len(), 1, "the stale icons are gone");
-    // Clearing the glyphs (memory pressure, lock) wipes icons too.
     drop(p.atlas_mut().take_uploads());
-    // The masks, and the grid the icons are filled in: 64 tiles of 512 bytes, and no block for
-    // masks this small.
+    // The masks, and the grid the icons are filled in: 64 tiles of 512 bytes.
     let grid = 64 * 512;
     assert_eq!(wiped_by(|| p.clear_glyphs()), 64 * 64 + grid);
     assert!(p.atlas().is_empty());
@@ -572,7 +550,7 @@ fn icons_are_told_apart_by_content_not_name() {
         name: "check",
         ..BAR
     };
-    // The same content under another address and name: one id, one atlas entry.
+    // The same content under another address and name.
     let copy = IconData {
         name: "copy",
         paths: Vec::leak(SQUARE.paths.to_vec()),
@@ -584,7 +562,6 @@ fn icons_are_told_apart_by_content_not_name() {
     assert_ne!(Some(a), ids.id(&theirs), "different outlines");
     assert_eq!(Some(a), ids.id(&copy), "the same outlines");
     assert_eq!(Some(a), ids.id(&SQUARE));
-    // A different stroke or view box is a different icon.
     assert_ne!(
         Some(a),
         ids.id(&IconData {
@@ -597,7 +574,6 @@ fn icons_are_told_apart_by_content_not_name() {
         ..SQUARE
     };
     assert_ne!(Some(a), ids.id(&stroked));
-    // Drawn: two masks for the two "check"s, none more for the copy.
     let mut p = painter();
     let mut scene = Scene::default();
     for icon in [&ours, &theirs, &copy] {
@@ -644,8 +620,7 @@ fn scale_one_is_draw_icon_exactly() {
     );
     assert_eq!(a.len(), 1);
     assert_eq!((a[0].bounds, a[0].uv), (b[0].bounds, b[0].uv));
-    // Today's literal values: placed on whole pixels, the mask's own size, the atlas's first
-    // entry (one pixel in from the corner, behind the empty gutter).
+    // The atlas's first entry is one pixel in from the corner.
     assert_eq!(a[0].bounds, [10.0, 21.0, 24.0, 24.0]);
     assert_eq!(a[0].uv, [1.0, 1.0, 24.0, 24.0]);
 }
@@ -656,7 +631,6 @@ fn a_scaled_icon_scales_its_quad_only() {
     let mut whole = Scene::default();
     p.draw_icon(&mut whole, &SQUARE, at(0.0, 0.0, 24.0), INK);
     let rasters = p.icon_rasters();
-    // The 24 px icon drawn at 0.5 about its own centre sits in a 12 px box.
     let mut half = Scene::default();
     let drawn = at(30.0, 40.0, 12.0);
     assert_eq!(
@@ -697,9 +671,8 @@ fn an_icon_is_not_drawn_at_a_bad_scale() {
 
 #[test]
 fn a_mask_holds_across_a_boundary_side() {
-    // 20 dp at 2.625 px/dp is 52.5 px, and 22 dp at 2.75 is 60.5: halfway between two even mask
-    // sides, where a side that is off by one ulp after the division by the scale would pick
-    // the other mask.
+    // 20 dp at 2.625 px/dp is 52.5 px and 22 dp at 2.75 is 60.5, halfway between two mask sizes,
+    // where one ulp of error would pick the other mask.
     for (dp, density) in [(20.0_f32, 2.625_f32), (22.0, 2.75)] {
         let mut p = painter();
         let mut scene = Scene::default();

@@ -1,5 +1,5 @@
-//! [`Env::touch_input`](crate::Env::touch_input): a finger's or a pen's press, against a mouse's and a
-//! hardware key.
+//! [`Env::touch_input`](crate::Env::touch_input): a finger or a pen, against a mouse and a hardware
+//! key.
 
 use std::cell::RefCell;
 use std::rc::Rc;

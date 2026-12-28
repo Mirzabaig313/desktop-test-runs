@@ -1,6 +1,6 @@
-//! The order an `App`'s fields drop in: the runtime drops the clock, the plugin side and the
-//! UI channel inbox, and the user closures they hold, while it is current. The app keeps a
-//! clone of each, declared before the runtime so that it drops first.
+//! The runtime drops the clock, the plugin side and the UI channel inbox, with the user closures
+//! they hold, while it is current. The app declares its own clones before the runtime, so they drop
+//! first.
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -10,8 +10,8 @@ use super::painter;
 use crate::plugin::Channel;
 use crate::{App, BuildCx, Signal, after, signal, ui_channel};
 
-/// Held by a user closure. When it drops it reads a signal of its app, as a closure's `Drop`
-/// may; the read panics when no runtime is current. `ran` records whether the read worked.
+/// Reads a signal of its app when it drops, which panics when no runtime is current. `ran` records
+/// that the read worked.
 struct ReadsTheRuntimeOnDrop {
     probe: Signal<u8>,
     ran: Rc<Cell<Option<bool>>>,
@@ -41,7 +41,7 @@ fn the_clock_the_plugin_side_and_the_inbox_drop_their_closures_while_the_runtime
                 ran: ran.clone(),
             };
             let in_timer = guard(&ran.0);
-            // Never due: the timer waits in the clock until the app drops.
+            // Waits in the clock until the app drops.
             after(u32::MAX, move || drop(in_timer));
             let in_listener = guard(&ran.1);
             TEARDOWN.listen(move |_, _| {

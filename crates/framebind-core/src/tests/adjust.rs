@@ -8,59 +8,45 @@ use accesskit::{Action, ActionData, ActionRequest, NodeId, ScrollUnit, TreeId};
 
 use super::claimed_keys::field;
 use super::{FRAME_NS, painter, sized, slot, take};
+use crate::test_support::{NO_KEYS as NONE, SHIFT};
 use crate::{
-    Adjust, App, BuildCx, ElementId, Env, FocusHandle, InputKind, Key, KeyEvent, Modifiers,
-    RangeValue, Role, Scope, Semantics, Signal, create_scope, signal,
+    Adjust, App, BuildCx, ElementId, Env, FocusHandle, InputKind, Key, KeyEvent, RangeValue, Role,
+    Scope, Semantics, Signal, create_scope, signal,
 };
 
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
-const SHIFT: Modifiers = Modifiers {
-    shift: true,
-    ..NONE
-};
-
-/// What each adjustable element's handler was asked, in order, under the element's name.
+/// What the handlers were asked, under each element's name.
 type Log = Rc<RefCell<Vec<(&'static str, Adjust)>>>;
 
-/// The signals and ids [`build`] hands out of the root closure.
 #[derive(Clone, Copy)]
 struct Handles {
     env: Env,
-    /// `slider`'s range (its value is written by its handler on a `Set`), its
-    /// `Semantics::disabled`, its enabled value and its `Semantics::hidden`.
+    /// The four of `slider`. A `Set` writes the value of `range`.
     range: Signal<Option<RangeValue>>,
     disabled: Signal<bool>,
     enabled: Signal<bool>,
     hidden: Signal<bool>,
     /// Whether `claimed`'s key claim takes the keys it is asked.
     takes: Signal<bool>,
-    /// The scope that holds `removable`.
     scope: Scope,
-    /// Bound to `slider`.
     handle: FocusHandle,
     ids: [ElementId; 8],
 }
 
 struct Built {
     app: App,
-    /// The time of the last frame, in frames: each frame drawn here comes later.
+    /// The number of frames drawn, which is the clock.
     frames: i64,
     log: Log,
     claims: Rc<RefCell<Vec<Key>>>,
     h: Handles,
-    /// A tappable box, then the adjustable `slider` (no click), then another tappable box.
+    /// A tappable box, the adjustable `slider`, and another tappable box.
     before: ElementId,
     slider: ElementId,
     after: ElementId,
     /// A focus group of an adjustable `member` and a tappable `member2`.
     member: ElementId,
     member2: ElementId,
-    /// Adjustable, with a key claim that takes what `takes` says.
+    /// Adjustable, with a key claim that `takes` switches.
     claimed: ElementId,
     /// Adjustable, inside `scope`.
     removable: ElementId,
@@ -80,8 +66,7 @@ fn tappable(cx: &mut BuildCx) -> ElementId {
     e
 }
 
-/// An adjustable 200 × 40 dp slider named `name`, with the range `range` reads, that logs what
-/// it is asked under `name` and writes a `Set` value into `range`.
+/// An adjustable 200 × 40 dp slider that logs under `name` and writes a `Set` value into `range`.
 fn adjustable(
     cx: &mut BuildCx,
     log: &Log,
@@ -249,19 +234,16 @@ impl Built {
         self.app.key_event(KeyEvent::new(key, NONE))
     }
 
-    /// What the handlers were asked since the last call.
     fn asked(&mut self) -> Vec<(&'static str, Adjust)> {
         self.log.borrow_mut().drain(..).collect()
     }
 
-    /// `e`'s node id in the last tree.
     fn node(&mut self, e: ElementId) -> NodeId {
         self.app.accessibility_tree();
         self.app.a11y_node(e).expect("the element has a node")
     }
 
-    /// Which of Click, Focus, Increment, Decrement and SetValue `e`'s node offers, in a tree
-    /// built now.
+    /// Which of the five actions of a slider `e`'s node offers.
     fn offered(&mut self, e: ElementId) -> Vec<Action> {
         let update = self.app.accessibility_tree();
         let id = self.app.a11y_node(e).expect("the element has a node id");
@@ -297,19 +279,17 @@ impl Built {
         self.act(e, Action::SetValue, Some(ActionData::NumericValue(v)))
     }
 
-    /// Draws the next frame, if one is wanted; true when it was.
+    /// Whether a frame was wanted; it is drawn.
     fn frame(&mut self) -> bool {
         self.frames += 1;
         self.app.frame(self.frames * FRAME_NS).is_some()
     }
 
-    /// Draws what waits, so that a frame wanted after it comes from what follows.
     fn settle(&mut self) {
         self.frame();
         assert!(!self.frame(), "nothing waits after a frame");
     }
 
-    /// Whether a frame is wanted now (drawing it).
     fn wants_a_frame(&mut self) -> bool {
         self.frame()
     }
@@ -327,7 +307,7 @@ const THREE: [Action; 3] = [Action::Increment, Action::Decrement, Action::SetVal
 fn an_adjustable_node_offers_the_three_actions() {
     let mut b = built();
     let slider = b.slider;
-    // The focus, and the three; no click, as it has nothing a click runs.
+    // No click, as the slider has no tap handler.
     assert_eq!(
         b.offered(slider),
         [
@@ -337,7 +317,6 @@ fn an_adjustable_node_offers_the_three_actions() {
             Action::SetValue
         ]
     );
-    // A tappable box offers none of the three.
     let before = b.before;
     assert_eq!(b.offered(before), [Action::Click, Action::Focus]);
 }
@@ -366,8 +345,7 @@ fn a_disabled_adjustable_offers_nothing() {
     b.press(Key::End);
     assert_eq!(b.asked(), []);
 
-    // An enabled value that reads false: the tree still offers them (as a click), and each
-    // is refused when it comes.
+    // `bind_enabled` leaves the actions in the tree, as it does a click, and refuses them.
     b.app.update(|| disabled.set(false));
     let enabled = b.h.enabled;
     b.app.update(|| enabled.set(false));
@@ -392,7 +370,6 @@ fn increment_and_decrement_run_the_handler() {
         b.asked(),
         [("slider", Adjust::Increment), ("slider", Adjust::Decrement)]
     );
-    // A service's action moves no focus.
     assert_eq!(b.focus(), None);
 }
 
@@ -404,7 +381,7 @@ fn set_value_is_clamped_into_the_range() {
         (0.25, 0.25),
         (5.0, 1.0),
         (-3.0, 0.0),
-        // Clamped before it becomes an `f32`: past `f32::MAX` it is the end, not infinity.
+        // Past `f32::MAX`: clamped before it becomes an `f32`, so not infinity.
         (1e300, 1.0),
         (-1e300, 0.0),
     ] {
@@ -429,8 +406,7 @@ fn a_non_finite_set_value_is_refused() {
 fn set_value_without_a_range_is_refused() {
     let mut b = built();
     let slider = b.slider;
-    // No range, a range whose min is not below its max, and one with a NaN end: none of
-    // them is a range, for the tree, a service and the keys alike.
+    // None of these is a range: missing, min not below max, a NaN end.
     for range in [
         None,
         Some(RangeValue::new(0.5, 1.0, 0.0)),
@@ -494,7 +470,7 @@ fn an_action_on_a_removed_element_is_refused() {
         Some(ActionData::NumericValue(0.2))
     )));
     assert!(!b.wants_a_frame(), "no frame for a refusal");
-    // No longer shown: hidden since the tree was built.
+    // Hidden after the tree was built.
     let slider = b.slider;
     let node = b.node(slider);
     let hidden = b.h.hidden;
@@ -528,17 +504,14 @@ fn arrows_adjust_a_focused_adjustable() {
         ]
     );
     assert_eq!(b.focus(), Some(slider), "no arrow moved the focus");
-    // A held arrow's repeats adjust it too.
     assert!(
         b.app
             .key_event(KeyEvent::new(Key::Right, NONE).with_repeat(true))
     );
     assert_eq!(b.asked(), [("slider", Adjust::Increment)]);
-    // With a modifier an arrow is not an adjustable key.
     b.app.key_event(KeyEvent::new(Key::Right, SHIFT));
     assert_eq!(b.asked(), []);
 
-    // Inside a focus group the focused adjustable element takes the arrows.
     let member = b.member;
     b.focus_on(member);
     assert!(b.press(Key::Right));
@@ -548,7 +521,6 @@ fn arrows_adjust_a_focused_adjustable() {
         [("member", Adjust::Increment), ("member", Adjust::Decrement)]
     );
     assert_eq!(b.focus(), Some(member));
-    // Off the adjustable element, the group's arrows move the focus as before.
     let member2 = b.member2;
     b.focus_on(member2);
     assert!(b.press(Key::Left));
@@ -575,7 +547,6 @@ fn page_keys_move_a_tenth_of_the_range() {
     let slider = b.slider;
     b.set_range(Some(RangeValue::new(50.0, 0.0, 100.0)));
     b.focus_on(slider);
-    // Each step reads the value the last one wrote.
     assert!(b.press(Key::PageUp));
     assert!(b.press(Key::PageUp));
     assert!(b.press(Key::PageDown));
@@ -587,7 +558,6 @@ fn page_keys_move_a_tenth_of_the_range() {
             ("slider", Adjust::Set(60.0)),
         ]
     );
-    // Clamped at the ends.
     b.set_range(Some(RangeValue::new(95.0, 0.0, 100.0)));
     b.focus_on(slider);
     assert!(b.press(Key::PageUp));
@@ -608,7 +578,6 @@ fn a_claim_runs_before_the_adjustable_keys() {
     assert!(b.press(Key::Right));
     assert_eq!(*b.claims.borrow(), [Key::Right]);
     assert_eq!(b.asked(), [], "the claim took it");
-    // Refused by the claim, the key adjusts.
     let takes = b.h.takes;
     b.app.update(|| takes.set(false));
     assert!(b.press(Key::Right));
@@ -625,7 +594,6 @@ fn an_adjustable_element_is_a_tab_stop() {
     assert_eq!(b.focus(), Some(slider));
     assert!(b.press(Key::Tab));
     assert_eq!(b.focus(), Some(after));
-    // With no range it is still a stop, and a service may focus it.
     b.set_range(None);
     b.focus_on(before);
     assert!(b.press(Key::Tab));
@@ -633,14 +601,11 @@ fn an_adjustable_element_is_a_tab_stop() {
     b.focus_on(after);
     assert!(b.act(slider, Action::Focus, None));
     assert_eq!(b.focus(), Some(slider));
-    // A focus handle may move the focus to it too.
     b.focus_on(after);
     let handle = b.h.handle;
     b.app.update(|| handle.focus());
     assert_eq!(b.focus(), Some(slider));
-    // Enter on it clicks nothing, as it has no click.
     assert!(!b.press(Key::Enter));
-    // Disabled, it is no stop.
     let disabled = b.h.disabled;
     b.app.update(|| disabled.set(true));
     b.frame();
@@ -684,7 +649,7 @@ fn an_adjustable_field_keeps_its_own_keys() {
     app.frame(FRAME_NS).expect("first frame");
     let (env, input) = take(&made);
     app.update(|| env.focus.set(Some(input)));
-    // The field's caret moves take them; no adjust is asked.
+    // The field's caret takes them.
     for key in [Key::Left, Key::Right, Key::Home, Key::End] {
         assert!(app.key_event(KeyEvent::new(key, NONE)), "{key:?}");
     }

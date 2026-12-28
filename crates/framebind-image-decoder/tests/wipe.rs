@@ -1,5 +1,4 @@
-//! This crate's own pixel buffers are wiped before their blocks are freed, with an allocator that
-//! wipes nothing itself. The packages' buffers are not: `zero_on_free.rs` holds what wipes those.
+//! This crate wipes its own pixel buffers, even under an allocator that wipes nothing.
 
 #[path = "../src/tests/files.rs"]
 #[expect(dead_code, reason = "the unit tests use the rest")]
@@ -13,9 +12,9 @@ use framebind_test::free_spy::{FreeSpy, watch};
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// Two pixels as only this crate has them: (126, 126, 126) at an alpha of 127, premultiplied.
+/// Two pixels of (126, 126, 126) at alpha 127, premultiplied. Only this crate's buffers hold them.
 const PREMULTIPLIED: &str = "???\u{7f}???\u{7f}";
-/// The same pixels as the file and the packages have them.
+/// The same pixels as in the file.
 const STORED: &str = "~~~\u{7f}~~~\u{7f}";
 
 #[test]
@@ -46,7 +45,7 @@ fn our_pixels_are_wiped_in_every_format() {
 
 #[test]
 fn the_packages_leave_pixels_behind() {
-    // What the docs say of `zero_on_free = off`: a row of a PNG stays in freed memory.
+    // Without a wiping allocator a row of the `png` package stays in freed memory.
     let rgba = [126, 126, 126, 127].repeat(40 * 40);
     let file = files::png((40, 40), 4, &rgba);
     let (_, freed) = watch(STORED, || {

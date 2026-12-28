@@ -1,6 +1,4 @@
-//! The grids driven through an `App`: where the cells are, which are built, what a new width
-//! keeps, what services are told, and what a frame costs. A cell is found in the accessibility
-//! tree by its position; the tree holds the cells that show.
+//! Cells are found in the accessibility tree by their position. It holds the cells that show.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -21,7 +19,6 @@ use crate::tests::warm_arena;
 use crate::{ContentInset, ScrollBar, ScrollHandle, ScrollPhase, text, virtual_list};
 
 const MS: i64 = 1_000_000;
-/// The tests' cell height, in dp.
 const CELL: f32 = 100.0;
 
 /// What the root hands out to the test.
@@ -33,11 +30,11 @@ struct Handles {
     inset: Signal<ContentInset>,
 }
 
-/// What the cells report, by the item each was built for.
+/// What the cells report, by item.
 #[derive(Default)]
 struct Probe {
     builds: RefCell<HashMap<u32, usize>>,
-    /// Each live cell's own state.
+    /// A signal in each live cell's scope.
     state: RefCell<HashMap<u32, Signal<u32>>>,
 }
 
@@ -53,10 +50,9 @@ impl Probe {
     }
 }
 
-/// An item from here on has a cell with nothing to focus.
+/// Items from here on have cells with nothing to focus.
 const BLANK: u32 = 10_000;
 
-/// A cell of item `id`, a button that fills its slot's width.
 fn cell(id: u32, probe: Rc<Probe>) -> impl View {
     move |cx: &mut BuildCx| {
         *probe.builds.borrow_mut().entry(id).or_default() += 1;
@@ -81,7 +77,6 @@ fn cell(id: u32, probe: Rc<Probe>) -> impl View {
     }
 }
 
-/// A window filled by a lazy grid.
 struct Rig {
     app: App,
     probe: Rc<Probe>,
@@ -91,13 +86,11 @@ struct Rig {
 
 type Shape = fn(VirtualGrid, Handles) -> VirtualGrid;
 
-/// The grid as [`virtual_grid`] gives it.
 fn plain(g: VirtualGrid, _: Handles) -> VirtualGrid {
     g
 }
 
-/// A window `width` by 800 dp filled by a grid of `len` items, shaped by `shape`, its first
-/// frame drawn.
+/// `len` items in a window 800 dp tall, with its first frame drawn.
 fn rig(width: u32, len: u32, columns: GridColumns, shape: Shape) -> Rig {
     let probe: Rc<Probe> = Rc::default();
     let slot: Rc<Cell<Option<Handles>>> = Rc::default();
@@ -133,7 +126,7 @@ fn rig(width: u32, len: u32, columns: GridColumns, shape: Shape) -> Rig {
 }
 
 impl Rig {
-    /// The next frame, 16 ms on, which must settle; whether another is wanted.
+    /// The next frame, which must settle. Returns whether another is wanted.
     fn next(&mut self) -> bool {
         self.now += 16;
         self.app.frame(self.now * MS).is_some_and(|f| {
@@ -148,7 +141,6 @@ impl Rig {
         self.next()
     }
 
-    /// Frames until none is wanted.
     fn rest(&mut self) {
         for _ in 0..1_000 {
             if !self.next() {
@@ -158,7 +150,6 @@ impl Rig {
         panic!("the grid never rested");
     }
 
-    /// The window takes another width, and the one frame it needs.
     fn resize(&mut self, width: u32) {
         self.app.set_viewport(width, 800, 1.0);
         assert!(!self.next(), "one frame settles a new width");
@@ -169,13 +160,12 @@ impl Rig {
         self.app.update(|| s.get_untracked())
     }
 
-    /// The boxes of the cells that show, by position: `[x, y, w, h]` in dp, cut at the viewport's
+    /// The boxes of the visible cells by position, as `[x, y, w, h]` in dp, cut at the viewport's
     /// edges.
     fn cells(&mut self) -> Vec<(usize, [f32; 4])> {
         slots(&mut self.app)
     }
 
-    /// The box of the cell at `position`, which must show.
     fn cell(&mut self, position: usize) -> [f32; 4] {
         let cells = self.cells();
         let found = cells.iter().find(|(i, _)| *i == position);
@@ -184,14 +174,13 @@ impl Rig {
             .1
     }
 
-    /// The top in dp of the cell at `position`, [`CELL`] dp tall and in view: from its bottom,
-    /// since the box in the tree is cut at the viewport's top.
+    /// Taken from the cell's bottom, since its box is cut at the viewport's top.
     fn top(&mut self, position: usize) -> f32 {
         let [_, y, _, h] = self.cell(position);
         y + h - CELL
     }
 
-    /// How many columns the first row that shows whole has.
+    /// The number of columns in the first row that shows whole.
     fn columns(&mut self) -> usize {
         let cells = self.cells();
         let top = cells[0].1[1];
@@ -209,7 +198,6 @@ impl Rig {
     }
 }
 
-/// The boxes of the list items that show in `app`, by position, cut at the viewport's edges.
 fn slots(app: &mut App) -> Vec<(usize, [f32; 4])> {
     tree(app)
         .nodes
@@ -223,7 +211,6 @@ fn slots(app: &mut App) -> Vec<(usize, [f32; 4])> {
         .collect()
 }
 
-/// Whether two boxes agree to a hundredth of a dp.
 fn same_box(a: [f32; 4], b: [f32; 4]) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01)
 }
@@ -247,7 +234,7 @@ fn adaptive_columns_follow_the_width() {
         r.resize(width);
         assert_eq!(r.columns(), columns, "{width} dp wide");
     }
-    // Broken and tiny widths of a cell count as 16 dp, so a window never builds a flood.
+    // Broken and tiny widths count as 16 dp.
     for min_dp in [0.0, -1.0, f32::NAN, 0.001] {
         let mut r = rig(320, 1_000, GridColumns::Adaptive { min_dp }, plain);
         assert_eq!(r.columns(), 20, "{min_dp}");
@@ -261,7 +248,6 @@ fn square_cells_match_their_width() {
     assert!(same_box(r.cell(4), [100.0, 100.0, 100.0, 100.0]));
     r.resize(600);
     assert!(same_box(r.cell(4), [200.0, 200.0, 200.0, 200.0]));
-    // Squeezed, a cell is not under 16 dp tall.
     r.resize(12);
     assert!(same_box(r.cell(4), [4.0, 16.0, 4.0, 16.0]));
     assert!(r.probe.live().len() <= 3 * (50 + 4 + 1));
@@ -271,7 +257,7 @@ fn square_cells_match_their_width() {
 fn gap_separates_cells_and_rows() {
     let gaps: Shape = |g, _| g.gap(6.0);
     let mut r = rig(312, 30, GridColumns::Fixed(3), gaps);
-    // The last row that shows is cut at the viewport's end.
+    // The last visible row is cut at the viewport's end.
     for (i, b) in r.cells().into_iter().take(7 * 3) {
         let (column, row) = ((i % 3) as f32, (i / 3) as f32);
         assert!(
@@ -279,10 +265,9 @@ fn gap_separates_cells_and_rows() {
             "cell {i} at {b:?}"
         );
     }
-    // Ten rows and nine gaps, and no gap after the last.
+    // Ten rows and nine gaps.
     r.change(|h| h.handle.jump_to(f32::MAX));
     assert_eq!(r.offset(), 10.0 * CELL + 9.0 * 6.0 - 800.0);
-    // A broken gap is none.
     let broken: Shape = |g, _| g.gap(f32::NAN);
     let mut r = rig(300, 30, GridColumns::Fixed(3), broken);
     assert!(same_box(r.cell(4), [100.0, 100.0, 100.0, CELL]));
@@ -303,15 +288,14 @@ fn columns_past_the_limit_clamp_to_twelve() {
 #[test]
 fn grid_builds_whole_rows_near_viewport() {
     let mut r = rig(300, 10_000, GridColumns::Fixed(3), plain);
-    // Eight rows show, and four more below.
+    // Eight rows show, and four more are built.
     assert_eq!(r.probe.live(), (0..36).collect::<Vec<_>>());
     r.change(|h| h.offset.set(1_050.0));
-    // Rows 10 to 18 show, and four more on each side.
+    // Rows 10 to 18 show, with four more on each side.
     assert_eq!(r.probe.live(), (6 * 3..23 * 3).collect::<Vec<_>>());
     let elements = AppCounts::of(&r.app).live_elements;
     r.change(|h| h.offset.set(90_050.0));
     assert_eq!(AppCounts::of(&r.app).live_elements, elements, "bounded");
-    // The last row is not full: its cells and no more.
     r.change(|h| h.offset.set(f32::MAX));
     assert_eq!(r.probe.live().last(), Some(&9_999));
     assert_eq!(r.offset(), 3_334.0 * CELL - 800.0);
@@ -320,7 +304,6 @@ fn grid_builds_whole_rows_near_viewport() {
     assert_eq!(r.offset(), 0.0);
 }
 
-/// The grid keyed by item.
 fn keyed(g: VirtualGrid, h: Handles) -> VirtualGrid {
     g.key(move |i| h.items.with(|v| v.get(i).copied()))
 }
@@ -331,7 +314,7 @@ fn keyed_cells_move_without_rebuild() {
     let held = r.state(7);
     r.app.update(|| held.set(42));
     let builds = r.probe.total_builds();
-    // Item 5 goes: item 7 moves from position 7 to 6, the start of its row.
+    // Item 7 moves to the start of its row.
     r.change(|h| h.items.update(|v| v.retain(|&id| id != 5)));
     assert_eq!(
         r.probe.total_builds(),
@@ -397,7 +380,6 @@ fn new_width_at_the_ends_stays_there() {
     r.resize(600);
     assert_eq!(r.offset(), 0.0, "the start stays the start");
     r.resize(300);
-    // At the end, narrower: the last rows still fill the view.
     r.change(|h| h.handle.jump_to(f32::MAX));
     let end = r.cells().last().copied().expect("cells");
     assert_eq!(end.0, 999);
@@ -434,17 +416,16 @@ fn row_calls_name_a_cell() {
     // Cell 500 is in row 166, which starts with cell 498.
     assert_eq!(r.offset(), 16_600.0);
     assert_eq!(r.cell(500)[1], 0.0);
-    // The cell named is the one kept, not the row's first: at 7 columns they part.
+    // At 7 columns, cell 500 and the first cell of its old row are in different rows.
     r.resize(630);
     assert_eq!(r.cell(500)[1], 0.0);
     assert_eq!(r.offset(), 7_100.0);
-    // Animated, and resized on the way.
     r.change(|h| h.handle.animate_to_row(900));
     r.next();
     r.app.set_viewport(300, 800, 1.0);
     r.rest();
     assert_eq!(r.cell(900)[1], 0.0);
-    // Past the end is the last cell; with no cells nothing.
+    // Past the end is the last cell.
     r.change(|h| h.handle.jump_to_row(usize::MAX));
     assert_eq!(r.probe.live().last(), Some(&999));
     r.change(|h| h.items.set(Vec::new()));
@@ -454,7 +435,7 @@ fn row_calls_name_a_cell() {
 
 #[test]
 fn row_call_before_the_first_layout_lands() {
-    // The window is 800 dp wide and the grid 300: the first guess has other columns.
+    // The window is 800 dp wide and the grid 300, so the first guess has other columns.
     let handle: Rc<Cell<Option<ScrollHandle>>> = Rc::default();
     let keep = handle.clone();
     let mut app = App::new(painter(), move || {
@@ -498,7 +479,6 @@ fn new_width_keeps_cells_clear_of_bars() {
     r.change(|h| h.handle.jump_to(f32::MAX));
     let last = r.cell(999);
     assert!((last[1] + last[3] - 760.0).abs() < 0.01, "{last:?}");
-    // A narrower grid is longer: its last cell can be reached again.
     r.resize(300);
     r.change(|h| h.handle.jump_to(f32::MAX));
     let last = r.cell(999);
@@ -527,14 +507,13 @@ fn grid_tells_size_and_positions() {
     assert_eq!(node.scroll_y_max(), Some(3_334.0 * 100.0 - 800.0));
     let positions: Vec<usize> = r.cells().into_iter().map(|(i, _)| i).collect();
     assert_eq!(positions, (0..24).collect::<Vec<_>>());
-    // A page brings in the next rows, and keeps 48 dp of what showed.
+    // A page keeps 48 dp of what showed.
     assert!(act(&mut r.app, list, Action::ScrollDown));
     r.next();
     assert_eq!(r.offset(), 752.0);
     assert_eq!(r.cells()[0].0, 21, "row 7 is the first that shows");
 }
 
-/// The name of the focused cell, if one shows.
 fn focused_name(r: &mut Rig) -> Option<String> {
     let u = tree(&mut r.app);
     let node = u.nodes.iter().find(|(id, _)| *id == u.focus);
@@ -545,7 +524,6 @@ fn focused(r: &mut Rig) -> String {
     focused_name(r).expect("a focused cell")
 }
 
-/// Sends each key and checks the item it goes to.
 fn walk(r: &mut Rig, steps: &[(Key, u32)]) {
     for &(key, item) in steps {
         assert!(r.app.key_event(KeyEvent::new(key, Modifiers::default())));
@@ -565,14 +543,12 @@ fn arrows_go_by_row_and_column() {
             (Key::Down, 4),
             (Key::Down, 7),
             (Key::Left, 6),
-            // On from a row's end to the next row, and back.
             (Key::Left, 5),
             (Key::Right, 6),
             (Key::Up, 3),
             (Key::Tab, 4),
         ],
     );
-    // Past the last row that shows: each step is one row, scrolled in.
     for row in 2..40 {
         walk(&mut r, &[(Key::Down, row * 3 + 1)]);
         // The button in the cell is 40 dp tall.
@@ -580,7 +556,6 @@ fn arrows_go_by_row_and_column() {
         assert!((0.0..=760.0).contains(&y), "in view: {y}");
     }
     assert!(r.offset() > 3_000.0);
-    // Right at a row whose next row is out of view.
     walk(&mut r, &[(Key::Right, 119), (Key::Right, 120)]);
     for row in (0..40).rev() {
         walk(&mut r, &[(Key::Up, row * 3)]);
@@ -590,7 +565,7 @@ fn arrows_go_by_row_and_column() {
 
 #[test]
 fn down_above_a_short_row_goes_to_the_last_cell() {
-    // Rows 0 to 2 are full, row 3 holds item 9 alone.
+    // Rows 0 to 2 are full, and row 3 holds item 9 alone.
     let mut r = rig(300, 10, GridColumns::Fixed(3), plain);
     walk(
         &mut r,
@@ -607,7 +582,6 @@ fn down_above_a_short_row_goes_to_the_last_cell() {
     );
 }
 
-/// A button named `name`.
 fn outside(name: &'static str) -> impl View {
     crate::button(name).on_tap(|| {})
 }
@@ -649,7 +623,7 @@ fn arrows_leave_the_grid_at_its_edges() {
         (Key::Down, "Item 0"),
         (Key::Down, "Item 3"),
         (Key::Down, "Item 6"),
-        // The last row holds items 6 and 7: Down there goes on past both.
+        // The last row holds items 6 and 7.
         (Key::Down, "After"),
         (Key::Up, "Item 7"),
         (Key::Right, "After"),
@@ -658,8 +632,7 @@ fn arrows_leave_the_grid_at_its_edges() {
     }
 }
 
-/// Gives the cell of `item`, which shows at offset `at`, the focus, then scrolls to 9,000 dp:
-/// rows 90 to 97 show there, and rows 86 to 101 are built.
+/// Focuses the cell of `item` and scrolls to 9,000 dp, where rows 86 to 101 are built.
 fn focus_then_scroll_away(r: &mut Rig, item: u32, at: f32) {
     r.change(|h| h.handle.jump_to(at));
     let u = tree(&mut r.app);
@@ -687,8 +660,7 @@ fn arrow_to_a_cell_not_built_scrolls_there() {
     }
 }
 
-/// The app disposed of its offset signal, so the grid cannot scroll to the cell: the key leaves
-/// the grid, and the focus is not pulled to the cell when a later scroll builds it.
+/// The grid cannot scroll without its offset signal, so the key leaves it.
 #[test]
 fn a_cell_that_cannot_come_in_is_given_up() {
     thread_local!(static OWNER: Cell<Option<Scope>> = const { Cell::new(None) });
@@ -707,7 +679,7 @@ fn a_cell_that_cannot_come_in_is_given_up() {
     assert_ne!(focused_name(&mut r).as_deref(), Some("Item 308"));
 }
 
-/// A grid of `len` cells in three columns, those for which `blank` holds with nothing to focus.
+/// Cells for which `blank` is true have nothing to focus.
 fn with_blanks(len: u32, blank: impl Fn(u32) -> bool) -> Rig {
     let mut r = rig(300, 0, GridColumns::Fixed(3), plain);
     r.change(|h| {
@@ -717,10 +689,9 @@ fn with_blanks(len: u32, blank: impl Fn(u32) -> bool) -> Rig {
     r
 }
 
-/// The grid is alone in the window, so a key that leaves it goes round, as in a list.
+/// The grid is alone in the window, so a key that leaves it goes round.
 #[test]
 fn arrows_leave_past_a_blank_end() {
-    // Cell 9 is alone in the last row.
     let mut r = with_blanks(10, |i| i == 9);
     walk(&mut r, &[(Key::Tab, 0), (Key::Down, 3), (Key::Down, 6)]);
     walk(&mut r, &[(Key::Down, 0), (Key::Right, 1), (Key::Right, 2)]);
@@ -728,7 +699,6 @@ fn arrows_leave_past_a_blank_end() {
         walk(&mut r, &[(Key::Right, item)]);
     }
     walk(&mut r, &[(Key::Right, 0)]);
-    // A blank first cell, and a blank first row.
     let mut r = with_blanks(10, |i| i == 0);
     walk(&mut r, &[(Key::Tab, 1), (Key::Left, 9), (Key::Up, 6)]);
     walk(&mut r, &[(Key::Up, 3), (Key::Up, 9)]);
@@ -738,7 +708,7 @@ fn arrows_leave_past_a_blank_end() {
 
 #[test]
 fn arrows_pass_more_blank_rows_than_are_built() {
-    // Rows 1 to 60 are blank; 12 are built at first.
+    // Only 12 rows are built at first.
     let mut r = with_blanks(3_000, |i| (3..183).contains(&i));
     walk(&mut r, &[(Key::Tab, 0), (Key::Down, 183), (Key::Up, 0)]);
     walk(
@@ -761,8 +731,6 @@ fn a_search_over_blank_cells_is_bounded() {
     assert_eq!(r.offset(), 0.0, "back where it was");
 }
 
-/// A bounce past the end when the window takes another width: the view never shows further past
-/// the new end than the bounce was, and rests at the end.
 #[test]
 fn new_width_in_a_bounce_stays_at_the_end() {
     for width in [600, 1_000, 180] {
@@ -773,7 +741,7 @@ fn new_width_in_a_bounce_stays_at_the_end() {
             r.pointer(PointerPhase::Move, y);
             r.next();
         }
-        // Held still, so the release throws it no further out.
+        // Held still, so the release adds no speed.
         for _ in 0..10 {
             r.pointer(PointerPhase::Move, 400.0);
             r.next();
@@ -822,7 +790,6 @@ fn arrows_follow_the_columns_after_a_resize() {
 
 #[test]
 fn arrows_pass_over_cells_with_no_control() {
-    // Items 3 to 5 are blank.
     let mut app = App::new(painter(), || {
         virtual_grid(
             || 9,
@@ -905,7 +872,7 @@ fn the_wheel_moves_the_grid() {
     assert_eq!(focused(&mut r), "Item 3");
 }
 
-/// A drag down at the top by `dp` dp, let go.
+/// Drags down by `dp` dp and lets go.
 fn pull(r: &mut Rig, dp: f32) {
     r.pointer(PointerPhase::Down, 200.0);
     for step in 1..=10 {
@@ -931,7 +898,6 @@ fn pull_at_the_top_refreshes_once() {
     assert_eq!(ASKED.get(), 1, "only at the top");
 }
 
-/// A grid with no refresh builds nothing for one, and one that has it scrolls at the same cost.
 #[test]
 fn a_grid_without_refresh_pays_nothing() {
     let with: Shape = |g, _| g.refresh(crate::refresh(|| {}));
@@ -986,7 +952,7 @@ fn scroll_bar_that_stays_narrows_the_columns() {
 
 #[test]
 fn cells_past_max_dp_are_cut_and_logged() {
-    // Rows of 1,000,000 dp: the content holds 8 of them, 16 cells.
+    // Rows of 1,000,000 dp: 8 of them fit.
     let mut app = App::new(painter(), || {
         virtual_grid(
             || 19,
@@ -1004,7 +970,7 @@ fn cells_past_max_dp_are_cut_and_logged() {
     assert_eq!((warnings[0].kind, warnings[0].count), ("GridCellsCut", 3));
 }
 
-/// The heap operations of a drag move of 3 dp and its frame that build nothing, in `app`.
+/// The heap operations of a drag move of 3 dp that builds nothing.
 fn drag_frame_ops(app: &mut App, builds: impl Fn() -> usize) -> u64 {
     let send = |app: &mut App, phase, y: f32, ms: i64| {
         app.pointer(PointerEvent::touch(phase, 0, 100.0, y, ms * MS));
@@ -1044,8 +1010,7 @@ fn grid_drag_frame_costs_a_lists() {
     assert_eq!(of_grid, of_list);
 }
 
-/// The heap operations of the drag frame in which a row of three cells comes in, below the 12
-/// rows built: the move, three cells with their scopes and elements, and one layout.
+/// The heap operations of a drag move that brings in a row of three cells.
 const ROW_ENTRY_OPS: u64 = 168;
 
 #[test]
@@ -1085,8 +1050,7 @@ fn grid_at_rest_wants_no_frame() {
     at_rest(&mut r);
 }
 
-/// Child `i` of a fixed grid: a text in a box named "Child i", at least `min_dp` tall, that takes
-/// `grow` of its column's free height. Each build adds 1 to `builds`.
+/// A box named "Child i" that counts its builds.
 fn child(i: usize, min_dp: f32, grow: f32, builds: Rc<Cell<usize>>) -> impl View {
     move |cx: &mut BuildCx| {
         builds.set(builds.get() + 1);
@@ -1107,8 +1071,7 @@ fn child(i: usize, min_dp: f32, grow: f32, builds: Rc<Cell<usize>>) -> impl View
     }
 }
 
-/// A fixed grid of children at least `heights` dp tall over a text, in a column 400 dp wide, and
-/// the count of the children's builds.
+/// A fixed grid 400 dp wide, and how often its children were built.
 fn fixed(columns: u16, gap: f32, heights: &'static [f32]) -> (App, Rc<Cell<usize>>) {
     let builds: Rc<Cell<usize>> = Rc::default();
     let b = builds.clone();
@@ -1125,7 +1088,6 @@ fn fixed(columns: u16, gap: f32, heights: &'static [f32]) -> (App, Rc<Cell<usize
     (app, builds)
 }
 
-/// Where each child is in the window, in order: `[x, y, w, h]` in dp.
 fn child_boxes(app: &mut App) -> Vec<[f32; 4]> {
     tree(app)
         .nodes
@@ -1146,7 +1108,6 @@ fn fixed_grid_lays_children_in_columns() {
         let want = [(i % 3) as f32 * 140.0, (i / 3) as f32 * 70.0, 120.0, 50.0];
         assert!(same_box(b, want), "child {i} at {b:?}");
     }
-    // Clamped as the lazy grid's.
     let (mut app, _) = fixed(40, 0.0, &[50.0; 13]);
     let last = child_boxes(&mut app)[12];
     assert!(same_box(last, [0.0, 50.0, 400.0 / 12.0, 50.0]), "{last:?}");
@@ -1166,7 +1127,6 @@ fn fixed_grid_last_row_keeps_column_width() {
     let (mut app, _) = fixed(3, 20.0, &[50.0; 4]);
     let last = child_boxes(&mut app)[3];
     assert!(same_box(last, [0.0, 70.0, 120.0, 50.0]), "{last:?}");
-    // The empty columns say nothing to services.
     let u = tree(&mut app);
     let words = u.nodes.iter().filter(|(_, n)| n.value() == Some("Tile"));
     assert_eq!(words.count(), 4);
@@ -1181,7 +1141,7 @@ fn fixed_grid_grown_child_fills_its_row() {
             child(0, 80.0, 0.0, builds.clone()),
             child(1, 0.0, 1.0, builds),
         );
-        // Its parent does not stretch its children: the grid is still as wide as it.
+        // The parent does not stretch its children.
         crate::column((grid(2, (tall, grown)),)).align(framebind_core::Align::Start)
     });
     app.set_viewport(400, 800, 1.0);

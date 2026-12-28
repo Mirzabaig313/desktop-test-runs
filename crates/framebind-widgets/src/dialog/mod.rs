@@ -1,4 +1,4 @@
-//! The modal dialog: a card over a scrim that holds the user until it is closed.
+//! The modal dialog: a card over a scrim.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use framebind_core::{
 
 use crate::TextValue;
 use crate::button::{ButtonVariant, OnContainer, button};
-use crate::containers::{hidden, row};
+use crate::containers::{fill_parent, hidden, row};
 use crate::look::{ThemeSource, theme_source};
 use crate::material::MaterialRole;
 use crate::overlay_warnings;
@@ -25,12 +25,10 @@ mod island;
 mod island_view;
 mod motion;
 
-/// The widest a dialog's card gets, in dp (Material's dialog width).
+/// Material's dialog width, in dp.
 const MAX_WIDTH: f32 = 560.0;
-/// The card's padding on every side, in dp. The island's gap rule reads it as how far inside the
-/// card's box the content is laid out.
+/// The island also needs it, to tell when its shape covers the content.
 const CARD_PADDING_DP: f32 = SPACE.xl;
-/// The most actions a dialog shows.
 const MAX_ACTIONS: usize = 3;
 
 type Action = (Rc<dyn Fn() -> String>, Box<dyn FnMut()>);
@@ -48,118 +46,57 @@ pub struct Dialog {
     island_spring: SpringConfig,
 }
 
-/// How a [`Dialog`] moves when it opens and closes; chosen per dialog with [`Dialog::motion`].
-///
-/// A dialog built without a choice has [`DialogMotion::Platform`]. The choice is read when the
-/// dialog is built. [`Dialog::animated`] set to false, and `Env::reduce_motion`, turn off either
-/// motion.
+/// How a [`Dialog`] moves when it opens and closes. See [`Dialog::motion`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DialogMotion {
-    /// The platform's own dialog motion, and the default: Android's Material motion on every
-    /// host there is today (a fade and a slide of 20 dp on the enter, a fade and a slide of 10 dp
-    /// on the exit, no scale).
+    /// A fade with a slide, as Android's Material dialogs have. Every platform uses it today.
     #[default]
     Platform,
-    /// An Apple-style option, not Android's: the card grows out of a pill at the top centre of
-    /// the safe area on a slightly bouncy spring, and its content fades in once the shape covers
-    /// it. On close the content fades out and the card shrinks back into the pill.
+    /// The card grows out of a pill at the top centre of the safe area on a slightly bouncy spring,
+    /// and its content fades in once the shape covers it. A close reverses this.
     ///
-    /// On its default spring (stiffness 60, damping ratio 0.7, tuned by eye on a
-    /// phone; [`Dialog::island_spring`] sets another) it takes about 1 s to settle at 120 Hz and
-    /// 1.5 s at 60 Hz, against 220 ms for the platform motion's enter, so it draws more frames.
-    /// A frame that moves only the shape, and a frame in which the content also fades, make no
-    /// heap operation, as the platform motion's frame. Some frames make some: the first frame
-    /// of the enter 15 and the frame on which the actions are enabled 2; the first frame of the
-    /// exit 14, the frame on which the actions are disabled again 2 and the last frame of the
-    /// exit 12. The dialog asks for no frame at rest. The shape is drawn by a canvas behind the card; the
-    /// card's content is never moved or scaled, so it is drawn at its rest size from the first
-    /// frame it shows. Its limits:
+    /// With the default spring it settles after about 1 s at 120 Hz, against 220 ms for
+    /// [`DialogMotion::Platform`], and so draws more frames. [`Dialog::island_spring`] sets another
+    /// spring.
     ///
-    /// - The action buttons take no tap, key or accessibility click until the content shows
-    ///   (about 0.4 s after the open starts on the default spring). A control in the dialog's
-    ///   own body is guarded from touches only: the keyboard and accessibility services can
-    ///   reach it in that time.
+    /// - The action buttons take no input until the content shows, about 0.4 s after the dialog
+    ///   opens. Controls in the body take no touches in that time, but the keyboard and screen
+    ///   readers can reach them.
     /// - A body that draws into the card's padding can show outside the shape for a few frames.
-    /// - The shape starts at a fixed place, below the safe area's top; it does not follow a
-    ///   camera cutout or the control that opened the dialog.
-    /// - In a window of 0 by 0 it has no place to draw the shape: a few frames after an open
-    ///   or a close it ends that motion at once, open and at rest or closed.
+    /// - The pill has a fixed place. It does not follow a camera cutout or the control that opened
+    ///   the dialog.
     Island,
 }
 
-/// A modal dialog, shown while `open` holds true: a `Surface` card at most 560 dp wide,
-/// centred inside the safe area, with `title` (Headline type), `body` below it and its
-/// [actions](Dialog::button) at the end, over a `Scrim` that covers the window.
+/// A modal dialog, shown while `open` is true: a card with `title`, `body` and up to three
+/// [buttons](Dialog::button), centred in the safe area over a scrim that covers the window.
 ///
-/// It takes no room where it is built, and when it shows its scrim covers the whole window, the
-/// strips under the system bars and a bar beside the page included, and its card is centred in the
-/// window, also from inside a padded page: an app does nothing for it. Build it outside any scroll
-/// view all the same: one built in the content of a scroll view goes, scrim and card, when the box
-/// around it is scrolled wholly out of view, as a wheel over the scrim can do. The page can then be
-/// read and touched again, while `open` stays true: Back is still the dialog's, and a tab bar or a
-/// sidebar still waits for it. Accessibility services may leave its card out where it lies outside the
-/// view. A dialog built while a scroll view builds its content raises a
-/// `DialogInScrollView` warning; one built later inside a scroll view, by `bind_children` under
-/// it, raises none.
-///
-/// Do not show a [snackbar](crate::Snackbar) while it is open: one shown then paints above
-/// the scrim and takes touches, but is behind the modal dialog for accessibility services and
-/// the keyboard. Show it after the dialog closes (an action may do so: the dialog closes
-/// first).
-///
-/// `body` is built once, with the dialog; it stays built while the dialog is closed, so what
-/// it holds survives a close and a reopen.
+/// It takes no room where it is built. `body` is built once and keeps its state while the dialog is
+/// closed.
 ///
 /// While it is open:
-/// - It holds the user: touches outside the card reach the scrim, never what is behind it,
-///   and the keyboard's focus moves into it (to the card) and cannot leave it.
-/// - Accessibility services read only the dialog (a dialog named by its title, which is
-///   announced, politely, each time it opens) and can reach nothing behind it
-///   ([`Semantics::modal`]).
-/// - Back closes it, and so does a tap on the scrim, unless it is not
-///   [dismissible](Dialog::dismissible); the Back is the dialog's either way, so it never
-///   reaches the screen behind.
+/// - The page behind gets no touches and no keyboard focus, and screen readers cannot reach it.
+/// - Screen readers announce the title when it opens, and read it as the dialog's name.
+/// - Back and a tap on the scrim close it, unless it is not [dismissible](Dialog::dismissible).
+///   Back never reaches the page.
 ///
-/// With the default [`DialogMotion::Platform`] it fades and slides in and out as Android's
-/// Material dialog does (`Animation.Material.Dialog`: `popup_enter_material.xml` and
-/// `popup_exit_material.xml`). When it opens, the scrim and the card fade from 0 to 1 and the
-/// card rises from 20 dp below its place to its place, over 220 ms along
-/// cubic-bezier(0.2, 0, 0, 1). When it closes they fade from 1 to 0 and the card goes 10 dp up
-/// from its place, over 150 ms along cubic-bezier(0.3, 0, 1, 1). In each direction the opacity
-/// and the slide share one progress value. Nothing scales, and the
-/// scrim never moves. The card is in its place exactly, and opaque, once the enter ends, so a
-/// settled dialog is the dialog with no motion. The card is hit, and read by accessibility
-/// services, where it is drawn. The values are those of the two XML files; a SurfaceFlinger
-/// trace of the platform's dialog on one phone (HyperOS 3, Android 16) matches them:
-/// `benchmarks/results/android/2026-12-03-poco-dialog-motion.md`. [`Dialog::motion`] with
-/// [`DialogMotion::Island`] gives the dialog another motion, in which the card grows out of a
-/// pill. What follows holds for both motions, except where a sentence names one.
+/// Closing sets `open` to false. The focus then goes back to the element that had it before, if
+/// that is still there. The page can be used as soon as the close starts, while the dialog still
+/// moves out. [`Dialog::motion`] chooses how it moves. With
+/// [`Env::reduce_motion`](framebind_core::Env::reduce_motion) it opens and closes in one frame.
 ///
-/// A closing dialog stays drawn until the motion ends, but the focus, accessibility services and
-/// Back leave when the close starts, the scrim passes touches to the page, and a touch on the
-/// card does nothing (the platform motion's card rises; the island's shape shrinks to the pill).
-/// Opening again during the exit (or closing during the enter) turns the motion round from where
-/// it is, so nothing jumps: the platform motion from the opacity and the offset it has, the
-/// island from the shape's place and speed and the content's opacity. While
-/// [`Env::reduce_motion`](framebind_core::Env::reduce_motion) is true, or [`Dialog::animated`] is
-/// false, it opens and closes in one frame, at its rest look. A dialog that is leaving never dims
-/// or takes touches over a dialog that is open: when another dialog opens, or is open when this
-/// one closes, its exit ends at once.
+/// # Where to build it
 ///
-/// Closing sets `open` to false: the dialog never holds that state itself, and follows
-/// `open` whoever sets it. When it closes, the focus goes back to the element that had it
-/// before it opened (unless something else took the focus meanwhile), or to nothing when that
-/// element is gone or out of the tree (the app clears a focus on a detached element).
+/// Build it outside any scroll view: one in a scroll view's content disappears when the box around
+/// it is scrolled out of view, although `open` stays true. A dialog that is built together with a
+/// scroll view's content logs a `DialogInScrollView` warning.
 ///
-/// A dialog opened from another dialog's action depends on the order the two were built in.
-/// Built after the first one, the first one's close runs first and gives the focus back to its
-/// opener; the second one records that opener and gives it back when it closes. Built before
-/// the first one, the second one opens first and records the action's button, which then
-/// closes with its dialog: when the second one closes, the focus ends on nothing. Build a
-/// chained dialog after the one that opens it, or open it after the first has closed.
+/// Build a dialog that another dialog's button opens after that other dialog. The focus then goes
+/// back to where it was before the first one opened, and otherwise to nothing.
 ///
-/// When its screen goes, it goes with it, with its scrim and its Back.
+/// Show a [snackbar](crate::Snackbar) after the dialog has closed. One shown while it is open is
+/// drawn above the scrim, but the keyboard and screen readers cannot reach it.
 ///
 /// ```
 /// use framebind_core::{View, signal};
@@ -194,67 +131,50 @@ pub fn dialog(
 }
 
 impl Dialog {
-    /// Adds a text button at the end of the card, named by what `label` reads: a tap sets
-    /// `open` to false, then runs `f`. So `f` sees `open` false, and an `f` that sets it back to
-    /// true keeps the dialog open (it is not closed and opened again: no second announcement,
-    /// and the focus stays where it is). Up to three, in the order given; a fourth and later
-    /// ones are left out, with a `DialogButtonsCut` warning for the host's log.
+    /// Adds a text button at the end of the card. A tap sets `open` to false and then runs `f`, so
+    /// an `f` that sets it back to true keeps the dialog open.
+    ///
+    /// A dialog shows three buttons at most, in the order given. It leaves out the rest and logs a
+    /// `DialogButtonsCut` warning.
     pub fn button(mut self, label: impl Into<TextValue>, f: impl FnMut() + 'static) -> Self {
         self.actions.push((label.into().into_reader(), Box::new(f)));
         self
     }
 
-    /// Whether Back and a tap on the scrim close the dialog; true by default. When false only
-    /// an action (or whoever owns `open`) closes it, and Back does nothing while it is open.
+    /// Whether Back and a tap on the scrim close the dialog. True by default. When false, Back does
+    /// nothing while it is open.
     pub fn dismissible(mut self, dismissible: bool) -> Self {
         self.dismissible = dismissible;
         self
     }
 
-    /// Whether the dialog moves in and out, with either [`DialogMotion`]; true by default. When
-    /// false it opens and closes in one frame, at its rest look, as it does while
-    /// `Env::reduce_motion` is true, whatever that value is: for a frame that is measured or
-    /// compared as a settled image.
+    /// Whether the dialog moves in and out. True by default. When false it opens and closes in one
+    /// frame, as it does with `Env::reduce_motion`.
     pub fn animated(mut self, animated: bool) -> Self {
         self.animated = animated;
         self
     }
 
-    /// This dialog's motion: [`DialogMotion::Platform`] without this call. There is no setting
-    /// for every dialog of an app; each dialog that wants [`DialogMotion::Island`] says so.
+    /// How the dialog moves. [`DialogMotion::Platform`] by default.
     pub fn motion(mut self, motion: DialogMotion) -> Self {
         self.motion = motion;
         self
     }
 
-    /// The spring that moves the shape of [`DialogMotion::Island`], in progress from the pill (0)
-    /// to the card (1); stiffness 60 and damping ratio 0.7 without this call. It takes effect only
-    /// with that motion, and is read when the dialog is built. A softer spring is slower and a
-    /// stiffer one quicker; a ratio below 1 overshoots the card and above it does not. The
-    /// content's fades (200 ms in, 150 ms out) and the shape's fade-in (over the first 35% of the
-    /// travel) are the same for every spring. A value that [`SpringConfig`] cannot use moves as
-    /// the spring it makes of it: a stiffness that is not finite or not above 0 is
-    /// [`SpringConfig::SNAPPY`]'s, a ratio that is not finite or negative is 1, and both are
-    /// clamped.
+    /// The spring of [`DialogMotion::Island`], from the pill to the card. Its default has a
+    /// stiffness of 60 and a damping ratio of 0.7. The other motion ignores it.
     ///
-    /// The content shows once the shape covers it and stays. A spring with a low damping ratio
-    /// swings the shape back under the card after that, so the shape is drawn at no less than
-    /// its progress when the content began to show, for as long as the content shows: the content
-    /// never leaves the shape, and the shape holds there while the spring swings. The default
-    /// spring never goes under that progress, so the floor changes nothing for it.
+    /// A damping ratio below 1 overshoots the card. The fades of the content take the same time
+    /// with every spring. Values that [`SpringConfig`] cannot use are replaced as it describes.
     ///
-    /// A slow spring keeps the dialog asking for a frame on every display refresh while it moves.
-    /// On the example card (a 440 dp travel, 120 Hz) a damping ratio of 10 takes 20.5 s to settle
-    /// at stiffness 60 and 31.8 s at stiffness 25, the slowest spring [`SpringConfig`] allows
-    /// (34.4 s over a 840 dp travel), and a ratio of 0.05 takes 13.6 s at stiffness 60 and 19.2 s
-    /// at stiffness 25; a longer travel takes longer.
+    /// The dialog draws a frame on every display refresh until the spring settles, which takes 20 s
+    /// or more for a very slow one.
     pub fn island_spring(mut self, spring: SpringConfig) -> Self {
         self.island_spring = spring;
         self
     }
 }
 
-/// The state of the dialog's running motion: the platform's, or the island's.
 #[derive(Clone)]
 enum MotionState {
     Platform(Rc<Motion>),
@@ -262,7 +182,7 @@ enum MotionState {
 }
 
 impl MotionState {
-    /// True from the moment a close starts until the dialog is open again or gone.
+    /// True from the start of a close until the dialog is open again or gone.
     fn leaving(&self) -> Signal<bool> {
         match self {
             MotionState::Platform(m) => m.leaving,
@@ -306,7 +226,6 @@ impl MotionState {
         }
     }
 
-    /// The island, for the parts that follow it; `None` with the platform motion.
     fn island(&self) -> Option<&Rc<Island>> {
         match self {
             MotionState::Platform(_) => None,
@@ -315,8 +234,7 @@ impl MotionState {
     }
 }
 
-/// An absolute box as large as the window, for an element that covers it
-/// ([`BuildCx::set_covers_window`]).
+/// The layout of an element that covers the window ([`BuildCx::set_covers_window`]).
 fn window_box(size: WindowSize) -> LayoutStyle {
     LayoutStyle {
         position: Position::Absolute,
@@ -327,20 +245,6 @@ fn window_box(size: WindowSize) -> LayoutStyle {
         },
         width: Dimension::Dp(size.width),
         height: Dimension::Dp(size.height),
-        ..LayoutStyle::default()
-    }
-}
-
-/// An absolute box `inset` dp inside its parent's box on every side (negative: outside).
-fn inset(by: f32) -> LayoutStyle {
-    LayoutStyle {
-        position: Position::Absolute,
-        inset: Offsets {
-            top: Some(by),
-            end: Some(by),
-            bottom: Some(by),
-            start: Some(by),
-        },
         ..LayoutStyle::default()
     }
 }
@@ -364,23 +268,20 @@ impl View for Dialog {
             DialogMotion::Island => MotionState::Island(Island::new(island_spring)),
         };
 
-        // The dialog's own box covers its parent and takes no input; while it is closed it
-        // holds nothing.
+        // The dialog's own box, which holds nothing while the dialog is closed.
         let layer = cx.element();
-        cx.bind_layout(layer, || inset(0.0));
+        cx.bind_layout(layer, fill_parent);
         cx.set_pass_through(layer, true);
 
-        // What shows while it is open, above everything else and over the whole window.
         let overlay = cx.element();
         cx.bind_layout(overlay, move || window_box(window.get()));
         cx.set_pass_through(overlay, true);
         cx.set_covers_window(overlay, true);
         if let MotionState::Platform(platform) = &motion {
-            // The one opacity the scrim and the card fade with.
             let shown = Rc::clone(platform);
             cx.bind_visual(overlay, move || Visual::default().opacity(shown.opacity()));
         }
-        // A closing dialog is still drawn but is no longer there for accessibility services.
+        // A closing dialog is still drawn, but gone for screen readers.
         let leaving = motion.leaving();
         cx.bind_semantics(overlay, move || Semantics {
             hidden: leaving.get(),
@@ -400,7 +301,6 @@ impl View for Dialog {
                 ticker(move |dt_ms| stepper.step(dt_ms))
             }
             MotionState::Island(island) => {
-                // The canvas draws the scrim and the shape behind the card while it moves.
                 let (canvas, driver) = build_canvas(cx, island, mover);
                 cx.set_children(overlay, &[scrim, canvas, center]);
                 driver
@@ -424,13 +324,12 @@ impl View for Dialog {
     }
 }
 
-/// The scrim's own look.
 fn scrim_look(theme: &Theme) -> Visual {
     Visual::default().background(theme.colors.scrim)
 }
 
-/// The scrim: it covers the window around the card, and every touch on it is the dialog's.
-/// With the island (`settled` given) it draws its own look only at rest.
+/// The scrim takes every touch around the card. With the island (`settled` given) it draws itself
+/// only at rest.
 fn build_scrim(
     cx: &mut BuildCx,
     open: Signal<bool>,
@@ -440,12 +339,12 @@ fn build_scrim(
 ) -> ElementId {
     let source = theme_source(cx);
     let scrim = cx.element();
-    cx.bind_layout(scrim, || inset(0.0));
-    // A closing dialog takes no touch: it reaches the page.
+    cx.bind_layout(scrim, fill_parent);
+    // While the dialog closes, touches reach the page.
     cx.bind_pass_through(scrim, move || leaving.get());
     match settled {
         None => cx.bind_visual(scrim, move || scrim_look(&source.get())),
-        // While the island moves its canvas draws the scrim.
+        // The island's canvas draws the scrim while it moves.
         Some(settled) => cx.bind_visual(scrim, move || {
             if settled.get() {
                 scrim_look(&source.get())
@@ -454,7 +353,6 @@ fn build_scrim(
             }
         }),
     }
-    // Every touch on the scrim is the dialog's: none reaches what is behind it.
     cx.on_tap(scrim, move || {
         if dismissible {
             open.set(false);
@@ -466,9 +364,7 @@ fn build_scrim(
     scrim
 }
 
-/// The box that centres the card inside the safe area.
 fn build_center(cx: &mut BuildCx, safe_area: Signal<Edges>) -> ElementId {
-    // Centres the card inside the safe area; touches around the card reach the scrim.
     let center = cx.element();
     cx.bind_layout(center, move || {
         let area = safe_area.get();
@@ -481,17 +377,15 @@ fn build_center(cx: &mut BuildCx, safe_area: Signal<Edges>) -> ElementId {
             },
             align_items: Align::Center,
             justify: Justify::Center,
-            ..inset(0.0)
+            ..fill_parent()
         }
     });
     cx.set_pass_through(center, true);
     center
 }
 
-/// The box round the card that moves it. It has the card's size and place, and with the platform
-/// motion the offset (see `Motion::offset_dp`) moves what is inside it. A box's own look does not
-/// move with its transform, so the card sits in this one rather than carrying the offset itself.
-/// With the island nothing moves it: the canvas draws the shape.
+/// A box around the card that carries the slide. An element's own visual does not move with its
+/// transform, so the card cannot carry it itself.
 fn build_mover(cx: &mut BuildCx, card: ElementId, motion: &MotionState) -> ElementId {
     let mover = cx.element();
     cx.bind_layout(mover, || LayoutStyle {
@@ -511,17 +405,14 @@ fn build_mover(cx: &mut BuildCx, card: ElementId, motion: &MotionState) -> Eleme
     mover
 }
 
-/// The card's own look: the look's sheet material at its overlay level.
 fn card_look(source: ThemeSource) -> Visual {
     let theme = source.get();
     let sheet = source.surface(&theme, MaterialRole::Sheet);
     theme.levels.overlay.visual(&theme.colors, sheet)
 }
 
-/// The card: the title, the body and the actions' row, in the look's sheet material, named by
-/// the title.
-/// Over its parts lies a shield that takes the touches meant for them while the dialog closes,
-/// and with the island also until its content shows.
+/// The title, the body and the actions, under a shield that takes their touches while they are not
+/// usable.
 fn build_card(
     cx: &mut BuildCx,
     title: &Rc<dyn Fn() -> String>,
@@ -551,8 +442,8 @@ fn build_card(
     });
     match motion.island() {
         None => cx.bind_visual(card, move || card_look(source)),
-        // While the island moves the canvas draws the card's surface and shadow, and the card
-        // only fades its content.
+        // While the island moves, its canvas draws the card's surface, and the card fades its
+        // content only.
         Some(island) => {
             let island = Rc::clone(island);
             cx.bind_visual(card, move || {
@@ -564,25 +455,25 @@ fn build_card(
             });
         }
     }
-    // A drag on the card scrolls nothing behind it.
+    // A drag on the card must not scroll what is behind it.
     cx.on_pan(card, Axis::Both, |_| {});
     let named = Rc::clone(title);
     cx.bind_semantics(card, move || Semantics {
         role: Role::Dialog,
         label: Some(named()),
         modal: true,
-        // The card shows the focus by being there; a ring round it would say nothing.
+        // A ring around the whole card would say nothing.
         focus_ring: false,
         ..Semantics::default()
     });
     card
 }
 
-/// The shield over the card's parts: it takes their touches while the dialog closes, and with the
-/// island also until the actions are enabled (until the content shows).
+/// Takes the touches on the card's parts while the dialog closes, and with the island also until
+/// the content shows.
 fn build_shield(cx: &mut BuildCx, motion: &MotionState) -> ElementId {
     let shield = cx.element();
-    cx.bind_layout(shield, || inset(0.0));
+    cx.bind_layout(shield, fill_parent);
     let leaving = motion.leaving();
     match motion.island() {
         None => cx.bind_pass_through(shield, move || !leaving.get()),
@@ -594,8 +485,7 @@ fn build_shield(cx: &mut BuildCx, motion: &MotionState) -> ElementId {
     shield
 }
 
-/// The row of text buttons for `actions` (the first [`MAX_ACTIONS`]), or none without any. With
-/// `enabled` each button follows it: the island disables them until its content shows.
+/// The row of the first [`MAX_ACTIONS`] buttons, or `None` without any.
 fn build_actions(
     cx: &mut BuildCx,
     mut actions: Vec<Action>,
@@ -614,9 +504,8 @@ fn build_actions(
                     .variant(ButtonVariant::Plain)
                     .on_container(OnContainer::SHEET)
                     .on_tap(move || {
-                        // `open` false first: `f` sees it closed, and an `f` that opens it
-                        // again keeps it open (the change reaches the dialog only after
-                        // the whole handler, as one).
+                        // In this order, an `f` that opens the dialog again keeps it open: the
+                        // dialog sees one change, after the whole handler.
                         open.set(false);
                         f();
                     });
@@ -637,7 +526,6 @@ fn build_actions(
     None
 }
 
-/// What [`bind_opening`] needs.
 struct Opening {
     layer: ElementId,
     overlay: ElementId,
@@ -652,9 +540,8 @@ struct Opening {
     animated: bool,
 }
 
-/// Opening and closing: the overlay is put in the layer when the dialog opens and stays while it
-/// moves out; a Back handler made for each opening goes with it. Focus and accessibility follow
-/// `open`, so they leave when a close starts, not when its motion ends.
+/// Puts the overlay into the layer on an open and takes it out when the exit has ended. The focus
+/// and screen readers follow `open`, so they leave when a close starts.
 fn bind_opening(cx: &mut BuildCx, o: Opening) {
     let Opening {
         layer,
@@ -672,7 +559,7 @@ fn bind_opening(cx: &mut BuildCx, o: Opening) {
     let shown = memo(move || open.get());
     let in_card = cx.within(card);
     let mut was_open = false;
-    // What the overlay checks read; not shown once the dialog goes, even while open.
+    // Cleared when the dialog is dropped, even while it is open.
     let ending = motion.clone();
     let counted = Rc::new(overlay_warnings::DialogState {
         shown: Cell::new(false),
@@ -696,12 +583,12 @@ fn bind_opening(cx: &mut BuildCx, o: Opening) {
                     focus.set(Some(card));
                     announce(title(), Urgency::Polite);
                     motion.open(reduce, driver);
-                    // A dialog still on its way out is below this one for the user: it ends now.
+                    // A dialog still on its way out would lie below this one.
                     overlay_warnings::end_dialog_exits();
                 } else {
                     counted.shown.set(false);
                     give_focus_back(cx, focus, &mut before, &in_card);
-                    // Over a dialog that is open it would dim and block it: it goes at once.
+                    // Over another open dialog, an exit would dim and block it.
                     motion.close(reduce || overlay_warnings::a_dialog_shows(), driver);
                 }
             }
@@ -716,11 +603,10 @@ fn bind_opening(cx: &mut BuildCx, o: Opening) {
     });
 }
 
-/// The Back handler of one opening: it closes the dialog, or only takes the Back when the
-/// dialog is not dismissible.
+/// Closes the dialog on Back, or only consumes it when the dialog is not dismissible.
 pub(crate) fn build_back(cx: &mut BuildCx, open: Signal<bool>, dismissible: bool) -> ElementId {
     let back = cx.element();
-    cx.bind_layout(back, || inset(0.0));
+    cx.bind_layout(back, fill_parent);
     cx.set_pass_through(back, true);
     cx.on_back(back, open, move |e| {
         if dismissible && e == BackEvent::Invoked {
@@ -731,16 +617,14 @@ pub(crate) fn build_back(cx: &mut BuildCx, open: Signal<bool>, dismissible: bool
     back
 }
 
-/// What took the focus has closed (a dialog's card, a sidebar's pane over the page): gives the focus
-/// back to `before`, and takes it out.
+/// Gives the focus back to `before` when what held it closes: a dialog's card or a sidebar's pane.
 pub(crate) fn give_focus_back(
     cx: &BuildCx,
     focus: Signal<Option<ElementId>>,
     before: &mut Option<ElementId>,
     in_card: &impl Fn(ElementId) -> bool,
 ) {
-    // Back to where the focus was, unless it moved out of what closed, and
-    // only to an element that is still there (else to nothing).
+    // Only if the focus did not move elsewhere, and only to an element that is still there.
     let at = focus.get_untracked();
     let ours = at.is_none_or(|f| in_card(f) || !cx.within(f)(f));
     let back = before.take().filter(|b| cx.within(*b)(*b));

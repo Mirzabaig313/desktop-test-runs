@@ -1,4 +1,4 @@
-//! The app's folders on a real file system, below a temporary home.
+//! The app's folders in a temporary home.
 
 use std::ffi::OsString;
 use std::fs;
@@ -21,7 +21,7 @@ fn mode(folder: &Path) -> u32 {
     found.permissions().mode() & 0o777
 }
 
-/// The folders with each variable at a place below `home`, a relative one, and no `HOME`.
+/// The folders with each variable at a place below `home`, and no `HOME`.
 fn placed(home: &Home, data: &str, state: &str, cache: &str) -> Option<AppFolders> {
     own_folders(APP, |name| {
         let place = match name {
@@ -30,7 +30,7 @@ fn placed(home: &Home, data: &str, state: &str, cache: &str) -> Option<AppFolder
             "XDG_CACHE_HOME" => cache,
             _ => return None,
         };
-        // Joined as text: a `Path` would drop a slash at the end from the comparison.
+        // Joined as text, because `Path` would drop a slash at the end.
         let mut place_text = home.path().as_os_str().to_owned();
         place_text.push("/");
         place_text.push(place);
@@ -109,7 +109,7 @@ fn a_folder_everyone_can_write_is_refused() {
 #[test]
 fn root_makes_nothing_in_a_users_home() {
     let home = Home::new();
-    // Run by a user the home is not root's already; run by root this makes it so.
+    // Without root the home belongs to another user anyway, and with root this changes it.
     let _ = std::os::unix::fs::chown(home.path(), Some(1), None);
     assert_eq!(own_folders_of(APP, home.variable(), 0), None);
     let made = fs::read_dir(home.path()).expect("a folder").count();
@@ -127,7 +127,7 @@ fn a_linked_app_folder_in_the_data_is_refused() {
     assert_eq!(left, 0, "nothing was made behind the link");
 }
 
-/// An app that erases its files keeps the pictures a package put beside them.
+/// An app that erases its files keeps the pictures that a package put beside them.
 #[test]
 fn the_files_lie_beside_the_assets() {
     let home = Home::new();
@@ -203,7 +203,7 @@ fn a_folder_of_another_user_is_refused() {
 
 #[test]
 fn a_home_that_is_closed_gives_no_folders() {
-    // `/proc` takes no new folder, from root neither.
+    // Not even root can create a folder in `/proc`.
     let closed = |name: &str| (name == "HOME").then(|| OsString::from("/proc/framebind"));
     assert_eq!(own_folders(APP, closed), None);
 }

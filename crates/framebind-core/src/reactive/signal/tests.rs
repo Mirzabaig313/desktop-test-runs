@@ -142,7 +142,6 @@ fn try_accessors_on_a_live_signal() {
         assert_eq!(s.try_update(|v| v.len()), Some(2));
         assert_eq!(s.get(), "bc");
     });
-    // `try_with` subscribes like `with`, and the writes notified the effect.
     assert_eq!(rt.flush().effects_run, 1);
     assert_eq!(runs.get(), 2);
 }

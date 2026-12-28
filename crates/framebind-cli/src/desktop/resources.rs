@@ -1,29 +1,26 @@
-//! The Windows resource file (`.res`) an app's exe is linked with: its icon, its version
-//! information and its manifest, written here so that a build needs no `rc.exe` and no crate.
+//! Writes the Windows resource file (`.res`) with an app's icon, version information and manifest,
+//! so a build needs no `rc.exe`.
 //!
-//! The layouts are those of Microsoft's pages "Resource File Formats", `RESOURCEHEADER`,
-//! `NEWHEADER`, `RESDIR`, `VS_VERSIONINFO`, `StringFileInfo`, `StringTable`, `String`,
-//! `VarFileInfo`, `Var` and `VS_FIXEDFILEINFO`. The empty entry a 32-bit resource file starts with is on none of them;
-//! LLVM's reader of these files requires it, and `rc.exe` writes it.
+//! The layouts are in Microsoft's "Resource File Formats", `RESOURCEHEADER`, `NEWHEADER`, `RESDIR`,
+//! `VS_VERSIONINFO` and `VS_FIXEDFILEINFO`. The empty entry at the start of the file is not
+//! documented there, but `rc.exe` writes it and LLVM requires it.
 //!
-//! The title, the names and the icon come from the app's files, so they are untrusted here: each
-//! is checked against a fixed rule and refused ([`ResourceError`]), never cut or repaired. What
-//! passes holds no character that XML or a version string gives a meaning. The writer is pure.
+//! Title, names and icon are untrusted. Each is checked, and none holds a character that XML or a
+//! version string gives a meaning.
 
 use std::fmt;
 
 use crate::project::apple::is_label;
 
-/// The most bytes of an icon file; the port's `read` holds the same bound.
+/// Also the limit of one read through the port.
 pub(crate) const MAX_ICON_BYTES: usize = 1024 * 1024;
 
-/// The most images in one icon file. Windows' own icons hold about ten.
+/// Windows' own icons hold about ten.
 pub(crate) const MAX_ICON_IMAGES: usize = 64;
 
-/// The most bytes of the exe's name, without `.exe`.
+/// Without `.exe`.
 pub(crate) const MAX_EXE_NAME_BYTES: usize = 64;
 
-/// The most bytes of the version's text.
 pub(crate) const MAX_VERSION_BYTES: usize = 64;
 
 const RT_ICON: u16 = 3;
@@ -31,32 +28,33 @@ const RT_GROUP_ICON: u16 = 14;
 const RT_VERSION: u16 = 16;
 const RT_MANIFEST: u16 = 24;
 
-/// The id of the icon group, the version and the manifest. For a manifest, 1 is the id of an
-/// exe that hosts no plug-ins: it holds for the whole process ("Using Side-by-Side Assemblies
-/// as a Resource" gives 2 and 3 other uses).
+/// For a manifest, 1 means that it holds for the whole process. The icon group and the version have
+/// the same id.
 const RESOURCE_ID: u16 = 1;
 
-/// `MOVEABLE | PURE`, as `rc.exe` writes a version and a manifest. Windows ignores the flags.
+/// `MOVEABLE
+///
+/// PURE`, as `rc.exe` writes them. Windows ignores these flags.
 const MEMORY_FLAGS: u16 = 0x0030;
 
-/// US English, the language of the version's strings and of every entry.
+/// US English.
 const LANGUAGE: u16 = 0x0409;
-/// UTF-16, the code page the version's strings are in.
+/// UTF-16.
 const CODE_PAGE: u16 = 0x04B0;
-/// [`LANGUAGE`] and [`CODE_PAGE`] as the string table's key.
+/// [`LANGUAGE`] and [`CODE_PAGE`] in hexadecimal.
 const STRING_TABLE_KEY: &str = "040904B0";
 
-/// Every header, and every block of a version, starts at a multiple of this.
+/// Every header and every block of a version starts at a multiple of it.
 const ALIGNMENT_BYTES: usize = 4;
-/// A resource header whose type and name are numbers, as all of them are here.
+/// The size of a header whose type and name are both numbers.
 const HEADER_BYTES: u32 = 32;
 
 const ICON_HEADER_BYTES: usize = 6;
 const ICON_ENTRY_BYTES: usize = 16;
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-/// The largest side an icon's entry can give a bitmap.
+/// The largest side of a bitmap in an icon.
 const MAX_BITMAP_SIDE_PX: u32 = 256;
-/// The size a `BITMAPINFOHEADER` gives itself.
+/// The size field of a `BITMAPINFOHEADER`.
 const BITMAP_HEADER_BYTES: u32 = 40;
 
 const FIXED_SIGNATURE: u32 = 0xFEEF_04BD;
@@ -69,20 +67,19 @@ const WINDOWS_NT: u32 = 0x0004_0004;
 /// `VFT_APP`.
 const APPLICATION: u32 = 1;
 
-/// What an app's exe carries.
 #[derive(Clone, Copy)]
 pub(crate) struct Resources<'a> {
-    /// The bytes of the app's `icon.ico`.
+    /// The app's `icon.ico`.
     pub(crate) icon: &'a [u8],
-    /// `desktop.title`: the program's name in Explorer and in the Task Manager.
+    /// The program's name in Explorer and in the Task Manager.
     pub(crate) title: &'a str,
-    /// The exe's name without `.exe`.
+    /// Without `.exe`.
     pub(crate) exe_name: &'a str,
-    /// The app's Cargo version, such as `1.2.3` or `1.2.3-beta.1`.
+    /// The app's Cargo version.
     pub(crate) version: &'a str,
 }
 
-/// Lengths only: the values are the app's settings.
+/// Prints lengths, not the values.
 impl fmt::Debug for Resources<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -95,18 +92,16 @@ impl fmt::Debug for Resources<'_> {
     }
 }
 
-/// Why no resource file was written. Each sentence names the value's place, never the value.
+/// Why no resource file was written. Never holds the value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResourceError {
-    /// The title breaks the rule of `create --name`.
     Title,
-    /// The exe's name is not letters, digits, `_` and `-`, or is too long.
+    /// Not only letters, digits, `_` and `-`, or too long.
     ExeName,
-    /// The version is not `major.minor.patch` with an optional suffix, or is too long.
+    /// Not `major.minor.patch` with an optional suffix, or too long.
     Version,
-    /// A number of the version does not fit the 16 bits Windows gives it.
+    /// A number does not fit in 16 bits.
     VersionNumber,
-    /// The icon file is refused for this reason.
     Icon(&'static str),
 }
 
@@ -138,8 +133,7 @@ impl fmt::Display for ResourceError {
 
 impl std::error::Error for ResourceError {}
 
-/// The resource file of `resources`: the empty first entry, the icon's images, their group, the
-/// version and the manifest, each entry at a multiple of four bytes.
+/// Writes the empty first entry, the icon's images, their group, the version and the manifest.
 pub(crate) fn write(resources: &Resources<'_>) -> Result<Vec<u8>, ResourceError> {
     if !is_label(resources.title) {
         return Err(ResourceError::Title);
@@ -163,8 +157,7 @@ pub(crate) fn write(resources: &Resources<'_>) -> Result<Vec<u8>, ResourceError>
     Ok(file)
 }
 
-/// The exe's name goes into a file name, a version string and an XML attribute, and none of
-/// these characters means anything there.
+/// The name goes into a file name, a version string and an XML attribute.
 fn is_exe_name(name: &str) -> bool {
     (1..=MAX_EXE_NAME_BYTES).contains(&name.len())
         && name
@@ -172,14 +165,13 @@ fn is_exe_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-/// Appends one resource: its header, its data, and zeros up to the next entry's place. Type and
-/// name 0 with no data is the empty entry that starts the file, whose other fields are 0 too.
+/// Appends an entry and pads it. Kind 0 is the empty first entry.
 fn push_entry(file: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
     let is_first = kind == 0;
     push_u32(file, length_u32(data));
     push_u32(file, HEADER_BYTES);
     for number in [kind, id] {
-        // 0xFFFF says that a number follows, not a name.
+        // 0xFFFF marks a number instead of a name.
         push_u16(file, 0xFFFF);
         push_u16(file, number);
     }
@@ -192,16 +184,13 @@ fn push_entry(file: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
     align(file);
 }
 
-/// One image of the icon file.
 struct IconImage<'a> {
-    /// The entry's width, height (0 for 256), colour count, zero byte, planes, bit count and
-    /// byte length: the same 12 bytes in the icon file and in the group.
+    /// The first 12 bytes of the image's entry, which the group repeats.
     description: [u8; 12],
     bytes: &'a [u8],
 }
 
-/// The images of icon file `icon`, in its order. Every offset and length is checked against the
-/// file, and each image must be a PNG or a bitmap of the size its entry gives.
+/// Checks every offset and length against the file, and each image against its entry.
 fn icon_images(icon: &[u8]) -> Result<Vec<IconImage<'_>>, ResourceError> {
     if icon.len() > MAX_ICON_BYTES {
         return Err(ResourceError::Icon("is larger than 1 MiB"));
@@ -230,7 +219,7 @@ fn icon_images(icon: &[u8]) -> Result<Vec<IconImage<'_>>, ResourceError> {
         .collect()
 }
 
-/// The image that `entry` of icon file `icon` names, past the table that ends at `table_end`.
+/// The image that `entry` names. The table of entries ends at `table_end`.
 fn icon_image<'a>(
     icon: &'a [u8],
     entry: &[u8; ICON_ENTRY_BYTES],
@@ -257,7 +246,7 @@ fn icon_image<'a>(
     Ok(IconImage { description, bytes })
 }
 
-/// Whether an entry's `side` is `pixels`; 0 stands for 256 and more, which one byte cannot hold.
+/// An entry has one byte for a side, and 0 stands for 256 or more.
 fn is_side(side: u8, pixels: u32) -> bool {
     match side {
         0 => pixels >= 256,
@@ -265,10 +254,8 @@ fn is_side(side: u8, pixels: u32) -> bool {
     }
 }
 
-/// The width and height an icon's image gives itself: a PNG's in its first chunk, a bitmap's in
-/// its header, whose height counts the colours and the mask. None for any other bytes, for a PNG
-/// side over the 31 bits its format gives it, and for a bitmap side over 256, which a negative
-/// number reads as.
+/// The size in the image's own header. The height of a bitmap counts the mask too, so it is halved.
+/// A negative side reads as a very large one and is refused.
 fn image_size(image: &[u8]) -> Option<(u32, u32)> {
     if image.starts_with(&PNG_SIGNATURE) {
         let header = array_at::<4>(image, 12)?;
@@ -288,7 +275,7 @@ fn image_size(image: &[u8]) -> Option<(u32, u32)> {
     (doubled % 2 == 0 && fits).then_some((width, height))
 }
 
-/// The group that names `images`, whose resource ids count from 1.
+/// The images have the ids from 1 on.
 fn icon_group(images: &[IconImage<'_>]) -> Vec<u8> {
     let mut group = Vec::new();
     push_u16(&mut group, 0);
@@ -301,7 +288,6 @@ fn icon_group(images: &[IconImage<'_>]) -> Vec<u8> {
     group
 }
 
-/// An app's version as Windows holds it.
 struct Version {
     major: u16,
     minor: u16,
@@ -310,8 +296,7 @@ struct Version {
 }
 
 impl Version {
-    /// Reads `major.minor.patch`, then an optional `-` or `+` suffix of ASCII letters, digits,
-    /// `.`, `-` and `+`.
+    /// The suffix starts with `-` or `+`.
     fn parse(text: &str) -> Result<Self, ResourceError> {
         if text.len() > MAX_VERSION_BYTES {
             return Err(ResourceError::Version);
@@ -340,15 +325,14 @@ impl Version {
 }
 
 fn version_number(text: &str) -> Result<u16, ResourceError> {
-    // `parse` alone would take `+1`.
+    // `parse` would accept `+1`.
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(ResourceError::Version);
     }
     text.parse().map_err(|_| ResourceError::VersionNumber)
 }
 
-/// The version resource: the numbers, the strings Explorer shows, and the one language they are
-/// in. It names no company, as the app's settings hold none.
+/// Holds no company name, as the app's settings have none.
 fn version_block(resources: &Resources<'_>, version: &Version) -> Vec<u8> {
     let file_name = format!("{}.exe", resources.exe_name);
     let strings = [
@@ -377,7 +361,7 @@ fn version_block(resources: &Resources<'_>, version: &Version) -> Vec<u8> {
     .bytes()
 }
 
-/// `VS_FIXEDFILEINFO`: the file's and the product's version are the app's.
+/// `VS_FIXEDFILEINFO`, with the app's version for the file and the product.
 fn fixed_info(version: &Version) -> Vec<u8> {
     let high = (u32::from(version.major) << 16) | u32::from(version.minor);
     let low = u32::from(version.patch) << 16;
@@ -404,11 +388,11 @@ fn fixed_info(version: &Version) -> Vec<u8> {
     fixed
 }
 
-/// One block of a version resource: its key, its value and the blocks inside it.
+/// A block of a version resource, with the blocks inside it.
 struct Block<'a> {
     key: &'a str,
     is_text: bool,
-    /// The value's length in the unit its kind has: UTF-16 units for text, bytes for the rest.
+    /// In UTF-16 units for text, in bytes for anything else.
     value_length: usize,
     value: Vec<u8>,
     children: &'a [Vec<u8>],
@@ -447,8 +431,7 @@ impl<'a> Block<'a> {
         }
     }
 
-    /// The block's bytes. Its value and each child start at a multiple of four bytes; its own
-    /// length counts those zeros and not the ones after its end, which its parent adds.
+    /// The length counts the padding inside the block, but not the padding after it.
     fn bytes(&self) -> Vec<u8> {
         let mut block = Vec::new();
         push_u16(&mut block, 0);
@@ -469,8 +452,8 @@ impl<'a> Block<'a> {
     }
 }
 
-/// The exe's manifest: it runs with the rights of the program that started it, is made for
-/// Windows 10 and 11, draws at each monitor's own scale and takes paths over 260 characters.
+/// Runs with the rights of the caller, declares Windows 10 and 11, scales for each monitor and
+/// allows long paths.
 fn manifest(exe_name: &str, version: &Version) -> String {
     let Version {
         major,

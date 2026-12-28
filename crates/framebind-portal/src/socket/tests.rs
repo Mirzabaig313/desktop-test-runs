@@ -1,5 +1,3 @@
-//! What a message leaves behind on a connection that is kept.
-
 use framebind_test::free_spy::watch;
 use futures_lite::FutureExt;
 

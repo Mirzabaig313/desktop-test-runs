@@ -1,14 +1,9 @@
-//! The close of the queue with messages in it: the pump gets each call that waited, in order, and
-//! nothing else.
-
 use super::*;
 
-/// The messages the queue still hands over, up to its `None`.
 fn handed_over(native: &QueueNative) -> Vec<Vec<u8>> {
     std::iter::from_fn(|| native.wait().map(|bytes| bytes.to_vec())).collect()
 }
 
-/// `PLAIN.call(method, payload)`, its answers counted in the cell.
 fn call(app: &mut App, method: u32, payload: Vec<u8>) -> Rc<Cell<Vec<PluginError>>> {
     let answers = Rc::new(Cell::new(Vec::new()));
     let record = Rc::clone(&answers);
@@ -84,7 +79,6 @@ fn a_waiting_pump_ends_after_the_last_call() {
     thread.join().expect("the pump ends");
 }
 
-/// Nobody takes anything: the close returns all the same, and what waits is wiped at the discard.
 #[test]
 fn the_close_waits_for_no_pump() {
     let (mut app, native) = native_app();

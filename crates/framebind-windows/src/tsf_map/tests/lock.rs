@@ -1,5 +1,3 @@
-//! The lock bookkeeping, and the sink calls held back while a lock is held.
-
 use std::cell::RefCell;
 
 use super::super::TextChange;
@@ -10,18 +8,16 @@ const SYNC_READ_WRITE: u32 = 0x7;
 const READ: u32 = 0x2;
 const READ_WRITE: u32 = 0x6;
 
-/// The length of the text in the tests that do not look at it.
+/// For tests that do not look at the length.
 const TEXT_LEN: usize = 4;
 
-/// One call into the text service's sink.
 #[derive(Debug, PartialEq)]
 enum SinkCall {
     LockGranted(Lock),
     Changed(Notices),
 }
 
-/// A store as the shell drives one: each call takes the bookkeeping's borrow for its own step
-/// and gives it back before it calls the sink, whose calls come back into the store.
+/// Drives the book as the shell does: no borrow is held while the sink is called.
 #[derive(Default)]
 struct Store {
     book: RefCell<LockBook>,
@@ -29,7 +25,7 @@ struct Store {
 }
 
 impl Store {
-    /// `RequestLock`, where the text service does `inside` while it holds the lock.
+    /// `RequestLock`, with a text service that does `inside` while it holds the lock.
     fn request_lock(&self, flags: u32, inside: &dyn Fn(&Store, Lock)) -> LockAnswer {
         let answer = self.book.borrow_mut().request(flags);
         if let LockAnswer::Granted(first) = answer {
@@ -44,7 +40,6 @@ impl Store {
         answer
     }
 
-    /// The app changed its own text or selection.
     fn app_changed(&self, change: Change) {
         self.book.borrow_mut().app_changed(change);
         self.tell_the_sink();
@@ -198,7 +193,7 @@ fn text_changes_merge_into_one() {
     assert!(book.take_notices(2).is_none());
 }
 
-/// The lengths of the text notice given out for a text of `len` units.
+/// The lengths in the text notice.
 fn text_notice(book: &mut LockBook, len: usize) -> Option<(usize, usize)> {
     let text = book.take_notices(len)?.text?;
     Some((text.old_len, text.new_len))
@@ -231,7 +226,7 @@ fn a_service_edit_alone_owes_no_notice() {
     };
     book.request(READ_WRITE);
     book.service_changed(insert);
-    // An app change after it starts from the length with the edit in.
+    // A later change of the app starts from the length that includes the edit.
     book.release();
     assert!(book.take_notices(7).is_none());
     book.request(READ_WRITE);
@@ -243,7 +238,7 @@ fn a_service_edit_alone_owes_no_notice() {
 
 #[test]
 fn a_service_delete_keeps_the_length_positive() {
-    // The service deletes 9 units, four of which it was not told of.
+    // The service deletes 9 units, and has not been told of four of them.
     let mut book = LockBook::default();
     book.request(READ_WRITE);
     book.app_changed(Change::Text { old_len: 5 });
@@ -266,7 +261,7 @@ fn a_service_that_always_asks_is_stopped() {
     for _ in 0..2 {
         store.calls.borrow_mut().clear();
         store.request_lock(READ_WRITE, &ask_again);
-        // Each request outside a lock has the whole bound again.
+        // A request outside a lock starts the count again.
         assert_eq!(store.calls.borrow().len(), MAX_LOCK_GRANTS_PER_REQUEST);
         assert_eq!(*last.borrow(), Some(LockAnswer::Refused));
         assert_eq!(store.book.borrow().held(), None, "the store is free");

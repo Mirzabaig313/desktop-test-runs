@@ -1,5 +1,4 @@
-//! The text an autofill service gives for one of the app's fields, on its way from the platform
-//! shell to the app.
+//! Text from an autofill service.
 
 use framebind_core::AutofillId;
 use zeroize::Zeroizing;
@@ -8,11 +7,9 @@ use super::HostCore;
 use crate::utf16;
 
 impl HostCore {
-    /// The text the user's autofill service gives for the field numbered `id`
-    /// (`App::autofill`). True when the field took it, so a frame is wanted. Refused, with nothing
-    /// changed and nothing logged: an id that is not positive, a text that is too long or not
-    /// valid UTF-16 ([`utf16::decode_utf16`]), and whatever `App::autofill` refuses. The UTF-8 copy
-    /// is wiped, on a refusal and a panic too; the caller wipes `text`.
+    /// Fills the field `id` with the autofill service's text (`App::autofill`). True if the field
+    /// took it. An invalid id or text is refused silently. The UTF-8 copy is always wiped. The
+    /// caller wipes `text`.
     pub fn autofill(&mut self, id: i32, text: &[u16]) -> bool {
         let Some(id) = AutofillId::new(id) else {
             return false;

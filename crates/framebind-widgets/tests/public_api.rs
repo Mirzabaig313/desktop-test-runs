@@ -1,11 +1,10 @@
-//! The recorded public surface of the widget crate, as `framebind-core`'s `public_api` test records
-//! that crate's: a later change to it is a conscious one.
+//! Checks the crate's public API against its record.
 
 #[path = "../../framebind-core/tests/surface/mod.rs"]
 mod surface;
 
-/// Every path the crate root and its public modules export. A removed or renamed item fails to
-/// compile here; `surface` records the methods too.
+/// Every path that the crate exports. A removed or renamed item does not compile here. The record
+/// holds the methods too.
 #[expect(
     unused_imports,
     reason = "a compile-time check that each public path still exists"

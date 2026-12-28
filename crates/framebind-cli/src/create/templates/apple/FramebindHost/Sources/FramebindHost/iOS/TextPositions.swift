@@ -1,8 +1,7 @@
 #if os(iOS)
 import UIKit
 
-/// A place in the focused field: a UTF-16 offset into its text. `UITextPosition` is a UIKit class,
-/// so this file is in `iOS/` and not in `Common/`.
+/// A UTF-16 offset into the focused field's text.
 final class FramebindTextPosition: UITextPosition {
     let offset: Int
 
@@ -12,7 +11,7 @@ final class FramebindTextPosition: UITextPosition {
     }
 }
 
-/// A range of the focused field, from `startOffset` to `endOffset` (UTF-16 offsets, in order).
+/// A range of UTF-16 offsets into the focused field's text, in order.
 final class FramebindTextRange: UITextRange {
     let startOffset: Int
     let endOffset: Int
@@ -28,9 +27,8 @@ final class FramebindTextRange: UITextRange {
     override var isEmpty: Bool { startOffset == endOffset }
 }
 
-/// The arithmetic of positions, on offsets alone.
 enum TextOffsets {
-    /// `offset` moved by `delta`, nil when the result is not inside `0...length`.
+    /// Nil when the result is outside `0...length`.
     static func moved(_ offset: Int, by delta: Int, length: Int) -> Int? {
         let (sum, overflow) = offset.addingReportingOverflow(delta)
         guard !overflow, sum >= 0, sum <= length else { return nil }
@@ -41,8 +39,7 @@ enum TextOffsets {
         first < second ? .orderedAscending : (first > second ? .orderedDescending : .orderedSame)
     }
 
-    /// `delta` for a move of `offset` units in a layout direction: left and up go back, right and
-    /// down go forward (the framework has one line of text to the keyboard).
+    /// Left and up go back, right and down go forward.
     static func delta(_ offset: Int, direction: UITextLayoutDirection) -> Int {
         switch direction {
         case .left, .up: return -offset

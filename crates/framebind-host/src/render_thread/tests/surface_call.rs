@@ -1,12 +1,9 @@
-//! The surface call: it runs on the render thread, after the packet handed over before it, at
-//! most once for each time it is handed over, and never once the thread draws no more.
-
 use super::*;
 use crate::testing::{Call, Probe};
 
 use std::sync::mpsc::{Receiver, channel};
 
-/// A call that sends `name`, the thread it runs on and how many backend calls came before it.
+/// Sends `name`, the thread it runs on, and the number of backend calls before it.
 fn recording(
     name: &'static str,
     calls: &Arc<Mutex<Vec<Call>>>,
@@ -21,7 +18,7 @@ fn recording(
     (call, seen)
 }
 
-/// A render thread over a fake held in its first draw, of packet 1.
+/// Held in its first draw, of packet 1.
 fn held(fake: FakeBackend, probe: &Probe) -> RenderThread {
     let (_, log) = recording_log();
     let rt = RenderThread::spawn(Box::new(fake.gated()), Box::new(log));
@@ -36,7 +33,7 @@ fn a_surface_call_runs_after_the_packet_before_it() {
     let rt = held(fake, &probe);
     let (call, seen) = recording("call", &probe.calls);
     rt.submit(packet(2));
-    // Handed over while draw 1 runs: this returns at once, and the call waits for draw 2.
+    // Returns at once, and the call runs after draw 2.
     rt.surface_call(call);
     assert!(seen.try_recv().is_err(), "the caller's thread runs nothing");
     probe.go.send(()).expect("release draw 1");

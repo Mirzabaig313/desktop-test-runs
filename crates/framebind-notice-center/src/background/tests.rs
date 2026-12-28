@@ -1,5 +1,3 @@
-//! When the app's one background task begins, what holds it, and that it always ends.
-
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,7 +29,6 @@ fn plugin_within(center: &Arc<FakeCenter>, names: Names, wait: Duration) -> Noti
     testing::notices(center, names, Arc::new(Silent), wait).expect("there is room")
 }
 
-/// An iPhone, whose notifications are on their way for almost a second.
 fn iphone() -> Arc<FakeCenter> {
     Arc::new(FakeCenter::with(|state| {
         state.gives_background_time = true;
@@ -39,7 +36,6 @@ fn iphone() -> Arc<FakeCenter> {
     }))
 }
 
-/// How many tasks began, and how many are held.
 fn tasks(center: &FakeCenter) -> (usize, usize) {
     center.read(|state| (state.tasks_begun, state.tasks_held))
 }
@@ -72,7 +68,6 @@ fn a_post_is_held_until_its_answer() {
     assert_eq!(tasks(&center), (1, 0));
 }
 
-/// The look that the first call left finds the second one running.
 #[test]
 fn a_running_call_outlasts_the_last_one() {
     let center = iphone();
@@ -92,7 +87,7 @@ fn a_running_call_outlasts_the_last_one() {
     assert_eq!(tasks(&center), (1, 0));
 }
 
-/// What an app that locks as it leaves the screen relies on.
+/// An app that locks as it leaves the screen relies on this.
 #[test]
 fn a_removal_is_held_until_the_second() {
     let center = iphone();
@@ -106,7 +101,6 @@ fn a_removal_is_held_until_the_second() {
     assert_eq!(tasks(&center), (1, 0));
 }
 
-/// A half that schedules removes in two calls, on two threads.
 #[test]
 fn no_gap_is_between_two_calls() {
     let center = iphone();
@@ -142,7 +136,6 @@ fn a_removal_that_failed_holds_it() {
     assert_eq!(tasks(&center), (1, 0));
 }
 
-/// The half makes no second removal of what a newer show took the place of.
 #[test]
 fn a_newer_show_lets_go() {
     let center = iphone();
@@ -171,7 +164,6 @@ fn two_plugins_share_one_task() {
     assert_eq!(tasks(&center), (1, 0));
 }
 
-/// The system ends an app that keeps a task whose time is over.
 #[test]
 fn a_task_ends_as_its_time_does() {
     let center = iphone();
@@ -187,8 +179,7 @@ fn a_task_ends_as_its_time_does() {
     assert_eq!(tasks(&center), (2, 0));
 }
 
-/// The half tries a removal that fails again a second after the system took the time back. A task
-/// for that would never be told of its end, and the app would be killed with it.
+/// The system would never report the end of a task begun now, and would kill the app over it.
 #[test]
 fn no_task_begins_soon_after_an_expiry() {
     let center = iphone();
@@ -202,7 +193,7 @@ fn no_task_begins_soon_after_an_expiry() {
         assert_eq!(center.expire_background_time(), 0, "the app is not killed");
         assert_eq!(tasks(&center), (1, 0));
     }
-    // The removal is made without one, and asks for one again when the time is long over.
+    // The removal is made without a task. The next one, long after the expiry, asks for one again.
     center.release();
     assert_eq!(end(&notices), Ok(Removal::Done));
     assert_eq!(tasks(&center), (1, 0));
@@ -212,7 +203,7 @@ fn no_task_begins_soon_after_an_expiry() {
     assert_eq!(center.expire_background_time(), 0);
 }
 
-/// The app's own task, for an upload say, ran out, and nobody here heard of it.
+/// A task of the app's own can have used up the time without the crate hearing of it.
 #[test]
 fn no_task_is_kept_when_the_apps_time_is_almost_over() {
     let center = iphone();
@@ -228,7 +219,6 @@ fn no_task_is_kept_when_the_apps_time_is_almost_over() {
     assert_eq!(tasks(&center), (3, 0));
 }
 
-/// On a busy phone the system's word comes too late, or never, and the app is killed over the task.
 #[test]
 fn a_task_is_let_go_before_the_time_is_over() {
     let center = iphone();
@@ -244,7 +234,7 @@ fn a_task_is_let_go_before_the_time_is_over() {
     center.read(|state| state.background_left_ms = Some(REST_MS - 1));
     center.pass_time(CHECK_MS);
     assert_eq!(tasks(&center), (1, 0), "nobody told that the time is over");
-    // What is owed is made all the same, and the app in front again holds one.
+    // A removal that is owed is still made, and an app in front holds a task again.
     assert_eq!(end(&notices), Ok(Removal::Done));
     assert_eq!(tasks(&center).1, 0);
     center.read(|state| state.background_left_ms = Some(u32::MAX));
@@ -252,7 +242,7 @@ fn a_task_is_let_go_before_the_time_is_over() {
     assert_eq!(tasks(&center).1, 1);
 }
 
-/// The rest counts the time that the device is awake, which can be hours later by the clock.
+/// `REST_MS` counts time awake, which can end hours later by the user's clock.
 #[test]
 fn an_app_that_came_back_may_hold_again() {
     let center = iphone();
@@ -289,7 +279,7 @@ fn a_task_that_is_over_at_once_ends() {
     assert_eq!(tasks(&center), (1, 0));
 }
 
-/// A half that panicked, say: the removal was begun, and nothing says how it ended.
+/// This happens when a half panics between the two calls.
 #[test]
 fn a_removal_that_nobody_finishes_holds_it() {
     let center = iphone();
@@ -315,7 +305,6 @@ fn a_system_that_gives_no_time_is_not_waited_for() {
     assert_eq!(tasks(&center), (0, 0));
 }
 
-/// Nothing of it can come, so nobody removes anything after it.
 #[test]
 fn a_refused_post_lets_go() {
     let center = iphone();
@@ -328,7 +317,6 @@ fn a_refused_post_lets_go() {
     assert_eq!(tasks(&center), (1, 0));
 }
 
-/// On a busy iPhone the first question alone can take longer than the task before it lasts.
 #[test]
 fn a_task_begins_before_anything_is_asked() {
     let center = iphone();

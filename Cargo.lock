@@ -465,6 +465,8 @@ dependencies = [
  "framebind-plugin-file-picker-apple",
  "framebind-plugin-https-apple",
  "framebind-plugin-live-update-apple",
+ "framebind-plugin-notifications-apple",
+ "framebind-plugin-secure-store-apple",
  "framebind-test",
  "framebind-text",
  "framebind-widgets",

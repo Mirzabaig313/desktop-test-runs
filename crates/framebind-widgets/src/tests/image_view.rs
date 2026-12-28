@@ -1,6 +1,5 @@
-//! The image widget and the avatar's picture: the tree, the placeholder, the size, dark mode,
-//! and rule 11 at rest, on an arrival and on an eviction. The screens with the fake decoder are
-//! `image_heap`'s.
+//! The image widget and the avatar's picture: the placeholder, the size, and what an arrival and an
+//! eviction cost.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -12,40 +11,29 @@ use framebind_core::{
     Align, BuildCx, Dimension, ElementId, Image, ImageState, LayoutStyle, MAX_DP, Signal, View,
     signal,
 };
-use framebind_test::{Finder, TestApp, TestAppConfig, heap};
+use framebind_test::{Finder, TestApp, heap};
 
 use super::image_heap::{Item, Screen, WAIT, screen_with, token_drop_ops};
-use super::{premul, quads};
+use super::{phone_config, premul, quads};
 use crate::{ImageView, avatar, default_theme, image, show_when};
 
 const SCALE: f32 = 2.0;
 
-/// The side of a screen's item, in dp (`image_heap`'s squares).
+/// The side of `image_heap`'s squares.
 const ITEM_DP: f32 = 64.0;
 
 /// The scale of `image_heap`'s screens (`TestAppConfig::default`).
 const SCREEN_SCALE: f32 = 2.75;
 
-/// The heap operations of a widget's picture arriving, beside the delivery's token: the frame
-/// that uploads and draws it, and the frame after, in which the placeholder goes. Recorded on
-/// 2026-12-19 from a run on that day's tree.
+/// Beside the delivery's token: the frame that uploads and draws the picture, and the frame after,
+/// in which the placeholder goes.
 const ARRIVAL_FRAME_OPS: u64 = 3;
 const FOLLOW_FRAME_OPS: u64 = 0;
 
-/// The heap operations an eviction adds to the frame whose arrival needs its slot. Recorded on
-/// 2026-12-19 from a run on that day's tree.
+/// What an eviction adds to the frame whose arrival needs its slot.
 const EVICTION_OPS: u64 = 1;
 
-fn config() -> TestAppConfig {
-    TestAppConfig {
-        width_px: 800,
-        height_px: 1600,
-        scale: SCALE,
-        ..TestAppConfig::default()
-    }
-}
-
-/// Pixels of a 32 px square the fake decoder reads, in one colour.
+/// A 32 px square the fake decoder reads, in one colour.
 fn picture() -> Image {
     Image::from_bytes(framebind_test::images::FakeDecoder::encode(
         32,
@@ -55,7 +43,7 @@ fn picture() -> Image {
     .expect("within the cap")
 }
 
-/// A box of `w` by `h` dp holding `view`; returns the box and the view's root.
+/// A box of `w` by `h` dp holding `view`. Returns the box and the view's root.
 fn sized(cx: &mut BuildCx, w: f32, h: f32, view: impl View) -> (ElementId, ElementId) {
     let holder = cx.element();
     let id = view.build(cx);
@@ -92,8 +80,8 @@ fn placeholder_fill(dark: bool) -> [f32; 4] {
     premul(default_theme(dark).colors.fill)
 }
 
-/// Starts the decode of the first item of `screen` (built hidden) with the decoder's gate
-/// closed, and returns the gate once the decode waits on it.
+/// Starts the decode of the first item of `screen` (built hidden) with the decoder's gate closed,
+/// and returns the gate once the decode waits on it.
 fn reveal_held(screen: &mut Screen) -> framebind_test::images::Gate {
     let gate = screen.decoder.close_gate();
     let reveal = screen.reveal;
@@ -103,11 +91,9 @@ fn reveal_held(screen: &mut Screen) -> framebind_test::images::Gate {
     gate
 }
 
-// ---- the tree ----
-
 #[test]
 fn a_labelled_image_is_an_image_with_its_label() {
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         |cx: &mut BuildCx| sized(cx, 100.0, 100.0, image(picture()).label("A beach")).0
     });
     let named = Finder::label("A beach").and_role(Role::Image);
@@ -117,19 +103,17 @@ fn a_labelled_image_is_an_image_with_its_label() {
 
 #[test]
 fn an_unlabelled_image_is_hidden() {
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         |cx: &mut BuildCx| sized(cx, 100.0, 100.0, image(picture())).0
     });
     assert_eq!(app.nodes(&Finder::role(Role::Image)).len(), 0, "no image");
 }
 
-// ---- the size ----
-
 #[test]
 fn aspect_sets_the_height_from_the_width() {
     let id = Rc::new(Cell::new(None));
     let out = Rc::clone(&id);
-    let app = TestApp::from_config(config(), move || {
+    let app = TestApp::from_config(phone_config(SCALE), move || {
         move |cx: &mut BuildCx| {
             let (holder, e) = sized(cx, 200.0, 400.0, image(picture()).aspect_ratio(2.0));
             out.set(Some(e));
@@ -151,7 +135,7 @@ fn aspect_sets_the_height_from_the_width() {
 fn without_a_ratio_it_fills_its_parent() {
     let id = Rc::new(Cell::new(None));
     let out = Rc::clone(&id);
-    let app = TestApp::from_config(config(), move || {
+    let app = TestApp::from_config(phone_config(SCALE), move || {
         move |cx: &mut BuildCx| {
             let (holder, e) = sized(cx, 120.0, 80.0, image(picture()));
             out.set(Some(e));
@@ -167,11 +151,10 @@ fn without_a_ratio_it_fills_its_parent() {
 
 #[test]
 fn an_image_in_a_centred_column_gets_a_size() {
-    // A parent that centres its children: the image still stretches across it, with and
-    // without a ratio.
+    // A parent that centres its children: the image still stretches across it.
     let ids = Rc::new(Cell::new(None));
     let out = Rc::clone(&ids);
-    let app = TestApp::from_config(config(), move || {
+    let app = TestApp::from_config(phone_config(SCALE), move || {
         move |cx: &mut BuildCx| {
             let holder = cx.element();
             let plain = image(picture()).build(cx);
@@ -203,8 +186,6 @@ fn an_image_in_a_centred_column_gets_a_size() {
         "the column's width and the height left"
     );
 }
-
-// ---- the placeholder ----
 
 #[test]
 fn the_placeholder_shows_while_loading() {
@@ -238,7 +219,7 @@ fn dark_mode_repaints_the_placeholder_without_rebuild() {
     // No decoder: the picture fails, and the placeholder stays.
     let builds = Rc::new(Cell::new(0));
     let count = Rc::clone(&builds);
-    let mut app = TestApp::from_config(config(), move || {
+    let mut app = TestApp::from_config(phone_config(SCALE), move || {
         move |cx: &mut BuildCx| {
             count.set(count.get() + 1);
             sized(cx, 100.0, 50.0, image(picture())).0
@@ -284,12 +265,9 @@ fn on_state_reports_each_new_state() {
     assert_eq!(*seen.borrow(), vec![ImageState::Shown]);
 }
 
-// ---- the avatar ----
-
-/// Where `avatar_item` leaves its two signals: whether the avatar is built, and its selection.
+/// Whether the avatar is built, and its selection.
 type AvatarSignals = Rc<Cell<Option<(Signal<bool>, Signal<bool>)>>>;
 
-/// An avatar "AB" with `picture`, built once `shown` reads true, and its selection.
 fn avatar_item(signals: AvatarSignals) -> Item {
     Rc::new(move |cx: &mut BuildCx, picture| {
         // The avatar keeps its size in a holder of none, so it is built late to hold its decode.
@@ -306,9 +284,8 @@ fn avatar_item(signals: AvatarSignals) -> Item {
         let holder = cx.element();
         let id = view.build(cx);
         cx.set_children(holder, &[id]);
-        // The avatar's image element is inside it and not reachable from here, so the screen's
-        // state for this item is a memo of the holder, which stays `Loading`: the avatar test
-        // waits on the scene's pictures instead.
+        // The avatar's image element is inside it and not reachable from here, so this state stays
+        // `Loading`. The avatar test waits on the scene's pictures instead.
         (holder, holder)
     })
 }
@@ -339,7 +316,6 @@ fn the_avatar_shows_initials_until_the_picture() {
     screen.settle_until(|s| s.app.scene().picture_instances().len() == 1);
     screen.app.settle();
     let pictures: Vec<_> = screen.app.scene().picture_instances().collect();
-    // Round by the same rule as `ImageView::circle`.
     assert_eq!(
         pictures[0].radii,
         [MAX_DP * SCREEN_SCALE; 4],
@@ -359,8 +335,6 @@ fn the_avatar_shows_initials_until_the_picture() {
     );
 }
 
-// ---- rule 11 ----
-
 #[test]
 fn image_at_rest_wants_no_frame() {
     let mut screen = screen_with(1, 1, widget(image));
@@ -376,8 +350,8 @@ fn a_shown_image_frame_allocates_nothing() {
     screen.app.assert_steady();
 }
 
-/// Opens the held decode's gate, delivers its result and draws the frames after it, counting
-/// the heap operations of each: the delivery, the arrival frame, the frame after.
+/// Opens the held decode's gate, delivers its result and draws the frames after it. Counts the heap
+/// operations of the delivery, the arrival frame and the frame after.
 fn count_arrival(screen: &mut Screen, gate: framebind_test::images::Gate) -> (u64, u64, u64) {
     // Wakes of earlier deliveries are spent: the next is this decode's.
     while screen.woke.try_recv().is_ok() {}

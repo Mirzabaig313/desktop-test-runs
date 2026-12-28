@@ -1,42 +1,16 @@
-//! The Wayland client: the connection through `libwayland-client` (loaded at run time), the
-//! window (`wl_compositor`, `xdg_wm_base`, an `xdg_toplevel`, and server-side decorations where
-//! `zxdg_decoration_manager_v1` offers them, the app's own frame elsewhere: `decoration_client`),
-//! and the event loop that runs them with the driver.
+//! The Wayland connection, the window and the event loop.
 //!
-//! Every `Dispatch::event` body runs inside [`guard_dispatch`]: a panic in
-//! one is logged and closes the window, since the app's state is not trusted after it.
-//! `libwayland-client`'s C dispatcher only queues the events; `EventQueue::dispatch_pending`
-//! runs the bodies from Rust. Each decodes its event into plain numbers and hands them to the
-//! driver, then carries out the driver's answer: one tick asked of the frame source, or the
-//! deadline timer set or cancelled. A frame callback's `done` is the one event that is not
-//! queued: it sets a flag ([`Ticks`]), and the loop runs the tick inside the same guard.
+//! Handlers run inside [`guard_dispatch`]: a panic is logged and closes the window, because the
+//! app's state is not trusted after it. They decode an event into plain numbers, pass them to the
+//! driver and do what it answers. A frame callback is not queued. It sets a flag ([`Ticks`]), and
+//! the loop runs the tick.
 //!
-//! From the first configure until the render thread is joined, that thread alone makes requests
-//! on the `wl_surface` (`wayland::frames` has the rule and why). What this file sends from the
-//! UI thread meanwhile goes to other objects: `pong`, and `ack_configure`, which is sent before
-//! the packet of its size is handed over.
+//! From the first configure until the render thread is joined, only that thread makes requests on
+//! the `wl_surface` (see `wayland::frames`). The UI thread uses other objects.
 //!
-//! What the handlers run on ([`State`]) is in two parts: [`WindowState`], what belongs to the
-//! window, and [`ProcessState`], the loop's descriptors, the display, the seat (its handlers are
-//! in `seat_client`), the clipboard's objects (`clipboard::client`), the outputs
-//! (`scale_client`, which also has the surface's events and the window's scale) and the check
-//! run. The window's objects carry its [`WindowId`] as their user data, so a handler finds the
-//! window its event is for ([`OnlyWindow::find`]), and an event for an id the process does not
-//! have is dropped.
-//!
-//! The app's place follows the compositor's `suspended`, the keyboard's focus and the session's
-//! lock (`crate::background`): [`WindowState::placed`] takes what happened and carries a move out.
-//!
-//! The close path, in this order ([`State::close_window`], for the compositor's close, the window's
-//! own button, `SIGTERM` and `SIGINT`): the app goes to the background, masked and wiped; the
-//! clipboard clears a sensitive clip still ours and wipes every clip's text, while the window still
-//! has the focus a compositor asks for; the driver closes the plugins (a bounded wait for their
-//! platform halves), stops the render thread and drops the window's objects (`Driver::finish`).
-//! Then the loop has ended: the signals have their default action again, the D-Bus thread ends
-//! (`dbus::DbusThread::close`), and the connection goes, after a bounded wait for the compositor
-//! where it has a secret's clip to drop. The Vulkan surface holds the
-//! `wl_display` and `wl_surface` pointers, so neither goes before the render thread has dropped
-//! the backend. The event queue holds no C object and drops when the loop ends, before them.
+//! The Vulkan surface holds the raw `wl_display` and `wl_surface` pointers, so both must outlive
+//! the render thread's backend. The close order in [`State::close_window`] and [`run()`] depends on
+//! that.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -57,16 +31,18 @@ use framebind_render::vulkan::VulkanBackend;
 use wayland_client::backend::WaylandError;
 use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_data_device_manager::WlDataDeviceManager;
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1;
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
+use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
-use wayland_protocols::xdg::decoration::zv1::client::zxdg_decoration_manager_v1::{
-    self, ZxdgDecorationManagerV1,
-};
+use wayland_protocols::xdg::decoration::zv1::client::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::{
     self, Mode, ZxdgToplevelDecorationV1,
 };
@@ -98,27 +74,24 @@ use crate::wayland::window::{OnlyWindow, WindowId, is_suspended, window_names};
 use framebind_host::driver::check::{CHECK_POLL_MS, CheckRun, CheckStep, check_requested};
 use framebind_host::driver::{Configure, Driver, Guarded, UNSCALED, guard_dispatch, start_core};
 
-/// No Wayland connection, or one without the window's globals.
 const NO_DISPLAY_LINE: &str = "start_error=NoDisplay";
-/// The kernel refused the loop's `eventfd` or `timerfd`.
+/// The kernel refused an `eventfd` or a timer.
 const NO_DESCRIPTORS_LINE: &str = "start_error=EventLoop";
-/// The connection failed while the window was open.
 const CONNECTION_LOST_LINE: &str = "display_error=ConnectionLost";
-/// The compositor keeps a copy of each clip, so the copy of a revealed secret is refused.
+/// The compositor keeps a copy of each clip, so revealed secrets cannot be copied.
 const NO_SECRET_COPIES_LINE: &str = "limit=secret_copies";
-/// How long the close waits, in milliseconds, for a compositor that keeps clips to read that it
-/// has to drop one: it drops what it has not read when the connection ends. It answers in its next
-/// turn; the bound is for one that hangs.
+/// How long the close waits, in ms, for the compositor to handle the last clipboard request. It
+/// would drop unread requests when the connection ends.
 const LAST_REQUEST_WAIT_MS: u32 = 250;
 
-/// The window's Wayland objects, which the driver's surface slot owns from the first configure
-/// on: dropping it destroys them, after the render thread has stopped.
+/// The window's Wayland objects. The driver owns them from the first configure on and drops them
+/// after the render thread has stopped.
 pub(super) struct WaylandWindow {
     surface: WlSurface,
     xdg_surface: XdgSurface,
     toplevel: XdgToplevel,
     decoration: Option<ZxdgToplevelDecorationV1>,
-    /// The surface's viewport and fractional scale, where the compositor offers them.
+    /// `None` if the compositor lacks the protocol.
     viewport: Option<WpViewport>,
     fractional: Option<WpFractionalScaleV1>,
 }
@@ -130,9 +103,8 @@ impl SurfaceWindow for WaylandWindow {
 }
 
 impl Drop for WaylandWindow {
-    /// The objects go in the order the protocols ask: the viewport, the fractional scale, the
-    /// decoration and the toplevel before the surfaces, the `xdg_surface` before its
-    /// `wl_surface`.
+    /// The protocols require this order: extensions and the toplevel first, then the `xdg_surface`,
+    /// then the `wl_surface`.
     fn drop(&mut self) {
         if let Some(viewport) = self.viewport.take() {
             viewport.destroy();
@@ -149,76 +121,60 @@ impl Drop for WaylandWindow {
     }
 }
 
-/// What the event queue's handlers run on.
+/// What the event handlers work on.
 pub(super) struct State {
-    /// First, so it drops before the rest.
+    /// First, so it is dropped first.
     pub(super) window: OnlyWindow<WindowState>,
     pub(super) process: ProcessState,
 }
 
-/// What belongs to one window.
 pub(super) struct WindowState {
-    /// First, so it drops before the rest.
+    /// First, so it is dropped first.
     pub(super) driver: Driver<WaylandWindow, LinuxInput>,
     /// The window until the first configure hands it to the driver.
     window: Option<WaylandWindow>,
     pub(super) frames: FrameSource<WaylandFrames>,
-    /// The ticks the frame source's callbacks brought.
+    /// Set by the frame callbacks.
     ticks: Arc<Ticks>,
     timer: DeadlineTimer,
-    /// The last `xdg_toplevel.configure`, in logical units, applied at its
-    /// `xdg_surface.configure`.
+    /// The last `xdg_toplevel.configure`, in logical units. Applied at the `xdg_surface.configure`.
     pub(super) pending: Configure,
-    /// The window's scale, and its size in logical units (`scale_client`).
     pub(super) scale: WindowScale,
-    /// The window's own frame where the compositor draws none (`decoration_client`).
     pub(super) decorations: Decorations,
-    /// What keeps the app in the background.
     background: Background,
-    /// The window's close was asked for; the loop carries it out at its next turn.
     pub(super) close_asked: bool,
-    /// The window's `xdg_toplevel`, for the frame's requests: the driver's surface slot owns
-    /// the window's objects from the first configure on. Gone with them at the close.
+    /// A second handle for the frame's requests. The driver owns the window's objects.
     pub(super) toplevel: XdgToplevel,
-    /// The frame's buttons: the desktop's `button-layout` from the settings portal, GNOME's
-    /// default (close only) until one comes.
+    /// The desktop's `button-layout`. Only a close button until the settings arrive.
     pub(super) buttons: ButtonLayout,
 }
 
-/// What the process has one of, whatever its windows. The connection, its globals and the wake
-/// latch are [`run()`]'s own.
+/// What exists once per process.
 pub(super) struct ProcessState {
     descriptors: Descriptors,
-    /// The seat the input comes from.
     pub(super) seat: SeatClient,
-    /// The clipboard's objects, over the seat's data device.
     pub(super) clipboard: ClipboardClient,
-    /// The outputs, for the scale of the surface on them.
     pub(super) outputs: OutputsClient,
-    /// The `wl_display*` of the connection, which outlives this state.
+    /// The connection's `wl_display`. The connection outlives this state.
     display: NonNull<c_void>,
-    /// The check run, with `--check`.
+    /// Set with `--check`.
     check: Option<CheckRun>,
 }
 
 impl WindowState {
-    /// Carries out the driver's answer: a tick asked for goes to the frame source, and the timer
-    /// of `process` follows the answer. The held key's timer, the cursor, the text input and the
-    /// clipboard follow the driver after every call into it.
+    /// Does what the driver answered. Call it after every call into the driver.
     pub(super) fn apply(&mut self, process: &ProcessState, next: NextWake) {
         if next == NextWake::Vsync {
             self.frames.ask(&self.driver.core);
         }
         let setting = self.timer.follow(next);
         if setting != TimerSetting::Keep && process.descriptors.set_timer(setting).is_err() {
-            (self.driver.errors())(NO_DESCRIPTORS_LINE);
-            self.driver.finish(NO_DISPLAY_EXIT_CODE);
+            self.timer_refused();
         }
         if let Some(setting) = self.driver.repeat_timer()
             && process.descriptors.set_repeat_timer(setting).is_err()
         {
-            (self.driver.errors())(NO_DESCRIPTORS_LINE);
-            self.driver.finish(NO_DISPLAY_EXIT_CODE);
+            self.timer_refused();
         }
         if let Some(change) = self.driver.cursor_change() {
             process.seat.show_cursor(change);
@@ -236,11 +192,10 @@ impl WindowState {
         );
     }
 
-    /// `event` happened to the window or the session: the app goes to the background or comes back
-    /// when it decides so (`crate::background`).
+    /// Moves the app to the background or back if `event` calls for it.
     pub(super) fn placed(&mut self, event: PlaceEvent, process: &ProcessState) {
-        // Before the first configure the window has no frame, and a compositor shows no window
-        // without one: an app hidden now would never be shown.
+        // A compositor shows no window without a frame, so an app hidden before its first one would
+        // stay hidden.
         if self.window.is_some() {
             return;
         }
@@ -254,7 +209,13 @@ impl WindowState {
         self.ask_masked_tick();
     }
 
-    /// A tick came. While the app is in the background the first few draw its masked frame.
+    /// Closes the window after the kernel refused to set a timer.
+    fn timer_refused(&mut self) {
+        (self.driver.errors())(NO_DESCRIPTORS_LINE);
+        self.driver.finish(NO_DISPLAY_EXIT_CODE);
+    }
+
+    /// Draws the masked frame again for the first few ticks in the background.
     fn masked_tick(&mut self) {
         if self.background.take_masked_tick() {
             self.driver.show_masked_frame();
@@ -262,15 +223,13 @@ impl WindowState {
         }
     }
 
-    /// Asks for the next tick that draws the masked frame, while there is one to come.
     fn ask_masked_tick(&self) {
         if self.background.wants_masked_tick() {
             self.frames.ask(&self.driver.core);
         }
     }
 
-    /// The configure `configure_px`, in physical pixels at the window's scale, handed to the
-    /// driver.
+    /// Hands a configure in physical pixels to the driver.
     #[expect(
         unsafe_code,
         reason = "the backend's call: the window outlives the backend (SAFETY below)"
@@ -284,29 +243,25 @@ impl WindowState {
             now_ns(),
             &mut self.window,
             |window, size, config| {
-                // SAFETY: `display` is the connection's (`ProcessState::display`), which `run`
-                // drops only after its `State` (`conn` is declared before it, so it also drops
-                // after it on an unwind), and `window` holds the `wl_surface`. The driver's
-                // surface slot keeps `window` until the render thread has dropped the backend:
-                // `Driver::close` and `Driver`'s `Drop` release the slot
-                // (`SurfaceSlot::release`: `detach`, then the window), and the driver
-                // (`WindowState::driver`) is the first thing the state drops: `State::window`
-                // is its first field, and holds only a number beside the `WindowState`, whose
-                // first field the driver is. So both outlive it.
+                // SAFETY: `run` drops the connection behind `display` after the state, and `conn`
+                // is declared before the state, so this also holds on an unwind. The driver keeps
+                // `window` until the render thread has dropped the backend
+                // (`SurfaceSlot::release`), and it is the first field to drop in `WindowState`, as
+                // the window is in `State`.
                 let backend = unsafe { vulkan_backend(display, window, size, config, &errors) }?;
                 Ok(frames.backend(backend, size))
             },
         );
         match made {
             Ok(next) => {
-                // The scale may have changed the inset's pixels.
+                // A new scale can change the inset.
                 if self.frame_to_app() {
                     self.frames.ask(&self.driver.core);
                 }
                 self.apply(process, next);
             }
             Err(error) => {
-                // A fixed word, never the error's code (`error_kind`).
+                // A fixed word, without the error's code.
                 (self.driver.errors())(&format!("render_error={}", error_kind(&error)));
                 self.driver.finish(NO_DEVICE_EXIT_CODE);
             }
@@ -315,8 +270,8 @@ impl WindowState {
 }
 
 impl State {
-    /// The window's close: the app masked and wiped, unless it is in the background already, a
-    /// sensitive clip cleared, then the driver's close with [`CLOSED_EXIT_CODE`] (module docs).
+    /// Closes the window: masks and wipes the app, clears a sensitive clip while the window still
+    /// has the focus that this needs, then closes the driver.
     fn close_window(&mut self) {
         let window = self.window.get_mut();
         window.frames.set_background(true);
@@ -325,8 +280,6 @@ impl State {
         self.window.get_mut().driver.finish(CLOSED_EXIT_CODE);
     }
 
-    /// The check's timer fired: its lines go to the error log (standard error), and its end
-    /// closes the window.
     fn check_fired(&mut self) {
         let driver = &mut self.window.get_mut().driver;
         let counts = driver.check_counts();
@@ -337,8 +290,7 @@ impl State {
         match check.timer_fired(counts, read_cpu_ticks, &*errors) {
             CheckStep::Again { delay_ms } => {
                 if self.process.descriptors.set_check_timer(delay_ms).is_err() {
-                    errors(NO_DESCRIPTORS_LINE);
-                    driver.finish(NO_DISPLAY_EXIT_CODE);
+                    self.window.get_mut().timer_refused();
                 }
             }
             CheckStep::Finish => driver.finish(CLOSED_EXIT_CODE),
@@ -352,20 +304,18 @@ impl Guarded for State {
     }
 
     fn close_after_panic(&mut self) {
-        // The clipboard first, for the window's focus; it runs no app code, and a panic there must
-        // not keep the window open.
+        // The clipboard first, while the window has the focus. It runs no app code, and a panic
+        // there must not keep the window open.
         let errors = self.errors();
         guard_callback(&*errors, "clipboard_exit", (), || self.clipboard_exit());
         self.window.get_mut().driver.close_after_panic();
     }
 }
 
-/// A Vulkan backend drawing into `window`'s surface on `display`, at `size`; its version and kind
-/// of device go to `log` ([`vulkan_log_line`]).
+/// A Vulkan backend for `window`. Logs the Vulkan version and the kind of device.
 ///
-/// # Safety
-/// `display` is the live `wl_display*` of the connection `window`'s objects belong to, and it
-/// and `window`'s `wl_surface` stay alive until the returned backend is dropped.
+/// # Safety `display` is the live `wl_display` of `window`'s connection. It and `window`'s
+/// `wl_surface` outlive the returned backend.
 #[expect(
     unsafe_code,
     reason = "the caller keeps the display and the window alive (# Safety)"
@@ -377,13 +327,12 @@ unsafe fn vulkan_backend(
     config: &RendererConfig,
     log: &Log,
 ) -> Result<Box<dyn RenderBackend>, RenderError> {
-    // A destroyed proxy reads as null: no window to draw into.
+    // A destroyed proxy reads as null.
     let surface = NonNull::new(window.surface.id().as_ptr().cast::<c_void>())
         .ok_or(RenderError::SurfaceLost)?;
-    // SAFETY: the caller's duty is `WaylandSurface::new`'s: the display and the surface stay
-    // alive until every backend made with this surface is dropped.
+    // SAFETY: the caller guarantees that the display and the surface outlive the backend.
     let surface = unsafe { WaylandSurface::new(display, surface) };
-    // SAFETY: as above: the window of `surface` outlives the backend (the caller's duty).
+    // SAFETY: as above.
     let backend = unsafe { VulkanBackend::new(&surface, size, config) }?;
     log(&vulkan_log_line(
         backend.vulkan_version(),
@@ -392,17 +341,15 @@ unsafe fn vulkan_backend(
     Ok(Box::new(backend))
 }
 
-/// Opens the window for `config`'s app on the Wayland display and runs it until it closes.
-/// Returns the exit code: [`CLOSED_EXIT_CODE`] after the window's close, and a fixed code after
-/// one fixed line on `errors` for each failure.
+/// Runs the app's window until it closes and returns the exit code. A failure is logged as one
+/// fixed line.
 pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     let check = check_requested(std::env::args_os()).then(CheckRun::new);
     let Ok(descriptors) = Descriptors::new(check.is_some()) else {
         errors(NO_DESCRIPTORS_LINE);
         return NO_DISPLAY_EXIT_CODE;
     };
-    // The wake hook, and the D-Bus thread on it, first: the settings are read while the fonts
-    // load, so the first frame has them.
+    // Started first, so the settings are read while the fonts load.
     let latch = Arc::new(WakeLatch::new(descriptors.wake_signal()));
     let hook = Arc::clone(&latch);
     let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || hook.wake());
@@ -428,7 +375,7 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     };
     if !keeping.takes_secrets() {
         errors(NO_SECRET_COPIES_LINE);
-        // Before the first frame, so a field offers no copy that is refused.
+        // Before the first frame, so no field offers a copy that would be refused.
         core.app_mut().set_secret_copies(false);
     }
     let mut input = LinuxInput::default();
@@ -450,15 +397,12 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     }
     state.process.check = check;
     state.window.get_mut().driver.set_wake(wake);
-    // The one wait for another thread at start, bounded: the first configure draws next.
+    // The first configure draws, so wait a moment for the user's settings.
     settings.wait_first_read(FIRST_SETTINGS_WAIT);
     state.window.get_mut().settings_arrived(&settings);
     let code = run_loop(&conn, queue, &mut state, &latch, &settings, &signals);
-    // The close path after the driver's own close, which ended the loop: a signal ends the process
-    // from here on; the D-Bus thread; the clipboard's and the driver's close again, which do what a
-    // failure cut short and else nothing; the requests sent, then the state and the connection. The
-    // event queue went when `run_loop` returned: it holds no C object, and the objects keep what
-    // they need of it.
+    // A signal ends the process from here on. The clipboard and the driver are closed again in case
+    // a failure ended the loop before the normal close.
     drop(signals);
     dbus.close();
     guard_dispatch(&mut state, State::clipboard_exit);
@@ -472,17 +416,14 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     code
 }
 
-/// The connection from the environment, its globals and the window's event queue, or `None`
-/// when no Wayland display answers (no `WAYLAND_DISPLAY`, no `libwayland-client`, a failed
-/// first roundtrip).
+/// `None` without `WAYLAND_DISPLAY`, without `libwayland-client`, or if the first roundtrip fails.
 fn connect() -> Option<(Connection, GlobalList, EventQueue<State>)> {
     let conn = Connection::connect_to_env().ok()?;
     let (globals, queue) = registry_queue_init::<State>(&conn).ok()?;
     Some((conn, globals, queue))
 }
 
-/// What the compositor behind `globals` does with a clip whose source is gone, for an app that
-/// `accepts` a copy kept by the desktop or not.
+/// Whether the compositor keeps clips. `accepts` is the app's choice to copy secrets anyway.
 fn clip_keeping(globals: &GlobalList, accepts: bool) -> ClipKeeping {
     let keeps = globals.contents().with_list(|globals| {
         let interfaces = globals.iter().map(|global| global.interface.as_str());
@@ -491,16 +432,14 @@ fn clip_keeping(globals: &GlobalList, accepts: bool) -> ClipKeeping {
     ClipKeeping::of(keeps, accepts)
 }
 
-/// What the app's config says of its window.
+/// What the app's config says about its window.
 struct WindowChoices {
     identity: Option<WindowIdentity>,
-    /// The app's place, with its rule for a lost focus.
     background: Background,
 }
 
-/// The window's objects and the state the handlers run on, the toplevel named by the app's
-/// identity in `choices` or the program's file name ([`window_names`]), or `None` when the
-/// compositor lacks `wl_compositor` or `xdg_wm_base`.
+/// Creates the window and the state. `None` if the compositor lacks `wl_compositor` or
+/// `xdg_wm_base`.
 fn open_window(
     conn: &Connection,
     globals: &GlobalList,
@@ -512,7 +451,7 @@ fn open_window(
     let qh = queue.handle();
     let display = NonNull::new(conn.backend().display_ptr().cast::<c_void>())?;
     let compositor: WlCompositor = globals.bind(&qh, 1..=6, ()).ok()?;
-    // Version 7 adds the `constrained_*` states, which the window's own frame reads.
+    // Version 7 adds the `constrained_*` states, which the window's own frame uses.
     let wm_base: XdgWmBase = globals.bind(&qh, 1..=7, ()).ok()?;
     let decorations: Option<ZxdgDecorationManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
     let viewporter: Option<WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();
@@ -546,7 +485,8 @@ fn open_window(
         decoration.set_mode(Mode::ServerSide);
         decoration
     });
-    // The first commit, with no buffer, asks for the first configure. No render thread runs yet.
+    // A first commit without a buffer asks for the first configure. The render thread does not run
+    // yet.
     surface.commit();
     let window = WindowState {
         driver,
@@ -582,13 +522,10 @@ fn open_window(
     })
 }
 
-/// The `poll` loop until the driver has an exit code: the tick that came, the close when the user,
-/// the compositor or one of `signals` asked for it, flush, prepare the read, wait on the display, the wake and the timers, read and dispatch, then the wake's
-/// delivery (a paste's read, the D-Bus thread's settings, then the plugins'), the deadline, the
-/// held key and the clipboard's clear. A failed connection ends it with [`NO_DISPLAY_EXIT_CODE`].
+/// Runs until the driver has an exit code or the connection fails.
 ///
-/// A dispatch sets the tick's flag, and every path from a dispatch leads back to the top before
-/// the next wait, so no tick waits for another event.
+/// A dispatch can set the tick's flag, so every path from one leads back to the top before the next
+/// wait.
 fn run_loop<S: Fn()>(
     conn: &Connection,
     mut queue: EventQueue<State>,
@@ -606,7 +543,7 @@ fn run_loop<S: Fn()>(
                 window.masked_tick();
             });
         }
-        // Both flags are read: a signal beside the window's button asks for the same close.
+        // No short circuit: both flags must be cleared.
         if signals.asked() | std::mem::take(&mut state.window.get_mut().close_asked) {
             guard_dispatch(state, State::close_window);
         }
@@ -619,7 +556,7 @@ fn run_loop<S: Fn()>(
         }
         let unsent = flushed == SocketStep::WouldBlock;
         let Some(guard) = queue.prepare_read() else {
-            // Events already queued: dispatch them before waiting.
+            // Events are queued already and must be dispatched before waiting.
             if !dispatch(&mut queue, state) {
                 return lost(state);
             }
@@ -680,8 +617,8 @@ fn run_loop<S: Fn()>(
     }
 }
 
-/// Runs the handlers of every event queued, then tells the app where the pointer hovers. False
-/// when the connection failed.
+/// Runs the queued handlers, then reports the pointer's position to the app. False if the
+/// connection failed.
 fn dispatch(queue: &mut EventQueue<State>, state: &mut State) -> bool {
     let dispatched = queue.dispatch_pending(state).is_ok();
     guard_dispatch(state, |state| {
@@ -693,7 +630,6 @@ fn dispatch(queue: &mut EventQueue<State>, state: &mut State) -> bool {
     dispatched
 }
 
-/// What a flush or a read of the connection did.
 fn socket_step(result: Result<(), WaylandError>) -> SocketStep {
     SocketStep::of(result.map_err(|error| match error {
         WaylandError::Io(error) => Some(error.kind()),
@@ -701,8 +637,7 @@ fn socket_step(result: Result<(), WaylandError>) -> SocketStep {
     }))
 }
 
-/// Ends the loop after the connection failed. Inside the guard, since the end of an open press
-/// runs the app's handlers.
+/// Closes after a lost connection. Guarded, because ending an open press runs the app's handlers.
 fn lost(state: &mut State) -> i32 {
     guard_dispatch(state, |state| {
         let driver = &mut state.window.get_mut().driver;
@@ -714,7 +649,7 @@ fn lost(state: &mut State) -> i32 {
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for State {
-    /// A seat or an output that comes or goes after the start; the other globals are not used.
+    /// Follows seats and outputs that come and go.
     fn event(
         state: &mut Self,
         registry: &WlRegistry,
@@ -730,20 +665,6 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
             }
             state.process.seat.take_seat(registry, globals, qh);
         });
-    }
-}
-
-impl Dispatch<WlCompositor, ()> for State {
-    /// `wl_compositor` has no events.
-    fn event(
-        state: &mut Self,
-        _: &WlCompositor,
-        _: <WlCompositor as Proxy>::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        guard_dispatch(state, |_| {});
     }
 }
 
@@ -765,7 +686,7 @@ impl Dispatch<XdgWmBase, ()> for State {
 }
 
 impl Dispatch<XdgSurface, WindowId> for State {
-    /// The end of a configure sequence: acknowledged, then the toplevel's size and state applied.
+    /// Ends a configure sequence: acknowledges it and applies the toplevel's size and state.
     fn event(
         state: &mut Self,
         xdg_surface: &XdgSurface,
@@ -791,7 +712,7 @@ impl Dispatch<XdgSurface, WindowId> for State {
 }
 
 impl Dispatch<XdgToplevel, WindowId> for State {
-    /// The size and state to apply at the next `xdg_surface.configure`, and the close request.
+    /// Kept until the next `xdg_surface.configure`.
     fn event(
         state: &mut Self,
         _: &XdgToplevel,
@@ -828,23 +749,8 @@ impl Dispatch<XdgToplevel, WindowId> for State {
     }
 }
 
-impl Dispatch<ZxdgDecorationManagerV1, ()> for State {
-    /// `zxdg_decoration_manager_v1` has no events.
-    fn event(
-        state: &mut Self,
-        _: &ZxdgDecorationManagerV1,
-        _: zxdg_decoration_manager_v1::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        guard_dispatch(state, |_| {});
-    }
-}
-
 impl Dispatch<ZxdgToplevelDecorationV1, WindowId> for State {
-    /// The mode the compositor chose, applied at the next `xdg_surface.configure`: without
-    /// server-side decorations the app draws the window's frame.
+    /// Kept until the next `xdg_surface.configure`.
     fn event(
         state: &mut Self,
         _: &ZxdgToplevelDecorationV1,
@@ -863,3 +769,32 @@ impl Dispatch<ZxdgToplevelDecorationV1, WindowId> for State {
         });
     }
 }
+
+/// Implements [`Dispatch`] for objects that have no events.
+macro_rules! no_events {
+    ($($object:ty: $data:ty),+ $(,)?) => {$(
+        impl Dispatch<$object, $data> for State {
+            fn event(
+                _: &mut Self,
+                _: &$object,
+                _: <$object as Proxy>::Event,
+                _: &$data,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+    )+};
+}
+
+no_events!(
+    WlCompositor: (),
+    WlDataDeviceManager: (),
+    WpCursorShapeDeviceV1: (),
+    WpCursorShapeManagerV1: (),
+    WpFractionalScaleManagerV1: (),
+    WpViewport: WindowId,
+    WpViewporter: (),
+    ZwpTextInputManagerV3: (),
+    ZxdgDecorationManagerV1: (),
+);

@@ -1,6 +1,5 @@
-//! The heap cost of a swipe row's background (`SwipeRow::background`, D-VIEW-10): its canvas
-//! repaints off the heap at rest and while the content is held off its place, and the row rests
-//! without frames once it is back.
+//! A swipe row's background repaints off the heap, and the row rests without frames once it is
+//! back.
 
 use super::frames::STEADY_FRAMES;
 use super::*;
@@ -8,12 +7,11 @@ use crate::test_support::heap;
 use framebind_core::{Dimension, LayoutStyle, Visual};
 use framebind_widgets::{ColorRole, SwipeEdge, swipe_row};
 
-/// A screen in the theme's background with one swipe row of 100 dp at its top, backed in
-/// Danger on both edges.
+/// One swipe row of 100 dp, backed in Danger on both edges.
 fn backed_row() -> AppConfig {
     AppConfig::new(|| {
         |cx: &mut BuildCx| -> ElementId {
-            // The page's colour, so the row's (Surface) is not the clear colour.
+            // The page's colour, so the row's own is not the clear colour.
             let root = cx.element();
             cx.bind_visual(root, || {
                 Visual::default().background(default_theme(false).colors.background)
@@ -40,8 +38,8 @@ fn backed_row() -> AppConfig {
     })
 }
 
-/// The one Danger background `d` shows, checked against the moved content's quad: from the
-/// row's edge to 1 px under the content's edge, the row's height. `None` when none shows.
+/// The one Danger background, which has to reach from the row's edge to 1 px under the moved
+/// content.
 fn checked_strip(d: &Drawn) -> Option<[f32; 4]> {
     let colors = default_theme(false).colors;
     let red = filled(d, colors.danger);
@@ -71,9 +69,8 @@ fn checked_strip(d: &Drawn) -> Option<[f32; 4]> {
     Some(r)
 }
 
-/// The UI thread's heap operations over [`STEADY_FRAMES`] invalidated frames from frame
-/// `first`, after a warm-up, skipping a frame in which the host wrote its statistics line.
-/// Each frame shows the exact strip ([`checked_strip`]); one when `held`, none otherwise.
+/// Heap operations of [`STEADY_FRAMES`] repainted frames after a warm-up, without those that wrote
+/// the statistics line. Each frame shows one strip when `held`, else none.
 fn steady_heap(
     host: &mut Host,
     probe: &Probe,
@@ -82,9 +79,8 @@ fn steady_heap(
     held: bool,
 ) -> u64 {
     let logged = || log.lock().expect("log lock").len();
-    let warm_up = framebind_host::statistics::WINDOW as i64 + 3;
     let (mut ui, mut counted) = (0, 0);
-    for n in first..first + warm_up + STEADY_FRAMES {
+    for n in first..first + WARM_UP_FRAMES + STEADY_FRAMES {
         let before = logged();
         let (ops, _) = heap::measure(|| {
             host.core.app.repaint_all();
@@ -92,7 +88,7 @@ fn steady_heap(
         });
         let d = probe.drawn.recv_timeout(WAIT).expect("frame drawn");
         assert_eq!(checked_strip(&d).is_some(), held, "frame {n}");
-        if n >= first + warm_up && logged() == before {
+        if n >= first + WARM_UP_FRAMES && logged() == before {
             ui += ops;
             counted += 1;
         }
@@ -101,9 +97,8 @@ fn steady_heap(
     ui
 }
 
-/// One window of steady frames from `n`: down at x 540 px, past the slop, held `dx` px
-/// away; then let go, and frames until the row rests. Returns the held window's heap
-/// operations and the next frame number.
+/// Holds the row `dx` px away for a window of steady frames, then lets go until it rests. Returns
+/// the window's heap operations and the next frame number.
 fn held_window(
     host: &mut Host,
     probe: &Probe,
@@ -138,8 +133,8 @@ fn held_window(
         (n + 2) * FRAME_NS,
     ));
     let ops = steady_heap(host, probe, log, n + 3, true);
-    let mut n = n + 3 + framebind_host::statistics::WINDOW as i64 + 3 + STEADY_FRAMES;
-    // Let go short of the threshold: it springs back, and then nothing is asked for.
+    let mut n = n + 3 + WARM_UP_FRAMES + STEADY_FRAMES;
+    // Short of the threshold, so it springs back.
     host.touch(PointerSample::new(
         ACTION_UP,
         0,
@@ -151,9 +146,8 @@ fn held_window(
     loop {
         let submitted = host.submitted_frames();
         let wanted = host.frame(n * FRAME_NS);
-        // A packet submitted while another is pending replaces it, so each spring frame's
-        // record is read before the next frame: none is left in the channel for the
-        // repainted frame's `draw` below to read in its place.
+        // A newer packet replaces a pending one, so each frame's record is read before the next
+        // frame.
         if host.submitted_frames() != submitted {
             probe.drawn.recv_timeout(WAIT).expect("frame drawn");
         }
@@ -174,19 +168,14 @@ fn held_window(
 fn swipe_background_allocates_nothing_and_rests_idle() {
     let _serial = heap::exclusive();
     heap::mark(heap::Role::Ui);
-    let (mut host, log_lines) = host_with(backed_row());
-    assert!(host.config(DENSITY, 1.0, 0, false));
-    let (mut fake, probe) = FakeBackend::new();
-    fake.recycles = true;
-    host.attach(Box::new(fake), SIZE);
-    // At rest, as every List row is: the canvas runs each paint and pushes nothing.
+    let (mut host, probe, log_lines) = recycling_with(backed_row());
     let at_rest = steady_heap(&mut host, &probe, &log_lines, 0, false);
     assert_eq!(
         at_rest, 0,
         "UI-thread heap operations, a background at rest"
     );
-    let n = framebind_host::statistics::WINDOW as i64 + 3 + STEADY_FRAMES;
-    // Towards the end (its handler's edge), then towards the start (it only resists there).
+    let n = WARM_UP_FRAMES + STEADY_FRAMES;
+    // The end edge has a handler. Towards the start the row only resists.
     let (end, n) = held_window(&mut host, &probe, &log_lines, n, 200.0);
     assert_eq!(end, 0, "UI-thread heap operations, held towards the end");
     let (start, _) = held_window(&mut host, &probe, &log_lines, n, -200.0);

@@ -1,20 +1,15 @@
-//! The app's notification center: UserNotifications, declared by hand, and the page for an app's
-//! notifications in an iPhone's settings.
+//! The app's notification center: UserNotifications, declared by hand, and an iPhone's settings
+//! page.
 //!
-//! The headers named here are those of the macOS 27.0 SDK; the UserNotifications ones are the same
-//! files in the iOS 27.0 SDK.
+//! The headers cited here are from the macOS 27.0 SDK. The iOS 27.0 SDK has the same
+//! UserNotifications headers.
 //!
-//! **Threads.** Every method but `pause` returns before the system answers, and may run on any
-//! thread: a half's own, or the main one, on which a half that starts can claim the delegate. The
-//! callers of `pause`, and of the waits for the answers, assert that they are off the main thread.
-//! UserNotifications calls each completion block on a queue of
-//! its own (observed on macOS 27.3; the header names no thread), so a block owns all it writes to
-//! and borrows nothing of the half's. The center's delegate is read and set on the main thread
-//! only: at once when the call is made there, and else in a block on the main operation queue, for
-//! which no thread waits without a bound.
+//! Every method but `pause` returns before the system answers and may run on any thread. The system
+//! calls completion blocks on a queue of its own, so a block owns everything it uses. The delegate
+//! is read and set on the main thread only.
 //!
-//! **Texts.** The title and the body are copied into Foundation's strings, which the system copies
-//! again. They are released as the post returns, and cannot be wiped.
+//! Titles and bodies are copied into Foundation strings, which cannot be wiped. They are released
+//! when the post returns.
 
 #[cfg(all(target_os = "ios", not(target_abi = "macabi")))]
 mod application;
@@ -41,13 +36,13 @@ use crate::wait::Done;
 #[cfg(test)]
 mod tests;
 
-/// `UNAuthorizationOptionSound` (`UNUserNotificationCenter.h:24`).
+/// `UNUserNotificationCenter.h:24`.
 const OPTION_SOUND: usize = 1 << 1;
-/// `UNAuthorizationOptionAlert` (`UNUserNotificationCenter.h:25`).
+/// `UNUserNotificationCenter.h:25`.
 const OPTION_ALERT: usize = 1 << 2;
-/// `UNNotificationInterruptionLevelPassive` (`UNNotificationContent.h:22`).
+/// `UNNotificationContent.h:22`.
 const LEVEL_PASSIVE: usize = 0;
-/// `UNNotificationInterruptionLevelActive` (`UNNotificationContent.h:25`).
+/// `UNNotificationContent.h:25`.
 const LEVEL_ACTIVE: usize = 1;
 /// `UNErrorCodeNotificationsNotAllowed` (`UNError.h:13`).
 const NOT_ALLOWED: isize = 1;
@@ -58,23 +53,22 @@ unsafe extern "C" {
     static UNErrorDomain: &'static NSString;
 }
 
-/// The plugins of this process that post, which the one delegate asks.
 static OWNERS: Owners = Owners::new();
 
 // In libSystem, which every program links.
 unsafe extern "C" {
-    /// `dispatch/time.h:110`: `delta` nanoseconds after `when`; 0 is now (`:79`).
+    /// `dispatch/time.h:110`: `delta` nanoseconds after `when`, where 0 is now.
     safe fn dispatch_time(when: u64, delta: i64) -> u64;
-    /// `dispatch/queue.h:701`: the shared queue for work of this class; the flags are 0.
+    /// `dispatch/queue.h:701`: the shared queue of this quality-of-service class. `flags` is 0.
     safe fn dispatch_get_global_queue(class: isize, flags: usize) -> *mut AnyObject;
-    /// `dispatch/queue.h:1278-1279`: copies the block, and calls it once.
+    /// `dispatch/queue.h:1278-1279`: copies the block and calls it once.
     fn dispatch_after(when: u64, queue: *mut AnyObject, block: &Block<dyn Fn()>);
 }
 
-/// `QOS_CLASS_USER_INITIATED` (`sys/qos.h:133-134`): what a removal belongs to that the user waits for.
+/// `QOS_CLASS_USER_INITIATED` (`sys/qos.h:133-134`).
 const CLASS_USER_INITIATED: isize = 0x19;
 
-/// The app's notification center, looked up for each use, for the notifications of these names.
+/// The app's notification center, looked up at each use, for the notifications of these names.
 pub(crate) struct SystemCenter(pub(crate) Names);
 
 impl Center for SystemCenter {
@@ -112,7 +106,7 @@ impl Center for SystemCenter {
         let options = options_asked(with_sound);
         with_center(|center| {
             let done = Completion::new(done);
-            // The answer is read from the settings; the error says no more than they do.
+            // The status is read from the settings afterwards, and the error adds nothing to it.
             let handler = RcBlock::new(move |_granted: Bool, _error: *mut NSError| {
                 done.end_with(|| Some(()));
             });
@@ -190,7 +184,7 @@ impl Center for SystemCenter {
     fn open_settings(&self, done: Done<bool>) {
         #[cfg(all(target_os = "ios", not(target_abi = "macabi")))]
         on_main(move || application::open_settings(done));
-        // The Mac and Mac Catalyst have no address for such a page.
+        // The Mac and Mac Catalyst have no URL for such a page.
         #[cfg(not(all(target_os = "ios", not(target_abi = "macabi"))))]
         done(false);
     }
@@ -217,7 +211,6 @@ impl Center for SystemCenter {
     fn begin_background_task(&self, expired: Box<dyn FnOnce() + Send>) -> Option<EndTask> {
         #[cfg(all(target_os = "ios", not(target_abi = "macabi")))]
         return application::begin_background_task(expired);
-        // A Mac suspends no app that left the front.
         #[cfg(not(all(target_os = "ios", not(target_abi = "macabi"))))]
         {
             drop(expired);
@@ -230,8 +223,8 @@ impl Center for SystemCenter {
     }
 }
 
-/// The end of a call to the system, owned by the block the system calls once. A second call finds
-/// nothing; a block that goes uncalled drops the end, which ends the wait.
+/// The `done` of a call, owned by the block that the system calls once. If the block is dropped
+/// uncalled, `done` drops too, which ends the wait.
 struct Completion<T>(Cell<Option<Done<T>>>);
 
 impl<T> Completion<T> {
@@ -239,7 +232,7 @@ impl<T> Completion<T> {
         Completion(Cell::new(Some(done)))
     }
 
-    /// Ends the call with what `read` gives; with `None` the call ends unanswered.
+    /// Calls `done` with the value of `read`. With `None`, `done` is dropped uncalled.
     fn end_with(&self, read: impl FnOnce() -> Option<T>) {
         guarded(|| {
             let done = self.0.take();
@@ -250,16 +243,16 @@ impl<T> Completion<T> {
     }
 }
 
-/// The end can be the last owner of the half's state, whose drop is foreign code to the block's.
+/// `done` can own the last reference to the half's state, whose drop may panic.
 impl<T> Drop for Completion<T> {
     fn drop(&mut self) {
         guarded(|| drop(self.0.take()));
     }
 }
 
-/// Runs `work` with the app's notification center, inside a pool that frees what it makes. Without
-/// a bundle identifier it runs nothing: asking for the center then raises an exception that ends
-/// the process.
+/// Runs `work` with the app's notification center, in an autorelease pool. Without a bundle
+/// identifier it does nothing: asking for the center would raise an exception that ends the
+/// process.
 fn with_center(work: impl FnOnce(&AnyObject)) {
     autoreleasepool(|_| {
         if NSBundle::mainBundle().bundleIdentifier().is_none() {
@@ -274,20 +267,17 @@ fn with_center(work: impl FnOnce(&AnyObject)) {
     });
 }
 
-/// What the user is asked for.
 fn options_asked(with_sound: bool) -> usize {
     OPTION_ALERT | if with_sound { OPTION_SOUND } else { 0 }
 }
 
-/// Of those that the system says are pending, the ones that wait for their time. One with no trigger
-/// is on its way to the screen, and no removal of the scheduled ones reaches it.
+/// Keeps the pending notifications that wait for their time. One without a trigger is about to
+/// show, and removing the scheduled ones must not count it.
 fn only_scheduled(mut pending: Vec<NoticeId>) -> Vec<NoticeId> {
     pending.retain(|id| id.kind == Kind::Scheduled);
     pending
 }
 
-/// The block that a list of the system's is handed to. It gives `done` the notifications of `names`
-/// among them, each read with `see`.
 fn list_handler(
     names: Names,
     done: Done<Vec<NoticeId>>,
@@ -306,8 +296,8 @@ fn list_handler(
     })
 }
 
-/// Has `center` remove the notifications of `slots` under their `names`: those that wait to be
-/// delivered, and those in the list, as `scope` says.
+/// Removes the notifications of `slots` from `center`: the pending ones, the delivered ones or
+/// both, as `scope` says.
 fn remove_from(center: &AnyObject, names: &Names, slots: &[usize], scope: Scope) {
     let names: Vec<_> = slots
         .iter()
@@ -327,9 +317,8 @@ fn remove_from(center: &AnyObject, names: &Names, slots: &[usize], scope: Scope)
     }
 }
 
-/// The request for `post` under its name of `names`; `None` when it has no name there. One that
-/// raises no banner is passive: it is in the list, and neither lights the screen nor plays a sound
-/// (`UNNotificationContent.h:21-22`).
+/// The request for `post`. `None` if `names` has no such slot. A post without a banner is passive:
+/// it does not light the screen or play a sound (`UNNotificationContent.h:21-22`).
 fn request_of(names: &Names, post: &Post<'_>) -> Option<Retained<AnyObject>> {
     let name = NSString::from_str(&names.name(post.id.slot)?);
     let level = if post.raises_banner() {
@@ -371,8 +360,8 @@ fn request_of(names: &Names, post: &Post<'_>) -> Option<Retained<AnyObject>> {
     }
 }
 
-/// What a notification carries besides its texts: the numbers of its run, of its post and of its
-/// place, and of a scheduled one its time, as decimal text.
+/// The numbers a notification carries, as decimal text: its run, its post, its place, and the due
+/// time of a scheduled one.
 fn info_of(names: &Names, post: &Post<'_>) -> Retained<NSDictionary<NSString, NSString>> {
     let place = post.notice.place;
     let due = post.after_ms.map(|after_ms| {
@@ -398,7 +387,6 @@ fn info_of(names: &Names, post: &Post<'_>) -> Retained<NSDictionary<NSString, NS
     NSDictionary::from_slices(&keys, &values)
 }
 
-/// The trigger of a notification that is delivered once, in `after_ms`.
 fn trigger_after(after_ms: NonZeroU32) -> Retained<AnyObject> {
     let seconds = f64::from(after_ms.get()) / 1_000.0;
     // SAFETY: `UNNotificationTrigger.h:35`: an `NSTimeInterval`, which is a double and has to be
@@ -412,7 +400,6 @@ fn trigger_after(after_ms: NonZeroU32) -> Retained<AnyObject> {
     }
 }
 
-/// What a post's completion says.
 fn answer_of(error: Option<&NSError>) -> PostAnswer {
     let Some(error) = error else {
         return PostAnswer::Posted;
@@ -426,7 +413,7 @@ fn answer_of(error: Option<&NSError>) -> PostAnswer {
     }
 }
 
-/// A `UNNotification` or a `UNNotificationRequest`, read as far as this crate asks.
+/// What this crate reads of a `UNNotification` or a `UNNotificationRequest`.
 struct Seen {
     name: Option<Retained<NSString>>,
     content: Option<Retained<AnyObject>>,
@@ -449,8 +436,7 @@ impl Seen {
 }
 
 impl Delivered for Seen {
-    /// Compared as Foundation's strings: an app's own identifier can be one that Rust has no string
-    /// for.
+    /// Compared as `NSString`: an app's own identifier may not be valid Unicode.
     fn is_named(&self, name: &str) -> bool {
         let own = self.name.as_ref();
         own.is_some_and(|own| own.isEqualToString(&NSString::from_str(name)))
@@ -470,7 +456,7 @@ impl Delivered for Seen {
         self.is_scheduled
     }
 
-    /// The clock can have been set since, so it is as good as that.
+    /// Wrong by as much as the user has changed the clock since.
     fn due(&self, key: &str) -> Option<Instant> {
         let due = Duration::from_millis(self.number(key)?);
         let since_1970 = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
@@ -482,8 +468,8 @@ impl Delivered for Seen {
     }
 }
 
-// The headers call the objects these getters return non-null. A content with no text set returns
-// null for one all the same (seen on macOS 27.3), so each is read as one that can be.
+// The headers declare these getters non-null, but a content without a text returned null on macOS
+// 27.3. So each result is an `Option`.
 
 fn request_in(notification: &AnyObject) -> Option<Retained<AnyObject>> {
     // SAFETY: the getter of `UNNotification.h:21`, an object.
@@ -495,14 +481,14 @@ fn content_in(request: &AnyObject) -> Option<Retained<AnyObject>> {
     unsafe { msg_send![request, content] }
 }
 
-/// What made it be delivered later; `None` for one that was delivered at once.
+/// `None` for a notification that is delivered at once.
 fn trigger_in(request: &AnyObject) -> Option<Retained<AnyObject>> {
     // SAFETY: the getter of `UNNotificationRequest.h:25`, an object or null.
     unsafe { msg_send![request, trigger] }
 }
 
-/// The number that `info_of` put under `key`; `None` for anything it does not write, so a text that
-/// only starts with a number, or has a sign or a zero ahead of it, is none.
+/// The number that `info_of` put under `key`. `None` for any other text, also one with a sign or
+/// leading zeros.
 fn number_in(content: &AnyObject, key: &NSString) -> Option<u64> {
     // SAFETY: the getter of `UNNotificationContent.h:66`, a dictionary, and `NSDictionary.h`'s
     // `objectForKey:`, which returns an object or null.
@@ -518,8 +504,8 @@ fn number_in(content: &AnyObject, key: &NSString) -> Option<u64> {
     is_whole.then_some(read)
 }
 
-/// Runs `work` now on the main thread. From any other thread it queues it for the main one and
-/// returns. The queue runs its blocks one at a time (`Foundation/NSOperation.h:604-609`).
+/// Runs `work` at once on the main thread, or queues it there from any other thread. The queue runs
+/// its blocks one at a time (`Foundation/NSOperation.h:604-609`).
 fn on_main(work: impl FnOnce() + Send + 'static) {
     if MainThreadMarker::new().is_some() {
         guarded(work);
@@ -541,7 +527,7 @@ fn on_main(work: impl FnOnce() + Send + 'static) {
     });
 }
 
-/// Runs `work` once, `millis` from now, on a queue of the system's.
+/// Runs `work` once after `millis`, on a queue of the system's.
 fn run_after(millis: u32, work: Box<dyn FnOnce() + Send>) {
     let work = Cell::new(Some(work));
     let block = RcBlock::new(move || {

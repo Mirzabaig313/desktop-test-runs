@@ -1,11 +1,8 @@
-//! A pull past the start of a view with a refresh, in the physics alone: the content stays, the
-//! finger's way past the start is the pull, and nothing but a drag has one.
-
 use framebind_core::FlingConfig;
 
 use super::super::physics::{Motion, Scroll};
 
-/// A view of 800 dp over 2,000 dp of content at `offset`, whose drags at the start are pulls.
+/// 800 dp over 2,000 dp of content.
 fn pulling(offset: f32) -> Scroll {
     let mut s = Scroll::new(offset);
     s.hold_pulls();
@@ -60,13 +57,11 @@ fn no_refresh_keeps_the_top_bounce() {
 
 #[test]
 fn a_released_pull_flings_only_upwards() {
-    // The finger still goes down: the release ends there.
     let mut s = pulling(0.0);
     s.drag_start(0.0);
     s.drag_to(100.0);
     assert!(!s.release(3_000.0));
     assert_eq!((s.motion, s.offset, s.pull()), (Motion::Idle, 0.0, 0.0));
-    // It goes up: the content flings on.
     let mut s = pulling(0.0);
     s.drag_start(0.0);
     s.drag_to(100.0);
@@ -124,7 +119,6 @@ fn a_trackpad_pull_begins_on_short_content() {
     assert!(s.takes_begin(5.0), "down is a pull");
     assert!(s.takes_begin(0.0));
     assert!(!s.takes_begin(-5.0), "up is the view around's");
-    // Away from the top it is taken as any view takes it.
     let mut s = pulling(1_200.0);
     assert!(!s.takes_begin(-5.0) && s.takes_begin(5.0));
     s.release_with(0.0, FlingConfig::default(), &mut |_| false);

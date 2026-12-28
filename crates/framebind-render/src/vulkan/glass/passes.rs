@@ -1,22 +1,13 @@
-//! Carrying out the glass plan's steps: for each layer that is not reused, two render passes for each row
-//! of strips of a surface's page, one that draws the strips on the page and one that shrinks them into the
-//! surface's place; then one render pass for each pass of the blur, over the places of the surfaces that
-//! need what it writes.
+//! Records the steps of the glass plan. A row of strips of a surface's page takes two render
+//! passes, one to draw the strips and one to shrink them into the layer's target. Then each step of
+//! the blur takes one.
 //!
-//! **What a pass loads and stores.** Each stores its attachment, since the next one or the composite samples
-//! it at other pixels than its own, which no attachment kept in tile memory can give: so no image here is a
-//! transient one. A pass that writes a level whole ([`Start::Replace`]) starts from `UNDEFINED` and clears,
-//! which a tile-based GPU does for nothing and which leaves no earlier frame's pixels outside the places.
-//! Two passes keep what is there: a shrink after a layer's first ([`Start::Keep`]), which loads, and a pass
-//! over the page, which clears its render area alone. Each has a render area of the pixels it draws on, on
-//! whole tiles ([`TILE_PX`]): the page's strips, or the surface's place. So a small surface on a page made
-//! for a larger one clears and stores its own pixels, with no tile loaded for its other half, and a shrink
-//! loads and stores no other surface's place. What lies past it is zero or an earlier pass's, which no shrink
-//! reads: each is held to its surface's reach inside its strip.
+//! Every pass stores its image, since the next one samples it at other pixels than its own. A pass
+//! that replaces a level starts from `UNDEFINED`. The others keep what is there, and their render
+//! area is only the tiles they draw on ([`TILE_PX`]), so that no other part is loaded or stored.
 //!
-//! **Order.** Each pass has two external dependencies ([`dependencies`]): it waits for every earlier read and
-//! write of its image, those of the frame in flight before this one among them, and its writes are visible to
-//! every later read. With one layout between passes (`image.rs`) no other barrier is needed.
+//! The external dependencies ([`dependencies`]) put each pass after every earlier use of its image.
+//! All images rest in one layout between passes (`image.rs`), so no other barrier is needed.
 
 use ash::vk;
 use bytemuck::bytes_of;
@@ -42,30 +33,27 @@ use crate::pack::{Packed, SceneArray};
 use crate::pipelines::PushBlock;
 use crate::scene::{Kind, kind_index};
 
-/// The refusal of a step whose layer, surface, strip or order the plan never gives, and of steps with no
-/// page to draw them on.
+/// A step that does not fit the plan.
 pub(super) const BAD_STEP: RenderError = RenderError::Unsupported("vulkan glass step");
 
-/// The side of the largest tile a phone's GPU draws in, in pixels: the render area of a pass that keeps what
-/// lies past it has edges that are multiples of it. The sides of a page and of a target are multiples of twice it
-/// ([`TARGET_STEP_PX`](crate::draw_plan::glass::TARGET_STEP_PX)).
+/// The largest tile of a phone's GPU. The render area of a pass that keeps the rest of its image
+/// has edges on whole tiles.
 const TILE_PX: u32 = 64;
 
 const _: () = assert!(crate::draw_plan::glass::TARGET_STEP_PX.is_multiple_of(TILE_PX));
 
-/// What a pass does with what its image holds.
+/// What a pass does with the content of its image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Start {
-    /// It clears the whole of it: the old content is not looked at.
+    /// Clears all of it, without loading.
     Replace,
-    /// It clears its render area and keeps the rest.
+    /// Clears its render area and keeps the rest.
     ClearArea,
-    /// It keeps all of it.
+    /// Keeps all of it.
     Keep,
 }
 
-/// The one attachment of a pass that writes an image of `format`: it is stored, and ends in the layout the
-/// next pass samples it in.
+/// The attachment ends in the layout in which the next pass samples it.
 pub(super) fn attachment(format: vk::Format, start: Start) -> AttachmentPlan {
     let written = AttachmentPlan::colour(format, REST_LAYOUT);
     match start {
@@ -82,10 +70,9 @@ pub(super) fn attachment(format: vk::Format, start: Start) -> AttachmentPlan {
     }
 }
 
-/// The external dependencies of every pass, the same for all, which render pass compatibility asks for.
-/// Before it: every earlier pass that wrote the image, in this frame or the one in flight before it, and
-/// every earlier fragment shader that samples it, which the attachment stage of its own draw follows. After it: every later fragment shader reads what it
-/// wrote.
+/// The same for every pass, as compatible render passes need. Before the pass: every earlier write
+/// of the image and every fragment shader that samples it, also in the frame in flight before.
+/// After it: every fragment shader that reads what it wrote.
 pub(super) fn dependencies() -> [vk::SubpassDependency; 2] {
     let written = vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT;
     let sampled = vk::PipelineStageFlags::FRAGMENT_SHADER;
@@ -95,7 +82,7 @@ pub(super) fn dependencies() -> [vk::SubpassDependency; 2] {
             dst_subpass: 0,
             src_stage_mask: written,
             dst_stage_mask: written,
-            // A read before a write needs the order alone.
+            // A write after a read needs only the order, no access mask.
             src_access_mask: vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
             dst_access_mask: vk::AccessFlags::COLOR_ATTACHMENT_READ
                 | vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
@@ -113,13 +100,12 @@ pub(super) fn dependencies() -> [vk::SubpassDependency; 2] {
     ]
 }
 
-/// The render passes of the glass.
 pub(super) struct RenderPasses {
-    /// Over the page, through its view that blends in linear light ([`Start::ClearArea`]).
+    /// Draws on the page, blending in linear light ([`Start::ClearArea`]).
     page: vk::RenderPass,
-    /// Over any mip level, whole ([`Start::Replace`]).
+    /// Writes a whole mip level ([`Start::Replace`]).
     level: vk::RenderPass,
-    /// Over a level that holds an earlier shrink's texels ([`Start::Keep`]).
+    /// Adds to what earlier shrinks wrote ([`Start::Keep`]).
     keep: vk::RenderPass,
 }
 
@@ -153,13 +139,11 @@ impl RenderPasses {
         }
     }
 
-    /// The pass over the page.
     pub(super) fn page(&self) -> vk::RenderPass {
         self.page
     }
 
-    /// The pass over a mip level. One that keeps its texels is compatible with it, so what is made for this
-    /// one draws in both.
+    /// The pass over a mip level. `keep` is compatible with it.
     pub(super) fn level(&self) -> vk::RenderPass {
         self.level
     }
@@ -168,7 +152,7 @@ impl RenderPasses {
     /// `d` made the passes, and no submission that uses one is pending.
     pub(super) unsafe fn destroy(&mut self, d: &ash::Device) {
         for pass in [&mut self.page, &mut self.level, &mut self.keep] {
-            // SAFETY: the caller's duty; a null handle is ignored.
+            // SAFETY: this function's contract. Null handles are ignored.
             unsafe { d.destroy_render_pass(*pass, None) };
             *pass = vk::RenderPass::null();
         }
@@ -194,12 +178,12 @@ unsafe fn create_pass(
         .attachments(&attachments)
         .subpasses(&subpasses)
         .dependencies(&dependencies);
-    // SAFETY: valid device (caller); the arrays outlive the call.
+    // SAFETY: valid device (caller).
     unsafe { d.create_render_pass(&info, None) }.map_err(vk_err)
 }
 
-/// Where a pass draws: its framebuffer, how much of it the viewport maps to, from its corner, the pixels the
-/// pass loads or clears and stores, and what they are cleared to.
+/// Where a pass draws. `viewport` is measured from the corner of the framebuffer, and `covered` is
+/// the render area.
 struct Area {
     framebuffer: vk::Framebuffer,
     viewport: Size,
@@ -208,7 +192,7 @@ struct Area {
 }
 
 impl Area {
-    /// The first `size` pixels of `framebuffer`, all covered.
+    /// The first `size` pixels of `framebuffer`.
     fn first(framebuffer: vk::Framebuffer, size: Size, clear: Rgba) -> Area {
         Area {
             framebuffer,
@@ -219,7 +203,6 @@ impl Area {
     }
 }
 
-/// Every pixel of `size`.
 fn whole(size: Size) -> PixelRect {
     PixelRect {
         x: 0,
@@ -229,12 +212,12 @@ fn whole(size: Size) -> PixelRect {
     }
 }
 
-/// Begins `pass` in `cmd` over `area`, with the viewport set to its own and the scissor to what it covers.
+/// Begins `pass` and sets the viewport, and the scissor to what the pass covers.
 ///
 /// # Safety
-/// `cmd` is recording outside a render pass; the framebuffer is of a pass compatible with `pass` and holds
-/// what `area` covers; its image is in [`REST_LAYOUT`] when `cmd` gets there, or in any layout for the pass
-/// that replaces it.
+/// `cmd` is recording outside a render pass. The framebuffer is of a pass compatible with `pass`
+/// and holds `area`. Its image is in [`REST_LAYOUT`] when `cmd` gets there, or in any layout for a
+/// pass that replaces it.
 unsafe fn begin(d: &ash::Device, cmd: vk::CommandBuffer, pass: vk::RenderPass, area: &Area) {
     let clear = [vk::ClearValue {
         color: vk::ClearColorValue {
@@ -251,7 +234,7 @@ unsafe fn begin(d: &ash::Device, cmd: vk::CommandBuffer, pass: vk::RenderPass, a
         .framebuffer(area.framebuffer)
         .render_area(covered[0])
         .clear_values(&clear);
-    // SAFETY: the caller's duties; the pass is begun first, so the viewport and the scissor are set in it.
+    // SAFETY: this function's contract.
     unsafe {
         d.cmd_begin_render_pass(cmd, &info, vk::SubpassContents::INLINE);
         d.cmd_set_viewport(cmd, 0, &[full_viewport(extent)]);
@@ -259,8 +242,7 @@ unsafe fn begin(d: &ash::Device, cmd: vk::CommandBuffer, pass: vk::RenderPass, a
     }
 }
 
-/// Records the zeroing of every mip level of `image`, whatever it holds: a new image's before its first
-/// read, and an old one's before its memory goes.
+/// Zeroes every mip level of `image`, before its first read or before its memory is freed.
 ///
 /// # Safety
 /// `cmd` is recording outside a render pass on the device of `image` and `passes`.
@@ -273,8 +255,8 @@ pub(super) unsafe fn record_zeroes(
     let plan = image.plan();
     for mip in 0..plan.mips {
         let area = Area::first(image.framebuffer(mip), plan.mip_size(mip), NOTHING);
-        // SAFETY: the caller's duties; the framebuffer was made for the level pass with the mip level's
-        // size, and that pass starts from `UNDEFINED`, right for any layout.
+        // SAFETY: this function's contract. The framebuffer was made for the level pass, which
+        // starts from `UNDEFINED`, so the image can be in any layout.
         unsafe {
             begin(d, cmd, passes.level, &area);
             d.cmd_end_render_pass(cmd);
@@ -282,37 +264,32 @@ pub(super) unsafe fn record_zeroes(
     }
 }
 
-/// No colour.
 const NOTHING: Rgba = Rgba(0, 0, 0, 0);
 
-/// What the backdrops are drawn from: the ring that holds the frame's instances, the atlases and the picture
-/// slots.
+/// What the backdrops are drawn from.
 pub(in crate::vulkan) struct BackdropSource<'a> {
     pub(in crate::vulkan) ring: vk::Buffer,
-    /// The set and the side of the grey atlas and of the colour one; `None` for one with no texture.
+    /// The set and the side of the grey and of the colour atlas. `None` without a texture.
     pub(in crate::vulkan) atlases: [Option<(vk::DescriptorSet, u32)>; 2],
-    /// The slots, with the frame's picture steps carried out.
+    /// After the frame's picture steps.
     pub(in crate::vulkan) pictures: &'a PictureSlots<SlotTexture>,
-    /// What each pass over the page is cleared to: the frame's clear colour.
+    /// The frame's clear colour, for the page.
     pub(in crate::vulkan) clear: Rgba,
 }
 
-/// What the passes read.
 pub(super) struct Inputs<'a> {
     pub(super) plan: &'a GlassPlan,
     pub(super) passes: &'a RenderPasses,
     pub(super) pipelines: &'a GlassPipelines,
     pub(super) targets: &'a [Option<LayerTarget>; MAX_GLASS_LAYERS],
-    /// What each surface's backdrop is drawn on.
     pub(super) page: &'a PageTarget,
-    /// Where each array of instances lies in the ring and how many it kept.
     pub(super) packed: &'a Packed,
     pub(super) source: &'a BackdropSource<'a>,
 }
 
 impl Inputs<'_> {
-    /// The instances of `kind` in the scene's order, as the ring kept them: the packer cuts the quads of a
-    /// frame drawn by the opaque path and writes those a backdrop draws whole.
+    /// The instances of `kind` in the scene's order. The opaque path cuts the main pass's quads, so
+    /// the packer keeps whole ones for the backdrops.
     fn instances(&self, kind: Kind) -> SceneArray {
         if kind == Kind::Quad {
             return self.packed.whole_quads;
@@ -326,12 +303,12 @@ impl Inputs<'_> {
     }
 }
 
-/// Records every step of the plan into `cmd`.
+/// Records every step of the plan.
 ///
 /// # Safety
-/// `cmd` is recording outside a render pass. Every image of `inputs` is in [`REST_LAYOUT`] when `cmd` gets
-/// there, the ring holds the arrays `inputs` names, and each atlas and each picture slot's texture it names is
-/// in `SHADER_READ_ONLY_OPTIMAL`, all until the submission has completed.
+/// `cmd` is recording outside a render pass. Until the submission has completed, the ring holds the
+/// arrays that `inputs` names. When `cmd` gets here, every image of `inputs` is in [`REST_LAYOUT`]
+/// and every texture it samples in `SHADER_READ_ONLY_OPTIMAL`.
 pub(super) unsafe fn record(
     gpu: &Gpu,
     cmd: vk::CommandBuffer,
@@ -347,7 +324,7 @@ pub(super) unsafe fn record(
     let mut result = Ok(());
     inputs.plan.steps(&mut |step| {
         if result.is_ok() {
-            // SAFETY: this function's contract; the walk ends the pass before it, if one is open.
+            // SAFETY: this function's contract.
             result = unsafe { walk.carry_out(step) };
         }
     });
@@ -355,13 +332,12 @@ pub(super) unsafe fn record(
     result
 }
 
-/// The pass that is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Open {
-    /// Over the first pixels of the page, as many as the size says.
+    /// Over the first pixels of the page.
     Page(Size),
     Shrink,
-    /// Of a layer from a level: down, or up to its rung.
+    /// Of a layer, from a level.
     Blur(u8, Pass, u8),
 }
 
@@ -375,7 +351,7 @@ struct DrawOf {
     texture: Option<TextureSlot>,
 }
 
-/// What a kind's draws sample: the set that names it and its width and height in texels, or none and 1 by 1.
+/// What a draw samples. `size` is in texels, 1 by 1 when there is nothing to sample.
 #[derive(Clone, Copy)]
 struct Sampled {
     set: Option<vk::DescriptorSet>,
@@ -387,15 +363,15 @@ struct Walk<'a> {
     cmd: vk::CommandBuffer,
     inputs: &'a Inputs<'a>,
     open: Option<Open>,
-    /// The draw whose pipeline, place, instances and texture the pass over the page has bound.
+    /// The draw for which everything is bound.
     bound: Option<DrawOf>,
 }
 
 impl Walk<'_> {
     /// # Safety
-    /// As [`record`], with the open pass, if any, begun by this walk.
+    /// As [`record`], and this walk began the open pass, if there is one.
     unsafe fn carry_out(&mut self, step: GlassStep) -> Result<(), RenderError> {
-        // SAFETY (whole match): this function's contract is each one's.
+        // SAFETY: this function's contract.
         unsafe {
             match step {
                 GlassStep::BackdropBegin { .. } | GlassStep::BackdropEnd { .. } => {
@@ -431,17 +407,15 @@ impl Walk<'_> {
         }
     }
 
-    /// Ends the open pass.
     fn close(&mut self) {
         if self.open.take().is_some() {
-            // SAFETY: `open` says that this walk began a pass in `cmd` and did not end it.
+            // SAFETY: `open` says that this walk began a render pass in `cmd`.
             unsafe { self.d.cmd_end_render_pass(self.cmd) };
         }
         self.bound = None;
     }
 
-    /// Begins a pass over the first `extent` pixels of the page, cleared to the frame's colour, and what
-    /// those tiles hold beside them.
+    /// Begins a pass over the first `extent` pixels of the page, rounded up to whole tiles.
     ///
     /// # Safety
     /// As [`Walk::carry_out`].
@@ -458,15 +432,15 @@ impl Walk<'_> {
             h: covered.h,
         };
         let area = Area::first(framebuffer, size, self.inputs.source.clear);
-        // SAFETY: `cmd` is outside a pass (closed above); the framebuffer was made for the page's pass, of
-        // the page's size, which holds `area`.
+        // SAFETY: no render pass is open. The framebuffer was made for the page's pass and holds
+        // `area`.
         unsafe { begin(self.d, self.cmd, self.inputs.passes.page, &area) };
         self.open = Some(Open::Page(size));
         Ok(())
     }
 
-    /// Begins the pass that shrinks strips of `surface`'s page into level 0 of its layer's target, whose
-    /// texels stay when `keep` says so: that pass covers the surface's place alone.
+    /// Begins the pass that shrinks strips of `surface` into level 0 of its layer's target. With
+    /// `keep` the pass covers only the surface's place, and the rest of the level stays.
     ///
     /// # Safety
     /// As [`Walk::carry_out`].
@@ -482,8 +456,7 @@ impl Walk<'_> {
         } else {
             (passes.level, area)
         };
-        // SAFETY: `cmd` is outside a pass (closed above); the set names the page, which this pass does not
-        // write.
+        // SAFETY: no render pass is open. The set names the page, which this pass does not write.
         unsafe {
             self.begin_reading((pass, pipelines.shrink()), &area, self.inputs.page.set());
         }
@@ -491,8 +464,8 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Begins a blur pass of layer `layer` from level `source`: down to the level below it, or up to the rung
-    /// of its number. A pass up to rung 1 of a target with no image for it is refused.
+    /// Begins a pass of the blur of `layer` that reads level `source`. It writes the level below,
+    /// or the rung with the same number.
     ///
     /// # Safety
     /// As [`Walk::carry_out`].
@@ -506,8 +479,8 @@ impl Walk<'_> {
         let size = target.level_size(written_level(pass, source));
         let area = Area::first(framebuffer, size, NOTHING);
         let pipeline = self.inputs.pipelines.blur(pass);
-        // SAFETY: `cmd` is outside a pass (closed above); the set names level `source`, and the pass writes
-        // another level or another image.
+        // SAFETY: no render pass is open. The set names level `source`, and the pass writes another
+        // level or image.
         unsafe {
             self.begin_reading(
                 (self.inputs.passes.level, pipeline),
@@ -519,10 +492,10 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Begins `pass` over `area` and binds `pipeline` with the set of the image it samples.
+    /// Begins `pass` and binds `pipeline` with the set of the image it samples.
     ///
     /// # Safety
-    /// As [`begin`], and the set's image is not the one the pass writes.
+    /// As [`begin`], and the pass does not write the set's image.
     unsafe fn begin_reading(
         &self,
         (pass, pipeline): (vk::RenderPass, vk::Pipeline),
@@ -530,8 +503,8 @@ impl Walk<'_> {
         set: vk::DescriptorSet,
     ) {
         let layout = self.inputs.pipelines.blur_layout();
-        // SAFETY: the caller's duties; the pipeline was made with this layout, for a pass compatible with
-        // `pass`, and the set with the layout's own set layout.
+        // SAFETY: this function's contract. The pipeline and the set were made with this layout,
+        // the pipeline for a pass compatible with `pass`.
         unsafe {
             begin(self.d, self.cmd, pass, area);
             self.d
@@ -547,8 +520,7 @@ impl Walk<'_> {
         }
     }
 
-    /// Shrinks strip `strip` of `surface`'s page into its part of the surface's place, in the pass begun
-    /// last.
+    /// Shrinks one strip of the page into its part of the surface's place.
     ///
     /// # Safety
     /// As [`Walk::carry_out`].
@@ -563,7 +535,7 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Blurs `surface`'s place in the pass begun last, with taps that stay inside it.
+    /// Blurs the place of `surface`. The taps stay inside it.
     ///
     /// # Safety
     /// As [`Walk::carry_out`].
@@ -580,15 +552,15 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Draws the blur shaders' one triangle over `place` alone, with `params`.
+    /// Draws one triangle, cut to `place`.
     ///
     /// # Safety
-    /// A pass is open in `cmd` with a pipeline of the blur's layout and its set bound, and `place` lies on
-    /// what it writes.
+    /// A render pass is open in `cmd` with a pipeline of the blur's layout and its set bound, and
+    /// `place` lies on its image.
     unsafe fn draw_place(&self, params: &BlurParams, place: PixelRect) {
         let layout = self.inputs.pipelines.blur_layout();
-        // SAFETY: the caller's duties; the parameters are the 32 bytes of the layout's one range, for the
-        // stages it names, and the 3 vertices are the count `vs_main` reads by its index, with no buffer.
+        // SAFETY: this function's contract. The parameters are the 32 bytes of the layout's one
+        // range, and `vs_main` makes its 3 vertices without a buffer.
         unsafe {
             self.d.cmd_set_scissor(self.cmd, 0, &[rect2d(&place)]);
             self.d.cmd_push_constants(
@@ -602,8 +574,8 @@ impl Walk<'_> {
         }
     }
 
-    /// Draws `count` instances from `first` as `of` says: the ones the ring kept, no glyph while its atlas
-    /// has no texture, and no picture while its slot has none, which the main pass does not draw either.
+    /// Draws `count` instances from `first`. Like the main pass, it leaves out what the ring
+    /// dropped and what has no texture.
     ///
     /// # Safety
     /// As [`Walk::carry_out`].
@@ -612,7 +584,8 @@ impl Walk<'_> {
         of: DrawOf,
         (first, count): (u32, u32),
     ) -> Result<(), RenderError> {
-        // Where they lie in the array: a packer that writes a part of the scene's writes what the plan draws.
+        // `first` counts from the scene's first instance, and the ring may hold only a part of
+        // them.
         let kept = self.inputs.instances(of.kind);
         let Some(first) = first.checked_sub(kept.first) else {
             return Err(BAD_STEP);
@@ -623,9 +596,9 @@ impl Walk<'_> {
         };
         if self.bound != Some(of) {
             let strip = self.strip(of.surface, of.strip)?;
-            // From one slot to the next only the texture is another.
+            // A draw that differs only in its picture needs only another texture.
             let texture = of.texture;
-            // SAFETY: this function's contract; the second call finds the pipeline of `of`'s kind bound.
+            // SAFETY: this function's contract. The pipeline is bound before what it samples.
             unsafe {
                 if self.bound.map(|bound| DrawOf { texture, ..bound }) != Some(of) {
                     self.bind_backdrop(&strip, of.kind)?;
@@ -634,13 +607,13 @@ impl Walk<'_> {
             }
             self.bound = Some(of);
         }
-        // SAFETY: the pass over the page is open with the pipeline, the set, the push block and the array of
-        // `of` bound (above), and `first..end` lies inside the instances the ring kept of its kind.
+        // SAFETY: the pass over the page is open with everything for `of` bound, and `first..end`
+        // lies inside the instances in the ring.
         unsafe { self.d.cmd_draw(self.cmd, 4, end - first, 0, first) };
         Ok(())
     }
 
-    /// What `of`'s draws sample; `None` when that has no texture.
+    /// `None` when the texture does not exist.
     fn sampled(&self, of: DrawOf) -> Option<Sampled> {
         let source = self.inputs.source;
         let atlas = |which: Atlas| {
@@ -667,8 +640,8 @@ impl Walk<'_> {
         }
     }
 
-    /// Binds the pipeline and the instances of `kind`'s draws on `strip`, and scissors them to it: the strips
-    /// beside it are other parts of the page.
+    /// Binds the pipeline and the instances, and cuts the draws to `strip`, since the page holds
+    /// other strips beside it.
     ///
     /// # Safety
     /// As [`Walk::carry_out`].
@@ -679,8 +652,8 @@ impl Walk<'_> {
         let (pipeline, _) = self.inputs.pipelines.backdrop(kind).ok_or(BAD_STEP)?;
         let offset = self.inputs.instances(kind).start;
         let (d, cmd) = (self.d, self.cmd);
-        // SAFETY: the pass over the page is open, which the pipeline was made for; the ring outlives the frame
-        // and `offset` is where the packer put the array of `kind`.
+        // SAFETY: the pass over the page is open, for which the pipeline was made. The packer put
+        // the instances of `kind` at `offset` of the ring.
         unsafe {
             d.cmd_set_scissor(cmd, 0, &[rect2d(&strip.place)]);
             d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
@@ -689,7 +662,7 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Binds what the draws of `kind` that follow on `strip` sample, and pushes its size with the strip's map.
+    /// Binds what the next draws sample and pushes its size and the strip's map.
     ///
     /// # Safety
     /// As [`Walk::carry_out`], with the pipeline of `kind` bound.
@@ -708,9 +681,9 @@ impl Walk<'_> {
         };
         let (_, layout) = self.inputs.pipelines.backdrop(kind).ok_or(BAD_STEP)?;
         let (d, cmd) = (self.d, self.cmd);
-        // SAFETY: the push block is the 48 bytes of the layout's one range, for the stages it names. The set,
-        // for the kinds whose layout has one, is an atlas's or a picture slot's, both of the layout's own set
-        // layout; a slot's texture lives until the fence of a later frame, which releases it.
+        // SAFETY: the push block is the layout's one range, for the stages it names. The set is
+        // that of an atlas or a picture slot, both of the layout's own set layout, and outlives
+        // this frame.
         unsafe {
             d.cmd_push_constants(
                 cmd,
@@ -742,7 +715,7 @@ impl Walk<'_> {
     }
 }
 
-/// The level whose size a pass from level `source` writes at.
+/// The level that has the size of what the pass writes.
 fn written_level(pass: Pass, source: u8) -> u8 {
     match pass {
         Pass::Down => source + 1,
@@ -750,7 +723,7 @@ fn written_level(pass: Pass, source: u8) -> u8 {
     }
 }
 
-/// `pixels` grown to whole tiles, on an image of `size` px, at whose far edges the last tiles may end.
+/// Grows `pixels` to whole tiles, or to the edge of the image of `size`.
 pub(super) fn whole_tiles(pixels: PixelRect, size: Size) -> PixelRect {
     let first = |at: u32| at - at % TILE_PX;
     let end = |at: u32, side: u32| at.next_multiple_of(TILE_PX).min(side);

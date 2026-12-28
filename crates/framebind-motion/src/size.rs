@@ -1,5 +1,4 @@
-//! A box that moves to its child's size instead of jumping to it, and the pieces of it that
-//! `animated_show` moves its own height with.
+//! [`animated_size`], and the height animation it shares with `animated_show`.
 
 use std::cell::Cell;
 use std::fmt;
@@ -11,57 +10,49 @@ use framebind_core::{
 
 use crate::progress::{Motion, Timing, follow};
 
-/// A height too small to see. Core writes a frame signal once a layout moved its element by more
-/// than a thousandth of a dp, and this much makes sure of it where a size must not go unseen: the
-/// first layout of a child with no size, and the first one after a change of [`Hold`].
+/// A height too small to see. Core writes a frame signal only when an element moved by more than a
+/// thousandth of a dp. Adding this makes it report the first layout of an empty child and the first
+/// one after a change of [`Hold`].
 pub(crate) const SEEN_DP: f32 = 1.0 / 256.0;
 
-/// Sizes this close are one size: what a child measures with and without a limit, or in a row
-/// that turns its content's width into its own and back, differs by rounding.
+/// Sizes this close are equal. Measuring with and without a limit, or converting a padded width and
+/// back, differs by rounding.
 const SAME_SIZE_DP: f32 = 0.01;
 
-/// A box that follows its child's size with motion: see [`animated_size`].
+/// A box that animates to its child's size. Made by [`animated_size`].
 #[must_use]
 pub struct AnimatedSize {
     child: Box<dyn FnOnce(&mut BuildCx) -> ElementId>,
     timing: Timing,
 }
 
-/// The name alone: the rest is the app's closures.
 impl fmt::Debug for AnimatedSize {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AnimatedSize").finish_non_exhaustive()
     }
 }
 
-/// A view around `child` that moves to the child's size when that changes, so what lies next to
-/// it moves along instead of jumping. It is Compose's `animateContentSize`.
+/// Animates to the size of `child` when that changes, so that its neighbours move along instead of
+/// jumping. It corresponds to Compose's `animateContentSize`.
 ///
-/// The child is laid out at its new size at once, from the top start corner, and the view shows
-/// the part of it that fits: it clips what the child draws outside it, at rest too (a shadow of
-/// the child, say), and what is clipped takes no taps. Width and height move at the same time;
-/// in a column that stretches its children the width is the column's, and the height alone
-/// moves. The view is as high as the child: a row that stretches its children does not stretch
-/// it, a `grow` the child asks for stops at it, and a child higher than its parent is not shrunk
-/// to fit. It has no accessibility node of its own.
+/// The child is laid out at its new size at once, from the top start corner. The view clips what
+/// does not fit, also at rest, so a shadow of the child is cut off. Clipped parts take no taps. The
+/// first layout takes the child's size without a motion.
 ///
-/// Compose also holds the moving size to the parent's limits. Here the child is held to the
-/// limits there were when the motion started, or at rest, and the box around it can be larger
-/// than its parent on the way: after a window got narrower, say. Limits that change during a
-/// motion of the width reach the child when the box arrives.
+/// Width and height move together. In a column that stretches its children only the height moves.
+/// The view is as high as the child: a row does not stretch it, a `grow` of the child stops at it,
+/// and a child higher than its parent is not shrunk. The view has no accessibility node of its own.
 ///
-/// The motion is Compose's default for a size (`spring(stiffness = Spring.StiffnessMediumLow)`:
-/// stiffness 400, no bounce), which ends 1 px from its target, about 390 ms from rest for 100 dp
-/// on a phone. [`duration_ms`](AnimatedSize::duration_ms) or [`easing`](AnimatedSize::easing)
-/// make it a tween, and [`spring`](AnimatedSize::spring) another spring; the later call counts. A
-/// change that comes during a motion goes on from the size on screen, and a spring keeps its
-/// speed.
+/// Unlike in Compose, the moving size is not held to the parent's limits. If those shrink during a
+/// motion, the view can be larger than its parent until it arrives.
 ///
-/// The first layout takes the child's size at once, an empty child's size of 0 included.
+/// The default is Compose's spring, with stiffness 400 and no bounce. It ends 1 px from its target.
+/// [`duration_ms`](AnimatedSize::duration_ms) and [`easing`](AnimatedSize::easing) make it a tween
+/// and [`spring`](AnimatedSize::spring) sets another spring. The later call counts. A change during
+/// a motion continues from the size on screen, and a spring keeps its speed.
 ///
-/// Each frame of a motion lays out again. At rest it asks for no frame and lays out nothing.
-/// With [`Env::reduce_motion`](framebind_core::Env::reduce_motion) it takes each new size at
-/// once.
+/// Each frame of a motion lays out again. With
+/// [`Env::reduce_motion`](framebind_core::Env::reduce_motion) a new size is taken at once.
 ///
 /// ```
 /// use framebind_core::{BuildCx, ElementId, View};
@@ -79,23 +70,22 @@ pub fn animated_size(child: impl View + 'static) -> AnimatedSize {
 }
 
 impl AnimatedSize {
-    /// Makes the motion a tween of `duration_ms` ms instead of the spring; 0 changes at once.
-    /// Along [`Easing::FastOutSlowIn`] unless [`easing`](AnimatedSize::easing) says otherwise.
+    /// Makes the motion a tween of `duration_ms` ms. 0 changes at once. The default easing is
+    /// [`Easing::FastOutSlowIn`].
     pub fn duration_ms(mut self, duration_ms: u32) -> Self {
         self.timing.set_duration_ms(duration_ms);
         self
     }
 
-    /// Makes the motion a tween along `easing` instead of the spring.
-    /// [`DEFAULT_MOTION_MS`](crate::DEFAULT_MOTION_MS) long unless
-    /// [`duration_ms`](AnimatedSize::duration_ms) says otherwise.
+    /// Makes the motion a tween along `easing`. The default duration is
+    /// [`DEFAULT_MOTION_MS`](crate::DEFAULT_MOTION_MS).
     pub fn easing(mut self, easing: Easing) -> Self {
         self.timing.set_easing(easing);
         self
     }
 
-    /// Makes the motion a spring of `config`, in place of the default one or of a tween set
-    /// before. One that bounces takes the box past the child's size and back.
+    /// Makes the motion a spring of `config` and drops a tween set before. A bouncing spring takes
+    /// the box past the child's size and back.
     pub fn spring(mut self, config: SpringConfig) -> Self {
         self.timing = Timing::spring(config);
         self
@@ -107,8 +97,8 @@ impl View for AnimatedSize {
         let motion = self.timing.motion();
         let slot = cx.element();
         cx.bind_visual(slot, || Visual::default().clip(true));
-        // `line` keeps its content's height however low the slot is, and as a row, `whole` keeps
-        // its content's width however narrow the slot is.
+        // `line` keeps the content's height in a lower slot. As a row, `whole` keeps the content's
+        // width in a narrower one.
         let (line, whole) = (cx.element(), cx.element());
         let child = (self.child)(cx);
         cx.set_children(whole, &[child]);
@@ -149,23 +139,21 @@ impl View for AnimatedSize {
     }
 }
 
-/// How wide the child of an [`AnimatedSize`] is laid out. Its width depends on the width it is
-/// offered (a text wraps there), so it is not read in a box whose width is on its way.
+/// How wide the child of an [`AnimatedSize`] is laid out. A child's width can depend on the width
+/// it is offered, as with a text that wraps, so it is not measured in a box whose width is moving.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hold {
-    /// The width is at rest: the box holds none, and the child has the width it has without the
-    /// helper.
+    /// The width is at rest, and the child is laid out as without the helper.
     No,
-    /// The width moves, and the child is as wide as its content, which is its width without the
-    /// helper too. A content that changes meanwhile is seen at once.
+    /// The width moves, and the child is as wide as its content. A change of the content is seen at
+    /// once.
     Content,
-    /// The width moves, and the child is held at the width found for it with no hold, where its
-    /// parent decides it: a wrapped text, or a child that fills its parent. What changes that
-    /// width meanwhile is found when the box gets there, and moves it on.
+    /// The width moves, and the child keeps the width its parent decided: a wrapped text, or a
+    /// child that fills its parent. A later change of that width is seen when the box arrives.
     Goal,
 }
 
-/// The width and height of an [`AnimatedSize`] on their way to the child's.
+/// The animated width and height of an [`AnimatedSize`].
 #[derive(Clone, Copy)]
 struct Sides {
     goal_width: Signal<f32>,
@@ -173,13 +161,13 @@ struct Sides {
     width: Animated,
     height: Animated,
     hold: Signal<Hold>,
-    /// The child was laid out once. Its height, which nothing limits, is its own at every
-    /// moment, so from then on the box holds a height, at rest too.
+    /// The child was laid out once. From then on the box has a height of its own. The child's
+    /// height is not limited by it, so it can always be measured.
     laid_out: Signal<bool>,
 }
 
 impl Sides {
-    /// `whole` is the laid-out box around the child.
+    /// `whole` is the frame of the box around the child.
     fn new(cx: &BuildCx, motion: Motion, whole: Signal<LayoutFrame>) -> Sides {
         let (goal_width, goal_height) = (signal(0.0), signal(0.0));
         let sides = Sides {
@@ -212,8 +200,8 @@ impl Sides {
         )
     }
 
-    /// Takes a size the child was just laid out at as the goal. A change of the hold lays out
-    /// again before the frame is painted, and brings this back.
+    /// Takes the size the child was just laid out at as the goal. Changing the hold lays out again
+    /// before the frame is painted, which calls this again.
     fn follow_child(self, (width, height): (f32, f32), content: &Cell<Content>) {
         match self.hold.get_untracked() {
             Hold::Goal => {
@@ -233,7 +221,7 @@ impl Sides {
                     Content::Fits(_) => {}
                     _ if same => content.set(Content::Fits(goal)),
                     _ => {
-                        // It is the parent that gave the child its width.
+                        // The parent decided the child's width.
                         self.hold.set(Hold::Goal);
                         return;
                     }
@@ -269,11 +257,11 @@ impl Sides {
 /// What is known of the width of the child's content.
 #[derive(Clone, Copy, PartialEq)]
 enum Content {
-    /// The next layout with [`Hold::Content`] tells whether it is the width found.
+    /// Nothing until the next layout with [`Hold::Content`].
     Unknown,
     /// It is the child's width, and the parent has room for this much.
     Fits(f32),
-    /// It grew to this on the way, and the next layout with no hold tells whether that fits.
+    /// It grew to this during a motion. The next layout with no hold tells whether it fits.
     Wide(f32),
 }
 
@@ -281,14 +269,14 @@ fn same_size(a: f32, b: f32) -> bool {
     (a - b).abs() <= SAME_SIZE_DP
 }
 
-/// The height of a child whose box, laid out at `height`, is at least [`SEEN_DP`] high: `None`
-/// before its first layout, and 0 for a child with no height.
+/// The child's height, from the `height` of a box that is at least [`SEEN_DP`] high. `None` before
+/// the first layout.
 pub(crate) fn seen_height(height: f32) -> Option<f32> {
     (height > 0.0).then_some(if height > SEEN_DP { height } else { 0.0 })
 }
 
-/// Makes `size` the goal of a side, and says whether that moves it. A size that differs from the
-/// one on screen by rounding only is taken at once, so a box that has arrived stays at rest.
+/// Makes `size` the goal of a side and returns whether that starts a motion. A size that differs
+/// from the one on screen by rounding only is taken at once.
 fn take(side: Animated, goal: Signal<f32>, size: f32) -> bool {
     let moves = !same_size(side.get_untracked(), size);
     if moves {
@@ -304,29 +292,29 @@ pub(crate) fn jump(side: Animated, goal: Signal<f32>, size: f32) {
     if goal.get_untracked() == size {
         side.snap_to_target();
     } else {
-        // `set_position` starts an animation, and the effect of `follow` that ends one at its goal
-        // runs on the write after it.
+        // `set_position` starts an animation. Writing the goal runs the effect of `follow` that
+        // ends it.
         side.set_position(size);
         goal.set(size);
     }
 }
 
-/// An equal write runs the signal's readers again, so one is left out.
+/// Skips an equal write, which would run the signal's readers again.
 pub(crate) fn set_if_changed<T: Copy + PartialEq + 'static>(signal: Signal<T>, value: T) {
     if signal.get_untracked() != value {
         signal.set(value);
     }
 }
 
-/// A side of a box, in dp, on its way to `goal`. A spring ends 1 px from it, where Compose ends
-/// one on a size (`IntSize.VisibilityThreshold`).
+/// Animates a side of a box, in dp, to `goal`. A spring ends 1 px from it, as in Compose
+/// (`IntSize.VisibilityThreshold`).
 pub(crate) fn follow_size(cx: &BuildCx, goal: Signal<f32>, motion: Motion) -> Animated {
     let env = cx.env();
     let one_px = move || 1.0 / env.scale.get_untracked();
     follow(move || goal.get(), motion, one_px, env.reduce_motion)
 }
 
-/// The layout of a box whose size moves: a side that is not given is the content's.
+/// The layout of a box with the given sides. `None` takes the content's.
 pub(crate) fn sized(width: Option<f32>, height: Option<f32>) -> LayoutStyle {
     let side = |length: Option<f32>| length.map_or(Dimension::Auto, Dimension::Dp);
     LayoutStyle {

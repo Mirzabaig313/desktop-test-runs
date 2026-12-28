@@ -1,5 +1,4 @@
-//! The segmented control: a few equal segments, one of them chosen, with a thumb that slides
-//! to the choice. [`segmented`] builds it from [`segment`]s.
+//! The segmented control: a few equal segments, one of them chosen.
 
 mod thumb;
 
@@ -18,23 +17,22 @@ use crate::hover::{Hover, blended};
 use crate::look::{ThemeSource, theme_source};
 use crate::theme::{SPACE, TypeRole};
 
-/// The most segments a [`segmented`] control shows. Items past it are ignored: more than six
-/// choices belong in a menu or a list.
+/// The most segments a [`segmented`] control shows. It leaves out any past this number: use a menu
+/// or a list for more choices.
 pub const MAX_SEGMENTS: usize = 6;
 
-/// A disabled control's opacity, track and labels together.
+/// The track and the labels together.
 const DISABLED_OPACITY: f32 = 0.5;
 
-/// The side of a segment's icon, in dp. An icon is drawn at the size its caller picks, so it
-/// does not follow the density.
+/// In dp, at every density.
 const ICON_DP: f32 = 16.0;
 
 type Reader<T> = Rc<dyn Fn() -> T>;
 
-/// The app's change handler, shared by the segments.
+/// Shared by the segments.
 type ChangeHandler = Rc<RefCell<Box<dyn FnMut(usize)>>>;
 
-/// One choice of a [`segmented`] control: a label, and optionally an icon. See [`segment`].
+/// A choice of a [`segmented`] control: see [`segment`].
 #[derive(Clone)]
 #[must_use]
 pub struct Segment {
@@ -43,8 +41,7 @@ pub struct Segment {
     icon_only: bool,
 }
 
-/// A segment named `label`. The label is what a screen reader says, and what the segment shows
-/// unless [`Segment::icon_only`] is set.
+/// One choice of a [`segmented`] control. `label` is its text and its name for screen readers.
 pub fn segment(label: impl Into<TextValue>) -> Segment {
     Segment {
         label: label.into().into_reader(),
@@ -60,8 +57,8 @@ impl Segment {
         self
     }
 
-    /// Draws the icon alone; the label stays the segment's name for accessibility services.
-    /// Without an [`icon`](Segment::icon) the label is drawn.
+    /// Draws only the [`icon`](Segment::icon), if there is one. The label is still the segment's
+    /// name for screen readers.
     pub fn icon_only(mut self) -> Self {
         self.icon_only = true;
         self
@@ -78,21 +75,15 @@ pub struct Segmented {
     enabled: Option<EnabledValue>,
 }
 
-/// A row of equal-width segments with one chosen and a thumb under it that slides to a new
-/// choice (a spring, or 120 ms without overshoot while
-/// [`Env::reduce_motion`](framebind_core::Env::reduce_motion) is true). At most
-/// [`MAX_SEGMENTS`] are shown. It fills the width its parent gives it, and its height follows
-/// the look's [`SegmentedStyle`](crate::SegmentedStyle), taller where the text needs it.
+/// A row of equal segments, one of them chosen, with a thumb that slides to a new choice. It fills
+/// the width its parent gives it.
 ///
-/// It keeps no choice of its own: [`Segmented::selected`] gives the index and
-/// [`Segmented::on_change`] is where the app writes a new one. Without `selected` no segment is
-/// chosen and no thumb is drawn; without `on_change` the segments are disabled.
+/// It keeps no state: [`Segmented::selected`] reads the app's choice, and [`Segmented::on_change`]
+/// writes it. Without `on_change` the segments are disabled.
 ///
-/// To accessibility services it is a radio group named by [`Segmented::label`], with the number of
-/// segments, holding one radio per segment, each marked chosen or not and with its position in the
-/// set. The segments are one Tab stop (a focus group): Tab enters at the chosen segment, or at the
-/// first when none is chosen, and leaves in one step. The arrow keys move between the segments and
-/// stop at the ends, and Enter or Space chooses the one that has the focus.
+/// Screen readers get a radio group with the name [`Segmented::label`], and each segment as a radio
+/// with its position. The control is one Tab stop, entered at the chosen segment or else at the
+/// first. The arrow keys move between the segments, and Enter or Space chooses one.
 ///
 /// ```
 /// use framebind_core::{View, signal};
@@ -118,37 +109,34 @@ pub fn segmented(items: impl IntoIterator<Item = Segment>) -> Segmented {
 }
 
 impl Segmented {
-    /// The index of the chosen segment, following what `f` reads. An index past the last
-    /// segment chooses none.
+    /// The index of the chosen segment. An index past the last segment chooses none, and so does
+    /// leaving this out.
     pub fn selected(mut self, f: impl Fn() -> usize + 'static) -> Self {
         self.selected = Rc::new(f);
         self
     }
 
-    /// Called with the index of a segment that is tapped, clicked by a screen reader, or
-    /// activated with Enter or Space. It is not called for the chosen segment.
+    /// Called with the index of a segment on a tap, a screen reader's click, Enter or Space. Not
+    /// called for the segment that is already chosen.
     pub fn on_change(mut self, f: impl FnMut(usize) + 'static) -> Self {
         self.on_change = Some(Box::new(f));
         self
     }
 
-    /// The name of the whole control for accessibility services ("Theme").
+    /// The name of the control for screen readers, such as "Theme".
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
         self.label = Some(label.into().into_reader());
         self
     }
 
-    /// Enabled while `enabled` reads true; always enabled without it, given an
-    /// [`on_change`](Segmented::on_change). As [`Button::enabled`](crate::Button::enabled): while
-    /// it is false a touch, Enter and Space and an accessibility click do nothing, and the control
-    /// is drawn at half opacity.
+    /// Enabled while `enabled` reads true. A disabled control ignores all input and is drawn at
+    /// half opacity.
     pub fn enabled(mut self, enabled: impl Into<EnabledValue>) -> Self {
         self.enabled = Some(enabled.into());
         self
     }
 }
 
-/// What every segment of one control shares.
 #[derive(Clone)]
 struct Shared {
     count: usize,
@@ -199,7 +187,6 @@ impl View for Segmented {
     }
 }
 
-/// The track: the sunken fill with its line, a row that pads its segments by the thumb's inset.
 fn bind_track(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
     let (source, usable) = (shared.source, shared.clone());
     cx.bind_layout(root, move || {
@@ -231,8 +218,6 @@ fn bind_track(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
     });
 }
 
-/// One segment: its icon and label in a row, the focus ring around it, its hover while it is not
-/// chosen, and the tap that chooses it.
 fn build_segment(cx: &mut BuildCx, shared: &Shared, index: usize, item: Segment) -> ElementId {
     let Segment {
         label,
@@ -272,7 +257,6 @@ fn build_segment(cx: &mut BuildCx, shared: &Shared, index: usize, item: Segment)
     seg
 }
 
-/// What one segment's colours follow: the choice, and the pointer over it.
 #[derive(Clone)]
 struct Lit {
     shared: Shared,
@@ -285,19 +269,15 @@ impl Lit {
         (self.shared.selected)() == self.index
     }
 
-    /// Whether the pointer shows on the segment: never while it is chosen, as the thumb under it is
-    /// its look.
+    /// The chosen segment has the thumb under it instead.
     fn shows_hover(&self) -> bool {
         !self.is_chosen() && self.shared.is_usable()
     }
 
-    /// How strongly the segment shows the pointer.
     fn strength(&self) -> f32 {
         self.hover.strength(self.shows_hover())
     }
 
-    /// The colour of a label or an icon: the thumb's own for the chosen segment; the track's for
-    /// the others, and the text colour under the pointer.
     fn label_color(&self) -> Rgba {
         let colors = self.shared.source.get().colors;
         if self.is_chosen() {
@@ -308,8 +288,7 @@ impl Lit {
     }
 }
 
-/// The label: one line in the label type, bolder while chosen where the look says so. Its
-/// semantics are hidden, as the segment's own name says it.
+/// The label, hidden from screen readers since the segment already has its name.
 fn label_text(cx: &mut BuildCx, lit: &Lit, label: &Reader<String>) -> ElementId {
     let (lit, read) = (lit.clone(), Rc::clone(label));
     let text = cx.text(
@@ -331,8 +310,6 @@ fn label_text(cx: &mut BuildCx, lit: &Lit, label: &Reader<String>) -> ElementId 
     text
 }
 
-/// A segment's layout (equal share of the row, as tall as the thumb), its hover fill and focus ring
-/// in the thumb's shape, and the hit area that reaches the look's target.
 fn bind_segment_look(cx: &mut BuildCx, seg: ElementId, lit: Lit) {
     let source = lit.shared.source;
     cx.bind_layout(seg, move || {
@@ -372,7 +349,6 @@ fn bind_segment_look(cx: &mut BuildCx, seg: ElementId, lit: Lit) {
     });
 }
 
-/// The tap that chooses the segment, gated by the enabled value.
 fn wire_input(cx: &mut BuildCx, seg: ElementId, shared: &Shared, index: usize) {
     if let Some(value) = shared.enabled {
         cx.bind_enabled(seg, value);

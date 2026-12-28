@@ -1,13 +1,10 @@
-//! The cache's bounds and the behaviour at each: bytes, slots, entries, the queue of jobs and
-//! the upload budget.
-
 use std::sync::Arc;
 
 use super::*;
 use crate::image::cache::{WARN_IMAGES_OVER_BUDGET, ask_for};
 use crate::image::{MAX_IMAGE_CACHE_BYTES, MAX_IMAGE_ENTRIES, MAX_IMAGES, MAX_PENDING_IMAGES};
 
-/// 2,048 by 2,048: 16 MiB of pixels, half the cache.
+/// 16 MiB of pixels, half the cache.
 const HALF: DecodeAsk = DecodeAsk::new(2_048, 2_048);
 
 fn over_budget_warnings(app: &mut App) -> u64 {
@@ -26,7 +23,6 @@ fn shown_entries_are_never_evicted() {
     h.show_at(&[(&a, HALF), (&b, HALF)]);
     h.settle_shown();
     assert_eq!(h.app.image_stats().bytes_held, MAX_IMAGE_CACHE_BYTES);
-    // A third while both are shown finds no room.
     h.show_at(&[(&a, HALF), (&b, HALF), (&c, HALF)]);
     h.frame();
     h.finish(&c);
@@ -35,7 +31,7 @@ fn shown_entries_are_never_evicted() {
     assert_eq!(seen[2], Drawn::Failed(ImageError::CacheFull));
     assert_eq!(over_budget_warnings(&mut h.app), 1);
     assert_eq!(h.app.image_stats().evictions, 0);
-    // Two frames without `a`: it is no longer shown, and the next picture evicts it.
+    // `a` is no longer shown, and the next picture evicts it.
     h.show_at(&[(&b, HALF)]);
     h.frame();
     h.frame();
@@ -47,8 +43,6 @@ fn shown_entries_are_never_evicted() {
     assert_eq!(h.app.image_stats().bytes_held, MAX_IMAGE_CACHE_BYTES);
 }
 
-/// `c` found the cache full of shown pictures. Once `a` and `b` leave the screen, `c` is tried
-/// again: it decodes, and the least recently drawn of the two makes room.
 #[test]
 fn a_full_picture_decodes_once_room_is_free() {
     let mut h = harness();
@@ -61,7 +55,7 @@ fn a_full_picture_decodes_once_room_is_free() {
     h.finish(&c);
     assert_eq!(h.frame()[2], Drawn::Failed(ImageError::CacheFull));
     h.show_at(&[(&c, HALF)]);
-    // In this frame `a` and `b` still count as shown; from the next one they do not.
+    // `a` and `b` still count as shown in this frame.
     assert_eq!(h.frame(), [Drawn::Failed(ImageError::CacheFull)]);
     let [_] = h.settle_shown()[..] else {
         panic!("`c` alone");
@@ -70,8 +64,6 @@ fn a_full_picture_decodes_once_room_is_free() {
     assert_eq!(h.app.image_stats().evictions, 1);
 }
 
-/// While the pictures that fill the cache stay on screen, the pictures that found it full are
-/// not decoded again, frame after frame.
 #[test]
 fn full_pictures_wait_while_the_cache_is_shown() {
     let mut h = harness();
@@ -92,8 +84,6 @@ fn full_pictures_wait_while_the_cache_is_shown() {
     assert!(!h.app.plugin_work_pending());
 }
 
-/// An entry drawn while the queue was full of entries drawn in that frame is queued when a job
-/// ends, with no frame.
 #[test]
 fn an_overflowed_entry_is_queued_when_a_job_ends() {
     let mut h = harness();
@@ -128,7 +118,7 @@ fn uploads_stop_at_the_frame_budget() {
     h.show_at(&images.each_ref().map(|i| (i, ask)));
     h.frame();
     h.deliver_until(|cache| cache.decoded_waiting() == 3);
-    // 4 MiB each: two fill the 8 MiB of a frame, the third waits for the next one.
+    // 4 MiB each. Two fill the frame's 8 MiB.
     let seen = h.frame();
     assert_eq!(
         seen.iter().filter(|d| matches!(d, Drawn::Shown(_))).count(),
@@ -148,7 +138,7 @@ fn an_oversize_create_goes_alone_in_a_frame() {
     h.show_at(&[(&big, HALF), (&small, DecodeAsk::new(1_024, 1_024))]);
     h.frame();
     h.deliver_until(|cache| cache.decoded_waiting() == 2);
-    // Whichever came first, the 16 MiB create is alone in its frame.
+    // The create of 16 MiB is alone in its frame.
     h.frame();
     let first = h.uploads();
     h.frame();
@@ -168,8 +158,6 @@ fn an_oversize_create_goes_alone_in_a_frame() {
     );
 }
 
-/// At the entry bound, a failed entry not shown goes before a shown one does, and before an
-/// older picture on the GPU.
 #[test]
 fn the_entry_bound_evicts_failed_entries_first() {
     let mut h = harness();
@@ -239,7 +227,7 @@ fn a_full_queue_replaces_an_unshown_job() {
         ..TestDecoder::sized(8, 8)
     }
     .install(&mut h.app);
-    // Two decode behind the gate; the rest wait in the queue, in draw order.
+    // Two decode behind the gate, and the rest wait in draw order.
     let images: Vec<ImageHandle> = (0..2 + MAX_PENDING_IMAGES)
         .map(|_| bytes_handle(1))
         .collect();
@@ -248,14 +236,12 @@ fn a_full_queue_replaces_an_unshown_job() {
     entered.recv_timeout(WAIT).expect("a decode starts");
     entered.recv_timeout(WAIT).expect("a decode starts");
     assert_eq!(h.cache().queued(), MAX_PENDING_IMAGES);
-    // A new one in a frame that draws nothing else replaces the oldest queued one.
     let new = bytes_handle(2);
     h.show(&[&new]);
     h.frame();
     assert_eq!(h.cache().queued(), MAX_PENDING_IMAGES);
     assert_eq!(h.cache().state_of(&images[2]), Some("waiting"));
     assert_eq!(h.cache().state_of(&new), Some("queued"));
-    // When every queued one was drawn in this frame, a new one waits with no job.
     let later = bytes_handle(3);
     let mut drawn: Vec<&ImageHandle> = images[3..].iter().collect();
     drawn.push(&new);

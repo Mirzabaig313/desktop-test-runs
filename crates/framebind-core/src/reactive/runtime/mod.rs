@@ -1,27 +1,18 @@
 //! The arena behind every reactive handle, and the flush loop.
 //!
-//! Every signal, memo, effect and scope is a [`Node`] in one generational arena. Handles are
-//! `(index, generation)` pairs, so a handle to a freed slot stays detectably dead after the slot
-//! is reused. Each id also names the runtime that made it, so a handle used inside another
-//! runtime is caught instead of reading that runtime's slot. The arena sits behind a `RefCell`
-//! inside [`RuntimeInner`], and the current runtime is the innermost one [`Runtime::enter`]
-//! entered on this thread (a stack, so one app can drive another from inside a handler).
+//! Signals, memos, effects and scopes are [`Node`]s in one generational arena. Every effect and
+//! memo run gets a fresh scope that owns what the run creates, so the current owner is always a
+//! scope.
 //!
-//! Re-entrancy rule: no `RefCell` borrow is ever held while user code runs (effect and memo
-//! functions, `with`/`update` closures, `PartialEq`, and `Drop` of values and closures). User
-//! code may therefore read, write, create and dispose freely from inside any callback.
+//! Propagation is push-pull. A write marks direct dependants `Dirty` and everything below them at
+//! least `Check`, and queues every effect it reaches. A flush brings the memos of a queued effect
+//! up to date first and runs the effect only if something it read has changed.
 //!
-//! Propagation is push-pull. A write marks direct dependants `Dirty`, walks through every memo
-//! below them marking their dependants at least `Check`, and queues every effect it reaches. A
-//! flush pulls: before a queued effect runs, the memos it read are brought up to date, and it
-//! runs only if one of them (or a signal it read) actually changed.
+//! No `RefCell` borrow may be held while user code runs: effect and memo functions, `with` and
+//! `update` closures, `PartialEq`, and `Drop` of values and closures.
 //!
-//! Ownership: every effect and memo run gets a fresh "run scope", which owns what the run
-//! creates and is disposed before the next run. So the current owner is always a scope.
-//!
-//! Removal is linear in what is removed, whatever else exists: a list of 10,000 rows popped,
-//! or 10,000 bindings on one signal, must not freeze a frame. So every edge knows where its
-//! other end sits (a back-index), and is unlinked in constant time instead of by a search.
+//! Every edge knows its place in the list at its other end, so unlinking needs no search and
+//! removal stays linear in what is removed.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -40,8 +31,7 @@ mod room;
 pub use inherited::inherited;
 pub(crate) use inherited::provide_to;
 
-/// Rounds one [`Runtime::flush`] runs before it gives up on effects that keep re-scheduling
-/// each other (or themselves), reports `capped` and drops the rest.
+/// Rounds a [`Runtime::flush`] runs before it gives up on effects that keep scheduling each other.
 pub(crate) const MAX_FLUSH_ROUNDS: u32 = 32;
 
 const OUTSIDE_ENTER: &str = "framebind-core reactive API used outside Runtime::enter";
@@ -55,14 +45,12 @@ pub(crate) const MEMO_DISPOSED: &str = "memo used after its scope was disposed";
 const MEMO_CYCLE: &str = "memo read itself while computing";
 const MEMO_NO_VALUE: &str = "memo has no value because its function panicked";
 
-/// A child list shorter than this is never compacted: its dead entries cost less than a pass.
+/// Child lists shorter than this are never compacted.
 const COMPACT_MIN: usize = 32;
-/// Up to this many sources, `subscribe` finds a duplicate read by scanning them; past it, by a
-/// set (an effect reading thousands of signals must not cost a scan per read).
+/// Up to this many sources, `subscribe` finds a duplicate read by scanning. Past it, by a set.
 const SOURCE_SCAN_MAX: usize = 16;
 
-/// A stored value. `Rc` rather than `Box` so a reader can hold the value while no runtime
-/// borrow is held, and a nested read or a `set` of the same signal inside `with` still works.
+/// A stored value. An `Rc`, so that a reader can hold it while no runtime borrow is held.
 pub(crate) type Value = Rc<dyn Any>;
 
 thread_local! {
@@ -72,20 +60,15 @@ thread_local! {
 
 #[cfg(debug_assertions)]
 thread_local! {
-    /// What runs now under [`read_only`] (a canvas's paint callback), if anything: creating a
-    /// signal, memo or effect, or writing a signal, panics then. Debug builds only.
+    /// The `what` of the running [`read_only`].
     static READ_ONLY: Cell<Option<&'static str>> = const { Cell::new(None) };
 }
 
-/// Runs `f`, which may read signals and memos but must not create a signal, memo, effect or
-/// scope, register a cleanup, or write a signal: debug builds panic if it does, naming `what`
-/// (a canvas's paint callback runs inside the paint walk, every frame: a write would be lost or
-/// loop, and anything made would pile up in the binding's scope). Only the runtime's own run
-/// scope for a memo read for the first time is made. Release builds just run `f`.
+/// Runs `f`, which may read signals and memos but must not write or create anything reactive. Debug
+/// builds panic if it does, naming `what`.
 pub(crate) fn read_only<R>(what: &'static str, f: impl FnOnce() -> R) -> R {
     #[cfg(debug_assertions)]
     {
-        /// Puts the previous state back, on unwind too.
         struct Restore(Option<&'static str>);
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -102,8 +85,6 @@ pub(crate) fn read_only<R>(what: &'static str, f: impl FnOnce() -> R) -> R {
     }
 }
 
-/// Panics when code under [`read_only`] creates a signal, memo, effect or scope, registers a
-/// cleanup, or writes a signal.
 #[cfg(debug_assertions)]
 fn assert_writable() {
     if let Some(what) = READ_ONLY.with(Cell::get) {
@@ -114,19 +95,16 @@ fn assert_writable() {
     }
 }
 
-/// Runtime ids, so a handle can tell its runtime from another. Never 0 (a dropped runtime's
-/// emptied arena), and unique per process: two threads' runtimes never share one either.
+/// Never 0, which is the id of a dropped runtime's emptied arena. Unique across threads.
 static NEXT_RUNTIME: AtomicU32 = AtomicU32::new(1);
 
-/// The marker every typed handle carries: `fn() -> T` keeps the handle `Copy` whatever `T` is,
-/// and `*const ()` makes it `!Send`/`!Sync`, because the runtime lives on the UI thread only.
+/// `fn() -> T` keeps a handle `Copy` whatever `T` is, and `*const ()` makes it `!Send` and `!Sync`.
 pub(crate) type HandleMarker<T> = std::marker::PhantomData<(fn() -> T, *const ())>;
 
-/// A generational arena id. Equal ids always name the same node; a freed slot's generation
-/// moves on, so old handles to it are dead. `runtime` names the runtime whose arena it is in.
+/// A generational arena id. Freeing a slot raises its generation, so old ids are dead. `runtime`
+/// names the runtime whose arena it is in.
 #[derive(Clone, Copy, Debug, Eq, Hash)]
 #[cfg_attr(not(test), derive(PartialEq))]
-// In tests `PartialEq` is written out to count, and compares exactly the fields `Hash` hashes.
 #[cfg_attr(
     test,
     expect(
@@ -142,51 +120,46 @@ pub(crate) struct NodeId {
 
 #[cfg(test)]
 thread_local! {
-    /// Node id comparisons made on this thread (see [`Runtime::edge_visits`]).
+    /// Node id comparisons made on this thread.
     static NODE_COMPARES: Cell<usize> = const { Cell::new(0) };
 }
 
-/// The derived comparison, counted: every search of a subscriber or child list compares ids,
-/// so the complexity tests see one that a change of the code brings back (a `retain` or a
-/// `position` in place of a back-index), however it is written.
+/// The derived comparison, counted. Every list search compares ids, so the complexity tests notice
+/// one whatever its form.
 #[cfg(test)]
 impl PartialEq for NodeId {
     fn eq(&self, other: &Self) -> bool {
-        // `try_with`: ids are compared in destructors at thread exit too.
+        // `try_with`: destructors at thread exit compare ids too.
         let _ = NODE_COMPARES.try_with(|c| c.set(c.get() + 1));
         (self.index, self.generation, self.runtime)
             == (other.index, other.generation, other.runtime)
     }
 }
 
-/// How up to date a memo or effect is. Ordered: marking only ever raises it.
+/// How up to date a memo or effect is. Marking only ever raises it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum State {
     Clean,
-    /// A memo somewhere upstream may have changed; pull it before deciding.
+    /// A memo upstream may have changed. Pull it before deciding.
     Check,
-    /// A direct dependency changed; recompute or re-run.
+    /// A direct dependency changed.
     Dirty,
 }
 
 pub(crate) enum Kind {
     Scope {
-        /// `on_cleanup` callbacks, run when the scope is disposed.
         cleanups: Vec<Box<dyn FnOnce()>>,
-        /// One call of a handler or ticker (see `CallScopes`): disposed before the next call,
-        /// so what lives longer (an `after` timer) is owned by the scope above it instead.
+        /// One call of a handler or ticker (see `CallScopes`).
         call: bool,
-        /// The values [`inherited`] finds here, at most one per type; they drop with the scope.
-        /// A boxed slice, not a `Vec`: empty (nearly every scope) it has no heap block, and it
-        /// leaves the size of a node as it is, which every signal pays for.
+        /// The values [`inherited`] finds here, at most one per type. A boxed slice keeps the node
+        /// small and needs no heap block while empty.
         provided: Box<[Rc<dyn Any>]>,
     },
     Signal {
-        /// `None` only while `update` has the value out.
+        /// `None` while `update` has the value out.
         value: Option<Value>,
     },
     Memo {
-        /// `None` until the first computation.
         value: Option<Value>,
         compute: Rc<dyn Fn() -> Value>,
         eq: fn(&dyn Any, &dyn Any) -> bool,
@@ -195,16 +168,26 @@ pub(crate) enum Kind {
     Effect {
         /// `None` while the effect runs.
         f: Option<Box<dyn FnMut()>>,
-        /// Creation order, which is the order effects run in within a flush round.
+        /// Creation order, in which the effects of a flush round run.
         seq: u64,
-        /// Listed in `Graph::pending`: a write that reaches it again does not list it twice.
-        /// Cleared when a round takes the queue.
+        /// Listed in `Graph::pending`.
         queued: bool,
     },
 }
 
-/// One end of a dependency edge: the node at the other end, and where this edge sits in that
-/// node's list, so unlinking needs no search.
+impl Kind {
+    /// An empty scope. `call` marks one call of a handler or ticker.
+    pub(crate) fn scope(call: bool) -> Kind {
+        Kind::Scope {
+            cleanups: Vec::new(),
+            call,
+            provided: Box::default(),
+        }
+    }
+}
+
+/// One end of a dependency edge: the node at the other end, and this edge's index in that node's
+/// list.
 #[derive(Clone, Copy, Debug)]
 struct Edge {
     node: NodeId,
@@ -215,25 +198,20 @@ struct Node {
     kind: Kind,
     state: State,
     owner: Option<NodeId>,
-    /// Where this node sits in its owner's `owned`.
+    /// Index in the owner's `owned`.
     owner_slot: u32,
-    /// Nodes disposed together with this one (a scope's contents, an effect run's creations),
-    /// in creation order. A child disposed on its own leaves a `None` (the order of the rest is
-    /// what cleanups run by), unless it is the last, which is popped with the gaps before it;
-    /// the list is compacted in place once the gaps are most of it.
+    /// Nodes disposed together with this one, in creation order. A child disposed on its own leaves
+    /// a `None`, since cleanups run by that order. Compacted once the gaps are most of it.
     owned: Vec<Option<NodeId>>,
     /// The `None`s in `owned`.
     owned_gaps: usize,
-    /// What this memo or effect read in its last run, in the order it read them (memos are
-    /// pulled in that order). `at` is the reader's index in the source's `subscribers`. A
-    /// source freed meanwhile stays listed until the next run; its id is dead, so every use
-    /// skips it. Emptied, not freed, before each run (see `Graph::unsubscribe`).
+    /// What this memo or effect read in its last run, in reading order. `at` is the index in the
+    /// source's `subscribers`. A source freed meanwhile stays listed until the next run.
     sources: Vec<Edge>,
-    /// The ids in `sources`, once a run read more than `SOURCE_SCAN_MAX` of them; emptied with
-    /// `sources` and kept, so later runs index their reads in it from the first.
+    /// The ids in `sources`, once a run has read more than `SOURCE_SCAN_MAX` of them.
     source_set: Option<FxHashSet<NodeId>>,
-    /// The memos and effects that read this node in their last run, in no particular order.
-    /// `at` is this node's index in the reader's `sources`.
+    /// The memos and effects that read this node in their last run, in no particular order. `at` is
+    /// the index in the reader's `sources`.
     subscribers: Vec<Edge>,
 }
 
@@ -253,17 +231,15 @@ impl Node {
     }
 }
 
-/// A list position as stored in an edge or a slot. Lists never outgrow the arena, whose
-/// indices are `u32`.
+/// A list position. Lists never outgrow the arena, whose indices are `u32`.
 fn position(len: usize) -> u32 {
     u32::try_from(len).expect("framebind-core: more than u32::MAX entries in one list")
 }
 
-/// Puts `value` in a signal's slot. The value goes into the box itself when nothing else holds
-/// the box, so a set allocates nothing. Otherwise a new box takes its place: during the signal's
-/// own `update` the slot is empty (this value then wins and the update's result is dropped), and
-/// under a `with` the reader holds the box, which keeps the old value.
-/// Gives back what is left to drop: the old value, moved out of its box, or the old box.
+/// Puts `value` in a signal's slot, in the old value's box when nothing else holds it. The slot is
+/// empty during the signal's own `update`: `value` then wins over the update's result.
+///
+/// Returns what is left to drop: the old value or its box.
 fn replace_value<T: 'static>(slot: &mut Option<Value>, value: T) -> (Option<T>, Option<Value>) {
     if let Some(place) = slot
         .as_mut()
@@ -284,7 +260,6 @@ struct Slot {
 struct Arena {
     slots: Vec<Slot>,
     free: Vec<u32>,
-    /// The runtime this arena belongs to, stamped on every id it hands out.
     runtime: u32,
 }
 
@@ -318,28 +293,22 @@ impl Arena {
             .filter(|slot| slot.generation == id.generation && id.runtime == self.runtime)
     }
 
+    fn slot_mut(&mut self, id: NodeId) -> Option<&mut Slot> {
+        self.slots
+            .get_mut(id.index as usize)
+            .filter(|slot| slot.generation == id.generation && id.runtime == self.runtime)
+    }
+
     fn get(&self, id: NodeId) -> Option<&Node> {
         self.slot(id).and_then(|slot| slot.node.as_ref())
     }
 
     fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
-        if id.runtime != self.runtime {
-            return None;
-        }
-        self.slots
-            .get_mut(id.index as usize)
-            .filter(|slot| slot.generation == id.generation)
-            .and_then(|slot| slot.node.as_mut())
+        self.slot_mut(id).and_then(|slot| slot.node.as_mut())
     }
 
     fn remove(&mut self, id: NodeId) -> Option<Node> {
-        if id.runtime != self.runtime {
-            return None;
-        }
-        let slot = self
-            .slots
-            .get_mut(id.index as usize)
-            .filter(|slot| slot.generation == id.generation)?;
+        let slot = self.slot_mut(id)?;
         let node = slot.node.take()?;
         // A slot whose generation would wrap is retired, so an old handle can never match it.
         if let Some(next) = slot.generation.checked_add(1) {
@@ -350,42 +319,31 @@ impl Arena {
     }
 }
 
-/// Everything behind the one `RefCell`.
-///
-/// The working lists of a write and a flush (the walk's stack and set, the queue, the round,
-/// the pull's copies) belong to the graph and keep their room between uses, as each reader's
-/// own lists do, so a write and the runs it causes allocate nothing once the lists have grown
-/// to their size. The end of each flush bounds what they keep by the most any use needed since
-/// the previous flush ended (see `room.rs`).
+/// The reactive state behind the `RefCell`. The working lists keep their room between uses, see
+/// `room.rs`.
 #[derive(Default)]
 struct Graph {
     arena: Arena,
-    /// Effects waiting for the next flush round, in the order they were reached. Each live
-    /// effect is listed at most once (its `queued` flag); a disposed one may stay listed until
-    /// the next round or compaction drops it (see `dead_pending`).
+    /// Effects waiting for the next flush round. A disposed one may stay listed until a round or a
+    /// compaction drops it.
     pending: Vec<Queued>,
-    /// Entries of `pending` whose effect was disposed since it was listed.
+    /// Disposed effects in `pending`.
     dead_pending: usize,
-    /// The room of the round a flush runs, kept between rounds and flushes.
+    /// The emptied list of the last round, reused by the next.
     round_room: Vec<Queued>,
-    /// The walk of [`Graph::mark_subscribers`]: its stack and the memos it passed.
     walk_stack: Vec<(NodeId, State)>,
     walk_visited: FxHashSet<NodeId>,
-    /// The copies of a `Check` reader's sources that `update_if_necessary` pulls, one range
-    /// per call on the stack (it recurses through memos).
+    /// Copies of the sources of the `Check` readers being pulled, one range per nested call.
     pull: Vec<NodeId>,
-    /// The most each working list needed since the last flush ended.
     peaks: Peaks,
     next_seq: u64,
-    /// Nodes visited by marking, to test that propagation stays linear.
+    /// Nodes visited by marking.
     #[cfg(test)]
     mark_visits: usize,
-    /// Edge and child-list entries moved while unlinking (a subscriber swapped into a gap, the
-    /// children kept by a compaction); the entries inspected are the node id comparisons (see
-    /// [`Runtime::edge_visits`]). To test that disposal stays linear.
+    /// Edge and child-list entries moved while unlinking.
     #[cfg(test)]
     edge_visits: usize,
-    /// Source comparisons made by `subscribe`'s duplicate check, to test that it stays linear.
+    /// Comparisons made by `subscribe`'s duplicate check.
     #[cfg(test)]
     subscribe_compares: usize,
 }
@@ -411,17 +369,11 @@ impl Graph {
     #[cfg(not(test))]
     fn count_subscribe_compares(&mut self, _: usize) {}
 
-    /// Marks `id`'s direct subscribers `Dirty` and everything below a marked memo at least
-    /// `Check`, and queues every effect reached.
+    /// Marks `id`'s direct subscribers `Dirty` and everything below a marked memo at least `Check`,
+    /// and queues every effect reached.
     ///
-    /// The walk goes through every memo below `id` whatever its state, instead of stopping at a
-    /// memo that is already marked. Stopping there is only correct while "a non-clean memo has
-    /// only non-clean, queued dependants" holds, and the flush cap and panics break that (they
-    /// leave dirty memos above clean, unqueued effects). Walking the whole downstream graph needs
-    /// no such invariant: every effect downstream of a write is queued by that write, so no
-    /// effect can miss a change. `visited` keeps it linear in the size of that graph.
-    ///
-    /// The stack and `visited` are the graph's own, emptied after the walk and kept.
+    /// The walk does not stop at a memo that is already marked. The flush cap and panics can leave
+    /// dirty memos above clean, unqueued effects, which would then miss the change.
     fn mark_subscribers(&mut self, id: NodeId) {
         let mut stack = std::mem::take(&mut self.walk_stack);
         let mut visited = std::mem::take(&mut self.walk_visited);
@@ -439,8 +391,8 @@ impl Graph {
             };
             node.state = node.state.max(state);
             match &mut node.kind {
-                // Queued even when it was already marked: it may have been dropped from the
-                // queue (cap, panic). An entry that turns out clean is skipped by the flush.
+                // Queued even when already marked: the cap or a panic may have dropped it from the
+                // queue.
                 Kind::Effect { seq, queued, .. } => enqueue(&mut self.pending, queued, *seq, id),
                 Kind::Memo { .. } => {
                     if visited.insert(id) {
@@ -458,8 +410,7 @@ impl Graph {
         self.walk_visited = visited;
     }
 
-    /// Marks `id`'s direct subscribers `Dirty` and queues the effects among them. Nothing here
-    /// changes `id`'s subscriber list, so it is read in place.
+    /// Marks `id`'s direct subscribers `Dirty` and queues the effects among them.
     fn mark_direct_subscribers(&mut self, id: NodeId) {
         let count = self.arena.get(id).map_or(0, |node| node.subscribers.len());
         for i in 0..count {
@@ -485,8 +436,7 @@ impl Graph {
         }
     }
 
-    /// Records that `observer` read `source`. A source read again in the same run is found by
-    /// a short scan, or by a set once the run read more than `SOURCE_SCAN_MAX` sources.
+    /// Records that `observer` read `source`, once per run.
     fn subscribe(&mut self, observer: NodeId, source: NodeId) {
         let Some(at_source) = self
             .arena
@@ -508,7 +458,6 @@ impl Graph {
                 compares = node.sources.len();
                 let found = node.sources.iter().any(|edge| edge.node == source);
                 if !found && node.sources.len() == SOURCE_SCAN_MAX {
-                    // The next scan would pass the limit: index what is there, and this one.
                     let mut set: FxHashSet<NodeId> =
                         node.sources.iter().map(|edge| edge.node).collect();
                     set.insert(source);
@@ -535,11 +484,10 @@ impl Graph {
         self.count_subscribe_compares(compares);
     }
 
-    /// Removes `observer` from `edge.node`'s subscribers, where `edge` is the observer's entry
-    /// for that source. Swaps the last subscriber into the gap and tells it its new place.
+    /// Removes `observer` from the subscribers of `edge.node`. Swaps the last subscriber into the
+    /// gap and updates its back-index.
     fn unlink(&mut self, observer: NodeId, edge: Edge) {
         let Some(source) = self.arena.get_mut(edge.node) else {
-            // Freed already: nothing lists the observer any more.
             return;
         };
         let at = edge.at as usize;
@@ -563,11 +511,7 @@ impl Graph {
         }
     }
 
-    /// Forgets what `id` read, so the next run subscribes afresh. It keeps the lists' room:
-    /// `id`'s sources and the index of them are emptied in place, and each source's subscriber
-    /// list only shrinks, so a reader that reads the same sources again (an effect re-run, a
-    /// canvas each frame) subscribes with no allocation. [`Graph::trim_reader`] bounds the room
-    /// after the run.
+    /// Forgets what `id` read, so that its next run subscribes afresh. The lists keep their room.
     fn unsubscribe(&mut self, id: NodeId) {
         let count = self.arena.get(id).map_or(0, |node| node.sources.len());
         for i in 0..count {
@@ -578,7 +522,6 @@ impl Graph {
             else {
                 break;
             };
-            // Updates the back-index of another reader only: a source lists `id` once.
             self.unlink(id, edge);
         }
         if let Some(node) = self.arena.get_mut(id) {
@@ -589,7 +532,7 @@ impl Graph {
         }
     }
 
-    /// Adds `child` at the end of `owner`'s children; returns its place there.
+    /// Appends `child` to `owner`'s children and returns its index there.
     fn adopt(&mut self, owner: NodeId, child: NodeId) -> u32 {
         match self.arena.get_mut(owner) {
             Some(owner) => {
@@ -600,8 +543,8 @@ impl Graph {
         }
     }
 
-    /// Takes `id` out of its owner's children, leaving a gap that keeps the others' order.
-    /// Once the gaps are most of the list, it is compacted (amortised constant per removal).
+    /// Takes `id` out of its owner's children. Leaves a gap, which keeps the others' order, and
+    /// compacts the list once the gaps are most of it.
     fn detach(&mut self, id: NodeId) {
         let Some((owner, slot)) = self
             .arena
@@ -613,14 +556,13 @@ impl Graph {
         let Some(parent) = self.arena.get_mut(owner) else {
             return;
         };
-        // A run's previous children were taken out of the list before they are disposed, and
-        // their places may hold new children by now: only clear a place that still holds `id`.
+        // The children of a previous run left the list before they are disposed, and their places
+        // may hold new children by now.
         if parent.owned.get(slot) != Some(&Some(id)) {
             return;
         }
         if slot + 1 == parent.owned.len() {
-            // The last child (a call scope made and freed each frame): popped, with any gaps
-            // before it, so making and freeing one leaves the list as it was.
+            // Popped, so that a call scope made and freed each frame leaves the list as it was.
             parent.owned.pop();
             while parent.owned.last() == Some(&None) {
                 parent.owned.pop();
@@ -631,7 +573,6 @@ impl Graph {
         parent.owned[slot] = None;
         parent.owned_gaps += 1;
         if parent.owned.len() >= COMPACT_MIN && parent.owned_gaps * 2 > parent.owned.len() {
-            // In place: the list keeps its allocation.
             let mut owned = std::mem::take(&mut parent.owned);
             parent.owned_gaps = 0;
             owned.retain(Option::is_some);
@@ -647,8 +588,8 @@ impl Graph {
         }
     }
 
-    /// Takes the cleanups out of every scope in `root`'s subtree, parents before children and
-    /// in registration order. `None` when `root` is already freed.
+    /// Takes the cleanups out of every scope in `root`'s subtree, parents before children and in
+    /// registration order. `None` when `root` is already freed.
     fn take_cleanups(&mut self, root: NodeId) -> Option<Vec<Box<dyn FnOnce()>>> {
         self.arena.get(root)?;
         let mut cleanups = Vec::new();
@@ -660,18 +601,15 @@ impl Graph {
             if let Kind::Scope { cleanups: own, .. } = &mut node.kind {
                 cleanups.append(own);
             }
-            // Reversed so the first-owned child is visited first.
             stack.extend(node.owned.iter().rev().flatten());
         }
         Some(cleanups)
     }
 
-    /// Frees `root` and everything it owns. Returns the freed contents, which the caller drops
-    /// once the borrow is released (their `Drop` is user code).
+    /// Frees `root` and everything it owns. The caller drops `garbage` once the borrow is released,
+    /// since `Drop` is user code.
     ///
-    /// Each freed node is unlinked from what it read. What read it keeps a dead entry until its
-    /// next run (see `Node::sources`), so freeing a signal with many readers costs nothing per
-    /// reader.
+    /// Readers of a freed node keep a dead entry until their next run.
     fn remove_tree(&mut self, root: NodeId, garbage: &mut Vec<Kind>) {
         let mut stack = vec![root];
         while let Some(id) = stack.pop() {
@@ -681,8 +619,6 @@ impl Graph {
             for &edge in &node.sources {
                 self.unlink(id, edge);
             }
-            // Its queue entry stays, dead (the id no longer matches), until the next round or a
-            // compaction drops it: no search here.
             if let Kind::Effect { queued: true, .. } = node.kind {
                 self.forget_pending();
             }
@@ -693,19 +629,17 @@ impl Graph {
 }
 
 pub(crate) struct RuntimeInner {
-    /// Stamped on every id this runtime's arena hands out.
     id: u32,
     graph: RefCell<Graph>,
     /// The memo or effect whose reads are being recorded.
     observer: Cell<Option<NodeId>>,
-    /// The scope, memo or effect that owns nodes created now.
+    /// The scope that owns nodes created now.
     owner: Cell<Option<NodeId>>,
     flushing: Cell<bool>,
-    /// Per-runtime services outside the graph (the animation clock), at most one per type,
-    /// and the values of [`app_local`].
+    /// Per-runtime services outside the graph and the values of [`app_local`], at most one per
+    /// type.
     extensions: RefCell<Vec<Rc<dyn Any>>>,
-    /// Set by `Runtime`'s drop once the graph is gone, while it drops `extensions`: an
-    /// [`app_local`] call then would make a value that outlives the list, so it panics.
+    /// Set while the runtime drops `extensions`.
     tearing_down: Cell<bool>,
 }
 
@@ -713,16 +647,14 @@ pub(crate) struct RuntimeInner {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct FlushReport {
-    /// Effects that actually ran (an effect whose memos turned out unchanged is not counted).
+    /// Effects that ran. One whose memos turned out unchanged is not counted.
     pub effects_run: u32,
-    /// The flush stopped after 32 rounds with work left, which it dropped.
-    /// Effects kept re-scheduling each other; the caller should report it.
+    /// The flush gave up after 32 rounds of effects scheduling each other and dropped the rest.
     pub capped: bool,
 }
 
-/// Owns the reactive arena. One per app, used on the UI thread only (it is `!Send`). Several
-/// may exist on one thread (one app driving another, desktop windows); each handle works only
-/// while the runtime that made it is the current one.
+/// Owns the reactive arena. One per app, on the UI thread only. Several may exist on one thread,
+/// and each handle works only while the runtime that made it is current.
 pub struct Runtime {
     inner: Rc<RuntimeInner>,
 }
@@ -740,7 +672,7 @@ impl std::fmt::Debug for Runtime {
 }
 
 impl Runtime {
-    /// A runtime with no nodes yet.
+    /// Creates an empty runtime.
     pub fn new() -> Self {
         let id = NEXT_RUNTIME.fetch_add(1, Ordering::Relaxed);
         let mut graph = Graph::with_working_room();
@@ -758,13 +690,10 @@ impl Runtime {
         }
     }
 
-    /// Makes this runtime current on this thread while `f` runs. Every reactive function needs
-    /// a current runtime.
+    /// Makes this runtime current on this thread while `f` runs.
     ///
-    /// Nested `enter` of the same runtime is fine. Entering another runtime inside `f` makes
-    /// that one current until its `enter` returns (a second app built and driven from inside a
-    /// handler of the first); this one is current again afterwards. A handle used while
-    /// another runtime is current panics: see [`Signal`](super::Signal).
+    /// Calls may nest. Entering another runtime inside `f` makes that one current until its `enter`
+    /// returns.
     pub fn enter<R>(&self, f: impl FnOnce() -> R) -> R {
         let entered_here = CURRENT.with(|current| {
             let mut current = current.borrow_mut();
@@ -774,30 +703,23 @@ impl Runtime {
             current.push(Rc::clone(&self.inner));
             true
         });
-        // Leaves on unwind too, so a caught panic does not leave the runtime current. Built
-        // only when entered here: a guard built and discarded would leave on drop.
+        // `then_some` would build the guard and leave on its drop even when nothing was entered.
         let _leave = if entered_here { Some(LeaveGuard) } else { None };
         f()
     }
 
-    /// Runs queued effects in rounds. Within a round, each queued effect runs at most once, in
-    /// creation order; writes made during a round queue the next round. After
-    /// 32 rounds the rest is dropped and the report says `capped`.
+    /// Runs the queued effects in rounds, each effect at most once per round and in creation order.
+    /// Writes made during a round queue the next one. After 32 rounds the rest is dropped and the
+    /// report says `capped`.
     ///
-    /// A flush called from inside a running flush (an effect calling it) does nothing: the
-    /// outer flush already handles whatever is queued.
+    /// Does nothing when called from inside a running flush.
     ///
     /// # Panics
     ///
-    /// When an effect, or a memo pulled for it, panics, `flush` catches the panic, keeps running
-    /// the other effects of that round and the following rounds, and then re-raises the first
-    /// panic (later ones are dropped). So one failing effect cannot starve its siblings. The
-    /// effect that panicked stays alive, subscribed to what it (and the memos it read) read
-    /// before the panic, and runs again when one of those changes; a memo whose function
-    /// panicked is left dirty and recomputes on its next read. A cleanup of an effect's or a
-    /// memo's previous run that panics comes before the rerun has read anything: the effect is
-    /// queued again and runs in the next round, and the effects below the memo are queued and
-    /// pull it, so both subscribe afresh.
+    /// When an effect, or a memo pulled for it, panics. The other effects still run, then the first
+    /// panic is raised again and later ones are dropped. The effect stays subscribed to what it
+    /// read before the panic and runs again when that changes. The memo recomputes on its next
+    /// read.
     pub fn flush(&self) -> FlushReport {
         let (report, first_panic) = self.enter(|| {
             let rt = &*self.inner;
@@ -825,7 +747,7 @@ impl Runtime {
             rt.graph.borrow_mut().trim_working_lists();
             (report, first_panic)
         });
-        // Re-raised outside `enter` and after `FlushGuard`, so the runtime is fully restored.
+        // Raised after `FlushGuard` has dropped, so the runtime is fully restored.
         if let Some(payload) = first_panic {
             panic::resume_unwind(payload);
         }
@@ -837,8 +759,7 @@ impl Runtime {
         self.inner.graph.borrow().mark_visits
     }
 
-    /// List entries inspected (node id comparisons, on this thread) and moved (see
-    /// `Graph::edge_visits`) so far.
+    /// List entries inspected (as node id comparisons on this thread) and moved so far.
     #[cfg(test)]
     pub(crate) fn edge_visits(&self) -> usize {
         self.inner.graph.borrow().edge_visits + NODE_COMPARES.with(Cell::get)
@@ -849,7 +770,7 @@ impl Runtime {
         self.inner.graph.borrow().subscribe_compares
     }
 
-    /// The longest list of owned children (dead entries included) of any live node.
+    /// The longest list of owned children of any live node, gaps included.
     #[cfg(test)]
     pub(crate) fn longest_child_list(&self) -> usize {
         let graph = self.inner.graph.borrow();
@@ -863,7 +784,7 @@ impl Runtime {
             .unwrap_or(0)
     }
 
-    /// The largest room of any live node's source list, and of any node's set of them.
+    /// The largest room of any live node's source list and of any source set.
     #[cfg(test)]
     pub(crate) fn largest_reader_room(&self) -> (usize, usize) {
         let graph = self.inner.graph.borrow();
@@ -876,8 +797,6 @@ impl Runtime {
         (sources, sets)
     }
 
-    /// The room of the graph's working lists: the walk's stack and set, the queue, the round
-    /// and the pull's copies.
     #[cfg(test)]
     pub(crate) fn working_room(&self) -> [usize; 5] {
         let graph = self.inner.graph.borrow();
@@ -890,13 +809,11 @@ impl Runtime {
         ]
     }
 
-    /// The copies a pull holds now: none once every pull has returned or unwound.
     #[cfg(test)]
     pub(crate) fn pull_len(&self) -> usize {
         self.inner.graph.borrow().pull.len()
     }
 
-    /// The room of each live effect's list of run scopes.
     #[cfg(test)]
     pub(crate) fn effect_owned_rooms(&self) -> Vec<usize> {
         let graph = self.inner.graph.borrow();
@@ -910,7 +827,7 @@ impl Runtime {
             .collect()
     }
 
-    /// Entries in the flush queue, disposed effects' included.
+    /// Entries in the flush queue, disposed effects included.
     #[cfg(test)]
     pub(crate) fn queue_len(&self) -> usize {
         self.inner.graph.borrow().pending.len()
@@ -921,7 +838,6 @@ impl Runtime {
         self.inner.graph.borrow().arena.slots.len()
     }
 
-    /// Live reactive nodes (scopes, signals, memos, effects).
     pub(crate) fn live_count(&self) -> usize {
         let graph = self.inner.graph.borrow();
         graph
@@ -934,14 +850,11 @@ impl Runtime {
 }
 
 impl Drop for Runtime {
-    /// Frees the arena's contents while this runtime is current and no borrow is held, so a
-    /// stored value's or closure's `Drop` that calls the runtime still works and sees this
-    /// runtime (an empty arena: every handle is dead). When another runtime is current (this
-    /// one dropped inside `other.enter`), this one is entered for the drop and left after.
-    /// Pending `on_cleanup` callbacks are dropped without running.
+    /// Frees the contents while this runtime is current and not borrowed, so a stored value's
+    /// `Drop` may call the reactive API and finds every handle dead. Pending `on_cleanup` callbacks
+    /// are dropped without running.
     fn drop(&mut self) {
-        // `try_`: the thread-local may be gone at thread exit, or borrowed; then the contents
-        // are dropped without a current runtime.
+        // `try_`: at thread exit the thread-local may be gone.
         let entered = CURRENT
             .try_with(|current| {
                 current
@@ -959,7 +872,7 @@ impl Drop for Runtime {
             .ok();
         drop(contents);
         self.inner.tearing_down.set(true);
-        // After the graph, and still current: an extension may hold user closures (timers).
+        // After the graph and while still current: an extension may hold user closures.
         let extensions = self
             .inner
             .extensions
@@ -970,13 +883,12 @@ impl Drop for Runtime {
     }
 }
 
-/// Leaves the runtime an `enter` (or a drop) entered, on unwind too.
 struct LeaveGuard;
 
 impl Drop for LeaveGuard {
     fn drop(&mut self) {
-        // Moved out before it drops, so the thread-local is not borrowed during the drop.
-        // `try_`: never panic again while unwinding, nor at thread exit.
+        // Moved out before it drops, so the thread-local is not borrowed during the drop. `try_`:
+        // never panic while unwinding or at thread exit.
         let left = CURRENT
             .try_with(|current| current.try_borrow_mut().ok().and_then(|mut c| c.pop()))
             .ok()
@@ -985,11 +897,10 @@ impl Drop for LeaveGuard {
     }
 }
 
-/// Puts a round's unprocessed effects back in the queue if a panic escapes the per-effect
-/// `catch_unwind` (a safety net: nothing inside a round is expected to panic outside it).
+/// Puts a round's remaining effects back in the queue if a panic escapes `catch_unwind`.
 struct RoundGuard<'a> {
     rt: &'a RuntimeInner,
-    /// The round's effects not run yet, last first.
+    /// Last effect first.
     batch: Vec<Queued>,
     current: Option<Queued>,
 }
@@ -999,9 +910,7 @@ impl Drop for RoundGuard<'_> {
         if self.batch.is_empty() && self.current.is_none() {
             return;
         }
-        // `try_`: never panic again while unwinding. On unwind no borrow is held here anyway,
-        // because every borrow is released before user code runs. An effect listed again
-        // during the round is then listed twice; the next round keeps one (`take_round`).
+        // `try_`: never panic while unwinding.
         if let Ok(mut graph) = self.rt.graph.try_borrow_mut() {
             graph.pending.append(&mut self.batch);
             if let Some(entry) = self.current {
@@ -1019,7 +928,7 @@ impl Drop for FlushGuard<'_> {
     }
 }
 
-/// Runs `f` without subscribing the running effect or memo to anything `f` reads.
+/// Runs `f` without subscribing the running effect or memo to what it reads.
 ///
 /// # Panics
 ///
@@ -1028,16 +937,11 @@ pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
     with_runtime(|rt| rt.with_context(None, rt.owner.get(), f))
 }
 
-/// Calls `f` with the current runtime.
+/// Calls `f` with the current runtime, which must be the one that made `id`.
 ///
 /// # Panics
 ///
-/// Outside [`Runtime::enter`].
-/// Calls `f` with the current runtime, for a handle with node `id`.
-///
-/// # Panics
-///
-/// Outside [`Runtime::enter`], or when `id` was made by another runtime than the current one.
+/// Outside [`Runtime::enter`], or when `id` was made by another runtime.
 pub(crate) fn with_runtime_of<R>(id: NodeId, f: impl FnOnce(&RuntimeInner) -> R) -> R {
     with_runtime(|rt| {
         if id.runtime != rt.id {
@@ -1047,9 +951,8 @@ pub(crate) fn with_runtime_of<R>(id: NodeId, f: impl FnOnce(&RuntimeInner) -> R)
     })
 }
 
-/// Calls `f` with the current runtime when it is the one that made `id`; `None` outside
-/// [`Runtime::enter`], inside another runtime, or while the thread is being torn down. For
-/// `Drop` code, which must never panic.
+/// Calls `f` with the current runtime if it made `id`. Returns `None` in another runtime, outside
+/// [`Runtime::enter`] and during thread teardown, where `Drop` code must not panic.
 pub(crate) fn try_with_runtime_of<R>(id: NodeId, f: impl FnOnce(&RuntimeInner) -> R) -> Option<R> {
     let rt = CURRENT
         .try_with(|current| current.try_borrow().ok().and_then(|c| c.last().cloned()))
@@ -1058,8 +961,7 @@ pub(crate) fn try_with_runtime_of<R>(id: NodeId, f: impl FnOnce(&RuntimeInner) -
     (rt.id == id.runtime).then(|| f(&rt))
 }
 
-/// The current runtime's id, for handles kept outside the arena (the animation clock's) to
-/// check they are used in the runtime that made them.
+/// The current runtime's id, for handles kept outside the arena.
 ///
 /// # Panics
 ///
@@ -1072,16 +974,15 @@ pub(crate) fn with_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) -> R {
     f(&current_runtime())
 }
 
-/// The current runtime. A clone of the `Rc`, so the thread-local is not borrowed while user code
-/// runs. Inlined, as every read of a signal comes through here.
+/// A clone of the `Rc`, so the thread-local is not borrowed while user code runs. Inlined, as every
+/// signal read comes through here.
 #[inline]
 fn current_runtime() -> Rc<RuntimeInner> {
     let rt = CURRENT.with(|current| current.borrow().last().cloned());
     rt.expect(OUTSIDE_ENTER)
 }
 
-/// The context of a scope whose code runs now: nothing observes, and the scope owns what is
-/// made. Dropping it, on unwind too, puts the context before it back.
+/// Makes a scope the owner, with no observer. Dropping it restores the previous context.
 #[must_use = "dropping it leaves the scope"]
 pub(crate) struct EnteredScope {
     rt: Rc<RuntimeInner>,
@@ -1090,12 +991,10 @@ pub(crate) struct EnteredScope {
 }
 
 impl EnteredScope {
-    /// Enters scope `id`.
-    ///
     /// # Panics
     ///
-    /// Outside [`Runtime::enter`], when `id` was made by another runtime than the current one, or
-    /// with `disposed` when the scope is gone.
+    /// Outside [`Runtime::enter`], when `id` was made by another runtime, or with the message
+    /// `disposed` when the scope is gone.
     pub(super) fn enter(id: NodeId, disposed: &str) -> EnteredScope {
         let rt = current_runtime();
         if id.runtime != rt.id {
@@ -1117,8 +1016,8 @@ impl Drop for EnteredScope {
     }
 }
 
-/// The current runtime's extension of type `T`, made with `T::default()` on first use. Lives
-/// as long as the runtime; the runtime drops it (while current) after its graph.
+/// The current runtime's extension of type `T`, made with `T::default()` on first use. The runtime
+/// drops it after its graph.
 ///
 /// # Panics
 ///
@@ -1138,39 +1037,27 @@ pub(crate) fn extension<T: Default + 'static>() -> Rc<T> {
     })
 }
 
-/// The current app's value of type `T`, made with `T::default()` on first use and kept until
-/// the app's runtime drops: state that belongs to one app, for code that must find it with no
-/// handle (a free function such as a widget's `show_*`). The current app is the innermost
-/// runtime [`Runtime::enter`] has entered on this thread now, so two apps on one thread (two
-/// windows, two activities, an app built inside another's handler) each get their own value.
+/// The current app's value of type `T`, made with `T::default()` on first use and kept until the
+/// app's runtime drops. For state that a free function must find without a handle, such as a
+/// widget's `show_*`. Two apps on one thread each get their own value.
 ///
-/// - **Key it with a private type.** The type is the key, one value per type per app. Wrap the
-///   state in a type of your own crate (`struct MyHosts(RefCell<Vec<..>>)`), never a shared
-///   type such as `String` or `Vec<u8>`, which another crate may pick too.
-/// - **`Default` runs untracked and with no owner.** The effect or memo that asks first is not
-///   subscribed to what `Default` reads, and a signal or scope `Default` makes lives as long as
-///   the app, not as long as the scope that asked first. A value that needs arguments keeps an
-///   `Option` or a `Cell` inside, filled by its owner. `Default` may call `app_local` for
-///   another type; one that comes back to its own type, directly or through another type,
-///   recurses until the stack overflows. A `Default` that panics stores nothing: the next call
-///   makes the value afresh.
-/// - **Borrow inside only to read or change.** The value comes as an `Rc`, not a borrow; a
-///   `RefCell` inside it is borrowed only for the change, never across user code.
-/// - **Teardown.** The value drops with its app's runtime, after every signal, memo, effect and
-///   scope of the app, while that runtime is current: its `Drop` may call the reactive API and
-///   finds every handle dead. A strong clone kept in a long-lived closure (an element's handler)
-///   keeps the value until that closure drops, when no runtime may be current: keep a `Weak`,
-///   or call `app_local` again, in place of a strong clone there. The `Drop` of an app-local
-///   value must not call `app_local` (it panics).
-/// - **Keys and secrets.** Keep no key material here. The value lives until the app drops, and a
-///   lock does not clear it: [`wipe_sensitive`](crate::wipe_sensitive) reaches neither an
-///   app-local value nor the app's signals. Keep a handle to a store that the lock clears, and
-///   secret text in a `Signal` of an
-///   [`EditBuffer::new_secret`](crate::EditBuffer::new_secret) that the lock sets to a new one.
+/// - **Key it with a private type.** The type is the key. Wrap the state in a type of your own
+///   crate (`struct MyHosts(RefCell<Vec<..>>)`), never a shared type such as `String`, which
+///   another crate may pick too.
+/// - **`Default` runs untracked and with no owner.** A signal or scope it makes lives as long as
+///   the app. It may call `app_local` for another type, but a cycle back to its own type recurses
+///   until the stack overflows. If it panics, nothing is stored.
+/// - **Do not hold a `RefCell` borrow of it across user code.**
+/// - **Teardown.** The value drops after every signal, memo, effect and scope of the app, while the
+///   runtime is current: its `Drop` may call the reactive API and finds every handle dead. Keep a
+///   `Weak` in long-lived closures, or call `app_local` again. A strong clone there delays the drop
+///   until no runtime may be current.
+/// - **Keep no keys or secrets here.** [`wipe_sensitive`](crate::wipe_sensitive) reaches neither an
+///   app-local value nor the app's signals. Keep a handle to a store that your lock clears, and
+///   secret text in a `Signal` of an [`EditBuffer::new_secret`](crate::EditBuffer::new_secret) that
+///   the lock replaces with a new one.
 ///
-/// A read after the first allocates nothing; the first read of a type makes one `Rc`, and grows
-/// the list when its room runs out. The value
-/// stays on the UI thread: an `Rc` is `!Send` whatever `T` is.
+/// Only the first read of a type allocates. The value stays on the UI thread:
 ///
 /// ```compile_fail,E0277
 /// // app_local_is_not_send
@@ -1181,7 +1068,7 @@ pub(crate) fn extension<T: Default + 'static>() -> Rc<T> {
 /// rt.enter(|| assert_send(framebind_core::app_local::<Hosts>()));
 /// ```
 ///
-/// The same code with a `Clone` bound compiles, so the failure above is the `Send` bound:
+/// The same code with a `Clone` bound compiles:
 ///
 /// ```
 /// fn assert_clone<T: Clone>(_: T) {}
@@ -1193,12 +1080,11 @@ pub(crate) fn extension<T: Default + 'static>() -> Rc<T> {
 ///
 /// # Panics
 ///
-/// Outside [`Runtime::enter`], and when called from the `Drop` of an app-local value while its
-/// runtime drops them (in every build: a value made then would drop after the runtime is left,
-/// where its own `Drop` would meet another app's runtime or none).
+/// Outside [`Runtime::enter`], and when called from the `Drop` of an app-local value during
+/// teardown.
 pub fn app_local<T: Default + 'static>() -> Rc<T> {
     with_runtime(|rt| {
-        // Every build: a value made now would drop after the runtime is left.
+        // A value made now would drop after the runtime is left.
         assert!(!rt.tearing_down.get(), "{APP_LOCAL_IN_TEARDOWN}");
         rt.with_context(None, None, extension::<T>)
     })
@@ -1224,7 +1110,7 @@ impl Drop for ContextGuard<'_> {
     }
 }
 
-/// Puts a signal's value back if the `update` closure panics, so the signal stays usable.
+/// Puts a signal's value back if the `update` closure panics.
 struct UpdateGuard<'a> {
     rt: &'a RuntimeInner,
     id: NodeId,
@@ -1240,18 +1126,15 @@ impl Drop for UpdateGuard<'_> {
     }
 }
 
-/// Clears a memo's `computing` flag when its function returns or panics. On a panic it also
-/// leaves the memo `Dirty`, so the next read computes it again instead of finding it clean
-/// without a value.
+/// Clears a memo's `computing` flag when its function returns or panics. A panic also leaves the
+/// memo `Dirty`, so the next read computes it again.
 ///
-/// A panic before its function started (a cleanup of the previous run) leaves the memo with no
-/// sources, since the rerun forgot them first, so no write would reach its readers again. Then
-/// the guard also marks everything below the memo and queues the effects it reaches, as a write
-/// would: they pull the memo, which computes afresh and subscribes to what it reads.
+/// If a cleanup of the previous run panicked, the memo has already forgotten its sources, and no
+/// write would reach its readers. The guard then marks everything below the memo, as a write would.
 struct MemoGuard<'a> {
     rt: &'a RuntimeInner,
     id: NodeId,
-    /// The function was called.
+    /// Whether the function was called.
     started: bool,
     finished: bool,
 }
@@ -1275,7 +1158,8 @@ impl Drop for MemoGuard<'_> {
     }
 }
 
-/// Subscribes a memo's reader when bringing the memo up to date panicked.
+/// Subscribes a memo's reader if updating the memo panics, so the reader hears when the memo's
+/// inputs change.
 struct SubscribeOnUnwind<'a> {
     rt: &'a RuntimeInner,
     observer: Option<NodeId>,
@@ -1294,18 +1178,16 @@ impl Drop for SubscribeOnUnwind<'_> {
     }
 }
 
-/// Puts an effect's function back after it ran or panicked, so a panicking effect stays alive.
-/// Drops it instead (outside the borrow) when the effect was disposed meanwhile.
+/// Puts an effect's function back after it ran or panicked, or drops it if the effect was disposed
+/// meanwhile.
 ///
-/// A panic before the function started (a cleanup of the previous run) leaves the effect with no
-/// sources, since the rerun forgot them first, so no write would reach it again. Then the guard
-/// also marks it `Dirty` and queues it: the next round runs it, with nothing left to dispose,
-/// and it subscribes afresh.
+/// If a cleanup of the previous run panicked, the effect has already forgotten its sources, and no
+/// write would reach it. The guard then queues it again.
 struct EffectGuard<'a> {
     rt: &'a RuntimeInner,
     id: NodeId,
     f: Option<Box<dyn FnMut()>>,
-    /// The function was called.
+    /// Whether the function was called.
     started: bool,
 }
 
@@ -1344,7 +1226,7 @@ impl Drop for EffectGuard<'_> {
     }
 }
 
-/// Drops one call's range of the graph's `pull` stack, also when a memo it pulls panics.
+/// Drops one call's range of `Graph::pull`, also when a pulled memo panics.
 struct PullGuard<'a> {
     rt: &'a RuntimeInner,
     base: usize,
@@ -1359,8 +1241,7 @@ impl Drop for PullGuard<'_> {
     }
 }
 
-/// Gives an effect's or memo's emptied list of run scopes back to it, also when a cleanup of
-/// the previous run panics, so its next run scope is added without allocating.
+/// Gives a reader's emptied list of run scopes back to it, so its next run does not allocate.
 struct OwnedRoom<'a> {
     rt: &'a RuntimeInner,
     id: NodeId,
@@ -1374,8 +1255,7 @@ impl Drop for OwnedRoom<'_> {
         let Ok(mut graph) = self.rt.graph.try_borrow_mut() else {
             return;
         };
-        // Only into an empty list: the node is gone, or holds children made meanwhile, and
-        // then the room is dropped here (an empty list: no user code runs).
+        // Only into an empty list: the node may hold children made meanwhile.
         if let Some(node) = graph.arena.get_mut(self.id)
             && node.owned.capacity() == 0
         {
@@ -1384,7 +1264,7 @@ impl Drop for OwnedRoom<'_> {
     }
 }
 
-/// Frees a subtree after its cleanups ran, also when a cleanup panics.
+/// Frees a subtree after its cleanups ran, also when one panics.
 struct DisposeGuard<'a> {
     rt: &'a RuntimeInner,
     id: NodeId,
@@ -1403,7 +1283,7 @@ impl Drop for DisposeGuard<'_> {
             graph.detach(self.id);
             graph.remove_tree(self.id, &mut garbage);
         }
-        // Includes cleanups registered while the cleanups ran: dropped without running.
+        // Includes cleanups registered while the cleanups ran. They drop without running.
         drop(garbage);
     }
 }
@@ -1420,11 +1300,10 @@ impl RuntimeInner {
         seq
     }
 
-    /// Adds a node owned by `owner` (`None`: a root, freed only by disposing it).
+    /// Adds a node owned by `owner`, or a root for `None`.
     ///
-    /// When `owner` was already disposed (code still running in an effect that disposed its own
-    /// scope), the node is freed at once and the returned id is dead: nothing created by a
-    /// dying owner can outlive it.
+    /// When `owner` was already disposed, the node is freed at once and the returned id is dead:
+    /// nothing may outlive the owner that created it.
     ///
     /// # Panics
     ///
@@ -1435,11 +1314,9 @@ impl RuntimeInner {
         self.insert(kind, owner)
     }
 
-    /// [`RuntimeInner::create`] without the [`read_only`] check, for the nodes the runtime
-    /// makes itself while code only reads: the run scope of a memo read for the first time.
+    /// [`RuntimeInner::create`] without the [`read_only`] check, for a memo's run scope.
     fn insert(&self, kind: Kind, owner: Option<NodeId>) -> NodeId {
         let state = match kind {
-            // Not computed yet.
             Kind::Memo { .. } => State::Dirty,
             _ => State::Clean,
         };
@@ -1465,8 +1342,7 @@ impl RuntimeInner {
         self.graph.borrow().arena.get(id).is_some()
     }
 
-    /// Registers `f` on the current owner scope. With no owner (or a disposed one) `f` is
-    /// dropped without running.
+    /// Registers `f` on the current owner, or drops it when there is none.
     ///
     /// # Panics
     ///
@@ -1494,8 +1370,7 @@ impl RuntimeInner {
         drop(rejected);
     }
 
-    /// Whether `id` is a live scope that owns nothing, has no cleanups and keeps no provided
-    /// value.
+    /// Whether `id` is a live scope with no children, cleanups or provided values.
     pub(crate) fn is_empty_scope(&self, id: NodeId) -> bool {
         match self.graph.borrow().arena.get(id) {
             Some(Node {
@@ -1509,9 +1384,7 @@ impl RuntimeInner {
         }
     }
 
-    /// The current owner, or, when that is a call scope, the scope one level above it (where
-    /// the handler or ticker was made). Exactly one level: a ticker made in a tap's call has
-    /// its calls' timers go with that tap's call, not with the element.
+    /// The current owner, or the scope one level above it when that is a call scope.
     pub(crate) fn lasting_owner(&self) -> Option<NodeId> {
         let owner = self.owner.get()?;
         match self.graph.borrow().arena.get(owner) {
@@ -1524,12 +1397,9 @@ impl RuntimeInner {
         }
     }
 
-    /// Whether the running effect or memo has read a node that `scope` outlives: one owned,
-    /// through at least one scope or run in between, by `scope`, so it may be disposed while
-    /// `scope` lives on. Nodes it made itself, or that its own owner made, are not counted:
-    /// they live as long as it does. One owned by `scope` itself, by an ancestor of it or by
-    /// an unrelated root lives at least as long, as far as can be told. A debug check (see
-    /// `BuildCx::bind_semantics`): it walks each source's owners.
+    /// Whether the running effect or memo has read a node owned by a descendant of `scope`, which
+    /// may be disposed while `scope` lives on. Nodes it made itself, or that its own owner made, do
+    /// not count.
     #[cfg(debug_assertions)]
     pub(crate) fn reads_below(&self, scope: NodeId) -> bool {
         let Some(observer) = self.observer.get() else {
@@ -1543,7 +1413,6 @@ impl RuntimeInner {
         node.sources.iter().any(|edge| {
             let mut cur = graph.arena.get(edge.node).and_then(|n| n.owner);
             let mut first = true;
-            // Owner chains end at a root; the bound is a second guard.
             for _ in 0..graph.arena.slots.len() {
                 match cur {
                     None => return false,
@@ -1559,7 +1428,6 @@ impl RuntimeInner {
         })
     }
 
-    /// How many sources `id` is subscribed to (0 once it is freed).
     #[cfg(test)]
     pub(crate) fn source_count(&self, id: NodeId) -> usize {
         self.graph
@@ -1569,25 +1437,16 @@ impl RuntimeInner {
             .map_or(0, |node| node.sources.len())
     }
 
-    /// The current owner, which is always a scope (see the module docs).
     pub(crate) fn current_scope(&self) -> Option<NodeId> {
         self.owner.get().filter(|&owner| self.is_alive(owner))
     }
 
-    /// Creates the fresh scope that owns one effect or memo run. Allowed under [`read_only`]:
-    /// a memo's first read there runs it.
+    /// The scope that owns one effect or memo run. Allowed under [`read_only`], where a memo's
+    /// first read runs it.
     fn new_run_scope(&self, runner: NodeId) -> NodeId {
-        self.insert(
-            Kind::Scope {
-                cleanups: Vec::new(),
-                call: false,
-                provided: Box::default(),
-            },
-            Some(runner),
-        )
+        self.insert(Kind::scope(false), Some(runner))
     }
 
-    /// Subscribes the running effect or memo (if any) to `source`.
     pub(crate) fn track(&self, source: NodeId) {
         let Some(observer) = self.observer.get() else {
             return;
@@ -1595,7 +1454,7 @@ impl RuntimeInner {
         self.graph.borrow_mut().subscribe(observer, source);
     }
 
-    /// The signal's value, `None` once it was disposed.
+    /// The signal's value, or `None` once it was disposed.
     ///
     /// # Panics
     ///
@@ -1611,9 +1470,8 @@ impl RuntimeInner {
         }
     }
 
-    /// Replaces the signal's value: in its box when no reader holds the box (no allocation),
-    /// else in a new box (see [`replace_value`]). The old value drops after the borrow. Hands
-    /// `value` back when the signal was disposed, for the caller to drop outside the borrow.
+    /// Replaces the signal's value. Returns `value` when the signal was disposed, for the caller to
+    /// drop outside the borrow.
     pub(crate) fn set_signal<T: 'static>(&self, id: NodeId, value: T) -> Result<(), T> {
         #[cfg(debug_assertions)]
         assert_writable();
@@ -1634,7 +1492,8 @@ impl RuntimeInner {
         Ok(())
     }
 
-    /// Changes the signal's value in place; `None` (and `f` not called) once it was disposed.
+    /// Changes the signal's value in place. Returns `None` without calling `f` once it was
+    /// disposed.
     ///
     /// # Panics
     ///
@@ -1663,8 +1522,7 @@ impl RuntimeInner {
             value: Some(value),
         };
         let Some(inner) = guard.value.as_mut().and_then(Rc::get_mut) else {
-            // A `with` further up the stack still holds the value; mutating it under that
-            // reader is not allowed. The guard puts the value back.
+            // A `with` further up the stack still holds the value. The guard puts it back.
             panic!("{SIGNAL_IN_WITH}");
         };
         let r = f(inner);
@@ -1678,8 +1536,8 @@ impl RuntimeInner {
         Some(r)
     }
 
-    /// Returns the value back into a signal's empty slot, or hands it back when the signal was
-    /// disposed (or `set`) meanwhile, for the caller to drop outside the borrow.
+    /// Puts a value back into a signal's empty slot. Returns it when the signal was disposed or set
+    /// meanwhile, for the caller to drop outside the borrow.
     fn put_signal_value(&self, id: NodeId, value: Value) -> Option<Value> {
         match self.graph.borrow_mut().arena.get_mut(id) {
             Some(Node {
@@ -1693,8 +1551,8 @@ impl RuntimeInner {
         }
     }
 
-    /// Brings the memo up to date, subscribes the observer, and returns its value; `None` when
-    /// the memo was disposed (before the read, or by its own function).
+    /// Brings the memo up to date, subscribes the observer and returns the value. `None` when the
+    /// memo was disposed, possibly by its own function.
     ///
     /// # Panics
     ///
@@ -1710,10 +1568,8 @@ impl RuntimeInner {
             Some(_) => {}
             None => return None,
         }
-        // Update first, subscribe after: a first computation notifies the memo's subscribers,
-        // and the reader must not be among them (it would be queued to run again for nothing).
-        // If the update panics, the guard still subscribes the reader, so it hears when the
-        // memo's inputs change and the memo can recover.
+        // Subscribed after the update: a first computation notifies the memo's subscribers, which
+        // would queue the reader for nothing.
         let mut subscribe = SubscribeOnUnwind {
             rt: self,
             observer: self.observer.get(),
@@ -1732,16 +1588,12 @@ impl RuntimeInner {
                 ..
             }) => Some(Rc::clone(value)),
             Some(_) => panic!("{MEMO_NO_VALUE}"),
-            // Disposed by its own function.
             None => None,
         }
     }
 
-    /// Recomputes a memo or runs an effect if a dependency really changed. Returns whether an
-    /// effect ran.
+    /// Recomputes a memo or runs an effect if a dependency changed. Returns whether an effect ran.
     fn update_if_necessary(&self, id: NodeId) -> bool {
-        // Only a `Check` pulls its sources. Any other state copies none, so reading an
-        // up-to-date memo touches nothing.
         let state = self.graph.borrow().state(id);
         match state {
             Some(State::Check) => self.pull_sources(id),
@@ -1769,11 +1621,9 @@ impl RuntimeInner {
         }
     }
 
-    /// Brings the memos a `Check` reader read up to date, in the order it read them, until one
-    /// changed (which marks the reader `Dirty`). They are pulled from a copy taken now, since a
-    /// source that recomputes may change this reader's list: the copy is a range at the top of
-    /// the graph's `pull` stack, above the ranges of the calls this one runs inside, and is
-    /// dropped (on unwind too) when this call ends.
+    /// Brings the memos a `Check` reader read up to date, in reading order, until one of them
+    /// changed and so marked the reader `Dirty`. Works on a copy in `Graph::pull`, since a source
+    /// that recomputes may change the reader's list.
     fn pull_sources(&self, id: NodeId) {
         let (base, end) = {
             let mut graph = self.graph.borrow_mut();
@@ -1787,7 +1637,6 @@ impl RuntimeInner {
         };
         let _drop = PullGuard { rt: self, base };
         for at in base..end {
-            // Present: the calls made inside this one only push and drop above `end`.
             let Some(source) = self.graph.borrow().pull.get(at).copied() else {
                 break;
             };
@@ -1801,7 +1650,6 @@ impl RuntimeInner {
             if is_memo {
                 self.update_if_necessary(source);
             }
-            // A changed memo marks us `Dirty`; the remaining sources need no pulling.
             if self.graph.borrow().state(id) == Some(State::Dirty) {
                 break;
             }
@@ -1815,8 +1663,7 @@ impl RuntimeInner {
             let Some(node) = graph.arena.get_mut(id) else {
                 return;
             };
-            // Clean before computing: a write the function makes to its own input marks it
-            // again and is not lost.
+            // Clean before computing, so that a write by the function to its own input is not lost.
             node.state = State::Clean;
             node.owned_gaps = 0;
             let owned = std::mem::take(&mut node.owned);
@@ -1846,11 +1693,10 @@ impl RuntimeInner {
                 kind: Kind::Memo { value, eq, .. },
                 ..
             }) => (value.clone(), *eq),
-            // Disposed by its own function.
             _ => return,
         };
-        // `eq` is the user's `PartialEq`: called with no borrow held, and still under the guard,
-        // so a panicking `eq` leaves the memo dirty rather than clean with the old value.
+        // The user's `PartialEq`: no borrow is held, and the guard leaves the memo dirty if it
+        // panics.
         let changed = old.as_ref().is_none_or(|old| !eq(&**old, &*new));
         let mut replaced = None;
         if changed {
@@ -1862,21 +1708,18 @@ impl RuntimeInner {
                 }) => value.replace(new),
                 _ => Some(new),
             };
-            // Direct subscribers only. Everything further down was already marked and queued
-            // by the write that dirtied this memo (writes walk the whole downstream graph), so
-            // re-walking from every changed memo would only make a chain quadratic. A memo is
-            // dirtied only by such a walk, by its creation (no subscribers yet), or by its own
-            // panic, after which it stays dirty until its inputs change, which walks again.
+            // The write that dirtied this memo already marked and queued everything further down.
+            // Walking it again from every changed memo would make a chain quadratic.
             graph.mark_direct_subscribers(id);
         }
         guard.finished = true;
         drop(guard);
-        // User `Drop`s, after the memo is settled.
+        // Their `Drop` is user code.
         drop(replaced);
         drop(old);
     }
 
-    /// Runs an effect now, re-collecting its dependencies. Returns whether it ran.
+    /// Runs an effect and collects its dependencies afresh. Returns whether it ran.
     pub(crate) fn run_effect(&self, id: NodeId) -> bool {
         let (f, owned) = {
             let mut graph = self.graph.borrow_mut();
@@ -1884,13 +1727,12 @@ impl RuntimeInner {
             let Some(node) = graph.arena.get_mut(id) else {
                 return false;
             };
-            // Clean before running: a write the effect makes to something it reads queues
-            // it for the next round.
+            // Clean before running, so that a write to something it reads queues it again.
             node.state = State::Clean;
             let Kind::Effect { f, .. } = &mut node.kind else {
                 return false;
             };
-            // `None` means it is running further up the stack; never run it twice at once.
+            // `None`: it is already running further up the stack.
             let Some(f) = f.take() else {
                 return false;
             };
@@ -1903,7 +1745,6 @@ impl RuntimeInner {
             f: Some(f),
             started: false,
         };
-        // The previous run's scope: its cleanups run now, then it is freed.
         self.dispose_previous_run(id, owned);
         let run_scope = self.new_run_scope(id);
         guard.started = true;
@@ -1916,19 +1757,15 @@ impl RuntimeInner {
     }
 
     /// Runs the `on_cleanup` callbacks of `id`'s subtree (children first, later registrations
-    /// first), then frees `id` and everything it owns and detaches it from its owner. The
-    /// cleanups run before anything is freed, so they can still read the subtree's signals.
-    /// Disposing twice does nothing.
+    /// first), then frees it. The cleanups can still read the subtree's signals.
     pub(crate) fn dispose(&self, id: NodeId) {
-        // An empty scope (a handler's or ticker's call that made nothing, which a ticker's is
-        // every frame) has nothing to clean up or walk: freed directly, touching no heap.
+        // The common case for a handler's or ticker's call. Allocates nothing.
         if self.is_empty_scope(id) {
             let freed = {
                 let mut graph = self.graph.borrow_mut();
                 graph.detach(id);
                 graph.arena.remove(id)
             };
-            // Outside the borrow, as `DisposeGuard` drops what it frees.
             drop(freed);
             return;
         }
@@ -1936,19 +1773,17 @@ impl RuntimeInner {
             return;
         };
         let _free = DisposeGuard { rt: self, id };
-        // Untracked and unowned: a cleanup must not subscribe a running effect, and what it
-        // creates must not land in the subtree being freed.
+        // Untracked and unowned: what a cleanup creates must not land in the subtree being freed.
         self.with_context(None, None, || {
-            // Popped one by one, so a panicking cleanup drops (not runs) the rest.
+            // Popped one by one, so a panicking cleanup drops the rest without running them.
             while let Some(cleanup) = cleanups.pop() {
                 cleanup();
             }
         });
     }
 
-    /// Disposes the run scopes of `id`'s previous run, already taken out of its list, then
-    /// gives the emptied list back to `id` (see [`OwnedRoom`]). A panicking cleanup leaves the
-    /// scopes after it undisposed, as it leaves the rest of its own scope's cleanups unrun.
+    /// Disposes the run scopes of `id`'s previous run. A panicking cleanup leaves the scopes after
+    /// it undisposed.
     fn dispose_previous_run(&self, id: NodeId, owned: Vec<Option<NodeId>>) {
         let room = OwnedRoom {
             rt: self,
@@ -1960,8 +1795,7 @@ impl RuntimeInner {
         }
     }
 
-    /// Runs one flush round: each effect of `batch` (last first) at most once, in creation
-    /// order, catching a panic so the others still run. Gives the emptied list back as room.
+    /// Runs one flush round. `batch` has its last effect first.
     fn run_round(
         &self,
         batch: Vec<Queued>,
@@ -1975,10 +1809,7 @@ impl RuntimeInner {
         };
         while let Some((seq, id)) = round.batch.pop() {
             round.current = Some((seq, id));
-            // One panicking effect (or memo it pulls) must not starve the others: catch it,
-            // carry on, and re-raise the first one once the flush is done. Unwind safety: every
-            // runtime guard has already restored the graph by the time `catch_unwind` returns,
-            // and the effect stays as `Runtime::flush` describes.
+            // Unwind safety: the guards have restored the graph by the time `catch_unwind` returns.
             match panic::catch_unwind(AssertUnwindSafe(|| self.update_if_necessary(id))) {
                 Ok(true) => report.effects_run = report.effects_run.saturating_add(1),
                 Ok(false) => {}
@@ -1991,7 +1822,7 @@ impl RuntimeInner {
         self.graph.borrow_mut().end_round(batch);
     }
 
-    /// Effects dropped by the flush cap are marked clean, so a later change queues them again.
+    /// Marks effects dropped by the flush cap clean, so a later change queues them again.
     fn drop_batch(&self, mut batch: Vec<Queued>) {
         let mut graph = self.graph.borrow_mut();
         for &(_, id) in &batch {
@@ -2003,19 +1834,16 @@ impl RuntimeInner {
         graph.end_round(batch);
     }
 
-    /// Forgets what `id` read, keeping the room of its lists (see [`Graph::unsubscribe`]):
-    /// for a [`Tracker`](super::Tracker) about to collect its reads afresh.
+    /// Forgets what `id` read, for a [`Tracker`](super::Tracker) about to collect again.
     pub(crate) fn forget_sources(&self, id: NodeId) {
         self.graph.borrow_mut().unsubscribe(id);
     }
 
-    /// Bounds the room of `id`'s lists by what its last collection read (see
-    /// [`Graph::trim_reader`]): for a [`Tracker`](super::Tracker) that has collected its reads.
+    /// Bounds the room of `id`'s lists once a [`Tracker`](super::Tracker) has collected its reads.
     pub(crate) fn trim_sources(&self, id: NodeId) {
         self.graph.borrow_mut().trim_reader(id);
     }
 
-    /// Runs `f` with the given observer and owner, restoring the previous ones afterwards.
     pub(crate) fn with_context<R>(
         &self,
         observer: Option<NodeId>,

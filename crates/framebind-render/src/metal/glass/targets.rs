@@ -1,15 +1,13 @@
-//! The textures of the glass pass. A layer's target: the half-size texture that holds its shrunk
-//! backdrops, one with a mip level for each smaller level its blur goes down to, which then holds the
-//! rung written up from the level below, and, for a layer whose surfaces read rung 1, a second
-//! half-size texture for it (`glass/levels.rs`). A blur pass reads one mip level and writes another
-//! through a view of each; the composite reads the whole chain, so its sampler mixes two rungs in one
-//! read. And the page, on which every surface's backdrop is drawn before it is shrunk, whole or in strips:
-//! one for all layers, as large as the glass plan says (`draw_plan/glass/page.rs`).
+//! The textures of the glass pass.
 //!
-//! **Two formats over one memory.** The backdrop's draws blend in linear light, as the main pass
-//! does, so they write the page through an sRGB view. The shrink, the blurs and the composite work
-//! on the encoded values the textures hold, as the model was fitted, so every other pass reads and
-//! writes a texture itself, whose format has no transfer curve.
+//! A layer's target holds its shrunk backdrops at half size, a chain of smaller mip levels for the
+//! blur and, where a surface reads it, a second half-size texture for rung 1 (`glass/levels.rs`).
+//! The composite reads the whole chain, so its sampler can mix two rungs in one read. The page is
+//! the texture a surface's backdrop is drawn on before it is shrunk, one for all layers.
+//!
+//! The backdrop's draws blend in linear light, so they write the page through an sRGB view. The
+//! shrink, the blurs and the composite work on the encoded bytes and use the textures without a
+//! transfer curve.
 
 #[cfg(test)]
 use std::time::Duration;
@@ -32,35 +30,32 @@ use crate::glass::{DEEPEST_LEVEL, level_size, rung_level};
 
 pub(super) type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 
-/// The pixel format of every level: its bytes are sRGB-encoded colour, read and written as they are.
+/// The bytes are sRGB-encoded colour, read and written as they are.
 pub(super) const LEVEL_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA8Unorm;
 
-/// The format of the views the backdrop's draws blend through: the same bytes, decoded to linear
-/// light when read and encoded when written. The two formats differ in the transfer curve only, which
-/// a view may change with no usage flag.
+/// The same bytes, decoded when read and encoded when written. A view may differ from its texture
+/// in the transfer curve without a usage flag.
 pub(super) const DRAWN_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA8Unorm_sRGB;
 
-/// How many levels a layer's target has, level 0 among them.
+/// Level 0 among them.
 const LEVELS: usize = DEEPEST_LEVEL as usize + 1;
 
-/// The textures of one glass layer.
 pub(crate) struct LayerTarget {
     size: Size,
     /// Level 0, then a view of each mip level of `wide_blurs`.
     levels: [Texture; LEVELS],
-    /// The smaller levels as one texture: mip level `n` is level `n + 1`.
+    /// Mip level `n` is level `n + 1`.
     wide_blurs: Texture,
-    /// Rung 1, the size of level 0, and when a frame last needed it: made for the first surface that
-    /// reads it, and let go on its own when none does.
+    /// Rung 1, the size of level 0, and when a frame last needed it.
     light_blur: Option<(Texture, Instant)>,
     /// When a frame last filled it.
     filled: Instant,
 }
 
-/// A private texture of `size` with `mips` mip levels that passes draw into and others sample.
+/// A private texture with `mips` mip levels that passes draw into and others sample.
 fn level_texture(device: &Device, size: Size, mips: usize) -> Result<Texture, RenderError> {
-    // SAFETY: the descriptor is a plain value object; Metal reads the size when the texture is
-    // made and checks it there.
+    // SAFETY: the descriptor holds the size as a value, and Metal checks it when the texture is
+    // made.
     let descriptor = unsafe {
         MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
             LEVEL_FORMAT,
@@ -69,8 +64,8 @@ fn level_texture(device: &Device, size: Size, mips: usize) -> Result<Texture, Re
             mips > 1,
         )
     };
-    // SAFETY: the count is 1, or that of a level's halvings, each of which leaves both sides whole
-    // (`TARGET_STEP_PX`): fewer than the size allows. Metal checks it when the texture is made.
+    // SAFETY: the count is 1 or that of a level's halvings, each of which leaves both sides whole
+    // (`TARGET_STEP_PX`), so the size allows it. Metal checks it when the texture is made.
     unsafe { descriptor.setMipmapLevelCount(mips) };
     descriptor.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget);
     descriptor.setStorageMode(MTLStorageMode::Private);
@@ -79,10 +74,10 @@ fn level_texture(device: &Device, size: Size, mips: usize) -> Result<Texture, Re
         .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))
 }
 
-/// A view of mip level `mip` of `texture`, a texture of its own to a pass. It holds the texture.
+/// A pass can write one mip level while it samples another only through separate views.
 fn mip_view(texture: &Texture, mip: usize) -> Result<Texture, RenderError> {
-    // SAFETY: `mip` is below the level count the texture was made with ([`LayerTarget::new`]), and it has
-    // one slice.
+    // SAFETY: `mip` is below the level count the texture was made with, and the texture has one
+    // slice.
     let view = unsafe {
         texture.newTextureViewWithPixelFormat_textureType_levels_slices(
             LEVEL_FORMAT,
@@ -94,7 +89,6 @@ fn mip_view(texture: &Texture, mip: usize) -> Result<Texture, RenderError> {
     view.ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))
 }
 
-/// `texture` seen in [`DRAWN_FORMAT`]. It holds the texture.
 fn drawn_view(texture: &Texture) -> Result<Texture, RenderError> {
     texture
         .newTextureViewWithPixelFormat(DRAWN_FORMAT)
@@ -102,9 +96,7 @@ fn drawn_view(texture: &Texture) -> Result<Texture, RenderError> {
 }
 
 impl LayerTarget {
-    /// A target for a layer that needs `need` half-size texels, no smaller on either axis than
-    /// `replaced`, the one it takes the place of. It has no texture for rung 1 yet. A side of 0 or above
-    /// `MAX_TEXTURE_SIDE_PX` is `Device(METAL_ALLOCATION_FAILED)` before Metal is asked.
+    /// A target of at least `need` half-size texels, and no smaller on either axis than `replaced`.
     pub(crate) fn new(
         device: &Device,
         need: Size,
@@ -128,7 +120,7 @@ impl LayerTarget {
         })
     }
 
-    /// Notes that a frame at `now` reads rung 1 from it, and makes the texture it lacks.
+    /// Notes that a frame at `now` reads rung 1, and makes its texture if there is none.
     pub(crate) fn need_light_blur(
         &mut self,
         device: &Device,
@@ -142,24 +134,22 @@ impl LayerTarget {
         Ok(())
     }
 
-    /// Rung 1's texture, taken out, when `idle` says so of the time a frame last needed it.
+    /// Takes rung 1's texture out when `idle` says so of the time a frame last needed it.
     pub(super) fn take_light_blur(&mut self, idle: impl Fn(Instant) -> bool) -> Option<Texture> {
         let unused = self.light_blur.take_if(|(_, needed)| idle(*needed));
         unused.map(|(texture, _)| texture)
     }
 
-    /// The size of level 0, in half-size pixels.
+    /// The size of level 0.
     pub(crate) fn size(&self) -> Size {
         self.size
     }
 
-    /// The texture of `level`.
     pub(crate) fn level(&self, level: u8) -> &ProtocolObject<dyn MTLTexture> {
         &self.levels[usize::from(level)]
     }
 
-    /// The texture that holds rung `rung`: level 0 as it is drawn for rung 0, rung 1's own, or the level
-    /// under it for a rung written up into that. `None` for rung 1 where it has none.
+    /// The texture that holds rung `rung`. `None` for rung 1 while it has no texture.
     pub(crate) fn rung(&self, rung: u8) -> Option<&ProtocolObject<dyn MTLTexture>> {
         match rung {
             1 => self.light_blur.as_ref().map(|(texture, _)| &**texture),
@@ -167,43 +157,37 @@ impl LayerTarget {
         }
     }
 
-    /// The light blur as the composite binds it: level 0 stands in where it has none, which no surface of
-    /// its layer reads then.
+    /// Level 0 stands in while there is no light blur, and no surface of the layer reads it then.
     pub(super) fn light_blur(&self) -> &ProtocolObject<dyn MTLTexture> {
         self.rung(1).unwrap_or(self.level(0))
     }
 
-    /// The wide blurs, rung 2 and up as mip levels.
+    /// Rung 2 and up as mip levels.
     pub(super) fn wide_blurs(&self) -> &ProtocolObject<dyn MTLTexture> {
         &self.wide_blurs
     }
 
-    /// Whether a layer of `need` half-size texels fits in it.
     pub(super) fn holds(&self, need: Size) -> bool {
         holds(self.size, need)
     }
 
-    /// Notes that a frame at `now` used `need` of it: it stays when that is a fair share of its
-    /// half-size target.
+    /// Notes that a frame at `now` used `need` of it, which keeps it when that is a fair share.
     pub(super) fn note_use(&mut self, need: Size, now: Instant) {
         if is_filled(need, self.size) {
             self.filled = now;
         }
     }
 
-    /// When a frame last filled it.
     pub(super) fn last_filled(&self) -> Instant {
         self.filled
     }
 
-    /// Every texture it holds, the wide blurs by level: together the views are its memory, and each holds
-    /// it.
+    /// The levels are views, which hold `wide_blurs`.
     pub(super) fn textures(&self) -> impl Iterator<Item = &Texture> {
         let light_blur = self.light_blur.iter().map(|(texture, _)| texture);
         self.levels.iter().chain(light_blur)
     }
 
-    /// Makes it `by` older.
     #[cfg(test)]
     pub(super) fn age(&mut self, by: Duration) {
         self.filled -= by;
@@ -213,9 +197,8 @@ impl LayerTarget {
     }
 }
 
-/// The page: the texture a surface's backdrop is drawn on at the surface's own size, a row of its strips
-/// at a time. Nothing reads a row after its shrink. A pass clears and writes only the pixels its row takes,
-/// so the rest of the texture holds what earlier passes drew until it is zeroed whole, when it goes.
+/// The texture a surface's backdrop is drawn on, a row of its strips at a time. A pass clears only
+/// the pixels its row takes, so the rest holds earlier backdrops until the whole texture is zeroed.
 pub(crate) struct PageTarget {
     size: Size,
     texture: Texture,
@@ -226,9 +209,7 @@ pub(crate) struct PageTarget {
 }
 
 impl PageTarget {
-    /// A page of at least `need`, no smaller on either axis than `replaced`, the one it takes the place
-    /// of. A side of 0 or above `MAX_TEXTURE_SIDE_PX` is `Device(METAL_ALLOCATION_FAILED)` before Metal
-    /// is asked.
+    /// A page of at least `need`, and no smaller on either axis than `replaced`.
     pub(super) fn new(
         device: &Device,
         need: Size,
@@ -252,34 +233,29 @@ impl PageTarget {
         self.size
     }
 
-    /// The page as the shrink reads it.
     pub(super) fn texture(&self) -> &Texture {
         &self.texture
     }
 
-    /// The page as the backdrop's draws write it: a view, the memory of the texture.
     pub(super) fn drawn(&self) -> &ProtocolObject<dyn MTLTexture> {
         &self.drawn
     }
 
-    /// Whether `need` pixels fit on it.
     pub(super) fn holds(&self, need: Size) -> bool {
         holds(self.size, need)
     }
 
-    /// Notes that a frame at `now` drew on `need` of it: it stays when that is a fair share of it.
+    /// As [`LayerTarget::note_use`].
     pub(super) fn note_use(&mut self, need: Size, now: Instant) {
         if is_filled(need, self.size) {
             self.filled = now;
         }
     }
 
-    /// When a frame last filled it.
     pub(super) fn last_filled(&self) -> Instant {
         self.filled
     }
 
-    /// Makes it `by` older.
     #[cfg(test)]
     pub(super) fn age(&mut self, by: Duration) {
         self.filled -= by;

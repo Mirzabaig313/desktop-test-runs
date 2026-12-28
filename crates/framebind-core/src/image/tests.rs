@@ -62,7 +62,7 @@ fn a_decoded_image_refuses_sides_past_the_cap() {
 
 #[test]
 fn a_decoded_image_refuses_bytes_past_the_cap() {
-    // 2,048 x 2,048 x 4 is the 16 MiB cap exactly; one row more is past it.
+    // Exactly 16 MiB.
     let side = 2_048_u32;
     let at = side as usize * side as usize * 4;
     assert_eq!(at, MAX_DECODED_IMAGE_BYTES);
@@ -72,7 +72,6 @@ fn a_decoded_image_refuses_bytes_past_the_cap() {
         DecodedImage::new(side, side + 1, true, pixels(past)).map(|_| ()),
         Err(ImageError::TooManyPixels)
     );
-    // Sides within the side cap whose bytes alone are past the byte cap are refused.
     assert_eq!(
         DecodedImage::new(MAX_IMAGE_SIDE_PX, MAX_IMAGE_SIDE_PX, true, pixels(0)).map(|_| ()),
         Err(ImageError::TooManyPixels)
@@ -87,7 +86,7 @@ fn a_header_is_checked_against_the_source_caps() {
     assert_eq!(ImageHeader::new(past, 1), Err(ImageError::TooManyPixels));
     assert_eq!(ImageHeader::new(1, past), Err(ImageError::TooManyPixels));
     assert!(ImageHeader::new(MAX_SOURCE_SIDE_PX, 1).is_ok());
-    // 10,800 x 10,000 is the pixel cap exactly; one row more is past it.
+    // Exactly the pixel cap.
     let at = ImageHeader::new(10_800, 10_000).expect("at the pixel cap");
     assert_eq!(at.pixels(), MAX_SOURCE_PIXELS);
     assert_eq!(
@@ -125,8 +124,8 @@ fn asset_paths_refuse_climbing_and_absolute() {
         "a//b",
         "a/",
         "",
-        // A drive prefix replaces the asset folder on a Windows `join`, with or without a
-        // root, and a name with a colon is an NTFS alternate data stream.
+        // A drive prefix replaces the asset folder on Windows, and a colon in a name is an
+        // alternate data stream.
         "C:x",
         "C:\\x",
         "C:..\\x",
@@ -151,7 +150,7 @@ fn asset_paths_past_the_bound_are_refused() {
     assert!(AssetPath::new(&at).is_ok());
     let past = "a".repeat(MAX_ASSET_PATH_BYTES + 1);
     assert_eq!(AssetPath::new(&past).map(|_| ()), Err(ImageError::TooLarge));
-    // The bound counts bytes, not characters: 512 two-byte characters are at it.
+    // 512 characters of two bytes each.
     let wide = "é".repeat(MAX_ASSET_PATH_BYTES / 2);
     assert!(AssetPath::new(&wide).is_ok());
     let wider = format!("{wide}a");

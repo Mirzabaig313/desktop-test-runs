@@ -1,5 +1,4 @@
-//! Physical key codes, what a key press prints with `Debug` (rule 7), and Insert and the
-//! function keys in a field.
+//! Physical key codes, the `Debug` of a key press, and Insert and the function keys in a field.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -37,7 +36,6 @@ fn with_code_sets_the_code() {
     let event = KeyEvent::new(Key::Char('q'), CTRL).with_repeat(true);
     let placed = event.with_code(KeyCode::A);
     assert!(placed.code == KeyCode::A);
-    // The rest is as it was, and the flag builders keep the code.
     assert_eq!(placed.with_code(KeyCode::UNKNOWN), event);
     assert!(placed.with_repeat(false).with_soft(true).code == KeyCode::A);
 }
@@ -57,7 +55,7 @@ fn a_usage_outside_the_keyboard_page_is_unknown() {
         assert!(KeyCode::from_usage(usage) == KeyCode::UNKNOWN);
     }
     assert_eq!(KeyCode::UNKNOWN.usage(), 0);
-    // A key with no constant keeps its usage: the keypad's left parenthesis.
+    // 0xB6, the keypad's left parenthesis, has no constant.
     for usage in [0x04, 0xB6, 0xE7] {
         assert_eq!(KeyCode::from_usage(usage).usage(), usage);
     }

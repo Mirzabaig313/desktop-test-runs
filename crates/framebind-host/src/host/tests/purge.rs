@@ -1,6 +1,3 @@
-//! The wipe on the move to the background, the frame block while there, and the purge the
-//! host sends its render thread, for the background and for a lock made in app code.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
@@ -13,8 +10,8 @@ const SHOWN: Rgba = Rgba(250, 250, 250, 255);
 const AWAY: Rgba = Rgba(20, 20, 20, 255);
 const LOCK: Rgba = Rgba(30, 60, 90, 255);
 
-/// What a test app's root hands out: whether it shows the lock screen, and a channel whose
-/// values lock the app and ask for the wipe, as a timed sign-out from a plugin event would.
+/// `locked` shows the lock screen. The channel locks the app and asks for a wipe, as a timed
+/// sign-out would.
 #[derive(Clone)]
 struct Handles {
     locked: Signal<bool>,
@@ -23,10 +20,8 @@ struct Handles {
 
 type Made = Rc<RefCell<Option<Handles>>>;
 
-/// An app with a line of text on a background that follows `Env::foreground` (`SHOWN`, or
-/// `AWAY` once it left the screen), so the move to the background draws a frame. While
-/// `locked` it shows the lock screen instead: other text on `LOCK`. With `wipe_on_leave`, an
-/// effect asks for the wipe as the app leaves the screen.
+/// An app with a line of text on `SHOWN`, on `AWAY` in the background, and on `LOCK` while locked.
+/// With `wipe_on_leave` it asks for a wipe as it leaves the screen.
 fn vault(made: &Made, wipe_on_leave: bool) -> AppConfig {
     let made = Rc::clone(made);
     AppConfig::new(move || {
@@ -68,7 +63,6 @@ fn vault(made: &Made, wipe_on_leave: bool) -> AppConfig {
     })
 }
 
-/// A host of `config` on a fake that keeps its scenes as Vulkan does, after its first frame.
 fn drawn(config: AppConfig) -> (TestHost, Probe) {
     let (mut host, _) = host_with(config);
     assert!(host.config(DENSITY, 1.0, 0, false));
@@ -80,7 +74,6 @@ fn drawn(config: AppConfig) -> (TestHost, Probe) {
     (host, probe)
 }
 
-/// A [`vault`] host after its first frame, and the app's handles.
 fn vault_host(config: impl FnOnce(&Made) -> AppConfig) -> (TestHost, Probe, Handles) {
     let made = Made::default();
     let (host, probe) = drawn(config(&made));
@@ -92,16 +85,14 @@ fn plain(made: &Made) -> AppConfig {
     vault(made, false)
 }
 
-/// Waits until `n` purges in all have reached the fake.
 fn wait_for_purges(probe: &Probe, n: usize) {
     while purges(&probe.calls.lock().expect("calls lock")).len() < n {
         probe.called.recv_timeout(WAIT).expect("the purge came");
     }
 }
 
-/// Waits for `n` purges in all to reach the fake (a stop drops a purge still waiting), stops
-/// the render thread (which joins it), and returns every call the fake saw after its first
-/// frame.
+/// Waits for `n` purges, stops the render thread, and returns the calls after the first frame.
+/// Stopping earlier would drop a waiting purge.
 fn calls_after_first(host: &mut TestHost, probe: &Probe, n: usize) -> Vec<Call> {
     wait_for_purges(probe, n);
     host.detach();
@@ -114,7 +105,6 @@ fn calls_after_first(host: &mut TestHost, probe: &Probe, n: usize) -> Vec<Call> 
     calls
 }
 
-/// The move to the background, and its masked frame (on `AWAY`).
 fn leave(host: &mut TestHost, probe: &Probe) {
     host.foreground(false);
     let masked = probe.drawn.recv_timeout(WAIT).expect("the masked frame");
@@ -129,7 +119,6 @@ fn is_background_purge(call: &Call) -> bool {
     )
 }
 
-/// The purges the host has handed to its render thread so far.
 pub(super) fn handed(host: &TestHost) -> u64 {
     host.core
         .render
@@ -144,8 +133,6 @@ fn purges(calls: &[Call]) -> Vec<&Call> {
         .collect()
 }
 
-/// Steps (1) to (5) of the move: the masked frame first, then the wipe of the app's caches,
-/// then one purge carrying the atlas clear, with every present and nothing kept.
 #[test]
 fn background_draws_the_masked_frame_then_purges() {
     let (mut host, probe, _) = vault_host(plain);
@@ -165,8 +152,7 @@ fn background_draws_the_masked_frame_then_purges() {
     );
 }
 
-/// Step (4): the scenes the render thread handed back before the move, which hold the glyph
-/// instances of what was shown, are overwritten as they go.
+/// They hold the glyphs of what was shown.
 #[test]
 fn background_wipes_the_scenes_handed_back() {
     let (mut host, probe, _) = vault_host(plain);
@@ -181,8 +167,6 @@ fn background_wipes_the_scenes_handed_back() {
     assert!(wipes >= 1, "the waiting spare: {wipes}");
 }
 
-/// Step (6): a frame asked for in the background draws nothing, wants no next one, and
-/// touches no heap; no deadline is reported, not even for a timer.
 #[test]
 fn a_background_frame_draws_nothing_off_the_heap() {
     let _serial = heap::exclusive();
@@ -211,9 +195,6 @@ fn a_background_frame_draws_nothing_off_the_heap() {
     assert_eq!(calls.len(), 2, "the masked frame and the purge: {calls:?}");
 }
 
-/// Exactly one purge per move to the background: a second `onStop` without an `onStart`
-/// sends none, and an app effect that asks for the wipe as the app leaves the screen adds no
-/// lock purge after the masked frame.
 #[test]
 fn one_purge_reaches_the_renderer_per_move() {
     for wipe_on_leave in [false, true] {
@@ -221,8 +202,8 @@ fn one_purge_reaches_the_renderer_per_move() {
         host.foreground(false);
         host.foreground(false);
         assert_eq!(handed(&host), 1, "one move");
-        // The move's masked frame and purge reach the fake before the return: a frame handed
-        // over while they wait replaces the masked frame and takes the purge's atlas clear.
+        // A frame handed over earlier would replace the masked one and take the purge's atlas
+        // clear.
         wait_for_purges(&probe, 1);
         host.foreground(true);
         draw(&mut host, &probe, 1);
@@ -235,8 +216,6 @@ fn one_purge_reaches_the_renderer_per_move() {
     }
 }
 
-/// The opt-out: the move to the background still masks and draws, but wipes nothing, sends
-/// no purge and blocks no frame.
 #[test]
 fn keep_text_in_background_wipes_and_blocks_nothing() {
     let (mut host, probe, handles) = vault_host(|made| plain(made).keep_text_in_background());
@@ -251,8 +230,6 @@ fn keep_text_in_background_wipes_and_blocks_nothing() {
     assert_eq!(handed(&host), 0, "no purge");
 }
 
-/// On return the text is laid out again from the wiped caches and drawn, every glyph from an
-/// upload after the clear; then the app rests.
 #[test]
 fn return_lays_the_text_out_again_and_draws() {
     let (mut host, probe, _) = vault_host(plain);
@@ -271,10 +248,8 @@ fn return_lays_the_text_out_again_and_draws() {
     assert_eq!(host.next_deadline_ns(), None);
 }
 
-/// Plugin work still reaches the app in the background: a value's handler runs (the timed
-/// sign-out's path) with frames blocked and the surface alive. The wipe it asks for runs, and
-/// its purge is not sent on the return: the renderer holds nothing drawn since the
-/// background's purge.
+/// The value's handler asks for a wipe, as a timed sign-out does. Its purge is not needed on the
+/// return.
 #[test]
 fn a_background_delivery_runs_with_frames_blocked() {
     let (mut host, probe, handles) = vault_host(plain);
@@ -295,8 +270,6 @@ fn a_background_delivery_runs_with_frames_blocked() {
     assert_eq!(handed(&host), 1, "the background's only");
 }
 
-/// A lock made in app code: the purge follows the lock screen's frame, presents it again into
-/// the other swapchain images and keeps its scene; its uploads went with the frame.
 #[test]
 fn a_lock_purges_after_its_frame_and_keeps_it() {
     let (mut host, probe, handles) = vault_host(plain);
@@ -315,7 +288,6 @@ fn a_lock_purges_after_its_frame_and_keeps_it() {
     );
 }
 
-/// The accessibility build after the lock screen's frame panics: that frame's purge goes all the same, once.
 #[test]
 fn a_panic_after_the_lock_s_frame_keeps_no_purge_back() {
     let (mut host, probe, handles) = vault_host(plain);
@@ -337,8 +309,7 @@ fn a_panic_after_the_lock_s_frame_keeps_no_purge_back() {
     );
 }
 
-/// The lock screen's own frame is lost, and the one after it: an empty page takes the vault's place at once,
-/// in every image of the window, and the lock screen comes with the first frame that can be drawn.
+/// An empty page takes its place in every image of the window.
 #[test]
 fn a_lost_lock_screen_leaves_no_page_of_before() {
     let (mut host, probe, handles) = vault_host(plain);
@@ -369,8 +340,6 @@ fn a_lost_lock_screen_leaves_no_page_of_before() {
     );
 }
 
-/// The purge clears no atlas: the frames after a lock still find every glyph of the lock
-/// screen in what was uploaded since the wipe's clear.
 #[test]
 fn frames_after_a_lock_purge_find_their_glyphs() {
     let (mut host, probe, handles) = vault_host(plain);
@@ -390,8 +359,6 @@ fn frames_after_a_lock_purge_find_their_glyphs() {
     );
 }
 
-/// With no surface the wipe still runs; no renderer gets a purge, and the next surface's
-/// first frame purges nothing.
 #[test]
 fn without_a_surface_the_wipe_sends_no_purge() {
     let (mut host, first, _) = vault_host(plain);
@@ -413,8 +380,7 @@ fn without_a_surface_the_wipe_sends_no_purge() {
     assert_eq!(purges(&first.calls.lock().expect("calls")).len(), 0);
 }
 
-/// [`vault`]'s config with an effect that panics as the app leaves the screen, as an app's
-/// auto-lock may.
+/// As an app's auto-lock might.
 fn panics_on_leave(made: &Made) -> AppConfig {
     let made = Rc::clone(made);
     AppConfig::new(move || {
@@ -436,8 +402,6 @@ fn panics_on_leave(made: &Made) -> AppConfig {
     })
 }
 
-/// A panic of an app's effect on the move to the background skips none of its steps: the masked
-/// frame, the wipe, one purge and the frame block. Then the panic goes on.
 #[test]
 fn a_panic_on_leaving_skips_no_step_of_the_background() {
     let (mut host, probe, _) = vault_host(panics_on_leave);
@@ -459,7 +423,7 @@ fn a_panic_on_leaving_skips_no_step_of_the_background() {
     );
 }
 
-/// The masked frame itself panics (a timer it fires): the wipe, the purge and the block still come.
+/// A timer that the masked frame fires panics.
 #[test]
 fn a_panic_of_the_masked_frame_skips_no_wipe() {
     let (mut host, probe, _) = vault_host(plain);
@@ -477,7 +441,6 @@ fn a_panic_of_the_masked_frame_skips_no_wipe() {
     );
 }
 
-/// An app that keeps its text still gets its masked frame, and its frames go on.
 #[test]
 fn a_panic_on_leaving_with_kept_text_still_masks() {
     let (mut host, probe, _) = vault_host(|made| panics_on_leave(made).keep_text_in_background());
@@ -488,8 +451,6 @@ fn a_panic_on_leaving_with_kept_text_still_masks() {
     assert!(host.core.frames_come());
 }
 
-/// The masked frame drawn once more lays the text out again: a panic after it skips no wipe, and the
-/// frames stay blocked.
 #[test]
 fn a_panic_of_the_second_masked_frame_skips_no_wipe() {
     let (mut host, probe, _) = vault_host(plain);

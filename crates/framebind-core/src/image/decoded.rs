@@ -1,4 +1,4 @@
-//! `DecodedImage`: a decoder's checked output.
+//! A decoder's checked output.
 
 use std::fmt;
 
@@ -6,9 +6,8 @@ use zeroize::Zeroizing;
 
 use super::{ImageError, MAX_DECODED_IMAGE_BYTES, MAX_IMAGE_SIDE_PX};
 
-/// A decoded picture: premultiplied sRGB-encoded RGBA rows, 4 bytes a pixel with no padding,
-/// top row first. The pixels are wiped when it drops. Its `Debug` prints the sides, the
-/// opaque flag and the length, never a pixel.
+/// A decoded picture: premultiplied sRGB-encoded RGBA, 4 bytes a pixel, top row first, without
+/// padding. The pixels are wiped when it drops, and `Debug` does not print them.
 pub struct DecodedImage {
     width_px: u32,
     height_px: u32,
@@ -17,14 +16,12 @@ pub struct DecodedImage {
 }
 
 impl DecodedImage {
-    /// A picture of `width_px` by `height_px` with `pixels`; `opaque` says the decoder found no
-    /// alpha in it. A refused buffer is wiped as it drops.
+    /// Checks and wraps `pixels`. `opaque` says that the decoder found no alpha.
     ///
     /// # Errors
     ///
-    /// [`ImageError::Malformed`] when a side is 0 or the length is not
-    /// `width_px × height_px × 4`; [`ImageError::TooManyPixels`] when a side is past
-    /// [`MAX_IMAGE_SIDE_PX`] or the size is past [`MAX_DECODED_IMAGE_BYTES`].
+    /// [`ImageError::Malformed`] when a side is 0 or the length is not `width_px × height_px × 4`.
+    /// [`ImageError::TooManyPixels`] past [`MAX_IMAGE_SIDE_PX`] or [`MAX_DECODED_IMAGE_BYTES`].
     pub fn new(
         width_px: u32,
         height_px: u32,
@@ -43,17 +40,17 @@ impl DecodedImage {
         })
     }
 
-    /// The width, in px.
+    /// The width in px.
     pub fn width_px(&self) -> u32 {
         self.width_px
     }
 
-    /// The height, in px.
+    /// The height in px.
     pub fn height_px(&self) -> u32 {
         self.height_px
     }
 
-    /// Whether the decoder found no alpha: every pixel is fully opaque.
+    /// Whether every pixel is fully opaque.
     pub fn is_opaque(&self) -> bool {
         self.opaque
     }
@@ -63,14 +60,13 @@ impl DecodedImage {
         &self.pixels
     }
 
-    /// The pixel rows, moved out with no copy; they stay wiped on drop.
+    /// The pixel rows, without a copy. They are still wiped on drop.
     pub fn into_pixels(self) -> Zeroizing<Vec<u8>> {
         self.pixels
     }
 }
 
-/// The byte length of a picture of `width_px` by `height_px`, 4 bytes a pixel: the checks of
-/// [`DecodedImage::new`] on the sides, which `from_rgba`'s pixels meet too.
+/// The byte length of a picture with these sides, checked against the limits.
 pub(crate) fn checked_len(width_px: u32, height_px: u32) -> Result<usize, ImageError> {
     if width_px == 0 || height_px == 0 {
         return Err(ImageError::Malformed);

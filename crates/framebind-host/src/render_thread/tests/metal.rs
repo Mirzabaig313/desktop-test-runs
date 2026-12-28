@@ -1,5 +1,3 @@
-//! The render thread drives `MetalBackend` over a `CAMetalLayer` that is in no window.
-
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::mpsc::{Sender, channel};
@@ -13,8 +11,8 @@ use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2_quartz_core::CAMetalLayer;
 
-/// `CGSize`, for the layer's `drawableSize`: the binding has `drawableSize` only with
-/// `objc2-core-foundation`, a crate no framework crate uses.
+/// `CGSize`. The binding has `drawableSize` only with `objc2-core-foundation`, which is not a
+/// dependency.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct DrawableSize {
@@ -22,7 +20,7 @@ struct DrawableSize {
     height: f64,
 }
 
-// SAFETY: two doubles, as `CGSize` is.
+// SAFETY: two doubles, like `CGSize`.
 unsafe impl Encode for DrawableSize {
     const ENCODING: Encoding = Encoding::Struct("CGSize", &[Encoding::Double, Encoding::Double]);
 }
@@ -32,20 +30,18 @@ unsafe impl RefEncode for DrawableSize {
     const ENCODING_REF: Encoding = Encoding::Pointer(&<Self as Encode>::ENCODING);
 }
 
-/// A new `CAMetalLayer` in no window, with its drawable size set to `size` as a view sets it.
 fn windowless_layer(size: Size) -> Retained<CAMetalLayer> {
     let layer = CAMetalLayer::new();
     let size = DrawableSize {
         width: f64::from(size.w),
         height: f64::from(size.h),
     };
-    // SAFETY: `setDrawableSize:` takes one `CGSize` and returns nothing.
+    // SAFETY: `setDrawableSize:` takes a `CGSize` and returns nothing.
     let () = unsafe { msg_send![&*layer, setDrawableSize: size] };
     layer
 }
 
-/// A `MetalBackend` that tells the test after each draw how many frames it has presented, so the
-/// test waits on a channel and not on the clock.
+/// Sends the number of presented frames after each draw, so that the test need not poll.
 struct Counting {
     inner: MetalBackend,
     drawn: Sender<u64>,
@@ -96,9 +92,8 @@ fn the_render_thread_drives_the_backend() {
     let size = Size { w: 64, h: 64 };
     let layer = windowless_layer(size);
     let layer_ptr = NonNull::from(&*layer).cast::<c_void>();
-    // SAFETY: `layer` is live for the call and outlives the backend, which holds its own
-    // reference; the call is not on the main thread, which only matters for a layer in a view,
-    // and nothing else uses this layer.
+    // SAFETY: `layer` is live, nothing else uses it, and the backend keeps its own reference. Only
+    // a layer in a view needs the main thread.
     let made = unsafe { MetalBackend::new(layer_ptr, size, &RendererConfig::new()) };
     let backend = match made {
         Ok(backend) => backend,

@@ -55,7 +55,6 @@ fn grey_alpha_keeps_its_alpha() {
     assert_eq!(decoded(&png, 3, 1), Ok(want));
 }
 
-/// The colour key of a grey or RGB image is not read, as swash did not read it.
 #[test]
 fn grey_and_rgb_color_keys_are_ignored() {
     let rgb = [1u8, 2, 3];
@@ -93,8 +92,7 @@ fn palettes_take_alpha_from_their_transparency() {
     assert_eq!(decoded(&png, 3, 2), Ok(want));
 }
 
-/// Noto Color Emoji stores some flags as palettes of 4 bits; 1 and 2 bits unpack the same way,
-/// the first pixel in the high bits.
+/// Noto Color Emoji stores some flags as palettes of 4 bits.
 #[test]
 fn small_palette_indices_unpack_high_bits_first() {
     let want: Vec<u8> = [3usize, 0, 1, 2, 2]
@@ -104,7 +102,7 @@ fn small_palette_indices_unpack_high_bits_first() {
             [r, g, b, 255]
         })
         .collect();
-    // Five pixels of 1, 2 and 4 bits; the padding bits of each row are not read.
+    // Five pixels, so each row has padding bits, which are not read.
     for (depth, rows) in [(2u8, [0b1100_0110, 0b1001_1111]), (4, [0x30, 0x12])] {
         let mut rows = rows.to_vec();
         if depth == 4 {
@@ -150,8 +148,8 @@ fn palette_chunks_are_checked() {
             ..spec(1, 1, 3, depth, &[0])
         })
     };
-    // No palette, a transparency longer than the palette, more entries than the bit depth
-    // indexes.
+    // No palette, a transparency longer than the palette, more entries than the bit depth can
+    // index.
     assert_eq!(decoded(&indexed(&[], &[], 8), 1, 1), Err(PngError::Palette));
     let trns = [0u8; 5];
     assert_eq!(
@@ -162,7 +160,6 @@ fn palette_chunks_are_checked() {
         decoded(&indexed(&PALETTE, &[], 1), 1, 1),
         Err(PngError::Palette)
     );
-    // 256 entries is the most a palette holds.
     let full = [[1, 2, 3]; 256];
     assert_eq!(
         decoded(&indexed(&full, &[], 8), 1, 1),
@@ -177,8 +174,6 @@ fn palette_chunks_are_checked() {
     assert_eq!(decoded(&png_of(&chunks), 1, 1), Err(PngError::Palette));
 }
 
-/// 16-bit samples, grey under 8 bits and interlacing: no target font uses them (Apple Color
-/// Emoji and Noto Color Emoji were read), so they are refused.
 #[test]
 fn unused_formats_are_refused() {
     let png = encode::png(&spec(1, 1, 6, 16, &[0; 8]));
@@ -247,8 +242,6 @@ fn an_unknown_filter_type_is_refused() {
     assert_eq!(decoded(&png, 1, 2), Err(PngError::Filter));
 }
 
-/// The strike's header gives the size the image must have: an `IHDR` that says another is
-/// refused, before any image buffer.
 #[test]
 fn a_header_lying_about_its_size_is_refused() {
     let png = encode::png(&spec(2, 3, 0, 8, &[0; 6]));
@@ -262,7 +255,7 @@ fn a_header_lying_about_its_size_is_refused() {
     }
 }
 
-/// A PNG of `len` bytes exactly: a 1 x 1 grey image padded with a private ancillary chunk.
+/// A PNG of exactly `len` bytes: a 1 x 1 grey image padded with a private ancillary chunk.
 fn png_of_len(len: usize) -> Vec<u8> {
     let small = encode::png(&spec(1, 1, 0, 8, &[0]));
     let mut chunks = chunks_of(&small);
@@ -294,9 +287,8 @@ fn the_side_bound_holds() {
     }
 }
 
-/// The decoder's two buffers (the inflated rows with their filter bytes, and the RGBA) together:
-/// RGB at 322 x 465 needs one byte under the bound, RGBA at 504 x 260 four bytes over it (no
-/// image within both side bounds needs exactly the bound or one byte more).
+/// RGB at 322 x 465 needs one byte under the bound, RGBA at 504 x 260 four bytes over it. No image
+/// within the side bounds comes closer.
 #[test]
 fn the_decode_byte_bound_holds() {
     let need = |w: usize, h: usize, channels: usize| h * (1 + w * channels) + w * h * 4;
@@ -310,16 +302,12 @@ fn the_decode_byte_bound_holds() {
     assert_eq!(decoded(&png, 504, 260), Err(PngError::TooMuchMemory));
 }
 
-/// The decoder's buffers are wiped whether the decode works or fails: an RGBA image's rows
-/// become its RGBA (the tail they drop wiped), and wiped when that is dropped; a palette image's
-/// rows and the RGBA written so far when it fails.
 #[test]
 fn the_decoders_buffers_are_wiped() {
     use crate::atlas::wiped_by;
     let rgba = pattern_rgba(4, 3);
     let png = encode::png(&spec(4, 3, 6, 8, &rgba));
-    // RGBA rows lose their filter bytes in place, and become the RGBA: the 3 bytes left at the
-    // end are wiped.
+    // RGBA rows lose their filter bytes in place, so the 3 bytes left at the end are wiped.
     let mut out = None;
     let wiped = wiped_by(|| out = Some(decode(&png, 4, 3).expect("decodes")));
     assert_eq!(wiped, 3, "the rows' tail");

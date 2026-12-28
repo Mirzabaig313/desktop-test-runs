@@ -1,6 +1,4 @@
-//! The size and DPI messages (`WM_SIZE`, `WM_DPICHANGED`), and those that end the input
-//! (`WM_KILLFOCUS`, `WM_ACTIVATE`, `WM_CANCELMODE`) or are about the session's end
-//! (`WM_QUERYENDSESSION`, `WM_ENDSESSION`).
+//! Messages about the window's size, its DPI, the end of the input and the end of the session.
 
 use std::ops::RangeInclusive;
 
@@ -16,30 +14,30 @@ pub(crate) const WM_CANCELMODE: u32 = 0x001F;
 pub(crate) const WM_QUERYENDSESSION: u32 = 0x0011;
 pub(crate) const WM_ENDSESSION: u32 = 0x0016;
 
-/// `WM_ACTIVATE`'s `wparam` low word for a window that is deactivated.
-const WA_INACTIVE: u16 = 0;
+/// In the low word of `WM_ACTIVATE`'s `wparam`.
+pub(crate) const WA_INACTIVE: u16 = 0;
 
-/// `WM_SIZE`'s `wparam`. `SIZE_MAXSHOW` (3) and `SIZE_MAXHIDE` (4) are about another window.
+/// `WM_SIZE`'s `wparam`. The other two values, `SIZE_MAXSHOW` and `SIZE_MAXHIDE`, are about another
+/// window.
 const SIZE_RESTORED: usize = 0;
 const SIZE_MINIMIZED: usize = 1;
 const SIZE_MAXIMIZED: usize = 2;
 
-/// The DPI of a scale of 1.
+/// The DPI at a scale of 1.
 const USER_DEFAULT_SCREEN_DPI: f32 = 96.0;
 
-/// What a size message says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SizeChange {
-    /// The window is minimised; its size is kept.
     Minimized,
-    /// The client area's size in physical pixels, each side 0 to 65,535. It passes
-    /// `viewport_from_window` before it reaches the app, which refuses a side of 0 and one past
-    /// the surface's bound.
-    Sized { width_px: i32, height_px: i32 },
+    /// The client area in physical pixels, each side 0 to 65,535. `viewport_from_window` checks it
+    /// before the app gets it.
+    Sized {
+        width_px: i32,
+        height_px: i32,
+    },
 }
 
-/// Decodes one size message; `None` for any other, and for a kind that is not about this
-/// window.
+/// `None` for another message and for a size message about another window.
 pub(crate) fn size(msg: u32, wparam: usize, lparam: isize) -> Option<SizeChange> {
     if msg != WM_SIZE {
         return None;
@@ -57,31 +55,28 @@ pub(crate) fn size(msg: u32, wparam: usize, lparam: isize) -> Option<SizeChange>
     }
 }
 
-/// A window's place on the screen, its frame included, in physical pixels.
+/// The window with its frame, on the screen, in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WindowRect {
     pub(crate) left_px: i32,
     pub(crate) top_px: i32,
-    /// 1 to `MAX_SURFACE_SIDE_PX`, as `height_px`.
+    /// 1 to `MAX_SURFACE_SIDE_PX`, as is `height_px`.
     pub(crate) width_px: i32,
     pub(crate) height_px: i32,
 }
 
-/// What a DPI message says.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DpiChange {
-    /// The new scale, physical pixels per dp.
+    /// Physical pixels per dp.
     pub(crate) scale: f32,
-    /// Where Windows suggests the window goes, or `None` when the suggestion is out of range:
-    /// the window then stays where it is and still takes the scale.
+    /// Where Windows suggests the window goes. `None` when that is out of range: the window then
+    /// takes only the scale.
     pub(crate) window: Option<WindowRect>,
 }
 
-/// Decodes one DPI message; `None` for any other, for a DPI out of range, and for two DPIs that
-/// differ, which Windows does not send.
-///
-/// The message's `lparam` is the address of a `RECT`, so the shell reads it and passes its
-/// `suggested` left, top, right and bottom: this crate's decoders follow no pointer.
+/// `suggested` is the left, top, right and bottom of the `RECT` that `lparam` points to. The shell
+/// reads it, since the decoders follow no pointer. `None` for a DPI out of range, and when the two
+/// DPIs differ, which Windows does not send.
 pub(crate) fn dpi_change(msg: u32, wparam: usize, suggested: [i32; 4]) -> Option<DpiChange> {
     let (dpi_x, dpi_y) = (low_word(wparam), high_word(wparam));
     if msg != WM_DPICHANGED || dpi_x != dpi_y {
@@ -93,8 +88,7 @@ pub(crate) fn dpi_change(msg: u32, wparam: usize, suggested: [i32; 4]) -> Option
     })
 }
 
-/// The scale of a DPI (`GetDpiForWindow`'s, or a DPI message's), or `None` outside the range of
-/// a display's scale.
+/// `None` outside the range of a display's scale.
 pub(crate) fn scale_of_dpi(dpi: u32) -> Option<f32> {
     const SCALES: RangeInclusive<f32> = MIN_DISPLAY_SCALE..=MAX_DISPLAY_SCALE;
     let scale = dpi as f32 / USER_DEFAULT_SCREEN_DPI;
@@ -115,20 +109,18 @@ fn window_rect([left, top, right, bottom]: [i32; 4]) -> Option<WindowRect> {
     })
 }
 
-/// What the user's session does: a log-off, a shutdown or a restart, and the Restart Manager that
-/// closes the apps whose files it replaces.
+/// What happens to the user's session at a log-off or shutdown, or when the Restart Manager closes
+/// the app to replace its files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionEnd {
     /// Windows asks whether it may end. Any app can still refuse.
     Asked,
-    /// It ends: Windows can end the process as soon as every app has answered the message.
+    /// It ends. Windows can end the process once every app has answered.
     Ends,
-    /// It goes on: an app refused.
+    /// An app refused, so it goes on.
     GoesOn,
 }
 
-/// What `WM_QUERYENDSESSION` and `WM_ENDSESSION` say. Whether the session ends is the `wparam` of
-/// the second one, any value but 0; the reason, in the `lparam`, changes nothing here.
 pub(crate) fn session_end(msg: u32, wparam: usize) -> Option<SessionEnd> {
     match (msg, wparam) {
         (WM_QUERYENDSESSION, _) => Some(SessionEnd::Asked),
@@ -138,11 +130,9 @@ pub(crate) fn session_end(msg: u32, wparam: usize) -> Option<SessionEnd> {
     }
 }
 
-/// Whether a message ends what is open of the input, with no lift and no release to come: the
-/// window lost the keyboard focus (`WM_KILLFOCUS`) or was deactivated (`WM_ACTIVATE` with
-/// `WA_INACTIVE`), or a modal loop of Windows' own begins (`WM_CANCELMODE`: the window menu, a
-/// move or a resize of the window). Minimising and the session lock end it through the move to
-/// the background.
+/// Whether the message ends every press, with no release to follow: the window lost the focus or
+/// was deactivated, or a modal loop of Windows begins (`WM_CANCELMODE`). Minimising and the session
+/// lock end them through the move to the background.
 pub(crate) fn input_lost(msg: u32, wparam: usize) -> bool {
     match msg {
         WM_KILLFOCUS | WM_CANCELMODE => true,

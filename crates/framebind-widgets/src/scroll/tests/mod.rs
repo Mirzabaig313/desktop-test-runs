@@ -1,6 +1,3 @@
-//! The scroll view driven through an `App`: drags, flings, edges and jumps, with time only
-//! from the pointer events and frames.
-
 use framebind_core::testing;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -29,7 +26,7 @@ fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// A row `ROW` long along the scroll axis, with a label; a tap logs `tap {i}`.
+/// `ROW` long along the axis. A tap logs `tap {i}`.
 fn list_row(i: usize, log: &Log, horizontal: bool) -> impl View + 'static {
     let log = log.clone();
     move |cx: &mut BuildCx| {
@@ -40,7 +37,6 @@ fn list_row(i: usize, log: &Log, horizontal: bool) -> impl View + 'static {
             } else {
                 Dimension::Auto
             },
-            // Across the axis it stretches.
             height: if horizontal {
                 Dimension::Auto
             } else {
@@ -69,16 +65,16 @@ struct Fixture {
     app: App,
     log: Log,
     offset: Signal<f32>,
-    /// Where the viewport starts on screen (dp): 100 with a header above it.
+    /// Where the viewport starts on the screen, in dp: 100 with a header.
     top: f32,
-    /// The time of the last event or frame sent, in ms.
+    /// The time of the last event or frame, in ms.
     now: i64,
 }
 
 #[derive(Clone, Copy)]
 struct Setup {
     rows: usize,
-    /// A tappable 100 dp header above the scroll view (logged as `tap header`).
+    /// A tappable 100 dp header above the scroll view.
     header: bool,
     horizontal: bool,
 }
@@ -93,8 +89,7 @@ impl Default for Setup {
     }
 }
 
-/// A 400 × 800 dp screen: an optional header, then a scroll view filling the rest, over
-/// `rows` rows of 100 dp. The first frame, at 0, is drawn.
+/// Rows of 100 dp in a 400 x 800 dp screen, with the first frame drawn.
 fn fixture(setup: Setup) -> Fixture {
     let log: Log = Rc::default();
     let slot: Rc<RefCell<Option<Signal<f32>>>> = Rc::default();
@@ -112,7 +107,6 @@ fn fixture(setup: Setup) -> Fixture {
                 });
             }
             if setup.header {
-                // Above the scroll view, or left of a horizontal one.
                 let h = cx.element();
                 cx.bind_layout(h, move || LayoutStyle {
                     width: if setup.horizontal {
@@ -176,7 +170,7 @@ impl Fixture {
         self.at(PointerPhase::Up, 200.0, y, ms);
     }
 
-    /// Draws the frame at `ms`; whether another one is wanted.
+    /// Returns whether another frame is wanted.
     fn frame(&mut self, ms: i64) -> bool {
         self.now = ms;
         self.app.frame(ms * MS).is_some_and(|f| f.wants_next)
@@ -192,8 +186,7 @@ impl Fixture {
         self.app.update(|| s.set(v));
     }
 
-    /// Frames every 16 ms from `ms` while they are wanted (at most 500), with the offset after
-    /// each. Returns the offsets and the time of the last frame.
+    /// Draws frames while they are wanted. Returns the offsets and the time of the last frame.
     fn run(&mut self, mut ms: i64) -> (Vec<f32>, i64) {
         let mut offsets = Vec::new();
         for _ in 0..500 {
@@ -210,8 +203,8 @@ impl Fixture {
         );
     }
 
-    /// A flick upwards (content moves up, the offset grows) from `y`: five moves of `step` dp
-    /// 10 ms apart, released at the last one (`step` × 100 dp/s). Ends at `ms + 50`.
+    /// Five upward moves of `step` dp from `y`, 10 ms apart, so the release is at `step` × 100
+    /// dp/s.
     fn flick(&mut self, y: f32, step: f32, ms: i64) {
         self.down(y, ms);
         for i in 1..=5 {
@@ -220,7 +213,7 @@ impl Fixture {
         self.up(y - step * 5.0, ms + 50);
     }
 
-    /// The screen y (dp) of each painted row's top, repainted now, in order.
+    /// The screen top of each painted row, in dp.
     fn row_tops(&mut self) -> Vec<f32> {
         self.app.repaint_all();
         let frame = self.app.frame(self.now * MS).expect("invalidated");
@@ -246,23 +239,20 @@ fn close(a: f32, b: f32, tolerance: f32) -> bool {
 fn drag_scrolls_by_finger_distance() {
     let mut f = fixture(Setup::default());
     f.down(600.0, 0);
-    // Past the 8 dp slop: the pan claims here, and the slop does not make the content jump.
+    // The slop must not make the content jump.
     f.mv(590.0, 10);
     assert_eq!(f.offset(), 0.0, "the claim itself does not scroll");
     f.mv(500.0, 20);
     assert_eq!(f.offset(), 90.0, "the finger moved 90 dp since the claim");
-    // The content follows: row 1 (laid out at 100) is drawn at 10.
+    // Row 1 is drawn at 10.
     f.app.frame(20 * MS);
-    // The finger rests (a move to where it already was): it wants no frame. Only a move since
-    // the last frame asks for one (framebind-core T7); a resting finger used to keep frames coming.
+    // A move to the same place asks for no frame.
     f.mv(500.0, 30);
     assert!(!f.frame(30));
     f.mv(450.0, 40);
     assert_eq!(f.offset(), 140.0);
-    // Back down past where it started: the offset follows the finger both ways.
     f.mv(560.0, 50);
     assert_eq!(f.offset(), 30.0);
-    // A release after holding still flings nothing.
     f.up(560.0, 200);
     let (offsets, _) = f.run(200);
     assert!(offsets.iter().all(|&o| o == 30.0), "{offsets:?}");
@@ -280,7 +270,6 @@ fn horizontal_drag_scrolls_along_x() {
     f.at(PointerPhase::Move, 290.0, 400.0, 10);
     f.at(PointerPhase::Move, 200.0, 400.0, 20);
     assert_eq!(f.offset(), 90.0);
-    // A vertical drag does not move it.
     f.at(PointerPhase::Up, 200.0, 400.0, 200);
     f.down(400.0, 300);
     f.mv(300.0, 310);
@@ -294,7 +283,7 @@ fn fling_decays_and_stops() {
         rows: 200,
         ..Setup::default()
     });
-    // 20 dp per 10 ms: 2000 dp/s. The drag itself moves 80 (the first move is the claim).
+    // 2,000 dp/s. The drag itself moves 80 dp, as the first move is the claim.
     f.flick(600.0, 20.0, 0);
     let released = f.offset();
     assert_eq!(released, 80.0);
@@ -309,23 +298,21 @@ fn fling_decays_and_stops() {
         steps[0] > 0.0,
         "it keeps going after the release: {steps:?}"
     );
-    // Decelerating: no step is longer than the one before (up to the table's float noise).
+    // Up to the rounding of the table.
     assert!(steps.windows(2).all(|w| w[1] <= w[0] + 1e-3), "{steps:?}");
-    // As far and as long as Android's spline says (checked against the formula below).
     let (distance, duration) = android_fling_dp(2_000.0, 2.75);
     let travelled = offsets.last().copied().expect("frames") - released;
     assert!(
         close(travelled, distance, 0.05),
         "travelled {travelled} of {distance}"
     );
-    // The last frame is the first one at or after the duration (frames every 16 ms).
     let last = (end - 50) as f32;
     assert!(
         last >= duration && last < duration + 16.0,
         "ended {last} ms of {duration}"
     );
     assert!(f.app.frame((end + 16) * MS).is_none());
-    // The fastest flick is capped at 8000 dp/s.
+    // The fastest flick is held to 8,000 dp/s.
     f.flick(700.0, 100.0, 4_000);
     let after_drag = f.offset();
     let (offsets, _) = f.run(4_050);
@@ -340,25 +327,21 @@ fn fling_decays_and_stops() {
 #[test]
 fn overscroll_resists_and_springs_back() {
     let mut f = fixture(Setup::default());
-    // Pulling down at the top: the content follows with resistance.
     f.down(100.0, 0);
     f.mv(110.0, 10);
     f.mv(510.0, 20);
     let pulled = f.offset();
     assert!(pulled < 0.0, "overscrolled: {pulled}");
     assert!(-pulled < 400.0 * 0.6, "resisted: {pulled}");
-    // However far it is pulled, at most 25% of the 800 dp viewport.
     f.mv(5_000.0, 30);
     let far = f.offset();
     assert!(far < pulled && far > -200.0, "capped: {far}");
-    // Pushed back, it follows exactly (no drift).
     f.mv(510.0, 40);
     assert!(
         close(f.offset(), pulled, 1e-3),
         "{} vs {pulled}",
         f.offset()
     );
-    // Released held still: it springs back to 0 without passing it, and stops there.
     f.up(510.0, 200);
     let (offsets, _) = f.run(200);
     assert!(offsets.windows(2).all(|w| w[1] >= w[0]), "{offsets:?}");
@@ -368,8 +351,7 @@ fn overscroll_resists_and_springs_back() {
     );
     assert_eq!(offsets.last().copied(), Some(0.0));
 
-    // A fling that reaches the bottom edge (max 2000 - 800 = 1200) bounces past it and
-    // comes back: released at 1120 with 3000 dp/s, it would travel 200.
+    // Released at 1,120 with 3,000 dp/s, the fling would travel 200 dp past the end at 1,200.
     f.set_offset(1_000.0);
     f.flick(700.0, 30.0, 1_000);
     assert_eq!(f.offset(), 1_120.0);
@@ -382,7 +364,7 @@ fn overscroll_resists_and_springs_back() {
     );
     assert_eq!(offsets.last().copied(), Some(1_200.0), "and springs back");
 
-    // The hardest case: dragged past the edge and released at full speed outwards.
+    // Dragged past the edge and released outwards at full speed.
     f.set_offset(1_000.0);
     f.flick(700.0, 100.0, 3_000);
     let (offsets, _) = f.run(3_050);
@@ -399,7 +381,7 @@ fn touch_stops_fling_without_tap() {
     f.frame(82);
     let at_touch = f.offset();
     assert!(at_touch > 120.0, "flinging: {at_touch}");
-    // A touch without movement: it stops the fling at once, and it does not tap.
+    // A touch without movement stops the fling and does not tap.
     f.down(300.0, 90);
     let stopped = f.offset();
     let (offsets, _) = f.run(90);
@@ -408,7 +390,6 @@ fn touch_stops_fling_without_tap() {
     assert!(f.take().is_empty(), "the stopping touch never taps");
     let (offsets, _) = f.run(150);
     assert!(offsets.iter().all(|&o| o == stopped), "{offsets:?}");
-    // At rest, the next tap taps the row under it.
     f.down(300.0, 1_000);
     f.up(300.0, 1_020);
     let row = ((300.0 + stopped) / ROW) as usize;
@@ -418,7 +399,6 @@ fn touch_stops_fling_without_tap() {
 #[test]
 fn offset_clamped_on_content_shrink() {
     let mut f = fixture(Setup::default());
-    // A jump from outside: clamped to the end (2000 - 800).
     f.set_offset(5_000.0);
     f.frame(16);
     assert_eq!(f.offset(), 1_200.0);
@@ -429,7 +409,6 @@ fn offset_clamped_on_content_shrink() {
         Some(700.0),
         "the last row ends at the bottom"
     );
-    // NaN is refused: the offset stays.
     f.set_offset(f32::NAN);
     f.frame(32);
     assert_eq!(f.offset(), 1_200.0);
@@ -440,8 +419,6 @@ fn offset_clamped_on_content_shrink() {
     content_that_shrinks_under_the_offset_clamps_it();
 }
 
-/// [`offset_clamped_on_content_shrink`]: content that shrinks under the offset clamps it to
-/// the new end.
 fn content_that_shrinks_under_the_offset_clamps_it() {
     let height = Rc::new(RefCell::new(None::<Signal<f32>>));
     let h = height.clone();
@@ -501,8 +478,7 @@ fn clipped_content_not_hit_outside_viewport() {
     assert_eq!(f.top, 100.0);
     f.set_offset(150.0);
     f.frame(16);
-    // Row 1 is drawn at 100 + 100 - 150 = 50..150: its top half lies over the header,
-    // outside the viewport, and is clipped away.
+    // The top half of row 1 lies over the header and is clipped away.
     f.down(75.0, 100);
     f.up(75.0, 120);
     assert_eq!(f.take(), ["tap header"]);
@@ -539,8 +515,7 @@ fn scrolling_does_not_relayout() {
 #[test]
 fn idle_after_settle_wants_no_frames() {
     let mut f = fixture(Setup::default());
-    // Fling into the top edge: released at 180 going 3000 dp/s up the page (it would travel
-    // 200), so it bounces, settles, and then asks for nothing.
+    // Released at 180 dp towards the start, where the fling would travel 200.
     f.set_offset(300.0);
     f.frame(16);
     f.down(100.0, 100);
@@ -564,7 +539,6 @@ fn jump_during_a_drag_ends_it() {
     f.mv(580.0, 10);
     f.mv(560.0, 20);
     f.set_offset(500.0);
-    // The finger goes on moving fast and lifts: no drag, no fling from the jump.
     f.mv(540.0, 30);
     f.mv(520.0, 40);
     f.up(520.0, 40);
@@ -593,10 +567,8 @@ fn bad_start_offset_is_written_back() {
     }
 }
 
-// ---- the Android spline, computed independently ----
-
-/// `SplineOverScroller`'s fling distance and duration for `v` dp/s, computed in px at
-/// `density` as Android does, then given back in dp and ms.
+/// `SplineOverScroller`'s distance and duration, computed in px at `density` as Android does and
+/// converted to dp and ms.
 fn android_fling_dp(v: f32, density: f64) -> (f32, f32) {
     let rate = (0.78_f64).ln() / (0.9_f64).ln();
     let ppi = 160.0 * density;
@@ -637,13 +609,13 @@ fn android_spline_position() -> Vec<f32> {
     position
 }
 
-/// The Pixel 8's density: physical pixels per dp.
+/// Physical pixels per dp, as on a Pixel 8.
 pub(super) const DENSITY: f32 = 2.625;
-/// A 60 Hz frame, in ms.
+/// 60 Hz.
 pub(super) const FRAME_MS: f32 = 16.0;
 
-/// Frames of [`FRAME_MS`], the first with `first` as the host's report, until the content rests:
-/// the offset after each.
+/// The offset after each frame until the content rests. The first frame gets `first` as the host's
+/// report.
 pub(super) fn frames_until_rest(s: &mut Scroll, first: Option<FlingSample>) -> Vec<f32> {
     let mut offsets = Vec::new();
     let mut report = first;
@@ -657,7 +629,7 @@ pub(super) fn frames_until_rest(s: &mut Scroll, first: Option<FlingSample>) -> V
     panic!("the content never came to rest");
 }
 
-/// A scroll with a 800 dp viewport over `content` dp, at `offset`.
+/// An 800 dp viewport over `content` dp.
 fn scroll_at(offset: f32, content: f32) -> Scroll {
     let mut s = Scroll::new(offset);
     s.set_sizes(800.0, content);
@@ -677,7 +649,6 @@ fn fling_extent_matches_android_at_density_2_75() {
             close(duration, want_duration, 1e-2),
             "{v}: {duration} vs {want_duration}"
         );
-        // And the same in the other direction.
         assert_eq!(fling_extent(-v), (distance, duration));
     }
 }
@@ -689,7 +660,7 @@ fn fling_position_follows_the_spline() {
     let mut s = scroll_at(100.0, 100_000.0);
     assert!(s.fling(4_000.0));
     assert!(s.step(0.0));
-    // Android's first sample is not quite 0 (the bisection stops within 1e-5 of t = 0).
+    // The bisection stops within 1e-5 of t = 0.
     let start = 100.0 + distance * table[0];
     assert!(
         close(s.offset, start, 1e-3) && s.offset - 100.0 < 0.1,
@@ -706,7 +677,6 @@ fn fling_position_follows_the_spline() {
         s.offset
     );
     assert_eq!(s.motion, Motion::Idle);
-    // The interpolation itself, sample by sample.
     for (i, &p) in table.iter().enumerate() {
         assert!(close(spline(i as f32 / 100.0).0, p, 1e-6), "sample {i}");
     }
@@ -716,12 +686,11 @@ fn fling_position_follows_the_spline() {
 #[test]
 fn edge_crossing_hands_over_the_velocity() {
     let table = android_spline_position();
-    // 900 of 1000 (1800 dp of content in 800): the edge is 100 dp away.
+    // The edge is 100 dp away.
     let mut s = scroll_at(900.0, 1_800.0);
     let (distance, duration) = fling_extent(4_000.0);
     assert!(s.fling(4_000.0));
-    // Independently: the share of the distance at the edge, the time the table reaches it,
-    // and the slope of that segment.
+    // The time at which the table reaches the edge, and the slope of that segment.
     let share = 100.0 / distance;
     let k = (0..100)
         .find(|&k| table[k + 1] > share)
@@ -729,7 +698,7 @@ fn edge_crossing_hands_over_the_velocity() {
     let width = table[k + 1] - table[k];
     let t_cross = (k as f32 + (share - table[k]) / width) / 100.0 * duration;
     let v_cross = width * 100.0 * distance / duration * 1_000.0;
-    // A step that ends 5 ms after the crossing.
+    // Ends 5 ms after the crossing.
     assert!(s.step(t_cross + 5.0));
     let Motion::Settling { edge, side, v } = s.motion else {
         panic!("bouncing: {:?}", s.motion);
@@ -763,7 +732,7 @@ fn nan_pan_update_is_ignored() {
 #[test]
 fn drag_while_bouncing_grabs_where_it_is() {
     let mut f = fixture(Setup::default());
-    // Pull 400 dp down at the top and let go: it springs back from about -105.
+    // Pulled 400 dp down and released, it springs back from about -105.
     f.down(100.0, 0);
     f.mv(110.0, 10);
     f.mv(510.0, 20);
@@ -772,7 +741,7 @@ fn drag_while_bouncing_grabs_where_it_is() {
     f.frame(232);
     let caught = f.offset();
     assert!(caught < -20.0, "still bouncing: {caught}");
-    // Grabbed: the claim does not move it, and it follows the finger 1:1 back to the edge.
+    // The claim moves nothing, and the content follows the finger 1:1 back to the edge.
     f.down(400.0, 240);
     let at_down = f.offset();
     assert_eq!(at_down, caught, "the touch itself does not move it");
@@ -788,7 +757,6 @@ fn drag_while_bouncing_grabs_where_it_is() {
     );
     f.mv(370.0, 270);
     assert!(close(f.offset(), grabbed + 20.0, 1e-3));
-    // Further out than where it was caught, it is resisted again.
     f.mv(470.0, 280);
     let out = f.offset();
     assert!(
@@ -796,7 +764,6 @@ fn drag_while_bouncing_grabs_where_it_is() {
         "resisted past the catch: {out}"
     );
     assert!(out > -200.0);
-    // Back over the edge, it scrolls normally; released still, it stays.
     f.mv(200.0, 290);
     let inside = f.offset();
     assert!(inside > 0.0);
@@ -805,8 +772,6 @@ fn drag_while_bouncing_grabs_where_it_is() {
     assert!(offsets.iter().all(|&o| o == inside), "{offsets:?}");
 }
 
-/// A still touch during a bounce holds the content where it shows and taps nothing; the lift
-/// lets go, and the bounce finishes.
 #[test]
 fn down_during_bounce_holds_then_bounce_finishes() {
     let mut f = fixture(Setup::default());
@@ -817,7 +782,6 @@ fn down_during_bounce_holds_then_bounce_finishes() {
     f.frame(216);
     let caught = f.offset();
     assert!(caught < 0.0);
-    // A still touch on row 2 while it bounces.
     f.down(250.0, 220);
     let (held, end) = f.run(220);
     assert!(held.iter().all(|&o| o == caught), "held: {held:?}");
@@ -834,7 +798,6 @@ fn down_during_bounce_holds_then_bounce_finishes() {
         "nothing stays past the edge"
     );
     assert_eq!(f.offset(), 0.0);
-    // At rest, a tap taps.
     f.down(250.0, end + 100);
     f.up(250.0, end + 120);
     assert_eq!(f.take(), ["tap 2"]);
@@ -870,10 +833,9 @@ fn equal_offset_jump_stops_fling() {
     assert!(offsets.iter().all(|&o| o == here), "{offsets:?}");
 }
 
-/// The block's height and the offset.
 type Signals = (Signal<f32>, Signal<f32>);
 
-/// A scroll view over one block whose height is a signal, with its offset signal.
+/// One block whose height is a signal, and the offset.
 fn block_app(height: f32) -> (App, Signal<f32>, Signal<f32>) {
     let slot: Rc<RefCell<Option<Signals>>> = Rc::default();
     let s = slot.clone();
@@ -931,7 +893,7 @@ fn run_app(app: &mut App, offset: Signal<f32>, mut ms: i64) -> Vec<f32> {
 
 #[test]
 fn content_shrinking_mid_fling_and_mid_bounce() {
-    // Mid-fling, under the offset: clamped to the new end, and it stops.
+    // Shrunk below the offset.
     let (mut app, tall, offset) = block_app(10_000.0);
     flick_app(&mut app, 600.0, 30.0, 0);
     app.frame(66 * MS);
@@ -942,7 +904,7 @@ fn content_shrinking_mid_fling_and_mid_bounce() {
     let offsets = run_app(&mut app, offset, 82);
     assert!(offsets.iter().all(|&o| o == 100.0), "{offsets:?}");
 
-    // Mid-fling, above the offset: the fling goes on and bounces off the new end.
+    // Shrunk, but still longer than the offset.
     let (mut app, tall, offset) = block_app(10_000.0);
     flick_app(&mut app, 600.0, 30.0, 0);
     app.frame(66 * MS);
@@ -954,7 +916,6 @@ fn content_shrinking_mid_fling_and_mid_bounce() {
     );
     assert_eq!(offsets.last().copied(), Some(600.0));
 
-    // Mid-bounce at the end: it settles at the new end.
     let (mut app, tall, offset) = block_app(2_000.0);
     app.update(|| offset.set(1_150.0));
     app.frame(16 * MS);
@@ -975,7 +936,6 @@ fn horizontal_fling_clip_and_hits() {
         header: true,
         horizontal: true,
     });
-    // Flick left: 30 dp per 10 ms.
     f.at(PointerPhase::Down, 350.0, 400.0, 0);
     for i in 1..=5 {
         f.at(PointerPhase::Move, 350.0 - 30.0 * i as f32, 400.0, 10 * i);
@@ -988,8 +948,7 @@ fn horizontal_fling_clip_and_hits() {
     let travelled = offsets.last().copied().expect("frames") - released;
     assert!(close(travelled, distance, 0.1), "{travelled} vs {distance}");
     assert!(f.take().is_empty());
-    // At offset 150 row 1 is drawn at x = 100 + 100 - 150 = 50..150: left of 100 it lies
-    // over the header and is clipped away.
+    // Row 1 is drawn at x 50 to 150, partly over the header.
     f.set_offset(150.0);
     f.frame(5_000);
     f.at(PointerPhase::Down, 75.0, 400.0, 5_100);
@@ -1000,7 +959,6 @@ fn horizontal_fling_clip_and_hits() {
     assert_eq!(f.take(), ["tap 1"]);
 }
 
-/// A tile 100 × 80 dp.
 fn tile() -> impl View + 'static {
     |cx: &mut BuildCx| {
         let t = cx.element();
@@ -1014,7 +972,6 @@ fn tile() -> impl View + 'static {
     }
 }
 
-/// The strip and its offset, out of the root closure.
 type StripSlot = Rc<RefCell<Option<(ElementId, Signal<f32>)>>>;
 
 #[test]
@@ -1030,7 +987,7 @@ fn fit_strip_in_vertical_scroll_takes_content_height() {
                 .fit()
                 .offset(strip_offset)
                 .build(cx);
-            // The vertical scroll's content has no definite height: the strip sizes itself.
+            // The content of a vertical scroll has no definite height.
             let page = scroll_view((Built(strip),)).build(cx);
             cx.set_children(root, &[page]);
             *out.borrow_mut() = Some((strip, strip_offset));
@@ -1040,12 +997,11 @@ fn fit_strip_in_vertical_scroll_takes_content_height() {
     app.set_viewport(400, 800, 1.0);
     app.frame(0).expect("frame");
     let (strip, s) = ids.borrow_mut().take().expect("built");
-    // Its own height is its content's (the tiles'), its width the page's.
     assert_eq!(
         app.layout_of(strip).map(|f| (f.w, f.h)),
         Some((400.0, 80.0))
     );
-    // Its content is the ten tiles' full width: the range ends at 1000 − 400.
+    // Ten tiles of 100 dp in a width of 400.
     app.update(|| s.set(1e9));
     app.frame(16 * MS).expect("frame");
     assert_eq!(app.update(|| s.get_untracked()), 600.0);
@@ -1077,7 +1033,7 @@ fn extent_sets_length_along_parent() {
     );
 }
 
-/// An element already built, as a view.
+/// An element that is built already.
 struct Built(ElementId);
 
 impl View for Built {
@@ -1088,19 +1044,17 @@ impl View for Built {
 
 #[test]
 fn page_edges() {
-    // Before a layout there is nothing to page.
     let mut s = Scroll::new(0.0);
     assert!(!s.page(ScrollStep::Forward));
     assert_eq!(s.offset, 0.0);
 
-    // A short viewport keeps at most half of itself: 60 dp pages 30, not 12.
+    // 60 dp pages 30 and not 12.
     let mut s = Scroll::new(0.0);
     s.set_sizes(60.0, 1_000.0);
     assert!(s.page(ScrollStep::Forward));
     assert_eq!(s.offset, 30.0);
 
-    // Caught past the end in a bounce, a page back starts from the end and stops the bounce;
-    // a page forward does nothing.
+    // Caught past the end in a bounce.
     let mut s = scroll_at(0.0, 2_000.0);
     s.offset = 1_250.0;
     s.motion = Motion::Settling {
@@ -1117,31 +1071,25 @@ fn page_edges() {
 
 #[test]
 fn content_shrinking_mid_drag_keeps_the_content_in_view() {
-    // Dragged to 5 000 of a 10 000 dp content, then it shrinks to 1 000 dp (max 200) under
-    // the finger.
+    // The content shrinks to 1,000 dp under the finger.
     let mut s = scroll_at(4_800.0, 10_000.0);
     s.drag_start(0.0);
     s.drag_to(-200.0);
     assert_eq!(s.offset, 5_000.0);
     assert!(!s.set_sizes(800.0, 1_000.0), "the drag goes on");
     assert!(matches!(s.motion, Motion::Dragging { .. }));
-    // The content shows at the new end at once, not 4 800 dp past it.
     assert_eq!(s.offset, 200.0);
-    // It follows the finger from there: 1:1 inwards, resisted past the end.
     s.drag_to(-150.0);
     assert!(close(s.offset, 150.0, 1e-3), "{}", s.offset);
     s.drag_to(-300.0);
     let past = s.offset;
     assert!(past > 200.0 && past < 300.0, "rubber band: {past}");
-    // Released, it springs back to the end.
     assert!(s.release(0.0));
     for _ in 0..200 {
         s.step(16.0);
     }
     assert_eq!(s.offset, 200.0);
 
-    // Overscrolled past the end when the content shrinks: the overscroll is kept, and
-    // follows the finger 1:1 back.
     let mut s = scroll_at(1_200.0, 2_000.0);
     s.drag_start(0.0);
     s.drag_to(-400.0);
@@ -1152,7 +1100,6 @@ fn content_shrinking_mid_drag_keeps_the_content_in_view() {
     s.drag_to(-400.0 + over);
     assert!(close(s.offset, 700.0, 1e-3), "{}", s.offset);
 
-    // Content growing under a finger pulling past the end: no jump, and it scrolls on.
     let mut s = scroll_at(1_200.0, 2_000.0);
     s.drag_start(0.0);
     s.drag_to(-400.0);
@@ -1171,7 +1118,7 @@ fn disposed_offset_signal_is_harmless() {
     let (m, l) = (made.clone(), log.clone());
     let mut app = App::new(painter(), move || {
         move |cx: &mut BuildCx| {
-            // The offset lives in a scope the app disposes before the view.
+            // The app disposes of this scope before the view.
             let owner = framebind_core::create_scope(None);
             let offset = owner.run(|| signal(0.0_f32));
             *m.borrow_mut() = Some((owner, offset));
@@ -1185,7 +1132,6 @@ fn disposed_offset_signal_is_harmless() {
     app.update(move || owner.dispose());
     assert!(!app.update(move || offset.is_alive()));
 
-    // Drags, flings, bounces and pages go on without it.
     flick_app(&mut app, 600.0, 30.0, 100);
     let mut ms = 150;
     for _ in 0..300 {
@@ -1193,7 +1139,7 @@ fn disposed_offset_signal_is_harmless() {
         app.repaint_all();
         app.frame(ms * MS);
     }
-    // Flung to the end (1 200 dp): the row under y 100 is row 13, painted and hit there.
+    // Row 13 is under y 100.
     app.pointer(PointerEvent::touch(
         PointerPhase::Down,
         0,
@@ -1221,18 +1167,15 @@ fn disposed_offset_signal_is_harmless() {
     assert_eq!(tops, (0..8).map(|i| i as f32 * ROW).collect::<Vec<_>>());
 }
 
-// ---- reveal during a drag ----
-
 type Focus = Signal<Option<ElementId>>;
 
-/// A screen whose scroll view holds 100 dp of space, a field holding "hello", then 2 000 dp
-/// more: its app, offset, buffer and the app's focus, the field focused, at 0.
+/// A focused field "hello" 100 dp down in a scroll view.
 fn field_page() -> (App, Signal<f32>, Signal<framebind_core::EditBuffer>, Focus) {
     let (app, offset, _, buffer, focus) = field_page_with_gap();
     (app, offset, buffer, focus)
 }
 
-/// [`field_page`], with the space above the field (100 dp) as a signal, returned second.
+/// With the space above the field as a signal, second.
 fn field_page_with_gap() -> (
     App,
     Signal<f32>,
@@ -1278,7 +1221,6 @@ fn field_page_with_gap() -> (
     app.set_viewport(400, 800, 1.0);
     app.frame(0).expect("first frame");
     let (offset, above, buffer, focus) = made.borrow().expect("built");
-    // Focus the field (100..148 dp).
     for phase in [PointerPhase::Down, PointerPhase::Up] {
         app.pointer(PointerEvent::touch(phase, 0, 200.0, 124.0, 100 * MS));
     }
@@ -1289,8 +1231,8 @@ fn field_page_with_gap() -> (
     (app, offset, above, buffer, focus)
 }
 
-/// Drags the page of [`field_page`] up 600 dp from y 700, slowly, and holds the finger still
-/// there: the field is far above the viewport. Starts at `t` ms; returns the time, in ms.
+/// Drags the page up 600 dp and holds still, with the field far above the viewport. Returns the
+/// time in ms.
 fn drag_field_away(app: &mut App, mut t: i64) -> i64 {
     let ev = |phase, y: f32, t: i64| PointerEvent::touch(phase, 0, 200.0, y, t * MS);
     app.pointer(ev(PointerPhase::Down, 700.0, t));
@@ -1299,7 +1241,7 @@ fn drag_field_away(app: &mut App, mut t: i64) -> i64 {
         app.pointer(ev(PointerPhase::Move, 700.0 - 20.0 * i as f32, t));
         app.frame(t * MS);
     }
-    // Still for 200 ms: the release has no velocity.
+    // The release has no velocity.
     for _ in 0..12 {
         t += 16;
         app.pointer(ev(PointerPhase::Move, 100.0, t));
@@ -1315,8 +1257,7 @@ fn commit(app: &mut App, text: &str) {
     }));
 }
 
-/// The offset that shows the field's caret (its line centred in the 44 dp box, 16 dp of
-/// room above it) at the top of the viewport.
+/// The offset with the caret's line at the top of the viewport, 16 dp below its edge.
 fn caret_revealed_offset() -> f32 {
     let line = 24.0;
     100.0 + (44.0 - line) / 2.0 - 16.0
@@ -1327,9 +1268,9 @@ fn reveal_waits_while_the_finger_drags() {
     let (mut app, offset, buffer, _) = field_page();
     let mut t = drag_field_away(&mut app, 1_000);
     let dragged = app.update(move || offset.get_untracked());
-    // 600 dp less the touch slop the pan claimed after.
+    // 600 dp less the touch slop.
     assert!(dragged > 500.0, "{dragged}");
-    // Typing while the finger holds the page: the caret is not snapped back under it.
+    // Typing must not pull the caret back under the finger.
     commit(&mut app, "!");
     for _ in 0..3 {
         t += 16;
@@ -1340,7 +1281,6 @@ fn reveal_waits_while_the_finger_drags() {
         "hello!"
     );
     assert_eq!(app.update(move || offset.get_untracked()), dragged);
-    // The drag still follows the finger.
     t += 16;
     app.pointer(PointerEvent::touch(
         PointerPhase::Move,
@@ -1366,7 +1306,6 @@ fn refused_reveal_runs_when_the_drag_ends() {
         app.frame(t * MS);
     }
     assert!(app.update(move || offset.get_untracked()) > 500.0);
-    // The finger lifts: the caret the commit moved is shown now.
     t += 16;
     app.pointer(PointerEvent::touch(
         PointerPhase::Up,
@@ -1383,7 +1322,6 @@ fn refused_reveal_runs_when_the_drag_ends() {
     assert!(close(o, caret_revealed_offset(), 0.05), "{o}");
     assert!(app.frame((t + 16) * MS).is_none(), "and it rests");
 
-    // A drag with no refused reveal leaves the caret where the user put it.
     let mut t = drag_field_away(&mut app, t + 1_000);
     t += 16;
     app.pointer(PointerEvent::touch(
@@ -1406,8 +1344,8 @@ fn app_jump_during_the_drag_beats_a_refused_reveal() {
     let (mut app, offset, _, _) = field_page();
     let mut t = drag_field_away(&mut app, 1_000);
     commit(&mut app, "!");
-    // The finger creeps, so frames are painted: the field is culled, so the app asks for its
-    // reveal twice (its box, then its caret after the next paint), both while dragging.
+    // The finger creeps, so frames are painted. The field is out of view, so its reveal is asked
+    // twice.
     for i in 1..=3 {
         t += 16;
         app.pointer(PointerEvent::touch(
@@ -1419,8 +1357,7 @@ fn app_jump_during_the_drag_beats_a_refused_reveal() {
         ));
         app.frame(t * MS);
     }
-    // The app jumps while the finger is still down: that ends the drag, and the jump is the
-    // last word, not the caret refused before it.
+    // The jump ends the drag and wins over the caret that was refused before it.
     app.update(move || offset.set(300.0));
     t += 16;
     app.frame(t * MS);
@@ -1451,7 +1388,6 @@ fn refused_reveal_is_dropped_when_the_focus_moves() {
         app.frame(t * MS);
     }
     let dragged = app.update(move || offset.get_untracked());
-    // The focus leaves the field before the finger lifts: its caret is not shown.
     app.update(move || focus.set(None));
     t += 16;
     app.pointer(PointerEvent::touch(
@@ -1477,8 +1413,7 @@ fn refused_reveal_shows_the_caret_where_the_drag_left_the_field() {
         t += 16;
         app.frame(t * MS);
     }
-    // While the finger still holds the page, the field moves 200 dp down the content (the
-    // content above it grew), with no change to its text.
+    // The field moves 200 dp down while the finger holds the page.
     app.update(move || above.set(300.0));
     for _ in 0..3 {
         t += 16;
@@ -1497,7 +1432,6 @@ fn refused_reveal_shows_the_caret_where_the_drag_left_the_field() {
         t += 16;
         app.frame(t * MS);
     }
-    // The caret where the field is now, not where it was when the reveal was refused.
     let o = app.update(move || offset.get_untracked());
     assert!(close(o, caret_revealed_offset() + 200.0, 0.05), "{o}");
 }
@@ -1506,7 +1440,7 @@ fn refused_reveal_shows_the_caret_where_the_drag_left_the_field() {
 fn app_jump_beats_a_culled_fields_retry_while_the_finger_rests() {
     let (mut app, offset, _, _) = field_page();
     let mut t = drag_field_away(&mut app, 1_000);
-    // The finger rests: the host draws only the frames the app wants.
+    // The finger rests, so only the frames that the app wants are drawn.
     commit(&mut app, "!");
     for _ in 0..10 {
         t += 16;
@@ -1514,8 +1448,7 @@ fn app_jump_beats_a_culled_fields_retry_while_the_finger_rests() {
             break;
         }
     }
-    // The field is culled, so its reveal is asked twice (its box, then its caret after a
-    // paint); neither may wait for the app's jump to paint, and then undo it.
+    // The second ask for the reveal must not undo the jump.
     app.update(move || offset.set(300.0));
     for _ in 0..5 {
         t += 16;
@@ -1536,6 +1469,6 @@ mod settle;
 mod shift;
 mod wheel;
 
-// A measured list's tests run flings on the fake host too (`list/tests/anchor.rs`).
+// The tests in `list/tests/anchor.rs` use the fake host too.
 pub(crate) use super::view::tests::fake_report;
 pub(crate) use phase::the_host_fling;

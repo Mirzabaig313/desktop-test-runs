@@ -1,5 +1,3 @@
-//! The editable text element: what it paints, where its queries land, and what it relayouts.
-
 use crate::testing;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -27,9 +25,9 @@ const CARET: Rgba = Rgba(0, 90, 200, 255);
 const SELECTION: Rgba = Rgba(0, 90, 200, 0x55);
 const COMPOSING: Rgba = Rgba(200, 0, 0, 255);
 
-/// The viewport scale every test runs at, so dp and px differ.
+/// Not 1, so that dp and px differ.
 const SCALE: f32 = 2.0;
-/// The editor's border box is at (20, 30) dp, 300 dp wide, with 4 dp of padding.
+/// The editor's border box is at (20, 30) dp and 300 dp wide.
 const AT: (f32, f32) = (20.0, 30.0);
 const PAD: f32 = 4.0;
 
@@ -41,7 +39,7 @@ fn style() -> TextStyle {
     TextStyle::new(16.0).with_line_height(1.25)
 }
 
-/// `text` laid out as the editor lays it out, in physical px.
+/// `text` laid out as the editor does it, in physical px.
 fn reference(text: &str) -> TextLayout {
     painter().layout(
         text,
@@ -58,12 +56,12 @@ fn batch(kind: Kind, s: u32, e: u32) -> Batch {
     Batch { kind, range: s..e }
 }
 
-/// Where the content box starts, in physical px.
+/// In physical px.
 fn origin_px() -> (f32, f32) {
     ((AT.0 + PAD) * SCALE, (AT.1 + PAD) * SCALE)
 }
 
-/// A caret's x in the editor's local dp.
+/// In the editor's own dp.
 fn local_x(c: CaretBox) -> f32 {
     PAD + c.x / SCALE
 }
@@ -73,19 +71,17 @@ struct Editor {
     buffer: Signal<EditBuffer>,
     masked: Signal<bool>,
     caret_visible: Signal<bool>,
-    /// The colour the editor paints its caret in.
     caret_color: Signal<Rgba>,
     editable: Editable,
-    /// The scope the editor was built in; disposing it removes the editor.
+    /// Disposing it removes the editor.
     scope: Scope,
 }
 
-/// An editor over `buffer` in a 400 × 800 dp viewport at [`SCALE`]. Nothing is painted yet.
+/// An editor over `buffer` in a 400 × 800 dp viewport, not painted yet.
 fn editor(buffer: EditBuffer, masked: bool) -> Editor {
     editor_styled(buffer, masked, style)
 }
 
-/// [`editor`] with its text in `style`.
 fn editor_styled(buffer: EditBuffer, masked: bool, style: fn() -> TextStyle) -> Editor {
     let out = Rc::new(Cell::new(None));
     let o = out.clone();
@@ -175,7 +171,6 @@ fn editable_paints_caret_and_selection_quads() {
     ed.edit(|b| b.select(0, 5));
     let frame = ed.app.frame(0).expect("first frame");
     let i = testing::instances(&frame.scene);
-    // The selection behind the glyphs, the caret above them.
     let glyphs = i.glyphs.len() as u32;
     assert_eq!(glyphs, 10, "one glyph per letter");
     assert_eq!(
@@ -200,8 +195,6 @@ fn editable_paints_caret_and_selection_quads() {
         [ox + end.x, oy + end.top, 2.0 * SCALE, end.bottom - end.top]
     );
 
-    // A composing word gets a 1 dp underline at the bottom of its line, above the glyphs and
-    // under the caret.
     ed.edit(|b| {
         b.set_caret(11);
         b.set_composing_region_utf16(6, 11);
@@ -218,12 +211,10 @@ fn editable_paints_caret_and_selection_quads() {
     assert_eq!(i.quads[1].fill, lin(CARET));
     assert_eq!(i.quads[1].bounds[0], ox + end.x);
 
-    // While the caret is hidden only the underline shows.
     let visible = ed.caret_visible;
     ed.app.update(move || visible.set(false));
     assert_eq!(ed.quads().len(), 1);
 
-    // An empty editor still shows its caret.
     ed.app.update(move || visible.set(true));
     ed.edit(|b| b.set_text(""));
     let quads = ed.quads();
@@ -234,8 +225,8 @@ fn editable_paints_caret_and_selection_quads() {
 
 #[test]
 fn composing_underline_paints_over_the_glyphs() {
-    // Lines half as tall as the type, so the underline at a line's bottom crosses the glyphs
-    // (the scene keeps the order only where things overlap).
+    // With lines half as tall as the type the underline crosses the glyphs. The scene keeps the
+    // order only where things overlap.
     let tight = || style().with_line_height(0.5);
     let mut ed = editor_styled(EditBuffer::new("gypsy"), false, tight);
     let visible = ed.caret_visible;
@@ -253,7 +244,7 @@ fn composing_underline_paints_over_the_glyphs() {
 
 #[test]
 fn masked_editable_paints_bullets_and_maps_offsets() {
-    // Three graphemes, the second two chars long: real boundaries 0, 1, 4 and 5.
+    // Three graphemes, the second with two chars. The boundaries are 0, 1, 4 and 5.
     let real = "ae\u{301}z";
     let mut buffer = EditBuffer::new_secret();
     buffer.insert(real);
@@ -262,22 +253,20 @@ fn masked_editable_paints_bullets_and_maps_offsets() {
     let frame = ed.app.frame(0).expect("first frame");
     let i = testing::instances(&frame.scene);
     assert_eq!(i.glyphs.len(), 3, "one bullet per grapheme");
-    // The caret is at the real end (5), drawn after the third bullet (masked byte 9).
+    // The caret is at byte 5, after the third bullet, which ends at masked byte 9.
     assert_eq!(i.quads.len(), 1);
     assert_eq!(i.quads[0].bounds[0], origin_px().0 + bullets.caret(9).x);
 
     let editable = ed.editable;
     let y = PAD + bullets.line_px / SCALE / 2.0;
-    // Between the first and second bullet, and just past the middle of the second.
+    // Between the first two bullets, and just past the middle of the second.
     let first = local_x(bullets.caret(3));
     let second = (local_x(bullets.caret(3)) + local_x(bullets.caret(6))) / 2.0 + 0.5;
     assert_eq!(ed.app.update(|| editable.offset_at(first, y)), Some(1));
     assert_eq!(ed.app.update(|| editable.offset_at(second, y)), Some(4));
-    // Every offset in and out is the real text's.
     assert_eq!(ed.app.update(|| editable.line_edge(1, true)), Some(5));
     assert_eq!(ed.app.update(|| editable.line_edge(4, false)), Some(0));
 
-    // Revealed, the same point lands on the same real offset in the real text's layout.
     let masked = ed.masked;
     ed.app.update(move || masked.set(false));
     let plain = reference(real);
@@ -288,14 +277,14 @@ fn masked_editable_paints_bullets_and_maps_offsets() {
 
 #[test]
 fn masked_selection_and_composition_land_on_their_bullets() {
-    // Real boundaries 0, 1, 4 and 5; bullets at 0, 3, 6 and 9.
+    // Real boundaries 0, 1, 4 and 5. The bullets start at 0, 3 and 6 and end at 9.
     let mut buffer = EditBuffer::new_secret();
     buffer.insert("ae\u{301}z");
     let mut ed = editor(buffer, true);
     let visible = ed.caret_visible;
     ed.app.update(move || visible.set(false));
-    // The selection from its end back to inside the second grapheme (rounded down), and the
-    // composition on the first grapheme (UTF-16 units 0..1).
+    // The selection ends inside the second grapheme, which rounds down. The first grapheme is
+    // composing.
     ed.edit(|b| {
         b.select(5, 1);
         b.set_composing_region_utf16(0, 1);
@@ -339,13 +328,11 @@ fn selection_change_does_not_relayout() {
         "the content is not even compared"
     );
 
-    // An edit relayouts.
     ed.edit(|b| b.insert("!"));
     ed.app.frame(0).expect("relayout");
     assert!(ed.app.measure_calls() > measured);
     assert_eq!(ed.app.edit_content_work(), work + 1);
 
-    // Masked, a selection change does not rebuild the bullets either.
     let mut secret = EditBuffer::new_secret();
     secret.insert("hunter2");
     let mut ed = editor(secret, true);
@@ -358,8 +345,7 @@ fn selection_change_does_not_relayout() {
 
 #[test]
 fn a_new_buffer_in_the_signal_replaces_the_content() {
-    // Both new buffers are fresh, with no edits: their revisions must still differ, or the
-    // content would keep the first text.
+    // Neither buffer has an edit, and still their revisions must differ.
     let mut ed = editor(EditBuffer::new("abc"), false);
     ed.app.frame(0).expect("first frame");
     let (buffer, id) = (ed.buffer, ed.editable.id());
@@ -369,8 +355,8 @@ fn a_new_buffer_in_the_signal_replaces_the_content() {
 
 #[test]
 fn a_new_buffer_with_the_same_text_is_the_painted_one() {
-    // The content does not change, so nothing is laid out again: the paint's layout is of
-    // the new buffer's text already, and queries must know it without waiting for a paint.
+    // The new buffer has the same text, so nothing is laid out again. Queries must not wait for a
+    // paint.
     let mut ed = editor(EditBuffer::new("abc"), false);
     ed.app.frame(0).expect("first frame");
     let (buffer, editable) = (ed.buffer, ed.editable);
@@ -382,8 +368,7 @@ fn a_new_buffer_with_the_same_text_is_the_painted_one() {
     });
     assert_ne!(new, old);
     assert_eq!(ed.app.update(|| editable.painted_revision()), Some(new));
-    // Nothing shows differently, so nothing repaints, and the geometry is stamped for the
-    // new buffer at once (a handle placed by it is not hidden waiting for a paint).
+    // Nothing repaints, so the geometry must be stamped for the new buffer at once.
     let geometry = editable.geometry();
     assert!(
         ed.app
@@ -397,7 +382,6 @@ fn with_text_calls_outside_the_borrow_and_wipes_a_secret_copy() {
     let mut ed = editor(EditBuffer::new("plain"), false);
     let (buffer, editable) = (ed.buffer, ed.editable);
     let w = wipes();
-    // The handler may change the buffer: no borrow of it is held.
     let seen = ed.app.update(move || {
         editable.with_text(|t| {
             buffer.update(|b| b.insert("!"));
@@ -468,7 +452,6 @@ fn a_second_editable_replaces_the_first() {
     };
     assert_eq!(selections(&mut app), 0);
 
-    // The first editor's buffer changes: nothing of it reaches the element any more.
     app.update(move || {
         first.update(|b| {
             b.set_text("changed");
@@ -479,7 +462,6 @@ fn a_second_editable_replaces_the_first() {
     assert_eq!(selections(&mut app), 0, "the first editor's selection");
     assert_eq!(app.update(|| one.offset_at(PAD, PAD)), None);
 
-    // The second one's does.
     app.update(move || second.update(|b| b.select(0, 3)));
     assert_eq!(selections(&mut app), 1);
     assert_eq!(app.update(|| two.offset_at(0.0, 1.0)), Some(0));
@@ -504,8 +486,7 @@ fn with_text_wipes_a_secret_copy_when_f_panics() {
 
 #[test]
 fn empty_editable_with_auto_width_paints_its_caret() {
-    // In a row, an empty text is measured 0 wide: it still gets the caret's width, paints
-    // its caret and publishes its geometry.
+    // An empty text is measured 0 wide in a row.
     let out = Rc::new(Cell::new(None));
     let o = out.clone();
     let mut app = App::new(painter(), move || {
@@ -544,8 +525,6 @@ fn empty_editable_with_auto_width_paints_its_caret() {
 
 #[test]
 fn squeezed_editable_with_text_paints_nothing() {
-    // Squeezed to no width, an editor with text is not laid out a grapheme per line at the
-    // caret's width: like any text in an empty box, it paints nothing.
     let out = Rc::new(Cell::new(None));
     let o = out.clone();
     let mut app = App::new(painter(), move || {
@@ -583,8 +562,7 @@ fn squeezed_editable_with_text_paints_nothing() {
 
 #[test]
 fn wipe_runs_in_a_thread_local_destructor() {
-    // A secret's content dropped while its thread ends, in a thread-local's destructor that
-    // runs after the wipe counter's own, is still wiped, and the counter does not panic there.
+    // A secret can be dropped in the destructor of a thread-local, after the wipe counter's own.
     struct Held {
         text: String,
         report: std::sync::mpsc::Sender<(bool, bool, bool)>,
@@ -605,8 +583,8 @@ fn wipe_runs_in_a_thread_local_destructor() {
     }
     let (report, reports) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        // The holder first, the counter after: thread-locals are torn down in the reverse
-        // order they were first used, so the counter goes first.
+        // Thread-locals are torn down in the reverse order of their first use, so the counter goes
+        // first.
         HELD.with(|h| {
             *h.borrow_mut() = Some(Held {
                 text: "hunter2".to_owned(),
@@ -652,7 +630,6 @@ fn revealed_secret_copy_is_wiped_on_every_path() {
     assert_eq!(content(&ed), None);
     assert_eq!(wipes(), w + 5, "the plaintext, when the element goes");
 
-    // A plain buffer's text is not a secret: nothing to wipe.
     let mut ed = editor(EditBuffer::new("hello"), false);
     ed.app.frame(0).expect("first frame");
     let w = wipes();
@@ -673,15 +650,14 @@ fn stale_layout_offsets_snap_to_the_new_text() {
     let (x1, x4) = (local_x(laid.caret(1)), local_x(laid.caret(4)));
     assert_eq!(ed.app.update(|| editable.offset_at(x4, y)), Some(4));
 
-    // Edited and not painted yet: the old layout's stops 1 and 4 fall inside the new text's
-    // graphemes ("e" + U+0301 at 0..3, then a 3-byte euro sign), and snap down.
+    // The stops 1 and 4 of the old layout fall inside graphemes of the new text ("e" + U+0301 at
+    // 0..3, then a 3-byte euro sign) and snap down.
     ed.edit(|b| b.set_text("e\u{301}\u{20ac}"));
     assert_eq!(ed.app.update(|| editable.offset_at(x1, y)), Some(0));
     assert_eq!(ed.app.update(|| editable.offset_at(x4, y)), Some(3));
-    // The old line's end (5) is inside the euro sign too.
+    // The old end, 5, is inside the euro sign.
     assert_eq!(ed.app.update(|| editable.line_edge(4, true)), Some(3));
 
-    // Painted, the new layout answers directly.
     ed.app.frame(0).expect("relayout");
     let new = reference("e\u{301}\u{20ac}");
     let x3 = local_x(new.caret(3));
@@ -742,7 +718,6 @@ fn geometry_signal_follows_caret() {
     };
     assert!(current(&mut ed));
 
-    // A selection change: the geometry is of the old one until the next paint.
     ed.edit(|b| b.select(0, 5));
     assert!(!current(&mut ed), "a frame behind the buffer");
     ed.app.frame(0).expect("repaint");
@@ -766,7 +741,6 @@ fn geometry_signal_follows_caret() {
     );
     assert_eq!(seen.borrow().len(), 3);
 
-    // A repaint that moves nothing writes nothing.
     let visible = ed.caret_visible;
     ed.app.update(move || visible.set(false));
     ed.app.frame(0).expect("repaint");
@@ -782,20 +756,17 @@ fn line_motion_keeps_goal_x() {
     let editable = ed.editable;
     let goal = local_x(laid.caret(6));
 
-    // Down onto the short line lands at its end and keeps the goal.
     let (byte, kept) = ed
         .app
         .update(|| editable.line_motion(6, 1, None))
         .expect("painted");
     assert_eq!((byte, kept), (11, goal));
-    // Down again with that goal comes back to the same x on the long line.
     let (byte, kept) = ed
         .app
         .update(|| editable.line_motion(byte, 1, Some(kept)))
         .expect("painted");
     assert_eq!((byte, kept), (18, goal));
     assert_eq!(local_x(laid.caret(18)), goal);
-    // Two lines at once land there too, and back up returns to the start.
     assert_eq!(
         ed.app.update(|| editable.line_motion(6, 2, None)),
         Some((18, goal))
@@ -804,7 +775,6 @@ fn line_motion_keeps_goal_x() {
         ed.app.update(|| editable.line_motion(18, -2, Some(goal))),
         Some((6, goal))
     );
-    // Past the first or last line: the start or the end of the text, as Android does.
     assert_eq!(
         ed.app.update(|| editable.line_motion(6, -1, None)),
         Some((0, goal))
@@ -813,14 +783,12 @@ fn line_motion_keeps_goal_x() {
         ed.app.update(|| editable.line_motion(6, 3, None)),
         Some((text.len(), goal))
     );
-    // Home and End stay on the line, before its hard break.
     assert_eq!(ed.app.update(|| editable.line_edge(10, false)), Some(9));
     assert_eq!(ed.app.update(|| editable.line_edge(10, true)), Some(11));
 }
 
 #[test]
 fn on_text_is_the_glyphs_extent_of_each_line() {
-    // A line with text, an empty line, and a last line with a trailing space.
     let text = "hi\n\nyo ";
     let laid = reference(text);
     let mut ed = editor(EditBuffer::new(text), false);
@@ -843,7 +811,6 @@ fn on_text_is_the_glyphs_extent_of_each_line() {
         Some(true),
         "on \"yo\""
     );
-    // Right of a line's last glyph, its trailing space included.
     let past = |end: usize| local_x(laid.caret(end)) + 2.0;
     assert_eq!(on(&mut ed.app, past(2), line(0.0)), Some(false));
     assert_eq!(
@@ -851,7 +818,6 @@ fn on_text_is_the_glyphs_extent_of_each_line() {
         Some(false),
         "the space"
     );
-    // Left of the text, an empty line, and above the first or below the last line.
     assert_eq!(on(&mut ed.app, PAD - 2.0, line(0.0)), Some(false));
     assert_eq!(on(&mut ed.app, PAD + 1.0, line(1.0)), Some(false));
     assert_eq!(on(&mut ed.app, mid(0, 2), PAD - 2.0), Some(false));
@@ -879,7 +845,6 @@ fn offset_at_before_first_paint_is_none() {
     assert_eq!(motion, Some((5, motion.expect("painted").1)));
     assert_eq!(edge, Some(5));
 
-    // Gone with its element.
     let scope = ed.scope;
     ed.app.update(move || scope.dispose());
     assert_eq!(ask(&mut ed.app), (None, None, None));
@@ -888,7 +853,6 @@ fn offset_at_before_first_paint_is_none() {
 
 #[test]
 fn editor_geometry_and_marks_print_no_position() {
-    // No caret, selection or handle position, no text width and no byte offset (rule 7).
     let geometry = EditGeometry {
         caret: [11.0, 12.0, 2.0, 20.0],
         selection_start: (3.0, 4.0),
@@ -923,11 +887,11 @@ fn editor_geometry_and_marks_print_no_position() {
     );
 }
 
-/// The caret's colour while it is in the off half of a blink.
+/// The caret in the off half of a blink.
 const CARET_OFF: Rgba = Rgba(CARET.0, CARET.1, CARET.2, 0);
 
-/// One frame of `ed`: its batches in draw order, its quads, and the image the reference
-/// renderer draws from it (no glyph atlas, so only the quads show).
+/// One frame: its batches in draw order, its quads, and the reference renderer's image. The
+/// renderer has no glyph atlas, so only the quads show.
 fn caret_frame(ed: &mut Editor) -> (Vec<Batch>, Vec<QuadInstance>, Image) {
     let frame = ed.app.frame(0).expect("a frame");
     let surface = Size {
@@ -941,9 +905,8 @@ fn caret_frame(ed: &mut Editor) -> (Vec<Batch>, Vec<QuadInstance>, Image) {
 
 #[test]
 fn a_hidden_caret_keeps_its_draw_position() {
-    // The caret at the end of the text (clear of the glyphs, so it joins the quad batch) and
-    // inside it (over a glyph, so it starts a layer): in both the off half of the blink pushes
-    // the quad where the on half does, so nothing drawn after it moves.
+    // At the end of the text the caret joins the quad batch. Inside the text it lies over a glyph
+    // and starts a layer.
     for at in [11, 5] {
         let mut ed = editor(EditBuffer::new("hello world"), false);
         ed.edit(move |b| b.set_caret(at));
@@ -983,8 +946,7 @@ fn a_hidden_caret_changes_no_pixel() {
 
 #[test]
 fn an_editor_without_its_caret_pushes_none() {
-    // The widget reports the caret as not shown for an unfocused field and for a selection:
-    // an off-half colour changes nothing there.
+    // A field without focus or with a selection hides its caret.
     let mut ed = editor(EditBuffer::new("hello world"), false);
     let (color, visible) = (ed.caret_color, ed.caret_visible);
     ed.app.update(move || visible.set(false));
@@ -995,8 +957,6 @@ fn an_editor_without_its_caret_pushes_none() {
 
 #[test]
 fn the_kept_geometry_list_is_given_back_under_memory_pressure() {
-    // Each paint refills one kept list with the editors' geometry; the lists are emptied and
-    // given back with the text caches.
     let mut ed = editor(EditBuffer::new("abc"), false);
     ed.app.frame(0).expect("the first paint");
     assert!(ed.app.kept_frame_room() > 0, "kept between paints");

@@ -1,8 +1,5 @@
-//! The heap cost of a field at rest, revealed secret or plain: a caret move costs a fixed number
-//! of UI-thread heap operations, a forced repaint after it none, and nothing asks for a frame at
-//! rest. Once a field's text is a secret, the kind's effect, which runs again on every change of
-//! the buffer, drops nothing more; a field that dropped its layouts on every run would lay its
-//! text out again on every caret move, and the caret's count would show it.
+//! The heap cost of a field at rest, secret or plain. A field that dropped its layouts on every
+//! change of the buffer would show in the count of a caret move.
 
 use super::frames::STEADY_FRAMES;
 use super::*;
@@ -12,19 +9,13 @@ use framebind_render::color::Rgba;
 
 const INK: Rgba = Rgba(20, 20, 20, 255);
 
-/// The UI thread's heap operations of a caret moved inside a field and the frame that shows it:
-/// the buffer's update and the effects it wakes (the editor's marks, the input's state), with
-/// nothing laid out again. Measured and pinned, so a relayout on a caret move changes it (20
-/// before effect reruns kept their lists' room, 2026-12-17).
+/// Heap operations of a caret move and its frame, with nothing laid out again.
 const CARET_MOVE_OPS: u64 = 2;
 
-/// The UI thread's heap operations of the first frame after the caret move: its paint finds the
-/// caret's geometry changed, writes it to the editor's geometry signal and flushes. Once, not
-/// per frame; measured and pinned.
+/// Heap operations of the first frame after it, whose paint writes the editor's geometry signal.
 const GEOMETRY_WRITE_OPS: u64 = 1;
 
-/// One field over a buffer holding "hunter2", not focused (so no caret blinks), its buffer
-/// handed out through `made`: a revealed secret field over a secret buffer, or a plain one.
+/// A field over "hunter2", not focused, so no caret blinks.
 fn field_config(secret: bool, made: Rc<Cell<Option<Signal<EditBuffer>>>>) -> AppConfig {
     AppConfig::new(move || {
         move |cx: &mut BuildCx| -> ElementId {
@@ -55,8 +46,7 @@ fn field_config(secret: bool, made: Rc<Cell<Option<Signal<EditBuffer>>>>) -> App
     })
 }
 
-/// Draws frame `n` (invalidated first), returning its UI-thread heap operations and whether it
-/// wrote the statistics line.
+/// Draws frame `n` repainted. Returns its heap operations and whether it wrote the statistics line.
 fn counted_frame(
     host: &mut Host,
     probe: &Probe,
@@ -75,24 +65,16 @@ fn counted_frame(
     (ops, logged() != before)
 }
 
-/// A field (see [`field_config`]) warmed up, its caret moved, then [`STEADY_FRAMES`] forced
-/// repaints. Checks the caret's UI-thread heap operations against [`CARET_MOVE_OPS`], the
-/// first frame after it against [`GEOMETRY_WRITE_OPS`], and the repaints' against 0 (leaving
-/// out frames that wrote the statistics line); returns the host and the next frame number.
+/// Moves the caret, then repaints [`STEADY_FRAMES`] times, and checks each part's heap operations.
+/// Returns the host and the next frame number.
 fn caret_then_repaints(secret: bool) -> (Host, i64) {
     let made = Rc::new(Cell::new(None));
-    let (mut host, log_lines) = host_with(field_config(secret, Rc::clone(&made)));
-    assert!(host.config(DENSITY, 1.0, 0, false));
-    let (mut fake, probe) = FakeBackend::new();
-    fake.recycles = true;
-    host.attach(Box::new(fake), SIZE);
+    let (mut host, probe, log_lines) = recycling_with(field_config(secret, Rc::clone(&made)));
     let buffer = made.get().expect("the field was built");
-    // The statistics window fills, the layouts, textures and kept lists are made.
-    let warm_up = framebind_host::statistics::WINDOW as i64 + 3;
-    for n in 0..warm_up {
+    for n in 0..WARM_UP_FRAMES {
         counted_frame(&mut host, &probe, &log_lines, n, |_| {});
     }
-    let mut n = warm_up;
+    let mut n = WARM_UP_FRAMES;
     let (caret, wrote_log) = counted_frame(&mut host, &probe, &log_lines, n, |host| {
         host.core.app.update(|| buffer.update(|b| b.select(2, 2)));
     });

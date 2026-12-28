@@ -1,15 +1,12 @@
-//! The entry for the fuzz target `image_io` in `fuzz/`: a thin function over the private ImageIO
-//! decoder. The module exists only when cargo-fuzz builds with `--cfg fuzzing` on the Mac, so
-//! the stable build never sees it.
+//! The entry of the fuzz target `image_io` to the private ImageIO decoder.
 
 use framebind_core::image::{DecodeAsk, ImageDecoder, ImageError};
 use framebind_core::plugin::CancelToken;
 
 use crate::image_decoder::AppleDecoder;
 
-/// One header read and one decode of `encoded` at `width_px` by `height_px` (clamped as
-/// `DecodeAsk` clamps), checked against the port's contract: a decode is never larger than its
-/// ask, and the two calls agree on whether the header is refused for its size.
+/// Reads the header of `encoded` and decodes it at `width_px` by `height_px`. The picture must not
+/// be larger than asked, and both calls must agree on a refusal for its size.
 pub fn image_io(encoded: &[u8], width_px: u16, height_px: u16) {
     let cancel = CancelToken::new();
     let ask = DecodeAsk::new(u32::from(width_px), u32::from(height_px));

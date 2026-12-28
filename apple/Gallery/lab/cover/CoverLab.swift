@@ -1,13 +1,12 @@
 import QuartzCore
 import XCTest
 
-/// What a real iPhone shows while the gallery leaves the screen and comes back (the privacy cover, task
-/// AR11), run by `scripts/lab-cover.sh`. It records and judges nothing: `read-cover.py` reads the
-/// pictures. Each picture's name holds the time it was asked for and the time it was there, in ms of the
-/// clock the app's `LABT` lines have.
+/// Records what an iPhone shows while the gallery leaves the screen and comes back.
+/// `scripts/lab-cover.sh` runs it and `read-cover.py` reads the pictures. A picture's name has the
+/// times it was asked for and was there, in ms on the clock of the app's `LABT` lines.
 ///
-/// Three apps: the gallery with the cover, the same gallery built from a tree without it (the control:
-/// its page must show, or the pictures prove nothing), and the glass probe (`GlassTurnsLab.swift`).
+/// The control is the same gallery without the privacy cover. Its page has to show, or the pictures
+/// prove nothing.
 class LabCase: XCTestCase {
     static let covered = "dev.framebind.gallery"
     static let control = "dev.framebind.gallery.control"
@@ -15,8 +14,6 @@ class LabCase: XCTestCase {
     var app = XCUIApplication(bundleIdentifier: LabCase.covered)
 
     override func setUp() { continueAfterFailure = true }
-
-    // MARK: Pictures and lines
 
     @MainActor
     func record(_ key: String, _ value: Any) {
@@ -33,7 +30,7 @@ class LabCase: XCTestCase {
         attach(burst)
     }
 
-    /// Pictures one after the other, from another thread, while `body` runs and `after` seconds more.
+    /// Takes pictures on another thread while `body` runs, and for `after` seconds more.
     @MainActor
     func film(_ name: String, after: TimeInterval, shift: TimeInterval = 0, _ body: () -> Void) {
         let burst = Burst(name)
@@ -57,18 +54,17 @@ class LabCase: XCTestCase {
         }
     }
 
-    // MARK: The phone
-
-    /// From SpringBoard's own size: the runner has no launch screen, so its screen is a small old one.
+    /// Asks SpringBoard, since the test runner has no launch screen and gets a small, old screen
+    /// size.
     @MainActor
     lazy var hasHomeButton = max(home.frame.width, home.frame.height) < 700
 
-    /// Home, without XCTest's own waits for the app to rest before and after.
+    /// Presses Home without XCTest's waits for the app to rest.
     func quickHome() { press(page: 0x0C, usage: 0x40) }
 
-    /// A key of the HID tables, sent as XCUIDevice sends Home, through the same private call: the public one
-    /// knows no other key and waits. The phone takes one such key at a time and refuses one sent in the
-    /// half second after another, so two presses of Home are never a double press.
+    /// Sends a key of the HID tables through XCTest's private call for Home, since the public one
+    /// knows no other key and waits. The phone refuses a second key within half a second, so two
+    /// presses of Home are never a double press.
     private func press(page: UInt32, usage: UInt32) {
         let make = NSSelectorFromString("deviceEventWithPage:usage:duration:")
         let perform = NSSelectorFromString("performDeviceEvent:completion:")
@@ -88,8 +84,8 @@ class LabCase: XCTestCase {
             { taken, _ in print("LABH \(sent) key \(page)/\(usage) taken=\(taken) done=\(CACurrentMediaTime())") })
     }
 
-    /// The app switcher: a slow swipe up from the bottom edge that is held, or, on a phone with a Home
-    /// button, the Mac keyboard's key for all windows (Apple's own page of the tables), which opens it too.
+    /// Swipes up from the bottom edge and holds. A phone with a Home button gets the Mac keyboard's
+    /// key for all windows, which opens the switcher too.
     @MainActor
     func openSwitcher(slow: Bool) {
         if hasHomeButton {
@@ -104,7 +100,7 @@ class LabCase: XCTestCase {
         pause(1.2)
     }
 
-    /// The app's card in the switcher, as SpringBoard names it.
+    /// The app's card in the switcher, by SpringBoard's identifier.
     @MainActor
     func card() -> XCUIElement {
         let name = "card:\(bundle):"
@@ -114,7 +110,6 @@ class LabCase: XCTestCase {
 
     var bundle = LabCase.covered
 
-    /// Says where the card is, so that the reader can cut it out.
     @MainActor
     func recordCard(_ name: String) {
         let found = card()
@@ -132,8 +127,6 @@ class LabCase: XCTestCase {
         let frame = found.frame
         home.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
     }
-
-    // MARK: The gallery
 
     @MainActor
     func open(_ bundle: String, _ lab: String = "report=0", extra: [String] = []) {
@@ -161,7 +154,7 @@ class LabCase: XCTestCase {
         pause(1)
     }
 
-    /// Taps an element, scrolled to between the bars first: a page has no element for a row far below.
+    /// Scrolls first until the element is between the bars.
     @MainActor
     func tap(_ label: String, prefix: Bool = false) {
         let found = element(label, prefix: prefix)
@@ -203,7 +196,7 @@ class LabCase: XCTestCase {
         record("keyboard_closed", !app.keyboards.firstMatch.exists)
     }
 
-    /// Taps a field until the keyboard is up; it is slow to come the first time.
+    /// The keyboard can take a while the first time, so this taps again until it is up.
     @MainActor
     func openKeyboard(at field: XCUIElement) {
         let keyboard = app.keyboards.firstMatch
@@ -215,7 +208,7 @@ class LabCase: XCTestCase {
         pause(1)
     }
 
-    /// The Fields page with a password shown in clear.
+    /// Opens the Fields page's password and shows it in clear.
     @MainActor
     func revealSecret() {
         let secret = element("Password")
@@ -223,7 +216,7 @@ class LabCase: XCTestCase {
         openKeyboard(at: secret)
         type("kumquat")
         closeKeyboard()
-        // A slow phone can miss the first tap while the keyboard goes.
+        // A slow phone can miss the first tap while the keyboard closes.
         for _ in 0..<3 where secret.value as? String != "kumquat" {
             secret.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
             pause(1)
@@ -231,8 +224,8 @@ class LabCase: XCTestCase {
         record("password_shown", secret.value ?? "none")
     }
 
-    /// One trip: the switcher over an app that is only inactive, and back; then Home, the card iOS keeps,
-    /// and the return through it.
+    /// Opens the switcher over the inactive app and comes back, then goes Home and returns through
+    /// the card iOS keeps.
     @MainActor
     func trip(_ name: String) {
         look("\(name).0-page")
@@ -260,7 +253,6 @@ final class CoverLab: LabCase {
         record("password_after", element("Password").value ?? "none")
     }
 
-    /// The control: the app without the cover, on the same page and on the photos.
     @MainActor
     func test02ControlSecret() {
         open(Self.control, "report=0,open=fields")
@@ -280,7 +272,7 @@ final class CoverLab: LabCase {
         trip("photos")
     }
 
-    /// The control for what a trip does to a page of many scripts, whose fonts load late.
+    /// A page of many scripts, whose fonts load late.
     @MainActor
     func test03ControlText() {
         open(Self.control, "report=0,open=text")
@@ -291,7 +283,8 @@ final class CoverLab: LabCase {
         look("control-text.7-after")
     }
 
-    /// The photos first, then a page of text: a return that shows an old picture may show the photos.
+    /// The photos first and then a page of text, so an old picture on the return would show the
+    /// photos.
     @MainActor
     func test05PageBefore() {
         open(Self.covered)
@@ -320,7 +313,7 @@ final class CoverLab: LabCase {
         open(Self.covered)
         tapTab("Pages")
         tap("Plugins", prefix: true)
-        // The sheet is the system's, in a process of its own, and slow to come the first time.
+        // The share sheet runs in a process of its own and can take a while the first time.
         let sheet = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier IN {'ActivityListView', 'UIActivityContentView'}")).firstMatch
         for _ in 0..<3 where !sheet.exists {
@@ -332,7 +325,7 @@ final class CoverLab: LabCase {
         trip("share")
     }
 
-    /// The light or dark setting changed while the app is away.
+    /// Changes between light and dark while the app is away.
     @MainActor
     func test09Theme() {
         open(Self.covered, "report=0,open=text")
@@ -353,7 +346,7 @@ final class CoverLab: LabCase {
         look("theme.4-set-back-in-front")
     }
 
-    /// A return ended by Home at once. The app's own lines say how long it was in front.
+    /// Presses Home during the return.
     @MainActor
     func test10CutShort() {
         open(Self.covered, "report=0,open=text")
@@ -419,8 +412,8 @@ final class CoverLab: LabCase {
         look("cold.2-after")
     }
 
-    /// The cover turned off by the app, a password in clear on the page: in sight on the live card, and
-    /// covered in the picture iOS keeps.
+    /// Without the cover the password is in sight on the live card, but not in the picture iOS
+    /// keeps.
     @MainActor
     func test14Uncovered() {
         open(Self.covered, "report=0,open=fields", extra: ["--lab-uncovered"])
@@ -428,9 +421,9 @@ final class CoverLab: LabCase {
         trip("uncovered")
     }
 
-    /// A return takes less than a second and a picture about 0.1 s, so between two pictures much is not
-    /// seen. Here are 30 returns with the secret shown in clear before each Home, the pictures of each 7 ms
-    /// later than the last one's: together they see the return in steps of a few ms.
+    /// A picture takes about 0.1 s and a return less than a second. The pictures of each return
+    /// come 7 ms later than those of the one before, so that 30 returns together show it in small
+    /// steps.
     @MainActor
     func test16ManyReturns() {
         open(Self.covered, "report=0,open=fields")
@@ -447,14 +440,14 @@ final class CoverLab: LabCase {
         }
     }
 
-    /// The cover turned off and a page with no secret: the picture iOS keeps is the page as it was.
+    /// Without the cover and without a secret, iOS keeps the page as it was.
     @MainActor
     func test18UncoveredPlain() {
         open(Self.covered, "report=0,open=text", extra: ["--lab-uncovered"])
         trip("plain")
     }
 
-    /// The cover turned off, twenty times over: is the revealed secret in the picture iOS keeps?
+    /// Whether the picture iOS keeps ever shows the revealed secret.
     @MainActor
     func test17UncoveredKept() {
         open(Self.covered, "report=0,open=fields", extra: ["--lab-uncovered"])
@@ -475,7 +468,7 @@ final class CoverLab: LabCase {
         }
     }
 
-    /// Last: SpringBoard's own coordinates may stay turned after it.
+    /// Run it last: SpringBoard's coordinates can stay turned after it.
     @MainActor
     func test15Rotation() {
         open(Self.covered, "report=0,open=text")
@@ -498,7 +491,7 @@ final class CoverLab: LabCase {
     }
 }
 
-/// Pictures of the screen from a thread of its own, with the time each was asked for and was there.
+/// Takes pictures of the screen, with the times each was asked for and was there.
 final class Burst: @unchecked Sendable {
     struct Shot {
         let asked: Double
@@ -528,7 +521,7 @@ final class Burst: @unchecked Sendable {
         }
     }
 
-    /// Returns when the thread has ended: `shots` is the caller's then.
+    /// Returns when the thread has ended, and `shots` is safe to read.
     func stop() {
         lock.withLock { running = false }
         ended.wait()

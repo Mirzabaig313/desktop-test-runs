@@ -1,5 +1,3 @@
-//! `create` through the fake system: the folder rule, the writing, the lock and what it prints.
-
 mod apple;
 mod blocks;
 mod desktop;
@@ -20,7 +18,6 @@ use crate::system::fake::{FakeSystem, RunMode};
 use crate::system::{Captured, Os, System};
 use crate::tools::exe_name;
 
-/// The home folder of each fake machine, whose `.cargo/bin` holds cargo.
 fn home(os: Os) -> &'static str {
     if os == Os::Windows {
         r"C:\Users\me"
@@ -29,7 +26,6 @@ fn home(os: Os) -> &'static str {
     }
 }
 
-/// The folder each fake machine starts the tool in.
 fn work(os: Os) -> &'static str {
     if os == Os::Windows {
         r"C:\work"
@@ -38,7 +34,6 @@ fn work(os: Os) -> &'static str {
     }
 }
 
-/// cargo in the home folder's `.cargo/bin`, with `os`'s name for it.
 fn cargo(os: Os) -> PathBuf {
     Path::new(home(os))
         .join(".cargo")
@@ -46,8 +41,6 @@ fn cargo(os: Os) -> PathBuf {
         .join(exe_name(os, "cargo"))
 }
 
-/// A machine on `os` started in its work folder, with cargo installed, whose
-/// `cargo generate-lockfile` exits with `lock_code`.
 fn machine(os: Os, lock_code: i32) -> FakeSystem {
     let mut fake = FakeSystem::new(os);
     fake.variable("HOME", home(os)).current_folder(work(os));
@@ -62,7 +55,6 @@ fn machine(os: Os, lock_code: i32) -> FakeSystem {
     fake
 }
 
-/// `create <folder>` with no `--id` or `--name`.
 fn options(folder: &str, offline: bool) -> CreateOptions {
     CreateOptions {
         folder: PathBuf::from(folder),
@@ -73,12 +65,10 @@ fn options(folder: &str, offline: bool) -> CreateOptions {
     }
 }
 
-/// The app folder `hello` in `os`'s work folder.
 fn app_root(os: Os) -> PathBuf {
     Path::new(work(os)).join("hello")
 }
 
-/// Runs `create` and returns what it printed.
 fn make_app(
     options: &CreateOptions,
     verbose: bool,
@@ -222,7 +212,6 @@ fn the_lock_is_made_after_writing() {
 
 #[test]
 fn offline_leaves_the_lock_out() {
-    // No cargo on this machine: --offline needs none.
     let mut fake = FakeSystem::new(Os::MacOs);
     fake.current_folder("/work");
     let printed = make_app(&options("hello", true), false, &fake).expect("created");
@@ -364,7 +353,7 @@ fn an_executable_file_gets_the_bit() {
             },
         ];
         write_files(&fake, Path::new("/app"), &files).expect("written");
-        // On Windows a file that exists runs, so the bit is not asked for there.
+        // On Windows any file runs.
         assert!(fake.is_executable(Path::new("/app/run")), "{os:?}");
         assert_eq!(
             fake.is_executable(Path::new("/app/notes.txt")),

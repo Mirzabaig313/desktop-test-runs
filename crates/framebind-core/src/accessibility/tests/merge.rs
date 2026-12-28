@@ -1,5 +1,4 @@
-//! Merged semantics ([`BuildCx::set_merge_semantics`]): a merged element is one node named
-//! by its descendants, and only the descendants that stand on their own keep a node.
+//! Merged semantics ([`BuildCx::set_merge_semantics`]).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,14 +18,14 @@ use crate::{
     Signal, TextInputConfig, Visual, signal,
 };
 
-/// A card that merges what `inner` builds, painted once in a 400 × 600 dp window.
+/// A merged card with what `inner` builds, painted once in a 400 × 600 dp window.
 struct Card {
     app: App,
     card: ElementId,
     inner: Vec<ElementId>,
 }
 
-/// A merged card under a root, holding the elements `inner` builds; `label` binds its own label.
+/// `label` is the card's own label.
 fn card(
     label: Option<&'static str>,
     inner: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static,
@@ -61,7 +60,7 @@ fn card(
     Card { app, card, inner }
 }
 
-/// `sized`, and kept at that size in a parent too small for it, as a scroll view's content is.
+/// Keeps its size in a parent that is too small, like the content of a scroll view.
 fn unshrunk(w: f32, h: f32) -> LayoutStyle {
     LayoutStyle {
         shrink: 0.0,
@@ -73,7 +72,6 @@ fn text(cx: &mut BuildCx, content: &'static str) -> ElementId {
     cx.text(move || content.to_owned(), style)
 }
 
-/// A tappable box holding the text `content`.
 fn button(cx: &mut BuildCx, content: &'static str) -> ElementId {
     let b = cx.element();
     cx.bind_layout(b, || sized(120.0, 40.0));
@@ -87,7 +85,7 @@ fn label_of(app: &App, update: &TreeUpdate, e: ElementId) -> Option<String> {
     node_of(app, update, e).1.label().map(str::to_owned)
 }
 
-/// Every label and value in `update`, to look for a text that must not be there.
+/// Every label and value in `update`.
 fn all_labels(update: &TreeUpdate) -> Vec<&str> {
     update
         .nodes
@@ -113,7 +111,6 @@ fn a_merged_card_reads_its_texts_as_one() {
     }
 }
 
-/// A tappable merged row is one button named by what it holds, as Compose's clickable row.
 #[test]
 fn a_tappable_merged_row_is_one_button() {
     let out = Rc::new(Cell::new(None));
@@ -157,7 +154,7 @@ fn labels_and_label_values_join_in_reading_order() {
             value: Some("Value".into()),
             ..Semantics::default()
         });
-        // A value that is not a label's text is a control's state: it does not join.
+        // This value is the state of a control and not a text.
         let progress = cx.element();
         cx.bind_semantics(progress, || Semantics {
             role: Role::ProgressIndicator,
@@ -245,7 +242,6 @@ fn a_button_in_a_merged_row_stays_below() {
     );
 }
 
-/// Each text of a mixed card is read in exactly one place: its own node or the card's name.
 #[test]
 fn each_text_is_read_in_one_place() {
     let mut c = card(None, |cx| {
@@ -298,8 +294,6 @@ fn a_disabled_button_stays_its_own_node() {
     );
 }
 
-/// Each element that stands on its own keeps its node under the card, and its text does not
-/// join the card's label.
 #[test]
 fn elements_that_stand_alone_keep_their_nodes() {
     let mut c = card(None, |cx| {
@@ -395,8 +389,7 @@ fn a_sensitive_text_never_joins_the_label() {
     );
 }
 
-/// A heading names itself with its text: a sensitive one must not reach the card that way
-/// either.
+/// A heading's name is its text, so a sensitive one could reach the card that way.
 #[test]
 fn a_sensitive_heading_never_joins_the_label() {
     let mut c = card(None, |cx| {
@@ -540,7 +533,6 @@ fn turning_merge_off_restores_the_children() {
     assert_eq!(after.layout_passes, before.layout_passes, "no relayout");
     assert_eq!(after.measure_calls, before.measure_calls);
 
-    // The same value again is no change.
     c.app.with_cx(|cx| cx.set_merge_semantics(card, false));
     assert!(!c.app.take_accessibility_change());
 
@@ -571,7 +563,7 @@ fn the_merged_tree_checks_in_the_consumer() {
 #[test]
 fn a_merged_screen_builds_no_tree_at_rest() {
     let mut c = card(None, |cx| vec![text(cx, "Title"), button(cx, "Delete")]);
-    // As a host does: take the change, then build the tree it reports.
+    // As a host does.
     assert!(c.app.take_accessibility_change(), "the first tree");
     tree_of(&mut c.app);
     let before = AppCounts::of(&c.app);
@@ -604,8 +596,6 @@ fn on_top_children_are_read_last() {
     );
 }
 
-/// A merged card that clips its second text out of view: the text is not painted and still
-/// names the card.
 #[test]
 fn a_scrolled_out_text_still_names_the_card() {
     let out = Rc::new(Cell::new(None));
@@ -636,8 +626,7 @@ fn a_scrolled_out_text_still_names_the_card() {
     );
 }
 
-/// A merged card painted for its shadow alone has no node, so it merges nothing: an on-top
-/// text inside it, painted outside the clip, keeps its node.
+/// An on-top text inside the card is painted outside the clip and keeps its node.
 #[test]
 fn a_merged_card_with_no_node_merges_nothing() {
     let out = Rc::new(Cell::new(None));
@@ -649,8 +638,7 @@ fn a_merged_card_with_no_node_merges_nothing() {
             cx.bind_visual(clipper, || Visual::default().clip(true));
             let spacer = cx.element();
             cx.bind_layout(spacer, || unshrunk(100.0, 50.0));
-            // Just below the clip, with a shadow that reaches into it: painted, its box
-            // clipped to nothing.
+            // Just below the clip, with a shadow that reaches into it.
             let card = cx.element();
             cx.bind_layout(card, || unshrunk(100.0, 50.0));
             cx.bind_visual(card, || {

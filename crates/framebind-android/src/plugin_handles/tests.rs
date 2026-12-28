@@ -57,7 +57,7 @@ fn the_table_is_bounded_and_never_reuses_a_handle() {
     assert_eq!(table.lookup(handles[0]), None);
 }
 
-/// Set by [`DropProbe`]: whether the table's lock was free when a value dropped.
+/// Whether the table's lock was free when a [`DropProbe`] dropped.
 static LOCK_FREE_AT_DROP: AtomicBool = AtomicBool::new(false);
 static DROPS: AtomicUsize = AtomicUsize::new(0);
 static PROBED: BridgeHandles<DropProbe> = BridgeHandles::new();

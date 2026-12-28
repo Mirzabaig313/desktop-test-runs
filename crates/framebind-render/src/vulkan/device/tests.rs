@@ -4,8 +4,7 @@ use super::*;
 fn wipe_zeroes_the_whole_mapping() {
     let mut memory = vec![0u8; 64];
     {
-        // SAFETY: no GPU here: no submission reads the memory. `memory` outlives the buffer,
-        // which this block drops before `memory` is read.
+        // SAFETY: no GPU reads the memory, and `memory` outlives the buffer.
         unsafe {
             let mut buffer = HostBuffer::over(&mut memory);
             buffer.write(8, &[200; 40]);
@@ -19,12 +18,10 @@ fn wipe_zeroes_the_whole_mapping() {
 fn wipe_front_zeroes_only_the_front_and_stops_at_the_end() {
     let mut memory = vec![7u8; 16];
     let wiped = crate::backend::wiped_by(|| {
-        // SAFETY: no GPU here: no submission reads the memory. `memory` outlives the buffer,
-        // which the closure drops before `memory` is read.
+        // SAFETY: no GPU reads the memory, and `memory` outlives the buffer.
         unsafe {
             let mut buffer = HostBuffer::over(&mut memory);
             buffer.wipe_front(5);
-            // Past the end: the whole mapping, no more.
             buffer.wipe_front(100);
         }
     });
@@ -33,8 +30,7 @@ fn wipe_front_zeroes_only_the_front_and_stops_at_the_end() {
 
     let mut memory = vec![7u8; 16];
     {
-        // SAFETY: as above: no GPU, and the buffer is dropped at the end of this block, before
-        // `memory` is read.
+        // SAFETY: as above.
         unsafe {
             let mut buffer = HostBuffer::over(&mut memory);
             buffer.wipe_front(5);
@@ -48,11 +44,9 @@ fn wipe_front_zeroes_only_the_front_and_stops_at_the_end() {
 fn wipe_range_zeroes_its_range_and_nothing_else() {
     let mut memory = vec![7u8; 100];
     let wiped = crate::backend::wiped_by(|| {
-        // SAFETY: no GPU here: no submission reads the memory. `memory` outlives the buffer,
-        // which the closure drops before `memory` is read.
+        // SAFETY: no GPU reads the memory, and `memory` outlives the buffer.
         unsafe { HostBuffer::over(&mut memory).wipe_range(10..60) };
     });
-    // Through the one wipe (`crate::backend::wipe`), which counts what it zeroes.
     assert_eq!(wiped, 50);
     for (at, byte) in memory.iter().enumerate() {
         assert_eq!(*byte == 0, (10..60).contains(&at), "byte {at}");
@@ -67,7 +61,6 @@ fn wipe_range_of_nothing_wipes_nothing() {
         unsafe {
             let mut buffer = HostBuffer::over(&mut memory);
             buffer.wipe_range(4..4);
-            // A range that ends before it starts is empty too.
             buffer.wipe_range(Range { start: 9, end: 3 });
         }
     });
@@ -77,9 +70,9 @@ fn wipe_range_of_nothing_wipes_nothing() {
 
 #[test]
 fn wipe_range_past_the_mapping_is_refused() {
-    // The mapping is the first 16 bytes; the rest of the memory is a guard that stays 7.
+    // The buffer is the first 16 bytes. The rest must stay 7.
     let mut memory = [7u8; 32];
-    // SAFETY: as above; the range is checked before any byte is touched.
+    // SAFETY: as above.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         HostBuffer::over(&mut memory[..16]).wipe_range(10..17);
     }));
@@ -87,7 +80,7 @@ fn wipe_range_past_the_mapping_is_refused() {
     assert!(memory.iter().all(|&b| b == 7));
 }
 
-/// A name as a driver fills `VkPhysicalDeviceProperties::deviceName`: the text, then zeros.
+/// The text, then zeros, as a driver writes it.
 fn raw_name(text: &[u8]) -> [std::ffi::c_char; vk::MAX_PHYSICAL_DEVICE_NAME_SIZE] {
     let mut raw = [0; vk::MAX_PHYSICAL_DEVICE_NAME_SIZE];
     for (slot, byte) in raw.iter_mut().zip(text) {
@@ -120,7 +113,7 @@ fn a_name_without_nul_ends_at_the_array() {
         DeviceName::from_driver(&raw_name(&full)).as_str(),
         "x".repeat(64)
     );
-    // A slice shorter than the cut, with no NUL, ends at its end.
+    // Shorter than the limit and without a NUL.
     let short: Vec<std::ffi::c_char> = b"abc"
         .iter()
         .map(|&b| std::ffi::c_char::from_ne_bytes([b]))
@@ -143,7 +136,7 @@ fn the_name_stops_at_the_first_nul() {
 
 #[test]
 fn an_equals_sign_becomes_a_question_mark() {
-    // The log line is `gpu=<name>`: a name with `=` must not read as another key.
+    // The log line is `gpu=<name>`, so the name must not hold another key.
     let name = DeviceName::from_driver(&raw_name(b"a=b MC=8"));
     assert_eq!(name.as_str(), "a?b_MC?8");
 }
@@ -167,7 +160,6 @@ fn fences_need_both_instance_extensions() {
     assert!(!lists_both_maintenance_extensions(&[CAPABILITIES_2]));
     assert!(!lists_both_maintenance_extensions(&[SURFACE_MAINTENANCE]));
     assert!(!lists_both_maintenance_extensions(&[]));
-    // The device extension and its feature are not enough while the instance pair is off.
     assert!(!present_fences_available(
         false,
         &[khr::swapchain::NAME, SWAPCHAIN_MAINTENANCE],
@@ -179,9 +171,7 @@ fn fences_need_both_instance_extensions() {
 fn fences_need_the_device_extension_and_feature() {
     let listed = [khr::swapchain::NAME, SWAPCHAIN_MAINTENANCE];
     assert!(present_fences_available(true, &listed, true));
-    // The extension is listed and the feature reads false.
     assert!(!present_fences_available(true, &listed, false));
-    // The feature reads true and the extension is not listed.
     assert!(!present_fences_available(
         true,
         &[khr::swapchain::NAME],
@@ -190,7 +180,6 @@ fn fences_need_the_device_extension_and_feature() {
     assert!(!present_fences_available(true, &[], true));
 }
 
-/// A made-up platform surface extension: the list is the same for every platform.
 const PLATFORM_SURFACE: &CStr = c"VK_EXAMPLE_platform_surface";
 
 #[test]
@@ -218,7 +207,7 @@ fn surface_comes_first_and_repeats_are_dropped() {
 }
 
 #[test]
-fn without_fences_the_extensions_are_todays() {
+fn without_fences_no_maintenance_extension_is_enabled() {
     let surface = PLATFORM_SURFACE;
     assert_eq!(
         instance_extension_names(&[surface], false),
@@ -228,7 +217,6 @@ fn without_fences_the_extensions_are_todays() {
         device_extension_names(false, false, false),
         [khr::swapchain::NAME]
     );
-    // With them, the pair and the device extension are added and nothing else.
     assert_eq!(
         instance_extension_names(&[surface], true),
         [
@@ -246,11 +234,8 @@ fn without_fences_the_extensions_are_todays() {
 
 #[test]
 fn precise_occlusion_needs_the_report_and_the_feature() {
-    // The report is on and the device lists the feature: enabled.
     assert!(precise_occlusion_available(true, true));
-    // The device does not list it.
     assert!(!precise_occlusion_available(true, false));
-    // The report is off: the feature stays off, listed or not.
     assert!(!precise_occlusion_available(false, true));
     assert!(!precise_occlusion_available(false, false));
 }
@@ -263,7 +248,6 @@ fn format_lists_are_core_or_an_extension() {
     assert_eq!(FormatLists::of(true, new, &listed), FormatLists::Core);
     assert_eq!(FormatLists::of(true, old, &listed), FormatLists::Extension);
     assert_eq!(FormatLists::of(true, old, &[]), FormatLists::Without);
-    // A build with no such image enables nothing.
     for version in [old, new] {
         let none = FormatLists::of(false, version, &listed);
         assert_eq!((none, none.extension()), (FormatLists::Without, None));
@@ -277,18 +261,14 @@ const INCREMENTAL_PRESENT: &CStr = khr::incremental_present::NAME;
 #[test]
 fn incremental_present_needs_the_extension() {
     let listed = [khr::swapchain::NAME, INCREMENTAL_PRESENT];
-    // The backend asked for it and the device lists it: enabled.
     assert!(incremental_present_available(true, &listed));
-    // The device does not list it.
     assert!(!incremental_present_available(
         true,
         &[khr::swapchain::NAME, SWAPCHAIN_MAINTENANCE]
     ));
     assert!(!incremental_present_available(true, &[]));
-    // It is listed and the backend did not ask, as for every config: nothing is enabled.
     assert!(!incremental_present_available(false, &listed));
     assert!(!incremental_present_available(false, &[]));
-    // The name is added to the device's list exactly when it is available, after the others.
     assert_eq!(
         device_extension_names(false, true, false),
         [khr::swapchain::NAME, INCREMENTAL_PRESENT]
@@ -309,17 +289,15 @@ fn incremental_present_needs_the_extension() {
 
 #[test]
 fn the_pair_waits_for_a_qualifying_device() {
-    // The instance lists the pair, and no device gives fences: it is made again without it.
     assert!(!keeps_maintenance_pair(true, 0));
     assert!(keeps_maintenance_pair(true, 1));
     assert!(keeps_maintenance_pair(true, 2));
-    // An instance that does not list the pair never had it.
     assert!(!keeps_maintenance_pair(false, 1));
 }
 
 #[test]
 fn the_khr_name_alone_enables_nothing() {
-    // The KHR form needs a newer `ash`; its names alone turn nothing on.
+    // The KHR names alone turn nothing on.
     assert!(!lists_both_maintenance_extensions(&[
         CAPABILITIES_2,
         c"VK_KHR_surface_maintenance1"
@@ -336,12 +314,9 @@ const DISPLAY_TIMING: &CStr = google::display_timing::NAME;
 #[test]
 fn display_timing_needs_the_extension() {
     let listed = [khr::swapchain::NAME, DISPLAY_TIMING];
-    // The backend asked for it and the device lists it: enabled.
     assert!(display_timing_available(true, &listed));
-    // The device does not list it.
     assert!(!display_timing_available(true, &[khr::swapchain::NAME]));
     assert!(!display_timing_available(true, &[]));
-    // It is listed and the backend did not ask (the stage is off): nothing is enabled.
     assert!(!display_timing_available(false, &listed));
     assert!(!display_timing_available(false, &[]));
 }
@@ -361,7 +336,6 @@ fn display_timing_joins_the_device_extensions_last() {
             DISPLAY_TIMING
         ]
     );
-    // Without it the list is the one the device got before.
     assert_eq!(
         device_extension_names(true, true, false),
         [

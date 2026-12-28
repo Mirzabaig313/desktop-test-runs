@@ -1,7 +1,5 @@
-//! The hover state of every widget that can be tapped: a strength that goes from 0 to 1 over
-//! 120 ms when the pointer comes over the widget and back when it leaves, and the colours a widget
-//! makes from it. A widget keeps one [`Hover`], reads [`Hover::strength`] in its bindings, and
-//! draws its pressed fill in place of the hover one while it is pressed.
+//! The hover state of the widgets that can be tapped: a strength from 0 to 1 that fades in and out
+//! with the pointer, and the colours made from it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,34 +11,30 @@ use framebind_core::{
 use crate::material::Surface;
 use crate::theme::{ColorRole, Colors};
 
-/// How long a hover fill takes to appear, and to go.
 const FADE_MS: f32 = 120.0;
 
-/// How strongly one widget shows that the pointer is over it.
 #[derive(Clone, Copy)]
 pub(crate) struct Hover {
     strength: Signal<f32>,
 }
 
 impl Hover {
-    /// A widget with no pointer over it. Made in the widget's build, as its signal lives as long
-    /// as the widget.
+    /// Call it in the widget's build, as the signal lives as long as the widget.
     pub(crate) fn new() -> Self {
         Hover {
             strength: signal(0.0),
         }
     }
 
-    /// Follows the pointer over `e`, which always shows it. An element has one hover handler, so
-    /// this is its only one.
+    /// Follows the pointer over `e` and always shows it. An element has one hover handler, and this
+    /// takes it.
     pub(crate) fn follow(self, cx: &mut BuildCx, e: ElementId) {
         self.follow_while(cx, e, || true);
     }
 
-    /// Follows the pointer over `e`, which shows it while `shows` reads true: an enabled widget with
-    /// something to run, and no part whose fill is its state. The core calls the handler of a
-    /// disabled element too. While `shows` is false the strength moves at once, with no frames
-    /// drawn for a change that is not seen, and is right when `shows` turns true.
+    /// Follows the pointer over `e` and shows it while `shows` reads true. The core reports hovers
+    /// of disabled elements too. While `shows` is false the strength jumps without drawing frames,
+    /// and so is right once `shows` turns true.
     pub(crate) fn follow_while(
         self,
         cx: &mut BuildCx,
@@ -59,16 +53,15 @@ impl Hover {
         });
     }
 
-    /// The strength now, 0 to 1, and always 0 while `shows` is false (see
-    /// [`Hover::follow_while`]). Subscribes the running binding while `shows` is true.
+    /// The strength from 0 to 1, or 0 while `shows` is false. It subscribes only while `shows` is
+    /// true.
     pub(crate) fn strength(self, shows: bool) -> f32 {
         if shows { self.strength.get() } else { 0.0 }
     }
 }
 
-/// One strength on its way to 0 or 1.
+/// A strength on its way to 0 or 1.
 struct Fade {
-    /// The element the pointer came over or left, which names the move.
     element: ElementId,
     strength: Signal<f32>,
     from: f32,
@@ -77,7 +70,7 @@ struct Fade {
 }
 
 impl Fade {
-    /// The strength `dt_ms` later, and whether it has arrived.
+    /// Returns the strength after `dt_ms` and whether it has arrived.
     fn step(&mut self, dt_ms: f32) -> (f32, bool) {
         self.elapsed_ms += dt_ms;
         let eased = Easing::EaseOut.ease(self.elapsed_ms / FADE_MS);
@@ -88,9 +81,8 @@ impl Fade {
     }
 }
 
-/// The strengths moving in one app, and the ticker that steps them. One for the app and not a tween
-/// in each widget: the pointer is over one widget at a time, so at most a few move, and a widget
-/// on a phone, which no pointer hovers, pays for a signal and no more.
+/// The moving strengths of an app and the ticker that steps them. The pointer is over one widget at
+/// a time, so one shared ticker is cheaper than a tween per widget.
 struct Fades {
     moving: Rc<RefCell<Vec<Fade>>>,
     ticker: Ticker,
@@ -108,7 +100,7 @@ impl Default for Fades {
 }
 
 impl Fades {
-    /// Moves `element`'s `strength` to `to` from where it is, in place of a move it was on.
+    /// Moves `strength` to `to` from where it is, replacing a move in progress.
     fn start(&self, element: ElementId, strength: Signal<f32>, to: f32) {
         let fade = Fade {
             element,
@@ -122,7 +114,7 @@ impl Fades {
         self.ticker.start();
     }
 
-    /// Ends the move `element` is on, where it is.
+    /// Ends the move of `element` where it is.
     fn stop(&self, element: ElementId) {
         self.moving
             .borrow_mut()
@@ -130,8 +122,8 @@ impl Fades {
     }
 }
 
-/// Steps every strength in `moving` by `dt_ms` and drops those that have arrived or whose widget is
-/// gone; true while one is left. The list is not borrowed while a signal is written.
+/// Steps every strength and drops those that have arrived or whose widget is gone. Returns whether
+/// any is left. The list is not borrowed while a signal is written.
 fn step_all(moving: &RefCell<Vec<Fade>>, dt_ms: f32) -> bool {
     let mut at = 0;
     loop {
@@ -147,13 +139,12 @@ fn step_all(moving: &RefCell<Vec<Fade>>, dt_ms: f32) -> bool {
             at += 1;
         }
         drop(fades);
-        // `None` for a widget that is gone.
+        // `None` when the widget is gone.
         let _ = strength.try_set(value);
     }
 }
 
-/// `rest` on its way to `to`: `rest` itself at `strength` 0 (no fill stays no fill), `to` itself at
-/// 1, and in between the mix of the two as they look on any background.
+/// Mixes `rest` and `to` by `strength`. No fill at strength 0 stays no fill.
 pub(crate) fn blended(rest: Option<Rgba>, to: Rgba, strength: f32) -> Option<Rgba> {
     if strength <= 0.0 {
         return rest;
@@ -166,16 +157,14 @@ pub(crate) fn blended(rest: Option<Rgba>, to: Rgba, strength: f32) -> Option<Rgb
     Some(weighted((from, a), (to, b)))
 }
 
-/// The hover fill of a control that a look gives no hover colour for: half way from its resting
-/// fill to its pressed one, so it differs from both.
+/// The hover fill of a control for which the look has no hover colour.
 pub(crate) fn half_way(rest: Option<Rgba>, pressed: Rgba) -> Rgba {
     blended(rest, pressed, 0.5).unwrap_or(pressed)
 }
 
-/// The hover fill of a quiet control that rests on `rest` and presses to `pressed`: `Hover` over the
-/// resting fill, as `Hover` is a step up from a surface. One that rests on `Fill` goes half way to
-/// its pressed fill: a look may draw `Hover` in `Fill`'s own colour, or so strong over it that the
-/// hover would pass the press.
+/// The hover fill of a quiet control that rests on `rest`: `Hover` over the resting fill. On `Fill`
+/// it goes half way to the pressed fill, because a look may draw `Hover` in `Fill`'s own colour or
+/// stronger than its press.
 pub(crate) fn quiet_hover(c: &Colors, rest: ColorRole, pressed: Rgba) -> Rgba {
     let under = Some(c.get(rest));
     if rest == ColorRole::Fill {
@@ -185,12 +174,10 @@ pub(crate) fn quiet_hover(c: &Colors, rest: ColorRole, pressed: Rgba) -> Rgba {
     }
 }
 
-/// `surface`, a floating control's, as it is while the control is pressed or under the pointer at the
-/// strength `hover`: `FillPressed` or `Hover` over what it is filled with.
+/// The surface of a floating control while it is pressed or under the pointer.
 ///
-/// Glass stays glass: a press lays `Hover` over it twice, since a look's `FillPressed` may be opaque,
-/// which would leave a flat fill. Twice the hover is a clear step past it with any colour, and keeps the
-/// square of what a hover keeps of the glass.
+/// A press lays `Hover` over glass twice. A look's `FillPressed` may be opaque and would hide the
+/// glass.
 pub(crate) fn touched(surface: Surface, c: &Colors, pressed: bool, hover: f32) -> Surface {
     match (surface, pressed) {
         (Surface::Glass(_), _) => {
@@ -206,12 +193,11 @@ pub(crate) fn touched(surface: Surface, c: &Colors, pressed: bool, hover: f32) -
     }
 }
 
-/// The highest alpha a hover is laid over glass at (0.4), so that a look's opaque `Hover` leaves the
-/// glass see-through too. The Glass look's own lie under it.
+/// The highest alpha of a hover over glass (0.4), which keeps the glass see-through under a look
+/// with an opaque `Hover`.
 const MAX_ON_GLASS: u8 = 102;
 
-/// `top` painted over `under`, as one colour. A look's `Hover` may be see-through, and it is drawn
-/// on the fill a control rests on.
+/// `top` painted over `under`, as one colour.
 pub(crate) fn over(top: Rgba, under: Option<Rgba>) -> Rgba {
     match under {
         Some(under) if top.3 < u8::MAX => {
@@ -222,9 +208,8 @@ pub(crate) fn over(top: Rgba, under: Option<Rgba>) -> Rgba {
     }
 }
 
-/// The sum of two colours, each times its weight, as the renderer blends: in linear light and with
-/// the colours multiplied by their alpha. So a half mix is drawn half way between the two on any
-/// background, and a clear colour adds no tint of its own.
+/// The weighted sum of two colours in linear light with premultiplied alpha, as the renderer
+/// blends. A transparent colour then adds no tint of its own.
 fn weighted((a, wa): (Rgba, f32), (b, wb): (Rgba, f32)) -> Rgba {
     let (alpha_a, alpha_b) = (f32::from(a.3) * wa, f32::from(b.3) * wb);
     let alpha = alpha_a + alpha_b;
@@ -240,12 +225,11 @@ fn weighted((a, wa): (Rgba, f32), (b, wb): (Rgba, f32)) -> Rgba {
     )
 }
 
-/// An sRGB channel in linear light, 0 to 1.
 fn linear(channel: u8) -> f32 {
     to_light(f32::from(channel) / 255.0)
 }
 
-/// An sRGB value of 0 to 1 in linear light.
+/// From an sRGB value to linear light, both 0 to 1.
 pub(crate) fn to_light(c: f32) -> f32 {
     if c <= 0.04045 {
         c / 12.92
@@ -254,12 +238,11 @@ pub(crate) fn to_light(c: f32) -> f32 {
     }
 }
 
-/// The sRGB channel of `light`, 0 to 1: the inverse of [`linear`].
 fn encoded(light: f32) -> u8 {
     (to_srgb(light) * 255.0).round() as u8
 }
 
-/// The sRGB value of `light`, both 0 to 1: the inverse of [`to_light`].
+/// From linear light to an sRGB value, both 0 to 1.
 pub(crate) fn to_srgb(light: f32) -> f32 {
     if light <= 0.003_130_8 {
         light * 12.92

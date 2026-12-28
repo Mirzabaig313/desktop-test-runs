@@ -1,6 +1,5 @@
-//! The shared buffers uploads pass through: a frame slot's staging buffer holds glyph and picture
-//! pixels until the slot's next use, which wipes the range the last upload wrote
-//! (`Staging::stage_into`, the code Vulkan's staging runs too).
+//! The shared buffers that uploads pass through. They hold glyph and picture pixels until the
+//! slot's next use, which wipes them (`Staging::stage_into`).
 
 use super::device::{Device, SharedBuffer};
 use crate::backend::RenderError;
@@ -22,11 +21,10 @@ impl StagingBuffer for SharedBuffer {
     }
 }
 
-/// Makes `slot` hold a shared buffer of at least `bytes` bytes, by the size rule of
-/// [`staging_size`]. A replaced buffer is dropped, which wipes all of it.
+/// Makes `slot` hold a buffer of at least `bytes` bytes, sized by [`staging_size`].
 ///
 /// # Safety
-/// The GPU is done with the slot's current buffer: dropping it wipes every byte.
+/// The GPU is done with the slot's current buffer, which is wiped when it is replaced.
 pub(crate) unsafe fn ensure_shared(
     device: &Device,
     slot: &mut Option<SharedBuffer>,
@@ -38,7 +36,6 @@ pub(crate) unsafe fn ensure_shared(
         return Ok(());
     };
     let fresh = SharedBuffer::new(device, size)?;
-    // The old buffer is dropped here, wiped: the caller's duty says the GPU is done with it.
     *slot = Some(fresh);
     Ok(())
 }

@@ -1,23 +1,14 @@
-//! The Text Services Framework's calls for one window ([`TextServices`], the window's
-//! [`TextServicesPort`]), and the store's COM object ([`object`]).
+//! The window's side of the Text Services Framework (TSF): the thread manager, the document
+//! managers, the keystroke manager and the input scope.
 //!
-//! **What a window has.** The thread's thread manager, activated for the window (`Activate`, its
-//! client id), two document managers, and the store. The store's document manager holds one
-//! context over the store while a field the store serves has the focus; the empty one holds one
-//! context over no text store (`CreateContext` with no object), so the framework has a context to
-//! focus that no text service can read or write through, as Firefox's disabled context and
-//! Chromium's context for no field are. The window's focus is associated with one of the two
-//! (`AssociateFocus`), which the framework moves its own focus to when the window takes the
-//! keyboard's; while the window has it already, the focus moves at once (`SetFocus`).
+//! The window's focus is associated with one of two document managers. The first has a context over
+//! the store. The second has a context without a text store, so TSF has something to focus that no
+//! text service can read or write through.
 //!
-//! **Lifetimes.** `CreateContext` hands the store to the framework, which keeps it until the
-//! context is popped (Microsoft Learn, `ITfDocumentMgr::CreateContext`, remarks); [`TextServices`]
-//! keeps its own reference past that, and lets it go last. `AssociateFocus` takes no reference to
-//! the document manager it is given (Microsoft Learn, `ITfThreadMgr::AssociateFocus`), so both
-//! live as long as [`TextServices`], whose end associates the window with none again, gives it the
-//! default input scope before it is destroyed (Microsoft Learn, `SetInputScope`, remarks) and
-//! deactivates the thread manager. All of it runs on the window's thread, a single-threaded COM
-//! apartment.
+//! `AssociateFocus` takes no reference to its document manager, and TSF keeps the store until its
+//! context is popped. [`TextServices`] therefore owns both managers and a reference to the store,
+//! and `end` undoes the association first. All calls run on the window's thread, which is in a
+//! single-threaded apartment.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -38,34 +29,28 @@ use windows::Win32::UI::TextServices::{
 use windows::core::{BOOL, HRESULT, IUnknown, Interface, s, w};
 
 use super::keys::eaten;
-use super::{TextServicesPort, TsfFocus};
+use super::{IS_DEFAULT, TextServicesPort, TsfFocus};
 use crate::tsf_map::lock::Notices;
 
 pub(crate) mod object;
 
-/// The line when the framework does not start for a window: its fields then have no input
-/// method, and typing comes as characters alone.
+/// TSF did not start, so the window has no input method and gets typed characters only.
 const NO_TEXT_SERVICES_LINE: &str = "limit=text_services";
 
-/// The default input scope, `IS_DEFAULT`, which the window gets back at its end.
-const IS_DEFAULT: i32 = 0;
-
-/// `SetInputScope` (`inputscope.h`), which the Win32 metadata does not carry.
+/// `inputscope.h`. The Win32 metadata does not have it.
 type SetInputScope = unsafe extern "system" fn(HWND, i32) -> HRESULT;
 
-/// The key messages the keystroke manager is asked about since the process started: the machine
-/// tests' look at the offer.
+/// The keys offered since the process started, for the machine tests.
 #[cfg(test)]
 pub(crate) static KEYS_OFFERED: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// The framework's answers to the focus's calls, named, since the process started: the machine
-/// tests print them, so a run names the call that refused.
+/// The results of the calls that move the focus, so a failed machine test shows which one was
+/// refused.
 #[cfg(test)]
 pub(crate) static FOCUS_CALLS: std::sync::Mutex<Vec<(&'static str, i32)>> =
     std::sync::Mutex::new(Vec::new());
 
-/// Notes the answer of the focus's call `name`.
 #[cfg(test)]
 fn note_call(name: &'static str, result: HRESULT) {
     let mut calls = FOCUS_CALLS
@@ -74,7 +59,6 @@ fn note_call(name: &'static str, result: HRESULT) {
     calls.push((name, result.0));
 }
 
-/// The result of a call, as the code it answered.
 #[cfg(test)]
 fn answer(result: &windows::core::Result<()>) -> HRESULT {
     result
@@ -82,27 +66,26 @@ fn answer(result: &windows::core::Result<()>) -> HRESULT {
         .map_or_else(windows::core::Error::code, |()| HRESULT(0))
 }
 
-/// The window's text services (module docs).
 pub(crate) struct TextServices {
     hwnd: HWND,
     thread: ITfThreadMgr,
     client: u32,
     field_manager: ITfDocumentMgr,
     empty_manager: ITfDocumentMgr,
-    /// The store's context, while a field has the focus.
+    /// Over the store. There is one while a field has the focus.
     context: RefCell<Option<ITfContext>>,
     keys: Option<ITfKeystrokeMgr>,
-    /// Ours, past every context the framework keeps it in.
+    /// Our own reference, kept past every context.
     store: IUnknown,
-    /// Which document manager the window's focus is associated with: the store's (`true`), the
-    /// empty one (`false`), or none.
+    /// The document manager the window's focus is associated with: the store's (`true`), the empty
+    /// one (`false`) or none.
     associated: Cell<Option<bool>>,
     ended: Cell<bool>,
 }
 
 impl TextServices {
-    /// The framework for `hwnd`, a window of this thread, which is a single-threaded apartment;
-    /// `None`, with [`NO_TEXT_SERVICES_LINE`] on `errors`, when a step is refused.
+    /// `hwnd` belongs to this thread, which is in a single-threaded apartment. `None` when TSF
+    /// refuses a step.
     pub(crate) fn start(hwnd: HWND, errors: &Log) -> Option<TextServices> {
         let started = Self::make(hwnd, errors);
         if started.is_none() {
@@ -112,14 +95,14 @@ impl TextServices {
     }
 
     fn make(hwnd: HWND, errors: &Log) -> Option<TextServices> {
-        // SAFETY: no outer object; the thread is an apartment (`start`'s `Apartment`), whose end
-        // comes after every object here is released.
+        // SAFETY: no outer object. The thread is in an apartment (`Apartment` in `start::win32`),
+        // which ends after every object here is released.
         let thread: ITfThreadMgr =
             unsafe { CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER) }.ok()?;
-        // SAFETY: the thread manager of this thread; its one `Deactivate` is in `end`.
+        // SAFETY: the thread manager is on its thread. `end` has the matching `Deactivate`.
         let client = unsafe { thread.Activate() }.ok()?;
         let made = (|| {
-            // SAFETY: the thread manager is active (above), on its own thread.
+            // SAFETY: the thread manager is active and on its thread.
             let field_manager = unsafe { thread.CreateDocumentMgr() }.ok()?;
             // SAFETY: as above.
             let empty_manager = unsafe { thread.CreateDocumentMgr() }.ok()?;
@@ -127,7 +110,7 @@ impl TextServices {
             Some((field_manager, empty_manager))
         })();
         let Some((field_manager, empty_manager)) = made else {
-            // SAFETY: the `Activate` above, on this thread.
+            // SAFETY: matches the `Activate` above, on the same thread.
             let _ = unsafe { thread.Deactivate() };
             return None;
         };
@@ -145,14 +128,13 @@ impl TextServices {
         })
     }
 
-    /// A new context over the store on its document manager, in place of the one before. False
-    /// when the framework refuses it.
+    /// Replaces the store's context with a new one. False when TSF refuses it.
     fn fresh_context(&self) -> bool {
         self.pop_context();
         let mut context = None;
         let mut cookie = 0;
-        // SAFETY: the client id is this thread's activation (`make`); both out places may be
-        // written. The framework keeps its own reference to the store until the pop.
+        // SAFETY: the client id is from this thread's `Activate`, and both results outlive the
+        // call.
         let made = unsafe {
             self.field_manager.CreateContext(
                 self.client,
@@ -165,7 +147,7 @@ impl TextServices {
         let Some(context) = made.ok().and(context) else {
             return false;
         };
-        // SAFETY: a context of this document manager, made just above.
+        // SAFETY: the context was just made by this document manager.
         if unsafe { self.field_manager.Push(Some(&context)) }.is_err() {
             return false;
         }
@@ -173,19 +155,17 @@ impl TextServices {
         true
     }
 
-    /// Takes the store's context off its document manager: the framework lets go of the store,
-    /// and of the compositions in it.
+    /// Removes the store's context. TSF then releases the store and ends the compositions in it.
     fn pop_context(&self) {
         if self.context.take().is_some() {
-            // SAFETY: the document manager is this window's, on its thread.
+            // SAFETY: the document manager is on its thread.
             let _ = unsafe { self.field_manager.Pop(TF_POPF_ALL) };
         }
     }
 
-    /// Associates the window's focus with the store's document manager (`Some(true)`), the empty
-    /// one (`Some(false)`) or none, and moves the framework's focus there at once while the
-    /// window has the keyboard's. The association is kept as made only when the framework took
-    /// it; false when it refused.
+    /// Associates the window's focus with a document manager (see `associated`). TSF moves its own
+    /// focus only when the window gets the keyboard focus, so it is moved here if the window has
+    /// that already. False when TSF refuses.
     fn associate(&self, with: Option<bool>) -> bool {
         let manager = with.map(|field| match field {
             true => &self.field_manager,
@@ -194,9 +174,9 @@ impl TextServices {
         if self.associated.get() != with {
             let raw = manager.map_or(ptr::null_mut(), Interface::as_raw);
             let mut previous = ptr::null_mut();
-            // SAFETY: the window is this thread's; `raw` is null or a document manager this value
-            // holds for as long as the association lasts (module docs); `previous` may be written,
-            // and what it takes is a reference of its own, released below.
+            // SAFETY: the window belongs to this thread. `raw` is null or a document manager that
+            // this value holds for as long as the association lasts. `previous` outlives the call,
+            // and the reference it gets is released below.
             let result = unsafe {
                 (Interface::vtable(&self.thread).AssociateFocus)(
                     self.thread.as_raw(),
@@ -206,7 +186,7 @@ impl TextServices {
                 )
             };
             if !previous.is_null() {
-                // SAFETY: the reference `AssociateFocus` gave, taken once.
+                // SAFETY: the reference that `AssociateFocus` returned, taken once.
                 drop(unsafe { ITfDocumentMgr::from_raw(previous) });
             }
             #[cfg(test)]
@@ -216,23 +196,22 @@ impl TextServices {
             }
             self.associated.set(with);
         }
-        // SAFETY: it reads which window of this thread has the keyboard's focus.
+        // SAFETY: no argument. It reads this thread's focus.
         let focused = unsafe { GetFocus() } == self.hwnd;
         let (Some(manager), true) = (manager, focused) else {
             return true;
         };
-        // SAFETY: a document manager of this thread's activated thread manager.
+        // SAFETY: the document manager is from this thread's active thread manager.
         let set = unsafe { self.thread.SetFocus(Some(manager)) };
         #[cfg(test)]
         note_call("set_focus", answer(&set));
         set.is_ok()
     }
 
-    /// The window's input scope (`SetInputScope`); nothing when the function is not found.
+    /// Does nothing when `SetInputScope` is not found.
     fn set_scope(&self, scope: i32) {
         if let Some(set) = set_input_scope() {
-            // SAFETY: the window is this thread's, as the function asks (Microsoft Learn,
-            // `SetInputScope`); `scope` is an `InputScope` value.
+            // SAFETY: the window belongs to this thread, and `scope` is an `InputScope`.
             let _ = unsafe { set(self.hwnd, scope) };
         }
     }
@@ -255,8 +234,7 @@ impl TextServicesPort for TextServices {
                 let context = !(fresh || !has_context) || self.fresh_context();
                 context && self.associate(Some(true))
             }
-            // A secret, and no field, leave no context with the store's text anywhere, whether
-            // the association is taken or not.
+            // The store's context goes even if the association is refused.
             TsfFocus::Secret | TsfFocus::Nothing => {
                 self.pop_context();
                 self.associate(Some(false))
@@ -271,7 +249,8 @@ impl TextServicesPort for TextServices {
         let services =
             context.and_then(|context| context.cast::<ITfContextOwnerCompositionServices>().ok());
         if let Some(services) = services {
-            // SAFETY: the context's own services; no composition named ends them all.
+            // SAFETY: the services are the context's own. Without a named composition the call ends
+            // all of them.
             let _ = unsafe { services.TerminateComposition(None) };
         }
     }
@@ -295,8 +274,8 @@ impl TextServicesPort for TextServices {
         let ask =
             |call: unsafe extern "system" fn(*mut c_void, WPARAM, LPARAM, *mut BOOL) -> HRESULT| {
                 let mut ate = BOOL(0);
-                // SAFETY: the keystroke manager of this thread's thread manager, a key message's two
-                // numbers as Windows gave them, and a place for the answer.
+                // SAFETY: the keystroke manager is on its thread. The numbers are those of a key
+                // message, and `ate` outlives the call.
                 let result =
                     unsafe { call(keys.as_raw(), WPARAM(wparam), LPARAM(lparam), &mut ate) };
                 (result.0, ate.as_bool())
@@ -310,54 +289,52 @@ impl TextServicesPort for TextServices {
         }
         let _ = self.associate(None);
         self.pop_context();
-        // SAFETY: the window's empty document manager, on its thread.
+        // SAFETY: the document manager is on its thread.
         let _ = unsafe { self.empty_manager.Pop(TF_POPF_ALL) };
         self.set_scope(IS_DEFAULT);
-        // SAFETY: the one `Activate` of `make`, on this thread.
+        // SAFETY: matches the `Activate` in `make`, on the same thread.
         let _ = unsafe { self.thread.Deactivate() };
     }
 }
 
 impl Drop for TextServices {
-    /// For a window whose close path did not run: the framework lets the window go all the same.
+    /// For a window whose close path did not run.
     fn drop(&mut self) {
         self.end();
     }
 }
 
-/// Pushes a context over no text store on `manager`, the empty document manager (module docs);
-/// `None` when the framework refuses it.
+/// Gives the empty document manager its context. `None` when TSF refuses it.
 fn push_empty_context(manager: &ITfDocumentMgr, client: u32) -> Option<()> {
     let mut context = None;
     let mut cookie = 0;
-    // SAFETY: the client id is this thread's activation; no object is given, so the context has no
-    // text store; both out places may be written.
+    // SAFETY: the client id is from this thread's `Activate`. The context gets no text store, and
+    // both results outlive the call.
     let made =
         unsafe { manager.CreateContext(client, 0, None::<&IUnknown>, &mut context, &mut cookie) };
     #[cfg(test)]
     note_call("create_empty_context", answer(&made));
     let context = made.ok().and(context)?;
-    // SAFETY: a context of this document manager, made just above.
+    // SAFETY: the context was just made by this document manager.
     let pushed = unsafe { manager.Push(Some(&context)) };
     #[cfg(test)]
     note_call("push_empty_context", answer(&pushed));
     pushed.ok()
 }
 
-/// `SetInputScope` of `msctf.dll`, looked up once for the process; `None` when it is not found.
+/// Looks the function up in `msctf.dll`, once per process.
 fn set_input_scope() -> Option<SetInputScope> {
     static FOUND: OnceLock<Option<SetInputScope>> = OnceLock::new();
     *FOUND.get_or_init(|| {
-        // SAFETY: the library is Windows' own, looked for in its system folder only, so no file
-        // beside the program takes its place. The handle is never freed, so the function stays.
+        // SAFETY: the library is loaded from the system folder only, so no file beside the program
+        // takes its place. It is never freed, so the function stays valid.
         let found = unsafe {
             let library =
                 LoadLibraryExW(w!("msctf.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
             GetProcAddress(library, s!("SetInputScope"))?
         };
-        // SAFETY: the function of this name has this signature (`inputscope.h`:
-        // `HRESULT SetInputScope(HWND, InputScope)`, `InputScope` an `int`), and both are
-        // function pointers of one size.
+        // SAFETY: `inputscope.h` declares `HRESULT SetInputScope(HWND, InputScope)`, and
+        // `InputScope` is an `int`. Both types are function pointers.
         Some(unsafe {
             std::mem::transmute::<unsafe extern "system" fn() -> isize, SetInputScope>(found)
         })

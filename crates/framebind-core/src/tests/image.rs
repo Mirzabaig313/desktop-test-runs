@@ -1,6 +1,4 @@
-//! The image element (`BuildCx::image`) and the `Image` sources, seen through `App::frame`:
-//! the picture each element pushes, its fit, its state memo, and that a screen of pictures asks
-//! for no frame at rest or while a decode runs.
+//! The image element (`BuildCx::image`) and the `Image` sources, seen through `App::frame`.
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,16 +14,12 @@ use crate::image::{
 };
 use crate::{Image, ImageFit, ImageState, Memo, effect};
 
-const FRAME_NS: i64 = 16_666_667;
-
-/// How many waits for a decode a test makes at most before it gives up: a hang guard only.
+/// A guard against a hang only.
 const MAX_WAITS: usize = 16;
 
-/// Bytes past the encoded cap, in the zeroed data of the test binary, so no page of them is
-/// touched or copied.
+/// Zeroed data of the test binary, so no page of it is touched or copied.
 static TOO_BIG: [u8; MAX_ENCODED_IMAGE_BYTES + 1] = [0; MAX_ENCODED_IMAGE_BYTES + 1];
 
-/// An app showing image elements, its wake hook reporting on a channel, and its last scene.
 struct Screen {
     app: App,
     now: i64,
@@ -33,14 +27,13 @@ struct Screen {
     scene: Option<Scene>,
 }
 
-/// One image element: its picture, fit, place in dp, and corner radii.
 #[derive(Clone)]
 struct Shown {
     image: Image,
     fit: ImageFit,
     at: LayoutStyle,
     radii: [f32; 4],
-    /// Given, the element gets a signal in this slot that lays it out at no size while true.
+    /// Lays the element out at no size while the signal in the slot is true.
     hide: Option<Rc<Cell<Option<Signal<bool>>>>>,
 }
 
@@ -54,8 +47,7 @@ fn shown(image: Image, fit: ImageFit, at: LayoutStyle) -> Shown {
     }
 }
 
-/// A screen of `elements` on a 400 by 800 px viewport at scale 1, with `decoder` installed
-/// when given; the elements' state memos come back in order.
+/// A 400 × 800 px viewport at scale 1. The elements' state memos come back in order.
 fn screen(elements: Vec<Shown>, decoder: Option<TestDecoder>) -> (Screen, Vec<Memo<ImageState>>) {
     let states = Rc::new(RefCell::new(Vec::new()));
     let out = Rc::clone(&states);
@@ -117,13 +109,12 @@ fn screen(elements: Vec<Shown>, decoder: Option<TestDecoder>) -> (Screen, Vec<Me
 }
 
 impl Screen {
-    /// A repainted frame; its scene is kept.
     fn frame(&mut self) {
         self.app.repaint_all();
         assert!(self.frame_if_wanted(), "a repainted frame draws");
     }
 
-    /// A frame nothing asked for: whether one was drawn. A drawn scene is kept.
+    /// Whether a frame was wanted; its scene is kept.
     fn frame_if_wanted(&mut self) -> bool {
         self.now += FRAME_NS;
         let Some(frame) = self.app.frame(self.now) else {
@@ -147,9 +138,8 @@ impl Screen {
         self.app.update(|| state.get_untracked())
     }
 
-    /// Repainted frames and deliveries until no state in `states` is loading. The frames the
-    /// app still wants are drawn before it waits for a wake: a picture past the upload budget
-    /// waits a frame for its slot, with no job to wake the host.
+    /// Until no state in `states` is loading. Wanted frames are drawn before each wait: a picture
+    /// past the upload budget waits a frame for its slot, with no job to wake the host.
     fn settle(&mut self, states: &[Memo<ImageState>]) {
         for _ in 0..MAX_WAITS {
             self.frame();
@@ -167,20 +157,19 @@ impl Screen {
         panic!("the pictures never left loading");
     }
 
-    /// The pictures of the last scene.
     fn pictures(&self) -> Vec<PictureInstance> {
         let scene = self.scene.as_ref().expect("a frame was drawn");
         testing::instances(scene).pictures
     }
 }
 
-/// Premultiplied opaque pixels of `width_px` by `height_px`.
+/// Premultiplied and opaque.
 fn opaque(width_px: u32, height_px: u32) -> Image {
     let pixels = vec![200; width_px as usize * height_px as usize * 4];
     Image::from_rgba_opaque(width_px, height_px, pixels).expect("pixels match the sides")
 }
 
-/// A decoder whose every decode waits at a closed gate until the test opens it.
+/// Every decode waits at a closed gate until the test opens it.
 fn gated() -> (TestDecoder, Arc<Gate>, mpsc::Receiver<()>) {
     let (gate, entered) = Gate::closed();
     let mut decoder = TestDecoder::sized(32, 32);
@@ -215,7 +204,7 @@ fn an_image_element_draws_one_picture() {
 
 #[test]
 fn cover_crops_through_the_source_rectangle() {
-    // 40 by 20 texels in a 100 dp square: scaled by 5, so 20 by 20 texels fill it, centred.
+    // Scaled by 5, so 20 × 20 texels fill the square.
     let element = shown(
         opaque(40, 20),
         ImageFit::Cover,
@@ -230,7 +219,7 @@ fn cover_crops_through_the_source_rectangle() {
 
 #[test]
 fn contain_letterboxes_and_centres() {
-    // 40 by 20 texels in a 100 dp square: scaled by 2.5 to 100 by 50, centred top to bottom.
+    // Scaled by 2.5 to 100 × 50, centred.
     let element = shown(
         opaque(40, 20),
         ImageFit::Contain,
@@ -259,14 +248,14 @@ fn a_loading_image_draws_nothing() {
 #[test]
 fn the_state_signal_follows_the_entry() {
     let good = Image::from_static(b"encoded").expect("within the cap");
-    // Empty bytes: the decoder's header refuses them.
+    // The decoder refuses empty bytes.
     let bad = Image::from_bytes(Vec::new()).expect("within the cap");
     let elements = vec![
         shown(good, ImageFit::Cover, placed(0.0, 0.0, 64.0, 64.0)),
         shown(bad, ImageFit::Cover, placed(0.0, 100.0, 64.0, 64.0)),
     ];
     let (mut screen, states) = screen(elements, Some(TestDecoder::sized(32, 32)));
-    // What an effect over each memo saw, in order: the memo notifies on change only.
+    // The memo notifies on a change only.
     let seen = Rc::new(RefCell::new(Vec::new()));
     for (i, &state) in states.iter().enumerate() {
         let seen = Rc::clone(&seen);
@@ -275,7 +264,6 @@ fn the_state_signal_follows_the_entry() {
         });
     }
     screen.frame();
-    // The host's route: the wake, a delivery, and the frames it asks for, none forced.
     for _ in 0..MAX_WAITS {
         let done = states
             .iter()
@@ -315,8 +303,8 @@ fn the_state_signal_follows_the_entry() {
 
 #[test]
 fn a_failed_decode_asks_for_one_frame() {
-    // Empty bytes: the decoder's header refuses them. Nothing else is on screen, so no upload
-    // asks for the frame that shows the failure.
+    // The decoder refuses empty bytes. No upload asks for the frame that shows the failure, as
+    // nothing else is on screen.
     let bad = Image::from_bytes(Vec::new()).expect("within the cap");
     let element = shown(bad, ImageFit::Cover, placed(0.0, 0.0, 64.0, 64.0));
     let (mut screen, states) = screen(vec![element], Some(TestDecoder::sized(32, 32)));
@@ -447,7 +435,7 @@ fn a_pending_decode_asks_for_no_frame() {
     entered.recv_timeout(WAIT).expect("the decode started");
     assert!(!screen.frame_if_wanted(), "no frame while it decodes");
     gate.open();
-    // Only the wake brings the picture: no frame is polled for it.
+    // Only the wake brings the picture.
     screen.deliver_next();
     assert!(screen.frame_if_wanted(), "its arrival asks for a frame");
     assert_eq!(screen.state(states[0]), ImageState::Shown);
@@ -456,8 +444,8 @@ fn a_pending_decode_asks_for_no_frame() {
 
 #[test]
 fn a_full_picture_recovers_its_state() {
-    // Each picture holds 16 MiB, so two fill the cache and the third finds it full: which one
-    // is the pool's choice, so the test finds it.
+    // Each picture holds 16 MiB, so two fill the cache. Which one finds it full is the pool's
+    // choice.
     let side = 2_048;
     assert_eq!(side * side * 4, MAX_DECODED_IMAGE_BYTES as u32);
     let hides: Vec<_> = (0..3).map(|_| slot::<Signal<bool>>()).collect();
@@ -486,8 +474,8 @@ fn a_full_picture_recovers_its_state() {
         others.iter().all(|&i| found[i] == ImageState::Shown),
         "the other two are shown: {found:?}"
     );
-    // One shown picture leaves the screen: it draws nothing at no size, and is no longer shown
-    // two frames on, so the full one decodes again at its next draw.
+    // At no size a picture draws nothing. Two frames on it no longer counts as shown, so the
+    // refused one decodes again.
     let hide = take(&hides[others[0]]);
     screen.app.update(|| hide.set(true));
     screen.frame();
@@ -505,7 +493,7 @@ fn a_full_picture_recovers_its_state() {
     );
 }
 
-/// The sides of every picture create queued since the last take.
+/// The sides of every picture created since the last take.
 fn created_sides(screen: &mut Screen) -> Vec<(u32, u32)> {
     screen
         .app
@@ -520,8 +508,7 @@ fn created_sides(screen: &mut Screen) -> Vec<(u32, u32)> {
         .collect()
 }
 
-/// The sides one element of 128 dp square, fitted by `fit`, decodes a 2,048 by 1,024 picture
-/// at, with a decoder that keeps the aspect.
+/// The sides at which a 128 dp square decodes a 2,048 × 1,024 picture.
 fn decoded_sides(fit: ImageFit) -> Vec<(u32, u32)> {
     let mut decoder = TestDecoder::sized(2_048, 1_024);
     decoder.keeps_aspect = true;
@@ -534,15 +521,14 @@ fn decoded_sides(fit: ImageFit) -> Vec<(u32, u32)> {
 
 #[test]
 fn cover_decodes_at_the_covering_size() {
-    // Cover draws the picture 256 by 128 px and crops it to the box: it decodes at that size.
+    // Drawn 256 × 128 px and cropped to the box.
     assert_eq!(decoded_sides(ImageFit::Cover), [(256, 128)]);
-    // Contain draws it inside the box.
     assert_eq!(decoded_sides(ImageFit::Contain), [(128, 64)]);
 }
 
 #[test]
 fn a_covering_decode_stays_within_both_caps() {
-    // A long strip under Cover in a 4,096 px square would cover at its own 32,768 by 64.
+    // To cover the 4,096 px square, the strip would decode at 32,768 × 64.
     let image = Image::from_static(b"encoded").expect("within the cap");
     let element = shown(image, ImageFit::Cover, placed(0.0, 0.0, 4_096.0, 4_096.0));
     let decoder = TestDecoder::sized(32_768, 64);
@@ -558,7 +544,7 @@ fn a_covering_decode_stays_within_both_caps() {
 
 #[test]
 fn a_full_cache_at_rest_asks_one_frame() {
-    // Two 16 MiB pictures fill the cache; a third, shown later, finds it full of shown ones.
+    // Two 16 MiB pictures fill the cache, so the third finds it full of shown ones.
     let side = 2_048;
     let hide = slot::<Signal<bool>>();
     let elements = vec![
@@ -590,7 +576,7 @@ fn a_full_cache_at_rest_asks_one_frame() {
             break;
         }
     }
-    // Wakes of the first two are spent: the next is the third's.
+    // The wakes of the first two.
     while screen.woke.try_recv().is_ok() {}
     screen.app.update(|| hide.set(false));
     assert!(screen.frame_if_wanted(), "the third's first draw");

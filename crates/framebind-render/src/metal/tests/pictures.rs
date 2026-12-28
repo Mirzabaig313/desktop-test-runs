@@ -1,6 +1,5 @@
-//! Pictures on a real Metal device: what they draw against the CPU reference, and what becomes of a
-//! slot's texture and its staged bytes when it is released, refused, purged or dropped. A failed
-//! check names counts and slots, never a texel (rule 7).
+//! Pictures on a real Metal device: what they draw, and what becomes of a slot's texture and its
+//! staged bytes. A failed check names counts and slots, never a texel.
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -30,13 +29,13 @@ use crate::geometry::{Rect, Size};
 use crate::picture_plan::{WARN_PICTURE_CREATE_FAILED, WARN_PICTURE_UPLOAD_INVALID};
 use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
 use crate::scene::{Picture, Scene};
-use crate::test_support::{glass_at, rect};
+use crate::test_support::{glass_at, rect, release_picture};
 use crate::warnings::WARN_STAGE_NEEDS;
 
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 
-/// A frame still in flight samples a released photo, on the screen or under glass, while the next one clears
-/// it: Metal alone orders the two, by tracking the texture. No other test is sure to fail without that.
+/// A frame still samples a released photo while the next one clears it. Only Metal's hazard
+/// tracking orders the two, and only this test is sure to fail without it.
 #[test]
 fn metal_tracks_a_sampled_textures_hazards() {
     with_gpu(|gpu| {
@@ -46,7 +45,7 @@ fn metal_tracks_a_sampled_textures_hazards() {
     });
 }
 
-/// Premultiplied texels of a smooth, photo-like picture, `alpha(x)` opaque.
+/// Premultiplied texels of a smooth, photo-like picture.
 fn texels(width: u32, height: u32, alpha: impl Fn(u32) -> u8) -> Vec<u8> {
     let mut bytes = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
@@ -74,15 +73,8 @@ fn create_of(slot: u32, [width, height]: [u32; 2], pixels: Vec<u8>) -> TextureUp
     })
 }
 
-/// An opaque picture of `side` by `side` texels for `slot`.
 fn create(slot: u32, side: u32) -> TextureUpload {
     create_of(slot, [side, side], texels(side, side, |_| 255))
-}
-
-fn release(slot: u32) -> TextureUpload {
-    TextureUpload::Picture(PictureUpload::Release {
-        slot: TextureSlot::new(slot),
-    })
 }
 
 fn picture(bounds: Rect, uv: Rect, slot: u32) -> Picture {
@@ -98,7 +90,6 @@ fn picture(bounds: Rect, uv: Rect, slot: u32) -> Picture {
     }
 }
 
-/// An 8 px picture of each of `slots`, side by side.
 fn pictures_of(slots: &[u32]) -> Scene {
     let mut scene = Scene::default();
     for (i, &slot) in slots.iter().enumerate() {
@@ -108,18 +99,15 @@ fn pictures_of(slots: &[u32]) -> Scene {
     scene
 }
 
-/// The texture of `slot`, held.
 fn texture_of(renderer: &Renderer, slot: u32) -> Option<Texture> {
     let texture = renderer.core.pictures.texture(TextureSlot::new(slot))?;
     Some(objc2::Message::retain(texture))
 }
 
-/// How many textures were let go of and not freed.
 fn waiting(released: &Released) -> usize {
     released.all().count()
 }
 
-/// Whether every byte of `texture` is zero.
 fn is_zeroed(renderer: &mut Renderer, texture: &Texture) -> bool {
     let bytes = renderer.read_texture(texture).expect("it reads back");
     bytes.iter().all(|byte| *byte == 0)
@@ -138,7 +126,7 @@ fn metal_draws_a_picture_as_the_reference_does() {
     let whole = rect(0.0, 0.0, 16.0, 12.0);
     let mut scene = Scene::default();
     scene.push_quad(quad(0.0, 0.0, 96.0, 40.0, Rgba(200, 40, 90, 255)));
-    // Its own size, stretched, shrunk, cropped, and at a fraction of a pixel.
+    // At its own size, stretched, shrunk, cropped, and at a fraction of a pixel.
     scene.push_picture(picture(rect(4.0, 4.0, 16.0, 12.0), whole, 3));
     scene.push_picture(picture(rect(24.0, 4.0, 40.0, 30.0), whole, 3));
     scene.push_picture(picture(rect(68.0, 4.0, 9.0, 7.0), whole, 3));
@@ -150,7 +138,7 @@ fn metal_draws_a_picture_as_the_reference_does() {
     // Texels that fade out, from a slot of another size.
     let faded = rect(0.0, 0.0, 8.0, 8.0);
     scene.push_picture(picture(rect(4.0, 24.0, 16.0, 16.0), faded, 70));
-    // Rounded corners and half opacity, then a clip through one, then the scene's darken.
+    // Rounded corners with half opacity, a clip, then the scene's darken.
     scene.push_picture(Picture {
         radii: [9.0, 3.0, 0.0, 6.0],
         opacity: 128,
@@ -165,7 +153,7 @@ fn metal_draws_a_picture_as_the_reference_does() {
     scene.set_darken(0.4);
     scene.push_picture(picture(rect(76.0, 48.0, 16.0, 16.0), faded, 70));
     scene.set_darken(0.0);
-    // Over the pictures: a quad, which starts a layer, and a picture over it.
+    // A quad starts a layer, with a picture over it.
     scene.push_quad(quad(10.0, 54.0, 12.0, 12.0, Rgba(20, 220, 80, 180)));
     scene.push_picture(picture(rect(14.0, 58.0, 8.0, 8.0), faded, 70));
     let uploads = vec![
@@ -187,7 +175,7 @@ fn pictures_of_edge_sizes_match_the_reference() {
     let side = MAX_PICTURE_SIDE_PX;
     let [wide, tall] = [whole(side as f32, 1.0), whole(1.0, side as f32)];
     scene.push_picture(picture(rect(0.0, 36.0, 64.0, 8.0), wide, 2));
-    // The last 64 texels at their own size, up to the texture's far edge.
+    // The last 64 texels, up to the texture's far edge.
     let end = rect(side as f32 - 64.0, 0.0, 64.0, 1.0);
     scene.push_picture(picture(rect(0.0, 48.0, 64.0, 1.0), end, 2));
     scene.push_picture(picture(rect(58.0, 0.0, 4.0, 34.0), tall, 3));
@@ -202,7 +190,7 @@ fn pictures_of_edge_sizes_match_the_reference() {
 
 #[test]
 fn an_opaque_picture_draws_its_own_texels() {
-    // The reference comparison would pass if neither drew: here the texels themselves are expected.
+    // The comparison with the reference would pass if neither drew.
     let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(32))) else {
         return;
     };
@@ -240,11 +228,16 @@ fn metal_clears_a_released_texture() {
     );
     let [released, kept] = [5, 6].map(|slot| texture_of(&renderer, slot).expect("a texture"));
     assert!(!is_zeroed(&mut renderer, &released), "it holds the picture");
-    draw_image(&mut renderer, &pictures_of(&[6]), vec![release(5)], CLEAR);
+    draw_image(
+        &mut renderer,
+        &pictures_of(&[6]),
+        vec![release_picture(5)],
+        CLEAR,
+    );
     assert!(is_zeroed(&mut renderer, &released), "cleared by its frame");
     assert!(texture_of(&renderer, 5).is_none(), "the slot is empty");
     assert!(!is_zeroed(&mut renderer, &kept), "the other slot is kept");
-    // The texture waits for its frame to be seen done, at the slot's next use.
+    // The texture is freed at the slot's next use.
     assert_eq!(waiting(&renderer.core.released), 1);
     for left in [1, 0] {
         draw_image(&mut renderer, &pictures_of(&[6]), Vec::new(), CLEAR);
@@ -262,7 +255,7 @@ fn a_slot_reused_in_one_frame_draws_the_new_picture() {
     draw_image(&mut renderer, &scene, vec![create(0, 8)], CLEAR);
     let old = texture_of(&renderer, 0).expect("a texture");
     let green = [0, 255, 0, 255].repeat(64);
-    let uploads = vec![release(0), create_of(0, [8, 8], green)];
+    let uploads = vec![release_picture(0), create_of(0, [8, 8], green)];
     let image = draw_image(&mut renderer, &scene, uploads, CLEAR);
     assert!(image.pixel(4, 4) == [0, 255, 0, 255], "the new picture");
     assert!(is_zeroed(&mut renderer, &old));
@@ -274,7 +267,6 @@ fn metal_wipes_picture_staging() {
         return;
     };
     let scene = pictures_of(&[0, 1]);
-    // Slot 0 uploads, slot 1 uploads nothing, slot 0 is used again.
     let uploads = vec![create(0, 8), create_of(1, [3, 1], texels(3, 1, |_| 255))];
     draw_image(&mut renderer, &scene, uploads, CLEAR);
     draw_image(&mut renderer, &scene, Vec::new(), CLEAR);
@@ -284,7 +276,6 @@ fn metal_wipes_picture_staging() {
     assert_eq!(wiped, 8 * 8 * 4 + 3 * 4, "every staged picture byte");
 }
 
-/// A backend over a layer in no window, of `size`.
 fn backend(size: Size, config: &RendererConfig) -> Option<(Retained<CAMetalLayer>, MetalBackend)> {
     backend_over(size, size, config)
 }
@@ -297,7 +288,6 @@ fn packet(scene: Scene, uploads: Vec<TextureUpload>) -> FramePacket {
     }
 }
 
-/// The slots `backend` reports failed for a frame of pictures of `slots` with `uploads`.
 fn failed_by(backend: &mut MetalBackend, slots: &[u32], uploads: Vec<TextureUpload>) -> Vec<u32> {
     let stats = backend.draw(packet(pictures_of(slots), uploads));
     indices(stats.expect("the frame draws").failed_pictures)
@@ -312,7 +302,6 @@ fn metal_refuses_the_picture_stages() {
     };
     assert!(failed_by(&mut backend, &[0], vec![create(0, 8)]).is_empty());
     assert_eq!(kinds(&backend.take_warnings()), [WARN_STAGE_NEEDS]);
-    // The picture draws in the default form all the same.
     let texture = backend.core().pictures.texture(TextureSlot::new(0));
     let format = texture.expect("a texture").pixelFormat();
     assert_eq!(format, MTLPixelFormat::RGBA8Unorm);
@@ -325,7 +314,6 @@ fn a_refused_texture_fails_its_slot() {
     };
     assert!(failed_by(&mut backend, &[1], vec![create(1, 8)]).is_empty());
     backend.core().pictures.refuse_creates = true;
-    // Slot 2 is created and Metal makes no texture: the frame draws, and the app hears of it once.
     assert_eq!(failed_by(&mut backend, &[1, 2], vec![create(2, 8)]), [2]);
     let warnings = kinds(&backend.take_warnings());
     assert_eq!(warnings, [WARN_PICTURE_CREATE_FAILED, WARN_PICTURE_MISSING]);
@@ -341,20 +329,18 @@ fn a_bad_step_or_an_empty_slot_is_reported() {
     let Some((_layer, mut backend)) = backend(surface(64), &RendererConfig::new()) else {
         return;
     };
-    // Pixels of the wrong length, refused by the plan before Metal sees them.
+    // Pixels of the wrong length are refused by the plan.
     let short = create_of(4, [8, 8], vec![9; 8]);
     assert_eq!(failed_by(&mut backend, &[], vec![short]), [4]);
     assert_eq!(
         kinds(&backend.take_warnings()),
         [WARN_PICTURE_UPLOAD_INVALID]
     );
-    // A picture of a slot no create filled draws nothing and is reported too, so that the app shows
-    // no hole for good.
+    // A slot that no create filled is reported, so that the app does not show a hole for good.
     assert_eq!(failed_by(&mut backend, &[9], Vec::new()), [9]);
     assert_eq!(kinds(&backend.take_warnings()), [WARN_PICTURE_MISSING]);
 }
 
-/// Every texture of `backend`'s slots `slots`, held.
 fn held_textures(backend: &mut MetalBackend, slots: &[u32]) -> Vec<Texture> {
     let pictures = &backend.core().pictures;
     let texture = |&slot| {
@@ -365,17 +351,16 @@ fn held_textures(backend: &mut MetalBackend, slots: &[u32]) -> Vec<Texture> {
     slots.iter().filter_map(texture).collect()
 }
 
-/// How many of `textures` hold a byte that is not zero, read by a renderer of their device's.
+/// How many of `textures` hold a byte that is not zero.
 fn with_pixels(textures: &[Texture]) -> usize {
     let mut reader = Renderer::new(surface(8)).expect("a reader");
     let kept = textures.iter().filter(|t| !is_zeroed(&mut reader, t));
     kept.count()
 }
 
-/// The releases of `slots` in a purge that draws no frame of its own accord.
 fn purge_of(slots: &[u32], keep_last: bool) -> Purge {
     Purge {
-        uploads: slots.iter().copied().map(release).collect(),
+        uploads: slots.iter().copied().map(release_picture).collect(),
         presents: 0,
         keep_last,
         off_screen: false,
@@ -391,7 +376,7 @@ fn a_purge_frees_with_no_frame_to_come() {
     assert!(failed_by(&mut backend, &[0, 1, 2], uploads).is_empty());
     let textures = held_textures(&mut backend, &[0, 1, 2]);
     assert_eq!(with_pixels(&textures), 3);
-    // With no area nothing is drawn: the purge alone clears and frees what the core released.
+    // With no area nothing is drawn, so the purge alone clears and frees.
     backend.resize(Size { w: 0, h: 0 }).expect("resized");
     let before = backend.presented_frames();
     backend.purge(purge_of(&[0, 2], false)).expect("purged");
@@ -399,7 +384,7 @@ fn a_purge_frees_with_no_frame_to_come() {
     assert_eq!(indices(backend.core().pictures.held()), [1]);
     assert_eq!(waiting(&backend.core().released), 0);
     assert_eq!(with_pixels(&textures), 1, "the slot not released is kept");
-    // The releases are carried out: a slot takes a new picture.
+    // The slots are free for new pictures.
     backend.resize(surface(64)).expect("resized");
     assert!(failed_by(&mut backend, &[0, 1], vec![create(0, 8)]).is_empty());
     assert!(backend.take_warnings().is_empty());
@@ -413,7 +398,6 @@ fn the_background_present_fails_no_slot() {
     assert!(failed_by(&mut backend, &[0, 1], vec![create(0, 8), create(1, 8)]).is_empty());
     let textures = held_textures(&mut backend, &[0, 1]);
     let before = backend.presented_frames();
-    // The purge presents the kept scene once, with its pictures released.
     backend.purge(purge_of(&[0, 1], true)).expect("purged");
     assert_eq!(backend.presented_frames(), before + 1);
     assert!(backend.take_warnings().is_empty());
@@ -423,16 +407,15 @@ fn the_background_present_fails_no_slot() {
     assert!(failed_by(&mut backend, &[], Vec::new()).is_empty());
 }
 
-/// A backend that drew pictures of slots 0 and 1 and has no area, their textures, and slot 0's
-/// release in a purge whose clear is committed and read as ending in `state`: its error, with every
-/// texture held, the release queued and nothing freed.
+/// A purge that releases slot 0, on a backend with pictures in slots 0 and 1, whose clear is read
+/// as ending in `state`. Returns the textures and the purge's error.
 fn purged_badly(state: BufferState) -> Option<(MetalBackend, Vec<Texture>, RenderError)> {
     let (_layer, mut backend) = backend(surface(64), &RendererConfig::new())?;
     assert!(failed_by(&mut backend, &[0, 1], vec![create(0, 8), create(1, 8)]).is_empty());
     let textures = held_textures(&mut backend, &[0, 1]);
     backend.resize(Size { w: 0, h: 0 }).expect("resized");
     backend.core().wait_all_slots().expect("the frame ends");
-    // The frame's own buffer is seen done already: what fails is the purge's clear.
+    // The frame's own buffer is done, so only the purge's clear can fail.
     backend.core().slots = Default::default();
     let error = with_short_waits(|| {
         with_told_state(state, || {
@@ -465,7 +448,6 @@ fn a_purge_clear_still_open_frees_nothing() {
     };
     assert!(matches!(error, RenderError::Device(METAL_WAIT_TIMED_OUT)));
     assert_eq!(backend.core().unended.len(), 1, "its buffer is kept");
-    // The next purge finds the release where it was.
     backend.purge(purge_of(&[], false)).expect("purged");
     assert_eq!(indices(backend.core().pictures.held()), [1]);
     assert_eq!(with_pixels(&textures), 1);
@@ -478,9 +460,9 @@ fn a_released_picture_outlives_an_open_status() {
     };
     let scene = pictures_of(&[0]);
     draw_image(&mut renderer, &scene, vec![create(0, 8)], CLEAR);
-    draw_image(&mut renderer, &scene, vec![release(0)], CLEAR);
+    draw_image(&mut renderer, &scene, vec![release_picture(0)], CLEAR);
     draw_image(&mut renderer, &scene, Vec::new(), CLEAR);
-    // The release's slot comes again: its event has signalled and its status is read as open.
+    // At the slot's next use the event has signalled and the status is read as open.
     let committed = renderer.committed_frames();
     with_short_waits(|| {
         with_told_state(BufferState::Pending, || {
@@ -510,10 +492,11 @@ fn a_release_under_glass_clears_and_draws() {
     ));
     draw_image(&mut renderer, &scene, vec![create(0, 8)], CLEAR);
     let old = texture_of(&renderer, 0).expect("a texture");
-    // The atlas step has the backdrop blurred again, so the uploads ride in the glass pass's buffer.
+    // The atlas step has the backdrop blurred again, so the uploads go into the glass pass's
+    // buffer.
     let green = create_of(0, [8, 8], [0, 255, 0, 255].repeat(64));
     let mut uploads = atlas_uploads();
-    uploads.extend([release(0), green]);
+    uploads.extend([release_picture(0), green]);
     let image = draw_image(&mut renderer, &scene, uploads, CLEAR);
     let slot = renderer.core.last.expect("a frame");
     assert!(renderer.core.slots[slot].glass.is_some(), "it blurs");
@@ -568,7 +551,7 @@ fn a_failed_drop_wait_keeps_pictures() {
         vec![create(0, 8), create(1, 8)],
         CLEAR,
     );
-    draw_image(&mut renderer, &scene, vec![release(0)], CLEAR);
+    draw_image(&mut renderer, &scene, vec![release_picture(0)], CLEAR);
     renderer.drop_after_failed_wait();
     let kept = "the target, the held picture and the released one";
     assert_eq!(owed::waiting().0, 3, "{kept}");
@@ -584,7 +567,7 @@ fn released_lists_stay_within_their_room() {
     let fill = every(|slot| create(slot, 1)).collect();
     renderer.draw(&scene, fill, CLEAR).expect("a frame");
     for frame in 1..=4 {
-        let steps = every(release).chain(every(|slot| create(slot, 1)));
+        let steps = every(release_picture).chain(every(|slot| create(slot, 1)));
         renderer
             .draw(&scene, steps.collect(), CLEAR)
             .expect("a frame");
@@ -613,8 +596,8 @@ fn a_picture_upload_keeps_the_glass_blur() {
     };
     draw_image(&mut renderer, &scene, vec![create(0, 8)], CLEAR);
     assert!(blurs(&renderer), "the first frame blurs");
-    // The arrival changes its own picture alone; an atlas step does blur again.
-    let arrival = vec![release(0), create(0, 8)];
+    // A new picture blurs only what it is under. An atlas step blurs everything.
+    let arrival = vec![release_picture(0), create(0, 8)];
     draw_image(&mut renderer, &scene, arrival, CLEAR);
     assert!(
         !blurs(&renderer),
@@ -624,7 +607,6 @@ fn a_picture_upload_keeps_the_glass_blur() {
     assert!(blurs(&renderer));
 }
 
-/// As `heap.rs`'s steady frame, with pictures of three slots, one drawn twice.
 #[test]
 #[cfg_attr(
     debug_assertions,

@@ -1,11 +1,7 @@
-//! The window's own frame on the Wayland connection (`wayland::decorations` decides it): the
-//! inset set at each configure, the pointer's place over the window, the resize edges along the
-//! border with their cursor, and the requests carried out on the `xdg_toplevel`. The seat's
-//! presses come in with their serials through `seat_client` (`decorations::route_serial`).
+//! The Wayland side of the window's own frame, which `wayland::decorations` decides.
 //!
-//! A press on a resize edge goes to the compositor and never to the app; every other event goes
-//! on to the app as before. A move or a resize takes the pointer: the compositor sends the
-//! window a leave, which ends what the app held of the press (`wayland::pointer`).
+//! A press on a resize edge goes to the compositor and not to the app. When a move or resize
+//! starts, the compositor sends the window a leave, which ends the app's press.
 
 use wayland_client::protocol::wl_pointer;
 use wayland_client::protocol::wl_seat::WlSeat;
@@ -18,8 +14,7 @@ use crate::wayland::window::WindowId;
 use framebind_host::driver::Guarded;
 
 impl WindowState {
-    /// A configure sequence ended: its frame state applies, and a change of who draws the frame
-    /// is logged.
+    /// Applies the frame state at the end of a configure, and logs a change of who draws the frame.
     pub(super) fn frame_configured(&mut self) {
         if self.decorations.apply() {
             (self.driver.errors())(self.decorations.mode_line());
@@ -27,18 +22,15 @@ impl WindowState {
         self.frame_to_app();
     }
 
-    /// Tells the app the window's state and sets the top inset its header bar fills (the bar's
-    /// height at the window's density, so again after a configure that changed the scale).
-    /// True when either changed: a frame is then owed.
+    /// Tells the app the window's state and the top inset for its header bar. True if either
+    /// changed and a frame is needed. The inset depends on the density.
     pub(super) fn frame_to_app(&mut self) -> bool {
         let frame = self.decorations.window_frame(self.buttons);
         let core = &mut self.driver.core;
         core.window_frame(frame) | self.decorations.set_inset(core)
     }
 
-    /// The settings the D-Bus thread sent since the last take, written into the app: the
-    /// system's settings, and the desktop's button layout into the window's frame. True when one
-    /// changed, so a frame is owed; a take with nothing new changes nothing.
+    /// Applies the settings from the D-Bus thread. True if one changed and a frame is needed.
     pub(super) fn settings_arrived(&mut self, slot: &SettingsSlot) -> bool {
         let Some(settings) = slot.take() else {
             return false;
@@ -48,8 +40,8 @@ impl WindowState {
         self.frame_to_app() | changed
     }
 
-    /// Carries out the window requests the app queued in its last call, while the press that
-    /// made one is held; `last` is the seat's last press, for the window menu.
+    /// Carries out what the app asked of its window. Must run while the press behind the request is
+    /// still held. `last` is the last press, for the window menu.
     pub(super) fn drain_window_requests(&mut self, seat: Option<&WlSeat>, last: Option<u32>) {
         let requests = self.driver.core.app_mut().take_window_requests();
         for request in requests {
@@ -59,8 +51,7 @@ impl WindowState {
         }
     }
 
-    /// Carries out `call` on the toplevel with `seat`, the seat of the press it names. Nothing
-    /// after the window's close: its objects are gone.
+    /// Sends `call` to the compositor. Does nothing after the close, when the objects are gone.
     pub(super) fn carry_out(&mut self, seat: Option<&WlSeat>, call: ToplevelCall) {
         if self.driver.is_closed() {
             return;
@@ -80,7 +71,7 @@ impl WindowState {
             (ToplevelCall::SetMaximized, _) => toplevel.set_maximized(),
             (ToplevelCall::UnsetMaximized, _) => toplevel.unset_maximized(),
             (ToplevelCall::Close, _) => self.close_asked = true,
-            // No seat: the press it names is gone with it.
+            // The press went away with the seat.
             (ToplevelCall::Move { .. } | ToplevelCall::Resize { .. }, None)
             | (ToplevelCall::WindowMenu { .. }, None) => {}
         }
@@ -88,9 +79,8 @@ impl WindowState {
 }
 
 impl State {
-    /// The frame's part of a pointer `event`, before the app's: the window `left` lost the
-    /// pointer, and `over` has it, where the event puts it. The presses and releases of its
-    /// buttons come through the seat's serials (`seat_client`, `decorations::route_serial`).
+    /// Updates the frame for a pointer event before the app gets it. `left` lost the pointer and
+    /// `over` has it.
     pub(super) fn frame_follows_pointer(
         &mut self,
         left: Option<WindowId>,
@@ -123,8 +113,8 @@ impl State {
         }
     }
 
-    /// After the app had a pointer event, and after a configure of the window `over`: over a
-    /// resize edge the edge's cursor shows, and elsewhere the app's.
+    /// Shows the resize cursor over an edge and the app's cursor elsewhere. Call it after the app
+    /// handled a pointer event and after a configure.
     pub(super) fn frame_cursor(&mut self, over: Option<WindowId>) {
         let Some(window) = over.and_then(|id| self.window.find(id)) else {
             return;

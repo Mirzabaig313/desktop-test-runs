@@ -1,5 +1,3 @@
-//! `labelled`: a caption above a view, or below it, read next to it.
-
 use accesskit::Role;
 use framebind_test::{Finder, TestApp};
 

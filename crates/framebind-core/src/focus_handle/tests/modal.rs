@@ -1,10 +1,9 @@
-//! The modal element a focus request is held to: decided from the tree alone, it agrees with
-//! the paint's decision on a painted tree, and it holds back requests for what lies outside it.
+//! Focus requests while a modal element is shown. The modal element found in the tree must be the
+//! one the paint finds.
 
 use super::{app, bound_field, column, focused, is_start, modal_dialog, sized};
 use crate::{BuildCx, ElementId, Semantics};
 
-/// A 100 × 40 dp box with `semantics`.
 fn boxed(cx: &mut BuildCx, semantics: fn() -> Semantics) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, || sized(100.0, 40.0));
@@ -12,7 +11,7 @@ fn boxed(cx: &mut BuildCx, semantics: fn() -> Semantics) -> ElementId {
     e
 }
 
-/// A modal box with `hidden` set, as a dialog closed by hiding it is.
+/// A dialog that is closed by hiding it.
 fn hidden_modal() -> Semantics {
     Semantics {
         hidden: true,
@@ -27,9 +26,8 @@ fn hidden() -> Semantics {
     }
 }
 
-/// Builds `layout` (the root, and the modal element it should count), paints it once, and
-/// checks that the paint's decision (`modal_root`, from that paint's boxes) and the tree's
-/// (`modal_in_tree`) both name that element.
+/// Builds `layout` (the root and the expected modal element), paints it once, and checks that
+/// `modal_root` and `modal_in_tree` both name that element.
 fn both_name(
     what: &str,
     layout: impl FnOnce(&mut BuildCx) -> (ElementId, Option<ElementId>) + 'static,
@@ -102,8 +100,7 @@ fn a_field_in_the_older_of_two_modals_is_not_focused() {
     assert!(is_start(&requests[0]));
 }
 
-/// Requests in one flush: the last one wins, so the two requests go in turn, with no paint
-/// between, both while the dialog is known only from the tree.
+/// No paint happens between the two requests, so the dialog is known only from the tree.
 #[test]
 fn a_modal_built_by_a_handler_refuses_the_field_behind_and_takes_the_one_inside() {
     let (mut app, focus, (root, behind, h_behind)) = app(|cx| {
@@ -111,8 +108,6 @@ fn a_modal_built_by_a_handler_refuses_the_field_behind_and_takes_the_one_inside(
         let root = column(cx, &[behind]);
         (root, (root, behind, h_behind))
     });
-    // One handler builds the dialog and asks for the field behind it: refused, which needs
-    // the dialog found.
     let h_inside = app.with_cx(|cx| {
         let (inside, h_inside) = bound_field(cx, "inside");
         let dialog = column(cx, &[inside]);
@@ -123,7 +118,6 @@ fn a_modal_built_by_a_handler_refuses_the_field_behind_and_takes_the_one_inside(
     });
     assert_eq!(focused(&mut app, focus), None, "behind the new dialog");
     assert_eq!(app.take_requests(), []);
-    // The field inside it is granted, still before any paint.
     app.update(|| h_inside.focus());
     assert!(app.update(|| h_inside.is_focused()));
     let requests = app.take_requests();

@@ -1,6 +1,5 @@
-//! Test support shared by this crate's tests and by the tests of a platform host crate: a fake
-//! render backend, a recording log and a counting allocator. It is public and always compiled,
-//! like `framebind_render::testing`; a platform host crate uses it from its tests only.
+//! Support for this crate's tests and those of the platform host crates: a fake backend, a
+//! recording log and a counting allocator. Not for use outside tests.
 
 use framebind_core::testing;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,10 +16,10 @@ use framebind_render::geometry::{Rect, Size};
 use framebind_render::report::FrameReport;
 use framebind_render::scene::{Glyph, Quad, Scene};
 
-/// Generous bound for waiting on another thread; tests never sleep.
+/// Only guards against a hang.
 pub const WAIT: Duration = Duration::from_secs(10);
 
-/// The report the tests give a [`FakeBackend`]: every number but the three set is 0.
+/// A sample report for a [`FakeBackend`].
 pub fn sample_report() -> FrameReport {
     let mut report = FrameReport::new();
     report.render_ns = 7_000;
@@ -29,53 +28,49 @@ pub fn sample_report() -> FrameReport {
     report
 }
 
-/// One call into a [`FakeBackend`], in the order the render thread made them.
+/// A call into a [`FakeBackend`].
 #[derive(Debug, PartialEq)]
 pub enum Call {
-    /// A draw of a packet with this clear colour and this many uploads.
+    /// A draw with this clear colour and number of uploads.
     Draw { clear: Rgba, uploads: usize },
-    /// A redraw of the kept last scene, with its grey glyph count (`None`: no scene kept).
+    /// A redraw of the last scene, with its grey glyph count. `None` if no scene was kept.
     Redraw { glyphs: Option<usize> },
-    /// A purge as the fake was given it.
+    /// A purge.
     Purge {
         uploads: Vec<TextureUpload>,
         presents: u32,
         keep_last: bool,
     },
-    /// A purge that presents nothing (`Purge::off_screen`), with this many uploads.
+    /// A purge that presents nothing (`Purge::off_screen`), with this number of uploads.
     PurgeOffScreen { uploads: usize, keep_last: bool },
 }
 
-/// One `draw` call as the fake saw it.
+/// One draw.
 pub struct Drawn {
     pub clear: Rgba,
     pub uploads: Vec<TextureUpload>,
     pub glyphs: usize,
-    /// Grey glyphs whose atlas rectangle no region uploaded since the grey atlas's last clear
-    /// or resize covers: on a GPU they would sample cleared texels and draw nothing.
+    /// Grey glyphs whose place in the atlas has not been uploaded since its last clear or resize. A
+    /// GPU would draw nothing for them.
     pub missing_glyphs: usize,
-    /// Atlas rectangle `[x, y, w, h]` of each glyph instance, in order.
+    /// Atlas rectangle `[x, y, w, h]` of each glyph.
     pub glyph_uvs: Vec<[f32; 4]>,
-    /// Physical bounds `[x, y, w, h]` and linear premultiplied fill of each quad, in order.
+    /// Bounds `[x, y, w, h]` in physical px and linear premultiplied fill of each quad.
     pub quads: Vec<([f32; 4], [f32; 4])>,
-    /// How many pictures the scene draws.
     pub pictures: usize,
-    /// In `recycles` mode: whether the scene's buffers had to grow to take [`PROBE`] more quads
-    /// and glyphs. A scene the renderer gave back has room from its earlier probe; a fresh
-    /// one does not.
+    /// With `recycles`: whether the scene's buffers had to grow for [`PROBE`] more primitives. A
+    /// recycled scene has room for them, a new one does not.
     pub grew: bool,
-    /// The wanted present time the frame came with ([`Backend::draw_at`]): `None` for a frame
-    /// the host sent no time with, and for one drawn with [`Backend::draw`].
+    /// The present time passed to [`Backend::draw_at`].
     pub desired_present_ns: Option<u64>,
 }
 
-/// Primitives of each kind the recycling fake adds to every scene it is given.
+/// How many primitives of each kind the fake adds to a scene with `recycles`.
 pub const PROBE: usize = 512;
 
-/// The test's side of a [`FakeBackend`].
 pub struct Probe {
     pub drawn: Receiver<Drawn>,
-    /// Receives the name of the thread that dropped the backend.
+    /// The name of the thread that dropped the backend.
     pub dropped: Receiver<String>,
     pub resizes: Arc<Mutex<Vec<Size>>>,
     pub was_dropped: Arc<AtomicBool>,
@@ -83,19 +78,16 @@ pub struct Probe {
     pub entered: Receiver<()>,
     /// Releases a gated `draw`.
     pub go: Sender<()>,
-    /// Signalled on every `redraw`.
     pub redrawn: Receiver<()>,
-    /// Every draw, redraw and purge, in order. Read it after the render thread has stopped
-    /// (`Host::detach`, `RenderThread::stop`) to see all of them.
+    /// Every draw, redraw and purge. Complete only after the render thread has stopped.
     pub calls: Arc<Mutex<Vec<Call>>>,
-    /// Signalled once for each call recorded in `calls`.
+    /// Signalled for each entry in `calls`.
     pub called: Receiver<()>,
-    /// The time the backend was told to have ended by. The fake waits for nothing it could cut.
+    /// When the backend was told to end by. The fake ignores it.
     pub deadline: Arc<BackendDeadline>,
 }
 
-/// Records every call; can block in its first `draw` and return scripted
-/// errors.
+/// Records every call. It can block in its first draw and return scripted errors.
 pub struct FakeBackend {
     drawn: Sender<Drawn>,
     dropped: Sender<String>,
@@ -104,50 +96,44 @@ pub struct FakeBackend {
     entered: Sender<()>,
     go: Receiver<()>,
     gated: bool,
-    /// Results for successive draws; `Ok` once exhausted.
     pub results: Vec<Result<(), RenderError>>,
-    /// Results for successive resizes; `Ok` once exhausted.
     pub resize_results: Vec<Result<(), RenderError>>,
     pub warnings: Vec<Warning>,
-    /// The report the backend gives (`None`: the report is off). Each draw that presented adds
-    /// its count to `render_ns`, so the reports of two draws differ.
+    /// The report to give, if any. `render_ns` grows with each presented draw, so two reports
+    /// differ.
     pub report: Option<FrameReport>,
-    /// The replay lines the backend gives, one for each call of `take_replay_line`, in order.
+    /// Returned one by one by `take_replay_line`.
     #[cfg(any(test, feature = "lab"))]
     pub replay_lines: Vec<String>,
-    /// The readback check's lines the backend gives, one for each call of `take_identity_line`,
-    /// in order.
+    /// Returned one by one by `take_identity_line`.
     #[cfg(any(test, feature = "lab"))]
     pub identity_lines: Vec<String>,
-    /// The retention check's lines the backend gives, one for each call of
-    /// `take_retention_line`, in order.
+    /// Returned one by one by `take_retention_line`.
     #[cfg(any(test, feature = "lab"))]
     pub retention_lines: Vec<String>,
-    /// How many times `stale` answers true after a draw (each `redraw` uses one).
+    /// How many times `stale` is true after a draw.
     pub stale_frames: u32,
-    /// How many of the next draws that succeed present nothing (as a skipped frame).
+    /// How many of the next successful draws present nothing.
     pub unpresented: u32,
-    /// Draws and redraws that presented a frame.
     presented: u64,
     drew: bool,
     redrawn: Sender<()>,
-    /// Keeps the last scene and hands the one before it back (`take_spare_scene`), as
-    /// `VulkanBackend` does. Each `Drawn` then goes out when the render thread takes the
-    /// warnings, after it has put the spare where the UI thread takes it from.
+    /// Keeps the last scene and hands back the one before, as `VulkanBackend` does. Each `Drawn` is
+    /// then sent only when the render thread takes the warnings, after it has passed on the spare
+    /// scene.
     pub recycles: bool,
     last: Option<Scene>,
     spare: Option<Scene>,
     unsent: Option<Drawn>,
     calls: Arc<Mutex<Vec<Call>>>,
     called: Sender<()>,
-    /// The grey glyph count of the kept last scene, `None` when none is kept.
+    /// The grey glyph count of the kept scene.
     last_glyphs: Option<usize>,
-    /// The grey atlas regions `[x, y, w, h]` uploaded since its last clear or resize.
+    /// Regions `[x, y, w, h]` uploaded since the grey atlas's last clear or resize.
     grey_regions: Vec<[u32; 4]>,
-    /// The picture slots whose create the fake refuses, every time, as a GPU out of memory
-    /// would: each refusal comes back in the frame's [`FrameStats::failed_pictures`].
+    /// Slots whose create always fails, as when a GPU is out of memory. See
+    /// [`FrameStats::failed_pictures`].
     pub fail_pictures: SlotSet,
-    /// The slots refused since the last frame's statistics.
     failed_pictures: SlotSet,
     deadline: Arc<BackendDeadline>,
 }
@@ -214,7 +200,7 @@ impl FakeBackend {
         (fake, probe)
     }
 
-    /// Makes the first `draw` wait for `Probe::go` after signalling `entered`.
+    /// Makes the first `draw` wait for `Probe::go`.
     pub fn gated(mut self) -> Self {
         self.gated = true;
         self
@@ -225,7 +211,6 @@ impl FakeBackend {
         let _ = self.called.send(());
     }
 
-    /// Applies `uploads` to the grey atlas model and the picture slots, in order.
     fn apply(&mut self, uploads: &[TextureUpload]) {
         for upload in uploads {
             match upload {
@@ -239,8 +224,6 @@ impl FakeBackend {
         }
     }
 
-    /// A create of a slot [`FakeBackend::fail_pictures`] holds marks the slot failed; every
-    /// other step is taken as applied.
     fn apply_picture(&mut self, step: &PictureUpload) {
         if let PictureUpload::Create { slot, .. } = step
             && self.fail_pictures.contains(*slot)
@@ -249,7 +232,7 @@ impl FakeBackend {
         }
     }
 
-    /// How many of `uvs` no uploaded grey region covers.
+    /// How many of `uvs` were never uploaded.
     fn missing(&self, uvs: &[[f32; 4]]) -> usize {
         let covered = |uv: &[f32; 4]| {
             self.grey_regions.iter().any(|&[x, y, w, h]| {
@@ -260,8 +243,6 @@ impl FakeBackend {
         uvs.iter().filter(|uv| !covered(uv)).count()
     }
 
-    /// The draw behind `draw` and `draw_at`: the frame as the fake records it, with the wanted
-    /// present time it came with.
     fn draw_wanting(
         &mut self,
         frame: FramePacket,
@@ -269,9 +250,8 @@ impl FakeBackend {
     ) -> Result<FrameStats, RenderError> {
         if std::mem::take(&mut self.gated) {
             self.entered.send(()).expect("test listens for entered");
-            // Bounded: a test that fails before releasing the gate drops its
-            // `RenderThread` (joining this thread) while the `Probe` still
-            // holds `go`, so a plain `recv` would hang that test forever.
+            // Bounded: if a test fails before it releases the gate, it joins this thread while it
+            // still holds `go`, and a plain `recv` would hang.
             self.go
                 .recv_timeout(WAIT)
                 .expect("test releases the gate within WAIT");
@@ -358,10 +338,7 @@ impl Backend for FakeBackend {
         self.draw_wanting(frame, desired_present_ns)
     }
 
-    /// Records the purge and drops what `VulkanBackend::purge` wipes: the spare scene, and the
-    /// last one unless `keep_last`. The uploads reach the atlas model, as the purge's first
-    /// present or the next draw applies them. A test backend: its scenes are test data, so they
-    /// are dropped, not overwritten.
+    /// Drops the same scenes as `VulkanBackend::purge`.
     fn purge(&mut self, purge: Purge) -> Result<(), RenderError> {
         self.apply(&purge.uploads);
         self.spare = None;
@@ -385,8 +362,8 @@ impl Backend for FakeBackend {
     }
 }
 
-/// Adds [`PROBE`] quads and glyphs to `scene`, away from anything drawn, so no new layer is
-/// started: whether that allocates tells whether the scene's buffers had room.
+/// Adds primitives far away from everything else, so that no new layer starts. Whether that
+/// allocates shows whether the scene had room.
 fn probe(scene: &mut Scene) {
     let far = Rect {
         x: 1.0e6,
@@ -477,7 +454,7 @@ impl Drop for FakeBackend {
     }
 }
 
-/// A log sink that records every line.
+/// A log that records every line.
 pub fn recording_log() -> (
     Arc<Mutex<Vec<String>>>,
     impl Fn(&str) + Send + Sync + 'static,
@@ -492,9 +469,8 @@ pub fn lines(log: &Mutex<Vec<String>>) -> Vec<String> {
     log.lock().expect("log lock").clone()
 }
 
-/// A value whose own drop panics: as a panic payload, it tests that a payload is dropped
-/// inside a second `catch_unwind`. Its drop panics with `inner` as the payload when given, or
-/// else with a text.
+/// A panic payload whose drop panics too, to test that payloads are dropped inside a second
+/// `catch_unwind`.
 pub struct Bomb {
     inner: Option<Box<Bomb>>,
 }
@@ -515,13 +491,12 @@ impl Default for Bomb {
 }
 
 impl Bomb {
-    /// A bomb whose drop panics with a text.
+    /// Its drop panics with a text.
     pub fn new() -> Bomb {
         Bomb { inner: None }
     }
 
-    /// A bomb whose drop panics with a plain [`Bomb`] as the payload, whose own drop panics
-    /// again.
+    /// Its drop panics with another [`Bomb`].
     pub fn nested() -> Bomb {
         Bomb {
             inner: Some(Box::new(Bomb::new())),
@@ -529,18 +504,10 @@ impl Bomb {
     }
 }
 
-/// Counts heap operations on the threads a test marks, so a test can pin "touches the heap
-/// on neither thread". Other tests' threads are never marked, so they are not counted.
+/// Counts heap operations on marked threads only, so that tests can run in parallel.
 ///
-/// A global allocator belongs to one test binary, so each crate whose tests count installs
-/// [`Counting`](heap::Counting) over the allocator its tests run on: `framebind-android` over `ZeroOnFree`, so its
-/// unit tests run on the allocator that wipes on free; this crate over the system allocator.
-/// The counter is the outer layer: a `realloc`, which `ZeroOnFree` turns into an allocation, a
-/// copy and a free inside itself, still counts as one operation.
-///
-/// `framebind-render` has a near twin, `alloc_count`, for its own tests. They count differently:
-/// this one counts threads a test marks, across threads (the UI and the render thread of one
-/// frame); that one counts the calling thread only.
+/// Install [`Counting`](heap::Counting) as the global allocator of a test binary, outside any other
+/// allocator: a `realloc` that `ZeroOnFree` turns into three steps then still counts as one.
 pub mod heap {
     use std::alloc::{GlobalAlloc, Layout};
     use std::cell::Cell;
@@ -553,17 +520,16 @@ pub mod heap {
     }
 
     thread_local! {
-        // Const-initialised without a destructor: reading it never allocates.
+        // `const` and without a destructor, so reading it never allocates.
         static ROLE: Cell<Option<Role>> = const { Cell::new(None) };
-        /// `Some(n)` while [`ops_here`] counts on this thread.
+        /// Set while [`ops_here`] counts on this thread.
         static HERE: Cell<Option<u64>> = const { Cell::new(None) };
     }
     static MEASURING: AtomicBool = AtomicBool::new(false);
     static UI: AtomicU64 = AtomicU64::new(0);
     static RENDER: AtomicU64 = AtomicU64::new(0);
 
-    /// Held for the whole of a test that marks threads: the counters are global, so two such
-    /// tests at once would count each other.
+    /// Hold this for a whole test that marks threads, since the counters are global.
     pub fn exclusive() -> std::sync::MutexGuard<'static, ()> {
         static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
         SERIAL
@@ -575,10 +541,9 @@ pub mod heap {
         ROLE.with(|r| r.set(Some(role)));
     }
 
-    /// Heap operations of the UI-marked and the render-marked threads while `f` runs.
+    /// The heap operations of the marked UI and render threads while `f` runs.
     pub fn measure(f: impl FnOnce()) -> (u64, u64) {
-        /// Stops the counting however `f` ends: a panicking `f` must not leave every later
-        /// test's allocations counted.
+        /// Stops the counting even if `f` panics.
         struct Stop;
         impl Drop for Stop {
             fn drop(&mut self) {
@@ -594,13 +559,12 @@ pub mod heap {
         (UI.load(Ordering::SeqCst), RENDER.load(Ordering::SeqCst))
     }
 
-    /// Whether a [`measure`] is counting now.
+    /// Whether a [`measure`] is running.
     pub fn measuring() -> bool {
         MEASURING.load(Ordering::SeqCst)
     }
 
-    /// The heap operations of the calling thread alone while `f` runs, whatever else is
-    /// measured. Not reentrant.
+    /// The heap operations of the calling thread while `f` runs. Not reentrant.
     pub fn ops_here(f: impl FnOnce()) -> u64 {
         struct Stop;
         impl Drop for Stop {
@@ -625,7 +589,7 @@ pub mod heap {
         if !MEASURING.load(Ordering::Relaxed) {
             return;
         }
-        // `try_with`: the allocator also runs while a thread's locals are torn down.
+        // The allocator also runs while a thread's locals are destroyed.
         let role = ROLE.try_with(Cell::get).ok().flatten();
         match role {
             Some(Role::Ui) => UI.fetch_add(1, Ordering::Relaxed),
@@ -634,31 +598,30 @@ pub mod heap {
         };
     }
 
-    /// A global allocator that counts, then hands every call to the allocator `A` it wraps.
+    /// Counts each operation and passes it to the allocator `A`.
     pub struct Counting<A>(A);
 
     impl<A> Counting<A> {
-        /// A counter over `inner`, for a test binary's `#[global_allocator]`.
         pub const fn new(inner: A) -> Counting<A> {
             Counting(inner)
         }
     }
 
-    // SAFETY: every call goes straight to the wrapped allocator with the caller's arguments, so
-    // its `GlobalAlloc` contract is the caller's; `bump` neither allocates nor panics.
+    // SAFETY: every call goes to the wrapped allocator with the same arguments. `bump` neither
+    // allocates nor panics.
     unsafe impl<A: GlobalAlloc> GlobalAlloc for Counting<A> {
         /// # Safety
         ///
-        /// The caller keeps `GlobalAlloc::alloc`'s contract.
+        /// The contract of `GlobalAlloc::alloc`.
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             bump();
-            // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract.
+            // SAFETY: the caller upholds the contract of `alloc`.
             unsafe { self.0.alloc(layout) }
         }
 
         /// # Safety
         ///
-        /// The caller keeps `GlobalAlloc::alloc_zeroed`'s contract.
+        /// The contract of `GlobalAlloc::alloc_zeroed`.
         unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
             bump();
             // SAFETY: as for `alloc`.
@@ -667,19 +630,19 @@ pub mod heap {
 
         /// # Safety
         ///
-        /// The caller keeps `GlobalAlloc::realloc`'s contract.
+        /// The contract of `GlobalAlloc::realloc`.
         unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
             bump();
-            // SAFETY: the caller upholds `GlobalAlloc::realloc`'s contract.
+            // SAFETY: the caller upholds the contract of `realloc`.
             unsafe { self.0.realloc(ptr, layout, new_size) }
         }
 
         /// # Safety
         ///
-        /// The caller keeps `GlobalAlloc::dealloc`'s contract.
+        /// The contract of `GlobalAlloc::dealloc`.
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
             bump();
-            // SAFETY: the caller upholds `GlobalAlloc::dealloc`'s contract.
+            // SAFETY: the caller upholds the contract of `dealloc`.
             unsafe { self.0.dealloc(ptr, layout) }
         }
     }

@@ -1,30 +1,23 @@
-//! Rolling frame statistics: the last [`WINDOW`] frames.
+//! Statistics of the last [`WINDOW`] frames.
 
 use std::collections::VecDeque;
 
 use framebind_core::image::ImageStats;
 
-/// The longest system property value with its NUL (`PROP_VALUE_MAX` of bionic): a value has at
-/// most `MAX_PROP_VALUE_BYTES - 1` bytes, and a read buffer of this size holds any value.
+/// Bionic's `PROP_VALUE_MAX`: the longest system property value, including its NUL.
 pub const MAX_PROP_VALUE_BYTES: usize = 92;
 
-/// Number of frames the window keeps.
+/// The number of frames in the window.
 pub const WINDOW: usize = 120;
 
-/// Whether the host logs its `frames=` line (frame counts and times, never text): always in a
-/// build with debug assertions (a debug APK), and in a release build only when
-/// `FRAME_STATS_PROPERTY` reads exactly `1` (`property` is its value, empty when unset).
+/// Whether the host logs its `frames=` line: always in a debug build, otherwise only when
+/// `FRAME_STATS_PROPERTY` is exactly `1`.
 pub fn frame_stats_logged(debug_build: bool, property: &[u8]) -> bool {
     debug_build || property == b"1"
 }
 
-/// The `images=` line the host logs with the `frames=` line, once a second, from the image
-/// cache's statistics ([`App::image_stats`](framebind_core::App::image_stats)): numbers and fixed
-/// keys only, `images=<decodes> decode_p50_us=<n> decode_p95_us=<n> bytes_held=<n>
-/// evictions=<n>`. `None` while the cache has done nothing (an app with no pictures), so such an
-/// app logs no line. At most 140 bytes: the keys, spaces and signs take 60, `decodes`,
-/// `bytes_held` and `evictions` (`u64`, `usize`) at most 20 digits each, and the two percentiles
-/// (`u32`) at most 10 each.
+/// The `images=` line, logged once a second with the `frames=` line. It has numbers and fixed keys
+/// only. `None` while the image cache is unused.
 pub fn images_line(stats: &ImageStats) -> Option<String> {
     if *stats == ImageStats::default() {
         return None;
@@ -44,8 +37,8 @@ pub struct Summary {
     pub render_p99_us: u32,
 }
 
-/// Per-frame UI build time and backend record-and-submit time, in µs.
 #[derive(Default)]
+/// UI and render times of the last frames, in µs.
 pub struct StatsWindow {
     samples: VecDeque<(u32, u32)>,
 }
@@ -78,7 +71,7 @@ impl StatsWindow {
     }
 }
 
-/// Mean (rounded down) and nearest-rank 99th percentile of a non-empty series.
+/// The mean (rounded down) and the nearest-rank 99th percentile of a non-empty series.
 fn avg_p99(values: impl Iterator<Item = u32>) -> (u32, u32) {
     let mut sorted: Vec<u32> = values.collect();
     sorted.sort_unstable();

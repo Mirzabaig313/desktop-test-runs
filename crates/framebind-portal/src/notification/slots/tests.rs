@@ -1,5 +1,3 @@
-//! The connection's bookkeeping: who ends it, one that takes no further message, and a caught panic.
-
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 
@@ -16,13 +14,12 @@ use super::{
 };
 
 thread_local! {
-    /// Whether the next work on this thread that catches a panic has one.
+    /// Makes the next [`Link::caught`] on this thread panic.
     static PANICS_NEXT: Cell<bool> = const { Cell::new(false) };
-    /// What the payload function got on this thread.
+    /// The payloads that `drop_payload` got on this thread.
     static PAYLOADS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Where work starts whose panic is caught.
 pub(super) fn enter_caught() {
     if PANICS_NEXT.take() {
         panic!("a test's");
@@ -30,7 +27,7 @@ pub(super) fn enter_caught() {
 }
 
 impl<const SLOTS: usize> Link<SLOTS> {
-    /// Has every removal that was asked for be old enough for the second one.
+    /// Makes every removal so far old enough for the second one.
     pub(in super::super) fn age_removals(&self) {
         let second = Duration::from_millis(SECOND_REMOVAL_MS.into());
         for slot in &mut self.lock().slots {
@@ -38,7 +35,6 @@ impl<const SLOTS: usize> Link<SLOTS> {
         }
     }
 
-    /// Has the close be `time` longer ago.
     fn age_close(&self, time: Duration) {
         let mut state = self.lock();
         state.closed_at = state.closed_at.and_then(|at| at.checked_sub(time));
@@ -50,7 +46,6 @@ fn keep_payload(payload: Box<dyn Any + Send>) {
     PAYLOADS.with_borrow_mut(|payloads| payloads.push(text));
 }
 
-/// As many as the Live Updates plugin has.
 const SLOTS: usize = 4;
 
 #[test]
@@ -68,7 +63,6 @@ fn a_message_sent_in_part_ends_the_connection() {
     let (connection, _) = bounded(link.connection()).expect("the bus takes it");
     link.begin_post(0);
     bus.freeze();
-    // More than the socket holds.
     let message = method(NOTIFICATION, "AddNotification").build(&"x".repeat(1 << 20));
     let sent = block_on(future::poll_once(
         Answers::of(&connection).send(&link, message),
@@ -151,7 +145,7 @@ fn a_removal_waits_for_the_posts_age() {
     let at_close = link.removal_hold(0);
     assert!(at_close <= ms(CLOSE_REMOVAL_HOLD_MS), "at most 200 ms");
     assert!(!at_close.is_zero(), "it is not sent at once");
-    // Counted from the close: what the connection took is no longer waited for.
+    // Counted from the close, so time spent on the connection is not added.
     link.age_close(ms(150));
     assert!(link.removal_hold(0) <= ms(CLOSE_REMOVAL_HOLD_MS - 150));
     link.age_close(ms(50));

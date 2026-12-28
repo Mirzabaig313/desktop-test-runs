@@ -24,12 +24,10 @@ fn the_retention_check_is_set_by_its_builder() {
     assert_eq!(RendererConfig::new().retention_check(), None);
     let config = RendererConfig::new().with_retention_check(RetentionCheck::Look);
     assert_eq!(config.retention_check(), Some(RetentionCheck::Look));
-    // A later call replaces it; the other builders leave it alone.
     let later = config
         .with_retention_check(RetentionCheck::Bytes)
         .with_frame_report(true);
     assert_eq!(later.retention_check(), Some(RetentionCheck::Bytes));
-    // The check is not a stage: a new config with it still turns on the default stages only.
     assert!(config.is_stage_on(POSITION));
     assert!(config.is_stage_on(CLAMPED));
     assert!(config.is_stage_on(OPAQUE));
@@ -41,7 +39,6 @@ fn with_stage_sets_one_stage_only() {
     let config = RendererConfig::new().with_stage(POSITION, StageChoice::On);
     assert_eq!(config.stage_choice(POSITION), StageChoice::On);
     assert!(config.is_stage_on(POSITION));
-    // Nothing else changed: the report and the lab override keep their values.
     assert!(!config.wants_frame_report());
     assert!(!config.allows_lab_override());
 }
@@ -75,8 +72,6 @@ fn a_later_with_stage_wins() {
 
 #[test]
 fn default_follows_the_stage_state() {
-    // Position coordinates, the clamped clip and the opaque path are in the Default state:
-    // `Default` reads on, `Off` opts out.
     let chosen = RendererConfig::new().with_stage(POSITION, StageChoice::Default);
     assert!(chosen.is_stage_on(POSITION));
     assert!(
@@ -103,15 +98,12 @@ fn default_follows_the_stage_state() {
             .with_stage(OPAQUE, StageChoice::Off)
             .is_stage_on(OPAQUE)
     );
-    // The stage in the Lab state reads off under `Default`.
     let lab = RendererConfig::new().with_stage(PARTIAL, StageChoice::Default);
     assert!(!lab.is_stage_on(PARTIAL));
 }
 
 #[test]
 fn opting_out_keeps_the_interpolating_set() {
-    // `Off` turns stage 0b off, and with it the stages that need it, so the backend keeps
-    // today's interpolating pipelines whatever the others ask for.
     let opted_out = RendererConfig::new()
         .with_stage(POSITION, StageChoice::Off)
         .with_stage(CLAMPED, StageChoice::On)
@@ -122,7 +114,6 @@ fn opting_out_keeps_the_interpolating_set() {
         opted_out.opaque_path_plan(),
         OpaquePathPlan::NeedsClampedClip
     );
-    // Clamped clip alone reads on with stage 0b on by default.
     let clamp_only = RendererConfig::new().with_stage(CLAMPED, StageChoice::On);
     assert!(clamp_only.clamps_clip());
 }
@@ -147,13 +138,9 @@ fn clamped_clip_is_on_by_default() {
 
 #[test]
 fn opting_out_keeps_the_coordinates_set() {
-    // A new config clamps, and its opaque path has what it needs.
     assert!(RendererConfig::new().clamps_clip());
     let plain = RendererConfig::new().with_stage(OPAQUE, StageChoice::On);
     assert_eq!(plain.opaque_path_plan(), OpaquePathPlan::On);
-    // `Off` turns stage 1 off and leaves stage 0b on: the backend draws the position-coordinate
-    // pipelines without the clamped ones, and a stage chosen `On` that needs stage 1 is not
-    // used.
     let opted_out = plain.with_stage(CLAMPED, StageChoice::Off);
     assert!(!opted_out.is_stage_on(CLAMPED));
     assert!(opted_out.is_stage_on(POSITION));
@@ -180,24 +167,19 @@ fn opaque_path_is_on_by_default() {
             .with_stage(OPAQUE, StageChoice::On)
             .is_stage_on(OPAQUE)
     );
-    // Only partial redraw stays in the Lab state.
     assert!(!config.is_stage_on(PARTIAL));
 }
 
 #[test]
 fn opting_out_keeps_the_clamped_path() {
-    // A new config draws the opaque path on top of stages 0b and 1.
     let plain = RendererConfig::new();
     assert_eq!(plain.opaque_path_plan(), OpaquePathPlan::On);
-    // `Off` turns stage 2 off and leaves stages 0b and 1 on: the backend draws the clamped
-    // pipelines whole, as before this stage was the default.
     let opted_out = plain.with_stage(OPAQUE, StageChoice::Off);
     assert!(!opted_out.is_stage_on(OPAQUE));
     assert!(opted_out.is_stage_on(CLAMPED));
     assert!(opted_out.is_stage_on(POSITION));
     assert!(opted_out.clamps_clip());
     assert_eq!(opted_out.opaque_path_plan(), OpaquePathPlan::Off);
-    // A later `On` or `Default` turns it back on.
     for choice in [StageChoice::On, StageChoice::Default] {
         assert_eq!(
             opted_out.with_stage(OPAQUE, choice).opaque_path_plan(),
@@ -209,9 +191,7 @@ fn opting_out_keeps_the_clamped_path() {
 
 #[test]
 fn a_default_opaque_path_warns_under_opt_outs() {
-    // Stage 2 is off beside an opt-out of stage 1 or of stage 0b, at its default and chosen `On`
-    // alike, and it asks for a warning. Stage 1's own rule, to follow
-    // a stage 0b opt-out silently, is not stage 2's.
+    // Unlike the clamped clip, the opaque path warns even when it was left at its default.
     for opted_out in [
         RendererConfig::new().with_stage(CLAMPED, StageChoice::Off),
         RendererConfig::new().with_stage(POSITION, StageChoice::Off),
@@ -226,7 +206,6 @@ fn a_default_opaque_path_warns_under_opt_outs() {
                 "{choice:?}"
             );
         }
-        // Opting out of stage 2 itself asks for nothing.
         assert_eq!(
             opted_out
                 .with_stage(OPAQUE, StageChoice::Off)
@@ -252,7 +231,6 @@ fn with_replay_passes_sets_the_count_only() {
     assert!(config.is_stage_on(POSITION));
     assert!(config.wants_frame_report());
     assert!(config.allows_lab_override());
-    // A later call replaces the count; 0 turns it off.
     assert_eq!(config.with_replay_passes(0).replay_passes(), 0);
     assert_eq!(config.with_replay_passes(2).replay_passes(), 2);
 }
@@ -294,7 +272,6 @@ fn with_identity_check_sets_the_check_only() {
     assert_eq!(config.identity_check(), Some(IdentityCheck::SelfCheck));
     assert_eq!(config.replay_passes(), 8);
     assert!(config.allows_lab_override());
-    // A later call replaces the check, and the other builders leave it.
     let later = config.with_identity_check(IdentityCheck::Coordinates);
     assert_eq!(later.identity_check(), Some(IdentityCheck::Coordinates));
     let kept = later.with_frame_report(true).with_replay_passes(0);
@@ -303,7 +280,6 @@ fn with_identity_check_sets_the_check_only() {
 
 #[test]
 fn clamped_clip_choices_are_kept_apart() {
-    // `Off` opts out, and a later `On` or `Default` turns it back on.
     let off = RendererConfig::new().with_stage(CLAMPED, StageChoice::Off);
     assert!(!off.is_stage_on(CLAMPED));
     assert!(
@@ -314,8 +290,6 @@ fn clamped_clip_choices_are_kept_apart() {
         off.with_stage(CLAMPED, StageChoice::Default)
             .is_stage_on(CLAMPED)
     );
-    // The two stages are chosen apart: neither choice touches the other. Stage 0b opted out
-    // leaves stage 1's own choice on `Default`, which reads on; the pair clamps nothing.
     assert_eq!(off.stage_choice(POSITION), StageChoice::Default);
     let position = RendererConfig::new().with_stage(POSITION, StageChoice::Off);
     assert!(position.is_stage_on(CLAMPED));
@@ -325,7 +299,6 @@ fn clamped_clip_choices_are_kept_apart() {
 
 #[test]
 fn partial_redraw_starts_in_the_lab_state() {
-    // `Default` reads off, in a new config and when chosen; only `On` turns the stage on.
     assert_eq!(
         RendererConfig::new().stage_choice(PARTIAL),
         StageChoice::Default
@@ -339,9 +312,7 @@ fn partial_redraw_starts_in_the_lab_state() {
         !on.with_stage(PARTIAL, StageChoice::Off)
             .is_stage_on(PARTIAL)
     );
-    // It needs no other stage, and the other stages are chosen apart from it.
     assert_eq!(on.stage_choice(POSITION), StageChoice::Default);
-    // Stage 1 reads on by default and stays so: turning this stage on changes nothing there.
     assert!(on.is_stage_on(CLAMPED));
     let others = RendererConfig::new()
         .with_stage(POSITION, StageChoice::On)
@@ -352,7 +323,6 @@ fn partial_redraw_starts_in_the_lab_state() {
 
 #[test]
 fn opaque_path_choices_are_kept_apart() {
-    // `Off` opts out, and a later `On` or `Default` turns the stage back on.
     let off = RendererConfig::new().with_stage(OPAQUE, StageChoice::Off);
     assert!(!off.is_stage_on(OPAQUE));
     assert!(off.with_stage(OPAQUE, StageChoice::On).is_stage_on(OPAQUE));
@@ -360,8 +330,6 @@ fn opaque_path_choices_are_kept_apart() {
         off.with_stage(OPAQUE, StageChoice::Default)
             .is_stage_on(OPAQUE)
     );
-    // The other stages are chosen apart: opting out of stage 2 leaves their choices alone, and
-    // turning the stage on turns no other stage on.
     assert_eq!(off.stage_choice(CLAMPED), StageChoice::Default);
     assert_eq!(off.stage_choice(POSITION), StageChoice::Default);
     let on = RendererConfig::new().with_stage(OPAQUE, StageChoice::On);
@@ -382,9 +350,7 @@ fn the_opaque_plan_reads_stage_one() {
         .with_stage(CLAMPED, StageChoice::On)
         .with_stage(POSITION, StageChoice::On);
     assert_eq!(both.opaque_path_plan(), OpaquePathPlan::On);
-    // Stages 0b and 1 are on by default, so the stage alone is enough.
     assert_eq!(on.opaque_path_plan(), OpaquePathPlan::On);
-    // The stage with stage 1 opted out, or with stage 0b opted out, is not used.
     let no_clamp = on.with_stage(CLAMPED, StageChoice::Off);
     assert_eq!(
         no_clamp.opaque_path_plan(),
@@ -402,19 +368,15 @@ fn the_opaque_plan_reads_stage_one() {
         position_only.opaque_path_plan(),
         OpaquePathPlan::NeedsClampedClip
     );
-    // A stage opted out asks for nothing, with or without stage 1.
     for config in [both, no_clamp, no_position, position_only] {
         let off = config.with_stage(OPAQUE, StageChoice::Off);
         assert_eq!(off.opaque_path_plan(), OpaquePathPlan::Off);
     }
-    // A stage left at its default is used with stages 0b and 1, and is not used, with a warning,
-    // beside an opt-out of either.
     assert_eq!(RendererConfig::new().opaque_path_plan(), OpaquePathPlan::On);
     for config in [no_clamp, no_position, position_only] {
         let left = config.with_stage(OPAQUE, StageChoice::Default);
         assert_eq!(left.opaque_path_plan(), OpaquePathPlan::NeedsClampedClip);
     }
-    // The lab override is not a condition: the stage is used with and without it.
     assert_eq!(
         both.with_lab_override(true).opaque_path_plan(),
         OpaquePathPlan::On
@@ -431,7 +393,6 @@ fn incremental_present_is_off_in_a_new_config() {
 fn incremental_present_is_set_by_its_builder() {
     let on = RendererConfig::new().with_incremental_present(true);
     assert!(on.incremental_present_asked());
-    // A later call replaces it, and the other builders leave it alone.
     let kept = on
         .with_frame_report(true)
         .with_lab_override(true)
@@ -442,13 +403,10 @@ fn incremental_present_is_set_by_its_builder() {
         !on.with_incremental_present(false)
             .incremental_present_asked()
     );
-    // It is not a stage: a config with it turns on the default stages only.
     for stage in [POSITION, CLAMPED, OPAQUE] {
         assert!(on.is_stage_on(stage), "{stage:?}");
     }
     assert!(!on.is_stage_on(PARTIAL));
-    // And it is not the lab override: the accessor reads what was asked, the backend's choice
-    // reads it against the override.
     assert!(!on.allows_lab_override());
 }
 
@@ -457,10 +415,8 @@ fn the_depth_choice_is_set_by_its_builder() {
     assert_eq!(RendererConfig::new().depth_choice(), None);
     let off = RendererConfig::new().with_depth(false);
     assert_eq!(off.depth_choice(), Some(false));
-    // A later call replaces it, and the other builders leave it alone.
     let on = off.with_depth(true).with_frame_report(true);
     assert_eq!(on.depth_choice(), Some(true));
-    // The choice is not a stage: a config with it turns on the default stages only.
     for stage in [POSITION, CLAMPED, OPAQUE] {
         assert!(on.is_stage_on(stage), "{stage:?}");
     }
@@ -484,7 +440,6 @@ fn opting_out_turns_present_timing_off_alone() {
     let config = RendererConfig::new().with_stage(TIMING, StageChoice::Off);
     assert!(!config.is_stage_on(TIMING));
     assert_eq!(config.stage_choice(TIMING), StageChoice::Off);
-    // No other stage follows it, and a later choice replaces it.
     for stage in [POSITION, CLAMPED, OPAQUE] {
         assert!(config.is_stage_on(stage), "{stage:?}");
     }
@@ -522,7 +477,6 @@ fn a_new_config_prefers_the_default_backend() {
 fn the_backend_preference_is_set_by_its_builder() {
     let config = RendererConfig::new().with_backend_preference(BackendPreference::Vulkan);
     assert_eq!(config.backend_preference(), BackendPreference::Vulkan);
-    // A later call replaces it; the other builders leave it alone, and it changes no stage.
     let later = config
         .with_backend_preference(BackendPreference::Direct3D)
         .with_frame_report(true)
@@ -541,7 +495,6 @@ fn glass_is_drawn_again_only_when_asked() {
     assert!(!config.glass_drawn_again());
     let on = config.with_glass_drawn_again(true);
     assert!(on.glass_drawn_again());
-    // It allows nothing by itself, and a later call replaces it.
     assert!(!on.allows_lab_override());
     assert_eq!(on.with_glass_drawn_again(false), config);
 }

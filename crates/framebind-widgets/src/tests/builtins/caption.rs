@@ -1,5 +1,3 @@
-//! `caption`: small text in the muted colour, for a line under a title.
-
 use accesskit::Role;
 use framebind_core::View;
 use framebind_render::color::to_linear_premul;
@@ -8,7 +6,6 @@ use framebind_test::{Finder, TestApp};
 use super::{assert_follows_theme_without_rebuild, glyph_box, glyph_colors, glyph_height};
 use crate::{ColorRole, TypeRole, caption, column, default_theme, text};
 
-/// An app showing `view` alone, in light or dark mode, drawn.
 fn drawn(dark: bool, view: impl View + 'static) -> TestApp {
     let mut app = TestApp::new(move || column((view,)));
     if dark {

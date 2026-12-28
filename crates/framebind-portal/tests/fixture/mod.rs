@@ -1,9 +1,8 @@
-//! What the tests of this crate and of the plugin halves on it share: a private `dbus-daemon`, a
-//! portal the test serves on it, another program on the bus, and a bus that never answers.
+//! Shared by the tests of this crate and of the plugin halves: a private `dbus-daemon`, a portal on
+//! it that the test answers for, another program on the bus, and a bus that never answers.
 //!
-//! A half's test module includes this file by its path, as the `public_api` tests include
-//! `framebind-core/tests/surface`, so it is in no package and no package depends on it. It needs
-//! `dbus-daemon`, and `setpriv` (util-linux), which ties the daemon to the test.
+//! The halves' tests include this file by its path. It needs `dbus-daemon` and `setpriv`
+//! (util-linux).
 #![allow(
     dead_code,
     reason = "each crate that includes this file uses its own part of it"
@@ -30,21 +29,17 @@ use zbus::fdo::{DBusProxy, RequestNameFlags};
 use zbus::message::{Message, Type};
 use zbus::{Address, MessageStream};
 
-/// A hang guard only: every wait ends by the event it waits for.
+/// Only guards against a hang.
 pub(crate) const LONG: Duration = Duration::from_secs(10);
 
-/// [`LONG`], for a wait on the bus.
 const LONG_MS: u32 = 10_000;
 
-/// How long [`Peer::count_left`] waits for one more connection to leave.
 const MAX_LEAVE_WAIT_MS: u32 = 2_000;
 
-/// Locks a test's mutex; a panic of another test thread does not hide this one's result.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A folder in the temporary one, deleted when this drops.
 pub(crate) struct TestFolder(pub(crate) PathBuf);
 
 impl TestFolder {
@@ -70,13 +65,12 @@ impl Drop for TestFolder {
     }
 }
 
-/// Starts the daemon on the configuration it is given, with its address printed to the socket that
-/// is its standard input. It has neither output of the test's, so it holds no pipe of the test run
-/// open, and the system kills it when the test's thread ends, however that ends.
+/// The daemon prints its address to the socket that is its standard input. It holds neither output
+/// of the test, which would keep a pipe of the test run open, and the system kills it when the
+/// test's thread ends.
 const DAEMON_SCRIPT: &str = "exec setpriv --pdeathsig KILL dbus-daemon --config-file=\"$0\" \
      --nofork --nopidfile --print-address=1 >&0 2>/dev/null";
 
-/// A process that is killed and waited for when this drops, by a failed assertion too.
 struct KilledOnDrop(Child);
 
 impl Drop for KilledOnDrop {
@@ -86,15 +80,13 @@ impl Drop for KilledOnDrop {
     }
 }
 
-/// The daemon's configuration and its socket, in the bus's folder.
 const CONFIG: &str = "bus.conf";
 const SOCKET: &str = "socket";
 
-/// How long a daemon waits for a program that it started, in milliseconds, as in a session's own
+/// How long a daemon waits for a program that it started, in milliseconds, as in a session's usual
 /// configuration.
 const DEFAULT_START_MS: u32 = 120_000;
 
-/// Starts a daemon on the configuration `config`: it and its address.
 fn start_daemon(config: &Path) -> (KilledOnDrop, Address) {
     let (output, theirs) = UnixStream::pair().expect("a socket pair");
     output
@@ -106,7 +98,7 @@ fn start_daemon(config: &Path) -> (KilledOnDrop, Address) {
         .stdin(OwnedFd::from(theirs))
         .spawn()
         .expect("sh starts");
-    // Held from here on, so nothing below leaves the daemon behind.
+    // Held from here on, so that a failure below does not leave the daemon running.
     let daemon = KilledOnDrop(daemon);
     let mut line = String::new();
     BufReader::new(output)
@@ -121,7 +113,7 @@ fn start_daemon(config: &Path) -> (KilledOnDrop, Address) {
     (daemon, address)
 }
 
-/// A private `dbus-daemon`, which ends when this drops. It starts no service of the machine's.
+/// A private `dbus-daemon`, which ends when this drops. It starts none of the machine's services.
 pub(crate) struct TestBus {
     daemon: KilledOnDrop,
     pub(crate) address: Address,
@@ -129,24 +121,18 @@ pub(crate) struct TestBus {
 }
 
 impl TestBus {
-    /// A bus that starts nothing.
     pub(crate) fn start() -> TestBus {
         TestBus::on(TestFolder::new("bus"), DEFAULT_START_MS)
     }
 
-    /// A bus that starts a program for the portal's name: the command line `program` gives for the
-    /// bus's folder.
     pub(crate) fn that_starts(program: impl FnOnce(&Path) -> String) -> TestBus {
         TestBus::that_starts_for(PORTAL, program)
     }
 
-    /// The same for the service `name`.
     pub(crate) fn that_starts_for(name: &str, program: impl FnOnce(&Path) -> String) -> TestBus {
         TestBus::that_waits_for(DEFAULT_START_MS, name, program)
     }
 
-    /// The same, where the daemon kills a program that did not take the name `start_ms`
-    /// milliseconds after its start.
     pub(crate) fn that_waits_for(
         start_ms: u32,
         name: &str,
@@ -180,26 +166,23 @@ impl TestBus {
         Bus::At(self.address.clone())
     }
 
-    /// The bus's address without the number of the daemon behind it, as a session's address is: it
-    /// holds for the one that [`restart`](TestBus::restart) starts too.
+    /// The address without the daemon's own number, like a session's. It stays valid after
+    /// [`restart`](TestBus::restart).
     pub(crate) fn lasting_address(&self) -> Address {
         let address = format!("unix:path={}/{SOCKET}", self.folder.0.display());
         Address::from_str(&address).expect("the address parses")
     }
 
-    /// Ends the daemon, and with it every connection to it.
     pub(crate) fn stop(&mut self) {
         let _ = self.daemon.0.kill();
         let _ = self.daemon.0.wait();
     }
 
-    /// Ends the daemon and starts a new one at the same socket.
     pub(crate) fn restart(&mut self) {
         self.stop();
         (self.daemon, self.address) = start_daemon(&self.folder.0.join(CONFIG));
     }
 
-    /// Stops the daemon where it is: the bus takes and gives nothing more.
     pub(crate) fn freeze(&self) {
         let pid = self.daemon.0.id().to_string();
         let sent = Command::new("kill").args(["-STOP", &pid]).status();
@@ -207,12 +190,11 @@ impl TestBus {
     }
 }
 
-/// `work`'s value; panics when it has none in time.
+/// The value of `work`. Panics when it takes too long.
 pub(crate) fn bounded<T>(work: impl Future<Output = T>) -> T {
     block_on(within(LONG_MS, work)).expect("the test's own work on the bus ends in time")
 }
 
-/// Another program on a [`TestBus`]: a connection of the test's own.
 pub(crate) struct Peer(Option<Connection>);
 
 impl Peer {
@@ -220,7 +202,6 @@ impl Peer {
         Peer::join_at(&bus.address)
     }
 
-    /// On the bus at `address`, for a process that did not start it.
     pub(crate) fn join_at(address: &Address) -> Peer {
         let connection = bounded(connect(&Bus::At(address.clone())));
         Peer(Some(connection.expect("the bus takes the peer")))
@@ -230,18 +211,16 @@ impl Peer {
         self.0.as_ref().expect("held until the drop")
     }
 
-    /// Runs `work` while this connection's own tasks run.
     pub(crate) fn run<T>(&self, work: impl Future<Output = zbus::Result<T>>) -> T {
         bounded(work.or(drive(self.connection()))).expect("the bus answers")
     }
 
-    /// Returns once the bus did all that this connection asked for: it takes one connection's
-    /// messages in order.
+    /// Returns once the bus has done all that this connection asked for. It handles one
+    /// connection's messages in order.
     pub(crate) fn wait_for_bus(&self) {
         self.count_connections();
     }
 
-    /// How many connections the bus has, this one included.
     pub(crate) fn count_connections(&self) -> usize {
         let names = self.run(async {
             let bus = DBusProxy::new(self.connection()).await?;
@@ -250,8 +229,8 @@ impl Peer {
         names.iter().filter(|name| name.starts_with(':')).count()
     }
 
-    /// How many of the connections `names` are still on the bus, once those that end have left it:
-    /// each that leaves is waited for, and none left to wait for is found by a time limit.
+    /// How many of the connections `names` are still on the bus. Waits for each that leaves, until
+    /// none does within [`MAX_LEAVE_WAIT_MS`].
     pub(crate) fn count_left(&self, names: &[String]) -> usize {
         self.run(async {
             let bus = DBusProxy::new(self.connection()).await?;
@@ -290,7 +269,6 @@ impl RawPeer {
         RawPeer::greet(bus, "")
     }
 
-    /// One that may send file descriptors.
     pub(crate) fn with_descriptors(bus: &TestBus) -> RawPeer {
         RawPeer::greet(bus, "NEGOTIATE_UNIX_FD\r\n")
     }
@@ -299,7 +277,6 @@ impl RawPeer {
         &self.0
     }
 
-    /// `asks` is what it says between its name and the end of the greeting.
     fn greet(bus: &TestBus, asks: &str) -> RawPeer {
         let socket = UnixStream::connect(bus.folder.0.join(SOCKET)).expect("the bus takes it");
         socket.set_read_timeout(Some(LONG)).expect("a bound is set");
@@ -339,19 +316,18 @@ impl RawPeer {
         socket.write_all(bytes).expect("the bus reads");
     }
 
-    /// Returns once the bus took all that was sent: it answers a call sent behind it, or, when it
-    /// refused some of that, closes the connection.
+    /// Returns once the bus has read all that was sent: it answers a call sent last, or closes the
+    /// connection if it refused something.
     pub(crate) fn wait_for_bus(&self) {
         let bus = "org.freedesktop.DBus";
         let fields = [(2, bus), (3, "GetId"), (6, bus)];
         let mut call = raw_signal(0, "/org/freedesktop/DBus", &fields);
-        // The same bytes as a method call, with a serial of its own.
         const METHOD_CALL: u8 = 1;
         const SERIAL: u8 = 201;
         call[1] = METHOD_CALL;
         call[8] = SERIAL;
         self.send(&call);
-        // The answer's `REPLY_SERIAL` field: its code, the signature `u`, and the serial.
+        // The `REPLY_SERIAL` field of the answer: its code, the signature `u`, and the serial.
         let answer = [5, 1, b'u', 0, SERIAL, 0, 0, 0];
         let mut taken: Vec<u8> = Vec::new();
         let mut bytes = [0; 4_096];
@@ -364,16 +340,15 @@ impl RawPeer {
     }
 }
 
-/// The portal's name on a [`TestBus`], held by one thread that drives its connection and has the
-/// test's `answer` take each call. Dropped, it leaves the bus.
+/// Holds the portal's name on a [`TestBus`]. One thread drives its connection and passes each call
+/// to the test's `answer`. It leaves the bus when it drops.
 pub(crate) struct PortalService {
     connection: Option<Connection>,
-    /// Disconnected when the thread ended its connection.
+    /// Disconnected when the thread has ended its connection.
     served: Receiver<()>,
 }
 
 impl PortalService {
-    /// Takes the portal's name, also from a service that has it.
     pub(crate) fn serve(
         address: &Address,
         answer: impl AsyncFn(&Connection, Message) + Send + 'static,
@@ -381,7 +356,6 @@ impl PortalService {
         PortalService::serve_as(PORTAL, address, answer)
     }
 
-    /// The same under the service name `name`.
     pub(crate) fn serve_as(
         name: &'static str,
         address: &Address,
@@ -402,7 +376,7 @@ impl PortalService {
                     .await
                     .expect("the bus gives the name");
                 let _ = ready_to.send(connection.clone());
-                // Until the drop closes the connection.
+                // Ends when the drop closes the connection.
                 while let Some(Ok(message)) = messages.next().await {
                     if message.message_type() == Type::MethodCall {
                         answer(&connection, message).await;
@@ -422,7 +396,6 @@ impl PortalService {
         self.connection.as_ref().expect("held until the drop")
     }
 
-    /// Its connection's own name on the bus.
     pub(crate) fn name(&self) -> String {
         let name = self.connection().unique_name();
         name.expect("the bus named it").to_string()
@@ -432,7 +405,6 @@ impl PortalService {
 impl Drop for PortalService {
     fn drop(&mut self) {
         if let Some(connection) = self.connection.take() {
-            // Bounded, and quiet: this can run while a failed test unwinds.
             let _ = block_on(within(
                 LONG_MS,
                 zbus::Connection::clone(&connection).close(),
@@ -442,7 +414,6 @@ impl Drop for PortalService {
     }
 }
 
-/// A Unix socket in a folder of its own that takes connections and never answers one.
 pub(crate) struct SilentBus {
     _folder: TestFolder,
     pub(crate) address: Address,
@@ -470,32 +441,27 @@ impl SilentBus {
         }
     }
 
-    /// The next connection's end, which stays open while the test holds it.
     pub(crate) fn wait_taken(&self) -> UnixStream {
         self.taken.recv_timeout(LONG).expect("the half connects")
     }
 }
 
-/// A bus that passes on what the test gives it: a socket in front of a [`TestBus`], with every byte
-/// carried both ways. It stands for a bus that passes unknown header fields on, as `dbus-broker` does
-/// and the `dbus-daemon` of the tests does not.
+/// A socket in front of a [`TestBus`] that carries every byte both ways and passes on what the test
+/// gives it. It stands for a bus such as `dbus-broker`, which passes unknown header fields on. The
+/// tests' `dbus-daemon` does not.
 pub(crate) struct Relay {
     _folder: TestFolder,
     pub(crate) address: Address,
-    /// The newest connection's client.
     client: Arc<Mutex<Option<Client>>>,
 }
 
-/// Locked while a part of a message is written.
 type Client = Arc<Mutex<UnixStream>>;
 
-/// What a [`Relay`] does with what the client says, besides carrying it.
 #[derive(Clone, Copy, Default)]
 struct Manners {
-    /// It closes a connection whose client says more than the first line of the greeting before that
-    /// is answered, as `xdg-dbus-proxy` before 0.1.6 does.
+    /// Closes a connection whose client says more than the greeting's first line before that is
+    /// answered, as `xdg-dbus-proxy` before 0.1.6 does.
     is_strict: bool,
-    /// Bytes for the client, and the text at whose first mention by it they go out.
     flood: Option<(&'static str, &'static [u8])>,
 }
 
@@ -504,7 +470,6 @@ impl Relay {
         Relay::with(bus, Manners::default())
     }
 
-    /// One that has the client wait for the answer to its first line.
     pub(crate) fn strict(bus: &TestBus) -> Relay {
         let is_strict = true;
         Relay::with(
@@ -516,7 +481,6 @@ impl Relay {
         )
     }
 
-    /// One that gives `flood` to the client as soon as that says `cue`, before the bus hears it.
     pub(crate) fn flooding(bus: &TestBus, cue: &'static str, flood: Vec<u8>) -> Relay {
         let flood = Some((cue, &*flood.leak()));
         Relay::with(
@@ -536,7 +500,7 @@ impl Relay {
         Relay::on(bus, folder, listener, &address, manners)
     }
 
-    /// One at an abstract address, which is no file.
+    /// A relay at an abstract address, which is no file.
     pub(crate) fn abstract_one(bus: &TestBus) -> Relay {
         let folder = TestFolder::new("abstract");
         let name = folder.0.display().to_string();
@@ -571,7 +535,6 @@ impl Relay {
         }
     }
 
-    /// Carries what `client` and `bus` say to the other, on two threads that end with either.
     fn carry(client: UnixStream, bus: UnixStream, manners: Manners) -> Client {
         let from_client = client.try_clone().expect("a second handle");
         let to_bus = bus.try_clone().expect("a second handle");
@@ -628,8 +591,8 @@ impl Relay {
                 manners.flood = None;
                 let to_client = Arc::clone(to_client);
                 let (begun_to, begun) = mpsc::channel();
-                // Apart, so that a client which reads nothing does not hold up what it says. The bus's
-                // answer waits behind the whole flood.
+                // On its own thread, so that a client which does not read can still be heard. The
+                // bus's answer waits behind the whole flood.
                 thread::spawn(move || {
                     let mut to_client = lock(&to_client);
                     let _ = begun_to.send(());
@@ -641,15 +604,14 @@ impl Relay {
         }
     }
 
-    /// Gives `message` to the client of the newest connection. The bus is quiet then, so that it
-    /// stands between two whole messages.
+    /// Sends `message` to the client of the newest connection. The bus must be quiet, so that it
+    /// falls between two whole messages.
     pub(crate) fn pass_on(&self, message: &[u8]) {
         let client = lock(&self.client).clone().expect("a client connected");
         let written = lock(&client).write_all(message);
         written.expect("the client's socket takes it");
     }
 
-    /// Ends the newest connection.
     pub(crate) fn cut(&self) {
         if let Some(client) = lock(&self.client).take() {
             let _ = lock(&client).shutdown(Shutdown::Both);
@@ -657,14 +619,12 @@ impl Relay {
     }
 }
 
-/// A header field with a code that the D-Bus specification does not have.
 pub(crate) const UNKNOWN_FIELD: u8 = 200;
 
-/// A flag that the D-Bus specification does not have.
 pub(crate) const UNKNOWN_FLAG: u8 = 0x80;
 
-/// The bytes of a signal with `flags` and the text header fields `fields`, each with its code. A
-/// path is of another type than the other texts, so it has a parameter of its own.
+/// The bytes of a signal with `flags` and the text header fields `fields`, each with its code. The
+/// path has another type, so it is a parameter of its own.
 pub(crate) fn raw_signal(flags: u8, path: &str, fields: &[(u8, &str)]) -> Vec<u8> {
     const PATH_FIELD: u8 = 1;
     let mut array = Vec::new();
@@ -690,7 +650,6 @@ pub(crate) fn raw_signal(flags: u8, path: &str, fields: &[(u8, &str)]) -> Vec<u8
     message
 }
 
-/// Waits until the peer of `stream` closed its end.
 pub(crate) fn wait_closed(mut stream: UnixStream) {
     stream.set_read_timeout(Some(LONG)).expect("a bound is set");
     let mut taken: Vec<u8> = Vec::new();
@@ -700,8 +659,8 @@ pub(crate) fn wait_closed(mut stream: UnixStream) {
 }
 
 /// Addresses with no bus that may be used: nothing at the socket, TCP, and a program to run, which
-/// would make the file `made` in `folder`. `zbus` takes the last for an address only with its feature
-/// `unixexec`, which another crate can turn on; it is left out where nothing did.
+/// would make the file `made` in `folder`. `zbus` parses the last only with its feature `unixexec`,
+/// which another crate can turn on, so it is left out when it does not parse.
 pub(crate) fn addresses_of_no_bus(folder: &TestFolder) -> Vec<Address> {
     let folder = folder.0.display();
     let missing = format!("unix:path={folder}/missing");
@@ -714,7 +673,6 @@ pub(crate) fn addresses_of_no_bus(folder: &TestFolder) -> Vec<Address> {
         .collect()
 }
 
-/// The names of this process's threads, as Linux keeps them: 15 bytes of each.
 pub(crate) fn thread_names() -> Vec<String> {
     std::fs::read_dir("/proc/self/task")
         .expect("Linux lists the threads")
@@ -723,15 +681,14 @@ pub(crate) fn thread_names() -> Vec<String> {
         .collect()
 }
 
-/// Whether a thread of this name is one that `zbus` started, or a library under it other than
-/// `async-io`, whose reactor thread is the one that may run.
+/// Whether `zbus` or a library under it started a thread of this name. `async-io`'s reactor thread
+/// is allowed and does not count.
 pub(crate) fn is_thread_of_zbus(name: &str) -> bool {
     ["zbus", "zruntime", "blocking"]
         .iter()
         .any(|theirs| name.starts_with(theirs))
 }
 
-/// How often the threads of this process, but the calling one, went to sleep since their start.
 pub(crate) fn sleeps_of_others() -> u64 {
     let own = std::fs::read_link("/proc/thread-self").expect("Linux names the thread");
     std::fs::read_dir("/proc/self/task")
@@ -748,7 +705,6 @@ pub(crate) fn sleeps_of_others() -> u64 {
         .sum()
 }
 
-/// How many sockets this process has open.
 pub(crate) fn open_sockets() -> usize {
     std::fs::read_dir("/proc/self/fd")
         .expect("Linux lists the descriptors")
@@ -757,11 +713,10 @@ pub(crate) fn open_sockets() -> usize {
         .count()
 }
 
-/// Set in the process that runs one test alone.
 const ALONE: &str = "FRAMEBIND_PORTAL_TEST_ALONE";
 
-/// Whether this process runs `test`, named by its whole path, alone, so that what it counts is the
-/// test's own. If not, runs it so in a process of its own and checks that it passed.
+/// Whether this process runs only `test`, given by its full path. If not, runs it in a process of
+/// its own and checks that it passed.
 pub(crate) fn is_alone(test: &str) -> bool {
     if std::env::var_os(ALONE).is_some() {
         return true;

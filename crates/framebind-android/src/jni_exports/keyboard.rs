@@ -1,5 +1,4 @@
-//! The JNI export of the soft keyboard's inset, which the window's insets listener sends beside
-//! `nativeInsets`.
+//! The JNI export of the soft keyboard's inset.
 
 use jni::EnvUnowned;
 use jni::objects::JClass;
@@ -7,10 +6,8 @@ use jni::sys::{JNI_FALSE, jboolean, jint, jlong};
 
 use super::{app, guarded, to_jboolean};
 
-/// Main thread. The height the soft keyboard covers at the window's bottom edge, in physical px
-/// (`WindowInsets.Type.ime()`'s bottom; 0 while none is shown), sent after `nativeInsets` with
-/// every insets change. `Host::keyboard_inset` checks it: a negative inset is 0 and a huge one is
-/// capped. A handle with no live host changes nothing. True when it changed, so a frame is
+/// Main thread, after `nativeInsets` on every insets change. `px` is the bottom of
+/// `WindowInsets.Type.ime()` in physical px, 0 while no keyboard is shown. True when a frame is
 /// wanted.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeKeyboardInset<'caller>(

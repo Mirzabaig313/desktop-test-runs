@@ -1,15 +1,10 @@
-//! One image of the glass pass: its memory, a view and a framebuffer for each mip level, and what makes it
-//! safe to read.
+//! One image of the glass pass, with a view and a framebuffer for each mip level.
 //!
-//! **One layout.** Between passes every mip level is in `SHADER_READ_ONLY_OPTIMAL` ([`REST_LAYOUT`]), from
-//! the pass that zeroes the new image on (`passes.rs`, `record_zeroes`): each render pass ends in it. So a
-//! barrier never needs to know what an image was last used for.
+//! Between passes every image is in [`REST_LAYOUT`], so no barrier has to know how it was used
+//! last.
 //!
-//! **Two formats over one memory.** The backdrop's draws blend in linear light, as the main pass does, so
-//! they write the page through a view of [`DRAWN_FORMAT`]. The shrink, the blurs and the composite work on
-//! the encoded values the image holds, whose own format ([`LEVEL_FORMAT`]) has no transfer curve. Only the
-//! page has the second view, and it is made with both formats listed where the device takes the list, so
-//! that a driver that compresses its images knows that no other view comes.
+//! The backdrop is drawn in linear light, as the main pass draws, so the page has a second view in
+//! [`DRAWN_FORMAT`]. The shrink, the blur and the composite work on the encoded values.
 
 use std::cell::Cell;
 
@@ -22,34 +17,31 @@ use crate::backend::RenderError;
 use crate::geometry::Size;
 use crate::glass::level_size;
 
-/// The format of every image: its bytes are sRGB-encoded colour, read and written as they are.
+/// Holds sRGB-encoded values, read and written as they are.
 pub(super) const LEVEL_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
 
-/// The format of the view the backdrop's draws write the page through: the same bytes, decoded to linear
-/// light when read and encoded when written.
+/// The view that decodes and encodes sRGB, so the page's draws blend in linear light.
 pub(super) const DRAWN_FORMAT: vk::Format = vk::Format::R8G8B8A8_SRGB;
 
 /// The layout of every image between passes.
 pub(super) const REST_LAYOUT: vk::ImageLayout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
 
-/// What the pass uses an image for: passes write it and later ones sample it. No transfer: an image is
-/// zeroed by a pass too, which leaves a driver free to keep it compressed.
+/// No transfer usage: images are zeroed by a render pass, which lets a driver keep them compressed.
 pub(super) const USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw() | vk::ImageUsageFlags::SAMPLED.as_raw(),
 );
 
-/// What an image is made for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ImagePlan {
     pub(super) size: Size,
-    /// How many mip levels it has, each half the size of the one before.
+    /// Each is half the size of the one before.
     pub(super) mips: u32,
-    /// The backdrop is drawn on it, through a view of [`DRAWN_FORMAT`].
+    /// Whether it is the page, with a view of [`DRAWN_FORMAT`].
     pub(super) drawn: bool,
 }
 
 impl ImagePlan {
-    /// The flags the image is made with: a view of another format asks for one.
+    /// A view of another format needs a flag.
     fn flags(self) -> vk::ImageCreateFlags {
         if self.drawn {
             vk::ImageCreateFlags::MUTABLE_FORMAT
@@ -58,15 +50,13 @@ impl ImagePlan {
         }
     }
 
-    /// The size of mip level `mip`.
     pub(super) fn mip_size(self, mip: u32) -> Size {
         level_size(self.size, mip as u8)
     }
 }
 
-/// What the image of `plan` is made from. `list` holds the formats of its views, and is chained for the one
-/// image that has two, on a device that takes a list (`lists`). A driver compresses that image only when it
-/// knows them; without the list the image is drawn as well, only slower.
+/// The page lists the formats of its two views when the device takes such a list (`lists`). Without
+/// it the driver may not compress the image.
 pub(super) fn image_info<'a>(
     plan: ImagePlan,
     lists: bool,
@@ -95,33 +85,32 @@ pub(super) fn image_info<'a>(
     }
 }
 
-/// A view of one mip level and the framebuffer over it.
+/// One mip level.
 struct Attachment {
     view: vk::ImageView,
     framebuffer: vk::Framebuffer,
 }
 
-/// An image of the pass.
 pub(super) struct GlassImage {
     plan: ImagePlan,
     image: vk::Image,
     memory: vk::DeviceMemory,
-    /// Every mip level, which the composite reads.
+    /// Every mip level, for the composite.
     whole: vk::ImageView,
-    /// One mip level each: what a pass reads and writes.
+    /// One mip level each.
     mips: Vec<Attachment>,
-    /// The page as its draws write it.
+    /// The view in [`DRAWN_FORMAT`], for the page.
     drawn: Option<Attachment>,
-    /// No pass has written it: its memory holds what was there before.
+    /// Whether its memory still holds what was there before.
     fresh: Cell<bool>,
 }
 
 impl GlassImage {
-    /// Makes the image of `plan`, with undefined content: a frame zeroes it before anything reads it
-    /// (`record_zeroes`). Nothing is left behind on an error.
+    /// Makes an image with undefined content, which must be zeroed before it is read
+    /// ([`GlassImage::take_fresh`]).
     ///
     /// # Safety
-    /// `gpu` is valid and `passes` were made on it.
+    /// `gpu` is valid, and `passes` were made on it.
     pub(super) unsafe fn new(
         gpu: &Gpu,
         passes: &RenderPasses,
@@ -136,11 +125,11 @@ impl GlassImage {
             drawn: None,
             fresh: Cell::new(true),
         };
-        // SAFETY: this function's contract; `made` holds no handle.
+        // SAFETY: this function's contract. `made` holds no handle yet.
         match unsafe { made.fill(gpu, passes) } {
             Ok(()) => Ok(made),
             Err(e) => {
-                // SAFETY: the image was just made, so no command buffer refers to any part of it.
+                // SAFETY: no command buffer refers to the new image.
                 unsafe { made.destroy(&gpu.device) };
                 Err(e)
             }
@@ -162,10 +151,8 @@ impl GlassImage {
         if plan.drawn {
             super::super::headless::note_page_lists(!info.p_next.is_null());
         }
-        // SAFETY (whole block): the device is valid (caller) and each create info outlives its call. Each
-        // handle is stored as soon as it exists, so an error leaves what was made to `destroy`. The list is
-        // chained only on a device that takes it (`Gpu::format_lists`, `image_info`), and holds the two formats the views
-        // below have, which are of one compatibility class.
+        // SAFETY: valid device (caller), and each create info outlives its call. The format list is
+        // chained only when the device takes it.
         unsafe {
             self.image = d.create_image(&info, None).map_err(vk_err)?;
             #[cfg(all(test, target_os = "linux"))]
@@ -205,7 +192,7 @@ impl GlassImage {
         Ok(())
     }
 
-    /// A view of the mip levels `mips` in `format`.
+    /// A view of the levels `mips`.
     ///
     /// # Safety
     /// `d` is the image's device, the image has its memory, and `mips` are levels of it.
@@ -226,65 +213,56 @@ impl GlassImage {
                 base_array_layer: 0,
                 layer_count: 1,
             });
-        // SAFETY: the caller's duties; `format` is the image's own, or the other one of an image made with
+        // SAFETY: this function's contract. `format` is the image's own, or the image has
         // `MUTABLE_FORMAT` ([`ImagePlan::flags`]).
         unsafe { d.create_image_view(&info, None) }.map_err(vk_err)
     }
 
-    /// Whether it is new, which is told once: the frame that asks zeroes it before anything reads it.
+    /// Whether the image must be zeroed before it is read. True only once.
     pub(super) fn take_fresh(&self) -> bool {
         self.fresh.replace(false)
     }
 
-    /// Its size, of mip level 0.
+    /// The size of mip level 0.
     pub(super) fn size(&self) -> Size {
         self.plan.size
     }
 
-    /// What it was made for.
     pub(super) fn plan(&self) -> ImagePlan {
         self.plan
     }
 
-    /// The view of every mip level.
     pub(super) fn whole(&self) -> vk::ImageView {
         self.whole
     }
 
-    /// The view of mip level `mip` alone. `mip` is one it was made with.
     pub(super) fn mip(&self, mip: u32) -> vk::ImageView {
         self.mips[mip as usize].view
     }
 
-    /// The framebuffer over mip level `mip`, for the passes that write encoded values.
+    /// For the passes that write encoded values.
     pub(super) fn framebuffer(&self, mip: u32) -> vk::Framebuffer {
         self.mips[mip as usize].framebuffer
     }
 
-    /// The framebuffer the backdrop's draws write, blending in linear light. `None` for an image no backdrop
-    /// is drawn on.
+    /// For the page's draws, which blend in linear light. `None` for any other image.
     pub(super) fn drawn(&self) -> Option<vk::Framebuffer> {
         self.drawn.as_ref().map(|drawn| drawn.framebuffer)
     }
 
-    /// The image itself, for tests to read back.
     #[cfg(all(test, target_os = "linux"))]
     pub(in crate::vulkan) fn handle(&self) -> vk::Image {
         self.image
     }
 
-    /// Destroys the framebuffers, the views and the image, and frees its memory.
-    ///
     /// # Safety
-    /// `d` is the image's device, and every submitted command that refers to any part of the image has
-    /// completed.
+    /// `d` is the image's device, and every command that uses the image has completed.
     pub(super) unsafe fn destroy(&mut self, d: &ash::Device) {
         #[cfg(all(test, target_os = "linux"))]
         if self.image != vk::Image::null() {
             super::super::headless::count_image(-1);
         }
-        // SAFETY: the caller's duty; each framebuffer goes before the view it names, the views before the
-        // image, and the image before its memory. Null handles are ignored.
+        // SAFETY: this function's contract. Null handles are ignored.
         unsafe {
             for Attachment { view, framebuffer } in self.mips.drain(..).chain(self.drawn.take()) {
                 d.destroy_framebuffer(framebuffer, None);
@@ -300,10 +278,9 @@ impl GlassImage {
     }
 }
 
-/// A framebuffer of `pass` over `view`, of `size` pixels.
-///
 /// # Safety
-/// `d` made `pass` and `view`, `view` is of the format of `pass`'s one attachment and at least `size`.
+/// `d` made `pass` and `view`. The view has the format of the pass's attachment and at least
+/// `size`.
 unsafe fn framebuffer(
     d: &ash::Device,
     pass: vk::RenderPass,
@@ -317,6 +294,6 @@ unsafe fn framebuffer(
         .width(size.w)
         .height(size.h)
         .layers(1);
-    // SAFETY: the caller's duties; the array outlives the call.
+    // SAFETY: this function's contract.
     unsafe { d.create_framebuffer(&info, None) }.map_err(vk_err)
 }

@@ -1,10 +1,8 @@
-//! The first frame of a GIF, through `gif`, on the screen the file names. Around the frame, and
-//! where it is transparent, the screen is transparent.
+//! The first frame of a GIF, through `gif`, on the screen the file names. The screen is transparent
+//! around the frame.
 //!
-//! The blocks are walked here. The package gets the file's head, the frame with the settings that
-//! belong to it, and an end, so its readers of comments, profiles and later frames meet no
-//! stranger's bytes. It gives palette numbers, a row at a time; the rows of an interlaced frame
-//! come out of order, so that frame is held whole, one byte a pixel.
+//! The blocks are walked here, and the package gets only the file's head, the frame and its control
+//! block. Its parsers for comments, profiles and later frames never see the file.
 
 use ::gif::{DecodeOptions, Decoder};
 use framebind_core::image::{ImageError, ImageHeader, Zeroizing};
@@ -14,27 +12,26 @@ use crate::canvas::{Canvas, Samples, canvas_bytes};
 use crate::orientation::Orientation;
 use crate::pieces::Pieces;
 
-/// The signature and the screen's description.
+/// The signature and the screen descriptor.
 const HEAD_BYTES: usize = 13;
-/// An image block up to its palette: the mark, the place, the sides and the flags.
+/// An image descriptor.
 const FRAME_HEAD_BYTES: usize = 10;
-/// A whole block of the settings of the frame after it.
+/// A graphic control extension.
 const CONTROL_BYTES: usize = 8;
 
 const EXTENSION: u8 = 0x21;
 const IMAGE: u8 = 0x2c;
 const END: u8 = 0x3b;
 
-/// A GIF whose screen and first frame's description were read.
 pub(crate) struct GifFile<'a> {
     screen: (u32, u32),
-    /// Where the frame lies on the screen: left, top.
+    /// Left and top of the frame on the screen.
     place: (u32, u32),
     frame: (u32, u32),
     interlaced: bool,
-    /// The file's start, with its palette.
+    /// The file's start, with the global palette.
     head: &'a [u8],
-    /// The settings of the frame, empty when it has none.
+    /// The frame's control block, or empty.
     control: &'a [u8],
     image: &'a [u8],
 }
@@ -55,8 +52,7 @@ impl<'a> GifFile<'a> {
         let mut rest = &encoded[head.len()..];
         let mut control = &[][..];
         while *rest.first()? == EXTENSION {
-            // Its mark and its label, then its data. One that is not of the length it always has
-            // is left out, as other extensions are.
+            // A control block of the wrong length is skipped like any other extension.
             let after = after_sub_blocks(rest.get(2..)?)?;
             let block = &rest[..rest.len() - after.len()];
             if block.starts_with(&[EXTENSION, 0xf9, 4]) && block.len() == CONTROL_BYTES {
@@ -69,7 +65,7 @@ impl<'a> GifFile<'a> {
         else {
             return None;
         };
-        // The byte after the palette is the size of the first codes.
+        // One byte after the palette holds the size of the first codes.
         let data = rest.get(FRAME_HEAD_BYTES + palette_bytes(flags) + 1..)?;
         let after = after_sub_blocks(data)?;
         let side = |low, high| u32::from(u16::from_le_bytes([low, high]));
@@ -89,19 +85,19 @@ impl<'a> GifFile<'a> {
         self.screen
     }
 
-    /// The screen with the frame on it, scaled to `scaled`.
+    /// Decodes the screen with the frame on it, scaled to `scaled`.
     ///
     /// # Errors
     ///
-    /// [`ImageError::Malformed`] for a frame with no pixel and for data that cannot be read or ends
-    /// early, [`ImageError::TooManyPixels`] for a frame past the caps of a source, and the
-    /// budget's.
+    /// [`ImageError::Malformed`] for an empty frame and for data that is broken or ends early,
+    /// [`ImageError::TooManyPixels`] for a frame past the limits of a source picture, and those of
+    /// [`Budget::reserve`].
     pub(crate) fn decode(
         &self,
         scaled: (u32, u32),
         budget: &Budget,
     ) -> Result<(Zeroizing<Vec<u8>>, bool), ImageError> {
-        // A frame may be larger than its screen, and is decoded whole across.
+        // A frame may be larger than its screen.
         let pixels = ImageHeader::new(self.frame.0, self.frame.1)?.pixels();
         let width = self.frame.0 as usize;
         let whole_bytes = if self.interlaced { pixels } else { 0 };
@@ -127,9 +123,10 @@ impl<'a> GifFile<'a> {
         }
         let mut rgba = zeroed(4 * width)?;
         if self.interlaced {
-            // Within the reserve above.
+            // Fits a `usize`: it is within the budget.
             let mut whole = zeroed(whole_bytes as usize)?;
-            // Not the package's own call for this, which asks nothing before the last row.
+            // The package's own call for interlaced frames does not check the budget until the last
+            // row.
             for y in interlaced_order(self.frame.1 as usize) {
                 let row = &mut whole[y * width..][..width];
                 read_row(&mut decoder, row, budget)?;
@@ -153,14 +150,13 @@ impl<'a> GifFile<'a> {
     }
 }
 
-/// The rows of an interlaced frame in the order the file has them.
+/// The rows of an interlaced frame in file order.
 fn interlaced_order(height: usize) -> impl Iterator<Item = usize> {
     [(0, 8), (4, 8), (2, 4), (1, 2)]
         .into_iter()
         .flat_map(move |(first, step)| (first..height).step_by(step))
 }
 
-/// Fills `row` with the next palette numbers. It asks the budget first.
 fn read_row(
     decoder: &mut Decoder<Pieces<'_>>,
     row: &mut [u8],
@@ -169,12 +165,12 @@ fn read_row(
     budget.check()?;
     match decoder.fill_buffer(row) {
         Ok(true) => Ok(()),
-        // The data ended first.
+        // The data ended early.
         Ok(false) | Err(_) => Err(budget.check().err().unwrap_or(ImageError::Malformed)),
     }
 }
 
-/// The colour of each palette number; one the palette does not have is transparent.
+/// The colour of each palette index. An index outside the palette is transparent.
 struct Colors(Zeroizing<Vec<[u8; 4]>>);
 
 impl Colors {
@@ -199,7 +195,7 @@ impl Colors {
     }
 }
 
-/// The bytes of the palette that a flags byte announces.
+/// The size of the palette that a flags byte announces.
 fn palette_bytes(flags: u8) -> usize {
     if flags & 0x80 == 0 {
         0
@@ -208,8 +204,8 @@ fn palette_bytes(flags: u8) -> usize {
     }
 }
 
-/// What follows the data at the start of `rest`, which comes in blocks with their length before
-/// them and ends with an empty one.
+/// What follows the sub-blocks at the start of `rest`. Each has its length before it, and an empty
+/// one ends them.
 fn after_sub_blocks(mut rest: &[u8]) -> Option<&[u8]> {
     loop {
         let (&length, after) = rest.split_first()?;

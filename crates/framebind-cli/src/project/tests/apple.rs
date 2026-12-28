@@ -1,6 +1,3 @@
-//! `framebind-apple.properties`: the one file of the Apple settings, read by this tool only. A
-//! refusal is exit 2, names the file and the key or the line, and never quotes a value.
-
 use std::path::{Path, PathBuf};
 
 use crate::exit::Outcome;
@@ -37,7 +34,6 @@ fn refusal(text: &str) -> String {
     failure.message().expect("a sentence").to_owned()
 }
 
-/// `SETTINGS` with the line of `key` replaced by `line`.
 fn with_line(key: &str, line: &str) -> String {
     SETTINGS
         .lines()
@@ -46,7 +42,6 @@ fn with_line(key: &str, line: &str) -> String {
         .collect()
 }
 
-/// `SETTINGS` without the line of `key`.
 fn without(key: &str) -> String {
     SETTINGS
         .lines()

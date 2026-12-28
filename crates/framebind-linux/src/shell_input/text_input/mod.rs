@@ -1,28 +1,17 @@
-//! The text input between the app and the input method (`wayland::text_input`): the app's
-//! requests as the protocol's state, and a `done`'s edits as calls on the app's core.
+//! Connects the app's focused field with the input method (`wayland::text_input`).
 //!
-//! **The requests.** `StartInput` enables text input for a field with an input method, with its
-//! content type, surrounding text and caret, and disables it for a secret; `HideKeyboard`
-//! disables it; `SelectionChanged` sends the field's state again; `ShowKeyboard` changes
-//! nothing (the manager's version 1 has no `show_input_panel`). Each `enable` gives the field
-//! `ImeEdit::Reset`, as a new connection does on the other hosts. No query of a secret field's
-//! text or geometry is made, and no surrounding text of a field that allows no copy is read.
+//! **Privacy.** The text and position of a secret field are never read or sent, and text input is
+//! disabled for it. A field that allows no copy sends no surrounding text.
 //!
-//! **A `done`** becomes one batch of edits in the protocol's order: the preedit the last one
-//! showed goes (`Compose` of nothing), the delete (its byte lengths counted against the field's
-//! text), the commit (`Commit`), and the new preedit (`Compose`, then `SetSelection` for its
-//! cursor). A `done` that is refused, by an event the state refused or by a delete that ends
-//! past the field's text or inside a code point, applies nothing, and the input method starts
-//! again with the field's own state. When one of its edits makes the app move the focus, the rest
-//! are dropped: they were for the field before, and the new one may hold a secret.
+//! **A `done` event** becomes one batch of edits in the protocol's order: remove the old preedit,
+//! delete, commit, new preedit. A `done` with an invalid event or delete is dropped whole, and the
+//! input method is restarted with the field's real state. If an edit moves the focus, the rest of
+//! the batch is dropped, because the new field may hold a secret.
 //!
-//! **Keys.** The compositor hands a key to the input method first while text input is enabled,
-//! so a key that reaches `wl_keyboard` is one the input method let through: it goes to
-//! `App::key_event` first and then types, as with no input method. A key pressed while the
-//! input method's preedit shows keeps the preedit as typed first, and the input method is
-//! started again, so neither a typed character nor a dead key's accent takes the preedit's
-//! place. When the app ends a shown preedit on its own (a click in the field), the input method
-//! is started again too, so it drops the preedit it holds.
+//! **Keys.** The compositor offers keys to the input method first, so a key that arrives here is
+//! one it let through. If a preedit shows at that time, it is kept as typed text and the input
+//! method is restarted. The input method is also restarted when the app ends the preedit itself,
+//! for example after a click in the field.
 
 use framebind_core::image::Zeroizing;
 use framebind_core::{App, ImeEdit, ImeText, InputConfig, PlatformRequest};
@@ -39,18 +28,16 @@ use crate::wayland::text_input::{
     DoneEdit, FieldView, Outgoing, TextInputSignal, TextInputState, content_type, cursor_rectangle,
 };
 
-/// What the shell keeps of the text input.
 #[derive(Default)]
 pub(crate) struct TextInput {
     state: TextInputState,
-    /// The count of frames submitted when the field changed: after the next frame, which lays
-    /// the change out, the caret is measured again.
+    /// Set when the field changed: the number of frames submitted by then. The caret is measured
+    /// again after the next one.
     measure_after: Option<u64>,
 }
 
 impl TextInput {
-    /// Takes one request of the app's; one that is not the text input's comes back. `wanted`
-    /// becomes true when the app's field changed (an `ImeEdit::Reset`).
+    /// Handles a request for text input and returns any other. Sets `wanted` if a frame is needed.
     pub(super) fn request(
         &mut self,
         core: &mut HostCore,
@@ -88,8 +75,8 @@ impl TextInput {
         None
     }
 
-    /// A step of a key acts on the field: a preedit the input method shows is kept as typed
-    /// first (module docs). `Some` once it changed something, true when a frame is wanted.
+    /// Keeps a shown preedit as typed text before a key acts on the field. `None` if there was
+    /// none, else whether a frame is needed.
     pub(super) fn keep_preedit(&mut self, core: &mut HostCore) -> Option<bool> {
         if !self.state.shows_preedit() {
             return None;
@@ -103,8 +90,8 @@ impl TextInput {
         Some(wanted | self.after_state(core))
     }
 
-    /// After every call into the app, a frame included: the caret of a change is measured again
-    /// once a frame has laid the change out. No heap operation unless a change waits for it.
+    /// Measures the caret again once a frame has laid out the last change. Does not allocate
+    /// otherwise.
     pub(super) fn after_frame(&mut self, core: &HostCore) {
         let Some(frames) = self.measure_after else {
             return;
@@ -115,9 +102,8 @@ impl TextInput {
         }
     }
 
-    /// Makes a `done`'s edits on `core`, and starts the input method again after a refusal.
-    /// `Some` once the field changed or the input method started again, true when a frame is
-    /// wanted.
+    /// Applies a `done`, or restarts the input method if it was refused. `None` if nothing changed,
+    /// else whether a frame is needed.
     fn apply(&mut self, core: &mut HostCore, done: Option<DoneEdit>) -> Option<bool> {
         let mut wanted = None;
         if let Some(done) = done {
@@ -137,8 +123,8 @@ impl TextInput {
         wanted
     }
 
-    /// What follows a step of the state: a new connection's `Reset`, and the caret to measure
-    /// again after the next frame. True when the field changed.
+    /// Resets the field if the state asks for it, and has the caret measured after the next frame.
+    /// True if the field changed.
     fn after_state(&mut self, core: &mut HostCore) -> bool {
         if self.state.is_enabled() {
             self.measure_after = Some(core.submitted_frames());
@@ -147,14 +133,13 @@ impl TextInput {
     }
 }
 
-/// The text input's events, as the shell hands them to the driver.
+/// The driver's entry points for text input events.
 pub(crate) trait TextInputEvents {
-    /// Takes one event of the text input of this window, received at `now_ns`. The shell asks
-    /// for [`TextInputEvents::text_input_requests`] after it.
+    /// Handles one event. Call [`TextInputEvents::text_input_requests`] after it.
     fn text_input(&mut self, signal: TextInputSignal, now_ns: i64) -> NextWake;
 
-    /// The requests to send on the text input now; `None` when there are none. The shell asks
-    /// after every call into the driver, and sends each one it takes.
+    /// The requests to send now. The caller must send them. Call it after every call into the
+    /// driver.
     fn text_input_requests(&mut self) -> Option<Outgoing>;
 }
 
@@ -205,21 +190,20 @@ impl<W: SurfaceWindow> TextInputEvents for Driver<W, LinuxInput> {
     }
 }
 
-/// Whether the focused field holds a secret, or no field the keyboard was started for has the
-/// focus (none, or a read-only one): nothing of it is read, and no edit goes to it.
+/// True for a secret, for a read-only field and without a focused field. Such a field is not read
+/// and gets no edits.
 fn no_field_to_read(app: &App) -> bool {
     open_config(app).is_none()
 }
 
-/// The config of the focused field the keyboard was started for, `None` for a secret.
+/// The focused field's config, unless it holds a secret.
 fn open_config(app: &App) -> Option<InputConfig> {
     app.input_config()
         .filter(|config| !config.kind.holds_secret(false))
 }
 
-/// The focused field's surrounding text and caret, read from the app; nothing for a secret or
-/// without a field, and no surrounding text of a field that allows no copy. The queries' answers
-/// are wiped once the surrounding text is made.
+/// The focused field's surrounding text and caret. Empty for a secret and without a field, and
+/// without text if the field allows no copy.
 fn field_view(core: &HostCore) -> FieldView {
     let app = core.app();
     let Some(config) = open_config(app) else {
@@ -258,9 +242,8 @@ fn field_view(core: &HostCore) -> FieldView {
     }
 }
 
-/// The caret's rectangle in the focused field, in surface-local units: its box in px over the
-/// window's px per dp (`HostCore::density`), which is the window's scale (`wayland::scale`).
-/// `None` for a secret or without a field.
+/// The caret in surface-local units. `HostCore::density` is the window's scale, so dividing px by
+/// it gives those units. `None` for a secret and without a field.
 fn caret_rectangle(core: &HostCore) -> Option<[i32; 4]> {
     let app = core.app();
     if no_field_to_read(app) {
@@ -271,22 +254,21 @@ fn caret_rectangle(core: &HostCore) -> Option<[i32; 4]> {
     cursor_rectangle(rect, core.density())
 }
 
-/// The focused field's text from `start` to `end` in UTF-16 units, wiped when it drops.
+/// The field's text from `start` to `end`, in UTF-16 units.
 fn text_of(app: &App, start: usize, end: usize) -> Option<Zeroizing<String>> {
     app.ime_text(ImeText::Range { start, end })
         .map(Zeroizing::new)
 }
 
-/// What a `done`'s edits did.
+/// The result of [`apply_done`].
 struct Applied {
-    /// A frame is wanted.
     wanted: bool,
-    /// Its preedit went into the field it was for.
+    /// Whether the preedit went into the field it was meant for.
     preedit: bool,
 }
 
-/// Makes `done`'s edits on `core` (module docs). `None`, with nothing applied, without a field and
-/// when the delete is refused.
+/// Applies the edits of a `done`. `None`, with nothing changed, if there is no field or the delete
+/// is invalid.
 fn apply_done(core: &mut HostCore, done: DoneEdit) -> Option<Applied> {
     let (selection, _) = core.app().ime_selection()?;
     let shown = selection.composing.filter(|_| done.remove_preedit);
@@ -326,10 +308,9 @@ fn apply_done(core: &mut HostCore, done: DoneEdit) -> Option<Applied> {
     })
 }
 
-/// A delete of `before` bytes before `start` and `after` bytes after `end` in UTF-16 units, or
-/// `None` when either is longer than [`MAX_SURROUNDING_BYTES`], ends past the field's text or
-/// inside a code point. A text has at least as many bytes as UTF-16 units, so a query of as many
-/// units as bytes reaches far enough.
+/// Converts a delete from bytes around `start` and `end` to UTF-16 units. `None` if a length is
+/// past [`MAX_SURROUNDING_BYTES`] or the text, or ends inside a character. A text has at least as
+/// many bytes as UTF-16 units, so reading as many units as bytes is enough.
 fn delete_units(
     app: &App,
     start: usize,

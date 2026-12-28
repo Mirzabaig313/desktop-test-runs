@@ -1,8 +1,5 @@
-//! The start order on a real window: the default order starts Direct3D 11 on the GPU's adapter,
-//! and an app that prefers Vulkan starts Vulkan; each draws cleared frames into the window. On
-//! GitHub's Windows machine the adapter is the Basic Render Driver, which draws on the CPU, and
-//! Vulkan is SwiftShader, a Vulkan driver on the CPU, under the system's Vulkan loader. A build
-//! with no Direct3D bytecode fails the Direct3D test (`render_error` names `Unsupported`).
+//! Starts a backend on a real window and draws into it. GitHub's Windows machine has only software
+//! drivers: the Basic Render Driver for Direct3D and SwiftShader for Vulkan.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -21,20 +18,18 @@ use crate::event_loop::waits::Waits;
 use crate::window::win32::{Window, declare_dpi_awareness};
 use crate::window::{Answer, WindowAsk, WindowClient, WindowEvent};
 
-/// How many frames the test presents before the window closes.
 const FRAMES: u64 = 3;
 
-/// What the client saw, for the test to read after the close.
 #[derive(Default)]
 struct Seen {
     /// The first size the window told.
     size: Option<Viewport>,
-    /// The frame drawn in `close`, just before the backend was dropped: a window already gone
-    /// would make it fail with `SurfaceLost`.
+    /// A frame drawn in `close`, just before the backend's drop. It fails with `SurfaceLost` if the
+    /// window is gone already.
     last_frame: Option<Result<u64, &'static str>>,
 }
 
-/// A client that holds the backend once the test made it, and drops it when the window closes.
+/// Holds the backend and drops it when the window closes.
 struct Client {
     seen: Rc<RefCell<Seen>>,
     backend: Rc<RefCell<Option<Box<dyn RenderBackend>>>>,
@@ -53,7 +48,7 @@ impl WindowClient for Client {
     }
 
     fn close(self: Box<Self>) -> i32 {
-        // The duty of `Win32Surface::new`: the backend goes while the window is still there.
+        // The backend has to go while the window exists.
         let backend = self.backend.borrow_mut().take();
         if let Some(mut backend) = backend {
             let drawn = backend
@@ -89,8 +84,8 @@ fn direct3d_presents_cleared_frames_in_a_window() {
     );
 }
 
-/// Opens a window titled `title`, starts a backend for it with `order`, which must start `choice`
-/// and log `expected` (its `render_` lines), and presents cleared frames until the window closes.
+/// `order` has to start `choice` and log `expected`. Then it presents cleared frames until the
+/// window closes.
 #[expect(
     unsafe_code,
     reason = "the window's surface, for a backend the client drops"
@@ -106,7 +101,7 @@ fn presents_cleared_frames(
     let waits = Rc::new(Waits::new().unwrap_or_else(|| panic!("no event or no timer")));
     let (recorded, log) = recording_log();
     let log: Log = Arc::new(log);
-    // As the start does: the window's thread is a single-threaded apartment (COM and WinRT).
+    // The window's thread needs an apartment, as in the real start.
     let _apartment = crate::start::win32::Apartment::enter(&log).expect("an apartment");
     let seen = Rc::new(RefCell::new(Seen::default()));
     let slot = Rc::new(RefCell::new(None));
@@ -125,12 +120,12 @@ fn presents_cleared_frames(
         h: size.height_px,
     };
 
-    // SAFETY: the backend made with it goes into the client, which drops it in `close`, and the
-    // window is destroyed only after `close` returned (`WindowState::close`).
+    // SAFETY: the client drops the backend in `close`, and the window is destroyed only after that
+    // (`WindowState::close`).
     let surface = unsafe { window.window_ref().surface() };
     let config = RendererConfig::new();
-    // Each refusal's full error goes into the failure message only (never into a line), so a run on
-    // a machine without a working driver says which part refused.
+    // Collected for the failure message, so a run on a machine without a working driver shows what
+    // refused.
     let refusals = RefCell::new(Vec::new());
     let made = order.start(
         |choice| {
@@ -163,7 +158,7 @@ fn presents_cleared_frames(
     *slot.borrow_mut() = Some(backend);
     window.close();
 
-    // What a run on GitHub's machine shows: the order's lines and the frames on screen.
+    // Shows in the log of a run on GitHub's machine.
     println!("lines {:?} presented {presented}", lines(&recorded));
     assert_eq!(
         lines(&recorded)
@@ -172,13 +167,12 @@ fn presents_cleared_frames(
             .collect::<Vec<_>>(),
         expected
     );
-    // Every frame is presented. A draw skips its present only on a fence or acquire timeout,
-    // which warns (no warning is allowed below), or for a window of no size or a new one, which
-    // this window never has.
+    // A draw skips its present only after a timeout, which warns, or for a window without a size or
+    // with a new one.
     assert_eq!(presented, FRAMES, "frames on screen");
     assert!(warnings.is_empty(), "{warnings:?}");
     let last = seen.borrow().last_frame;
-    // `SurfaceLost` here would mean the window went before the backend.
+    // `SurfaceLost` would mean that the window went before the backend.
     assert!(
         matches!(last, Some(Ok(_))),
         "the last frame before the drop: {last:?}"

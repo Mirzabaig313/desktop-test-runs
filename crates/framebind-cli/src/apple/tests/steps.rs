@@ -1,12 +1,11 @@
-//! Every tool call of each route, written out as `scripts/build-apple.sh` makes it (its `ipa`,
-//! `sim` and `mac` routes with `--codegen llvm`), for the fake app of `mod.rs`.
+//! Every call of each Apple route, in the order of `scripts/build-apple.sh`.
 
 use std::path::PathBuf;
 
 use super::{APP, path};
 use crate::apple::profile::MAX_PROFILE_TEAMS;
 
-/// One call: the program, its arguments, what the fake tool answers and the file it leaves.
+/// One call, what the fake tool answers, and the file it leaves.
 #[derive(Clone)]
 pub(in crate::apple) struct Step {
     pub(super) program: String,
@@ -34,7 +33,6 @@ impl Step {
         self
     }
 
-    /// The tool prints `text` on standard error only.
     pub(super) fn noisy_err(mut self, text: &str) -> Self {
         text.clone_into(&mut self.err);
         self
@@ -46,7 +44,6 @@ impl Step {
         self
     }
 
-    /// The tool prints `text` on both streams, as `codesign` and `security` may.
     pub(super) fn noisy(mut self, text: &str) -> Self {
         text.clone_into(&mut self.out);
         text.clone_into(&mut self.err);
@@ -58,7 +55,6 @@ impl Step {
         self
     }
 
-    /// The command line `-v` prints for this call.
     pub(super) fn line(&self) -> String {
         crate::system::Invocation::new(&self.program, "/")
             .args(&self.args)
@@ -66,8 +62,7 @@ impl Step {
     }
 }
 
-/// The steps with `step` replaced by another that has the same program and arguments, so a test
-/// changes one answer.
+/// Replaces the step with the same program and arguments.
 pub(super) fn with_answer(steps: &[Step], changed: Step) -> Vec<Step> {
     steps
         .iter()
@@ -81,7 +76,6 @@ pub(super) fn with_answer(steps: &[Step], changed: Step) -> Vec<Step> {
         .collect()
 }
 
-/// The step that runs `program` with the arguments of `of`'s first call, for a test to break.
 pub(super) fn find<'a>(steps: &'a [Step], program_end: &str, first_args: &[&str]) -> &'a Step {
     steps
         .iter()
@@ -110,24 +104,19 @@ fn app(relative: &str) -> String {
     format!("{APP}/{relative}")
 }
 
-/// `nm -gU` of an archive that defines the header's two functions.
 const NM_DEFINED: &str = "hello.o:\n0000000000000010 T _framebind_host_abi_version\n\
                           0000000000000020 T _framebind_host_resize\n";
 
-/// The table of undefined symbols of a clean archive or executable.
 const NM_UNDEFINED: &str = "_objc_msgSend\n_CACurrentMediaTime\n";
 
-/// Strings of an executable that holds the one declared API, `systemUptime`.
 const STRINGS_PRESENT: &str = "processInfo\nsystemUptime\ntimestamp\n";
 
-/// What `otool -l` prints for the build version command.
 pub(super) fn build_version(platform: u32, minimum: &str) -> String {
     format!(
         "Load command 11\n      cmd LC_BUILD_VERSION\n  cmdsize 32\n platform {platform}\n    minos {minimum}\n      sdk 27.0\n"
     )
 }
 
-/// The report cargo prints for a static library at `archive`.
 pub(super) fn cargo_report(archive: &str) -> String {
     format!(
         "{{\"reason\":\"compiler-artifact\",\"package_id\":\"x\",\"target\":{{\"crate_types\":\
@@ -155,7 +144,6 @@ fn plist_step(part: &str) -> Step {
     .out("hello\n")
 }
 
-/// The check of the installed Rust targets, which lists the route's own target as installed.
 pub(super) fn rustup_step(targets: &[&str]) -> Step {
     step(
         "/cargo/bin/rustup",
@@ -164,7 +152,6 @@ pub(super) fn rustup_step(targets: &[&str]) -> Step {
     .out(&format!("{}\n", targets.join("\n")))
 }
 
-/// The check of the signature after signing.
 pub(super) fn verify_step(bundle: &str) -> Step {
     step(CODESIGN, &["--verify", "--deep", "--strict", bundle])
 }
@@ -215,7 +202,6 @@ fn iphone_key_steps(plist: &str, simulator: bool) -> Vec<Step> {
     steps
 }
 
-/// The icon: `actool`, the merge and the read of the icon's name.
 fn icon_steps(
     out: &str,
     resources: &str,
@@ -258,11 +244,10 @@ fn icon_steps(
     ]
 }
 
-/// The privacy manifest's lint, its declared categories and the executable's two tables.
-fn privacy_steps(bundle: &str, executable: &str, slices: &[&str]) -> Vec<Step> {
+fn privacy_steps(bundle: &str, executable: &str) -> Vec<Step> {
     let manifest = format!("{bundle}/PrivacyInfo.xcprivacy");
     let entry = "NSPrivacyAccessedAPITypes";
-    let mut steps = vec![
+    vec![
         step(PLUTIL, &["-lint", &manifest]),
         step(
             PLUTIL,
@@ -323,16 +308,9 @@ fn privacy_steps(bundle: &str, executable: &str, slices: &[&str]) -> Vec<Step> {
             ],
         )
         .fails(),
-    ];
-    if slices.is_empty() {
-        steps.push(step(NM, &["-u", executable]).out(NM_UNDEFINED));
-        steps.push(step(STRINGS, &["-a", executable]).out(STRINGS_PRESENT));
-    }
-    for slice in slices {
-        steps.push(step(NM, &["-arch", slice, "-u", executable]).out(NM_UNDEFINED));
-        steps.push(step(STRINGS, &["-arch", slice, "-a", executable]).out(STRINGS_PRESENT));
-    }
-    steps
+        step(NM, &["-u", executable]).out(NM_UNDEFINED),
+        step(STRINGS, &["-a", executable]).out(STRINGS_PRESENT),
+    ]
 }
 
 const IOS_FRAMEWORKS: [&str; 12] = [
@@ -413,7 +391,6 @@ fn mac_files() -> Vec<String> {
     .into()
 }
 
-/// The `ios` route, debug or release, ad hoc.
 pub(super) fn ios_steps(release: bool) -> Vec<Step> {
     let profile = if release { "release" } else { "debug" };
     let out = app("target/apple/ios");
@@ -457,7 +434,7 @@ pub(super) fn ios_steps(release: bool) -> Vec<Step> {
         "16.0",
         "CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName",
     ));
-    steps.extend(privacy_steps(&bundle, &executable, &[]));
+    steps.extend(privacy_steps(&bundle, &executable));
     steps.push(step(CODESIGN, &["--force", "--sign", "-", &bundle]));
     steps.push(verify_step(&bundle));
     steps.push(step(OTOOL, &["-l", &executable]).out(&build_version(2, "16.0")));
@@ -465,7 +442,6 @@ pub(super) fn ios_steps(release: bool) -> Vec<Step> {
     steps
 }
 
-/// The `ios-sim` route, debug or release: one arm64 slice, no `lipo`.
 pub(super) fn simulator_steps(release: bool) -> Vec<Step> {
     let profile = if release { "release" } else { "debug" };
     let out = app("target/apple/ios-sim");
@@ -510,7 +486,7 @@ pub(super) fn simulator_steps(release: bool) -> Vec<Step> {
         "16.0",
         "CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName",
     ));
-    steps.extend(privacy_steps(&bundle, &executable, &[]));
+    steps.extend(privacy_steps(&bundle, &executable));
     steps.push(step(CODESIGN, &["--force", "--sign", "-", &bundle]));
     steps.push(verify_step(&bundle));
     steps.push(step(OTOOL, &["-l", &executable]).out(&build_version(7, "16.0")));
@@ -529,7 +505,6 @@ pub(super) fn simulator_steps(release: bool) -> Vec<Step> {
     steps
 }
 
-/// The `mac` route, debug or release, ad hoc.
 pub(super) fn mac_steps(release: bool) -> Vec<Step> {
     let profile = if release { "release" } else { "debug" };
     let out = app("target/apple/mac");
@@ -587,7 +562,7 @@ pub(super) fn mac_steps(release: bool) -> Vec<Step> {
     steps
 }
 
-/// What a provisioning profile holds that no output may repeat.
+/// Must appear in no output.
 pub(super) const TEAM: &str = "TEAMMARK42";
 pub(super) const DEVICE: &str = "DEVICEMARK-0001";
 pub(super) const PERSON: &str = "Jane Doe";
@@ -596,7 +571,6 @@ pub(super) const DECODED_FILE: &str = "/work/hello/target/apple/ios/.profile.pli
 pub(super) const ENTITLEMENTS_FILE: &str = "/work/hello/target/apple/ios/.entitlements.plist";
 const SECURITY: &str = "/usr/bin/security";
 
-/// The property list `security cms -D` prints for a profile: team, person and device.
 pub(super) fn decoded_profile() -> String {
     format!(
         "<plist><dict><key>TeamName</key><string>{PERSON}</string>\
@@ -604,7 +578,6 @@ pub(super) fn decoded_profile() -> String {
     )
 }
 
-/// The entitlements `plutil` prints, with `identifier` as the application identifier.
 pub(super) fn entitlements_xml(identifier: &str) -> String {
     format!(
         "<?xml version=\"1.0\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>application-identifier</key>\n\
@@ -614,7 +587,6 @@ pub(super) fn entitlements_xml(identifier: &str) -> String {
     )
 }
 
-/// The three calls that decode the profile and read its entitlements and application id.
 pub(super) fn profile_calls(identifier: &str) -> Vec<Step> {
     vec![
         step(SECURITY, &["cms", "-D", "-i", PROFILE_FILE])
@@ -640,9 +612,8 @@ pub(super) fn profile_calls(identifier: &str) -> Vec<Step> {
     ]
 }
 
-/// The calls that read the profile's `TeamIdentifier` array, one entry a call: each of `teams`,
-/// then the call for the index after the last, which fails as `plutil` does for a missing index.
-/// With `MAX_PROFILE_TEAMS` entries there is no such call: the tool stops reading there.
+/// One call for each team, and one for the index after the last, which fails. With
+/// `MAX_PROFILE_TEAMS` teams the last call is not made.
 pub(super) fn team_calls(teams: &[&str]) -> Vec<Step> {
     let mut calls: Vec<Step> = teams
         .iter()
@@ -681,14 +652,12 @@ pub(super) fn team_calls(teams: &[&str]) -> Vec<Step> {
     calls
 }
 
-/// The `ios` route with a profile: the profile is checked early and read again at signing,
-/// which runs `codesign` with the entitlements file.
+/// The profile is read twice: before the build and at signing.
 pub(super) fn ios_profile_steps(identifier: &str, name: &str) -> Vec<Step> {
     ios_profile_steps_of_team(identifier, name, None)
 }
 
-/// [`ios_profile_steps`] for an app whose `apple.team` is set: the early check also reads the
-/// profile's `TeamIdentifier` entries (`teams`), and the read at signing does not.
+/// As [`ios_profile_steps`] with `apple.team` set. Only the first read checks the teams.
 pub(super) fn ios_profile_steps_of_team(
     identifier: &str,
     name: &str,

@@ -24,7 +24,7 @@ fn a_frame_with_no_kept_time_sends_none() {
 #[test]
 fn a_frame_of_another_time_gets_none() {
     let (mut host, probe, _) = attached();
-    // Kept for the frame at FRAME_NS; the frame that runs is a deadline frame of another time.
+    // A deadline frame at another time.
     host.vsync_slot().keep(FRAME_NS, Some(TIME_NS));
     let (_, drawn) = draw(&mut host, &probe, 2);
     assert_eq!(drawn.desired_present_ns, None);
@@ -37,38 +37,29 @@ fn a_kept_time_is_sent_once() {
     host.vsync_slot().keep(FRAME_NS, Some(TIME_NS));
     let (_, first) = draw(&mut host, &probe, 1);
     assert_eq!(first.desired_present_ns, Some(TIME_NS));
-    // The same frame time again (a second frame of the same vsync) finds it taken.
+    // A second frame at the same time finds it taken.
     let (_, again) = draw(&mut host, &probe, 1);
     assert_eq!(again.desired_present_ns, None);
 }
 
-/// Rule 11: keeping a time and handing it to the frame adds no heap operation on the UI
-/// thread to a steady frame (the app of `a_steady_canvas_touches_the_heap_on_neither_thread`,
-/// repainted in every frame).
 #[test]
 fn steady_frames_with_kept_times_stay_off_the_heap() {
     use super::frames::{Drive, STEADY_FRAMES, canvas_config};
     let _serial = heap::exclusive();
     heap::mark(heap::Role::Ui);
-    let (mut host, _) = host_with(canvas_config(
+    let (mut host, probe, _) = recycling_with(canvas_config(
         false,
         Drive::Invalidate,
         Rc::new(Cell::new(0)),
     ));
-    assert!(host.config(DENSITY, 1.0, 0, false));
-    let (mut fake, probe) = FakeBackend::new();
-    fake.recycles = true;
-    host.attach(Box::new(fake), SIZE);
     host.set_frame_stats_logged(false);
     let slot = host.vsync_slot();
-    // Warm up: the scenes start coming back and the statistics window fills.
-    let warm_up = framebind_host::statistics::WINDOW as i64 + 3;
-    for n in 0..warm_up {
+    for n in 0..WARM_UP_FRAMES {
         host.core.app.repaint_all();
         draw(&mut host, &probe, n);
     }
     let mut ui_ops = 0;
-    for n in warm_up..warm_up + STEADY_FRAMES {
+    for n in WARM_UP_FRAMES..WARM_UP_FRAMES + STEADY_FRAMES {
         let (ui, _) = heap::measure(|| {
             host.core.app.repaint_all();
             slot.keep(n * FRAME_NS, Some(TIME_NS));

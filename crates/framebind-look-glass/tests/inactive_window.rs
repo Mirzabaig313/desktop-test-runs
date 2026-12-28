@@ -1,8 +1,5 @@
-//! The accents of the Glass look in a window that is not the active one, as a Mac host reports it
-//! (`App::set_window_active`), and in one that lost the keyboard to a sheet or a panel
-//! (`App::set_window_focused`): every control goes grey in one frame, an app's own among them, with
-//! no rebuild, and comes back; the accent as text stays; at rest nothing is drawn. The Soft look
-//! does not change.
+//! Controls of the Glass look in a window that is inactive or has lost the keyboard: they go grey
+//! in one frame without a rebuild, and get their accent back.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,7 +16,7 @@ use framebind_widgets::{
     theme_override, theme_source,
 };
 
-/// A control of the app's own, in the theme's accent.
+/// A custom control in the theme's accent.
 fn own_swatch(cx: &mut BuildCx) -> ElementId {
     let source = theme_source(cx);
     let root = cx.element();
@@ -35,14 +32,13 @@ fn own_swatch(cx: &mut BuildCx) -> ElementId {
     root
 }
 
-/// An override that keeps the theme's accent.
 fn rounder(_: LookInput, base: Theme) -> Theme {
     let mut theme = base;
     theme.radius.m = 3.0;
     theme
 }
 
-/// Every control that draws the accent, in `look`, with the number of times the page was built.
+/// A page with every control that draws the accent, and how often it was built.
 fn page(look: Look, density: Density, dark: bool) -> (TestApp, Rc<Cell<u32>>) {
     let builds = Rc::new(Cell::new(0));
     let count = Rc::clone(&builds);
@@ -85,8 +81,7 @@ fn page(look: Look, density: Density, dark: bool) -> (TestApp, Rc<Cell<u32>>) {
     (app, builds)
 }
 
-/// The colours of what is drawn and seen: quads (their fills and borders), glyphs and icons, linear
-/// and premultiplied.
+/// The visible colours of quads, borders, glyphs and icons, linear and premultiplied.
 fn colours(app: &TestApp) -> Vec<[f32; 4]> {
     let drawn = testing::instances(app.scene());
     let quads = drawn.quads.iter().flat_map(|q| [q.fill, q.border]);
@@ -94,19 +89,17 @@ fn colours(app: &TestApp) -> Vec<[f32; 4]> {
     quads.chain(glyphs).filter(|c| c[3] > 0.0).collect()
 }
 
-/// Whether `c` is not a grey: red, green and blue further apart than the small tint of Apple's own
-/// greys (118, 118, 128).
+/// Whether `c` is further from a grey than the slight tint of Apple's greys (118, 118, 128).
 fn is_coloured(c: &[f32; 4]) -> bool {
     let [r, g, b, a] = *c;
     (r.max(g).max(b) - r.min(g).min(b)) / a > 0.1
 }
 
-/// How many of the colours drawn are not a grey.
 fn coloured(app: &TestApp) -> usize {
     colours(app).iter().filter(|c| is_coloured(c)).count()
 }
 
-/// The same of the quads alone: a control's fills and lines, no text and no icon.
+/// As [`coloured`], without text and icons.
 fn coloured_fills(app: &TestApp) -> usize {
     let quads = testing::instances(app.scene()).quads;
     let colours = quads.iter().flat_map(|q| [q.fill, q.border]);
@@ -116,7 +109,6 @@ fn coloured_fills(app: &TestApp) -> usize {
 /// The two ways a window loses the accent.
 const LEAVE: [fn(&mut App, bool); 2] = [App::set_window_active, App::set_window_focused];
 
-/// The look's own blue and an app's accent.
 fn looks() -> [Look; 2] {
     let green = Accent::new(Rgba(0, 120, 60, 255), Rgba(120, 240, 180, 255));
     [GLASS, GLASS.with_accent(green)]
@@ -161,7 +153,7 @@ fn soft_keeps_its_accent_in_an_inactive_window() {
     }
 }
 
-/// The rings drawn: a line of the look's ring width, 3 dp, with no fill.
+/// The focus rings: 3 dp lines with no fill.
 fn rings(app: &TestApp) -> usize {
     let quads = testing::instances(app.scene()).quads;
     let is_ring = |border_width: f32, fill: [f32; 4]| border_width == 6.0 && fill[3] == 0.0;
@@ -171,8 +163,8 @@ fn rings(app: &TestApp) -> usize {
         .count()
 }
 
-/// Where the focus is: a sidebar's selected row takes its ring in the colour of its label, and
-/// another row in the role its style names.
+/// The focused control. A sidebar draws the ring of its selected row in another colour than that of
+/// other rows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Focused {
     Button,
@@ -255,7 +247,7 @@ fn a_selection_stays_in_grey() {
         let typed = made.get().expect("built");
         app.update(move || typed.update(|b| b.select(1, 4)));
         app.settle();
-        // The selection is the one see-through fill on the page.
+        // The selection is the only see-through fill on the page.
         let selection = |app: &TestApp| -> Vec<[f32; 4]> {
             let quads = testing::instances(app.scene()).quads;
             let fills = quads.iter().map(|q| q.fill);

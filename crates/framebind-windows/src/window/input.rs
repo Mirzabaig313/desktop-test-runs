@@ -1,11 +1,8 @@
-//! The window's input messages for its client: each decoded, with what Windows was asked about
-//! it (a pointer's samples, the modifiers held, the user's wheel setting), and the client's
-//! answer, which says whether the window answers the message itself or hands it to
-//! `DefWindowProcW`.
+//! Decodes the window's input messages for its client.
 //!
-//! Unlike a [`WindowEvent`](super::WindowEvent), an input message is never held for later: a key
-//! needs its answer while Windows waits, and no two pointer samples may merge. One that comes
-//! while the client runs goes to Windows, and the app does not see it (`WindowState::input`).
+//! An input message is never held for later, unlike a [`WindowEvent`](super::WindowEvent): Windows
+//! waits for the answer to a key, and pointer samples must not be merged. One that comes while the
+//! client runs goes to Windows, and the app does not see it.
 
 use std::fmt;
 
@@ -20,43 +17,40 @@ use crate::messages::key::{KeyMessage, key};
 use crate::messages::pointer::{PointerInput, PointerMessage, PointerStep, pointer, pointer_wheel};
 use crate::messages::wheel::{WheelMessage, WheelSettings, wheel};
 
-/// One input message, decoded.
-///
-/// Its `Debug` prints the kind only: a key or a character says what was typed.
+/// A decoded input message. `Debug` prints the kind only, since a key or a character says what was
+/// typed.
 #[derive(Clone, Copy)]
 #[expect(
     clippy::large_enum_variant,
     reason = "one message on the stack at a time; a box would be a heap operation per message"
 )]
 pub(crate) enum InputMessage {
-    /// A pointer message with its samples.
     Pointer {
         message: PointerMessage,
         samples: Samples,
     },
-    /// A wheel message, over a client area whose corner is at `origin` on the screen.
+    /// `origin` is the client area's corner on the screen.
     Wheel {
         wheel: WheelMessage,
         settings: WheelSettings,
         origin: ScreenPoint,
     },
-    /// A key message, with the modifiers held and the key's own character.
+    /// `base` is the character the key types with nothing held.
     Key {
         message: KeyMessage,
         mods: Modifiers,
         base: Option<char>,
     },
-    /// A key message a text service ate (`crate::tsf::keys`): no app hears of it.
+    /// A key message that a text service took. The app does not hear of it.
     Eaten(KeyMessage),
-    /// A message that may carry a character, as Windows sent it, with the modifiers held.
+    /// A message that may carry a character, as Windows sent it.
     Character {
         msg: u32,
         wparam: usize,
         lparam: isize,
         mods: Modifiers,
     },
-    /// A touchpad's scroll phase from the window's DirectManipulation viewport
-    /// (`crate::manipulation`), checked there.
+    /// From the window's DirectManipulation viewport.
     Touchpad(ScrollInput),
 }
 
@@ -73,14 +67,13 @@ impl fmt::Debug for InputMessage {
     }
 }
 
-/// The samples of one pointer message, oldest first: at most [`MAX_POINTER_SAMPLES`], with no
-/// heap.
+/// The samples of one pointer message.
 pub(crate) type Samples = Newest<PointerInput>;
 
-/// What Windows read of one pointer message's samples, oldest first.
+/// What Windows reports for one pointer message.
 pub(crate) type Readings = Newest<PointerReading>;
 
-/// The newest [`MAX_POINTER_SAMPLES`] values pushed, oldest first, with no heap.
+/// The newest [`MAX_POINTER_SAMPLES`] values, oldest first. Makes no heap operation.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Newest<T> {
     kept: [T; MAX_POINTER_SAMPLES],
@@ -88,7 +81,6 @@ pub(crate) struct Newest<T> {
 }
 
 impl<T: Copy + Default> Newest<T> {
-    /// Nothing kept.
     pub(crate) fn new() -> Newest<T> {
         Newest {
             kept: [T::default(); MAX_POINTER_SAMPLES],
@@ -96,7 +88,7 @@ impl<T: Copy + Default> Newest<T> {
         }
     }
 
-    /// Adds the next value, newer than those kept; with the room full the oldest goes.
+    /// Replaces the oldest value when there is no room.
     pub(crate) fn push(&mut self, value: T) {
         if self.len == MAX_POINTER_SAMPLES {
             self.kept.copy_within(1.., 0);
@@ -111,60 +103,55 @@ impl<T: Copy + Default> Newest<T> {
     }
 }
 
-/// What the client answers to an input message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "the window answers the message and carries out the answer"]
 pub(crate) struct InputAnswer {
-    /// The window answers the message itself (0): the app or the shell took it. Otherwise it goes
-    /// to `DefWindowProcW`.
+    /// The window answers the message with 0. Otherwise it goes to `DefWindowProcW`.
     pub(crate) taken: bool,
     pub(crate) answer: Answer,
 }
 
-/// One sample of a pointer as Windows reads it (`POINTER_INFO`).
+/// One sample of a pointer, from its `POINTER_INFO`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct PointerReading {
-    /// `pointerType`.
     pub(crate) pointer_type: i32,
-    /// `pointerFlags`: in its low 16 bits the flags a pointer message's `wparam` carries.
+    /// The low 16 bits are the flags in the `wparam` of a pointer message.
     pub(crate) flags: u32,
-    /// `ptPixelLocation`, on the screen.
+    /// On the screen.
     pub(crate) at: ScreenPoint,
-    /// `InputData`: a wheel's delta, 120 a notch.
+    /// A wheel's delta, 120 per notch.
     pub(crate) input_data: i32,
-    /// `PerformanceCount` on the frame clock (`messages::pointer::counter_ns`); 0 when Windows
-    /// gave none.
+    /// On the frame clock. 0 when Windows gave no time.
     pub(crate) time_ns: i64,
 }
 
-/// What Windows answers about the input of the window, for its decoding. Each call sends
-/// nothing.
+/// What decoding needs from Windows. No call sends the window a message.
 pub(crate) trait InputReads {
-    /// Fills `into` with the samples of pointer `id`'s message, oldest first: its history when
-    /// `history` says so, else its newest sample alone. Nothing when Windows refuses the id: the
-    /// pointer is gone, or another process made the message up.
+    /// Reads the samples of the current message of pointer `id`, oldest first: all of them with
+    /// `history`, else the newest. Reads none when Windows refuses the id: the pointer is gone, or
+    /// another process made the message up.
     fn pointer_readings(&self, id: u16, history: bool, into: &mut Readings);
-    /// The client area's top left on the screen; `None` when Windows refuses it.
+    /// The client area's corner on the screen.
     fn client_origin(&self) -> Option<ScreenPoint>;
-    /// Whether the mouse sends pointer messages (`EnableMouseInPointer` was taken).
+    /// Whether `EnableMouseInPointer` succeeded.
     fn mouse_is_pointer(&self) -> bool;
-    /// Where the cursor was when Windows queued the message being handled (`GetMessagePos`):
-    /// Windows' own record, which no process that posts a message sets.
+    /// Where the cursor was when the current message was queued. Windows records it, so a process
+    /// that posts a message cannot choose it.
     fn message_position(&self) -> ScreenPoint;
-    /// The modifiers held now, for the message being handled (`GetKeyState`).
+    /// The modifiers held for the current message.
     fn modifiers(&self) -> Modifiers;
-    /// The character `virtual_key` types with nothing held (`keys::base_character`).
+    /// The character a key types with nothing held.
     fn base_character(&self, virtual_key: u16) -> Option<char>;
-    /// The lines a wheel's notch scrolls, or for a horizontal wheel the characters.
+    /// Lines per notch, or characters for a horizontal wheel.
     fn wheel_units(&self, horizontal: bool) -> u32;
 }
 
-/// Decodes one input message of the window, whose client knows `told` (none before its first
-/// size), at `now_ns`; `None` for a message that is no input, for a pointer Windows refuses to
-/// read and when Windows refuses the client area's place. Every flag, position, delta and time of
-/// a pointer comes from Windows' own record of it, never from the message, which any process can
-/// post. The old wheel messages count only while the mouse is no pointer, and their position is
-/// the one Windows kept for the message.
+/// Decodes an input message. `told` is the size the client knows. `None` for any other message, and
+/// when Windows refuses to tell about the pointer or the client area.
+///
+/// Any process can post a message, so a pointer's flags, position, delta and time come from
+/// Windows' record of it. The old wheel messages count only while the mouse sends no pointer
+/// messages, and their position is Windows' own.
 pub(crate) fn decode(
     (msg, wparam, lparam): (u32, usize, isize),
     reads: &impl InputReads,
@@ -210,7 +197,6 @@ pub(crate) fn decode(
     })
 }
 
-/// A wheel's turn with the user's setting, over the client area `told`.
 fn wheel_input(
     wheel: WheelMessage,
     reads: &impl InputReads,
@@ -234,9 +220,8 @@ fn wheel_input(
     })
 }
 
-/// The pointer message `msg` of `message`'s pointer with its samples, and its flags from the
-/// newest sample's record. A pointer that leaves or loses its capture may be gone already, and is
-/// then one sample with no type, now, with the message's own flags: its press still ends.
+/// A pointer that leaves or loses its capture may be gone already. It then gets one sample without
+/// a type, so its press still ends.
 fn pointer_input(
     msg: u32,
     message: PointerMessage,

@@ -1,5 +1,4 @@
-//! Pictures behind glass, for the backends' tests: the photos and the scenes that are compared with the CPU
-//! reference, the frames of one slot's life, and random frames whose photos hide boxes no glass may show.
+//! Scenes with pictures behind glass, for the backends' tests.
 
 use crate::backend::{TextureSlot, TextureUpload};
 use crate::color::Rgba;
@@ -10,7 +9,7 @@ use crate::scene::{Glass, Glyph, Picture, Scene};
 use crate::test_support::{create_picture, flat_picture, glass_at, lens_of, rect, release_picture};
 use crate::testing::reference::fuzz::SplitMix64;
 
-/// The slots of [`photo_scenes`]: smooth ramps, a see-through disc, fine stripes and one colour.
+/// The slots of [`photo_scenes`].
 const RAMPS: u32 = 1;
 const DISC: u32 = 2;
 const STRIPES: u32 = 3;
@@ -22,7 +21,7 @@ pub(crate) fn photo_uploads() -> Vec<TextureUpload> {
         create_picture(RAMPS, [48, 32], true, |x, y| {
             [ramp(x, 47), ramp(y, 31), 255 - ramp(x + y, 78), 255]
         }),
-        // Premultiplied, its alpha falling from the middle to the edge.
+        // Premultiplied, with less alpha towards the edge.
         create_picture(DISC, [16, 16], false, |x, y| {
             let (dx, dy) = (2 * x as i32 - 15, 2 * y as i32 - 15);
             let a = (255 - (dx * dx + dy * dy) * 255 / 400).max(0) as u8;
@@ -36,7 +35,6 @@ pub(crate) fn photo_uploads() -> Vec<TextureUpload> {
     ]
 }
 
-/// The whole of slot `slot` of [`photo_uploads`] over `bounds`.
 fn photo(slot: u32, bounds: Rect) -> Picture {
     let (w, h) = match slot {
         RAMPS => (48.0, 32.0),
@@ -56,7 +54,7 @@ fn photo(slot: u32, bounds: Rect) -> Picture {
     }
 }
 
-/// The page of [`Page`] with what `pictures` draws under its two bars.
+/// A [`Page`] with `pictures` under its bars.
 fn under_bars(pictures: impl FnOnce(&mut Scene)) -> Scene {
     let mut scene = Scene::default();
     for i in 0..20u8 {
@@ -70,8 +68,7 @@ fn under_bars(pictures: impl FnOnce(&mut Scene)) -> Scene {
     scene
 }
 
-/// Pictures behind glass in every form, by name, on a surface of [`SIDE`](crate::glass_scenes::SIDE) px a
-/// side, with [`photo_uploads`] in the slots.
+/// Pictures behind glass by name. [`photo_uploads`] fills their slots.
 pub(crate) fn photo_scenes() -> Vec<(&'static str, Scene)> {
     vec![
         (
@@ -109,7 +106,7 @@ fn cut_round_and_faded(s: &mut Scene) {
         opacity: 120,
         ..photo(STRIPES, rect(160.0, 5.0, 64.0, 64.0))
     });
-    // A crop that ends on a part of a texel, under a clip with edges off the pixels.
+    // A crop inside a texel, under a clip between pixels.
     s.push_clip(rect(230.5, 12.25, 60.0, 40.5));
     s.push_picture(Picture {
         uv: rect(4.5, 3.25, 30.0, 20.5),
@@ -121,8 +118,7 @@ fn cut_round_and_faded(s: &mut Scene) {
     s.set_darken(0.0);
 }
 
-/// Small photos of four slots in turn, two of one slot after each other among them, with a quad and a glyph
-/// between two rows of them.
+/// Changes the slot often, and once not.
 fn many_slots(s: &mut Scene) {
     let slots = [RAMPS, DISC, DISC, STRIPES, GREEN];
     for i in 0..10usize {
@@ -141,7 +137,6 @@ fn many_slots(s: &mut Scene) {
     }
 }
 
-/// Two bars, and drawn between them a photo that covers a card under the lower one.
 fn after_the_upper_bar() -> Scene {
     let page = Page::new();
     let card = rect(40.0, 320.0, 300.0, 80.0);
@@ -154,7 +149,6 @@ fn after_the_upper_bar() -> Scene {
     s
 }
 
-/// A photo, glass over it, a second photo over that glass, and glass over both.
 fn between_surfaces() -> Scene {
     let mut s = Scene::default();
     s.push_quad(plain(rect(0.0, 0.0, 400.0, 400.0), BLUE));
@@ -165,7 +159,7 @@ fn between_surfaces() -> Scene {
     s
 }
 
-/// Glass that shows its backdrop with no blur past 4 px, over photos drawn as they are and scaled.
+/// Glass with almost no blur over photos at their own size and scaled.
 fn read_as_it_is() -> Scene {
     let mut s = Scene::default();
     s.push_picture(photo(STRIPES, rect(40.0, 40.0, 64.0, 64.0)));
@@ -177,15 +171,15 @@ fn read_as_it_is() -> Scene {
     s
 }
 
-/// Pages of two bars with one photo, which the paint walk marks nowhere, and the bar over it: the upper one,
-/// which shares its layer with the other, and the lower one, which has a layer of its own.
+/// One photo under one bar, with the index of that bar. In the first scene both bars share a layer,
+/// in the second they do not.
 pub(crate) fn one_bar_over_a_photo() -> [(Scene, usize); 2] {
     let upper = under_bars(|s| s.push_picture(photo(RAMPS, rect(40.0, 20.0, 48.0, 32.0))));
     [(upper, 0), (after_the_upper_bar(), 1)]
 }
 
-/// `scene` with every picture marked as a secret or none, and every glass surface marked as the paint walk
-/// does or none.
+/// Marks all pictures as secret or none (`picture`), and all glass as fallback-only or none
+/// (`walk`).
 pub(crate) fn marked(mut scene: Scene, picture: bool, walk: bool) -> Scene {
     let pictures = scene.pictures.iter_mut();
     pictures.for_each(|p| p.item.secret = picture);
@@ -194,11 +188,10 @@ pub(crate) fn marked(mut scene: Scene, picture: bool, walk: bool) -> Scene {
     scene
 }
 
-/// How many slots [`Refills`] fills: so many that the releases of two frames pass Vulkan's deferred list.
+/// Enough that the releases of two frames overflow Vulkan's deferred list.
 const REFILLED: u32 = 110;
 
-/// Random frames for a backend that waits for none: a grid of photos, a slot each, over boxes of a colour
-/// they hide, under glass. Each frame frees three in four of the slots and fills them anew.
+/// Each frame frees three quarters of the slots and fills them again, without waiting for the GPU.
 pub(crate) struct Refills {
     numbers: SplitMix64,
     size: Size,
@@ -214,7 +207,6 @@ impl Refills {
         }
     }
 
-    /// The next frame's steps. The first one fills every slot.
     pub(crate) fn uploads(&mut self) -> Vec<TextureUpload> {
         let mut steps = Vec::new();
         for slot in 0..REFILLED {
@@ -250,7 +242,7 @@ impl Refills {
     }
 }
 
-/// A photo across every cut of the pages of a toolbar and a sidebar, on a surface of [`CUT_SIDE`] px a side.
+/// A photo across every cut between the strips of a page.
 pub(crate) fn cut_photo_scene(glasses: &[Rect]) -> Scene {
     let mut s = cut_scene(&[]);
     let side = CUT_SIDE as f32;
@@ -265,18 +257,16 @@ pub(crate) fn cut_photo_scene(glasses: &[Rect]) -> Scene {
     s
 }
 
-/// Two frames of a phone's page that scrolls under a tab bar: a grid three wide.
+/// Two frames of a scrolling grid under a tab bar.
 pub(crate) struct Grid {
     pub(crate) scenes: Vec<Scene>,
     pub(crate) uploads: Vec<TextureUpload>,
 }
 
-/// How many photos of its own a grid has.
 const GRID_PHOTOS: u32 = 24;
 
-/// A grid of photos, each of a slot of its own and scaled down to its place, or the same grid of plain boxes,
-/// under a tab bar with the Glass look's widest blur on a phone's surface. Every scene lies a few pixels past
-/// the one before it, so each draws the backdrop again.
+/// With `photos` false the grid has plain boxes. The scenes are a few pixels apart, so each draws
+/// its backdrop again.
 pub(crate) fn grid_scenes(size: Size, photos: bool) -> Grid {
     let side = size.w as f32 / 3.0;
     let scene = |by: u32| {
@@ -323,7 +313,7 @@ pub(crate) fn grid_scenes(size: Size, photos: bool) -> Grid {
     }
 }
 
-/// The passes and draws of `plan`'s steps, and the textures they bind for pictures.
+/// Counts the passes, draws and texture binds of the plan's steps.
 pub(crate) fn step_counts(plan: &GlassPlan) -> String {
     let (mut passes, mut draws, mut instances, mut pictures) = (0, 0, 0, 0);
     plan.steps(&mut |step| match step {
@@ -345,18 +335,17 @@ pub(crate) fn step_counts(plan: &GlassPlan) -> String {
     )
 }
 
-/// One frame of a slot's life under a glass bar.
+/// One frame in the life of a slot under a glass bar.
 pub(crate) struct Step {
     pub(crate) what: &'static str,
     pub(crate) scene: Scene,
     pub(crate) uploads: Vec<TextureUpload>,
-    /// The frame draws and blurs the backdrop again.
+    /// Whether the frame has to blur the backdrop again.
     pub(crate) blurs: bool,
 }
 
-/// The life of slot 0 under glass, with everything that puts another picture, or none, in front of it: the
-/// scene says the same of the photo in every frame but the last ones, its generation too, so only what the
-/// slot holds tells the frames apart. A frame that changes nothing follows each change.
+/// Every way the content of slot 0 can change, with an unchanged frame after each. Apart from the
+/// last frames, the scene never differs, so only the slot's content does.
 pub(crate) fn slot_life() -> Vec<Step> {
     let scene = |photo: Option<(Rect, u32)>| {
         let mut s = Scene::default();
@@ -428,40 +417,35 @@ pub(crate) fn slot_life() -> Vec<Step> {
     steps.collect()
 }
 
-/// The colour of a box a photo hides: red and blue, which nothing else in [`HiddenBoxes`]' frames has.
+/// Nothing else in the frames has red or blue.
 const HIDDEN: Rgba = Rgba(255, 0, 255, 255);
 
-/// The page [`HiddenBoxes`] are drawn over.
 pub(crate) const HIDDEN_PAGE: Rgba = Rgba(0, 60, 0, 255);
 
-/// How many slots the frames of [`HiddenBoxes`] use.
 const HIDDEN_SLOTS: usize = 6;
 
-/// Random frames after one another. Each photo is one bright green, its slot's, and hides a box of
-/// [`HIDDEN`], which no one marked as a secret; everything else is a dark green or glass that keeps the
-/// colours it reads. Between frames slots are freed and filled with other greens. Every other frame or so is
-/// the last one again with one slot filled anew, so that a part of it changes.
+/// Random frames in which each photo hides a box of [`HIDDEN`] that is not marked as a secret.
+/// Nothing else has red or blue, so either on the screen is a leak.
 pub(crate) struct HiddenBoxes {
     numbers: SplitMix64,
     size: Size,
-    /// The green each slot holds.
+    /// The green of the photo in each slot.
     slots: [Option<u8>; HIDDEN_SLOTS],
     generations: [u32; HIDDEN_SLOTS],
-    /// The numbers the last scene was made from.
+    /// The state the last scene was made from.
     last: Option<SplitMix64>,
 }
 
-/// One of them.
 pub(crate) struct HiddenFrame {
     pub(crate) scene: Scene,
     pub(crate) uploads: Vec<TextureUpload>,
-    /// The boxes the frame's photos hide.
+    /// How many boxes the photos hide.
     pub(crate) boxes: usize,
-    /// A pixel in the middle of a glass surface that reads nothing but one photo, and that photo's green.
+    /// A pixel whose glass can only show one photo, and that photo's green.
     pub(crate) shown: Option<([u32; 2], u8)>,
 }
 
-/// How many texels of `bytes` have red or blue in them.
+/// How many texels have red or blue in them.
 pub(crate) fn leaks(bytes: &[u8]) -> usize {
     let texels = bytes.as_chunks::<4>().0.iter();
     texels.filter(|texel| texel[0] > 0 || texel[2] > 0).count()
@@ -482,7 +466,7 @@ impl HiddenBoxes {
         (self.numbers.next_u64() % u64::from(high)) as u32
     }
 
-    /// Whole pixels on the surface, from `least` up to `most` a side.
+    /// A random rectangle of whole pixels.
     fn bounds(&mut self, least: u32, most: u32) -> Rect {
         let Size { w, h } = self.size;
         let mut side = |of: u32| {
@@ -493,13 +477,13 @@ impl HiddenBoxes {
         rect(x, y, w, h)
     }
 
-    /// Up to three slots change: an empty one is filled, a full one freed or filled anew.
+    /// Changes up to three slots.
     fn uploads(&mut self) -> Vec<TextureUpload> {
         let mut steps = Vec::new();
         for _ in 0..self.below(4) {
             let slot = self.below(HIDDEN_SLOTS as u32);
             let i = slot as usize;
-            // The plan takes one release and one create of a slot in a frame.
+            // The plan takes one change per slot and frame.
             if steps.iter().any(|(of, _)| *of == slot) {
                 continue;
             }
@@ -521,7 +505,6 @@ impl HiddenBoxes {
         flat_picture(slot as u32, Rgba(0, green, 0, 255))
     }
 
-    /// One of the slots that hold a photo; `None` when none does.
     fn held(&mut self) -> Option<usize> {
         let held = (0..HIDDEN_SLOTS).filter(|&i| self.slots[i].is_some());
         let held: Vec<usize> = held.collect();
@@ -529,13 +512,11 @@ impl HiddenBoxes {
         held.get(at).copied()
     }
 
-    /// A photo of a slot that holds one, over a box it hides. The photo is as large as the box or larger, and
-    /// with round corners the box lies inside them; some are under a clip, and between some and their box a
-    /// glass surface is drawn that reads neither.
+    /// Pushes a photo that hides a box, with other glass, a clip or round corners at random.
     fn push_photo(&mut self, scene: &mut Scene, bounds: Rect) -> Option<u8> {
         let slot = self.held()?;
         let radius = [0.0, 0.0, 6.0][self.below(3) as usize];
-        // A corner of radius r covers what lies 0.3 r in on both axes, with a pixel for its soft edge.
+        // A corner of radius r covers what lies 0.3 r in on both axes, and its edge is soft.
         let inset = if radius > 0.0 { 4.0 } else { 0.0 };
         let clip = (self.below(2) == 0).then(|| self.bounds(8, 80));
         clip.into_iter().for_each(|clip| scene.push_clip(clip));
@@ -565,7 +546,7 @@ impl HiddenBoxes {
         self.slots[slot].filter(|_| clip.is_none() && radius == 0.0)
     }
 
-    /// A small glass surface somewhere, unless it reads a pixel of `box_` or one beside it.
+    /// Pushes glass that cannot sample `box_`.
     fn push_glass_apart(&mut self, scene: &mut Scene, box_: Rect) {
         let bounds = self.bounds(8, 40);
         let glass = Glass {
@@ -584,7 +565,7 @@ impl HiddenBoxes {
         }
     }
 
-    /// Glass over `bounds` that keeps the colours it reads and draws greens alone.
+    /// Glass that turns no green into red or blue.
     fn glass(&mut self, bounds: Rect) -> Glass {
         let blurs = [0.0, 2.0, 5.0, 9.0, 24.0, 60.0];
         Glass {
@@ -602,7 +583,7 @@ impl HiddenBoxes {
     pub(crate) fn next(&mut self) -> HiddenFrame {
         let again = self.last.clone().filter(|_| self.below(2) == 0);
         if let Some((numbers, slot)) = again.zip(self.held()) {
-            // The slots that hold a photo stay the same ones, so the same numbers make the same scene.
+            // The same slots stay filled, so the same numbers give the same scene.
             let uploads = vec![release_picture(slot as u32), self.fill(slot)];
             let goes_on = std::mem::replace(&mut self.numbers, numbers);
             let frame = self.frame(uploads);
@@ -637,7 +618,7 @@ impl HiddenBoxes {
                 _ => scene.new_layer(),
             }
         }
-        // At the end, so nothing lies over them: a photo, and glass that reaches nothing else.
+        // Last, so that nothing lies over them.
         let bounds = self.bounds(40, 70);
         let green = self.push_photo(&mut scene, bounds);
         let middle = Glass {

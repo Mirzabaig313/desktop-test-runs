@@ -1,17 +1,16 @@
 # framebind-layout
 
-Flex layout for Framebind, a Rust GPU UI framework. A flexbox subset in logical pixels that
-follows the CSS Flexible Box Layout Level 1 length-resolution order: basis, hypothetical size,
-then grow and shrink with min and max clamping.
+Flex layout for Framebind, a Rust GPU UI framework. It implements a subset of CSS flexbox in
+logical pixels and resolves lengths in the order of the CSS Flexible Box Layout Level 1
+specification.
 
-## What it does and does not do
-
-- Rows may wrap their children onto further lines. Lines are filled greedily, the `gap` also
-  separates lines, and grow, shrink and justify apply per line.
+- Rows can wrap their children onto further lines. `gap` also separates lines, and grow, shrink
+  and justify work within each line.
 - Columns never wrap.
-- No `auto` margins, no margin collapsing, no `wrap-reverse` and no `align-content` choice.
+- Not supported: `auto` margins, margin collapsing, `wrap-reverse` and a choice of
+  `align-content`.
 
-The crate has no dependency on another Framebind crate. `framebind-core` uses it.
+The crate has no dependencies. `framebind-core` uses it.
 
 ## Licence
 

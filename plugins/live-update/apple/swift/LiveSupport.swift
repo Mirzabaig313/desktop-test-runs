@@ -1,26 +1,21 @@
 import Foundation
 
-/// Whether an app is built for Live Activities: its `Info.plist` declares them, and it has the
-/// plugin's widget extension to draw them, which its `Info.plist` marks.
-///
-/// ActivityKit is no help with either. In a simulator `areActivitiesEnabled` is true for an app
-/// without the key, and each start is refused as `unsupportedTarget`. For an app with the key and
-/// no extension the start succeeds, the activity is active and listed, and nothing is drawn (iOS
-/// 26.5 simulator). An app can have a widget extension of its own, which knows nothing of the
-/// plugin's activity: hence the mark.
+/// Whether the app is built for Live Activities: its Info.plist declares them, and a widget
+/// extension is marked as the one that draws them. ActivityKit does not check the extension.
+/// Without one it starts an activity that nothing draws.
 enum LiveSupport {
-    /// The app's, read once: a bundle does not change while its app runs.
+    /// Read once, since a bundle does not change while the app runs.
     static let isBuiltIn = isBuiltIn(.main)
 
     static func isBuiltIn(_ app: Bundle) -> Bool {
         let declares = app.object(forInfoDictionaryKey: "NSSupportsLiveActivities") as? Bool
         guard declares == true else { return false }
-        // Where an iPhone app has its extensions.
         let extensions = app.urls(forResourcesWithExtension: "appex", subdirectory: "PlugIns")
         return (extensions ?? []).contains(where: isWidget)
     }
 
-    /// Says that a widget extension draws the plugin's activity.
+    /// The key in the extension's Info.plist. It tells the plugin's extension from another widget
+    /// extension of the app.
     static let mark = "FramebindLiveUpdates"
 
     private static let widgetPoint = "com.apple.widgetkit-extension"

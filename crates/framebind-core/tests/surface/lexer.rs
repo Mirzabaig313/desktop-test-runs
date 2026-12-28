@@ -1,5 +1,5 @@
-//! Rust source text as tokens, without its comments, and a run of tokens as one line of text that
-//! does not depend on where `rustfmt` broke the lines.
+//! Rust source text as tokens without comments, and tokens as one line of text that does not depend
+//! on where `rustfmt` broke the lines.
 
 /// What stood between a token and the one before it. A comment counts as the space or line break
 /// around it.
@@ -17,7 +17,7 @@ pub enum Kind {
     /// A string, byte string or character, with its quotes.
     Text,
     Lifetime,
-    /// One character, but for `::`, `->` and `=>`.
+    /// One character, or one of `::`, `->` and `=>`.
     Punct,
 }
 
@@ -34,11 +34,10 @@ impl Token {
     }
 }
 
-/// What a doc line holds that keeps an item apart from the version promise, whatever else it says:
-/// a link to the statement. The scan reads such a line as the attribute `#[outside_promise]`.
+/// A doc line with this link keeps an item out of the version promise. The scan reads the line as
+/// the attribute `#[outside_promise]`.
 pub const OUTSIDE_PROMISE: &str = "[outside the version promise](";
 
-/// The tokens of `source`.
 pub fn tokens(source: &str) -> Vec<Token> {
     let mut out = Vec::new();
     let mut gap = Gap::None;
@@ -89,7 +88,7 @@ fn outside_promise() -> [Token; 4] {
     ]
 }
 
-/// The kind and length of the token `rest` starts with; `c` is its first character.
+/// The kind and length of the token that `rest` starts with; `c` is its first character.
 fn token(rest: &str, c: char) -> (Kind, usize) {
     if let Some(len) = text_literal(rest) {
         return (Kind::Text, len);
@@ -141,7 +140,7 @@ fn text_literal(rest: &str) -> Option<usize> {
     body.starts_with('"').then(|| prefix + quoted(body, '"'))
 }
 
-/// The length of the literal between two `quote`s that `body` starts with.
+/// The length of the literal at the start of `body`, up to its closing `quote`.
 fn quoted(body: &str, quote: char) -> usize {
     let mut escaped = false;
     for (i, c) in body.char_indices().skip(1) {
@@ -183,7 +182,7 @@ fn number(rest: &str) -> usize {
     len
 }
 
-/// The length of the block comment `rest` starts with; they nest.
+/// The length of the block comment `rest` starts with. Block comments nest.
 fn block_comment(rest: &str) -> usize {
     let (mut depth, mut at) = (0usize, 0);
     loop {
@@ -203,8 +202,7 @@ fn block_comment(rest: &str) -> usize {
     }
 }
 
-/// `tokens` as one line: spaces joined, and a list `rustfmt` broke over several lines written as
-/// it writes a list that fits on one.
+/// A list that `rustfmt` broke over several lines is written as one that fits on a line.
 pub fn line(tokens: &[Token]) -> String {
     let mut out = String::new();
     let mut before: Option<&Token> = None;
@@ -230,8 +228,8 @@ pub fn line(tokens: &[Token]) -> String {
     out
 }
 
-/// Whether the token after a comma shows that the comma only ended the last line of a broken
-/// list. A tuple of one, `(T,)`, has no line break there and keeps its comma.
+/// Whether the comma before `next` only ended the last line of a broken list. A tuple of one,
+/// `(T,)`, has no line break there and keeps its comma.
 fn ends_broken_list(next: Option<&Token>) -> bool {
     next.is_none_or(|next| {
         next.gap == Gap::Line && [")", "]", ">", "}"].iter().any(|close| next.is(close))

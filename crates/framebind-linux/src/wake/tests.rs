@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 
-/// A latch whose signal counts its calls, and the count.
+/// A latch, and how often it signalled.
 fn counted() -> (WakeLatch<impl Fn() + Send + Sync>, Arc<AtomicUsize>) {
     let signals = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&signals);

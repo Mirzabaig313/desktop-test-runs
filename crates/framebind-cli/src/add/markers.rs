@@ -1,27 +1,19 @@
-//! The template's marked blocks in `settings.gradle.kts` and the app module's
-//! `build.gradle.kts`, and the paths `add` writes into them.
+//! The marked blocks of the template's Gradle files.
 //!
-//! A marker is a whole line, matched with its blanks and a `\r` before its line feed trimmed,
-//! so a file saved with CRLF keeps its markers found. Each file holds exactly one begin line and
-//! one end line after it; anything else is refused naming the file. The new lines go just
-//! before the end line, each with the begin line's indent and its line ending (CRLF in a file
-//! saved with CRLF, so the file keeps one kind of line ending); every other byte of
-//! the file, the lines already between the markers included, stays as it was. A line already in
-//! the block is not added again, so a run that stopped part way can be repeated.
+//! Each file holds one begin line and one end line. New lines go just before the end line, with the
+//! begin line's indent and line ending, and every other byte stays. A line already in the block is
+//! not added again, so a run that stopped halfway can be repeated.
 
 use std::path::Path;
 
 use crate::exit::Failure;
 use crate::system::Os;
 
-/// The line that opens the block `add` writes in.
 const BEGIN: &str = "// framebind add: plugins begin";
 
-/// The line that closes it.
 const END: &str = "// framebind add: plugins end";
 
-/// `text` with `lines` added at the end of its marked block; `file` names the file in a
-/// refusal (exit 2).
+/// Adds `lines` at the end of the marked block. `file` names the file in a refusal.
 pub(super) fn insert(text: &str, file: &str, lines: &[String]) -> Result<String, Failure> {
     let (begin, end) = block(text).ok_or_else(|| {
         Failure::setup(format!(
@@ -56,8 +48,7 @@ pub(super) fn insert(text: &str, file: &str, lines: &[String]) -> Result<String,
     Ok(written)
 }
 
-/// The byte offsets of the begin line's start and the end line's start, when the text holds
-/// one of each with the begin line first.
+/// The byte offsets of the begin line and the end line, when there is one of each in that order.
 fn block(text: &str) -> Option<(usize, usize)> {
     let mut begins = Vec::new();
     let mut ends = Vec::new();
@@ -76,10 +67,8 @@ fn block(text: &str) -> Option<(usize, usize)> {
     }
 }
 
-/// `path` as the text of a Kotlin string in a Gradle file: on Windows its `\` separators
-/// written as `/`, which Gradle reads on every system, then `\`, `"` and `$` escaped, since
-/// Kotlin reads `$` as the start of a template. A path that is not UTF-8 or holds a control
-/// character is refused (exit 2).
+/// `path` as the content of a Kotlin string literal. Windows separators become `/`, which Gradle
+/// reads on every system. `$` is escaped, since it starts a template.
 pub(super) fn gradle_string(os: Os, path: &Path) -> Result<String, Failure> {
     let refused = || {
         Failure::setup(

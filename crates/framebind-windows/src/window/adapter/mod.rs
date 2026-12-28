@@ -1,9 +1,6 @@
-//! The app's window client: the desktop driver over the Windows input, with the backends of the
-//! start order and the close that drops them on the render thread (`window` module docs have the
-//! table of what each event does).
+//! The app's window client: the desktop driver with the Windows input.
 //!
-//! What only Windows can do is behind [`ClientCalls`], so the adapter runs in the tests of any
-//! machine with the host's fake backend.
+//! What only Windows can do is behind [`ClientCalls`], so the client is tested on any machine.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
@@ -40,13 +37,11 @@ use framebind_core::Cursor;
 #[cfg(test)]
 mod tests;
 
-/// The exit code when no backend draws into the window: every one of the start order was refused
-/// (the Linux host's is the same).
+/// No backend started. The Linux host uses the same code.
 pub(crate) const NO_DEVICE_EXIT_CODE: i32 = 3;
 
 /// What the client asks of Windows, apart from the window's own calls.
 pub(crate) trait ClientCalls<W> {
-    /// The backend `choice` for `window`, at `size`, with what the app asked of the renderer.
     fn make_backend(
         &self,
         choice: BackendChoice,
@@ -54,42 +49,37 @@ pub(crate) trait ClientCalls<W> {
         size: Size,
         config: &RendererConfig,
     ) -> Result<Box<dyn RenderBackend>, Refusal>;
-    /// No backend of the start order started: the window closes with [`NO_DEVICE_EXIT_CODE`].
+    /// No backend started, and the window closes.
     fn no_backend(&self);
-    /// The signal a [`Release`] calls, from any thread, once its backend is gone.
+    /// Called from any thread once the backend of a [`Release`] is gone.
     fn release_signal(&self) -> Box<dyn Fn() + Send + Sync>;
-    /// Waits until `release` says its backend is gone, letting every message sent to this thread
-    /// run meanwhile.
+    /// Waits until the backend is gone and answers messages sent to this thread meanwhile.
     fn wait_released(&self, release: &Release);
-    /// The process's CPU time in ticks of 10 ms, `None` when it cannot be read.
+    /// In ticks of 10 ms.
     fn cpu_ticks(&self) -> Option<u64>;
-    /// The system's settings as read now (`crate::settings`); nothing read by default.
     fn read_settings(&self) -> Readings {
         Readings::default()
     }
 }
 
-/// The app's client of one window (module docs).
 pub(crate) struct DriverClient<W: SurfaceWindow, C> {
     driver: Driver<W, WindowsInput, WindowsSync>,
-    /// The window until the first size hands it to the driver.
+    /// Held until the first size hands it to the driver.
     window: Option<W>,
     calls: C,
     order: StartOrder,
-    /// The release of the backend that draws, from the first size on.
+    /// `None` before the first size.
     release: Option<Arc<Release>>,
-    /// The check run, with `--check`.
+    /// Set with `--check`.
     check: Option<CheckRun>,
-    /// Whether the window was asked to show.
+    /// The window was asked to show.
     shown: bool,
-    /// The exit code the close gives the driver, once the app is to end: a start that failed, or
-    /// the end of the session.
+    /// Set once the app has to end: its start failed or the session ends.
     ends_with: Option<i32>,
 }
 
 impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
-    /// The client of `window`, whose backends `calls` makes in `order`.
-    /// The system's settings are written into the app before its first size.
+    /// Reads the system's settings before the app gets its first size.
     pub(crate) fn new(
         mut driver: Driver<W, WindowsInput, WindowsSync>,
         window: W,
@@ -110,8 +100,8 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
         }
     }
 
-    /// The first size makes the backend, draws and asks for the window to be shown; a later
-    /// one resizes, or rescales, the app.
+    /// The first size makes the backend, draws, and asks for the window to be shown. A later one
+    /// resizes the app.
     fn sized(&mut self, viewport: Viewport, now_ns: i64) -> (NextWake, WindowAsk) {
         let asked = configure_of(viewport, self.driver.is_suspended());
         let errors = self.driver.errors();
@@ -141,18 +131,16 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
         }
     }
 
-    /// The app goes to the background, masked and suspended, or comes back.
     fn moved(&mut self, to: AppMove, now_ns: i64) -> NextWake {
         self.driver
             .set_background(to == AppMove::ToBackground, now_ns)
     }
 
-    /// The plugins are closed, with their bounded wait, before Windows ends the process. The rest
-    /// of the close waits for the render thread with no bound, so it is not done here: the deadline
-    /// asked for comes to the loop at once, and its answer asks for the close.
+    /// Windows can end the process once this message is answered, so the plugins are closed now.
+    /// The rest of the close waits for the render thread without a limit. It runs from the loop,
+    /// which the deadline of 0 ms wakes.
     fn session_ended(&mut self) -> Answer {
-        // Windows can end the process as soon as `WM_ENDSESSION` is answered: the mask, the wipe
-        // and the purge come now, not at the next wake.
+        // The mask, the wipe and the purge cannot wait either.
         if !self.driver.is_suspended() {
             self.driver.foreground(false);
         }
@@ -161,7 +149,7 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
         Answer::new(NextWake::Deadline { delay_ms: 0 }, WindowAsk::Nothing)
     }
 
-    /// One step of the check run: its lines, and its timer again or the close.
+    /// One step of the check run.
     fn check_step(&mut self) -> WindowAsk {
         let Some(check) = self.check.as_mut() else {
             return WindowAsk::Nothing;
@@ -204,8 +192,8 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
         self.answer(next, ask)
     }
 
-    /// A pointer or wheel message the window took is answered by the window, so Windows makes no
-    /// mouse message of it; a key or character goes to Windows when the app left it.
+    /// Windows would make mouse messages of a pointer message that is not taken. A key goes to
+    /// Windows when the app leaves it.
     fn input(&mut self, message: InputMessage, now_ns: i64) -> InputAnswer {
         let driver = &mut self.driver;
         let (taken, next) = match message {
@@ -279,7 +267,7 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
         self.driver.accessibility.take_work()
     }
 
-    /// The tree the action changed goes at once (`now_ns` `None`): the screen reader waits on it.
+    /// The new tree goes out at once (`now_ns` is `None`), since the screen reader waits for it.
     fn accessibility_action(&mut self, request: accesskit::ActionRequest, now_ns: i64) -> Answer {
         let driver = &mut self.driver;
         let ran = driver.core.app.accessibility_action(request);
@@ -311,16 +299,14 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
         std::mem::take(&mut self.driver.shell_input.clipboard)
     }
 
-    /// Tells the app (`tell_app`), then does what follows a call into it.
     fn clipboard_answers(&mut self, answers: ClipAnswers, now_ns: i64) -> Answer {
         let wanted = tell_app(&mut self.driver.core, answers);
         let next = self.driver.input(wanted, now_ns);
         self.answer(next, WindowAsk::Nothing)
     }
 
-    /// The app's page colour until a frame was presented: a window shown before its first
-    /// present shows the page, never white or what was behind it. Nothing after, so a resize
-    /// does not paint over the last frame.
+    /// The page's colour until the first frame is presented, so the window shows neither white nor
+    /// what is behind it. Then `None`, or a resize would paint over the last frame.
     fn background(&self) -> Option<Rgba> {
         let core = &self.driver.core;
         let presented = core.presented_frames();
@@ -330,12 +316,11 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
         Some(core.page_color(core.page_dark()))
     }
 
-    /// The backend dropped on the render thread while this thread lets the messages sent to it
-    /// run (`crate::held_backend`), then the driver's finish, which closes the plugins (with a
-    /// bounded wait for their platform halves) and stops the render thread, now empty.
+    /// Drops the backend on the render thread first (`crate::held_backend`). The driver then closes
+    /// the plugins and stops the render thread.
     fn close(mut self: Box<Self>) -> i32 {
-        // The background sequence first: masked, wiped and purged, unless
-        // the app is there already. A panic of app code in it goes on once the rest is closed.
+        // Mask, wipe and purge before anything else. A panic of the app's code goes on after the
+        // rest is closed.
         let masked = catch_unwind(AssertUnwindSafe(|| {
             if !self.driver.is_suspended() {
                 self.driver.foreground(false);
@@ -357,16 +342,15 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
 }
 
 impl<W: SurfaceWindow, C> DriverClient<W, C> {
-    /// `ask`, or the close once the app is to end.
+    /// Turns `ask` into a close once the app has to end.
     fn answer(&self, next: NextWake, ask: WindowAsk) -> Answer {
         let ending = self.ends_with.is_some() || self.driver.exit_code().is_some();
         Answer::new(next, if ending { WindowAsk::Close } else { ask })
     }
 }
 
-/// The driver's configure of a window of `viewport`'s size and scale.
 fn configure_of(viewport: Viewport, suspended: bool) -> Configure {
-    // A side past `i32` is refused by the driver's size step.
+    // The driver refuses a side past `i32`.
     let side = |px: u32| i32::try_from(px).unwrap_or(i32::MAX);
     Configure {
         width: side(viewport.width_px),

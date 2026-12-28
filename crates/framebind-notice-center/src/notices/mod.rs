@@ -1,20 +1,15 @@
-//! A plugin's notifications: how long a call waits for the system, and when a notification is gone
-//! for certain. It knows the system's calls only as a [`Center`], so every host tests it.
+//! A plugin's notifications: how long a call waits for the system, and when a notification is
+//! certainly gone. The system is behind the [`Center`] trait, so this is tested on every host.
 //!
-//! **Gone for certain.** The system removes a notification with no answer, and delivers a posted
-//! one some time after it took the post: with the app in front, once the center's delegate said so
-//! on the main thread. So a removal that finds nothing in the system's list proves nothing about a
-//! post made just before. [`Posts`] remembers what each slot's newest post was, and the removal
-//! answers [`Removal::Done`] only when that post was seen in the list and is gone from it, or when
-//! a second removal, [`SECOND_REMOVAL_MS`] or more later, finds nothing. The delegate, which the
-//! same [`Posts`] tells what was removed, shows nothing of it.
+//! The system removes a notification without an answer, and delivers a post some time after it took
+//! it. A removal that finds nothing in the system's list therefore proves nothing about a post made
+//! just before. [`Posts`] remembers the newest post of each slot. A removal answers
+//! [`Removal::Done`] only if that post was seen in the list and is gone, or if a second removal at
+//! least [`SECOND_REMOVAL_MS`] later finds nothing.
 //!
-//! **A scheduled one** waits in a list of its own. When its time comes it leaves that list, and is
-//! in neither until it is on screen. So a removal that finds it in no list proves nothing about it
-//! either. [`Posts`] remembers when the first list was last known to be without it, and what the
-//! slot shows counts as gone only when a removal [`SECOND_REMOVAL_MS`] or more after that finds
-//! nothing on screen. At the start of a run every slot counts as one with a scheduled one, since an
-//! earlier run can have left it.
+//! A scheduled notification waits in a list of its own. When its time comes it leaves that list,
+//! and is in neither until it is on screen, so it needs a second removal too. An earlier run may
+//! have scheduled one, so at the start every slot counts as having one.
 
 mod posts;
 #[cfg(test)]
@@ -34,66 +29,58 @@ use crate::names::Names;
 use crate::owners::{NoticeOwner, Owners, Presentation, RegisterError, Registration};
 use crate::wait::{Answer, Bound, Done, ask};
 
-/// The longest one call waits for notification services, in milliseconds, all its questions
-/// together. A show past it has failed, and its `landed` runs if the system takes the post after
-/// all. A show that has to let a scheduled one come first has [`MAX_DUE_SHOW_WAIT_MS`].
+/// The longest a call waits for the system, in milliseconds, all its questions together. A show has
+/// failed after that, but the system can still take the post, and `landed` runs then. See
+/// [`MAX_DUE_SHOW_WAIT_MS`] for the exception.
 pub const MAX_NOTICE_WAIT_MS: u32 = 2_000;
 
-/// The longest a show waits, in milliseconds, all its questions together, when something scheduled
-/// in its slot was removed as it came due and is let come first. Past it nothing is handed over.
+/// The longest a show waits, in milliseconds, when it first has to let a scheduled notification
+/// arrive that was removed as it came due. Nothing is posted after that.
 pub const MAX_DUE_SHOW_WAIT_MS: u32 = 2_500;
 
-/// The same in quarters of what another call waits.
 const DUE_SHOW_QUARTERS: u32 = 5;
 const _: () = assert!(MAX_DUE_SHOW_WAIT_MS == MAX_NOTICE_WAIT_MS / 4 * DUE_SHOW_QUARTERS);
 
-/// The longest a first show, and a question about the center's delegate, waits for the main thread,
-/// in milliseconds. Past it the notification is posted all the same, and does not show if the app
-/// is in front and stays there.
+/// The longest to wait for the main thread to set the delegate, in milliseconds. After that the
+/// notification is posted anyway, and does not show while the app is in front.
 #[cfg(target_vendor = "apple")]
 pub(crate) const MAX_DELEGATE_WAIT_MS: u32 = 500;
 
-/// How long after a removal the second one is made, in milliseconds: the time a post that the first
-/// one overtook has to arrive. The half waits for it; nothing here does.
+/// How long after a removal the second one is made, in milliseconds. It gives a post that the first
+/// one overtook time to arrive. The half does the waiting.
 pub const SECOND_REMOVAL_MS: u32 = 1_000;
 
-/// The time between two looks at the list for a notification that was told to go, in milliseconds.
+/// How often a removal looks whether the notification is gone, in milliseconds.
 pub(crate) const LOOK_MS: u32 = 20;
 
-/// The panic for a slot that the plugin has no name for.
 const NO_SUCH_SLOT: &str = "the plugin has no such slot";
 
-/// The panic for a call that waits, made on the main thread.
 const ON_MAIN: &str = "a call that waits for notification services runs off the main thread";
 
-/// What became of a post.
+/// The system's answer to a post.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PostAnswer {
     /// The system took it.
     Posted,
     /// The app may not post notifications.
     NotAllowed,
-    /// It refused the post for another reason.
+    /// The system refused it for another reason.
     Failed,
 }
 
-/// Which of the two notifications of a slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// One that is delivered at once.
+    /// Delivered at once.
     Shown,
-    /// One that is delivered at its time. It stays of this kind once it is on screen.
+    /// Delivered at its time. It stays of this kind once it is on screen.
     Scheduled,
 }
 
-/// What of its slots a removal takes away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scope {
-    /// What is on screen, and what waits to be delivered.
     Both,
-    /// What is on screen, a scheduled one whose time came among it.
+    /// What is on screen, including a scheduled notification whose time has come.
     Shown,
-    /// What waits for its time.
     Scheduled,
 }
 
@@ -107,8 +94,6 @@ impl From<Kind> for Scope {
 }
 
 impl Scope {
-    /// Whose posts are over with the removal. One that is scheduled still comes after a removal of
-    /// what is shown.
     fn kinds(self) -> &'static [Kind] {
         match self {
             Scope::Both => &[Kind::Shown, Kind::Scheduled],
@@ -118,43 +103,40 @@ impl Scope {
     }
 }
 
-/// A notification of a plugin's: its slot, and the number of its post in its run of the app. None
-/// is a text of the app's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NoticeId {
     pub(crate) slot: usize,
-    /// The run of the app that posted it; 0 for none that says.
+    /// The run of the app that posted it, 0 if unknown.
     pub(crate) run: u64,
     pub(crate) number: u64,
     pub(crate) kind: Kind,
-    /// When one that waits for its time is due, as far as it says; `None` for any other.
+    /// When it is due, if it is still waiting and says so.
     pub(crate) due: Option<Instant>,
 }
 
-/// What a notification shows. `Debug` prints the lengths of its texts.
+/// The content of a notification. `Debug` prints the lengths of its texts, not the texts.
 #[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct Notice<'a> {
-    /// Its first line.
+    /// The first line.
     pub title: &'a str,
-    /// What stands below the title.
+    /// The text below the title.
     pub text: Option<&'a str>,
-    /// It goes to the list alone, with no banner and no sound, also at a first show. False as a
-    /// rule.
+    /// Goes to the list only, without a banner or a sound, even at a first show. False by default.
     pub is_quiet: bool,
-    /// The system's sound comes with its banner, where the user allows it. The center's delegate
-    /// asks for none, so it plays only while the app is not in front. False as a rule. The owner's
-    /// [`plays_sound`](crate::NoticeOwner::plays_sound) has the user asked for it.
+    /// Plays the system's sound with the banner, if the user allows it and the app is not in front.
+    /// False by default. The user is asked for sound only if the owner's
+    /// [`plays_sound`](crate::NoticeOwner::plays_sound) says so.
     pub has_sound: bool,
-    /// The system groups the plugin's notifications of one such name. It goes to the system, so it
-    /// is of the plugin's or the app's code and never the user's.
+    /// The system groups the plugin's notifications that share this name. The system stores it, so
+    /// never put the user's text here.
     pub thread: Option<&'a str>,
     /// A number that comes back with a tap ([`Tap::place`](crate::Tap::place)).
     pub place: Option<u32>,
 }
 
 impl<'a> Notice<'a> {
-    /// A notification with a title alone.
+    /// A notification with a title only.
     pub const fn new(title: &'a str) -> Notice<'a> {
         Notice {
             title,
@@ -180,61 +162,59 @@ impl fmt::Debug for Notice<'_> {
     }
 }
 
-/// What the user allows the app.
+/// Whether the app may post notifications.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Authorization {
-    /// The user was not asked.
+    /// The user has not been asked.
     NotAsked,
-    /// The app may not post, or the system says something that this crate does not know.
+    /// The app may not post, or the system gave a status that this crate does not know.
     Denied,
-    /// The app may post; a provisional permission, whose notifications come quietly, counts too.
+    /// The app may post. Includes provisional permission, whose notifications come quietly.
     Allowed,
 }
 
-/// What became of a [`Notices::show`] or a [`Notices::schedule`].
+/// The result of [`Notices::show`] or [`Notices::schedule`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ShowAnswer {
     /// The system took the post.
     Shown,
-    /// The app may not post notifications, and nothing was posted.
+    /// The app may not post notifications. Nothing was posted.
     NotificationsOff,
 }
 
-/// What a removal did.
+/// The result of a removal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "a removal that was only asked for is made again a second later"]
 #[non_exhaustive]
 pub enum Removal {
-    /// None of it is on screen, or, after
-    /// [`begin_scheduled_removal`](Notices::begin_scheduled_removal), none of it waits for its
-    /// time.
+    /// Nothing is on screen. After [`begin_scheduled_removal`](Notices::begin_scheduled_removal):
+    /// nothing waits for its time.
     Done,
-    /// The system lists none of it, and may still deliver a post that was made earlier. The half
-    /// removes it once more, [`SECOND_REMOVAL_MS`] after this one; a removal that comes sooner is
-    /// answered with this again. After [`begin_shown_removal`](Notices::begin_shown_removal) it
-    /// also stands for a scheduled one whose time can have come just before it was removed.
+    /// Nothing is listed, but the system may still deliver an earlier post, or a scheduled one that
+    /// has just come due. Remove once more [`SECOND_REMOVAL_MS`] later. A removal before that gives
+    /// this answer again.
     Asked,
 }
 
-/// Why a call failed. It holds no message of the system's, which could quote what the app posted.
+/// Why a call failed. It never contains the system's message, which could quote the app's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NoticeError {
     /// This program has no notification center, for lack of a bundle identifier.
     NoCenter,
-    /// Notification services did not answer in time.
+    /// The system did not answer in time.
     NoAnswer,
-    /// The half closes: nothing was posted.
+    /// The half has closed. Nothing was posted.
     Closing,
-    /// The slot was removed while the show waited: nothing was posted.
+    /// The slot was removed while the show waited. Nothing was posted.
     Removed,
-    /// The system refused the post, or did not answer in time, or another post of the slot is under
-    /// way. Or the app may not post, and an ended notification of the slot is owed its second
-    /// removal. In each case the half removes what the slot may hold.
+    /// The system refused the post or did not answer in time, or another post of the slot is under
+    /// way. Also returned if the app may not post while the slot is owed a second removal. In each
+    /// case, remove what the slot may hold.
     NotPosted,
-    /// The notification is on screen still, or waits for its time still.
+    /// The notification is still on screen, or still waits for its time.
     NotRemoved,
 }
 
@@ -253,19 +233,17 @@ impl fmt::Display for NoticeError {
 
 impl std::error::Error for NoticeError {}
 
-/// A notification to post.
 pub(crate) struct Post<'a> {
     pub(crate) id: NoticeId,
-    /// Whether nothing of its slot was shown before.
+    /// Nothing of its slot was shown before.
     pub(crate) is_first: bool,
-    /// The time until it is delivered, in milliseconds; `None` for at once.
+    /// The time until it is delivered, in milliseconds. `None` for at once.
     pub(crate) after_ms: Option<NonZeroU32>,
     pub(crate) notice: &'a Notice<'a>,
 }
 
 impl Post<'_> {
-    /// Whether it raises a banner. One that does not is in the list, and neither lights the screen
-    /// nor plays a sound.
+    /// Whether it raises a banner. Without one it only goes to the list and plays no sound.
     pub(crate) fn raises_banner(&self) -> bool {
         self.is_first && !self.notice.is_quiet
     }
@@ -275,82 +253,65 @@ impl Post<'_> {
     }
 }
 
-/// The app's notification center. Each `done` may be called late or never, on any thread; no method
-/// waits for it.
+/// The app's notification center. A `done` may be called late or never, on any thread.
 pub(crate) trait Center: Send + Sync {
-    /// The plugins that post on this center, which its delegate asks.
     fn owners(&self) -> &Owners;
-    /// Whether this is the main thread, which no call that waits may hold.
+    /// Whether this is the main thread, where no call may wait.
     fn is_main_thread(&self) -> bool;
-    /// Whether this program can have a center. The other methods do nothing without one.
     fn is_available(&self) -> bool;
-    /// `UNAuthorizationStatus` as it is now.
     fn read_status(&self, done: Done<isize>);
-    /// Asks the user, if they were not asked before, and for the sound too `with_sound`.
     fn request_authorization(&self, with_sound: bool, done: Done<()>);
-    /// Sets the center's delegate, on the main thread, if the app has none, and says whether it is
-    /// this crate's now.
+    /// Sets the center's delegate on the main thread if the app has none, and reports whether it is
+    /// now this crate's.
     fn install_delegate(&self, done: Done<bool>);
-    /// Posts `post` in place of its slot's of the same kind.
     fn post(&self, post: &Post<'_>, done: Done<PostAnswer>);
-    /// The plugin's notifications in the system's list of those that are on screen.
     fn list(&self, done: Done<Vec<NoticeId>>);
-    /// The same of those that wait for their time.
     fn list_scheduled(&self, done: Done<Vec<NoticeId>>);
     fn remove(&self, slots: &[usize], scope: Scope);
-    /// Opens the page for the app's notifications in the system's settings, and says whether there
-    /// is one.
+    /// Opens the app's notification page in the system's settings, and reports whether there is
+    /// one.
     fn open_settings(&self, done: Done<bool>);
-    /// The time, which a test's center moves.
     fn now(&self) -> Instant;
-    /// The same by the clock that the user sets, which goes on while the device sleeps.
+    /// The user's clock, which also runs while the device sleeps.
     fn wall_now(&self) -> SystemTime;
-    /// Runs `work` once, `millis` from now, on a thread of the system's.
+    /// Runs `work` once after `millis`, on a thread of the system's.
     fn after(&self, millis: u32, work: Box<dyn FnOnce() + Send>);
-    /// Has the system keep the app awake once it left the screen, until what this returns is
-    /// called. `None` where it has no such thing. The system runs `expired` when it takes the time
-    /// back, which ends the task in that call. Any thread.
+    /// Keeps the app awake after it left the screen, until the returned function is called. `None`
+    /// if the system has no such thing. The system runs `expired` when it takes the time back, and
+    /// the task has to end within that call. Any thread.
     fn begin_background_task(&self, expired: Box<dyn FnOnce() + Send>) -> Option<EndTask>;
-    /// How long the system still lets the app run once it left the screen, in milliseconds; `None`
-    /// for a system that sets no such limit. Any thread.
+    /// How long the app may still run in the background, in milliseconds. `None` if the system sets
+    /// no limit. Any thread.
     fn background_time_left_ms(&self) -> Option<u32>;
-    /// Holds this thread, which is never the main one, for `millis`.
+    /// Blocks this thread, never the main one, for `millis`.
     fn pause(&self, millis: u32);
 }
 
-/// The notifications of one plugin's half in the app's notification center. It posts and removes
-/// only under the plugin's own [`Names`], and the center's delegate asks the plugin's
-/// [`NoticeOwner`] about them.
+/// The notifications of one plugin's half, under the plugin's own [`Names`]. The center's delegate
+/// asks the plugin's [`NoticeOwner`] about them.
 ///
-/// A slot holds one notification on screen: a show replaces the one before it. It holds one more
-/// that is scheduled, beside it and under the same name, until its time comes and it takes the
-/// place of the other. Every half of a plugin in the process shares the plugin's slots.
+/// A slot holds one notification on screen, which a new show replaces, and one scheduled
+/// notification under the same name, which replaces the other when its time comes. All halves of a
+/// plugin in the process share the slots.
 ///
-/// **Two ways to remove.** A plugin that schedules nothing removes with
-/// [`begin_removal`](Notices::begin_removal). One that does uses
-/// [`begin_scheduled_removal`](Notices::begin_scheduled_removal) and then
-/// [`begin_shown_removal`](Notices::begin_shown_removal), in this order, so that a scheduled one
-/// whose time comes between the two is found by the second.
+/// A plugin that never schedules removes with [`begin_removal`](Notices::begin_removal). One that
+/// does calls [`begin_scheduled_removal`](Notices::begin_scheduled_removal) and then
+/// [`begin_shown_removal`](Notices::begin_shown_removal), so that the second call finds a
+/// notification whose time comes between the two.
 ///
-/// Calls may come from several threads, but not from the main one: a call waits for the system up
-/// to [`MAX_NOTICE_WAIT_MS`], a show at the due time of what it replaces up to
-/// [`MAX_DUE_SHOW_WAIT_MS`], and a first show waits for the main thread. Of two posts of one slot
-/// at once, the second fails. A removal beside a show of its slot stops the show, or counts its
-/// post as one that can still arrive.
+/// Calls may come from several threads, but not from the main one, since they wait for the system:
+/// up to [`MAX_NOTICE_WAIT_MS`], or [`MAX_DUE_SHOW_WAIT_MS`] for some shows. Of two posts of one
+/// slot at once, the second fails. A removal beside a show of its slot stops the show, or counts
+/// its post as one that can still arrive.
 ///
-/// **On an iPhone** the calls keep the app awake once it left the screen, with one background task
-/// for the whole app: a post until it is answered, and a removal until it is proved, the second one
-/// that [`Removal::Asked`] asks for included. The system gives it about 30 seconds.
+/// On an iPhone the calls keep the app awake after it left the screen, until a post is answered and
+/// a removal is certain. The system allows about 30 seconds.
 ///
-/// **What a half does for its promise.** The system can take a post after [`show`](Notices::show)
-/// gave up on it, and tells `landed` alone. A notification that nobody wants by then stays on
-/// screen unless `landed` has it removed; the crate's example does. And as the half closes it calls
-/// [`close`](Notices::close), before it removes what it shows.
+/// When the half closes, call [`close`](Notices::close) before removing what it shows.
 pub struct Notices {
     center: Arc<dyn Center>,
     names: Names,
     posts: Arc<Posts>,
-    /// Has the half's owner answer, until it closes.
     registration: Registration,
     is_closing: AtomicBool,
     wait: Duration,
@@ -358,20 +319,20 @@ pub struct Notices {
 }
 
 impl Notices {
-    /// The notifications of `names` in this app's notification center, with `owner` to answer for
-    /// them. It asks and posts nothing.
+    /// The notifications of `names` in this app's notification center. `owner` answers for them. It
+    /// asks and posts nothing yet.
     ///
-    /// The center's delegate asks the newest half of the plugin that is not closed. The half may
-    /// hold `owner` too; `owner` holds nothing that keeps the half alive.
+    /// If a plugin has several halves, the delegate asks the newest one that is not closed. The
+    /// half may hold `owner` too, but `owner` must not keep the half alive.
     ///
     /// # Errors
     ///
-    /// [`RegisterError::TooManyOwners`] for the plugin past
-    /// [`MAX_NOTICE_OWNERS`](crate::MAX_NOTICE_OWNERS).
+    /// [`RegisterError::TooManyOwners`] if [`MAX_NOTICE_OWNERS`](crate::MAX_NOTICE_OWNERS) plugins
+    /// are registered already.
     ///
     /// # Panics
     ///
-    /// When the plugin has a half with another number of names under the same prefix.
+    /// If the plugin already has a half with the same prefix and another number of names.
     #[cfg(target_vendor = "apple")]
     pub fn new(names: Names, owner: Arc<dyn NoticeOwner>) -> Result<Notices, RegisterError> {
         let center = Arc::new(crate::system::SystemCenter(names));
@@ -380,7 +341,6 @@ impl Notices {
         Notices::on(center, names, owner, waits)
     }
 
-    /// The same on `center`, with these waits: a call's, and in it the one for the delegate.
     pub(crate) fn on(
         center: Arc<dyn Center>,
         names: Names,
@@ -399,27 +359,27 @@ impl Notices {
         })
     }
 
-    /// The half closes: from here on a show posts nothing, also one that is under way and has not
-    /// posted yet, and no tap is told to this half's owner. It waits for nothing and removes
-    /// nothing: the half removes what it shows after it, with the calls as before. Any thread.
+    /// Closes the half: no show posts any more, not even one under way, and this half's owner hears
+    /// of no tap. It does not block and removes nothing. Remove what the half shows after it. Any
+    /// thread.
     pub fn close(&self) {
         self.is_closing.store(true, Ordering::SeqCst);
         self.center.owners().withdraw(&self.registration);
     }
 
-    /// Whether the half closed.
+    /// Whether the half has closed.
     pub fn is_closing(&self) -> bool {
         self.is_closing.load(Ordering::SeqCst)
     }
 
-    /// A call that waits holds up the main thread, which a first show and the delivery of a post
-    /// wait for in turn.
+    /// A waiting call must not block the main thread, which the system needs to set the delegate
+    /// and to deliver.
     fn assert_may_wait(&self) {
         assert!(!self.center.is_main_thread(), "{ON_MAIN}");
     }
 
-    /// Whether this program has a notification center. One with no bundle identifier has none, and
-    /// that never changes while it runs.
+    /// Whether this program has a notification center. Without a bundle identifier it has none. The
+    /// answer never changes while the program runs.
     pub fn has_center(&self) -> bool {
         self.center.is_available()
     }
@@ -428,7 +388,7 @@ impl Notices {
     ///
     /// # Errors
     ///
-    /// There is no notification center, or no answer in time.
+    /// If there is no notification center, or no answer in time.
     ///
     /// # Panics
     ///
@@ -446,11 +406,12 @@ impl Notices {
         status.map(authorization_of).ok_or(NoticeError::NoAnswer)
     }
 
-    /// Asks the user, for the sound too when a plugin of the app
-    /// [plays one](crate::NoticeOwner::plays_sound): the system asks once for the whole app. Then
-    /// it tells `on_answer` what [`authorization`](Notices::authorization) says. It waits for
-    /// nothing: the answer is the user's, and comes when they give it, on any thread. One that
-    /// never comes drops `on_answer` uncalled, or keeps it.
+    /// Asks the user for permission, then tells `on_answer` what
+    /// [`authorization`](Notices::authorization) says. It does not block, and `on_answer` runs on
+    /// any thread once the user has answered. If no answer comes, it is dropped or kept, uncalled.
+    ///
+    /// The system asks only once for the whole app, so the question includes the sound if any
+    /// plugin [plays one](crate::NoticeOwner::plays_sound).
     pub fn request_authorization(&self, on_answer: Done<Result<Authorization, NoticeError>>) {
         if !self.center.is_available() {
             return on_answer(Err(NoticeError::NoCenter));
@@ -466,18 +427,17 @@ impl Notices {
             .request_authorization(with_sound, Box::new(answered));
     }
 
-    /// Has this crate answer for the center when the app does not, and tells `on_claim` whether it
-    /// does: false when the app has a delegate of its own, which stays, and then no owner hears of
-    /// a tap. On the main thread it is done when this returns, and otherwise when the main thread
-    /// gets to it. A half that wants the tap that starts the app calls it there before the launch
-    /// ends.
+    /// Sets this crate's delegate if the app has none, and tells `on_claim` whether it is in place.
+    /// False means that the app has its own delegate, and no owner hears of a tap.
+    ///
+    /// On the main thread it is done when this returns, otherwise when the main thread gets to it.
+    /// To hear of the tap that starts the app, call it on the main thread before the launch ends.
     pub fn claim_delegate(&self, on_claim: Done<bool>) {
         self.center.install_delegate(on_claim);
     }
 
-    /// Whether a tap is told to the owners now: false when the app has a delegate of its own, when
-    /// there is no center, and when the main thread does not say so in time. Where nobody answers
-    /// for the center, this crate does from here on.
+    /// Whether owners hear of taps. False if the app has its own delegate, if there is no center,
+    /// or if the main thread does not answer in time. Sets this crate's delegate if there is none.
     ///
     /// # Panics
     ///
@@ -489,12 +449,12 @@ impl Notices {
         answer.unwrap_or(false)
     }
 
-    /// Opens the page for the app's notifications in the system's settings. Whether there is one:
-    /// an iPhone has it, Mac Catalyst and the Mac have not.
+    /// Opens the app's notification page in the system's settings. Returns whether there is one:
+    /// only an iPhone has it, Mac Catalyst and the Mac do not.
     ///
     /// # Errors
     ///
-    /// There is no notification center, or no answer in time. The page can open later then.
+    /// If there is no notification center, or no answer in time. The page can still open then.
     ///
     /// # Panics
     ///
@@ -509,27 +469,24 @@ impl Notices {
         opened.ok_or(NoticeError::NoAnswer)
     }
 
-    /// Posts `notice` in `slot`, in place of what the slot has on screen. With `is_first` it raises
-    /// a banner, and the app's delegate is looked at before; without, it replaces the one before it
-    /// quietly.
+    /// Posts `notice` in `slot`, replacing what the slot has on screen. With `is_first` it raises a
+    /// banner. Without it the notification is replaced quietly.
     ///
-    /// `landed` runs when the system takes the post, on a thread of its own, also after this gave
-    /// up on it. It has the post removed when nobody wants it by then, on another thread: it waits
-    /// for nothing.
+    /// `landed` runs when the system takes the post, on a thread of the system's, even after this
+    /// call gave up. If nobody wants the notification by then, start a removal on another thread,
+    /// or it stays on screen. `landed` must not block.
+    ///
+    /// If a scheduled notification of `slot` was removed as it came due, this first waits for it to
+    /// arrive, for at most a second after its time, so that the newer text wins.
     ///
     /// # Errors
     ///
-    /// Nothing was posted, but for [`NoticeError::NotPosted`]: then the system can take the post
-    /// later, and `landed` says so.
-    ///
-    /// **The newer text wins.** When something scheduled in `slot` was removed as it came due, this
-    /// waits until that is on screen, or a second passed since its time, and posts then. That can
-    /// take [`MAX_DUE_SHOW_WAIT_MS`] in all; past it the show has failed. Any other show waits for
-    /// nothing.
+    /// Nothing was posted, except with [`NoticeError::NotPosted`]: the system can then still take
+    /// the post, and `landed` runs.
     ///
     /// # Panics
     ///
-    /// When the plugin has no such slot, and on the main thread.
+    /// If the plugin has no such slot, or on the main thread.
     pub fn show(
         &self,
         slot: usize,
@@ -540,20 +497,20 @@ impl Notices {
         self.post(slot, is_first, None, notice, landed)
     }
 
-    /// Has the system deliver `notice` in `after_ms`, also when the app does not run then, in place
-    /// of what the slot has scheduled. It raises a banner, as a first show does. What the slot has
-    /// on screen stays until then.
+    /// Has the system deliver `notice` after `after_ms`, with a banner, even if the app does not
+    /// run then. It replaces what the slot has scheduled. What the slot has on screen stays until
+    /// then.
     ///
-    /// `landed` is as in [`show`](Notices::show): it runs when the system took it, which is before
-    /// its time.
+    /// `landed` runs as in [`show`](Notices::show): when the system takes the request, which is
+    /// before its time.
     ///
     /// # Errors
     ///
-    /// As [`show`](Notices::show).
+    /// Same as [`show`](Notices::show).
     ///
     /// # Panics
     ///
-    /// As [`show`](Notices::show).
+    /// Same as [`show`](Notices::show).
     pub fn schedule(
         &self,
         slot: usize,
@@ -564,16 +521,16 @@ impl Notices {
         self.post(slot, true, Some(after_ms), notice, landed)
     }
 
-    /// Whether a half may have the system keep the app awake for a call of its own, as Live Updates
-    /// does for ActivityKit: not for 10 seconds after the system took such time back. It kills an
-    /// app that holds a background task which began in them. The calls here keep to it by
-    /// themselves.
+    /// Whether a half may start a background task of its own. False for 10 seconds after the system
+    /// took background time back: it kills an app that holds a task begun in that time. The calls
+    /// here follow this rule themselves.
     pub fn may_hold_app(&self) -> bool {
         let background = self.center.owners().background();
         background.may_hold(self.center.now())
     }
 
-    /// The system took the time of a half's own background task back. Any thread.
+    /// Tells the crate that the system took back the time of a half's own background task. Any
+    /// thread.
     pub fn background_time_ended(&self) {
         let background = self.center.owners().background();
         background.rest_from(self.center.now());
@@ -597,7 +554,8 @@ impl Notices {
         let Some(turn) = self.posts.begin_turn(slot, kind) else {
             return Err(NoticeError::NotPosted);
         };
-        // A half removes nothing after a refusal, so an ended one that can still arrive would stay.
+        // A half removes nothing after a refusal, so an ended notification that can still arrive
+        // would stay.
         let refused = if turn.owes_second() {
             Err(NoticeError::NotPosted)
         } else {
@@ -615,12 +573,12 @@ impl Notices {
         if is_first {
             self.wait_for_delegate(&bound);
         }
-        // At the close a removal runs beside this post, and finds nothing while the post waits. A
-        // post after it can outlive the process.
+        // At the close a removal runs beside this post and finds nothing while the post waits. A
+        // post made after it could outlive the process.
         if self.is_closing() {
             return Err(NoticeError::Closing);
         }
-        // Nothing is handed over once such a call is over: its caller tells of a failure soon.
+        // The caller is about to report a failure, so nothing is posted any more.
         if has_waited && bound.left().is_zero() {
             return Err(NoticeError::NoAnswer);
         }
@@ -658,15 +616,14 @@ impl Notices {
         }
     }
 
-    /// Has the center's delegate set, where there is none. Without it the notification is posted
-    /// all the same.
+    /// Sets the center's delegate if there is none. The notification is posted even if that fails.
     fn wait_for_delegate(&self, bound: &Bound) {
         let wait = Bound::of(self.delegate_wait.min(bound.left()));
         let _ = ask(|done| self.center.install_delegate(done)).wait(&wait);
     }
 
-    /// Gives `post` to the system. `landed` runs when it took the post, which goes again when it
-    /// was removed meanwhile.
+    /// Gives `post` to the system. When the system takes it, `landed` runs. If the post was removed
+    /// meanwhile, it is removed again.
     fn hand_over(
         &self,
         post: &Post<'_>,
@@ -686,16 +643,16 @@ impl Notices {
         })
     }
 
-    /// Waits for a scheduled one of `slot` that was removed as it came due, so that a show made
-    /// after this is the newer one to the system too. It takes until that one is on screen, or was
-    /// refused by the delegate, and at most a second from its time.
+    /// Waits for a scheduled notification of `slot` that was removed as it came due, so that the
+    /// system sees the coming show as the newer one. It ends when that one is on screen or was
+    /// refused by the delegate, and at most a second after its time.
     ///
-    /// `None` when there is none to wait for. Else the bound of the whole show, which is a quarter
-    /// longer than another's, and the one that did not come in time, and can still.
+    /// `None` when there is none to wait for. Otherwise the longer time limit of the whole show,
+    /// and the notification if it has not come and still can.
     ///
     /// # Errors
     ///
-    /// The half closes, or the system did not answer in time.
+    /// The half has closed, or the system did not answer in time.
     fn let_come(&self, slot: usize) -> Result<Option<(Bound, Option<Coming>)>, NoticeError> {
         let Some(mut coming) = self.posts.coming(slot) else {
             return Ok(None);
@@ -729,9 +686,8 @@ impl Notices {
         Ok(Some((bound, None)))
     }
 
-    /// Looks whether the system lists `post`, which it took, and posts it once more when it lists
-    /// `late` in its place, which came after all. Until `post` is listed, at most a second, and
-    /// within `bound`, the show's own.
+    /// Waits until the system lists `post`, for at most a second and within `bound`. If `late`
+    /// arrived in its place after all, posts once more.
     fn keep_on_top(&self, turn: &Turn<'_>, post: &Post<'_>, late: Coming, bound: &Bound) {
         let until = self.center.now() + Duration::from_millis(SECOND_REMOVAL_MS.into());
         while self.center.now() < until && !self.is_closing() {
@@ -743,14 +699,14 @@ impl Notices {
                 return;
             }
             if listed.iter().any(|id| late.is(id)) {
-                // Not when it was removed meanwhile.
+                // `None` if it was removed meanwhile.
                 let Some(id) = turn.begin() else { return };
                 let again = Post {
                     id,
                     is_first: false,
                     ..*post
                 };
-                // Quietly: the first one has had its banner and its sound.
+                // Quietly: the first post had its banner and its sound.
                 let _is_taken = self.hand_over(&again, || {}).wait(bound);
                 return;
             }
@@ -758,35 +714,35 @@ impl Notices {
         }
     }
 
-    /// Asks for the removal of the notifications of `slots`, also of what an earlier run of the app
-    /// left there, and waits for nothing. From now on the center's delegate shows none that was
-    /// posted before. For a plugin that schedules nothing.
+    /// Asks for the removal of everything in `slots`, including what an earlier run of the app
+    /// left, and does not block. The delegate shows no earlier post of these slots from now on. For
+    /// a plugin that schedules nothing.
     ///
     /// # Panics
     ///
-    /// When the plugin has no such slot.
+    /// If the plugin has no such slot.
     pub fn begin_removal<'a>(&'a self, slots: &'a [usize]) -> PendingRemoval<'a> {
         self.begin_removal_in(slots, Scope::Both)
     }
 
-    /// Asks for the removal of what `slots` have on screen, also of what an earlier run of the app
-    /// left there, and waits for nothing. What they have scheduled stays. From now on the center's
-    /// delegate shows no show that was posted before.
+    /// Asks for the removal of what `slots` have on screen, including what an earlier run of the
+    /// app left, and does not block. What they have scheduled stays. The delegate shows no earlier
+    /// show of these slots from now on.
     ///
     /// # Panics
     ///
-    /// When the plugin has no such slot.
+    /// If the plugin has no such slot.
     pub fn begin_shown_removal<'a>(&'a self, slots: &'a [usize]) -> PendingRemoval<'a> {
         self.begin_removal_in(slots, Scope::Shown)
     }
 
-    /// Asks for the removal of what `slots` have scheduled, also by an earlier run of the app, and
-    /// waits for nothing. What they have on screen stays. From now on the center's delegate shows
-    /// none that was scheduled before, also one whose time has just come.
+    /// Asks for the removal of what `slots` have scheduled, including by an earlier run of the app,
+    /// and does not block. What they have on screen stays. The delegate shows nothing scheduled
+    /// earlier from now on, even if it has just come due.
     ///
     /// # Panics
     ///
-    /// When the plugin has no such slot.
+    /// If the plugin has no such slot.
     pub fn begin_scheduled_removal<'a>(&'a self, slots: &'a [usize]) -> PendingRemoval<'a> {
         self.begin_removal_in(slots, Scope::Scheduled)
     }
@@ -797,9 +753,9 @@ impl Notices {
         self.posts.end_in(slots, scope);
         let began = self.center.now();
         let before = self.center.is_available().then(|| {
-            // First: on a busy iPhone the calls below can take longer than the last task lasts.
+            // Begun first: on a busy iPhone the calls below can outlast the previous task.
             let hold = Hold::begin(&self.center, self.names, slots, scope);
-            // Asked first and read later: the removal waits for no answer.
+            // Asked before the removal, read later. The removal does not wait for it.
             let before = self.look(scope);
             self.center.remove(slots, scope);
             (before, hold)
@@ -814,7 +770,6 @@ impl Notices {
         }
     }
 
-    /// Asks for the list that has what `scope` removes.
     fn look(&self, scope: Scope) -> Answer<Vec<NoticeId>> {
         ask(|done| match scope {
             Scope::Both | Scope::Shown => self.center.list(done),
@@ -831,7 +786,7 @@ impl fmt::Debug for Notices {
     }
 }
 
-/// A removal that was asked for. [`finish`](PendingRemoval::finish) says what became of it.
+/// A removal that was asked for. [`finish`](PendingRemoval::finish) reports the result.
 #[must_use = "only `finish` tells whether the notifications are gone"]
 pub struct PendingRemoval<'a> {
     notices: &'a Notices,
@@ -839,18 +794,16 @@ pub struct PendingRemoval<'a> {
     scope: Scope,
     began: Instant,
     bound: Bound,
-    /// What the system listed before it, and the app's time in the background; `None` without a
-    /// center.
+    /// What the system listed before the removal, and the background task. `None` without a center.
     before: Option<(Answer<Vec<NoticeId>>, Hold<'a>)>,
 }
 
 impl PendingRemoval<'_> {
-    /// Looks until the system lists none of the notifications.
+    /// Waits until the system lists none of the notifications.
     ///
     /// # Errors
     ///
-    /// One is still listed at the end of the wait, or the system did not say. The plugin asks
-    /// again.
+    /// If one is still listed at the end of the wait, or the system did not answer. Remove again.
     ///
     /// # Panics
     ///
@@ -898,9 +851,9 @@ impl fmt::Debug for PendingRemoval<'_> {
     }
 }
 
-/// Removes the post `id`, which the system took just now, when it was removed before that: now, and
-/// once more when it had the time to come on screen. The half that posted it does so too, unless it
-/// closed meanwhile and another one of the plugin made the removal.
+/// Removes the post `id`, which the system has just taken, if it was removed before that: now, and
+/// once more after it had time to arrive. The half that posted it may be closed already, so this
+/// cannot be left to it.
 fn remove_if_over(center: &Arc<dyn Center>, posts: &Arc<Posts>, id: NoticeId) {
     if !posts.is_newest_over(id) {
         return;
@@ -915,9 +868,7 @@ fn remove_if_over(center: &Arc<dyn Center>, posts: &Arc<Posts>, id: NoticeId) {
     center.after(SECOND_REMOVAL_MS, Box::new(second));
 }
 
-/// What a `UNAuthorizationStatus` lets the app do (`UNNotificationSettings.h:12-27`): authorized,
-/// provisional (quiet notifications) and ephemeral (an app clip) let it post. Not determined,
-/// denied and a status this crate does not know do not.
+/// Authorized, provisional and ephemeral (an app clip) may post (`UNNotificationSettings.h:12-27`).
 fn authorization_of(status: isize) -> Authorization {
     match status {
         0 => Authorization::NotAsked,
@@ -926,8 +877,6 @@ fn authorization_of(status: isize) -> Authorization {
     }
 }
 
-/// How a notification shows that arrives while the app is in front, and whose owner says `shown`:
-/// not at all when it is no plugin's (`None`) or was removed, as with no delegate.
 pub(crate) fn presentation(
     posts: &Posts,
     notice: Option<NoticeId>,

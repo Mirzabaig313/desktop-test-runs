@@ -1,21 +1,20 @@
-//! Where a list of regions has to be cut so that no copy command writes a texel twice.
+//! Cuts a list of regions so that no copy command writes a texel twice.
 
 use super::CopyRegion;
 
-/// The cells along each side of the grid that the regions of one copy are looked up in.
+/// Cells per side of the grid.
 const GRID_CELLS: usize = 32;
 
-/// Ends the list of a cell.
+/// Ends a cell's list.
 const NO_ENTRY: u32 = u32::MAX;
 
-/// The regions of one copy by the cells of the texture they reach, so that a page of hundreds of
-/// glyphs is not compared pair by pair.
+/// The regions of one copy by grid cell, so that hundreds of glyphs are not compared in pairs.
 struct CopyGrid {
-    /// The texels along a cell's side.
+    /// The side of a cell in texels.
     cell_px: u32,
-    /// For each cell, row by row, its newest entry.
+    /// The newest entry of each cell, row by row.
     newest: [u32; GRID_CELLS * GRID_CELLS],
-    /// A region's index and the entry before it in the same cell.
+    /// The index of a region, and the previous entry of the cell.
     entries: Vec<(u32, u32)>,
 }
 
@@ -33,7 +32,7 @@ impl CopyGrid {
         self.entries.clear();
     }
 
-    /// The cells `region` reaches. It has an area and lies inside the texture.
+    /// `region` must not be empty and must lie inside the texture.
     fn cells_of(&self, region: &CopyRegion<'_>) -> impl Iterator<Item = usize> + use<> {
         let cells = |from: u32, length: u32| {
             (from / self.cell_px) as usize..=((from + length - 1) / self.cell_px) as usize
@@ -43,7 +42,7 @@ impl CopyGrid {
             .flat_map(move |row| columns.clone().map(move |column| row * GRID_CELLS + column))
     }
 
-    /// Whether `region` shares a texel with one that was added.
+    /// Whether `region` shares a texel with one already added.
     fn is_hit_by(&self, region: &CopyRegion<'_>, regions: &[CopyRegion<'_>]) -> bool {
         self.cells_of(region).any(|cell| {
             let mut entry = self.newest[cell];
@@ -67,8 +66,8 @@ impl CopyGrid {
     }
 }
 
-/// The indices at which `regions`, all inside a texture of `side`, are cut into copies: each
-/// region that overlaps an earlier one of its copy starts the next copy.
+/// The indices where a new copy starts: each region that overlaps an earlier one of its copy.
+/// `side` is the side of the texture that holds them all.
 pub(super) fn copy_cuts(regions: &[CopyRegion<'_>], side: u32) -> Vec<usize> {
     let mut cuts = Vec::new();
     if regions.len() < 2 {

@@ -1,6 +1,4 @@
-//! The UI channel, driven through a real [`App`]: order, exactly once, the plain-thread use,
-//! a sender that outlives its receiver or the app, panics, what `Debug` shows, the receiver's
-//! owner and call scopes, and a focus request made in `on_value`.
+//! The UI channel, driven through a real [`App`].
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -29,7 +27,7 @@ mod wake;
 
 const FONT: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
-/// A guard against a hang only; no test waits on it.
+/// A guard against a hang. No test waits on it.
 const WAIT: Duration = Duration::from_secs(10);
 
 const ECHO: Channel = Channel::plain("test.echo");
@@ -38,8 +36,8 @@ fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// An app whose root view runs `make` (in the view scope) and draws one empty element. The
-/// first frame, at time 0, is drawn.
+/// An app whose root view runs `make` and draws one empty element, with its first frame drawn at
+/// time 0.
 fn app_with<T: 'static>(make: impl FnOnce() -> T + 'static) -> (App, T) {
     let slot = Rc::new(RefCell::new(None));
     let s = slot.clone();
@@ -55,24 +53,22 @@ fn app_with<T: 'static>(make: impl FnOnce() -> T + 'static) -> (App, T) {
 
 type Seen<T> = Rc<RefCell<Vec<T>>>;
 
-/// A sender and the values its receiver saw.
 type Recorder<T> = (UiSender<T>, Seen<T>);
 
-/// A channel whose values are recorded in order, made in the current scope.
+/// A channel in the current scope that records its values.
 fn recorder<T: Send + 'static>() -> Recorder<T> {
     let seen: Seen<T> = Rc::default();
     let s = seen.clone();
     (ui_channel(move |v| s.borrow_mut().push(v)), seen)
 }
 
-/// A recorder made in a scope of its own, which the test may dispose.
+/// A recorder in a scope of its own.
 fn scoped_recorder<T: Send + 'static>() -> (Scope, UiSender<T>, Seen<T>) {
     let scope = create_scope(Scope::current());
     let (tx, seen) = scope.run(recorder);
     (scope, tx, seen)
 }
 
-/// Runs `f` on a new thread and waits for it to end.
 fn on_a_thread<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
     thread::spawn(f).join().expect("the thread ends")
 }
@@ -197,7 +193,6 @@ fn a_send_after_the_app_is_gone_is_closed_and_returns_the_value() {
     };
     assert_eq!(value, [1, 2, 3]);
     assert!(probe.is_closed());
-    // It held a `Weak` only.
     drop(probe);
 }
 
@@ -249,7 +244,7 @@ fn plugin_replies_run_before_values() {
     let _native = TestNative::install(&mut app);
     let l = log.clone();
     app.update(|| ECHO.call(7, vec![], move |_| l.borrow_mut().push("reply")));
-    // The value is sent first: the order is the delivery's, not arrival's.
+    // Sent before the reply: the delivery decides the order.
     tx.send(1).unwrap();
     assert!(app.plugin_bridge().reply(1, Ok(vec![])));
     assert!(app.deliver_plugin());
@@ -325,9 +320,8 @@ fn a_second_listener_panic_whose_payload_panics_on_drop_does_not_stop_the_delive
     );
 }
 
-/// An app whose channel's values write a signal that an effect reads: the effect panics with
-/// `panic_any(make_effect_panic())` whenever the value is not 0; the value 1 panics in
-/// `on_value` too, after the write, with `make_value_panic()`.
+/// An app whose channel's values write a signal. An effect panics whenever the value is not 0, and
+/// `on_value` panics too for 1, after the write.
 fn app_whose_value_and_effect_panic<V, E>(
     make_value_panic: fn() -> V,
     make_effect_panic: fn() -> E,
@@ -369,11 +363,11 @@ fn a_value_panic_wins_over_a_later_panic_of_an_effect_in_the_same_flush() {
 fn a_value_panic_whose_payload_panics_on_drop_survives_an_effect_panic_in_the_flush() {
     let (mut app, tx) = app_whose_value_and_effect_panic(Bomb::new, || "the effect panics");
     tx.send(1).unwrap();
-    // Dropped during the flush's unwind, the payload would panic while panicking: an abort.
+    // Dropped during the flush's unwind, the payload would abort the process.
     let delivered = catch_unwind(AssertUnwindSafe(|| app.deliver_plugin()));
     let payload = delivered.expect_err("a panic is re-raised");
     assert!(payload.is::<Bomb>(), "the value's panic, the first");
-    // Its drop panics by design; the test has seen what it needs.
+    // Its drop panics by design.
     std::mem::forget(payload);
 }
 
@@ -381,8 +375,7 @@ fn a_value_panic_whose_payload_panics_on_drop_survives_an_effect_panic_in_the_fl
 fn a_value_panic_wins_over_an_effect_panic_whose_payload_panics_on_drop() {
     let (mut app, tx) = app_whose_value_and_effect_panic(|| "the value panics", Bomb::new);
     tx.send(1).unwrap();
-    // The effect's payload is the later one: dropped by a plain drop, its panic would unwind
-    // in place of the value's.
+    // A plain drop of the effect's payload would raise its panic in place of the value's.
     let delivered = catch_unwind(AssertUnwindSafe(|| app.deliver_plugin()));
     let payload = delivered.expect_err("a panic is re-raised");
     assert_eq!(
@@ -402,8 +395,7 @@ fn queued_values_and_a_wake_hook_whose_drops_panic_with_bombs_drop_with_the_app(
     for _ in 0..2 {
         assert!(tx.send(Bomb::nested()).is_ok());
     }
-    // Each drop panics with a payload that panics again when dropped: the second value's and
-    // the hook's, dropped by a plain drop while the first is kept, would abort the process.
+    // A plain drop of the second value's or the hook's payload would abort the process.
     let dropped = catch_unwind(AssertUnwindSafe(move || drop(app)));
     let payload = dropped.expect_err("the first panic is re-raised");
     assert!(payload.is::<Bomb>(), "the first value's panic");
@@ -421,20 +413,18 @@ fn debug_shows_no_value() {
     assert_eq!(format!("{full:?}"), "Full(..)");
 }
 
-// A sender crosses threads and is cloned per worker: checked at compile time.
+// Checked at compile time.
 const _: fn() = || {
     fn send_sync<S: Send + Sync>() {}
     fn cloneable<C: Clone>() {}
     struct NotClone;
     send_sync::<UiSender<Vec<u8>>>();
-    // A value that is not `Sync`: the sender only moves values in.
     send_sync::<UiSender<Cell<u8>>>();
     send_sync::<UiSendError<Vec<u8>>>();
-    // No `T: Clone` bound.
     cloneable::<UiSender<NotClone>>();
 };
 
-/// The checks are the `const` above; this names them among the tests.
+/// Names the checks of the `const` above among the tests.
 #[test]
 fn ui_sender_is_send_and_sync() {}
 
@@ -508,7 +498,7 @@ fn sized(w: f32, h: f32) -> LayoutStyle {
     }
 }
 
-/// An app whose root is one 100 × 100 dp box that runs `on_tap` when tapped; painted once.
+/// A painted app whose root is one 100 × 100 dp box that runs `on_tap`.
 fn tappable_app(on_tap: impl FnMut() + 'static) -> App {
     let mut app = App::new(painter(), move || {
         move |cx: &mut BuildCx| {
@@ -590,12 +580,10 @@ fn made_in_a_disposed_scope_the_sender_is_closed() {
     assert!(!app.plugin_work_pending());
     assert!(!app.deliver_plugin());
     assert!(!ran.get());
-    // Nothing was registered: the next channel takes the first id.
     let next = app.update(|| ui_channel(|_: u8| {}));
     assert_eq!(format!("{next:?}"), "UiSender { id: 1 }");
 }
 
-/// The text configuration of a plain one-line field.
 fn config() -> InputConfig {
     InputConfig {
         kind: InputKind::Text,
@@ -608,8 +596,7 @@ fn config() -> InputConfig {
     }
 }
 
-/// A 100 × 40 dp one-line field holding `text`, with no tap handler, bound to a new focus
-/// handle.
+/// A 100 × 40 dp one-line field holding `text`, bound to a new focus handle.
 fn bound_field(cx: &mut BuildCx, text: &str) -> (ElementId, FocusHandle) {
     const INK: Rgba = Rgba(20, 20, 20, 255);
     let buffer: Signal<EditBuffer> = signal(EditBuffer::new(text));
@@ -635,8 +622,8 @@ fn bound_field(cx: &mut BuildCx, text: &str) -> (ElementId, FocusHandle) {
     (text, handle)
 }
 
-/// What the focus test reads: the channel, the two fields, the app's focus signal, and how
-/// many times an effect reading the focus ran.
+/// The channel, the two fields, the app's focus signal, and how often an effect reading the focus
+/// ran.
 struct TwoFields {
     tx: UiSender<u8>,
     fields: [ElementId; 2],
@@ -644,9 +631,8 @@ struct TwoFields {
     focus_runs: Rc<Cell<usize>>,
 }
 
-/// Two fields in a column (the root), holding "a" and "bb" (so a `StartInput` names its field
-/// by its length), and a channel whose value 1 focuses the first and any other value the
-/// second.
+/// Two fields holding "a" and "bb", so that a `StartInput` names its field by its length, and a
+/// channel whose value 1 focuses the first and any other value the second.
 fn two_fields_and_a_channel(cx: &mut BuildCx) -> (ElementId, TwoFields) {
     let (a, ha) = bound_field(cx, "a");
     let (b, hb) = bound_field(cx, "bb");
@@ -709,16 +695,14 @@ fn a_focus_request_made_in_on_value_is_applied_in_the_same_delivery() {
         "the keyboard starts for the second field"
     );
     let runs = focus_runs.get();
-    // Two requests in one delivery, the last for the field that has the focus: one flush
-    // applies only the last, so the focus never moves. A flush per value would move it away
-    // and back, and start the keyboard twice.
+    // One flush applies only the last request, so the focus never moves. A flush per value would
+    // move it away and back, and start the keyboard twice.
     tx.send(1).unwrap();
     tx.send(2).unwrap();
     assert!(app.deliver_plugin());
     assert_eq!(app.update(|| focus.get_untracked()), Some(b));
     assert_eq!(focus_runs.get(), runs, "the focus did not move");
     assert_eq!(started_lengths(&mut app), [0usize; 0]);
-    // Both values ran before the flush, and the last one wins.
     tx.send(2).unwrap();
     tx.send(1).unwrap();
     assert!(app.deliver_plugin());
@@ -731,7 +715,7 @@ fn a_focus_request_made_in_on_value_is_applied_in_the_same_delivery() {
     );
 }
 
-/// The field lengths of the `StartInput` requests the app made since the last call.
+/// The field lengths of the `StartInput` requests since the last call.
 fn started_lengths(app: &mut App) -> Vec<usize> {
     let requests = app.take_requests();
     requests
@@ -806,11 +790,10 @@ fn display_is_a_fixed_sentence() {
     );
 }
 
-/// The senders a test keeps.
 type Senders = Rc<RefCell<Vec<UiSender<u8>>>>;
 
-/// A channel whose every value makes a new channel, kept in the returned list; with `per_run`
-/// each one is made inside a scope of its own below the run's.
+/// A channel whose every value makes a new channel, with `per_run` in a scope of its own below the
+/// run's.
 fn channel_making_channels(per_run: bool) -> (UiSender<u8>, Senders) {
     let made: Senders = Rc::default();
     let m = made.clone();

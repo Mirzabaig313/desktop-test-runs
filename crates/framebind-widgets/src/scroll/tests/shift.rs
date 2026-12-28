@@ -1,7 +1,3 @@
-//! A shift of the scroll position that keeps the motion (`Scroll::shift`, and `Scroll::correct`
-//! through `ScrollHook`): the offset moves by the shift and every motion goes on from there as if
-//! nothing moved, with no stop, no `FlingStop` and no phase told.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -19,48 +15,41 @@ use crate::{ScrollHandle, ScrollPhase, scroll_view};
 
 use ScrollPhase::{Animating, Bouncing, Dragging, Flinging, Idle};
 
-/// The rows of a [`Rig`], 100 dp each: 20,000 dp of content, so no fling here reaches an end.
+/// 100 dp each, so no fling here reaches an end.
 const ROWS: usize = 200;
-/// The length of those rows.
 const CONTENT_DP: f32 = 20_000.0;
-/// How far a shifted offset, less the shift, may differ from the unshifted one: `(from + δ) +
-/// x` is not bit for bit `(from + x) + δ` in `f32`.
+/// `(from + δ) + x` is not exactly `(from + x) + δ` in `f32`.
 const TOLERANCE_DP: f32 = 0.01;
-/// The heap operations of a hook's shift in the middle of a motion: the offset signal and the
-/// offset shown are each written in place (see `Shared::publish`), and the readers each write
-/// wakes rerun off the heap: none (9 before 2026-12-17, then 4 before 2026-12-18).
-/// `Scroll::shift` itself makes none.
+/// The heap operations of a shift through the hook in the middle of a motion.
 const HOOK_SHIFT_OPS: u64 = 0;
-/// The speed at which the fake host runs a glide's fling, in dp/s: it ends about 560 dp on.
+/// The speed of the fake host's fling, in dp/s. It ends about 560 dp on.
 const GLIDE_DP_S: f32 = 1_200.0;
-/// `n` frames, in whole ms (the fake host's clock).
+/// In whole ms, as the fake host's clock.
 fn frames_ms(n: u32) -> i64 {
     i64::from(n) * FRAME_NS / 1_000_000
 }
 
-/// Both curves a host may set. Under `Host` the host runs a release's fling in the foreground.
+/// With `Host` the host runs the fling after a release.
 const CURVES: [FlingCurve; 2] = [FlingCurve::Spline, FlingCurve::Host];
 
-/// A value the root's build hands out to the test.
+/// A value that the root's build hands out to the test.
 type Slot<T> = Rc<Cell<Option<T>>>;
 
-/// A scroll view over [`ROWS`] rows filling the screen, with a shift hook and a handle, its
-/// offset, and the phases its listener heard.
+/// A scroll view over [`ROWS`] rows, with a hook, a handle and the phases it reported.
 struct Rig {
     app: TestApp,
     hook: ScrollHook,
     handle: ScrollHandle,
     offset: Signal<f32>,
     heard: Heard,
-    /// The app is in the foreground, where the host runs a fling under `Host`.
+    /// Under `Host` the host runs flings only in the foreground.
     foreground: bool,
-    /// The content's length in dp as the shifts so far leave it: each is a row above the view
-    /// that grew by it.
+    /// The content's length after the shifts so far, each of which is a row above the view that
+    /// grew.
     content: f32,
 }
 
 impl Rig {
-    /// The view, flinging on `curve`.
     fn new(curve: FlingCurve) -> Rig {
         let (hook, heard) = (ScrollHook::default(), Heard::default());
         let slot: Slot<(ScrollHandle, Signal<f32>)> = Rc::default();
@@ -90,13 +79,12 @@ impl Rig {
         }
     }
 
-    /// Puts the app in the foreground or the background.
     fn set_foreground(&mut self, foreground: bool) {
         self.foreground = foreground;
         self.app.app_mut().set_foreground(foreground);
     }
 
-    /// Shifts the scroll by `delta` dp through the hook, as a list does.
+    /// Shifts through the hook, as a list does.
     fn shift(&mut self, delta: f32) {
         let hook = self.hook.clone();
         self.content += delta;
@@ -113,7 +101,7 @@ impl Rig {
         self.heard.borrow().clone()
     }
 
-    /// Every `FlingStop` the view queued since the last take.
+    /// The `FlingStop`s queued since the last take.
     fn fling_stops(&mut self) -> usize {
         self.app
             .app_mut()
@@ -123,16 +111,14 @@ impl Rig {
             .count()
     }
 
-    /// A flick (see `phase::flick`); under `Host` in the foreground, the id of the fling the
-    /// host runs for it.
+    /// With `Host` in the foreground, returns the id of the host's fling.
     fn flick(&mut self, curve: FlingCurve) -> Option<FlingId> {
         flick(&mut self.app, 600.0, 20.0);
         (curve == FlingCurve::Host && self.foreground).then(|| the_host_fling(self.app.app_mut()))
     }
 
-    /// Frame `n` of a release: the fake host's report first (`fake_report` at [`GLIDE_DP_S`],
-    /// `n` frames in) when it runs the fling `host`, except on every third frame, which has
-    /// none. Whether another is wanted.
+    /// Frame `n` after a release, with the fake host's report before it. Every third frame has
+    /// none. Returns whether another frame is wanted.
     fn release_frame(&mut self, host: Option<FlingId>, n: u32) -> bool {
         if let Some(id) = host
             && !n.is_multiple_of(3)
@@ -147,10 +133,8 @@ impl Rig {
     }
 }
 
-/// Two views flicked the same way on `curve`, one shifted by +37.5 dp at frame 3 and by
-/// −12.25 dp at frame 9: frame by frame the shifted offset, less the shifts so far, is the
-/// other's, both move on the same frames and both come to rest. `foreground: false` puts the
-/// app in the background before the flick, where the host runs no fling.
+/// Flicks two views the same way and shifts one of them at frames 3 and 9. Less the shifts, their
+/// offsets agree in every frame. In the background the host runs no fling.
 fn shifted_release_matches_unshifted(curve: FlingCurve, foreground: bool) {
     let (mut shifted, mut plain) = (Rig::new(curve), Rig::new(curve));
     shifted.set_foreground(foreground);
@@ -195,26 +179,20 @@ fn shifted_release_matches_unshifted(curve: FlingCurve, foreground: bool) {
     panic!("{curve:?}: the fling never came to rest");
 }
 
-/// A spline fling goes on after a shift as if nothing moved. Under `Host` it is the fling of
-/// an app in the background, where the host runs none and the spline flings instead.
 #[test]
 fn shift_keeps_a_spline_fling_going() {
     shifted_release_matches_unshifted(FlingCurve::Spline, true);
     shifted_release_matches_unshifted(FlingCurve::Host, false);
 }
 
-/// A glide on the host's fling goes on after a shift: the host's distance is the same, only
-/// the base it is added to moves. Through new reports, frames with none, and `Finished`.
 #[test]
 fn shift_keeps_a_host_glide_going() {
     shifted_release_matches_unshifted(FlingCurve::Host, true);
 }
 
-/// A shift queues no `FlingStop` and the content moves on from the shifted offset, on either
-/// curve.
 #[test]
 fn shift_queues_no_fling_stop() {
-    // The host's curve first: it is the one with a fling to stop.
+    // The host's curve first, as it is the one with a fling to stop.
     for curve in [FlingCurve::Host, FlingCurve::Spline] {
         let mut r = Rig::new(curve);
         let host = r.flick(curve);
@@ -236,8 +214,6 @@ fn shift_queues_no_fling_stop() {
     }
 }
 
-/// Mid-drag, the finger keeps the content it holds: after a shift of δ, a move of the finger
-/// moves the offset from the shifted one, and the release flings as the unshifted drag's does.
 #[test]
 fn shift_mid_drag_keeps_content_under_finger() {
     for curve in CURVES {
@@ -277,15 +253,13 @@ fn shift_mid_drag_keeps_content_under_finger() {
 }
 
 impl Rig {
-    /// The finger lifts at `at` dp; under `Host`, the id of the fling the host runs.
+    /// Under `Host`, returns the id of the host's fling.
     fn lift(&mut self, curve: FlingCurve, at: f32) -> Option<FlingId> {
         touch(&mut self.app, PointerPhase::Up, at);
         (curve == FlingCurve::Host).then(|| the_host_fling(self.app.app_mut()))
     }
 }
 
-/// An animated scroll's target moves with a shift: the spring goes on towards it and lands on
-/// the target plus the shift, frame by frame the unshifted animation's offset plus the shift.
 #[test]
 fn shift_moves_an_animated_target_too() {
     for curve in CURVES {
@@ -311,8 +285,6 @@ fn shift_moves_an_animated_target_too() {
     }
 }
 
-/// A shift tells no phase, whatever moves the content: at rest, mid-drag, mid-fling, in a
-/// bounce, and in an animated scroll.
 #[test]
 fn shift_reports_no_phase_change() {
     for curve in CURVES {
@@ -350,7 +322,7 @@ fn shift_reports_no_phase_change() {
 }
 
 impl Rig {
-    /// From rest, jumps near the end and flings into it, until the content bounces.
+    /// Flings from near the end until the content bounces.
     fn bounce_at_the_end(&mut self, curve: FlingCurve) {
         let handle = self.handle;
         self.app.update(|| handle.jump_to(1e9));
@@ -367,8 +339,7 @@ impl Rig {
     }
 }
 
-/// Each motion of a scroll over 20,000 dp at 5,000 dp, its fling under `curve` (the host takes
-/// it under `Host`, as in the foreground), with its name.
+/// Each motion at 5,000 dp of 20,000, with its name.
 fn each_motion(curve: FlingCurve) -> Vec<(&'static str, Scroll)> {
     let config = FlingConfig::new(curve, 20.0, 8_000.0);
     let host = curve == FlingCurve::Host;
@@ -394,8 +365,6 @@ fn each_motion(curve: FlingCurve) -> Vec<(&'static str, Scroll)> {
     motions
 }
 
-/// A shift on the physics alone touches no heap, in every motion, under either curve.
-/// Through a view's hook it costs [`HOOK_SHIFT_OPS`]: the two offset signals it writes.
 #[test]
 fn shift_touches_no_heap() {
     assert!(heap::is_installed(), "the counting allocator counts");
@@ -417,9 +386,6 @@ fn shift_touches_no_heap() {
     }
 }
 
-/// Every motion on the physics goes on after a shift as if nothing moved: frame by frame the
-/// shifted offset, less the shift, is the unshifted one's, and both rest on the same frame.
-/// A spline and a decay fling, a glide fed reports, a bounce at the end, an animated scroll.
 #[test]
 fn every_motion_goes_on_after_a_shift() {
     for curve in [FlingCurve::Spline, FlingCurve::Decay, FlingCurve::Host] {
@@ -447,8 +413,6 @@ fn every_motion_goes_on_after_a_shift() {
     }
 }
 
-/// A bounce at the start keeps its edge at 0, where the content starts: after a shift it
-/// springs back to 0 and rests there.
 #[test]
 fn shifted_start_bounce_still_rests_at_zero() {
     let mut s = scroll_at(0.0, 20_000.0);
@@ -460,8 +424,6 @@ fn shifted_start_bounce_still_rests_at_zero() {
     assert_eq!(s.offset, 0.0);
 }
 
-/// A drag after a shift and then sizes that grew by the shift (rows above the anchor grew, as
-/// a list sees it): the finger keeps its content, as the unshifted drag's.
 #[test]
 fn shift_then_new_sizes_keeps_the_drag() {
     let (mut s, mut p) = (scroll_at(5_000.0, 20_000.0), scroll_at(5_000.0, 20_000.0));
@@ -478,7 +440,6 @@ fn shift_then_new_sizes_keeps_the_drag() {
     }
 }
 
-/// A fling after a shift and then sizes that grew by the shift goes on as the unshifted one.
 #[test]
 fn shift_then_new_sizes_keeps_the_fling() {
     for curve in [FlingCurve::Spline, FlingCurve::Host] {
@@ -495,7 +456,6 @@ fn shift_then_new_sizes_keeps_the_fling() {
     }
 }
 
-/// A shift that is not finite is refused: nothing moves, in any motion.
 #[test]
 fn shift_refuses_a_delta_not_finite() {
     for curve in CURVES {
@@ -510,8 +470,7 @@ fn shift_refuses_a_delta_not_finite() {
     }
 }
 
-/// A shift at rest starts no frame ticker: the frame that shows it costs what the frame after a
-/// jump to the same offset costs (a jump stops the ticker), and the view is at rest after it.
+/// The frame costs as much as the one after a jump, which stops the ticker.
 #[test]
 fn shift_at_rest_starts_no_ticker() {
     for curve in CURVES {
@@ -533,7 +492,6 @@ fn shift_at_rest_starts_no_ticker() {
     }
 }
 
-/// A hook no view bound, and one whose view is gone, shift nothing and do not panic.
 #[test]
 fn hook_without_a_live_view_does_nothing() {
     let mut unbound = Rig::new(FlingCurve::Spline);
@@ -589,8 +547,6 @@ fn hook_without_a_live_view_does_nothing() {
     app.assert_at_rest();
 }
 
-/// A row call's animated scroll goes on to where its row lies now, at its speed, and lands there:
-/// never past it when the row came nearer, and from rest when the row is behind the content now.
 #[test]
 fn corrected_target_is_never_passed() {
     for (to, behind) in [
@@ -618,10 +574,8 @@ fn corrected_target_is_never_passed() {
     }
 }
 
-/// A way to move the content, with its name.
 type OtherScroll = (&'static str, fn(&mut Scroll));
 
-/// What moves the content after a row call ends it: the list no longer keeps the row.
 #[test]
 fn any_other_scroll_ends_a_row_call() {
     let called = || {
@@ -661,8 +615,6 @@ fn any_other_scroll_ends_a_row_call() {
     }
 }
 
-/// A correction is followed by the layout's sizes, which change nothing more, in every motion:
-/// the content in the range stays in it, also where the new length ends before it.
 #[test]
 fn sizes_after_a_correction_change_nothing() {
     for curve in CURVES {
@@ -671,7 +623,7 @@ fn sizes_after_a_correction_change_nothing() {
                 let at = format!("{curve:?} {name} by {by} of {content}");
                 s.correct(by, content, None);
                 let (offset, motion) = (s.offset, s.motion);
-                // An animation whose target is the end it was held to is there already.
+                // The animation was held to the end, where it already is.
                 let landed = name == "animation" && by < 0.0;
                 assert_eq!(s.set_sizes(800.0, content), landed, "{at}: what stops");
                 assert_eq!(s.offset, offset, "{at}");
@@ -682,7 +634,6 @@ fn sizes_after_a_correction_change_nothing() {
     }
 }
 
-/// A correction with a number that is not finite is refused whole.
 #[test]
 fn correction_refuses_numbers_not_finite() {
     for (name, mut s) in each_motion(FlingCurve::Spline) {

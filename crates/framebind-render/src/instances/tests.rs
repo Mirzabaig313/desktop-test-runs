@@ -19,7 +19,7 @@ fn instance_sizes_match_shader_layout() {
 #[test]
 fn glyph_debug_hides_place_and_size() {
     let mut scene = Scene::default();
-    // Numbers that stand nowhere else in the output.
+    // Numbers that appear nowhere else in the output.
     let bounds = Rect {
         x: 101.0,
         y: 102.0,
@@ -67,8 +67,6 @@ fn the_picture_instance_is_80_bytes() {
     use crate::pipelines::{F1, F4, PICTURE_LAYOUT};
     assert_eq!(size_of::<PictureInstance>(), 80);
     assert_eq!(std::mem::align_of::<PictureInstance>(), 4);
-    // The paint-order number, the darken factor and the generation follow the opacity, the
-    // generation in the last word.
     assert_eq!(offset_of!(PictureInstance, opacity), 64);
     assert_eq!(offset_of!(PictureInstance, sequence), 68);
     assert_eq!(offset_of!(PictureInstance, color_factor), 72);
@@ -88,7 +86,6 @@ fn glass_instance_layout_matches_table() {
     assert_eq!(size_of::<GlassInstance>(), 208);
     assert_eq!(size_of::<GlassInstance>() % 16, 0);
     assert_eq!(std::mem::align_of::<GlassInstance>(), 4);
-    // The vectors the shader reads first, then its scalars, then what no shader reads.
     let table = [
         (offset_of!(GlassInstance, bounds), 0),
         (offset_of!(GlassInstance, radii), 16),
@@ -114,10 +111,9 @@ fn glass_instance_layout_matches_table() {
         assert_eq!(got, want, "field {i} of the table");
     }
     assert_eq!(PLACED_GLASS_SEQUENCE, 188);
-    // The ring holds a glass surface as its fallback quad, numbered where a quad is.
     assert_eq!(sequence_offset(Kind::Glass), sequence_offset(Kind::Quad));
     assert_eq!(GLASS_LAYOUT.stride, 208);
-    // Nine vectors and seven scalars: 16 attributes, the 16 every Vulkan device has.
+    // Every Vulkan device supports 16 attributes.
     let vectors: Vec<(crate::vertex_format::VertexFormat, usize)> =
         (0..9).map(|i| (F4, 16 * i)).collect();
     assert_eq!(GLASS_LAYOUT.attrs[..9], vectors[..]);
@@ -153,8 +149,7 @@ fn the_opaque_instance_is_32_bytes() {
 
 #[test]
 fn sequence_numbers_fit_the_existing_padding() {
-    // Each number sits where the padding began: right after the last field the vertex shader
-    // reads (the totals of `tests/shader_layout.rs`), and every stride is what it was.
+    // The number starts where the vertex shader's inputs end.
     for (kind, size, shader_end, at) in [
         (Kind::Quad, 96, 84, offset_of!(QuadInstance, sequence)),
         (Kind::Shadow, 64, 56, offset_of!(ShadowInstance, sequence)),
@@ -168,22 +163,18 @@ fn sequence_numbers_fit_the_existing_padding() {
     assert_eq!(size_of::<ShadowInstance>(), 64);
     assert_eq!(size_of::<LineInstance>(), 64);
     assert_eq!(size_of::<ColorGlyphInstance>(), 64);
-    // The colour glyph's number is at byte 52 too, but its darken factor follows it at 56, so
-    // the shader reads up to 60 and the number sits in the gap before the factor.
+    // The colour glyph's number sits in the gap before its darken factor.
     assert_eq!(offset_of!(ColorGlyphInstance, sequence), 52);
     assert_eq!(offset_of!(ColorGlyphInstance, color_factor), 56);
     assert_eq!(
         sequence_offset(Kind::ColorGlyph),
         Some(offset_of!(ColorGlyphInstance, sequence))
     );
-    // A glyph has no padding: its batch takes the number from the push constants.
     assert_eq!(sequence_offset(Kind::Glyph), None);
 }
 
 #[test]
 fn instances_carry_no_number_by_default() {
-    // The stage-off conversion writes no number: the whole struct is what it was, zeros in
-    // the padding.
     let r = Rect {
         x: 1.0,
         y: 2.0,
@@ -200,8 +191,6 @@ fn instances_carry_no_number_by_default() {
     assert!(pad_is_zero(bytemuck::bytes_of(&d.quads[0]), 84));
     assert!(pad_is_zero(bytemuck::bytes_of(&d.shadows[0]), 56));
     assert!(pad_is_zero(bytemuck::bytes_of(&d.lines[0]), 52));
-    // The colour glyph writes its darken factor, 1.0 when nothing is darkened, at bytes 56 to
-    // 60; the rest of its padding is zero.
     let colour = bytemuck::bytes_of(&d.color_glyphs[0]);
     assert!(colour[52..56].iter().all(|&b| b == 0), "the number's bytes");
     assert_eq!(colour[56..60], 1.0_f32.to_le_bytes());
@@ -211,8 +200,6 @@ fn instances_carry_no_number_by_default() {
     );
 }
 
-/// A scene clipped to `clip` with one quad, shadow, glyph, colour glyph and line, each at `r`
-/// (the line from (1, 2) to (7, 9)) and `white` where it has a colour.
 fn one_of_each(r: Rect, white: Rgba, clip: Rect) -> Scene {
     let mut s = Scene::default();
     s.push_clip(clip);

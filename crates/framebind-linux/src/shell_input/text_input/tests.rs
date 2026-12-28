@@ -1,6 +1,4 @@
-//! The input method's text input through the driver to an app with two fields: what its events
-//! do to the field, what the host sends of the field, a secret's secure entry, and the wipe of
-//! the text it takes.
+//! The text input through the driver to an app with two fields.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -30,7 +28,7 @@ const PRESSED: u32 = 1;
 const RELEASED: u32 = 0;
 const T: i64 = FRAME_NS * 300;
 
-/// A marker no other test text holds: what the wipe tests look for in freed blocks.
+/// The wipe tests look for this in freed blocks.
 const MARKER: &str = "imemarkertextLX";
 
 #[derive(Clone, Copy)]
@@ -47,13 +45,12 @@ struct Form {
     first: Field,
     second: Field,
     focus: Signal<Option<ElementId>>,
-    /// When the app moves its focus from the first field to the second, from the first's buffer.
-    /// Never, until a test sets it.
+    /// When the app moves the focus to the second field while it handles a change of the first.
+    /// Never by default.
     hop: Signal<Option<Hop>>,
 }
 
-/// A window with a plain field and a secret one, the text input entered and the plain field
-/// focused: its enable taken.
+/// A window with a plain and a secret field. The plain one is focused and its enable was sent.
 struct Window {
     fixture: Fixture,
     form: Form,
@@ -94,7 +91,7 @@ fn window() -> Window {
         let kept = Rc::clone(&kept);
         move |cx: &mut BuildCx| {
             let root = cx.element();
-            // The second field is a secret buffer under a plain config.
+            // A secret buffer under a plain config.
             let first = field(cx, EditBuffer::new(""));
             let second = field(cx, EditBuffer::new_secret());
             cx.set_children(root, &[first.id, second.id]);
@@ -118,7 +115,7 @@ fn window() -> Window {
         fixture: fixture_of(config),
         form: form.get().expect("the root was built"),
     };
-    // The enter's `disable` (no field yet) is replaced by the focus's `enable` before it is sent.
+    // The enter's `disable` is replaced by the focus's `enable` before it is sent.
     window.send(TextInputSignal::Enter);
     window.focus(Some(window.form.first));
     let enable = window.out().expect("the enable");
@@ -135,7 +132,7 @@ impl Window {
         self.fixture.driver.text_input_requests()
     }
 
-    /// The input method's `done` with the count of commits sent so far.
+    /// `serial` is the number of commits the input method has seen.
     fn done(&mut self, serial: u32) {
         self.send(TextInputSignal::Done { serial });
     }
@@ -170,7 +167,7 @@ impl Window {
         self.app(|| config.set(config.get_untracked().with_kind(kind)));
     }
 
-    /// The first field's text, whether some of it composes, and the focused field's selection
+    /// The first field's text, whether some of it is composing, and the focused field's selection
     /// in UTF-16 units.
     fn first(&mut self) -> (String, bool, (usize, usize)) {
         let buffer = self.form.first.buffer;
@@ -239,7 +236,7 @@ fn a_done_that_moves_the_focus_stops_at_its_field() {
     let mut window = window();
     let (hop, second) = (window.form.hop, window.form.second.buffer);
     window.app(|| hop.set(Some(|first| !first.text().is_empty())));
-    // One `done` with both, as a Hangul input method sends them: the commit moves the focus.
+    // Both in one `done`, as Hangul input methods send them. The commit moves the focus.
     window.commit("k");
     window.preedit("a", 1, 1);
     window.done(1);
@@ -259,7 +256,7 @@ fn a_done_that_moves_the_focus_stops_at_its_field() {
 #[test]
 fn a_preedit_becomes_compose() {
     let mut window = window();
-    // The cursor after "か", three bytes.
+    // The cursor is after "か", three bytes.
     window.preedit("かな", 3, 3);
     window.done(1);
     assert_eq!(window.first(), ("かな".into(), true, (1, 1)));
@@ -288,14 +285,14 @@ fn delete_surrounding_counts_in_utf8_bytes() {
     let mut window = window();
     window.commit("a\u{e9}\u{1F600}b");
     window.done(1);
-    // The caret before "b": units 1, 1, 2.
+    // The caret is before "b".
     window
         .fixture
         .driver
         .core
         .ime_edit(ImeEdit::SetSelection { start: 4, end: 4 });
     window.app(|| {});
-    // U+1F600 is 4 bytes and 2 units; "b" after the caret is 1.
+    // U+1F600 is 4 bytes and 2 units.
     window.send(TextInputSignal::Delete {
         before: 4,
         after: 1,
@@ -311,7 +308,7 @@ fn a_delete_inside_a_code_point_is_refused() {
     window.done(1);
     for (before, after) in [(3, 0), (2, 0), (0, 1), (7, 0)] {
         window.send(TextInputSignal::Delete { before, after });
-        // A commit in the same `done` is dropped with it.
+        // A commit in the same `done` is dropped too.
         window.commit("x");
         window.done(1);
         assert_eq!(window.first().0, "a\u{1F600}", "{before}, {after}");
@@ -332,7 +329,7 @@ fn a_secret_field_disables_text_input() {
     let out = window.out().expect("the disable");
     assert_eq!(out.enable, Some(false));
     assert!(out.content.is_none() && out.surrounding.is_none() && out.rectangle.is_none());
-    // An input method that sends anyway reaches nothing.
+    // An input method that sends anyway changes nothing.
     window.commit("x");
     window.preedit("y", -1, -1);
     window.done(2);
@@ -364,7 +361,7 @@ fn a_secret_sends_no_cursor_rectangle() {
     window.make_secret();
     let out = window.out().expect("the disable");
     assert!(out.rectangle.is_none(), "a secret's is not");
-    // What the app answers for a secret keeps no width when converted.
+    // The box of a secret has no width, also after the conversion.
     let app = window.fixture.driver.core.app();
     let rect = app.ime_rect(0, 3).expect("a secret's box");
     assert_eq!(
@@ -400,7 +397,7 @@ fn a_key_keeps_the_preedit_before_it_acts() {
     window.preedit("かな", -1, -1);
     window.done(1);
     window.out();
-    // A dead key's accent shows as composing text: it does not take the preedit's place.
+    // The accent is composing text too, but does not replace the preedit.
     window.key(CODE_ACUTE);
     assert_eq!(window.first(), ("かな\u{b4}".into(), true, (3, 3)));
     let out = window.out().expect("the input method starts again");
@@ -435,7 +432,7 @@ fn an_app_ended_preedit_restarts_the_input_method() {
     window.app(|| {});
     let out = window.out().expect("the input method starts again");
     assert_eq!(out.enable, Some(true));
-    // The next `done` removes nothing: the preedit is the field's text now.
+    // The preedit is typed text now, so the next `done` removes nothing.
     window.commit("x");
     window.done(2);
     assert_eq!(window.first().0, "かなx");
@@ -514,7 +511,7 @@ fn a_replaced_or_refused_text_is_wiped() {
     let ((), frees) = watch(MARKER, || {
         window.commit(MARKER);
         window.preedit(MARKER, -1, -1);
-        // Both replaced before their `done`.
+        // Both are replaced before their `done`.
         window.commit("x");
         window.preedit("y", -1, -1);
     });
@@ -566,7 +563,7 @@ fn a_restart_keeps_the_preedit_as_typed() {
     window.preedit("かな", -1, -1);
     window.done(1);
     window.out();
-    // A config change restarts input on the same field: a new connection.
+    // A new config restarts the input on the same field.
     let config = window.form.first.config;
     window.app(|| config.set(config.get_untracked().with_suggestions(false)));
     let out = window.out().expect("the enable");
@@ -586,7 +583,7 @@ fn the_caret_is_measured_after_its_frame() {
         .expect("a caret");
     window.commit("hello");
     window.done(1);
-    // Measured on the last paint, which has not laid out the commit.
+    // Measured on the last frame, which does not have the commit yet.
     window.out();
     window.settle(NextWake::Vsync);
     let laid_out = window
@@ -678,7 +675,7 @@ fn nothing_of_a_secret_is_read() {
     window.commit("abc");
     window.done(1);
     window.out();
-    // The old field's selection report is taken after the focus went to the secret.
+    // The old field's selection is reported after the focus went to the secret.
     let (buffer, focus, second) = (
         window.form.first.buffer,
         window.form.focus,
@@ -709,7 +706,7 @@ fn the_caret_stays_put_at_fractional_scales() {
         .app()
         .ime_rect(3, 3)
         .expect("its box");
-    // The shell's own scale step: the default size in dp, at the compositor's 120ths.
+    // The real scale step, for the default size at a fractional scale.
     let mut window_scale = crate::wayland::scale::WindowScale::new(true);
     let outputs = crate::wayland::outputs::Outputs::default();
     for (step, scale_120ths) in [150_u32, 180].into_iter().enumerate() {
@@ -778,7 +775,7 @@ fn a_text_kept_out_by_a_panic_is_wiped() {
     assert_eq!(frees, 0);
 }
 
-/// As below, with a key that kept the preedit before the focus moved, as Tab does.
+/// Like the test below, but a key such as Tab kept the preedit before the focus moved.
 #[test]
 fn a_late_done_does_not_repeat_what_a_key_kept() {
     let mut window = window();
@@ -805,7 +802,7 @@ fn a_late_done_does_not_repeat_what_the_field_before_kept() {
     window.focus(Some(first));
     assert_eq!(window.out().expect("the enable").enable, Some(true));
     assert_eq!(window.first().0, "ka", "kept as typed");
-    // From before the compositor heard of the move: the end of that preedit, then a typed text.
+    // The compositor has not heard of the move yet: the end of that preedit, then typed text.
     window.commit("ka");
     window.done(1);
     assert_eq!(window.first().0, "ka", "not twice");

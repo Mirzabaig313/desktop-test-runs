@@ -1,10 +1,7 @@
 // Portions derived from accesskit_ios 0.3.0. Copyright 2026 The AccessKit Authors. Used under the MIT licence; see THIRD-PARTY.md.
 
-//! Posting one update's notifications: `layoutChanged` with the element the app's focus is on,
-//! then each announcement as an attributed string.
-//!
-//! The caller posts after its guard of the host is gone, and no borrow of the shared state is
-//! held here while a notification is posted: UIKit may ask an element at once.
+//! Posts one update's notifications. The caller's guard of the host is gone and no borrow of the
+//! shared state is held, since UIKit may ask an element at once.
 
 use std::rc::Rc;
 
@@ -23,8 +20,7 @@ use super::symbols;
 use crate::accessibility::mapping::Priority;
 use crate::accessibility::{Layout, Posting, Target};
 
-/// Posts `posting`: its layout change, then its announcements in order. Off the main thread it
-/// posts nothing.
+/// Posts the layout change, then the announcements in order. Does nothing off the main thread.
 pub(crate) fn post(shared: &Rc<UikitShared>, posting: &Posting) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -42,21 +38,21 @@ pub(crate) fn post(shared: &Rc<UikitShared>, posting: &Posting) {
     }
 }
 
-/// `layoutChanged`, with the object VoiceOver moves to, or none.
+/// `focus` is what VoiceOver moves to.
 fn layout_changed(focus: Option<Retained<AnyObject>>) {
-    // SAFETY: the layout notification takes an element, a view or nil as its argument
-    // (`UIAccessibility.h`); the constant is a UIKit global iOS 16 defines (iOS 3.2).
+    // SAFETY: the notification takes an element, a view or nil (`UIAccessibility.h`). iOS 16 has
+    // the constant.
     unsafe {
         UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, focus.as_deref());
     }
 }
 
-/// Speaks `text`. A polite announcement is queued behind what VoiceOver says; an assertive one
-/// is not queued and, from iOS 17, has the high priority.
+/// VoiceOver finishes what it says before a polite announcement. An assertive one is not queued and
+/// has the high priority from iOS 17.
 fn announce(text: &str, priority: Priority) {
     let text = NSString::from_str(text);
     let queued = NSNumber::new_bool(priority == Priority::Low);
-    // SAFETY: a UIKit `NSAttributedStringKey` global iOS 16 defines (iOS 11).
+    // SAFETY: a constant string of UIKit's that iOS 16 has.
     #[expect(
         deprecated,
         reason = "the priority key that replaces it is iOS 17's; iOS 16 has only this one"
@@ -73,13 +69,12 @@ fn announce(text: &str, priority: Priority) {
         ),
         None => NSDictionary::<NSString, AnyObject>::from_slices(&[queue_key], &[queued.as_ref()]),
     };
-    // SAFETY: each key is one of UIKit's speech attribute keys with the value type UIKit
-    // documents for it: an `NSNumber` holding a `BOOL` for queueing, a `UIAccessibilityPriority`
-    // string for the priority.
+    // SAFETY: each key has the value type UIKit documents: an `NSNumber` with a `BOOL` for the
+    // queue, a `UIAccessibilityPriority` string for the priority.
     let announcement = unsafe { NSAttributedString::new_with_attributes(&text, &attributes) };
     let argument: &AnyObject = announcement.as_ref();
-    // SAFETY: the announcement notification takes an `NSString` or an `NSAttributedString`
-    // (`UIAccessibility.h`); the constant is a UIKit global iOS 16 defines (iOS 4).
+    // SAFETY: the notification takes an `NSString` or an `NSAttributedString`
+    // (`UIAccessibility.h`). iOS 16 has the constant.
     unsafe {
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, Some(argument));
     }

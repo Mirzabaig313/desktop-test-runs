@@ -1,6 +1,5 @@
-//! The store's calls as keyboard edits. Each sequence also runs against a plain
-//! `EditBuffer`, the buffer a field keeps its text in, so the edits are checked by what they
-//! do to a text and not by their shape alone.
+//! The edits are applied to an `EditBuffer`, as a field has one, so the tests check what they do to
+//! a text.
 
 use framebind_core::{EditBuffer, ImeEdit};
 
@@ -10,7 +9,6 @@ use super::super::{FieldState, StoreError, TextChange, TextRange};
 
 const WRITE: Option<Lock> = Some(Lock::ReadWrite);
 
-/// A field whose text is `len` units long and takes edits.
 fn writable(len: usize) -> FieldState {
     FieldState {
         len,
@@ -29,7 +27,7 @@ struct Field {
 }
 
 impl Field {
-    /// A field that holds `text`, the caret at its end.
+    /// The caret is at the end.
     fn new(text: &str) -> Field {
         Field {
             buffer: EditBuffer::new(text),
@@ -44,7 +42,7 @@ impl Field {
         }
     }
 
-    /// The edits, in order, as `App::ime_edit` applies them to the focused field.
+    /// Applies the edits as `App::ime_edit` does.
     fn apply(&mut self, edits: Edits) {
         for edit in edits.into_iter().flatten() {
             match edit {
@@ -61,13 +59,12 @@ impl Field {
         }
     }
 
-    /// The edits of a call about the composition alone.
     fn compose(&mut self, edits: Edits) {
         self.apply(edits);
         self.map.follow(self.buffer.composing_utf16());
     }
 
-    /// The three steps of a call that changes the text.
+    /// All the steps of a call that changes the text.
     fn write(&mut self, edit: TextEdit) -> TextChange {
         self.apply(edit.edits);
         let finished = self.map.finish(edit.open, self.len());
@@ -112,7 +109,6 @@ impl Field {
     }
 }
 
-/// Whether an edit of `edits` matches `pick`.
 fn has(edits: &Edits, pick: fn(&ImeEdit) -> bool) -> bool {
     edits.iter().flatten().any(pick)
 }
@@ -159,7 +155,7 @@ fn a_romaji_composition_composes_and_commits() {
 
 #[test]
 fn a_composition_starts_away_from_the_caret() {
-    // The caret is at the end; the empty composing range is at the start.
+    // The caret is at the end, and the empty composing range at the start.
     let mut field = Field::new("xyz");
     field.start(0, 0);
     field.set_text(0, 0, "a");
@@ -267,8 +263,8 @@ fn deleting_the_composition_keeps_its_place() {
 
 #[test]
 fn the_map_follows_the_fields_own_range() {
-    // The field cut the text to its limit: the composing range is shorter than was asked, so
-    // an edit right after it is outside the composition.
+    // The field cut the text, so the composing range is shorter than asked. An edit right after it
+    // is outside the composition.
     let mut field = Field::with_max_len("12", 4);
     field.start(1, 1);
     field.set_text(1, 1, "abcdef");
@@ -279,8 +275,7 @@ fn the_map_follows_the_fields_own_range() {
 
 #[test]
 fn a_cut_commit_leaves_the_mark_in_place() {
-    // The field is full, or has room for a part: the composing text is marked where it is, and
-    // the text service hears what went in.
+    // The field is full, or has room for a part.
     for (max_len, text, composing, inserted) in [(4, "1ab2", (1, 3), 0), (5, "91ab2", (2, 4), 1)] {
         let mut field = Field::with_max_len("12", max_len);
         field.start(1, 1);
@@ -346,7 +341,7 @@ fn a_read_only_field_refuses_edits() {
     }
     assert!(map.start(selection, true).is_none(), "and a composition");
     assert!(map.start(selection, false).is_some(), "none was begun");
-    // It answers where a text would go.
+    // A query is allowed here.
     assert!(
         map.insert_at_selection(WRITE, field, 2, selection, &[])
             .is_ok()
@@ -386,7 +381,7 @@ fn unknown_insert_flags_are_refused() {
         let refused = map.insert_at_selection(WRITE, writable(3), flags, selection, &units("x"));
         assert!(refused.err() == Some(StoreError::BadArgument));
     }
-    // TS_IAS_NOQUERY inserts.
+    // `TS_IAS_NOQUERY` inserts.
     assert!(
         map.insert_at_selection(WRITE, writable(3), 1, selection, &units("x"))
             .is_ok()
@@ -420,7 +415,7 @@ fn a_bad_settext_changes_nothing() {
     refuse((1, 2), &[0xD800], StoreError::BadArgument);
     let long = vec![0x61; framebind_host::utf16::MAX_TEXT_UNITS + 1];
     refuse((1, 2), &long, StoreError::BadArgument);
-    // The composing range stands.
+    // The composing range is unchanged.
     let edit = map.set_text(WRITE, writable(3), (1, 2), &units("y"));
     let edits = edit.expect("a good call").edits;
     assert!(has(&edits, |e| matches!(e, ImeEdit::Compose { .. })));
@@ -429,11 +424,11 @@ fn a_bad_settext_changes_nothing() {
 #[test]
 fn a_selection_keeps_its_moving_end() {
     let select = |active_end| set_selection(WRITE, 1, (1, 4), active_end, 5);
-    // TS_AE_NONE and TS_AE_END: the caret is at the end.
+    // `TS_AE_NONE` and `TS_AE_END`: the caret is at the end.
     for active_end in [0, 2] {
         assert!(select(active_end) == Ok(ImeEdit::SetSelection { start: 1, end: 4 }));
     }
-    // TS_AE_START.
+    // `TS_AE_START`.
     assert!(select(1) == Ok(ImeEdit::SetSelection { start: 4, end: 1 }));
 }
 

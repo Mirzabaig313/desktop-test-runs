@@ -1,8 +1,8 @@
 // Portions derived from accesskit_ios 0.3.0. Copyright 2026 The AccessKit Authors. Used under the MIT licence; see THIRD-PARTY.md.
 // Derived from the Flutter engine. Copyright 2013 The Flutter Authors. All rights reserved. BSD-style licence; see THIRD-PARTY.md.
 
-//! What UIKit calls an element's traits and its container type, read from a node. The bits are
-//! this crate's own; the element classes turn each into UIKit's constant.
+//! An element's traits and container type for UIKit. The element classes turn the bits into UIKit's
+//! constants.
 
 use std::fmt;
 use std::ops::{BitOr, BitOrAssign};
@@ -13,7 +13,6 @@ use accesskit_consumer::{NodeRef, common_filter};
 use super::filter::is_modal_group;
 use super::toggle_state;
 
-/// A set of accessibility traits, as bits of this crate's own.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct TraitSet(u16);
 
@@ -28,17 +27,15 @@ impl TraitSet {
     pub(crate) const SEARCH_FIELD: TraitSet = TraitSet(1 << 6);
     pub(crate) const NOT_ENABLED: TraitSet = TraitSet(1 << 7);
     pub(crate) const SELECTED: TraitSet = TraitSet(1 << 8);
-    /// The toggle trait, which UIKit has from iOS 17.
+    /// UIKit has it from iOS 17.
     pub(crate) const TOGGLE: TraitSet = TraitSet(1 << 9);
     pub(crate) const UPDATES_FREQUENTLY: TraitSet = TraitSet(1 << 10);
     pub(crate) const ALLOWS_DIRECT_INTERACTION: TraitSet = TraitSet(1 << 11);
 
-    /// The bits, for the element class to map one by one.
     pub(crate) const fn bits(self) -> u16 {
         self.0
     }
 
-    /// Whether every trait of `other` is in this set.
     pub(crate) const fn contains(self, other: TraitSet) -> bool {
         self.0 & other.0 == other.0
     }
@@ -64,15 +61,12 @@ impl fmt::Debug for TraitSet {
     }
 }
 
-/// Whether `node` is the chosen radio of its group, which UIKit marks as selected.
 fn is_chosen_radio(node: &NodeRef) -> bool {
     node.role() == Role::RadioButton && node.toggled() == Some(Toggled::True)
 }
 
-/// The traits of `node`: its role's, then its state's. A list item that answers a click (a row
-/// that opens a page or picks an item) is a button as well: `accessibilityActivate` clicks it,
-/// and VoiceOver says "button" for what activates. `accesskit_ios` 0.3.0 gives a list item no
-/// trait whatever it answers; this is the one place the two differ.
+/// The traits of `node`'s role and state. A list item that answers a click is a button as well, so
+/// that VoiceOver says it can be activated. `accesskit_ios` 0.3.0 gives a list item no trait.
 pub(crate) fn traits(node: &NodeRef) -> TraitSet {
     let mut set = match node.role() {
         Role::Button
@@ -113,7 +107,6 @@ pub(crate) fn traits(node: &NodeRef) -> TraitSet {
     set
 }
 
-/// UIKit's container types, for the elements that group others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ContainerKind {
     None,
@@ -123,8 +116,7 @@ pub(crate) enum ContainerKind {
     SemanticGroup,
 }
 
-/// The container type of `node`. A modal group is a semantic group, so UIKit reads its label
-/// as the group's name.
+/// A modal group is a semantic group, so that UIKit reads its label as the group's name.
 pub(crate) fn container_kind(node: &NodeRef) -> ContainerKind {
     if is_modal_group(node) {
         return ContainerKind::SemanticGroup;

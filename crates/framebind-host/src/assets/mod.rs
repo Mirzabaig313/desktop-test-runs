@@ -1,25 +1,15 @@
-//! An app's own pictures: the folder that holds them on Linux and Windows (`places`), and the
-//! reader of one below its folder ([`FolderAssets`]), which Apple's host uses too.
+//! Reads an app's own pictures from its assets folder.
 //!
-//! A path below the folder is hostile input. It is refused unless it lies below the folder as
-//! written and again with its links resolved, so neither `..` nor a link leads out; the file is
-//! then read by [`HostFiles`]: a regular file only, its size checked against the cap before a byte
-//! is read, the bytes into one wiping buffer. The paths built here are wiped when dropped.
+//! A path is refused unless it lies below the folder both as written and with its links resolved,
+//! so neither `..` nor a link leads out. [`HostFiles`] then reads the file. Paths built here are
+//! wiped on drop.
 //!
-//! Windows adds three rules, so that an asset that loads there loads on every system:
-//! - a `\` in the path is refused;
-//! - a name that Windows would read as another one (a dot or a space at its end, a device's name,
-//!   a character no file name holds) is not found;
-//! - a name in another case than the file's is not found.
+//! Windows is stricter, so that an asset that loads there loads everywhere. It refuses `\`, names
+//! that Windows would read as another file, and names in another case. It also refuses every link
+//! on the way, since following one to a network share would make Windows sign in to that machine.
 //!
-//! There a link or a junction on the way is refused too, wherever it leads, before anything
-//! follows it: one that points to a share would make Windows sign in to that machine. A program's
-//! assets folder that is a link itself counts as none.
-//!
-//! A path is checked and then opened, so someone who can write the folder could swap a file
-//! between the two; they can put another picture in its place too, and nearly always the program
-//! beside it. On Windows a part swapped for a link to a share in that gap is followed, and Windows
-//! signs in to that machine. An asset meets the limits of a picture from the network.
+//! A path is checked and then opened. Someone who can write the folder can swap a file in between,
+//! but could replace the picture anyway.
 
 use std::path::Path;
 
@@ -40,28 +30,25 @@ use self::unix as system;
 #[cfg(windows)]
 use self::windows as system;
 
-/// Reads assets below one folder. With no folder every read is [`ImageError::NotFound`].
+/// Reads assets below one folder. Without a folder every read is [`ImageError::NotFound`].
 #[derive(Default)]
 pub struct FolderAssets {
-    /// The folder, absolute, with its links resolved; `None` when there is none.
+    /// Absolute, with links resolved.
     root: Option<String>,
     files: HostFiles,
 }
 
 impl FolderAssets {
-    /// The reader of the running program's assets, for the app whose id is `app_id`: the folder
-    /// `assets` beside the program; on Linux, for a program in a folder named `bin`, the folder
-    /// `../share/<app_id>/assets` from there. That one folder is looked for once, here, from the
-    /// program's own path with its links resolved: no variable and no working folder moves it.
-    /// On Windows a folder that is a link or a junction itself is not followed, and is none.
+    /// Reads the assets of the running program: `assets` beside it or, on Linux for a program in a
+    /// folder named `bin`, `../share/<app_id>/assets`. The folder is found once, from the program's
+    /// resolved path, so no environment variable can move it. On Windows a folder that is a link is
+    /// ignored.
     pub fn of_program(app_id: &str) -> FolderAssets {
         places::program_assets(app_id)
             .map(|folder| FolderAssets::in_program_folder(&folder))
             .unwrap_or_default()
     }
 
-    /// The reader of `folder`, the assets folder of a program, unless the system's half may not
-    /// follow it.
     fn in_program_folder(folder: &Path) -> FolderAssets {
         if system::may_follow(folder) {
             FolderAssets::in_folder(folder)
@@ -70,10 +57,9 @@ impl FolderAssets {
         }
     }
 
-    /// The reader of `folder`, resolved now; one with no folder when `folder` does not exist, is
-    /// not UTF-8 or is the root of a file system. A `folder` that is a file is kept, and every
-    /// read below it is not found: nothing asks what it is, since an iPhone app that calls `stat`
-    /// must state a required reason for it (`PrivacyInfo.xcprivacy`).
+    /// Reads assets below `folder`. If it does not exist, is not UTF-8 or is a file system's root,
+    /// every read is [`ImageError::NotFound`]. Whether it is a file is not checked here, since
+    /// `stat` is a required-reason API on an iPhone.
     pub fn in_folder(folder: &Path) -> FolderAssets {
         let root = std::fs::canonicalize(folder)
             .ok()
@@ -85,8 +71,8 @@ impl FolderAssets {
         }
     }
 
-    /// Whether there is something to read from at the folder's place. It is `true` for a file
-    /// there too, as nothing asks what it is; then every read is not found.
+    /// Whether something exists at the folder's place. Also `true` for a file, below which no read
+    /// succeeds.
     pub fn has_folder(&self) -> bool {
         self.root.is_some()
     }
@@ -104,15 +90,13 @@ impl AssetReader for FolderAssets {
     }
 }
 
-/// The asset at `path` below `root` (resolved, absolute), at most `max_bytes` of it.
+/// Reads the asset at `path` below `root`, which is absolute and resolved.
 ///
 /// # Errors
 ///
-/// [`ImageError::Malformed`] for a path that is empty, absolute, or holds an empty, `.` or `..`
-/// part, or that does not lie below `root` as written; [`ImageError::NotFound`] when no file is
-/// there, or when `root` or a folder of the path is a file; [`ImageError::Io`] when its links lead
-/// out of `root`, or as [`HostFiles`] answers;
-/// [`ImageError::TooLarge`] past `max_bytes`; [`ImageError::Cancelled`].
+/// [`ImageError::Malformed`] for a path that is absolute or has an empty, `.` or `..` part,
+/// [`ImageError::NotFound`] when there is no such file, [`ImageError::Io`] when a link leads out of
+/// `root`, and the errors of [`HostFiles`].
 fn read_in(
     files: &HostFiles,
     root: &str,
@@ -131,9 +115,8 @@ fn read_in(
     system::read_resolved(files, &resolved, max_bytes, cancel)
 }
 
-/// `root` and `path` in one text, with `separator` between them and in place of each `/` of `path`
-/// (a `/` separates nothing in Windows' `\\?\` form). It is made at its whole length at once, so no
-/// regrowth leaves an unwiped copy of the path.
+/// Joins `root` and `path`, with `separator` for each `/`: Windows' `\\?\` form does not take `/`.
+/// Allocated at full length, so that growing leaves no unwiped copy.
 fn joined(root: &str, separator: char, path: &str) -> Zeroizing<String> {
     debug_assert!(separator.is_ascii(), "a separator is one byte, as `/` is");
     let len = root.len() + 1 + path.len();
@@ -144,11 +127,10 @@ fn joined(root: &str, separator: char, path: &str) -> Zeroizing<String> {
     joined
 }
 
-/// `path` with its links resolved. A `root` or a folder of the path that is a file holds no
-/// asset: not found.
+/// `path` with its links resolved.
 fn resolved(path: &str) -> Result<Zeroizing<String>, ImageError> {
     let real = std::fs::canonicalize(path).map_err(|error| missing_or_io(&error))?;
-    // Wiped also when it is not UTF-8.
+    // Wiped even if it is not UTF-8.
     match real.into_os_string().into_string() {
         Ok(real) => Ok(Zeroizing::new(real)),
         Err(real) => {
@@ -158,7 +140,6 @@ fn resolved(path: &str) -> Result<Zeroizing<String>, ImageError> {
     }
 }
 
-/// What a failed look at a path answers.
 fn missing_or_io(error: &std::io::Error) -> ImageError {
     match error.kind() {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => ImageError::NotFound,

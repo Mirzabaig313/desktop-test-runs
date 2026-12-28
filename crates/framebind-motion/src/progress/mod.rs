@@ -1,26 +1,23 @@
-//! The values the helpers move, and the motion they move by: Compose's spring unless the app
-//! asks for another one, ended where Compose ends it.
+//! The animations behind the helpers, with Compose's springs and end thresholds.
 
 use framebind_core::{Animated, Easing, Memo, Signal, SpringConfig, Tween, effect, spring, tween};
 
 use crate::DEFAULT_MOTION_MS;
 
-/// Compose's spring for a fade and for a size (`spring(stiffness = Spring.StiffnessMediumLow)`,
-/// no bounce).
+/// Compose's `spring(stiffness = Spring.StiffnessMediumLow)`.
 const DEFAULT_SPRING: SpringConfig = SpringConfig::new(400.0, 1.0);
 
-/// Where Compose ends a spring on a fade: within 0.01 of its target
-/// (`Spring.DefaultDisplacementThreshold`).
+/// Compose ends a fade this close to its target (`Spring.DefaultDisplacementThreshold`).
 const FADE_END_DISTANCE: f32 = 0.01;
 
-/// How an [`Animated`] value of [`follow`] moves.
+/// How the value of [`follow`] moves.
 #[derive(Clone, Copy)]
 pub(crate) enum Motion {
     Tween(Tween),
     Spring(SpringConfig),
 }
 
-/// The motion an app's options ask for: a tween once a length or a curve is set, otherwise the
+/// The motion set by an app's options: a tween once a duration or an easing is set, otherwise the
 /// spring.
 #[derive(Clone, Copy)]
 pub(crate) struct Timing {
@@ -58,17 +55,16 @@ impl Timing {
     }
 }
 
-/// An animation that runs to 1 while `on` is true and to 0 while it is false. It starts at its
-/// end.
+/// Animates to 1 while `on` is true and to 0 while it is false. Starts at its end.
 pub(crate) fn progress(on: Memo<bool>, motion: Motion, reduce_motion: Signal<bool>) -> Animated {
     let goal = move || if on.get() { 1.0 } else { 0.0 };
     follow(goal, motion, || FADE_END_DISTANCE, reduce_motion)
 }
 
-/// An animation that runs to `goal` from where it is, and is there at once while `reduce_motion`
-/// is true. A spring ends within `end_distance` of its goal, as Compose's does. Core's spring
-/// also waits for a speed under 0.01 per second, which is about 150 ms later and not visible,
-/// and a child that is leaving would keep taking taps and the focus for those frames.
+/// Animates to `goal`, or jumps there while `reduce_motion` is true.
+///
+/// A spring ends within `end_distance` of its goal, as in Compose. Core's spring also waits until
+/// it is slow, about 150 ms more, during which a leaving child would still take taps and focus.
 pub(crate) fn follow(
     goal: impl Fn() -> f32 + Copy + 'static,
     motion: Motion,
@@ -79,11 +75,10 @@ pub(crate) fn follow(
         Motion::Tween(motion) => tween(goal, motion),
         Motion::Spring(motion) => spring(goal, motion),
     };
-    // Made after the animation, so in a flush it runs after it took its new target: effects of
-    // one round run in the order they were made.
+    // Effects run in the order they were made. This one must see the animation's new target.
     effect(move || {
         let goal = goal();
-        // A change undone before a frame leaves an animation that runs from its end to its end.
+        // A change undone before a frame leaves an animation with no distance to cover.
         if reduce_motion.get() || at.get_untracked() == goal {
             at.snap_to_target();
         }
@@ -99,13 +94,13 @@ pub(crate) fn follow(
     at
 }
 
-/// Whether a spring this far from its target and this fast gets no farther than `end` from it any
-/// more. A spring that was turned round can pass its target at speed, and that is not its end.
+/// Whether a spring at this distance and speed stays within `end` of its target from now on. One
+/// that passes its target at speed does not.
 fn stays_within(config: SpringConfig, distance: f32, velocity: f32, end: f32) -> bool {
-    // As a distance: how far the speed alone would carry the spring without its damping.
+    // How far the speed alone would carry the spring without damping.
     let carried = velocity / config.angular_frequency();
-    // Without a bounce, a spring no faster than this towards its target slows down up to it and
-    // does not cross it. In every other case its energy, which only falls, is the bound.
+    // A spring without a bounce that is no faster than this approaches its target and does not
+    // cross it. Any other is bounded by its energy, which only falls.
     let closes_in = config.damping_ratio >= 1.0
         && distance * velocity <= 0.0
         && carried.abs() <= distance.abs();

@@ -1,6 +1,4 @@
-//! The soft keyboard's inset the host sets: where it starts, that a change reaches a binding once
-//! without a rebuild, that an equal value writes nothing and asks for no frame, that a bad value
-//! counts as no keyboard, and that it is its own value beside the safe area.
+//! The soft keyboard's inset, which the host sets apart from the safe area.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -102,7 +100,6 @@ fn bad_keyboard_insets_count_as_none() {
         app.set_keyboard_inset(bad);
         assert_eq!(inset(&mut app, env), 0.0, "{bad} counts as no keyboard");
     }
-    // A finite value that is not negative is kept as it is.
     app.set_keyboard_inset(0.25);
     assert_eq!(inset(&mut app, env), 0.25);
 }

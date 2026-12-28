@@ -1,17 +1,10 @@
-//! The picture slots of the Direct3D 11 backend: one `R8G8B8A8_UNORM` texture for each slot (colour
-//! form U: the shader decodes the premultiplied sRGB bytes), made from the picture steps the picture
-//! plan keeps. The twin of `metal/pictures.rs`; what both know of a slot is [`PictureRecord`].
+//! The picture slots: one `R8G8B8A8_UNORM` texture for each. The twin of `metal/pictures.rs`.
 //!
-//! - **A create** makes the texture with the picture's pixels as its initial data, so nothing the
-//!   memory held before is ever drawn; Direct3D copies them before the call returns, and the step's
-//!   pixels are wiped when it drops. A texture Direct3D does not make counts one
-//!   `PictureCreateFailed` and marks its slot failed; the frame goes on.
-//! - **A release** queues a clear of the texture to zero and lets it go: Direct3D frees it only after
-//!   the clear.
-//! - **The purge** clears and lets go, with no frame, the textures whose release is still queued.
-//! - **The drop** clears and lets go every texture.
+//! A texture is made with the picture's pixels as its initial data, so what the memory held before
+//! is never drawn. When Direct3D makes no texture, the slot is marked failed with a warning and the
+//! frame goes on. A released texture is cleared before it is freed.
 //!
-//! A picture is what the user may keep secret: nothing here prints a texel, a size or a slot.
+//! A picture can be secret: nothing here prints a texel, a size or a slot.
 
 use windows::Win32::Graphics::Direct3D11::{D3D11_SUBRESOURCE_DATA, ID3D11ShaderResourceView};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM};
@@ -23,21 +16,18 @@ use crate::backend::{MAX_PICTURE_TEXTURES, PictureUpload, SlotSet, TextureSlot, 
 use crate::picture_plan::{PictureRecord, WARN_PICTURE_CREATE_FAILED, drop_releases};
 use crate::warnings::WarningLog;
 
-/// The format of a slot's texture: premultiplied bytes, sRGB-encoded, that a load does not decode.
+/// The bytes are sRGB-encoded. The shader decodes them, not the load.
 const PICTURE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 
-/// The bytes of one texel of [`PICTURE_FORMAT`].
 const PICTURE_TEXEL_BYTES: u32 = 4;
 
-/// The picture slots of one renderer.
 pub(crate) struct Pictures {
     record: PictureRecord,
-    /// One entry for each slot, made once.
+    /// One entry for each slot.
     textures: Vec<Option<Sampled>>,
 }
 
 impl Pictures {
-    /// The slots with no texture. It asks Direct3D for nothing.
     pub(crate) fn new() -> Pictures {
         Pictures {
             record: PictureRecord::default(),
@@ -45,7 +35,6 @@ impl Pictures {
         }
     }
 
-    /// What the slots hold and which failed.
     pub(crate) fn record(&mut self) -> &mut PictureRecord {
         &mut self.record
     }
@@ -55,14 +44,13 @@ impl Pictures {
         self.record.held()
     }
 
-    /// The view of `slot`'s texture and its width and height, while it has one.
+    /// The view of `slot`'s texture and its width and height.
     pub(crate) fn view(&self, slot: TextureSlot) -> Option<(&ID3D11ShaderResourceView, [u32; 2])> {
         let texture = self.textures.get(slot.index() as usize)?.as_ref()?;
         Some((&texture.view, texture.size))
     }
 
-    /// Carries out the picture steps of `steps`, the frame's queue, in order, before any draw that
-    /// reads a picture.
+    /// Carries out the picture steps in order.
     pub(crate) fn apply(&mut self, gpu: &Gpu, steps: &[TextureUpload], warnings: &mut WarningLog) {
         for step in steps {
             match step {
@@ -74,8 +62,8 @@ impl Pictures {
                     pixels,
                     ..
                 }) => {
-                    // The plan keeps no create into a slot with a picture; a texture left here is
-                    // released first all the same, so none goes uncleared.
+                    // The plan refuses a create into a filled slot. Should one get here, its
+                    // texture is still cleared.
                     self.release(gpu, *slot);
                     match picture_texture(gpu, [*width, *height], pixels) {
                         Some(texture) => {
@@ -93,7 +81,6 @@ impl Pictures {
         }
     }
 
-    /// Clears and lets go of `slot`'s texture, when it has one.
     fn release(&mut self, gpu: &Gpu, slot: TextureSlot) {
         let held = self.textures.get_mut(slot.index() as usize);
         if let Some(texture) = held.and_then(Option::take) {
@@ -102,8 +89,8 @@ impl Pictures {
         }
     }
 
-    /// The purge's step: clears and lets go of the textures whose release `pending` still holds, as no
-    /// frame drew it, and takes those releases out of `pending`.
+    /// Clears and frees the textures whose release no frame drew, and takes those releases out of
+    /// `pending`.
     pub(crate) fn release_queued(&mut self, gpu: &Gpu, pending: &mut Vec<TextureUpload>) {
         let queued = self.record.queued_releases(pending);
         for slot in queued.iter() {
@@ -112,7 +99,6 @@ impl Pictures {
         drop_releases(pending, queued);
     }
 
-    /// Clears and lets go of every texture: the drop's step.
     pub(crate) fn clear_and_release(&mut self, gpu: &Gpu) {
         for texture in self.textures.iter_mut().filter_map(Option::take) {
             texture.clear_and_release(gpu);
@@ -120,8 +106,7 @@ impl Pictures {
     }
 }
 
-/// A texture of `size` holding `pixels` (tightly packed rows of 4-byte texels, which the plan
-/// checked), or `None` when Direct3D makes none.
+/// `pixels` are tightly packed rows. `None` when Direct3D makes no texture.
 fn picture_texture(gpu: &Gpu, size: [u32; 2], pixels: &[u8]) -> Option<Sampled> {
     #[cfg(test)]
     if super::tests::refuses_picture_creates() {
@@ -134,9 +119,8 @@ fn picture_texture(gpu: &Gpu, size: [u32; 2], pixels: &[u8]) -> Option<Sampled> 
         SysMemSlicePitch: 0,
     };
     let mut texture = None;
-    // SAFETY: `pixels` holds `height` rows of `width * 4` bytes (the picture plan refuses a create of
-    // another length), which Direct3D copies before the call returns; the description, the data and
-    // the out pointer outlive the call.
+    // SAFETY: the picture plan has checked that `pixels` holds `height` rows of `width * 4` bytes.
+    // Direct3D copies them before the call returns, and the pointers outlive it.
     unsafe {
         gpu.device
             .CreateTexture2D(&desc, Some(&data), Some(&mut texture))

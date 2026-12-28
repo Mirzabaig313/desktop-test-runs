@@ -1,17 +1,11 @@
-//! A pointer that is not pressed (a mouse or a trackpad over the window): its position reaches the
-//! app's hover handlers and the cursor it asks for, on the same time rule as a touch.
-
 use super::*;
 use framebind_core::{Cursor, Dimension, LayoutStyle, Offsets, Position, Visual};
 
-/// The box the tests hover over: 100 dp square at the window's top left.
 const BOX_DP: f32 = 100.0;
 
-/// A position inside the box, and one outside it, in px at `DENSITY`.
 const INSIDE_PX: f32 = 50.0 * DENSITY;
 const OUTSIDE_PX: f32 = 200.0 * DENSITY;
 
-/// What the box's hover handler saw, in order.
 type Seen = Rc<RefCell<Vec<bool>>>;
 
 fn placed_box() -> LayoutStyle {
@@ -28,8 +22,7 @@ fn placed_box() -> LayoutStyle {
     }
 }
 
-/// A host drawn once whose root holds one box: it records its hover, asks for `cursor` and
-/// writes `lit` while hovered, so a change of the hover repaints.
+/// The box records its hover, asks for `cursor`, and repaints when the hover changes.
 fn hover_host(cursor: Cursor) -> (TestHost, Probe, Seen) {
     let seen = Seen::default();
     let recorded = Rc::clone(&seen);
@@ -61,7 +54,6 @@ fn hover_host(cursor: Cursor) -> (TestHost, Probe, Seen) {
     (host, probe, seen)
 }
 
-/// A time the app trusts: after the first frame.
 const T: i64 = 2 * FRAME_NS;
 
 #[test]
@@ -115,8 +107,7 @@ fn hover_time_never_moves_back() {
     let (mut host, _probe, _seen) = hover_host(Cursor::Default);
     let base = 100_000_000_000;
     let mut last = host.core.last_touch_ns();
-    // A time, a step back inside the jitter bound, a clock reset, and no time at all, as the
-    // touch rule treats them.
+    // A time, jitter, a clock reset, and no time.
     for (sent, expected) in [
         (base, base),
         (base - 1_000_000_000, base),

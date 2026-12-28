@@ -2,17 +2,16 @@
 
 use std::collections::VecDeque;
 
-/// Samples older than this, before the newest one, are not used.
+/// Only samples at most this much older than the newest one count.
 const WINDOW_NS: i64 = 100_000_000;
-/// At most this many samples are kept (a 240 Hz touch screen gives 25 in the window); a stream
-/// whose times do not advance cannot grow the buffer.
+/// Bounds the buffer for a stream whose times do not advance. A 240 Hz screen gives 25 samples in
+/// the window.
 const MAX_SAMPLES: usize = 64;
-/// A release this long after the newest sample means the pointer had stopped: no velocity
-/// (AOSP's `VelocityTracker` uses the same horizon).
+/// A release this long after the newest sample means the pointer had stopped, as in Android's
+/// `VelocityTracker`.
 const STOPPED_NS: i64 = 40_000_000;
 
-/// The last 100 ms of `(time, x, y)` samples of one pointer. Times are the events' own
-/// ([`PointerEvent::time_ns`](crate::PointerEvent::time_ns)), never the wall clock.
+/// The last 100 ms of `(time, x, y)` samples of one pointer. Times are the events' own.
 #[derive(Default)]
 pub(crate) struct VelocityTracker {
     samples: VecDeque<(i64, f32, f32)>,
@@ -23,8 +22,7 @@ impl VelocityTracker {
         self.samples.clear();
     }
 
-    /// Adds a sample (finite coordinates only). A time earlier than the newest sample's starts
-    /// again from this one: a clock that went back says nothing about speed.
+    /// Adds a sample if it is finite. A time before the newest sample's starts again from this one.
     pub fn add(&mut self, time_ns: i64, x: f32, y: f32) {
         if !(x.is_finite() && y.is_finite()) {
             return;
@@ -42,9 +40,8 @@ impl VelocityTracker {
         }
     }
 
-    /// The velocity at a release at `up_ns` (the `Up` position itself is not a sample: it
-    /// repeats the last move and would drag the slope down). 0 when the newest sample is more
-    /// than 40 ms older than the release: the pointer stopped before it lifted.
+    /// The velocity for a release at `up_ns`, or 0 when the pointer had stopped before it lifted.
+    /// The `Up` position is not a sample: it repeats the last move and would lower the slope.
     pub fn release_velocity(&self, up_ns: i64) -> (f32, f32) {
         match self.samples.back() {
             Some(&(t, _, _)) if up_ns.saturating_sub(t) <= STOPPED_NS => self.velocity(),
@@ -52,8 +49,8 @@ impl VelocityTracker {
         }
     }
 
-    /// The velocity in coordinate units per second: the least-squares slope of each coordinate
-    /// over time. 0 with fewer than 2 samples or when they all share one time.
+    /// The least-squares slope of each coordinate over time, in units per second. 0 with fewer than
+    /// 2 samples or when they all have the same time.
     pub fn velocity(&self) -> (f32, f32) {
         let Some(&(newest, _, _)) = self.samples.back() else {
             return (0.0, 0.0);
@@ -62,8 +59,7 @@ impl VelocityTracker {
         if n < 2.0 {
             return (0.0, 0.0);
         }
-        // Seconds before the newest sample, in f64: ns times near i64::MAX and coordinates
-        // near f32::MAX stay exact enough and finite.
+        // In `f64`, so that times near `i64::MAX` and coordinates near `f32::MAX` stay finite.
         let secs = |t: i64| -((newest - t) as f64) / 1e9;
         let (mut st, mut sx, mut sy) = (0.0, 0.0, 0.0);
         for &(t, x, y) in &self.samples {
@@ -86,7 +82,7 @@ impl VelocityTracker {
     }
 }
 
-/// `v` as an `f32`, clamped to ±`f32::MAX` so a huge slope does not become infinite.
+/// `v` clamped to ±`f32::MAX`, or 0 for NaN.
 fn finite_f32(v: f64) -> f32 {
     if v.is_nan() {
         0.0

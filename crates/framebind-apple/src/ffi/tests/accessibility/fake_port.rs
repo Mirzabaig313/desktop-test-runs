@@ -1,6 +1,4 @@
-//! The glue through the exports, with the tests' element port in UIKit's place: the one tree a
-//! question builds, the hook, the flush and its notifications, the background, the destroy, and
-//! the rest with nothing queued.
+//! The glue through the exports, with the tests' element port.
 
 use std::rc::Rc;
 
@@ -15,44 +13,36 @@ use crate::accessibility::{Shared, Target};
 use crate::test_support::{FakeElement, fake_log, labelled, on_post};
 
 thread_local! {
-    /// The host [`ask_again`] asks.
     static ASKED_HOST: Cell<i64> = const { Cell::new(0) };
-    /// What the elements export answered [`ask_again`]: how often, and how often null.
+    /// How often the elements export answered [`ask_again`], and how often with null.
     static ANSWERS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
-    /// The taps the app of [`tap_app`] got.
     static TAPS: Cell<u32> = const { Cell::new(0) };
-    /// The steps the app of [`adjust_app`] got.
     static STEPS: RefCell<Vec<Adjust>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The text of the password the tests type.
 const PASSWORD: &str = "fixed-sample";
 
-/// The pacing's interval for a routine change, in ns.
 const INTERVAL_NS: i64 = DEFAULT_INTERVAL_MS * 1_000_000;
 
-/// UIKit's question for the view's elements, from inside another call into the host.
+/// Asks from inside another call into the host.
 fn ask_again() {
     let null = framebind_host_accessibility_elements(ASKED_HOST.get()).is_null();
     let (asked, nulls) = ANSWERS.get();
     ANSWERS.set((asked + 1, nulls + u32::from(null)));
 }
 
-/// Attaches a stand-in view: the tests' port reads nothing through it, so it is an `NSObject`
-/// that outlives the call only.
+/// The tests' port reads nothing through the view, so any object will do.
 fn attach_stand_in(host: i64) -> bool {
     let object = NSObject::new();
     attach(host, as_ptr(&object), Some(count_hook))
 }
 
-/// The gallery on Home, attached and not asked.
 fn attached_host() -> (i64, Clock) {
     let (host, clock) = home_host();
     assert!(attach_stand_in(host), "the first attach");
     (host, clock)
 }
 
-/// [`attached_host`] after UIKit's first question, at rest.
 fn asked_host() -> (i64, Clock) {
     let (host, mut clock) = attached_host();
     assert!(!framebind_host_accessibility_elements(host).is_null());
@@ -60,8 +50,7 @@ fn asked_host() -> (i64, Clock) {
     (host, clock)
 }
 
-/// Frames, each with the flush the shell's after-call step makes, until none is wanted and no
-/// deadline is left.
+/// Each frame with a flush, as in the shell's step after a call.
 fn settle_flushed(host: i64, clock: &mut Clock) {
     for _ in 0..600 {
         let wanted = framebind_host_frame(host, clock.next());
@@ -73,20 +62,17 @@ fn settle_flushed(host: i64, clock: &mut Clock) {
     panic!("the app settles within 600 frames");
 }
 
-/// The state the elements of `host` share.
 fn shared(host: i64) -> Rc<Shared<FakeElement>> {
     host_of(host).expect("a live host").accessibility_shared()
 }
 
-/// The element labelled `label` in the tree the glue holds.
 fn node(host: i64, label: &str) -> NodeId {
     shared(host)
         .read_tree(|tree| labelled(tree, label))
         .expect("a tree is held and free")
 }
 
-/// UIKit asks the element labelled `label` for `action`: outside any export, as its method is
-/// called.
+/// Queues an action outside any export, as an element's method does.
 fn act(host: i64, label: &str, action: Action) -> bool {
     let node = node(host, label);
     let shared = shared(host);
@@ -94,7 +80,6 @@ fn act(host: i64, label: &str, action: Action) -> bool {
     shared.queue(node, action)
 }
 
-/// UIKit activates the element labelled `label`.
 fn activate(host: i64, label: &str) -> bool {
     act(host, label, Action::Click)
 }
@@ -169,7 +154,7 @@ fn the_elements_follow_the_density() {
         (shared(host).scale() - f64::from(SCALE)).abs() < f64::EPSILON,
         "the tree a question builds"
     );
-    // The tree a flush builds, at the density of that moment.
+    // The flush builds the tree at the density of that moment.
     framebind_host_accessibility_appear(host, false);
     framebind_host_accessibility_flush(host);
     assert!(framebind_host_config(host, 3.0, 1.0, 0, false));
@@ -179,7 +164,7 @@ fn the_elements_follow_the_density() {
     framebind_host_destroy(host);
 }
 
-/// The target the focus export asked the port for, or `None` when it answered null.
+/// `None` when the focus export answered null.
 fn focused(host: i64) -> Option<Target> {
     let before = fake_log().targets;
     let null = framebind_host_accessibility_focused(host).is_null();
@@ -242,7 +227,6 @@ fn appear_activates_only_when_running() {
     assert_eq!(reported(host, true), ["trees=0 assistive=1"]);
     framebind_host_accessibility_flush(host);
     assert_eq!(reported(host, true), ["trees=1 assistive=1"]);
-    // Every assistive technology stopped: the flush drops the tree.
     framebind_host_accessibility_appear(host, false);
     assert_eq!(hook_calls(), 2);
     framebind_host_accessibility_flush(host);
@@ -287,7 +271,7 @@ fn a_panicking_post_keeps_the_answer() {
     let (host, mut clock) = asked_host();
     assert!(activate(host, "List"));
     assert!(framebind_host_accessibility_flush(host));
-    // Frames with no flush, so the page's notifications wait.
+    // No flush, so the page's notifications wait.
     settle(host, &mut clock);
     assert!(activate(host, "Back"));
     with_process_sink(record, || {
@@ -381,7 +365,6 @@ fn a_held_change_is_a_deadline() {
     framebind_host_destroy(host);
 }
 
-/// An app with one adjustable element, which records its steps in [`STEPS`].
 fn adjust_app() -> AppConfig {
     AppConfig::new(|| {
         |cx: &mut BuildCx| {
@@ -423,7 +406,6 @@ fn an_increment_and_a_decrement_reach_the_app() {
     framebind_host_destroy(host);
 }
 
-/// An app with two buttons: "Tap" counts its taps in [`TAPS`], and "Panic" panics.
 fn tap_app() -> AppConfig {
     AppConfig::new(|| {
         |cx: &mut BuildCx| {
@@ -436,7 +418,6 @@ fn tap_app() -> AppConfig {
     })
 }
 
-/// A button of 100 by 40 dp labelled `label` that runs `on_tap`.
 fn tap_button(
     cx: &mut BuildCx,
     label: &'static str,
@@ -457,7 +438,6 @@ fn tap_button(
     button
 }
 
-/// [`tap_app`]'s host, attached and asked once, at rest.
 fn tap_host() -> (i64, Clock) {
     let host = new_host_of(tap_app(), record);
     let (fake, _probe) = FakeBackend::new();
@@ -491,7 +471,7 @@ fn a_panicking_action_keeps_the_frame() {
     assert_eq!(hook_calls(), 2, "the action behind it asks for a flush");
     assert!(framebind_host_accessibility_flush(host));
     assert_eq!(TAPS.get(), 2);
-    // Alone, a panicking action wants its frame too: it may have changed the app.
+    // It may have changed the app before it panicked.
     assert!(activate(host, "Panic"));
     with_process_sink(record, || {
         assert!(framebind_host_accessibility_flush(host));
@@ -519,13 +499,11 @@ fn destroy_drops_queued_actions_unrun() {
     framebind_host_destroy(host);
     assert_eq!(TAPS.get(), 1, "a queued one is dropped");
     assert!(shared.view().is_none() && shared.read_tree(|_| ()).is_none());
-    // The flush the hook posted comes after the destroy.
     assert!(!framebind_host_accessibility_flush(host));
     assert_eq!(TAPS.get(), 1);
 }
 
-/// A password, typed, shown and in the tree the glue holds, on the Fields page, whose caret
-/// blinks.
+/// Typed, shown and in the held tree. The page's caret blinks.
 fn shown_password(mode: AppMode) -> i64 {
     APP_MODE.set(mode);
     let (host, _clock) = password_with(PASSWORD, true);
@@ -536,7 +514,6 @@ fn shown_password(mode: AppMode) -> i64 {
     host
 }
 
-/// The password field's value in the tree the glue holds; `None` with no tree.
 fn password_value(host: i64) -> Option<String> {
     let shared = shared(host);
     let id = shared.read_tree(|tree| labelled(tree, "Password"))?;

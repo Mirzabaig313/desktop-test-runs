@@ -1,8 +1,5 @@
-//! The app's glass level and material on the Glass look's surfaces: each glass role's tokens move
-//! with the level and the material, a drawn tab bar's tone and lens follow `Env::glass_level_override` and
-//! `Env::glass_material` without a rebuild, and Reduce Transparency's frosted glass does not move.
-//! On a Mac, the gallery's Home with a dialog open draws every glass surface as glass: none is past
-//! one of the glass pass's bounds (`GlassLayersFull` and the others).
+//! How the glass surfaces of the Glass look follow the app's glass level and material, the window's
+//! state, power saving and Reduce Transparency.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -21,7 +18,6 @@ use framebind_widgets::{
 const WIDTH_DP: f32 = 400.0;
 const HEIGHT_DP: f32 = 800.0;
 
-/// The roles the Glass look makes of glass.
 const GLASS_ROLES: [MaterialRole; 4] = [
     MaterialRole::Bar,
     MaterialRole::Floating,
@@ -49,7 +45,6 @@ fn tokens(theme: &Theme, role: MaterialRole) -> GlassTokens {
 
 #[test]
 fn the_level_moves_every_glass_surface() {
-    // The fitted model moves with the slider: each of the three levels draws another glass.
     for dark in [false, true] {
         for material in MATERIALS {
             let t = theme(dark, material, false);
@@ -98,7 +93,7 @@ fn reduce_transparency_glass_does_not_move_with_the_level() {
     }
 }
 
-/// A tab bar at the bottom of a phone-sized window in the Glass look, and the app's `Env`.
+/// A tab bar at the bottom of a phone-sized window, and the app's `Env`.
 fn tab_bar_app() -> (TestApp, Env) {
     let kept: Rc<Cell<Option<Env>>> = Rc::new(Cell::new(None));
     let slot = Rc::clone(&kept);
@@ -124,7 +119,7 @@ fn tab_bar_app() -> (TestApp, Env) {
     (app, env)
 }
 
-/// The tab bar's capsule: the widest glass surface of the scene.
+/// The tab bar's capsule: the widest glass surface.
 fn bar(app: &TestApp) -> GlassInstance {
     let glass = testing::instances(app.scene()).glass;
     let widest = glass
@@ -135,8 +130,6 @@ fn bar(app: &TestApp) -> GlassInstance {
 
 #[test]
 fn a_drawn_bar_follows_the_level_and_the_material() {
-    // The drawn bar's tone follows the level (the fitted model's tone moves with the slider in
-    // Regular), and its lens the material: Blur has none.
     let (mut app, env) = tab_bar_app();
     let regular = bar(&app).lens_rim;
     assert!(regular[0] > 0.0, "Regular bends: {regular:?}");
@@ -157,8 +150,7 @@ fn a_drawn_bar_follows_the_level_and_the_material() {
     }
 }
 
-/// The glass surfaces of a tab bar right under a line of text, secret or not: whether each draws
-/// its fallback only.
+/// Whether each glass surface draws only its fallback, read from the flags in its debug output.
 fn fallbacks_under_a_text(app: &TestApp) -> Vec<bool> {
     let only = |g| {
         let text = format!("{g:?}");
@@ -191,9 +183,8 @@ fn bar_under_a_text(secret: bool) -> TestApp {
     app
 }
 
-/// What the platform says of the window and of its blur chooses the glass and never where it may
-/// be: a bar whose glass could show a secret stays its solid fallback in every state, on the way
-/// there and back.
+/// Glass that could show a secret stays a solid fallback, whatever the platform says of the window
+/// and of its blur.
 #[test]
 fn no_window_or_blur_state_shows_a_secret_through_glass() {
     let states = [
@@ -223,9 +214,7 @@ fn no_window_or_blur_state_shows_a_secret_through_glass() {
     }
 }
 
-/// The battery saver of a phone, `App::set_power_saving`, makes the glass solid, and its end brings
-/// the glass back. On Android it is the one switch of the system that does: no host sends
-/// `Env::backdrop_blur_available`. A solid surface is a quad, so no glass is left in the scene.
+/// A solid surface is a quad, so with power saving the scene holds no glass.
 #[test]
 fn power_saving_draws_solid_surfaces_until_it_ends() {
     let mut app = bar_under_a_text(false);
@@ -250,8 +239,8 @@ fn a_still_bar_at_a_set_level_wants_no_frame() {
     assert!(!app.frame(), "nothing runs at rest");
 }
 
-/// On a Mac with Metal: the gallery in the Glass look, opened from Home on the Widgets page with its
-/// dialog open over the glass bars, draws as many glass surfaces as the scene holds, so none fell back for a bound of the pass.
+/// A dialog over the gallery's glass bars stays within the bounds of the glass pass, so Metal draws
+/// every surface as glass.
 #[cfg(target_vendor = "apple")]
 #[test]
 fn a_dialog_over_glass_draws_every_surface() {

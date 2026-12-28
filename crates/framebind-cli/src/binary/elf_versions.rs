@@ -1,29 +1,25 @@
-//! The versions of glibc's symbols a Linux binary was linked with, from the table `DT_VERNEED` names.
-//! The source of `Elf64_Verneed` and `Elf64_Vernaux` is the LSB Core specification's "Symbol
-//! Versioning" chapter
-//! (<https://refspecs.linuxfoundation.org/LSB_5.0.0/LSB-Core-generic/LSB-Core-generic/symversion.html>).
-//! The dynamic loader refuses a program that names a version its glibc lacks, so the newest one
-//! named is the oldest glibc the program starts on.
+//! The glibc versions a Linux binary needs, from the table `DT_VERNEED` names. The dynamic loader
+//! refuses a program that names a version its glibc lacks.
 //!
-//! Each record gives the distance to the next one. A distance of 0 is read as the end, which the
-//! chapter does not state. The records read are counted,
-//! so no table keeps the reader going.
+//! Layout: "Symbol Versioning" in the LSB Core specification,
+//! <https://refspecs.linuxfoundation.org/LSB_5.0.0/LSB-Core-generic/LSB-Core-generic/symversion.html>.
+//! A distance of 0 to the next record is read as the end, which the specification does not say.
 
 use super::elf::{Dynamic, Segment, file_offset, string_table};
 use super::{BinaryError, ByteSource, add, piece, to_u64, u16_at, u32_at};
 
-/// The most libraries of the table read, and the most versions over all of them. A linker writes a
-/// few libraries and about a dozen versions.
+/// Bounds the walk through a hostile table. A linker writes a few libraries and about a dozen
+/// versions.
 pub(crate) const MAX_VERSION_FILES: usize = 256;
 pub(crate) const MAX_VERSIONS: usize = 1_024;
 
-/// The length of either record.
+/// The size of an `Elf64_Verneed` and of an `Elf64_Vernaux`.
 const RECORD_BYTES: usize = 16;
 
 const FIELD: &str = "version table";
 
-/// The newest `GLIBC_<major>.<minor>` of the table; none when the binary has no table or names no
-/// such version. Other names (`GCC_3.0`, `GLIBC_ABI_DT_RELR`) are passed over.
+/// The newest `GLIBC_<major>.<minor>` in the table. Skips other names, such as `GCC_3.0` and
+/// `GLIBC_ABI_DT_RELR`.
 pub(super) fn newest_glibc<S: ByteSource + ?Sized>(
     source: &S,
     loads: &[Segment],
@@ -80,12 +76,11 @@ fn record_at<S: ByteSource + ?Sized>(
     piece(source, offset, RECORD_BYTES, FIELD)
 }
 
-/// The address `distance` after the record at `address`.
 fn step(address: u64, distance: u32) -> Result<u64, BinaryError> {
     add(address, u64::from(distance), FIELD)
 }
 
-/// `GLIBC_2.34` and `GLIBC_2.2.5` as `(2, 34)` and `(2, 2)`.
+/// `GLIBC_2.2.5` is `(2, 2)`.
 fn glibc_version(name: &str) -> Option<(u32, u32)> {
     let mut parts = name.strip_prefix("GLIBC_")?.split('.');
     let major = parts.next()?.parse().ok()?;

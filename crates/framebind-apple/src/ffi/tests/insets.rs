@@ -1,15 +1,13 @@
-//! `framebind_host_insets`: the system bars' insets reach the app's safe area in dp, a repeat
-//! costs nothing, and a change settles to rest.
+//! The insets of the system bars, through the export.
 
 use super::*;
 
-/// What `HostCore` caps one inset at, in physical px (`MAX_INSET_PX`).
+/// `HostCore`'s cap for one inset, in physical px.
 const INSET_CAP_PX: f32 = 65_536.0;
 
-/// The title bar of Mac Catalyst at scale 2, in px (32 points, measured on 2026-12-08).
+/// Mac Catalyst's title bar at scale 2.
 const TITLE_BAR_PX: i32 = 64;
 
-/// A host whose root keeps `Env::safe_area`, at scale 2, and that signal.
 fn safe_area_host() -> (i64, Clock, Signal<Edges>) {
     APP_MODE.set(AppMode::SafeArea);
     let (fake, _probe) = FakeBackend::new();
@@ -19,7 +17,6 @@ fn safe_area_host() -> (i64, Clock, Signal<Edges>) {
     (host, clock, area)
 }
 
-/// The app's safe area, in dp.
 fn safe_area(host: i64, area: Signal<Edges>) -> Edges {
     host_of(host)
         .expect("a live host")
@@ -28,7 +25,6 @@ fn safe_area(host: i64, area: Signal<Edges>) -> Edges {
         .update(|| area.get_untracked())
 }
 
-/// The top, in dp, of the highest node of the accessibility tree that has a label.
 fn highest_top_dp(host: i64) -> f64 {
     let tree = host_of(host)
         .expect("a live host")
@@ -122,20 +118,13 @@ fn changed_insets_want_a_frame() {
     framebind_host_destroy(host);
 }
 
-/// UI-thread heap operations of one change of the insets through the export: none. The app's own
-/// write of the safe area signal reuses its box, and the gallery shell's bindings that read it
-/// rerun off the heap.
-///
-/// History: 10 with one binding reading the safe area (the old shell's layout binding); 14 since
-/// the tab shell, where two bindings read it: the content's box and
-/// the tab bar's own box; 2 since effect reruns keep their lists' room (2026-12-17); 0 since a
-/// set reuses its box (2026-12-18).
+/// The app's write of the safe area and the bindings that read it allocate nothing.
 const CHANGED_INSETS_HEAP_OPS: u64 = 0;
 
 #[test]
 fn changed_insets_count_their_heap() {
     let (host, mut clock) = home_host();
-    // One earlier change warms the paths a first change builds.
+    // The first change sizes the buffers.
     assert!(framebind_host_insets(host, 0, 2 * TITLE_BAR_PX, 0, 0));
     settle(host, &mut clock);
     let ops = heap::ops_here(|| {

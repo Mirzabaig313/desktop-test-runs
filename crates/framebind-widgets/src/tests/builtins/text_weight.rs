@@ -1,12 +1,9 @@
-//! `Text::weight`: the font weight of a text, in place of its type role's.
-
 use accesskit::Role;
 use framebind_test::{Finder, TestApp};
 
 use super::{assert_follows_theme_without_rebuild, glyph_height, glyph_uvs, height_of};
 use crate::{TypeRole, column, text};
 
-/// An app showing `view` alone, drawn.
 fn drawn(view: impl framebind_core::View + 'static) -> TestApp {
     let mut app = TestApp::new(move || column((view,)));
     app.frame();

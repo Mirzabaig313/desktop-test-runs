@@ -1,27 +1,12 @@
-//! A swapchain simulated on the reference: a few images drawn in rotation, each frame drawn
-//! into its image the way partial redraw draws it, and checked against a full redraw.
+//! A simulated swapchain: a few images drawn in rotation, each frame redrawing only its damage, and
+//! compared with a full redraw.
 //!
-//! **What a frame does.** The damage computation ([`DamageTracker`]) hashes the scene and gives
-//! the region the acquired image must redraw: the union of the damage of every frame since the
-//! image was last drawn. With full damage the image is drawn as a `CLEAR` pass draws it: the
-//! whole surface cleared to the frame's colour, then every instance. With a region the image
-//! keeps its pixels, as a `LOAD` pass does, and inside the region's rectangles (and only there)
-//! the pixels are set to the clear colour and every instance is drawn again; a write outside
-//! the rectangles is dropped. The clear inside the region is part of the model: a `LOAD` keeps
-//! the old frame's pixels, and nothing in a scene draws the background over them.
+//! With full damage the image is cleared and drawn whole. With a region it keeps its pixels, as a
+//! `LOAD` pass does. Only the region's rectangles are set to the clear colour and drawn again,
+//! since nothing in a scene draws the background over the old pixels.
 //!
-//! **What it proves.** The image equals [`render`](super::render) of the same scene, byte for
-//! byte ([`SimulatedFrame::difference`]), so the damage covered every pixel that changed, for
-//! the sequences a test plays. It does not prove that a device's swapchain image keeps its
-//! content between frames (the retention check on the device asks that), nor how a driver
-//! draws inside a render area.
-//!
-//! **Rotation.** The images are acquired in a fixed order, one after another. A real
-//! presentation engine may return them in another order; the damage history does not depend on
-//! the order, because each image keeps the frame number it was last drawn with.
-//!
-//! Images begin filled with bytes no scene draws, so an image that is used before it is drawn
-//! cannot pass for a cleared one.
+//! An equal image shows that the damage held every pixel that changed. Whether a device's swapchain
+//! image keeps its content between frames is not modelled.
 
 use super::target::Target;
 use super::{RENDER_COORDINATES, ReferenceAtlases, Routing, clear_pixel, draw_scene, render};
@@ -35,48 +20,44 @@ use crate::scene::Scene;
 
 use super::image::Image;
 
-/// The fewest images a simulated swapchain has.
 const MIN_SIMULATED_IMAGES: usize = 2;
 
-/// The most images a simulated swapchain has: the range of Android's swapchains.
+/// The most that Android's swapchains have.
 const MAX_SIMULATED_IMAGES: usize = 5;
 
-// The history reaches back far enough for every image count: no `DamageHistoryShort` here.
+// The history covers every image count.
 const _: () = assert!(MAX_SIMULATED_IMAGES <= MAX_DAMAGE_FRAMES);
 
-/// The panic message of a swapchain with a number of images outside the range.
 const IMAGE_COUNT_OUT_OF_RANGE: &str = "a simulated swapchain has 2 to 5 images";
 
-/// What an image holds before its first draw and after a frame that failed part way: bytes
-/// that no test scene draws.
+/// An image starts with bytes that no test scene draws, so one that is used before it is drawn does
+/// not look cleared.
 const UNDRAWN: [u8; 4] = [0xA5; 4];
 
-/// A swapchain of 2 to 5 images on the reference renderer. See the module doc.
+/// A swapchain of 2 to 5 images on the reference renderer, to test that a partial redraw gives the
+/// image of a full one.
 pub struct SimulatedSwapchain {
     tracker: DamageTracker,
     atlases: ReferenceAtlases,
     surface: Size,
     images: Vec<Image>,
-    /// For each image, the frame number the damage tracker gave the frame last drawn into it.
+    /// The frame number the damage tracker gave each image's last frame.
     last_drawn: Vec<Option<u64>>,
     /// The image the next frame acquires.
     next: usize,
-    /// Which pixels a region's pass clears and draws in; tests change it.
     #[cfg(test)]
     load_areas: LoadAreas,
 }
 
-/// Which pixels a region's `LOAD` pass clears and which it draws in.
+/// Which pixels a region's pass clears and which it draws in.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LoadAreas {
-    /// The region's rectangles, cleared and drawn: the default.
+    /// The region's rectangles for both.
     Rectangles,
-    /// The region's bounding box, cleared and drawn: the pass the backend records, with the
-    /// box as render area.
+    /// The region's bounding box for both, as the backend's render area is.
     Box,
-    /// Cleared in the rectangles but drawn over the box: a pass that clears less than it
-    /// redraws, which leaves the old frame's pixels under translucent and antialiased draws.
+    /// Wrong on purpose: it draws over the old frame's pixels between the rectangles.
     ClearRectanglesDrawBox,
 }
 
@@ -89,29 +70,26 @@ impl std::fmt::Debug for SimulatedSwapchain {
     }
 }
 
-/// One frame drawn on a [`SimulatedSwapchain`]. It is read, not built: a new field may be
-/// added.
+/// One frame drawn on a [`SimulatedSwapchain`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SimulatedFrame {
-    /// The index of the image the frame was drawn into, from 0.
+    /// The index of the image the frame was drawn into.
     pub image: usize,
-    /// What the frame redrew: `None` when the whole surface was cleared and drawn, as full
-    /// damage does, or the box that holds the redrawn rectangles as `[x, y, w, h]` in pixels
-    /// (all zero when nothing changed).
+    /// The box around the redrawn rectangles as `[x, y, w, h]` in pixels, all zero when nothing
+    /// changed. `None` when the whole surface was redrawn.
     pub region: Option<[u32; 4]>,
-    /// How the image differs from a full redraw of the same scene: no differing pixel when the
-    /// damage was right. A full redraw is that redraw, so its difference is always none.
+    /// How the image differs from a full redraw: in no pixel when the damage was right.
     pub difference: ImageDifference,
 }
 
 impl SimulatedSwapchain {
-    /// A swapchain of `image_count` images over a surface of `surface` pixels. Its first
-    /// `image_count` frames are full damage.
+    /// A swapchain of `image_count` images over a surface of `surface` pixels. Each image's first
+    /// frame is drawn whole.
     ///
     /// # Panics
     ///
-    /// When `image_count` is below 2 or above 5: a test asks for a count a phone does not have.
+    /// When `image_count` is not 2 to 5.
     pub fn new(image_count: usize, surface: Size) -> Self {
         assert!(
             (MIN_SIMULATED_IMAGES..=MAX_SIMULATED_IMAGES).contains(&image_count),
@@ -131,10 +109,8 @@ impl SimulatedSwapchain {
         swapchain
     }
 
-    /// Draws `scene` over `clear` into the next image, applying `uploads` (the frame's upload
-    /// list, possibly empty) to the swapchain's atlases and picture textures first. A frame with
-    /// a glyph atlas upload is full damage, as in the backend; a picture upload damages only the
-    /// pictures of its slot.
+    /// Applies `uploads`, then draws `scene` over `clear` into the next image. A glyph atlas upload
+    /// damages everything, a picture upload only the pictures of its slot.
     pub fn draw(
         &mut self,
         scene: &Scene,
@@ -147,7 +123,7 @@ impl SimulatedSwapchain {
         let damage = self.tracker.region_for_image(self.last_drawn[index]);
         let full = render(scene, clear, self.surface, &self.atlases).image;
         let (region, difference) = match damage {
-            // A `CLEAR` pass draws the full redraw itself: nothing to compare.
+            // The image is the full redraw.
             Damage::Full => {
                 self.images[index] = full;
                 (None, ImageDifference::default())
@@ -168,9 +144,7 @@ impl SimulatedSwapchain {
         }
     }
 
-    /// A frame that is hashed and then fails: an image is acquired and written part way, and
-    /// nothing is presented (acquire out of date, a failed submit). The image keeps its frame
-    /// number, so it must be redrawn in full by a later frame.
+    /// A frame that is hashed, drawn part way and not presented, as after a failed submit.
     #[cfg(test)]
     pub(crate) fn fail_frame(&mut self, scene: &Scene, clear: Rgba) {
         self.track(scene, clear, false);
@@ -179,14 +153,12 @@ impl SimulatedSwapchain {
         self.tracker.frame_failed();
     }
 
-    /// Changes which pixels the pass of a region frame clears and draws in.
     #[cfg(test)]
     pub(crate) fn set_load_areas(&mut self, areas: LoadAreas) {
         self.load_areas = areas;
     }
 
-    /// The swapchain is made again over `surface`, with as many images as before: every image
-    /// is new, as after a rotation or a resize.
+    /// Makes every image new, as after a rotation.
     #[cfg(test)]
     pub(crate) fn resize(&mut self, surface: Size) {
         self.make_images(self.images.len(), surface);
@@ -218,8 +190,7 @@ impl SimulatedSwapchain {
         index
     }
 
-    /// A `LOAD` pass over image `index`: it keeps its pixels, sets `region`'s to the clear
-    /// colour and draws every instance inside `region`.
+    /// A `LOAD` pass over image `index`.
     fn load_inside(&mut self, index: usize, scene: &Scene, clear: Rgba, region: &Region) {
         let kept = std::mem::replace(
             &mut self.images[index],
@@ -233,15 +204,13 @@ impl SimulatedSwapchain {
         self.images[index] = target.finish().image;
     }
 
-    /// The pixels a region's pass clears and the pixels it draws in: the region's rectangles
-    /// for both.
+    /// The pixels a region's pass clears, and those it draws in.
     #[cfg(not(test))]
     fn load_areas(&self, region: &Region) -> (Vec<PixelRect>, Vec<PixelRect>) {
         let rects = region.rects().to_vec();
         (rects.clone(), rects)
     }
 
-    /// The pixels a region's pass clears and the pixels it draws in, as [`LoadAreas`] says.
     #[cfg(test)]
     fn load_areas(&self, region: &Region) -> (Vec<PixelRect>, Vec<PixelRect>) {
         let rects = region.rects().to_vec();

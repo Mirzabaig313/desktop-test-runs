@@ -4,15 +4,15 @@ use framebind_render::vulkan::RegionOrigin;
 
 use super::*;
 
-/// A surface whose handles name no window: these tests never call `create`.
+/// The handles name no window, since no test here calls `create`.
 #[expect(
     unsafe_code,
     reason = "a surface over made-up handles, for the tests of its answers"
 )]
 fn surface() -> Win32Surface {
     let handle = NonZero::new(1).expect("1 is not 0");
-    // SAFETY: `Win32Surface::new`'s duty starts at the first `create` call, and these tests
-    // never call `create` nor make a backend, so no call is given the handles.
+    // SAFETY: the contract of `Win32Surface::new` starts at the first `create` call, which no test
+    // here makes.
     unsafe { Win32Surface::new(handle, handle) }
 }
 

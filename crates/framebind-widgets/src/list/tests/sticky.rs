@@ -1,5 +1,4 @@
-//! Sticky rows: which header stays at the top, how the next one pushes it, what covers it, what
-//! it hides from services and the keys, and what a frame costs. Rows are told apart by their fill.
+//! Rows are told apart by their fill.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -24,7 +23,7 @@ use crate::{
     refresh, show_snackbar, snackbar_host, text, virtual_list,
 };
 
-/// The tests' row height, in dp. Every tenth row is a header.
+/// In dp. Every tenth row is a header.
 const ROW: f32 = 50.0;
 const SECTION: usize = 10;
 
@@ -33,9 +32,9 @@ struct Handles {
     items: Signal<Vec<usize>>,
     offset: Signal<f32>,
     handle: ScrollHandle,
-    /// The rows a test made taller than [`ROW`], by item.
+    /// Items and the heights a test gave them.
     taller: Signal<Vec<(usize, f32)>>,
-    /// The first header's row; the others follow every [`SECTION`] rows.
+    /// The first header's row. The others follow every [`SECTION`] rows.
     first: Signal<usize>,
     on: Signal<bool>,
     /// Bound by each build of item 0's row.
@@ -51,10 +50,9 @@ struct Rig {
     now: i64,
 }
 
-/// An item from here on has a row with nothing to tap or focus.
+/// Items from here on have rows with nothing to tap or focus.
 const NO_TAP: usize = 5_000;
 
-/// A row of item `id`, in its own fill, that logs its taps.
 fn row(id: usize, h: Handles, taps: Rc<RefCell<Vec<usize>>>) -> impl View {
     move |cx: &mut BuildCx| {
         let e = cx.element();
@@ -84,17 +82,15 @@ fn row(id: usize, h: Handles, taps: Rc<RefCell<Vec<usize>>>) -> impl View {
 
 type Shape = fn(VirtualList, Handles) -> VirtualList;
 
-/// The list with its headers sticky.
 fn sticky(list: VirtualList, h: Handles) -> VirtualList {
     list.sticky_rows(move |i| i % SECTION == h.first.get())
 }
 
-/// [`sticky`], with rows as tall as their content.
 fn measured(list: VirtualList, h: Handles) -> VirtualList {
     sticky(list, h).measured()
 }
 
-/// A 400 by 800 dp screen filled by 1,000 rows, shaped by `shape` and put on the screen by `on`.
+/// 1,000 rows in a 400 x 800 dp screen, shaped by `shape` and shown by `on`.
 fn rig_on<V: View + 'static>(
     shape: Shape,
     on: impl FnOnce(Handles, VirtualList) -> V + 'static,
@@ -203,7 +199,6 @@ impl Rig {
         self.next();
     }
 
-    /// The name of the focused row and its top.
     fn focused(&mut self) -> (String, f32) {
         let u = tree(&mut self.app);
         let node = u.nodes.iter().find(|(id, _)| *id == u.focus);
@@ -252,7 +247,6 @@ fn no_copy_at_the_top_of_list() {
     let mut r = rig(sticky);
     assert_eq!(r.boxes(0), [(0.0, ROW)]);
     let elements = AppCounts::of(&r.app).live_elements;
-    // Pulled below the start.
     r.pointer(PointerPhase::Down, 300.0);
     r.pointer(PointerPhase::Move, 330.0);
     r.pointer(PointerPhase::Move, 400.0);
@@ -264,21 +258,18 @@ fn no_copy_at_the_top_of_list() {
     r.pointer(PointerPhase::Up, 400.0);
     r.rest();
     assert_eq!(AppCounts::of(&r.app).live_elements, elements);
-    // Above the first header there is none to keep.
     r.change(|h| h.first.set(5));
     r.to(120.0);
     assert!(r.boxes(0).is_empty());
     assert_eq!(r.boxes(5).len(), 1);
     r.to(260.0);
     assert_eq!(r.over_all(), (5, 0.0, ROW));
-    // A list of no headers, and one of no rows.
     r.change(|h| h.first.set(SECTION));
     assert_eq!(r.boxes(0).len() + r.boxes(5).len(), 1);
     r.change(|h| h.items.set(Vec::new()));
     assert!(quads(&mut r.app, r.now).is_empty());
 }
 
-/// The names of the rows in the tree, in reading order.
 fn read(r: &mut Rig) -> Vec<String> {
     let u = tree(&mut r.app);
     let nodes: HashMap<_, _> = u.nodes.iter().map(|(id, n)| (*id, n)).collect();
@@ -295,8 +286,7 @@ fn read(r: &mut Rig) -> Vec<String> {
     names
 }
 
-/// The header is in the tree once at every offset: as its own row while part of that shows, else
-/// as the copy, before the rows.
+/// As its own row while part of that shows, and otherwise as the copy.
 #[test]
 fn a_header_is_told_once_wherever_it_is() {
     for shape in [sticky, measured] {
@@ -327,8 +317,6 @@ fn a_header_is_told_once_wherever_it_is() {
     }
 }
 
-/// The keys reach a pinned header whose own row is far above, from above the list, and the rows
-/// above the view stay in reach going back.
 #[test]
 fn keys_reach_the_pinned_header() {
     for shape in [sticky, measured] {
@@ -349,7 +337,7 @@ fn keys_reach_the_pinned_header() {
         r.key(Key::Up);
         assert_eq!(r.focused().0, "Outside", "back out of the list");
         r.key(Key::Down);
-        // On into the rows, and back up over them: each is reached, the copy is not in the way.
+        // On into the rows and back up, past the copy.
         let mut row = 0;
         for _ in 0..4 {
             r.key(Key::Down);
@@ -365,8 +353,7 @@ fn keys_reach_the_pinned_header() {
     }
 }
 
-/// Few rows take the focus: going back from the first of them in view, the one above the view comes
-/// before the pinned header.
+/// Few rows here take the focus.
 #[test]
 fn going_back_reaches_the_rows_above_first() {
     let mut r = rig(sticky);
@@ -376,7 +363,7 @@ fn going_back_reaches_the_rows_above_first() {
         let items = (0..1_000).map(|i| if takes(i) { i } else { i + NO_TAP });
         h.items.set(items.collect());
     });
-    // Row 405 is under the header of 400, and 408 is the first in view that takes the focus.
+    // Row 405 is under the header of row 400, and 408 is the first in view that takes the focus.
     r.to(20_250.0);
     r.key(Key::Tab);
     assert_eq!(r.focused().0, "Row 408");
@@ -388,12 +375,12 @@ fn going_back_reaches_the_rows_above_first() {
 #[test]
 fn a_handle_in_a_header_works_after_its_copy() {
     let mut r = rig(sticky);
-    // Row 0's copy is built, bound last, and goes again.
+    // The copy of row 0 is built, bound last, and goes again.
     r.to(20.0);
     r.to(0.0);
     r.change(|h| h.focus.focus());
     assert_eq!(r.focused().0, "Row 0");
-    // While the copy speaks for the header, it takes the focus.
+    // The copy stands for the header now.
     r.to(300.0);
     r.change(|h| h.handle.jump_to(300.0));
     r.change(|h| h.focus.focus());
@@ -409,7 +396,6 @@ fn pinned_copy_takes_the_headers_taps() {
     r.to(475.0);
     assert_eq!(r.tap(10.0), [0], "pushed half out");
     assert_eq!(r.tap(30.0), [10]);
-    // A drag that starts on it scrolls the list.
     r.pointer(PointerPhase::Down, 20.0);
     r.pointer(PointerPhase::Move, 60.0);
     r.pointer(PointerPhase::Move, 100.0);
@@ -465,7 +451,7 @@ fn dialog_snackbar_and_pushed_page_cover_pinned_header() {
     });
     let mut over = 0;
     while r.next() && !r.boxes(0).is_empty() {
-        // The page's own background, as soon as part of it is in view.
+        // The page's own background, once part of it is in view.
         over += usize::from(!after_copy(&mut r).is_empty());
     }
     assert!(over > 0, "the page slides in over it");
@@ -476,7 +462,7 @@ fn dialog_snackbar_and_pushed_page_cover_pinned_header() {
 #[test]
 fn sticky_works_with_measured_rows() {
     let mut r = rig(measured);
-    // The header is 30 dp tall, its section's rows 80: row 10 starts at 30 + 9 * 80.
+    // Row 10 starts at 30 + 9 * 80.
     r.change(|h| {
         let rows = (1..SECTION).map(|id| (id, 80.0));
         h.taller.set(rows.chain([(0, 30.0)]).collect());
@@ -485,7 +471,7 @@ fn sticky_works_with_measured_rows() {
     assert_eq!(r.over_all(), (0, 0.0, 30.0));
     r.to(740.0);
     assert_eq!(r.over_all(), (0, -20.0, 30.0), "pushed by its own height");
-    // The pinned header grows where it is, and is pushed sooner.
+    // The pinned header grows, and is pushed sooner.
     r.change(|h| {
         h.taller
             .update(|taller| taller.last_mut().expect("the header").1 = 60.0)
@@ -495,7 +481,7 @@ fn sticky_works_with_measured_rows() {
     assert_eq!((id, height), (0, 60.0));
     let next = r.boxes(10)[0].0;
     assert!((top - (next - 60.0)).abs() < 0.01, "{top} over {next}");
-    // Far down, over a header never laid out in its row.
+    // The header there was never laid out in its row.
     r.change(|h| h.handle.jump_to_row(505));
     r.rest();
     assert_eq!(r.boxes(505)[0].0, ROW, "the row called for is under it");
@@ -508,12 +494,10 @@ fn header_list_follows_changed_items() {
     let mut r = rig(keyed);
     r.to(620.0);
     assert_eq!(r.over_all().0, 10);
-    // The headers are other rows now.
     r.change(|h| h.first.set(2));
     assert_eq!(r.over_all(), (12, 0.0, ROW));
     r.change(|h| h.first.set(0));
     assert_eq!(r.over_all(), (10, 0.0, ROW));
-    // Another item in the header's row: the copy is that item's.
     r.change(|h| h.items.update(|v| v[10] = 777));
     assert_eq!(r.over_all(), (777, 0.0, ROW));
     r.change(|h| {
@@ -525,8 +509,6 @@ fn header_list_follows_changed_items() {
     assert_eq!(r.over_all().0, 900, "the list is 21 rows long");
 }
 
-/// Items put in above a keyed measured list move the view with its rows, and the pinned copy with
-/// its item: neither it nor the header's row is built again.
 #[test]
 fn copy_goes_with_its_item() {
     let keyed: Shape =
@@ -629,8 +611,7 @@ fn reduced_motion_pins_the_header_at_once() {
     assert_eq!(r.over_all(), (200, 0.0, ROW));
 }
 
-/// Where row `id` starts below the pinned header of `header`, which must be at `at`: 0 right
-/// below it.
+/// Where row `id` starts below the pinned header of `header`, which must be at `at`.
 fn below(r: &mut Rig, header: usize, id: usize, at: f32) -> f32 {
     let (_, top, height) = match r.over_all() {
         over if over.0 == header => over,
@@ -666,7 +647,7 @@ fn row_calls_land_below_the_header() {
             assert_eq!(r.boxes(0), [(0.0, ROW)]);
             call(&mut r, 999);
             assert_eq!(r.boxes(999), [(750.0, ROW)], "as near as the end allows");
-            // Above the first header nothing is pinned.
+            // Nothing is pinned above the first header.
             r.change(|h| h.first.set(5));
             call(&mut r, 3);
             assert_eq!(r.boxes(3), [(0.0, ROW)]);
@@ -690,7 +671,6 @@ fn row_calls_land_below_header_and_bars() {
     }
 }
 
-/// Headers and rows of other heights than the estimate, none of them laid out before the call.
 #[test]
 fn row_call_waits_for_the_headers_height() {
     for animated in [false, true] {
@@ -726,8 +706,7 @@ fn called_row_stays_below_the_header() {
     r.change(|h| h.handle.jump_to_row(507));
     r.rest();
     let mut grown = Vec::new();
-    // A row under the header (at first, and again once the call is long done), one above the view,
-    // the header itself (twice), one below.
+    // A row under the header, one above the view, the header itself, and one below.
     for (id, dp) in [
         (506, 90.0),
         (504, 20.0),
@@ -746,7 +725,6 @@ fn called_row_stays_below_the_header() {
     }
 }
 
-/// The heap operations of a drag move of `step` dp and its frame.
 fn move_ops(r: &mut Rig, step: f32) -> u64 {
     r.pointer(PointerPhase::Down, 600.0);
     let mut y = 600.0;
@@ -773,7 +751,7 @@ fn scroll_within_a_section_costs_a_plain_frame() {
     let of_plain = move_ops(&mut plain, 3.0);
     assert_eq!(move_ops(&mut pinned, 3.0), of_plain);
     assert_eq!(pinned.over_all().0, 20);
-    // The frame in which a row comes in lays the list out again, with the two boxes more.
+    // The frame in which a row comes in also lays out the two extra boxes.
     for r in [&mut plain, &mut pinned] {
         r.pointer(PointerPhase::Up, 557.0);
         r.rest();
@@ -783,16 +761,15 @@ fn scroll_within_a_section_costs_a_plain_frame() {
     assert_eq!(move_ops(&mut pinned, 3.0), of_plain + LAYOUT_OPS);
 }
 
-/// What the strip and the box around it add to a frame that lays the list out.
+/// What the strip and the box around it add to a frame with a layout.
 const LAYOUT_OPS: u64 = 16;
 
-/// What a new section adds to a frame's heap operations: the copy of one header goes, and that
-/// of the next is built and laid out.
+/// What a new section adds: one copy goes, and the next is built and laid out.
 const CROSSING_OPS: u64 = 115;
 
 #[test]
 fn crossing_a_section_costs_its_pinned_count() {
-    // Row 30 starts at 1,500, and the drag's moves before the counted one take it to 1,499.
+    // Row 30 starts at 1,500, and the moves before the counted one go to 1,499.
     let mut plain = rig(|list, _| list);
     let mut pinned = rig(sticky);
     for r in [&mut plain, &mut pinned] {

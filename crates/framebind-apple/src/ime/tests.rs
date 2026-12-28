@@ -1,6 +1,3 @@
-//! The text input connection's rules alone: the editor traits, the edit ops, the request
-//! encoding and the wipe. The exports' own tests are in `ffi/tests/input.rs`.
-
 use std::mem::{align_of, offset_of, size_of};
 
 use framebind_core::{
@@ -92,7 +89,7 @@ fn email_and_url_capitalize_nothing() {
 
 #[test]
 fn a_multiline_return_key_is_a_newline() {
-    // Return types a line break in a multi-line field, so its key is the default one.
+    // Return types a line break here.
     let traits = editor_traits(&InputConfig::new(
         InputKind::Multiline,
         EnterAction::Send,
@@ -217,7 +214,7 @@ fn each_op_decodes_or_refuses() {
     );
     assert_eq!(edit(EDIT_END_BATCH, None, 0, 0), Some(ImeEdit::EndBatch));
     assert_eq!(edit(EDIT_RESET, None, 0, 0), Some(ImeEdit::Reset));
-    // Android's region and surrounding deletes are never sent by iOS: refused.
+    // Android's region and surrounding deletes.
     for op in [2, 4, 5] {
         assert_eq!(edit(op, text, 1, 1), None, "op {op}");
     }
@@ -272,10 +269,9 @@ fn edit_refuses_lone_surrogates() {
             );
         }
     }
-    // A pair is not lone.
     let pair = utf16("😀");
     assert!(edit(EDIT_COMMIT, Some(&pair), 1, 0).is_some());
-    // The second half first is lone twice.
+    // The second half comes first, so both are lone.
     assert_eq!(edit(EDIT_COMMIT, Some(&[0xDC00, 0xD800]), 1, 0), None);
 }
 
@@ -292,7 +288,6 @@ fn edit_refuses_negative_offsets() {
 
 #[test]
 fn edit_refuses_a_reversed_selection() {
-    // The text system's ranges are ordered, and a reversed one is not one it makes.
     assert_eq!(edit(EDIT_SET_SELECTION, None, 3, 2), None);
     assert!(edit(EDIT_SET_SELECTION, None, 2, 2).is_some());
 }
@@ -355,7 +350,6 @@ fn an_op_without_text_ignores_the_text() {
     assert_eq!(edit(EDIT_RESET, Some(&lone), 0, 0), Some(ImeEdit::Reset));
 }
 
-/// A selection of `start..end` with no composing range.
 fn selection(start: usize, end: usize) -> ImeSelection {
     ImeSelection::new(start, end, None)
 }
@@ -428,7 +422,7 @@ fn a_huge_serial_saturates() {
 
 #[test]
 fn a_platform_fling_is_not_encoded() {
-    // `framebind_host` keeps the decay on Apple, so these never come; if one did it is dropped.
+    // This host never starts one.
     let id = framebind_core::FlingId::new(1).expect("a valid id");
     let mut last = None;
     let start = PlatformRequest::FlingStart {
@@ -482,7 +476,6 @@ fn unchanged_traits_leave_the_flag_clear() {
     encode(start_input(InputKind::Text, true), &mut last, None).expect("encoded");
     let again = encode(start_input(InputKind::Text, false), &mut last, None).expect("encoded");
     assert!(!flag(&again));
-    // A reveal changes no trait, so a restart for it sets nothing.
     encode(
         start_input(InputKind::Secret { revealed: false }, true),
         &mut last,
@@ -496,7 +489,6 @@ fn unchanged_traits_leave_the_flag_clear() {
     )
     .expect("encoded");
     assert!(!flag(&reveal));
-    // Other requests never carry the flag.
     let moved = encode(
         PlatformRequest::SelectionChanged(selection(1, 1)),
         &mut last,
@@ -522,7 +514,7 @@ fn a_secret_requests_debug_has_no_length() {
         !shown.contains("4321") && !shown.contains("8765"),
         "{shown}"
     );
-    // A secret field's selection change is known only by the config the host reads.
+    // Only the config says that the field is a secret.
     let masked = secret_config(true);
     let moved = encode(
         PlatformRequest::SelectionChanged(selection(6543, 6543)),
@@ -532,9 +524,7 @@ fn a_secret_requests_debug_has_no_length() {
     .expect("encoded");
     let shown = format!("{moved:?}");
     assert!(!shown.contains("6543"), "{shown}");
-    // The kind stays, so a log shows what happened.
     assert!(shown.contains("kind"), "{shown}");
-    // A field of a plain kind shows its numbers.
     let plain = encode(
         PlatformRequest::SelectionChanged(selection(6543, 6543)),
         &mut last,
@@ -586,7 +576,6 @@ fn a_sensitive_copy_debug_shows_no_length() {
 
 #[test]
 fn a_typed_commit_debug_shows_no_text() {
-    // The edit a shell makes of a password: `ImeEdit`'s own `Debug` shows lengths only.
     let typed = utf16("hunter2-marker");
     let edit = edit(EDIT_COMMIT, Some(&typed), 1, 0).expect("a commit");
     let shown = format!("{edit:?}");
@@ -688,7 +677,6 @@ fn wire_structs_have_the_header_layout() {
     assert_eq!(align_of::<WireRect>(), 4);
     assert_eq!(size_of::<WireRequest>(), 48);
     assert_eq!(size_of::<WireEditorInfo>(), 56);
-    // The font entry's layout stays as it was (this task adds no field to it).
     assert_eq!(size_of::<FontEntry>(), 40);
 }
 
@@ -709,7 +697,7 @@ fn a_reversed_query_range_is_refused() {
 
 #[test]
 fn huge_query_offsets_are_kept_for_the_core() {
-    // The core holds offsets past the text to it; the check only refuses what is not a range.
+    // The core holds offsets to the text.
     let max = usize::try_from(i64::MAX).expect("a 64-bit target");
     assert_eq!(query_range(0, i64::MAX), Some((0, max)));
     assert_eq!(query_range(i64::MAX, i64::MAX), Some((max, max)));
@@ -726,7 +714,7 @@ fn a_long_text_query_is_capped() {
 
 #[test]
 fn the_cap_is_androids_number() {
-    // The twins carry one number: Android's `MAX_QUERY_UNITS` (`framebind-android/src/ime`).
+    // The number of Android's `MAX_QUERY_UNITS`.
     assert_eq!(MAX_IME_QUERY_UNITS, 32 * 1024);
 }
 
@@ -756,7 +744,7 @@ fn refused_requests_are_sensitive_copies_and_clears() {
     };
     let clear = encoded(PlatformRequest::ClearClipboard { serial: 3 });
     let paste = encoded(PlatformRequest::Paste);
-    // Off the iPhone every clear belongs to a refused copy: only a sensitive copy queues one.
+    // Only a sensitive copy queues a clear.
     assert!(is_refused(&copy(true), false));
     assert!(is_refused(&clear, false));
     assert!(!is_refused(&copy(false), false));
@@ -772,7 +760,7 @@ fn only_a_told_iphone_device_hands_over() {
         is_iphone(true, Some(true)),
         "the device target, told it is an iPhone"
     );
-    // An iPhone build on a Mac ("Designed for iPhone", PlayCover) is told it is not one.
+    // An iPhone build on a Mac.
     assert!(!is_iphone(true, Some(false)));
     assert!(!is_iphone(true, None), "not told: not an iPhone");
     for told in [Some(true), Some(false), None] {
@@ -805,8 +793,7 @@ fn a_field_without_copy_keeps_its_text_from_the_system() {
 
 #[test]
 fn host_actions_encode_their_fixed_codes() {
-    // Android's numbers (`framebind-android`'s `ime::request`): 10 to 13, and a haptic's kind
-    // in the first number, 0 to 7 in `Haptic`'s order.
+    // The numbers of `framebind-android`.
     assert_eq!(
         (REQUEST_OPEN_URL, REQUEST_SHARE_TEXT, REQUEST_HAPTIC),
         (10, 11, 12)
@@ -879,10 +866,9 @@ fn a_bad_link_is_refused_and_wiped() {
         "https://example.org/\n",
         "https://example.org/\u{7f}",
         "https://exämple.org",
-        // A `\\` is no character of a link: one parser reads `a.b` as the host, another `evil.org`.
+        // Some parsers take `a.b` as the host, others `evil.org`.
         "https://a.b\\@evil.org/",
         "mailto:a\\b@c.d",
-        // A web link names a host.
         "https:",
         "https:example.org",
         "https:/example.org",
@@ -930,7 +916,6 @@ fn a_bad_share_is_refused_and_wiped() {
 
 #[test]
 fn no_unknown_kind_is_produced() {
-    // Every kind `encode` hands the shell is one the header names; flings are never handed.
     let named = [
         REQUEST_START_INPUT,
         REQUEST_HIDE_KEYBOARD,

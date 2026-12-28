@@ -1,26 +1,23 @@
 import os
 
-/// The live updates' activities of this process: shows one after the other, ends at once.
+/// The Live Activities of this process. Shows run one after the other, and ends start at once.
 ///
-/// **What counts as gone.** The system's list does not say when it cannot be read: it is empty then.
-/// So every activity that a show started or a list named is remembered until it is dismissed, and an
-/// end covers it whatever the list says later. An activity that no list ever named cannot be known. An
-/// empty list is therefore believed only after the list has once held one in this process, or was
-/// empty for `emptyListProof` from its first read on.
+/// The system's list of activities is also empty when it cannot be read. So every activity that a
+/// show started or a list named is remembered until it is dismissed, and an empty list is believed
+/// only after a list has named one, or `emptyListProof` after the first read.
 final class LiveActivities: Sendable {
-    /// The most activities whose `end` has not returned. One more waits for one of them.
+    /// The most activities whose `end` has not returned. Others wait for one of them.
     static let maxOpenEndCalls = 8
-    /// The most threads that a hanging list holds. An end past it asks what is known to end, tries
-    /// again at each tick, and fails when it is out of time.
+    /// The most threads that a hanging list can hold. An end past it tries again at each tick.
     static let maxOpenLists = 4
-    /// The most threads that a hanging read of a state holds. A look past it is made at a later tick.
+    /// The most threads that a hanging read of a state can hold.
     static let maxOpenLooks = 8
-    /// How long the list is read again before "empty" is believed, once in a process: just after a
-    /// launch the system may not have it ready.
+    /// The system may not have the list ready just after a launch.
     static let emptyListProof: Duration = .seconds(1)
 
-    /// No background task begins for this long after the system took one back, and none is kept with
-    /// less of the app's time left. The twin of `REST_MS` in `framebind-notice-center`.
+    /// iOS kills an app whose background task begins when its time is almost over. So none is held
+    /// with less time left, or for this long after the system took one back. The same as `REST_MS`
+    /// in `framebind-notice-center`.
     static let restSeconds: Double = 10
 
     private struct Show: Sendable {
@@ -30,34 +27,33 @@ final class LiveActivities: Sendable {
         let answer: LiveAnswer
     }
 
-    /// An activity that is not known to be gone.
+    /// An activity that may still be on a screen.
     private struct Known: Sendable {
         let activity: any LiveActivity
         let slot: Int
-        /// Counts the activities that this process started; 0 for one that the list named.
+        /// Counts the activities this process started. 0 for one that only the list named.
         let number: Int
     }
 
     private struct State: Sendable {
-        /// Their turn has not come. Rust sends no more while 16 are unanswered.
+        /// Rust sends no more shows while 16 are unanswered.
         var waiting: [Show] = []
         var isShowing = false
-        /// The slot of the show that has its turn, and whether an end came since that turn.
+        /// The slot of the running show, and whether an end of that slot came meanwhile.
         var current: (slot: Int, isEnded: Bool)?
         var known: [String: Known] = [:]
-        /// The activity that each slot's last first show started: later shows update it.
+        /// The id of the activity that each slot's last first show started.
         var started: [Int: String] = [:]
-        /// Whether a background task may begin: as the last end said, and not after an expiry.
+        /// Whether a background task may begin, from Rust's last end.
         var mayHoldApp = false
         /// The system took a task back less than `restSeconds` ago.
         var rests = false
-        /// How many activities this process started.
         var startCount = 0
         var isEmptyListBelieved = false
-        /// The time runs after which an empty list is believed.
+        /// `emptyListProof` is running.
         var waitsForProof = false
 
-        /// The activities of `slots`, or all with `nil`, that are not known to be gone.
+        /// The activities of `slots`, or all of them for nil.
         func activities(in slots: Set<Int>?) -> [any LiveActivity] {
             known.values.filter { slots?.contains($0.slot) ?? true }.map(\.activity)
         }
@@ -77,7 +73,7 @@ final class LiveActivities: Sendable {
 
     // MARK: Shows
 
-    /// Shows `post` in its slot when the shows before it are over.
+    /// Queues `post`, and runs the queue when nothing else does.
     func show(isFirst: Bool, _ post: LivePost, _ answer: LiveAnswer) {
         guard post.attributes.fits(post.state) else {
             answer.give(.failed)
@@ -128,7 +124,7 @@ final class LiveActivities: Sendable {
     }
 
     private func request(_ show: Show) -> LiveOutcome {
-        // An end that came while the slot was cleared: the ended text is not posted at all.
+        // An end came while the slot was cleared, so its text is not posted at all.
         guard !isEnded else { return .removed }
         let activity: any LiveActivity
         do {
@@ -145,13 +141,11 @@ final class LiveActivities: Sendable {
             state.started[show.slot] = id
             return state.current?.isEnded ?? false
         }
-        // An end that came while the system took it may not have found it. Rust ends it again when it
-        // hears of it, which a suspended app does not.
+        // An end came while the system started the activity, and may have missed it.
         if isEnded { endAtOnce([activity], list: { ([], true) }, answer: nil) }
         return .done
     }
 
-    /// Whether an end of its slot came since the running show had its turn.
     private var isEnded: Bool {
         state.withLock { $0.current?.isEnded ?? false }
     }
@@ -165,7 +159,7 @@ final class LiveActivities: Sendable {
         }
     }
 
-    /// Swift's own threads are few, and a call into the system that blocks would hold one.
+    /// A call that blocks would hold one of Swift's few shared threads.
     private func onThreadOfItsOwn<Value: Sendable>(
         _ work: @escaping @Sendable () -> Value
     ) async -> Value {
@@ -176,12 +170,8 @@ final class LiveActivities: Sendable {
 
     // MARK: Ends
 
-    /// Ends every activity of `slots`, or every one there is with `nil`. A show of them whose turn has
-    /// not come is over, with nothing posted.
-    ///
-    /// `holdsApp` says whether a background task may begin now, which Rust knows of the whole app:
-    /// one that begins just after the system took such time back is never told of its end, and the
-    /// system kills the app for it.
+    /// Ends the activities of `slots`, or all of them for nil. A show of them that still waits is
+    /// answered as removed. `holdsApp` allows a background task.
     func end(_ slots: Set<Int>?, holdsApp: Bool, _ answer: LiveAnswer) {
         let (over, known, count) = state.withLock { state in
             state.mayHoldApp = holdsApp && !state.rests
@@ -195,8 +185,8 @@ final class LiveActivities: Sendable {
         endAtOnce(known, list: { self.list(slots, upTo: count) }, answer: answer)
     }
 
-    /// Holds a background task until `answer` has been given. The activities are asked to end first:
-    /// the system refuses the task to an app that it is about to suspend, which is over in no time.
+    /// Holds a background task until the end is over. The activities are asked to end first, since
+    /// the system refuses a task when it is about to suspend the app.
     private func endAtOnce(
         _ known: [any LiveActivity], list: @escaping LiveEnding.List, answer: LiveAnswer?
     ) {
@@ -213,12 +203,11 @@ final class LiveActivities: Sendable {
                 answer?.give(.outOfTime)
                 ending.fail()
             })
-        // The limit is the app's: a task of its own can have run out, which nobody tells. Asked now
-        // and not before: what the system says of an app with no task is not known.
+        // Read after the task began: without one the value means nothing.
         if system.backgroundTimeRemaining < Self.restSeconds { hold.release() }
     }
 
-    /// The system took a task back. An end that Rust sent before it heard of that says `true` still.
+    /// The system took a task back. Rust may not know yet, so its next end can still allow one.
     private func rest() {
         state.withLock { state in
             state.mayHoldApp = false
@@ -236,7 +225,6 @@ final class LiveActivities: Sendable {
         }
     }
 
-    /// Lets go of the activities that are gone, and of the texts in them.
     private func forget(_ gone: Set<String>) {
         let forgotten = state.withLock { state in
             defer {
@@ -245,12 +233,12 @@ final class LiveActivities: Sendable {
             }
             return state.known
         }
-        // They drop here, with the lock free.
+        // The texts in them are released here, outside the lock.
         _ = forgotten
     }
 
-    /// What the system lists of `slots`, without the activities that this process started after its
-    /// first `count`: a list that comes late may name one of a live update that began after the end.
+    /// What the system lists of `slots`. It leaves out the activities that this process started
+    /// after its first `count`, which belong to a live update that began after the end.
     private func list(
         _ slots: Set<Int>?, upTo count: Int
     ) -> (found: [any LiveActivity], isAll: Bool) {

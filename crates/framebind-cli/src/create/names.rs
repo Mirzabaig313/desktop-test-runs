@@ -1,6 +1,4 @@
-//! The rules for the names `create` takes: the crate name (the folder's last part), the
-//! application id and the launcher label. A refusal is a bad argument (exit 64) and names the
-//! rule, never the value given.
+//! The rules for the names `create` takes. A refusal names the rule, never the value.
 
 use std::path::Path;
 
@@ -10,16 +8,13 @@ use crate::project::apple::is_label;
 use crate::project::desktop::is_app_id;
 use crate::project::{is_application_id, is_bundle_id, is_windows_device_name};
 
-/// The most characters a crate name holds: the first letter and 39 more.
 const MAX_CRATE_NAME_CHARS: usize = 40;
 
-/// The framework's own prefix, which no app's crate takes.
+/// No app's crate may start with it.
 const FRAMEWORK_PREFIX: &str = "framebind";
 
-/// The keywords of Kotlin (its hard keywords) and Java (its reserved keywords and its literals
-/// `true`, `false` and `null`). The id is also the Kotlin package of the app's activity, and a
-/// package name cannot hold one; Kotlin's soft keywords (`data`, `open`) and Java's contextual
-/// ones (`record`, `yield`) are names there.
+/// Kotlin's hard keywords, and Java's keywords and literals. The id is also the package of the
+/// app's activity, which cannot hold one.
 const KEYWORDS: &[&str] = &[
     "abstract",
     "as",
@@ -86,9 +81,7 @@ const KEYWORDS: &[&str] = &[
     "while",
 ];
 
-/// The names a crate cannot take, in their Rust form (`-` as `_`): Rust 2024's strict and
-/// reserved keywords, which cannot be a path (`{{crate_snake}}::app`), and the built-in crates,
-/// which an app's crate of that name would shadow. `cargo new` refuses the same names.
+/// Rust's keywords, and the built-in crates an app's crate would shadow. With `_` for `-`.
 const RUST_RESERVED: &[&str] = &[
     "abstract",
     "alloc",
@@ -148,23 +141,18 @@ const RUST_RESERVED: &[&str] = &[
     "yield",
 ];
 
-/// The names cargo refuses for a program, since its build output has a folder of each
-/// (`is_conflicting_artifact_name` in cargo's `src/util/restricted_names.rs`, read at 1.99.0). The
-/// desktop program is named after the app, and cargo's refusal is of the whole workspace.
+/// Folders in cargo's build output. cargo refuses a program with one of these names
+/// (`is_conflicting_artifact_name` in its `restricted_names.rs`).
 const CARGO_FOLDERS: [&str; 4] = ["build", "deps", "examples", "incremental"];
 
-/// The first two names of every id the framework keeps for itself.
+/// The start of the framework's own ids.
 const FRAMEWORK_ID: [&str; 2] = ["dev", "framebind"];
 
-/// The first two names of the placeholder ids app stores refuse.
+/// The start of the placeholder ids, which app stores refuse.
 const EXAMPLE_ID: [&str; 2] = ["com", "example"];
 
-/// The app's crate name: the last part of `folder`, a lowercase letter and then at most 39
-/// lowercase letters, digits, `-` or `_`, not starting with `framebind`, not a name Windows
-/// keeps for a device, not one of [`CARGO_FOLDERS`], and not a Rust keyword or built-in crate's
-/// name once each `-` is `_`. An app with no desktop half keeps to the same rule, so it can gain
-/// one.
-/// The rule is the same on every system, so an app made on one builds on the others.
+/// The app's crate name, from the last part of `folder`. The rules are the same on every system and
+/// for every platform, so an app builds on another system and can gain a desktop half later.
 pub(crate) fn crate_name(folder: &Path) -> Result<String, Failure> {
     let name = folder
         .file_name()
@@ -215,16 +203,13 @@ fn is_crate_pattern(name: &str) -> bool {
         })
 }
 
-/// The id `create` gives an app without `--id`: `com.example.<crate>`, with each `-` as `_`.
+/// The id of an app that was created without `--id`.
 pub(crate) fn default_id(crate_name: &str) -> String {
     format!("com.example.{}", crate_name.replace('-', "_"))
 }
 
-/// Checks an application id: the Gradle plugin's pattern (`ManifestValidator`), no name that is
-/// a Kotlin or Java keyword, no name that is a Windows device name in any case (each name is a
-/// folder of the activity's Kotlin package, and holds no dot, so a device name with an
-/// extension part cannot be one name), at most [`MAX_APP_ID_BYTES`] long (it is a desktop app's id
-/// too), and not under `dev.framebind` in any case.
+/// Checks an application id. It is also the desktop app id and the package of the activity, and
+/// each of its names becomes a folder.
 pub(crate) fn check_id(id: &str) -> Result<(), Failure> {
     if !is_application_id(id) {
         return Err(Failure::bad_arguments(
@@ -260,15 +245,12 @@ pub(crate) fn check_id(id: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The bundle identifier of an app whose application id is `id`: the same names with each `_` as
-/// `-`, since Apple's identifiers hold no underscore and the application id may.
+/// The bundle identifier for application id `id`. Apple allows no underscore.
 pub(crate) fn apple_id(id: &str) -> String {
     id.replace('_', "-")
 }
 
-/// Checks a bundle identifier against Apple's characters. One made by [`apple_id`] from a checked
-/// application id always passes; the check keeps a change to either rule from writing an id
-/// Apple refuses.
+/// An id made by [`apple_id`] from a checked application id always passes.
 pub(crate) fn check_bundle_id(id: &str) -> Result<(), Failure> {
     if is_bundle_id(id) {
         return Ok(());
@@ -284,7 +266,7 @@ pub(crate) fn is_example_id(id: &str) -> bool {
     starts_with_names(id, EXAMPLE_ID, false)
 }
 
-/// Whether the first two names of `id` are `names`, compared without case when `any_case`.
+/// Whether `id` starts with the two `names`.
 fn starts_with_names(id: &str, names: [&str; 2], any_case: bool) -> bool {
     let mut parts = id.split('.');
     names.iter().all(|wanted| {
@@ -298,9 +280,6 @@ fn starts_with_names(id: &str, names: [&str; 2], any_case: bool) -> bool {
     })
 }
 
-/// Checks a launcher label: 1 to 50 printable ASCII characters, none of `<`, `>`, `&`, a quote
-/// or a backslash, no `@` or `?` first (Android reads those as a reference), and no space at
-/// either end (Android trims it, and a label of spaces only would show nothing).
 pub(crate) fn check_label(label: &str) -> Result<(), Failure> {
     if is_label(label) {
         return Ok(());

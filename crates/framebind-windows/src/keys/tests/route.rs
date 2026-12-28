@@ -1,5 +1,3 @@
-//! The route of a key: the text service first, then the app, then Windows.
-
 use framebind_core::{Key, KeyEvent, Modifiers};
 
 use super::super::route::*;
@@ -14,12 +12,11 @@ fn message(msg: u32, virtual_key: usize) -> KeyMessage {
     key(msg, virtual_key, 1).expect("a key message")
 }
 
-/// A press of `virtual_key` that no text service took.
+/// A press that no text service took.
 fn press(route: &mut KeyRoute, virtual_key: usize, mods: Modifiers) -> KeyStep {
     route.step(message(WM_KEYDOWN, virtual_key), mods, None, false)
 }
 
-/// A character message of `unit` with no field focused.
 fn typed(route: &mut KeyRoute, msg: u32, unit: usize, mods: Modifiers) -> Option<KeyStep> {
     route.character(msg, unit, 1, mods)
 }
@@ -80,7 +77,7 @@ fn the_next_key_types_again() {
 
 #[test]
 fn a_release_ends_the_drop() {
-    // A character with no key of its own (the emoji panel's) may follow.
+    // A character without a key may follow, for example from the emoji panel.
     let mut route = KeyRoute::new();
     press(&mut route, 0x41, CTRL);
     route.taken();
@@ -93,13 +90,12 @@ fn a_release_ends_the_drop() {
 #[test]
 fn a_system_key_passes_on_untaken() {
     let mut route = KeyRoute::new();
-    // Alt+Q comes as a character next, and a lone Alt is the system's.
+    // Alt+Q comes as a character next. A lone Alt is for Windows.
     for virtual_key in [LETTER_Q, 0x12] {
         let step = route.step(message(WM_SYSKEYDOWN, virtual_key), ALT, None, false);
         assert_eq!(step, KeyStep::PassOn);
     }
-    // Alt+Left and Alt+F4 are the app's to take first; one it does not take is passed on, and
-    // Windows closes the window.
+    // The app gets Alt+Left and Alt+F4 first.
     for (virtual_key, named) in [(0x25, Key::Left), (0x73, Key::F(4))] {
         assert_eq!(
             route.step(message(WM_SYSKEYDOWN, virtual_key), ALT, None, false),
@@ -131,7 +127,7 @@ fn an_alt_shortcut_reaches_the_app() {
 #[test]
 fn an_alt_character_goes_to_the_app_first() {
     let mut route = KeyRoute::new();
-    // Alt+Q, and Alt+Space, the window menu's: the app's field keys leave them to Windows.
+    // Alt+Q and Alt+Space.
     for (unit, character) in [(0x71, 'q'), (0x20, ' ')] {
         let step = route.character(WM_SYSCHAR, unit, 1, ALT);
         assert_eq!(step, char_event(character, ALT));
@@ -152,7 +148,7 @@ fn an_alt_gr_character_is_text() {
 
 #[test]
 fn a_control_character_key_is_heard_once() {
-    // Windows makes a space of Ctrl+Space too, whether or not the app took the key.
+    // Windows also makes a space of Ctrl+Space.
     let mut route = KeyRoute::new();
     let step = route.step(message(WM_KEYDOWN, 0x20), CTRL, Some(' '), false);
     assert_eq!(Some(step), char_event(' ', CTRL));
@@ -176,7 +172,7 @@ fn a_dropped_character_wipes_the_half() {
         let before = half_wipes();
         act(&mut route);
         assert_eq!(half_wipes() - before, 1);
-        // The other half is alone now.
+        // The second half has lost its partner.
         let alone = route.character(WM_CHAR, low, 1, NONE);
         assert!(matches!(alone, Some(KeyStep::PassOn | KeyStep::Stop)));
     };

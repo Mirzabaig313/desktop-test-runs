@@ -1,4 +1,4 @@
-//! What the tests of several modules share.
+//! Helpers shared by the tests.
 
 use std::fs;
 use std::ops::Deref;
@@ -9,16 +9,16 @@ use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
 
-/// The file that holds one switch, `on = true`, byte by byte.
+/// A file with one switch, `on = true`.
 pub(crate) const ON_FILE: &[u8] = b"FBS\x01\x01\x00\x02on\x01\x01\x00\x01";
 
-/// The file that holds no setting.
+/// A file with no settings.
 pub(crate) const EMPTY_FILE: &[u8] = b"FBS\x01\x00\x00";
 
-/// Only a hang ends a wait of this length: every answer comes by itself.
+/// The limit of every wait in the tests. Only a hang reaches it.
 pub(crate) const HANG: Duration = Duration::from_secs(20);
 
-/// Runs `wait` on a thread of its own and hands on its answer, or fails the test after [`HANG`].
+/// Runs `wait` on its own thread and returns its answer, or fails the test after [`HANG`].
 pub(crate) fn within<T: Send + 'static>(
     what: &str,
     wait: impl FnOnce() -> T + Send + 'static,
@@ -32,7 +32,7 @@ pub(crate) fn within<T: Send + 'static>(
         .unwrap_or_else(|error| panic!("{what} gave no answer: {error}"))
 }
 
-/// An empty folder of this test alone, removed with what is in it when the value drops.
+/// A new, empty folder, removed on drop.
 pub(crate) struct TemporaryFolder(PathBuf);
 
 impl TemporaryFolder {

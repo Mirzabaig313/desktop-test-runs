@@ -8,7 +8,6 @@ fn size(w: u32, h: u32) -> Size {
 fn a_texture_grows_in_steps() {
     assert_eq!(grown(size(1, 129), None), size(128, 256));
     assert_eq!(grown(size(256, 128), None), size(256, 128), "already whole");
-    // No smaller than the one it replaces, on either axis.
     let replaced = Some(size(512, 128));
     assert_eq!(grown(size(200, 300), replaced), size(512, 384));
 }
@@ -16,7 +15,7 @@ fn a_texture_grows_in_steps() {
 #[test]
 fn a_device_limit_holds_the_stepped_side() {
     assert!(is_usable(size(4096, 1), 4096));
-    // 4,060 px fit the limit, but the texture made for them does not.
+    // 4,060 px fit, but the texture made for them is larger.
     assert!(!is_usable(size(4060, 100), 4064));
     assert!(!is_usable(size(4097, 100), 4096));
     for none in [size(0, 100), size(100, 0)] {

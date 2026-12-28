@@ -1,7 +1,6 @@
-//! The dialog's slide: the card rises from 20 dp below its place as it fades in and goes 10 dp
-//! up as it fades out, on the same progress as its opacity. The scrim never moves. The card's
-//! place is read from its surface fill (where it is drawn), and from its accessibility node when
-//! no fill is drawn (the first frame of an enter), which is where it is hit.
+//! The dialog's slide: the card rises from 20 dp below its place as it fades in and goes 10 dp up
+//! as it fades out. Its place is read from its surface fill, and from its accessibility node when
+//! no fill is drawn (the first frame of an enter).
 
 use accesskit::Role;
 use framebind_core::App;
@@ -14,23 +13,20 @@ use super::dialog_motion::{
 };
 use super::{bounds, middle, tap};
 
-/// How far below its place the card starts, in dp.
+/// Below its place.
 const ENTER_OFFSET_DP: f32 = 20.0;
-/// How far above its place the card ends, in dp (negative is up).
+/// Above its place: negative is up.
 const EXIT_OFFSET_DP: f32 = -10.0;
-/// How far a drawn place may differ from the curve, in dp.
 const TOLERANCE_DP: f32 = 0.15;
-/// How far the 8-bit alpha of a fill may differ from the opacity it stands for.
 const ALPHA_STEP: f32 = 0.01;
 
 /// What one drawn frame showed of the card.
 #[derive(Clone, Copy, Debug)]
 struct Shown {
-    /// Ms since the first frame of the run.
+    /// Since the first frame of the run.
     at_ms: f32,
-    /// The card's opacity.
     opacity: f32,
-    /// How far below its place the card is drawn, in dp; `None` when it is not on screen.
+    /// How far below its place the card is drawn, in dp. `None` when it is not on screen.
     offset: Option<f32>,
 }
 
@@ -41,17 +37,16 @@ fn hit_top(app: &mut App) -> Option<f32> {
     Some(bounds(&u, id).y0 as f32)
 }
 
-/// The height of the window every test app has, in dp (`app_at`).
+/// The window of [`app_at`].
 const WINDOW_HEIGHT_DP: f32 = 800.0;
 
-/// Where the card named `name` rests: centred in the window, from the height of its node. The
-/// place comes from geometry, not from the motion, so a motion that ends off its place fails.
+/// Where the card named `name` rests, from geometry and not from the motion, so a motion that ends
+/// off its place fails.
 fn centred_top(app: &mut App, name: &str) -> f32 {
     let card = node_bounds(app, Role::Dialog, name);
     (WINDOW_HEIGHT_DP - (card.y1 - card.y0) as f32) / 2.0
 }
 
-/// The top of the card of the delete dialog at rest.
 fn rest_top() -> f32 {
     let (mut app, d) = dialog_app_in(true, 400, true);
     app.update(|| d.open.set(true));
@@ -59,7 +54,7 @@ fn rest_top() -> f32 {
     centred_top(&mut app, "Delete note?")
 }
 
-/// Draws 120 Hz frames from `*ns` on until one is not drawn (or `max` were).
+/// Draws 120 Hz frames from `*ns` on until one is not drawn, or `max` were.
 fn frames(app: &mut App, ns: &mut i64, rest: f32, max: usize) -> Vec<Shown> {
     let mut out = Vec::new();
     let mut first = None;
@@ -78,12 +73,10 @@ fn frames(app: &mut App, ns: &mut i64, rest: f32, max: usize) -> Vec<Shown> {
     out
 }
 
-/// The frames of `shown` that have an offset, with it.
 fn offsets(shown: &[Shown]) -> Vec<f32> {
     shown.iter().filter_map(|s| s.offset).collect()
 }
 
-/// A plain enter from a closed dialog, drawn to its end.
 fn enter_run() -> (Vec<Shown>, f32) {
     let rest = rest_top();
     let (mut app, d, mut ns) = animated();
@@ -91,7 +84,6 @@ fn enter_run() -> (Vec<Shown>, f32) {
     (frames(&mut app, &mut ns, rest, 60), rest)
 }
 
-/// A plain exit of an open dialog, drawn to its end.
 fn exit_run() -> (Vec<Shown>, f32) {
     let rest = rest_top();
     let (mut app, d, mut ns) = animated();
@@ -188,8 +180,7 @@ fn largest_steps() -> (f32, f32) {
     most
 }
 
-/// Asserts that no frame of `run` is further from the one before in opacity or offset than
-/// `most`, one frame of the motion at its fastest.
+/// Asserts that no two frames of `run` in a row differ by more than `most`.
 fn assert_no_jump(run: &[Shown], most: (f32, f32)) {
     for w in run.windows(2) {
         let d_opacity = (w[1].opacity - w[0].opacity).abs();
@@ -200,9 +191,8 @@ fn assert_no_jump(run: &[Shown], most: (f32, f32)) {
     }
 }
 
-/// Asserts that the first frame after a turn is where the one before it was, give or take what
-/// one frame of the new motion's start moves (a turn does not stop the ticker, so that frame has
-/// a normal step behind it). A jump to the other direction's pose is 15 dp or more.
+/// Asserts that the first frame after a turn is where the one before it was, give or take one frame
+/// of the new motion. A jump to the other direction's pose is 15 dp or more.
 fn assert_turn_keeps_pose(before: &Shown, after: &Shown) {
     let (a, b) = (
         before.offset.expect("on screen"),
@@ -342,7 +332,6 @@ fn a_card_without_its_motion_never_moves() {
     assert_eq!(seen[0].card_top, None, "gone");
 }
 
-/// The bounds of the node named `name` of role `role`, as hit now.
 fn node_bounds(app: &mut App, role: Role, name: &str) -> accesskit::Rect {
     let u = tree(app);
     bounds(&u, labelled(&u, role, name).0)
@@ -389,7 +378,6 @@ fn a_rising_card_takes_no_input() {
     play(&mut app, &mut ns, 60);
 }
 
-/// The tops of the cards drawn in `seen`.
 fn tops(seen: &[Seen]) -> Vec<f32> {
     seen.iter().filter_map(|s| s.card_top).collect()
 }

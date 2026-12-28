@@ -1,6 +1,3 @@
-//! `framebind_host_back`, `framebind_host_can_go_back` and `framebind_host_back_swipe`: system
-//! Back and the left-edge pan, through the exports, on the gallery and on a root that records.
-
 use super::*;
 use crate::codes::{
     BACK_CANCELLED, BACK_INVOKED, BACK_PROGRESS, BACK_STARTED, EDGE_LEFT, EDGE_NONE, EDGE_RIGHT,
@@ -8,12 +5,11 @@ use crate::codes::{
 };
 use framebind_core::BackEdge;
 
-/// The events the recording app got since the last call.
 pub(super) fn recorded() -> Vec<BackEvent> {
     BACK_EVENTS.with(|events| std::mem::take(&mut *events.borrow_mut()))
 }
 
-/// The recording app drawing into a fake backend at 780 by 1688 px, so a swipe's width is 780.
+/// At 780 by 1688 px, so a swipe's width is 780.
 fn recorder_host() -> (i64, Clock) {
     APP_MODE.set(AppMode::BackRecorder);
     let (fake, _probe) = FakeBackend::new();
@@ -23,7 +19,6 @@ fn recorder_host() -> (i64, Clock) {
     (host, clock)
 }
 
-/// The recording app with no layer attached.
 fn recorder_host_without_layer() -> i64 {
     APP_MODE.set(AppMode::BackRecorder);
     let host = new_host();
@@ -73,7 +68,7 @@ fn back_refuses_unknown_kinds_and_nan() {
         assert!(!framebind_host_back(host, kind, fraction, EDGE_NONE));
     }
     assert_eq!(recorded(), vec![], "the app heard nothing");
-    // No settle first: a frame a refused call asked for would be cleared by it.
+    // Before the settle, which would draw a frame the refused call asked for.
     assert!(!frame_due(host), "and no frame is wanted");
     settle(host, &mut clock);
     framebind_host_destroy(host);
@@ -81,8 +76,7 @@ fn back_refuses_unknown_kinds_and_nan() {
 
 #[test]
 fn an_unknown_edge_is_neutral() {
-    // `framebind_host`'s `back_event` takes an edge it does not know as no edge, as Android's
-    // `nativeBack` does (a newer system's edge must not lose the gesture): the host keeps it.
+    // A newer system's edge must not lose the gesture.
     let (host, _clock) = recorder_host();
     assert!(framebind_host_back(host, BACK_STARTED, 0.0, 9));
     assert!(framebind_host_back(host, BACK_STARTED, 0.0, -3));
@@ -108,7 +102,7 @@ fn an_unknown_edge_is_neutral() {
 
 #[test]
 fn a_swipe_without_a_layer_is_refused() {
-    // Never attached: the width is 0, and a swipe's fraction would be 0 / 0.
+    // The width is 0 before an attach.
     let host = recorder_host_without_layer();
     assert!(!swipe(host, SWIPE_BEGIN, 0.0, 0.0));
     assert!(!swipe(host, SWIPE_MOVE, 10.0, 0.0));
@@ -117,7 +111,6 @@ fn a_swipe_without_a_layer_is_refused() {
     assert_eq!(recorded(), vec![], "the app heard nothing");
     framebind_host_destroy(host);
 
-    // Detached: the layer went, and so did the width.
     let (host, _clock) = recorder_host();
     framebind_host_detach_layer(host);
     assert!(!swipe(host, SWIPE_BEGIN, 0.0, 0.0));
@@ -165,8 +158,7 @@ fn a_resize_sets_the_width_of_the_swipe() {
 
 #[test]
 fn a_real_attach_sets_the_swipe_width() {
-    // The other swipe tests attach through the test-only `attach_backend`; this one takes the
-    // path the shell takes, a real layer, where `attach_layer` sets the width.
+    // `attach_layer` sets the width, and the other tests attach a fake backend.
     let host = recorder_host_without_layer();
     let Some(_layer) = attached(host, 400) else {
         framebind_host_destroy(host);
@@ -187,8 +179,7 @@ fn a_failed_attach_ends_the_swipe() {
     let (host, _clock) = recorder_host();
     assert!(swipe(host, SWIPE_BEGIN, 0.0, 0.0));
     let object = NSObject::new();
-    // SAFETY: `object` is a live Objective-C object; the backend checks its class before it
-    // sends it a message.
+    // SAFETY: a live Objective-C object. The backend checks its class before it sends a message.
     assert!(!unsafe { framebind_host_attach_layer(host, as_ptr(&object), 64, 64) });
     assert_eq!(
         recorded(),
@@ -212,8 +203,7 @@ fn a_swipe_on_home_starts_nothing() {
     framebind_host_destroy(host);
 }
 
-/// UI-thread heap operations of `framebind_host_can_go_back`, which the shell calls after every
-/// frame.
+/// The shell calls it after every frame.
 const CAN_GO_BACK_HEAP_OPS: u64 = 0;
 
 #[test]
@@ -237,7 +227,7 @@ fn can_go_back_allocates_nothing() {
 fn an_edge_swipe_move_counts_its_heap() {
     let (host, mut clock) = list_host();
     assert!(swipe(host, SWIPE_BEGIN, 0.0, 0.0));
-    // Warm up: the first events build the navigator's gesture and size its buffers.
+    // The first events size the navigator's buffers.
     for _ in 0..4 {
         assert!(swipe(host, SWIPE_MOVE, 10.0, 0.0));
         framebind_host_frame(host, clock.next());
@@ -255,8 +245,7 @@ fn an_edge_swipe_move_counts_its_heap() {
         );
     });
     drop(held);
-    // Both counts are the app's own signal writes, so the test pins no number: the core
-    // allocates (so the equality cannot hold at 0 against 0) and the export adds nothing.
+    // The app allocates by itself, and the export adds nothing.
     assert!(
         through_core > 0,
         "a Progress allocates, so counts can differ"
@@ -303,8 +292,7 @@ fn back_adds_no_heap_over_the_core() {
 
 #[test]
 fn a_back_start_cancels_the_press() {
-    // A chip pressed, then the edge pan starts, then the press ends: the system took the gesture,
-    // so the chip is not tapped.
+    // The pan starts while a chip is pressed, so the end of the press is no tap.
     let tapped_after = |start_swipe: bool| {
         let (host, mut clock) = list_host();
         let chip = middle_px(host, "Starred");
@@ -357,7 +345,7 @@ fn an_edge_swipe_reports_each_event() {
     for _ in 0..3 {
         assert!(swipe(host, SWIPE_MOVE, 100.0, 0.0));
     }
-    // 300 of 780 px is under half; 2,000 px/s is 1,000 dp/s at scale 2, over the release speed.
+    // 300 of 780 px is under half. 2,000 px/s is 1,000 dp/s.
     assert!(swipe(host, SWIPE_END, 0.0, 2_000.0));
     assert_eq!(
         recorded(),
@@ -380,7 +368,7 @@ fn an_edge_swipe_reports_each_event() {
 
 #[test]
 fn the_release_speed_is_judged_in_dp() {
-    // 900 px/s at scale 2 is 450 dp/s, under the 500 dp/s that goes back: a slow release.
+    // 450 dp/s is too slow.
     let (host, _clock) = recorder_host();
     assert!(swipe(host, SWIPE_BEGIN, 0.0, 0.0));
     assert!(swipe(host, SWIPE_MOVE, 100.0, 0.0));
@@ -442,7 +430,6 @@ fn a_second_begin_restarts_the_swipe() {
 #[test]
 fn a_swipe_refuses_bad_values() {
     let (host, _clock) = recorder_host();
-    // No swipe runs: a move, an end and an unknown phase change nothing.
     assert!(!swipe(host, SWIPE_MOVE, 10.0, 0.0));
     assert!(!swipe(host, SWIPE_END, 0.0, 0.0));
     assert!(!swipe(host, 9, 0.0, 0.0));
@@ -450,7 +437,6 @@ fn a_swipe_refuses_bad_values() {
     assert_eq!(recorded(), vec![]);
     assert!(!frame_due(host), "a refused phase wants no frame");
     assert!(swipe(host, SWIPE_BEGIN, 0.0, 0.0));
-    // A swipe runs: a value that is not finite changes nothing, whatever the phase.
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         assert!(!swipe(host, SWIPE_MOVE, bad, 0.0), "dx {bad}");
         assert!(!swipe(host, SWIPE_MOVE, 0.0, bad), "vx {bad}");
@@ -459,7 +445,7 @@ fn a_swipe_refuses_bad_values() {
         assert!(!swipe(host, SWIPE_END, bad, 0.0), "end dx {bad}");
     }
     assert!(!swipe(host, 9, 0.0, 0.0));
-    // Every refusal left the swipe as it was: a cancel ends it, with one event.
+    // The refusals left the swipe running.
     assert!(swipe(host, SWIPE_CANCEL, 0.0, 0.0));
     assert_eq!(recorded(), vec![started_left(), BackEvent::Cancelled]);
     framebind_host_destroy(host);

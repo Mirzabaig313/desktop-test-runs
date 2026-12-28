@@ -1,7 +1,7 @@
 import XCTest
 
-/// Pictures of Apple's own tab bar and glass over pages of known brightness (`GlassTurnsApp.swift`), on
-/// iOS 26: does the glass turn between light and dark by what lies under it? `read-turns.py` reads them.
+/// Takes pictures of Apple's glass over pages of known brightness, to see when it turns between
+/// light and dark. `read-turns.py` reads them.
 final class GlassTurnsLab: LabCase {
     @MainActor
     func testGlassTurns() throws {
@@ -28,15 +28,15 @@ final class GlassTurnsLab: LabCase {
                 if scene == "end" { break }
                 app.buttons["next"].firstMatch.tap()
             }
-            // The bands: a real scroll under the bar.
+            // Scrolls the bands under the bar.
             for index in 0..<6 {
                 film("turns.\(theme).scroll\(index)", after: 0.8) { app.swipeUp(velocity: 300) }
             }
         }
     }
 
-    /// White and black in turn, each change in pictures 9 ms later than the last one's: how long after the
-    /// page the glass follows.
+    /// How long the glass takes to follow the page. The pictures of each change come 9 ms later
+    /// than those of the one before.
     @MainActor
     func testTurnTime() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("iOS 26 has the glass") }

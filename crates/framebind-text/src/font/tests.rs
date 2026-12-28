@@ -10,19 +10,15 @@ fn color_formats_are_detected_from_the_tables() {
     let format = |bytes: Vec<u8>| Font::from_bytes(bytes, 0).expect("font").color_format();
     assert_eq!(format(latin_bytes()), ColorFormat::Mono);
     assert_eq!(format(emoji_font_bytes(true)), ColorFormat::Bitmap);
-    // A COLR table without a palette cannot be painted, whatever its version.
     assert_eq!(format(emoji_font_bytes(false)), ColorFormat::UnreadableColr);
-    // COLR version 0 counts as color only with a palette to paint from.
+    // Version 0 counts as colour only with a palette.
     let colr_v0 = [0u8; 14];
     let v0 = with_table(&latin_bytes(), b"COLR", &colr_v0);
     assert_eq!(format(v0.clone()), ColorFormat::UnreadableColr);
     let cpal = [0u8; 12];
     assert_eq!(format(with_table(&v0, b"CPAL", &cpal)), ColorFormat::Layers);
-    // A COLRv1 font that also has color bitmaps draws them.
     let both = with_table(&emoji_font_bytes(false), b"sbix", &[0u8; 8]);
     assert_eq!(format(both), ColorFormat::Bitmap);
-    // COLR version 1 that also has version 0 records (and a palette) has layers swash
-    // can draw.
     assert_eq!(
         format(crate::test_support::colr_font_bytes(1)),
         ColorFormat::Layers
@@ -31,7 +27,6 @@ fn color_formats_are_detected_from_the_tables() {
         format(crate::test_support::colr_font_bytes(0)),
         ColorFormat::Layers
     );
-    // COLR version 1 with only paint graphs, and a palette: drawn by `colr`.
     assert_eq!(
         format(crate::test_support::noto_colrv1_bytes()),
         ColorFormat::ColrV1
@@ -44,7 +39,6 @@ fn color_formats_are_detected_from_the_tables() {
         ColorFormat::ColrV1
     );
     assert_eq!(format(colr_v1), ColorFormat::UnreadableColr, "no palette");
-    // A truncated COLR table is not trusted for color either, palette or not.
     let truncated = with_table(&latin_bytes(), b"COLR", &[0]);
     assert_eq!(format(truncated.clone()), ColorFormat::UnreadableColr);
     assert_eq!(
@@ -56,9 +50,8 @@ fn color_formats_are_detected_from_the_tables() {
     assert!(!ColorFormat::UnreadableColr.has_color() && !ColorFormat::Mono.has_color());
 }
 
-/// The Latin fixture with a version 1 `COLR` whose one base glyph, "O", is filled with palette
-/// colour 0 (the paint follows the list's one record, 10 bytes in), patched by `colr`, and a
-/// one-colour `CPAL` patched by `cpal`.
+/// The Latin fixture with a version 1 `COLR` that fills "O" with palette colour 0, and a one-colour
+/// `CPAL`, patched by `colr` and `cpal`.
 pub(super) fn colr_v1_font(colr: &dyn Fn(&mut Vec<u8>), cpal: &dyn Fn(&mut Vec<u8>)) -> Vec<u8> {
     use crate::test_support::{
         SOLID, colr_v1_list_table, cpal_table, glyph_over, latin_bytes, latin_glyph, with_table,
@@ -75,7 +68,7 @@ pub(super) fn colr_v1_font(colr: &dyn Fn(&mut Vec<u8>), cpal: &dyn Fn(&mut Vec<u
     )
 }
 
-/// "O" of `font` rasterised at 32 px as a font of `format` draws it.
+/// "O" at 32 px, as a font of `format` draws it.
 fn draw_o(font: &Font, format: ColorFormat) -> Option<crate::raster::Raster> {
     use crate::raster::{RasterScratch, rasterise};
     let o = crate::test_support::latin_glyph('O');
@@ -84,9 +77,8 @@ fn draw_o(font: &Font, format: ColorFormat) -> Option<crate::raster::Raster> {
     rasterise(font, &mut RasterScratch::default(), &request, &look)
 }
 
-/// Six `COLR` and `CPAL` tables that ttf-parser refused and read-fonts reads, each with what "O"
-/// draws from it: `colour` where its paint and the palette it names read, `outline` where they
-/// do not.
+/// Six unusual `COLR` and `CPAL` tables that read-fonts reads, and what "O" draws from each:
+/// `colour`, or `outline` where its paint or palette does not read.
 pub(super) fn colr_v1_table_cases() -> [(&'static str, Vec<u8>, &'static str); 6] {
     let past = |t: &mut Vec<u8>, field: usize| {
         let at = t.len() as u32 + 64;
@@ -129,10 +121,6 @@ pub(super) fn colr_v1_table_cases() -> [(&'static str, Vec<u8>, &'static str); 6
     ]
 }
 
-/// Paint graphs are `ColrV1` whenever read-fonts reads the `COLR` and its `CPAL`, the painter's
-/// reader: the tables below are ones it reads that ttf-parser, which painted before it, did not.
-/// Drawing "O" from each gives a colour glyph where its paint reads and the outline where it
-/// does not, and no read retires the font.
 #[test]
 fn colr_v1_tables_read_fonts_reads_are_painted() {
     let keep = |_: &mut Vec<u8>| {};
@@ -147,7 +135,6 @@ fn colr_v1_tables_read_fonts_reads_are_painted() {
         assert_eq!(kind, expected, "{what}");
         assert!(!font.is_retired(), "{what}");
     }
-    // The table the cases start from paints "O" in colour.
     let font = Font::from_bytes(colr_v1_font(&keep, &keep), 0).expect("font");
     assert!(matches!(
         draw_o(&font, ColorFormat::ColrV1),
@@ -155,8 +142,7 @@ fn colr_v1_tables_read_fonts_reads_are_painted() {
     ));
 }
 
-/// A font with no `sbix` whose `maxp` read-fonts cannot read is no strike font. Opening one is
-/// refused, so the rule is read on the model directly.
+/// Such a font does not open, so the rule is tested on the model directly.
 #[test]
 fn a_cut_maxp_makes_no_strike_font() {
     let mut bytes = crate::test_support::latin_bytes();
@@ -165,7 +151,7 @@ fn a_cut_maxp_makes_no_strike_font() {
         .map(|t| 12 + 16 * t)
         .find(|&at| &bytes[at..at + 4] == b"maxp")
         .expect("a maxp");
-    // Its version only: no glyph count.
+    // Its version only, without the glyph count.
     bytes[maxp + 12..maxp + 16].copy_from_slice(&4u32.to_be_bytes());
     let model = read_fonts::model::Font::new(bytes, 0).expect("a model");
     assert_eq!(color_format_of(&model), ColorFormat::Mono);
@@ -174,7 +160,7 @@ fn a_cut_maxp_makes_no_strike_font() {
 #[test]
 fn a_colr_cut_short_is_unreadable() {
     use crate::test_support::{cpal_table, latin_bytes, with_table};
-    // Version 0 and a cut header, with a palette: no base glyph or layer record is there.
+    // Version 0 with a cut header.
     let cpal = cpal_table(&[[255, 0, 0, 255]]);
     for len in [2, 13] {
         let colr = with_table(&latin_bytes(), b"COLR", &vec![0u8; len]);
@@ -185,8 +171,8 @@ fn a_colr_cut_short_is_unreadable() {
             "{len} bytes"
         );
     }
-    // Version 1 cut after the version 0 header, and version 1 whose BaseGlyphList lies past
-    // the table: no paint graph can be read.
+    // Version 1 cut after the version 0 header, and version 1 whose BaseGlyphList lies past the
+    // table.
     let mut header_only = vec![0u8; 14];
     header_only[1] = 1;
     let mut list_past = crate::test_support::colr_v1_list_table(&[]);
@@ -224,8 +210,6 @@ fn a_pre_pass_panic_is_a_bad_font() {
 #[test]
 fn tables_whose_counts_run_past_them_are_a_bad_font() {
     use crate::test_support::{colr_v1_list_table, cpal_table, latin_bytes, with_cmap, with_table};
-    // A format 12 or 13 cmap subtable whose group count runs past the table. u32::MAX
-    // would trip a debug assertion inside ttf-parser if it ever parsed the table.
     for format in [12, 13] {
         for count in [2, 1000, u32::MAX] {
             let bytes = with_cmap(&latin_bytes(), format, count, &[(0x41, 0x5A, 34)]);
@@ -237,8 +221,7 @@ fn tables_whose_counts_run_past_them_are_a_bad_font() {
         let fine = with_cmap(&latin_bytes(), format, 1, &[(0x41, 0x5A, 34)]);
         assert!(Font::from_bytes(fine, 0).is_ok());
     }
-    // COLRv1 lists: the BaseGlyphList (count at its start, 6-byte records) and the
-    // LayerList (4-byte offsets).
+    // The BaseGlyphList (6-byte records) and the LayerList (4-byte offsets).
     let cpal = cpal_table(&[[255, 0, 0, 255]]);
     let colr = |patch: &dyn Fn(&mut Vec<u8>)| {
         let mut t = colr_v1_list_table(&[(1, 0)]);
@@ -258,14 +241,13 @@ fn tables_whose_counts_run_past_them_are_a_bad_font() {
             "base glyph list {count}"
         );
         let r = colr(&|t| {
-            // A LayerList at the end of the table, its count past it.
             let at = t.len() as u32;
             t[18..22].copy_from_slice(&at.to_be_bytes());
             t.extend(count.to_be_bytes());
         });
         assert!(matches!(r, Err(TextError::BadFont)), "layer list {count}");
         let r = colr(&|t| {
-            // A ClipList: format, then the count.
+            // Format, then the count.
             let at = t.len() as u32;
             t[22..26].copy_from_slice(&at.to_be_bytes());
             t.push(1);
@@ -275,13 +257,12 @@ fn tables_whose_counts_run_past_them_are_a_bad_font() {
     }
 }
 
-/// A font whose `cmap` is one Unicode (0, 5) format 14 subtable with a single selector record,
-/// one Default UVS range and one Non-Default UVS mapping, with the three count fields set to
-/// `records`, `ranges` and `mappings` (1, 1, 1 is a well-formed table).
+/// A font whose `cmap` is one format 14 subtable. The arguments are the counts it claims, and 1, 1,
+/// 1 is well formed.
 pub(super) fn font_with_cmap14(records: u32, ranges: u32, mappings: u32) -> Vec<u8> {
     let mut sub = Vec::new();
     sub.extend(14u16.to_be_bytes());
-    // The record starts at 10; the Default UVS table follows it, then the Non-Default one.
+    // The record, then the Default UVS table, then the Non-Default one.
     let default_at = 10 + 11u32;
     let non_default_at = default_at + 4 + 4;
     sub.extend((non_default_at + 4 + 5).to_be_bytes());
@@ -306,8 +287,6 @@ pub(super) fn font_with_cmap14(records: u32, ranges: u32, mappings: u32) -> Vec<
 
 #[test]
 fn format_14_counts_that_run_past_the_table_are_a_bad_font() {
-    // u32::MAX records, ranges or mappings trip a debug assertion inside ttf-parser; 1,000
-    // run past the table without reaching it.
     for count in [1000, 0x1F1F_271F, u32::MAX] {
         for (what, bytes) in [
             ("records", font_with_cmap14(count, 1, 1)),
@@ -321,12 +300,11 @@ fn format_14_counts_that_run_past_the_table_are_a_bad_font() {
         }
     }
     assert!(Font::from_bytes(font_with_cmap14(1, 1, 1), 0).is_ok());
-    // Empty lists are well formed.
     assert!(Font::from_bytes(font_with_cmap14(1, 0, 0), 0).is_ok());
 }
 
-/// The Latin fixture with a `DMAP` table of `records` (3, 1) encoding records that all name one
-/// format 12 subtable of one group, its group count field set to `groups`.
+/// A `DMAP` table of `records` encoding records that all name one format 12 subtable, which claims
+/// `groups` groups.
 pub(super) fn font_with_dmap(records: u16, groups: u32) -> Vec<u8> {
     use crate::test_support::{cmap_format12, latin_bytes, with_table};
     let mut sub = cmap_format12(&[(0x100, 0x100, 3)]);
@@ -347,8 +325,6 @@ pub(super) fn font_with_dmap(records: u16, groups: u32) -> Vec<u8> {
 
 #[test]
 fn a_dmap_is_held_to_the_cmap_bounds() {
-    // `DMAP` has `cmap`'s format, and the shaper and the coverage scan walk its records as
-    // they walk `cmap`'s: the same record bound and counts apply.
     for records in [1, 64] {
         assert!(
             Font::from_bytes(font_with_dmap(records, 1), 0).is_ok(),
@@ -373,7 +349,7 @@ fn a_dmap_is_held_to_the_cmap_bounds() {
             "{groups} groups"
         );
     }
-    // More than `MAX_TABLES_PER_TAG` records of the tag are refused, as for every checked tag.
+    // More than `MAX_TABLES_PER_TAG`.
     let one = font_with_dmap(1, 1);
     assert!(Font::from_bytes(with_repeated_record(&one, b"DMAP", 3), 0).is_ok());
     assert!(matches!(
@@ -382,29 +358,26 @@ fn a_dmap_is_held_to_the_cmap_bounds() {
     ));
 }
 
-/// A font with one lookup in `table` (`GSUB`: single substitution by +1 under `ccmp`; `GPOS`:
-/// single positioning of +100 units of advance under `kern`; both format 1) that the default
-/// script's default language system names, and whose coverage is one format 2 range, `start` to
-/// `end`. A range whose end is below its start is malformed.
+/// A font with one lookup in `table`: a `GSUB` substitution by +1 under `ccmp`, or a `GPOS` advance
+/// of +100 under `kern`. Its coverage is the range `start` to `end`, malformed when `end` is below
+/// `start`.
 pub(super) fn font_with_range(table: &[u8; 4], start: u16, end: u16) -> Vec<u8> {
     font_with_lookup(table, start, end, 1)
 }
 
-/// [`font_with_range`] whose `GSUB` lookup adds `delta` to the glyph id (a `GPOS` lookup has no
-/// delta).
+/// [`font_with_range`] whose `GSUB` lookup adds `delta` to the glyph id.
 pub(super) fn font_with_lookup(table: &[u8; 4], start: u16, end: u16, delta: i16) -> Vec<u8> {
     let gsub = table == b"GSUB";
     let feature = if gsub { b"ccmp" } else { b"kern" };
     let mut scripts = 1u16.to_be_bytes().to_vec();
-    // One script, DFLT, whose table is 8 bytes in: a default language system 4 bytes after it,
-    // no others, no required feature and the one feature.
+    // One script, DFLT, with a default language system, no required feature and the one feature.
     scripts.extend(b"DFLT");
     for half in [8u16, 4, 0, 0, 0xFFFF, 1, 0] {
         scripts.extend(half.to_be_bytes());
     }
     let mut features = 1u16.to_be_bytes().to_vec();
     features.extend(feature);
-    // The feature, 8 bytes in: no parameters, one lookup, lookup 0.
+    // No parameters, one lookup, lookup 0.
     for half in [8u16, 0, 1, 0] {
         features.extend(half.to_be_bytes());
     }
@@ -416,14 +389,12 @@ pub(super) fn font_with_lookup(table: &[u8; 4], start: u16, end: u16, delta: i16
     }
     lookups.extend(&scripts);
     lookups.extend(&features);
-    // The lookup list: one lookup, 4 bytes in. The lookup: type 1, no flags, one subtable, 8
-    // bytes in.
+    // One lookup of type 1, no flags, one subtable.
     for half in [1u16, 4, 1, 0, 1, 8] {
         lookups.extend(half.to_be_bytes());
     }
-    // The subtable: format 1 and its coverage after it, then a glyph delta or a value format
-    // of the x advance and its value. The coverage: format 2, one range from `start` to `end`,
-    // starting at coverage index 0.
+    // The subtable in format 1, with a glyph delta or an x advance. The coverage in format 2, one
+    // range.
     let subtable: [u16; 4] = if gsub {
         [1, 6, delta as u16, 0]
     } else {
@@ -436,7 +407,7 @@ pub(super) fn font_with_lookup(table: &[u8; 4], start: u16, end: u16, delta: i16
     for half in [2u16, 1, start, end, 0] {
         lookups.extend(half.to_be_bytes());
     }
-    // The fixture has the table: it is replaced (`with_table` would add a second record).
+    // The fixture has this table already, and `with_table` would add a second record.
     use crate::raster::png::tests::fonts::{font_of, tables};
     let mut all = tables(&crate::test_support::latin_bytes());
     all.retain(|t| &t.0 != table);
@@ -444,14 +415,8 @@ pub(super) fn font_with_lookup(table: &[u8; 4], start: u16, end: u16, delta: i16
     font_of(all)
 }
 
-/// A coverage range whose end is below its start opens, covers nothing, and shapes as a lookup
-/// whose well-formed range covers no glyph of the text does, in every profile. A well-formed
-/// range over "N" changes what is shaped (the glyph for `GSUB`, the advance for `GPOS`), which
-/// shows the lookup is built and applied, so the backwards ranges are really read. harfrust and
-/// read-fonts read them without a panic (checked 2026-12-12). rustybuzz 0.20.1, which built
-/// these tables into a face at open, subtracted the range's ends in an unsigned type, which
-/// panics where overflow checks are on, so that face check refused such a font in a debug build
-/// only.
+/// A backwards range covers nothing. A well-formed range over "N" changes what is shaped, which
+/// shows that the lookup is applied.
 #[test]
 fn a_backwards_coverage_range_is_harmless() {
     let text = "Network";
@@ -464,7 +429,6 @@ fn a_backwards_coverage_range_is_harmless() {
         glyphs
     };
     for table in [b"GSUB", b"GPOS"] {
-        // A range past every glyph of the font covers nothing.
         let nothing = shaped(table, 60_000, 60_000);
         assert_ne!(
             shaped(table, n, n),
@@ -488,8 +452,7 @@ fn variable_with(tag: &[u8; 4], table: &[u8]) -> Vec<u8> {
     with_table(&fvar, tag, table)
 }
 
-/// An `MVAR` moving the underline ("undo") by the store's first delta. (The ascender's "hasc"
-/// is read only with the typographic metrics flag, which this fixture's OS/2 version lacks.)
+/// An `MVAR` that moves the underline by the store's first delta.
 fn mvar_with(store: &[u8]) -> Vec<u8> {
     let mut t = Vec::new();
     t.extend(0x0001_0000u32.to_be_bytes());
@@ -502,11 +465,8 @@ fn mvar_with(store: &[u8]) -> Vec<u8> {
     t
 }
 
-/// Five variation stores past the spec (a row's length is words plus bytes, doubled for long
-/// words, and a region's first record is at its index times the axis count, all in u16; region
-/// coordinates subtract in i16), each in a face that reads it. ttf-parser, which read these
-/// stores before read-fonts, panicked a debug build on each, at the regular weight too except
-/// the last (a lighter weight reached it).
+/// Five variation stores past the spec, each in a face that reads it. Row lengths and region
+/// indexes must fit `u16`, coordinates -1..=1.
 pub(super) fn variation_stores_past_the_spec() -> [(&'static str, Vec<u8>); 5] {
     use crate::test_support::{hvar_table, item_variation_store, latin_num_glyphs};
     let n = latin_num_glyphs();
@@ -542,8 +502,6 @@ fn variation_stores_past_the_spec_are_refused() {
     for (what, bytes) in variation_stores_past_the_spec() {
         let font = Font::from_bytes(bytes, 0);
         if let Ok(font) = &font {
-            // What text drawn in the font goes through: shaping at a light, the regular and a
-            // bold weight.
             for w in [100, 400, 700] {
                 let config = crate::shape::ShapeConfig::paragraph(32.0, w, false);
                 let mut shaper = crate::shape::Shaper::new();
@@ -552,7 +510,6 @@ fn variation_stores_past_the_spec_are_refused() {
         }
         assert!(matches!(font, Err(TextError::BadFont)), "{what}");
     }
-    // Well-formed stores load.
     assert!(Font::from_bytes(variable_latin_bytes(), 0).is_ok());
     let fine = item_variation_store(1, (0, 0x4000, 0x4000), latin_num_glyphs(), 1, &[0], &[0, 1]);
     assert!(Font::from_bytes(variable_with(b"MVAR", &mvar_with(&fine)), 0).is_ok());
@@ -561,9 +518,8 @@ fn variation_stores_past_the_spec_are_refused() {
 #[test]
 fn aliased_variation_data_is_checked_in_linear_time() {
     use crate::test_support::{fvar_table, hvar_table, latin_bytes, with_table};
-    // A hostile store: 65,535 data offsets over 65,000 regions (783 KB), naming
-    // subtables of 65,535 region indexes. Read once per offset, that is 4.3 billion index
-    // reads (14.5 s in a debug build).
+    // A hostile store: 65,535 data offsets over 65,000 regions, naming subtables of 65,535 region
+    // indexes. Read once per offset, that is 4.3 billion reads.
     let (offsets, regions, indexes) = (65_535u32, 65_000u32, 65_535u32);
     let regions_at = 8 + 4 * offsets;
     let data_at = regions_at + 4 + 6 * regions;
@@ -597,13 +553,11 @@ fn aliased_variation_data_is_checked_in_linear_time() {
         (font, INDEX_READS.with(Cell::get))
     };
 
-    // Every offset naming the one subtable is allowed (font compilers merge identical
-    // subtables), and it is read once.
+    // Font compilers merge identical subtables, so every offset may name one.
     let (font, reads) = load(&store(&|_| 0));
     assert!(font.is_ok());
     assert_eq!(reads, u64::from(indexes));
 
-    // Offsets that start inside another subtable are refused, also within the bound.
     let overlapping = store(&|i| 2 * (i % 2));
     let (font, reads) = load(&overlapping);
     assert!(matches!(font, Err(TextError::BadFont)));
@@ -614,11 +568,11 @@ fn aliased_variation_data_is_checked_in_linear_time() {
     );
 }
 
-/// A version 2.1 collection of one face, whose first offset list names `legacy` and whose
-/// extended list names `extended` (single-face fonts, stored whole after the header).
+/// A version 2.1 collection of one face. Its first offset list names `legacy`, its extended list
+/// `extended`.
 pub(super) fn collection_21(legacy: &[u8], extended: &[u8]) -> Vec<u8> {
-    // Tag, version, one face and its offset, the three DSIG fields, then the extended list:
-    // its count and one offset.
+    // Tag, version, one face and its offset, the three DSIG fields, then the extended list's count
+    // and one offset.
     let header = 36usize;
     let legacy_at = header;
     let extended_at = legacy_at + legacy.len().next_multiple_of(4);
@@ -644,8 +598,7 @@ pub(super) fn collection_21(legacy: &[u8], extended: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The Latin fixture with a `wght` axis, and two `HVAR` tables: one sound, and one whose
-/// rows of long words doubled overflow u16 (see the test of the stores above).
+/// The Latin fixture with a `wght` axis, a sound `HVAR` table, and one whose rows overflow `u16`.
 pub(super) fn fvar_and_two_hvars() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     use crate::test_support::{
         fvar_table, hvar_table, item_variation_store, latin_bytes, latin_num_glyphs, with_table,
@@ -662,9 +615,7 @@ pub(super) fn fvar_and_two_hvars() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
 fn every_record_of_a_tag_is_checked() {
     use crate::test_support::with_table;
     let (fvar, fine, bad) = fvar_and_two_hvars();
-    // Two `HVAR` records. ttf-parser's directory lookup and swash take the record a binary
-    // search finds, ttf-parser's face the last, read-fonts the first of a directory that is
-    // not sorted: each record is checked.
+    // Readers differ in which of two records they take, so each is checked.
     for (first, second) in [(&fine, &bad), (&bad, &fine)] {
         let both = with_table(&with_table(&fvar, b"HVAR", first), b"HVAR", second);
         assert!(
@@ -674,7 +625,7 @@ fn every_record_of_a_tag_is_checked() {
     }
 }
 
-/// `font` with `copies` more records of `tag` in its directory, each naming that table's bytes.
+/// `font` with `copies` more records of `tag`, all naming the same bytes.
 pub(super) fn with_repeated_record(font: &[u8], tag: &[u8; 4], copies: usize) -> Vec<u8> {
     let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
     let mut out = font[..12].to_vec();
@@ -702,11 +653,9 @@ fn many_records_of_a_tag_are_refused_unread() {
     use crate::test_support::with_table;
     let (fvar, fine, _) = fvar_and_two_hvars();
     let one = with_table(&fvar, b"HVAR", &fine);
-    // Up to four records of a tag are checked, each once.
     INDEX_READS.with(|r| r.set(0));
     assert!(Font::from_bytes(with_repeated_record(&one, b"HVAR", 3), 0).is_ok());
     assert_eq!(INDEX_READS.with(Cell::get), 4, "one index read per record");
-    // More records naming the one store are refused before any is read.
     INDEX_READS.with(|r| r.set(0));
     for copies in [4, 65_000] {
         let many = with_repeated_record(&one, b"HVAR", copies);
@@ -718,7 +667,6 @@ fn many_records_of_a_tag_are_refused_unread() {
     assert_eq!(INDEX_READS.with(Cell::get), 0);
 }
 
-/// [`collection_21`] of `face` whose two offset lists name the same directory.
 pub(super) fn collection_21_shared(face: &[u8]) -> Vec<u8> {
     let mut bytes = collection_21(face, face);
     let first = bytes[12..16].to_vec();
@@ -732,21 +680,18 @@ fn a_collection_loads_its_extended_list_face() {
     let (fvar, fine, bad) = fvar_and_two_hvars();
     let clean = with_table(&fvar, b"HVAR", &fine);
     let hostile = with_table(&fvar, b"HVAR", &bad);
-    // Both lists of a version 2.1 collection name one directory: it is checked and loads.
     assert!(Font::from_bytes(collection_21_shared(&clean), 0).is_ok());
     assert!(matches!(
         Font::from_bytes(collection_21_shared(&hostile), 0),
         Err(TextError::BadFont)
     ));
-    // read-fonts reads the face its extended list names, and that directory is the one checked:
-    // the first list's face is not read.
+    // read-fonts reads the face its extended list names. The first list's face is not read.
     assert!(Font::from_bytes(collection_21(&clean, &clean), 0).is_ok());
     assert!(Font::from_bytes(collection_21(&hostile, &clean), 0).is_ok());
     assert!(matches!(
         Font::from_bytes(collection_21(&clean, &hostile), 0),
         Err(TextError::BadFont)
     ));
-    // An extended list with no such face is refused.
     let mut none = collection_21_shared(&clean);
     none[28..32].copy_from_slice(&0u32.to_be_bytes());
     assert!(matches!(Font::from_bytes(none, 0), Err(TextError::BadFont)));
@@ -759,7 +704,7 @@ pub(crate) fn cs_operand(v: i16) -> Vec<u8> {
     b
 }
 
-/// A CFF2 INDEX of `items`: a count, 4-byte offsets, then the data (an empty one is its count).
+/// A CFF2 INDEX: a count, 4-byte offsets, then the data.
 pub(crate) fn cff2_index(items: &[Vec<u8>]) -> Vec<u8> {
     let mut t = (items.len() as u32).to_be_bytes().to_vec();
     if items.is_empty() {
@@ -778,9 +723,8 @@ pub(crate) fn cff2_index(items: &[Vec<u8>]) -> Vec<u8> {
     t
 }
 
-/// The charstring of the glyph [`cff2_font`] draws: a square of 500 units whose first move is
-/// `100 + 300 * scalar` units right, the scalar of the store's first region (`blend` with one
-/// delta set). The store's regions follow the `wght` axis from 400 up to 900.
+/// A square of 500 units whose first move is `100 + 300 * scalar` units right, where `scalar` is
+/// that of the store's first region.
 pub(super) fn blended_square() -> Vec<u8> {
     let mut c = Vec::new();
     for v in [100, 300, 1] {
@@ -796,10 +740,8 @@ pub(super) fn blended_square() -> Vec<u8> {
     c
 }
 
-/// The Latin fixture with `CFF2` outlines in place of `glyf`: every glyph is empty but "O",
-/// which is [`blended_square`], a `wght` axis from 100 to 900 and `store`, the font's
-/// `ItemVariationStore`, which `store_at` says where the top DICT finds (an offset from the
-/// start of the table, or `None` for the real one).
+/// The Latin fixture with `CFF2` outlines: a `wght` axis from 100 to 900, "O" as [`blended_square`]
+/// and every other glyph empty. `store_at` overrides where the top DICT says the store is.
 pub(super) fn cff2_font(store: &[u8], store_at: Option<u32>) -> Vec<u8> {
     cff2_font_with(store, store_at, blended_square(), &[])
 }
@@ -872,9 +814,8 @@ pub(super) fn cff2_font_of(
     font
 }
 
-/// "O" of `font` rasterised at 32 px and `weight`, in a thread, and what came out: `None` when
-/// the font retired (a read panicked). The thread is a hang guard: a read that does not end
-/// fails the test after a minute.
+/// "O" at 32 px and `weight`, or `None` when the font retired. Drawn in a thread, so that a read
+/// that does not end fails the test after a minute.
 fn draw_o_in_time(font: Font, weight: u16) -> Option<crate::atlas::Bitmap> {
     use crate::raster::{Raster, RasterScratch, rasterise};
     let (tx, rx) = std::sync::mpsc::channel();
@@ -896,8 +837,7 @@ fn draw_o_in_time(font: Font, weight: u16) -> Option<crate::atlas::Bitmap> {
 #[test]
 fn a_variable_cff2_face_blends_by_weight() {
     use crate::test_support::item_variation_store;
-    // One region on the one axis, rising from 0 at the regular weight to 1 at 900, and the
-    // one data subtable naming it: `blend` has one delta set to take.
+    // One region, rising from 0 at the regular weight to 1 at 900.
     let store = item_variation_store(1, (0, 0x4000, 0x4000), 0, 0, &[0], &[]);
     let at = |weight| {
         let font = Font::from_bytes(cff2_font(&store, None), 0).expect("a CFF2 face loads");
@@ -909,13 +849,10 @@ fn a_variable_cff2_face_blends_by_weight() {
     assert!(heavy.left > regular.left, "{} {}", heavy.left, regular.left);
 }
 
-/// One hostile `CFF2` variation store: what it is, its bytes, where the top DICT finds it (`None`
-/// for the real place), and what it gives: `None` when the open refuses it (the pre-pass bounds
-/// the region indexes of a subtable), else whether "O" draws a glyph at every weight. A read that
-/// panics retires the font, which would show as no drawing at all.
+/// A hostile `CFF2` store: its name, its bytes, where the top DICT finds it, and what it gives:
+/// `None` when the font is refused, else whether "O" draws at every weight.
 pub(super) type Cff2Case = (&'static str, Vec<u8>, Option<u32>, Option<bool>);
 
-/// The ten stores of [`hostile_cff2_stores_end_without_a_panic`].
 pub(super) fn hostile_cff2_stores() -> [Cff2Case; 10] {
     use crate::test_support::item_variation_store;
     let (up, n) = ((0, 0x4000, 0x4000), 0u16);
@@ -995,7 +932,7 @@ fn hostile_cff2_stores_end_without_a_panic() {
     }
 }
 
-/// Font data with no SFNT directory: a bare `CFF ` table and three Type 1 headers.
+/// A bare `CFF ` table and three Type 1 headers.
 pub(super) fn fonts_without_a_directory() -> [(&'static str, Vec<u8>); 4] {
     use crate::raster::png::tests::fonts::{cff_font, tables};
     let cff = tables(&cff_font(&[]))
@@ -1035,7 +972,7 @@ fn latin_rebuilt(change: &dyn Fn(&mut Tables)) -> Vec<u8> {
     font_of(all)
 }
 
-/// The Latin fixture with `units` units per em (the `u16` at byte 18 of `head`).
+/// The `u16` at byte 18 of `head`.
 fn latin_with_upem(units: u16) -> Vec<u8> {
     latin_rebuilt(&|all| {
         let head = all.iter_mut().find(|t| &t.0 == b"head").expect("head");
@@ -1043,7 +980,6 @@ fn latin_with_upem(units: u16) -> Vec<u8> {
     })
 }
 
-/// The Latin face with each core table missing or cut, and with units per em outside the range.
 pub(super) fn faces_missing_core_tables() -> Vec<(&'static str, Vec<u8>)> {
     let without = |tag: &'static [u8; 4]| latin_rebuilt(&|all| all.retain(|t| &t.0 != tag));
     let cut = |tag: &'static [u8; 4], len: usize| {
@@ -1074,13 +1010,11 @@ fn faces_missing_core_tables_are_a_bad_font() {
             "{what}"
         );
     }
-    // The ends of the range open.
     assert!(Font::from_bytes(latin_with_upem(16), 0).is_ok());
     assert!(Font::from_bytes(latin_with_upem(16_384), 0).is_ok());
 }
 
-/// An `ItemVariationStore` for a `CFF2` table: `regions` regions on the one axis, and one data
-/// subtable of no rows that names `indexes` of them (what a `blend` takes its deltas for).
+/// A store of `regions` regions and one data subtable that names `indexes`.
 pub(crate) fn cff2_region_store(regions: u16, indexes: &[u16]) -> Vec<u8> {
     let regions_at = 12u32;
     let data_at = regions_at + 4 + 6 * u32::from(regions);
@@ -1105,14 +1039,12 @@ pub(crate) fn cff2_region_store(regions: u16, indexes: &[u16]) -> Vec<u8> {
     t
 }
 
-/// A `CFF2` face whose store names `indexes` region indexes out of 100 regions, and whose "O"
-/// calls a global subroutine of `pairs` times `0 blend` twice, then draws a square. A `blend`
-/// with no values still walks every region index of its data subtable, so this is
-/// more work than a glyph may cost.
+/// A `CFF2` face whose "O" runs `0 blend` twice `pairs` times, which walks all `indexes` regions
+/// each time without blending a value.
 pub(super) fn blend_bomb_font(pairs: usize, indexes: usize) -> Vec<u8> {
     let named: Vec<u16> = (0..indexes).map(|i| (i % 100) as u16).collect();
     let store = cff2_region_store(100, &named);
-    // `0 blend` is the number 0 and the operator 16; the subroutine ends with `return`.
+    // `0 blend` is the number 0 and the operator 16. The subroutine ends with `return`.
     let mut subr = [139u8, 16].repeat(pairs);
     subr.push(11);
     // `callgsubr` of subroutine 0 (the number -107 after the bias), twice.
@@ -1126,10 +1058,8 @@ pub(super) fn blend_bomb_font(pairs: usize, indexes: usize) -> Vec<u8> {
     cff2_font_with(&store, None, glyph, &[subr])
 }
 
-/// The global subroutines of the compact bomb: a chain, each calling the next eight times, whose
-/// first holds 64 `0 blend`s. `callgsubr` of subroutine `k` is the number `k - 107` (the bias of
-/// fewer than 1,240 subroutines), the byte `32 + k`, then the operator 29; a subroutine ends with
-/// `return`.
+/// A chain of subroutines, each calling the next eight times, the first with 64 `0 blend`s.
+/// `callgsubr` of subroutine `k` is the byte `32 + k`, then the operator 29.
 fn bomb_subrs() -> Vec<Vec<u8>> {
     let mut subrs = vec![[139u8, 16].repeat(64)];
     for k in 0..4u8 {
@@ -1141,8 +1071,8 @@ fn bomb_subrs() -> Vec<Vec<u8>> {
     subrs
 }
 
-/// A glyph that calls the chain of [`bomb_subrs`] twice (about 524,000 `blend`s, past the
-/// budget of a glyph, which ends it), then draws a square of `side` units.
+/// Calls the chain of [`bomb_subrs`] twice (about 524,000 `blend`s, past the budget), then draws a
+/// square of `side` units.
 fn bomb_glyph(side: i16) -> Vec<u8> {
     let mut glyph = [32u8 + 4, 29].repeat(2);
     for (args, op) in [
@@ -1157,21 +1087,18 @@ fn bomb_glyph(side: i16) -> Vec<u8> {
     glyph
 }
 
-/// The store of the bombs: 100 regions, a data subtable naming `indexes` of them.
+/// 100 regions, and a data subtable naming `indexes` of them.
 fn bomb_store(indexes: usize) -> Vec<u8> {
     let named: Vec<u16> = (0..indexes).map(|i| (i % 100) as u16).collect();
     cff2_region_store(100, &named)
 }
 
-/// [`blend_bomb_font`] in under 200 bytes of charstring, so it fits a fuzz seed: "O" is a
-/// [`bomb_glyph`].
+/// [`blend_bomb_font`] in under 200 bytes of charstring, so that it fits a fuzz seed.
 pub(super) fn compact_blend_bomb_font(indexes: usize) -> Vec<u8> {
     cff2_font_with(&bomb_store(indexes), None, bomb_glyph(500), &bomb_subrs())
 }
 
-/// A face whose glyphs for the printable ASCII characters are each a different [`bomb_glyph`]
-/// over the one chain of subroutines, with a store of `indexes` region indexes: 95 glyphs of
-/// about 20 bytes each.
+/// A face whose 95 printable ASCII glyphs are each a different [`bomb_glyph`].
 pub(super) fn bomb_text_font(indexes: usize) -> Vec<u8> {
     let glyphs: Vec<u16> = (' '..='~').map(crate::test_support::latin_glyph).collect();
     let charstring = |g: u16| match glyphs.iter().position(|&x| x == g) {
@@ -1192,7 +1119,6 @@ fn a_blend_that_names_too_many_regions_is_a_bad_font() {
         Err(TextError::BadFont)
     ));
     assert!(matches!(font(32_000), Err(TextError::BadFont)));
-    // The store of the blend bomb is refused as well.
     assert!(matches!(
         Font::from_bytes(blend_bomb_font(10, 32_000), 0),
         Err(TextError::BadFont)
@@ -1211,7 +1137,6 @@ fn regions_of_too_many_axes_are_a_bad_font() {
     let axes = |n: u16| cff2_font(&item_variation_store(n, up, 0, 0, &[0], &[]), None);
     assert!(opens(axes(64)));
     assert!(!opens(axes(65)));
-    // The variation store of a `COLR` table is held to the regions a data subtable may name.
     let colr = |indexes: usize| {
         let mut colr = colr_v1_table();
         let store = colr.len() as u32;
@@ -1223,13 +1148,9 @@ fn regions_of_too_many_axes_are_a_bad_font() {
     assert!(!opens(colr(65)));
 }
 
-/// Prints what a text costs in a face whose every printable ASCII glyph is a different bomb
-/// glyph at 64 region indexes (the most a store may name): the first layout and draw of 64
-/// distinct characters and of all 95, at 32 px, then the same draw again (the glyphs are kept),
-/// then the same draw at origins a quarter pixel on, which asks for the other sub-pixel
-/// buckets. A bomb glyph is past its budget, so it is blank and is not read again. Run it in
-/// release: `cargo test -p framebind-text --release --lib cff2_bomb_text_time -- --ignored
-/// --nocapture`.
+/// Prints what a text of 64 or 95 different bomb glyphs costs: the first layout and draw, the same
+/// draw again, and draws at other sub-pixel positions. A bomb glyph is blank and must not be read
+/// again.
 #[test]
 #[ignore = "a measurement: run in release with --nocapture"]
 fn cff2_bomb_text_time() {
@@ -1274,9 +1195,7 @@ fn cff2_bomb_text_time() {
     }
 }
 
-/// A `GSUB` lookup can name a glyph past the font's count. The shaper gives that id, and the
-/// rasteriser draws it as a missing glyph (a blank grey bitmap) without retiring the font, so
-/// `shape` in the fuzz targets does not assert that ids are below the count.
+/// A `GSUB` lookup can name a glyph past the font's count.
 #[test]
 fn a_substitute_past_the_glyph_count_draws_as_missing() {
     use crate::raster::{Raster, RasterScratch, rasterise};
@@ -1305,8 +1224,7 @@ fn a_substitute_past_the_glyph_count_draws_as_missing() {
     assert!(!painter.fonts_pending());
 }
 
-/// Font bytes owned by something other than a `Vec`, as a platform's file mapping is; it
-/// counts how often it is dropped.
+/// Font bytes that count how often they are dropped.
 struct Counted {
     bytes: Vec<u8>,
     drops: Arc<AtomicUsize>,
@@ -1370,7 +1288,6 @@ fn external_data_shapes_and_draws_as_owned_bytes() {
 fn external_data_is_dropped_once_with_its_last_holder() {
     use crate::test_support::full_bytes;
     let (data, drops) = counted(full_bytes());
-    // Two faces and a clone of the data share one backing object.
     let a = Font::from_data(data.clone(), 0).expect("font");
     let b = Font::from_data(data.clone(), 0).expect("font");
     let held = b.shared_bytes().clone();
@@ -1379,7 +1296,6 @@ fn external_data_is_dropped_once_with_its_last_holder() {
     assert_eq!(held.len(), full_bytes().len());
     drop(held);
     assert_eq!(drops.load(Ordering::SeqCst), 1);
-    // A refused font lets go of its data too.
     let (data, drops) = counted(vec![1, 2, 3]);
     assert!(Font::from_data(data, 0).is_err());
     assert_eq!(drops.load(Ordering::SeqCst), 1);
@@ -1393,8 +1309,7 @@ fn font_data_debug_shows_only_the_length() {
     assert_eq!(&data[..6], b"secret");
 }
 
-/// An owner that breaks [`FontData::new`]'s rule: it hands out `a` until `moved` is set,
-/// then `b`.
+/// Breaks the rule of [`FontData::new`]: hands out `a` until `moved` is set, then `b`.
 struct Shifting {
     a: Vec<u8>,
     b: Vec<u8>,
@@ -1428,14 +1343,13 @@ fn an_owner_that_changes_its_bytes_is_caught() {
         })
     };
     assert_eq!(reads_hhea(&font), Some(true));
-    // Same contents, other memory: still not the bytes that were checked.
+    // Same contents, other memory.
     moved.store(true, Ordering::SeqCst);
     let read = std::panic::catch_unwind(AssertUnwindSafe(|| data.as_bytes().len()));
     assert!(
         read.is_err(),
         "as_bytes handed out bytes it had not checked"
     );
-    // The model's next table read panics in `as_bytes`; the call catches it and retires the font.
     assert_eq!(reads_hhea(&font), None);
     assert!(
         font.is_retired(),
@@ -1476,7 +1390,6 @@ fn missing_file_reports_io_kind() {
 
 #[test]
 fn a_collection_count_past_the_file_is_refused() {
-    // A header that claims 4,294,967,295 faces in a 12-byte file.
     let header = b"ttcf\0\x01\0\0\xFF\xFF\xFF\xFF".to_vec();
     assert!(matches!(
         Font::from_bytes(header.clone(), 0),
@@ -1486,7 +1399,7 @@ fn a_collection_count_past_the_file_is_refused() {
         Font::from_bytes(header, 7),
         Err(TextError::BadFont)
     ));
-    // A count that fits its offsets array but names no such face is refused as before.
+    // The count fits, but the file has no such face.
     let one_face = b"ttcf\0\x01\0\0\0\0\0\x01\0\0\0\x10".to_vec();
     assert!(matches!(
         Font::from_bytes(one_face, 0),
@@ -1502,7 +1415,7 @@ fn a_panic_while_probing_is_a_bad_font() {
         Font::from_bytes(latin_bytes(), 0),
         Err(TextError::BadFont)
     ));
-    // The seam fires once: the same bytes load after it, and shape.
+    // The seam fires once, so the same bytes load after it.
     let font = Font::from_bytes(latin_bytes(), 0).expect("font");
     assert!(!crate::shape::shape(&font, "Network", 24.0).is_empty());
 }
@@ -1518,11 +1431,9 @@ fn a_panic_in_a_later_call_retires_the_font() {
     let font = Font::from_bytes(full_bytes(), 0).expect("font");
     let text = "Network \u{65E5}\u{672C}";
     assert!(!crate::shape::shape(&font, text, 24.0).is_empty());
-    // The next model call is this shaping: it panics, and the run comes back empty.
     probe::panic_on_call(0);
     assert!(crate::shape::shape(&font, text, 24.0).is_empty());
     let parses = probe::parses();
-    // Retired: no call reaches the model again, and no view of the bytes is parsed.
     assert!(crate::shape::shape(&font, text, 24.0).is_empty());
     assert_eq!(font.color_format(), ColorFormat::Mono);
     let mut painter = TextPainter::new(font);
@@ -1535,7 +1446,6 @@ fn a_panic_in_a_later_call_retires_the_font() {
         Rgba(255, 255, 255, 255),
     );
     assert!(testing::instances(&scene).glyphs.is_empty());
-    // The atlas is made, but no glyph is put in it.
     assert!(painter.take_uploads().iter().all(|u| !matches!(
         u,
         TextureUpload::Region { .. } | TextureUpload::ColorRegion { .. }
@@ -1543,9 +1453,8 @@ fn a_panic_in_a_later_call_retires_the_font() {
     assert_eq!(probe::parses(), parses, "a retired font was parsed again");
 }
 
-/// A collection of a Latin primary font (p.ttf) and two fallbacks with Japanese, a.ttf and
-/// b.ttf, read on the calling thread: "日" goes to a.ttf, font 1, while it is usable. The
-/// count is of the drops of a.ttf's bytes.
+/// A Latin primary font and two fallbacks with Japanese, a.ttf and b.ttf. "日" goes to a.ttf, font
+/// 1, while it is usable. The count is of the drops of a.ttf's bytes.
 fn two_fallbacks() -> (crate::FontCollection, Arc<AtomicUsize>) {
     use crate::test_support::{chain_of, full_bytes, latin_bytes};
     let drops = Arc::new(AtomicUsize::new(0));
@@ -1568,8 +1477,8 @@ fn a_fallback_font_that_panics_is_skipped() {
     let fonts_of = |panic_first: bool| {
         let (collection, _) = two_fallbacks();
         if panic_first {
-            // A layout's first model call reads the primary font's line metrics; its second
-            // builds a.ttf's model, the first fallback read.
+            // A layout's first model call reads the primary font's line metrics, its second builds
+            // a.ttf's model.
             probe::panic_on_call(1);
         }
         let mut painter = TextPainter::with_collection(collection);
@@ -1581,7 +1490,6 @@ fn a_fallback_font_that_panics_is_skipped() {
             .collect::<Vec<_>>()
     };
     assert_eq!(fonts_of(false), vec![(1, true)]);
-    // a.ttf's slot is missing, so the character goes to b.ttf.
     assert_eq!(fonts_of(true), vec![(2, true)]);
 }
 
@@ -1589,7 +1497,7 @@ fn a_fallback_font_that_panics_is_skipped() {
 fn a_panic_while_shaping_the_probe_text_is_a_bad_font() {
     use crate::test_support::latin_bytes;
     let parses = probe::parses();
-    // The model builds (one parse), then the probe's shaping panics.
+    // The model builds, then the probe's shaping panics.
     probe::panic_on_call(1);
     assert!(matches!(
         Font::from_bytes(latin_bytes(), 0),
@@ -1608,7 +1516,7 @@ fn a_fallback_font_retired_after_loading_is_skipped() {
         fonts.font(1).is_none(),
         "a retired font is no font to draw with"
     );
-    // Punctuation after text in a.ttf goes with that text while a.ttf has it; not now.
+    // Punctuation goes with the text before it only while a.ttf has it.
     let after_a = crate::fallback::Carry {
         text: Some(1),
         any: Some(1),
@@ -1617,14 +1525,11 @@ fn a_fallback_font_retired_after_loading_is_skipped() {
     let runs = fonts.itemise_after("\u{3001}", after_a).0;
     let fonts_of: Vec<_> = runs.into_iter().map(|r| (r.range, r.font)).collect();
     assert_eq!(fonts_of, vec![(0..3, 2)]);
-    // New text: a.ttf's slot is missing, so its characters go to b.ttf, and a.ttf's bytes
-    // are let go.
     assert_eq!(fonts.itemise("\u{672C}"), vec![(0..3, 2)]);
     assert_eq!(a_drops.load(Ordering::SeqCst), 1);
 }
 
-/// [`FontCollection::itemise`] of `text`, laid out again after each answer of the worker
-/// until none is owed.
+/// Lays `text` out again after each answer of the worker, until none is owed.
 fn itemise_settled(
     fonts: &mut crate::FontCollection,
     answered: &std::sync::mpsc::Receiver<()>,
@@ -1635,7 +1540,7 @@ fn itemise_settled(
         if !fonts.is_pending() {
             return runs;
         }
-        // A hang guard only: the worker answers a fixture read at once.
+        // A hang guard only.
         answered
             .recv_timeout(std::time::Duration::from_secs(30))
             .expect("the worker answers");
@@ -1662,7 +1567,6 @@ fn a_retired_font_read_in_background_is_skipped() {
         itemise_settled(&mut fonts, &answered, "\u{672C}"),
         vec![(0..3, 2)]
     );
-    // The worker read b.ttf after a.ttf, so it holds a.ttf's bytes no longer either.
     assert_eq!(a_drops.load(Ordering::SeqCst), 1);
 }
 
@@ -1685,9 +1589,8 @@ fn the_address_check_retires_the_font() {
         layout.lines.iter().map(|l| l.glyphs.len()).sum::<usize>()
     };
     assert_eq!(glyphs(&mut painter), 7);
-    // Same contents, other memory: a layout's next read of a table (the line metrics' `hhea`)
-    // panics in `as_bytes`, and the call retires the font instead of letting the panic out.
-    // The shaper's tables were read before the move, and are not read again.
+    // A layout's next read of `hhea` panics in `as_bytes`. The shaper's tables were read before the
+    // move and are not read again.
     moved.store(true, Ordering::SeqCst);
     painter.clear_text_caches();
     assert_eq!(glyphs(&mut painter), 0);
@@ -1695,9 +1598,6 @@ fn the_address_check_retires_the_font() {
     assert!(font.is_retired());
 }
 
-/// A font that retires while a layout shapes with it: its run comes back empty, and the next
-/// [`crate::TextPainter::poll_fonts`] answers true once and drops every cached paragraph, so
-/// the host lays its texts out again and their characters go to the next font.
 #[test]
 fn a_retired_font_relays_its_text_out() {
     use crate::TextPainter;
@@ -1711,8 +1611,7 @@ fn a_retired_font_relays_its_text_out() {
     };
     assert_eq!(fonts_of(painter.layout("\u{65E5}", &style, None)), vec![1]);
     assert!(!painter.poll_fonts());
-    // A layout's first model call reads the primary font's line metrics; its second is the
-    // shaping of the run in a.ttf, which panics.
+    // The second model call shapes the run in a.ttf.
     probe::panic_on_call(1);
     let hit = painter.layout("\u{672C}", &style, None);
     assert!(
@@ -1729,9 +1628,6 @@ fn a_retired_font_relays_its_text_out() {
     assert_eq!(fonts_of(painter.layout("\u{672C}", &style, None)), vec![2]);
 }
 
-/// A primary font that retires while a layout reads its line metrics is reported as a font
-/// that retires while shaping is: the next [`crate::TextPainter::poll_fonts`] answers true once
-/// and drops every cached paragraph.
 #[test]
 fn a_primary_retired_in_line_metrics_relays_out() {
     use crate::TextPainter;
@@ -1741,7 +1637,6 @@ fn a_primary_retired_in_line_metrics_relays_out() {
     let style = TextStyle::default();
     painter.layout("Network", &style, None);
     assert!(!painter.poll_fonts());
-    // A layout's first model call reads the primary font's line metrics: it panics.
     probe::panic_on_call(0);
     painter.layout("Other", &style, None);
     assert!(painter.fonts().primary().is_retired());
@@ -1751,8 +1646,7 @@ fn a_primary_retired_in_line_metrics_relays_out() {
     assert!(!painter.poll_fonts(), "once");
 }
 
-/// `is_detached` answers whether `T` implements [`probe::Detached`], as `DebugProbe` below
-/// answers for `Debug`.
+/// Whether `T` implements [`probe::Detached`], by method resolution as in `DebugProbe` below.
 struct DetachedProbe<T>(std::marker::PhantomData<T>);
 
 trait IsDetached {
@@ -1774,8 +1668,7 @@ impl<T> NotDetached for &DetachedProbe<T> {}
 #[test]
 fn a_model_call_cannot_hand_out_the_model() {
     use std::marker::PhantomData;
-    // A call's answer must not hold the model, or a clone of it would outlive the font's
-    // retirement; the answers the shaper and line metrics give are plain values.
+    // A clone of the model in an answer would outlive the font's retirement.
     let model = DetachedProbe::<read_fonts::model::Font>(PhantomData);
     assert!(!(&model).is_detached(), "a model can leave a call");
     let maybe = DetachedProbe::<Option<read_fonts::model::Font>>(PhantomData);
@@ -1786,8 +1679,8 @@ fn a_model_call_cannot_hand_out_the_model() {
     assert!(DetachedProbe::<crate::shape::Run>(PhantomData).is_detached());
 }
 
-/// `has_debug` answers whether `T` implements `Debug`, by method resolution: the first impl
-/// applies only when it does, the second (one reference further) always.
+/// Whether `T` implements `Debug`, by method resolution: the first impl applies only when it does,
+/// the second (one reference further) always.
 struct DebugProbe<T>(std::marker::PhantomData<T>);
 
 trait HasDebug {
@@ -1808,7 +1701,6 @@ impl<T> NoDebug for &DebugProbe<T> {}
 
 #[test]
 fn a_font_has_no_debug_and_crosses_threads() {
-    // `Font` holds the bytes and the model, so it prints nothing; `FontData` prints a length.
     let probe = DebugProbe::<Font>(std::marker::PhantomData);
     assert!(!(&probe).has_debug(), "Font implements Debug");
     assert!(DebugProbe::<FontData>(std::marker::PhantomData).has_debug());
@@ -1816,10 +1708,8 @@ fn a_font_has_no_debug_and_crosses_threads() {
     send_and_sync::<Font>();
 }
 
-/// The time of one font open, `Font::from_data`, and the share of it that is the font model and
-/// its load probe (`probe::Model::load`), per font in µs: the fixtures, and on a Mac Hiragino
-/// Sans GB (a 23 MB CJK collection with CFF outlines) and Apple Color Emoji (`sbix`), skipped
-/// where absent. Release, `--ignored --nocapture`; the machine's other work moves the numbers.
+/// Prints the time of `Font::from_data` and the part of it in `probe::Model::load`, for the
+/// fixtures and, on a Mac, Hiragino Sans GB and Apple Color Emoji.
 #[test]
 #[ignore = "a benchmark: run with --release --ignored --nocapture"]
 fn font_open_time() {

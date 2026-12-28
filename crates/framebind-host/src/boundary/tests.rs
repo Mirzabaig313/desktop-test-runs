@@ -10,7 +10,6 @@ fn a_panic_inside_the_guard_returns_the_fallback() {
     let answer: i64 = guard_callback(&errors, "wnd_proc", -1, || panic!("inside the body"));
     assert_eq!(answer, -1);
     assert_eq!(lines(&logged), ["panic=wnd_proc"]);
-    // Without a panic the body's answer comes back and nothing is logged.
     assert_eq!(guard_callback(&errors, "wnd_proc", -1, || 7), 7);
     assert_eq!(lines(&logged).len(), 1);
 }
@@ -29,12 +28,9 @@ fn the_guard_logs_the_entry_and_no_message() {
 
 #[test]
 fn a_panic_while_dropping_the_payload_is_leaked() {
-    // The payload's drop panics, and the payload of that panic panics again when dropped: the
-    // guard still returns the fallback and logs its line, with nothing unwinding out of it.
-    // The guard runs on a thread of its own. A guard that let the second panic out would end
-    // that thread without a send, and the wait below fails at once on the closed channel; its
-    // join handle is forgotten so the escaped payload, which panics when dropped, is never
-    // dropped. The timeout only guards against a hang.
+    // The guard runs on its own thread. If a second panic escaped, the thread would end without
+    // sending, and the wait below would fail at once. The join handle is forgotten, since an
+    // escaped payload would panic when dropped.
     let (sent, received) = mpsc::channel();
     let guarded = thread::spawn(move || {
         let (logged, errors) = recording_log();

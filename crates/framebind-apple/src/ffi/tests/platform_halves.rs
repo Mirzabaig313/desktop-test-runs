@@ -1,5 +1,4 @@
-//! Plugins on the Apple host: a call on a channel with no platform half, and what a host's end
-//! waits for.
+//! Plugins on the Apple host.
 
 #[cfg(target_os = "macos")]
 use std::sync::{Mutex, mpsc};
@@ -10,7 +9,6 @@ use framebind_core::plugin::{HalfCall, PlatformHalf};
 
 use super::*;
 
-/// A host of `config` with no layer, and its handle.
 fn host_with(config: AppConfig) -> i64 {
     let host = create_with(
         config,
@@ -23,7 +21,6 @@ fn host_with(config: AppConfig) -> i64 {
 }
 
 thread_local! {
-    /// The answer to the call of `a_call_with_no_half_answers_missing`.
     static ANSWER: RefCell<Option<Result<usize, PluginError>>> = const { RefCell::new(None) };
 }
 
@@ -43,7 +40,7 @@ fn a_call_with_no_half_answers_missing() {
     framebind_host_destroy(host);
 }
 
-/// A platform half whose `close` waits until the test lets go of its other end.
+/// Its `close` waits until the test lets go of the other end.
 #[cfg(target_os = "macos")]
 struct StuckHalf(Mutex<mpsc::Receiver<()>>);
 
@@ -62,7 +59,7 @@ impl PlatformHalf for StuckHalf {
     }
 }
 
-/// The Mac app's quit ends the process right after the host. Only a wait writes the line.
+/// Only a wait writes the line.
 #[cfg(target_os = "macos")]
 #[test]
 fn the_hosts_end_waits_for_a_half() {

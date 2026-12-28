@@ -1,17 +1,13 @@
 #if os(macOS)
 import AppKit
 
-/// The assistive technologies the system reports as running: VoiceOver and Switch Control, from
-/// `NSWorkspace`. `start` calls back on the main queue after one starts or stops. The others do not
-/// say that they run (Voice Control, Full Keyboard Access, Accessibility Inspector, and every
-/// other program with the Accessibility permission), and AppKit's first question for the elements
-/// stands for them.
+/// Whether VoiceOver or Switch Control runs. The system does not report the others, such as Voice
+/// Control. For them the first question for the elements builds the tree.
 final class AssistiveTechnology {
     private var observations: [NSKeyValueObservation] = []
 
     deinit { stop() }
 
-    /// Whether one of them runs now.
     static var isRunning: Bool {
         NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
     }
@@ -26,7 +22,6 @@ final class AssistiveTechnology {
         ]
     }
 
-    /// Stops the callbacks.
     func stop() {
         observations.forEach { $0.invalidate() }
         observations = []

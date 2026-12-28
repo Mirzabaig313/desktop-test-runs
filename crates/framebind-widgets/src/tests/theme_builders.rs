@@ -1,5 +1,5 @@
-//! The theme tokens' constructors: an app outside the crate builds each `#[non_exhaustive]`
-//! token struct with them, in a `const`.
+//! An app outside the crate builds each `#[non_exhaustive]` token struct with its constructors, in
+//! a `const`.
 
 use framebind_core::Rgba;
 

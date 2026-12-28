@@ -1,20 +1,11 @@
-//! The seat's objects (`wl_seat`, `wl_pointer`, `wl_keyboard`, `wl_touch` and the cursor's
-//! `wp_cursor_shape_device_v1`), and the handlers of their events. Each handler decodes its
-//! event into plain numbers, hands them to the driver of the window the event is for, and
-//! carries out the answer.
+//! The seat's Wayland objects and their event handlers.
 //!
-//! A pointer's events name no surface: they are for the window its last enter named, whose id is
-//! kept until the leave. A touch's down names its surface, and its later events are for the
-//! window that holds its id. A keyboard's keys are for the window its last enter named, as a
-//! pointer's events are; its keymap and its pace come before any enter, and go to the window the
-//! process has. The serials of the seat's presses are kept from the same events, the last press
-//! of a key, a button or a finger ([`SeatClient::last_press`]) for the requests that need one, a
-//! copy among them, and the buttons and fingers still held for the window's own frame
-//! (`decoration_client`), whose move, resize and window menu name one. The seat's data device is
-//! the clipboard's.
+//! Pointer and keyboard events name no surface after their enter, so the window of the last enter
+//! is kept until the leave. The serials of presses are kept for requests that must name one, such
+//! as a copy or a window move.
 //!
-//! An object the host has released may still have events in the queue. They are dropped, so a
-//! device that went away opens nothing again.
+//! A released object can still have events in the queue. They are dropped, so a removed device
+//! cannot open a press again.
 
 use std::os::fd::OwnedFd;
 
@@ -27,11 +18,9 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::protocol::wl_touch::{self, WlTouch};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
-    self, Shape, WpCursorShapeDeviceV1,
+    Shape, WpCursorShapeDeviceV1,
 };
-use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::{
-    self, WpCursorShapeManagerV1,
-};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 
 use crate::background::PlaceEvent;
 use crate::event_loop::now_ns;
@@ -49,27 +38,26 @@ use crate::wayland::window::WindowId;
 use crate::xkb::{Xkb, read_keymap};
 use framebind_host::driver::{Guarded, guard_dispatch};
 
-/// No `libxkbcommon`: the window works without a keyboard.
+/// `libxkbcommon` is missing, so there is no keyboard input.
 const NO_KEYBOARD_LINE: &str = "keyboard_error=NoLibrary";
-/// The compositor's keymap was refused: its format, its size or its text. The last one stays.
+/// The keymap's format, size or text was refused. The previous keymap stays.
 const BAD_KEYMAP_LINE: &str = "keyboard_error=Keymap";
 
-/// The seat of the process, what draws its cursor and its text input.
+/// The seat, its cursor shapes and its text input.
 pub(super) struct SeatClient {
-    /// First, so its text input goes before the seat.
+    /// First, so it is dropped before the seat.
     pub(super) text_input: TextInputClient,
-    /// `None` on a compositor without the protocol: the cursor stays as it is.
+    /// `None` if the compositor lacks the protocol. The cursor then never changes.
     shapes: Option<WpCursorShapeManagerV1>,
     seat: Option<Seat>,
-    /// The serial of the seat's last press of a key, a button or a finger.
+    /// The serial of the last key, button or touch press.
     last_press: Option<u32>,
-    /// The serial of the seat's last event that has one.
+    /// The serial of the last event that had one.
     newest_serial: Option<u32>,
 }
 
-/// The seat the host takes its input from.
 struct Seat {
-    /// Its name in the registry, by which the compositor says that it is gone.
+    /// The registry name, which a removal refers to.
     name: u32,
     seat: WlSeat,
     pointer: Option<Pointer>,
@@ -77,7 +65,6 @@ struct Seat {
     touch: Option<WlTouch>,
 }
 
-/// The seat's pointer.
 struct Pointer {
     pointer: WlPointer,
     shape: Option<WpCursorShapeDeviceV1>,
@@ -93,24 +80,22 @@ impl Drop for Pointer {
     }
 }
 
-/// The seat's keyboard.
 struct Keyboard {
     keyboard: WlKeyboard,
-    /// What reads its keymaps; `None` without the library.
+    /// `None` without the library.
     xkb: Option<Xkb>,
-    /// The window its last enter named, until its leave.
     focus: WindowFocus,
 }
 
 impl Drop for Keyboard {
     fn drop(&mut self) {
-        // Since version 3, and a seat is bound at 5 or later.
+        // Needs version 3. The seat is bound at 5 or later.
         self.keyboard.release();
     }
 }
 
 impl Seat {
-    /// Gets and releases the devices so that exactly `offered` are held.
+    /// Creates and releases devices to match `offered`.
     fn hold(
         &mut self,
         offered: Devices,
@@ -159,7 +144,6 @@ impl Drop for Seat {
 }
 
 impl SeatClient {
-    /// The seat and the cursor protocol of `globals`, each where the compositor has it.
     pub(super) fn new(globals: &GlobalList, qh: &QueueHandle<State>) -> SeatClient {
         let mut client = SeatClient {
             text_input: TextInputClient::new(globals, qh),
@@ -172,7 +156,7 @@ impl SeatClient {
         client
     }
 
-    /// Takes the first usable seat of `globals` when the host has none.
+    /// Binds the first usable seat if there is none yet.
     pub(super) fn take_seat(
         &mut self,
         registry: &WlRegistry,
@@ -201,24 +185,22 @@ impl SeatClient {
         }
     }
 
-    /// The serial of the seat's last press of a key, a button or a finger; `None` before the first
-    /// and after the seat went.
+    /// The serial of the last press. `None` before the first and after the seat is gone.
     pub(super) fn last_press(&self) -> Option<u32> {
         self.last_press
     }
 
-    /// The serial of the seat's last event that has one, as [`SeatClient::last_press`]: what names a
-    /// request that has to be newer than an earlier one.
+    /// The serial of the last event that had one, for requests that must be newer than an earlier
+    /// one.
     pub(super) fn newest_serial(&self) -> Option<u32> {
         self.newest_serial
     }
 
-    /// Keeps the serial of an event, when it has one.
     fn note_serial(&mut self, serial: Option<u32>) {
         self.newest_serial = serial.or(self.newest_serial);
     }
 
-    /// Shows the cursor of `change`, where the compositor has the protocol.
+    /// Shows the cursor of `change` if the compositor has the protocol.
     pub(super) fn show_cursor(&self, change: CursorChange) {
         let pointer = self.seat.as_ref().and_then(|seat| seat.pointer.as_ref());
         let device = pointer.and_then(|pointer| pointer.shape.as_ref());
@@ -227,24 +209,23 @@ impl SeatClient {
         }
     }
 
-    /// The seat of the presses the window's requests name, while there is one.
     pub(super) fn wl_seat(&self) -> Option<&WlSeat> {
         self.seat.as_ref().map(|seat| &seat.seat)
     }
 
-    /// The pointer held, when `pointer` is it and not one released before.
+    /// `None` if `pointer` was released already.
     fn pointer_mut(&mut self, pointer: &WlPointer) -> Option<&mut Pointer> {
         let held = self.seat.as_mut()?.pointer.as_mut()?;
         (held.pointer == *pointer).then_some(held)
     }
 
-    /// The keyboard held, when `keyboard` is it and not one released before.
+    /// `None` if `keyboard` was released already.
     fn keyboard_mut(&mut self, keyboard: &WlKeyboard) -> Option<&mut Keyboard> {
         let held = self.seat.as_mut()?.keyboard.as_mut()?;
         (held.keyboard == *keyboard).then_some(held)
     }
 
-    /// Whether `touch` is the touch screen held.
+    /// False if `touch` was released already.
     fn holds_touch(&self, touch: &WlTouch) -> bool {
         let seat = self.seat.as_ref();
         seat.and_then(|seat| seat.touch.as_ref()) == Some(touch)
@@ -252,8 +233,7 @@ impl SeatClient {
 }
 
 impl State {
-    /// The global `name` is gone. When it was the seat, what its devices left open ends and they
-    /// go.
+    /// Handles a removed global. If it was the seat, everything its devices left open ends.
     pub(super) fn seat_removed(&mut self, name: u32) {
         let gone = self
             .process
@@ -270,7 +250,7 @@ impl State {
         }
     }
 
-    /// The seat has exactly `offered`: what a lost device left open ends.
+    /// Sets the devices the seat has, and ends what a lost one left open.
     fn devices_changed(&mut self, offered: Devices) {
         let window = self.window.get_mut();
         window.decorations.devices(offered);
@@ -281,14 +261,11 @@ impl State {
         }
     }
 
-    /// One event of the seat that carries a press's serial or ends a press, for the window
-    /// `over`: a press's serial is kept as the seat's last ([`SeatClient::last_press`]), and the
-    /// window's own frame keeps the presses still held (`decoration_client`), through
-    /// `decorations::route_serial`, which builds and is tested on every target. True when the
-    /// frame took the press, one on a resize edge, which the app is not told.
+    /// Keeps the serial of a press and offers the press to the window's own frame. True if the
+    /// frame took it (a press on a resize edge), so the app must not get it.
     fn seat_serial(&mut self, over: Option<WindowId>, event: SeatSerial) -> bool {
         if event.press().is_some() {
-            // Before the app has the press, so that it is no longer hidden when it comes.
+            // Before the app gets the press, so it is no longer masked then.
             self.placed(over, PlaceEvent::Pressed);
         }
         let mut window = over.and_then(|id| self.window.find(id));
@@ -305,15 +282,15 @@ impl State {
         true
     }
 
-    /// `event` happened to the window `id` ([`WindowState::placed`]); nothing without one.
+    /// Reports `event` to the window `id`, if there is one.
     fn placed(&mut self, id: Option<WindowId>, event: PlaceEvent) {
         if let Some(window) = id.and_then(|id| self.window.find(id)) {
             window.placed(event, &self.process);
         }
     }
 
-    /// The keyboard came to the window `id`, or left it: a clear the clipboard owes is tried again
-    /// at the step that follows, and the app's place may change.
+    /// The window `id` got or lost the keyboard. On focus the clipboard retries a clear that it
+    /// still owes.
     fn focus_changed(&mut self, id: Option<WindowId>, focused: bool) {
         if let Some(window) = id.and_then(|id| self.window.find(id)) {
             if focused {
@@ -323,7 +300,6 @@ impl State {
         }
     }
 
-    /// Hands one event of the pointer to the window `over`; nothing without one.
     fn pointer_event(&mut self, over: Option<WindowId>, signal: PointerSignal) {
         let Some(window) = over.and_then(|id| self.window.find(id)) else {
             return;
@@ -335,7 +311,7 @@ impl State {
 }
 
 impl State {
-    /// A keyboard the seat did not have came: the driver gets the user's compose table.
+    /// Loads the user's compose table for a new keyboard.
     fn keyboard_came(&mut self) {
         let driver = &mut self.window.get_mut().driver;
         let seat = self.process.seat.seat.as_ref();
@@ -349,8 +325,7 @@ impl State {
         }
     }
 
-    /// Hands one event of the keyboard to its window (`keyboard_window`): `focused` has the
-    /// keyboard.
+    /// `focused` is the window that has the keyboard.
     fn keyboard_event(&mut self, focused: Option<WindowId>, signal: KeyboardSignal) {
         let target = keyboard_window(&signal, focused, self.window.id());
         if let Some(window) = target.and_then(|id| self.window.find(id)) {
@@ -359,7 +334,7 @@ impl State {
         }
     }
 
-    /// Reads the keymap in `file` and hands it to the driver. One that is refused changes nothing.
+    /// Loads the keymap in `file`. A refused one changes nothing.
     fn keymap(
         &mut self,
         keyboard: &WlKeyboard,
@@ -371,7 +346,7 @@ impl State {
         let Some(held) = self.process.seat.keyboard_mut(keyboard) else {
             return;
         };
-        // Without the library there is nothing to read it with, and a line said so.
+        // The missing library was logged when the keyboard came.
         let Some(xkb) = &held.xkb else {
             return;
         };
@@ -388,7 +363,7 @@ impl State {
     }
 }
 
-/// The window `surface` is of, or `None` for a surface the host did not make.
+/// `None` for a surface the host did not create.
 pub(super) fn window_of(surface: &WlSurface) -> Option<WindowId> {
     surface.data::<WindowId>().copied()
 }
@@ -457,7 +432,6 @@ impl Dispatch<WlPointer, ()> for State {
     }
 }
 
-/// The serial of a pointer `event`, for the ones that have one.
 fn pointer_serial(event: &wl_pointer::Event) -> Option<u32> {
     match *event {
         wl_pointer::Event::Enter { serial, .. }
@@ -467,7 +441,6 @@ fn pointer_serial(event: &wl_pointer::Event) -> Option<u32> {
     }
 }
 
-/// The serial of a keyboard `event`, as [`pointer_serial`].
 fn keyboard_serial(event: &wl_keyboard::Event) -> Option<u32> {
     match *event {
         wl_keyboard::Event::Enter { serial, .. }
@@ -478,7 +451,6 @@ fn keyboard_serial(event: &wl_keyboard::Event) -> Option<u32> {
     }
 }
 
-/// The serial of a touch `event`, as [`pointer_serial`].
 fn serial_of_touch(event: &wl_touch::Event) -> Option<u32> {
     match *event {
         wl_touch::Event::Down { serial, .. } | wl_touch::Event::Up { serial, .. } => Some(serial),
@@ -486,7 +458,7 @@ fn serial_of_touch(event: &wl_touch::Event) -> Option<u32> {
     }
 }
 
-/// The serial's part of a pointer `event`: a button's press or its release.
+/// The press or release in a button event.
 fn button_serial(event: &wl_pointer::Event) -> Option<SeatSerial> {
     match *event {
         wl_pointer::Event::Button {
@@ -500,7 +472,7 @@ fn button_serial(event: &wl_pointer::Event) -> Option<SeatSerial> {
     }
 }
 
-/// The plain numbers of one `wl_pointer` event; `None` for one that has none to hand on.
+/// `None` for an event that is not passed on.
 fn pointer_signal(event: &wl_pointer::Event) -> Option<PointerSignal> {
     Some(match *event {
         wl_pointer::Event::Enter {
@@ -555,8 +527,8 @@ fn pointer_signal(event: &wl_pointer::Event) -> Option<PointerSignal> {
             value120,
         },
         wl_pointer::Event::Frame => PointerSignal::Frame,
-        // A leave is handed to the window it left. `axis_relative_direction` says which way the
-        // fingers went; the content goes the way of the axis.
+        // The leave is handled by the caller. `axis_relative_direction` is ignored, because content
+        // follows the axis.
         _ => return None,
     })
 }
@@ -610,10 +582,10 @@ impl Dispatch<WlKeyboard, ()> for State {
     }
 }
 
-/// The plain numbers of one `wl_keyboard` event; `None` for one that has none to hand on.
+/// `None` for an event that is not passed on.
 fn keyboard_signal(event: &wl_keyboard::Event) -> Option<KeyboardSignal> {
     Some(match *event {
-        // The keys down at an enter are no presses, so they are not read.
+        // Keys that are already down at the enter are not presses.
         wl_keyboard::Event::Enter { .. } => KeyboardSignal::Enter,
         wl_keyboard::Event::Key { key, state, .. } => KeyboardSignal::Key {
             code: key,
@@ -635,7 +607,7 @@ fn keyboard_signal(event: &wl_keyboard::Event) -> Option<KeyboardSignal> {
             rate,
             delay_ms: delay,
         },
-        // A leave is handed to the window it left, and the keymap is read on its own.
+        // The leave and the keymap are handled by the caller.
         _ => return None,
     })
 }
@@ -672,7 +644,7 @@ impl Dispatch<WlTouch, ()> for State {
     }
 }
 
-/// The serial's part of a `wl_touch` event: a touch's down, its up or the cancel of every touch.
+/// The press, release or cancel in a touch event.
 fn touch_serial(event: &wl_touch::Event) -> Option<SeatSerial> {
     Some(match *event {
         wl_touch::Event::Down { serial, id, .. } => SeatSerial::TouchDown { serial, id },
@@ -682,7 +654,7 @@ fn touch_serial(event: &wl_touch::Event) -> Option<SeatSerial> {
     })
 }
 
-/// The plain numbers of one `wl_touch` event; `None` for one that has none to hand on.
+/// `None` for an event that is not passed on.
 fn touch_signal(event: &wl_touch::Event) -> Option<TouchSignal> {
     Some(match *event {
         wl_touch::Event::Down {
@@ -705,32 +677,4 @@ fn touch_signal(event: &wl_touch::Event) -> Option<TouchSignal> {
         wl_touch::Event::Cancel => TouchSignal::Cancel,
         _ => return None,
     })
-}
-
-impl Dispatch<WpCursorShapeManagerV1, ()> for State {
-    /// `wp_cursor_shape_manager_v1` has no events.
-    fn event(
-        state: &mut Self,
-        _: &WpCursorShapeManagerV1,
-        _: wp_cursor_shape_manager_v1::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        guard_dispatch(state, |_| {});
-    }
-}
-
-impl Dispatch<WpCursorShapeDeviceV1, ()> for State {
-    /// `wp_cursor_shape_device_v1` has no events.
-    fn event(
-        state: &mut Self,
-        _: &WpCursorShapeDeviceV1,
-        _: wp_cursor_shape_device_v1::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        guard_dispatch(state, |_| {});
-    }
 }

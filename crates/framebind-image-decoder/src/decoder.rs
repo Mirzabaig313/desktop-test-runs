@@ -1,20 +1,5 @@
-//! `RustDecoder`: the picture decoder the Linux and Windows hosts install.
-//!
-//! One decode runs on the calling thread (a pool thread of the image cache) and keeps nothing once
-//! it returns. The steps, for a header and for a decode alike:
-//!
-//! 1. The container walk that the Apple host's decoder uses too
-//!    (`framebind_host::picture_format`): it names the format, and refuses a file whose own lengths
-//!    pass its end or that lacks its end mark. HEIF, AVIF and BMP end here as unsupported.
-//! 2. The format's header, with the sides checked against the caps of a source.
-//! 3. For a decode, the memory it may take, worked out from the header and refused past
-//!    `MAX_DECODE_WORK_BYTES` before the buffers are made. A lossless WebP's is worked out from its
-//!    data.
-//! 4. The decode, row by row into the canvas, which scales, converts, premultiplies and turns.
-//!
-//! The packages are not trusted to end or to return: every step asks the budget, and a panic is
-//! caught here and answered as a malformed file. Their errors carry messages, which are dropped
-//! where they arise.
+//! The steps of a decode: check the container, read the format's header, reserve the memory, then
+//! decode row by row into the canvas.
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -35,37 +20,35 @@ use crate::orientation::Orientation;
 use crate::png::PngFile;
 use crate::webp::WebPFile;
 
-/// Decodes PNG, JPEG, WebP and the first frame of a GIF, in Rust, on any system.
+/// Decodes PNG, JPEG, WebP and the first frame of a GIF.
 ///
-/// For the Linux and Windows hosts, which install it with
-/// [`App::set_image_decoder`](framebind_core::App::set_image_decoder), and
-/// [outside the version promise](crate#what-is-promised). One serves every thread, and keeps
-/// nothing of a picture. It reads no file, writes none, starts no other process and logs nothing.
+/// The Linux and Windows hosts install it with
+/// [`App::set_image_decoder`](framebind_core::App::set_image_decoder). It is
+/// [outside the version promise](crate#what-is-promised). One decoder serves every thread and
+/// keeps nothing between pictures.
 ///
-/// Of the decodes that hold more than 64 MiB one runs at a time. The next one waits for it, at most
-/// until its own 10 s are over or it is cancelled.
+/// Decodes that need more than 64 MiB run one at a time. The next one waits until its own 10 s are
+/// over or it is cancelled.
 ///
-/// What it answers beyond what the port says:
+/// Errors beyond those of the trait:
 ///
-/// - [`ImageError::Unsupported`] for every other format, HEIF, AVIF and BMP among them, and for a
-///   JPEG with lossless or arithmetic coding or with 12 bits a sample.
-/// - [`ImageError::TooManyPixels`] for a picture whose decode would hold more than 256 MiB, before
-///   it is decoded, and for one that takes more than 10 s. Also, before it is decoded, for a lossy
-///   WebP that could take more than about 1 s, since nothing can end that decode early: one of 12
-///   megapixels past 7.4 MB, one of 24 past 3.9 MB, and every one past 37 megapixels.
-/// - [`ImageError::Malformed`] when a package panics on a file.
+/// - [`ImageError::Unsupported`] for every other format, and for a JPEG with lossless or arithmetic
+///   coding or with 12 bits a sample.
+/// - [`ImageError::TooManyPixels`] for a decode that would need more than 256 MiB or takes more
+///   than 10 s. Also for a lossy WebP that could take more than about 1 s, because its decode
+///   cannot be stopped: 12 megapixels past 7.4 MB, 24 past 3.9 MB, and anything past 37 megapixels.
+/// - [`ImageError::Malformed`] when a decoding package panics.
 ///
-/// The encoded bytes are the caller's and are only read. The decoded picture and every buffer this
-/// crate makes for pixels are wiped as they drop. The packages keep buffers of their own (a row, a
-/// plane, coefficients, unpacked data), which are wiped only where the app's allocator wipes what
-/// it frees, as `ZeroOnFree` does.
+/// The decoded picture and the pixel buffers of this crate are wiped when they drop. The decoding
+/// packages have buffers of their own, which are wiped only if the app's allocator wipes what it
+/// frees, as `ZeroOnFree` does.
 pub struct RustDecoder {
     limits: Limits,
     large: LargeWork,
 }
 
 impl RustDecoder {
-    /// The decoder.
+    /// A decoder with the limits above.
     pub const fn new() -> RustDecoder {
         RustDecoder {
             limits: Limits::SHIPPED,
@@ -73,7 +56,6 @@ impl RustDecoder {
         }
     }
 
-    /// A decoder held to other limits.
     #[cfg(test)]
     pub(crate) const fn with_limits(limits: Limits) -> RustDecoder {
         RustDecoder {
@@ -82,7 +64,6 @@ impl RustDecoder {
         }
     }
 
-    /// The budget of a decode that starts now.
     pub(crate) fn budget(&self, cancel: &CancelToken) -> Budget<'_> {
         Budget::new(self.limits, cancel, &self.large)
     }
@@ -117,7 +98,6 @@ impl ImageDecoder for RustDecoder {
     }
 }
 
-/// `picture` at most at `ask`'s sides.
 fn decode_picture(
     picture: Picture<'_>,
     ask: DecodeAsk,
@@ -131,9 +111,8 @@ fn decode_picture(
     DecodedImage::new(width_px, height_px, opaque, pixels)
 }
 
-/// The header and the picture of a file taken as `format`, with no walk of its container and no
-/// catch of a panic: more than a file from outside can reach. A picture of more than `most_pixels`
-/// is opened and not drawn.
+/// Decodes `encoded` as `format` without checking the container or catching a panic. A picture of
+/// more than `most_pixels` is opened but not drawn.
 #[cfg(fuzzing)]
 pub(crate) fn decode_as(
     format: Format,
@@ -150,8 +129,7 @@ pub(crate) fn decode_as(
     Ok((header, decode_picture(picture, ask, budget)?))
 }
 
-/// Runs `step` and answers a panic in it as a malformed file. The step owns what it made and lends
-/// nothing that is changed, so nothing half done is left behind.
+/// Answers a panic in `step` as a malformed file.
 fn no_panic<T>(step: impl FnOnce() -> Result<T, ImageError>) -> Result<T, ImageError> {
     catch_unwind(AssertUnwindSafe(step)).unwrap_or_else(|payload| {
         drop_panic_payload(payload);
@@ -159,10 +137,9 @@ fn no_panic<T>(step: impl FnOnce() -> Result<T, ImageError>) -> Result<T, ImageE
     })
 }
 
-/// A file whose header was read, by its format.
 enum Picture<'a> {
     Png(PngFile<'a>),
-    /// Boxed: the package's decoder is some KB, the others a few words.
+    /// Boxed because the package's decoder takes some KB.
     Jpeg(Box<JpegFile<'a>>),
     WebP(WebPFile<'a>),
     Gif(GifFile<'a>),
@@ -180,7 +157,6 @@ impl<'a> Picture<'a> {
         Picture::open_as(check_whole(encoded)?, encoded, budget)
     }
 
-    /// Reads the header of a file of `format`.
     fn open_as(
         format: Format,
         encoded: &'a [u8],
@@ -204,7 +180,7 @@ impl<'a> Picture<'a> {
         }
     }
 
-    /// The upright sides, checked against the caps of a source.
+    /// The upright sides, checked against the limits for a source picture.
     fn header(&self) -> Result<ImageHeader, ImageError> {
         let stored = match self {
             Picture::Png(file) => file.stored_sides(),
@@ -216,8 +192,7 @@ impl<'a> Picture<'a> {
         ImageHeader::new(width_px, height_px)
     }
 
-    /// The upright pixels of the picture scaled to `scaled`, the target's sides before the turn,
-    /// and whether each is opaque. The caller has checked the header.
+    /// The upright pixels, and whether all are opaque. `scaled` is the target before the turn.
     fn decode(
         self,
         scaled: (u32, u32),

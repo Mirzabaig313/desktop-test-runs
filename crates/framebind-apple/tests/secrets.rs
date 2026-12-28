@@ -1,22 +1,11 @@
-//! The freed-block audit of a typed password, through the exports as a C caller calls them.
+//! What stays in the freed blocks of a typed password, through the exports as a C caller calls
+//! them.
 //!
-//! An integration test builds the library as an app links it, without `cfg(test)`: the exports'
-//! debug main-thread assert and the create shell's installs of the panic hook and the page lock
-//! are live. A harness test thread is not the main thread, so this binary runs with
-//! `harness = false`, and its own `main` runs on the main thread.
-//!
-//! Its `app!` line turns the zeroing allocator off and the binary installs `FreeSpy` in its place,
-//! so only Rust's own wipes keep a freed block clean. The app is one field built from
-//! `framebind-core`'s API, the path a widget's field takes: no export reads the accessibility
-//! tree, so a C caller cannot find the gallery's Fields page. The field is a revealed secret over
-//! a secret buffer, or, for the control, a plain text field.
-//!
-//! The session types the marker through `framebind_host_ime_edit`, queries it through
-//! `framebind_host_ime_text`, copies it (`framebind_host_take_request` and
-//! `framebind_host_request_text`; the secret's copy is sensitive, so off the iPhone the host
-//! refuses it and wipes its text) and destroys the host, while `watch` counts the blocks freed on
-//! the main thread with the marker in them, as UTF-8 and, in a second session, as UTF-16. The
-//! secret frees none; the plain field frees some, so the spy sees what nobody wipes.
+//! A test of its own, with its own `main`: the exports need the main thread, and `FreeSpy` is the
+//! allocator. The `app!` line turns the zeroing allocator off, so only Rust's own wipes keep a
+//! freed block clean. The app is one field, a revealed secret or, as the control, plain text. A
+//! session types a marker, queries and copies it and destroys the host, while the spy counts the
+//! blocks freed with the marker in them, as UTF-8 or UTF-16.
 
 use std::process::ExitCode;
 
@@ -30,7 +19,6 @@ framebind_apple::app!(session::app_config, zero_on_free = off);
 
 #[cfg(target_vendor = "apple")]
 mod session {
-    //! The app, the header's copies, the exports and the sessions.
 
     use std::mem::offset_of;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,20 +36,17 @@ mod session {
     use framebind_test::free_spy::watch;
     use framebind_text::{EditBuffer, TextStyle};
 
-    /// The marker password. A `'static` literal, and the session keeps it as UTF-16 on the stack
-    /// only, so every heap copy of its bytes is one the code under test made.
+    /// The session keeps it only as a literal and on the stack, so every heap copy is the tested
+    /// code's.
     const MARKER: &str = "Fb8-secret-marker-pass-QzW!#7";
 
-    /// The marker's length in UTF-16 units: it is ASCII, so its length in bytes.
     const MARKER_UNITS: usize = 29;
 
     const _: () = assert!(MARKER.is_ascii() && MARKER.len() == MARKER_UNITS);
 
-    /// The marker's bytes as UTF-16LE, the form a `[u16]` or `Vec<u16>` copy of it holds. An
-    /// ASCII text is a valid `str` in that form too.
+    /// The marker as UTF-16LE bytes, which are a valid `str` for an ASCII text.
     const MARKER_UTF16: &str = "F\x00b\x008\x00-\x00s\x00e\x00c\x00r\x00e\x00t\x00-\x00m\x00a\x00r\x00k\x00e\x00r\x00-\x00p\x00a\x00s\x00s\x00-\x00Q\x00z\x00W\x00!\x00#\x007\x00";
 
-    // Each UTF-16LE unit of an ASCII byte is the byte, then 0.
     const _: () = {
         let (text, wide) = (MARKER.as_bytes(), MARKER_UTF16.as_bytes());
         assert!(wide.len() == 2 * text.len());
@@ -72,19 +57,16 @@ mod session {
         }
     };
 
-    /// Whether the next app is the control, a plain text field, rather than the secret.
+    /// Whether the next app is the plain text field.
     static PLAIN: AtomicBool = AtomicBool::new(false);
 
-    /// Whether the next app's secret copies are handed over. A plain copy of the secret takes the
-    /// path a sensitive copy takes on an iPhone once the refusal let it through (the request
-    /// held, `framebind_host_request_text`, its wipe): a cfg(test) seam does not reach this
-    /// binary, and off the iPhone a sensitive copy is refused before it is held.
+    /// Whether the next app's copies of the secret are marked as not sensitive. They then take the
+    /// path that a sensitive copy takes on an iPhone only.
     static HANDED: AtomicBool = AtomicBool::new(false);
 
     const INK: Rgba = Rgba(0, 0, 0, 255);
 
-    /// The app: one field of 400 by 40 dp at the window's top left, focused by a tap. Its menu
-    /// selects all and copies the selection, sensitive for the secret, as a widget's field does.
+    /// One field of 400 by 40 dp at the top left. Its menu selects all and copies.
     fn field_root() -> impl FnOnce(&mut BuildCx) -> ElementId {
         move |cx: &mut BuildCx| {
             let secret = !PLAIN.load(Ordering::Relaxed);
@@ -130,7 +112,6 @@ mod session {
         }
     }
 
-    /// Select all and Copy, as a widget's field answers them.
     fn menu(buffer: Signal<EditBuffer>, secret: bool, action: MenuAction) {
         match action {
             MenuAction::SelectAll => buffer.update(EditBuffer::select_all),
@@ -142,12 +123,11 @@ mod session {
         }
     }
 
-    /// The app this binary's `app!` line declares.
     pub fn app_config() -> framebind_apple::AppConfig {
         framebind_apple::AppConfig::new(field_root)
     }
 
-    /// `FramebindFontEntry`, as `framebind_host.h` declares it.
+    /// `FramebindFontEntry` in `framebind_host.h`.
     #[repr(C)]
     struct FontEntry {
         path: *const u8,
@@ -157,7 +137,7 @@ mod session {
         kind: i32,
     }
 
-    /// `FramebindRequest`, as `framebind_host.h` declares it.
+    /// `FramebindRequest` in `framebind_host.h`.
     #[repr(C)]
     struct Request {
         kind: i32,
@@ -166,7 +146,7 @@ mod session {
         text_units: usize,
     }
 
-    /// `FramebindEditorInfo`, as `framebind_host.h` declares it.
+    /// `FramebindEditorInfo` in `framebind_host.h`.
     #[repr(C)]
     #[derive(Default)]
     struct EditorInfo {
@@ -181,8 +161,7 @@ mod session {
         len_utf16: i64,
     }
 
-    // The header's sizes and offsets, as its `_Static_assert`s and `tests/header.rs` state them
-    // for the crate's own copies; these copies are this file's, which that test does not read.
+    // The sizes and offsets of the header. `tests/header.rs` checks the crate's structs, not these.
     const _: () = {
         assert!(size_of::<FontEntry>() == 40 && offset_of!(FontEntry, kind) == 32);
         assert!(size_of::<Request>() == 48);
@@ -195,12 +174,8 @@ mod session {
 
     type LogFn = extern "C" fn(level: i32, utf8: *const u8, len: usize);
 
-    // SAFETY: each declaration is copied from `framebind_host.h`, with the Rust types the crate's
-    // exports take (`framebind_host_t` is an `i64`, `size_t` a `usize`); the definitions are the
-    // `#[unsafe(no_mangle)]` exports of `framebind-apple`, linked into this binary.
-    // `tests/header.rs` checks the header against the exports, not against this block. The `safe`
-    // ones take plain values only, and each runs in its export's guard, which refuses a handle
-    // that names no host on this thread.
+    // SAFETY: each declaration is the header's, with the Rust types of the exports it links to. The
+    // `safe` ones take plain values, and their exports refuse a handle that names no host.
     unsafe extern "C" {
         fn framebind_host_create(
             fonts: *const FontEntry,
@@ -255,29 +230,23 @@ mod session {
         ) -> i64;
     }
 
-    /// The log callback: it drops every line (the lines are `ffi::tests::secrets`'s subject).
     extern "C" fn quiet(_level: i32, _utf8: *const u8, _len: usize) {}
 
-    /// The system font, in a folder the host maps fonts from.
     pub const SYSTEM_FONT: &str = "/System/Library/Fonts/SFNS.ttf";
 
-    /// Why a session did not start on a machine without a Metal device: the test is skipped then.
+    /// The test is skipped then.
     pub const NO_METAL: &str = "no Metal layer";
 
-    /// One 60 Hz frame, in ns.
     const FRAME_NS: i64 = 16_666_667;
 
-    /// A host drawing into a fresh layer, at rest, with the field focused and the text input view
-    /// holding the keyboard, as the shell has it after the drain.
+    /// A host at rest, with a layer, the field focused and the keyboard on the text input view.
     struct Session {
         host: i64,
         now_ns: i64,
-        /// The layer the host draws into: kept until the host is destroyed.
         _layer: objc2::rc::Retained<objc2_quartz_core::CAMetalLayer>,
     }
 
     impl Session {
-        /// A started session, or a fixed reason: [`NO_METAL`] when the layer is refused.
         fn start() -> Result<Session, &'static str> {
             let font = FontEntry {
                 path: SYSTEM_FONT.as_ptr(),
@@ -287,8 +256,8 @@ mod session {
                 kind: FONT_PRIMARY,
             };
             let locale = "en";
-            // SAFETY: `font` and its path, and `locale`, are live for the call; `quiet` may be
-            // called from any thread for the rest of the process; this is the main thread.
+            // SAFETY: `font`, its path and `locale` are live for the call. Any thread may call
+            // `quiet`. This is the main thread.
             let host = unsafe {
                 framebind_host_create(&font, 1, locale.as_ptr(), locale.len(), Some(quiet))
             };
@@ -306,14 +275,13 @@ mod session {
                 session.end();
                 return Err("the host refused its config");
             }
-            // SAFETY: the layer is a live `CAMetalLayer` the session keeps past the host's
-            // destroy; the call is on the main thread.
+            // SAFETY: a live layer, which the session keeps past the host's end, on the main
+            // thread.
             if !unsafe { framebind_host_attach_layer(host, pointer, 800, 600) } {
                 session.end();
                 return Err(NO_METAL);
             }
             session.settle();
-            // A click in the field focuses it.
             for (phase, first) in [(TOUCH_BEGAN, true), (TOUCH_ENDED, false)] {
                 let now = session.next_frame();
                 framebind_host_touch(host, phase, 0, POINTER_MOUSE, 100.0, 40.0, now, first);
@@ -322,7 +290,7 @@ mod session {
             session.drain();
             framebind_host_text_view(host, true);
             let mut info = EditorInfo::default();
-            // SAFETY: `info` is a live, aligned `FramebindEditorInfo` for the call.
+            // SAFETY: a live, aligned `FramebindEditorInfo`.
             if !unsafe { framebind_host_editor_info(host, &mut info) } {
                 session.end();
                 return Err("the field did not take the focus");
@@ -335,7 +303,6 @@ mod session {
             self.now_ns
         }
 
-        /// Draws frames until the app wants no more (at most 600).
         fn settle(&mut self) {
             for _ in 0..600 {
                 let now = self.next_frame();
@@ -345,9 +312,8 @@ mod session {
             }
         }
 
-        /// Takes every request, as the shell's drain does; a copy's text is fetched into a
-        /// stack buffer, so the host's copy goes through `framebind_host_request_text`. The
-        /// number of units fetched.
+        /// Takes every request and fetches a copy's text into a stack buffer. Returns the units
+        /// fetched.
         fn drain(&mut self) -> i64 {
             let mut fetched = 0;
             let mut request = Request {
@@ -356,11 +322,11 @@ mod session {
                 numbers: [0; 4],
                 text_units: 0,
             };
-            // SAFETY: `request` is a live, aligned `FramebindRequest` for each call.
+            // SAFETY: a live, aligned `FramebindRequest` for each call.
             while unsafe { framebind_host_take_request(self.host, &mut request) } {
                 if request.kind == REQUEST_COPY {
                     let mut units = [0_u16; 64];
-                    // SAFETY: `units` holds 64 writable units for the call.
+                    // SAFETY: `units` has room for 64 units.
                     let written =
                         unsafe { framebind_host_request_text(self.host, units.as_mut_ptr(), 64) };
                     fetched += written.max(0);
@@ -370,7 +336,6 @@ mod session {
             fetched
         }
 
-        /// One edit; `units` empty for none.
         fn edit(&mut self, op: i32, units: &[u16], a: i64) -> bool {
             // SAFETY: `units` is live for the call, with its length.
             unsafe { framebind_host_ime_edit(self.host, op, units.as_ptr(), units.len(), a, 0) }
@@ -381,7 +346,6 @@ mod session {
         }
     }
 
-    /// The marker as UTF-16, on the stack.
     fn marker_units() -> [u16; MARKER_UNITS] {
         let mut units = [0_u16; MARKER_UNITS];
         for (slot, unit) in units.iter_mut().zip(MARKER.encode_utf16()) {
@@ -390,17 +354,15 @@ mod session {
         units
     }
 
-    /// What a session on the secret (or the plain control) did: how many blocks were freed
-    /// holding the watched form of the marker, how many units the query answered and how many
-    /// the copy handed over.
+    /// The blocks freed with the marker in them, the units the query answered and the units of the
+    /// copy.
     pub struct Counts {
         pub freed: u32,
         pub queried: i64,
         pub copied: i64,
     }
 
-    /// Types the marker, queries it, copies it and destroys the host, while `watch` counts the
-    /// blocks freed holding `watched` (the marker's UTF-8 or UTF-16LE bytes).
+    /// Runs one session while the spy looks for `watched`, one of the marker's two forms.
     fn session(plain: bool, handed: bool, watched: &'static str) -> Result<Counts, &'static str> {
         PLAIN.store(plain, Ordering::Relaxed);
         HANDED.store(handed, Ordering::Relaxed);
@@ -410,7 +372,7 @@ mod session {
             let typed = session.edit(EDIT_COMMIT, &marker, 1);
             session.settle();
             let mut out = [0_u16; 64];
-            // SAFETY: `out` holds 64 writable units for the call.
+            // SAFETY: `out` has room for 64 units.
             let queried = unsafe {
                 framebind_host_ime_text(session.host, 0, MARKER_UNITS as i64, out.as_mut_ptr(), 64)
             };
@@ -433,27 +395,22 @@ mod session {
         })
     }
 
-    /// The secret's session watched for the marker's UTF-8 bytes.
     pub fn secret_utf8() -> Result<Counts, &'static str> {
         session(false, false, MARKER)
     }
 
-    /// The secret's session watched for the marker's UTF-16LE bytes.
     pub fn secret_utf16() -> Result<Counts, &'static str> {
         session(false, false, MARKER_UTF16)
     }
 
-    /// The plain control's session watched for the marker's UTF-8 bytes.
     pub fn plain_utf8() -> Result<Counts, &'static str> {
         session(true, false, MARKER)
     }
 
-    /// The secret's session with its copy handed over, watched for the marker's UTF-8 bytes.
     pub fn handed_utf8() -> Result<Counts, &'static str> {
         session(false, true, MARKER)
     }
 
-    /// The marker's length, as the exports count units.
     pub const UNITS: i64 = MARKER_UNITS as i64;
 }
 
@@ -469,7 +426,6 @@ fn no_freed_block_holds_the_password() -> Result<(), String> {
     }
     let secret = match secret_utf8() {
         Err(NO_METAL) => {
-            // As the crate's own layer tests do on a machine without a Metal device.
             println!("skipped: no Metal device");
             return Ok(());
         }
@@ -478,8 +434,7 @@ fn no_freed_block_holds_the_password() -> Result<(), String> {
     let wide = secret_utf16()?;
     let plain = plain_utf8()?;
     let handed = handed_utf8()?;
-    // The secret's copy is sensitive: it reaches the shell on an iPhone only, and elsewhere it is
-    // refused and its text wiped, so its sessions hand nothing over (D-SEC-21).
+    // Off the iPhone the copy is refused, so nothing is handed over.
     let secret_copy = if cfg!(all(target_os = "ios", target_env = "", target_abi = "")) {
         UNITS
     } else {

@@ -1,5 +1,4 @@
-//! A password in the elements (D-SEC-23): bullets and a secure field while it is masked, with the
-//! typed text in no property of any element and in no notification; its text once it is shown.
+//! A password in the elements: bullets while it is masked, its text once it is shown.
 
 use objc2_foundation::NSString;
 
@@ -25,7 +24,6 @@ pub const ALL: &[Check] = &[
 
 const MARKER: &str = "Fb8-secret-marker-pass-QzW!#7";
 
-/// The Fields page with the marker typed into the password.
 fn typed() -> Rig {
     let mut rig = Rig::asked();
     rig.open("Fields");
@@ -70,7 +68,7 @@ fn a_shown_field_is_read_out() {
     assert_eq!(field.text(), Some(bullets()));
 }
 
-/// A shown password whose window is hidden is masked in the tree a program asks for then.
+/// The password was shown before the window was hidden.
 fn a_hidden_window_answers_the_masked_tree() {
     let mut rig = typed();
     rig.press("AXCheckBox", "Show password");
@@ -85,7 +83,7 @@ fn a_hidden_window_answers_the_masked_tree() {
     );
 }
 
-/// Every text an element answers, the superclass's own properties among them.
+/// Every text of an element, the superclass's properties too.
 fn texts(element: &Element) -> Vec<String> {
     let strings = [
         element.raw_role(),
@@ -120,7 +118,7 @@ fn no_string_property_holds_the_marker() {
     notices::take();
     take_lines();
     rig.type_text(MARKER);
-    // Any run of the marker, so a property that holds a part of it is found too.
+    // A property that holds only a part of the marker is found too.
     let parts: Vec<&str> = (0..=MARKER.len() - 6).map(|i| &MARKER[i..i + 6]).collect();
     let holds = |text: &str| parts.iter().any(|part| text.contains(part));
     assert!(holds(MARKER), "the search finds it where it is");

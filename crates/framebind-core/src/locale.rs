@@ -1,34 +1,27 @@
-//! The device's language and region as a checked BCP 47 tag ([`Locale`]), for
-//! [`Env::locale`](crate::Env::locale).
+//! The device's language and region as a BCP 47 tag.
 
 use std::fmt;
 
-/// The longest tag [`Locale::parse`] keeps, in bytes; a longer tag is refused. A tag is ASCII,
-/// so a byte is a character.
+/// The longest tag [`Locale::parse`] accepts, in bytes.
 pub const MAX_LOCALE_TAG_BYTES: usize = 64;
 
-/// The longest subtag [`Locale::parse`] keeps, in bytes (BCP 47's limit of 8 characters); a tag
-/// with a longer subtag is refused.
+/// The limit of BCP 47.
 const MAX_SUBTAG_BYTES: usize = 8;
 
-/// A language tag in BCP 47's form ("en", "en-GB", "zh-Hant-TW"), checked when made: 1 to
-/// [`MAX_LOCALE_TAG_BYTES`] bytes of ASCII letters, digits and hyphens, split by single
-/// hyphens into subtags of 1 to 8 characters. The tag is kept as given, letter case
-/// included; [`Locale::parse`] checks its form, not whether its language or region exists.
+/// A BCP 47 language tag such as "en", "en-GB" or "zh-Hant-TW". [`Locale::parse`] checks its form
+/// and not whether the language or the region exists.
 ///
-/// The tag lives in a fixed buffer inside the value, so a `Locale` is `Copy` and writing one to
-/// a signal allocates nothing. `Debug` prints the tag: a language setting is not user text.
+/// A `Locale` is `Copy` and holds the tag in a fixed buffer, letter case as given.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Locale {
-    /// The tag's bytes, then zeros: every byte past `len` is 0, so the derived equality
-    /// compares tags.
+    /// Zeros after `len`, so that the derived equality compares tags.
     bytes: [u8; MAX_LOCALE_TAG_BYTES],
     len: u8,
 }
 
 impl Locale {
-    /// The undetermined language, "und": what [`Env::locale`](crate::Env::locale) holds when
-    /// the host gave no locale.
+    /// The undetermined language, "und", which [`Env::locale`](crate::Env::locale) holds when the
+    /// host gave none.
     pub const UNDETERMINED: Locale = {
         let mut bytes = [0; MAX_LOCALE_TAG_BYTES];
         bytes[0] = b'u';
@@ -37,9 +30,8 @@ impl Locale {
         Locale { bytes, len: 3 }
     };
 
-    /// `tag` as a locale, or `None` when it is not 1 to [`MAX_LOCALE_TAG_BYTES`] bytes of ASCII
-    /// letters, digits and hyphens whose subtags each hold 1 to 8 characters (so no leading,
-    /// trailing or doubled hyphen).
+    /// Parses `tag`. `None` unless it is 1 to [`MAX_LOCALE_TAG_BYTES`] bytes long and made of
+    /// subtags of 1 to 8 ASCII letters and digits, separated by single hyphens.
     ///
     /// ```
     /// use framebind_core::Locale;
@@ -69,30 +61,27 @@ impl Locale {
 
     /// The whole tag, as given to [`Locale::parse`].
     pub fn tag(&self) -> &str {
-        // Only `parse` and `UNDETERMINED` fill the buffer, both with ASCII, so the fallback is
-        // never taken.
+        // The buffer holds only ASCII, so the fallback is never taken.
         std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or("und")
     }
 
-    /// The first subtag: the language ("en" of "en-GB").
+    /// The language: "en" of "en-GB".
     pub fn language(&self) -> &str {
         self.tag().split('-').next().unwrap_or_default()
     }
 
-    /// The script subtag ("Hant" of "zh-Hant-TW"): a subtag of 4 letters after the language
-    /// and any extended language subtags (3 letters each), or `None`.
+    /// The script, if the tag has one: "Hant" of "zh-Hant-TW".
     pub fn script(&self) -> Option<&str> {
         self.script_and_region().0
     }
 
-    /// The region subtag ("GB" of "en-GB", "419" of "es-419"): a subtag of 2 letters or 3
-    /// digits after the language, any extended language subtags and the script, or `None`.
+    /// The region, if the tag has one: "GB" of "en-GB", "419" of "es-419".
     pub fn region(&self) -> Option<&str> {
         self.script_and_region().1
     }
 
-    /// The script and region subtags, read in BCP 47's order: the language, up to three
-    /// extended language subtags, then the script, then the region.
+    /// Reads the subtags in BCP 47's order: language, up to three extended language subtags,
+    /// script, region.
     fn script_and_region(&self) -> (Option<&str>, Option<&str>) {
         let all = |sub: &str, len: usize, kind: fn(&u8) -> bool| {
             sub.len() == len && sub.bytes().all(|b| kind(&b))

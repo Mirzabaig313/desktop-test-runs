@@ -1,39 +1,35 @@
-//! The expander: a disclosure row (a chevron and a title) over a body that shows while it is
-//! open.
+//! The expander: a row with a chevron and a title over a body that shows while it is open.
 
 use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
 
 use framebind_core::{
     Align, Animated, BuildCx, Dimension, Direction, Easing, Edges, ElementId, Key, KeyEvent,
-    LayoutStyle, Modifiers, Painter, Role, Semantics, Signal, Tween, View, Visual, effect, signal,
-    tween,
+    LayoutStyle, Modifiers, Painter, Rgba, Role, Semantics, Signal, Tween, View, Visual, effect,
+    signal, tween,
 };
 
 use crate::TextValue;
+use crate::containers::hidden;
 use crate::focus_ring::hugging_focus_ring;
 use crate::hover::{Hover, blended};
+use crate::icon::square;
 use crate::look::{ThemeSource, theme_source};
 use crate::show_when;
 use crate::theme::{SPACE, TypeRole};
 
-/// The chevron's box, a square of this side.
 const CHEVRON_DP: f32 = 16.0;
 
-/// The chevron's stroke.
 const CHEVRON_STROKE_DP: f32 = 1.75;
 
-/// How far each arm of the chevron reaches from its middle, along and across, as a share of
-/// its box.
+/// How far each arm of the chevron reaches from the middle, as a share of its box.
 const CHEVRON_REACH: f32 = 0.15;
 
-/// The chevron's quarter turn between closed (pointing right) and open (pointing down).
+/// The chevron's quarter turn from right to down.
 const TURN: Tween = Tween::new(150, Easing::EaseOut);
 
-/// The weight of the title.
 const TITLE_WEIGHT: u16 = 500;
 
-/// Builds the body's slot, which holds the body while the given state reads open.
 type BodyBuilder = Box<dyn FnOnce(&mut BuildCx, Signal<bool>) -> ElementId>;
 
 /// An expander: see [`expander`].
@@ -44,21 +40,17 @@ pub struct Expander {
     expanded: Option<Signal<bool>>,
 }
 
-/// A disclosure: a row with a chevron and `title`, and under it the view `body` returns, shown
-/// while the expander is open. It starts closed. The body is built each time it opens and
-/// disposed when it closes, as [`show_when`](crate::show_when) builds its child, so a closed
-/// expander holds none of its elements; state that must outlive a close lives in a signal made
-/// outside `body`. `body` runs untracked: a signal it reads does not rebuild it.
+/// A row with a chevron and `title` that shows and hides the view `body` returns. It starts closed.
 ///
-/// A tap or a click on the row, Enter and Space open and close it; with the row focused, Right
-/// opens it and Left closes it. The chevron points right while closed and turns a quarter turn
-/// down to open, over 150 ms, at once while
-/// [`Env::reduce_motion`](framebind_core::Env::reduce_motion) is true.
+/// The body is built each time the expander opens and dropped when it closes. State that must
+/// outlive a close belongs in a signal made outside `body`. A signal that `body` reads does not
+/// rebuild it.
 ///
-/// To accessibility services the row is one button named by `title`, with the
-/// [expanded state](framebind_core::Semantics::expanded). No host exposes the state or the
-/// expand and collapse actions; the row works through Click. It is a Tab stop. It keeps its own
-/// state unless [`Expander::expanded`] gives it the app's.
+/// A tap, Enter and Space toggle it. While the row has the focus, Right opens it and Left closes
+/// it.
+///
+/// Screen readers get a button with the name `title`. Its [expanded
+/// state](framebind_core::Semantics::expanded) is set, but no platform reports it yet.
 pub fn expander<V: View + 'static>(
     title: impl Into<TextValue>,
     body: impl Fn() -> V + 'static,
@@ -71,9 +63,7 @@ pub fn expander<V: View + 'static>(
 }
 
 impl Expander {
-    /// Whether it is open, read from and written to `state`, the app's signal: the app can open
-    /// or close it, and read what the user chose. Without it the expander keeps a state of its
-    /// own, closed at start.
+    /// Uses the app's signal `state` for whether it is open. Without it the expander keeps its own.
     pub fn expanded(mut self, state: Signal<bool>) -> Self {
         self.expanded = Some(state);
         self
@@ -101,8 +91,6 @@ impl View for Expander {
     }
 }
 
-/// The row: the chevron and the title, its look, the toggle on a tap, Enter and Space, and the
-/// arrows' open and close.
 fn build_row(
     cx: &mut BuildCx,
     source: ThemeSource,
@@ -129,8 +117,7 @@ fn build_row(
     row
 }
 
-/// Right opens a closed expander and Left closes an open one, with no modifier held. Any other
-/// key, and an arrow toward the state it is in, goes on.
+/// An arrow toward the state it is already in is not consumed.
 fn arrow_key(event: KeyEvent, open: Signal<bool>) -> bool {
     if event.modifiers != Modifiers::default() {
         return false;
@@ -147,7 +134,6 @@ fn arrow_key(event: KeyEvent, open: Signal<bool>) -> bool {
     true
 }
 
-/// The title in the body type at the title weight; the row's node says it.
 fn build_title(cx: &mut BuildCx, source: ThemeSource, title: &Rc<dyn Fn() -> String>) -> ElementId {
     let read = Rc::clone(title);
     let text = cx.text(
@@ -161,7 +147,7 @@ fn build_title(cx: &mut BuildCx, source: ThemeSource, title: &Rc<dyn Fn() -> Str
             (style.text_style(), theme.colors.on_surface)
         },
     );
-    cx.bind_semantics(text, crate::containers::hidden);
+    cx.bind_semantics(text, hidden);
     cx.bind_layout(text, || LayoutStyle {
         grow: 1.0,
         min_width: Dimension::Dp(0.0),
@@ -170,9 +156,6 @@ fn build_title(cx: &mut BuildCx, source: ThemeSource, title: &Rc<dyn Fn() -> Str
     text
 }
 
-/// The row's layout (the list's one-line height, at least the look's smallest target, its
-/// padding and gap), and its look: no fill at
-/// rest, `Hover` under the pointer, `FillPressed` while pressed, the focus ring hugging the row.
 fn bind_row_look(
     cx: &mut BuildCx,
     row: ElementId,
@@ -208,24 +191,17 @@ fn bind_row_look(
     });
 }
 
-/// The chevron: a canvas that reads the turn in its paint, so a toggle rebuilds nothing and a
-/// settled chevron asks for no frame.
+/// The canvas reads the turn while it paints, so a toggle rebuilds nothing.
 fn build_chevron(cx: &mut BuildCx, source: ThemeSource, open: Signal<bool>) -> ElementId {
     let turn = Turn::new(cx, open);
-    let canvas = cx.canvas(
-        LayoutStyle {
-            width: Dimension::Dp(CHEVRON_DP),
-            height: Dimension::Dp(CHEVRON_DP),
-            shrink: 0.0,
-            ..LayoutStyle::default()
-        },
-        move |p| draw_chevron(p, turn.at(), source.get().colors.on_surface_muted),
-    );
+    let canvas = cx.canvas(square(CHEVRON_DP), move |p| {
+        draw_chevron(p, turn.at(), source.get().colors.on_surface_muted)
+    });
     cx.set_pass_through(canvas, true);
     canvas
 }
 
-/// The chevron's turn, 0 closed to 1 open: a tween, which snaps while reduce motion is on.
+/// From 0 (closed) to 1 (open). Jumps while reduce motion is on.
 #[derive(Clone, Copy)]
 struct Turn {
     tween: Animated,
@@ -251,9 +227,8 @@ impl Turn {
     }
 }
 
-/// The chevron at `at` of its quarter turn: an arrowhead pointing right, turned clockwise
-/// toward down as `at` goes to 1.
-fn draw_chevron(p: &mut Painter<'_>, at: f32, color: framebind_core::Rgba) {
+/// Points right at 0 and down at 1.
+fn draw_chevron(p: &mut Painter<'_>, at: f32, color: Rgba) {
     let (width, height) = p.size();
     let (cx, cy) = (width / 2.0, height / 2.0);
     let reach = width.min(height) * CHEVRON_REACH;

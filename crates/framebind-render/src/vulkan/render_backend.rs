@@ -1,6 +1,3 @@
-//! `RenderBackend` for the Vulkan backend: each method forwards to the inherent method of
-//! the same name.
-
 use super::VulkanBackend;
 use crate::backend::{FrameStats, RenderBackend, RenderError, Warning};
 use crate::report::FrameReport;

@@ -1,20 +1,18 @@
-//! The quad replica: its edges, corners and border, and its source snapshot.
+//! The replica of the quad shader.
 
 use super::*;
 use crate::test_support::{COMMON_WGSL, normalise, wgsl_function};
 
 #[test]
 fn a_quad_with_a_fractional_edge_blends_its_partial_coverage() {
-    // Left edge at x = 0.25: pixel 0's centre lies 0.25 px inside it, so `d = -0.25` and the
-    // coverage `clamp(0.5 - d, 0, 1)` is 0.75. White over black: enc(0.75).
+    // Pixel 0's centre lies 0.25 px inside the left edge, so `d = -0.25` and the coverage is 0.75.
     let image = draw(Size { w: 6, h: 4 }, BLACK, |s| {
         s.push_quad(quad(rect(0.25, 0.0, 4.0, 4.0), WHITE));
     });
-    // Pixel 4's centre (4.5) is past the right edge (4.25): not rasterised.
+    // Pixel 4's centre is past the right edge (4.25).
     assert_eq!(row(&image, 1, 0), [enc(0.75), 255, 255, 255, 0, 0]);
     assert_eq!(image.pixel(0, 1)[3], 255);
-    // A wide quad with its top edge at y = 0.25: row 0 is covered 0.75 by the vertical
-    // distance alone; row 2's centre (2.5) is past the bottom edge (2.25).
+    // Row 0 is covered 0.75, and row 2's centre is past the bottom edge (2.25).
     let image = draw(Size { w: 10, h: 3 }, BLACK, |s| {
         s.push_quad(quad(rect(0.0, 0.25, 10.0, 2.0), WHITE));
     });
@@ -22,8 +20,7 @@ fn a_quad_with_a_fractional_edge_blends_its_partial_coverage() {
     assert_eq!(column, [enc(0.75), 255, 0]);
 }
 
-/// The coverage of the pixel `(x, y)` near the top-left corner of a quad at the origin with
-/// radius 8: the distance from the corner circle's centre (8, 8), less the radius.
+/// The coverage near the top-left corner of a quad at the origin with radius 8.
 fn corner_coverage(x: u32, y: u32) -> f64 {
     let (cx, cy) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
     let d = (8.0 - cx).hypot(8.0 - cy) - 8.0;
@@ -46,16 +43,15 @@ fn a_rounded_corner_matches_the_distance_formula_at_three_pixels() {
         );
         assert_eq!(image.pixel(x, y)[0], enc(coverage), "({x}, {y})");
     }
-    // Outside the circle, and well inside it.
     assert_eq!(image.pixel(0, 0)[0], 0);
     assert_eq!(image.pixel(4, 4)[0], 255);
 }
 
-/// The coverage at the centre of pixel `(x, y)` against a corner circle of radius `r` centred
-/// at `centre`, or `None` where the pixel is not in that corner's square.
+/// The coverage of a pixel by a corner circle of radius `r`, or `None` outside that corner's
+/// square.
 fn corner_ramp(x: u32, y: u32, centre: [f64; 2], r: f64, toward: [f64; 2]) -> Option<f64> {
     let p = [f64::from(x) + 0.5, f64::from(y) + 0.5];
-    // Inside the corner's square: beyond the circle's centre, toward the corner.
+    // Beyond the circle's centre, toward the corner.
     let in_corner = (0..2).all(|i| (p[i] - centre[i]) * toward[i] > 0.0);
     in_corner.then(|| {
         let d = (p[0] - centre[0]).hypot(p[1] - centre[1]) - r;
@@ -65,7 +61,7 @@ fn corner_ramp(x: u32, y: u32, centre: [f64; 2], r: f64, toward: [f64; 2]) -> Op
 
 #[test]
 fn each_corner_takes_its_own_radius() {
-    // Radii top-left, top-right, bottom-right, bottom-left: 2, 5, 8, 11 on a 30 px square.
+    // Top-left, top-right, bottom-right, bottom-left.
     let radii = [2.0, 5.0, 8.0, 11.0];
     let image = draw(Size { w: 30, h: 30 }, BLACK, |s| {
         s.push_quad(Quad {
@@ -73,7 +69,7 @@ fn each_corner_takes_its_own_radius() {
             ..quad(rect(0.0, 0.0, 30.0, 30.0), WHITE)
         });
     });
-    // The corner's pixel along the diagonal at step k, and the direction toward the corner.
+    // The corner's pixel at step k of the diagonal, and the direction toward the corner.
     type Corner = (fn(u32) -> (u32, u32), [f64; 2]);
     let corners: [Corner; 4] = [
         (|k| (k, k), [-1.0, -1.0]),
@@ -84,7 +80,7 @@ fn each_corner_takes_its_own_radius() {
     for (i, (at, toward)) in corners.into_iter().enumerate() {
         let r = f64::from(radii[i]);
         let centre = [15.0 + toward[0] * (15.0 - r), 15.0 + toward[1] * (15.0 - r)];
-        // The first pixel along the diagonal whose coverage is on the ramp.
+        // The first pixel on the ramp.
         let (x, y, coverage) = (0..15)
             .map(at)
             .find_map(|(x, y)| {
@@ -102,8 +98,8 @@ fn each_corner_takes_its_own_radius() {
 
 #[test]
 fn a_radius_past_half_the_shorter_side_is_limited_to_it() {
-    // A 10 × 4 quad asking for radius 8 gets 2: pixel (0, 0) lies 2.12 px from the corner
-    // circle's centre (2, 2), so `d = 0.12` and its coverage is 0.38.
+    // The radius is held to 2, so pixel (0, 0) lies 2.12 px from the circle's centre and its
+    // coverage is 0.38.
     let image = draw(Size { w: 10, h: 4 }, BLACK, |s| {
         s.push_quad(Quad {
             radii: [8.0; 4],
@@ -117,9 +113,7 @@ fn a_radius_past_half_the_shorter_side_is_limited_to_it() {
 
 #[test]
 fn a_border_band_blends_border_over_fill() {
-    // Red fill, blue border 1.5 px wide, on black. Along row 5 the distance to the edge is
-    // `-(x + 0.5)`: pixel 0 (d = -0.5) is all border; pixel 1 (d = -1.5) is half border, half
-    // fill, as the border's inner edge passes through its centre; pixel 5 is fill.
+    // Along row 5, pixel 0 is all border, pixel 1 half border and half fill, pixel 5 fill.
     let image = draw(Size { w: 10, h: 10 }, BLACK, |s| {
         s.push_quad(Quad {
             border_width: 1.5,
@@ -135,8 +129,7 @@ fn a_border_band_blends_border_over_fill() {
 const QUAD_WGSL: &str = include_str!("../../../../shaders/quad.wgsl");
 const ROUNDED_RECT_WGSL: &str = include_str!("../../../../shaders/rounded_rect.wgsl");
 
-/// The shader functions the quad replica copies, as they were when it was last brought in
-/// line with them.
+/// The functions the quad replica copies.
 const QUAD_REPLICATED_WGSL: [(&str, &str, &str); 5] = [
     (
         "common.wgsl",

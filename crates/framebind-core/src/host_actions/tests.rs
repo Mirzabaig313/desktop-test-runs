@@ -1,6 +1,3 @@
-//! The host actions: what each queues, what each refuses and why, the one pending request per
-//! kind, the background, and the `Debug` of their requests.
-
 use super::{
     ActionError, Haptic, MAX_SHARE_TEXT_BYTES, MAX_URL_BYTES, URL_SCHEMES, haptic,
     open_app_settings, open_url, share_text,
@@ -9,22 +6,19 @@ use crate::reactive::Runtime;
 use crate::test_support::painter;
 use crate::{App, BuildCx, PlatformRequest, clipboard_paste};
 
-/// An app with an empty root, after its first frame.
 fn app() -> App {
     let mut app = App::new(painter(), || |cx: &mut BuildCx| cx.element());
     app.set_viewport(400, 800, 1.0);
     assert!(app.frame(0).is_some(), "the first frame");
-    // Nothing the start queued (the first frame's keyboard report, if any) is in the way.
+    // The first frame can queue a keyboard report.
     drop(app.take_requests());
     app
 }
 
-/// What `open_url(url)` answers inside `app`.
 fn open(app: &mut App, url: &str) -> Result<(), ActionError> {
     app.update(|| open_url(url))
 }
 
-/// `url`'s open request.
 fn open_request(url: &str) -> PlatformRequest {
     PlatformRequest::OpenUrl { url: url.into() }
 }
@@ -65,10 +59,8 @@ fn other_schemes_are_refused() {
         "javascript:alert(1)",
         "market://details?id=x",
         "data:text/html,<p>x</p>",
-        // No scheme at all: no `:`, or nothing before it.
         "example.org/path",
         "://example.org",
-        // A scheme that starts with an allowed one.
         "https2://example.org",
         "tel2:+1",
     ] {
@@ -99,9 +91,8 @@ fn a_link_with_a_space_is_refused() {
     assert!(app.take_requests().is_empty(), "nothing queued");
 }
 
-/// A `\` is no character of a link, and parsers read it apart: a browser takes it for `/`, so the
-/// host of the first link is `a.b` there and `evil.org` elsewhere. Refused at every place and for
-/// every scheme; written `%5C` it is taken.
+/// A browser reads a `\` as `/`, so the host of the first link is `a.b` there and `evil.org`
+/// elsewhere.
 #[test]
 fn a_link_with_a_backslash_is_refused() {
     let mut app = app();
@@ -122,7 +113,7 @@ fn a_link_with_a_backslash_is_refused() {
     assert_eq!(app.take_requests(), [open_request(escaped)]);
 }
 
-/// `https://example.org/` and `a`s up to `len` bytes.
+/// `https://example.org/` padded with `a`s to `len` bytes.
 fn link_of(len: usize) -> String {
     let mut url = String::from("https://example.org/");
     url.extend(std::iter::repeat_n('a', len - url.len()));
@@ -166,8 +157,6 @@ fn scheme_case_does_not_matter() {
     );
 }
 
-/// The scheme goes to the host in lower case, whatever the app wrote, and the rest as written:
-/// a platform may match a scheme by case.
 #[test]
 fn the_scheme_is_queued_in_lower_case() {
     let mut app = app();
@@ -191,7 +180,6 @@ fn an_http_link_without_a_host_is_refused() {
         "https://#top",
         "http://user@/",
         "http://:8080/",
-        // A bracketed host needs its closing `]` and something inside.
         "https://[",
         "https://[::1",
         "https://[]:8443/",
@@ -199,7 +187,6 @@ fn an_http_link_without_a_host_is_refused() {
         assert_eq!(open(&mut app, url), Err(ActionError::BadText), "{url}");
     }
     assert!(app.take_requests().is_empty(), "nothing queued");
-    // A user part, a port and an IPv6 host still leave a host.
     for url in [
         "https://user@example.org/",
         "https://example.org:8443/",
@@ -320,8 +307,6 @@ fn a_second_haptic_replaces_the_first() {
     );
 }
 
-/// Going to the background drops the actions still waiting (the host could carry none out
-/// there) and keeps every other request.
 #[test]
 fn going_to_the_background_drops_pending_actions() {
     let mut app = app();
@@ -364,7 +349,6 @@ fn each_kind_keeps_its_own_pending_request() {
     );
 }
 
-/// A runtime with no app has no host to take a request: every action is refused there.
 #[test]
 fn a_runtime_without_an_app_refuses_actions() {
     let rt = Runtime::new();
@@ -408,7 +392,6 @@ fn each_error_says_a_fixed_sentence() {
     ];
     let sentences: Vec<String> = errors.iter().map(ToString::to_string).collect();
     for (error, sentence) in errors.iter().zip(&sentences) {
-        // The crate's style (`PluginError`): lower case, no closing period, no payload.
         assert!(sentence.starts_with("the "), "{error:?}: {sentence}");
         assert!(!sentence.ends_with('.'), "{error:?}: {sentence}");
         let others = sentences.iter().filter(|s| *s == sentence).count();

@@ -1,5 +1,4 @@
-//! The avatar: a circle with two initials or, selected, a check. Its tree, its drawing in both
-//! densities, its initials at a large font scale, and rule 11 at rest and on a change.
+//! The avatar: a circle with two initials or, selected, a check.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -8,23 +7,13 @@ use accesskit::Role;
 use framebind_core::testing;
 use framebind_core::{BuildCx, Density, ElementId, Signal, View, signal};
 use framebind_render::instances::QuadInstance;
-use framebind_test::{Finder, TestApp, TestAppConfig, heap};
+use framebind_test::{Finder, TestApp, heap};
 
-use super::{premul, quads};
+use super::{glyph_colors, phone_config, premul, quads, theme_at};
 use crate::{avatar, column, default_theme, list_row, list_section};
 
 const SCALE: f32 = 2.0;
 
-fn config() -> TestAppConfig {
-    TestAppConfig {
-        width_px: 800,
-        height_px: 1600,
-        scale: SCALE,
-        ..TestAppConfig::default()
-    }
-}
-
-/// An avatar "AB" with its selection and its build count.
 struct Fixture {
     app: TestApp,
     selected: Signal<bool>,
@@ -35,7 +24,7 @@ fn fixture() -> Fixture {
     let builds = Rc::new(Cell::new(0));
     let slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
     let (count, keep) = (builds.clone(), slot.clone());
-    let app = TestApp::from_config(config(), move || {
+    let app = TestApp::from_config(phone_config(SCALE), move || {
         let selected = signal(false);
         keep.set(Some(selected));
         move |cx: &mut BuildCx| -> ElementId {
@@ -50,26 +39,15 @@ fn fixture() -> Fixture {
     }
 }
 
-/// The circle: the quad as wide as the look's avatar, in dp.
 fn circle(app: &TestApp, side: f32) -> Option<QuadInstance> {
     quads(app)
         .into_iter()
         .find(|q| q.bounds[2] == side * SCALE && q.bounds[3] == side * SCALE)
 }
 
-fn glyph_colors(app: &TestApp) -> Vec<[f32; 4]> {
-    testing::instances(app.scene())
-        .glyphs
-        .iter()
-        .map(|g| g.color)
-        .collect()
-}
-
-// ---- the tree ----
-
 #[test]
 fn avatar_in_a_row_is_hidden() {
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         column((list_section(
             "People",
             vec![list_row("Ana Brown").leading(avatar("AB"))],
@@ -79,14 +57,14 @@ fn avatar_in_a_row_is_hidden() {
     assert_eq!(app.nodes(&Finder::label("AB")).len(), 0, "no initials");
     assert_eq!(app.nodes(&Finder::role(Role::Label)).len(), 0);
     app.node(&Finder::label("Ana Brown").and_role(Role::ListItem));
-    let mut alone = TestApp::from_config(config(), || column((avatar("CD"),)));
+    let mut alone = TestApp::from_config(phone_config(SCALE), || column((avatar("CD"),)));
     assert_eq!(alone.nodes(&Finder::role(Role::Image)).len(), 0);
     assert_eq!(alone.nodes(&Finder::role(Role::Label)).len(), 0);
 }
 
 #[test]
 fn labelled_avatar_is_a_named_image() {
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         column((avatar("AB").label("Ana Brown").selected(|| true),))
     });
     let named = Finder::label("Ana Brown").and_role(Role::Image);
@@ -103,8 +81,6 @@ fn labelled_avatar_is_a_named_image() {
     );
     assert_eq!(app.nodes(&Finder::role(Role::Label)).len(), 0);
 }
-
-// ---- the drawing ----
 
 #[test]
 fn avatar_is_a_circle_with_the_looks_size_and_line() {
@@ -123,11 +99,6 @@ fn avatar_is_a_circle_with_the_looks_size_and_line() {
             assert_eq!(q.border_width, t.controls.separator_width * SCALE);
         }
     }
-}
-
-/// The default look's theme at `density`.
-fn theme_at(dark: bool, density: Density) -> crate::Theme {
-    crate::DEFAULT_LOOK.theme(crate::LookInput::new(dark, density))
 }
 
 #[test]
@@ -235,8 +206,6 @@ fn dark_mode_repaints_the_avatar_without_rebuild() {
     assert_eq!(f.app.counts().live_elements, elements);
 }
 
-// ---- rule 11 ----
-
 #[test]
 fn avatar_at_rest_wants_no_frame() {
     let mut f = fixture();
@@ -245,8 +214,6 @@ fn avatar_at_rest_wants_no_frame() {
     f.app.assert_at_rest();
 }
 
-/// The heap operations of the frame after a selection change, both ways. Found by running the
-/// test once (35 and 18 before effect and memo reruns kept their lists' room, 2026-12-17).
 const SELECT_FRAME_OPS: u64 = 17;
 const DESELECT_FRAME_OPS: u64 = 0;
 

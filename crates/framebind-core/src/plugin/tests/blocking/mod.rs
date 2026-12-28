@@ -1,4 +1,4 @@
-//! Blocking calls: a `BlockingChannel` used from another thread, and its `CancelToken`.
+//! Blocking calls from other threads, and their `CancelToken`.
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,10 +14,10 @@ use crate::plugin::{
 
 mod cancel_races;
 
-/// A timeout no test reaches: the calls below end by their reply, a cancel or `close`.
+/// Only a call that hangs reaches this timeout.
 const LONG: Duration = Duration::from_secs(30);
 
-/// Yields until `done` holds; fails the test after 10 s instead of hanging.
+/// Yields until `done` holds. Fails after 10 s.
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !done() {
@@ -26,7 +26,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// Runs `f` on a new thread, returning once that thread has started.
+/// Runs `f` on a new thread and returns once it has started.
 fn spawn_call<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> JoinHandle<T> {
     let (started_tx, started_rx) = mpsc::channel();
     let caller = thread::spawn(move || {
@@ -37,8 +37,7 @@ fn spawn_call<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Join
     caller
 }
 
-/// Takes what the native side got until `n` calls arrived: each call's method and id. Any
-/// other message fails the test.
+/// The method and id of the next `n` calls. Any other message fails the test.
 fn take_calls(native: &TestNative, n: usize) -> Vec<(u32, u64)> {
     let mut calls = Vec::new();
     wait_until("the calls were sent", || {
@@ -54,7 +53,7 @@ fn take_calls(native: &TestNative, n: usize) -> Vec<(u32, u64)> {
     calls
 }
 
-/// Waits until `n` callers are parked on the bridge's condition variable (not merely sent).
+/// Waits until `n` callers are parked, and not just sent.
 fn wait_parked(bridge: &PluginBridge, n: usize) {
     wait_until("the callers parked", || bridge.parked_callers() == n);
 }
@@ -71,7 +70,7 @@ fn a_blocking_call_from_another_thread_gets_its_reply() {
     let mut app = app();
     let native = TestNative::install(&mut app);
     let bridge = app.plugin_bridge();
-    // A UI call first: the blocking front end shares the id counter.
+    // Blocking calls and UI calls share the id counter.
     app.update(|| ECHO.call(1, vec![], |_| {}));
     fn shareable<T: Send + Sync + Clone>(_: &T) {}
     let blocking = app.update(|| ECHO.blocking());
@@ -188,7 +187,7 @@ fn cancelling_a_token_wakes_its_parked_calls_and_cancels_each() {
         .collect();
     let mut ids: Vec<u64> = take_calls(&native, 2).iter().map(|&(_, id)| id).collect();
     wait_parked(&bridge, 2);
-    // The test thread is the UI thread (it made the app).
+    // The test thread is the UI thread.
     token.cancel();
     for caller in callers {
         assert_eq!(caller.join().expect("woken"), Err(PluginError::Cancelled));
@@ -223,7 +222,7 @@ fn a_call_with_a_cancelled_token_fails_at_once_and_sends_nothing() {
     let blocking = app.update(|| ECHO.blocking());
     let token = CancelToken::new();
     token.cancel();
-    // `wiped_by` counts on the thread that wipes: the caller's.
+    // `wiped_by` counts on the current thread.
     let caller = thread::spawn(move || {
         let mut result = None;
         let wiped = wiped_by(|| result = Some(blocking.call_with(1, vec![7; 8], LONG, &token)));
@@ -238,7 +237,7 @@ fn a_call_with_a_cancelled_token_fails_at_once_and_sends_nothing() {
     assert_eq!(native.take(), []);
 }
 
-/// A message's kind and id, as the recording native sides below keep them.
+/// A message's kind and id.
 fn kind_and_id(message: &Outgoing) -> (&'static str, u64) {
     match *message {
         Outgoing::Call { id, .. } => ("call", id),
@@ -247,9 +246,8 @@ fn kind_and_id(message: &Outgoing) -> (&'static str, u64) {
     }
 }
 
-/// A native side that, on a `Call`, tells the test and blocks until the test releases it, then
-/// records it: a `Call` is recorded when its hand-over ends. Other messages are recorded as
-/// they come; the test may record its own moments too.
+/// Tells the test about a `Call`, blocks until the test releases it and then records it. The test
+/// can add records of its own.
 struct Gate {
     record: Mutex<Vec<(&'static str, u64)>>,
     entered: Mutex<mpsc::Sender<()>>,
@@ -285,8 +283,7 @@ impl NativeSide for Gate {
     }
 }
 
-/// Forced: the canceller is known to wait on the token's lock (a test probe in `cancel` saw
-/// it held) while the caller is inside `send`; only then is the send released.
+/// The send is released only once the canceller waits for the token's lock.
 #[test]
 fn a_cancel_never_overtakes_its_call() {
     let mut app = app();
@@ -303,7 +300,7 @@ fn a_cancel_never_overtakes_its_call() {
     let token = CancelToken::new();
     let t = token.clone();
     let worker = thread::spawn(move || blocking.call_with(1, vec![1], LONG, &t));
-    // The call is registered and its `Call` is in the native side's hands.
+    // The call is registered, and the native side has it.
     entered_rx
         .recv_timeout(Duration::from_secs(10))
         .expect("the call is being sent");
@@ -392,7 +389,6 @@ fn a_token_cancelled_with_nothing_in_flight_sends_nothing() {
     used.cancel();
     used.cancel();
     assert_eq!(native.take(), [call(1, "test.echo", 1, false, &[1])]);
-    // The next session is not poisoned.
     let next = CancelToken::new();
     let later = thread::spawn(move || {
         (
@@ -410,8 +406,8 @@ fn a_token_cancelled_with_nothing_in_flight_sends_nothing() {
     );
 }
 
-/// A token that served one answered call on `blocking`'s bridge, so it remembers that bridge.
-/// The native side must answer `blocking`'s channel.
+/// A token that remembers `blocking`'s bridge from an answered call. The native side has to answer
+/// the channel.
 fn token_bound_to(blocking: &BlockingChannel) -> CancelToken {
     let token = CancelToken::new();
     let (b, t) = (blocking.clone(), token.clone());
@@ -420,8 +416,7 @@ fn token_bound_to(blocking: &BlockingChannel) -> CancelToken {
     token
 }
 
-/// Forced on one thread: the reply is in the call's slot and its caller has not taken it when
-/// the cancel runs. (A caller that already took its reply has no entry left to cancel.)
+/// The reply is in the call's slot and not yet taken when the cancel runs.
 #[test]
 fn a_reply_that_came_first_wins() {
     let mut app = app();
@@ -431,7 +426,7 @@ fn a_reply_that_came_first_wins() {
     let blocking = app.update(|| ECHO.blocking());
     let token = token_bound_to(&blocking);
     native.take();
-    // Answered from inside `send`: the reply fills the slot before anyone waits for it.
+    // Answered from inside `send`, before anyone waits.
     let id = bridge
         .send_blocking(&ECHO, 2, vec![5], Some(token.number()))
         .expect("sent");

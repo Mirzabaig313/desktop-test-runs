@@ -1,7 +1,6 @@
 // swift-tools-version:6.0
-// Only `swift test` reads this file: an app's build compiles the files with swiftc
-// (`swift/build-live-activity.sh`). The package holds the parts that use neither ActivityKit nor
-// WidgetKit, so that their tests run on the Mac.
+// For `swift test` only. An app's build compiles the files with `swift/build-live-activity.sh`. The
+// package leaves out what needs ActivityKit or WidgetKit, so that the tests run on a Mac.
 import PackageDescription
 
 let package = Package(

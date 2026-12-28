@@ -1,12 +1,11 @@
-//! Who can change a file, over descriptors built here byte by byte, and on Windows the mapping
-//! of real files (`view`).
+//! Descriptors built byte by byte, and on Windows real files (`view`).
 
 use super::security::{AccountKind, Refusal, only_administrators_change};
 
 #[cfg(target_os = "windows")]
 mod view;
 
-/// Accounts by the parts of their `SID` after `S-1-5`.
+/// The parts of a `SID` after `S-1-5`.
 const SYSTEM: &[u32] = &[18];
 const ADMINISTRATORS: &[u32] = &[32, 544];
 const USERS: &[u32] = &[32, 545];
@@ -18,10 +17,9 @@ const INSTALLER: &[u32] = &[
     1_853_292_631,
     2_271_478_464,
 ];
-/// A person's account.
 const PERSON: &[u32] = &[21, 1, 2, 3, 1001];
 
-/// `FILE_ALL_ACCESS`, and reading with running.
+/// `FILE_ALL_ACCESS`, and `FILE_GENERIC_READ | FILE_GENERIC_EXECUTE`.
 const ALL: u32 = 0x001F_01FF;
 const READ: u32 = 0x0012_00A9;
 
@@ -32,7 +30,7 @@ const INHERIT_ONLY: u8 = 0x0B;
 /// `SE_SELF_RELATIVE | SE_DACL_PRESENT`.
 const CONTROL: u16 = 0x8004;
 
-/// One entry of an access list: its kind, flags, rights and account.
+/// Kind, flags, rights and account.
 type Entry<'a> = (u8, u8, u32, &'a [u32]);
 
 fn sid(authority: u8, parts: &[u32]) -> Vec<u8> {
@@ -49,7 +47,7 @@ fn list(entries: &[Entry<'_>]) -> Vec<u8> {
     list_of(&entries)
 }
 
-/// [`list`] with each account's authority given: `(kind, flags, rights, authority, parts)`.
+/// Kind, flags, rights, authority and account.
 fn list_of(entries: &[(u8, u8, u32, u8, &[u32])]) -> Vec<u8> {
     let mut body = Vec::new();
     for (kind, flags, rights, authority, account) in entries {
@@ -67,8 +65,7 @@ fn list_of(entries: &[(u8, u8, u32, u8, &[u32])]) -> Vec<u8> {
     bytes
 }
 
-/// A self-relative descriptor with this owner and access list, either of them left out with an
-/// offset of 0.
+/// A missing part has the offset 0.
 fn descriptor(control: u16, owner: Option<Vec<u8>>, list: Option<Vec<u8>>) -> Vec<u8> {
     let owner_at = owner.as_ref().map_or(0, |_| 20);
     let after_owner = 20 + owner.as_ref().map_or(0, Vec::len);
@@ -119,8 +116,8 @@ fn a_persons_own_file_is_refused() {
 #[test]
 fn each_right_to_change_is_refused() {
     // Write data, append, write extended attributes, delete a child, write attributes, delete,
-    // change the access list, take the ownership, generic write, generic all, and a right that
-    // has no name.
+    // change the access list, take ownership, generic write, generic all, and a right without a
+    // name.
     let changes = [
         0x2,
         0x4,
@@ -193,14 +190,14 @@ fn a_writer_is_named_by_its_kind_only() {
 
 #[test]
 fn an_entry_for_children_only_is_passed_over() {
-    // `CREATOR OWNER` on the fonts folder: whoever makes a file there owns that file.
+    // `CREATOR OWNER` on the fonts folder.
     let entries = [(ALLOW, INHERIT_ONLY, ALL, PERSON)];
     assert_eq!(judged(INSTALLER, &entries), Ok(()));
 }
 
 #[test]
 fn an_unknown_kind_of_entry_is_refused() {
-    // A conditional permission (`ACCESS_ALLOWED_CALLBACK_ACE_TYPE`).
+    // `ACCESS_ALLOWED_CALLBACK_ACE_TYPE`, a conditional permission.
     let entries = [(9, 0, READ, USERS)];
     let refused = Refusal::UnknownEntry { entry: 0, kind: 9 };
     assert_eq!(judged(INSTALLER, &entries), Err(refused));
@@ -227,7 +224,7 @@ fn no_access_list_lets_everyone_write() {
         let judged = only_administrators_change(&bytes);
         assert_eq!(judged, Err(Refusal::NoAccessList), "{case}");
     }
-    // A list with no entry lets nobody in.
+    // A list without entries lets nobody in.
     assert_eq!(judged(SYSTEM, &[]), Ok(()));
 }
 

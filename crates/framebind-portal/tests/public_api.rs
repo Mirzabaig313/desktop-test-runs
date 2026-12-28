@@ -1,12 +1,9 @@
-//! The recorded public surface of the crate, as `framebind-core`'s `public_api` test records that
-//! crate's: a later change to it is a conscious one. The list is a scan of the source text, so it
-//! is the same on every host.
+//! Records the public surface of the crate, so that a change to it is deliberate.
 
 #[path = "../../framebind-core/tests/surface/mod.rs"]
 mod surface;
 
-/// Every path the crate root exports, on Linux; elsewhere the crate is empty. A removed or renamed
-/// item fails to compile here; `surface` records the methods too.
+/// Every path the crate root exports on Linux. A removed or renamed item fails to compile here.
 #[cfg(target_os = "linux")]
 #[expect(
     unused_imports,

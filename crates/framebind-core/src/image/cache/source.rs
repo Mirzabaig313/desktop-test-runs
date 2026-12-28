@@ -1,10 +1,7 @@
-//! Where a picture comes from, and the handle the app keeps: the image cache's half of a
-//! picture source. The public `Image` type wraps an [`ImageHandle`].
+//! The sources of pictures, and the handle behind the public `Image` type.
 //!
-//! A source is the app's: a path, bytes behind an `Arc`, the app's pixels or a loader. The cache
-//! keys its entries by it (a path or a loader key compared whole, a bundled slice by its address
-//! and length, bytes and pixels by their handle's number), and every key, path and byte here is
-//! wiped when its last holder drops. No `Debug` prints one: it prints the kind and a length.
+//! The cache finds an entry by its source ([`Source::same_key`]). Paths, keys and bytes are wiped
+//! when their last holder drops, and `Debug` prints only their length.
 
 use std::cell::Cell;
 use std::fmt;
@@ -18,42 +15,36 @@ use super::super::decoded::checked_len;
 use super::super::{AssetPath, FilePath, ImageError, MAX_ENCODED_IMAGE_BYTES, MAX_IMAGE_KEY_BYTES};
 use crate::plugin::CancelToken;
 
-/// An app's fetch of a picture's encoded bytes, run on an image pool thread with the job's
-/// token, which it checks between its steps. The closure, with what it captures, can drop on
-/// that pool thread: a job holds the source until it ends, so when the app's handles and the
-/// cache's entry are gone first, the job's reference is the last.
+/// Fetches the encoded bytes of a picture on a pool thread. It can also be dropped there, with
+/// everything it captures, when a job is its last holder.
 pub(crate) type Loader =
     Arc<dyn Fn(&CancelToken) -> Result<Zeroizing<Vec<u8>>, ImageError> + Send + Sync>;
 
-/// The numbers that name `from_bytes` and `from_rgba` sources: from 1, never reused.
 static LAST_SOURCE: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
-    /// How many image handles dropped on this thread: the release note the image caches of
-    /// this thread read at their next frame, when they look for entries with no handle left.
-    /// Const-initialised with no destructor, so a handle's drop allocates nothing.
+    /// How many image handles were dropped on this thread. The caches look for entries without a
+    /// handle when it moves.
     static HANDLES_DROPPED: Cell<u64> = const { Cell::new(0) };
 }
 
-/// The release note: how many handles dropped on this thread so far.
 pub(super) fn handles_dropped() -> u64 {
     HANDLES_DROPPED.with(Cell::get)
 }
 
-/// A picture's source.
 pub(crate) enum Source {
-    /// An asset of the app's bundle, read through the host's asset reader.
+    /// In the app's bundle, read by the host's asset reader.
     Asset(AssetPath),
-    /// Bytes in the app's library.
+    /// Bytes in the app's binary.
     Static(&'static [u8]),
-    /// A file, read through the host's file reader.
+    /// Read by the host's file reader.
     File(FilePath),
     /// Encoded bytes the app holds.
     Bytes {
         id: u64,
         bytes: Arc<Zeroizing<Vec<u8>>>,
     },
-    /// Premultiplied sRGB-encoded RGBA the app made: no decode.
+    /// Premultiplied sRGB-encoded RGBA, which needs no decoder.
     Rgba {
         id: u64,
         width_px: u32,
@@ -61,7 +52,7 @@ pub(crate) enum Source {
         opaque: bool,
         pixels: Arc<Zeroizing<Vec<u8>>>,
     },
-    /// The app's own fetch, keyed by the app's key.
+    /// The app's own loader, with its key.
     Loader {
         key: Zeroizing<Vec<u8>>,
         load: Loader,
@@ -69,11 +60,8 @@ pub(crate) enum Source {
 }
 
 impl Source {
-    /// Bytes in the app's library.
-    ///
-    /// # Errors
-    ///
-    /// [`ImageError::TooLarge`] past [`MAX_ENCODED_IMAGE_BYTES`].
+    /// Fails with [`ImageError::TooLarge`] past [`MAX_ENCODED_IMAGE_BYTES`], as [`Source::bytes`]
+    /// does.
     pub(crate) fn bundled(bytes: &'static [u8]) -> Result<Source, ImageError> {
         if bytes.len() > MAX_ENCODED_IMAGE_BYTES {
             return Err(ImageError::TooLarge);
@@ -81,11 +69,6 @@ impl Source {
         Ok(Source::Static(bytes))
     }
 
-    /// Encoded bytes the app holds; they are wiped when the source's last holder drops.
-    ///
-    /// # Errors
-    ///
-    /// [`ImageError::TooLarge`] past [`MAX_ENCODED_IMAGE_BYTES`]; the bytes are wiped.
     pub(crate) fn bytes(bytes: Zeroizing<Vec<u8>>) -> Result<Source, ImageError> {
         if bytes.len() > MAX_ENCODED_IMAGE_BYTES {
             return Err(ImageError::TooLarge);
@@ -96,12 +79,7 @@ impl Source {
         })
     }
 
-    /// Pixels the app made, `width_px` by `height_px`, 4 bytes a pixel.
-    ///
-    /// # Errors
-    ///
-    /// The errors of [`DecodedImage::new`](super::super::DecodedImage::new); the pixels are
-    /// wiped.
+    /// Fails like [`DecodedImage::new`](super::super::DecodedImage::new).
     pub(crate) fn rgba(
         width_px: u32,
         height_px: u32,
@@ -120,13 +98,7 @@ impl Source {
         })
     }
 
-    /// The app's fetch `load`, keyed by `key`, which is copied and wiped when the source's last
-    /// holder drops.
-    ///
-    /// # Errors
-    ///
-    /// [`ImageError::TooLarge`] when `key` is past [`MAX_IMAGE_KEY_BYTES`], found before any
-    /// copy.
+    /// Fails with [`ImageError::TooLarge`] past [`MAX_IMAGE_KEY_BYTES`].
     pub(crate) fn loader(key: &[u8], load: Loader) -> Result<Source, ImageError> {
         if key.len() > MAX_IMAGE_KEY_BYTES {
             return Err(ImageError::TooLarge);
@@ -137,9 +109,8 @@ impl Source {
         })
     }
 
-    /// Whether `self` and `other` name one picture, so they share one cache entry: paths and
-    /// loader keys compared whole, a bundled slice by its address and length, bytes and pixels
-    /// by their number.
+    /// Whether both name the same picture and share an entry. Paths and keys are compared whole, a
+    /// bundled slice by its address, and bytes and pixels by their id.
     pub(super) fn same_key(&self, other: &Source) -> bool {
         match (self, other) {
             (Source::Asset(a), Source::Asset(b)) => a == b,
@@ -154,9 +125,7 @@ impl Source {
         }
     }
 
-    /// Whether the cache keeps this source's encoded bytes while the keep switch is on: a read
-    /// or a fetch costs a platform call, while bundled, held and made pictures are kept by the
-    /// app.
+    /// Whether encoded bytes are worth keeping. The app holds the other sources itself.
     pub(super) fn keeps_encoded(&self) -> bool {
         matches!(
             self,
@@ -165,7 +134,7 @@ impl Source {
     }
 }
 
-/// Prints the kind and a length: never a path, a key, a byte or a pixel.
+/// Prints the kind and a length only.
 impl fmt::Debug for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (kind, len) = match self {
@@ -184,20 +153,17 @@ fn next_id() -> u64 {
     LAST_SOURCE.fetch_add(1, Ordering::Relaxed) + 1
 }
 
-/// An app's handle on a source: cheap to clone, UI thread only. The cache's entries hold it
-/// weakly, so the frame after its last clone drops, the entry drops too.
+/// The app's handle on a source, for the UI thread. The cache holds it weakly.
 #[derive(Clone)]
 pub(crate) struct ImageHandle(pub(super) Rc<HandleShared>);
 
-/// What the clones of one handle share.
 pub(crate) struct HandleShared {
     pub(super) source: Arc<Source>,
-    /// The entry this handle found last: its cache, its index and its number, so a draw finds
-    /// it with no search while it lives.
+    /// The entry found last, which saves a search.
     pub(super) binding: Cell<Option<Binding>>,
 }
 
-/// Where a handle's entry was: checked against the entry before use.
+/// May be out of date. Compared with the entry before use.
 #[derive(Clone, Copy)]
 pub(super) struct Binding {
     pub(super) cache: u64,
@@ -206,7 +172,6 @@ pub(super) struct Binding {
 }
 
 impl ImageHandle {
-    /// A handle on `source`.
     pub(crate) fn new(source: Source) -> ImageHandle {
         ImageHandle(Rc::new(HandleShared {
             source: Arc::new(source),
@@ -214,14 +179,12 @@ impl ImageHandle {
         }))
     }
 
-    /// The handle's source.
     pub(crate) fn source(&self) -> &Source {
         &self.0.source
     }
 }
 
 impl Drop for HandleShared {
-    /// Leaves the release note for the caches of this thread.
     fn drop(&mut self) {
         HANDLES_DROPPED.with(|n| n.set(n.get().wrapping_add(1)));
     }

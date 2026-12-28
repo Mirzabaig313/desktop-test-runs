@@ -2,7 +2,7 @@
 
 What Framebind does to protect secrets that an app shows or holds, what each protection is set to by default, how an app turns it off, and what Framebind cannot protect. It is written for app authors and for anyone who wants to judge the framework. It describes the framework, not any app built on it.
 
-Framebind has hosts for Android (minimum API 30), the iPhone (iOS 16.0), the Mac (macOS 14.0), Linux on Wayland and Windows (10, version 1809). Version 0.1.0 ships all five. Everything below is about the Android host unless a line says otherwise: a line that covers another host names it, and none was checked on an iPhone unless it says so. The framework itself has no encryption and no key storage; the secure store plugin keeps small secrets with what each platform offers. The framework limits how long the text of a secret stays in memory and on screen, and who else on the phone can reach it. An app keeps its own keys and its own crypto.
+Framebind has hosts for Android (minimum API 30), the iPhone (iOS 16.0), the Mac (macOS 14.0), Linux on Wayland and Windows (10, version 1809). Version 0.1.0 ships all five. Everything below is about the Android host unless a line says otherwise: a line that covers another host names it, and none was checked on an iPhone unless it says so. The framework itself has no encryption and no key storage; the [secure store plugin](#the-secure-store) keeps small secrets with what each platform offers. The framework limits how long the text of a secret stays in memory and on screen, and who else on the phone can reach it. An app keeps its own keys and its own crypto.
 
 The page states what the code does. A protection that is on by default says so, and so does each switch that turns one off. Where a platform fact matters (what Android does with a flag), the text says it is Android's behaviour.
 
@@ -191,6 +191,8 @@ The Apple hosts (the iPhone and the Mac) have no counterpart of `FLAG_SECURE`: n
 - **Checked on two iPhones** (2026-12-27, [results](../benchmarks/results/apple/2026-12-27-testlab-privacy-cover.md)): the live card, the kept picture, the return, the keyboard and the host's share sheet, with the cover on; and an app that turned it off, whose kept picture showed nothing in 21 of 21 trips with a password in clear on each phone. **Not checked on one:** in such an app, the moment itself of a secret that left the page just before the app did, or whose last frame was lost to a panic in the app's code (the build that ran has the rule for both, and no test provoked them); Face ID and paste prompts, a system alert, the file picker's sheet, and VoiceOver.
 - **A Mac app's window is not saved.** The window is not restorable (`isRestorable` is false and `disableSnapshotRestoration()` is called), so that macOS keeps no picture of it in the user's Library for the next start. What macOS writes there was not checked.
 
+**The last of a new layer's first frames can be lost** ([D-IOS-26](decisions.md#d-ios-26)). An iPhone and a Mac can leave an earlier picture on the screen when an app draws several frames quickly at its start or, on an iPhone, at a return, and nothing tells the app. When the last frame was a lock screen or a masked secret, the page before it stays in sight. Framebind draws the newest picture again 100 ms and 300 ms after those frames, so an earlier one stays for about a tenth of a second, or a third if the first of the two is lost as well. On two iPhones no picture was lost with it (0 of 165 launches and returns on each); without it 15 of 27 launches lost theirs. There is nothing to turn off. To be safe from the start, build the app locked, and lock it as `Env::foreground` changes: the first page of a start and of a return is then the lock screen. An app that learns only later that it must lock, from a plugin's answer for one, has drawn its page by then, and that page can be the earlier picture. The cover of an iPhone app does not wait for these frames.
+
 ### Screen capture on Windows
 
 The app asks Windows to leave its window out of screenshots, recordings and shared screens (`SetWindowDisplayAffinity`). Before Windows 10 version 2004 the window shows black there instead, and the log says `limit=capture_monitor`.
@@ -300,6 +302,47 @@ Where the phone supports Arm's memory tagging, it catches memory-safety bugs in 
 - **Turn off:** `android:memtagMode="off"` is accepted.
 - **Limit:** the tagging runs only on phones that have it and run with it on.
 
+### The secure store
+
+The plugin `framebind-plugin-secure-store` keeps an app's small secrets by name in the system's own store. The framework adds no protection of its own to what the system gives. The app states the strength it accepts, and a system that gives less refuses the call before anything is stored.
+
+Who can read a secret:
+
+| | Android | iPhone | Mac, signed with a profile | Linux | Windows |
+| --- | --- | --- | --- | --- | --- |
+| Kept in | a file of the app, encrypted with AES-256-GCM under a key in the Android Keystore | the Keychain, for this device and while it is unlocked | the data protection keychain, the same way | the user's keyring, over the Secret Service | a file of the app, encrypted by Windows for the signed-in user (DPAPI) |
+| Another program of the user | no | no; apps that the developer put into the same access group can | as on the iPhone | **yes, while the keyring is open. It can also replace and delete the secret** | **yes. It can also replace and delete the secret** |
+| Root or an administrator | yes | count on it | count on it | yes | yes |
+| Someone with a copy of the disk | the key is not in the files; where hardware holds it, it does not leave the device | not looked at | not looked at | as well as the keyring's password protects it; an empty one leaves the secrets unencrypted | stopped as well as the Windows password is strong; with the password, or an empty one, **not stopped** |
+| `SecureStore::app_only()` | stores | stores | stores | keeps nothing (`TooWeak`) | keeps nothing (`TooWeak`) |
+
+- **Default:** none. There is no store without a named strength, and no call falls back to a weaker one.
+- **A Mac app without a provisioning profile has no store:** every call is `NotSigned`, and the login keychain is not used in its place. A Mac app without the hardened runtime is open to other programs, which can run their code inside it.
+- **`in_hardware()` keeps no program out.** It asks that hardware holds the key. On Linux and Windows it is `NoHardware`: the plugin keeps no key in a PC's security chip. On Android it is `NoHardware` where the Keystore holds the key in software.
+- **A locked Android phone:** the key does not ask for an unlocked phone. Once the user has unlocked the phone after its last start, code that runs as the app, root, or a forensic tool that can run code there can read the secrets while the screen is locked. Before that first unlock every call is `Locked`.
+- **A vault on Linux and Windows** keeps no key there that opens it by itself, and takes what `get` returns as input from outside: another program can have planted it.
+- **What shows:** the names of the secrets are not encrypted on any system. On Windows they are file names, on Linux attributes of the keyring's items.
+- **On the session bus of Linux** a secret crosses as it is, over the user's own socket.
+- **After `clear`** a backup can still hold a secret on Linux and Windows, and so can KeePassXC's recycle bin and history. An uninstall leaves the secrets on the Mac, Linux and Windows.
+- **In memory:** the plugin wipes each buffer of its own that held a secret. Not wiped: what the app copies, and the copies that the system's libraries make in the app's process. The plugin logs nothing, and its errors hold no name and no byte of a secret.
+- **Not run:** no iPhone and no Mac app with a profile has run the plugin, so its two columns rest on Apple's documentation, on tests and on a simulator. The Android half ran on one real phone and two virtual ones, the Linux half with three keyrings and nobody at a window, the Windows half on Windows Server and Windows 11 on Arm. In a simulator `app_only()` works and protects nothing.
+
+How an app uses it: [Secrets](guides/building-an-app.md#secrets).
+
+### Notifications
+
+A notification leaves the app. The plugin `framebind-plugin-notifications` hands the system the title, the text, the channel's id and name where the system uses them, and a few numbers: which notification it is, where a tap leads and, on Apple's systems, when the app started and when a scheduled one is due. The system shows them outside the app, and programs that may read notifications read them.
+
+- **What is posted by default:** at `LockScreen::Hidden` Android gets the title and the text, and a secure locked screen shows neither; with several notifications Android can show a summary of its own there, with the app's name and icon. **The iPhone, the Mac, Linux and Windows get the title alone, and a locked screen can show it.**
+- **Text of the user's** goes in through `Notification::with_user_text` alone. `Notification::fixed` takes a `&'static str`, so a `String` does not compile there. A user's text that is kept in a `static` or leaked does compile.
+- **What the system keeps:** on Android the text of a scheduled notification waits in the memory of the system's process, where the system and root can read it; a restart of the phone drops it. GNOME writes the title and the text to the disk, unencrypted, until the notification is removed; count on the same on Windows. A paired watch, a mirrored screen and a system's history can hold copies.
+- **`clear`** takes away every notification of the plugin, shown and scheduled, from earlier runs too. It reaches no copy, and nothing calls it for the app: an app calls it when it locks and signs out, and at its start when it starts locked.
+- **A tap is no proof.** On Linux and Windows any program of the user can start the app with a false one, which gives it two numbers and nothing more. On Windows such a program can also change the registry keys by which Windows starts the app for a click. A tap opens no lock.
+- **In memory:** the plugin wipes its own copies of a text. The strings that the system's libraries make of it are not wiped. Nothing is logged.
+- **Not looked at:** no person has seen a notification of the plugin on a locked screen of any system.
+
+How an app uses it: [Notifications](guides/building-an-app.md#notifications).
+
 ### Hostile input and the build
 
 - **Fonts:** every font file is checked before any parser reads it (its table directory, table counts and variation stores). On Android, only files on system partitions are mapped. A font that fails the check, or that makes a parser or the shaper panic while it is opened, is refused. A font that causes a panic later, while text is shaped or drawn, is retired: it draws nothing more, and the app keeps running. The code that reads fonts, their colour glyphs and their PNG bitmaps (`framebind-text`, read-fonts, harfrust) forbids `unsafe`.
@@ -328,8 +371,7 @@ Where the phone supports Arm's memory tagging, it catches memory-safety bugs in 
 - **Accessibility services.** An enabled accessibility service receives the text of a revealed secret in its own process. Android 14 and later limit this to services that declare themselves accessibility tools, a declaration Android does not verify; Android 11 to 13 do not limit it.
 - **The screen.** The final pixels belong to the system's compositor. `FLAG_SECURE` blocks screenshots, screen recording and the app-switcher preview, and the host draws the masked screen when the app leaves. A person looking at the screen or a camera sees what is shown. A rooted phone can change the system that enforces the flag; Framebind makes no claim that `FLAG_SECURE` holds against root, which is out of scope above. In a build that allows screenshots, Android takes the app-switcher preview before the masked frame is drawn, so the preview shows the screen as it was, a revealed secret included.
 - **Root and live memory.** A rooted phone, or a forensic tool on a phone unlocked since it started, can read the app's memory while it runs.
-- **The secure store of a locked Android phone.** The secure store plugin's key does not ask for an unlocked phone. Once the user has unlocked the phone after its last start, code that runs as the app, root, or a forensic tool that can run code there can read what the plugin keeps, also while the screen is locked. Before that first unlock every call of the plugin is refused.
-- **The secure store on Windows and Linux.** The system asks only who the user is, so any program that the user runs can read, replace and delete what the secure store plugin keeps there, and a copy of the disk with the user's password can be read too. `SecureStore::app_only()` keeps nothing on these systems. On Windows the name of a secret is in the name of its file. A key that opens a vault by itself does not belong there.
+- **The secure store.** On Windows and Linux any program that the user runs can read, replace and delete what the plugin keeps, and on Android code that runs as the app, and root, can read it while the phone is locked: [the secure store](#the-secure-store).
 - **Crashes.** A native crash report holds bytes near the registers at the moment of the crash, and `mlock` does not stop that.
 - **Freed graphics memory.** Framebind clears its glyph textures before it frees them. Whether the graphics driver clears other freed memory before giving it to another app depends on the driver.
 - **Swap.** On phones that swap memory to storage, only the pages of secret buffers are kept in RAM, and only up to the bound above. Other memory can be swapped.
@@ -339,7 +381,7 @@ Where the phone supports Arm's memory tagging, it catches memory-safety bugs in 
 - **Overlays that cover only part of the screen.** The host drops touches that arrive while another app's window covers the app where the finger landed. A touch that lands outside the covering window passes (`FLAG_WINDOW_IS_PARTIALLY_OBSCURED`), so an overlay that redraws part of the screen and takes no touch is not detected.
 - **An overlay that appears after a touch began.** Android decides whether a window is covered when a finger goes down. An overlay that appears after the finger is down does not make the gesture's later events obscured, so the touch already under way, its lift included, still reaches the app. Android 12 and later block touches through an untrusted overlay, and hiding overlays (an app that holds `HIDE_OVERLAY_WINDOWS`) stops one from appearing.
 - **Text given to a live update.** It leaves the app and is shown by the system and read by every app with notification access.
-- **Text given to a notification.** It leaves the app in the same way. On Android the text of a scheduled one waits in the memory of the system's process until its time: the system itself, and whoever has root, can read it there, and no other app is given it before it is posted. A restart of the phone drops it. `clear` takes away every notification, shown and scheduled, and does not reach a history the system keeps. At `LockScreen::Hidden` a secure locked screen shows nothing of a notification; with several of them Android can show a summary of its own there, the app's name and icon and no text. On Linux and Windows a locked screen can show a notification's title: `Hidden` posts the title there and no text. GNOME writes the title and the text to the disk until the notification is removed; count on the same on Windows. On both, any program of the user can start the app with a false tap, which gives it two numbers and nothing more.
+- **Text given to a notification.** It leaves the app in the same way, and `clear` does not reach every copy: [notifications](#notifications).
 - **Apps that turn protections off.** An app built on Framebind can turn off the wiping allocator, the background wipe, the touch filter or memory tagging, and can allow screenshots (meant for local test builds). Each is on by default or required to be chosen. The zeroing allocator's opt-out needs a written reason in the app's settings file.
 - **Checks not run.** The Windows host has run on GitHub's Windows Server and its Windows 11 on Arm only: on no graphics card, and with no real input method. The Linux host has run on no real desktop: how GNOME and KDE tell it of a hidden window and a locked session, and that a copied password is gone from KDE's clipboard after 60 s, is read in their sources and tested on stand-ins, not seen. The tests run on the host. The time the purge and the first frame after a return take, the clipboard alarm on phones with autostart limits, the overlay protections against a real overlay app, memory tagging on a phone that has it, and the locked-page status after typing in a password field have not been measured or observed on a device.
 

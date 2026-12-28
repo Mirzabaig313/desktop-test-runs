@@ -1,7 +1,5 @@
-//! The heap operations of a screen with glass (rule 11): a steady frame makes none, with a
-//! secret under the glass and with more secrets than the walk keeps, and a still screen asks for
-//! no frame. The counting allocator is this binary's global allocator, so it is its own test
-//! binary. It runs with core's `glass` feature off (the fallback quads) and on.
+//! A steady frame with glass allocates nothing. Run it with core's `glass` feature on and off,
+//! which draws plain quads instead.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -61,8 +59,8 @@ fn bar(cx: &mut BuildCx, y: f32) -> ElementId {
     bar
 }
 
-/// Rows, `secrets` secret texts down the left, a canvas with a sensitive text, and two glass
-/// bars over them.
+/// Rows of text, `secrets` secret texts, a canvas with a sensitive text, and two glass bars over
+/// them.
 fn screen(secrets: usize) -> TestApp {
     let config = TestAppConfig {
         width_px: 400,
@@ -94,8 +92,7 @@ fn screen(secrets: usize) -> TestApp {
 
 #[test]
 fn steady_glass_frame_allocates_nothing() {
-    // No secret under a bar, one under the top bar, and more than the walk keeps, whose warning
-    // is given once.
+    // None under a bar, one under the top bar, and more than the paint walk keeps.
     for secrets in [0, 1, MAX_GLASS_SECRETS + 4] {
         screen(secrets).assert_steady();
     }
@@ -108,8 +105,7 @@ fn still_glass_screen_wants_no_frame() {
     app.assert_at_rest();
 }
 
-/// The heap operations of each frame of an element whose visual, made by `visual`, follows a
-/// signal: the write of the signal and the frame it makes.
+/// The heap operations of each frame of an element whose visual follows a signal through `visual`.
 fn motion_ops(visual: impl Fn(f32) -> Visual + 'static) -> Vec<u64> {
     let out: Rc<Cell<Option<Signal<f32>>>> = Rc::default();
     let given = Rc::clone(&out);
@@ -144,7 +140,7 @@ fn motion_ops(visual: impl Fn(f32) -> Visual + 'static) -> Vec<u64> {
 
 #[test]
 fn moving_glass_style_allocates_nothing_more() {
-    // The runtime's cost of the write and the binding's rerun, which a moving colour pays too.
+    // Both pay for the signal write and the rerun of the binding.
     let glass = motion_ops(|v| {
         let model = MODEL.with_blur_dp(v);
         Visual::default().glass(GLASS.with_model(model, model))

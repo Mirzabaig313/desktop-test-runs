@@ -15,14 +15,12 @@ use crate::{
     TextField, contrast_ratio_linear, default_theme, search_field, secret_field, text_field,
 };
 
-/// The fields the app lists.
 fn listed(h: &mut Harness) -> Vec<AutofillField> {
     let mut out = Vec::new();
     h.app.autofill_fields(&mut out);
     out
 }
 
-/// Fills the one listed field.
 fn fill(h: &mut Harness, text: &str) -> bool {
     let fields = listed(h);
     let [field] = fields[..] else {
@@ -31,7 +29,7 @@ fn fill(h: &mut Harness, text: &str) -> bool {
     h.app.autofill(field.id, text)
 }
 
-/// The colour of the box: the first quad of a frame, which the box's own fill is.
+/// The colour of the box: the first quad of a frame.
 fn box_fill(h: &mut Harness) -> [f32; 4] {
     h.app.repaint_all();
     h.now += 16;
@@ -61,8 +59,6 @@ fn hinted_fields_are_listed() {
     assert_eq!(fields[0].config.kind, InputKind::Email);
 }
 
-/// A field, a secret field and a search field with no hint give the system nothing, and their
-/// keyboard config names none.
 #[test]
 fn unhinted_fields_are_not_listed() {
     let mut plain = harness(400.0, EditBuffer::new(""), text_field);
@@ -146,7 +142,6 @@ fn a_filled_field_is_tinted_until_an_edit() {
     assert_eq!(box_fill(&mut h), surface, "typed text is not filled");
 }
 
-/// The tint is light: body text on it keeps 4.5:1, light and dark.
 #[test]
 fn text_reads_on_the_tint() {
     for dark in [false, true] {
@@ -164,7 +159,6 @@ fn text_reads_on_the_tint() {
     }
 }
 
-/// A fill opens no way for the text to leave: Copy still copies nothing from a masked field.
 #[test]
 fn a_filled_password_does_not_copy() {
     let mut h = harness(400.0, EditBuffer::new_secret(), password);

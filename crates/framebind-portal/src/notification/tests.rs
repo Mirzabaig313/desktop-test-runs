@@ -1,6 +1,3 @@
-//! What the plugin's own parameters keep apart, and what a half can rely on: one show of a slot at
-//! a time, the second removal, and no connection at rest where it asked for that.
-
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -29,7 +26,6 @@ fn posts_on(bus: Bus) -> Notices<4> {
     notices(desktop(bus, "app"), "test", drop)
 }
 
-/// A call that the portal got.
 struct Got {
     method: String,
     name: String,
@@ -37,7 +33,6 @@ struct Got {
     at: Instant,
 }
 
-/// A portal that notes each call. It answers a post at once, or when the test says so.
 struct Portal {
     calls: Arc<Mutex<Vec<Got>>>,
     holds: Arc<AtomicBool>,
@@ -78,7 +73,6 @@ impl Portal {
         }
     }
 
-    /// The names of the removals it got since the last look.
     fn take_removals(&self) -> Vec<String> {
         let calls = std::mem::take(&mut *lock(&self.calls));
         let removals = calls
@@ -101,7 +95,7 @@ fn is_shown(answer: &ShowAnswer<4>) -> bool {
 #[test]
 fn a_name_starts_with_the_plugins_prefix() {
     let live = posts_of::<4>("framebind-live-update");
-    // What earlier versions of the Live Updates plugin left is found by this name alone.
+    // Released versions of the Live Updates plugin use this name, so it must not change.
     assert_eq!(live.notification_id(3), "framebind-live-update-my_app-3");
     let other = posts_of::<24>("framebind-notice");
     assert_eq!(other.notification_id(23), "framebind-notice-my_app-23");
@@ -112,7 +106,7 @@ fn a_program_with_no_id_is_named_by_its_file() {
     assert_eq!(Desktop::here().program, program_name());
     let program = std::env::current_exe().expect("a test has a program");
     let program = program.file_name().expect("a file").to_string_lossy();
-    // cargo names it with letters, digits, `_` and `-` only.
+    // Cargo names the test binary with letters, digits, `_` and `-` only.
     let own = Notices::<4>::new("test", ConnectionLife::WhileShown, drop);
     assert_eq!(own.notification_id(2), format!("test-{program}-2"));
 }
@@ -183,7 +177,6 @@ fn a_removal_with_gaps_is_one_call() {
     let mut removed = portal.take_removals();
     removed.sort();
     assert_eq!(removed, ["test-app-0", "test-app-1", "test-app-3"]);
-    // Its second one is for the same slots.
     notices.link.age_removals();
     assert_eq!(notices.remove_again(second), RemovalAnswer::Done);
     assert_eq!(portal.take_removals().len(), 3);
@@ -212,7 +205,6 @@ fn a_show_beside_a_show_of_its_slot_fails() {
     );
 }
 
-/// The desktop could have no number for the post, and would forget its name for good.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn a_removal_beside_a_show_of_its_slot_fails() {
@@ -297,7 +289,7 @@ fn a_second_removal_skips_newer_posts() {
     notices.link.age_removals();
     assert_eq!(notices.remove_again(second), RemovalAnswer::Done);
     assert_eq!(portal.take_removals(), ["test-app-1"]);
-    // One with newer posts alone asks for nothing.
+    // A value whose slots all have newer posts asks for nothing.
     let RemovalAnswer::Asked(second) = notices.remove(0..1) else {
         panic!("the portal answers");
     };
@@ -337,7 +329,7 @@ fn a_second_removal_with_no_portal_fails() {
     drop(portal);
     assert_eq!(notices.remove_again(second), RemovalAnswer::Failed);
     assert_eq!(notices.remove(0..1), RemovalAnswer::Failed, "it is owed");
-    // Another slot was asked for nothing.
+    // Nothing was ever asked for the other slot.
     assert_eq!(notices.remove(1..2), RemovalAnswer::NothingToRemove);
     let portal = Portal::serve(&bus);
     assert_eq!(notices.remove(0..1), RemovalAnswer::Done);

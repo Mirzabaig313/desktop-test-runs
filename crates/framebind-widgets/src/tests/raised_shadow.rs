@@ -1,6 +1,3 @@
-//! The raised surface's shadow: the menu's at the default look's Touch density, the one a
-//! `Flex::shadow` box draws.
-
 use framebind_core::Rgba;
 
 use crate::Levels;

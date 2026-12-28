@@ -1,9 +1,8 @@
-//! `follow`, `supervise` and the guard on real processes: `/bin/sh` stand-ins, a `sleep` that only
-//! a signal ends, and a bounded wait on another thread as the one hang guard. A stand-in that
-//! must not be signalled is shown by what it prints, never by waiting for a signal that did not
-//! come: each prints `TERM` when it is signalled and `done` when its input ends, and a test
-//! closes the input only after the guard's `kill` has been posted. No test sleeps or reads the
-//! clock.
+//! These tests run real processes: shells, and a `sleep` that only a signal ends.
+//!
+//! Whether a process was signalled shows in what it prints: `TERM` for a signal, `done` when its
+//! input ends. A test closes that input after the guard has sent its signals, so nothing depends on
+//! time.
 
 use std::io::{self, BufRead, BufReader};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -18,7 +17,7 @@ use super::{follow, follow_with, supervise};
 use crate::system::fake::TempFolder;
 use crate::system::{FirstEnd, Followed, Invocation};
 
-/// The most a test waits for a process to end; a run that needs it has failed.
+/// Only a test that has failed waits this long.
 const HANG_GUARD: Duration = Duration::from_secs(60);
 
 const SIGTERM: i32 = 15;
@@ -27,12 +26,10 @@ fn shell(folder: &Path, script: &str) -> Invocation {
     Invocation::new("/bin/sh", folder).args(["-c", script])
 }
 
-/// A stand-in that runs until a signal ends it.
 fn forever(folder: &Path) -> Invocation {
     shell(folder, "exec sleep 600")
 }
 
-/// Runs `follow` on another thread and fails when it does not return within [`HANG_GUARD`].
 fn followed(app: Invocation, log: Invocation) -> io::Result<Followed> {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || drop(sender.send(follow(&app, &log))));
@@ -41,7 +38,6 @@ fn followed(app: Invocation, log: Invocation) -> io::Result<Followed> {
         .expect("follow returned within the hang guard")
 }
 
-/// `kill -KILL` of a process the test started, for a test that has already failed.
 fn kill_by_id(id: ProcessId) {
     drop(
         Command::new("/bin/kill")
@@ -51,7 +47,6 @@ fn kill_by_id(id: ProcessId) {
     );
 }
 
-/// Whether `kill -0` finds the process.
 fn is_running(id: ProcessId) -> bool {
     Command::new("/bin/kill")
         .args(["-0", &id.process()])
@@ -60,8 +55,7 @@ fn is_running(id: ProcessId) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// A `sleep` child of the test in a process group of its own (as the tools of a run are), killed
-/// again when the test ends, whatever happened to it.
+/// A `sleep` in a process group of its own. Killed when it is dropped.
 struct Sleeper(Child);
 
 impl Sleeper {
@@ -79,7 +73,6 @@ impl Sleeper {
         self.0.id()
     }
 
-    /// Waits for the child to end, on another thread, within [`HANG_GUARD`].
     fn ended(&mut self) -> ExitStatus {
         let (sender, receiver) = mpsc::channel();
         let id = ProcessId::new(self.0.id()).expect("a child's id");
@@ -104,9 +97,7 @@ impl Drop for Sleeper {
     }
 }
 
-/// A stand-in in a process group of its own that prints `ready` once it traps SIGTERM, `TERM`
-/// for each SIGTERM and, when its input ends, `done`. A test reads what it printed after the
-/// guard has run, so it sees whether the guard signalled it without waiting for anything.
+/// Prints `ready` when it traps SIGTERM, `TERM` for each signal and `done` when its input ends.
 struct Trapper {
     child: Child,
     input: Option<ChildStdin>,
@@ -142,7 +133,6 @@ impl Trapper {
         self.child.id()
     }
 
-    /// Closes the input, then returns every line the stand-in printed after `ready`.
     fn printed(mut self) -> Vec<String> {
         drop(self.input.take());
         let lines = (&mut self.output).lines().map_while(Result::ok).collect();
@@ -198,8 +188,7 @@ fn a_started_log_ends_if_the_app_fails() {
         .status()
         .expect("mkfifo runs");
     assert!(made.success());
-    // The log tells the test its process id through the pipe, which blocks it until the test
-    // reads, and the app's start waits for that, so the log has started when the app fails.
+    // Writing to the pipe blocks until the test reads, so the log runs when the app fails to start.
     let log = shell(
         folder.path(),
         &format!("echo $$ > '{}'; exec sleep 600", pipe.display()),
@@ -216,7 +205,7 @@ fn a_started_log_ends_if_the_app_fails() {
     })
     .expect_err("the app cannot start");
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
-    // None when the log itself could not start, which answers `NotFound` too.
+    // A log that could not start is `NotFound` too.
     let log_id = log_id.get().expect("the log started");
     let leaked = is_running(log_id);
     if leaked {
@@ -262,7 +251,7 @@ fn a_dropped_guard_stops_both_tools() {
     let mut app = Sleeper::start();
     let mut log = Sleeper::start();
     let guard = Guard::arm(app.id(), log.id()).expect("the guard starts");
-    // The tool ending closes the guard's pipe, which dropping the guard does.
+    // Dropping the guard closes its pipe, as the end of the tool does.
     drop(guard);
     assert_eq!(ExitStatusExt::signal(&app.ended()), Some(SIGTERM));
     assert_eq!(ExitStatusExt::signal(&log.ended()), Some(SIGTERM));
@@ -315,15 +304,14 @@ fn a_guard_still_stops_the_other_later() {
     let mut guard = Guard::arm(app.id(), log.id()).expect("the guard starts");
     guard.send(Stop::App).expect("the word is written");
     assert_eq!(ExitStatusExt::signal(&app.ended()), Some(SIGTERM));
-    // A later end of the tool still reaches the one that was left running.
     drop(guard);
     assert_eq!(ExitStatusExt::signal(&log.ended()), Some(SIGTERM));
 }
 
-/// A tool that has a child of its own in its group, which prints `ready`, `TERM` for each SIGTERM
-/// and `done` when the input it shares with the tool ends, on the output it shares too. A
-/// background command reads `/dev/null` in place of the shell's input, and dash gives it that before
-/// it applies the command's own `<&0`, so the shell keeps its input on descriptor 3 for the child.
+/// A process with a child in its group that prints what a [`Trapper`] prints.
+///
+/// A background command of a shell reads `/dev/null`, and dash sets that before the command's own
+/// `<&0`. The input is therefore passed on as descriptor 3.
 struct Parent {
     tool: Child,
     input: Option<ChildStdin>,
@@ -357,7 +345,6 @@ impl Parent {
         }
     }
 
-    /// What the child printed after `ready`, once the shared input ends.
     fn printed(mut self) -> Vec<String> {
         drop(self.input.take());
         let lines = (&mut self.output).lines().map_while(Result::ok).collect();
@@ -375,7 +362,6 @@ impl Drop for Parent {
 
 #[test]
 fn a_word_stops_the_group_of_its_tool() {
-    // The child of a tool stays in the tool's group, so the guard's signal reaches it too.
     let parent = Parent::start();
     let other = Trapper::start();
     let mut guard = Guard::arm(parent.tool.id(), other.id()).expect("the guard starts");
@@ -418,7 +404,7 @@ fn only_a_childs_id_may_be_signalled() {
     assert!(ProcessId::new(largest).is_ok());
 }
 
-/// Only 0 is tried: a guard armed with it by a broken rule signals its own group alone.
+/// Only 0 is tried: if the rule were broken, it would signal just this test's own group.
 #[test]
 fn a_guard_refuses_the_callers_group() {
     let tool = Sleeper::start();

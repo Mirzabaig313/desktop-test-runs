@@ -1,5 +1,4 @@
-//! Glass in a frame drawn with depth, as every phone draws one: pass A's interiors hide it where a later
-//! opaque quad covers it, and nothing it covers is hidden for it.
+//! Glass in frames drawn with depth, as on a phone.
 
 use super::*;
 use crate::backend::TextureUpload;
@@ -38,7 +37,6 @@ fn a_later_card_covers_glass() {
     let Some(mut gpu) = depth_gpu(SIDE) else {
         return;
     };
-    // Opaque cards before, between and after the surfaces, which lie over one another, and a scrim last.
     let mut scene = Scene::default();
     scene.push_quad(plain(rect(0.0, 0.0, 400.0, 200.0), RED));
     scene.push_glass(glass_at(rect(20.0, 20.0, 200.0, 120.0)));
@@ -75,9 +73,9 @@ fn a_strip_drawn_twice_has_no_seam_with_depth() {
     );
 }
 
-/// Two surfaces, each with a layer of its own. What `under` draws lies under the first one and turns it to its
-/// fallback; the second one lies on an opaque card and stays glass. A new backend draws them: a target that
-/// the first layer had from an earlier frame would hide a second layer that needs it.
+/// Draws two surfaces with a layer each. What `under` draws turns the first one to its fallback,
+/// and the second stays glass. The backend is new, since a target left from an earlier frame would
+/// hide a layer that lacks one.
 fn draw_beside_a_dead_layer(
     what: &str,
     uploads: Vec<TextureUpload>,

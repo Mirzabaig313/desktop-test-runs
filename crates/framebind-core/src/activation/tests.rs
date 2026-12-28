@@ -1,42 +1,20 @@
-//! The enabled value on an element's activation handlers ([`BuildCx::bind_enabled`]), driven
-//! through an [`App`] by touch, by keys and by accessibility actions.
+//! The enabled value of an element, tested with touch, keys and accessibility actions.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use accesskit::{Action, ActionData, ActionRequest, ScrollUnit, TreeId};
-use framebind_layout::{Dimension, LayoutStyle, Offsets, Position};
 use framebind_render::color::Rgba;
-use framebind_text::{Font, TextPainter};
 
+use crate::test_support::{painter, placed};
 use crate::{
     App, Axis, BuildCx, ElementId, EnabledValue, Key, KeyEvent, Modifiers, PointerEvent,
     PointerPhase, Scope, Signal, Visual, create_scope, effect, memo, signal,
 };
 
-const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
-
 const MS: i64 = 1_000_000;
 
 type Log = Rc<RefCell<Vec<String>>>;
-
-fn painter() -> TextPainter {
-    TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
-}
-
-fn placed(x: f32, y: f32, w: f32, h: f32) -> LayoutStyle {
-    LayoutStyle {
-        position: Position::Absolute,
-        inset: Offsets {
-            start: Some(x),
-            top: Some(y),
-            ..Offsets::default()
-        },
-        width: Dimension::Dp(w),
-        height: Dimension::Dp(h),
-        ..LayoutStyle::default()
-    }
-}
 
 fn filled() -> Visual {
     Visual {
@@ -56,9 +34,8 @@ fn writer(log: &Log) -> impl Fn(String) + Clone + 'static {
 enum Gate {
     /// No [`BuildCx::bind_enabled`] call.
     None,
-    /// The gate signal itself.
     Signal,
-    /// A memo: the gate signal and the second input both true.
+    /// True while the gate signal and a second input are.
     Memo,
 }
 
@@ -77,7 +54,6 @@ const CLOSED: Setup = Setup {
     activate: false,
 };
 
-/// What the root closure hands out.
 #[derive(Clone, Copy)]
 struct Built {
     button: ElementId,
@@ -86,18 +62,17 @@ struct Built {
     focus: Signal<Option<ElementId>>,
 }
 
-/// A 400 × 400 dp parent with its own `on_tap`, and inside it a 100 × 50 dp button at the
-/// origin with every activation handler, each logging what it got. At 1 px per dp.
+/// A 400 × 400 dp parent with an `on_tap`, and in it a 100 × 50 dp button at the origin that logs
+/// every activation handler. At 1 px per dp.
 struct Fixture {
     app: App,
     log: Log,
     builds: Rc<Cell<usize>>,
     built: Built,
-    /// Test time in ms: each event moves it on 10 ms.
+    /// Test time in ms. Each event adds 10 ms.
     now: i64,
 }
 
-/// Gives `e` every handler the gate covers, each logging to `log`.
 fn add_activation_handlers(cx: &mut BuildCx, e: ElementId, log: &Log, activate: bool) {
     let say = writer(log);
     let s = say.clone();
@@ -182,7 +157,7 @@ impl Fixture {
         self.event(PointerPhase::Up, 50.0, 25.0);
     }
 
-    /// Moves time on far enough that the next tap starts no double tap.
+    /// Long enough that the next tap starts no double tap.
     fn pause(&mut self) {
         self.now += 1_000;
     }
@@ -193,7 +168,7 @@ impl Fixture {
         self.pause();
     }
 
-    /// A tap on the button, at (50, 25) dp.
+    /// At (50, 25) dp.
     fn tap(&mut self) {
         self.tap_at(50.0, 25.0);
     }
@@ -206,7 +181,7 @@ impl Fixture {
         self.pause();
     }
 
-    /// Frames every 16 ms for 640 ms: a held finger's long press fires among them.
+    /// Frames every 16 ms for 640 ms, long enough for a long press.
     fn hold(&mut self) {
         for _ in 0..40 {
             self.now += 16;
@@ -263,7 +238,7 @@ impl Fixture {
             .key_event(KeyEvent::new(key, Modifiers::default()).with_repeat(true))
     }
 
-    /// An accessibility click on the button's node in a freshly built tree.
+    /// Clicks the button in a fresh accessibility tree.
     fn click(&mut self) -> bool {
         click(&mut self.app, self.built.button)
     }
@@ -273,7 +248,6 @@ impl Fixture {
     }
 }
 
-/// An accessibility click on `e`'s node in a freshly built tree.
 fn click(app: &mut App, e: ElementId) -> bool {
     act(app, e, Action::Click, None)
 }
@@ -300,10 +274,8 @@ fn a_closed_gate_runs_no_tap() {
         ["press false"],
         "neither on_tap nor on_tap_at, and no parent's tap: the touch stays the button's"
     );
-    // The parent itself still taps.
     f.tap_at(200.0, 200.0);
     assert_eq!(f.take(), ["parent tap"]);
-    // The same tap, open.
     f.set_gate(true);
     f.tap();
     assert_eq!(f.take(), TAPPED);
@@ -324,7 +296,6 @@ fn a_closed_gate_runs_no_double_tap_or_long_press() {
         ["press false", "drag End"],
         "no long press, no long press at, no drag Update; the drag's end always comes"
     );
-    // The same gestures, open.
     f.set_gate(true);
     f.double_tap();
     assert_eq!(
@@ -361,7 +332,6 @@ fn a_closed_gate_shows_no_press_but_releases_one() {
     f.up();
     assert_eq!(f.take(), ["press false"], "the release always comes");
     f.pause();
-    // A press begun open and closed mid-press gets its release.
     f.set_gate(true);
     f.down();
     assert_eq!(f.take(), ["press true"]);
@@ -380,7 +350,6 @@ fn a_closed_gate_refuses_enter_and_space() {
         assert!(!f.held_key(Key::Enter), "a held Enter too");
         assert!(f.take().is_empty(), "no handler ran");
         assert_eq!(f.focused(), Some(f.built.button), "the focus stays");
-        // The same keys, open.
         f.set_gate(true);
         let ran: &[&str] = if activate {
             &["activate"]
@@ -402,7 +371,6 @@ fn a_closed_gate_refuses_the_accessibility_click() {
         let mut f = fixture(Setup { activate, ..CLOSED });
         assert!(!f.click(), "refused");
         assert!(f.take().is_empty(), "neither on_activate nor on_tap ran");
-        // The same click, open.
         f.set_gate(true);
         assert!(f.click());
         let ran: &[&str] = if activate {
@@ -432,7 +400,6 @@ fn the_gate_opens_again_without_a_rebuild() {
     assert_eq!(f.take(), ["tap", "tap at 50 25"]);
     assert!(f.click());
     assert_eq!(f.take(), ["tap", "tap at 50 25"]);
-    // Closed again, and open again.
     f.set_gate(false);
     f.tap();
     assert!(!f.key(Key::Enter));
@@ -485,13 +452,11 @@ fn a_press_in_progress_does_not_activate_when_the_gate_closes() {
         open: true,
         ..CLOSED
     });
-    // A tap whose gate closes between its Down and its Up.
     f.down();
     f.set_gate(false);
     f.up();
     f.pause();
     assert_eq!(f.take(), ["press true", "press false"], "no tap");
-    // A long press whose gate closes before its timer.
     f.set_gate(true);
     f.down();
     f.set_gate(false);
@@ -503,7 +468,6 @@ fn a_press_in_progress_does_not_activate_when_the_gate_closes() {
         ["press true", "press false", "drag End"],
         "no long press; the drag's lone End"
     );
-    // A drag that follows a long press gets no Update once the gate closes, but its End.
     f.set_gate(true);
     f.down();
     f.hold();
@@ -523,7 +487,7 @@ fn a_press_in_progress_does_not_activate_when_the_gate_closes() {
             "drag End"
         ]
     );
-    // Closed at the Down and open at the release: the tap runs, with no pressed look.
+    // The tap runs, but no pressed look was shown.
     f.down();
     f.set_gate(true);
     f.up();
@@ -570,8 +534,7 @@ fn a_drag_under_way_gets_one_end_when_the_gate_closes() {
 
 #[test]
 fn a_drag_whose_long_press_was_refused_gets_a_lone_end() {
-    // Open, a long press released without a move ends its drag with no Update before it: a
-    // lone End is what a drag handler already gets.
+    // A long press released without a move ends its drag with a lone End.
     let mut f = fixture(Setup {
         open: true,
         ..CLOSED
@@ -590,8 +553,7 @@ fn a_drag_whose_long_press_was_refused_gets_a_lone_end() {
             "drag End"
         ]
     );
-    // Closed at the long press: the gate keeps no record of what it refused, so the drag's
-    // End still comes, alone.
+    // The End comes although the long press was refused.
     f.set_gate(false);
     f.long_press_and_drag();
     assert_eq!(f.take(), ["press false", "drag End"]);
@@ -720,7 +682,7 @@ fn the_gate_changes_neither_the_tree_nor_the_focus_order() {
     assert!(!n.is_disabled(), "the gate is not Semantics::disabled");
     assert!(n.supports_action(Action::Click), "a click is still offered");
     assert!(n.supports_action(Action::Focus));
-    // Tab reaches the button (after its parent, which taps too).
+    // Tab reaches the parent first, which taps too.
     let mut reached = Vec::new();
     for _ in 0..2 {
         assert!(f.key(Key::Tab));
@@ -759,8 +721,8 @@ fn an_element_without_a_gate_is_unchanged() {
     assert_eq!(f.take(), ["tap", "tap at 50 25"]);
 }
 
-/// A button whose gate is made in a scope of its own, closed; returns the app, the button,
-/// the scope, the value and the focus signal.
+/// A button whose gate is made, closed, in a scope of its own. Returns the app, the button, the
+/// scope, the value and the focus signal.
 fn gate_in_a_scope(
     log: &Log,
     use_memo: bool,
@@ -828,7 +790,7 @@ fn a_gate_whose_handle_is_gone_is_open() {
         assert!(!app.update(|| value.get()));
 
         app.update(|| scope.dispose());
-        // A new closed signal may take the freed slot: the gone handle must not read it.
+        // A new closed signal can take the freed slot. The old handle must not read it.
         let fresh = app.update(|| create_scope(None).run(|| signal(false)));
         assert!(app.update(|| value.get()), "get reads a gone value as true");
         tap(&mut app, 1_000);

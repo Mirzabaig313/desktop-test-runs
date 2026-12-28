@@ -1,6 +1,4 @@
-//! The clipboard through the Windows input and the driver to an app with a field: the input
-//! keeps the app's requests, a cut deletes only once the copy is confirmed, and a paste goes
-//! only into the field that had the focus when the app asked for it.
+//! The app's side of the clipboard, through the driver.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,23 +15,23 @@ use framebind_host::testing::heap;
 use framebind_test::free_spy::watch;
 use framebind_text::{EditBuffer, TextStyle};
 
-use super::super::requests::{ClipAnswers, Pasted, tell_app};
+use super::super::requests::{ClipAnswers, CopyRequest, Pasted, tell_app};
 use crate::input::{FIELD_KEYS, WindowsInput};
 use crate::test_support::fonts;
 
 const INK: Rgba = Rgba(0, 0, 0, 255);
 const NOW_NS: i64 = 1_000_000_000;
 
-/// An app with two fields, the first focused.
+/// Two fields, the first with the focus.
 struct FieldApp {
     fixture: Fixture<WindowsInput>,
     buffer: Signal<EditBuffer>,
     focus: Signal<Option<ElementId>>,
-    /// The second field and its buffer.
+    /// The second field.
     other: (ElementId, Signal<EditBuffer>),
 }
 
-/// What the root hands back to the test.
+/// What the root hands to the test.
 type Parts = (
     Signal<EditBuffer>,
     Signal<Option<ElementId>>,
@@ -70,7 +68,7 @@ impl FieldApp {
         }
     }
 
-    /// Runs `f` in the app, then takes its requests as the driver does after a call.
+    /// Runs `f` in the app and takes its requests, as the driver does.
     fn app(&mut self, f: impl FnOnce()) {
         self.fixture.driver.core.app_mut().update(f);
         self.fixture.driver.input(false, NOW_NS);
@@ -94,7 +92,6 @@ impl FieldApp {
     }
 }
 
-/// A one-line text field over `buffer`.
 fn field(cx: &mut BuildCx, buffer: Signal<EditBuffer>) -> ElementId {
     let id = cx.text(String::new, || (TextStyle::new(16.0), INK));
     cx.bind_layout(id, || LayoutStyle {
@@ -118,8 +115,8 @@ fn units(text: &str) -> Zeroizing<Vec<u16>> {
     Zeroizing::new(text.encode_utf16().collect())
 }
 
-#[test]
-fn a_cut_deletes_after_confirmation() {
+/// An app that has cut all of its field's text, and the copy it asked for.
+fn after_a_cut() -> (FieldApp, CopyRequest) {
     let mut window = FieldApp::new();
     let buffer = window.buffer;
     window.app(|| {
@@ -127,7 +124,12 @@ fn a_cut_deletes_after_confirmation() {
         clipboard_cut(buffer);
     });
     let requests = std::mem::take(&mut window.fixture.driver.shell_input.clipboard);
-    let copy = requests.copy.expect("the cut's copy is kept");
+    (window, requests.copy.expect("the cut's copy is kept"))
+}
+
+#[test]
+fn a_cut_deletes_after_confirmation() {
+    let (mut window, copy) = after_a_cut();
     assert_eq!(*copy.text, *b"cut me");
     assert_eq!(window.text(), "cut me", "kept until the copy is confirmed");
     let confirmed = ClipAnswers {
@@ -140,17 +142,10 @@ fn a_cut_deletes_after_confirmation() {
 
 #[test]
 fn a_cut_not_confirmed_keeps_its_text() {
-    let mut window = FieldApp::new();
-    let buffer = window.buffer;
-    window.app(|| {
-        buffer.update(EditBuffer::select_all);
-        clipboard_cut(buffer);
-    });
-    let requests = std::mem::take(&mut window.fixture.driver.shell_input.clipboard);
-    let serial = requests.copy.expect("kept").serial;
-    // Another serial, or none: the clipboard did not take this copy.
+    let (mut window, copy) = after_a_cut();
+    // Another serial or none: the clipboard did not take this copy.
     window.tell(ClipAnswers {
-        copied: Some(serial + 1),
+        copied: Some(copy.serial + 1),
         pasted: None,
     });
     window.tell(ClipAnswers::default());
@@ -175,7 +170,7 @@ fn a_paste_goes_only_to_its_field() {
     let (second, other_buffer) = window.other;
     window.app(|| focus.set(Some(second)));
     assert_eq!(window.focused(), Some(second));
-    // The focus moved to another field before the text came: it goes nowhere, and is wiped.
+    // The focus has moved since the app asked, so the text goes nowhere and is wiped.
     const MARKER: &str = "p\0a\0s\0t\0e\0-\0m\0a\0r\0k\0";
     let pasted = Pasted {
         target,

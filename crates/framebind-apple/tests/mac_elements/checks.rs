@@ -1,4 +1,4 @@
-//! What the elements answer on the gallery's pages, what an action does, and what is told.
+//! The checks, each a plain function.
 
 use std::panic::UnwindSafe;
 
@@ -90,14 +90,11 @@ pub const ALL: &[Check] = &[
     ),
 ];
 
-// `catch_unwind` takes the checks as they are: plain functions.
 const _: () = {
     const fn unwind_safe<T: UnwindSafe>() {}
     unwind_safe::<fn()>();
 };
 
-/// With no assistive technology there is no tree, the flush allocates nothing, and the focus
-/// question, which a program other than one may ask, builds none.
 fn nothing_is_built_before_a_question() {
     let mut rig = Rig::new();
     rig.appear(false);
@@ -168,7 +165,6 @@ fn home_is_read_in_appkits_roles() {
     }
 }
 
-/// The words for an element's role, in this process's language, which is English in a test.
 fn said(element: &Element) -> String {
     element
         .raw_role_description()
@@ -201,9 +197,7 @@ fn each_element_is_held_by_what_lists_it() {
     }
 }
 
-/// The middle of each frame, turned back into the view's points, is a hit on the element: the
-/// frame's y goes up the screen and the hit's goes down the view, and the window is away from the
-/// screen's corner, so one sign or one origin wrong finds another element.
+/// The window is away from the screen's corner, so a wrong sign or origin finds another element.
 fn frames_and_hits_agree_on_the_screen() {
     let mut rig = Rig::asked();
     for page in ["Fields", "Widgets"] {
@@ -216,8 +210,7 @@ fn frames_and_hits_agree_on_the_screen() {
             if !element.children().is_empty() || !seen || width == 0.0 {
                 continue;
             }
-            // Another element may lie over the middle (an eye in a narrow field, a bar over the
-            // page's end); then the hit is inside this element's own box all the same.
+            // Another element may lie over the middle, such as an eye in a narrow field.
             let found = rig.hit(middle.0, middle.1).expect("an element is there");
             if found == element {
                 hits += 1;
@@ -404,7 +397,7 @@ fn a_dialog_is_modal_and_holds_the_focus() {
     assert!(rig.find("AXGroup", "Delete note?").is_none());
 }
 
-/// In a narrow window the sidebar shows over the page, and the page behind it is out of reach.
+/// A narrow window shows the sidebar over the page.
 fn a_sidebar_over_the_page_holds_the_focus() {
     let mut rig = Rig::sized(500.0, 900.0, 2.0);
     assert!(!rig.elements().is_empty());
@@ -442,7 +435,6 @@ fn the_focus_follows_and_is_told() {
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0].about, notices::address(&field.0));
 
-    // A password's eye is an element beside the field, so the focus can be on it.
     let eye = rig.the("AXCheckBox", "Show password");
     assert_eq!(eye.subrole().as_deref(), Some("AXToggle"), "it stays down");
     let secret = rig.the("AXTextField", "Password");
@@ -470,7 +462,7 @@ fn an_announcement_is_spoken_not_listed() {
         rig.frame();
     }
     let spoken: Vec<_> = notices::take_named("AXAnnouncementRequested");
-    // About the application, as `NSAccessibilityConstants.h` asks, not the window.
+    // About the application, as `NSAccessibilityConstants.h` asks.
     let about = notices::address(&rig.application());
     assert!(
         spoken.iter().any(|n| n.about == about
@@ -507,7 +499,6 @@ fn a_gone_element_answers_nothing_and_is_told() {
     answers_nothing(&field);
 }
 
-/// An element whose node, tree or host is gone.
 fn answers_nothing(element: &Element) {
     assert_eq!(element.raw_role(), None);
     assert_eq!(element.says(), None);
@@ -552,16 +543,14 @@ fn a_kept_element_outlives_the_host() {
     answers_nothing(&group);
 }
 
-/// An element's last release and a question can come from another thread, where the shared state
-/// cannot be reached: it answers nothing, and the main thread's state is unharmed.
+/// The last release of an element can come from another thread.
 fn off_the_main_thread_nothing_is_answered() {
     let rig = Rig::asked();
     let add = rig.the("AXButton", "Add one");
     let address = Retained::into_raw(add.0.clone()).expose_provenance();
     let (role, pressed) = std::thread::spawn(move || {
         let object = std::ptr::with_exposed_provenance_mut::<AnyObject>(address);
-        // SAFETY: the object is kept by the reference this thread was handed, which it gives up
-        // at the end.
+        // SAFETY: this thread was handed one reference, which it gives up at the end.
         let element = Element(unsafe { Retained::from_raw(object) }.expect("not null"));
         (element.role(), element.press())
     })

@@ -419,7 +419,7 @@ Values the platform sets through the `App`. Each field is a `Signal`: read it in
 | `color_emoji` | `Signal<Option<bool>>` | `None` | `App::set_color_emoji` | `None` until the platform drew an emoji; then false when one had neither colour nor outline. |
 | `power_saving` | `Signal<bool>` | false | `App::set_power_saving` | Use less: battery saver or a low-memory device. Widgets animate at a lower rate or not at all, and never change what they show or mean. |
 | `reduce_motion` | `Signal<bool>` | false | kept by core | Animations are reduced: `reduce_motion_override.unwrap_or(system_reduce_motion)`, kept as `dark` is. A widget that animates its own appearance shows and hides at once while it is true, and never changes what it shows or means; read it untracked where an animation starts. The dialog and the segmented control read it today. |
-| `system_reduce_motion` | `Signal<bool>` | false | `App::set_reduce_motion` | The platform's setting: on Android, the animator duration scale is 0, which "Remove animations" sets. |
+| `system_reduce_motion` | `Signal<bool>` | false | `App::set_reduce_motion` | The platform's setting: on Android, the animator duration scale is 0, which "Remove animations" sets; on an iPhone and a Mac, Reduce Motion. |
 | `reduce_motion_override` | `Signal<Option<bool>>` | `None` | the app | The app's own choice, for example from a settings switch; `None` follows the system. |
 | `glass_level` | `Signal<GlassLevel>` | `GlassLevel::DEFAULT` | kept by core | How tinted glass is drawn, from clear to tinted, for a look to read ([`GlassLevel`](#glasslevel)): always `glass_level_override.unwrap_or(GlassLevel::DEFAULT)`. A direct write is undone at the next flush; an override equal to the level writes nothing and asks for no frame. No host sets a system value for it. |
 | `glass_level_override` | `Signal<Option<GlassLevel>>` | `None` | the app | The app's own glass level, for example from a settings slider through `GlassLevel::from_fraction`; `None` is the default level. Write it only when it changes: an equal write asks for no frame but reruns the effect that keeps the level (no heap operation). |
@@ -2440,46 +2440,6 @@ impl From<LayoutFrame> for PaintRect
 
 A rectangle in the canvas's dp: `x`, `y` its top-left from the canvas box's top-left, `w` × `h` its size. `PaintRect` is `#[non_exhaustive]`: outside `framebind-core`, `PaintRect::new` builds one. `From<LayoutFrame>` copies the four values unchanged: a frame of another element is in that element's parent's coordinates, so move it by where the canvas sits first.
 
-### `Path`
-
-```rust
-#[derive(Clone, PartialEq)]
-#[non_exhaustive]
-pub struct Path { /* private */ }
-impl Default for Path // Path::new()
-pub const fn new() -> Path
-pub fn move_to(&mut self, to: (f32, f32)) -> &mut Path
-pub fn line_to(&mut self, to: (f32, f32)) -> &mut Path
-pub fn quad_to(&mut self, control: (f32, f32), to: (f32, f32)) -> &mut Path
-pub fn cubic_to(&mut self, control1: (f32, f32), control2: (f32, f32), to: (f32, f32)) -> &mut Path
-pub fn close(&mut self) -> &mut Path
-pub fn is_cut(&self) -> bool
-pub fn bounds(&self) -> Option<PaintRect>
-```
-
-An outline of straight lines and quadratic and cubic curves, in the canvas's dp. Adding to a path allocates, so build it outside a paint callback. No `Painter` method draws a `Path` in this version.
-
-- `move_to` starts a subpath; `line_to`, `quad_to` (one control point) and `cubic_to` (two) go on from the current point; `close` draws a straight line back to the subpath's first point and ends the subpath. A line, a curve or a close with no subpath open (before the first move, or after a close) is refused.
-- An add with a point that is not finite is refused and the path stays as it was, except that a refused `move_to` ends the open subpath: a line, a curve or a close after it is refused until a `move_to` with a finite point. A finite point is held to ±`MAX_DP` dp, so `bounds` is always finite.
-- A path can trace what a user drew, such as a signature, so it wipes its points and verbs (`zeroize`) when it drops. When it grows past its capacity it moves them into a new, larger block and wipes the old one, instead of letting the allocator move them and free the old block unwiped; a clone is a path of its own and wipes itself in the same way. The test `crates/framebind-test/tests/path_wipe.rs` watches the point bytes only: it does not show that the verbs are wiped, and the wipe does not reach the caller's own copies of the points or a command list made from the path.
-- An add past `MAX_PATH_VERBS` or `MAX_PATH_POINTS` is refused: the path keeps what it had, refuses every later add, and `is_cut` is true.
-- The add methods return the path, so calls chain: `path.move_to((0.0, 0.0)).line_to((10.0, 0.0)).close();`.
-- `bounds` is the smallest rectangle that holds every point, control points included; `None` for an empty path.
-- `Debug` shows the verb and point counts only, never a point.
-
-```rust
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum FillRule { NonZero, EvenOdd }
-```
-
-How a filled path decides which points are inside it. `NonZero` (the default): inside where the outline winds round the point a number of times other than zero, each turn counted by its direction, so an inner outline drawn the other way round cuts a hole. `EvenOdd`: inside where a ray from the point crosses the outline an odd number of times, so an inner outline cuts a hole whichever way it is drawn.
-
-| Constant | Value | Effect |
-| --- | --- | --- |
-| `MAX_PATH_VERBS` | 1024 | Verbs (moves, lines, curves, closes) one `Path` holds; an add past it is refused and the path is cut. |
-| `MAX_PATH_POINTS` | 4096 | Points one `Path` holds, refused the same way. A move or a line adds one point, a quadratic curve two, a cubic curve three and a close none, so a path at `MAX_PATH_VERBS` holds at most 3,072 points and the verb bound refuses first. |
-
 ## 14. Icons
 
 ```rust
@@ -3152,7 +3112,7 @@ A screen of pictures asks for no frame at rest, and none while a decode runs: th
 
 ## 19. Completeness
 
-Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,495 items.
+Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,478 items.
 
 **What an item is.** One line of the list that is neither empty nor a `#` line: `command grep -cv -e '^#' -e '^$' docs/public-api/framebind-core.txt`. Since 2026-12-26 a line is `path: signature`, and these have a line of their own: each type, function and constant, each public field, variant and method, each `impl` of a trait for a public type, and each `pub use`. The counts of this section before that date were made on a list of names with no `impl` lines, so they do not compare with these.
 
@@ -3176,14 +3136,14 @@ Counted on 2026-12-27: `docs/public-api/framebind-core.txt` has 1,495 items.
 | 10. Text input | 200 |
 | 11. Animation and time | 80 |
 | 12. Accessibility | 78 |
-| 13. The canvas | 44 |
+| 13. The canvas | 27 |
 | 14. Icons | 2 |
 | 15. Warnings | 5 |
 | 16. The plugin channel | 136 |
 | 17. Values from other threads | 18 |
 | 18. Pictures: the image ports and the image cache | 104 |
 | Not on this page | 81 |
-| **Total** | **1,495** |
+| **Total** | **1,478** |
 
 `scripts/check-doc-facts.sh` compares the total with the list. The rows are the output of this script, run from the repository's root with `python3`:
 
@@ -3215,8 +3175,8 @@ for number, items in sorted(count.items()):
 print("total", sum(count.values()))
 ```
 
-**What the 1,495 are.** 92 are `impl` lines and 52 are `pub use` lines. 80 stand in the list's part for Framebind's own crates, outside the version promise, and 2 in its part for types that a signature names and no public path reaches.
+**What the 1,478 are.** 89 are `impl` lines and 52 are `pub use` lines. 80 stand in the list's part for Framebind's own crates, outside the version promise, and 2 in its part for types that a signature names and no public path reaches.
 
 **Not on this page: 80.** One is the constant `SENSITIVE_CLIP_MS`. 45 are the items of a desktop window's own frame, added on 2026-12-27 (`WindowRequest`, `ResizeEdge`, `WindowFrame`, `ButtonLayout`, `WindowButton`, `MAX_WINDOW_REQUESTS`, `MAX_SIDE_BUTTONS`, `Env::window_frame`, `App::take_window_requests`, `App::set_window_frame`, `BuildCx::window_drag_area` and `BuildCx::window_button`), described in their item docs and in `docs/host-contract.md`. The other 35 belong to `framebind_core::plugin`, the platform half of a plugin written in Rust: `PlatformHalf`, `HalfCall`, `HalfReply`, `HalfEvents`, `HalfEmitter`, `HalfAnswer`, `MAX_HALF_THREADS` and `HALF_FAILED_CODE`; [Writing a plugin](../guides/writing-a-plugin.md) describes such a half.
 
-**What the count does not say.** It places an item by its type, so it does not show that each member is described. A search for each item's own last name finds 1,324 of the 1,495 on this page before this section. The other 131 are 112 constants of `KeyCode`, which section 9 describes as a group, 17 of the 35 above, `SENSITIVE_CLIP_MS`, and `App::mask_revealed_secrets`, which the Windows host turns on. The last reading item by item was on 2026-11-19, at 742 items.
+**What the count does not say.** It places an item by its type, so it does not show that each member is described. A search for each item's own last name finds 1,312 of the 1,478 on this page before this section. The other 131 are 112 constants of `KeyCode`, which section 9 describes as a group, 17 of the 35 above, `SENSITIVE_CLIP_MS`, and `App::mask_revealed_secrets`, which the Windows host turns on. The last reading item by item was on 2026-11-19, at 742 items.

@@ -3,8 +3,8 @@ use crate::test_support::assert_c_compiles;
 
 #[test]
 fn the_linux_constants_match_the_headers() {
-    // `cc -E` does not expand an enum entry (`_SC_PAGESIZE` is one), so the compiler checks
-    // each value with a static assertion instead.
+    // `_SC_PAGESIZE` is an enum entry, which `cc -E` does not expand, so the compiler checks the
+    // values with static assertions.
     assert_c_compiles(&format!(
         "#include <sys/resource.h>\n\
          #include <unistd.h>\n\
@@ -15,8 +15,7 @@ fn the_linux_constants_match_the_headers() {
     ));
 }
 
-/// After the host's own step a secret buffer's pages are locked, as `locked_memory` tells an app.
-/// The one test of the process that installs the lock; the install happens once.
+/// The only test that installs the lock, which happens once per process.
 #[test]
 fn the_host_installs_the_page_lock() {
     use framebind_text::{LockedMemory, locked_memory};

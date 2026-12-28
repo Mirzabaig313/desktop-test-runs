@@ -1,5 +1,5 @@
-//! A secret field while the screen is captured (`Env::secrets_hidden`): a shown secret is masked in the
-//! next frame and stays so after, the eye reveals nothing, and it says why in the app's words only.
+//! A secret field while the screen is captured (`Env::secrets_hidden`): a shown secret is masked in
+//! the next frame and stays so after, and the eye reveals nothing.
 
 use accesskit::{Action, Role, Toggled, TreeUpdate};
 use framebind_core::testing;
@@ -16,7 +16,6 @@ const BULLETS: &str = "•••••••";
 const REASON: &str = "Not shown while recording";
 const EYE: &str = "Show password";
 
-/// An app over a secret field that holds [`SECRET`], finished by `f`.
 fn app_with(f: impl FnOnce(TextField) -> TextField + 'static) -> App {
     app_at(400, 1.0, move || {
         let mut held = EditBuffer::new_secret();
@@ -75,7 +74,6 @@ fn a_shown_secret_is_masked_when_a_capture_starts() {
     assert_eq!(value(&mut app), SECRET, "until the user reveals it again");
 }
 
-/// The field draws its box, its placeholder's place and its bullets: it is no solid shape.
 #[test]
 fn a_masked_field_stays_in_sight() {
     let mut app = app_with(|f| f);
@@ -90,8 +88,7 @@ fn a_masked_field_stays_in_sight() {
     assert_eq!(after.glyphs.len(), before.glyphs.len());
 }
 
-/// Without a reason of the app's the eye is dimmed and disabled, by touch and for a service, and no
-/// word is made up.
+/// Without a reason of the app's the eye is disabled, and no word is made up.
 #[test]
 fn the_eye_reveals_nothing_in_a_capture() {
     let mut app = app_with(|f| f);
@@ -117,8 +114,7 @@ fn the_eye_reveals_nothing_in_a_capture() {
     assert!(!labelled(&u, Role::Button, EYE).1.is_disabled());
 }
 
-/// With a reason the eye takes a press, shows the reason in the muted colour and announces it, each
-/// time; it goes when the capture ends and is not there when the next one starts.
+/// The reason goes when the capture ends and is not there when the next one starts.
 #[test]
 fn the_eye_says_why_in_the_apps_words() {
     let mut app = app_with(|f| f.reveal_blocked_text(REASON));
@@ -148,7 +144,7 @@ fn the_eye_says_why_in_the_apps_words() {
     }
 }
 
-/// The reason takes the place of the app's error for as long as it shows; the error stays the field's to
+/// The reason takes the place of the app's error while it shows. The error stays the field's to
 /// accessibility services.
 #[test]
 fn the_reason_is_no_error_of_the_field() {

@@ -1,5 +1,4 @@
-//! `count` in a test binary whose global allocator is the system's: it refuses, so a
-//! test cannot pass by measuring nothing.
+//! `count` in a binary without the counting allocator must fail, not report 0.
 
 use framebind_test::heap::{count, is_installed};
 use framebind_test::{FRAME_NS, TestApp};

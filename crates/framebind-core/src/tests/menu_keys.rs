@@ -1,5 +1,4 @@
-//! The keys of a focused field's own menu ([`BuildCx::on_menu_key`]): which come, when, and what
-//! never does.
+//! The keys of a focused field's own menu ([`BuildCx::on_menu_key`]).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -7,22 +6,13 @@ use std::rc::Rc;
 use framebind_text::EditBuffer;
 
 use super::{INK, body, painter, placed, slot, take};
+use crate::test_support::{NO_KEYS as NONE, SHIFT};
 use crate::{
     App, BuildCx, Capitalize, EditColors, ElementId, EnterAction, ImeEdit, InputConfig, InputKind,
     Key, KeyEvent, Modifiers, Role, Semantics, Signal, TextInputConfig, memo, signal,
 };
 
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
-const SHIFT: Modifiers = Modifiers {
-    shift: true,
-    ..NONE
-};
-/// The keys that work a menu; Escape last, as it hides the menu.
+/// Escape is last, as it hides the menu.
 const MENU: [Key; 9] = [
     Key::Up,
     Key::Down,
@@ -37,22 +27,20 @@ const MENU: [Key; 9] = [
 
 struct Menu {
     app: App,
-    /// The field and a box after it that can take the focus.
     field: ElementId,
     next: ElementId,
     buffer: Signal<EditBuffer>,
     focus: Signal<Option<ElementId>>,
     shown: Signal<bool>,
     modal: Signal<bool>,
-    /// The keys the menu's handler got, each with whether it repeats.
+    /// Each with whether it repeats.
     got: Rc<RefCell<Vec<(Key, bool)>>>,
-    /// What the handler answers.
     takes: Rc<Cell<bool>>,
     /// Whether a taken Escape hides the menu.
     hides: Rc<Cell<bool>>,
 }
 
-/// A focused field of `kind` whose menu is hidden, and a box beside it.
+/// A focused field whose menu is hidden, and a box beside it.
 fn menu(kind: InputKind) -> Menu {
     type Made = (
         [ElementId; 2],
@@ -145,7 +133,6 @@ impl Menu {
         self.app.key_event(KeyEvent::new(key, mods))
     }
 
-    /// The keys the handler got since the last call.
     fn got(&self) -> Vec<Key> {
         self.got
             .borrow_mut()
@@ -232,7 +219,7 @@ fn a_key_the_menu_leaves_goes_on() {
     assert!(m.press(Key::Tab, NONE));
     assert_eq!(m.focused(), Some(m.next), "Tab moves on");
     assert_eq!(m.got(), [Key::Char(' ')]);
-    // The field has no focus now, so its menu has no keys.
+    // The field has lost the focus.
     assert!(!m.app.menu_keys_wanted());
     m.press(Key::Down, NONE);
     assert_eq!(m.got(), []);

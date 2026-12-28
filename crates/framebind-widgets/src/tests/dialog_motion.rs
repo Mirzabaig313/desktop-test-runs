@@ -1,7 +1,6 @@
-//! The dialog's opacity in Android's Material dialog motion: 220 ms in along
-//! cubic-bezier(0.2, 0, 0, 1), 150 ms out along cubic-bezier(0.3, 0, 1, 1). Frames are drawn at
-//! 120 Hz; the card's opacity is read from the alpha of its surface fill. The slide that goes with
-//! it is tested in `dialog_slide`.
+//! The dialog's opacity in Android's Material dialog motion, drawn at 120 Hz: 220 ms in along
+//! cubic-bezier(0.2, 0, 0, 1), 150 ms out along cubic-bezier(0.3, 0, 1, 1). The card's opacity is
+//! read from the alpha of its surface fill.
 
 use accesskit::Role;
 use framebind_core::testing;
@@ -16,32 +15,27 @@ use crate::{Navigator, button, column, default_theme, dialog, navigator, text};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// One 120 Hz frame, in ns.
 pub(super) const HZ_120_NS: i64 = 8_333_333;
-/// The enter's length, in ms.
 pub(super) const ENTER_MS: u32 = 220;
-/// The exit's length, in ms.
 pub(super) const EXIT_MS: u32 = 150;
-/// How far the card's opacity may differ from the curve: the 8-bit alpha steps by 0.004.
+/// The 8-bit alpha steps by 0.004.
 const TOLERANCE: f32 = 0.02;
-/// The frames an enter draws at 120 Hz: the first (no time behind it) and the steps to 220 ms.
+/// The first frame, with no time behind it, and the steps to 220 ms.
 const ENTER_FRAMES: usize = 28;
-/// The frames an exit draws at 120 Hz: the first and 18 steps. Exact arithmetic needs a 19th
-/// step; in f32, 18 steps of 8.333333 ms sum to 1.0000001, so the exit ends there.
+/// The first frame and 18 steps. Exact arithmetic needs a 19th, but in `f32` 18 steps of 8.333333
+/// ms sum to 1.0000001.
 const EXIT_FRAMES: usize = 19;
 
-/// What a drawn frame showed of the dialog.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Seen {
-    /// Ms since the first frame of the run.
+    /// Since the first frame of the run.
     pub(super) at_ms: f32,
     /// The card's opacity (0 when no card fill is drawn).
     pub(super) card: f32,
-    /// The top edge in px of the last card fill drawn (`None` when none is drawn).
+    /// The top edge in px of the last card fill drawn.
     pub(super) card_top: Option<f32>,
     /// How many fills in the surface colour are drawn: one per card on screen.
     pub(super) cards: usize,
-    /// Whether the scrim is drawn at all.
     pub(super) scrim_drawn: bool,
     /// The most opaque scrim drawn, as a share of the whole scrim's alpha.
     pub(super) scrim: f32,
@@ -49,8 +43,8 @@ pub(super) struct Seen {
     pub(super) scrim_bounds: Option<[f32; 4]>,
 }
 
-/// CSS `cubic-bezier(x1, y1, x2, y2)` at `x`, by a method unlike the dialog's own: the curve is
-/// sampled at 20,000 points of its parameter and read between the two samples that hold `x`.
+/// CSS `cubic-bezier(x1, y1, x2, y2)` at `x`, by a method unlike the dialog's own: read between two
+/// of 20,000 samples of the curve.
 fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
     const SAMPLES: usize = 20_000;
     let at = |a: f32, b: f32, t: f32| {
@@ -69,23 +63,22 @@ fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
     before.1 + share * (after.1 - before.1)
 }
 
-/// Android's `@interpolator/standard`: the opacity's curve in the enter.
+/// Android's `@interpolator/standard`.
 pub(super) fn standard(t: f32) -> f32 {
     cubic_bezier(0.2, 0.0, 0.0, 1.0, t)
 }
 
-/// Android's `@interpolator/standard_accelerate`: how far the exit has gone.
+/// Android's `@interpolator/standard_accelerate`.
 pub(super) fn standard_accelerate(t: f32) -> f32 {
     cubic_bezier(0.3, 0.0, 1.0, 1.0, t)
 }
 
-/// Whether `fill` is the surface colour at some opacity above 0: a card's fill.
+/// Whether `fill` is the surface colour at some opacity above 0.
 fn is_surface(fill: &[f32; 4]) -> bool {
     let base = premul(default_theme(false).colors.surface);
     fill[3] > 0.0 && (0..3).all(|i| (fill[i] / fill[3] - base[i]).abs() < 0.002)
 }
 
-/// The alpha of the last fill in the surface colour: how opaque the card is drawn.
 fn card_opacity(fills: &[[f32; 4]]) -> f32 {
     fills
         .iter()
@@ -102,7 +95,7 @@ fn is_scrim(fill: &[f32; 4]) -> bool {
         && fill[3] <= scrim[3] + 0.002
 }
 
-/// The alpha of the most opaque scrim fill, as a share of the whole scrim's alpha (0 for none).
+/// The alpha of the most opaque scrim fill, as a share of the whole scrim's alpha.
 fn scrim_share(fills: &[[f32; 4]]) -> f32 {
     let scrim = premul(default_theme(false).colors.scrim);
     fills
@@ -116,8 +109,7 @@ fn scrim_drawn(fills: &[[f32; 4]]) -> bool {
     scrim_share(fills) > 0.0
 }
 
-/// Draws 120 Hz frames from `*ns` on until one is not drawn (or `max` were), and says what each
-/// drawn one showed.
+/// Draws 120 Hz frames from `*ns` on until one is not drawn, or `max` were.
 pub(super) fn play(app: &mut App, ns: &mut i64, max: usize) -> Vec<Seen> {
     let mut seen = Vec::new();
     let mut first = None;
@@ -150,13 +142,11 @@ pub(super) fn play(app: &mut App, ns: &mut i64, max: usize) -> Vec<Seen> {
     seen
 }
 
-/// An animated dialog app with a frame drawn, and its clock.
 pub(super) fn animated() -> (App, DialogFixture, i64) {
     let (app, d) = dialog_app_in(true, 400, false);
     (app, d, 0)
 }
 
-/// Opens the dialog and lets the fade end.
 pub(super) fn settle_open(app: &mut App, d: &DialogFixture, ns: &mut i64) {
     app.update(|| d.open.set(true));
     play(app, ns, 60);
@@ -180,7 +170,7 @@ fn enter_fades_in_over_220_ms_then_rests() {
     let (mut app, d, mut ns) = animated();
     app.update(|| d.open.set(true));
     let seen = play(&mut app, &mut ns, 60);
-    // The first frame steps by 0 (the open came from outside a frame), then steps of 8.3 ms.
+    // The first frame steps by 0, as the open came from outside a frame.
     assert_eq!(seen.len(), ENTER_FRAMES, "frames drawn: {seen:?}");
     assert!(seen[0].card <= 0.01, "starts clear: {:?}", seen[0]);
     assert!(seen[0].scrim_drawn || seen[0].card == 0.0);
@@ -410,13 +400,13 @@ fn reduce_motion_opens_and_closes_in_one_frame() {
 
 #[test]
 fn the_apps_override_decides_the_dialogs_motion() {
-    // The system asks for animations; the app turns them off: one frame.
+    // The system asks for animations, the app turns them off.
     let (mut app, d, mut ns) = animated();
     app.update(|| d.env.reduce_motion_override.set(Some(true)));
     app.update(|| d.open.set(true));
     let seen = play(&mut app, &mut ns, 60);
     assert_eq!(seen.len(), 1, "the override reduced it: {seen:?}");
-    // The system removes animations; the app keeps them: the fade plays.
+    // The system removes animations, the app keeps them.
     let (mut app, d) = dialog_app_in(true, 400, true);
     let mut ns = 0;
     app.update(|| d.env.reduce_motion_override.set(Some(false)));
@@ -450,15 +440,13 @@ fn nothing_is_asked_at_rest_after_the_motion() {
     assert_eq!(app.next_deadline_ns(), None);
 }
 
-/// Draws one frame and taps the button named `name`, which has to be in the tree.
 fn tap_named(app: &mut App, name: &str) {
     let u = tree(app);
     let at = middle(bounds(&u, labelled(&u, Role::Button, name).0));
     tap(app, at.0, at.1);
 }
 
-/// What the first frame after the second dialog opens shows: the first one's scrim and card
-/// are gone, whichever dialog comes first in the tree.
+/// The first dialog's scrim and card are gone in the first frame after the second opens.
 fn assert_only_the_second_shows(seen: &Seen) {
     assert!(seen.scrim < 0.5, "the first dialog still dims: {seen:?}");
     assert!(seen.card < 0.5, "the first card is still drawn: {seen:?}");
@@ -477,7 +465,6 @@ fn an_exit_ends_when_another_dialog_opens() {
         app.update(|| a.second.set(true));
         let seen = play(&mut app, &mut ns, 1);
         assert_only_the_second_shows(&seen[0]);
-        // The second dialog's own button takes the tap on its first frame.
         tap_named(&mut app, "Done");
         assert!(
             !app.update(|| a.second.get_untracked()),
@@ -494,7 +481,7 @@ fn a_chained_dialog_ends_its_openers_exit() {
         let mut ns = 0;
         app.update(|| a.open.set(true));
         play(&mut app, &mut ns, 60);
-        // What the "Chain" action does: it closes the first dialog and opens the second.
+        // What the "Chain" action does.
         app.update(|| {
             a.open.set(false);
             a.second.set(true);
@@ -508,8 +495,7 @@ fn a_chained_dialog_ends_its_openers_exit() {
     }
 }
 
-/// A navigator over "Home" with the dialog screen pushed (motion on), the dialog closed: the
-/// navigator, the dialog's `open` and its env.
+/// A navigator over "Home" with the dialog screen pushed, motion on and the dialog closed.
 fn pushed_dialog_app() -> (App, Navigator, Signal<bool>, Env) {
     let out: DialogOut = Rc::default();
     let nav_slot = Rc::new(Cell::new(None));
@@ -529,8 +515,6 @@ fn pushed_dialog_app() -> (App, Navigator, Signal<bool>, Env) {
     (app, nav, open, env)
 }
 
-/// After the screen with the dialog has gone: no scrim, no dialog node, no Back, no focus, no
-/// warning, and nothing asked for.
 fn assert_dialog_gone(app: &mut App, nav: Navigator, env: Env) {
     let mut ns = 10_000_000_000;
     run_frames(app, &mut ns, 120);
@@ -660,7 +644,6 @@ fn a_fixed_dialog_ignores_back_in_both_motions() {
     );
 }
 
-/// A page with a one-button dialog whose motion is on or off as given, and its `open`.
 pub(super) fn fixed_dialog_app(animated: bool) -> (App, Signal<bool>) {
     let open = Rc::new(Cell::new(None));
     let o = Rc::clone(&open);

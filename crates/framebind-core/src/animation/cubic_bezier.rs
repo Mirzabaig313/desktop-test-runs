@@ -1,8 +1,5 @@
-//! The curve behind [`Easing::Standard`](super::Easing::Standard): CSS `cubic-bezier`.
-
-/// CSS `cubic-bezier(x1, y1, x2, y2)` at `x` in 0..=1 (`x1` and `x2` in 0..=1, so x(t) is
-/// monotonic): solve x(t) = x by Newton's method from t = x, falling back to bisection when
-/// the slope is too flat or Newton has not converged, then return y(t).
+/// CSS `cubic-bezier(x1, y1, x2, y2)` at `x`. All of `x`, `x1` and `x2` are in 0..=1, so x(t) is
+/// monotonic. Solves x(t) = x by Newton's method, with bisection where the slope is too flat.
 pub(super) fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
     // B(t) = 3(1−t)²t·p1 + 3(1−t)t²·p2 + t³, as a polynomial.
     let coefficients = |p1: f64, p2: f64| {

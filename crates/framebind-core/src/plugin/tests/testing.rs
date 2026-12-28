@@ -1,10 +1,5 @@
-//! `TestNative::install_with`: answers set before the install answer the calls held from the
-//! root's build.
-
 use super::*;
 
-/// A call made while the root was built is answered by an answer set through
-/// `install_with`, with no reply by hand.
 #[test]
 fn install_with_answers_the_calls_held_from_the_build() {
     let seen = seen();
@@ -29,8 +24,6 @@ fn install_with_answers_the_calls_held_from_the_build() {
     assert_eq!(*seen.borrow(), [ok(&[1, 2, 3])]);
 }
 
-/// `install_with` answers only the channels it was given: a held call on another channel is
-/// recorded and waits, as with `install`.
 #[test]
 fn install_with_leaves_other_channels_unanswered() {
     let seen = seen();

@@ -1,9 +1,6 @@
-//! How the Metal shaders' WGSL source is composed. Included by `build.rs` (`#[path]`, which
-//! writes the MSL) and by the Metal backend's tests, so the build and the tests read the same
-//! text. It names no naga type: WGSL has no includes, so composing is text.
+//! Composes the WGSL of the Metal shaders. Included by `build.rs` and by the Metal backend's tests.
 
-/// The five shaders translated to MSL, without extension, in the ring's kind order: shadow,
-/// quad, line, glyph, colour glyph. They are the position variants (`line.wgsl` has none).
+/// The shaders translated to MSL: shadow, quad, line, glyph and colour glyph.
 pub const MSL_SHADERS: [&str; 5] = [
     "shadow_position",
     "quad_position",
@@ -12,29 +9,26 @@ pub const MSL_SHADERS: [&str; 5] = [
     "color_glyph_position",
 ];
 
-/// The picture shaders translated to MSL: the position variant in form U and in form S (names
-/// from `compose.rs`'s `PICTURE_VARIANTS`). The backend's picture pipeline is form U's; only the
-/// tests compile form S.
+/// The picture shaders translated to MSL. The backend draws with form U; only tests compile form S.
 pub const MSL_PICTURE_SHADERS: [&str; 2] = ["picture_position", "picture_position_srgb"];
 
-/// `to_clip` as `common.wgsl` writes it. The MSL prelude replaces this text, so it must match
-/// the file exactly.
+/// `to_clip` as `common.wgsl` writes it.
 pub const VULKAN_TO_CLIP: &str = "fn to_clip(pixel: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(pixel / pc.viewport * 2.0 - 1.0, 0.0, 1.0);
 }";
 
-/// `to_clip` for Metal: the same x and the negated y. Metal's clip space is y-up, while the
-/// fragment position (`@builtin(position)`, origin top left, y down) is the same in both APIs,
-/// so only the clip y changes. Negation is exact in `f32`, so the fragment positions match
-/// Vulkan's exactly.
+/// `to_clip` for Metal, whose clip space is y-up. Negation is exact in `f32`, so the fragment
+/// positions equal Vulkan's.
 pub const METAL_TO_CLIP: &str = "fn to_clip(pixel: vec2<f32>) -> vec4<f32> {
     let clip = pixel / pc.viewport * 2.0 - 1.0;
     return vec4<f32>(clip.x, -clip.y, 0.0, 1.0);
 }";
 
-/// `common` (`common.wgsl`) with its `to_clip` replaced by [`METAL_TO_CLIP`]. Panics when
-/// `common` does not hold [`VULKAN_TO_CLIP`] exactly once: an edit to `to_clip` in
-/// `common.wgsl` would otherwise draw Metal's frames upside down without an error.
+/// `common.wgsl` with [`METAL_TO_CLIP`].
+///
+/// # Panics
+/// When `common` does not hold [`VULKAN_TO_CLIP`] exactly once. Metal would otherwise draw upside
+/// down.
 pub fn msl_prelude(common: &str) -> String {
     assert_eq!(
         common.matches(VULKAN_TO_CLIP).count(),

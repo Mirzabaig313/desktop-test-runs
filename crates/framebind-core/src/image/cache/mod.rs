@@ -1,19 +1,13 @@
-//! The image cache: every decoded picture of an `App`, from its first draw to its texture's
-//! release. UI thread only, except its jobs (`jobs.rs`), which run on the cache's own pool,
-//! `framebind-image`.
+//! The image cache holds every decoded picture of an `App`, from its first draw until its texture
+//! is released. It lives on the UI thread, except for its jobs (`jobs.rs`).
 //!
-//! An entry is made the first time a handle is drawn, keyed by its source, and is in one
-//! [`State`]. A job decodes it on the pool; its result comes back on the cache's result queue
-//! and wakes the host; the next frame gives the decoded pixels a renderer slot, moving them into
-//! a [`PictureUpload::Create`] with no copy, within [`MAX_IMAGE_UPLOAD_BYTES`] a frame. An
-//! entry drops, its key and kept bytes wiped, the frame after its last handle drops, when it is
-//! evicted at a bound, and on a lock ([`ImageCache::release`]).
+//! The first draw of a handle makes an entry, keyed by the picture's source. A job decodes the
+//! picture and wakes the host. The next frame moves the pixels, without a copy, into a
+//! [`PictureUpload::Create`]. An entry is dropped in the frame after its last handle, when it is
+//! evicted, and on a lock ([`ImageCache::release`]).
 //!
-//! The bytes the cache counts against [`MAX_IMAGE_CACHE_BYTES`] are every entry's decoded
-//! pixels, whether they wait here, in a create the host has not taken, in the renderer's queue
-//! or on the GPU: each picture once. A create whose entry goes before the host takes it is
-//! taken back out of the queue (wiped), with no release, so what the cache queues and the host
-//! has not taken stays within that bound too.
+//! Pixels count against [`MAX_IMAGE_CACHE_BYTES`] from the decode until they leave the GPU. When an
+//! entry goes before the host takes its create, the create is removed from the queue.
 
 mod jobs;
 mod release;
@@ -47,29 +41,22 @@ pub(crate) use source::{ImageHandle, Loader, Source};
 pub use stats::ImageStats;
 use stats::Stats;
 
-/// The warning counted when a picture finds the cache full of pictures on screen: an entry,
-/// a slot or the byte bound.
+/// Counted when a new picture finds the cache full of pictures on the screen.
 pub(crate) const WARN_IMAGES_OVER_BUDGET: &str = "ImagesOverBudget";
 
-/// The name of the cache's pool threads.
 pub(crate) const IMAGE_THREAD: &str = "framebind-image";
 
-/// Names each cache, so a handle's binding is never read against another app's cache.
+/// The number of the last cache. A handle remembers its cache by it.
 static LAST_CACHE: AtomicU64 = AtomicU64::new(0);
 
-/// What a draw finds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Drawn {
-    /// Not on the GPU yet: waiting, decoding, decoded or lost.
+    /// Waiting, decoding, decoded or lost.
     Loading,
-    /// On the GPU.
     Shown(OnGpu),
-    /// It cannot be shown.
     Failed(ImageError),
 }
 
-/// A picture on the GPU: its slot, the slot's generation for it, its sides and whether the
-/// decoder found no alpha.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OnGpu {
     pub(crate) slot: TextureSlot,
@@ -85,60 +72,53 @@ impl OnGpu {
     }
 }
 
-/// Where an entry stands.
 enum State {
-    /// No job: it gets one when it is drawn (or, drawn lately, when a job ends).
+    /// Gets a job when it is drawn.
     Waiting,
-    /// In the cache's queue of entries waiting for a job.
+    /// In the queue of entries that wait for a job.
     Queued,
-    /// Its job `job` runs, with `cancel`.
     Decoding {
         job: u64,
         cancel: CancelToken,
     },
-    /// Its pixels wait for a slot.
+    /// The pixels wait for a slot.
     Decoded(DecodedImage),
     OnGpu(OnGpu),
-    /// Its texture went with a surface, or its upload failed once: it decodes again when
-    /// drawn.
+    /// The texture went with its surface, or its first upload failed. Decodes again when drawn.
     Lost,
     Failed(ImageError),
-    /// It found the cache full of shown pictures, with `bytes` of pixels: it fails
-    /// [`ImageError::CacheFull`] until room was freed since (the cache's count of frees has
-    /// moved from `frees`) or the pictures not shown hold enough to make room, and then waits
-    /// for its next draw to decode again.
+    /// The cache was full of shown pictures when `bytes` of pixels arrived. Draws fail with
+    /// [`ImageError::CacheFull`] until the cache's `frees` has moved on or enough pictures are no
+    /// longer shown.
     Full {
         frees: u64,
         bytes: usize,
     },
 }
 
-/// One picture of the cache.
 struct Entry {
     /// From 1, never reused within the cache.
     id: u64,
     source: Arc<Source>,
-    /// Every handle that drew it; it drops the frame after none is left.
+    /// The handles that drew it.
     holders: Vec<std::rc::Weak<source::HandleShared>>,
-    /// The largest size it was drawn at, asked of its next decode.
+    /// The largest size it was drawn at, for its next decode.
     ask: DecodeAsk,
-    /// An element draws it with `Cover`: its next decode covers `ask`'s box, which serves a
-    /// `Contain` or `Fill` draw of it too.
+    /// An element draws it with `Cover`, so its next decode covers the box of `ask`.
     cover: bool,
-    /// The frame it was last drawn in.
+    /// The frame of the last draw.
     last_drawn: u64,
     state: State,
-    /// Encoded bytes kept by the keep switch.
+    /// Encoded bytes for the next decode ([`ImageCache::set_keep_encoded`]).
     kept: Option<Arc<Zeroizing<Vec<u8>>>>,
-    /// Its upload failed once, and it has not left the GPU since by any other way.
+    /// Its upload failed once and is tried a second time.
     retried: bool,
-    /// It was drawn while the queue of jobs was full of entries drawn in that frame: it is
-    /// queued when a job ends, with no frame.
+    /// It found the queue of jobs full, and is queued when a job ends.
     overflowed: bool,
 }
 
 impl Entry {
-    /// The decoded bytes it counts against the cache's bound.
+    /// The bytes that count against [`MAX_IMAGE_CACHE_BYTES`].
     fn bytes(&self) -> usize {
         match &self.state {
             State::Decoded(image) => image.pixels().len(),
@@ -151,7 +131,7 @@ impl Entry {
         self.kept.as_ref().map_or(0, |kept| kept.len())
     }
 
-    /// Whether it failed or lost its texture: evicted first at the entry bound.
+    /// Failed or lost, and so evicted first.
     fn is_spent(&self) -> bool {
         matches!(
             self.state,
@@ -160,60 +140,56 @@ impl Entry {
     }
 }
 
-/// The image cache of one app.
 pub(crate) struct ImageCache {
     id: u64,
     ports: Ports,
-    /// Indexed by entry index; `None` is free.
+    /// `None` is a free index.
     entries: Vec<Option<Entry>>,
     live: usize,
     last_entry: u64,
     last_job: u64,
     /// The frames painted so far.
     frame: u64,
-    /// The release note last read ([`source::handles_dropped`]).
+    /// [`source::handles_dropped`] at the last look for entries without a handle.
     handles_seen: u64,
-    /// The slots that hold a picture, once every step queued applies.
+    /// The slots in use once every queued upload is applied.
     used: SlotSet,
     generations: [u32; MAX_PICTURE_TEXTURES as usize],
-    /// Where the search for a free slot starts: slots go round, so a freed slot is not
-    /// reused at once.
+    /// Where the search for a free slot starts, so that a freed slot is not reused at once.
     next_slot: u32,
     bytes: usize,
-    /// How many times pixel bytes left the cache's count (each picture on the GPU among them
-    /// freeing its slot too): what a picture that found the cache full waits to see move.
+    /// How often pixel bytes were freed. [`State::Full`] waits for a change.
     frees: u64,
     kept_bytes: usize,
-    /// Entries waiting for a place, newest last.
+    /// Entries that wait for a job, newest last.
     pending: VecDeque<u32>,
-    /// Decoded entries waiting for a slot, in arrival order.
+    /// Decoded entries that wait for a slot, in arrival order.
     uploads_due: VecDeque<u32>,
-    /// Upload steps for the host to take.
+    /// Uploads for the host to take.
     uploads: Vec<TextureUpload>,
     results: Arc<Results>,
-    /// The deliveries being handled, swapped with the result queue's.
+    /// Kept for its capacity, swapped with the result queue's list.
     spare: VecDeque<Delivery>,
     pool: OnceCell<SpawnPool>,
     permit: Arc<Permit>,
     keep_encoded: bool,
     stats: Stats,
-    /// The frame the over-budget warning last counted in.
+    /// The frame of the last over-budget warning.
     warned_at: Option<u64>,
-    /// A delivery left an entry failed, or the renderer refused a picture's upload, since the
-    /// last frame: a frame is wanted, so the elements that draw it show its state.
+    /// A picture failed since the last frame, and its elements have to show it.
     failed_since_frame: bool,
-    /// The clock jobs read their decode time from: `Instant::now`, or a test's.
+    /// Measures decode times. Tests replace it.
     pub(crate) clock: fn() -> Instant,
-    /// The draws each test frame makes, as the element will.
+    /// What each test frame draws.
     #[cfg(test)]
     pub(crate) scripted: Vec<(ImageHandle, DecodeAsk)>,
-    /// What those draws found, in order.
+    /// What those draws found.
     #[cfg(test)]
     pub(crate) seen: Vec<Drawn>,
 }
 
 impl ImageCache {
-    /// An empty cache whose results wake the host through the app's `inbox`.
+    /// A result wakes the host through the app's `inbox`.
     pub(crate) fn new(inbox: Weak<InboxShared>) -> ImageCache {
         ImageCache {
             id: LAST_CACHE.fetch_add(1, Ordering::Relaxed) + 1,
@@ -250,16 +226,14 @@ impl ImageCache {
     }
 }
 
-/// The ask for a picture drawn `width_px` by `height_px`: each side rounded up to
-/// [`IMAGE_SIZE_STEP_PX`], within 1 to [`MAX_IMAGE_SIDE_PX`]; a side that is not finite or not
-/// positive asks for 1.
+/// The size to decode for a picture drawn at `width_px` by `height_px`, rounded up to
+/// [`IMAGE_SIZE_STEP_PX`]. A side that is not finite and positive counts as 1.
 pub(crate) fn ask_for(width_px: f32, height_px: f32) -> DecodeAsk {
     let side = |px: f32| -> u32 {
         if !(px.is_finite() && px > 0.0) {
             return 1;
         }
         let max = MAX_IMAGE_SIDE_PX as f32;
-        // Within 1..=4,096, so the cast is exact.
         let px = px.ceil().min(max) as u32;
         px.div_ceil(IMAGE_SIZE_STEP_PX) * IMAGE_SIZE_STEP_PX
     };
@@ -279,29 +253,25 @@ impl ImageCache {
         self.ports.files = reader;
     }
 
-    /// Whether jobs keep the encoded bytes they read (the keep switch).
+    /// Whether jobs keep the encoded bytes they read.
     pub(crate) fn set_keep_encoded(&mut self, keep: bool) {
         self.keep_encoded = keep;
     }
 
-    /// The host set its wake hook: results that wait wake it now.
+    /// For a wake hook that was set after a result arrived.
     pub(crate) fn wake_if_ready(&self) {
         self.results.wake_if_ready();
     }
 
-    /// Whether a job's result waits for [`ImageCache::deliver`].
     pub(crate) fn has_deliveries(&self) -> bool {
         self.results.has_ready()
     }
 
-    /// Whether a frame is wanted: decoded pixels wait for a slot, or a delivery or the
-    /// renderer's refusal left an entry failed or lost, whose elements show it at their next
-    /// paint.
+    /// Whether pixels wait for a slot or elements have to show a failure.
     pub(crate) fn wants_frame(&self) -> bool {
         !self.uploads_due.is_empty() || self.failed_since_frame
     }
 
-    /// The upload steps queued since the last call, in order.
     pub(crate) fn take_uploads(&mut self) -> Vec<TextureUpload> {
         std::mem::take(&mut self.uploads)
     }
@@ -310,8 +280,7 @@ impl ImageCache {
         self.stats.read(self.bytes)
     }
 
-    /// The frame's step before its paint: drops the entries whose handles are gone, then gives
-    /// decoded pixels their slots within the frame's upload budget.
+    /// Runs before the paint: drops entries without a handle, then uploads.
     pub(crate) fn begin_frame(&mut self, warnings: &Warnings) {
         self.frame += 1;
         self.failed_since_frame = false;
@@ -325,9 +294,8 @@ impl ImageCache {
         self.draw_scripted(warnings);
     }
 
-    /// The element's draw of `handle` at `ask`, with `cover` when it fits the picture with
-    /// `Cover`: finds or makes its entry, marks it drawn in this frame, and asks for a job when
-    /// it has no picture.
+    /// Draws `handle` at the size `ask`. Finds or makes its entry and starts its decode. `cover` is
+    /// true for a picture fitted with `Cover`.
     pub(crate) fn draw(
         &mut self,
         handle: &ImageHandle,
@@ -362,9 +330,8 @@ impl ImageCache {
         }
     }
 
-    /// Puts entry `index` back to waiting, to decode at this draw, when it found the cache full
-    /// and room was freed since or the pictures not shown hold enough to make room. While
-    /// neither holds it decodes nothing, so a full cache costs no decode a frame.
+    /// Lets a picture that found the cache full decode again if there may be room now. Without this
+    /// check a full cache would decode in every frame.
     fn retry_if_room(&mut self, index: u32) {
         let State::Full { frees, bytes } = self.entry_mut(index).state else {
             return;
@@ -374,8 +341,8 @@ impl ImageCache {
         }
     }
 
-    /// Whether evicting every picture not shown, never `except`, would leave room for `bytes`
-    /// more within [`MAX_IMAGE_CACHE_BYTES`] and a slot.
+    /// Whether `bytes` more and a slot would be free after evicting everything not shown, except
+    /// entry `except`.
     fn room_after_eviction(&self, bytes: usize, except: u32) -> bool {
         let frame = self.frame;
         let mut evictable = 0;
@@ -395,8 +362,6 @@ impl ImageCache {
         slot && self.bytes.saturating_sub(evictable) + bytes <= MAX_IMAGE_CACHE_BYTES
     }
 
-    /// Takes `bytes` of pixels off the cache's count, counting the free a picture that found
-    /// the cache full waits for.
     fn free_bytes(&mut self, bytes: usize) {
         if bytes > 0 {
             self.bytes -= bytes;
@@ -404,9 +369,7 @@ impl ImageCache {
         }
     }
 
-    /// Takes the jobs' results: each picture waits for a slot, each failure is kept, a
-    /// cancelled or unrun job's entry waits again. Then it starts the jobs that waited for a
-    /// place. True when an entry changed.
+    /// Takes the results of finished jobs and starts the waiting ones. True when an entry changed.
     pub(crate) fn deliver(&mut self, warnings: &Warnings) -> bool {
         let mut deliveries = std::mem::take(&mut self.spare);
         self.results.take(&mut deliveries);
@@ -419,7 +382,7 @@ impl ImageCache {
         changed
     }
 
-    /// Applies one result, if its entry still waits for that job; a late one drops, wiped.
+    /// Ignores the result of a job that the entry no longer waits for.
     fn apply(&mut self, delivery: Delivery, warnings: &Warnings) -> bool {
         let Delivery {
             index,
@@ -452,12 +415,11 @@ impl ImageCache {
         true
     }
 
-    /// Holds `image` for `index` within the byte bound, evicting pictures not shown to make
-    /// room; with none to evict it fails `CacheFull`, its pixels wiped, until room is freed.
+    /// Keeps `image` until its upload. Without room for it the entry becomes [`State::Full`].
     fn take_decoded(&mut self, index: u32, image: DecodedImage, warnings: &Warnings) {
         let len = image.pixels().len();
         if !self.make_room(len, index) {
-            // Counted after the evictions `make_room` made: only a later free retries it.
+            // Read after the evictions of `make_room`, so that only a later one counts.
             let frees = self.frees;
             self.entry_mut(index).state = State::Full { frees, bytes: len };
             self.failed_since_frame = true;
@@ -469,7 +431,7 @@ impl ImageCache {
         self.uploads_due.push_back(index);
     }
 
-    /// Keeps `kept` for `index`, dropping the least recently drawn kept bytes past
+    /// Keeps `kept` for `index` and drops the least recently drawn bytes past
     /// [`MAX_KEPT_ENCODED_BYTES`].
     fn keep_bytes(&mut self, index: u32, kept: Arc<Zeroizing<Vec<u8>>>) {
         let len = kept.len();
@@ -489,8 +451,8 @@ impl ImageCache {
         self.kept_bytes = self.kept_bytes - before + len;
     }
 
-    /// Frees `len` bytes under the bound by evicting pictures not drawn in the last two frames,
-    /// least recently drawn first, never `except`. False when the shown ones leave no room.
+    /// Evicts pictures that are not shown until `len` bytes fit, but never `except`. False when the
+    /// shown ones leave no room.
     fn make_room(&mut self, len: usize, except: u32) -> bool {
         while self.bytes + len > MAX_IMAGE_CACHE_BYTES {
             let frame = self.frame;
@@ -504,8 +466,8 @@ impl ImageCache {
         true
     }
 
-    /// Gives the decoded entries their slots, oldest first, within [`MAX_IMAGE_UPLOAD_BYTES`];
-    /// the first create of a frame may pass it alone.
+    /// Uploads decoded entries, oldest first, up to [`MAX_IMAGE_UPLOAD_BYTES`]. The first may be
+    /// larger.
     fn upload(&mut self, warnings: &Warnings) {
         let mut sent = 0;
         while let Some(&index) = self.uploads_due.front() {
@@ -515,8 +477,8 @@ impl ImageCache {
             }
             self.uploads_due.pop_front();
             let Some(slot) = self.free_slot(index) else {
-                // Its own bytes are no free for another: two full pictures would wake each
-                // other, frame after frame.
+                // `frees` does not move here. Otherwise two pictures without a slot would wake each
+                // other in every frame.
                 self.bytes -= len;
                 let frees = self.frees;
                 self.entry_mut(index).state = State::Full { frees, bytes: len };
@@ -528,7 +490,7 @@ impl ImageCache {
         }
     }
 
-    /// Moves `index`'s pixels into a create of `slot`, with the slot's next generation.
+    /// Moves the pixels of `index` into a create of `slot`.
     fn create(&mut self, index: u32, slot: TextureSlot) {
         let generation = self.generations[slot.index() as usize].wrapping_add(1);
         self.generations[slot.index() as usize] = generation;
@@ -544,7 +506,7 @@ impl ImageCache {
             height_px: image.height_px(),
             opaque: image.is_opaque(),
         };
-        // Moved, not copied: the create's drop wipes them from here on.
+        // The create wipes them from here on.
         let pixels = std::mem::take(&mut *image.into_pixels());
         entry.state = State::OnGpu(picture);
         self.uploads
@@ -557,8 +519,8 @@ impl ImageCache {
             }));
     }
 
-    /// A free slot, going round from the last one given; with none free, the slot of the least
-    /// recently drawn picture not shown, which is evicted. `None` when every slot is shown.
+    /// A free slot, or that of the least recently drawn picture that is not shown, which is
+    /// evicted. `None` when every slot is shown.
     fn free_slot(&mut self, except: u32) -> Option<TextureSlot> {
         let slots = MAX_PICTURE_TEXTURES;
         for step in 0..slots {
@@ -580,8 +542,7 @@ impl ImageCache {
         Some(slot)
     }
 
-    /// The entry of `handle`: its binding, else an entry of the same key, else a new one.
-    /// `None` when the entry bound leaves no room.
+    /// Finds or makes the entry of `handle`. `None` when there is no room for one.
     fn entry_of(
         &mut self,
         handle: &ImageHandle,
@@ -609,8 +570,7 @@ impl ImageCache {
         };
         let cache = self.id;
         let entry = self.entry_mut(index);
-        // A handle drawn by two caches of one thread loses its binding to the other cache at
-        // each draw and is found by its key again: it is held once.
+        // A handle drawn by two caches is bound to the last one, and gets here at each draw.
         let held = entry
             .holders
             .iter()
@@ -626,8 +586,7 @@ impl ImageCache {
         Some(index)
     }
 
-    /// A new entry for `source`, evicting one not shown at the entry bound (failed and lost
-    /// ones first).
+    /// Evicts an entry that is not shown when there are too many, failed and lost ones first.
     fn make_entry(
         &mut self,
         source: Arc<Source>,
@@ -671,8 +630,8 @@ impl ImageCache {
         })
     }
 
-    /// Starts a job for `index`, or queues it for a place. A source whose port is missing
-    /// fails `Unavailable` with no job.
+    /// Starts or queues a job for `index`. Fails with `Unavailable` when the source's port is
+    /// missing.
     fn request_job(&mut self, index: u32) {
         let source = Arc::clone(&self.entry_mut(index).source);
         if !self.ports.serve(&source) {
@@ -702,19 +661,18 @@ impl ImageCache {
         };
         let entry = self.entry_mut(index);
         entry.state = State::Decoding { job, cancel };
-        // It has its job: a job that ends unrun or cancelled leaves it waiting for its next
-        // draw, not for the next delivery's refill.
+        // A job that never runs leaves the entry waiting for its next draw, not for the next
+        // delivery.
         entry.overflowed = false;
         let pool = self.pool.get_or_init(|| {
             SpawnPool::named(IMAGE_THREAD, MAX_IMAGE_DECODE_THREADS, SPAWN_KEEP_ALIVE)
         });
-        // A refused job drops here with its place, which delivers it unrun: its entry waits
-        // again at the next delivery.
+        // A refused job drops with its place, which reports it as unrun.
         drop(pool.push(Box::new(move || work.run(place))));
     }
 
-    /// Queues `index` for a place: at the bound it replaces the oldest queued entry not drawn
-    /// in this frame, which waits with no job; with none, `index` waits with no job.
+    /// Queues `index` for a job. A full queue gives up its oldest entry that was not drawn in this
+    /// frame. If all were, `index` is marked as overflowed.
     fn enqueue(&mut self, index: u32) {
         if self.pending.len() >= MAX_PENDING_IMAGES {
             let frame = self.frame;
@@ -740,10 +698,9 @@ impl ImageCache {
         entry.overflowed = false;
     }
 
-    /// Starts queued jobs into the free places, newest first, then queues the entries drawn in
-    /// the last two frames that found the queue full. An entry whose job never ran or was
-    /// cancelled is not among them, since a job's start clears its mark: it asks again when
-    /// next drawn, so a pool that cannot start a thread is not asked again at rest.
+    /// Starts queued jobs, newest first, then queues the entries that found the queue full. An
+    /// entry whose job never ran is not among them, so a pool that cannot start a thread is not
+    /// asked again and again.
     fn fill_places(&mut self) {
         while let Some(index) = self.pending.pop_back() {
             self.last_job += 1;
@@ -768,7 +725,7 @@ impl ImageCache {
         }
     }
 
-    /// The least recently drawn entry that `pick` takes.
+    /// The least recently drawn entry that `pick` accepts.
     fn least_recent(&self, pick: impl Fn(u32, &Entry) -> bool) -> Option<u32> {
         self.entries
             .iter()
@@ -803,7 +760,6 @@ impl ImageCache {
         self.scripted = scripted;
     }
 
-    /// The pool, for tests that park its threads.
     #[cfg(test)]
     pub(crate) fn pool(&self) -> &SpawnPool {
         self.pool.get_or_init(|| {
@@ -811,7 +767,7 @@ impl ImageCache {
         })
     }
 
-    /// The large-decode permit's wait reports, for tests.
+    /// Sends a message each time a job waits for the permit.
     #[cfg(test)]
     pub(crate) fn report_permit_waits(&self) -> std::sync::mpsc::Receiver<()> {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -823,19 +779,17 @@ impl ImageCache {
         rx
     }
 
-    /// The kept encoded bytes, for tests.
     #[cfg(test)]
     pub(crate) fn kept_bytes(&self) -> usize {
         self.kept_bytes
     }
 
-    /// The live entries, for tests.
     #[cfg(test)]
     pub(crate) fn live(&self) -> usize {
         self.live
     }
 
-    /// The state of `handle`'s entry by name, `None` with no entry, for tests.
+    /// The state's name, or `None` without an entry.
     #[cfg(test)]
     pub(crate) fn state_of(&self, handle: &ImageHandle) -> Option<&'static str> {
         let entry = self
@@ -855,7 +809,6 @@ impl ImageCache {
         })
     }
 
-    /// How many handles `handle`'s entry holds, `None` with no entry, for tests.
     #[cfg(test)]
     pub(crate) fn holders_of(&self, handle: &ImageHandle) -> Option<usize> {
         let entry = self
@@ -866,19 +819,17 @@ impl ImageCache {
         Some(entry.holders.len())
     }
 
-    /// The decoded entries waiting for a slot, for tests.
     #[cfg(test)]
     pub(crate) fn decoded_waiting(&self) -> usize {
         self.uploads_due.len()
     }
 
-    /// The entries waiting for a place, for tests.
     #[cfg(test)]
     pub(crate) fn queued(&self) -> usize {
         self.pending.len()
     }
 
-    /// The room the cache's lists keep, for tests that pin a steady frame.
+    /// The capacity of the cache's lists.
     #[cfg(test)]
     pub(crate) fn room(&self) -> [usize; 5] {
         [
@@ -896,7 +847,6 @@ fn shown(entry: &Entry, frame: u64) -> bool {
     frame.saturating_sub(entry.last_drawn) < 2
 }
 
-/// The larger of two asks, side by side.
 fn wider(a: DecodeAsk, b: DecodeAsk) -> DecodeAsk {
     DecodeAsk::new(
         a.max_width_px().max(b.max_width_px()),

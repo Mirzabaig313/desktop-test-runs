@@ -1,9 +1,9 @@
-//! How the host stays on a bus for as long as the app runs: a connection that is lost, or that never
-//! came, is made again after a pause, until the stop fires.
+//! Keeps the host on a bus: connects, follows, and connects again after a pause until the stop
+//! fires.
 //!
-//! **Large futures are boxed.** An `async fn` that takes a future keeps it twice, as its argument and
-//! where it awaits it, so each of a few such functions around a call of `zbus`'s doubles its size, and
-//! the whole overflows the thread's stack. What takes a future here boxes it before that.
+//! Futures passed around here are boxed. An `async fn` stores a future it takes twice, as its
+//! argument and where it awaits it, so a few nested calls around `zbus` would overflow the thread's
+//! stack.
 
 use std::cell::{Cell, RefCell};
 use std::pin::Pin;
@@ -17,19 +17,16 @@ use futures_lite::{FutureExt, StreamExt, future};
 use super::locks::LockSource;
 use super::{Client, Stop};
 
-/// The longest the connection takes before the start gives up, in milliseconds.
+/// The longest a connection attempt takes.
 const START_BOUND_MS: u32 = 3_000;
-/// The longest the connection's end takes, in milliseconds. It waits for no other process, and is
-/// within the close's wait for the thread (`CLOSE_WAIT`), as `framebind-portal`'s own bound, all of
-/// that wait, is not.
+/// The longest the end of a connection takes. Must stay below `CLOSE_WAIT`.
 const END_BOUND_MS: u32 = 250;
-/// The first pause before a lost bus is looked for, in milliseconds. Each later one is twice as long.
+/// The first pause before reconnecting. It doubles each time.
 const FIRST_RETURN_PAUSE_MS: u32 = 1_000;
-/// The longest such pause, in milliseconds: one look a minute costs nothing that can be measured, and
-/// the app is without a word on the lock no longer than that once the bus is back.
+/// The longest such pause.
 const MAX_RETURN_PAUSE_MS: u32 = 60_000;
-/// How long `systemd-logind` may be lost before the app is masked, in milliseconds: the tries after 1
-/// and 3 seconds come before it, so a bus that is back soon makes the mask flicker for nobody.
+/// How long `systemd-logind` may be gone before the app is masked. Reconnects are tried 1 and 3
+/// seconds after the loss, so a short loss does not mask it.
 const LOST_BUS_GRACE_MS: u32 = 5_000;
 
 /// The pauses between two tries.
@@ -38,7 +35,7 @@ pub(super) struct Pauses {
     first_ms: u32,
     max_ms: u32,
     next_ms: u32,
-    /// [`LOST_BUS_GRACE_MS`], or a test's own.
+    /// See [`LOST_BUS_GRACE_MS`].
     grace_ms: u32,
 }
 
@@ -58,9 +55,8 @@ impl Pauses {
         }
     }
 
-    /// The pause after a try that lasted `lasted`, in milliseconds. One that lasted as long as the
-    /// longest pause begins the count again; a program that ends each new connection at once does
-    /// not.
+    /// The pause after a try that lasted `lasted`. Only a connection that lasted as long as the
+    /// longest pause resets the pauses, so a peer that drops each new connection does not.
     pub(super) fn after(&mut self, lasted: Duration) -> u32 {
         if lasted >= Duration::from_millis(self.max_ms.into()) {
             self.next_ms = self.first_ms;
@@ -71,21 +67,19 @@ impl Pauses {
     }
 }
 
-/// Why nothing is followed any more on a connection.
+/// Why following ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Ended {
-    /// The connection ended, or did not answer in time.
+    /// The connection ended or did not answer in time.
     Lost,
-    /// The bus answered that what is asked for is not there. It is looked for again after the longest
-    /// pause: nobody tells the host when it comes.
+    /// The bus says that the service is not there. It is tried again after the longest pause.
     Absent,
 }
 
-/// Runs `follow` on a connection to `bus`, and on a new one each time it is lost, until the stop
-/// fires. Each connection has ended before the next.
+/// Runs `follow` on a connection to `bus`, and again on a new one each time it is lost.
 ///
-/// `follow` is told whether an earlier try was made: something may have been told in between.
-/// `lost` is called after each try that found no connection (`true`) or lost it.
+/// `follow` gets `true` after the first try, when signals may have been missed. `lost` is called
+/// with `true` if no connection could be made, and with `false` if one was lost.
 pub(super) async fn stay_on_bus(
     bus: &Bus,
     stop: &Stop,
@@ -106,7 +100,7 @@ pub(super) async fn stay_on_bus(
                 Ended::Lost
             }
             Some(connection) => {
-                // What used the connection is dropped with this statement, stopped or not.
+                // `work` is dropped here, before the connection ends.
                 let work = Box::pin(follow(&connection, is_return)).or(drive(&connection));
                 let ended = unless_stopped(stop, work).await;
                 within(END_BOUND_MS, end_connection(connection)).await;
@@ -130,22 +124,15 @@ pub(super) async fn stay_on_bus(
     }
 }
 
-/// What the app is told while `systemd-logind` is lost.
+/// Masks the app while `systemd-logind` is lost.
 ///
-/// The session can be locked in that time and nobody would say so, and the lock is what keeps an
-/// app's secrets from whoever is at the screen. So a `logind` that was followed and is lost for
-/// longer than the grace counts as a lock, until its hint was read again. It costs little when the
-/// session is not locked: the app is masked once, and the first key, click or touch in its window
-/// ends that, as it ends a lock that nobody takes back.
+/// The session could be locked in that time without the host knowing. A `logind` that was followed
+/// and stays away longer than the grace period therefore counts as a lock, until its state is known
+/// again. The user's next input in the window ends it like any lock.
 ///
-/// - **Never there** (a container, a sandbox, another init): nothing is told. It is no loss, and such
-///   an app must not be masked for good.
-/// - **Lost while the session is locked:** `logind`'s own word stays. Neither the loss nor its end
-///   takes it back.
-/// - **Lost for a moment:** nothing is told.
-///
-/// Told once for each loss, so a user who goes on in the window is not masked again by the tries.
-/// The session bus has no such rule: it ends with the session and its programs.
+/// A `logind` that was never there (a container, another init) masks nothing. Each loss counts
+/// once, so later tries do not mask the app again. The session bus needs no such rule, because it
+/// ends with the session.
 pub(super) struct Gap<'a> {
     client: &'a Client,
     grace_ms: u32,
@@ -163,12 +150,12 @@ impl Gap<'_> {
         }
     }
 
-    /// `logind`'s signals come from here on. What happened before is not known.
+    /// `logind`'s signals arrive from here on.
     pub(super) fn follows(&self) {
         self.is_followed.set(true);
     }
 
-    /// `logind` said whether the session is locked, after its word was taken.
+    /// The lock state is known again.
     pub(super) fn knows(&self) {
         self.grace.take();
         self.client.session_locked(LockSource::LostBus, false);
@@ -181,7 +168,7 @@ impl Gap<'_> {
         }
     }
 
-    /// Tells of the lock when a grace is over. It never ends, and is polled after what calls the rest.
+    /// Reports the lock when the grace period ends. Never returns.
     pub(super) async fn watch<T>(&self) -> T {
         future::poll_fn(|cx| {
             let mut grace = self.grace.borrow_mut();
@@ -197,12 +184,11 @@ impl Gap<'_> {
     }
 }
 
-/// Waits for `pause_ms` milliseconds, with no wakeup in between.
 pub(super) async fn pause(pause_ms: u32) {
     within(pause_ms, future::pending::<()>()).await;
 }
 
-/// `step`'s value, or `None` once the host's stop fired, at which `step` is dropped.
+/// Runs `step`, or drops it and returns `None` once the stop fires.
 async fn unless_stopped<T>(stop: &Stop, step: impl Future<Output = T>) -> Option<T> {
     let stopped = async {
         stop.fired().await;
@@ -211,11 +197,10 @@ async fn unless_stopped<T>(stop: &Stop, step: impl Future<Output = T>) -> Option
     stopped.or(async { Some(step.await) }).await
 }
 
-/// `step`'s value, with what comes on `signals` meanwhile given to `take`.
+/// Runs `step` and passes the signals that arrive meanwhile to `take`.
 ///
-/// `zbus` reads nothing more from the socket while one stream is full (64 messages), the answer that
-/// `step` waits for included, and any program can send signals that `zbus` finds out as foreign only
-/// when the stream is read. So a stream is read from the moment it is there.
+/// `zbus` stops reading the socket while a stream is full, and any program can fill one: foreign
+/// senders are filtered out only when the stream is read.
 pub(super) fn beside<S, T>(
     signals: &mut (impl Stream<Item = S> + Unpin),
     take: impl Fn(S),
@@ -231,8 +216,6 @@ pub(super) fn beside<S, T>(
     Box::pin(step).or(read)
 }
 
-/// The lines of a bus that is lost, each once for a thread, however often a program ends the
-/// connection.
 impl Client {
     pub(super) fn log_once(&self, line: &'static str) {
         let mut logged = super::lock(&self.lost_lines);

@@ -1,7 +1,5 @@
-//! The Wayland window: its Vulkan surface, its frame source, its configure step, what the seat's
-//! pointer and touches and the input method's text input become for the app and the clipboard's
-//! decisions, built on every target, and on Linux the client that connects, opens the window and
-//! runs it on the event loop, with the seat's devices, its text input and the clipboard's objects.
+//! The Wayland window. The `*_client` modules hold the Wayland objects and are Linux-only. The
+//! others hold the decisions and build on every target.
 
 #[cfg(target_os = "linux")]
 mod client;

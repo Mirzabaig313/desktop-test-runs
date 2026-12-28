@@ -1,18 +1,12 @@
-//! The images the glass pass holds, and how each goes: zeroed by the GPU, then freed once no frame can
-//! read it.
+//! The images the glass pass holds, and how they are freed.
 //!
-//! An image that goes is *retired* by the frame being recorded, whatever the reason: a larger one takes its
-//! place, no frame has used it for a while, or a surface that showed it may stand over a secret now. That
-//! frame's commands zero it, after every earlier frame has read it (`passes.rs`, "Order"), and it then
-//! *waits* for the frame's fence, after which its memory goes. A purge and the backend's drop zero and free
-//! everything at once, on an idle device ([`Kept::record_release`]).
+//! An image that is no longer needed is retired. The current frame zeroes it, after every earlier
+//! frame has read it, and it is freed after that frame's fence. A purge and the backend's drop zero
+//! and free everything at once on an idle device ([`Kept::record_release`]).
 //!
-//! **What zeroed means.** Every texel reads as 0 afterwards, by any use of the image. The bytes of the
-//! memory may be another matter: a driver may carry out a clear of a whole image as a note in its
-//! compression data and leave the old bytes behind, for whoever gets the memory next (D-SEC-11 names the
-//! driver whose source says so). Vulkan has no call that rules it out for an image. After a lost device, and
-//! when the drop's own clear fails, nothing is zeroed: the first frees the images as they are, the second
-//! keeps them in the process.
+//! Afterwards every read of the image gives 0. That does not prove that the memory is zero: a
+//! driver may only note the clear in its compression data, and Vulkan has no call that rules this
+//! out for an image. After a lost device nothing can be zeroed.
 
 use std::time::Instant;
 
@@ -26,18 +20,16 @@ use crate::draw_plan::glass::{MAX_GLASS_LAYERS, TARGET_IDLE};
 use crate::frame::FRAMES_IN_FLIGHT;
 use crate::geometry::Size;
 
-/// Every image of the pass. See the module doc.
 pub(super) struct Kept {
     pub(super) targets: [Option<LayerTarget>; MAX_GLASS_LAYERS],
-    /// The page the backdrops are drawn on.
     pub(super) page: Option<PageTarget>,
-    /// What the frame being recorded let go, to be zeroed by it.
+    /// Let go by the current frame, which zeroes them.
     retired: Vec<LetGo>,
-    /// For each frame slot, what its last frame zeroed: freed once that frame's fence was waited on.
+    /// For each slot, what its last frame zeroed. Freed after its fence.
     waiting: [Vec<LetGo>; FRAMES_IN_FLIGHT as usize],
 }
 
-/// A layer's images as they go. It is boxed: a layer goes rarely, and the lists hold small things too.
+/// Boxed, since the other variants are small.
 fn layer(target: LayerTarget) -> LetGo {
     LetGo::Layer(Box::new(target))
 }
@@ -52,8 +44,8 @@ impl Kept {
         }
     }
 
-    /// Makes what layer `i` lacks: a target of at least `need` half-size texels, and rung 1's image where
-    /// `light_blur` says a surface reads it. A target it replaces is retired, on an error too.
+    /// Makes what layer `i` lacks: a target for `need` half-size texels, and with `light_blur` the
+    /// image of rung 1. A target that is replaced is retired, also when this fails.
     ///
     /// # Safety
     /// `maker`'s device is valid.
@@ -69,21 +61,21 @@ impl Kept {
             held => {
                 let replaced = held.as_ref().map(LayerTarget::size);
                 self.retired.extend(held.map(layer));
-                // SAFETY: the caller's duty.
+                // SAFETY: this function's contract.
                 unsafe { LayerTarget::new(maker, need, replaced, now) }?
             }
         };
         let target = self.targets[i].insert(target);
         target.note_use(need, now);
         if light_blur {
-            // SAFETY: the caller's duty.
+            // SAFETY: this function's contract.
             unsafe { target.need_light_blur(maker, now) }?;
         }
         Ok(())
     }
 
-    /// Makes the page for `need` px, where one is needed and the page held is too small. The one it replaces
-    /// is retired, on an error too.
+    /// Makes the page for `need` pixels when the current one is too small. That one is retired,
+    /// also when this fails.
     ///
     /// # Safety
     /// `maker`'s device is valid.
@@ -101,7 +93,7 @@ impl Kept {
             held => {
                 let replaced = held.as_ref().map(PageTarget::size);
                 self.retired.extend(held.map(LetGo::Page));
-                // SAFETY: the caller's duty.
+                // SAFETY: this function's contract.
                 unsafe { PageTarget::new(maker, need, replaced, now) }?
             }
         };
@@ -109,9 +101,9 @@ impl Kept {
         Ok(())
     }
 
-    /// Retires every target, every light blur and the page that no frame has used for [`TARGET_IDLE`]. True
-    /// when a target went: the backdrop keys go with it, so what is glass is blurred once more. A kept key's
-    /// surfaces read no light blur that is idle, and none reads the page.
+    /// Retires what no frame has used for [`TARGET_IDLE`]. Returns whether a target went, since the
+    /// caller must then forget the backdrops' keys. No key depends on the page or on an idle light
+    /// blur.
     pub(super) fn retire_idle(&mut self, now: Instant) -> bool {
         let idle = |used: Instant| now.duration_since(used) > TARGET_IDLE;
         let mut released = false;
@@ -129,7 +121,6 @@ impl Kept {
         released
     }
 
-    /// Retires everything.
     pub(super) fn retire_all(&mut self) {
         for slot in &mut self.targets {
             self.retired.extend(slot.take().map(layer));
@@ -137,13 +128,12 @@ impl Kept {
         self.retired.extend(self.page.take().map(LetGo::Page));
     }
 
-    /// Records, for the frame of slot `slot`, the zeroing of every image that is new, before anything reads
-    /// it, and of every one the frame let go, which then waits for the frame's fence. A frame that is not
-    /// submitted is the backend's last (`flow/mod.rs`), and the backend's drop zeroes every image again.
+    /// Zeroes the new images before their first read, and those the frame let go, which then wait
+    /// for its fence. If the frame is not submitted, the backend's drop zeroes them again.
     ///
     /// # Safety
-    /// `cmd` is recording outside a render pass on the images' device, for a frame of slot `slot` whose
-    /// fence was waited on ([`Kept::settle`]). Every earlier read of a retired image was submitted before.
+    /// `cmd` is recording outside a render pass on the images' device, for a frame of slot `slot`,
+    /// for which [`Kept::settle`] ran. Every earlier read of a retired image was submitted.
     pub(super) unsafe fn record_zeroes(
         &mut self,
         d: &ash::Device,
@@ -154,7 +144,7 @@ impl Kept {
         let new = self.in_use().filter(|image| image.take_fresh());
         let gone = self.retired.iter().flat_map(LetGo::images);
         for image in new.chain(gone) {
-            // SAFETY: the caller's duties.
+            // SAFETY: this function's contract.
             unsafe { record_zeroes(d, cmd, passes, image) };
         }
         self.waiting[slot].append(&mut self.retired);
@@ -163,23 +153,22 @@ impl Kept {
     /// Frees what the last frame of slot `slot` zeroed.
     ///
     /// # Safety
-    /// `d` made the images, and the slot's fence was waited on since that frame was submitted.
+    /// `d` made the images, and the slot's fence was waited on after that frame was submitted.
     pub(super) unsafe fn settle(&mut self, d: &ash::Device, slot: usize) {
         for held in self.waiting[slot].drain(..) {
-            // SAFETY: the frame that let it go was the last to refer to it, and has completed (caller).
+            // SAFETY: the last frame that used it has completed (caller).
             unsafe { held.destroy(d) };
         }
     }
 
-    /// Whether any image exists.
     pub(super) fn has_images(&self) -> bool {
         self.in_use().next().is_some()
             || !self.retired.is_empty()
             || self.waiting.iter().any(|waiting| !waiting.is_empty())
     }
 
-    /// Records the zeroing of every image, those that wait for a fence too: their frame may never have been
-    /// submitted.
+    /// Zeroes every image. This includes those that wait for a fence, since their frame may not
+    /// have been submitted.
     ///
     /// # Safety
     /// As [`Kept::record_zeroes`], on an idle device.
@@ -191,7 +180,7 @@ impl Kept {
     ) {
         let going = self.retired.iter().chain(self.waiting.iter().flatten());
         for image in self.in_use().chain(going.flat_map(LetGo::images)) {
-            // SAFETY: the caller's duties.
+            // SAFETY: this function's contract.
             unsafe { record_zeroes(d, cmd, passes, image) };
         }
     }
@@ -199,7 +188,7 @@ impl Kept {
     /// Frees every image.
     ///
     /// # Safety
-    /// `d` made them, and no submission that refers to one is pending.
+    /// `d` made them, and no submission that uses one is pending.
     pub(super) unsafe fn destroy(&mut self, d: &ash::Device) {
         self.retire_all();
         let waiting = self
@@ -207,7 +196,7 @@ impl Kept {
             .iter_mut()
             .flat_map(|waiting| waiting.drain(..));
         for held in self.retired.drain(..).chain(waiting) {
-            // SAFETY: the caller's duty.
+            // SAFETY: this function's contract.
             unsafe { held.destroy(d) };
         }
     }
@@ -221,17 +210,17 @@ impl Kept {
 
 #[cfg(all(test, target_os = "linux"))]
 impl Kept {
-    /// What waits for a fence, by frame slot.
+    /// How many images wait for a fence, by frame slot.
     pub(super) fn waiting(&self) -> [usize; FRAMES_IN_FLIGHT as usize] {
         [0, 1].map(|slot: usize| self.waiting[slot].iter().flat_map(LetGo::images).count())
     }
 
-    /// The images in use: each layer's by level, with its light blur after them, then the page.
+    /// The images in use: those of each layer by level, its light blur, then the page.
     pub(super) fn images(&self) -> Vec<&GlassImage> {
         self.in_use().collect()
     }
 
-    /// The images that go: retired, or waiting for a fence.
+    /// The images that were retired or wait for a fence.
     pub(super) fn going(&self) -> Vec<&GlassImage> {
         let waiting = self.waiting.iter().flatten();
         let going = self.retired.iter().chain(waiting);

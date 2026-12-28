@@ -1,7 +1,6 @@
-//! Pointer input from the platform. The gesture arena decides what it
-//! means.
+//! Pointer and back events from the platform.
 
-/// What kind of device a pointer is.
+/// The kind of device a pointer belongs to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PointerKind {
@@ -14,71 +13,66 @@ pub enum PointerKind {
     Pen,
 }
 
-/// Which button of a mouse or a pen a press or a release is of.
+/// The button of a mouse or a pen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PointerButton {
-    /// The main button (the left one for most users), a finger, and a pen's tip: the only one
-    /// that presses, taps and drags.
+    /// The main button, usually the left one. A finger and a pen's tip count as this one. No other
+    /// button taps or drags.
     #[default]
     Primary,
-    /// The button that asks for a context menu (the right one for most users): its click goes
-    /// to [`BuildCx::on_secondary_click_at`](crate::BuildCx::on_secondary_click_at).
+    /// The button for a context menu, usually the right one. Its click goes to
+    /// [`BuildCx::on_secondary_click_at`](crate::BuildCx::on_secondary_click_at).
     Secondary,
-    /// The wheel's button. The app does nothing with it.
+    /// The wheel's button. It does nothing.
     Middle,
-    /// The button that goes back a screen: its click is an
-    /// [`App::back`](crate::App::back) with [`BackEvent::Invoked`].
+    /// The back button. Its click is an [`App::back`](crate::App::back) with
+    /// [`BackEvent::Invoked`].
     Back,
-    /// The button that goes forward a screen. The app does nothing with it.
+    /// The forward button. It does nothing.
     Forward,
 }
 
-/// Where a pointer is in its gesture.
+/// The phase of a pointer's gesture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PointerPhase {
-    /// The pointer touched down (or a button was pressed).
+    /// The pointer touched down, or a button was pressed.
     Down,
-    /// The pointer moved while down.
+    /// The pointer moved while it was down.
     Move,
-    /// The pointer lifted.
+    /// The pointer lifted, or a button was released.
     Up,
-    /// The platform took this pointer's gesture away: its press ends without a tap. Only the
-    /// pointer with this `id` is cancelled, so a second finger's cancel leaves the first
-    /// finger's gesture running. [`PointerEvent::cancel`] ends the gesture whatever its pointer.
+    /// The platform took this pointer's gesture away. Its press ends without a tap. To cancel every
+    /// pointer, use [`PointerEvent::cancel`].
     Cancel,
 }
 
-/// A pointer event from the platform, in physical px. Build it with [`PointerEvent::touch`] or
-/// [`PointerEvent::cancel`]; more fields may come.
+/// A pointer event from the platform, in physical px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct PointerEvent {
-    /// The platform's pointer id, stable from its `Down` to its `Up`.
+    /// The platform's pointer id, the same from `Down` to `Up`.
     pub id: u32,
-    /// What kind of device it is.
+    /// The kind of device.
     pub kind: PointerKind,
-    /// Where the pointer is in its gesture.
+    /// The phase of the gesture.
     pub phase: PointerPhase,
-    /// Horizontal position in physical px from the surface's left.
+    /// Distance from the surface's left, in physical px.
     pub x: f32,
-    /// Vertical position in physical px from the surface's top.
+    /// Distance from the surface's top, in physical px.
     pub y: f32,
-    /// When the event happened, in ns on the host's monotonic clock (the clock frame times
-    /// use).
+    /// When the event happened, in ns on the monotonic clock that frame times use.
     pub time_ns: i64,
-    /// The button a `Down` pressed or an `Up` released; not read on the other phases. See
-    /// [`PointerEvent::with_button`].
+    /// The button that a `Down` pressed or an `Up` released. Other phases ignore it.
     pub button: PointerButton,
-    /// A [`PointerEvent::cancel`]: it ends the gesture whatever its pointer. Private, so only
-    /// that constructor makes one and no platform pointer id can be mistaken for it.
+    /// Made by [`PointerEvent::cancel`] only, so no platform pointer id can be mistaken for it.
     pub(crate) every_pointer: bool,
 }
 
 impl PointerEvent {
-    /// A touch pointer event ([`PointerKind::Touch`]) of pointer `id` at (`x`, `y`) in
-    /// physical px from the surface's top-left, at `time_ns` on the host's monotonic clock.
+    /// A touch event of pointer `id` at (`x`, `y`) in physical px, at `time_ns` on the monotonic
+    /// clock.
     pub fn touch(phase: PointerPhase, id: u32, x: f32, y: f32, time_ns: i64) -> PointerEvent {
         PointerEvent {
             id,
@@ -92,9 +86,8 @@ impl PointerEvent {
         }
     }
 
-    /// Cancels the gesture in progress, if any, whatever its pointer: for the app pausing,
-    /// losing focus or its surface, the system taking every touch (Android's `ACTION_CANCEL`),
-    /// or a new gesture starting over one whose end was lost.
+    /// Cancels the gesture in progress, whatever its pointer. For an app that pauses or loses its
+    /// surface, and for Android's `ACTION_CANCEL`.
     pub fn cancel(time_ns: i64) -> PointerEvent {
         PointerEvent {
             every_pointer: true,
@@ -108,38 +101,35 @@ impl PointerEvent {
         PointerEvent { kind, ..self }
     }
 
-    /// The same event for another button; without this call it is
-    /// [`PointerButton::Primary`]'s. A mouse keeps one pointer id for all its buttons, so each
-    /// press and each release of a button is a `Down` or an `Up` with that id and the button
-    /// that changed. What each button does is in [`App::pointer`](crate::App::pointer).
+    /// The same event for another button. A mouse has one pointer id for all its buttons: each
+    /// press is a `Down` and each release an `Up` with that id.
     #[must_use]
     pub fn with_button(self, button: PointerButton) -> PointerEvent {
         PointerEvent { button, ..self }
     }
 }
 
-/// The touch slop in dp: a press that moves further than this is not a tap, and a pan claims
-/// only past it.
+/// A press that moves further than this, in dp, is no tap and can become a pan.
 pub(crate) const SLOP_DP: f32 = 8.0;
 
-/// A back event from the platform: a back button or gesture. A predictive back gesture (Android
-/// 14 and later) sends `Started`, then `Progress` as the finger moves, then `Invoked` when it
-/// is released to go back or `Cancelled` when it is not; a button, or an older platform, sends
-/// `Invoked` alone. Delivered with [`App::back`](crate::App::back); more kinds may come.
+/// A back event from the platform, delivered with [`App::back`](crate::App::back).
+///
+/// A predictive back gesture (Android 14 and later) sends `Started`, then `Progress`, then
+/// `Invoked` or `Cancelled`. A button sends `Invoked` alone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum BackEvent {
-    /// A back gesture started, at `edge` of the screen.
+    /// A back gesture started.
     Started {
-        /// The screen edge the gesture came from.
+        /// The screen edge it came from.
         edge: BackEdge,
     },
-    /// The gesture moved: `fraction` of the way, 0..=1.
+    /// The gesture moved.
     Progress {
-        /// How far the gesture has come, 0..=1.
+        /// How far the gesture has come, from 0 to 1.
         fraction: f32,
     },
-    /// The gesture was abandoned: nothing goes back.
+    /// The gesture was abandoned.
     Cancelled,
     /// Go back now.
     Invoked,
@@ -149,11 +139,11 @@ pub enum BackEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum BackEdge {
-    /// A swipe in from the left edge.
+    /// The left edge.
     Left,
-    /// A swipe in from the right edge.
+    /// The right edge.
     Right,
-    /// No edge: a gesture with no side, such as predictive back from 3-button navigation
-    /// (Android 16), or one the platform did not say.
+    /// No edge, or one the platform did not name. Predictive back from 3-button navigation (Android
+    /// 16) has none.
     None,
 }

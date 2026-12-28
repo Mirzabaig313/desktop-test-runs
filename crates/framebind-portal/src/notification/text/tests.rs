@@ -1,10 +1,7 @@
-//! The texts a notification server could read as markup, and what `Debug` shows of a notification.
-
 use framebind_test::free_spy::{FreeSpy, watch};
 
 use super::{Notice, Priority, TapAction, plain};
 
-/// Lets a test see a block that is freed with a text in it.
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 

@@ -1,6 +1,5 @@
-//! [`App::hover`], [`App::hover_end`] and [`App::cursor`]: a pointer that is not pressed,
-//! routed to the hover handlers of [`BuildCx::on_hover_change`] and the cursors of
-//! [`BuildCx::set_cursor`].
+//! A pointer that is not pressed, routed to the hover handlers of [`BuildCx::on_hover_change`] and
+//! the cursors of [`BuildCx::set_cursor`].
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -11,7 +10,6 @@ use crate::cursor::Cursor;
 use crate::element::{ElementId, Tree};
 use crate::input::{PointerEvent, PointerKind, PointerPhase};
 use crate::unwind::{PanicPayload, keep_first_panic};
-// `BuildCx` is named only by the doc links.
 #[cfg(doc)]
 use crate::view::BuildCx;
 
@@ -21,23 +19,18 @@ mod tests;
 /// What the app keeps between hover events.
 #[derive(Default)]
 pub(super) struct HoverState {
-    /// The hit path under the last hover position, innermost first, kept so that a move makes
-    /// no new list once it has room. Emptied by [`App::hover_end`]. It can name elements removed
-    /// since: [`App::cursor`] skips them.
+    /// The hit path under the last position, innermost first. It may name elements removed since.
     path: Vec<ElementId>,
-    /// The element whose hover handler was last told the pointer is over it.
+    /// The element whose handler was last told that the pointer is over it.
     hovered: Option<ElementId>,
-    /// The position of the last hover in dp, `None` after [`App::hover_end`] and before any
-    /// hover. A frame looks again under it, since a scroll, a layout change or a rebuild moves
-    /// what lies under a pointer that has not moved.
+    /// The last position in dp. A frame looks again under it, since a scroll or a layout change
+    /// moves what lies under a pointer at rest.
     at: Option<(f32, f32)>,
-    /// The primary mouse button is down, from its `Down` to its `Up` or a cancel: the hovered
-    /// element stays as it was, so a frame does not look again under the kept position.
+    /// Whether the primary mouse button is down. The hovered element does not change then.
     pressed: bool,
 }
 
 impl HoverState {
-    /// Follows the primary mouse button from the app's pointer events.
     pub(super) fn note_pointer(&mut self, e: &PointerEvent) {
         match e.phase {
             PointerPhase::Down if e.kind == PointerKind::Mouse => self.pressed = true,
@@ -48,35 +41,26 @@ impl HoverState {
 }
 
 impl App {
-    /// Handles the pointer at (`x_px`, `y_px`) physical px, not pressed: a mouse or trackpad
-    /// pointer that moved, or came into the window. Returns true when a frame is wanted, as
-    /// [`App::pointer`] does; a hover itself asks for one only when a handler's write marks
-    /// something for repaint.
+    /// Handles a mouse or trackpad pointer that is not pressed, at (`x_px`, `y_px`) in physical px.
+    /// Returns whether a frame is wanted.
     ///
-    /// The hit path under the position is found as for a `Down`. The hovered element is the
-    /// nearest on it with a [hover handler](BuildCx::on_hover_change). When that is another
-    /// element than before, the old one's handler gets `false` and then the new one's gets
-    /// `true`. A move inside one hovered element calls nothing and makes no heap operation.
-    /// [`App::cursor`] then answers for this path.
+    /// The hovered element is the nearest one under the position with a [hover
+    /// handler](BuildCx::on_hover_change). When it changes, the old one's handler gets `false`,
+    /// then the new one's gets `true`. [`App::cursor`] answers for this position.
     ///
-    /// The position is kept. Each frame that paints looks again under it, except while the primary
-    /// mouse button is down. The pointer has not moved but a scroll, a layout change or a
-    /// rebuild may have moved what is under it: an element that now lies under
-    /// it is entered, one that no longer does is left, and the cursor follows. That look makes
-    /// no heap operation when the hovered element is the same, and nothing runs at rest. A
-    /// handler that panics in it panics out of [`App::frame`] as the handlers of a ticker do.
+    /// Each frame that paints looks again under the last position, since a scroll or a layout
+    /// change may have moved what lies there. Nothing changes while the primary mouse button is
+    /// down.
     ///
-    /// A position that is not finite, or not finite once converted to dp with the app's scale,
-    /// is refused: false, and nothing changes.
+    /// A position that is not finite, in px or in dp, is refused: false, and nothing changes.
     ///
-    /// **A hover is not a pointer event.** It never enters the gesture arena, never presses or
-    /// taps, and changes neither the focus, [`Env::press`](crate::Env::press) nor key mode. It does not check an element's [enabled value](BuildCx::bind_enabled). A pointer
-    /// that is pressed is the host's [`App::pointer`] events; while the primary mouse button is
-    /// down the hovered element stays as it was, a frame's look under the kept position included.
+    /// A hover never enters the gesture arena and never presses or taps. It changes neither the
+    /// focus, [`Env::press`](crate::Env::press) nor key mode, and ignores an element's [enabled
+    /// value](BuildCx::bind_enabled).
     ///
-    /// Timers set by the handlers count from `time_ns` under the rule of [`App::pointer`]. A
-    /// handler that panics does not stop the other: both run, the effects they woke run, then
-    /// the first panic is re-raised (the handlers are kept).
+    /// Timers set by the handlers count from `time_ns` under the rule of [`App::pointer`]. If a
+    /// handler panics, the other one and the effects still run, then the first panic is raised
+    /// again.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn hover(&mut self, x_px: f32, y_px: f32, time_ns: i64) -> bool {
@@ -94,8 +78,7 @@ impl App {
         self.wants_frame()
     }
 
-    /// Looks again under the kept hover position against the boxes the last paint left, for
-    /// [`App::frame`] to call after it swaps them in. Nothing without a position.
+    /// Looks again under the last hover position, for [`App::frame`] after a paint.
     pub(super) fn recheck_hover(&mut self) {
         let Some((x, y)) = self.hover.at else { return };
         if self.hover.pressed {
@@ -105,19 +88,17 @@ impl App {
         self.move_hover_to(hovered);
     }
 
-    /// Fills the kept hit path under (`x`, `y`) dp and returns the nearest element on it that has
-    /// a hover handler.
+    /// Fills the kept hit path under (`x`, `y`) dp and returns the nearest element on it with a
+    /// hover handler.
     fn hover_target_at(&mut self, x: f32, y: f32) -> Option<ElementId> {
         let tree = self.tree.borrow();
         hit_path_into(&self.hits, &tree, x, y, &mut self.hover.path);
         nearest_with_handler(&tree, &self.hover.path)
     }
 
-    /// The pointer left the window, or is gone: the hovered element's handler gets `false`, and
-    /// [`App::cursor`] answers [`Cursor::Default`]. Returns true when a frame is wanted, as
-    /// [`App::hover`] does. Does nothing when no element is hovered.
-    ///
-    /// The handler's timers count from the next frame, as no time is given.
+    /// The pointer left the window: the hovered element's handler gets `false`, and [`App::cursor`]
+    /// answers [`Cursor::Default`]. Returns whether a frame is wanted. The handler's timers count
+    /// from the next frame.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn hover_end(&mut self) -> bool {
@@ -127,10 +108,9 @@ impl App {
         self.wants_frame()
     }
 
-    /// The cursor in force after the last [`App::hover`]: the nearest element on the hit path
-    /// under the pointer that set one with [`BuildCx::set_cursor`], whether or not it has a hover
-    /// handler; [`Cursor::Default`] when none did, after [`App::hover_end`], and before any
-    /// hover. The host reads it after each hover and draws the platform's cursor of that shape.
+    /// The cursor for the last [`App::hover`]: that of the nearest element under the pointer that
+    /// set one with [`BuildCx::set_cursor`], or [`Cursor::Default`]. The host reads it after each
+    /// hover.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn cursor(&self) -> Cursor {
@@ -142,11 +122,8 @@ impl App {
             .unwrap_or_default()
     }
 
-    /// Makes `target` the hovered element: the old one's handler gets `false`, then the new one's
-    /// gets `true`; nothing when they are the same. A removed old element gets no call: `call`
-    /// finds no handler for a dead id, and ids are generational, so a new element never takes its
-    /// place. Each handler runs in its own `catch_unwind`, the first panic is raised after the
-    /// effects they woke have run.
+    /// Makes `target` the hovered element and calls both handlers. A removed old element gets no
+    /// call. The first panic is raised after the effects have run.
     fn move_hover_to(&mut self, target: Option<ElementId>) {
         let previous = self.hover.hovered;
         if previous == target {
@@ -167,7 +144,6 @@ impl App {
     }
 }
 
-/// The first element of `path` (innermost first) that has a hover handler.
 fn nearest_with_handler(tree: &Tree, path: &[ElementId]) -> Option<ElementId> {
     path.iter().copied().find(|&e| {
         tree.elements

@@ -1,45 +1,31 @@
-//! Which glass surfaces of a frame may show what lies under them and which are marked to draw their
-//! fallback only, and whether one of the first became one of the second.
+//! Detects a glass surface that must now draw its fallback, so that the backend releases the
+//! targets that may hold what it showed before.
 //!
-//! The paint walk marks a surface over a secret
-//! ([`Glass::fallback_only`](crate::scene::Glass::fallback_only)), the glass plan one over a secret picture
-//! ([`GlassPlan::is_over_secret`]), and a backend then lets go of every
-//! target that may hold what the surface showed before. A scene names no surface, so two frames are
-//! compared by what they do show: how many surfaces there are, which places of the scene's list are
-//! marked, and the bounds. Another count or another marked place lets the targets go, whatever the
-//! bounds: a sheet that closed and opened again over a secret, a bar that fades out over one under its
-//! successor and two stacked surfaces that swap all have bounds the last frame had. While both stay, a
-//! marked surface alone may move (a sheet over a secret that slides), and so may the others alone.
-//!
-//! One case cannot be told, as nothing in the scene differs from such a move: in a single frame a marked
-//! surface goes and another takes its place in the list, marked too, while the other surfaces stay; or
-//! it takes its bounds too, whatever the others do. The targets then stay as long as any others do: until
-//! they are idle, or a purge. No surface shows them, since a marked one draws its fallback and a target
-//! is read only under the key of the backdrop it was drawn for.
-//!
-//! Nor is a surface over a secret picture told when its layer is past its bounds
-//! ([`GlassLayer::full`](super::GlassLayer)) before the plan meets the picture, and the walk did not mark it.
-//! The layer is solid then and its key is gone, so nothing shows its old target, which stays until it is idle,
-//! or a purge.
+//! A scene does not identify its surfaces, so frames are compared by what they show. One case is
+//! missed: in a single frame a marked surface goes and another marked one takes its place in the
+//! list, with the other surfaces or its bounds unchanged. A secret picture is also missed when its
+//! layer is past a limit before the picture is reached. The targets then stay until they are idle
+//! or purged, but nothing reads them.
 
 use super::GlassPlan;
 use crate::geometry::Rect;
 use crate::hash::fnv1a_64;
 use crate::scene::Scene;
 
-/// The glass surfaces of one frame's scene, as three hashes.
+/// The glass surfaces of a frame, as hashes. A marked one must draw its fallback, because of
+/// [`Glass::fallback_only`](crate::scene::Glass::fallback_only) or a secret picture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct MarkedSurfaces {
-    /// Those that are not marked: their bounds, in the scene's order.
+    /// The bounds of the surfaces that are not marked.
     glass: u64,
-    /// Those that are: their bounds, in the scene's order.
+    /// The bounds of the marked surfaces.
     marked: u64,
-    /// How many surfaces the scene has and each marked one's place in its list. 0 when none is marked.
+    /// The number of surfaces and the index of each marked one. 0 when none is marked.
     places: u64,
 }
 
 impl MarkedSurfaces {
-    /// The surfaces of `scene`, which `plan` planned last. Allocates nothing.
+    /// `plan` must be the plan of `scene`.
     pub(crate) fn of(scene: &Scene, plan: &GlassPlan) -> Self {
         let mut surfaces = Self::default();
         for (place, surface) in scene.glass.iter().enumerate() {
@@ -56,9 +42,8 @@ impl MarkedSurfaces {
         surfaces
     }
 
-    /// Whether a surface that was glass up to the frame of `last` may be marked in this one: some surface
-    /// is marked, and the count or the marked places are not the last frame's, or else neither the marked
-    /// surfaces nor the others have the bounds they had.
+    /// Whether a surface that was glass in `last` may be marked now. Moving only the marked
+    /// surfaces, or only the others, does not count.
     pub(crate) fn turned_since(self, last: Self) -> bool {
         self.places != 0
             && (self.places != last.places
@@ -66,7 +51,6 @@ impl MarkedSurfaces {
     }
 }
 
-/// `hash` chained with a surface's numbers.
 fn chained(hash: u64, numbers: [u32; 2], bounds: [u32; 4]) -> u64 {
     let mut bytes = [0; 32];
     bytes[..8].copy_from_slice(&hash.to_le_bytes());

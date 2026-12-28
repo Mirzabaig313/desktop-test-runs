@@ -1,7 +1,5 @@
-//! The Apple build on a fake Mac: an app made by `framebind create`, the Mac's tools as answers
-//! keyed by program and arguments, and the lines a route prints. A route's steps are written out
-//! in `steps.rs` as the program and arguments of every call, so a test compares the whole
-//! sequence with what the build ran.
+//! The Apple build on a fake Mac. `steps.rs` holds every call of a route with its answer, so a test
+//! compares the whole sequence.
 
 mod checks;
 mod frameworks;
@@ -24,17 +22,15 @@ use crate::system::fake::{FakeSystem, in_unix_form};
 use crate::system::{Captured, Invocation, Os};
 use steps::Step;
 
-/// The app's folder on the fake machine.
 pub(super) const APP: &str = "/work/hello";
 
-/// The header the fake app's shell declares: two functions, and the lab's two, which the library
-/// of an app does not define.
+/// Two functions of the host, and the two of the lab, which an app's library lacks.
 pub(super) const HEADER: &str = "uint32_t framebind_host_abi_version(void);\n\
                                  int64_t framebind_host_create_lab(const char *lab);\n\
                                  int32_t framebind_host_lab_tick(int64_t host);\n\
                                  void framebind_host_resize(void *host, uint32_t width);\n";
 
-/// What the console got, read with the Mac's `/` in every path, on whatever machine the tests run.
+/// What the console got, with `/` in every path.
 #[derive(Default)]
 pub(super) struct Recorder {
     out: RefCell<String>,
@@ -62,7 +58,6 @@ impl Recorder {
     }
 }
 
-/// A Mac with Xcode's tools and an app, and the way to run a build on it.
 pub(super) struct Mac {
     pub(super) fake: FakeSystem,
 }
@@ -75,7 +70,6 @@ fn put(fake: &mut FakeSystem, relative: &str, text: &str) {
     fake.file(&Path::new(APP).join(relative), text.as_bytes());
 }
 
-/// The properties file `create` writes for an app with both Apple platforms.
 pub(super) const PROPERTIES: &str = "apple.platforms = ios,mac\n\
                                      apple.id = com.example.hello-app\n\
                                      apple.name = Hello\n\
@@ -83,7 +77,6 @@ pub(super) const PROPERTIES: &str = "apple.platforms = ios,mac\n\
                                      apple.crate = hello-apple\n";
 
 impl Mac {
-    /// A Mac with every tool and an app of both platforms; no answer is queued.
     pub(super) fn new() -> Self {
         Self::on(Os::MacOs)
     }
@@ -141,7 +134,6 @@ impl Mac {
         Self { fake }
     }
 
-    /// Queues each step's answer and effect.
     pub(super) fn install(&mut self, steps: &[Step]) {
         for step in steps {
             let arguments: Vec<&str> = step.args.iter().map(String::as_str).collect();
@@ -156,7 +148,6 @@ impl Mac {
         }
     }
 
-    /// Every tool call so far, as the command lines `-v` prints.
     pub(super) fn ran(&self) -> Vec<String> {
         self.fake
             .invocations()
@@ -165,7 +156,6 @@ impl Mac {
             .collect()
     }
 
-    /// Runs a build and returns its outcome and what it printed.
     pub(super) fn build(
         &self,
         options: &BuildOptions,
@@ -178,7 +168,6 @@ impl Mac {
 }
 
 impl Mac {
-    /// Runs `run` on the machine and returns its outcome and what it printed.
     pub(super) fn launch(
         &self,
         options: &RunOptions,
@@ -190,7 +179,6 @@ impl Mac {
     }
 }
 
-/// The options of a debug run for `platform`, ad hoc, with no device.
 pub(super) fn run_options(platform: Platform) -> RunOptions {
     RunOptions {
         platform,
@@ -198,7 +186,6 @@ pub(super) fn run_options(platform: Platform) -> RunOptions {
     }
 }
 
-/// The options of a debug build for `platform`, ad hoc.
 pub(super) fn options(platform: Platform) -> BuildOptions {
     BuildOptions {
         platform,
@@ -207,7 +194,6 @@ pub(super) fn options(platform: Platform) -> BuildOptions {
     }
 }
 
-/// Runs a route on a fresh Mac with the steps installed and returns what it ran.
 pub(super) fn run_steps(
     platform: Platform,
     steps: &[Step],

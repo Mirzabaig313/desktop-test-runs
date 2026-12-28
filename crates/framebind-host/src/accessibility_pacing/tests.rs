@@ -6,14 +6,13 @@ use crate::testing::heap;
 const MS: i64 = 1_000_000;
 const INTERVAL_NS: i64 = DEFAULT_INTERVAL_MS * MS;
 
-/// A pacing that a service has asked a tree of, so it is active.
 fn active() -> Pacing {
     let mut pacing = Pacing::default();
     pacing.tree_built();
     pacing
 }
 
-/// A queued batch that is not `Debug`, so a test sees that the queue never prints one.
+/// Not `Debug`, so the queue cannot print one.
 struct Opaque;
 
 #[test]
@@ -188,7 +187,6 @@ fn forgetting_the_tree_keeps_count_and_interval() {
     );
 }
 
-/// Rule 11: the per-frame questions and the notes after a send touch no heap.
 #[test]
 fn a_paced_frame_allocates_nothing() {
     let mut pacing = active();
@@ -229,8 +227,6 @@ fn events_come_out_oldest_first_and_once() {
     assert!(pending.is_empty());
 }
 
-/// Rule 11: at the bound a push drops the oldest and reuses its room, and an empty take costs
-/// nothing; a take of events is the one `Vec` that carries them out.
 #[test]
 fn a_full_queue_allocates_nothing() {
     let mut pending = PendingEvents::default();

@@ -1,14 +1,12 @@
-//! The thread-safe core of the plugin channel: the table of pending calls, the UI thread's
-//! inbox of replies and events, and the native side they go to.
+//! The thread-safe core of the plugin channel: the pending calls, the UI thread's inbox, and the
+//! native side.
 //!
-//! Lock discipline: the one `Mutex` is never held while a [`NativeSide`] runs or while user
-//! code runs (no user code runs here at all; the UI thread's callbacks live in
-//! [`PluginUi`](super::channel::PluginUi)). Every method decides under the lock, takes what it
-//! needs out (an `Arc` of the native side, the message), lets go, and only then calls out. So a
-//! native side may answer from inside `send` (as `TestNative::answer` does), on any thread.
+//! The lock is never held while a [`NativeSide`] runs, so a native side may answer from inside
+//! `send`. No user code runs here. The UI thread's callbacks live in
+//! [`PluginUi`](super::channel::PluginUi).
 //!
-//! Native input is hostile: a reply or event for an id or channel this side does not know is
-//! dropped, and its payload wiped, whatever the channel.
+//! Input from the native side is not trusted. A reply or an event for an unknown id or channel is
+//! dropped and its payload wiped, whatever the channel.
 
 mod blocking;
 
@@ -24,32 +22,26 @@ use zeroize::Zeroize;
 use super::channel::Channel;
 use super::payload::Payload;
 
-/// The most events the UI thread's inbox holds. Past it the oldest is dropped and wiped, and
-/// the next delivery raises one `PluginEventsDropped` warning with the count.
+/// The most events that wait for the UI thread. Past it the oldest is dropped, and the next
+/// delivery raises a `PluginEventsDropped` warning with the count.
 pub const MAX_PENDING_EVENTS: usize = 1024;
 
-/// The most UI calls held while no native side has been set yet (see
-/// [`PluginBridge::set_native`]). Past it a new call is answered `Missing` at the next delivery
-/// instead of held.
+/// The most UI calls held until the first native side is set ([`PluginBridge::set_native`]). Past
+/// it a call is answered with `Missing`.
 pub const MAX_HELD_CALLS: usize = 256;
 
-/// The most calls one bridge has sent to its native side and not had answered, cancelled or
-/// timed out, UI and blocking calls together. Past it a new call is refused with
-/// [`PluginError::Busy`] and never sent: a UI call's callback gets it at the next delivery, a
-/// blocking call returns it at once (a sensitive payload is wiped either way). It sits above
-/// the queue bounds hosts keep in front of their plugins (1,024 calls in `framebind-android`),
-/// so a host's own refusal comes first while its queue is stalled; this bound covers the
-/// calls a native side has taken and not answered. A native side that never answers keeps its
-/// calls pending until the app lets go of them: a UI call leaves when it is cancelled
-/// ([`CallHandle::cancel`](crate::plugin::CallHandle::cancel)) or its owner scope is disposed,
-/// a blocking call when it times out or its token is cancelled. Until then new calls get
-/// `Busy`, by design.
+/// The most calls of a bridge that wait for an answer, UI and blocking calls together. Past it a
+/// new call fails with [`PluginError::Busy`] and is not sent.
+///
+/// A call stops counting when it is answered or cancelled
+/// ([`CallHandle::cancel`](crate::plugin::CallHandle::cancel)), when the scope of a UI call is
+/// disposed, and when a blocking call times out.
 pub const MAX_PENDING_CALLS: usize = 4096;
 
-/// The message limit a [`Channel`] starts with: 1 MiB.
+/// The message limit of a [`Channel`] that sets none: 1 MiB.
 pub(crate) const DEFAULT_MAX_MESSAGE: usize = 1 << 20;
 
-/// Why a plugin call failed. `Debug` prints the length of a plugin's message, never its text.
+/// Why a plugin call failed. `Debug` prints the length of a plugin's message and not its text.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PluginError {
@@ -61,26 +53,22 @@ pub enum PluginError {
     BadMessage,
     /// The message is over the channel's limit.
     TooLarge,
-    /// The plugin's own failure: its code and a short message, both sent by the native side
-    /// as their own fields of the reply (on Android the exception's class name), never taken
-    /// from a payload.
+    /// The plugin failed.
     Plugin {
         /// The plugin's error code.
         code: i32,
-        /// A short description from the native side; never a payload.
+        /// A short description from the native side, such as the class name of an Android
+        /// exception. Never a payload.
         message: String,
     },
-    /// A blocking call made with a `CancelToken` that was cancelled.
+    /// The `CancelToken` of a blocking call was cancelled.
     Cancelled,
-    /// A blocking call's timeout passed first.
+    /// The timeout of a blocking call passed.
     TimedOut,
-    /// The host went away with the call pending, or before it could be sent: the bridge
-    /// closed, or its native side was replaced or failed while sending it.
+    /// The bridge closed, or its native side was replaced or panicked while it took the call.
     HostGone,
-    /// A queue on the way to the plugin was full, so the call was refused and never reached
-    /// it: [`MAX_PENDING_CALLS`] on this bridge, or a bound of the host's own queues (each
-    /// host crate documents its bounds). The host is still there: a later call may go
-    /// through.
+    /// A queue on the way to the plugin was full, and the call never reached it:
+    /// [`MAX_PENDING_CALLS`], or a limit of the host's own. A later call can succeed.
     Busy,
 }
 
@@ -125,15 +113,15 @@ impl fmt::Display for PluginError {
 
 impl std::error::Error for PluginError {}
 
-/// What Rust sends to the native side. `Debug` never prints a payload, and prints a call's
-/// payload length only when the call is not sensitive.
+/// A message from Rust to the native side.
 ///
-/// A sensitive `Call`'s payload is wiped when the message drops: a native side that keeps the
-/// bytes takes them out (`std::mem::take`) and wipes its copy itself.
+/// The payload of a sensitive `Call` is wiped when the message drops. A native side that takes the
+/// bytes out (`std::mem::take`) has to wipe them itself. `Debug` never prints a payload, and prints
+/// its length only when the call is not sensitive.
 #[derive(PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Outgoing {
-    /// Call `method` with `payload`; the native side answers with one reply for `id`.
+    /// Call `method`. The native side answers with one reply for `id`.
     Call {
         /// Names the call in its reply and in a later `Cancel`.
         id: u64,
@@ -141,25 +129,24 @@ pub enum Outgoing {
         channel: &'static str,
         /// The method number, as the plugin defines it.
         method: u32,
-        /// Whether the channel is sensitive: `payload` is wiped when this message drops, and a
-        /// native side that keeps a copy wipes it.
+        /// Whether the payload is a secret. Any copy of it has to be wiped.
         sensitive: bool,
         /// The encoded arguments ([`codec`](crate::plugin::codec)).
         payload: Vec<u8>,
     },
-    /// Stop the call `id` if it is still running; its reply is no longer wanted.
+    /// Stop the call `id`. Its reply is no longer wanted.
     Cancel {
         /// The call to cancel.
         id: u64,
         /// The channel's name.
         channel: &'static str,
     },
-    /// The first listener on the channel arrived: start sending its events.
+    /// The channel has its first listener: start sending events.
     Listen {
         /// The channel's name.
         channel: &'static str,
     },
-    /// The last listener on the channel left: stop sending its events.
+    /// The last listener left: stop sending events.
     Unlisten {
         /// The channel's name.
         channel: &'static str,
@@ -181,7 +168,7 @@ impl fmt::Debug for Outgoing {
                     .field("channel", channel)
                     .field("method", method)
                     .field("sensitive", sensitive);
-                // A sensitive call's length is left out too.
+                // The length can give a secret away too.
                 if *sensitive {
                     return s.finish_non_exhaustive();
                 }
@@ -216,26 +203,19 @@ impl Drop for Outgoing {
     }
 }
 
-/// The native end of every channel. The Android host forwards to Kotlin; tests use `TestNative`.
+/// The native end of every channel, which a host implements.
 ///
-/// `send` is called on whichever thread made the call (the UI thread, or a blocking caller's),
-/// never with the bridge's lock held, so it may call [`PluginBridge::reply`] at once.
-///
-/// Because it is called outside the lock, a message may still arrive after
-/// [`PluginBridge::close`] (or after the bridge moved on to another native side) from a caller
-/// that was already on its way: an implementation ignores messages once its host is gone, and
-/// a sensitive `Call`'s payload is wiped as the message drops.
+/// `send` runs on the thread that made the call, without the bridge's lock, so it may call
+/// [`PluginBridge::reply`] at once. A message can still arrive after [`PluginBridge::close`], from
+/// a caller that was already on its way. Ignore messages once the host is gone.
 pub trait NativeSide: Send + Sync {
-    /// Takes one message. Should a `Call`'s `send` panic, the bridge ends that call before the
-    /// panic goes on to the caller: a UI call's callback gets `HostGone` at the next delivery,
-    /// and a blocking call's entry is removed (its thread is the one unwinding). A panic while
-    /// [`PluginBridge::set_native`] sends the held calls also ends the ones not sent yet with
-    /// `HostGone`.
+    /// Takes one message. If it panics on a `Call`, the bridge ends that call and passes the panic
+    /// on. A UI call gets `HostGone`. A panic while [`PluginBridge::set_native`] sends the held
+    /// calls ends the ones not sent yet too.
     fn send(&self, message: Outgoing);
 }
 
-/// The Rust half of the plugin channel; the Kotlin half is `PluginBridge` in
-/// `dev.framebind.host.plugin`, its twin. Thread-safe. One per `App`; `Clone` shares it.
+/// The Rust end of the plugin channels, one per `App`. Thread-safe, and clones share it.
 #[derive(Clone)]
 pub struct PluginBridge {
     shared: Arc<Shared>,
@@ -247,7 +227,7 @@ impl fmt::Debug for PluginBridge {
     }
 }
 
-/// A [`PluginBridge`] that does not keep it alive (for a native side the bridge holds).
+/// For a native side, which the bridge itself holds.
 pub(crate) struct WeakBridge(Weak<Shared>);
 
 impl WeakBridge {
@@ -258,12 +238,11 @@ impl WeakBridge {
 
 struct Shared {
     state: Mutex<State>,
-    /// Wakes blocking callers: a reply filled their slot, or the bridge closed.
+    /// Wakes blocking callers when their slot is filled.
     answered: Condvar,
-    /// The thread the bridge was made on: the UI thread, where a blocking call would wait on
-    /// itself.
+    /// The thread the bridge was made on. A blocking call there would wait for itself.
     ui_thread: ThreadId,
-    /// Blocking callers waiting on `answered` now, for tests that must know a caller parked.
+    /// The callers waiting on `answered`.
     #[cfg(test)]
     parked: std::sync::atomic::AtomicUsize,
 }
@@ -271,25 +250,24 @@ struct Shared {
 #[derive(Default)]
 struct State {
     native: Option<Arc<dyn NativeSide>>,
-    /// A native side was set once: from then on nothing is held.
+    /// From then on no call is held.
     had_native: bool,
     closed: bool,
-    /// UI calls made before any native side was set (the root view's), in call order; at most
-    /// [`MAX_HELD_CALLS`]. Not in `pending` until sent, so no reply can match them before.
+    /// UI calls made before the first native side was set, in call order. They are not in
+    /// `pending`, so no reply can match them.
     held: VecDeque<Held>,
-    /// The last call id handed out; ids start at 1 and only grow.
+    /// Ids start at 1 and only grow.
     last_id: u64,
     pending: HashMap<u64, Pending>,
-    /// Replies for UI callbacks, in arrival order.
+    /// For UI callbacks, in arrival order.
     replies: VecDeque<Reply>,
-    /// Events for UI listeners, in arrival order; at most [`MAX_PENDING_EVENTS`].
+    /// For UI listeners, in arrival order.
     events: VecDeque<Event>,
-    /// Events dropped from a full inbox since the last delivery.
+    /// Since the last delivery.
     dropped_events: u64,
-    /// The stamp the next event gets: a listener hears only events stamped from the moment
-    /// it started listening.
+    /// The stamp of the next event. A listener hears only events stamped after it started.
     next_event: u64,
-    /// The channels the UI thread listens on.
+    /// The channels with a listener on the UI thread.
     listening: HashMap<&'static str, Listening>,
 }
 
@@ -298,22 +276,22 @@ struct Pending {
     sensitive: bool,
     max_message: usize,
     waiter: Waiter,
-    /// The number of the `CancelToken` a blocking call was made with.
+    /// The number of the blocking call's `CancelToken`.
     token: Option<u64>,
-    /// The token was cancelled while the call waited: its slot holds `Cancelled`, and its
-    /// caller, on taking it, sends the native side the `Cancel` it owes.
+    /// The token was cancelled while the call waited. The caller has to send the native side a
+    /// `Cancel`.
     cancel_owed: bool,
 }
 
 enum Waiter {
-    /// A callback on the UI thread: the reply goes to the inbox.
+    /// A callback on the UI thread. Its reply goes to the inbox.
     Ui,
-    /// A parked thread: the reply goes here, and the thread takes it.
+    /// A parked thread, which takes the result from here.
     Blocking(Option<Result<Payload, PluginError>>),
 }
 
-/// A UI call waiting for the first native side. A sensitive payload is wiped when it drops
-/// unsent.
+/// A UI call that waits for the first native side. A sensitive payload is wiped if it is never
+/// sent.
 struct Held {
     id: u64,
     channel: &'static str,
@@ -336,17 +314,17 @@ struct Listening {
     max_message: usize,
 }
 
-/// A reply waiting for the UI thread. A sensitive payload wipes itself when it drops.
+/// A reply that waits for the UI thread.
 pub(crate) struct Reply {
     pub(crate) id: u64,
     pub(crate) result: Result<Payload, PluginError>,
 }
 
-/// An event waiting for the UI thread, wiped when it drops on every channel: a Listen carries no
-/// flag, so nothing would show that the two halves disagree about secrets.
+/// An event that waits for the UI thread. Wiped on every channel, because a `Listen` carries no
+/// flag and the two halves could disagree on whether the channel is secret.
 pub(crate) struct Event {
     pub(crate) channel: &'static str,
-    /// When it arrived (see `State::next_event`).
+    /// See `State::next_event`.
     pub(crate) stamp: u64,
     pub(crate) event: u32,
     pub(crate) payload: Vec<u8>,
@@ -358,7 +336,7 @@ impl Drop for Event {
     }
 }
 
-/// What the UI thread takes from the bridge in one delivery.
+/// What the UI thread takes in one delivery.
 pub(crate) struct Inbox {
     pub(crate) replies: VecDeque<Reply>,
     pub(crate) events: VecDeque<Event>,
@@ -366,7 +344,7 @@ pub(crate) struct Inbox {
 }
 
 impl PluginBridge {
-    /// A bridge whose UI thread is the calling thread.
+    /// Has to be called on the UI thread.
     pub(crate) fn new() -> PluginBridge {
         PluginBridge::with_locks_made(Arc::new(Shared {
             state: Mutex::new(State::default()),
@@ -381,8 +359,7 @@ impl PluginBridge {
         WeakBridge(Arc::downgrade(&self.shared))
     }
 
-    /// The state. Never poisoned in practice (no user code runs under the lock); a poisoned
-    /// lock is taken over rather than spreading the panic to every thread.
+    /// No user code runs under the lock, so the state of a poisoned one is whole.
     fn lock(&self) -> MutexGuard<'_, State> {
         self.shared
             .state
@@ -390,21 +367,14 @@ impl PluginBridge {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Sets the native side every channel talks to, and tells it which channels have
-    /// listeners already (the root view's, made before the host could set it). Ignored after
+    /// Sets the native side that every channel talks to. It gets a `Listen` for each channel that
+    /// already has listeners, and then the calls held since the root view's build. Ignored after
     /// [`close`](PluginBridge::close).
     ///
-    /// The first native side also gets the UI calls held until now (made before it existed,
-    /// by the root view's build, say: see [`Channel::call`]), with their ids and in call order,
-    /// after the replayed `Listen`s (sorted by channel name).
+    /// A replaced native side's calls end with `HostGone`, and its late replies are ignored.
     ///
-    /// Hosts set it once. Replacing one ends every call sent to the old side with `HostGone`
-    /// (the new side never heard of them); a late reply from the old side is then ignored.
-    ///
-    /// Call it on the UI thread (the one that made the `App`), before the first frame: from
-    /// another thread, a UI call made meanwhile could reach the native side before the held
-    /// calls or the replayed `Listen`s, and its `Cancel` before its `Call`. A debug assertion
-    /// checks it.
+    /// Call it on the UI thread, before the first frame. From another thread, a call made meanwhile
+    /// could overtake the held ones. A debug assertion checks this.
     pub fn set_native(&self, native: Arc<dyn NativeSide>) {
         debug_assert_eq!(
             thread::current().id(),
@@ -425,7 +395,7 @@ impl PluginBridge {
             }
             state.had_native = true;
             let held = std::mem::take(&mut state.held);
-            // Pending before they are sent, so a reply from inside `send` finds them.
+            // Pending before they are sent, so that a reply from inside `send` finds them.
             for h in &held {
                 let pending = Pending {
                     channel: h.channel,
@@ -461,8 +431,7 @@ impl PluginBridge {
             }
         }));
         if let Err(panic) = sent {
-            // `send_call` ended the one whose `send` panicked; the rest never went out. Their
-            // payloads, not sent, are wiped as they drop.
+            // `send_call` has ended the call that panicked. These were never sent.
             for h in held {
                 self.reply(h.id, Err(PluginError::HostGone));
             }
@@ -470,11 +439,9 @@ impl PluginBridge {
         }
     }
 
-    /// Sends the call `id`, already in the pending table, to `native`. When `send` panics, the
-    /// call is ended ([`NativeSide::send`]) and the panic returned for the caller to re-raise
-    /// once its own bookkeeping is done: a UI call gets `HostGone` through the inbox, a
-    /// blocking call's entry is removed, since the thread that would take its answer is the
-    /// one unwinding.
+    /// Sends the pending call `id` to `native`. When `send` panics, the call is ended and the panic
+    /// returned, for the caller to re-raise when its own state is in order. A blocking call's entry
+    /// is just removed, because the thread that waits for it is the one that panics.
     fn send_call(&self, native: &dyn NativeSide, id: u64, call: Outgoing) -> thread::Result<()> {
         let sent = catch_unwind(AssertUnwindSafe(|| native.send(call)));
         if sent.is_err() {
@@ -493,8 +460,8 @@ impl PluginBridge {
         sent
     }
 
-    /// Any thread. Unknown, cancelled or already-answered ids are ignored (and wiped).
-    /// Returns true when a UI callback is now waiting for `App::deliver_plugin`.
+    /// Answers the call `id`, from any thread. Ids that are unknown, cancelled or already answered
+    /// are ignored. Returns true when a UI callback now waits for `App::deliver_plugin`.
     pub fn reply(&self, id: u64, result: Result<Vec<u8>, PluginError>) -> bool {
         let mut result = result;
         let mut state = self.lock();
@@ -520,7 +487,7 @@ impl PluginBridge {
                 self.shared.answered.notify_all();
                 false
             }
-            // Answered already, the caller not awake yet: a second reply.
+            // A second reply, before the caller took the first.
             Waiter::Blocking(Some(_)) => {
                 drop(state);
                 wipe_result(&mut result);
@@ -529,7 +496,8 @@ impl PluginBridge {
         }
     }
 
-    /// Any thread. Dropped when nobody listens. Returns true when queued for the UI thread.
+    /// Queues an event for the UI thread, from any thread. Returns false when nobody listens or the
+    /// payload is over the channel's limit.
     pub fn event(&self, channel: &str, event: u32, payload: Vec<u8>) -> bool {
         let mut payload = payload;
         let mut state = self.lock();
@@ -544,7 +512,6 @@ impl PluginBridge {
             return false;
         };
         if state.events.len() >= MAX_PENDING_EVENTS {
-            // Wiped as it drops.
             state.events.pop_front();
             state.dropped_events = state.dropped_events.saturating_add(1);
         }
@@ -559,9 +526,8 @@ impl PluginBridge {
         true
     }
 
-    /// Ends every pending call with `HostGone`, wakes blocked callers, refuses new calls.
-    /// Lets go of the native side. Replies and events that arrived before stay queued for the
-    /// UI thread.
+    /// Ends every pending call with `HostGone`, refuses new ones and lets go of the native side.
+    /// Replies and events that have arrived are still delivered.
     pub fn close(&self) {
         let native = {
             let mut state = self.lock();
@@ -571,28 +537,18 @@ impl PluginBridge {
             state.closed = true;
             state.listening.clear();
             state.end_pending();
-            // Never sent: wiped as they drop.
-            let held = std::mem::take(&mut state.held);
-            let ended = held.iter().map(|h| Reply {
-                id: h.id,
-                result: Err(PluginError::HostGone),
-            });
-            state.replies.extend(ended);
-            drop(held);
+            state.end_held(&PluginError::HostGone);
             self.shared.answered.notify_all();
             state.native.take()
         };
         drop(native);
     }
 
-    /// Starts a call for a UI callback and returns its id. A call that cannot go out (closed,
-    /// over the limit, no native side, [`MAX_PENDING_CALLS`] pending) is answered through the
-    /// inbox, never here. Before any
-    /// native side was set, one is held instead (up to [`MAX_HELD_CALLS`]).
+    /// Starts a call for a UI callback and returns its id. A call that cannot go out is held for
+    /// the first native side or answered through the inbox.
     ///
-    /// Also returns the panic of a native side whose `send` panicked, for the caller to re-raise
-    /// once it has registered the call's callback, so the `HostGone` queued for it is
-    /// delivered.
+    /// Also returns the panic of a native side's `send`. The caller has to register its callback
+    /// before it re-raises the panic, so that the queued `HostGone` is delivered.
     pub(crate) fn call_ui(
         &self,
         channel: &Channel,
@@ -654,8 +610,7 @@ impl PluginBridge {
         (id, sent)
     }
 
-    /// Cancels a UI call: a pending one is ended and the native side told; a reply already
-    /// queued for it is dropped (wiped if sensitive).
+    /// Cancels a UI call: tells the native side if it is pending, and drops a queued reply.
     pub(crate) fn cancel_ui(&self, id: u64) {
         let tell = {
             let mut state = self.lock();
@@ -669,8 +624,6 @@ impl PluginBridge {
             } else {
                 None
             };
-            // Each dropped reply, or held call never sent, wipes itself; no user code runs in
-            // its `Drop`.
             state.replies.retain(|r| r.id != id);
             state.held.retain(|h| h.id != id);
             tell
@@ -680,9 +633,9 @@ impl PluginBridge {
         }
     }
 
-    /// Starts listening on `channel` for the UI thread; the first listener tells the native
-    /// side. Each listener calls this (the largest limit is the channel's). Returns the stamp of the first event the new listener
-    /// may hear.
+    /// Adds a listener on `channel` and tells the native side about the first one. Returns the
+    /// stamp of the first event it may hear. The largest limit of the listeners applies to the
+    /// channel.
     pub(crate) fn listen(&self, channel: &Channel) -> u64 {
         let (native, from) = {
             let mut state = self.lock();
@@ -713,7 +666,7 @@ impl PluginBridge {
         from
     }
 
-    /// The UI thread's last listener on `channel` left: tells the native side.
+    /// Tells the native side that the last listener on `channel` left.
     pub(crate) fn unlisten(&self, channel: &'static str) {
         let native = {
             let mut state = self.lock();
@@ -727,20 +680,12 @@ impl PluginBridge {
         }
     }
 
-    /// Takes everything queued for the UI thread. Calls still held for a native side that was
-    /// never set are answered `Missing` here, after the replies already queued: a delivery is
-    /// the host saying it has none.
+    /// Takes everything queued for the UI thread. When no native side was ever set, the held calls
+    /// are answered with `Missing`.
     pub(crate) fn take_inbox(&self) -> Inbox {
         let mut state = self.lock();
         if !state.had_native {
-            // Never sent: wiped as they drop.
-            let held = std::mem::take(&mut state.held);
-            let missing = held.iter().map(|h| Reply {
-                id: h.id,
-                result: Err(PluginError::Missing),
-            });
-            state.replies.extend(missing);
-            drop(held);
+            state.end_held(&PluginError::Missing);
         }
         Inbox {
             replies: std::mem::take(&mut state.replies),
@@ -749,8 +694,7 @@ impl PluginBridge {
         }
     }
 
-    /// Whether anything waits for the UI thread, held calls included (a delivery answers
-    /// them `Missing`).
+    /// Whether anything waits for the UI thread, held calls included.
     pub(crate) fn has_work(&self) -> bool {
         let state = self.lock();
         !state.replies.is_empty()
@@ -766,9 +710,8 @@ impl State {
         self.last_id
     }
 
-    /// Ends every pending call with `HostGone`: a UI call's reply is queued (in id order), a
-    /// parked caller's slot is filled (it takes it and removes the entry). The caller wakes
-    /// the parked threads.
+    /// Ends every pending call with `HostGone`. UI replies are queued in the order of their ids.
+    /// The caller has to wake the parked threads.
     fn end_pending(&mut self) {
         let State {
             pending, replies, ..
@@ -781,7 +724,7 @@ impl State {
             }
             Waiter::Blocking(slot) => {
                 slot.get_or_insert(Err(PluginError::HostGone));
-                // The side that got the call is gone or replaced: no `Cancel` goes to it.
+                // The native side that got the call is gone, so it needs no `Cancel`.
                 p.cancel_owed = false;
                 true
             }
@@ -793,7 +736,16 @@ impl State {
         }));
     }
 
-    /// Why a call on `channel` with `payload` cannot go out, if it cannot.
+    /// Answers every held call with `error`. Their payloads are wiped as they drop.
+    fn end_held(&mut self, error: &PluginError) {
+        let ended = std::mem::take(&mut self.held).into_iter().map(|h| Reply {
+            id: h.id,
+            result: Err(error.clone()),
+        });
+        self.replies.extend(ended);
+    }
+
+    /// Why a call on `channel` cannot go out, if it cannot.
     fn refusal(&self, channel: &Channel, payload: &[u8]) -> Option<PluginError> {
         if self.closed {
             Some(PluginError::HostGone)
@@ -828,21 +780,20 @@ fn wipe_result(result: &mut Result<Vec<u8>, PluginError>) {
     }
 }
 
-/// Zeroes a buffer that held a payload before it is freed.
 pub(crate) fn wipe(buf: &mut Vec<u8>) {
     #[cfg(test)]
     WIPED.with(|w| w.set(w.get() + buf.len()));
-    // `Vec::zeroize` zeroes the whole allocation, spare capacity too, and clears it.
+    // `Vec::zeroize` covers the spare capacity too.
     buf.zeroize();
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Bytes [`wipe`] has zeroed on this thread, for tests that each copy is wiped.
+    /// The bytes wiped on this thread.
     static WIPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The bytes [`wipe`] zeroes on this thread while `f` runs.
+/// The bytes that `f` wipes on this thread.
 #[cfg(test)]
 pub(crate) fn wiped_by(f: impl FnOnce()) -> usize {
     WIPED.with(|w| w.set(0));

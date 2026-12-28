@@ -7,16 +7,16 @@ code that an app does not need.
 
 ## What it holds
 
-- `TestApp`: owns one `App`, a fake clock and a font. It draws frames, settles with a bound and
-  finds what an app shows by reading its accessibility tree.
+- `TestApp`: an app with a fake clock and a font. It draws frames, waits until the app is at rest,
+  and finds what the app shows by reading its accessibility tree.
 - Taps, drags, long presses, wheel steps and trackpad scrolls in dp.
-- `assert_steady` and `assert_at_rest`, which check that a frame at rest allocates nothing and
-  asks for no further frame.
-- An opt-in counting allocator (`heap`) and an opt-in allocator that counts blocks freed holding
-  a marker text (`free_spy`).
-- Fake image ports.
-
-The crate uses `framebind-core`, `framebind-text`, `accesskit` and `accesskit_consumer` only.
+- `assert_steady` and `assert_at_rest`, which check that an unchanged screen does no work and asks
+  for no further frame.
+- `heap`, an opt-in allocator that counts heap operations, and `free_spy`, one that finds secrets
+  freed without a wipe.
+- `plugin`, checks for a plugin crate and a driver for its platform half.
+- `images`, a fake image decoder and fake assets.
+- `wire_vectors`, a reader for a plugin's file of example messages.
 
 ## Fixture font
 

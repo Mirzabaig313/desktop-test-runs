@@ -1,10 +1,9 @@
-//! `Debug` of the app and of a frame, without what is on the screen.
+//! `Debug` of the app and of a frame, without anything that is on the screen.
 
 use std::fmt;
 
 use super::{App, FrameOutput};
 
-/// All but the scene, whose glyphs tell what is on the screen.
 impl fmt::Debug for FrameOutput {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FrameOutput")
@@ -15,7 +14,6 @@ impl fmt::Debug for FrameOutput {
     }
 }
 
-/// The viewport alone: the rest holds the app's texts and its state.
 impl fmt::Debug for App {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("App")

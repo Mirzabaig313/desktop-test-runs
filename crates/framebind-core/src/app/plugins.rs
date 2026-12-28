@@ -1,5 +1,4 @@
-//! The app's side of the plugin channel: its bridge, and the delivery of what waits for the UI
-//! thread.
+//! The app's side of the plugin channel: its bridge and the delivery on the UI thread.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -8,34 +7,28 @@ use super::App;
 use crate::plugin::PluginBridge;
 
 impl App {
-    /// The app's plugin bridge, for the host to set the native side on and to pass replies
-    /// and events to, from any thread. Dropping the app closes it.
+    /// The app's plugin bridge. The host sets the native side on it and passes replies and events
+    /// to it, from any thread. Dropping the app closes it.
     pub fn plugin_bridge(&self) -> PluginBridge {
         self.plugins.bridge.clone()
     }
 
-    /// Runs waiting reply callbacks and event listeners, then the values waiting for a
-    /// [`ui_channel`](crate::ui_channel) receiver. Returns whether any of them ran.
+    /// Runs the waiting reply callbacks, event listeners and [`ui_channel`](crate::ui_channel)
+    /// values. Returns whether any of them ran. [`App::frame`] calls it first, and a host calls it
+    /// when the bridge says that work is waiting.
     ///
-    /// Callbacks run in arrival order, replies before events, then the values in the order
-    /// they were queued (one sender's in send order), then effects run once as after
-    /// [`App::update`], so what a value's `on_value` changed (a focus request included) is
-    /// applied in this call. A value sent meanwhile, by an `on_value` too, waits for the next
-    /// call. A value whose receiver's scope ended drops here, unrun.
+    /// Replies run before events, each in arrival order, then the values in the order they were
+    /// queued, then the effects. A value sent meanwhile waits for the next call. A value whose
+    /// receiver's scope ended is dropped.
     ///
-    /// While the host has never set a native side ([`PluginBridge::set_native`]), the calls
-    /// held for one are answered `Missing` here, so an app with no native side at all sees
-    /// `Missing` on its first delivery (or frame). A host calls this when the bridge tells it
-    /// work is waiting ([`App::plugin_work_pending`]); [`App::frame`] calls it first too.
-    /// Events dropped from a full inbox raise one `PluginEventsDropped`
+    /// If the host has set no native side ([`PluginBridge::set_native`]) by now, the calls held for
+    /// one are answered `Missing`. Events dropped from a full inbox raise one `PluginEventsDropped`
     /// [warning](App::take_warnings).
     ///
     /// # Panics
     ///
-    /// Re-raises the first panic in the order things ran, after every callback, listener and
-    /// value ran and effects were flushed: a reply callback's or listener's, else a value's
-    /// `on_value` (or a `spawn`'s `work`), else an effect's in the flush. The others' payloads
-    /// are dropped.
+    /// Raises the first panic again once everything has run: a callback's or listener's, else a
+    /// value's (or a `spawn`'s `work`), else an effect's.
     pub fn deliver_plugin(&mut self) -> bool {
         let plugins = Rc::clone(&self.plugins);
         let ui_inbox = Rc::clone(&self.ui_inbox);
@@ -52,41 +45,28 @@ impl App {
         self.finish_then_wipe(ran)
     }
 
-    /// Whether [`App::deliver_plugin`] has work: a plugin reply or event, or a value for a
-    /// [`ui_channel`](crate::ui_channel) receiver.
+    /// Whether [`App::deliver_plugin`] has work.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn plugin_work_pending(&self) -> bool {
         self.plugins.bridge.has_work() || self.ui_inbox.has_values() || self.images.has_deliveries()
     }
 
-    /// UI thread: sets the host's wake hook, replacing any earlier one. A host sets it so that a
-    /// value sent to a [`ui_channel`](crate::ui_channel) receiver from any thread while the
-    /// app is at rest gets a delivery; with no hook, values wait for the next
-    /// [`App::deliver_plugin`] or [`App::frame`] (tests, `TestNative`, a host that sets none).
+    /// Sets the hook that asks the host for an [`App::deliver_plugin`], replacing any earlier one.
+    /// With no hook, values sent to a [`ui_channel`](crate::ui_channel) wait for the next
+    /// [`App::deliver_plugin`] or [`App::frame`].
     ///
-    /// The hook is called on the sending thread, never under a framework lock, at most once
-    /// per delivery cycle: by the first send since the last delivery that queued a value or was
-    /// refused as full (a delivery makes room), by the first picture decode job that ends since
-    /// the last delivery (on its `framebind-image` thread), and by this call at once when
-    /// values or decoded pictures already wait (one sent while the root view was built). It
-    /// carries nothing: no value, no count.
-    /// It must return promptly, must not call into the `App`, and must arrange one
-    /// [`App::deliver_plugin`] on the UI thread soon. It may use a channel's senders (it holds
-    /// no lock of the channel's).
+    /// The hook is called at most once per delivery: by the first send or finished picture decode
+    /// since the last one, on that thread, or by this call when something already waits. It is
+    /// called with no lock held and carries no value or count. It must return promptly, must not
+    /// call into the `App`, and must arrange one [`App::deliver_plugin`] on the UI thread soon.
     ///
-    /// A hook must not panic. If it does, the panic goes on to whatever called it: the send
-    /// that called it, on the sender's thread, or this `set_wake`, on the UI thread. A value
-    /// that send queued stays queued, and no wake is asked for it: it waits for the next send
-    /// (which calls the hook again), [`App::deliver_plugin`] or [`App::frame`]. A value that
-    /// send was refused (`Full`) is dropped on the sender's thread with the unwind.
+    /// A hook must not panic. If it does, the panic goes on to whatever called it. A value already
+    /// queued stays queued, but only the next send asks for a wake again.
     ///
-    /// The app's drop and the next `set_wake` release the framework's reference to the hook,
-    /// on the UI thread. A send takes its own reference under the channel's lock and calls the
-    /// hook after letting go of it, so a send that took the hook just before the drop or the
-    /// replacement may still call it once afterwards, on its own thread, and then releases
-    /// that reference there, possibly the last. So a hook must stay callable, and be safe to
-    /// drop, on any thread until its last reference is gone.
+    /// A send that took the hook just before it was replaced or the app dropped may still call it
+    /// once afterwards. The hook must therefore stay callable, and be safe to drop, on any thread
+    /// until its last reference is gone.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {

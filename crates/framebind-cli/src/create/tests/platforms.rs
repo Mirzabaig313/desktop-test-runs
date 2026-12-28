@@ -1,6 +1,3 @@
-//! `create --platforms`: which files each subset writes, the refusals, and the same files on
-//! every host system.
-
 use super::{app_root, failure, machine, make_app, options};
 use crate::arguments::CreateOptions;
 use crate::exit::Outcome;
@@ -16,7 +13,6 @@ fn with_platforms(list: &str) -> CreateOptions {
     }
 }
 
-/// Whether the app `os` holds at `relative` (`/` between the names) a file.
 fn has(fake: &FakeSystem, os: Os, relative: &str) -> bool {
     fake.is_file(
         &relative
@@ -154,7 +150,6 @@ fn apple_files_are_written_on_every_host() {
     }
 }
 
-/// Every file of the app on `os` as its path below the app (names joined by `/`) and bytes.
 pub(super) fn written_files(fake: &FakeSystem, os: Os) -> Vec<(String, Vec<u8>)> {
     let root = app_root(os);
     let mut files: Vec<(String, Vec<u8>)> = fake
@@ -194,7 +189,6 @@ fn every_host_writes_the_same_paths_and_bytes() {
     }
 }
 
-/// What `create` prints after "run:" on `os` for an app with `list`.
 fn printed_steps(os: Os, list: &str) -> String {
     let printed = make_app(&with_platforms(list), false, &machine(os, 0)).expect("created");
     let (_, steps) = printed
@@ -275,8 +269,7 @@ fn an_apple_only_manifest_reads_back() {
     assert_eq!(refused.outcome(), Outcome::Setup);
 }
 
-/// Only a crate the app holds has a line, since cargo warns about any other: the JNI crates and the
-/// Android host for an Android app alone.
+/// cargo warns about a profile for a crate the app does not have.
 #[test]
 fn the_sized_crates_follow_the_platforms() {
     let every_app = [

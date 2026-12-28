@@ -1,26 +1,13 @@
-//! The host's page lock: `mlock` and `munlock` behind the port `framebind-text` defines
-//! ([`framebind_text::PageLock`]), so the pages that hold a secret buffer's bytes stay in RAM
-//! and a phone that swaps memory to flash never writes a password there.
+//! Keeps the pages of secret buffers in RAM with `mlock`, so that the system never swaps them out.
+//! Implements [`framebind_text::PageLock`].
 //!
-//! `mlock` does not nest: one `munlock` frees a page that two locks asked for. The host
-//! therefore counts the locks on each page (`PageBook`) and calls `munlock` only for a page
-//! whose count reaches zero. The count is bounded by `MAX_LOCKED_PAGES` and by the process's
-//! `RLIMIT_MEMLOCK` (AOSP sets 64 KiB, which is 16 pages of 4 KiB but 4 pages of 16 KiB, so
-//! the page size is read at run time and the bound is counted in bytes). A request that would
-//! pass the bound, or that the kernel refuses, is refused whole: the buffer works unlocked and
-//! `framebind_text::locked_memory` reads `Partial`. Nothing panics, and nothing is logged per
-//! call; `install` writes one line with the limit.
+//! `mlock` does not nest: one `munlock` unlocks a page for every buffer on it. So the locks on each
+//! page are counted, and a page is unlocked only at zero. One lock covers the count and the system
+//! calls, so they cannot get out of step.
 //!
-//! Pointers can carry a tag in their top byte: on arm64 Android tags heap pointers, and with
-//! MTE scudo puts a random tag in bits 56 to 59 of each allocation, so two buffers on one page
-//! can hold different tags. The page numbers are counted on the address without its top byte
-//! (`strip_tag`); otherwise one physical page would be several keys, and the drop of one
-//! buffer would `munlock` a page another live secret still sits on. The kernel calls get the
-//! page-aligned untagged address, which is what the kernel makes of any tagged one.
-//!
-//! This module holds one lock, the book's, and takes no other while holding it. Every
-//! syscall runs under it, the `munlock` that follows a count reaching zero included, so the
-//! book and the kernel's state change together.
+//! At most `MAX_LOCKED_PAGES` pages are locked, and no more than `RLIMIT_MEMLOCK` allows (64 KiB on
+//! Android). A request past that is refused whole: the buffer works unlocked, and
+//! `framebind_text::locked_memory` reads `Partial`.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -37,12 +24,10 @@ mod windows;
 #[cfg(target_os = "windows")]
 pub use windows::{Installed, WindowsKernel, install};
 
-/// The most pages the host keeps locked at once, however high `RLIMIT_MEMLOCK` is set. A
-/// request past it is refused whole and the buffer works unlocked.
+/// The most pages locked at once, however high the system's limit is.
 pub(crate) const MAX_LOCKED_PAGES: usize = 64;
 
-/// The bytes the Windows page lock may hold: `MAX_LOCKED_PAGES` pages of `page_size` once the
-/// working set was raised by as much, else 0, which refuses every lock.
+/// The bytes that may be locked on Windows, where the working set has to be raised first.
 #[cfg_attr(
     not(any(test, target_os = "windows")),
     expect(dead_code, reason = "the Windows page lock's limit, and its test")
@@ -54,8 +39,7 @@ pub(crate) fn lockable_bytes(raised: bool, page_size: usize) -> u64 {
     (MAX_LOCKED_PAGES as u64).saturating_mul(page_size as u64)
 }
 
-/// What a limit of `limit_bytes` (`RLIMIT_MEMLOCK`'s soft value, or `u64::MAX` for none) comes
-/// to in the log line: fixed words and a number, never an address.
+/// The log line for a limit in bytes, `u64::MAX` for none.
 pub fn limit_line(limit_bytes: u64) -> String {
     if limit_bytes == u64::MAX {
         return String::from("memlock_kib=unlimited");
@@ -63,13 +47,10 @@ pub fn limit_line(limit_bytes: u64) -> String {
     format!("memlock_kib={}", limit_bytes / 1024)
 }
 
-/// The top byte of a 64-bit address, bits 56 to 63: where arm64 keeps a pointer's tag (top-byte
-/// ignore, which Android's heap pointers use, and MTE's tag in bits 56 to 59). User addresses on
-/// x86_64 have these bits clear, so the strip changes nothing there, and the same arithmetic
-/// runs on every target the tests build for.
+/// The size of the tag that arm64 can keep in a pointer's top byte.
 const TAG_BYTE_BITS: u32 = 8;
 
-/// `address` without its tag byte; a 32-bit address has none and is returned as it is.
+/// Two buffers on one page can have different tags (MTE), and must count as the same page.
 fn strip_tag(address: usize) -> usize {
     if usize::BITS == 64 {
         address & (usize::MAX >> TAG_BYTE_BITS)
@@ -78,18 +59,16 @@ fn strip_tag(address: usize) -> usize {
     }
 }
 
-/// The count of locks on each page that is locked, and the bound on how many pages that is.
+/// Counts the locks on each locked page.
 struct PageBook {
     page_size: usize,
     max_pages: usize,
-    /// Page number to the count of ranges that cover it; a page is in the map while it is
-    /// locked.
+    /// Only pages that are locked.
     counts: BTreeMap<usize, usize>,
 }
 
 impl PageBook {
-    /// A book for pages of `page_size` bytes and a limit of `limit_bytes`: it holds at most
-    /// the smaller of `MAX_LOCKED_PAGES` pages and as many whole pages as the limit covers.
+    /// Holds at most [`MAX_LOCKED_PAGES`], or as many whole pages as `limit_bytes` covers.
     fn new(page_size: usize, limit_bytes: u64) -> PageBook {
         let page_size = page_size.max(1);
         let most_bytes = (MAX_LOCKED_PAGES as u64)
@@ -108,10 +87,9 @@ impl PageBook {
         self.counts.len()
     }
 
-    /// The page numbers `start..start + len` touches, counted on the untagged address; `None`
-    /// for an empty range or one that wraps around the address space.
+    /// The pages that the range touches. `None` if it is empty or wraps around the address space.
     fn pages_of(&self, start: usize, len: usize) -> Option<Range<usize>> {
-        // A wrap is judged on the address as given, before the tag is dropped.
+        // Checked with the tag, before it is dropped.
         start.checked_add(len)?;
         let start = strip_tag(start);
         let end = start.checked_add(len)?;
@@ -121,14 +99,14 @@ impl PageBook {
         Some(start / self.page_size..(end - 1) / self.page_size + 1)
     }
 
-    /// The bytes from the start of the first page to the end of the last page of the range.
+    /// The start and length of the range, extended to whole pages.
     fn span_of(&self, start: usize, len: usize) -> Option<(usize, usize)> {
         let pages = self.pages_of(start, len)?;
         Some((pages.start * self.page_size, pages.len() * self.page_size))
     }
 
-    /// Counts one lock on each page of the range. False, with nothing changed, when the range
-    /// is empty or wraps, or when the pages it newly locks would take the book past its bound.
+    /// Counts a lock on each page of the range. Returns false and changes nothing if the range is
+    /// invalid or would exceed the limit.
     fn add(&mut self, start: usize, len: usize) -> bool {
         let Some(pages) = self.pages_of(start, len) else {
             return false;
@@ -146,9 +124,8 @@ impl PageBook {
         true
     }
 
-    /// Takes one lock off each page of the range and returns the byte ranges of the runs of
-    /// pages whose count reached zero, which the caller unlocks. Pages the book does not hold
-    /// are left alone.
+    /// Removes a lock from each page of the range. Returns the byte ranges of the pages that nobody
+    /// uses any more, for the caller to unlock.
     fn remove(&mut self, start: usize, len: usize) -> Vec<Range<usize>> {
         let Some(pages) = self.pages_of(start, len) else {
             return Vec::new();
@@ -173,23 +150,21 @@ impl PageBook {
     }
 }
 
-/// The two kernel calls the lock makes, so tests stand in for the kernel.
+/// The system calls of the lock. Tests fake them.
 pub trait Kernel: Send + Sync {
-    /// Locks every page of `start..start + len` (page aligned); false when the kernel refuses.
+    /// Locks a page-aligned range. False if the kernel refuses.
     fn mlock(&self, start: usize, len: usize) -> bool;
-    /// Unlocks every page of `start..start + len` (page aligned).
+    /// Unlocks a page-aligned range.
     fn munlock(&self, start: usize, len: usize);
 }
 
-/// [`PageLock`] over a [`Kernel`]: the book and the kernel's state change together under one
-/// lock, so two threads cannot interleave a count and its syscall.
+/// A [`PageLock`] over a [`Kernel`].
 pub struct PageLocks<K> {
     book: Mutex<PageBook>,
     kernel: K,
 }
 
-/// The book's lock. A poisoned one is taken as it is: nothing runs under it but the book's own
-/// arithmetic and the kernel calls, which do not unwind, so a poisoned book is a consistent one.
+/// A poisoned lock is safe to use: nothing that runs under it unwinds.
 fn lock(book: &Mutex<PageBook>) -> MutexGuard<'_, PageBook> {
     book.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -221,15 +196,15 @@ impl<K: Kernel> PageLock for PageLocks<K> {
         if self.kernel.mlock(first, bytes) {
             return true;
         }
-        // The kernel may have locked some pages of the range before it refused. Give back the
-        // pages this call added; a page another range already holds stays locked.
+        // The kernel may have locked some of the pages before it refused. Pages that another range
+        // uses stay locked.
         self.unlock_runs(book.remove(start, len));
         false
     }
 
     fn unlock(&self, start: usize, len: usize) {
-        // The guard lives to the end of the call: a page that reaches zero here could be locked
-        // again by another thread before this `munlock`, which would then unlock a live secret.
+        // Held until after `munlock`. Otherwise another thread could lock a page again in between,
+        // and this call would unlock its secret.
         let mut book = lock(&self.book);
         let runs = book.remove(start, len);
         self.unlock_runs(runs);

@@ -1,5 +1,3 @@
-//! One token, kept once and taken once, and which texts are none.
-
 use super::{MAX_ACTIVATION_TOKEN_BYTES, Slot, keep_activation_token, take_activation_token};
 
 #[test]

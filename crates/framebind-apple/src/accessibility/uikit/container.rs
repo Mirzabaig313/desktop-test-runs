@@ -1,12 +1,8 @@
 // Portions derived from accesskit_ios 0.3.0. Copyright 2026 The AccessKit Authors. Used under the MIT licence; see THIRD-PARTY.md.
 // Derived from the Flutter engine. Copyright 2013 The Flutter Authors. All rights reserved. BSD-style licence; see THIRD-PARTY.md.
 
-//! The element map's side that sends messages: the host view, an element made when first asked
-//! and kept by node id, an array of elements, and the view's answers to its two container
-//! questions.
-//!
-//! A new element is made with no borrow of the map held (its init is an Objective-C message),
-//! then kept; an element it replaces is released after the borrow ends.
+//! Makes the elements and answers the view's questions with them. A new element is made with no
+//! borrow of the map held, since its init is an Objective-C message.
 
 use std::ffi::c_void;
 use std::ptr::{NonNull, null_mut};
@@ -23,38 +19,33 @@ use super::element::Element;
 use crate::accessibility::mapping::element_children;
 use crate::accessibility::{Lookup, Shared, Target};
 
-/// The shared state with the UIKit port's elements.
 pub(crate) type UikitShared = Shared<Retained<Element>>;
 
-/// Whether the object at `address` is a `UIView` (`isKindOfClass:`).
+/// Whether the object at `address` is a `UIView`.
 ///
 /// # Safety
 /// `address` points to a live Objective-C object for the call.
 pub(crate) unsafe fn is_view(address: NonNull<c_void>) -> bool {
-    // SAFETY: the caller's duty: a live object, read for this call only.
+    // SAFETY: the caller's duty. The object is read for this call only.
     let object = unsafe { address.cast::<AnyObject>().as_ref() };
     object.downcast_ref::<UIView>().is_some()
 }
 
-/// The host view, retained for the caller's use; `None` before attach and after the glue's drop.
+/// The host view. `None` before attach and after the glue's drop.
 pub(crate) fn view_of(shared: &UikitShared) -> Option<Retained<UIView>> {
     let address = shared.view()?;
-    // SAFETY: the address is the one `AppleAccessibility::attach` kept, and
-    // `AppleHost::accessibility_attach` gives it only after `is_view` said yes. The shell keeps the
-    // view alive until `framebind_host_destroy` returns, and the glue forgets the address in
-    // its drop, which that destroy runs, so a kept address points at a live view. Retaining it
-    // sends no message to this crate's classes.
+    // SAFETY: `AppleHost::accessibility_attach` keeps the address only of a `UIView`. The shell
+    // keeps that view alive until `framebind_host_destroy` returns, and destroy drops the glue,
+    // which forgets the address.
     unsafe { Retained::retain(address.as_ptr().cast::<UIView>()) }
 }
 
-/// The view as UIKit's `id`.
 pub(crate) fn view_object(view: Retained<UIView>) -> Retained<AnyObject> {
     let responder = Retained::into_super(view);
     Retained::into_super(Retained::into_super(responder))
 }
 
-/// The element of `node` ([`Shared::element_or_make`]); `None` before attach and when the
-/// initializer answers nil, too.
+/// `None` also before attach and when the initializer answers nil.
 pub(crate) fn element_for(
     mtm: MainThreadMarker,
     shared: &Rc<UikitShared>,
@@ -66,7 +57,7 @@ pub(crate) fn element_for(
     })
 }
 
-/// The elements of `nodes`, in order; a node with no element is left out.
+/// The elements of `nodes` in order, without those that have none.
 pub(crate) fn array_of(
     mtm: MainThreadMarker,
     shared: &Rc<UikitShared>,
@@ -80,9 +71,7 @@ pub(crate) fn array_of(
     NSArray::from_retained_slice(&elements)
 }
 
-/// The view's `accessibilityElements`: the root's elements, as an autoreleased array (+0: the
-/// caller does not own it, and it stays valid until the current autorelease pool drains). Null
-/// with no tree.
+/// The root's elements as an autoreleased array (+0), or null with no tree.
 pub(crate) fn view_elements(mtm: MainThreadMarker, shared: &Rc<UikitShared>) -> *mut c_void {
     let ids: Option<Vec<NodeId>> = shared.read_tree(|tree| {
         element_children(&tree.state().root())
@@ -95,8 +84,8 @@ pub(crate) fn view_elements(mtm: MainThreadMarker, shared: &Rc<UikitShared>) -> 
     }
 }
 
-/// The view's hit test answer for `target`: the view itself (not retained: the shell owns
-/// it), or the target's element, autoreleased (+0). Null when there is no such element.
+/// The view, not retained, or the target's element, autoreleased (+0). Null when there is no such
+/// element.
 pub(crate) fn hit(mtm: MainThreadMarker, shared: &Rc<UikitShared>, target: Target) -> *mut c_void {
     match target {
         Target::View => shared.view().map_or(null_mut(), |view| view.as_ptr()),

@@ -1,5 +1,3 @@
-//! Picture steps in the inbox, and the failed slots the render thread hands back.
-
 use super::*;
 use framebind_render::backend::{PictureUpload, SlotSet, TextureSlot};
 use std::sync::mpsc;
@@ -24,7 +22,7 @@ fn with_uploads(n: u8, uploads: Vec<TextureUpload>) -> FramePacket {
     FramePacket::new(Scene::default(), uploads, Rgba(n, 0, 0, 255))
 }
 
-/// The picture steps of `uploads`, as `(slot, created)`.
+/// As `(slot, created)`.
 fn picture_steps(uploads: &[TextureUpload]) -> Vec<(u32, bool)> {
     uploads
         .iter()
@@ -38,7 +36,7 @@ fn picture_steps(uploads: &[TextureUpload]) -> Vec<(u32, bool)> {
         .collect()
 }
 
-/// A render thread busy with its first draw, so the next packets wait in the inbox.
+/// Busy with its first draw, so later packets wait in the inbox.
 fn busy() -> (RenderThread, crate::testing::Probe) {
     let (fake, probe) = FakeBackend::new();
     let (_, log) = recording_log();
@@ -48,9 +46,7 @@ fn busy() -> (RenderThread, crate::testing::Probe) {
     (rt, probe)
 }
 
-/// A create the host has taken, whose picture the cache then released, is cancelled with its
-/// release when a newer packet replaces the one it waits in: its pixels leave the inbox then,
-/// not when the render thread takes the packet.
+/// Otherwise the pixels would wait in the inbox for a picture that is gone.
 #[test]
 fn a_released_picture_leaves_no_create_waiting() {
     let (rt, probe) = busy();
@@ -74,8 +70,7 @@ fn a_released_picture_leaves_no_create_waiting() {
     rt.stop();
 }
 
-/// A release whose create the render thread took already stays: the renderer must free the
-/// slot. A slot created again after its release keeps the new create.
+/// A release whose create was already taken has to stay, or the renderer would never free the slot.
 #[test]
 fn only_a_waiting_create_cancels_its_release() {
     let (rt, probe) = busy();
@@ -90,8 +85,6 @@ fn only_a_waiting_create_cancels_its_release() {
     rt.stop();
 }
 
-/// Overlapping pairs cancel each with its own: the place of a create that waits moves down as
-/// an earlier cancelled one leaves the list.
 #[test]
 fn overlapping_pairs_each_cancel_their_own() {
     let (rt, probe) = busy();
@@ -113,8 +106,7 @@ fn overlapping_pairs_each_cancel_their_own() {
     rt.stop();
 }
 
-/// A packet that replaces none merges nothing, and its steps stay as they came, a create and
-/// a release of one slot included: the picture plan cancels those itself.
+/// Nothing is merged here. The renderer cancels a create and release in one packet itself.
 #[test]
 fn a_lone_packet_keeps_its_steps() {
     let (rt, probe) = busy();
@@ -124,8 +116,6 @@ fn a_lone_packet_keeps_its_steps() {
     rt.stop();
 }
 
-/// The slots a draw failed reach the UI thread, gathered across draws until it takes them,
-/// and each once.
 #[test]
 fn failed_slots_gather_until_taken() {
     let (mut fake, probe) = FakeBackend::new();
@@ -137,7 +127,7 @@ fn failed_slots_gather_until_taken() {
     probe.drawn.recv_timeout(WAIT).expect("draw 1");
     rt.submit(with_uploads(2, vec![create(9)]));
     probe.drawn.recv_timeout(WAIT).expect("draw 2");
-    // The draw sends `Drawn` before it returns its statistics: wait for the thread's next turn.
+    // `Drawn` is sent before the statistics are noted, so wait for the next draw.
     rt.submit(packet(3));
     probe.drawn.recv_timeout(WAIT).expect("draw 3");
     let failed: Vec<u32> = rt
@@ -150,8 +140,6 @@ fn failed_slots_gather_until_taken() {
     rt.stop();
 }
 
-/// A draw that failed a slot wakes the host, so the app hears of it even when no frame comes;
-/// a draw that failed none does not.
 #[test]
 fn a_failed_slot_wakes_the_host() {
     let (mut fake, probe) = FakeBackend::new();

@@ -1,11 +1,7 @@
-//! The wake of a half's reply: once per delivery cycle, never lost, none for a blocking call;
-//! and the host at rest with a half: no heap, no deadline.
-
 use crate::testing::heap;
 
 use super::*;
 
-/// A host with `half`, drawing to a fake backend.
 fn attached(half: FakeHalf) -> Host {
     let mut host = host(with_half(half), ShellPlugins::None);
     assert!(host.core.config(2.0, 1.0, 0, false, |_, _| {}));
@@ -14,8 +10,8 @@ fn attached(half: FakeHalf) -> Host {
     host
 }
 
-/// Two `KEEP` calls: the second's reply is sent by the first's callback, during the delivery
-/// that runs it, after the app took the bridge's inbox.
+/// The first call's callback sends the second one's reply, during a delivery that has already
+/// emptied the bridge's inbox.
 fn second_sent_by_first(host: &mut Host, fake: &Fake) -> Replies {
     let state = Arc::clone(&fake.state);
     host.core.app_mut().update(move || {

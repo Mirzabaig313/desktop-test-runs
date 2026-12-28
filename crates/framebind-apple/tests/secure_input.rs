@@ -1,9 +1,7 @@
-//! Secure Event Input on the native Mac is on while a secret field has the focus and off on every
-//! way the focus leaves (D-SEC-22). The calls are counted per process, so one owner
-//! (`macOS/SecureInput.swift`) makes each only on a change, and every path that can end the focus
-//! runs the one decision (`HostApp.syncSecureInput`), or the plain off at terminate. The request
-//! drain reads the pasteboard only within the user's own action. The Swift files are read as text,
-//! so this builds and runs on any host and fails when a path loses its call or its guard.
+//! Secure Event Input in the Mac's Swift shell, read as text: on while a secret field has the
+//! focus, off on every way out. The system counts the calls per process, so one owner
+//! (`macOS/SecureInput.swift`) makes them, and only on a change. Also that the shell reads the
+//! pasteboard only within the user's own action.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,7 +17,6 @@ fn mac(file: &str) -> String {
     read(&format!("{SHELL}/macOS/{file}"))
 }
 
-/// Every file of the Mac shell, with its code.
 fn mac_files() -> Vec<(PathBuf, String)> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("{SHELL}/macOS"));
     fs::read_dir(folder)
@@ -33,7 +30,6 @@ fn mac_files() -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-/// `source` with every `//` comment cut, so a comment that names a call does not count.
 fn code_only(source: &str) -> String {
     source
         .lines()
@@ -42,8 +38,7 @@ fn code_only(source: &str) -> String {
         .join("\n")
 }
 
-/// The body of the first function or closure whose code line holds `head`, from the `{` after
-/// it to its matching `}`; `None` when no line holds it or its braces do not close.
+/// `None` when no line holds `head` or its braces do not close.
 fn body_of<'a>(code: &'a str, head: &str) -> Option<&'a str> {
     let at = code.find(head)?;
     let open = at + code[at..].find('{')?;
@@ -63,18 +58,13 @@ fn body_of<'a>(code: &'a str, head: &str) -> Option<&'a str> {
     None
 }
 
-/// Whether the body of `head` in `code` holds `call`.
 fn runs(code: &str, head: &str, call: &str) -> bool {
     body_of(code, head).is_some_and(|body| body.contains(call))
 }
 
 const SYNC: &str = "syncSecureInput()";
 
-/// The ways in and out of a secret field's focus in `HostApp.swift`, each with the function or
-/// closure and the call it must run: every call, frame and wake delivery (the drain's focus moves
-/// and blur come there), background, a window that stops or starts being key, and the host view's
-/// first responder change, whose resign turns it off at once; a window shown or hidden, since the
-/// app hears of it inside the call and may move the focus.
+/// The ways in and out of a secret field's focus in `HostApp.swift`, with the call each must run.
 const APP_PATHS: [(&str, &str); 12] = [
     ("private func afterCall(", SYNC),
     ("session.onWake =", "afterCall("),
@@ -93,15 +83,12 @@ const APP_PATHS: [(&str, &str); 12] = [
     ("private func firstResponderChanged(", SYNC),
 ];
 
-/// Whether `first` comes before `then` in the body of `head`.
 fn in_order(code: &str, head: &str, first: &str, then: &str) -> bool {
     let body = body_of(code, head).unwrap_or("");
     matches!((body.find(first), body.find(then)), (Some(a), Some(b)) if a < b)
 }
 
-/// The paths of `app` (HostApp.swift's code) that do not run their call; the after-call step
-/// when it decides before the drain has moved the focus; and the terminate path when it does not
-/// turn Secure Event Input off before the host ends.
+/// The paths of `HostApp.swift` that miss their call, or run it in the wrong order.
 fn paths_without_the_off(app: &str) -> Vec<&'static str> {
     let mut missing: Vec<&'static str> = APP_PATHS
         .iter()
@@ -129,8 +116,7 @@ fn paths_without_the_off(app: &str) -> Vec<&'static str> {
     missing
 }
 
-/// What the decision in `app` fails to read: it is on only while all of these hold, joined with
-/// `&&` and never `||`.
+/// What the decision does not read. It is on only while all of these hold.
 fn facts_the_decision_misses(app: &str) -> Vec<&'static str> {
     let body = body_of(app, "private func syncSecureInput(").unwrap_or("");
     let mut missing: Vec<&'static str> = [
@@ -151,7 +137,6 @@ fn facts_the_decision_misses(app: &str) -> Vec<&'static str> {
     missing
 }
 
-/// `code` with the first `call` inside the body of `head` taken out, whatever its indentation.
 fn without(code: &str, head: &str, call: &str) -> String {
     let body = body_of(code, head).unwrap_or_else(|| panic!("the code has the path"));
     let offset = body
@@ -276,8 +261,7 @@ fn a_lost_call_is_found() {
 
 const READ: &str = "clipboard.paste(";
 
-/// What the drain (`RequestDrain.swift`'s code) lacks of the rule that a paste is read only
-/// within the user's own action.
+/// What the drain lacks of the rule that a paste is read only within the user's own action.
 fn paste_gaps(drain: &str) -> Vec<&'static str> {
     let arm = drain
         .split("case ")

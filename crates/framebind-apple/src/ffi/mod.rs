@@ -1,12 +1,10 @@
-//! The C functions the Swift shell calls, declared in `framebind_host.h`. Each export is a thin
-//! shell: it runs its body in [`guarded`], looks the handle up, and calls a method of
-//! [`AppleHost`] (or, for create, the steps in [`create`]). The checks are in those; nothing
-//! here trusts a value from the shell.
+//! The C functions the Swift shell calls, declared in `framebind_host.h`. Each looks the handle up
+//! and calls a method of [`AppleHost`], where the checks are. A panic never unwinds into Swift:
+//! [`guarded`] turns it into the export's fallback value and a log line.
 //!
-//! The shell calls every function on the main thread but `framebind_host_abi_version`, which it
-//! may call from any thread. A debug build asserts the thread inside the guard
-//! (`pthread_main_np`). The handle table is per thread, so a handle used on another thread finds
-//! no host in a release build too.
+//! All but `framebind_host_abi_version` are for the main thread, which debug builds assert. The
+//! handle table is per thread, so on another thread a handle finds no host in a release build
+//! either.
 
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -38,7 +36,7 @@ use crate::{ABI_VERSION, AppConfig};
 
 #[cfg(not(test))]
 unsafe extern "C" {
-    /// `int pthread_main_np(void)`: 1 on the main thread, 0 elsewhere.
+    /// 1 on the main thread, 0 elsewhere.
     fn pthread_main_np() -> std::ffi::c_int;
 }
 
@@ -46,9 +44,8 @@ unsafe extern "Rust" {
     /// The app's config, defined by `framebind_apple::app!` in the app's crate.
     ///
     /// # Safety
-    /// A definition has this exact signature: `app!`'s expansion, in the app's own crate, which
-    /// one rustc builds into the same archive as this one, so the types and the Rust ABI agree.
-    /// If nothing defines the symbol, the app's link fails.
+    /// The definition has this exact signature. `app!` writes it in the app's own crate, which one
+    /// rustc builds into the same archive, so the types and the Rust ABI agree.
     fn __framebind_apple_app() -> AppConfig;
 }
 
@@ -57,16 +54,15 @@ mod tests;
 
 #[cfg(test)]
 thread_local! {
-    /// Set by a test: the next guarded call panics inside the guard.
+    /// The next guarded call panics inside the guard.
     static PANIC_IN_GUARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Debug builds: the shell calls from the main thread. A failed assert panics inside the guard
-/// and gives the entry's fallback with its `panic=` line. Tests run on other threads, so the
-/// check is not in a test build; the Catalyst `--check` run covers it.
+/// A failed assert panics inside the guard. Tests run on other threads, so a test build has no
+/// check.
 #[cfg(not(test))]
 fn assert_main_thread() {
-    // SAFETY: `pthread_main_np` takes no argument and reads nothing of this process.
+    // SAFETY: it takes no argument and reads nothing of this process.
     let on_main = unsafe { pthread_main_np() } != 0;
     debug_assert!(on_main, "the host's functions are for the main thread only");
 }
@@ -74,15 +70,13 @@ fn assert_main_thread() {
 #[cfg(test)]
 fn assert_main_thread() {}
 
-/// Runs `body`, turning a panic into `fallback` and a logged `panic=<entry>` line (the entry's
-/// name, never the panic's message). The payload is dropped first, with [`drop_panic_payload`],
-/// so one whose `Drop` panics does not unwind into the shell. A debug build asserts the main
-/// thread first.
+/// Runs `body`. A panic gives `fallback` and logs `panic=<entry>`, never the panic's message. The
+/// payload goes through [`drop_panic_payload`], since its own drop may panic too.
 fn guarded<T>(entry: &'static str, fallback: T, body: impl FnOnce() -> T) -> T {
     run_guarded(entry, fallback, true, body)
 }
 
-/// [`guarded`] for the one export the shell may call from any thread.
+/// [`guarded`] without the check for the main thread.
 fn guarded_any_thread<T>(entry: &'static str, fallback: T, body: impl FnOnce() -> T) -> T {
     run_guarded(entry, fallback, false, body)
 }
@@ -110,57 +104,51 @@ fn run_guarded<T>(
     })
 }
 
-/// The handle the shell keeps for `host`, or 0 when the main thread already holds
-/// `handles::MAX_LIVE_HOSTS` hosts (logged as `render_error=TooManyHosts`; `host` is dropped).
+/// The handle for `host`, or 0 when this thread already holds `handles::MAX_LIVE_HOSTS` hosts.
 fn hand_out(host: AppleHost) -> i64 {
     let raw = Box::into_raw(Box::new(host));
-    // SAFETY: `raw` comes from `Box::into_raw` of an `AppleHost` just above. Once registered it
-    // is freed only by `framebind_host_destroy`, after `handles::release` returns it, so it
-    // stays live while the table hands it out; this function keeps no copy, so only the table's
+    // SAFETY: `raw` comes from `Box::into_raw` above. Once registered, only
+    // `framebind_host_destroy` frees it, after `handles::release` returned it, and only the table's
     // guards reach it.
     if let Some(handle) = unsafe { handles::register(raw.cast()) } {
         return handle;
     }
-    // SAFETY: `raw` came from `Box::into_raw` just above and the table refused it, so nothing
-    // else holds it.
+    // SAFETY: `raw` comes from `Box::into_raw` above, and the table refused it, so nothing else
+    // holds it.
     let host = unsafe { Box::from_raw(raw) };
     host.log_error("render_error=TooManyHosts");
     0
 }
 
-/// One export's hold on its host: the only reference to it while it lives.
+/// The only reference to a host while an export uses it.
 struct HostRef(handles::InUse);
 
 impl std::ops::Deref for HostRef {
     type Target = AppleHost;
 
     fn deref(&self) -> &AppleHost {
-        // SAFETY: `handles::register`'s duty: its one caller outside tests, `hand_out`, passes
-        // addresses from `Box::into_raw` of an `AppleHost`, frees one the table took only after
-        // `handles::release` returns it, and keeps no other use of it. `release` refuses a host
-        // while an `InUse` holds it, so `framebind_host_destroy` cannot free it under this
-        // guard; `lookup` refuses a second guard for the same host, so no `&mut` to it exists
-        // elsewhere.
+        // SAFETY: outside tests only `hand_out` registers addresses, each from `Box::into_raw` of
+        // an `AppleHost`. `release` refuses a host that an `InUse` holds, so it is not freed under
+        // this guard. `lookup` refuses a second guard, so there is no `&mut` to it elsewhere.
         unsafe { &*self.0.host().cast::<AppleHost>() }
     }
 }
 
 impl std::ops::DerefMut for HostRef {
     fn deref_mut(&mut self) -> &mut AppleHost {
-        // SAFETY: as in `deref`: the host is live while this guard is, and this guard is the
-        // only one, so this is the only reference to it.
+        // SAFETY: as in `deref`. This guard is the only one, so this is the only reference to the
+        // host.
         unsafe { &mut *self.0.host().cast::<AppleHost>() }
     }
 }
 
-/// The host `handle` names, when it names a live one on this thread: 0, a destroyed host's
-/// handle, a handle used on another thread and a host another entry holds now find `None`. Each
-/// export drops the guard before it returns.
+/// The live host `handle` names. `None` also on another thread and while another export holds the
+/// host.
 fn host_of(handle: i64) -> Option<HostRef> {
     handles::lookup(handle).map(HostRef)
 }
 
-/// A lab value as the shell passed it, unread.
+/// A lab value as the shell passed it.
 #[cfg(any(test, feature = "lab"))]
 #[derive(Clone, Copy)]
 struct LabValue {
@@ -168,17 +156,15 @@ struct LabValue {
     len: usize,
 }
 
-/// The line for a lab value that is refused. It holds nothing of the value.
+/// Holds nothing of the value.
 #[cfg(any(test, feature = "lab"))]
 const BAD_LAB_VALUE_LINE: &str = "lab_error=BadValue";
 
-/// `config` with the lab value applied, and the lab run it starts. An app that does not allow the
-/// lab override is left as it is and its value is not read. A null value, one of 92 bytes or more
-/// (refused by its length, unread) and one [`AppConfig::apply_lab_start`] refuses leave the
-/// config as it is and write one fixed line to `errors`: the app then starts as without a value.
+/// Applies the lab value to `config`. An app that does not allow the lab override does not read it.
+/// A refused value logs one fixed line, and the app starts as without one.
 ///
 /// # Safety
-/// `lab`'s pointer is null or points to `len` bytes readable for the call.
+/// `lab`'s pointer is null or points to `len` readable bytes.
 #[cfg(any(test, feature = "lab"))]
 unsafe fn start_lab(
     config: AppConfig,
@@ -191,8 +177,8 @@ unsafe fn start_lab(
     let value = if lab.utf8.is_null() || lab.len >= MAX_PROP_VALUE_BYTES {
         &[]
     } else {
-        // SAFETY: the pointer is not null and, by the caller's duty, `len` bytes are readable for
-        // the call; `len` is under the limit, so the size fits an `isize`. The slice ends here.
+        // SAFETY: the pointer is not null, and the caller gives `len` readable bytes for the call.
+        // `len` is under the limit, so the size fits an `isize`.
         unsafe { std::slice::from_raw_parts(lab.utf8, lab.len) }
     };
     let (config, started) = config.apply_lab_start(value);
@@ -202,12 +188,10 @@ unsafe fn start_lab(
     (config, started.map(|started| LabRun::new(started.screen)))
 }
 
-/// The steps of `framebind_host_create` and `framebind_host_create_lab` after the process-wide
-/// installs: check the shell's values, read the fonts, get the app's config, build the host, hand
-/// out its handle. A refusal is one fixed line on the shell's log and a 0.
+/// What the two create functions share. A refusal logs one fixed line and gives 0.
 ///
 /// # Safety
-/// As `framebind_host_create`, and for `lab` as [`start_lab`].
+/// As for `framebind_host_create`, and for `lab` as for [`start_lab`].
 unsafe fn create(
     fonts: *const FontEntry,
     n: usize,
@@ -233,14 +217,14 @@ unsafe fn create(
             return 0;
         }
     };
-    // A panic in the app's root closure is `render_error=AppInit`, as a panic building the app.
+    // A panic in the app's closure is logged as `render_error=AppInit`.
     let Some(config) = init_guarded(&errors, || {
-        // SAFETY: `app!`'s expansion defines this symbol with the declaration's signature.
+        // SAFETY: `app!` defines this symbol with the declaration's signature.
         unsafe { __framebind_apple_app() }
     }) else {
         return 0;
     };
-    // A config that does not come from `app!` is refused before it is built.
+    // Refuses a config that does not come from `app!`.
     let config = match check_zero_on_free(config, &*info) {
         Ok(config) => config,
         Err(refusal) => {
@@ -262,10 +246,9 @@ unsafe fn create(
     })
 }
 
-/// The panic hook and the page lock, installed once per process before the app is built, so a
-/// panic anywhere below prints its location only and every secret buffer the app makes is
-/// locked. Tests install neither (the hook would hide a failing test's message; the page lock
-/// is a process global).
+/// Installs the panic hook, which prints a panic's location only, and the page lock for secret
+/// buffers. Both come before the app is built. Tests install neither: the hook would hide a failing
+/// test's message.
 #[cfg(not(test))]
 fn install_process_wide(sink: Option<LogFn>) {
     use std::sync::Once;
@@ -276,24 +259,23 @@ fn install_process_wide(sink: Option<LogFn>) {
     crate::page_lock::install(&*info_log(sink));
 }
 
-/// The version of these functions, as `framebind_host.h` defines `FRAMEBIND_HOST_ABI_VERSION`.
+/// The version of these functions, [`ABI_VERSION`]. Any thread may call it.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_abi_version() -> u32 {
     guarded_any_thread("framebind_host_abi_version", 0, || ABI_VERSION)
 }
 
-/// Starts a host and returns its handle, or 0 when it did not start (a fixed line is logged
-/// through `log`).
+/// Starts a host and returns its handle, or 0 when it did not start, with a fixed line logged
+/// through `log`.
 ///
 /// # Safety
-/// `fonts` is null (only with `n` of 0) or points to `n` entries readable for the call, and each
-/// entry's `path` and `postscript_name` are null (only with a length of 0) or point to that many
-/// readable bytes; `locale` likewise, for `locale_len` bytes. `log` is null or a function that
-/// may be called from any thread and stays callable for the rest of the process: the host's log
-/// closures, the render thread's among them, hold it, and so does the process-wide copy that
-/// the panic hook, the `panic=` lines and the refusals of `framebind_host_destroy` write to.
-/// That copy is the callback of the latest call of this function that passed one (a null `log`
-/// leaves it as it is). The call is on the main thread.
+/// The call is on the main thread. `fonts` points to `n` readable entries, and each entry's `path`
+/// and `postscript_name` and `locale` point to as many readable bytes as their lengths say, all for
+/// the call. A pointer may be null when its length is 0.
+///
+/// `log` is null or a function that any thread may call for the rest of the process. The host's
+/// threads and the process-wide panic hook keep it. The panic hook uses the callback of the latest
+/// call that passed one.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn framebind_host_create(
     fonts: *const FontEntry,
@@ -320,17 +302,14 @@ pub unsafe extern "C" fn framebind_host_create(
     })
 }
 
-/// [`framebind_host_create`] with a lab value: the text of the shell's `--lab` launch argument,
-/// which chooses the page the app starts on and turns the frame report on or off (`open=list`,
-/// `report=0`, joined by commas), and nothing else. The app starts whatever the value is; one that
-/// is refused writes the fixed line `lab_error=BadValue`, and an app that did not ask for lab
-/// starts does not read it. A host started on a value answers `framebind_host_lab_tick`. Only a build
-/// with the crate's `lab` feature exports the two; a shell that calls one in another build does not
-/// link.
+/// [`framebind_host_create`] with a lab value, the text of the launch argument `--lab`
+/// (`open=list,report=0`). It chooses the page the app starts on and turns the frame report on or
+/// off. A refused value logs `lab_error=BadValue`, and the app starts all the same. Only a build
+/// with the feature `lab` exports this function and `framebind_host_lab_tick`.
 ///
 /// # Safety
-/// As [`framebind_host_create`], and `lab` is null or points to `lab_len` bytes readable for the
-/// call.
+/// As for [`framebind_host_create`], and `lab` is null or points to `lab_len` readable bytes for
+/// the call.
 #[cfg(any(test, feature = "lab"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn framebind_host_create_lab(
@@ -354,10 +333,9 @@ pub unsafe extern "C" fn framebind_host_create_lab(
     })
 }
 
-/// One tick of the shell's lab timer, at `time_ns` on the frame clock: writes the lab line (the
-/// CPU time and memory of the process, the frames and the gaps between them, as numbers) and, on a
-/// run that flings its page, makes the next fling. A `LAB_*` code: `LAB_OFF` for a host that was
-/// not started on a lab value and for a handle that names no host.
+/// One tick of the shell's lab timer, at `time_ns` on the frame clock. Logs the CPU time and memory
+/// of the process and its frames as numbers, and starts the next fling of a run that has one. A
+/// `LAB_*` code, `LAB_OFF` for a host without a lab value.
 #[cfg(any(test, feature = "lab"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_lab_tick(host: i64, time_ns: i64) -> i32 {
@@ -368,16 +346,15 @@ pub extern "C" fn framebind_host_lab_tick(host: i64, time_ns: i64) -> i32 {
     })
 }
 
-/// Stops the host `host` names and frees it. A refused destroy (from a thread that does not own
-/// the host, for a handle that names none, or while an entry holds the host) frees nothing and
-/// logs a fixed line: a free there would be a use after free.
+/// Stops the host and frees it. From another thread, for an unknown handle and while an export
+/// holds the host, it frees nothing and logs a fixed line.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_destroy(host: i64) {
     guarded("framebind_host_destroy", (), || {
         if let Some(ptr) = handles::release(host) {
-            // SAFETY: the table held `ptr` from `Box::into_raw` in `hand_out`, and `release` just
-            // removed it, so no later entry reaches it and this is its only free; `release`
-            // refuses a host an entry holds, so no reference to it is live.
+            // SAFETY: `ptr` comes from `Box::into_raw` in `hand_out`. `release` removed it from the
+            // table, so this is its only free, and it refuses a host in use, so no reference is
+            // live.
             drop(unsafe { Box::from_raw(ptr.cast::<AppleHost>()) });
         } else if host != 0 {
             log::process_error(if handles::is_in_use(host) {
@@ -389,14 +366,14 @@ pub extern "C" fn framebind_host_destroy(host: i64) {
     });
 }
 
-/// Draws into `layer` from now on. False for a null layer, a size outside the texture, after
-/// [`framebind_host_enter_background`] until the app is shown again, or when Metal does not start
-/// (logged as `render_error=...`).
+/// Draws into `layer` from now on. False for a null layer, a size out of range, after
+/// [`framebind_host_enter_background`] until the app is shown again, and when Metal does not start,
+/// which is logged.
 ///
 /// # Safety
-/// `layer` is null or points to a live Objective-C object, and the call is on the thread that
-/// owns the layer (the main thread, for a layer in a view). The shell keeps its own reference to
-/// the layer until `framebind_host_detach_layer` or `framebind_host_destroy` returns.
+/// `layer` is null or points to a live Objective-C object, and the call is on the thread that owns
+/// it, the main thread for a layer in a view. The shell keeps its own reference to the layer until
+/// `framebind_host_detach_layer` or `framebind_host_destroy` returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn framebind_host_attach_layer(
     host: i64,
@@ -411,12 +388,12 @@ pub unsafe extern "C" fn framebind_host_attach_layer(
         let Some(mut held) = host_of(host) else {
             return false;
         };
-        // SAFETY: the caller's duty for `layer`.
+        // SAFETY: the caller's duty.
         unsafe { held.attach_layer(layer, w_px, h_px) }
     })
 }
 
-/// The layer's size changed. False without a layer or for a size outside the texture.
+/// The layer's new size. False without a layer or for a size out of range.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_resize(host: i64, w_px: u32, h_px: u32) -> bool {
     guarded("framebind_host_resize", false, || {
@@ -426,7 +403,7 @@ pub extern "C" fn framebind_host_resize(host: i64, w_px: u32, h_px: u32) -> bool
     })
 }
 
-/// Stops drawing and lets go of the layer; returns after the render thread dropped the backend.
+/// Stops drawing and lets go of the layer. Returns after the render thread dropped the backend.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_detach_layer(host: i64) {
     guarded("framebind_host_detach_layer", (), || {
@@ -446,8 +423,8 @@ pub extern "C" fn framebind_host_submitted_frames(host: i64) -> u64 {
     })
 }
 
-/// The number of the newest frame committed with its present, displayed or not; `u64::MAX` when no frame will come (no layer, the
-/// renderer stopped, or no such host), so nothing waits. Never blocks.
+/// The number of the newest frame committed with its present, displayed or not. `u64::MAX` when no
+/// frame will come, so that nothing waits for one. Never blocks.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_presented_frames(host: i64) -> u64 {
     guarded("framebind_host_presented_frames", u64::MAX, || {
@@ -465,7 +442,7 @@ pub extern "C" fn framebind_host_page_dark(host: i64) -> bool {
     })
 }
 
-/// One frame at `now_ns`; true when the app wants another.
+/// Draws one frame at `now_ns`. True when another is wanted.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_frame(host: i64, now_ns: i64) -> bool {
     guarded("framebind_host_frame", false, || {
@@ -475,25 +452,18 @@ pub extern "C" fn framebind_host_frame(host: i64, now_ns: i64) -> bool {
     })
 }
 
-/// The shell's wake hook, `framebind_wake_fn` in the header: called with the handle it was set
-/// for, from any thread, when work waits for the main thread. It posts one
-/// `framebind_host_deliver` for that handle to the main queue and returns.
+/// The shell's wake hook, `framebind_wake_fn` in the header. Called from any thread with the handle
+/// it was set for, when work waits for the main thread. It posts one `framebind_host_deliver` for
+/// that handle to the main queue and returns.
 pub type WakeFn = extern "C" fn(host: i64);
 
-/// Sets the wake hook of the host `host` names, replacing an earlier one. When a wake is owed
-/// already (a value sent while the root view was built), `wake` is called once before this
-/// returns, on this thread. False for a null `wake` and for a handle that names no host.
-///
-/// The hook gets the handle, a number and never an address: a call that comes after
-/// `framebind_host_destroy` (from a send that took the hook just before it) posts a delivery
-/// that finds no host.
+/// Sets the host's wake hook in place of an earlier one. When a wake is already owed, `wake` is
+/// called once before this returns. False for a null `wake` and an unknown handle.
 ///
 /// # Safety
-/// `wake` is null or a function that may be called from any thread for the rest of the process:
-/// the app's senders and picture jobs hold it, and a send that took it before the host ended may
-/// call it once after. It returns promptly, never unwinds, and calls no `framebind_host_*`
-/// function on the calling thread (it posts the delivery to the main queue). The call is on the
-/// main thread.
+/// The call is on the main thread. `wake` is null or a function that any thread may call for the
+/// rest of the process, also once after `framebind_host_destroy`. It returns promptly, never
+/// unwinds and calls no `framebind_host_*` function itself.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn framebind_host_set_wake(host: i64, wake: Option<WakeFn>) -> bool {
     guarded("framebind_host_set_wake", false, || {
@@ -503,18 +473,15 @@ pub unsafe extern "C" fn framebind_host_set_wake(host: i64, wake: Option<WakeFn>
         let Some(mut held) = host_of(host) else {
             return false;
         };
-        // The caller's duty for `wake` is what `App::set_wake` asks of a hook: any thread, at
-        // once, no call into the host, callable after the host's end.
+        // The caller's duty for `wake` is what `App::set_wake` asks of a hook.
         held.set_wake(host, wake);
         true
     })
 }
 
-/// Runs what waits for the main thread: the plugin replies and events, the `ui_channel` values
-/// and `spawn` results, and the decoded pictures, with or without a layer. True when something
-/// ran and frames come (a layer draws and the app is shown), and then a frame is wanted. Hidden,
-/// it answers false unless the app keeps its text in the background, whose frames go on while
-/// hidden.
+/// Runs what waits for the main thread: plugin replies and events, values from other threads and
+/// decoded pictures. True when something ran and a frame is wanted. Without a layer it runs them
+/// too and answers false, and so does a hidden app, unless it keeps its text in the background.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_deliver(host: i64) -> bool {
     guarded("framebind_host_deliver", false, || {
@@ -522,11 +489,11 @@ pub extern "C" fn framebind_host_deliver(host: i64) -> bool {
     })
 }
 
-/// One touch of a finger, pen or mouse: `phase` is a `TOUCH_*` code, `kind` a `POINTER_*` code,
-/// `id` the touch's number from 0 to 31 (the same from its began to its ended), the position in
-/// px and the time in ns on the frame clock. `first` is true for a began while no other touch is
-/// down. True when the app wants a frame; false for a code or an id the header does not name,
-/// a position that is not finite, or a handle that names no host.
+/// One touch of a finger, pen or mouse. `phase` is a `TOUCH_*` code, `kind` a `POINTER_*` code, and
+/// `id` a number from 0 to 31 that stays the same from began to ended. The position is in px, the
+/// time in ns on the frame clock. `first` is true for a began while no other touch is down. True
+/// when a frame is wanted. An unknown code, a bad `id` and a position that is not finite are
+/// refused.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_touch(
     host: i64,
@@ -554,10 +521,8 @@ pub extern "C" fn framebind_host_touch(
     })
 }
 
-/// The pointer is at (`x_px`, `y_px`) in px with no button down, at `time_ns` on the frame clock: a
-/// mouse or a trackpad over the window. True when the app wants a frame; false for a position that
-/// is not finite (nothing changes, not even the last pointer time) and for a handle that names no
-/// host.
+/// The pointer is at (`x_px`, `y_px`) with no button down. True when a frame is wanted. A position
+/// that is not finite changes nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_hover(host: i64, x_px: f32, y_px: f32, time_ns: i64) -> bool {
     guarded("framebind_host_hover", false, || {
@@ -567,7 +532,7 @@ pub extern "C" fn framebind_host_hover(host: i64, x_px: f32, y_px: f32, time_ns:
     })
 }
 
-/// The pointer left the window or is gone. True when the app wants a frame.
+/// The pointer left the window. True when a frame is wanted.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_hover_end(host: i64) -> bool {
     guarded("framebind_host_hover_end", false, || {
@@ -577,8 +542,7 @@ pub extern "C" fn framebind_host_hover_end(host: i64) -> bool {
     })
 }
 
-/// The cursor the element under the pointer asks for, a `FRAMEBIND_CURSOR_*` code; the arrow
-/// before any hover, after a hover end and for a handle that names no host.
+/// The cursor the element under the pointer asks for, a `CURSOR_*` code.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_cursor(host: i64) -> i32 {
     guarded("framebind_host_cursor", CURSOR_DEFAULT, || {
@@ -588,12 +552,9 @@ pub extern "C" fn framebind_host_cursor(host: i64) -> i32 {
     })
 }
 
-/// A secondary click at (`x_px`, `y_px`) in px, at `time_ns` on the frame clock: the right button of
-/// a mouse, two fingers on a trackpad or a Control-click. One call is the whole click, made as the
-/// button goes down. The nearest element under it with a secondary click handler runs it
-/// (`BuildCx::on_secondary_click_at`): a text field opens its menu there. True when the app wants a
-/// frame; false, with nothing changed, for a position that is not finite, while a Back swipe runs
-/// and for a handle that names no host. While the primary button is down it does nothing.
+/// A secondary click in px: the right button, two fingers on a trackpad or a Control-click. One
+/// call is the whole click, made as the button goes down. A text field opens its menu there. True
+/// when a frame is wanted. It does nothing while the primary button is down or a Back swipe runs.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_secondary_click(
     host: i64,
@@ -608,10 +569,8 @@ pub extern "C" fn framebind_host_secondary_click(
     })
 }
 
-/// The items of a Mac's menu bar that do something now, as `MENU_ENABLED_*` bits: the focused
-/// field's Cut, Copy, Paste and Select All, or with no field focused the app's own shortcuts of
-/// Control and their letters, the sidebar's shortcut, and Back while the app can go back. 0 while an input method composes and for
-/// a handle that names no host. Changes nothing and allocates nothing.
+/// The menu bar items that do something now, as `MENU_ENABLED_*` bits. 0 while an input method
+/// composes. Allocates nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_menu_enabled(host: i64) -> u32 {
     guarded("framebind_host_menu_enabled", 0, || {
@@ -619,16 +578,13 @@ pub extern "C" fn framebind_host_menu_enabled(host: i64) -> u32 {
     })
 }
 
-/// One wheel notch or one phase of a trackpad scroll: `phase` is a `SCROLL_*` code, the position
-/// and the scroll are in px (the scroll as the content moves), `vx` and `vy` are the release
-/// velocity in px/s for an end and 0 otherwise, and the time is in ns on the frame clock. A
-/// `SCROLL_CANCEL` ends a held scroll as an end with no velocity and a Back swipe as cancelled.
-/// A trackpad begin that moves more across than down and to the right, with trackpad Back on and
-/// a page to go back to, is offered to the app's scroll views first; when none takes it the
-/// gesture is a Back swipe (`framebind_host_trackpad_back`). True when the app wants a frame, and
-/// for a taken offer and a handled Back event; false for a phase the header does not name, a
-/// value that is not finite, a begin, update or end of a Back swipe with a value that is not
-/// finite in dp, or a handle that names no host.
+/// One wheel notch or one phase of a trackpad scroll. `phase` is a `SCROLL_*` code, the position
+/// and the scroll are in px, the scroll as the content moves, and `vx` and `vy` are the release
+/// velocity in px/s for an end and 0 otherwise. True when a frame is wanted.
+///
+/// With trackpad Back on and a page to go back to, a begin that moves to the right more than down
+/// is offered to the app's scroll views first. When none takes it, the gesture is a Back swipe. An
+/// unknown phase and a value that is not finite are refused.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_scroll(
     host: i64,
@@ -658,8 +614,8 @@ pub extern "C" fn framebind_host_scroll(
     })
 }
 
-/// Ends every gesture at `time_ns`: the system took the touches away, or the window lost the
-/// focus. True when the app wants a frame.
+/// Ends every gesture: the system took the touches away or the window lost the focus. True when a
+/// frame is wanted.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_cancel_touches(host: i64, time_ns: i64) -> bool {
     guarded("framebind_host_cancel_touches", false, || {
@@ -669,8 +625,8 @@ pub extern "C" fn framebind_host_cancel_touches(host: i64, time_ns: i64) -> bool
     })
 }
 
-/// When the app next needs a frame for a timer or a sleeping ticker, in ns on the frame clock;
-/// -1 for none, and for a handle that names no host.
+/// When the app next needs a frame for a timer or an animation, in ns on the frame clock, or -1 for
+/// none.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_next_deadline_ns(host: i64) -> i64 {
     guarded("framebind_host_next_deadline_ns", -1, || {
@@ -680,8 +636,8 @@ pub extern "C" fn framebind_host_next_deadline_ns(host: i64) -> i64 {
     })
 }
 
-/// The app is shown (`true`) or hidden (`false`). Hidden, it draws nothing and reports no
-/// deadline. Hiding keeps the layer: an iPhone hides with [`framebind_host_enter_background`].
+/// Shows or hides the app. Hidden, it draws nothing and has no deadline. Hiding keeps the layer. An
+/// iPhone hides with [`framebind_host_enter_background`].
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_foreground(host: i64, foreground: bool) {
     guarded("framebind_host_foreground", (), || {
@@ -691,13 +647,14 @@ pub extern "C" fn framebind_host_foreground(host: i64, foreground: bool) {
     });
 }
 
-/// The app enters the background on an iPhone, which refuses GPU work there: draws the frame with
-/// secrets masked, clears what the app showed, waits for both at most 1 s, and lets go of the layer, all
-/// within about 3 s. No layer is attached until [`framebind_host_foreground`] says the app is shown. False
-/// when the cover is up also for an app that opted out: the page showed a secret as it left or less than about
-/// 1 s before, or the
-/// masked frame was not committed and completed, so the layer may show an earlier one. False also for a
-/// handle that names no host. The shell asks [`framebind_host_cover`] before the call.
+/// An iPhone's move to the background, where the system refuses GPU work. Draws a frame with
+/// secrets masked, clears what the app showed, waits for both at most 1 s and lets go of the layer,
+/// all within about 3 s. No layer is attached until [`framebind_host_foreground`] shows the app
+/// again. The shell calls [`framebind_host_cover`] first.
+///
+/// False when the cover has to be up also for an app that opted out: the page showed a secret as it
+/// left or less than about 1 s before, or the masked frame did not complete and the layer may show
+/// an earlier one.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_enter_background(host: i64) -> bool {
     guarded("framebind_host_enter_background", false, || {
@@ -707,13 +664,14 @@ pub extern "C" fn framebind_host_enter_background(host: i64) -> bool {
     })
 }
 
-/// The privacy cover: `event` is a `COVER_EVENT_*` code for what the scene did, and the answer
-/// `COVER_*` bits: whether the cover is up, and whether the shell attaches the layer again. `always` is
-/// false for an app that opted out of the cover, which is then up only in the background, over a page that
-/// shows a secret or showed one a moment ago, or a frame that was not masked. In either case it is up for as
-/// long as the screen is captured in an app that hides all of itself then, and while a secret of before a
-/// capture may still show.
-/// The cover is up for a handle that names no host and after a panic. Allocates nothing.
+/// Tells the privacy cover what the scene did, a `COVER_EVENT_*` code, and answers `COVER_*` bits:
+/// whether the cover is up and whether the shell attaches the layer again. The cover is up for an
+/// unknown handle and after a panic. Allocates nothing.
+///
+/// `always` is false for an app that opted out. Its cover is up only in the background, over a page
+/// that shows a secret or just showed one, or over a frame that was not masked. For every app the
+/// cover is up while the screen is captured and the app hides all of itself then, and while a
+/// secret from before a capture may still show.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_cover(host: i64, event: i32, always: bool) -> i32 {
     guarded("framebind_host_cover", COVER_UP, || {
@@ -724,7 +682,7 @@ pub extern "C" fn framebind_host_cover(host: i64, event: i32, always: bool) -> i
 }
 
 /// The display scale, the font scale, the font weight adjustment and the system's dark setting.
-/// False, with nothing changed, for a scale or a font scale out of range.
+/// False, with nothing changed, for a scale out of range.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_config(
     host: i64,
@@ -740,10 +698,8 @@ pub extern "C" fn framebind_host_config(
     })
 }
 
-/// The system bars' insets in physical pixels: the safe area of the window (on Mac Catalyst the
-/// title bar). A negative side counts as 0 and a side above the host's cap is capped. True when
-/// the insets changed, and then a frame is wanted; false for no change and for a handle that
-/// names no host.
+/// The window's safe area in physical px. A negative side counts as 0. True when it changed, and a
+/// frame is wanted.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_insets(
     host: i64,
@@ -759,11 +715,9 @@ pub extern "C" fn framebind_host_insets(
     })
 }
 
-/// What the shell runs on: `device` is a `FRAMEBIND_DEVICE_*` code, sent once, right after
-/// create. Only an iPhone device build told `FRAMEBIND_DEVICE_IPHONE` hands a sensitive copy to
-/// the shell; until told, a host is not an iPhone. True when taken; false for a code the header
-/// does not name, for every call after the first one taken, and for a handle that names no host
-/// (nothing changes).
+/// What the shell runs on, a `DEVICE_*` code, sent once right after create. Only an iPhone build
+/// told `DEVICE_IPHONE` hands sensitive copies to the shell. False for an unknown code and for
+/// every call after the first one taken.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_set_device(host: i64, device: i32) -> bool {
     guarded("framebind_host_set_device", false, || {
@@ -773,9 +727,8 @@ pub extern "C" fn framebind_host_set_device(host: i64, device: i32) -> bool {
     })
 }
 
-/// How close together the app sets its controls: `code` is a `FRAMEBIND_DENSITY_*` code. True when
-/// it changed, and then a frame is wanted; false for no change, for a code the header does not
-/// name and for a handle that names no host.
+/// How close together the app sets its controls, a `DENSITY_*` code. True when it changed, and a
+/// frame is wanted.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_set_density(host: i64, code: i32) -> bool {
     guarded("framebind_host_set_density", false, || {
@@ -785,10 +738,8 @@ pub extern "C" fn framebind_host_set_density(host: i64, code: i32) -> bool {
     })
 }
 
-/// The display settings the system holds: `flags` is the OR of the `FRAMEBIND_DISPLAY_*` bits that
-/// are on, so a bit not set turns that setting off. True when one changed, and then a frame is
-/// wanted; false for no change, for a bit the header does not name (no setting changes) and for a
-/// handle that names no host.
+/// The system's display settings: the `DISPLAY_*` bits that are on. A missing bit turns its setting
+/// off, and an unknown one refuses the call. True when one changed, and a frame is wanted.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_set_display(host: i64, flags: u32) -> bool {
     guarded("framebind_host_set_display", false, || {
@@ -798,9 +749,8 @@ pub extern "C" fn framebind_host_set_display(host: i64, flags: u32) -> bool {
     })
 }
 
-/// Whether the window looks like the one the user works in: on the Mac, whether it is the app's key
-/// or main window. A host starts with true. True when it changed, and then a frame is wanted; false
-/// for no change and for a handle that names no host.
+/// Whether the window looks like the one the user works in: on the Mac, the key or main window. A
+/// host starts with true. True when it changed, and a frame is wanted.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_set_window_active(host: i64, active: bool) -> bool {
     guarded("framebind_host_set_window_active", false, || {
@@ -810,9 +760,8 @@ pub extern "C" fn framebind_host_set_window_active(host: i64, active: bool) -> b
     })
 }
 
-/// Whether the window has the keyboard: on the Mac, whether it is the key window. A host starts with
-/// true. True when it changed, and then a frame is wanted; false for no change and for a handle that
-/// names no host.
+/// Whether the window has the keyboard: on the Mac, whether it is the key window. A host starts
+/// with true. True when it changed, and a frame is wanted.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_set_window_focused(host: i64, focused: bool) -> bool {
     guarded("framebind_host_set_window_focused", false, || {
@@ -822,11 +771,11 @@ pub extern "C" fn framebind_host_set_window_focused(host: i64, focused: bool) ->
     })
 }
 
-/// Whether the system says that the screen is recorded, mirrored or shared. A host starts with false.
-/// From the return on, no frame that is made shows a secret while it is true, unless the app chose to
-/// hide nothing (`AppConfig::hide_in_capture`); [`framebind_host_cover`] then says whether the whole app
-/// is covered. True when it changed, and after a panic in the app's code, which it may have heard of the
-/// change in: a frame is then wanted at once. False for no change and for a handle that names no host.
+/// Whether the system says that the screen is recorded, mirrored or shared. A host starts with
+/// false. While it is true, no new frame shows a secret, unless the app chose to hide nothing
+/// (`AppConfig::hide_in_capture`). [`framebind_host_cover`] then says whether the whole app is
+/// covered. True when it changed, and after a panic in the app's code: a frame is then wanted at
+/// once.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_set_captured(host: i64, captured: bool) -> bool {
     guarded("framebind_host_set_captured", true, || {
@@ -836,8 +785,8 @@ pub extern "C" fn framebind_host_set_captured(host: i64, captured: bool) -> bool
     })
 }
 
-/// The colour of the page for the dark or light theme, as red, green, blue and alpha bytes from the
-/// top byte down; 0 for a handle that names no host.
+/// The page colour of the dark or light theme, as red, green, blue and alpha from the top byte
+/// down. 0 for an unknown handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_page_color(host: i64, dark: bool) -> u32 {
     guarded("framebind_host_page_color", 0, || {
@@ -847,11 +796,9 @@ pub extern "C" fn framebind_host_page_color(host: i64, dark: bool) -> u32 {
     })
 }
 
-/// One back event: `kind` is a `FRAMEBIND_BACK_*` code, `fraction` the gesture's progress (read
-/// for a progress only) and `edge` a `FRAMEBIND_EDGE_*` code (read for a start only; a number
-/// the header does not name is no edge). True when the app handled it, and then a frame is
-/// wanted; false for an unknown kind, a progress that is not finite, a back nothing handles
-/// (the platform's turn) and a handle that names no host.
+/// One back event. `kind` is a `BACK_*` code, `fraction` the progress of a `BACK_PROGRESS`, and
+/// `edge` an `EDGE_*` code for a start. True when the app handled it, and a frame is wanted. When
+/// it is false, the back is the platform's.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_back(host: i64, kind: i32, fraction: f32, edge: i32) -> bool {
     guarded("framebind_host_back", false, || {
@@ -861,8 +808,7 @@ pub extern "C" fn framebind_host_back(host: i64, kind: i32, fraction: f32, edge:
     })
 }
 
-/// Whether a back now would be handled by the app (a page to pop). The shell reads it after every
-/// call into Rust and every frame; false for a handle that names no host.
+/// Whether the app would handle a back now. The shell reads it after every call and every frame.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_can_go_back(host: i64) -> bool {
     guarded("framebind_host_can_go_back", false, || {
@@ -870,9 +816,8 @@ pub extern "C" fn framebind_host_can_go_back(host: i64) -> bool {
     })
 }
 
-/// Whether a two-finger horizontal swipe, a trackpad scroll that no scroll view of the app takes
-/// with its direction, goes back. Off when a host is made; a handle that names no host changes
-/// nothing.
+/// Whether a two-finger horizontal swipe that no scroll view takes goes back. Off when a host is
+/// made.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_trackpad_back(host: i64, on: bool) {
     guarded("framebind_host_trackpad_back", (), || {
@@ -882,13 +827,9 @@ pub extern "C" fn framebind_host_trackpad_back(host: i64, on: bool) {
     });
 }
 
-/// One phase of a left-edge pan: `phase` is a `FRAMEBIND_SWIPE_*` code, `dx_px` the move since
-/// the last call in px (to the right is positive) and `vx_px_per_s` the release speed for an end.
-/// True when the app handled the back event the phase made, and then a frame is wanted. False,
-/// with nothing changed, for a phase the header does not name, a begin, move or end with a value
-/// that is not finite or not finite in dp at the host's scale, a move or an end with no swipe
-/// running, a begin when the app cannot go back and no swipe runs, a handle that names no host,
-/// and every phase but a cancel while no layer is attached.
+/// One phase of a left-edge pan. `phase` is a `SWIPE_*` code, `dx_px` the move since the last call,
+/// positive to the right, and `vx_px_per_s` the release speed for an end. True when the app handled
+/// the back event it made, and a frame is wanted. Without a layer only a cancel does anything.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_back_swipe(
     host: i64,
@@ -908,17 +849,14 @@ pub extern "C" fn framebind_host_back_swipe(
     })
 }
 
-/// One hardware key press: `key` is a `FRAMEBIND_KEY_*` code, `character` the key's Unicode scalar
-/// (for `FRAMEBIND_KEY_CHARACTER` only, 0 for every other code), `modifiers` the
-/// `FRAMEBIND_MOD_*` bits, `repeat` true for a held key's repeat and `soft` true for a key the
-/// text system makes (a soft Backspace). Returns the `FRAMEBIND_KEY_HANDLED` bit when the app
-/// took the key (the shell then does not pass it on) and the `FRAMEBIND_KEY_FRAME` bit when a
-/// frame is wanted. 0, with nothing changed, for a code or a bit the header does not name, a
-/// `character` that is not a Unicode scalar, is a control character or comes with another code,
-/// a press the shell passes on to UIKit (a plain character while a field has the focus, every
-/// hardware key while a field composes, Command-V while the text input view holds a focused
-/// field, Command and Control shortcuts that are the system's)
-/// and a handle that names no host.
+/// One hardware key press. `key` is a `KEY_*` code, `character` the Unicode scalar of a
+/// `KEY_CHARACTER` and 0 otherwise, `modifiers` the `MOD_*` bits, `repeat` true for a held key's
+/// repeat and `soft` true for a key the text system makes, such as a soft Backspace.
+///
+/// Answers `KEY_HANDLED` when the app took the key and `KEY_FRAME` when a frame is wanted. 0 for a
+/// refused call and for a press the shell passes on to the system: a plain character while a field
+/// has the focus, every hardware key while it composes, Command-V while the text input view holds
+/// the keyboard, and the system's own shortcuts.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_key(
     host: i64,
@@ -935,19 +873,17 @@ pub extern "C" fn framebind_host_key(
     })
 }
 
-/// `out`, when it is not null and is aligned for `T`: a write through it is then sound if the
-/// caller's duty (a live `T` for the call) holds.
+/// `out`, when it is not null and is aligned for `T`.
 fn writable<T>(out: *mut T) -> Option<NonNull<T>> {
     NonNull::new(out).filter(|pointer| pointer.as_ptr().is_aligned())
 }
 
-/// The most units a slice of `u16` can hold: `from_raw_parts` needs a byte size of at most
-/// `isize::MAX`.
+/// Most units of a `u16` slice, whose byte size must not exceed `isize::MAX`.
 const MAX_SLICE_UNITS: usize = isize::MAX as usize / std::mem::size_of::<u16>();
 
-/// The shell's text as a slice. `len` of 0 is the empty text whatever the pointer is (Swift's
-/// empty array has no base address); a longer text than [`MAX_TEXT_UNITS`], and a null or
-/// misaligned pointer with a length, are `None`.
+/// The shell's text as a slice. With `len` 0 the pointer does not matter, since Swift's empty array
+/// has no base address. `None` for a text over [`MAX_TEXT_UNITS`] and for a null or misaligned
+/// pointer with a length.
 ///
 /// # Safety
 /// `units` points to `len` readable units for as long as the slice is used, when it is not null
@@ -960,15 +896,13 @@ unsafe fn read_units<'a>(units: *const u16, len: usize) -> Option<&'a [u16]> {
         return Some(&[]);
     }
     let pointer = NonNull::new(units.cast_mut()).filter(|p| p.as_ptr().is_aligned())?;
-    // SAFETY: the caller's duty gives `len` readable units at `pointer`; the pointer is not null
-    // and is aligned (checked above), and `len` is at most `MAX_TEXT_UNITS`, so the byte size
-    // is far below `isize::MAX`.
+    // SAFETY: the caller gives `len` readable units at `pointer`, which is not null and is aligned.
+    // `len` is at most `MAX_TEXT_UNITS`, so the byte size is far below `isize::MAX`.
     Some(unsafe { std::slice::from_raw_parts(pointer.as_ptr(), len) })
 }
 
-/// The shell tells whether its text input view holds the keyboard (is first responder). While a
-/// field has the focus and it does not, a character key is the app's to type. False until the
-/// first call; a handle that names no host is ignored.
+/// Whether the shell's text input view is first responder. Without it, a focused field gets its
+/// characters from [`framebind_host_key`]. False until the first call.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_text_view(host: i64, held: bool) {
     guarded("framebind_host_text_view", (), || {
@@ -978,13 +912,11 @@ pub extern "C" fn framebind_host_text_view(host: i64, held: bool) {
     });
 }
 
-/// Takes the oldest platform request into `out`: a `FRAMEBIND_REQUEST_*` kind, its flags, its
-/// numbers and, for a copy, a link or a share, the length of the text that
-/// `framebind_host_request_text` then gives.
-/// Off the iPhone a sensitive copy and every clear are dropped before the shell sees them.
-/// The shell calls it after every call into the host and every frame, until it answers false.
-/// False when none waits, for a null or misaligned `out` (nothing is taken then) and for a handle
-/// that names no host.
+/// Takes the oldest platform request into `out`: a `REQUEST_*` kind, its flags and numbers and, for
+/// a copy, a link or a share, the length of the text that [`framebind_host_request_text`] gives.
+/// The shell calls it after every call into the host and every frame, until it answers false. A
+/// null or misaligned `out` takes nothing. Off the iPhone sensitive copies and clears are dropped
+/// here.
 ///
 /// # Safety
 /// `out` is null or points to a `FramebindRequest` that is writable for the call.
@@ -1000,19 +932,17 @@ pub unsafe extern "C" fn framebind_host_take_request(host: i64, out: *mut WireRe
         else {
             return false;
         };
-        // SAFETY: the caller's duty gives a writable `FramebindRequest` at `out`, which is not
-        // null and is aligned (`writable`); the layouts agree (`tests/header.rs`, `ime/tests.rs`).
+        // SAFETY: the caller gives a writable `FramebindRequest` at `out`, which is not null and is
+        // aligned. `tests/header.rs` and `ime/tests.rs` hold the two layouts equal.
         unsafe { out.as_ptr().write(request) };
         true
     })
 }
 
-/// The text of the copy, link or share request taken last, as UTF-16 into `out`, which holds
-/// `capacity` units: the units written, after which Rust's copy is wiped. -1, with `out`
-/// unwritten, when no text is held, for a null or misaligned `out` with a `capacity` above 0,
-/// when `capacity` is below the text's length (the text stays), and for a handle that names no
-/// host. The held text is wiped as well when the next request is taken and when the host is
-/// destroyed.
+/// Writes the text of the last copy, link or share request into `out` as UTF-16, wipes Rust's copy
+/// and returns the units written. -1 when no text is held, for a null or misaligned `out` and when
+/// `capacity` is too small, and then the text stays. It is wiped too when the next request is taken
+/// and when the host is destroyed.
 ///
 /// # Safety
 /// `out` is null or points to `capacity` units that are writable for the call.
@@ -1023,9 +953,7 @@ pub unsafe extern "C" fn framebind_host_request_text(
     capacity: usize,
 ) -> i64 {
     guarded("framebind_host_request_text", -1, || {
-        // Only the bound `from_raw_parts_mut` has: a copy may be longer than a field's default
-        // limit (an app's `clipboard_copy` takes any text), and `request_text` refuses a buffer
-        // shorter than the copy.
+        // Not cut to a field's limit: an app's `clipboard_copy` takes a text of any length.
         let capacity = capacity.min(MAX_SLICE_UNITS);
         let buffer: &mut [u16] = if capacity == 0 {
             &mut []
@@ -1033,10 +961,9 @@ pub unsafe extern "C" fn framebind_host_request_text(
             let Some(out) = writable(out) else {
                 return -1;
             };
-            // SAFETY: the caller's duty gives `capacity` writable units at `out`; the pointer is
-            // not null and is aligned (`writable`), `capacity` was cut to `MAX_SLICE_UNITS`, so the
-            // byte size is at most `isize::MAX` and never exceeds the caller's, and no other
-            // reference to them exists.
+            // SAFETY: the caller gives `capacity` writable units at `out`, which is not null and is
+            // aligned. `capacity` is at most `MAX_SLICE_UNITS`, so the byte size fits an `isize`.
+            // No other reference to them exists.
             unsafe { std::slice::from_raw_parts_mut(out.as_ptr(), capacity) }
         };
         host_of(host)
@@ -1045,8 +972,8 @@ pub unsafe extern "C" fn framebind_host_request_text(
     })
 }
 
-/// What the focused field asks of the keyboard, and its selection, into `out`. False without a
-/// focused field, for a null or misaligned `out` and for a handle that names no host.
+/// Writes what the focused field asks of the keyboard, and its selection, into `out`. False without
+/// a focused field and for a null or misaligned `out`.
 ///
 /// # Safety
 /// `out` is null or points to a `FramebindEditorInfo` that is writable for the call.
@@ -1065,9 +992,8 @@ pub unsafe extern "C" fn framebind_host_editor_info(host: i64, out: *mut WireEdi
     })
 }
 
-/// What the focused field's text is, for `textContentType`: a `FRAMEBIND_CONTENT_*` code.
-/// `FRAMEBIND_CONTENT_NONE` for a field with no autofill hint, without a focused field and for a
-/// handle that names no host.
+/// What the focused field's text is, for `textContentType`: a `CONTENT_*` code, `CONTENT_NONE`
+/// without a focused field or an autofill hint.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_content_type(host: i64) -> i32 {
     guarded("framebind_host_content_type", CONTENT_NONE, || {
@@ -1077,13 +1003,10 @@ pub extern "C" fn framebind_host_content_type(host: i64) -> i32 {
     })
 }
 
-/// One edit from the text system: `op` is a `FRAMEBIND_EDIT_*` code, `units` the `len` UTF-16
-/// units of a commit's or compose's text (null with `len` 0 for no text), `a` and `b` the op's
-/// numbers. True when a frame is wanted (a field took the edit). False, with nothing changed, for
-/// an op or an action or menu code the header does not name, a negative offset, a reversed
-/// selection, a cursor outside `int32_t`, a text that is null with a length, over 512 Ki units,
-/// misaligned or not valid UTF-16 (a lone surrogate), a missing text for a commit or compose,
-/// and a handle that names no host.
+/// One edit from the text system. `op` is an `EDIT_*` code, `units` the UTF-16 text of a commit or
+/// a compose, null with `len` 0 for no text, and `a` and `b` the op's numbers. True when a field
+/// took the edit, and a frame is wanted. Unknown codes, bad offsets and a text over 512 Ki units or
+/// with a lone surrogate are refused, and nothing changes.
 ///
 /// # Safety
 /// `units` is null or points to `len` readable units for the call.
@@ -1097,7 +1020,7 @@ pub unsafe extern "C" fn framebind_host_ime_edit(
     b: i64,
 ) -> bool {
     guarded("framebind_host_ime_edit", false, || {
-        // SAFETY: the caller's duty for `units` and `len`.
+        // SAFETY: the caller's duty.
         let Some(text) = (unsafe { read_units(units, len) }) else {
             return false;
         };
@@ -1107,15 +1030,14 @@ pub unsafe extern "C" fn framebind_host_ime_edit(
     })
 }
 
-/// One text from the text system in place of a range, as one batch: `op` is `EDIT_COMMIT` or
-/// `EDIT_COMPOSE` and `units` its text, the caret after it. `start` and `end` are the range it
-/// replaces in UTF-16 units, or -1 and -1 for the composition or the selection; `select_start` and
-/// `select_end` the part of a composed text to select, counted from its start, or -1 and -1. All of
-/// it goes to the field that has the focus when the call begins: when one step makes the app move
-/// the focus, the rest is dropped and its text wiped. True when a frame is wanted. False, with
-/// nothing changed, for any other op, a negative offset but for -1 and -1, a reversed range, a
-/// selection with a commit or past the text's end, a text [`framebind_host_ime_edit`] refuses, and
-/// a handle that names no host.
+/// Replaces a range with one text, as one batch. `op` is `EDIT_COMMIT` or `EDIT_COMPOSE`, and the
+/// caret goes after the text. `start` and `end` are the range in UTF-16 units, or -1 and -1 for the
+/// composition or the selection. `select_start` and `select_end` are the part of a composed text to
+/// select, counted from its start, or -1 and -1.
+///
+/// All of it goes to the field that has the focus when the call begins. When a step makes the app
+/// move the focus, the rest is dropped. True when a frame is wanted. Refused with nothing changed
+/// as [`framebind_host_ime_edit`] is, and for a selection with a commit or past the text's end.
 ///
 /// # Safety
 /// `units` is null or points to `len` readable units for the call.
@@ -1131,7 +1053,7 @@ pub unsafe extern "C" fn framebind_host_ime_replace(
     select_end: i64,
 ) -> bool {
     guarded("framebind_host_ime_replace", false, || {
-        // SAFETY: the caller's duty for `units` and `len`.
+        // SAFETY: the caller's duty.
         let Some(text) = (unsafe { read_units(units, len) }) else {
             return false;
         };
@@ -1141,18 +1063,16 @@ pub unsafe extern "C" fn framebind_host_ime_replace(
     })
 }
 
-/// The pasteboard's text after a paste request: `units` holds `len` UTF-16 units (null with
-/// `len` 0 is the empty text, which changes nothing). True when the focused field took it, and
-/// then a frame is wanted. False, with nothing changed, without a focused field, for a read-only
-/// field, a text that is null with a length, over [`MAX_TEXT_UNITS`], misaligned or not valid
-/// UTF-16 (a lone surrogate), and a handle that names no host. Rust's decoded copy is wiped.
+/// Hands the pasteboard's text to the app after a paste request. True when the focused field took
+/// it, and a frame is wanted. A read-only field and a text that is empty, over [`MAX_TEXT_UNITS`]
+/// or not valid UTF-16 change nothing. Rust's copy is wiped.
 ///
 /// # Safety
 /// `units` is null or points to `len` readable units for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn framebind_host_paste(host: i64, units: *const u16, len: usize) -> bool {
     guarded("framebind_host_paste", false, || {
-        // SAFETY: the caller's duty for `units` and `len`.
+        // SAFETY: the caller's duty.
         let Some(text) = (unsafe { read_units(units, len) }) else {
             return false;
         };
@@ -1162,9 +1082,8 @@ pub unsafe extern "C" fn framebind_host_paste(host: i64, units: *const u16, len:
     })
 }
 
-/// The pasteboard took the copy request with `serial`: a cut's text goes now. True when a field
-/// changed, and then a frame is wanted. False for a serial no cut waits for, a negative serial
-/// (nothing changes) and a handle that names no host.
+/// The pasteboard took the copy request `serial`, so a cut removes its text now. True when a field
+/// changed, and a frame is wanted.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_copied(host: i64, serial: i64) -> bool {
     guarded("framebind_host_copied", false, || {
@@ -1174,15 +1093,11 @@ pub extern "C" fn framebind_host_copied(host: i64, serial: i64) -> bool {
     })
 }
 
-/// The focused field's text of the UTF-16 range `start..end`, written as UTF-16 into `out`, which
-/// holds `capacity` units: the units written. A range longer than
-/// [`MAX_IME_QUERY_UNITS`] answers its first `MAX_IME_QUERY_UNITS` units; offsets past the text
-/// are held to it; a start on a surrogate pair's second half moves back to the pair's first, so
-/// the answer is at most one unit longer than the range (or the cap); a secret answers a bullet
-/// per unit. -1, with `out` unwritten, without a focused
-/// field, for a negative offset, an `end` before `start`, a null or misaligned `out` with a
-/// `capacity` above 0, a `capacity` below the answer, and a handle that names no host. Rust's
-/// copy of the answer is wiped once written or refused.
+/// Writes the focused field's text from `start` to `end`, in UTF-16 units, into `out` and returns
+/// the units written. At most [`MAX_IME_QUERY_UNITS`] are answered, and one more when `start` is
+/// inside a surrogate pair, which is then answered whole. Offsets past the text are held to it. A
+/// secret answers a bullet for each unit. -1 without a focused field, for a bad range, for a null
+/// or misaligned `out` and when `capacity` is too small. Rust's copy is wiped.
 ///
 /// # Safety
 /// `out` is null or points to `capacity` units that are writable for the call.
@@ -1195,8 +1110,7 @@ pub unsafe extern "C" fn framebind_host_ime_text(
     capacity: usize,
 ) -> i64 {
     guarded("framebind_host_ime_text", -1, || {
-        // The answer is at most the cap and a pair's first half, so the slice needs no more of
-        // the caller's buffer.
+        // The answer is never longer.
         let capacity = capacity.min(MAX_IME_QUERY_UNITS + 1);
         let buffer: &mut [u16] = if capacity == 0 {
             &mut []
@@ -1204,10 +1118,9 @@ pub unsafe extern "C" fn framebind_host_ime_text(
             let Some(out) = writable(out) else {
                 return -1;
             };
-            // SAFETY: the caller's duty gives `capacity` writable units at `out`; the pointer is
-            // not null and is aligned (`writable`), `capacity` was cut to at most the caller's,
-            // so the slice is inside the caller's buffer and its byte size far below
-            // `isize::MAX`, and no other reference to it exists.
+            // SAFETY: the caller gives at least `capacity` writable units at `out`, which is not
+            // null and is aligned. The byte size is far below `isize::MAX`, and no other reference
+            // to them exists.
             unsafe { std::slice::from_raw_parts_mut(out.as_ptr(), capacity) }
         };
         host_of(host)
@@ -1216,11 +1129,10 @@ pub unsafe extern "C" fn framebind_host_ime_text(
     })
 }
 
-/// The box of the focused field's UTF-16 range `start..end` in window px, into `out`: the part of
-/// the range on its first line, or the caret's box for an empty range. A secret answers its row
-/// with no x and no width, the same for any text and range. False, with `out` unwritten, without
-/// a focused field or before its first paint, for a negative offset, an `end` before `start`, a
-/// null or misaligned `out`, and a handle that names no host.
+/// Writes the box of a UTF-16 range of the focused field into `out`, in window px: the part of the
+/// range on its first line, or the caret for an empty range. A secret answers its row with no x and
+/// no width, the same for any text. False without a painted focused field, for a bad range and for
+/// a null or misaligned `out`.
 ///
 /// # Safety
 /// `out` is null or points to a `FramebindRect` that is writable for the call.
@@ -1241,17 +1153,15 @@ pub unsafe extern "C" fn framebind_host_ime_rect(
         else {
             return false;
         };
-        // SAFETY: the caller's duty gives a writable `FramebindRect` at `out`, which is not null
-        // and is aligned (`writable`); the layouts agree (`tests/header.rs`, `ime/tests.rs`).
+        // SAFETY: as in `framebind_host_take_request`.
         unsafe { out.as_ptr().write(rect) };
         true
     })
 }
 
-/// The UTF-16 offset of the focused field nearest to the window point (`x_px`, `y_px`), in
-/// physical px. A secret answers its selection's end for any point. -1 without a focused field
-/// or before its first paint, for a point that is not finite, and for a handle that names no
-/// host.
+/// The UTF-16 offset of the focused field nearest to a window point in physical px. A secret
+/// answers its selection's end for any point. -1 without a painted focused field and for a point
+/// that is not finite.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_ime_offset_at(host: i64, x_px: f32, y_px: f32) -> i64 {
     guarded("framebind_host_ime_offset_at", -1, || {
@@ -1261,23 +1171,20 @@ pub extern "C" fn framebind_host_ime_offset_at(host: i64, x_px: f32, y_px: f32) 
     })
 }
 
-/// The shell's accessibility hook, `framebind_accessibility_hook_fn` in the header: called with
-/// the context of the attach, on the main thread, when a flush is wanted. It posts one
+/// The shell's accessibility hook, `framebind_accessibility_hook_fn` in the header. Called on the
+/// main thread with the attach's context when a flush is wanted. It posts one
 /// `framebind_host_accessibility_flush` to the main queue and returns.
 pub type AccessibilityHookFn = extern "C" fn(context: *mut c_void);
 
-/// Connects the accessibility elements of the host `host` names to `view`, the `UIView` (on the
-/// native Mac the `NSView`) that draws it, and keeps the shell's hook. False, with nothing kept,
-/// for a null `view` or `hook`, an object that is not such a view, a second attach and a handle
-/// that names no host.
+/// Connects the host's accessibility elements to the `UIView` or `NSView` that draws it, and keeps
+/// the shell's hook. False for a null `view` or `hook`, another kind of object and a second attach.
 ///
 /// # Safety
-/// `view` is null or points to a live Objective-C object, which the shell keeps alive until
-/// `framebind_host_destroy` returns: the elements retain it when the system asks for what holds
-/// them and for their frames. `hook` is null or a function that may be called with `context` on the main
-/// thread until then, from inside an export or an element's method: it returns promptly, never
-/// unwinds and calls no `framebind_host_*` function before it returns. `context` is never read
-/// here. The call is on the main thread.
+/// The call is on the main thread. `view` is null or points to a live Objective-C object, which the
+/// shell keeps alive until `framebind_host_destroy` returns, since the elements retain it when the
+/// system asks for their parent or frame. `hook` is null or a function that may be called with
+/// `context` on the main thread until then, also from inside an export. It returns promptly, never
+/// unwinds and calls no `framebind_host_*` function itself. `context` is never read here.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn framebind_host_accessibility_attach(
     host: i64,
@@ -1292,14 +1199,13 @@ pub unsafe extern "C" fn framebind_host_accessibility_attach(
         let Some(mut held) = host_of(host) else {
             return false;
         };
-        // SAFETY: the caller's duty for `view`.
+        // SAFETY: the caller's duty.
         unsafe { held.accessibility_attach(view, hook, context) }
     })
 }
 
-/// The shell's reading of the assistive technologies: the first that runs asks, through the
-/// hook, for the flush that builds the tree; none running asks for the one that drops it. A
-/// handle that names no host and a host with no view attached change nothing.
+/// Whether an assistive technology runs. The first that runs asks through the hook for the flush
+/// that builds the tree, and none for the flush that drops it.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_accessibility_appear(host: i64, running: bool) {
     guarded("framebind_host_accessibility_appear", (), || {
@@ -1309,10 +1215,9 @@ pub extern "C" fn framebind_host_accessibility_appear(host: i64, running: bool) 
     });
 }
 
-/// The view's elements, for UIKit's `accessibilityElements` and AppKit's `accessibilityChildren`: an
-/// autoreleased `NSArray` (+0). The first question builds the tree. Null before the attach, for a
-/// handle that names no host, and for a question the system asks from inside another export of this
-/// host.
+/// The view's elements, for UIKit's `accessibilityElements` and AppKit's `accessibilityChildren`:
+/// an autoreleased `NSArray` (+0). The first question builds the tree. Null before the attach and
+/// for a question the system asks from inside another export of this host.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_accessibility_elements(host: i64) -> *mut c_void {
     guarded(
@@ -1326,9 +1231,9 @@ pub extern "C" fn framebind_host_accessibility_elements(host: i64) -> *mut c_voi
     )
 }
 
-/// The system's hit test of the view at (`x_pt`, `y_pt`) in its points, from its top left: an autoreleased element (+0),
-/// or the attached view when the root is one element. Null where no element is, for a point that
-/// is not finite, and in the cases of `framebind_host_accessibility_elements`.
+/// The element at a point in the view's points, from its top left: an autoreleased element (+0), or
+/// the attached view when the root is one element. Null where no element is, and as for
+/// `framebind_host_accessibility_elements`.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_accessibility_hit_test(
     host: i64,
@@ -1348,12 +1253,12 @@ pub extern "C" fn framebind_host_accessibility_hit_test(
     )
 }
 
-/// The element the app's focus is on, for AppKit's `accessibilityFocusedUIElement` of the view: an
-/// autoreleased element (+0), or the attached view while the focus is on nothing. Until a tree is
-/// dropped (30 s unasked, a turn-off, a hide or a lock while on) it builds no tree, so a program
-/// that asks where the keyboard is costs an app nothing: null until something asked for the
-/// elements or an assistive technology ran, and in the cases of
-/// `framebind_host_accessibility_elements`. After a drop it builds the tree again.
+/// The element with the app's focus, for AppKit's `accessibilityFocusedUIElement`: an autoreleased
+/// element (+0), or the attached view while nothing has the focus.
+///
+/// It does not build the first tree, so a program that only asks where the keyboard is costs the
+/// app nothing: null until something asked for the elements or an assistive technology ran. Once a
+/// tree was dropped, it builds the tree again.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_accessibility_focused(host: i64) -> *mut c_void {
     guarded(
@@ -1367,16 +1272,14 @@ pub extern "C" fn framebind_host_accessibility_focused(host: i64) -> *mut c_void
     )
 }
 
-/// Runs what the elements queued, in order, builds or drops the tree as
-/// `framebind_host_accessibility_appear` asked, syncs, and posts the system's notifications. True when
-/// an action ran, one that panicked included, and then a frame is wanted. False with nothing to
-/// do, while a question runs (the hook is called when it ends), before the attach and for a handle
-/// that names no host.
+/// Runs the actions the elements queued, builds, updates or drops the tree, and posts the system's
+/// notifications. True when an action ran, also one that panicked, and a frame is wanted. While a
+/// question runs it does nothing, and the hook is called when the question ends.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_accessibility_flush(host: i64) -> bool {
     guarded("framebind_host_accessibility_flush", (), || {
-        // The guard of the host goes with this statement: the system may ask the view or an element
-        // while a notification is posted, and the question then finds the host free.
+        // This statement drops the guard of the host. The system may ask an element while a
+        // notification is posted, and has to find the host free.
         let post = host_of(host)
             .as_deref_mut()
             .map(AppleHost::accessibility_flush);
@@ -1384,9 +1287,8 @@ pub extern "C" fn framebind_host_accessibility_flush(host: i64) -> bool {
             post();
         }
     });
-    // Asked for after that guard: a panic in an action or in a post does not lose the frame that
-    // shows what the actions before it did. A panicking post loses the rest of this flush's
-    // notifications.
+    // In a guard of its own, so that a panic in an action or a post does not lose the frame that
+    // shows what the earlier actions did.
     guarded("framebind_host_accessibility_flush", false, || {
         host_of(host)
             .as_deref_mut()
@@ -1394,8 +1296,8 @@ pub extern "C" fn framebind_host_accessibility_flush(host: i64) -> bool {
     })
 }
 
-/// Writes `trees=<n> assistive=<0|1>` to the host's log, for the check run: the accessibility
-/// trees built so far, and `assistive` as given. Nothing for a handle that names no host.
+/// Logs `trees=<n> assistive=<0|1>` for the check run: the accessibility trees built so far, and
+/// `assistive` as given.
 #[unsafe(no_mangle)]
 pub extern "C" fn framebind_host_accessibility_report(host: i64, assistive: bool) {
     guarded("framebind_host_accessibility_report", (), || {

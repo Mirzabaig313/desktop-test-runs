@@ -1,5 +1,5 @@
-//! Whole files and the pixels they decode to. The expected pixels are the ones the file was made
-//! from, or are worked out in the test, never read from the decoder.
+//! Whole files and the pixels they decode to. Expected pixels are what the file was made from, or
+//! are worked out in the test.
 
 use framebind_core::image::DecodeAsk;
 
@@ -10,8 +10,8 @@ use super::files::{
 };
 use super::{decode, header, sides, whole};
 
-/// The Apple decoder's test pictures: a grey 8 by 8 picture in several formats, and a JPEG whose
-/// left half is red and right half blue, with the EXIF orientation 6.
+/// Test pictures shared with the Apple decoder: a grey 8 by 8 picture in several formats, and a
+/// JPEG with a red left half, a blue right half and the EXIF orientation 6.
 macro_rules! apple_picture {
     ($name:literal) => {
         include_bytes!(concat!(
@@ -21,7 +21,7 @@ macro_rules! apple_picture {
     };
 }
 
-/// RGBA as the decoder answers it: premultiplied, each product rounded to the nearest level.
+/// RGBA, premultiplied and rounded to the nearest level.
 fn premultiplied(rgba: &[u8]) -> Vec<u8> {
     let (pixels, _) = rgba.as_chunks::<4>();
     let times = |level: u8, alpha: u8| (f64::from(level) * f64::from(alpha) / 255.0).round() as u8;
@@ -116,7 +116,7 @@ fn an_interlaced_png_equals_the_plain_one() {
 
 #[test]
 fn a_16_bit_png_decodes() {
-    // Two pixels of red, green and blue; the high byte of each sample is its level.
+    // Two RGB pixels. The high byte of each sample is its level.
     let samples = [
         0x12, 0x34, 0xff, 0xff, 0x00, 0x00, //
         0x80, 0x00, 0x01, 0xff, 0x7f, 0x10,
@@ -133,13 +133,13 @@ fn a_16_bit_png_decodes() {
 
 #[test]
 fn a_palette_png_keeps_its_transparency() {
-    // Four colours in 2 bits a pixel; the second is half transparent and the third clear.
+    // Four colours in 2 bits a pixel. The second is half transparent and the third clear.
     let palette = [10, 20, 30, 200, 100, 50, 1, 2, 3, 255, 255, 255];
     let file = png_of(&[
         (b"IHDR", &ihdr((5, 1), 2, 3, false)),
         (b"PLTE", &palette),
         (b"tRNS", &[255, 128, 0]),
-        // The numbers 0, 1, 2, 3 and 0.
+        // The indices 0, 1, 2, 3 and 0.
         (b"IDAT", &stored_zlib(&[0, 0b0001_1011, 0b0000_0000])),
     ]);
     let image = decode(&file, whole()).expect("decodes");
@@ -179,7 +179,7 @@ fn an_opaque_jpeg_is_marked_opaque() {
 
 #[test]
 fn every_offered_format_decodes() {
-    // The same grey picture, so each format answers the grey that the JPEG does, or nearly.
+    // The same grey picture in other formats.
     let grey = decode(apple_picture!("opaque.jpg"), whole()).expect("decodes");
     let pictures: [(&str, &[u8]); 2] = [
         ("gif", apple_picture!("opaque.gif")),
@@ -210,8 +210,7 @@ fn a_jpeg_decodes_in_every_scan_order() {
 
 #[test]
 fn a_grey_and_a_subsampled_jpeg_decode() {
-    // Brightness alone, and brightness with colour at half its size that says "grey": both are the
-    // brightness as it is.
+    // Luma alone, and luma with neutral chroma at half size.
     let level = |x: usize, y: usize| (x * 40 + y * 25) as u8;
     let grey: &[(u8, u8)] = &[(1, 1)];
     let halved: &[(u8, u8)] = &[(2, 2), (1, 1), (1, 1)];
@@ -273,7 +272,7 @@ fn a_lossless_webp_equals_its_picture() {
 
 #[test]
 fn a_webp_that_names_no_alpha_is_opaque() {
-    // One colour whose alpha is 7, in a file whose head says that alpha is not used, and then is.
+    // One colour with alpha 7. The header says once that alpha is unused, once that it is used.
     for has_alpha in [false, true] {
         let mut bits = lossless_head((3, 3), has_alpha);
         // No transform, no colour cache, one group of codes.
@@ -292,7 +291,7 @@ fn a_webp_that_names_no_alpha_is_opaque() {
     }
 }
 
-/// A smooth picture, which a lossy format keeps closely.
+/// A smooth picture, which lossy formats keep closely.
 fn ramp(width: usize, height: usize, alpha: bool) -> Vec<u8> {
     (0..height)
         .flat_map(|y| (0..width).map(move |x| (x, y)))
@@ -314,7 +313,7 @@ fn a_lossy_webp_is_near_its_picture() {
     let rgba = ramp(48, 32, true);
     let image = decode(&webp((48, 32), WebPKind::Lossy, &rgba), whole()).expect("decodes");
     assert!(!image.is_opaque());
-    // The alpha is stored without loss.
+    // Alpha is stored without loss.
     let alphas = |pixels: &[u8]| -> Vec<u8> { pixels.chunks(4).map(|pixel| pixel[3]).collect() };
     assert_eq!(alphas(image.pixels()), alphas(&rgba));
     assert!(furthest(image.pixels(), &premultiplied(&rgba)) <= 8);
@@ -457,7 +456,7 @@ fn a_rotated_jpeg_decodes_upright() {
 
 #[test]
 fn a_png_and_a_webp_turn_upright() {
-    // Stored: three pixels in one row. Orientation 6 puts the first on top.
+    // Three pixels in one stored row. Orientation 6 puts the first on top.
     let rgb = [1, 2, 3, 4, 5, 6, 7, 8, 9];
     let rows = stored_zlib(&unfiltered(&rgb, 9));
     let png = png_of(&[
@@ -488,8 +487,8 @@ fn what_follows_a_png_is_not_read() {
 
 #[test]
 fn a_profile_of_any_length_refuses_no_png() {
-    // The package takes a row's memory from the same limit as the unpacked profile before it, so a
-    // profile just below the limit left too little for the row.
+    // The package takes a row's memory from the same limit as the profile before it, so a profile
+    // just below the limit leaves too little for the row.
     let sides = (8_000, 2);
     let pixels = noise(8_000 * 2 * 4);
     let expected = decode(&png(sides, 4, &pixels), whole()).expect("decodes");
@@ -533,12 +532,11 @@ fn a_target_past_the_byte_cap_shrinks() {
     let color = |x: usize, y: usize| [x as u8, y as u8, 7];
     let file = jpeg((3000, 2000), Scans::Together, color);
     let image = decode(&file, whole()).expect("the shrunk target fits");
-    // The largest picture of 3 by 2 that holds at most 4,194,304 pixels.
+    // The largest picture of 3 by 2 within 4,194,304 pixels.
     assert_eq!(sides(&image), (2508, 1672));
 }
 
-/// The mean of the area each target pixel covers, worked out in floating point from the picture's
-/// premultiplied pixels: the slow and plain way.
+/// The mean of the area each target pixel covers, computed directly in floating point.
 fn scaled(from: &[u8], (width, height): (usize, usize), to: (usize, usize)) -> Vec<u8> {
     let share = |source: usize, target: usize, from: usize, to: usize| {
         let step = from as f64 / to as f64;
@@ -584,7 +582,7 @@ fn scaled_pictures_are_the_mean_of_their_areas() {
 
 #[test]
 fn a_transparent_edge_keeps_no_dark_rim() {
-    // An opaque white pixel beside a clear black one: half as opaque, and white.
+    // An opaque white pixel beside a clear black one gives half-opaque white.
     let file = png((2, 1), 4, &[255, 255, 255, 255, 0, 0, 0, 0]);
     let image = decode(&file, DecodeAsk::new(1, 1)).expect("decodes");
     assert_eq!(image.pixels(), [128; 4]);
@@ -592,7 +590,7 @@ fn a_transparent_edge_keeps_no_dark_rim() {
 
 #[test]
 fn reduced_jpegs_are_the_mean_of_their_blocks() {
-    // At an eighth of its size each block is one pixel; at the steps between, still flat.
+    // At an eighth of the size each block is one pixel. The steps between are still flat.
     let color = |x: usize, y: usize| [x as u8 * 50, y as u8 * 50, 90];
     for scans in [Scans::Together, Scans::Apart, Scans::Progressive] {
         let file = jpeg((32, 40), scans, color);
@@ -616,7 +614,7 @@ fn reduced_jpegs_are_the_mean_of_their_blocks() {
 #[test]
 fn a_profile_converts_each_format() {
     let profile = super::color::display_p3();
-    // Pure red under Display P3 clips to sRGB's red; its green has the same end.
+    // Pure red and green under Display P3 clip to those of sRGB.
     let rgb = [255, 0, 0, 0, 255, 0];
     let mut icc = b"ICC_PROFILE\0\x01\x01".to_vec();
     icc.extend(&profile);
@@ -641,7 +639,7 @@ fn a_profile_converts_each_format() {
         (b"ICCP", &profile),
         (b"VP8L", &data),
     ]);
-    // Half levels show that the profile is read at all: they move, where the ends only clip.
+    // Full levels only clip. Half levels move, which shows that the profile is applied.
     for (name, file) in [("jpeg", &jpeg), ("png", &png), ("webp", &webp)] {
         let image = decode(file, whole()).expect("decodes");
         assert_eq!(image.pixels()[..4], [255, 0, 0, 255], "{name}");
@@ -658,7 +656,7 @@ fn a_profile_converts_each_format() {
 
 #[test]
 fn chunks_that_make_no_picture_are_stepped_over() {
-    // Text that would unpack to 200 MB, an animation, and a chunk nobody knows.
+    // Text that would unpack to 200 MB, an animation, and an unknown chunk.
     let mut text = b"Comment\0\0".to_vec();
     text.extend(super::files::zeros_zlib(1 << 20));
     let rows = stored_zlib(&unfiltered(&[50, 60], 2));
@@ -677,7 +675,7 @@ fn chunks_that_make_no_picture_are_stepped_over() {
 
 #[test]
 fn a_jpeg_sampled_in_an_odd_way_decodes() {
-    // Three rows of brightness for one of colour, and colour finer than brightness.
+    // Three rows of luma for one of chroma, and chroma finer than luma.
     for components in [[(1, 3), (1, 1), (1, 1)], [(1, 1), (2, 2), (4, 1)]] {
         let file = Jpeg {
             sides: (33, 50),
@@ -687,7 +685,7 @@ fn a_jpeg_sampled_in_an_odd_way_decodes() {
         }
         .file(|component, _, _| if component == 0 { 77 } else { 128 });
         for ask in [whole(), DecodeAsk::new(9, 9)] {
-            // Some of these are refused; none may end the decode in another way.
+            // Some of these are refused, but none may panic.
             if let Ok(image) = decode(&file, ask) {
                 assert!(image.is_opaque());
             }

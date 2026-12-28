@@ -1,16 +1,16 @@
-//! The drawing surface: premultiplied sRGB RGBA in `f32` per channel, so layers and gradients
-//! keep their precision until [`Canvas::to_rgba8`] rounds once at the end.
+//! The drawing surface: premultiplied sRGB RGBA in `f32`, rounded only once, in
+//! [`Canvas::to_rgba8`].
 
 use super::area::Area;
 use super::gradient::{BESIDE, Shader};
 use crate::raster::wiped::WipedBytes;
 
-/// Premultiplied RGBA, each channel in 0..=1, colour never above alpha.
+/// Premultiplied RGBA, each channel in 0..=1 and colour never above alpha.
 pub(super) type Pixel = [f32; 4];
 
 pub(super) const CLEAR: Pixel = [0.0; 4];
 
-/// The share of a pixel each coverage byte stands for, from 0 to 1.
+/// Each coverage byte as a share from 0 to 1.
 static SHARES: [f32; 256] = {
     let mut shares = [0.0; 256];
     let mut c = 0;
@@ -21,27 +21,27 @@ static SHARES: [f32; 256] = {
     shares
 };
 
-/// Pixels of a part of the glyph's canvas: the whole of it, or the box a layer can be painted in.
+/// The whole of a glyph's canvas, or the box a layer can be painted in.
 pub(super) struct Canvas {
     area: Area,
-    /// None until the first is written: a layer often waits, clear, for the ones above it.
+    /// Empty until the first write, because a layer often stays clear while the ones above it are
+    /// drawn.
     pixels: Vec<Pixel>,
-    /// A box around every pixel written: those outside it are [`CLEAR`].
+    /// A box around every pixel written. Those outside it are [`CLEAR`].
     inked: Area,
 }
 
-/// The coverage of a clip, one byte for each pixel of the box it can cover. Outside it the clip
-/// covers nothing.
+/// The coverage of a clip, one byte per pixel of `area`. Outside it the clip covers nothing.
 pub(super) struct Clip {
     pub(super) area: Area,
-    /// Wiped when the clip goes: the coverage of a glyph's outlines can tell what text was shown.
+    /// Wiped on drop, because the shapes can tell what text was shown.
     pub(super) mask: WipedBytes,
-    /// How many pixels it covers at all: a paint works out its color for those alone.
+    /// The number of pixels with any coverage. Paints are charged by it.
     pub(super) covered: u64,
 }
 
 impl Clip {
-    /// The clip of `mask` over `area`, cut by the clip `around` it.
+    /// The clip of `mask` over `area`, intersected with the clip `around` it.
     pub(super) fn new(area: Area, mut mask: WipedBytes, around: Option<&Clip>) -> Self {
         if let Some(around) = around {
             for y in area.rows() {
@@ -59,7 +59,7 @@ impl Clip {
 }
 
 impl Canvas {
-    /// A transparent canvas of `area`. The caller keeps it small (see `MAX_SIDE`).
+    /// A transparent canvas. The caller limits its size (`MAX_SIDE`).
     pub(super) fn new(area: Area) -> Self {
         Canvas {
             area,
@@ -76,7 +76,7 @@ impl Canvas {
         self.inked
     }
 
-    /// Makes ready to write to the pixels of `area`, a box within the canvas's.
+    /// Call this before writing to `area`, which must lie within the canvas.
     pub(super) fn ink(&mut self, area: Area) {
         self.inked = self.inked.around(area);
         if self.pixels.is_empty() && !area.is_empty() {
@@ -84,7 +84,7 @@ impl Canvas {
         }
     }
 
-    /// The pixels of `part`, a box within the canvas's, in its row `y`.
+    /// Row `y` of `part`, which must lie within the canvas.
     pub(super) fn row(&self, y: u32, part: Area) -> &[Pixel] {
         &self.pixels[self.area.span(y, part)]
     }
@@ -93,14 +93,13 @@ impl Canvas {
         &mut self.pixels[self.area.span(y, part)]
     }
 
-    /// The box a paint within `clip` can change (`None` for no clip).
+    /// The box that a paint within `clip` can change.
     pub(super) fn paintable(&self, clip: Option<&Clip>) -> Area {
         clip.map_or(self.area, |clip| clip.area.within(self.area))
     }
 
-    /// Draws the gradient of `shader` source-over onto every pixel, scaled by the coverage of
-    /// `clip` (`None` covers the whole canvas). A pixel where it has no color (outside a radial
-    /// gradient's cone, a NaN in the geometry) stays as it is.
+    /// Paints a gradient source-over, scaled by the coverage of `clip`. Pixels where the gradient
+    /// has no colour stay unchanged.
     pub(super) fn fill(&mut self, clip: Option<&Clip>, shader: &mut Shader<'_>) {
         let part = self.paintable(clip);
         self.ink(part);
@@ -119,7 +118,7 @@ impl Canvas {
         }
     }
 
-    /// Draws `color` as [`Canvas::fill`] draws a paint that has the same color everywhere.
+    /// Paints one colour source-over, scaled by the coverage of `clip`.
     pub(super) fn fill_solid(&mut self, clip: Option<&Clip>, color: Pixel) {
         let part = self.paintable(clip);
         self.ink(part);
@@ -132,8 +131,7 @@ impl Canvas {
         }
     }
 
-    /// Premultiplied RGBA8, row-major. Channels are clamped to 0..=1 and colour to alpha, so
-    /// the bytes are always valid premultiplied pixels.
+    /// Premultiplied RGBA8, row by row. Channels are clamped to 0..=1 and colour to alpha.
     pub(super) fn to_rgba8(&self) -> Vec<u8> {
         let mut out = vec![0; self.area.pixels() * 4];
         for y in self.inked.rows() {
@@ -147,8 +145,8 @@ impl Canvas {
     }
 }
 
-/// Its pixels are wiped when it goes: a glyph's drawing can tell what text was shown. Those never
-/// written are zeros already.
+/// Wipes the pixels, because a glyph's drawing can tell what text was shown. Pixels never written
+/// are zero already.
 impl Drop for Canvas {
     fn drop(&mut self) {
         for y in self.inked.rows() {
@@ -162,7 +160,6 @@ impl Drop for Canvas {
     }
 }
 
-/// `src` source-over onto `dst`, scaled by `coverage`.
 #[inline]
 fn paint_over(dst: &mut Pixel, src: Pixel, coverage: f32) {
     let keep = 1.0 - src[3] * coverage;
@@ -171,10 +168,8 @@ fn paint_over(dst: &mut Pixel, src: Pixel, coverage: f32) {
     }
 }
 
-/// `color` source-over onto `row`, scaled by the `coverage` of each of its pixels. Most pixels of a
-/// shape are ones it covers wholly or not at all, so eight of a kind are done at once: an opaque
-/// color replaces what it covers. What is left has no branch for a pixel, as no coverage at all
-/// leaves it as it is.
+/// Paints `color` over `row`. Most pixels are covered wholly or not at all, so eight of a kind are
+/// handled at once.
 fn paint_covered(row: &mut [Pixel], coverage: &[u8], color: Pixel) {
     let is_opaque = color[3] == 1.0;
     let (eights, last) = row.as_chunks_mut::<8>();
@@ -195,12 +190,11 @@ fn paint_covered(row: &mut [Pixel], coverage: &[u8], color: Pixel) {
     }
 }
 
-/// The fewest pixels of [`BESIDE`] whose places are worked out side by side with those of the others:
-/// for fewer, one by one takes less.
+/// With fewer covered pixels than this, one by one is faster than [`BESIDE`] at once.
 const MIN_BESIDE: u32 = 5;
 
-/// The gradient of `shader` source-over onto `row`, at most [`BESIDE`] pixels from the one at column
-/// and row `(x, y)` on, scaled by the coverage of each: 0 past the end of the row.
+/// Paints up to [`BESIDE`] pixels of a gradient, starting at column and row `(x, y)`. `covers` is 0
+/// past the end of the row.
 fn paint_shaded(
     row: &mut [Pixel],
     covers: [u8; BESIDE],
@@ -221,7 +215,7 @@ fn paint_shaded(
             return;
         };
         if let Some(colors) = shader.colors(&found) {
-            // No branch for a pixel: one that is not covered stays as it is.
+            // Without a branch per pixel. One that is not covered stays unchanged.
             for ((dst, src), c) in row.iter_mut().zip(colors).zip(covers) {
                 paint_over(dst, src, SHARES[usize::from(c)]);
             }
@@ -243,14 +237,14 @@ fn paint_shaded(
     }
 }
 
-/// [`paint_shaded`] where few of the pixels are covered: it goes from one of those to the next.
+/// [`paint_shaded`] for few covered pixels.
 fn paint_few(row: &mut [Pixel], covers: [u8; BESIDE], (x, y): (u32, u32), shader: &mut Shader<'_>) {
     let mut left = u64::from_le_bytes(covers);
     while left != 0 {
         let i = left.trailing_zeros() as usize / 8;
         left &= !(0xFF << (8 * i));
         let place = shader.place(x + i as u32, y);
-        // A NaN has no color. Outside a cone that is all there is to find out.
+        // Outside a cone every place is NaN.
         if !place.is_nan()
             && let Some(src) = shader.color(place)
         {
@@ -259,22 +253,20 @@ fn paint_few(row: &mut [Pixel], covers: [u8; BESIDE], (x, y): (u32, u32), shader
     }
 }
 
-/// How many bytes of `mask` are not 0. Counted in bytes, which hold the count of 255.
+/// How many bytes of `mask` are not 0. A `u8` can count 255 of them.
 fn covered(mask: &[u8]) -> u64 {
     let count = |bytes: &[u8]| bytes.iter().map(|c| u8::from(*c > 0)).sum::<u8>();
     mask.chunks(255).map(|bytes| u64::from(count(bytes))).sum()
 }
 
-/// A pixel as RGBA8: each channel held to 0..=1 and to alpha, then rounded to 0..=255. NaN (never
-/// expected) becomes 0.
+/// Clamps each channel to 0..=1 and to alpha, then rounds. NaN becomes 0.
 #[inline]
 fn to_bytes(p: Pixel) -> [u8; 4] {
-    // Not `clamp(0.0, a)`, whose check of its bounds keeps the channels from being one vector.
+    // `clamp(0.0, a)` would check its bounds, which prevents vectorising.
     let a = p[3].clamp(0.0, 1.0);
     p.map(|c| (c.max(0.0).min(a) * 255.0).round() as u8)
 }
 
-/// A straight sRGB RGBA8 color as a premultiplied pixel.
 pub(super) fn premultiply([red, green, blue, alpha]: [u8; 4]) -> Pixel {
     let a = f32::from(alpha) / 255.0;
     [
@@ -285,7 +277,6 @@ pub(super) fn premultiply([red, green, blue, alpha]: [u8; 4]) -> Pixel {
     ]
 }
 
-/// Multiplies coverage `into` by `by`, pixel by pixel (intersecting two clips).
 fn intersect(into: &mut [u8], by: &[u8]) {
     for (a, &b) in into.iter_mut().zip(by) {
         *a = ((u16::from(*a) * u16::from(b) + 127) / 255) as u8;

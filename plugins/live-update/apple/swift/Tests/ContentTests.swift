@@ -6,7 +6,7 @@ import XCTest
 
 private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-/// A content of the header's, with pointers into memory that is written over once `use` returns.
+/// The content's memory is overwritten once `use` returns, so a pointer that was kept shows.
 private func withContent<Value>(
     texts: [String?] = ["Title", "Text", "Chip", nil], segments: [FramebindLiveMark] = [],
     points: [FramebindLiveMark] = [], change: (inout FramebindLiveContent) -> Void = { _ in },
@@ -15,7 +15,7 @@ private func withContent<Value>(
     var buffers: [UnsafeMutableBufferPointer<UInt8>] = []
     let borrowed = texts.map { text -> FramebindLiveText in
         guard let text else { return FramebindLiveText(bytes: nil, len: 0) }
-        // An empty text has a pointer that must not be read: one past a byte of its own.
+        // An empty text has a pointer that must not be read. A byte is there that would show.
         let buffer = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: text.utf8.count + 1)
         _ = buffer.initialize(from: Array(text.utf8) + [0xFF])
         buffers.append(buffer)
@@ -47,7 +47,6 @@ private func copied(_ content: FramebindLiveContent) -> FramebindLiveUpdateAttri
     FramebindLiveUpdateAttributesV1.ContentState(copying: content, appName: "Vault", now: now)
 }
 
-/// What the C content becomes, and how much of it ActivityKit takes.
 final class ContentTests: XCTestCase {
     func testEveryFieldIsCopied() {
         let marks = [FramebindLiveMark(at: 3, color: 0xFF00_00FF), FramebindLiveMark(at: 7, color: 1)]
@@ -100,7 +99,7 @@ final class ContentTests: XCTestCase {
     }
 
     /// The channel's limits: 96, 192, 28 and 96 bytes of text, 10 segments and 4 points. A control
-    /// character is the longest in JSON, six bytes for one.
+    /// character takes the most room in JSON, six bytes.
     func testTheLargestContentFits() throws {
         let mark = FramebindLiveMark(at: 2_147_483_647, color: .max)
         for character in ["a", "\"", "\u{1}", "\u{1F512}"] {
@@ -135,8 +134,8 @@ final class ContentTests: XCTestCase {
         XCTAssertFalse(attributes.fits(state))
     }
 
-    /// What an activity of the first release holds. If this fails, an app update cannot end what the
-    /// version before it left on screen: undo the change, do not correct the test.
+    /// An activity of the first release. When this fails, an app update cannot end what the version
+    /// before it left on the screen. Undo the change and leave the test as it is.
     func testAnEarlierReleasesActivityIsStillRead() throws {
         XCTAssertEqual(
             String(describing: FramebindLiveUpdateAttributesV1.self),

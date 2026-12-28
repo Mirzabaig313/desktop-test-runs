@@ -1,8 +1,5 @@
-//! The heap operations of the reactive graph itself (rule 11): a signal write and the flush that
-//! re-runs what read it, with no element tree around them. Every widget that reacts to anything
-//! pays these on each change (a slider drag, a resize, a scroll position read). The counting
-//! allocator is this binary's global allocator, so it is its own test binary. `framebind-core`
-//! forbids `unsafe` and cannot count, so these tests live here.
+//! The heap operations of the reactive graph alone: a signal write and the flush that reruns its
+//! readers.
 
 use framebind_core::{Runtime, Signal, effect, memo, signal};
 use framebind_test::heap::{self, CountingAllocator, count};
@@ -10,68 +7,67 @@ use framebind_test::heap::{self, CountingAllocator, count};
 #[global_allocator]
 static HEAP: CountingAllocator = CountingAllocator;
 
-/// A write in place (`Signal::update`) that re-runs one effect reading it: none. The runtime
-/// keeps the room of its walk stack, its queue and each reader's lists, so a run that reads
-/// what its last run read allocates nothing.
+/// A `Signal::update` that reruns one effect. The runtime keeps the room of its lists, so a run
+/// that reads what the last one read allocates nothing.
 const EFFECT_WRITE_OPS: u64 = 0;
 
-/// The same write with `Signal::set`: none either. The new value takes the old one's place in
-/// its box (it was a new box and the old one's free, 2 more, before 2026-12-18).
+/// The same with `Signal::set`, which puts the new value in the old one's box.
 const EFFECT_SET_OPS: u64 = EFFECT_WRITE_OPS;
 
-/// A write in place that changes a memo, which re-runs the one effect reading it: only the
-/// memo's new value, a box of its own (an allocation, and the old value's free).
+/// A write that changes a memo: the memo's new value is a new box, and the old one is freed.
 const MEMO_WRITE_OPS: u64 = 2;
 
-/// A write in place that a memo filters out: the memo recomputes to an equal value (its box and
-/// that box's free), and its reader does not run.
+/// A write that a memo recomputes to an equal value for. Its reader does not run.
 const FILTERED_WRITE_OPS: u64 = 2;
 
-/// A `Signal::set` while a `Signal::with` holds the value: the reader keeps the old box, so
-/// the set makes a new one (an allocation), and the old box is freed when the reader is done.
+/// A `Signal::set` inside a `Signal::with` of the same signal. The reader keeps the old box, so the
+/// set makes a new one.
 const SET_UNDER_WITH_OPS: u64 = 2;
 
-/// A write in place to a signal that nothing reads.
 const UNREAD_WRITE_OPS: u64 = 0;
 
-/// How many signals the wide effect reads: past the count up to which the runtime finds a
-/// repeated read by a scan, so its reads are indexed by a set too.
+/// Enough reads that the runtime finds a repeated one with a set instead of a scan.
 const WIDE_READS: usize = 20;
 
-/// A write in place that re-runs an effect reading `WIDE_READS` signals: none, the set of its
-/// reads included.
 const WIDE_WRITE_OPS: u64 = 0;
 
-/// How many effects read the fanned-out signal.
 const FAN_OUT_READERS: usize = 50;
 
-/// A write in place that re-runs `FAN_OUT_READERS` effects: none.
 const FAN_OUT_WRITE_OPS: u64 = 0;
 
-/// How many writes in place a handler makes before the one flush.
 const WRITES_BEFORE_FLUSH: u32 = 1_000;
 
-/// `WRITES_BEFORE_FLUSH` writes in place to one signal, then the flush that re-runs its one
-/// reader once: none. The queue lists an effect once, however many writes reach it.
+/// The flush lists an effect once, however many writes reach it.
 const MANY_WRITES_OPS: u64 = 0;
 
-/// A write in place whose reader writes a second signal, which re-runs a second effect in the
-/// flush's next round: none.
+/// A write whose reader writes a second signal, which reruns another effect in the next round of
+/// the flush.
 const TWO_ROUNDS_OPS: u64 = 0;
 
-/// A `Signal::set` with the value the signal holds: a signal does not compare, so its reader
-/// re-runs, and the write costs what any set costs: none.
+/// A signal does not compare values, so an equal one reruns the reader too.
 const EQUAL_SET_OPS: u64 = EFFECT_SET_OPS;
 
-/// Writes `s` in place and flushes, `times` times, so the lists the write uses reach their
-/// size (a first write after the build may grow what a later one reuses).
+/// A signal that holds `start`, read by `readers` effects.
+fn signal_with_readers(rt: &Runtime, start: u32, readers: usize) -> Signal<u32> {
+    rt.enter(|| {
+        let s = signal(start);
+        for _ in 0..readers {
+            effect(move || {
+                s.get();
+            });
+        }
+        s
+    })
+}
+
+/// Writes and flushes a few times, so the lists that are kept reach their size.
 fn warm(rt: &Runtime, s: Signal<u32>, times: u32) {
     for _ in 0..times {
         write_and_flush(rt, s);
     }
 }
 
-/// One write in place and the flush that follows it.
+/// Returns how many effects ran.
 fn write_and_flush(rt: &Runtime, s: Signal<u32>) -> u32 {
     rt.enter(|| s.update(|v| *v += 1));
     rt.flush().effects_run
@@ -80,13 +76,7 @@ fn write_and_flush(rt: &Runtime, s: Signal<u32>) -> u32 {
 #[test]
 fn a_write_that_reruns_an_effect() {
     let rt = Runtime::new();
-    let s = rt.enter(|| {
-        let s = signal(0u32);
-        effect(move || {
-            s.get();
-        });
-        s
-    });
+    let s = signal_with_readers(&rt, 0, 1);
     assert!(heap::is_installed(), "the counting allocator counts");
     warm(&rt, s, 3);
     let (runs, ops) = count(|| write_and_flush(&rt, s));
@@ -98,13 +88,7 @@ fn a_write_that_reruns_an_effect() {
 #[test]
 fn a_set_allocates_nothing() {
     let rt = Runtime::new();
-    let s = rt.enter(|| {
-        let s = signal(0u32);
-        effect(move || {
-            s.get();
-        });
-        s
-    });
+    let s = signal_with_readers(&rt, 0, 1);
     warm(&rt, s, 3);
     let (runs, ops) = count(|| {
         rt.enter(|| s.set(100));
@@ -184,15 +168,7 @@ fn a_wide_reader_reruns_at_a_fixed_cost() {
 #[test]
 fn a_fanned_out_write_reruns_every_reader() {
     let rt = Runtime::new();
-    let s = rt.enter(|| {
-        let s = signal(0u32);
-        for _ in 0..FAN_OUT_READERS {
-            effect(move || {
-                s.get();
-            });
-        }
-        s
-    });
+    let s = signal_with_readers(&rt, 0, FAN_OUT_READERS);
     warm(&rt, s, 3);
     let (runs, ops) = count(|| write_and_flush(&rt, s));
     assert_eq!((runs, ops), (FAN_OUT_READERS as u32, FAN_OUT_WRITE_OPS));
@@ -201,13 +177,7 @@ fn a_fanned_out_write_reruns_every_reader() {
 #[test]
 fn many_writes_before_one_flush() {
     let rt = Runtime::new();
-    let s = rt.enter(|| {
-        let s = signal(0u32);
-        effect(move || {
-            s.get();
-        });
-        s
-    });
+    let s = signal_with_readers(&rt, 0, 1);
     warm(&rt, s, 3);
     let (runs, ops) = count(|| {
         rt.enter(|| {
@@ -272,8 +242,7 @@ fn a_write_after_a_panicking_flush() {
         rt.flush()
     }));
     assert!(failed.is_err(), "the flush re-raised the effect's panic");
-    // Straight after the panic, with nothing to grow the lists again first: whatever the
-    // unwind left behind shows here.
+    // No write in between that could repair what the panic left behind.
     let (runs, ops) = count(|| write_and_flush(&rt, s));
     assert_eq!((runs, ops), (1, EFFECT_WRITE_OPS));
 }
@@ -281,13 +250,7 @@ fn a_write_after_a_panicking_flush() {
 #[test]
 fn an_equal_set_reruns_the_reader() {
     let rt = Runtime::new();
-    let s = rt.enter(|| {
-        let s = signal(7u32);
-        effect(move || {
-            s.get();
-        });
-        s
-    });
+    let s = signal_with_readers(&rt, 7, 1);
     rt.enter(|| s.set(7));
     rt.flush();
     let (runs, ops) = count(|| {
@@ -300,18 +263,9 @@ fn an_equal_set_reruns_the_reader() {
 #[test]
 fn a_quiet_flush_after_a_busy_one() {
     let rt = Runtime::new();
-    let s = rt.enter(|| {
-        let s = signal(0u32);
-        for _ in 0..FAN_OUT_READERS {
-            effect(move || {
-                s.get();
-            });
-        }
-        s
-    });
+    let s = signal_with_readers(&rt, 0, FAN_OUT_READERS);
     warm(&rt, s, 3);
-    // The busy flush leaves the queue's and the walk's room above what a quiet one needs; the
-    // quiet one keeps it rather than shrinking it.
+    // The busy flush leaves more room than a quiet one needs, and the quiet one keeps it.
     let (runs, ops) = count(|| rt.flush().effects_run);
     assert_eq!((runs, ops), (0, 0));
 }
@@ -319,13 +273,7 @@ fn a_quiet_flush_after_a_busy_one() {
 #[test]
 fn a_set_under_a_with_makes_a_new_box() {
     let rt = Runtime::new();
-    let s = rt.enter(|| {
-        let s = signal(0u32);
-        effect(move || {
-            s.get();
-        });
-        s
-    });
+    let s = signal_with_readers(&rt, 0, 1);
     warm(&rt, s, 3);
     let (runs, ops) = count(|| {
         rt.enter(|| {

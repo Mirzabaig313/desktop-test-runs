@@ -1,9 +1,7 @@
-//! [`GlassStyle::mix`] and [`GlassModel::mix`]: every number of a glass between two styles, and
-//! the size class between a style's two models.
+//! [`GlassStyle::mix`], [`GlassModel::mix`], and the size class between a style's two models.
 
 use crate::{GlassModel, GlassRim, GlassStyle, Rgba};
 
-/// Two models that share no number.
 fn models() -> (GlassModel, GlassModel) {
     let a = GlassModel::new(
         [0.1, 0.9, -0.3, 1.0],
@@ -25,7 +23,6 @@ fn models() -> (GlassModel, GlassModel) {
     (a, b)
 }
 
-/// Every number of `m`, in one order.
 fn numbers(m: GlassModel) -> Vec<f32> {
     let r = m.rim;
     [
@@ -40,7 +37,6 @@ fn numbers(m: GlassModel) -> Vec<f32> {
     .concat()
 }
 
-/// Two styles that share no number.
 fn ends() -> (GlassStyle, GlassStyle) {
     let (m, n) = models();
     let a = GlassStyle::new(Rgba(0, 10, 20, 40), Rgba(200, 200, 200, 255))
@@ -60,7 +56,7 @@ fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-5
 }
 
-/// Whether every number of `got` is the mean of the two at the same place.
+/// Whether every number of `got` is the mean of the two at its place.
 fn means(got: GlassModel, a: GlassModel, b: GlassModel) -> Result<(), String> {
     let (got, a, b) = (numbers(got), numbers(a), numbers(b));
     for at in 0..got.len() {
@@ -144,8 +140,7 @@ fn mix_with_an_infinite_number_is_never_nan() {
 
 #[test]
 fn params_interpolate_between_anchors() {
-    // The mix of two models at 0.5 is their mean, and a surface of 101 dp, half way from 62 to 140,
-    // draws the mean of the small and the large model.
+    // 101 dp is half way from 62 to 140.
     let (a, b) = models();
     means(a.mix(b, 0.5), a, b).unwrap();
     let style = GlassStyle::new(Rgba(0, 0, 0, 0), Rgba(0, 0, 0, 255)).with_model(a, b);

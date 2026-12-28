@@ -1,6 +1,3 @@
-//! Where the app's requests point the text services: a field the store's document manager with
-//! its scope, a secret the empty one, and a new field a fresh context.
-
 use framebind_core::InputKind;
 
 use super::super::TsfFocus;
@@ -43,7 +40,7 @@ fn a_secret_field_takes_the_empty_manager() {
 #[test]
 fn a_secret_buffer_is_a_secret_whatever_its_config() {
     let mut typist = typist(config(SECRET), "hunter2");
-    // The config says text, the buffer is a secret one: the keyboard is told a secret.
+    // The config says text, but the buffer is a secret one.
     typist.set_first_config(config(InputKind::Text));
     typist.focus_first();
     assert_eq!(typist.focus_work(), Some((TsfFocus::Secret, true)));
@@ -108,7 +105,7 @@ fn leaving_the_fields_leaves_both_managers() {
 fn a_focus_owed_twice_stays_fresh() {
     let mut typist = typist(config(InputKind::Text), "abc");
     typist.focus_first();
-    // Not taken: the kind changes before the window hears of the new field.
+    // The kind changes before the window has taken the work.
     typist.set_first_config(config(InputKind::Number));
     assert_eq!(
         typist.focus_work(),

@@ -1,5 +1,5 @@
-//! A cut's text goes only from the field it was cut in, while that field keeps the focus and
-//! stays enabled from the cut to the platform's confirmation ([`App::confirm_copy`]).
+//! A cut text is deleted only if its field stays focused and enabled until the platform confirms
+//! the copy ([`App::confirm_copy`]).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -13,8 +13,7 @@ use crate::{
     TextInputConfig, clipboard_cut, signal,
 };
 
-/// One field and a button, each 300 × 40 dp in a column. The field's semantics follow
-/// `disabled`; the button does nothing.
+/// A field and a button below it, each 300 × 40 dp. The field's semantics follow `disabled`.
 struct Form {
     app: App,
     field: ElementId,
@@ -106,7 +105,7 @@ impl Form {
             .update(move || buffer.with(|b| b.text().to_owned()))
     }
 
-    /// Cuts the selection and returns the serial of its copy.
+    /// Returns the serial of the copy.
     fn cut(&mut self) -> u64 {
         let buffer = self.buffer;
         self.app.take_requests();
@@ -121,7 +120,7 @@ impl Form {
             .unwrap_or_else(|| panic!("a copy: {requests:?}"))
     }
 
-    /// The field focused, "hello world" with "hello" selected.
+    /// The field focused, with "hello" of "hello world" selected.
     fn ready(&mut self) {
         let field = self.field;
         self.focus(Some(field));
@@ -158,7 +157,7 @@ fn a_cut_whose_field_was_disabled_then_enabled_with_the_same_range_reselected_de
     f.select(5, 5);
     f.set_disabled(false);
     f.select(0, 5);
-    // Same text, same selection, focused and enabled again: the user did not cut this time.
+    // The state is the same again, but the field was not focused and enabled the whole time.
     assert!(!f.app.confirm_copy(serial));
     assert_eq!(f.text(), "hello world");
 }

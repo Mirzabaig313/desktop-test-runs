@@ -2,32 +2,27 @@
 import QuartzCore
 import UIKit
 
-/// The privacy cover: an opaque window of its own over everything the scene shows, the host's view, a
-/// share sheet and an alert among it, in the page's colour and with nothing on it but the app's `text`
-/// while the screen is captured. The picture iOS
-/// takes of the app for the app switcher, and the app's live card there, show it in place of the page.
+/// An opaque window in the page's colour over everything the scene shows, share sheets and alerts
+/// too. The app switcher shows it in place of the page.
 ///
-/// It decides nothing: Rust says when it is up (`HostSession.cover`). It is never the key window, so
-/// the keyboard's field and the first responder stay as they are, and while it is up it takes the
-/// touches, since what lies under it cannot be seen.
+/// Rust decides when it is up. It never becomes the key window, so the focused field keeps the
+/// focus, and it takes the touches while it is up.
 @MainActor
 final class PrivacyCover {
     private let window: UIWindow
     private let color: UIColor
     private let label = UILabel()
 
-    /// What the cover says, in its middle; nil for an empty one.
+    /// What the cover says in its middle.
     var text: String? {
         get { label.text }
         set { if newValue != label.text { label.text = newValue } }
     }
 
-    /// A cover for `scene`, not shown. `pageColor` gives the packed page colour for the dark or the
-    /// light theme; it is asked again for each, so the picture iOS takes for the other setting has that
-    /// one's colour.
+    /// `pageColor` is asked for light and for dark, since iOS takes a picture of the app in both.
     init(scene: UIWindowScene, pageColor: @escaping (_ dark: Bool) -> UInt32) {
         color = UIColor { traits in
-            // Opaque whatever comes: 0, a host that is gone, is black.
+            // Opaque in any case: Rust answers 0 when the host is gone.
             UIColor(cgColor: HostView.color(packed: pageColor(traits.userInterfaceStyle == .dark) | 0xFF))
         }
         window = UIWindow(windowScene: scene)
@@ -45,13 +40,11 @@ final class PrivacyCover {
         window.isHidden = true
     }
 
-    /// Shows the cover or takes it off. Shown, it is handed to the system before this returns, as the
-    /// caller may keep the main thread busy after it; within a transaction the caller has open, it goes
-    /// when that one ends (`CATransaction.flush`). The picture for the app switcher is taken after the
-    /// scene's method has returned, so it has the cover either way.
+    /// Hands the cover to the system before it returns, since the caller can keep the main thread
+    /// busy after it.
     func set(up: Bool) {
         guard up == window.isHidden else { return }
-        // Set at each show: the page's colour may be another one by now.
+        // The app may have changed its page's colour since the last time.
         if up { window.rootViewController?.view.backgroundColor = color }
         window.isHidden = !up
         if up { CATransaction.flush() }

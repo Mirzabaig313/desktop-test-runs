@@ -1,21 +1,10 @@
-//! The system's fonts on Windows, as a font chain.
+//! The system's fonts as a font chain.
 //!
-//! DirectWrite has no list of fallback fonts: it answers for one piece of text at a time. So the
-//! chain is built from its answers to [`PROBES`], one character of each script, which are the
-//! fonts every Windows app falls back to. The primary is the interface's font, Segoe UI. Each font
-//! is there once, with the language of every probe it answered, and the fonts of the user's own
-//! language come first.
+//! DirectWrite has no list of fallback fonts and answers for one text at a time. The chain is built
+//! from its answers to [`PROBES`], one character per script, after the interface's font.
 //!
-//! What DirectWrite returns is outside input ([`chain_font`] checks every path, its drive, index
-//! and kind), and it comes through [`FontSource`], so everything here but [`system_fonts`] runs on
-//! any machine:
-//!
-//! - `direct_write` calls DirectWrite and holds its answers; `probe_text` is the text it reads.
-//! - `files` opens a font file: mapped when it is in the fonts folder and only administrators can
-//!   change it, else read.
-//!
-//! The log lines, the start-up error and the way past a font that does not open are the Linux
-//! host's. The lines hold counts only, never a path or a font's name.
+//! What DirectWrite returns is not trusted: [`chain_font`] checks it. Log lines hold counts, never
+//! a path or a font's name.
 
 use std::fmt;
 
@@ -34,8 +23,7 @@ mod files;
 #[expect(unsafe_code, reason = "the COM object DirectWrite reads a probe from")]
 mod probe_text;
 
-/// The most fonts of the chain, the primary among them, as many as the Apple host's. The probes
-/// keep it by their number.
+/// The most fonts in the chain, with the primary.
 pub(crate) const MAX_FONT_ENTRIES: usize = 64;
 
 const _: () = assert!(
@@ -43,28 +31,25 @@ const _: () = assert!(
     "a font for each probe, and the primary"
 );
 
-/// The longest font file path taken, in UTF-16 units: the longest path Windows has, less its
-/// NUL.
+/// The longest path Windows has, without its NUL.
 pub(crate) const MAX_FONT_PATH_UNITS: usize = 32_766;
 
-/// The longest language tag taken, in UTF-16 units: `LOCALE_NAME_MAX_LENGTH`, which counts a NUL.
+/// `LOCALE_NAME_MAX_LENGTH`, which counts the NUL.
 pub(crate) const MAX_LANGUAGE_UNITS: usize = 85;
 
-/// The kinds of font file the text crate reads, as `DWRITE_FONT_FACE_TYPE` has them: CFF,
-/// TrueType and a collection of either.
+/// The `DWRITE_FONT_FACE_TYPE` values the text crate reads: CFF, TrueType, and a collection of
+/// either.
 const KINDS: [i32; 3] = [0, 1, 2];
 
-/// No DirectWrite, or no font that opens: the host has no fonts to build the app with.
 const NO_FONTS_LINE: &str = "start_error=NoFonts";
 
-/// One character DirectWrite is asked a font for.
+/// One character that DirectWrite is asked for a font for.
 struct Probe {
     sample: &'static str,
-    /// The language the text is said to be in, which chooses between the Chinese and the Japanese
-    /// font for a character both have.
+    /// Chooses between the Chinese and the Japanese font for a character both have.
     language: &'static str,
-    /// The tag the font takes: the CJK languages, and one language for each script the text crate
-    /// steers by, as on Linux. A font with none is found by the plain look through the chain.
+    /// The language tag the font gets in the chain. A font without one is still found, by going
+    /// through the chain in order.
     tag: Option<&'static str>,
 }
 
@@ -84,8 +69,8 @@ const fn untagged(sample: &'static str, language: &'static str) -> Probe {
     }
 }
 
-/// The probes, in the chain's order: a character that several fonts have is drawn with the first
-/// of them, so the fonts of one script come before the symbols and the emoji font last.
+/// In the chain's order. A character that several fonts have is drawn with the first, so symbols
+/// and emoji come last.
 const PROBES: [Probe; 37] = [
     tagged("あ", "ja-JP", "ja"),
     tagged("한", "ko-KR", "ko"),
@@ -120,23 +105,21 @@ const PROBES: [Probe; 37] = [
     untagged("ꀀ", "ii-CN"),
     untagged("ܐ", "syr-SY"),
     untagged("ހ", "dv-MV"),
-    // A rare Chinese character, past the first 65,536.
+    // Outside the Basic Multilingual Plane.
     untagged("\u{20000}", "zh-CN"),
     untagged("→", "en-US"),
     untagged("∑", "en-US"),
     tagged("😀", "en-US", "und-Zsye"),
 ];
 
-/// A font as DirectWrite names it, copied out and not checked.
-///
-/// `Debug` prints the length of the path.
+/// A font as DirectWrite names it, not checked. `Debug` prints the path's length only.
 #[derive(Clone)]
 pub(crate) struct SystemFont {
-    /// The path's units, without the NUL; empty when the font is in no file of this machine.
+    /// UTF-16 without a NUL. Empty when the font has no file on this machine.
     pub(crate) file: Vec<u16>,
     /// The face's index in the file.
     pub(crate) face: u32,
-    /// `DWRITE_FONT_FACE_TYPE`.
+    /// A `DWRITE_FONT_FACE_TYPE`.
     pub(crate) kind: i32,
 }
 
@@ -150,31 +133,28 @@ impl fmt::Debug for SystemFont {
     }
 }
 
-/// DirectWrite's answers, and the kind of a drive of this machine.
 pub(crate) trait FontSource {
-    /// The interface's font, or any that draws Latin text; `None` when Windows has neither.
+    /// The interface's font, or else any that draws Latin text.
     fn primary(&self) -> Option<SystemFont>;
-    /// The font Windows draws `sample` with in a text of `language`, or `None` when no font of
-    /// the machine has it.
+    /// The font Windows draws `sample` with in a text of `language`.
     fn fallback(&self, sample: &str, language: &str) -> Option<SystemFont>;
-    /// The user's language, as Windows names it, without the NUL.
+    /// The user's language as Windows names it, without a NUL.
     fn user_language(&self) -> Vec<u16>;
-    /// Whether the drive of this letter (`b'A'` to `b'Z'`) is a disk of this machine: a network
-    /// drive's files come from another machine, and a removable one can be swapped.
+    /// Whether the drive with this letter (`b'A'` to `b'Z'`) is a fixed disk of this machine.
     fn is_local_drive(&self, letter: u8) -> bool;
 }
 
-/// The fonts of the chain in order, the first the primary.
+/// The first font is the primary.
 struct FontList {
     fonts: Vec<ChainFont>,
-    /// The fonts DirectWrite named and [`chain_font`] refused.
+    /// Fonts that [`chain_font`] refused.
     skipped: usize,
-    /// The user's language, whose fonts come first.
+    /// Its fonts come before the other fallbacks.
     language: Option<String>,
 }
 
-/// The usable fonts of `source`: the primary and each probe's, each file and face once with every
-/// tag it was found for.
+/// The primary font and the probes' fonts. Each file and face is there once, with every tag it was
+/// found for.
 fn font_list(source: &impl FontSource) -> FontList {
     let mut fonts: Vec<ChainFont> = Vec::new();
     let mut skipped = 0;
@@ -201,10 +181,8 @@ fn font_list(source: &impl FontSource) -> FontList {
     }
 }
 
-/// `font` checked: a UTF-16 path of at most [`MAX_FONT_PATH_UNITS`], with no NUL, that starts at
-/// the root of a drive letter (so no share of another machine and no device) whose drive `source`
-/// says is a disk of this machine (so no mapped network drive), a face index a collection can
-/// hold, and a kind the text crate reads.
+/// Checks a font. Its path has to start at a drive letter, which rules out network shares and
+/// devices, and the drive has to be a local disk, which rules out mapped network drives.
 fn chain_font(font: SystemFont, tag: Option<&str>, source: &impl FontSource) -> Option<ChainFont> {
     if font.file.len() > MAX_FONT_PATH_UNITS {
         return None;
@@ -224,8 +202,8 @@ fn chain_font(font: SystemFont, tag: Option<&str>, source: &impl FontSource) -> 
     Some(ChainFont::new(file, FaceName::Index(font.face), tags))
 }
 
-/// The user's language from Windows' name of it, or `None` for one that is empty, too long, or
-/// holds anything but ASCII letters, digits and hyphens: the chain then keeps the probes' order.
+/// The language tag, or `None` when it is empty, too long, or not made of ASCII letters, digits and
+/// hyphens.
 fn language_tag(units: &[u16]) -> Option<String> {
     if units.is_empty() || units.len() > MAX_LANGUAGE_UNITS {
         return None;
@@ -236,20 +214,18 @@ fn language_tag(units: &[u16]) -> Option<String> {
     })
 }
 
-/// The host's fonts: the chain built, and what its log lines say of it.
 struct Collected {
     fonts: FontCollection,
-    /// The fallback fonts of the chain.
+    /// The number of fallback fonts.
     chain: usize,
-    /// The fonts passed over for the primary: their file could not be opened or read as a font.
+    /// Fonts that did not open when they were tried as the primary.
     passed_over: usize,
-    /// Whether the fallbacks are read on a worker: without it the host has the primary font only.
+    /// Whether a worker reads the fallbacks. Without it there is only the primary.
     worker: bool,
 }
 
-/// The chain of `fonts`: the first that opens is the primary, the ones after it the fallbacks,
-/// those of `language` before the others, which the font worker opens when text needs them.
-/// `notify` runs on the worker after each answer. `None` when no font opens.
+/// The first font that opens is the primary, and the ones after it are the fallbacks. `notify` runs
+/// on the worker after each answer.
 fn collect<D: Into<FontData>>(
     fonts: Vec<ChainFont>,
     language: Option<&str>,
@@ -277,12 +253,10 @@ fn collect<D: Into<FontData>>(
     None
 }
 
-/// The host's fonts from DirectWrite's answers (`None`: there is no DirectWrite), with each file
-/// opened by `open`; logs `fonts=1` (the primary, loaded now), `fonts_chain=<n>` and, when a font
-/// was left out, `fonts_skipped=<n>`.
+/// Builds the chain, opening each file with `open`, and logs what it found.
 ///
 /// # Errors
-/// The start-up error's exit code, after its line, when no font opens.
+/// The exit code when no font opens.
 fn host_fonts<S: FontSource, D: Into<FontData>>(
     source: Option<S>,
     open: impl FnMut(&str) -> Option<D> + Clone + Send + 'static,
@@ -290,7 +264,7 @@ fn host_fonts<S: FontSource, D: Into<FontData>>(
     notify: impl Fn() + Send + 'static,
 ) -> Result<FontCollection, i32> {
     let list = source.as_ref().map(font_list);
-    // DirectWrite's objects go before any font file is opened.
+    // Releases DirectWrite's objects before any font file is opened.
     drop(source);
     let found = list.and_then(|list| {
         let collected = collect(list.fonts, list.language.as_deref(), open, notify)?;
@@ -312,11 +286,10 @@ fn host_fonts<S: FontSource, D: Into<FontData>>(
     Ok(collected.fonts)
 }
 
-/// The system's fonts, through DirectWrite. The frames poll for the worker's answers while one is
-/// owed, so nothing is notified.
+/// The system's fonts. Frames poll for the worker's answers, so nothing is notified.
 ///
 /// # Errors
-/// The start-up error's exit code, after its line, when the system gives no font.
+/// The exit code when the system gives no font.
 #[cfg(target_os = "windows")]
 pub(crate) fn system_fonts(log: &Log) -> Result<FontCollection, i32> {
     let folders = files::font_folders(log);

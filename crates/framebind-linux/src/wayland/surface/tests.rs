@@ -1,13 +1,13 @@
 use super::*;
 
-/// A surface whose pointers are never read: these tests never call `create`.
+/// Its pointers are never read, because these tests never call `create`.
 #[expect(
     unsafe_code,
     reason = "a surface over dangling pointers, for the tests of its answers"
 )]
 fn surface() -> WaylandSurface {
-    // SAFETY: `WaylandSurface::new`'s duty starts at the first `create` call, and these tests
-    // never call `create` nor make a backend, so the dangling pointers are never read.
+    // SAFETY: the contract starts with the first `create` call, and these tests never call it or
+    // make a backend.
     unsafe { WaylandSurface::new(NonNull::dangling(), NonNull::dangling()) }
 }
 

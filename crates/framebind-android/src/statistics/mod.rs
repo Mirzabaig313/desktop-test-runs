@@ -1,27 +1,22 @@
 //! The frame-statistics system property and the `vulkan=` log line.
 
-/// The system property that turns the host's once-a-second `frames=` log line on in a release
-/// build (`adb shell setprop debug.framebind.frame_stats 1`, which `scripts/measure.sh` and
-/// `scripts/compare.sh` set before they start the app). The host reads it once, when it is
-/// created. Any `debug.` property may be set from `adb shell`; no permission is involved.
+/// `adb shell setprop debug.framebind.frame_stats 1` turns the once-a-second `frames=` log line on
+/// in a release build. Read once, when the host is created.
 #[cfg_attr(
     not(target_os = "android"),
     expect(dead_code, reason = "read only by the Android-only `nativeCreate`")
 )]
 pub const FRAME_STATS_PROPERTY: &std::ffi::CStr = c"debug.framebind.frame_stats";
 
-/// The device facts of the `vulkan=` line, given only while the frames line is logged. Device
-/// facts, never user data; the vendor id is not logged.
+/// The device facts of the `vulkan=` line.
 #[cfg(any(test, target_os = "android"))]
 pub struct GpuFacts<'a> {
-    /// The device's name, as `VulkanBackend::device_name` makes it safe for the line.
     pub name: &'a str,
-    /// The driver's raw version number; its encoding is the vendor's own, so it prints in hex.
+    /// The raw version. Its encoding is the vendor's own, so it prints in hex.
     pub driver: u32,
     /// Whether the opaque path keeps paint order by depth.
     pub depth: bool,
-    /// Whether the device was made with `occlusionQueryPrecise` (the frame report is on and the
-    /// device lists it).
+    /// Whether the device was made with `occlusionQueryPrecise`.
     pub occlusion_precise: bool,
 }
 

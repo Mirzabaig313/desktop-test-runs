@@ -1,5 +1,3 @@
-//! The wanted present time travels with its packet to the backend (`Backend::draw_at`).
-
 use super::*;
 
 const TIME_A_NS: u64 = 16_666_667;
@@ -21,7 +19,7 @@ fn a_frame_without_a_time_sends_none() {
     let (fake, probe) = FakeBackend::new();
     let (_, log) = recording_log();
     let rt = RenderThread::spawn(Box::new(fake), Box::new(log));
-    // One at a time: a packet that waits is replaced by the next, and the test needs both drawn.
+    // One at a time, since a waiting packet would be replaced.
     rt.submit(packet(1));
     let plain = probe.drawn.recv_timeout(WAIT).expect("draw 1");
     rt.submit_at(packet(2), None);
@@ -38,8 +36,6 @@ fn a_replacing_packet_brings_its_own_time() {
     let rt = RenderThread::spawn(Box::new(fake.gated()), Box::new(log));
     rt.submit(packet(1));
     probe.entered.recv_timeout(WAIT).expect("draw 1 started");
-    // Packet 2 waits with a time and packet 3 replaces it with none; packet 4 replaces that with
-    // another time. The draw sees the last packet's time, not an earlier one's.
     rt.submit_at(packet(2), Some(TIME_A_NS));
     rt.submit_at(packet(3), None);
     rt.submit_at(packet(4), Some(TIME_B_NS));
@@ -72,7 +68,6 @@ fn a_replaced_packets_time_does_not_stay() {
     rt.stop();
 }
 
-/// Rule 11: a time with each packet adds no heap operation on either thread.
 #[test]
 fn steady_frames_with_times_stay_off_the_heap() {
     let _serial = heap::exclusive();
@@ -81,7 +76,7 @@ fn steady_frames_with_times_stay_off_the_heap() {
     backend.track = true;
     let rt = RenderThread::spawn(Box::new(backend), Box::new(|_: &str| {}));
     heap::mark(heap::Role::Ui);
-    // Warm up: the second frame makes the first scene a spare.
+    // The second frame makes the first scene a spare.
     for n in 1..=2 {
         rt.submit_at(list_packet(new_list()), Some(TIME_A_NS * u64::from(n)));
         wait_finished(&finished, n);

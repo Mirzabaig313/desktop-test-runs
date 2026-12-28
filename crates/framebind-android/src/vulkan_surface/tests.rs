@@ -1,9 +1,7 @@
 use super::*;
 
-/// A surface whose window is never read: these tests never call `create`.
 fn surface() -> AndroidSurface {
-    // SAFETY: `AndroidSurface::new`'s duty starts at the first `create` call, and these tests
-    // never call `create` nor make a backend, so the dangling window is never read.
+    // SAFETY: these tests never call `create`, so the dangling window is never read.
     unsafe { AndroidSurface::new(NonNull::dangling()) }
 }
 

@@ -1,12 +1,7 @@
-//! What a decode holds on the heap, against what it said it would hold. An allocator that keeps the
-//! largest sum of live blocks is this program's own, so the crate's sources are compiled into it a
-//! second time, by their paths: the number a decode reserves is no public one.
-//!
-//! The estimate is meant as an upper bound. These tests hold it to every kind of file the decoder
-//! reads, at sizes where the parts that grow with a picture outweigh the fixed ones, and the fuzz
-//! target `image_decode` holds it to every file it makes.
+//! Compares what a decode holds on the heap with what it reserved. The reserved number is private,
+//! so the crate's sources are compiled into this test by path.
 
-// The crate's own modules, which name each other as `crate::<module>`.
+// The modules name each other as `crate::<module>`.
 #[path = "../../src/budget.rs"]
 mod budget;
 #[path = "../../src/canvas.rs"]
@@ -65,7 +60,7 @@ fn gif_file(sides: (u16, u16), interlaced: bool) -> Vec<u8> {
     files::gif(sides, &[7; 12], &[frame])
 }
 
-/// A file of every kind, with a million pixels or more, made once for the tests that read them.
+/// A file of every kind, with a million pixels or more.
 static LARGE_FILES: LazyLock<Vec<(&'static str, Vec<u8>)>> = LazyLock::new(large_files);
 
 fn large_files() -> Vec<(&'static str, Vec<u8>)> {
@@ -88,7 +83,7 @@ fn large_files() -> Vec<(&'static str, Vec<u8>)> {
         }
         .file(|component, x, y| (component * 50 + x + y) as u8)
     };
-    // Rows as long as a source may have them, sampled as few files are.
+    // As wide as a source may be, with unusual sampling.
     let wide = |components: &[(u8, u8)], scans| {
         files::Jpeg {
             sides: (32_768, 40),
@@ -171,7 +166,7 @@ fn large_files() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// The estimate may be larger than the peak by this many times, and by the parts it always adds.
+/// The estimate may be this many times the peak, plus its fixed part.
 const MOST_OVER: u64 = 3;
 
 #[test]
@@ -213,7 +208,7 @@ fn random_lossless_pictures_stay_within_the_estimate() {
 
 #[test]
 fn a_refused_decode_makes_no_buffers() {
-    // Held to a limit that no decode fits, each ends before it makes a buffer for the picture.
+    // No decode fits this limit, so each ends before it makes a pixel buffer.
     let limits = Limits {
         work_bytes: budget::FIXED_WORK_BYTES,
         ..Limits::SHIPPED
@@ -225,7 +220,7 @@ fn a_refused_decode_makes_no_buffers() {
         assert_eq!(answer.err(), refused, "{name}");
         assert!(peak < 1 << 20, "{name}: {peak} held");
     }
-    // And files that pass the shipped limit.
+    // These pass the shipped limit.
     let color = |_: usize, _: usize| [0; 3];
     let interlaced = files::ihdr((9_000, 9_000), 8, 6, true);
     let groups = files::lossless_with_groups((1, 1), 65_536, |bits| files::put_deep_code(bits, 10));
@@ -248,11 +243,11 @@ fn a_refused_decode_makes_no_buffers() {
 
 #[test]
 fn inner_sides_make_no_buffers() {
-    // A still picture and a frame of 16 by 16 whose data says 16,383 by 16,383: 400 MB of planes.
+    // 16 by 16 in the container, 16,383 by 16,383 in the data: 400 MB of planes.
     let small = files::webp((16, 16), WebPKind::Lossy, &files::noise(768));
     let mut data = files::webp_chunk(&small, b"VP8 ");
     data[6..10].copy_from_slice(&[0xff, 0x3f, 0xff, 0x3f]);
-    // Beside an alpha channel the package takes the container's word for the sides.
+    // With an alpha channel the package trusts the container's sides.
     let alpha = [0; 257];
     let chunks: [(&[u8; 4], &[u8]); 2] = [(b"ALPH", &alpha), (b"VP8 ", &data)];
     let frame = files::anmf((0, 0), (16, 16), &chunks);
@@ -270,7 +265,7 @@ fn inner_sides_make_no_buffers() {
 
 #[test]
 fn a_files_notes_are_held_to_a_cap() {
-    // 12 MB of profile, of extended XMP and of other notes in a JPEG of 8 by 8, and text in a PNG.
+    // 12 MB of profile, extended XMP and other notes in a JPEG of 8 by 8, and text in a PNG.
     let profile = [&b"ICC_PROFILE\0\x01\xff"[..], &[7; 60_000]].concat();
     let long_text = [
         &b"http://ns.adobe.com/xmp/extension/\0"[..],
@@ -311,8 +306,8 @@ fn a_files_notes_are_held_to_a_cap() {
 
 #[test]
 fn a_claimed_partition_is_counted() {
-    // A lossy WebP of some 60 bytes that claims a part of 14 MB: the package makes that buffer
-    // before it looks for the data.
+    // 60 bytes that claim a partition of 14 MB, which the package allocates before it looks for the
+    // data.
     let claimed = 14 << 20;
     let data = files::lossy_with_claim(claimed);
     let file = files::riff(&[(b"VP8 ", &data)]);
@@ -338,14 +333,13 @@ fn a_thousand_decodes_leave_the_heap_flat() {
     let decode_each = || {
         for file in &whole {
             decode(file, THUMBNAIL).expect("decodes");
-            // A damaged one too: its way out is another.
             let mut damaged = file.clone();
             let middle = damaged.len() / 2;
             damaged[middle] ^= 0x5a;
             let _ = decode(&damaged, THUMBNAIL);
         }
     };
-    // What is made once for the thread or the program is made here.
+    // Fills what is allocated once for the thread or the program.
     decode_each();
     let before = live();
     for _ in 0..100 {

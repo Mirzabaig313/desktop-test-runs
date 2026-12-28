@@ -1,8 +1,5 @@
-//! The heap operations of the keyboard's inset (rule 11): a change with the frame that draws it
-//! costs what any signal write that reruns a binding costs, an equal value with its frame costs
-//! none, and the steady frames after make none, once the app is warm. The counting allocator is
-//! this binary's global allocator, so it is its own test binary. `framebind-core` forbids
-//! `unsafe` and cannot count, so these tests live here.
+//! A change of the keyboard's inset and its frame cost what any signal write that reruns a binding
+//! costs.
 
 use framebind_core::{BuildCx, Dimension, LayoutStyle, Rgba, TextStyle, Visual};
 use framebind_test::TestApp;
@@ -15,17 +12,13 @@ const INK: Rgba = Rgba(20, 20, 20, 255);
 const LIGHT: Rgba = Rgba(240, 240, 240, 255);
 const DARK: Rgba = Rgba(30, 30, 30, 255);
 
-/// The keyboard's height on a phone in portrait, in dp.
+/// A phone's keyboard in portrait.
 const KEYBOARD_DP: f32 = 300.0;
 
-/// The heap operations of a signal write that reruns one binding: none. The new value takes the
-/// old one's place in its box (`Signal::set`), and the write's walk and the binding's rerun
-/// touch no heap, as the runtime keeps its lists' room (`reactive_heap.rs`,
-/// `docs/architecture.md` §8; 10 before 2026-12-17, then 2, the box, before 2026-12-18).
-/// The number `density_heap.rs` pins for the same kind of write.
+/// The new value takes the old one's box, and the runtime keeps the room of its lists.
 const BINDING_WRITE_OPS: u64 = 0;
 
-/// A box whose fill follows whether the keyboard is up, and a text, painted and at rest.
+/// A box whose fill follows whether the keyboard is up, and a text.
 fn app_following_keyboard() -> TestApp {
     let mut app = TestApp::new(|| {
         move |cx: &mut BuildCx| {
@@ -48,7 +41,7 @@ fn app_following_keyboard() -> TestApp {
     });
     assert!(heap::is_installed(), "the counting allocator counts");
     app.settle();
-    // Warm: each value is written once, so what a rerun reuses is set up.
+    // Each value is written once, which sets up what a rerun reuses.
     for inset in [KEYBOARD_DP, 0.0] {
         app.app_mut().set_keyboard_inset(inset);
         app.settle();

@@ -19,10 +19,8 @@ struct LiveSnapshot: Sendable {
     }
 }
 
-/// The Lock Screen's view.
-///
-/// The system cuts a Live Activity off at 160 points. A title, two lines of text and a bar fit in that
-/// up to the type size each large view stops at; the open Dynamic Island has its corners above them.
+/// The system cuts a Live Activity off at 160 points. The limit on the type size keeps a title, two
+/// lines of text and a bar within that.
 struct LiveLockScreenView: View {
     let snapshot: LiveSnapshot
 
@@ -42,7 +40,7 @@ struct LiveLockScreenView: View {
     }
 }
 
-/// The part of the open Dynamic Island under the camera: everything but what is in its corners.
+/// The open Dynamic Island below the camera.
 struct LiveExpandedView: View {
     let snapshot: LiveSnapshot
 
@@ -69,7 +67,7 @@ struct LiveExpandedCorner: View {
     }
 }
 
-/// The end of the closed Dynamic Island: the chip text, else the countdown, else the progress.
+/// The chip text, else the countdown, else the progress.
 struct LiveCompactView: View {
     let snapshot: LiveSnapshot
 
@@ -83,7 +81,7 @@ struct LiveCompactView: View {
     }
 }
 
-/// The smallest view: the progress, else the app's icon.
+/// The progress, else the app's icon.
 struct LiveMinimalView: View {
     let snapshot: LiveSnapshot
 
@@ -95,8 +93,6 @@ struct LiveMinimalView: View {
         }
     }
 }
-
-// MARK: Parts
 
 private struct LiveTitle: View {
     let title: String?
@@ -111,7 +107,6 @@ private struct LiveTitle: View {
     }
 }
 
-/// The text and the bar.
 private struct LiveDetails: View {
     let content: LiveViewContent
 
@@ -128,7 +123,6 @@ private struct LiveDetails: View {
     }
 }
 
-/// The chip text and the countdown, side by side where both show.
 private struct LiveCorner: View {
     let content: LiveViewContent
     @ScaledMetric(relativeTo: .subheadline) private var countdownWidth = 62
@@ -139,9 +133,9 @@ private struct LiveCorner: View {
                 Text(verbatim: chipText).minimumScaleFactor(0.7)
             }
             if let end = content.countdownEnd {
-                // The system counts, also while the app is suspended. A countdown is a day at most,
-                // and the start is before the end whatever the time is now. The text takes all the
-                // width it can get, so it is given one.
+                // The system counts, also while the app is suspended. The range starts a day before
+                // the end, the longest countdown, so it contains the present. The text would take
+                // all the width there is.
                 Text(timerInterval: end.addingTimeInterval(-86_400)...end, countsDown: true)
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
@@ -154,7 +148,7 @@ private struct LiveCorner: View {
     }
 }
 
-/// The bar. Its parts are drawn whole and faint, then as far as the progress goes.
+/// Each part is drawn faint in full, and solid as far as the progress goes.
 struct LiveBarView: View {
     let bar: LiveBar
 
@@ -171,8 +165,8 @@ struct LiveBarView: View {
                     let point = bar.points[index]
                     Circle()
                         .fill(Color(rgba: point.color))
-                        // The app cannot know whether the card is light or dark: the outline keeps a
-                        // point of the card's own colour in sight.
+                        // The card can be light or dark. The outline keeps a point of the same
+                        // colour visible.
                         .overlay(Circle().strokeBorder(.primary.opacity(0.6), lineWidth: 1))
                         .frame(width: Self.height + 4, height: Self.height + 4)
                         .position(
@@ -180,7 +174,7 @@ struct LiveBarView: View {
                             y: place.size.height / 2)
                 }
             }
-            // Drawn from left to right, and turned round as a whole for right-to-left text.
+            // Drawn from left to right and mirrored as a whole for right-to-left languages.
             .environment(\.layoutDirection, .leftToRight)
             .flipsForRightToLeftLayoutDirection(true)
         }
@@ -192,8 +186,7 @@ struct LiveBarView: View {
 
     private static let height = 6.0
 
-    /// How far the solid part goes. With no known end the bar is faint alone: a Live Activity's view
-    /// does not animate.
+    /// 0 without a known end, since a Live Activity cannot animate the bar.
     private var done: Double { bar.fraction ?? 0 }
 
     private func piece(_ start: Double, _ end: Double) -> LiveBarPiece {
@@ -201,7 +194,7 @@ struct LiveBarView: View {
     }
 }
 
-/// A part of the bar's length, with a gap before the next.
+/// A part of the bar, with a gap before the next.
 private struct LiveBarPiece: Shape {
     let start: Double
     let end: Double
@@ -217,7 +210,7 @@ private struct LiveBarPiece: Shape {
     }
 }
 
-/// The progress as a ring, for the two small views.
+/// The progress in the two small views.
 private struct LiveRing: View {
     let bar: LiveBar
     let name: String
@@ -243,9 +236,9 @@ private struct LiveRing: View {
     }
 }
 
-/// The app's icon, or a plain sign where it cannot be read.
+/// The app's icon, or a plain symbol when it cannot be read.
 struct LiveAppIcon: View {
-    /// What a screen reader says; the icon itself has no text.
+    /// For VoiceOver.
     let name: String
 
     var body: some View {
@@ -276,8 +269,8 @@ struct LiveAppIcon: View {
     }
 
     #if canImport(UIKit)
-        /// The icon of the app that holds the extension (`App.app/PlugIns/X.appex`), drawn small:
-        /// Apple says that an image larger than its view can stop the Live Activity from starting.
+        /// The icon of the app that contains the extension (`App.app/PlugIns/X.appex`). It is drawn
+        /// small, since an image larger than its view can stop a Live Activity from starting.
         @MainActor private static let image: UIImage? = {
             let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
             guard let bundle = Bundle(url: app),
@@ -295,7 +288,7 @@ struct LiveAppIcon: View {
 }
 
 extension LiveBar {
-    /// The progress in words, in the user's language; none when the end is not known.
+    /// Empty when the end is not known.
     fileprivate var spoken: Text {
         fraction.map { Text($0, format: .percent.precision(.fractionLength(0))) } ?? Text(verbatim: "")
     }
@@ -306,7 +299,7 @@ extension LiveBar.Part {
 }
 
 extension Color {
-    /// 0xRRGGBBAA, sRGB.
+    /// 0xRRGGBBAA in sRGB.
     fileprivate init(rgba: UInt32) {
         let part = { (shift: UInt32) in Double((rgba >> shift) & 0xFF) / 255 }
         self.init(.sRGB, red: part(24), green: part(16), blue: part(8), opacity: part(0))

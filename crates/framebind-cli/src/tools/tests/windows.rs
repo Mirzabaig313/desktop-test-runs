@@ -1,5 +1,3 @@
-//! The Windows lookups, on answers given as text.
-
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +10,7 @@ use crate::tools::windows::{
 const ROOT: &str = r"D:\Kits\10\";
 const NO_REGISTRY: &str = "not checked: reg.exe cannot be run";
 
-/// The answer of `reg.exe` that every Windows gives.
+/// Read first, to see whether the registry can be read.
 const BUILD: &str = "    CurrentBuildNumber    REG_SZ    26100\r\n";
 
 fn machine() -> FakeSystem {
@@ -31,7 +29,6 @@ fn failed() -> Option<Captured> {
     Some(Captured::exited(1, "", ""))
 }
 
-/// The folder of version `version` of the SDK in `root`.
 fn version_folder(root: &str, version: &str) -> PathBuf {
     Path::new(root).join("Lib").join(version)
 }
@@ -50,8 +47,6 @@ fn runtime(root: &str, version: &str, processor: &str) -> PathBuf {
         .join("libucrt.lib")
 }
 
-/// Opens the registry of `machine`, where `answer` answers every query but the first, and hands
-/// it to `read`.
 fn with_registry<T>(
     machine: &FakeSystem,
     answer: impl Fn(&[&str]) -> Option<Captured>,
@@ -68,8 +63,6 @@ fn with_registry<T>(
     read(registry.as_ref().expect("the registry opens"))
 }
 
-/// What `windows_sdk` finds with the system's libraries under `root` and the C runtime under
-/// `runtime_root`.
 fn sdk_in(
     machine: &FakeSystem,
     (root, runtime_root): (&str, &str),
@@ -89,7 +82,6 @@ fn sdk_in(
     })
 }
 
-/// The build of the SDK found, and whether rustc links with it by itself.
 fn found(sdk: &Lookup<WindowsSdk>) -> (u32, bool) {
     match sdk {
         Lookup::Found(sdk) => (sdk.build, sdk.links),
@@ -97,7 +89,6 @@ fn found(sdk: &Lookup<WindowsSdk>) -> (u32, bool) {
     }
 }
 
-/// Puts a whole SDK for `processor` in [`ROOT`].
 fn whole(machine: &mut FakeSystem, version: &str, processor: &str) {
     machine
         .file(&library(ROOT, version, processor), b"")
@@ -125,7 +116,7 @@ fn a_value_is_read_by_its_whole_name() {
     let machine = machine();
     for (line, found) in [
         ("    CurrentBuildNumber    REG_SZ    26100", Some(26100)),
-        // The blanks between the three are not documented.
+        // The blanks between the columns are not documented.
         ("CurrentBuildNumber\tREG_SZ\t26100  ", Some(26100)),
         ("    CurrentBuildNumberOld    REG_SZ    26100", None),
         ("    CurrentBuildNumber    REG_SZ_X    26100", None),
@@ -148,7 +139,7 @@ fn a_program_that_cannot_start_is_unread() {
     let machine = machine();
     let run = |_: &Path, _: &[&str]| None;
     assert_eq!(Registry::open(&machine, &run).err(), Some(NO_REGISTRY));
-    // Also when it stops starting after the first query.
+    // `reg.exe` cannot start any more after the first query.
     let nothing = |_: &[&str]| None;
     with_registry(&machine, nothing, |registry| {
         assert_eq!(registry.long_paths(), Err(NO_REGISTRY));
@@ -193,7 +184,7 @@ fn a_driver_path_may_hold_blanks() {
     assert_eq!(count, Ok(1));
 }
 
-/// A class holds keys its user may not open; what `reg.exe` printed before counts.
+/// Some keys of a class are closed to the user. The lines before the failure count.
 #[test]
 fn a_failed_device_query_keeps_its_lines() {
     let machine = machine();
@@ -224,7 +215,6 @@ fn a_failed_device_query_keeps_its_lines() {
     );
 }
 
-/// The system's libraries and the C runtime each have a key of their own, read in the 32-bit view.
 #[test]
 fn the_sdk_has_two_roots() {
     let other = r"E:\Runtime\10\";
@@ -277,14 +267,13 @@ fn the_newest_whole_sdk_is_found() {
     let roots = (ROOT, ROOT);
     let x64 = sdk_in(&machine, roots, Processor::X64);
     assert_eq!(found(&x64).0, 22621);
-    // A newer one with the system's library alone.
+    // A newer version without the C runtime.
     machine.file(&library(ROOT, "10.0.26100.0", "arm64"), b"");
     let arm64 = sdk_in(&machine, roots, Processor::Arm64);
     assert_eq!(found(&arm64).0, 22621);
 }
 
-/// rustc sorts the versions as text and asks for the x64 library alone, and for any folder of the
-/// C runtime.
+/// rustc sorts the versions as text and looks for the x64 library only.
 #[test]
 fn rustc_may_link_with_another_sdk() {
     let roots = (ROOT, ROOT);
@@ -294,7 +283,7 @@ fn rustc_may_link_with_another_sdk() {
     for processor in [Processor::X64, Processor::Arm64] {
         assert_eq!(found(&sdk_in(&sdks, roots, processor)), (19041, true));
     }
-    // The newer one has the system's library for x64 alone, and the C runtime for both.
+    // The newer version has the x64 system library only.
     whole(&mut sdks, "10.0.26100.0", "x64");
     sdks.file(&runtime(ROOT, "10.0.26100.0", "arm64"), b"");
     let x64 = sdk_in(&sdks, roots, Processor::X64);
@@ -302,7 +291,7 @@ fn rustc_may_link_with_another_sdk() {
     let arm64 = sdk_in(&sdks, roots, Processor::Arm64);
     assert_eq!(found(&arm64), (19041, false));
 
-    // The newer one has a C runtime for ARM64 alone, and no system library.
+    // The newer version has only the C runtime, for ARM64.
     let mut sdks = machine();
     whole(&mut sdks, "10.0.19041.0", "x64");
     sdks.file(&runtime(ROOT, "10.0.26100.0", "arm64"), b"");
@@ -310,7 +299,6 @@ fn rustc_may_link_with_another_sdk() {
     assert_eq!(found(&x64), (19041, false));
 }
 
-/// A developer prompt names the SDK, and rustc takes that one.
 #[test]
 fn a_developer_prompt_names_the_sdk() {
     let prompt = r"F:\Prompt\10\";
@@ -328,7 +316,7 @@ fn a_developer_prompt_names_the_sdk() {
         let sdk = sdk_in(&machine, roots, Processor::X64);
         assert_eq!(found(&sdk), (26100, links), "{version}");
     }
-    // Half of it, or a relative folder, names nothing.
+    // An incomplete prompt is ignored.
     for (root, version) in [(prompt, r"\"), ("Prompt", r"10.0.19041.0\")] {
         machine
             .variable("WindowsSdkDir", root)
@@ -350,7 +338,7 @@ fn a_root_with_a_lost_character_is_unread() {
     }
 }
 
-/// The `?` that starts a long path is no lost letter.
+/// The `?` of a long path is not a lost letter.
 #[test]
 fn a_long_path_is_whole() {
     let root = r"\\?\D:\Kits\10\";

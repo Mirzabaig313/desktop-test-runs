@@ -1,10 +1,8 @@
-//! The lock of the session on the bus (`super::locks` says who tells of it and what comes of it),
-//! on Linux: the screen savers' signals on the session bus's connection, and `systemd-logind`'s on
-//! a connection to the system bus, which has nothing else.
+//! Listens for the session's lock: the screen savers on the session bus and `systemd-logind` on the
+//! system bus.
 //!
-//! Every signal is taken from the current owner of the sender's name only (`zbus`'s proxies), and
-//! its body is decoded strictly: another one says nothing. What a program that owns such a name can
-//! do is hide the app's text until the user's next input in the window, and end that.
+//! `zbus` accepts signals only from the owner of the name, and a body of another type is ignored.
+//! The worst a program with such a name can do is mask the app until the user's next input.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -26,12 +24,12 @@ const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
-/// The caller's own session, or the user's graphical one for a program the user's `systemd`
-/// started. Its signals come from the session's real path.
+/// The caller's own session, or the user's graphical one for a program started by the user's
+/// `systemd`. Signals come from the session's real path instead.
 const OWN_SESSION_PATH: &str = "/org/freedesktop/login1/session/auto";
 const LOCKED_HINT: &str = "LockedHint";
 
-/// A screen saver on the session bus: its name, which is also its interface's, and its path.
+/// `name` is the bus name and also the interface.
 struct ScreenSaver {
     source: LockSource,
     name: &'static str,
@@ -51,11 +49,9 @@ const SCREEN_SAVERS: [ScreenSaver; 2] = [
     },
 ];
 
-/// Follows the screen savers on `connection`, the session bus, until it is lost. A name nobody owns
-/// yet is followed too.
+/// Follows the screen savers until the connection is lost, those included that start later.
 ///
-/// On a return each is asked, once, whether it is active: it may have told it in between. None is
-/// started for that.
+/// After a reconnect each is asked once whether it is active, without starting it.
 pub(super) async fn follow_screen_savers(
     connection: &Connection,
     client: &Client,
@@ -98,12 +94,11 @@ pub(super) async fn follow_screen_savers(
     }
 }
 
-/// Follows the lock of the user's session on `connection`, the system bus.
+/// Follows the user's session until the connection is lost.
 ///
-/// On a return the session's `LockedHint` is read once, since the lock may have been told in between.
-/// A hint that says "not locked" ends only a lock that the hint itself had told: a locker that does
-/// not set it, started by an ask (`swaylock`), can still be there. Then the app stays masked until
-/// the next word, or the user's input. `is_hinted` keeps that from one connection to the next.
+/// After a reconnect `LockedHint` is read once. "Not locked" then ends only a lock that the hint
+/// itself reported, because a locker such as `swaylock` does not set it. `is_hinted` remembers that
+/// across connections.
 pub(super) async fn follow_logind(
     connection: &Connection,
     client: &Client,
@@ -159,7 +154,7 @@ async fn logind_ended(
                 }
             }
             Err(Ended::Lost) => return Err(Ended::Lost),
-            // One that has no such property.
+            // This `logind` has no such property.
             Err(Ended::Absent) => {}
         }
     }
@@ -169,8 +164,7 @@ async fn logind_ended(
     Ok(())
 }
 
-/// What a signal of the session says about its lock, and whether the hint said it: `Lock`, `Unlock`,
-/// or a change of `LockedHint`; `None` for any other.
+/// Whether the signal says locked, and whether that came from `LockedHint`.
 fn session_signal(signal: &Message) -> Option<(bool, bool)> {
     let header = signal.header();
     match header.member()?.as_str() {
@@ -204,7 +198,7 @@ async fn session_path(connection: &Connection) -> Result<OwnedObjectPath, Ended>
     path.map_err(|_| Ended::Absent)
 }
 
-/// How the errors start that say that there is no `logind`, or none that knows what it is asked for.
+/// Prefixes of the errors that mean there is no `logind`, or none that knows the session.
 const ABSENT: [&str; 7] = [
     "org.freedesktop.DBus.Error.ServiceUnknown",
     "org.freedesktop.DBus.Error.NameHasNoOwner",
@@ -215,7 +209,7 @@ const ABSENT: [&str; 7] = [
     "org.freedesktop.login1.",
 ];
 
-/// `logind`'s answer to `method`. Every error but those of [`ABSENT`] can pass.
+/// Calls `method`. Errors other than those in [`ABSENT`] count as a lost connection.
 async fn ask<B>(object: &Proxy<'_>, method: &'static str, body: &B) -> Result<Message, Ended>
 where
     B: Serialize + DynamicType,
@@ -248,8 +242,7 @@ where
     object.ok_or(Ended::Absent)
 }
 
-/// The interface `interface` of the object at `path` of the program `name`, with no property
-/// cache. It sends nothing.
+/// A proxy without a property cache. Building it sends nothing.
 async fn object<P>(
     connection: &Connection,
     name: &'static str,

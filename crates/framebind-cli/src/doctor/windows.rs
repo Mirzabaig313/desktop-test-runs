@@ -1,14 +1,8 @@
-//! The Windows rows of `framebind doctor`: what a build needs (the version of Windows, the MSVC
-//! target, the C++ build tools, the Windows SDK) and what only running the app or packing it needs
-//! (Direct3D 11, Vulkan, long paths, `tar.exe`). On any other OS each row is "not applicable on
-//! this OS" and no tool runs.
+//! The Windows rows of `framebind doctor`.
 //!
-//! A row fails only for what a build needs, as the Linux rows do. The rows read variables, files
-//! and the answers of `rustc -vV`, `reg.exe query` and `vswhere.exe` (`tools::windows`); none loads
-//! a library or writes the registry. A path, a driver's entry and a variable's value are never
-//! printed: a row prints fixed sentences, counts, build numbers and the names of the variables it
-//! found set. `--fix` adds the MSVC target to the pinned toolchain and nothing else: Visual Studio
-//! asks for a licence and for the administrator.
+//! As on Linux, a row fails only for what a build needs. No path, driver name or variable's value
+//! is printed. `--fix` adds only the MSVC target: Visual Studio asks for a licence and the
+//! administrator.
 
 use std::path::Path;
 
@@ -18,7 +12,7 @@ use super::{Check, Row, hints};
 use crate::system::Os;
 use crate::tools::windows::{self, Lookup, MIN_WINDOWS_BUILD, Processor, Registry, ToolsKind};
 
-/// The ten checks, in the report's order.
+/// In the report's order.
 const WINDOWS_CHECKS: [Check; 10] = [
     Check::WindowsVersion,
     Check::MsvcTarget,
@@ -32,7 +26,7 @@ const WINDOWS_CHECKS: [Check; 10] = [
     Check::ArchiveTool,
 ];
 
-/// The variables that make the Vulkan loader look elsewhere.
+/// Variables that send the Vulkan loader elsewhere.
 const VULKAN_VARIABLES: [&str; 5] = [
     "VK_ICD_FILENAMES",
     "VK_DRIVER_FILES",
@@ -41,8 +35,8 @@ const VULKAN_VARIABLES: [&str; 5] = [
     "VK_INSTANCE_LAYERS",
 ];
 
-// What the Windows host draws with: Direct3D 11 on the GPU, then Vulkan, then Direct3D 11 on the
-// CPU (WARP), so with Direct3D 11 there no app needs Vulkan. `tests/pins.rs` holds the order.
+// The Windows host tries Direct3D 11 on the GPU, then Vulkan, then Direct3D 11 on the CPU (WARP).
+// So an app needs Vulkan only when `d3d11.dll` is missing. `tests/pins.rs` holds the order.
 const DIRECT3D_MISSING: &str = "d3d11.dll not found: an app draws with Vulkan on this PC";
 const VULKAN_NOT_NEEDED: &str = "not found, not needed: an app draws with Direct3D 11 first";
 const VULKAN_MISSING: &str =
@@ -52,8 +46,7 @@ const DRIVERS_NOT_NEEDED: &str =
 const DRIVERS_MISSING: &str = "none in the registry, so an app may find nothing to draw with; one \
                                from the Microsoft Store is not looked for";
 
-/// The ten rows, in the report's order. `host` asks `rustc` for the triple the toolchain checked
-/// is for, and runs only where the rows apply.
+/// `host` runs `rustc`, so it is called only when the rows apply.
 pub(super) fn rows(
     machine: &Machine<'_>,
     channel: &Channel,
@@ -97,7 +90,7 @@ fn version_row(registry: Opened<'_>) -> Row {
     }
 }
 
-/// The three rows that depend on the processor an app is built for, which is the toolchain's own.
+/// The rows that depend on the processor of the toolchain.
 fn build_rows(
     machine: &Machine<'_>,
     channel: &Channel,
@@ -186,7 +179,7 @@ fn direct3d_row(direct3d: bool) -> Row {
     }
 }
 
-/// `System32` alone, the one folder the app loads it from.
+/// The app loads it from `System32` only.
 fn runtime_row(machine: &Machine<'_>, direct3d: bool) -> Row {
     if windows::system_file(machine.system, "vulkan-1.dll").is_some() {
         Row::ok(Check::VulkanRuntime, "found")
@@ -197,8 +190,7 @@ fn runtime_row(machine: &Machine<'_>, direct3d: bool) -> Row {
     }
 }
 
-/// The registry alone, so a driver that comes as a package of the Microsoft Store, which the loader
-/// finds too, is not counted, and the sentence says so.
+/// A driver from the Microsoft Store is not in the registry.
 fn drivers_row(registry: Opened<'_>, direct3d: bool) -> Row {
     let check = Check::VulkanDrivers;
     match registry.and_then(Registry::vulkan_drivers) {

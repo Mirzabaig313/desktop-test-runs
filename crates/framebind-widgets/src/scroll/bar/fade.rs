@@ -1,24 +1,22 @@
-//! The stepped fade of an overlay scroll bar: shown in full while the view scrolls, held while the
-//! pointer is over it or drags its thumb, then gone in a few steps. The ticker sleeps through the
-//! hold and between the steps, so it asks for a frame only at each step, and it stops at the last
-//! one: a bar at rest asks for no frame.
+//! The fade of an overlay scroll bar: shown while the view scrolls, held under the pointer, then
+//! gone in a few steps. The ticker sleeps between them, so a bar at rest asks for no frame.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{Signal, Ticker, signal, ticker};
 
-/// How long the bar stays in full after the view last moved, or after the pointer left it, in ms
-/// (proposed: about the Mac's overlay scroller).
+/// How long the bar stays after the view last moved or the pointer left it. About as long as the
+/// Mac's.
 pub(crate) const FADE_HOLD_MS: u32 = 800;
 
-/// The levels of the fade: the bar shows in full at this level and is gone at 0.
+/// The number of steps. At this level the bar shows in full, and at 0 it is gone.
 pub(crate) const FADE_STEPS: u8 = 5;
 
-/// The time between two levels of the fade, in ms: the fade lasts `FADE_STEPS × FADE_STEP_MS`.
+/// The time between two steps.
 pub(crate) const FADE_STEP_MS: u32 = 40;
 
-/// The fade of one bar. Its level is a signal, so the bar's paint follows it.
+/// The bar's paint follows the level.
 pub(super) struct Fade {
     level: Signal<u8>,
     ticker: Ticker,
@@ -27,7 +25,6 @@ pub(super) struct Fade {
 }
 
 impl Fade {
-    /// A fade at rest: the bar does not show.
     pub(super) fn new() -> Rc<Fade> {
         let level = signal(0_u8);
         let slot: Rc<Cell<Option<Ticker>>> = Rc::default();
@@ -52,18 +49,17 @@ impl Fade {
         })
     }
 
-    /// How much of the bar shows, from 0 (gone) to 1. Tracked.
+    /// From 0 to 1. Tracked.
     pub(super) fn opacity(&self) -> f32 {
         f32::from(self.level.get()) / f32::from(FADE_STEPS)
     }
 
-    /// Whether the bar shows at all. Tracked.
+    /// Tracked.
     pub(super) fn shows(&self) -> bool {
         self.level.get() > 0
     }
 
-    /// The view moved: the bar shows in full, and the hold starts again unless the pointer holds
-    /// it.
+    /// The view moved: shows the bar in full and restarts the wait, unless the pointer holds it.
     pub(super) fn wake(&self) {
         if self.level.get_untracked() != FADE_STEPS {
             self.level.set(FADE_STEPS);
@@ -76,14 +72,14 @@ impl Fade {
         }
     }
 
-    /// The pointer came over the bar (`true`) or left it. Over a bar that shows, it holds it; it
-    /// does not bring back a bar that is gone.
+    /// The pointer came over the bar or left it. It holds a bar that shows, but does not bring one
+    /// back.
     pub(super) fn hover(&self, inside: bool) {
         self.hovered.set(inside);
         self.held_changed();
     }
 
-    /// A thumb drag started (`true`) or ended: it holds the bar.
+    /// A drag of the thumb started or ended.
     pub(super) fn drag(&self, dragging: bool) {
         self.dragged.set(dragging);
         self.held_changed();

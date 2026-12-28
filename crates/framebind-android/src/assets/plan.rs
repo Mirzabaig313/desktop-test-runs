@@ -1,26 +1,20 @@
-//! The pure half of an asset read and of `nativeSetAssets`: the checks of what the platform
-//! answers and of what Kotlin hands over. It calls nothing of the platform, so the build
-//! machine tests it.
+//! The checks of an asset read and of `nativeSetAssets`, without platform calls.
 //!
-//! An asset's length and every count a read answers are hostile input: each is checked here
-//! before a buffer is made or a byte is kept.
+//! An asset's length and every count a read answers are hostile input. Each is checked before a
+//! buffer is made or a byte is kept.
 
 use std::ffi::CStr;
 
 use framebind_core::image::{AssetPath, ImageError, Zeroizing};
 
-/// The most bytes one `AAsset_read` is asked for: 256 KiB. A read of a large asset goes in
-/// steps of this size, so the job's cancel is checked between them and one platform call
-/// inflates no more than this.
+/// The most bytes one `AAsset_read` is asked for. The cancel is checked between these steps.
 pub(crate) const ASSET_READ_CHUNK_BYTES: usize = 256 << 10;
 
-/// The asset's length as `AAsset_getLength64` answered it (the uncompressed length), checked
-/// against the reader's cap before any byte is read.
+/// The uncompressed length that `AAsset_getLength64` answered.
 ///
 /// # Errors
 ///
-/// [`ImageError::Io`] for a negative length (the platform's failure);
-/// [`ImageError::TooLarge`] for more than `max_bytes`.
+/// [`ImageError::Io`] for a negative length, [`ImageError::TooLarge`] for more than `max_bytes`.
 pub(crate) fn check_length(length: i64, max_bytes: usize) -> Result<usize, ImageError> {
     let length = u64::try_from(length).map_err(|_| ImageError::Io)?;
     match usize::try_from(length) {
@@ -29,12 +23,12 @@ pub(crate) fn check_length(length: i64, max_bytes: usize) -> Result<usize, Image
     }
 }
 
-/// The bytes one `AAsset_read` of `asked` bytes (more than 0) answered it read.
+/// How many bytes an `AAsset_read` of `asked` bytes gave.
 ///
 /// # Errors
 ///
-/// [`ImageError::Io`] for a negative answer (a failed read), for 0 (the asset ended before
-/// its length) and for more than `asked` (an answer past what was asked is never trusted).
+/// [`ImageError::Io`] for a failed read, for 0, as the asset then ended before its length, and for
+/// more than `asked`.
 pub(crate) fn check_read(answer: i32, asked: usize) -> Result<usize, ImageError> {
     match usize::try_from(answer) {
         Ok(read) if read > 0 && read <= asked => Ok(read),
@@ -42,7 +36,7 @@ pub(crate) fn check_read(answer: i32, asked: usize) -> Result<usize, ImageError>
     }
 }
 
-/// The name `AAssetManager_open` gets: the path's bytes and a NUL, wiped when it drops.
+/// The path with a NUL, for `AAssetManager_open`. Wiped on drop.
 ///
 /// # Errors
 ///
@@ -52,41 +46,36 @@ pub(crate) fn asset_name(path: &AssetPath) -> Result<Zeroizing<Vec<u8>>, ImageEr
     if path.contains(&0) {
         return Err(ImageError::Malformed);
     }
-    // Made at its whole length at once, so no regrowth leaves an unwiped copy of the path.
+    // Made at its whole length, so no regrowth leaves an unwiped copy.
     let mut name = Zeroizing::new(Vec::with_capacity(path.len() + 1));
     name.extend_from_slice(path);
     name.push(0);
     Ok(name)
 }
 
-/// The name as the C string it holds.
-///
 /// # Errors
 ///
-/// [`ImageError::Malformed`] unless `name` ends in its only NUL ([`asset_name`] makes it so).
+/// [`ImageError::Malformed`] unless `name` ends in its only NUL, as [`asset_name`] makes it.
 pub(crate) fn as_c_name(name: &[u8]) -> Result<&CStr, ImageError> {
     CStr::from_bytes_with_nul(name).map_err(|_| ImageError::Malformed)
 }
 
-/// Why `nativeSetAssets` installed nothing. Each has a fixed log line with no data.
+/// Why `nativeSetAssets` installed nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SetAssetsRefusal {
     /// The handle names no live host on this thread.
     DeadHost,
-    /// The object is null.
     NullObject,
-    /// The object is not an `android.content.res.AssetManager`, or the class is not found.
+    /// Not an `android.content.res.AssetManager`, or the class was not found.
     WrongObject,
-    /// The host already holds an asset reader.
     AlreadySet,
-    /// The JVM could not be found, or no global reference could be made (out of memory).
+    /// The JVM was not found, or it is out of memory for a global reference.
     NoReference,
     /// `AAssetManager_fromJava` answered null.
     NoManager,
 }
 
 impl SetAssetsRefusal {
-    /// The fixed line logged for the refusal.
     pub(crate) const fn log_line(self) -> &'static str {
         match self {
             SetAssetsRefusal::DeadHost => "asset_error=DeadHost",
@@ -99,11 +88,9 @@ impl SetAssetsRefusal {
     }
 }
 
-/// The checks of `nativeSetAssets`, in order: `installed` is `None` for a handle with no live
-/// host, otherwise whether the host holds an asset reader; `null` whether the object is null;
-/// `is_asset_manager` asks the JVM whether it is an `AssetManager`, and is called only for a
-/// live host with no reader yet and a non-null object (JNI's `IsInstanceOf` answers true for
-/// null).
+/// The checks of `nativeSetAssets`. `installed` is whether the host already has a reader, or `None`
+/// without a live host. `is_asset_manager` runs only for a non-null object, as JNI's `IsInstanceOf`
+/// answers true for null.
 ///
 /// # Errors
 ///

@@ -1,7 +1,6 @@
 use super::*;
 use framebind_core::MAX_LOCALE_TAG_BYTES;
 
-/// framebind-text's checked-in fixtures: a Latin-only font and others.
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../framebind-text/tests/fixtures")
 }
@@ -51,8 +50,6 @@ fn only_short_ascii_locale_tags_are_used() {
     for ok in ["ja-JP", "zh-Hant-TW", "en"] {
         assert!(is_usable_locale_tag(ok), "{ok}");
     }
-    // The font list takes the tags `Locale::parse` takes, so it and `Env::locale` agree: an
-    // underscore, an empty subtag and a subtag past 8 characters are not tags.
     for bad in ["", "und", "caf\u{e9}", "en_GB", "en--GB", "abcdefghi"] {
         assert!(!is_usable_locale_tag(bad), "{bad:?}");
     }
@@ -68,7 +65,7 @@ fn only_short_ascii_locale_tags_are_used() {
 
 #[test]
 fn only_regular_files_are_read() {
-    // A directory, and a device that reads as empty: neither is a font file.
+    // A directory, and a device that reads as empty.
     assert!(read_capped(&fixtures(), MAX_FONT_BYTES).is_none());
     assert!(read_capped(Path::new("/dev/null"), MAX_FONT_BYTES).is_none());
     assert!(read_capped(&fixtures().join("MPLUS1p-Latin.ttf"), MAX_FONT_BYTES).is_some());
@@ -79,7 +76,7 @@ fn fonts_outside_the_system_partitions_are_read_with_the_cap() {
     let path = fixtures().join("MPLUS1p-Latin.ttf");
     let bytes = std::fs::read(&path).expect("fixture");
     let len = bytes.len() as u64;
-    // Not on a system partition, so not mapped: read into memory, whole and within the cap.
+    // Not on a system partition, so it is read and not mapped.
     assert!(map_font(&path, len).is_none());
     let read = read_font_file(&path, len).expect("read");
     assert_eq!(read.as_bytes(), bytes.as_slice());
@@ -88,7 +85,6 @@ fn fonts_outside_the_system_partitions_are_read_with_the_cap() {
         read_font_file(&fixtures(), MAX_FONT_BYTES).is_none(),
         "directory"
     );
-    // The font Kotlin names goes the same way, and keeps its error kinds.
     assert!(load_font_file(&path).is_ok());
     assert!(matches!(
         load_font_file(&fixtures().join("missing.ttf")),
@@ -101,24 +97,21 @@ fn missing_fonts_xml_uses_the_kotlin_font() {
     let missing = fixtures().join("no-such-fonts.xml");
     let (_, source) = load(&missing, &fixtures(), None, kotlin_font).expect("fonts");
     assert_eq!(source, FontSource::Single(FontsXmlProblem::Unreadable));
-    // The fixture names Roboto-Regular.ttf, which is not in the fixtures directory.
+    // The file names Roboto-Regular.ttf, which is not in the fixtures.
     let xml = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fonts.xml");
     let (_, source) = load(&xml, &fixtures(), None, kotlin_font).expect("fonts");
     assert_eq!(source, FontSource::Single(FontsXmlProblem::Refused));
-    // When the Kotlin font fails too, that error is the result.
     let failed = load(&missing, &fixtures(), None, || Err(TextError::BadFont));
     assert!(matches!(failed, Err(TextError::BadFont)));
 }
 
 #[test]
 fn fonts_xml_from_disk_builds_the_chain() {
-    // framebind-text's fixtures directory as the fonts directory, the Latin font as the default.
     let xml = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fonts-latin.xml");
     let result = load(&xml, &fixtures(), Some("ja"), kotlin_font);
     let (fonts, source) = result.expect("fonts");
     assert_eq!(source, FontSource::System);
-    // The fallback names its font by a path that leaves the directory, so it is never opened:
-    // Japanese stays .notdef from the default font.
+    // The fallback's name leaves the directory, so it is never opened and Japanese stays `.notdef`.
     let mut painter = framebind_text::TextPainter::with_collection(fonts);
     let layout = painter.layout("a\u{65E5}", &framebind_text::TextStyle::default(), None);
     let glyphs: Vec<(u32, u16)> = layout.lines[0]
@@ -151,8 +144,7 @@ fn fallbacks_can_be_read_on_a_worker() {
             .map(|g| (g.font, g.id))
             .collect()
     };
-    // The Japanese waits for the worker, which finds the fallback refused (outside the
-    // directory): after one answer it stays .notdef, and nothing is pending.
+    // One answer from the worker, which finds the fallback refused.
     assert_eq!(glyphs(&mut painter)[1], (0, 0));
     assert!(painter.fonts_pending());
     notified

@@ -272,9 +272,9 @@ umask "$old_umask"
 expect_status "the share folder is written" 0
 expect_out "the share folder is written" "ok share"
 expect_out "the share folder is written" "share: $share"
-want_files="$(printf '%s\n' ./applications/dev.framebind.gallery.desktop ./icons/hicolor/scalable/apps/dev.framebind.gallery.svg)"
+want_files="$(printf '%s\n' ./applications/dev.framebind.gallery.desktop ./dbus-1/services/dev.framebind.gallery.service ./icons/hicolor/scalable/apps/dev.framebind.gallery.svg)"
 if [ "$(cd "$share" && find . -type f | sort)" != "$want_files" ]; then
-  fail "the share folder holds the entry and the icon: $(cd "$share" && find . -type f)"
+  fail "the share folder holds the entry, the bus's file and the icon: $(cd "$share" && find . -type f)"
 fi
 if [ -n "$(find "$share" -type d ! -perm 755 -o -type f ! -perm 644)" ]; then
   fail "every user can read the share folder"
@@ -288,6 +288,15 @@ StartupWMClass=dev.framebind.gallery
 Terminal=false
 Categories=Development;"
 if [ "$(command cat "$entry")" != "$want_entry" ]; then fail "the entry: $(command cat "$entry")"; fi
+service="$share/dbus-1/services/dev.framebind.gallery.service"
+want_service="[D-BUS Service]
+Name=dev.framebind.gallery
+Exec=$CARGO_TARGET_DIR/debug/framebind-gallery-desktop"
+if [ "$(command cat "$service")" != "$want_service" ]; then fail "the bus's file: $(command cat "$service")"; fi
+# The bus would start an app without the half for nothing.
+if ! grep -q 'platform_half(NotificationsHalf::new())' "$gallery_source"; then
+  fail "the gallery has the notifications plugin's half, which its bus's file needs"
+fi
 if ! cmp -s "$icon" \
   "$share/icons/hicolor/scalable/apps/dev.framebind.gallery.svg"; then
   fail "the icon is the gallery's"
@@ -319,6 +328,12 @@ run linux --exec '/opt/a$b`c"d\e;f/run'
 # shellcheck disable=SC2016
 if [ "$(exec_line "$entry")" != '"/opt/a\\$b\\`c\\"d\\\\e;f/run"' ]; then
   fail "--exec escapes what the specification reserves: $(exec_line "$entry")"
+fi
+# A path that needs an escape has no form that dbus-daemon and dbus-broker both read.
+if [ -e "$service" ]; then fail "the bus's file of a path with an escape: $(exec_line "$service")"; fi
+run linux --exec "/opt/it's my app/run"
+if [ "$(exec_line "$service")" != "\"/opt/it's my app/run\"" ]; then
+  fail "a path with a space for the bus: $(exec_line "$service")"
 fi
 for bad in bin/run "" / /opt/run/ /opt/a=b /opt/a%b $'/opt/a\nHidden=true' $'/opt/a\tb' $'/opt/a\n' /opt/caf$'\303\251'; do
   run linux --exec "$bad"
@@ -537,7 +552,7 @@ write_codegen llvm
 run windows
 expect_status "the windows route checks both targets" 0
 cargo_log="$(log_of cargo)"
-windows_halves="-p framebind-plugin-https-desktop -p framebind-plugin-connectivity-desktop -p framebind-plugin-file-picker-desktop -p framebind-plugin-demo-desktop -p framebind-plugin-live-update-desktop"
+windows_halves="-p framebind-plugin-https-desktop -p framebind-plugin-connectivity-desktop -p framebind-plugin-file-picker-desktop -p framebind-plugin-demo-desktop -p framebind-plugin-live-update-desktop -p framebind-plugin-notifications-desktop -p framebind-plugin-secure-store-desktop"
 for t in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
   if [[ "$cargo_log" != *"|  | clippy --target $t -p framebind-render -p framebind-text -p framebind-core -p framebind-layout -p framebind-widgets -p framebind-host -p framebind-desktop -p framebind-windows -p framebind-gallery-desktop $windows_halves --all-targets -- -D warnings"* ]]; then
     fail "the windows route lints $t: cargo was '$cargo_log'"

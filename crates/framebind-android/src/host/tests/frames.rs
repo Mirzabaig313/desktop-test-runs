@@ -1,5 +1,4 @@
-//! Frame tests: statistics, the next deadline, color emoji, scene recycling and the heap
-//! cost of steady frames.
+//! Statistics, the next deadline, colour emoji, scene recycling and the heap cost of steady frames.
 
 use super::*;
 
@@ -9,7 +8,7 @@ fn an_app_that_shows_no_stats_line_gets_none_and_the_log_line_stays() {
     let made: Rc<Cell<Option<framebind_core::Env>>> = Rc::default();
     let m = Rc::clone(&made);
     let painter = TextPainter::with_collection(FontCollection::single(font()));
-    // A root that is not the gallery, and never turns the line on.
+    // A root that never turns the line on.
     host.core.app = App::new(painter, || {
         move |cx: &mut BuildCx| {
             m.set(Some(cx.env()));
@@ -48,7 +47,7 @@ fn an_app_that_shows_no_stats_line_gets_none_and_the_log_line_stays() {
 fn stats_are_logged_once_per_second() {
     let (mut host, probe, log_lines) = attached();
     draw(&mut host, &probe, 0);
-    // A running animation keeps frames coming (a resting finger wants none).
+    // A resting finger wants no frames, a running animation does.
     animate(&mut host);
     for i in 1..=61 {
         assert!(draw(&mut host, &probe, i).0);
@@ -63,8 +62,7 @@ fn stats_are_logged_once_per_second() {
     );
 }
 
-/// A host not asked for the statistics line (a release build without the switch)
-/// logs none, however many frames it draws.
+/// A release build without the property.
 #[test]
 fn no_stats_line_is_logged_when_the_host_is_not_asked_for_it() {
     let (mut host, probe, log_lines) = attached();
@@ -84,16 +82,13 @@ fn no_stats_line_is_logged_when_the_host_is_not_asked_for_it() {
 #[test]
 fn stats_change_at_most_once_a_second() {
     let (mut host, probe, _) = attached();
-    let (opened, _) = open_lab_page(&mut host, &probe, 0, false);
-    // The page shows the placeholder, so the host's first write in the loop is a fixed change
-    // from the placeholder to a line, not two lines that happen to read alike. (The host-level
-    // check that a first report shows with the first due frame is in `framebind-host`'s
-    // `frame_report.rs`, `reports_reach_the_app_once_a_second`.)
+    let (opened, _) = open_lab_page(&mut host, &probe, 0);
+    // The placeholder makes the first write in the loop a certain change, and not one between two
+    // lines that may read alike.
     host.core.app.set_frame_stats(String::new());
     let (shown, _) = draw(&mut host, &probe, opened + 1);
     assert!(!shown, "no frame is wanted after the placeholder");
-    // The line is under the Frame rows, below the first screen: the page scrolls to it as a
-    // service does.
+    // The line is below the first screen.
     let tree = host.core.app.accessibility_tree();
     assert!(
         host.core
@@ -110,8 +105,8 @@ fn stats_change_at_most_once_a_second() {
         last += 1;
         assert!(last < opened + 120, "the scroll settles within 2 s");
     };
-    // A frame row of the lists: a press target inside the scroll view, so a press on it starts
-    // the press delay timer. The press ends with a cancel, which opens nothing.
+    // A press target inside the scroll view, so a press on it starts the press delay. The cancel
+    // opens nothing.
     let tree = host.core.app.accessibility_tree();
     let row = tree
         .nodes
@@ -127,7 +122,7 @@ fn stats_change_at_most_once_a_second() {
         ((row.x0 + row.x1) / 2.0) as f32 * DENSITY,
         ((row.y0 + row.y1) / 2.0) as f32 * DENSITY,
     );
-    // A running animation keeps frames coming (a resting finger wants none).
+    // A resting finger wants no frames, a running animation does.
     let animation = animate(&mut host);
     assert!(
         touch(&mut host, ACTION_DOWN, 0, button.0, button.1),
@@ -143,7 +138,6 @@ fn stats_change_at_most_once_a_second() {
         }
         previous = d.glyph_uvs;
     }
-    // Only the line's text changes while the button is held.
     assert!(
         changes.first().is_some_and(|&first| first <= 61),
         "the first line shows within a second: {changes:?}"
@@ -155,7 +149,7 @@ fn stats_change_at_most_once_a_second() {
     host.core.app.update(|| animation.stop());
     let (wanted, _) = draw(&mut host, &probe, last + 131);
     assert!(!wanted);
-    // Idle: a frame callback much later draws nothing, statistics included.
+    // Idle: a much later frame callback draws nothing.
     assert!(!host.frame(500 * FRAME_NS));
 }
 
@@ -167,7 +161,6 @@ fn next_deadline_follows_the_app_timers_while_drawing() {
     host.core.app.update(|| {
         framebind_core::after(500, || {});
     });
-    // Set outside a frame, it counts from the next one.
     assert_eq!(
         host.next_deadline_ns(),
         Some(0),
@@ -226,8 +219,7 @@ fn stats_text_format() {
     );
 }
 
-/// The line is one allocation of its full size whatever its digits, so the once-a-second write
-/// costs the same number of heap operations every time.
+/// The line is allocated at its full size, whatever its digits.
 #[test]
 fn the_stats_line_is_one_allocation() {
     use crate::test_support::heap;
@@ -245,8 +237,7 @@ fn the_stats_line_is_one_allocation() {
     }
 }
 
-/// The longest line is 61 bytes (three numbers of 10 bytes at `u32::MAX` µs, the three labels
-/// and the two middle dots at two bytes each), which fits [`STATS_LINE_BYTES`].
+/// Three numbers of 10 bytes at `u32::MAX` µs, three labels and two middle dots of two bytes each.
 #[test]
 fn the_longest_stats_line_is_61_bytes() {
     let line = stats_text(u32::MAX, Some(u32::MAX), Some(u32::MAX));
@@ -258,13 +249,8 @@ fn the_longest_stats_line_is_61_bytes() {
     assert!(line.len() <= STATS_LINE_BYTES);
 }
 
-// ---- recycled scenes ----
-
-/// Scene recycling, end to end: steady frames build in the scene the renderer gave
-/// back. The fake renderer grows each scene it is given by `PROBE` primitives: a scene
-/// that comes back to it has the room, so a steady frame's scene never had to grow, which
-/// a fresh scene would. Also measured on the UI thread against a renderer that keeps no
-/// scene to give back.
+/// The fake renderer grows each scene by `PROBE` primitives. A recycled scene keeps that room, so
+/// it never grows again.
 #[test]
 fn steady_frames_build_in_the_scene_the_renderer_gave_back() {
     use crate::test_support::heap;
@@ -277,7 +263,7 @@ fn steady_frames_build_in_the_scene_the_renderer_gave_back() {
         fake.recycles = recycles;
         host.attach(Box::new(fake), SIZE);
         let _ticker = animate(&mut host);
-        // The first two scenes are new: the renderer keeps the last one it drew.
+        // The renderer keeps the last scene it drew, so the first two are new.
         for n in 0..2 {
             let (_, d) = draw(&mut host, &probe, n);
             assert_eq!(d.grew, recycles, "frame {n} is a new scene");
@@ -293,33 +279,28 @@ fn steady_frames_build_in_the_scene_the_renderer_gave_back() {
     let (fresh, _) = run(false);
     let (reused, grew) = run(true);
     assert_eq!(grew, [false; 10], "every steady frame's scene came back");
-    // A fresh scene grows each of its buffers from nothing, every frame.
+    // A fresh scene grows each of its buffers from nothing.
     assert!(
         fresh >= reused + 10 * 4,
         "UI heap operations: {fresh} fresh, {reused} reused"
     );
 }
 
-/// What asks for the frames of [`steady_ui_heap`].
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Drive {
-    /// [`App::repaint_all`] before each: everything repaints.
     Invalidate,
-    /// A running ticker made in the view's build, as a spinner's is: its calls' scopes
-    /// belong to the view's scope.
+    /// Made in the view's build, as a spinner's is.
     ViewTicker,
-    /// A running ticker made in `App::update`, with no scope above it.
+    /// Made in `App::update`, with no scope above it.
     RootTicker,
 }
 
-/// [`steady_ui_heap`]'s app: its root, with a canvas (or a plain element) as `canvas` says,
-/// frames asked for as `drive` says, and each canvas paint counted in `counted`.
+/// [`steady_ui_heap`]'s app: a canvas or a plain element. Each canvas paint counts in `counted`.
 pub(super) fn canvas_config(canvas: bool, drive: Drive, counted: Rc<Cell<u32>>) -> AppConfig {
     use framebind_core::{Dimension, IconData, LayoutStyle, PaintRect, Rgba, TextStyle};
     const CHECK: IconData = IconData::new("check", 24.0, &["M20 6 9 17l-5-5"], Some(2.0));
     AppConfig::new(move || {
-        // Read by the canvas each paint, so its tracker forgets and subscribes it again
-        // every frame.
+        // Read on each paint, so the canvas subscribes again every frame.
         let ink = signal(Rgba(30, 90, 200, 255));
         move |cx: &mut BuildCx| -> ElementId {
             if drive == Drive::ViewTicker {
@@ -351,7 +332,6 @@ pub(super) fn canvas_config(canvas: bool, drive: Drive, counted: Rc<Cell<u32>>) 
                 e
             };
             if canvas {
-                // An icon element beside it, tinted by the same signal.
                 let icon = cx.icon(CHECK, 24.0, move || ink.get());
                 cx.set_children(root, &[child, icon]);
             } else {
@@ -362,33 +342,22 @@ pub(super) fn canvas_config(canvas: bool, drive: Drive, counted: Rc<Cell<u32>>) 
     })
 }
 
-/// Frames [`steady_ui_heap`] counts, after its warm-up.
 pub(super) const STEADY_FRAMES: i64 = 120;
 
-/// The UI thread's heap operations in [`STEADY_FRAMES`] steady frames of an app whose root
-/// holds one 200 × 120 dp element: a canvas that draws a rect, a line, a polyline, a text
-/// and an icon in a colour it reads from a signal (with an icon element beside it, tinted by
-/// the same signal), or (`canvas` false) a plain element of the same size,
-/// with frames asked for as `drive` says. Also the canvas's paints and what each counted
-/// frame drew.
-///
-/// A frame in which the host wrote its once-a-second statistics line (`frames=…`, which
-/// formats a string for the log) is not counted; the test checks how many there were.
+/// The heap operations of [`STEADY_FRAMES`] frames of one 200 × 120 dp element, the canvas's
+/// paints, and what each frame drew. The canvas draws a rect, a line, a polyline, a text and an
+/// icon in a signal's colour. Frames that wrote the statistics line, which formats a string, are
+/// not counted.
 fn steady_ui_heap(canvas: bool, drive: Drive) -> (u64, u32, Vec<Drawn>) {
     use crate::test_support::heap;
     let paints = Rc::new(Cell::new(0_u32));
     let counted = Rc::clone(&paints);
     let config = canvas_config(canvas, drive, counted);
-    let (mut host, log_lines) = host_with(config);
-    assert!(host.config(DENSITY, 1.0, 0, false));
-    let (mut fake, probe) = FakeBackend::new();
-    fake.recycles = true;
-    host.attach(Box::new(fake), SIZE);
+    let (mut host, probe, log_lines) = recycling_with(config);
     let _ticker = (drive == Drive::RootTicker).then(|| animate(&mut host));
     let logged = || log_lines.lock().expect("log lock").len();
-    // The host's frame, counted, and then the wait for the fake renderer's record of it,
-    // not counted: the test's channel frees a block of messages on this thread now and
-    // then, which is the test's, not the host's.
+    // The wait for the fake renderer's record is not counted, as the test's channel frees memory on
+    // this thread.
     let frame = |host: &mut Host, n: i64| {
         let before = logged();
         let (ui, _) = heap::measure(|| {
@@ -401,17 +370,13 @@ fn steady_ui_heap(canvas: bool, drive: Drive) -> (u64, u32, Vec<Drawn>) {
         let drawn = probe.drawn.recv_timeout(WAIT).expect("frame drawn");
         (ui, wrote_log, drawn)
     };
-    // Warm up: the text is laid out and its glyphs rasterised, the reads subscribed, the
-    // renderer starts handing scenes back, and the frame statistics window (which an
-    // animation's frames fill) reaches its full size.
-    let warm_up = framebind_host::statistics::WINDOW as i64 + 3;
-    for n in 0..warm_up {
+    for n in 0..WARM_UP_FRAMES {
         frame(&mut host, n);
     }
     let warm = paints.get();
     let (mut ui, mut log_frames) = (0, 0);
     let mut drawn = Vec::new();
-    for n in warm_up..warm_up + STEADY_FRAMES {
+    for n in WARM_UP_FRAMES..WARM_UP_FRAMES + STEADY_FRAMES {
         let (ops, wrote_log, d) = frame(&mut host, n);
         if wrote_log {
             log_frames += 1;
@@ -420,7 +385,6 @@ fn steady_ui_heap(canvas: bool, drive: Drive) -> (u64, u32, Vec<Drawn>) {
         }
         drawn.push(d);
     }
-    // At most one statistics line a second (60 frames).
     assert!(
         log_frames <= STEADY_FRAMES / 60 + 1,
         "{log_frames} log lines"
@@ -428,16 +392,8 @@ fn steady_ui_heap(canvas: bool, drive: Drive) -> (u64, u32, Vec<Drawn>) {
     (ui, paints.get() - warm, drawn)
 }
 
-/// A steady frame touches the heap on neither thread, a plain element's and a
-/// canvas's (a rect, a line, a polyline, a text and an icon, in a colour read from a signal,
-/// and an icon element) alike.
-/// This counts the UI thread's heap operations over whole frames, the paint walk and the
-/// canvas's paint (its tracker's unlink and resubscribe) included; the render thread draws
-/// recycled scenes off the heap (`render_thread`'s
-/// `steady_frames_leave_the_render_thread_off_the_heap`). `framebind-core` forbids `unsafe`, so its
-/// own test pins the steps that could allocate instead. Frames kept coming by a ticker (an
-/// animation) are off the heap too, whether the ticker belongs to a view (its calls' empty
-/// scopes leave the view scope's list as it was) or to no scope.
+/// Counts the UI thread. `render_thread`'s `steady_frames_leave_the_render_thread_off_the_heap`
+/// counts the other. The test is here because `framebind-core` forbids `unsafe` and cannot count.
 #[test]
 fn a_steady_canvas_touches_the_heap_on_neither_thread() {
     use crate::test_support::heap;
@@ -467,7 +423,7 @@ fn a_steady_canvas_touches_the_heap_on_neither_thread() {
                 .all(|d| !d.grew && d.glyphs > 2 && d.quads.len() == 1),
             "drawn in recycled scenes, the rect, the text and both icons included"
         );
-        // The two icons: square masks as wide as 24 dp at the density, from one atlas entry.
+        // Square masks as wide as 24 dp, from one atlas entry.
         let side = (24.0 * DENSITY).round();
         let side = side + side % 2.0;
         assert!(drawn.iter().all(|d| {
@@ -478,30 +434,20 @@ fn a_steady_canvas_touches_the_heap_on_neither_thread() {
     }
 }
 
-/// A spinner made in a view's scope keeps its own frames coming (its ticker,
-/// started by its paint) and spins through them off the heap on the UI thread: the ticker's
-/// calls, the phase it moves on (a signal updated in place: a `set` would box), the
-/// canvas's repaint of eight fading dots and the frame around them allocate nothing. No
-/// `repaint_all`: the spinner alone asks for every frame. Its picture changes in
-/// steps (8 a second), so it asks for a frame only per step and sleeps between them; each
-/// frame here is drawn at the deadline the host reports, over several turns.
+/// The spinner alone asks for its frames, one per step, 8 a second. Each frame here is drawn at the
+/// deadline the host reports.
 #[test]
 fn a_spinning_spinner_does_no_ui_heap_operations() {
     use crate::test_support::heap;
-    /// Frames counted after the warm-up: eight turns of eight steps.
+    /// Eight turns of eight steps.
     const STEPS: usize = 64;
     let _serial = heap::exclusive();
     heap::mark(heap::Role::Ui);
     let config = AppConfig::new(|| |cx: &mut BuildCx| framebind_widgets::spinner().build(cx));
-    let (mut host, log_lines) = host_with(config);
-    assert!(host.config(DENSITY, 1.0, 0, false));
-    let (mut fake, probe) = FakeBackend::new();
-    fake.recycles = true;
-    host.attach(Box::new(fake), SIZE);
+    let (mut host, probe, log_lines) = recycling_with(config);
     let logged = || log_lines.lock().expect("log lock").len();
     let mut now = 0;
-    // The next frame at the deadline the host reports (a frame just after the last one
-    // while the spinner's clock has just started and wants the next frame).
+    // While the spinner's clock has just started there is no deadline yet.
     let mut frame = |host: &mut Host| {
         let wanted = host.next_deadline_ns().unwrap_or(now + FRAME_NS);
         now = wanted.max(now + 1);
@@ -531,7 +477,7 @@ fn a_spinning_spinner_does_no_ui_heap_operations() {
         }
         assert_eq!(d.quads.len(), 8, "eight dots in step {n}");
         assert!(!d.grew, "a recycled scene");
-        // The most opaque dot: where the lead is now.
+        // The most opaque dot is the lead.
         let lead = d
             .quads
             .iter()
@@ -540,15 +486,12 @@ fn a_spinning_spinner_does_no_ui_heap_operations() {
         leads.push(lead);
         times.push(at);
     }
-    // The spinner is paced by its deadline: its statistics line is logged once a second, 8
-    // times in the 8 s of steps counted.
+    // Once a second during the 8 s of steps.
     assert_eq!(log_frames, 8, "log lines");
     assert_a_spinner_step_a_frame(&leads, &times);
     assert_eq!(ui, 0, "UI-thread heap operations, a spinning spinner");
 }
 
-/// The spinner's lead dot moved one step each frame (`leads`), and the frames (`times`) came
-/// one per 125 ms step.
 fn assert_a_spinner_step_a_frame(leads: &[usize], times: &[i64]) {
     for pair in leads.windows(2) {
         assert_eq!((pair[0] + 1) % 8, pair[1], "a step a frame: {leads:?}");
@@ -562,10 +505,7 @@ fn assert_a_spinner_step_a_frame(leads: &[usize], times: &[i64]) {
     }
 }
 
-/// An indeterminate progress bar sweeps 32 times a second (its
-/// ticker sleeps between steps) off the heap on the UI thread, over three seconds of
-/// frames drawn at the deadlines the host reports; and 16 times a second
-/// while the host says to save power, off the heap too.
+/// 32 steps a second, 16 while saving power, over three seconds.
 #[test]
 fn a_sweeping_progress_bar_does_no_ui_heap_operations() {
     use crate::test_support::heap;
@@ -575,19 +515,13 @@ fn a_sweeping_progress_bar_does_no_ui_heap_operations() {
     sweep_heap(true);
 }
 
-/// [`a_sweeping_progress_bar_does_no_ui_heap_operations`], power saving or not.
 fn sweep_heap(saving: bool) {
     use crate::test_support::heap;
-    /// Frames counted after the warm-up.
     const STEPS: usize = 60;
     let step_ns: i64 = if saving { 62_500_000 } else { 31_250_000 };
     let config =
         AppConfig::new(|| |cx: &mut BuildCx| framebind_widgets::progress_bar(|| None).build(cx));
-    let (mut host, log_lines) = host_with(config);
-    assert!(host.config(DENSITY, 1.0, 0, false));
-    let (mut fake, probe) = FakeBackend::new();
-    fake.recycles = true;
-    host.attach(Box::new(fake), SIZE);
+    let (mut host, probe, log_lines) = recycling_with(config);
     host.power_saving(saving);
     let logged = || log_lines.lock().expect("log lock").len();
     let mut now = 0;
@@ -605,14 +539,13 @@ fn sweep_heap(saving: bool) {
             .expect("the sweep asked for it");
         (ui, wrote_log, drawn, now)
     };
-    // Past the first statistics window (32 steps a second, a window kept across the steps),
-    // whose samples grow while it fills.
+    // Past the first statistics window, whose samples grow while it fills.
     for _ in 0..40 {
         frame(&mut host);
     }
     let (mut ui, mut log_frames) = (0, 0);
     let mut times = Vec::new();
-    // The segment's end x per step (`None` while it is wholly off the track).
+    // The segment's end x per step, `None` while it is off the track.
     let mut ends = Vec::new();
     for _ in 0..STEPS {
         let (ops, wrote_log, d, at) = frame(&mut host);
@@ -623,13 +556,11 @@ fn sweep_heap(saving: bool) {
         }
         assert!(!d.grew, "a recycled scene");
         assert!(!d.quads.is_empty(), "the track at least");
-        // The segment, after the track, while it shows.
         ends.push(d.quads.get(1).map(|(b, _)| b[0] + b[2]));
         times.push(at);
     }
-    // A statistics line a second, at the first step a second on from the last line: every 33rd
-    // step at 32 a second (lines at steps 65 and 98 of the 100), every 17th at 16 a second
-    // (49, 65, 81 and 97).
+    // The first step a second after the last line: every 33rd step at 32 a second, every 17th at
+    // 16.
     let expected = if saving { 4 } else { 2 };
     assert_eq!(log_frames, expected, "log lines (saving {saving})");
     assert_a_sweep_step_a_frame(&times, step_ns, saving);
@@ -640,7 +571,6 @@ fn sweep_heap(saving: bool) {
     );
 }
 
-/// The frames (`times`) came one per `step_ns` step.
 fn assert_a_sweep_step_a_frame(times: &[i64], step_ns: i64, saving: bool) {
     for pair in times.windows(2) {
         let gap = pair[1] - pair[0];
@@ -651,10 +581,7 @@ fn assert_a_sweep_step_a_frame(times: &[i64], step_ns: i64, saving: bool) {
     }
 }
 
-/// The sweep's segment ends (`ends`, one per step of `steps`) show a moving sweep.
 fn assert_the_sweep_moves(ends: &[Option<f32>], steps: usize) {
-    // The sweep moves: its segment shows in most steps, and from each step to the next
-    // where it shows its end moves.
     let shown = ends.iter().flatten().count();
     assert!(shown > steps / 2, "the segment shows: {ends:?}");
     for pair in ends.windows(2) {
@@ -664,10 +591,8 @@ fn assert_the_sweep_moves(ends: &[Option<f32>], steps: usize) {
     }
 }
 
-/// A root built from `Flex::safe_area` and `Flex::background` costs the UI
-/// thread no more heap than the hand-built root it replaces (`building-an-app.md` §4, "The
-/// safe area") when the system bars change: the same count for one change of the insets and
-/// the frame that lays it out, and none in [`STEADY_FRAMES`] steady frames after it.
+/// Compares `Flex::safe_area` and `Flex::background` with a root built by hand: one change of the
+/// insets with its frame, then steady frames.
 #[test]
 fn safe_area_change_matches_hand_built_root_heap() {
     use crate::test_support::heap;
@@ -706,16 +631,10 @@ fn safe_area_change_matches_hand_built_root_heap() {
     assert_eq!(hand_steady, 0, "steady frames, the hand-built root");
 }
 
-/// [`safe_area_change_matches_hand_built_root_heap`] for one root: the UI
-/// thread's heap operations of one insets change and its frame, then of [`STEADY_FRAMES`]
-/// invalidated frames (those that wrote the statistics line left out).
+/// Heap operations of one insets change with its frame, and of [`STEADY_FRAMES`] frames after it.
 fn safe_area_heap(config: AppConfig) -> (u64, u64) {
     use crate::test_support::heap;
-    let (mut host, log_lines) = host_with(config);
-    assert!(host.config(DENSITY, 1.0, 0, false));
-    let (mut fake, probe) = FakeBackend::new();
-    fake.recycles = true;
-    host.attach(Box::new(fake), SIZE);
+    let (mut host, probe, log_lines) = recycling_with(config);
     let logged = || log_lines.lock().expect("log lock").len();
     let frame = |host: &mut Host, n: i64, change: bool| {
         let before = logged();
@@ -731,14 +650,13 @@ fn safe_area_heap(config: AppConfig) -> (u64, u64) {
         probe.drawn.recv_timeout(WAIT).expect("frame drawn");
         (ui, wrote_log)
     };
-    let warm_up = framebind_host::statistics::WINDOW as i64 + 3;
-    for n in 0..warm_up {
+    for n in 0..WARM_UP_FRAMES {
         frame(&mut host, n, false);
     }
-    let (change, wrote_log) = frame(&mut host, warm_up, true);
+    let (change, wrote_log) = frame(&mut host, WARM_UP_FRAMES, true);
     assert!(!wrote_log, "the change's frame wrote no statistics line");
     let mut steady = 0;
-    for n in warm_up + 1..=warm_up + STEADY_FRAMES {
+    for n in WARM_UP_FRAMES + 1..=WARM_UP_FRAMES + STEADY_FRAMES {
         let (ops, wrote_log) = frame(&mut host, n, false);
         if !wrote_log {
             steady += ops;
@@ -747,11 +665,8 @@ fn safe_area_heap(config: AppConfig) -> (u64, u64) {
     (change, steady)
 }
 
-/// A text given as a fixed `&'static str` reads no signal, so its binding runs
-/// at the build and never again: [`STEADY_FRAMES`] invalidated frames over it make no UI-thread
-/// heap operation. A text binding that ran again every frame would make a `String` each
-/// time, which `framebind-widgets`' own tests (no `unsafe`, so no counting allocator) cannot
-/// see: the same text set again is not measured or laid out again.
+/// A `&'static str` reads no signal, so its binding runs once. One that ran every frame would make
+/// a `String` each time.
 #[test]
 fn a_static_text_at_rest_allocates_nothing() {
     use crate::test_support::heap;
@@ -765,8 +680,7 @@ fn a_static_text_at_rest_allocates_nothing() {
     );
 }
 
-/// A page of kanji larger than a frame's budget for new glyphs comes over the first frames; once
-/// it is there, a frame that checks each line against the budget allocates nothing.
+/// A page of kanji larger than a frame's budget for new glyphs comes over the first frames.
 #[test]
 fn a_page_drawn_in_parts_allocates_nothing() {
     use crate::test_support::heap;
@@ -801,16 +715,14 @@ fn a_page_drawn_in_parts_allocates_nothing() {
     assert!(!app.text_painter_mut().owes_glyphs());
 }
 
-/// The UI thread's heap operations in [`STEADY_FRAMES`] frames of `config`, each after
-/// `App::repaint_all`, after a warm-up that fills the statistics window; frames that wrote
-/// the statistics line are left out.
+/// Heap operations of [`STEADY_FRAMES`] repainted frames after a warm-up, without those that wrote
+/// the statistics line.
 fn repainted_frames_heap(config: AppConfig) -> u64 {
     let mut repainting = Repainting::new(config);
     repainting.steady_heap()
 }
 
-/// A host of one app, attached to a renderer that gives each scene back, and the number of
-/// its next frame.
+/// A host whose renderer gives each scene back.
 struct Repainting {
     host: Host,
     probe: Probe,
@@ -820,11 +732,7 @@ struct Repainting {
 
 impl Repainting {
     fn new(config: AppConfig) -> Repainting {
-        let (mut host, log_lines) = host_with(config);
-        assert!(host.config(DENSITY, 1.0, 0, false));
-        let (mut fake, probe) = FakeBackend::new();
-        fake.recycles = true;
-        host.attach(Box::new(fake), SIZE);
+        let (host, probe, log_lines) = recycling_with(config);
         Repainting {
             host,
             probe,
@@ -833,8 +741,7 @@ impl Repainting {
         }
     }
 
-    /// The UI thread's heap operations in one frame after `App::repaint_all`, and whether the
-    /// host wrote its statistics line in it.
+    /// The heap operations of one repainted frame, and whether it wrote the statistics line.
     fn frame(&mut self) -> (u64, bool) {
         use crate::test_support::heap;
         let logged = || self.log_lines.lock().expect("log lock").len();
@@ -850,10 +757,10 @@ impl Repainting {
         (ui, wrote_log)
     }
 
-    /// The UI thread's heap operations in [`STEADY_FRAMES`] frames, after a warm-up that fills
-    /// the statistics window; frames that wrote the statistics line are left out.
+    /// Heap operations of [`STEADY_FRAMES`] frames after a warm-up, without those that wrote the
+    /// statistics line.
     fn steady_heap(&mut self) -> u64 {
-        for _ in 0..framebind_host::statistics::WINDOW + 3 {
+        for _ in 0..WARM_UP_FRAMES {
             self.frame();
         }
         let mut steady = 0;
@@ -867,10 +774,8 @@ impl Repainting {
     }
 }
 
-/// A lock handler's [`wipe_sensitive`](framebind_core::wipe_sensitive) call makes no
-/// heap operation. The wipe it asks for, which runs after the tap's flush, and the frames that
-/// lay the text out again and rasterise it are not steady and are not counted; after a new
-/// warm-up, [`STEADY_FRAMES`] repainted frames make none.
+/// The wipe itself runs after the tap, and neither it nor the frames that draw the text again are
+/// counted.
 #[test]
 fn wipe_request_and_later_steady_frames_allocate_nothing() {
     use crate::test_support::heap;
@@ -915,9 +820,7 @@ fn wipe_request_and_later_steady_frames_allocate_nothing() {
     assert_eq!(repainting.steady_heap(), 0, "UI-thread heap operations");
 }
 
-/// The move to the background (its wipe, purge and masked frame are events, not counted)
-/// leaves the steady frames as they were: after the return and a new warm-up,
-/// [`STEADY_FRAMES`] repainted frames make no UI-thread heap operation.
+/// The wipe and the masked frame of the move to the background are not counted.
 #[test]
 fn steady_frames_after_a_return_allocate_nothing() {
     use crate::test_support::heap;

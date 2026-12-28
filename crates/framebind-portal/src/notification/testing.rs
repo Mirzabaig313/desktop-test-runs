@@ -1,5 +1,5 @@
-//! For the tests of the halves: notifications on a bus of the test's, and a lost connection. No half
-//! uses it outside its tests: a shorter wait here can lose a removal.
+//! For the halves' tests: notifications on a test's own bus, and a lost connection. Not for use
+//! outside tests, as a shorter wait can lose a removal.
 
 use std::any::Any;
 
@@ -8,7 +8,7 @@ use crate::connection::Bus;
 
 pub use super::desktop::Desktop;
 
-/// A desktop whose portal is on `bus` and replaces a post, with the limits of the real one.
+/// A desktop whose portal is on `bus` and replaces posts, with the usual limits.
 pub fn desktop(bus: Bus, program: &str) -> Desktop {
     Desktop::on(bus, program.to_owned())
 }
@@ -22,7 +22,7 @@ pub fn notices<const SLOTS: usize>(
     Notices::on(desktop, prefix, drop_payload)
 }
 
-/// Closes the connection of `notices` under what uses it: false when it has none.
+/// Closes the connection under `notices`. False when it has none.
 pub async fn lose_connection<const SLOTS: usize>(notices: &Notices<SLOTS>) -> bool {
     match notices.link.held_connection() {
         Some(connection) => zbus::Connection::clone(&connection).close().await.is_ok(),

@@ -1,8 +1,7 @@
-/// The app's Mac app delegate: the shared host delegate, with nothing of its own.
+/// The app's delegate. Add your own code here.
 final class AppDelegate: HostApp {}
 
-/// The program's entry. A Mac app made in code has no nib to name its delegate, so this makes the
-/// delegate and starts the event loop.
+/// Starts the app. Without a nib, nothing else would create the delegate.
 @main
 enum AppMain {
     @MainActor

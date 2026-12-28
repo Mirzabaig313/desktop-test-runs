@@ -1,6 +1,4 @@
-//! `spawn`'s bounded pool, driven directly: threads on demand up to the limit, the bounded
-//! queue, push order kept while a thread retires (statistically, and forced in both orders),
-//! panics, idle threads ending, and the close.
+//! `spawn`'s pool, driven directly.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +12,6 @@ use crate::test_support::Bomb;
 use crate::ui_channel::pool::{Job, SPAWN_KEEP_ALIVE, SpawnPool, WorkerStep};
 use crate::ui_channel::{SPAWN_QUEUE_CAPACITY, SPAWN_THREADS, ui_inbox};
 
-/// A job that reports the thread it runs on.
 fn reporting(started: &mpsc::Sender<ThreadId>) -> Job {
     let started = started.clone();
     Box::new(move || {
@@ -22,7 +19,7 @@ fn reporting(started: &mpsc::Sender<ThreadId>) -> Job {
     })
 }
 
-/// A job that reports its thread, then runs until `release` is sent (or a hang guard ends).
+/// A job that reports its thread, then runs until `release` is sent.
 fn blocking(started: &mpsc::Sender<ThreadId>) -> (Job, mpsc::Sender<()>) {
     let started = started.clone();
     let (release, released) = mpsc::channel::<()>();
@@ -41,7 +38,6 @@ fn started_on(started: &mpsc::Receiver<ThreadId>) -> ThreadId {
     started.recv_timeout(WAIT).expect("the job starts")
 }
 
-/// Closes `pool` and joins every thread it started.
 fn close_and_join(pool: &SpawnPool) {
     pool.close();
     for handle in pool.take_handles() {
@@ -50,8 +46,8 @@ fn close_and_join(pool: &SpawnPool) {
     assert_eq!(pool.live(), 0);
 }
 
-/// Makes the pool's workers report `step` the first time they reach it, and (except at
-/// `Idle`) wait there for the returned sender's signal.
+/// Makes the workers report `step` the first time they reach it and, except at `Idle`, wait there
+/// for the returned sender's signal.
 fn park_once_at(
     pool: &SpawnPool,
     step: WorkerStep,
@@ -63,7 +59,7 @@ fn park_once_at(
     pool.park_workers(Box::new(move |at| {
         if at == step && armed.swap(false, Ordering::SeqCst) {
             parked_tx.send(thread::current().id()).ok();
-            // At `Idle` the worker holds the pool's lock: it is only reported, not held.
+            // At `Idle` the worker holds the pool's lock.
             if step != WorkerStep::Idle {
                 let released = released.lock().unwrap_or_else(PoisonError::into_inner);
                 released.recv_timeout(WAIT).expect("released");
@@ -105,7 +101,7 @@ fn two_pushes_with_one_idle_thread_both_start() {
     let (tx, started) = mpsc::channel();
     queue(&pool, reporting(&tx));
     started_on(&started);
-    // Reported with the lock held, just before the wait: the next push sees it idle.
+    // Reported with the lock held, so the next push sees it idle.
     idle.recv_timeout(WAIT).expect("the thread goes idle");
     assert_eq!(pool.live(), 1);
     let (a, release_a) = blocking(&tx);
@@ -249,7 +245,7 @@ fn a_push_before_a_timed_out_thread_retires_is_taken_by_that_thread() {
     let (tx, started) = mpsc::channel();
     queue(&pool, reporting(&tx));
     let first = started_on(&started);
-    // Its wait timed out; it has not looked at the queue again yet and still counts as idle.
+    // Its wait timed out, but it has not looked at the queue again.
     assert_eq!(parked.recv_timeout(WAIT).expect("parked"), first);
     queue(&pool, reporting(&tx));
     assert_eq!(
@@ -269,7 +265,6 @@ fn a_push_after_a_thread_retired_starts_a_new_one() {
     let (tx, started) = mpsc::channel();
     queue(&pool, reporting(&tx));
     let first = started_on(&started);
-    // It retired under the lock: it no longer counts as live, though it has not exited.
     assert_eq!(parked.recv_timeout(WAIT).expect("parked"), first);
     assert_eq!(pool.live(), 0);
     queue(&pool, reporting(&tx));
@@ -298,7 +293,7 @@ fn the_apps_drop_closes_its_pool() {
 fn a_payload_whose_drop_panics_leaves_the_thread_for_the_next_job() {
     let pool = SpawnPool::with_limits(SPAWN_THREADS, SPAWN_KEEP_ALIVE);
     let (tx, started) = mpsc::channel();
-    // Both wait for each other, so they run at once on two threads whatever the schedule.
+    // Both wait for each other, so they need two threads.
     let together = Arc::new(Barrier::new(2));
     for make in [Bomb::new, Bomb::nested] {
         let (reported, together) = (tx.clone(), Arc::clone(&together));
@@ -318,7 +313,6 @@ fn a_payload_whose_drop_panics_leaves_the_thread_for_the_next_job() {
     }
     started_on(&started);
     started_on(&started);
-    // Which thread ran which job is the schedule's choice; that no thread died is not.
     let threads = pool.take_handles();
     assert_eq!(threads.len(), 2);
     assert!(
@@ -349,8 +343,8 @@ fn close_wakes_an_idle_thread() {
     started_on(&started);
     assert_eq!(steps.recv_timeout(WAIT), Ok(WorkerStep::Idle));
     pool.close();
-    // Well before the keep-alive: only the close's wake can end the wait this soon. Other
-    // steps (a spurious wake reports `Woken` and `Idle` again) are skipped.
+    // Well before the keep-alive, so only the close can end the wait. A spurious wake reports
+    // `Woken` and `Idle` again.
     loop {
         let step = steps
             .recv_timeout(WAIT)
@@ -377,7 +371,7 @@ fn a_pool_made_after_the_close_hands_its_jobs_back() {
 fn a_thread_that_unwinds_is_uncounted_and_a_push_starts_another() {
     let pool = SpawnPool::with_limits(1, SPAWN_KEEP_ALIVE);
     let armed = AtomicBool::new(true);
-    // An unwind no job can cause: the test's own hook panics while the thread counts as idle.
+    // No job can cause this unwind: the test's own hook panics.
     pool.park_workers(move |step| {
         if step == WorkerStep::Idle && armed.swap(false, Ordering::SeqCst) {
             panic!("the worker unwinds while idle");
@@ -404,8 +398,7 @@ fn a_thread_that_unwinds_after_a_claim_hands_the_job_to_another_idle_thread() {
     let (step_tx, steps) = mpsc::channel();
     let step_tx = Mutex::new(step_tx);
     let armed = AtomicBool::new(true);
-    // An unwind no job can cause: the first thread woken by a claim panics in the test's hook,
-    // after the wake and before it takes the claim.
+    // The test's hook panics in the first thread woken by a claim, before it takes the claim.
     pool.park_workers(move |step| {
         step_tx
             .lock()
@@ -436,11 +429,10 @@ fn a_thread_that_unwinds_after_a_claim_hands_the_job_to_another_idle_thread() {
             idle += 1;
         }
     }
-    // Claims one of the two idle threads, which unwinds: its guard hands the job to the other.
+    // Claims one of the two idle threads. Its guard hands the job to the other.
     queue(&pool, reporting(&tx));
     started_on(&started);
-    // The unwound thread may not have reached its guard yet: the counts are read after the
-    // joins below.
+    // The unwound thread may not have reached its guard, so the counts are read after the joins.
     pool.close();
     let ended: Vec<bool> = pool
         .take_handles()
@@ -458,8 +450,7 @@ fn a_thread_that_unwinds_after_a_claim_hands_the_job_to_another_idle_thread() {
 #[test]
 fn a_thread_that_unwinds_after_it_retired_is_uncounted_once() {
     let pool = SpawnPool::with_limits(1, SPAWN_KEEP_ALIVE);
-    // An unwind no job can cause: the thread panics in the test's hook after it retired, when
-    // it has already taken itself out of the counts.
+    // The test's hook panics in a thread that has already uncounted itself.
     pool.park_workers(|step| {
         if step == WorkerStep::Retired {
             panic!("the retired worker unwinds");
@@ -494,8 +485,7 @@ fn close_drops_every_waiting_job_when_their_drops_panic_and_re_raises_the_first(
         let held = (counter.make(), Bomb::saying(message));
         queue(&pool, Box::new(move || drop(held)));
     }
-    // Dropped as one queue, the second job's drop would panic while the first's unwinds: an
-    // abort.
+    // Dropped as one queue, the second job's drop would panic during the first's unwind and abort.
     let closed = catch_unwind(AssertUnwindSafe(|| pool.close()));
     let payload = closed.expect_err("the first job's panic is re-raised");
     assert_eq!(
@@ -512,8 +502,6 @@ fn close_drops_every_waiting_job_when_their_drops_panic_and_re_raises_the_first(
     assert_eq!(pool.live(), 0);
 }
 
-/// The OS refuses to start a thread while none lives. The job is handed back, and
-/// nothing is left counted or queued.
 #[test]
 fn a_thread_the_os_refuses_hands_the_job_back_when_none_lives() {
     let pool = SpawnPool::with_limits(SPAWN_THREADS, SPAWN_KEEP_ALIVE);
@@ -533,7 +521,6 @@ fn a_thread_the_os_refuses_hands_the_job_back_when_none_lives() {
     close_and_join(&pool);
 }
 
-/// The OS refuses a second thread while one lives. The job waits for the live thread.
 #[test]
 fn a_thread_the_os_refuses_leaves_the_job_to_the_live_thread() {
     let pool = SpawnPool::with_limits(SPAWN_THREADS, SPAWN_KEEP_ALIVE);

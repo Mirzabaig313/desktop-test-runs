@@ -1,6 +1,4 @@
-//! The hit outset: an element's tap area can be larger than its drawn box. Checked through
-//! taps and hovers on an `App`, and on the accessibility tree and the scene, which an outset
-//! must leave as they are.
+//! The hit outset: an element's tap area can be larger than its drawn box.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -17,12 +15,11 @@ use crate::{
 const FILL: Rgba = Rgba(200, 120, 40, 255);
 const PAGE: Rgba = Rgba(30, 40, 50, 255);
 
-/// `Edges` with `dp` on every side.
 fn all(dp: f32) -> Edges {
     Edges::all(dp)
 }
 
-/// A painted box at (`x`, `y`) dp, `w` by `h` dp, whose tap logs `name`.
+/// A box in dp whose tap logs `name`.
 fn tappable(
     cx: &mut BuildCx,
     (x, y, w, h): (f32, f32, f32, f32),
@@ -37,14 +34,12 @@ fn tappable(
     e
 }
 
-/// A 400 by 400 dp window, drawn once, whose root has no handler and holds what `build`
-/// returns. The log is what the tapped elements wrote.
+/// A 400 × 400 dp window, drawn once, whose root has no handler.
 fn window(build: impl FnOnce(&mut BuildCx, &Log) -> Vec<ElementId> + 'static) -> (App, Log) {
     window_with(false, build)
 }
 
-/// [`window`] whose root passes input through when `root_passes`, so no own box may be under a
-/// point that nothing else covers.
+/// [`window`] whose root passes input through when `root_passes`.
 fn window_with(
     root_passes: bool,
     build: impl FnOnce(&mut BuildCx, &Log) -> Vec<ElementId> + 'static,
@@ -67,7 +62,7 @@ fn window_with(
     (app, log)
 }
 
-/// Taps at (`x`, `y`) dp and returns what the taps logged since the last call.
+/// What a tap at (`x`, `y`) dp logs.
 fn tap(app: &mut App, log: &Log, x: f32, y: f32) -> Vec<String> {
     app.pointer(PointerEvent::touch(PointerPhase::Down, 0, x, y, 0));
     app.pointer(PointerEvent::touch(PointerPhase::Up, 0, x, y, 0));
@@ -76,7 +71,6 @@ fn tap(app: &mut App, log: &Log, x: f32, y: f32) -> Vec<String> {
     seen
 }
 
-/// One 100 by 50 dp element "box" at (100, 100) with `outset`.
 fn lone_box(outset: Edges) -> (App, Log) {
     window(move |cx, log| {
         let e = tappable(cx, (100.0, 100.0, 100.0, 50.0), "box", log);
@@ -93,7 +87,7 @@ fn a_tap_in_the_outset_reaches_the_element() {
         bottom: 5.0,
         start: 15.0,
     });
-    // The box is x 100..200, y 100..150; each side reaches as far as its own number.
+    // Each side of the box (x 100..200, y 100..150) reaches as far as its own number.
     for (x, y) in [(150.0, 91.0), (219.0, 125.0), (150.0, 154.0), (86.0, 125.0)] {
         assert_eq!(tap(&mut app, &log, x, y), ["box"], "at ({x}, {y})");
     }
@@ -112,8 +106,7 @@ fn no_outset_keeps_the_drawn_hit_area() {
     assert!(tap(&mut app, &log, 99.0, 125.0).is_empty());
 }
 
-/// Two boxes 10 dp apart on one row (x 0..100 and x 110..210). Only the left one has an outset,
-/// 20 dp, so it runs into the right one's box. Painted left first or right first.
+/// Two boxes at x 0..100 and x 110..210. The 20 dp outset of the left one runs into the right one.
 fn neighbours(left_first: bool) -> (App, Log) {
     window(move |cx, log| {
         let left = tappable(cx, (0.0, 100.0, 100.0, 50.0), "left", log);
@@ -140,13 +133,12 @@ fn a_neighbours_own_box_beats_an_outset() {
     }
 }
 
-/// A card that taps, holding nothing, and a button 20 dp inside it with a 20 dp outset; the
-/// card is the button's parent when `inside` is true and an unrelated sibling painted before it
-/// otherwise.
+/// A button 20 dp inside a card, with a 20 dp outset. The card is its parent when `inside`, and a
+/// sibling painted before it otherwise.
 fn card_and_button(inside: bool) -> (App, Log) {
     window(move |cx, log| {
         let card = tappable(cx, (50.0, 50.0, 300.0, 300.0), "card", log);
-        // A child is placed in its parent's space: (70, 100) on the page either way.
+        // (70, 100) on the page either way.
         let at = if inside { (20.0, 50.0) } else { (70.0, 100.0) };
         let button = tappable(cx, (at.0, at.1, 100.0, 50.0), "button", log);
         cx.set_hit_outset(button, all(20.0));
@@ -188,8 +180,7 @@ fn an_outset_wins_where_no_own_box_is_under() {
     assert!(tap(&mut app, &log, 70.0, 125.0).is_empty());
 }
 
-/// Two boxes 20 dp apart on one row (x 0..100 and x 120..220), each with a 15 dp outset, so the
-/// outsets overlap from x 105 to 115. Painted left first or right first.
+/// Two boxes at x 0..100 and x 120..220 with 15 dp outsets, which overlap from x 105 to 115.
 fn two_outsets(left_first: bool) -> (App, Log) {
     window(move |cx, log| {
         let left = tappable(cx, (0.0, 100.0, 100.0, 50.0), "left", log);
@@ -256,12 +247,12 @@ fn a_pass_through_element_has_no_outset() {
         let button = tappable(cx, (100.0, 100.0, 100.0, 50.0), "button", log);
         cx.set_hit_outset(button, all(20.0));
         cx.set_pass_through(button, true);
-        // A second outset that reaches the same point, from farther away.
+        // Reaches the same point from farther away.
         let other = tappable(cx, (0.0, 100.0, 60.0, 50.0), "other", log);
         cx.set_hit_outset(other, all(40.0));
         vec![button, other]
     });
-    // 15 dp from the pass-through box and 25 from the other box: the other one is the hit.
+    // 15 dp from the pass-through box and 25 from the other one.
     assert_eq!(tap(&mut app, &log, 85.0, 125.0), ["other"]);
     assert!(
         tap(&mut app, &log, 150.0, 95.0).is_empty(),
@@ -297,7 +288,6 @@ fn an_outset_stops_at_a_clipping_ancestor() {
 
 #[test]
 fn a_wholly_clipped_element_has_no_outset() {
-    // Its shadow reaches into the clip, so it is painted, but its box is wholly outside.
     let (mut app, log) = window(|cx, log| {
         let clip = cx.element();
         cx.bind_layout(clip, || placed(0.0, 0.0, 200.0, 200.0));
@@ -330,13 +320,12 @@ fn an_outset_scales_with_its_elements_zoom() {
         vec![e]
     });
     app.frame(FRAME_NS).expect("a frame");
-    // Laid out at (0, 0, 100, 100) and drawn at (50, 50, 50, 50): the 20 dp outset is 10 drawn.
+    // Drawn at (50, 50, 50, 50), so the 20 dp outset is 10 drawn.
     assert_eq!(tap(&mut app, &got, 45.0, 75.0), ["box"]);
     assert!(tap(&mut app, &got, 35.0, 75.0).is_empty());
 }
 
-/// `Edges` with 20 dp on every side but side `which` (0 top, 1 end, 2 bottom, 3 start), which
-/// is `bad`.
+/// 20 dp on every side but `which` (0 top, 1 end, 2 bottom, 3 start), which is `bad`.
 fn one_side(which: usize, bad: f32) -> Edges {
     let mut sides = [20.0; 4];
     sides[which] = bad;
@@ -350,7 +339,7 @@ fn one_side(which: usize, bad: f32) -> Edges {
 
 #[test]
 fn a_bad_side_counts_as_zero_alone() {
-    // The box is x 100..200, y 100..150; a tap 5 dp past a side is in that side's outset.
+    // 5 dp past each side of the box (x 100..200, y 100..150).
     let past = [(150.0, 95.0), (205.0, 125.0), (150.0, 155.0), (95.0, 125.0)];
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -40.0] {
         for which in 0..4 {
@@ -371,7 +360,7 @@ fn a_bad_side_counts_as_zero_alone() {
 fn a_huge_outset_is_clamped_and_reaches_far() {
     let got: Log = Rc::default();
     let given = Rc::clone(&got);
-    // At zoom 2 an unclamped f32::MAX side is infinite, which reaches nothing.
+    // At zoom 2 an unclamped `f32::MAX` is infinite, which reaches nothing.
     let mut app = app_with(1.0, Some(Transform::scale(2.0)), move |cx| {
         let e = tappable(cx, (0.0, 0.0, 100.0, 100.0), "box", &given);
         cx.set_hit_outset(e, all(f32::MAX));
@@ -403,7 +392,7 @@ fn a_bound_outset_follows_its_signal() {
 
     app.update(|| dp.set(0.0));
     assert!(app.frame(3 * FRAME_NS).is_some());
-    // -3 is clamped to 0, the stored value: nothing changed, so nothing repaints.
+    // Clamped to 0, the stored value.
     app.update(|| dp.set(-3.0));
     assert!(app.frame(4 * FRAME_NS).is_none(), "no change, no repaint");
     assert!(tap(&mut app, &log, 90.0, 125.0).is_empty());
@@ -450,8 +439,7 @@ fn a_tap_handler_gets_a_point_outside() {
     assert_eq!(*got.borrow(), [(-10.0, 25.0)]);
 }
 
-/// A button with label "Target" at (100, 100), 100 by 50 dp, with `outset`, as the drawn tree
-/// and the accessibility tree see it.
+/// A 100 × 50 dp button "Target" at (100, 100).
 fn labelled(outset: Edges) -> App {
     window(move |cx, log| {
         let e = tappable(cx, (100.0, 100.0, 100.0, 50.0), "box", log);
@@ -506,7 +494,7 @@ fn an_outset_draws_nothing() {
 
 #[test]
 fn a_nearer_outset_of_a_nested_child_wins() {
-    // The child's outset lies inside its parent's outset; the nearer box wins in the overlap.
+    // The child's outset lies inside its parent's; the nearer box wins.
     let (mut app, log) = window(|cx, log| {
         let parent = tappable(cx, (50.0, 50.0, 200.0, 200.0), "parent", log);
         let child = tappable(cx, (20.0, 20.0, 50.0, 50.0), "child", log);

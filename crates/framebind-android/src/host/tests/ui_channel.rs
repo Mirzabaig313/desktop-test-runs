@@ -1,7 +1,5 @@
-//! Values sent through `ui_channel` on the real host: the
-//! host's wake hook owes the plugin queue a wake, which Kotlin's pump turns into a delivery.
-//! No Kotlin here: the queue's `wait` stands in for the pump, and `Host::deliver_plugin` for
-//! the delivery the pump posts to the main thread.
+//! Values sent through `ui_channel`. The queue's `wait` stands in for Kotlin's pump thread, and
+//! `Host::deliver_plugin` for the delivery it posts.
 
 use super::frames::STEADY_FRAMES;
 use super::*;
@@ -10,16 +8,14 @@ use framebind_core::{UiSendError, UiSender, ui_channel};
 use std::sync::mpsc;
 use std::thread;
 
-/// The one-byte wake message the queue's `wait` returns (`plugin_native`'s `KIND_WAKE`).
+/// `plugin_native`'s `KIND_WAKE`.
 const WAKE: [u8; 1] = [4];
 
-/// What the root view hands out when it is built: the sender of its channel.
+/// The channel's sender, handed out by the root view.
 type Made = Rc<RefCell<Option<UiSender<u64>>>>;
 
-/// An app whose root makes a channel of `u64`s: each value is added to `seen`. With `shows`,
-/// the root shows the last value as text; without, it is a plain element, and running a value
-/// sets no signal. A value in `at_build` is sent on the UI thread while the root is built,
-/// before `Host::new` sets the wake hook.
+/// Each value is added to `seen`. With `shows` the root shows the last value as text, else running
+/// a value sets no signal. `at_build` is sent while the root is built, before the wake hook exists.
 fn channel_app(shows: bool, at_build: Option<u64>) -> (AppConfig, Made, Rc<Cell<u64>>) {
     let made: Made = Rc::default();
     let seen = Rc::new(Cell::new(0_u64));
@@ -51,7 +47,7 @@ fn sender(made: &Made) -> UiSender<u64> {
     made.borrow().clone().expect("the root made its channel")
 }
 
-/// Sends `values` from another thread, which is joined before this returns.
+/// From a thread that is joined before this returns.
 fn send_from_thread(sender: &UiSender<u64>, values: &[u64]) {
     thread::scope(|s| {
         s.spawn(|| {
@@ -62,9 +58,8 @@ fn send_from_thread(sender: &UiSender<u64>, values: &[u64]) {
     });
 }
 
-/// The queue's next message, taken on another thread as Kotlin's pump takes it. The wait is
-/// guarded: when nothing comes within [`WAIT`], the queue is closed (which ends the wait) and
-/// the test fails rather than hangs.
+/// Taken on another thread. When nothing comes within [`WAIT`] the queue is closed, so the test
+/// fails rather than hangs.
 fn next_message(native: &Arc<QueueNative>) -> Option<Vec<u8>> {
     let (tx, rx) = mpsc::channel();
     let pump = Arc::clone(native);
@@ -79,8 +74,7 @@ fn next_message(native: &Arc<QueueNative>) -> Option<Vec<u8>> {
     got.expect("no message came: the queue was never woken")
 }
 
-/// A host on [`channel_app`] (with text), drawn until it is at rest, and the next frame's
-/// number.
+/// A host drawn until it is at rest, and the next frame's number.
 fn at_rest() -> (Host, Probe, Made, i64) {
     let (config, made, _) = channel_app(true, None);
     let (mut host, probe, _) = attached_with(config);
@@ -92,8 +86,6 @@ fn at_rest() -> (Host, Probe, Made, i64) {
     (host, probe, made, n + 1)
 }
 
-/// A value sent from another thread while the app is at rest owes the queue a wake, which the
-/// pump returns as the one-byte message `[4]`; the delivery it leads to runs the value.
 #[test]
 fn thread_value_wakes_queue_and_reaches_the_app() {
     let (config, made, seen) = channel_app(false, None);
@@ -104,8 +96,7 @@ fn thread_value_wakes_queue_and_reaches_the_app() {
     assert_eq!(seen.get(), 5);
 }
 
-/// Decision 10: a value sent while the root view is built, before `Host::new` sets the hook,
-/// wakes the queue at once when the hook is set, so a surfaceless app still gets its delivery.
+/// An app without a surface still gets its delivery.
 #[test]
 fn value_sent_during_build_wakes_queue_at_start() {
     let (config, _made, seen) = channel_app(false, Some(3));
@@ -115,7 +106,6 @@ fn value_sent_during_build_wakes_queue_at_start() {
     assert_eq!(seen.get(), 3);
 }
 
-/// Without a surface no frame delivers, and the delivery Kotlin posts does.
 #[test]
 fn values_are_delivered_without_a_surface() {
     let (config, made, seen) = channel_app(false, None);
@@ -127,7 +117,6 @@ fn values_are_delivered_without_a_surface() {
     assert_eq!(seen.get(), 6);
 }
 
-/// A live channel with nothing sent asks for nothing: no deadline and no frame.
 #[test]
 fn a_live_channel_at_rest_wants_no_frame_and_no_deadline() {
     let (mut host, _probe, made, n) = at_rest();
@@ -139,8 +128,6 @@ fn a_live_channel_at_rest_wants_no_frame_and_no_deadline() {
     assert_eq!(host.core.progress.submitted(), submitted, "nothing drawn");
 }
 
-/// A value sent at rest wants one frame, now; that frame runs it and draws
-/// the changed text, and then nothing more is wanted.
 #[test]
 fn a_value_at_rest_wants_one_frame_then_none() {
     let (mut host, probe, made, n) = at_rest();
@@ -160,7 +147,6 @@ fn a_value_at_rest_wants_one_frame_then_none() {
     assert_eq!(host.core.progress.submitted(), submitted, "drawn once");
 }
 
-/// Frame `n`, forced, and the glyphs it drew.
 fn draw_glyphs_now(host: &mut Host, probe: &Probe, n: i64) -> usize {
     host.core.app.repaint_all();
     let (wanted, drawn) = draw(host, probe, n);
@@ -168,10 +154,8 @@ fn draw_glyphs_now(host: &mut Host, probe: &Probe, n: i64) -> usize {
     drawn.glyphs
 }
 
-/// Decision 11 on the real host: dropping the host drops the app, which closes its senders and
-/// releases the hook (the hook's handle to the queue with it), and the host closes the queue.
-/// A sender alive on another thread then gets its value back as `Closed`, and a wake asked of
-/// the closed queue does nothing.
+/// A sender on another thread gets its value back as `Closed`, and a wake of the closed queue does
+/// nothing.
 #[test]
 fn dropping_the_host_closes_its_senders() {
     let (config, made, _) = channel_app(false, None);
@@ -197,18 +181,12 @@ fn dropping_the_host_closes_its_senders() {
     assert_eq!(native.wait(), None, "closed: no message, no wake");
 }
 
-/// AGENTS.md rule 11 with a live channel: steady frames make no UI-thread heap operation. The
-/// shape of `a_steady_canvas_touches_the_heap_on_neither_thread`.
 #[test]
 fn steady_frames_with_live_channel_touch_no_heap() {
     let _serial = heap::exclusive();
     heap::mark(heap::Role::Ui);
     let (config, made, _) = channel_app(false, None);
-    let (mut host, log_lines) = host_with(config);
-    assert!(host.config(DENSITY, 1.0, 0, false));
-    let (mut fake, probe) = FakeBackend::new();
-    fake.recycles = true;
-    host.attach(Box::new(fake), SIZE);
+    let (mut host, probe, log_lines) = recycling_with(config);
     assert!(!sender(&made).is_closed(), "the channel is live");
     let logged = || log_lines.lock().expect("log lock").len();
     let frame = |host: &mut Host, n: i64| {
@@ -220,14 +198,13 @@ fn steady_frames_with_live_channel_touch_no_heap() {
         probe.drawn.recv_timeout(WAIT).expect("frame drawn");
         (ui, logged() != before)
     };
-    let warm_up = framebind_host::statistics::WINDOW as i64 + 3;
-    for n in 0..warm_up {
+    for n in 0..WARM_UP_FRAMES {
         frame(&mut host, n);
     }
     let mut ui = 0;
-    for n in warm_up..warm_up + STEADY_FRAMES {
+    for n in WARM_UP_FRAMES..WARM_UP_FRAMES + STEADY_FRAMES {
         let (ops, wrote_log) = frame(&mut host, n);
-        // A statistics line (at most one a second) is the log's, not the channel's.
+        // A statistics line is the log's cost.
         if !wrote_log {
             ui += ops;
         }
@@ -235,15 +212,8 @@ fn steady_frames_with_live_channel_touch_no_heap() {
     assert_eq!(ui, 0, "UI-thread heap operations in steady frames");
 }
 
-/// Decision 14: what one delivery costs on the UI thread, measured, then pinned.
-///
-/// Measured on 2026-11-18 (host build, this tree): a delivery of 8 values makes 8 UI-thread
-/// heap operations, one of 3 values makes 3, and one with no value queued makes none. Each
-/// operation is the free of one value's box (a `u64` sent is boxed on the sender's thread and
-/// freed on the UI thread after its `on_value` ran); nothing else: the delivery swaps the
-/// queue with the spare it keeps, `on_value` adds to a `Cell`, and its call scope and the
-/// flush after it allocate nothing. The values come from a joined thread no test marks, so
-/// their boxes and the wake hook's call are not counted here.
+/// A `u64` is boxed on the sender's thread and freed on the UI thread, one heap operation per
+/// value. The sender's own operations are not counted.
 #[test]
 fn delivery_frees_one_box_per_value_only() {
     const VALUES: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -259,7 +229,6 @@ fn delivery_frees_one_box_per_value_only() {
         });
         ui
     };
-    // Warm-up: the first delivery of 8 values.
     delivery_of(&VALUES);
     let eight = delivery_of(&VALUES);
     let three = delivery_of(&VALUES[..3]);

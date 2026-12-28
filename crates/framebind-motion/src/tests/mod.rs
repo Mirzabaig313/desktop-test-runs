@@ -1,5 +1,4 @@
-//! The motion helpers driven through a `TestApp`: what a frame draws, what a finger, the focus
-//! and a screen reader reach, and what a frame costs.
+//! Tests of the motion helpers, driven through a `TestApp`.
 
 mod cross_fade;
 mod heap;
@@ -15,28 +14,24 @@ use framebind_core::{
 };
 use framebind_test::{Finder, TestApp};
 
-/// The test binary's allocator: it counts the heap operations a test thread makes inside
-/// `framebind_test::heap::count`.
+/// Counts the heap operations inside `framebind_test::heap::count`.
 #[global_allocator]
 static HEAP: framebind_test::heap::CountingAllocator = framebind_test::heap::CountingAllocator;
 
-/// The length the tests give a tween, in ms; the helpers' own defaults are Compose's (a spring,
-/// and 300 ms for a cross-fade).
+/// The length of the tweens in the tests, in ms.
 const TWEEN_MS: u32 = 250;
 
-/// The frames, at the 60 Hz of `TestApp::frame`, in which a motion of [`TWEEN_MS`] started by
-/// `TestApp::update` runs: the first steps by 0, and the last shows its end.
+/// The frames a motion of [`TWEEN_MS`] runs for at 60 Hz. The first one moves nothing.
 const TWEEN_FRAMES: u32 = 16;
 
-/// The frames in which Compose's spring (stiffness 400, no bounce) runs, from the one that
-/// shows the start to the one that shows the end, 0.01 from it: 332 ms.
+/// The frames of the default spring until it ends 0.01 from its target: 332 ms.
 const SPRING_FRAMES: u32 = 21;
 
-/// The frames in which Compose's spring moves a box by 100 dp (275 px), from the one that shows
-/// the start to the one that shows the end, 1 px from it: 390 ms.
+/// The frames of the default spring over 100 dp (275 px) until it ends 1 px from its target: 390
+/// ms.
 const SIZE_SPRING_FRAMES: u32 = 25;
 
-/// The same for the default cross-fade, 300 ms ([`DEFAULT_MOTION_MS`](crate::DEFAULT_MOTION_MS)).
+/// The frames of the default cross-fade.
 const CROSS_FADE_FRAMES: u32 = 19;
 
 const RED: Rgba = Rgba(255, 0, 0, 255);
@@ -45,7 +40,7 @@ const BLUE: Rgba = Rgba(0, 0, 255, 255);
 /// The box after the helper, which moves with the helper's size.
 const YELLOW: Rgba = Rgba(255, 255, 0, 255);
 
-/// One box a test shows: its label, its colour and its size in dp.
+/// A box shown by a test, with its size in dp.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Panel {
     label: &'static str,
@@ -55,7 +50,7 @@ struct Panel {
 }
 
 impl Hash for Panel {
-    /// By the label alone: a colour has no hash.
+    /// By the label alone, because a colour has no hash.
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.label.hash(state);
     }
@@ -80,8 +75,7 @@ const C: Panel = Panel {
     height: 180,
 };
 
-/// What the panels of one app did: the label of each one built, and of each one tapped, in
-/// order, and the element of the one built last.
+/// The labels of the panels built and tapped, in order, and the element built last.
 #[derive(Clone, Default)]
 struct Log {
     built: Rc<RefCell<Vec<&'static str>>>,
@@ -90,12 +84,12 @@ struct Log {
 }
 
 impl Log {
-    /// `panel` as a button of its own size that writes itself to this log.
+    /// `panel` as a button of its own size that records itself in this log.
     fn view(&self, panel: Panel) -> impl View + 'static + use<> {
         self.resizable(panel, move || (panel.width, panel.height))
     }
 
-    /// `panel` as [`Log::view`] builds it, but as wide and high as `size` says.
+    /// [`Log::view`] with the width and height given by `size`.
     fn resizable<F: Fn() -> (u32, u32) + 'static>(
         &self,
         panel: Panel,
@@ -136,8 +130,8 @@ fn sized_box(cx: &mut BuildCx, color: Rgba, size: impl Fn() -> (u32, u32) + 'sta
     e
 }
 
-/// An app whose root, laid out as `layout`, holds `helper` and then the yellow box, with the
-/// environment its build saw.
+/// An app whose root, laid out as `layout`, holds `helper` and then the yellow box. Also returns
+/// the environment of the build.
 fn app_with<V: View>(layout: LayoutStyle, helper: impl FnOnce() -> V) -> (TestApp, Env) {
     let seen: Rc<Cell<Option<Env>>> = Rc::default();
     let given = Rc::clone(&seen);
@@ -156,8 +150,8 @@ fn app_with<V: View>(layout: LayoutStyle, helper: impl FnOnce() -> V) -> (TestAp
     (app, seen.get().expect("built"))
 }
 
-/// The boxes filled with `color` (which has channels of 0 and 255 only) in the last scene, as
-/// (opacity, [x, y, w, h] in dp).
+/// The boxes of `color` in the last scene, as (opacity, [x, y, w, h] in dp). The channels of
+/// `color` must be 0 or 255.
 fn boxes(app: &TestApp, color: Rgba) -> Vec<(f32, [f32; 4])> {
     let on = [color.0, color.1, color.2].map(|channel| channel > 0);
     let scale = 2.75;
@@ -168,7 +162,7 @@ fn boxes(app: &TestApp, color: Rgba) -> Vec<(f32, [f32; 4])> {
         .collect()
 }
 
-/// The panels drawn in the last scene, lowest first, as "A", "B" and "C" (each is one quad).
+/// The panels drawn in the last scene, lowest first, as a string of "A", "B" and "C".
 fn paint_order(app: &TestApp) -> String {
     app.scene()
         .quad_instances()
@@ -184,15 +178,14 @@ fn paint_order(app: &TestApp) -> String {
         .collect()
 }
 
-/// The opacity the one box of `color` is drawn with, 0 when none is drawn.
+/// The opacity of the only box of `color`, 0 when none is drawn.
 fn opacity(app: &TestApp, color: Rgba) -> f32 {
     let found = boxes(app, color);
     assert!(found.len() <= 1, "{} boxes of one colour", found.len());
     found.first().map_or(0.0, |b| b.0)
 }
 
-/// Where the yellow box after the helper is drawn, as (x, y) in dp: in a column, `y` is the
-/// helper's height.
+/// The position of the yellow box in dp. In a column `y` is the helper's height.
 fn after_helper(app: &TestApp) -> (f32, f32) {
     let found = boxes(app, YELLOW);
     assert_eq!(found.len(), 1);

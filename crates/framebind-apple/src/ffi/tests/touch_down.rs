@@ -1,5 +1,4 @@
-//! Fingers that come to rest on a trackpad (`SCROLL_TOUCH_DOWN`): they stop what glides under the
-//! pointer, start no scroll, and change nothing else.
+//! Fingers that rest on a trackpad (`SCROLL_TOUCH_DOWN`) stop what glides and change nothing else.
 
 use super::back::recorded;
 use super::*;
@@ -7,12 +6,11 @@ use crate::codes::{SCROLL_CANCEL, SCROLL_TOUCH_DOWN};
 
 const NOTHING: (f32, f32) = (0.0, 0.0);
 
-/// Fingers come to rest over `at`.
 fn rest(host: i64, at: (f32, f32), clock: &mut Clock) -> bool {
     scroll_over(host, at, SCROLL_TOUCH_DOWN, NOTHING, clock, NOTHING)
 }
 
-/// The List page gliding: a trackpad scroll let go at speed, three frames into its glide.
+/// Three frames into the glide.
 fn gliding_list() -> (i64, Clock) {
     let (host, mut clock) = list_host();
     trackpad_moves(host, -30.0, 6, &mut clock);
@@ -23,7 +21,6 @@ fn gliding_list() -> (i64, Clock) {
     (host, clock)
 }
 
-/// The first row shown and where it is: what a scroll moves.
 fn place(host: i64) -> (u32, f32) {
     let row = first_row(host);
     (row, row_y(host, row))
@@ -52,7 +49,6 @@ fn resting_fingers_start_no_scroll() {
     scroll(host, SCROLL_UPDATE, (0.0, -200.0), NOTHING, &mut clock);
     settle(host, &mut clock);
     assert_eq!(place(host), stopped, "an update needs a begin");
-    // And the scroll that follows is a scroll as ever.
     trackpad_moves(host, -30.0, 6, &mut clock);
     framebind_host_frame(host, clock.next());
     assert_ne!(place(host), stopped);
@@ -77,7 +73,7 @@ fn resting_fingers_leave_a_press_alone() {
     drag_list_up(host, &mut clock);
     let held = place(host);
     rest(host, LIST_AT, &mut clock);
-    // The button is still down: the list follows it on.
+    // The button is still down.
     let y = 900.0 - 100.0;
     mouse(host, TOUCH_MOVED, (390.0, y), &mut clock, false);
     framebind_host_frame(host, clock.next());
@@ -99,7 +95,6 @@ fn resting_fingers_leave_a_press_to_tap() {
 
 #[test]
 fn resting_fingers_stop_the_glide_after_a_press() {
-    // A press that ended, or was taken away, is no press any more.
     for taken_away in [false, true] {
         let (host, mut clock) = list_host();
         mouse(host, TOUCH_BEGAN, LIST_AT, &mut clock, true);
@@ -136,7 +131,7 @@ fn resting_fingers_leave_the_hover() {
 
 #[test]
 fn resting_fingers_stop_each_axis() {
-    // The model scrolls sideways only; the list above scrolls down only.
+    // This scroller moves sideways only, the list above down only.
     APP_MODE.set(AppMode::SwipePages);
     SCROLLER_OFFSET.set(50.0);
     let (fake, _probe) = FakeBackend::new();
@@ -163,7 +158,7 @@ fn resting_fingers_stop_each_axis() {
 
 #[test]
 fn resting_fingers_end_a_lost_swipe() {
-    // New fingers on the trackpad say that the end of the swipe before them was lost.
+    // The end of the swipe before was lost.
     APP_MODE.set(AppMode::BackRecorder);
     let (fake, _probe) = FakeBackend::new();
     let (host, mut clock) = gallery_host(780, 1688, fake);

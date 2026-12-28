@@ -1,39 +1,21 @@
-//! The store's methods (`ITextStoreACP`, `ITfContextOwnerCompositionSink`) as functions of the
-//! app's core and the store's bookkeeping, each with its arguments as plain numbers and its
-//! answers as values the COM object writes out. The window's state runs each one with the
-//! client free (`WindowState::text_store`).
+//! The text store's methods (`ITextStoreACP`, `ITfContextOwnerCompositionSink`) as functions of the
+//! app's core and the store's bookkeeping. They take plain numbers, so they are tested on any
+//! machine.
 //!
-//! **The field served** is the focused field while the text services were pointed at a field
-//! ([`TsfFocus::Field`](super::TsfFocus)) and its config is no secret. With none (no field, a
-//! secret, or a new field whose context the window has not made yet) the store holds an empty,
-//! read-only text with no place on the screen: a read finds nothing, an edit is refused.
+//! **The served field** is the focused field, unless it is a secret or still waits for its context.
+//! Without one the store holds an empty, read-only text with no place on the screen.
 //!
-//! **The focus can move inside an edit.** Each step of an edit runs the app's own code, which can
-//! give the focus to another field, a secret one too, while the text service holds its lock. The
-//! steps left are for the field the edit began in, so they are dropped ([`apply`]), and the
-//! answer is counted from the field served then, which is none: no length of the new field.
+//! **The focus can move inside an edit**, since each step runs the app's code. The remaining steps
+//! are then dropped and the answer says that nothing went in, so a text service learns nothing
+//! about the new field.
 //!
-//! **Checks.** A read needs a lock, an edit a read-write lock on a field that takes edits;
-//! offsets, counts and flags are checked against the field before anything is read or decoded
-//! (`crate::tsf_map`), and a refused call changes nothing. A text is decoded strictly, and only
-//! once every other check passed.
-//!
-//! **What a text service reads.** `GetText` copies at most [`MAX_TEXT_READ_UNITS`] units a call,
-//! and says where it stopped. Of a field that allows no copy (`InputConfig::copy_allowed`) it
-//! reads what the text service wrote in the composition that runs
-//! ([`CompositionMap::has_written`](crate::tsf_map::composition::CompositionMap::has_written)),
-//! and a bullet for every other unit, so offsets still line up. The composing range alone does not
-//! say it: a text service starts a composition over any text of the field and widens it as it
-//! likes. The field's text stays where it is, as the Linux host sends no surrounding text of such
-//! a field. This keeps the text from a text service that asks the store; one is a library in the
-//! app's own process, which nothing here keeps from the app's memory. The text read is wiped once
-//! copied out. A read counts units, so one that starts or ends inside a surrogate pair gives that
-//! half, and every read with room gets on.
-//!
-//! **Where the text is.** The boxes of single characters, and the places a point falls on, tell
-//! their widths, which hint at the text. So a field that allows no copy answers every range and
-//! the caret with the box of its whole text, and every point with the end of its selection: the
-//! candidate window opens at the text's start. What stays is the width of the whole text.
+//! **A field that allows no copy** (`InputConfig::copy_allowed`) shows a text service only what
+//! that service itself wrote in the running composition, and a bullet for every other unit. The
+//! composing range alone would not do as the test, since a text service can start a composition
+//! over any text. Character boxes would hint at the text through their widths, so every range
+//! answers with the box of the whole text and every point with the end of the selection. This
+//! limits what the store answers. A text service is a library in the app's process, and nothing
+//! here keeps it from reading the app's memory.
 
 use std::fmt;
 
@@ -47,34 +29,31 @@ use crate::tsf_map::composition::{Edits, Insertion, TextEdit, set_selection as s
 use crate::tsf_map::lock::{Lock, LockAnswer, Notices};
 use crate::tsf_map::{FieldState, S_OK, StoreError, TextChange, TextRange};
 
-/// The most UTF-16 units one `GetText` copies. The method may answer less than asked, with the
-/// place to go on from, so a text service that reads the whole field reads it in parts, and no
-/// call copies more than this.
+/// Most UTF-16 units one `GetText` copies. It may return less than asked for, and the caller goes
+/// on from there.
 pub(crate) const MAX_TEXT_READ_UNITS: usize = 4_096;
 
-/// What a unit of a field that allows no copy reads as.
 const BULLET: u16 = 0x2022;
 
-/// `TS_STATUS`'s flags (`textstor.h`).
+/// `TS_STATUS`'s flags, from `textstor.h`.
 const TS_SD_READONLY: u32 = 0x1;
 const TS_SD_TKBAUTOCORRECTENABLE: u32 = 0x8;
 const TS_SD_TKBPREDICTIONENABLE: u32 = 0x10;
 const TS_SS_NOHIDDENTEXT: u32 = 0x8;
 
-/// `GetSelection`'s index of the selection a text service types at.
+/// `GetSelection`'s index for the default selection.
 const TS_DEFAULT_SELECTION: u32 = u32::MAX;
 
-/// `TsActiveSelEnd`: the end of a selection that moves.
+/// `TsActiveSelEnd`: the end of the selection moves.
 pub(crate) const TS_AE_END: i32 = 2;
 
-/// The focused field, when the store serves it (module docs).
 struct ServedField {
     config: InputConfig,
     selection: ImeSelection,
     len: usize,
 }
 
-/// The field the store serves now, or `None` (module docs).
+/// The field the store serves now.
 fn served_field(core: &HostCore, store: &TextStore) -> Option<ServedField> {
     if !store.serves_field() {
         return None;
@@ -91,7 +70,7 @@ fn served_field(core: &HostCore, store: &TextStore) -> Option<ServedField> {
     })
 }
 
-/// The served field as the edits see it: no field is an empty text that takes no edit.
+/// Without a field, an empty text that takes no edit.
 fn field_state(field: Option<&ServedField>) -> FieldState {
     field.map_or(
         FieldState {
@@ -105,12 +84,21 @@ fn field_state(field: Option<&ServedField>) -> FieldState {
     )
 }
 
-/// The served field's length in UTF-16 units, 0 with none: what a lock's end owes notices for.
+/// The selection with its lower end first. Without a field, a caret at 0.
+fn selected_range(field: Option<&ServedField>) -> TextRange {
+    let (start, end) = field.map_or((0, 0), |field| (field.selection.start, field.selection.end));
+    TextRange {
+        start: start.min(end),
+        end: start.max(end),
+    }
+}
+
+/// In UTF-16 units, 0 without a field.
 pub(crate) fn field_len(core: &HostCore, store: &TextStore) -> usize {
     served_field(core, store).map_or(0, |field| field.len)
 }
 
-/// Fails with [`StoreError::NoLock`] unless a text service holds a lock.
+/// Reads need a lock.
 fn check_read(store: &TextStore) -> Result<(), StoreError> {
     match store.locks.held() {
         Some(_) => Ok(()),
@@ -118,15 +106,14 @@ fn check_read(store: &TextStore) -> Result<(), StoreError> {
     }
 }
 
-/// `TS_STATUS`: a field that takes no edit, or none, is read-only; a field that asks for
-/// suggestions takes the touch keyboard's.
+/// `TS_STATUS`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Status {
     pub(crate) dynamic: u32,
     pub(crate) fixed: u32,
 }
 
-/// `GetStatus`. It needs no lock.
+/// `GetStatus`, which needs no lock.
 pub(crate) fn status(core: &HostCore, store: &TextStore) -> Status {
     let dynamic = match served_field(core, store) {
         None => TS_SD_READONLY,
@@ -150,9 +137,7 @@ pub(crate) fn status(core: &HostCore, store: &TextStore) -> Status {
     }
 }
 
-/// A selection as `TS_SELECTION_ACP` holds it: its range and the end that moves.
-///
-/// Its `Debug` prints no offset.
+/// `TS_SELECTION_ACP`. `Debug` prints no offset.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Selection {
     pub(crate) range: TextRange,
@@ -165,9 +150,8 @@ impl fmt::Debug for Selection {
     }
 }
 
-/// `GetSelection` of `count` selections from `index`: the field has one, the default one, so
-/// any other index fetches none. No field is a caret at 0. The app tells a selection's range,
-/// not which end moves: it is the end.
+/// `GetSelection`. The field has only the default selection. The app does not tell which end of it
+/// moves, so this always answers the end.
 pub(crate) fn selection(
     core: &HostCore,
     store: &TextStore,
@@ -178,26 +162,20 @@ pub(crate) fn selection(
     if count == 0 || !(index == 0 || index == TS_DEFAULT_SELECTION) {
         return Ok(None);
     }
-    let (start, end) = served_field(core, store)
-        .map_or((0, 0), |field| (field.selection.start, field.selection.end));
     Ok(Some(Selection {
-        range: TextRange {
-            start: start.min(end),
-            end: start.max(end),
-        },
+        range: selected_range(served_field(core, store).as_ref()),
         active_end: TS_AE_END,
     }))
 }
 
-/// `GetEndACP`: the field's length.
+/// `GetEndACP`.
 pub(crate) fn end(core: &HostCore, store: &TextStore) -> Result<usize, StoreError> {
     check_read(store)?;
     Ok(field_len(core, store))
 }
 
-/// What one `GetText` read: `copied` units into the caller's buffer, and the place of the
-/// first unit it did not cover. A call with no buffer covers what it would have copied, for
-/// the run it describes.
+/// What one `GetText` read. `next` is where the caller goes on. Without a buffer nothing is copied,
+/// and `next` is where a full read would have ended.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TextRead {
     pub(crate) copied: usize,
@@ -210,8 +188,7 @@ impl fmt::Debug for TextRead {
     }
 }
 
-/// `GetText` of `ends` (`acpStart`, and `acpEnd` or -1 for the text's end) into `into`, the
-/// caller's buffer (module docs).
+/// `GetText`. The end may be -1 for the end of the text.
 pub(crate) fn text(
     core: &HostCore,
     store: &TextStore,
@@ -245,13 +222,12 @@ pub(crate) fn text(
         let text = core.app().ime_text(ImeText::Range { start, end });
         text.map(Zeroizing::new)
     };
-    // The app rounds an offset inside a surrogate pair down to the pair. One unit more brings the
-    // pair an end is in; a start in one brings the pair whole, and its first half is left out.
+    // The app rounds an offset inside a surrogate pair down to the pair. One unit more gets the
+    // pair at the end whole. The pair at the start comes whole too, and its first half is skipped.
     let in_pair =
         part(range.start, range.start + 1).is_some_and(|text| text.encode_utf16().count() > 1);
     let text = part(range.start, range.start + want + 1);
-    // A unit of a field that allows no copy is a bullet as it is written: its text never
-    // reaches the caller's buffer, but for what the text service itself wrote as it composes.
+    // Decided before a unit is written, so hidden text never reaches the caller's buffer.
     let shown = |offset: usize| {
         field.config.copy_allowed
             || (store.composition.has_written(offset)
@@ -270,8 +246,7 @@ pub(crate) fn text(
     })
 }
 
-/// Copies `units` into `into` as far as it reaches, each the unit itself where `shown` takes its
-/// place in the field (counted from `start`) and a bullet elsewhere; how many.
+/// Copies units while there is room, with a bullet for each that `shown` refuses. Returns how many.
 fn copy_units(
     units: impl Iterator<Item = u16>,
     into: &mut [u16],
@@ -286,8 +261,7 @@ fn copy_units(
     copied
 }
 
-/// `SetSelection` of `count` selections, the first over `ends` with `active_end`. True when a
-/// frame is wanted.
+/// `SetSelection`. True when a frame is wanted.
 pub(crate) fn set_selection(
     core: &mut HostCore,
     store: &mut TextStore,
@@ -302,7 +276,7 @@ pub(crate) fn set_selection(
     Ok(wanted)
 }
 
-/// `SetText` of `text` over `ends`: what the field took, and whether a frame is wanted.
+/// `SetText`. Returns what the field took and whether a frame is wanted.
 pub(crate) fn set_text(
     core: &mut HostCore,
     store: &mut TextStore,
@@ -316,15 +290,14 @@ pub(crate) fn set_text(
     Ok(carry(core, store, edit))
 }
 
-/// What one `InsertTextAtSelection` did: where the text is or would go, and what the field
-/// took (`None` for a query).
+/// Where the text is or would go. `change` is `None` for a query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Inserted {
     pub(crate) range: TextRange,
     pub(crate) change: Option<TextChange>,
 }
 
-/// `InsertTextAtSelection` of `text` with `flags`, and whether a frame is wanted.
+/// `InsertTextAtSelection`. The flag says whether a frame is wanted.
 pub(crate) fn insert_at_selection(
     core: &mut HostCore,
     store: &mut TextStore,
@@ -332,15 +305,7 @@ pub(crate) fn insert_at_selection(
     text: &[u16],
 ) -> Result<(Inserted, bool), StoreError> {
     let field = served_field(core, store);
-    let selection = field
-        .as_ref()
-        .map_or(TextRange { start: 0, end: 0 }, |field| {
-            let ImeSelection { start, end, .. } = field.selection;
-            TextRange {
-                start: start.min(end),
-                end: start.max(end),
-            }
-        });
+    let selection = selected_range(field.as_ref());
     let state = field_state(field.as_ref());
     let held = store.locks.held();
     match store
@@ -365,10 +330,8 @@ pub(crate) fn insert_at_selection(
     }
 }
 
-/// The second and third steps of an edit (`crate::tsf_map::composition`): its text in, the
-/// composing range marked again, the map following the field, and the change noted as the
-/// text service's own. Once the app's focus left the field, or the field became a secret, the
-/// change says that nothing went in (module docs).
+/// Carries out an edit, marks the composing range again, and records the change as the text
+/// service's own. If the focus left the field, the change says that nothing went in.
 fn carry(core: &mut HostCore, store: &mut TextStore, edit: TextEdit) -> (TextChange, bool) {
     let TextEdit { edits, open } = edit;
     let id = core.focused_element();
@@ -390,8 +353,8 @@ fn carry(core: &mut HostCore, store: &mut TextStore, edit: TextEdit) -> (TextCha
     (finished.change, wanted)
 }
 
-/// Hands each edit to the app in order, while the field `id` has the focus: the rest is dropped
-/// once an edit moved it (module docs). True when a frame is wanted.
+/// Applies the edits while the field `id` has the focus, and drops the rest once an edit has moved
+/// it. True when a frame is wanted.
 fn apply(core: &mut HostCore, id: Option<ElementId>, edits: Edits) -> bool {
     edits
         .into_iter()
@@ -399,7 +362,7 @@ fn apply(core: &mut HostCore, id: Option<ElementId>, edits: Edits) -> bool {
         .fold(false, |wanted, edit| core.ime_edit_in(id, edit) | wanted)
 }
 
-/// The composing range follows the field's own.
+/// Takes over the field's composing range.
 fn follow(core: &HostCore, store: &mut TextStore) {
     let composing = core
         .app()
@@ -408,8 +371,7 @@ fn follow(core: &HostCore, store: &mut TextStore) {
     store.composition.follow(composing);
 }
 
-/// `QueryInsert` over `ends`: the text goes where it is asked. A range outside the text is
-/// refused with `E_INVALIDARG`. It needs no lock.
+/// `QueryInsert`, which needs no lock.
 pub(crate) fn query_insert(
     core: &HostCore,
     store: &TextStore,
@@ -418,8 +380,7 @@ pub(crate) fn query_insert(
     TextRange::checked(ends.0, ends.1, field_len(core, store)).map_err(|_| StoreError::BadArgument)
 }
 
-/// `GetTextExt` over `ends`: the text's box in client px (x, y, width, height). A caret, an
-/// empty range, has one too. A field that allows no copy gives its whole text's (module docs).
+/// `GetTextExt`: the box in client px (x, y, width, height). A caret has one too.
 pub(crate) fn text_box(
     core: &HostCore,
     store: &TextStore,
@@ -436,8 +397,7 @@ pub(crate) fn text_box(
     core.app().ime_rect(start, end).ok_or(StoreError::NoLayout)
 }
 
-/// `GetACPFromPoint` at `point_px`, in client px: the nearest place between two characters, or the
-/// selection's end in a field that allows no copy (module docs).
+/// `GetACPFromPoint`, for a point in client px.
 pub(crate) fn offset_at(
     core: &HostCore,
     store: &TextStore,
@@ -454,10 +414,9 @@ pub(crate) fn offset_at(
     }
 }
 
-/// `box_px` (x, y, width, height in client px) as a `RECT` on the screen (left, top, right,
-/// bottom), for a client area whose corner is at `origin`.
+/// Converts a box in client px to a `RECT` on the screen (left, top, right, bottom).
 pub(crate) fn screen_rect([x, y, width, height]: [f32; 4], origin: ScreenPoint) -> [i32; 4] {
-    // `as` saturates a value past `i32` and makes a NaN 0.
+    // `as` saturates, and turns a NaN into 0.
     let at = |offset: i32, px: f32| offset.saturating_add(px.round() as i32);
     [
         at(origin.x_px, x),
@@ -467,7 +426,7 @@ pub(crate) fn screen_rect([x, y, width, height]: [f32; 4], origin: ScreenPoint) 
     ]
 }
 
-/// `point` on the screen as a place in the client area whose corner is at `origin`, in px.
+/// Converts a point on the screen to client px.
 pub(crate) fn client_point(point: ScreenPoint, origin: ScreenPoint) -> (f32, f32) {
     let px = |at: i32, corner: i32| f64::from(at) - f64::from(corner);
     (
@@ -476,10 +435,8 @@ pub(crate) fn client_point(point: ScreenPoint, origin: ScreenPoint) -> (f32, f32
     )
 }
 
-/// `OnStartComposition` over the composition's range, `extent` as `ITfRangeACP::GetExtent`
-/// gave it (`None` when it could not be read): whether it is allowed (`pfOk`), and whether a
-/// frame is wanted. Refused with no field served, over a range outside the text, in a read-only
-/// field and while another runs.
+/// `OnStartComposition`. `extent` is `None` when the range could not be read. Returns whether the
+/// composition is allowed, and whether a frame is wanted.
 pub(crate) fn composition_started(
     core: &mut HostCore,
     store: &mut TextStore,
@@ -501,8 +458,8 @@ pub(crate) fn composition_started(
     (true, wanted)
 }
 
-/// `OnUpdateComposition` with the composition's new range, `None` when it did not change; one
-/// outside the text changes nothing. Whether a frame is wanted.
+/// `OnUpdateComposition`. `extent` is `None` when the range did not change. True when a frame is
+/// wanted.
 pub(crate) fn composition_updated(
     core: &mut HostCore,
     store: &mut TextStore,
@@ -524,27 +481,25 @@ pub(crate) fn composition_updated(
     wanted
 }
 
-/// `OnEndComposition`: the composed text stays. Whether a frame is wanted.
+/// `OnEndComposition`. The composed text stays. True when a frame is wanted.
 pub(crate) fn composition_ended(core: &mut HostCore, store: &mut TextStore) -> bool {
     let id = core.focused_element();
     apply(core, id, store.composition.end())
 }
 
-/// The steps of `RequestLock` on the store's bookkeeping, and the sink's calls. The sink can
-/// call the store back, so the bookkeeping is not borrowed across them.
+/// What `RequestLock` needs. The sink can call the store back, so no borrow of the bookkeeping is
+/// held across its calls.
 pub(crate) trait LockSteps {
-    /// Runs `step` on the bookkeeping, with the served field's length; `None` when the
-    /// bookkeeping cannot be reached (the client runs, or the app is gone).
+    /// Runs `step` on the bookkeeping with the served field's length. `None` when it cannot be
+    /// reached: the client runs, or the app is gone.
     fn book<R>(&self, step: impl FnOnce(&mut TextStore, usize) -> R) -> Option<R>;
-    /// The sink's `OnLockGranted` with `lock`, and what it returned.
+    /// Calls the sink's `OnLockGranted` and returns its result.
     fn granted(&self, lock: Lock) -> i32;
-    /// The sink's calls for `notices`.
     fn notify(&self, notices: Notices);
 }
 
-/// `RequestLock` with `flags`: the method's result and the one it writes to `phrSession`. A
-/// lock granted now is granted on the sink, then the one that waited, and then the app's own
-/// changes are told (`crate::tsf_map::lock`). Without the bookkeeping the request is refused.
+/// `RequestLock`: the method's result, and the one for `phrSession`. After the lock, one that
+/// waited is granted, and then the sink hears of the app's own changes.
 pub(crate) fn request_lock(steps: &impl LockSteps, flags: u32) -> (i32, i32) {
     let Some(answer) = steps.book(|store, _| store.locks.request(flags)) else {
         return LockAnswer::Refused.result_codes();

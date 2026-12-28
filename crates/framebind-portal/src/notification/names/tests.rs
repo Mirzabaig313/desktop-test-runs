@@ -1,5 +1,3 @@
-//! How the app is named, and which desktop is Plasma.
-
 use super::{MAX_NAME_BYTES, app_name, is_plasma, program_name};
 
 #[test]

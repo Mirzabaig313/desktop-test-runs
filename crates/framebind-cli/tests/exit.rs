@@ -1,5 +1,3 @@
-//! The binary's exit codes and what it prints with them, end to end.
-
 mod support;
 
 use std::process::{Command, Output, Stdio};
@@ -8,8 +6,7 @@ use support::TempFolder;
 
 const USAGE_START: &str = "usage: framebind [-v] <doctor|create|build|run|add> [options]";
 
-/// Runs the tool with no SDK and no tools on `PATH`, in the temporary folder, so a command
-/// that later lands finds nothing to act on.
+/// Without an SDK or tools on `PATH`.
 fn framebind(arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_framebind"))
         .args(arguments)
@@ -62,8 +59,6 @@ fn create_refuses_a_bad_crate_name_with_64() {
     assert!(left.is_empty(), "nothing written");
 }
 
-/// The real port end to end: the embedded template written into a new folder, the lock left
-/// out by --offline, so no tool runs and nothing reaches the network.
 #[test]
 fn create_offline_writes_the_app_and_exits_0() {
     let folder = TempFolder::new("exit-written");
@@ -106,8 +101,6 @@ fn create_offline_writes_the_app_and_exits_0() {
     );
 }
 
-/// The wrapper script runs after `create` on macOS and Linux, and no other file does. Windows
-/// has no mode bits, so this test is Unix only.
 #[cfg(unix)]
 #[test]
 fn create_makes_only_gradlew_executable() {
@@ -197,8 +190,7 @@ fn add_outside_an_app_exits_2_bad_64() {
     }
 }
 
-/// The write end of a pipe whose read end is already closed, so every write fails at once
-/// with a broken pipe, with no race against a reader.
+/// The write end of a pipe whose reader is closed.
 fn closed_pipe() -> Stdio {
     let (reader, writer) = std::io::pipe().expect("a pipe");
     drop(reader);
@@ -220,7 +212,7 @@ fn a_closed_standard_output_ends_quietly_with_0() {
 
 #[test]
 fn a_closed_standard_error_keeps_the_exit_code() {
-    // `build` in the temporary folder finds no app: exit 2.
+    // There is no app in the temporary folder.
     for (arguments, code) in [(&["install"][..], 64), (&["build"], 2)] {
         let output = Command::new(env!("CARGO_BIN_EXE_framebind"))
             .args(arguments)

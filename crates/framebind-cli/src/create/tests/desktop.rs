@@ -1,6 +1,3 @@
-//! The desktop half of the template: its files for each list of platforms, the program's crate,
-//! the settings, the Windows build script and linker settings, and the placeholder icons.
-
 use std::path::Path;
 
 use super::platforms::written_files;
@@ -16,7 +13,6 @@ use crate::system::{Os, System};
 
 const WORDS: [&str; 5] = ["android", "ios", "mac", "linux", "windows"];
 
-/// The files an app with Linux or Windows gets.
 const DESKTOP_FILES: [&str; 4] = [
     "framebind-desktop.properties",
     "crates/hello-app-desktop/Cargo.toml",
@@ -24,17 +20,14 @@ const DESKTOP_FILES: [&str; 4] = [
     "crates/hello-app-desktop/src/main.rs",
 ];
 
-/// The files an app with Windows gets beside them.
 const WINDOWS_FILES: [&str; 3] = [
     ".cargo/config.toml",
     "crates/hello-app-desktop/build.rs",
     "crates/hello-app-desktop/icon.ico",
 ];
 
-/// The file an app with Linux gets beside them.
 const LINUX_FILE: &str = "crates/hello-app-desktop/icon.svg";
 
-/// Every list of one to five platforms.
 fn every_list() -> Vec<String> {
     (1_usize..32)
         .map(|set| {
@@ -73,7 +66,6 @@ fn text<'a>(files: &'a [Rendered], path: &str) -> &'a str {
     std::str::from_utf8(bytes_of(files, path)).unwrap_or_else(|_| panic!("{path} is not text"))
 }
 
-/// The lines of `text` that are neither blank nor a comment starting with `comment`.
 fn live<'a>(text: &'a str, comment: &str) -> Vec<&'a str> {
     text.lines()
         .map(str::trim)
@@ -175,8 +167,7 @@ const MAIN: &str = "crates/hello-app-desktop/src/main.rs";
 #[test]
 fn the_main_line_installs_zero_on_free() {
     let files = app_for("linux");
-    // The three lines of the program, whole: `app!`'s default form installs `ZeroOnFree`, its
-    // `zero_on_free = off` form does not.
+    // The default form of `app!` installs `ZeroOnFree`. `zero_on_free = off` would not.
     assert_eq!(
         live(text(&files, MAIN), "//"),
         [
@@ -323,8 +314,7 @@ fn build_script() -> String {
     text(&app_for("windows"), "crates/hello-app-desktop/build.rs").to_owned()
 }
 
-/// Every variable the build script reads: cargo's own three, and the one the tool sets. What the
-/// script does with them runs in `tests/template.rs`.
+/// `tests/template.rs` runs the script.
 #[test]
 fn the_build_script_reads_one_variable() {
     let script = build_script();
@@ -376,7 +366,6 @@ fn the_linux_icon_is_one_colour() {
     let icon = text(&files, LINUX_FILE);
     assert!(icon.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
     assert_eq!(icon.matches("fill=").count(), 1);
-    // The placeholder colour of the other icons.
     assert!(icon.contains("fill=\"#3d5a80\""));
     for active in ["<script", "href", "<image", "url("] {
         assert!(!icon.contains(active), "{active}");

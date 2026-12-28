@@ -1,24 +1,17 @@
 import Foundation
 
-/// The shell's own check of a link before it opens it. `framebind-apple`'s `ime::opens` already
-/// dropped every link that breaks core's rule; a link from Rust is hostile input all the same: at
-/// most `maxBytes`, printable ASCII only (no space, no control byte), a scheme of `schemes` in
-/// lower case as core queues it, and a host for a web link.
+/// The shell's own check of a link from Rust before it opens it: printable ASCII, a known scheme,
+/// and a host for a web link. The rule is as strict as Rust's or stricter.
 ///
-/// Foundation must also give the link back as it was written. It escapes some characters instead
-/// of refusing them (`https://a.b\@evil.org/` becomes `https://a.b%5C@evil.org/`), and then what
-/// opens is not what was checked. So a link with a raw `"`, `<`, `>`, `[`, `]`, `^`, a backtick,
-/// `{`, `|` or `}` in its path, query or fragment, a second `@` before the host, a second `#`, or
-/// a `%` without two hex digits after it, does not open here, though core takes it: the app
-/// percent-encodes them.
+/// `URL` escapes some characters instead of refusing them: `https://a.b\@evil.org/` becomes
+/// `https://a.b%5C@evil.org/`. A link that changes this way would open something that was not
+/// checked, so it is refused. An app has to percent-encode such characters itself.
 enum LinkRule {
-    /// Core's `URL_SCHEMES`.
     static let schemes: Set<String> = ["https", "http", "mailto", "tel"]
 
-    /// Core's `MAX_URL_BYTES`.
     static let maxBytes = 8_192
 
-    /// The link as a `URL` when it passes the rule, nil otherwise.
+    /// Nil for a link that does not pass.
     static func url(_ text: String) -> URL? {
         let bytes = text.utf8
         guard !bytes.isEmpty, bytes.count <= maxBytes,

@@ -1,16 +1,13 @@
-//! What every backend's frame loop shares, with no graphics API in it: how many frames are in
-//! flight, the instance ring they split, which atlases a frame may sample, and what part of the
-//! surface a frame redraws.
+//! What the frame loops of all backends share.
 
 #[cfg(any(test, feature = "lab"))]
 use crate::damage::{Damage, Region};
 
 pub(crate) const FRAMES_IN_FLIGHT: u32 = 2;
-/// Host-visible instance memory, split evenly between frames in flight.
+/// Instance memory, split evenly between the frames in flight.
 pub(crate) const RING_BYTES: u64 = 4 << 20;
 
-/// Which atlases a batch of glyphs may sample: a glyph kind whose atlas is not usable is
-/// skipped.
+/// Which atlases are ready to sample. Glyphs of the other kind are skipped.
 #[derive(Clone, Copy)]
 pub(crate) struct AtlasUse {
     pub grey: bool,
@@ -27,16 +24,15 @@ pub(crate) struct AtlasUse {
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PassPlan {
-    /// The whole surface, with the production pass.
+    /// The whole surface, cleared first.
     Clear,
-    /// The region's bounding box, with the pass that loads: partial redraw, the lab's.
+    /// Partial redraw: the region's bounding box, over what the image already holds.
     #[cfg(any(test, feature = "lab"))]
     Load(Region),
 }
 
 #[cfg(any(test, feature = "lab"))]
 impl PassPlan {
-    /// The plan for an image whose damage is `damage`: full damage clears, a region loads.
     #[cfg_attr(
         target_os = "ios",
         expect(

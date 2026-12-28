@@ -1,5 +1,4 @@
-//! What a [`RendererConfig`] turns on in the Vulkan backend, as a pure value the constructor
-//! reads, so the mapping is tested without a device.
+//! What a [`RendererConfig`] turns on in the Vulkan backend.
 
 use super::depth::DepthRequest;
 #[cfg(any(test, feature = "lab"))]
@@ -11,58 +10,47 @@ use crate::renderer_config::{IdentityCheck, RetentionCheck};
 use crate::renderer_config::{OpaquePathPlan, RendererConfig, RendererStage, StageChoice};
 use crate::shaders::PictureForm;
 
-/// What the backend makes of the app's choice for `RendererStage::ClampedClip`.
+/// What [`RendererStage::ClampedClip`] comes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ClampedClipChoice {
-    /// The stage is off, or it is at its default while stage 0b is opted out (it follows stage 0b
-    /// out, with no warning).
+    /// Also when the stage is at its default and [`RendererStage::PositionCoordinates`] is off.
     Off,
-    /// The app chose the stage `On` and stage 0b is off. The clamped set derives its local
-    /// coordinates from the position, so the choice is ignored and counted as one warning.
+    /// The app turned the stage on without [`RendererStage::PositionCoordinates`], which it needs.
+    /// It is ignored with a warning.
     WithoutPosition,
-    /// The stage is on and stage 0b is on.
     On,
 }
 
-/// What the backend does beyond today's drawing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BackendChoices {
-    /// Write the two GPU timestamps of each frame (the frame report).
+    /// Write two GPU timestamps in each frame.
     pub(super) measure_gpu_time: bool,
-    /// Draw with the position-coordinates pipelines (stage 0b).
+    /// [`RendererStage::PositionCoordinates`].
     pub(super) position_pipelines: bool,
-    /// What stage 1 asks for, read against stage 0b.
+    /// [`RendererStage::ClampedClip`].
     pub(super) clamped_clip: ClampedClipChoice,
-    /// Make a [`FrameReport`](crate::report::FrameReport) of each drawn frame on request.
+    /// Make a [`FrameReport`](crate::report::FrameReport) on request.
     pub(super) frame_report: bool,
-    /// Replay passes the lab draws for each frame, 1 to `MAX_REPLAY_PASSES`; 0 is off. Set only
-    /// when the config allows the lab override.
+    /// How often the lab replays each frame. 0 is off.
     #[cfg(any(test, feature = "lab"))]
     pub(super) replay_passes: u8,
-    /// The readback check the lab runs on each frame drawn. Set only when the config allows the
-    /// lab override.
+    /// The readback check of the lab.
     #[cfg(any(test, feature = "lab"))]
     pub(super) identity: Option<IdentityCheck>,
-    /// The retention check the backend runs on each swapchain. Set only when the config allows
-    /// the lab override.
+    /// The retention check of the lab.
     #[cfg(any(test, feature = "lab"))]
     pub(super) retain: Option<RetentionCheck>,
-    /// Draw every glass backdrop again in every frame, and replay after the frame. Set only when the
-    /// config allows the lab override.
+    /// [`RendererConfig::with_glass_drawn_again`].
     #[cfg(any(test, feature = "lab"))]
     pub(super) glass_again: bool,
-    /// Give a present the wanted time of its frame ([`RendererStage::PresentTiming`]): asks for
-    /// `VK_GOOGLE_display_timing`, which a device that does not list it leaves off.
+    /// [`RendererStage::PresentTiming`].
     pub(super) present_timing: bool,
-    /// The colour form of the picture textures and shaders: form S only under
-    /// [`RendererStage::PictureSrgbTexture`] with the lab override allowed, form U otherwise.
+    /// The colour form of the picture textures and shaders.
     pub(super) picture_form: PictureForm,
 }
 
 impl BackendChoices {
-    /// The choices `config` makes. `RendererConfig::new()` makes the position pipelines of
-    /// stage 0b, the clamped pipelines of stage 1 and the present times of
-    /// [`RendererStage::PresentTiming`], all in the Default state, and nothing else.
+    /// The choices of the lab count only with the lab override.
     pub(super) fn of(config: &RendererConfig) -> BackendChoices {
         let position_pipelines = config.is_stage_on(RendererStage::PositionCoordinates);
         BackendChoices {
@@ -86,8 +74,7 @@ impl BackendChoices {
         }
     }
 
-    /// Whether the lab's readback check compares the clamped pipeline set, which is then made even
-    /// when nothing draws with it.
+    /// Whether the readback check needs the clamped pipelines, also when nothing draws with them.
     pub(super) fn compares_clamp(&self) -> bool {
         #[cfg(any(test, feature = "lab"))]
         return self.identity == Some(IdentityCheck::Clamp);
@@ -96,9 +83,6 @@ impl BackendChoices {
     }
 }
 
-/// Form S when the config allows the lab override and turns
-/// [`RendererStage::PictureSrgbTexture`] on: a lab stage, which an app alone cannot turn on.
-/// Form U otherwise.
 fn picture_form(config: &RendererConfig) -> PictureForm {
     #[cfg(any(test, feature = "lab"))]
     if config.allows_lab_override() && config.is_stage_on(RendererStage::PictureSrgbTexture) {
@@ -109,20 +93,16 @@ fn picture_form(config: &RendererConfig) -> PictureForm {
     PictureForm::Unorm
 }
 
-/// What the backend does about the clamped pipeline set at start, before it tries to make it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ClampedPlan {
-    /// Make the set: to draw with, or for the readback check that compares it with the position
-    /// set. With neither, no clamped pipeline exists.
+    /// Make the pipelines, to draw with or for the readback check.
     pub(super) make: bool,
-    /// Draw with the set once it exists.
+    /// Draw with them once they exist.
     pub(super) draw: bool,
 }
 
-/// The plan for `choice`, and `compares_clamp`: the readback check asks for the set
-/// ([`BackendChoices::compares_clamp`]). `position_in_use` is whether stage 0b's pipelines are
-/// the ones in use: stage 1 is compared against stage 0b and derives its coordinates the same
-/// way, so it draws only then.
+/// `position_in_use` is whether the position pipelines could be made. The clamped ones compute
+/// their coordinates the same way and are not used without them.
 pub(super) fn clamped_plan(
     choice: ClampedClipChoice,
     compares_clamp: bool,
@@ -135,32 +115,23 @@ pub(super) fn clamped_plan(
     }
 }
 
-/// Whether the backend counts one `ClampedPipelinesFailed` warning: stage 1 is on with stage
-/// 0b and the backend does not draw with the clamped set, because 0b's pipelines
-/// were not in use or the set could not be made. `made` is whether the set exists after the
-/// plan was carried out. It is the only warning of those cases, so it is counted once.
+/// Whether to count `ClampedPipelinesFailed`. `made` is whether the pipelines exist now.
 pub(super) fn clamped_warning(choice: ClampedClipChoice, plan: ClampedPlan, made: bool) -> bool {
     choice == ClampedClipChoice::On && !(plan.draw && made)
 }
 
-/// Whether the backend counts one `RendererStageNeeds` warning for the opaque path: the stage is
-/// on, at its default or chosen `On`, while stage 1 or stage 0b is opted out
-/// (unlike stage 1, stage 2 always warns).
+/// Whether to count `RendererStageNeeds` for the opaque path. Unlike for
+/// [`RendererStage::ClampedClip`], this includes a stage left at its default.
 pub(super) fn opaque_stage_needs_clamped_clip(config: &RendererConfig) -> bool {
     config.opaque_path_plan() == OpaquePathPlan::NeedsClampedClip
 }
 
-/// Whether the opaque path starts: the config chose it (`chosen`, [`crate::pack::opaque::opaque_path_choice`]) and
-/// the backend draws with the clamped set (`clamped_in_use`), which the strips need. When the
-/// device could not make the clamped set, stage 1 does not draw and neither does this path;
-/// stage 1's own warning is the one counted.
+/// The opaque path draws strips with the clamped pipelines, so it needs them in use.
 pub(super) fn opaque_path_started(chosen: bool, clamped_in_use: bool) -> bool {
     chosen && clamped_in_use
 }
 
-/// What the config asks of the depth mode: the lab's `depth` choice, read only with the lab
-/// override (the lab property is, and a choice an app set without it is not honoured). Without
-/// a choice the device decides.
+/// The lab's choice of the depth mode. Without one the device decides.
 pub(super) fn depth_request(config: &RendererConfig) -> DepthRequest {
     #[cfg(any(test, feature = "lab"))]
     if let Some(depth) = config
@@ -178,10 +149,8 @@ pub(super) fn depth_request(config: &RendererConfig) -> DepthRequest {
     DepthRequest::Device
 }
 
-/// How the frame report prices the kept scene while `set` draws: the clamped routing only for
-/// the clamped set, counting the runs of the first `kept_lines` lines, the ones the ring keeps
-/// (a line the ring drops is not drawn, so it adds no run). With no kept scene (`None`) there
-/// is nothing to route.
+/// How the report prices the kept scene. `kept_lines` is the number of lines in the ring, `None`
+/// without a scene.
 pub(super) fn report_routing(set: PipelineSet, kept_lines: Option<u32>) -> ClipRouting {
     match (set, kept_lines) {
         (PipelineSet::Clamped, Some(kept_lines)) => ClipRouting::Clamped { kept_lines },
@@ -191,10 +160,7 @@ pub(super) fn report_routing(set: PipelineSet, kept_lines: Option<u32>) -> ClipR
     }
 }
 
-/// Stage 1 read against stage 0b. Without stage 0b the stage is ignored, and counted as a warning
-/// only when the app asked for it (`StageChoice::On`): at its default it follows stage 0b out
-/// without a word. Stage 2 is separate: at its default it warns once while stage 0b is out, unless
-/// `OpaquePath` is opted out too ([`opaque_stage_needs_clamped_clip`]).
+/// Reads [`RendererStage::ClampedClip`] against [`RendererStage::PositionCoordinates`].
 fn clamped_clip_choice(config: &RendererConfig, position_on: bool) -> ClampedClipChoice {
     let stage = RendererStage::ClampedClip;
     if !config.is_stage_on(stage) {

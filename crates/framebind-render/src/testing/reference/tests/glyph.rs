@@ -1,4 +1,4 @@
-//! The grey-glyph replica: nearest-texel sampling and its source snapshot.
+//! The replicas of the glyph shaders.
 
 use super::*;
 use crate::scene::{ColorGlyph, Glyph};
@@ -6,8 +6,7 @@ use crate::test_support::{normalise, wgsl_function};
 
 #[test]
 fn a_glyph_samples_the_nearest_texel_of_its_uploaded_region() {
-    // A 4 × 4 region of distinct bytes at (8, 8) of a 32 px atlas, drawn 1:1 at a whole-pixel
-    // origin: each pixel reads its own byte, and white over black shows it as enc(b / 255).
+    // Drawn 1:1 at a whole pixel, each pixel reads its own byte.
     let bytes: Vec<u8> = (0..16).map(|i| 15 * i + 10).collect();
     let mut atlases = ReferenceAtlases::new();
     atlases.apply(&[
@@ -26,16 +25,14 @@ fn a_glyph_samples_the_nearest_texel_of_its_uploaded_region() {
         let shown = enc(f64::from(*b) / 255.0);
         assert_eq!(image.pixel(x, y), [shown, shown, shown, 255], "({x}, {y})");
     }
-    // Around it, the clear colour.
     assert_eq!(image.pixel(1, 3), [0, 0, 0, 255]);
     assert_eq!(image.pixel(6, 3), [0, 0, 0, 255]);
-    // With no grey atlas there is nothing to sample: the glyph draws nothing, as the backend
-    // skips glyph batches until the atlas exists.
+    // With no grey atlas the glyph draws nothing.
     let bare = render(&s, BLACK, Size { w: 8, h: 8 }, &ReferenceAtlases::new()).image;
     assert!(bare.pixels.chunks(4).all(|p| p == [0, 0, 0, 255]));
 }
 
-/// Atlases whose grey atlas is `side` px with `texels` from its origin, a `w`-wide region.
+/// `texels` at the origin of an atlas of `side` px, `w` texels wide.
 fn grey_atlas(side: u32, w: u32, texels: &[u8]) -> ReferenceAtlases {
     let h = texels.len() as u32 / w;
     let mut atlases = ReferenceAtlases::new();
@@ -46,7 +43,7 @@ fn grey_atlas(side: u32, w: u32, texels: &[u8]) -> ReferenceAtlases {
     atlases
 }
 
-/// The red channel of `glyph` drawn over black on a surface `width` px wide and 1 px high.
+/// The red channel over black, on a surface 1 px high.
 fn glyph_row(atlases: &ReferenceAtlases, glyph: Glyph, width: u32) -> Vec<u8> {
     let mut s = Scene::default();
     s.push_glyph(glyph);
@@ -56,9 +53,7 @@ fn glyph_row(atlases: &ReferenceAtlases, glyph: Glyph, width: u32) -> Vec<u8> {
 
 #[test]
 fn a_glyph_larger_than_its_source_blends_texels() {
-    // A 4 x 2 source drawn over 8 x 6 px, twice as wide and three times as high, is a scaled
-    // glyph: each pixel reads the bilinear blend of the four texels around its centre (before
-    // the flag a glyph like this repeated each texel).
+    // Twice as wide and three times as high as its source, so it is read with the linear sampler.
     let texels: Vec<u8> = (0..8).map(|i| 30 * i + 10).collect();
     let atlases = grey_atlas(32, 4, &texels);
     let mut s = Scene::default();
@@ -87,8 +82,7 @@ fn a_glyph_larger_than_its_source_blends_texels() {
 
 #[test]
 fn a_source_rectangle_past_the_atlas_edge_reads_the_edge_texel() {
-    // A 4 px atlas row 10, 60, 120, 250; the source runs from -2 to 6, one texel a pixel:
-    // the texels left of 0 read texel 0 and those from 4 on read texel 3 (clamp to edge).
+    // The source runs from -2 to 6 over 4 texels, so the ends clamp to the edge.
     let atlases = grey_atlas(4, 4, &[10, 60, 120, 250]);
     let shown = glyph_row(
         &atlases,
@@ -109,7 +103,7 @@ fn a_source_rectangle_past_the_atlas_edge_reads_the_edge_texel() {
 
 #[test]
 fn a_tinted_glyph_scales_its_premultiplied_colour_by_the_coverage() {
-    // Colour (200, 100, 50) at alpha 128 over black, at coverage 1 and at coverage 128 / 255.
+    // At coverage 1 and at coverage 128 / 255.
     let atlases = grey_atlas(2, 2, &[255, 128]);
     let mut s = Scene::default();
     s.push_glyph(Glyph {
@@ -140,14 +134,13 @@ fn a_glyph_is_cut_by_its_clip() {
         color: WHITE,
     });
     let image = render(&s, BLACK, Size { w: 4, h: 1 }, &atlases).image;
-    // Centres 1.5 and 2.5 are inside the clip; 0.5 is left of it, 3.5 on its right edge.
+    // The centres 1.5 and 2.5 are inside the clip, 3.5 is on its right edge.
     assert_eq!(row(&image, 0, 0), [0, 255, 255, 0]);
 }
 
 const GLYPH_WGSL: &str = include_str!("../../../../shaders/glyph.wgsl");
 
-/// The shader functions the grey-glyph replica copies, as they were when it was last brought
-/// in line with them (`outside_clip` is checked with the quad's).
+/// The functions the grey-glyph replica copies. `outside_clip` is checked with the quad's.
 const GLYPH_REPLICATED_WGSL: [(&str, &str); 2] = [
     (
         "vs_main",
@@ -195,8 +188,7 @@ fn the_glyph_replica_matches_the_shader_source() {
 
 const COLOR_GLYPH_WGSL: &str = include_str!("../../../../shaders/color_glyph.wgsl");
 
-/// The shader functions the colour-glyph replica copies, as they were when it was last
-/// brought in line with them (`outside_clip` is checked with the quad's).
+/// The functions the colour-glyph replica copies. `outside_clip` is checked with the quad's.
 const COLOR_GLYPH_REPLICATED_WGSL: [(&str, &str); 2] = [
     (
         "vs_main",
@@ -245,9 +237,8 @@ fn the_colour_glyph_replica_matches_the_shader_source() {
 
 #[test]
 fn colour_glyphs_decode_srgb_and_scale_by_opacity() {
-    // Two straight sRGB texels, (200, 100, 50, 128) and opaque white, drawn at opacity 200
-    // over opaque blue. The colour is decoded to linear and premultiplied by the texel's
-    // alpha, both scaled by the opacity; the alpha byte is linear.
+    // The colour is decoded and premultiplied by the texel's alpha, and both are scaled by the
+    // opacity.
     let mut atlases = ReferenceAtlases::new();
     atlases.apply(&[
         TextureUpload::ColorResize(2),
@@ -279,7 +270,7 @@ fn colour_glyphs_decode_srgb_and_scale_by_opacity() {
             255
         ]
     );
-    // Opaque white at opacity 200: white at weight `opacity` over blue.
+    // White at weight `opacity` over blue.
     assert_eq!(
         image.pixel(1, 0),
         [
@@ -289,7 +280,7 @@ fn colour_glyphs_decode_srgb_and_scale_by_opacity() {
             255
         ]
     );
-    // With no colour atlas there is nothing to sample: it draws nothing.
+    // With no colour atlas it draws nothing.
     let bare = render(&s, blue, Size { w: 2, h: 1 }, &ReferenceAtlases::new()).image;
     assert!(bare.pixels.chunks(4).all(|p| p == [0, 0, 255, 255]));
 }
@@ -309,6 +300,6 @@ fn a_colour_glyph_is_cut_by_its_clip() {
         opacity: 255,
     });
     let image = render(&s, BLACK, Size { w: 4, h: 1 }, &atlases).image;
-    // Centres 1.5 and 2.5 are inside the clip; 0.5 is left of it, 3.5 on its right edge.
+    // The centres 1.5 and 2.5 are inside the clip, 3.5 is on its right edge.
     assert_eq!(row(&image, 0, 0), [0, 255, 255, 0]);
 }

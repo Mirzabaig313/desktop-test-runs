@@ -1,6 +1,4 @@
-//! The touchpad's manipulation in the window's state over a fake viewport: only a touchpad's
-//! contact goes to it, the pump runs on ticks only while a manipulation runs, no tick is asked at
-//! rest, and the viewport goes before the window.
+//! The touchpad in the window's state, over a fake viewport.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -24,7 +22,7 @@ use crate::messages::pointer::{PT_MOUSE, PT_TOUCH};
 use crate::messages::window::WindowRect;
 use crate::vsync::VsyncNews;
 
-/// The touchpad's pointer id; 2 is a mouse's and 3 a touch's.
+/// Pointer 2 is a mouse and 3 a touch.
 const TOUCHPAD: usize = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,7 +40,7 @@ enum Step {
 #[derive(Default)]
 struct Record {
     steps: RefCell<Vec<Step>>,
-    /// What the viewport's next `Update` hands over.
+    /// What the next `Update` returns.
     queued: Cell<ManipulationNews>,
     news: Cell<Option<VsyncNews>>,
     now_ns: Cell<i64>,
@@ -71,7 +69,7 @@ impl ManipulationPort for Viewport {
         self.0.queued.take()
     }
 
-    /// The centre reads 0; whatever was queued is the reset's own news, thrown away.
+    /// The news queued so far is the reset's own.
     fn reset(&self) -> Option<(f32, f32)> {
         self.0.push(Step::Reset);
         self.0.queued.take();
@@ -120,7 +118,7 @@ impl WindowCalls for Calls {
     }
 }
 
-/// Pointer 1 is a touchpad, 2 a mouse and 3 a touch, all at (50, 40) on a client area at (10, 10).
+/// All three pointers are at (50, 40), and the client area's corner is at (10, 10).
 impl InputReads for Calls {
     fn pointer_readings(&self, id: u16, _history: bool, into: &mut Readings) {
         let pointer_type = match id {
@@ -207,7 +205,7 @@ impl Rig {
         self.window.message(DM_POINTERHITTEST, pointer, 0)
     }
 
-    /// One vsync tick, `ms` ms after the start, with `news` for its `Update`.
+    /// A tick `ms` after the start. Its `Update` returns `news`.
     fn tick(&self, ms: i64, news: ManipulationNews) {
         self.record.now_ns.set(ms * 1_000_000);
         self.record.queued.set(news);
@@ -304,7 +302,7 @@ fn a_lost_ready_ends_by_the_status_read() {
     let rig = rig();
     rig.hit_test(TOUCHPAD);
     rig.tick(0, news(Some(Status::Running), Some(10.0)));
-    // The handler's READY is lost; `GetStatus` says the run is over.
+    // The handler missed the end, but `GetStatus` tells it.
     rig.tick(16, news(Some(Status::Idle), None));
     let steps = rig.record.take();
     assert!(matches!(

@@ -1,5 +1,3 @@
-//! What each key is for the app: its name, its character, and the one a shortcut names it by.
-
 use framebind_core::{Key, KeyCode, Modifiers};
 
 use super::super::PressedKey;
@@ -15,7 +13,7 @@ const NONE: Modifiers = Modifiers {
 };
 const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
 
-/// A key with a keysym and no character.
+/// A key without a character.
 fn bare(symbol: u32) -> PressedKey {
     PressedKey {
         symbol,
@@ -27,7 +25,7 @@ fn bare(symbol: u32) -> PressedKey {
     }
 }
 
-/// A key of a Latin layout that types `character`, and `base` with nothing held.
+/// A key of a Latin layout.
 fn typing(character: char, base: Option<char>) -> PressedKey {
     PressedKey {
         symbol: 0x0100_0000 + u32::from(character),
@@ -39,7 +37,7 @@ fn typing(character: char, base: Option<char>) -> PressedKey {
     }
 }
 
-/// [`typing`] on a layout that is not Latin.
+/// A key of a layout that is not Latin.
 fn typing_other(character: char) -> PressedKey {
     PressedKey {
         latin: false,
@@ -81,7 +79,7 @@ fn a_named_keysym_is_its_key() {
 
 #[test]
 fn a_key_with_no_use_is_dropped() {
-    // Modifiers, a dead key, the Compose key, F25 and a media key.
+    // Modifiers, a dead key, Compose, F25 and a media key.
     for symbol in [
         SHIFT_L,
         CONTROL_L,
@@ -156,8 +154,7 @@ fn a_shortcut_works_on_every_layout() {
     }
 }
 
-/// The characters of a layout's letter places with nothing held: the rows from `q`, `a` and
-/// `z`, with `\0` for a key that has none (a dead key).
+/// The characters at a layout's letter places: the rows from `q`, `a` and `z`, with `\0` for none.
 fn places_of(rows: [&str; 3]) -> impl Fn(u32) -> Option<char> {
     let firsts = [16, 30, 44];
     let table: Vec<(u32, char)> = rows
@@ -194,7 +191,7 @@ fn a_layout_is_latin_by_its_letter_places() {
         (["", "", ""], false, "no letter"),
         // A virtual keyboard's keymap holds only the keys it types.
         (["", "", "\0\0c"], true, "one letter"),
-        // The edge: more ASCII letters, not as many.
+        // There must be more ASCII letters than others, not as many.
         (["qwertyuiop", "asdфывапр", "ячсмить"], false, "13 and 13"),
         (["qwertyuiop", "asdfывапр", "ячсмить"], true, "14 and 12"),
     ] {
@@ -202,7 +199,7 @@ fn a_layout_is_latin_by_its_letter_places() {
     }
 }
 
-/// The key at `code` on the layout of `rows`, Ctrl held: what its shortcut is named by.
+/// The shortcut of Ctrl and the key at `code` on the layout of `rows`.
 fn shortcut_on(rows: [&str; 3], code: u32) -> Option<Key> {
     let places = places_of(rows);
     let base = places(code);
@@ -255,7 +252,7 @@ fn shift_the_keypad_used_is_not_held() {
         assert_eq!(keyboard.tap(CODE_KP_0), [Step::Key(key)], "{mask}");
         assert_eq!(keyboard.event().modifiers.shift, shift, "{mask}");
     }
-    // Shift that chose no keysym stays.
+    // Shift stays when it did not change the keysym.
     keyboard.hold(SHIFT);
     keyboard.tap(CODE_INSERT);
     let event = keyboard.event();

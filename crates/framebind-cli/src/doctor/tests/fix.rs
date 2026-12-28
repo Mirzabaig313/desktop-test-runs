@@ -1,6 +1,3 @@
-//! `doctor --fix` through the fake system: what it offers for each failed row, the one
-//! question, the runs in order, the checks run again, and every refusal.
-
 use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -15,7 +12,8 @@ use crate::exit::{Failure, Outcome};
 use crate::pins::{ANDROID_TARGETS, CARGO_NDK_VERSION, NDK_VERSION, RUST_VERSION};
 use crate::system::fake::{FakeSystem, RunMode};
 use crate::system::{
-    Captured, ErrorTo, Followed, Invocation, Os, SharedMode, Status, System, is_batch_safe,
+    Captured, EntryKind, ErrorTo, Followed, Invocation, Os, SharedMode, Status, System,
+    is_batch_safe,
 };
 use crate::tools::batch_name;
 
@@ -24,20 +22,15 @@ const FIX: DoctorOptions = DoctorOptions {
     offline: true,
 };
 
-/// The question `--fix` asks once.
 const PROMPT: &str = "Run these commands? [y/N] ";
 
-/// The sentence when no failed row has a command `--fix` runs.
 const NOTHING: &str = "nothing doctor --fix can install\n";
 
-/// The line under a listing that runs the `sdkmanager` of the SDK `ANDROID_HOME` names.
 const FROM_ANDROID_HOME: &str = "sdkmanager is the one in the SDK that ANDROID_HOME names\n";
 
-/// The line when the licence row holds back the missing SDK packages.
 const LICENCES_FIRST: &str = "the missing SDK packages need the licences first: run sdkmanager \
                               --licenses, then framebind doctor --fix again\n";
 
-/// What one `doctor --fix` printed on standard output, and how it ended.
 struct FixRun {
     printed: String,
     result: Result<(), Failure>,
@@ -52,7 +45,7 @@ fn fix_on(system: &dyn System) -> FixRun {
     FixRun { printed, result }
 }
 
-/// The runs `--fix` streamed, in order; the checks' runs are captured, never streamed.
+/// The checks capture their runs, only `--fix` streams.
 fn streamed(fake: &FakeSystem) -> Vec<Invocation> {
     fake.recorded()
         .into_iter()
@@ -77,14 +70,12 @@ fn target_list() -> [&'static str; 5] {
     ["target", "list", "--installed", "--toolchain", RUST_VERSION]
 }
 
-/// `rustup target add` of the pinned toolchain for `targets`.
 fn target_add(targets: &[&'static str]) -> Vec<&'static str> {
     let mut words = vec!["target", "add", "--toolchain", RUST_VERSION];
     words.extend_from_slice(targets);
     words
 }
 
-/// The targets a new pinned toolchain gets, written out: Android's, and on a Mac Apple's too.
 const LINUX_TARGETS: [&str; 2] = ["aarch64-linux-android", "x86_64-linux-android"];
 const MAC_TARGETS: [&str; 5] = [
     "aarch64-linux-android",
@@ -94,7 +85,6 @@ const MAC_TARGETS: [&str; 5] = [
     "aarch64-apple-darwin",
 ];
 
-/// The list for `os`: the Mac's has the Apple targets, the others' do not.
 fn toolchain_targets(os: Os) -> &'static [&'static str] {
     if os == Os::MacOs {
         &MAC_TARGETS
@@ -118,13 +108,11 @@ fn ndk_package() -> String {
 }
 
 impl Machine {
-    /// Queues `captured` after the answers already queued for `program` and `arguments`.
     fn then_answer(&mut self, program: &Path, arguments: &[&str], captured: Captured) {
         let program = program.to_str().expect("a test path is UTF-8").to_owned();
         self.fake.answer(&program, arguments, captured);
     }
 
-    /// The pinned toolchain lacks its second Android target; `rustup target add` of it succeeds.
     fn lack_second_target(&mut self) {
         let rustup = self.rustup();
         let first = format!("{}\n{}", ANDROID_TARGETS[0], self.own_lines());
@@ -132,15 +120,13 @@ impl Machine {
         self.then_answer(&rustup, &target_add(&ANDROID_TARGETS[1..]), ok());
     }
 
-    /// The checks run after the fixes find both targets.
     fn both_targets_after_fixes(&mut self) {
         let rustup = self.rustup();
         let both = format!("{}\n{}", ANDROID_TARGETS.join("\n"), self.own_lines());
         self.then_answer(&rustup, &target_list(), Captured::exited(0, &both, ""));
     }
 
-    /// The targets a listing holds beside Android's, one per line: Apple's on a Mac, the MSVC one
-    /// on Windows, none on Linux.
+    /// The targets of a healthy machine beside Android's.
     fn own_lines(&self) -> String {
         match self.os {
             Os::MacOs => "aarch64-apple-ios\naarch64-apple-ios-sim\naarch64-apple-darwin\n",
@@ -150,7 +136,6 @@ impl Machine {
         .to_owned()
     }
 
-    /// The pinned toolchain is not installed; installing it and its targets succeeds.
     fn lack_toolchain(&mut self) {
         let rustup = self.rustup();
         let list = "stable-aarch64-apple-darwin (active, default)\n";
@@ -159,7 +144,6 @@ impl Machine {
         self.then_answer(&rustup, &target_add(toolchain_targets(self.os)), ok());
     }
 
-    /// cargo-ndk is not beside cargo; installing it succeeds.
     fn lack_cargo_ndk(&mut self) {
         let cargo_ndk = self.tool(&self.cargo_bin.clone(), "cargo-ndk");
         self.fake.remove(&cargo_ndk);
@@ -175,7 +159,6 @@ impl Machine {
             .join(batch_name(self.os, "sdkmanager"))
     }
 
-    /// The NDK is not in the SDK; installing it with `sdkmanager` succeeds.
     fn lack_ndk(&mut self) {
         let ndk = self.sdk.join("ndk");
         self.fake.remove(&ndk);
@@ -189,10 +172,7 @@ impl Machine {
     }
 }
 
-/// The system port over the fake, recording when the answer is read and when a command is
-/// started, so a test sees what was printed before the question. It can also fail the read of
-/// the answer, or every start of a command, as the real port fails when standard input cannot
-/// be read or a program cannot start.
+/// Records when the answer is read and when a command starts. Can also make either fail.
 struct Watched<'a> {
     fake: &'a FakeSystem,
     events: &'a RefCell<Vec<&'static str>>,
@@ -238,6 +218,10 @@ impl System for Watched<'_> {
 
     fn is_file(&self, path: &Path) -> bool {
         self.fake.is_file(path)
+    }
+
+    fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+        self.fake.kind(path)
     }
 
     fn is_executable(&self, path: &Path) -> bool {
@@ -388,7 +372,6 @@ fn fix_lists_commands_before_asking() {
     });
     assert_eq!(result, Ok(()), "{printed}");
     assert_eq!(*events.borrow(), ["listed", "asked", "read", "ran"]);
-    // The listing names the tool and its arguments, never a folder of this machine.
     assert!(!printed.contains("/Users/me"), "{printed}");
 }
 
@@ -399,8 +382,9 @@ fn a_closed_output_before_asking_runs_nothing() {
     machine.fake.input("y");
     let events = RefCell::new(Vec::new());
     let watched = Watched::new(&machine.fake, &events);
-    // The reader of standard output closed it (`doctor --fix | head`): the listing is the
-    // first write that fails, and the question is never asked.
+    // With `doctor --fix
+    //
+    // head` the listing is the first write that fails.
     let mut printed = String::new();
     let result = doctor(&FIX, false, &watched, &mut |text| {
         if text.starts_with("framebind doctor --fix runs these commands") {
@@ -410,7 +394,6 @@ fn a_closed_output_before_asking_runs_nothing() {
         Ok(())
     });
     assert_eq!(result, Err(Failure::output_closed()));
-    // The report was written; the listing was the write that failed.
     assert!(printed.contains("fail Android targets"), "{printed}");
     assert!(events.borrow().is_empty(), "{:?}", events.borrow());
     assert!(streamed(&machine.fake).is_empty());
@@ -488,8 +471,6 @@ fn the_three_kinds_run_in_order() {
     assert_eq!(words(&ran[3]), [ndk_package()]);
 }
 
-/// A Mac that lacks the second Android target and, of the Apple targets, the two for iOS; the
-/// one `rustup target add` of all three succeeds, and the checks run again find everything.
 fn lack_android_and_apple_targets(machine: &mut Machine) {
     let rustup = machine.rustup();
     let listed = format!("{}\naarch64-apple-darwin\n", ANDROID_TARGETS[0]);
@@ -636,7 +617,6 @@ fn an_unsafe_package_name_is_refused_on_windows() {
             .expect_err("the name is refused");
         assert_eq!(refused.outcome(), Outcome::Setup, "{name}");
     }
-    // A Unix `sdkmanager` is no batch file.
     let unix = package_install(
         &FakeSystem::new(Os::Linux),
         Path::new("/sdk/cmdline-tools/latest/bin/sdkmanager"),
@@ -675,7 +655,6 @@ fn a_command_that_cannot_start_stops_the_rest() {
     let mut watched = Watched::new(&machine.fake, &events);
     watched.start_fails = true;
     let result = doctor(&FIX, false, &watched, &mut |_| Ok(()));
-    // Two commands are listed; the first cannot start, so the second is never started.
     assert_eq!(*events.borrow(), ["read", "ran"]);
     let failure = result.expect_err("the start failed");
     assert_eq!(failure.outcome(), Outcome::StepFailed);
@@ -722,7 +701,6 @@ fn a_failed_command_stops_the_rest() {
             .as_str()
         )
     );
-    // The checks do not run again after a failure.
     let lists = machine
         .fake
         .invocations()
@@ -769,8 +747,7 @@ fn licences_are_never_accepted() {
         machine.lack_licences();
         machine.fake.input("y");
         let run = fix_on(&machine.fake);
-        // sdkmanager installs a package only under an accepted licence, so no package is
-        // offered while the licence is missing: the developer reads and accepts it.
+        // `sdkmanager` installs only under an accepted licence.
         assert!(
             run.printed.ends_with(&format!("{NOTHING}{LICENCES_FIRST}")),
             "{os:?}: {}",
@@ -799,7 +776,6 @@ fn no_command_line_tools_offers_no_sdkmanager() {
     machine.fake.input("y");
     let run = fix_on(&machine.fake);
     assert!(run.printed.ends_with(NOTHING), "{}", run.printed);
-    // The row keeps its printed step.
     assert!(
         run.printed
             .contains(&format!("     fix: sdkmanager \"{}\"\n", ndk_package())),
@@ -826,7 +802,7 @@ fn windows_runs_sdkmanager_bat() {
     );
     let ran = streamed(&machine.fake);
     assert_eq!(ran.len(), 1);
-    // The fake joins with this Mac's separator; the name is what differs on Windows.
+    // The fake joins paths with this machine's separator.
     assert_eq!(ran[0].program(), machine.sdkmanager());
     assert_eq!(
         ran[0].program().file_name(),
@@ -844,10 +820,8 @@ fn sdkmanager_gets_no_sdk_root() {
         fix_on(&machine.fake);
         let ran = streamed(&machine.fake);
         assert_eq!(ran.len(), 1, "{os:?}");
-        // The arguments are the package names alone, and the SDK's path is in none of them:
-        // the sdkmanager in the SDK installs into that SDK.
         assert_eq!(words(&ran[0]), [ndk_package()], "{os:?}");
-        // Its own folder: a batch file starts a program of the folder it runs in first.
+        // A batch file prefers programs of the folder it runs in.
         assert_eq!(
             Some(ran[0].folder()),
             machine.sdkmanager().parent(),
@@ -915,7 +889,6 @@ fn nothing_to_fix_prints_the_plain_report() {
     let run = fix_on(&machine.fake);
     assert_eq!(run.printed, format!("{report}{NOTHING}"));
     assert_eq!(run.result, Ok(()));
-    // A JDK is never installed: its row keeps its printed step.
     let java = machine.tool(&machine.tools_bin.clone(), "java");
     machine.fake.remove(&java);
     machine.fake.input("y");
@@ -949,7 +922,7 @@ fn an_app_on_the_pin_gets_its_target() {
     let ran = streamed(&machine.fake);
     assert_eq!(ran.len(), 1);
     assert_eq!(words(&ran[0]), target_add(&ANDROID_TARGETS[1..]));
-    // Not in the app's folder, whose toolchain file and cargo settings would apply there.
+    // In the app's folder its toolchain file and its cargo settings would apply.
     assert_eq!(ran[0].folder(), machine.cargo_bin);
 }
 
@@ -969,7 +942,6 @@ fn held_packages_are_named_beside_the_listing() {
         "{}",
         run.printed
     );
-    // No line about the licences while they are accepted.
     let mut machine = Machine::healthy(Os::MacOs);
     machine.lack_ndk();
     machine.fake.input("n");
@@ -991,7 +963,6 @@ fn the_listing_names_where_sdkmanager_comes_from() {
         "{}",
         run.printed
     );
-    // Inside an app whose local.properties sets sdk.dir, that SDK is the one.
     let mut machine = Machine::healthy(Os::MacOs);
     let app = machine.enter_app();
     let sdk = machine
@@ -1014,7 +985,6 @@ fn the_listing_names_where_sdkmanager_comes_from() {
         "{}",
         run.printed
     );
-    // No line about sdkmanager when it is not listed.
     let mut machine = Machine::healthy(Os::MacOs);
     machine.lack_second_target();
     machine.fake.input("n");
@@ -1052,7 +1022,7 @@ fn cargo_ndk_waits_for_a_missing_app_toolchain() {
     machine.lack_cargo_ndk();
     machine.fake.input("y");
     let run = fix_on(&machine.fake);
-    // cargo install would run on the app's missing toolchain and fail after the yes.
+    // `cargo install` would use the app's toolchain, which is missing.
     assert!(run.printed.ends_with(NOTHING), "{}", run.printed);
     assert!(streamed(&machine.fake).is_empty());
 }
@@ -1075,7 +1045,6 @@ fn cargo_ndk_installs_on_an_installed_app_toolchain() {
     let ran = streamed(&machine.fake);
     assert_eq!(ran.len(), 1);
     assert_eq!(words(&ran[0]), cargo_ndk_install());
-    // The toolchain the row checked, by name: the command does not run where the app's file is read.
     assert!(
         ran[0]
             .variables_set()
@@ -1095,7 +1064,7 @@ fn cargo_outside_cargo_home_gets_no_install() {
     machine.fake.executable(&other);
     machine.fake.input("y");
     let run = fix_on(&machine.fake);
-    // cargo install writes to ~/.cargo/bin, not beside this cargo, so the row would fail again.
+    // `cargo install` writes to `~/.cargo/bin`, not beside this cargo.
     assert!(
         run.printed
             .contains("fail cargo-ndk: not in cargo's folder\n"),

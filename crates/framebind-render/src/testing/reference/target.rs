@@ -1,4 +1,4 @@
-//! The image a render draws into, with the count of writes that a later quad covers whole.
+//! The image a render draws into.
 
 use super::blend::{blend_into, encode_pixel};
 use super::depth_buffer::DepthTest;
@@ -7,40 +7,33 @@ use super::shaders::SurfacePx;
 use crate::clip::PixelRect;
 use crate::geometry::Size;
 
-/// What [`render`](super::render) returns: the image, and how much of the work it did a later
-/// quad covered whole.
+/// What [`render`](super::render) returns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Rendered {
     /// The surface after every write.
     pub image: Image,
-    /// The pixel writes that a later quad covers whole: the work of the "hidden" class of the
-    /// cost model, counted by writes. Only a write of a quad (plain or rounded) hides what is
-    /// under it, and only where its colour has alpha 1, which an antialiased edge pixel, a
-    /// translucent fill and an alpha of 254 of 255 do not. A glyph texel, a colour glyph texel,
-    /// a line and a shadow hide nothing even at alpha 1, though a quad hides their writes. The
-    /// clear is not a write. A pixel written four times, the last by a quad of alpha 1, adds
-    /// three, whatever the kinds and alphas of the three before it.
+    /// The pixel writes that a later quad covers whole. Only a quad's write with alpha 1 hides what
+    /// is under it, so an antialiased edge does not, and neither does a glyph, a line, a picture or
+    /// a shadow. A pixel written four times, the last by an opaque quad, adds three.
     ///
-    /// It is an upper bound of what an opaque path can remove: a path that draws only the
-    /// interiors of large quads, clear of fractional edges, borders and corners, hides less.
+    /// It is an upper bound of what the opaque path saves, which draws only the interiors of large
+    /// quads.
     pub hidden_writes: u64,
 }
 
-/// An [`Image`] being drawn: every write goes through [`Target::write`], which blends it and
-/// keeps, for each pixel, how many writes since its last hiding write are still unhidden.
+/// An [`Image`] being drawn, with the count of writes that are hidden later.
 pub(crate) struct Target {
     image: Image,
-    /// Per pixel, the writes since the last hiding write, that one included.
+    /// For each pixel, the writes since the last hiding one, that one included.
     unhidden: Vec<u32>,
     hidden_writes: u64,
-    /// The rectangles a `LOAD` pass draws in, or the place a backdrop draw is scissored to; a write
-    /// outside them is dropped. `None` draws everywhere, as a `CLEAR` pass does.
+    /// Writes outside these rectangles are dropped: the area of a `LOAD` pass or a scissor. `None`
+    /// draws everywhere.
     inside: Option<Vec<PixelRect>>,
-    /// The depth test of the opaque path's depth mode; `None` draws with no depth test, as the
-    /// colour-only pass does.
+    /// The depth test of the opaque path.
     pub(super) depth: Option<DepthTest>,
-    /// How the shaders drawing into it map its pixels to the surface's.
+    /// How the shaders map the target's pixels to the surface's.
     pass: SurfacePx,
 }
 
@@ -57,25 +50,20 @@ impl Target {
         }
     }
 
-    /// How the shaders drawing into it map its pixels to the surface's: the position shaders' draws
-    /// read it, and the target of the main pass is the surface.
     pub(crate) fn pass(&self) -> SurfacePx {
         self.pass
     }
 
-    /// Makes the later writes one glass surface's backdrop draws: mapped by `pass`, and scissored to
-    /// the surface's `place`, so a write outside it is dropped.
+    /// The later writes are of one glass surface's backdrop, scissored to `place`.
     #[cfg(any(test, feature = "glass"))]
     pub(crate) fn draw_backdrop_of(&mut self, pass: SurfacePx, place: PixelRect) {
         self.pass = pass;
         self.inside = Some(vec![place]);
     }
 
-    /// Makes the target a `LOAD` pass over the image it holds: the pixels of `cleared` are set
-    /// to `clear` (a `LOAD` keeps the old content, so the old frame's pixels would otherwise
-    /// stay under the new draws), and later writes outside `drawn` are dropped. The pixels
-    /// outside both are kept as they are. A correct pass clears every pixel it draws in, so
-    /// `cleared` holds `drawn`; a test passes less to show what that omission leaves.
+    /// Makes the target a `LOAD` pass: sets the pixels of `cleared` to `clear` and drops later
+    /// writes outside `drawn`. A correct pass clears every pixel it draws in, and a test clears
+    /// fewer to show what that leaves.
     pub(crate) fn load_inside(
         &mut self,
         cleared: &[PixelRect],
@@ -104,9 +92,8 @@ impl Target {
         self.image.height
     }
 
-    /// One draw's write of the premultiplied linear `src` at pixel `(x, y)`. `may_hide` is true
-    /// for a quad's write, the only kind that hides what is under it when its alpha is 1; the
-    /// caller says so, as the colour cannot tell a quad from a glyph.
+    /// Blends the premultiplied linear `src` at `(x, y)`. `may_hide` is true for a quad, the only
+    /// kind whose opaque pixels count as hiding.
     pub(crate) fn write(&mut self, x: u32, y: u32, src: [f32; 4], may_hide: bool) {
         if !self.admits(x, y) {
             return;
@@ -121,8 +108,7 @@ impl Target {
         blend_into(self.image.pixel_mut(x, y), src);
     }
 
-    /// An interior's write: the colour as it is, with blending off, so the destination is not
-    /// read. The pixels are encoded as a blend at alpha 1 encodes them.
+    /// Writes an interior's colour with blending off.
     pub(super) fn write_flat(&mut self, x: u32, y: u32, src: [f32; 4]) {
         if self.admits(x, y) {
             let flat = encode_pixel(src.map(|v| v.clamp(0.0, 1.0)));
@@ -130,8 +116,7 @@ impl Target {
         }
     }
 
-    /// Whether a write at `(x, y)` is drawn: inside the `LOAD` pass's rectangles and passing the
-    /// depth test.
+    /// Whether a write at `(x, y)` is drawn.
     fn admits(&mut self, x: u32, y: u32) -> bool {
         if let Some(rects) = &self.inside
             && !rects

@@ -1,12 +1,11 @@
-//! Host lifecycle tests: the app it runs, configuration, the environment it feeds, surfaces,
-//! insets, the foreground, power saving and memory trims.
+//! The app, its configuration and environment, surfaces, insets, the foreground, power saving and
+//! memory trims.
 
 use super::*;
 use framebind_core::testing::AppCounts;
 
 #[test]
 fn the_host_runs_any_root_view() {
-    // A root that is not the gallery: one labelled button.
     let config = AppConfig::new(|| button(|| "Only me".to_owned()));
     let (mut host, probe, _) = attached_with(config);
     draw(&mut host, &probe, 0);
@@ -36,7 +35,7 @@ fn config_change_relayouts() {
     assert!(host.config(2.0, 1.0, 0, false), "a new density");
     let (_, d) = draw(&mut host, &probe, 1);
     assert_eq!(first_card(&d, false)[0], 32.0);
-    // The page's background fills the surface as the clear colour, with no quad.
+    // The page's background is the clear colour, so there is no quad for it.
     assert_eq!(d.clear, default_theme(false).colors.background);
     assert!(filled(&d, default_theme(false).colors.background).is_empty());
     assert!(
@@ -66,7 +65,6 @@ fn font_scale_relayouts_the_text() {
     let (_, d) = draw(&mut host, &probe, 1);
     let after = first_card(&d, false);
     assert_eq!(after[0], before[0], "the padding is not text");
-    // The page title above the card and the text in it are larger.
     assert!(after[1] > before[1] + 20.0, "{before:?} {after:?}");
     assert!(after[3] > before[3] + 20.0, "{before:?} {after:?}");
 
@@ -89,8 +87,7 @@ fn font_scale_relayouts_the_text() {
 #[test]
 fn font_weight_adjustment_draws_the_text_heavier() {
     let (mut host, probe, log_lines) = attached();
-    // The test font has no weight axis, so heavier text is emboldened: its glyph bitmaps
-    // grow.
+    // The test font has no weight axis, so heavier text is emboldened and its bitmaps grow.
     let ink = |d: &Drawn| -> f32 { d.glyph_uvs.iter().map(|uv| uv[2] * uv[3]).sum() };
     let (_, d) = draw(&mut host, &probe, 0);
     let regular = ink(&d);
@@ -102,15 +99,13 @@ fn font_weight_adjustment_draws_the_text_heavier() {
     assert!(!host.config(DENSITY, 1.0, 300, false), "the same again");
     assert!(!host.frame(2 * FRAME_NS));
 
-    // Any adjustment a weight can take: no warning.
     for good in [-999, -1, 1, 999, 300, 0] {
         assert!(host.config(DENSITY, 1.0, good, false), "{good}");
     }
     assert!(lines(&log_lines).iter().all(|l| !l.contains("FontWeight")));
 
-    // FONT_WEIGHT_ADJUSTMENT_UNDEFINED (Integer.MAX_VALUE) and others past what a weight
-    // can take are refused: the text goes back to its own weight, and a warning that
-    // carries no value is logged each time.
+    // `FONT_WEIGHT_ADJUSTMENT_UNDEFINED` (`Integer.MAX_VALUE`) and others that no weight can take.
+    // The warning carries no value.
     let warned = || {
         lines(&log_lines)
             .iter()
@@ -157,7 +152,6 @@ fn app_init_failure_is_logged_as_app_init() {
     assert!(lines(&log_lines).is_empty());
 }
 
-/// An attached host whose app is the gallery, and the app's env.
 fn env_host() -> (Host, Probe, framebind_core::Env) {
     let (mut host, probe, _) = attached();
     let made: Rc<Cell<Option<framebind_core::Env>>> = Rc::default();
@@ -176,8 +170,7 @@ fn env_host() -> (Host, Probe, framebind_core::Env) {
     (host, probe, env)
 }
 
-/// The bar icons sit on the page, so they follow the page's background (the app's own
-/// theme choice included), not the system's dark setting.
+/// The bar icons sit on the page, so the app's own theme choice counts too.
 #[test]
 fn the_page_background_decides_whether_the_bars_are_dark() {
     let (mut host, probe, env) = env_host();
@@ -217,8 +210,8 @@ fn page_darkness_is_the_background_luma() {
     );
 }
 
-/// `HostActivity` waits for the frame it handed over (see `FrameProgress`): the numbers
-/// go on across surfaces, and without a renderer there is nothing to wait for.
+/// `HostActivity` waits for the frame it handed over. Without a renderer there is nothing to wait
+/// for.
 #[test]
 fn frame_numbers_go_on_across_surfaces() {
     let (mut host, _) = host();
@@ -256,22 +249,19 @@ fn host_feeds_the_app_env() {
             .app
             .update(|| env.frame_stats.with(String::is_empty))
     );
-    // The system is dark here, so the page is drawn dark.
-    let (opened, _) = open_lab_page(&mut host, &probe, 0, true);
+    // The system is dark here.
+    let (opened, _) = open_lab_page(&mut host, &probe, 0);
     let _ticker = animate(&mut host);
     draw(&mut host, &probe, opened + 1);
     let stats = host.core.app.update(|| env.frame_stats.get_untracked());
     assert!(stats.starts_with("ui ") && stats.contains(" ms"), "{stats}");
-    // No emoji was drawn: still unknown, as the host's own record says.
+    // No emoji was drawn yet.
     assert_eq!(
         host.core.app.update(|| env.color_emoji.get_untracked()),
         None
     );
 }
 
-/// `Host::keyboard_inset` (what `nativeKeyboardInset` passes on) reaches
-/// `Env::keyboard_inset` in dp beside the insets, which still hold the keyboard in the safe
-/// area; it wants a frame only on a change, and a negative inset is no keyboard.
 #[test]
 fn keyboard_inset_reaches_env_beside_the_insets() {
     let (mut host, _, env) = env_host();
@@ -285,7 +275,7 @@ fn keyboard_inset_reaches_env_beside_the_insets() {
         })
     };
     assert_eq!(read(&mut host), (0.0, 0.0), "no keyboard at start");
-    // The listener sends the larger bottom as an inset, then the keyboard alone.
+    // The larger bottom comes as an inset first, then the keyboard alone.
     assert!(host.insets(0, 132, 0, 825));
     assert!(host.keyboard_inset(759), "a change wants a frame");
     let (keyboard, bottom) = read(&mut host);
@@ -301,8 +291,7 @@ fn keyboard_inset_reaches_env_beside_the_insets() {
     assert_eq!(read(&mut host).0, 0.0);
 }
 
-/// The keyboard's export, read as text: the JNI entry is built for Android only, so a host test
-/// checks the pair by name, as the vsync tests do theirs.
+/// The JNI entry is built for Android only, so the names are compared as text.
 const KEYBOARD_EXPORT: &str = include_str!("../../jni_exports/keyboard.rs");
 const BRIDGE_KOTLIN: &str =
     include_str!("../../../../../android/host/src/main/java/dev/framebind/host/RustBridge.kt");
@@ -333,7 +322,7 @@ fn insets_keep_content_off_the_system_bars() {
         (after[1] - before[1] - 132.0).abs() < 0.01,
         "{before:?} {after:?}"
     );
-    // The background under the bars is the clear colour, which fills the surface: no quad.
+    // The background under the bars is the clear colour.
     assert_eq!(d.clear, default_theme(false).colors.background);
     assert!(filled(&d, default_theme(false).colors.background).is_empty());
     assert!(
@@ -408,11 +397,10 @@ fn resize_forwards_only_changes_and_relayouts() {
     host.resize(SIZE);
     host.resize(other);
     let (_, d) = draw(&mut host, &probe, 0);
-    // Laid out at the last size: the first card spans the landscape width inside the page's
-    // 16 dp padding. (The root's background is the clear colour, so it is no quad to read.)
+    // The page's padding is 16 dp.
     assert_eq!(first_card(&d, false)[2], 2400.0 - 2.0 * 16.0 * DENSITY);
-    // And the landscape height: the home screen's scroll view reaches down to the tab bar, 80 dp
-    // above the bottom of the 1080 px (392.7 dp) surface. In portrait it would reach about 765 dp.
+    // The scroll view reaches down to the tab bar, 80 dp above the bottom of the 392.7 dp high
+    // surface.
     let tree = host.core.app.accessibility_tree();
     let id = scroller(&tree);
     let b = tree
@@ -451,12 +439,7 @@ fn foreground_reaches_the_app() {
     assert!(host.core.app.update(|| foreground.get_untracked()));
 }
 
-/// The host's power-saving state (what `nativePowerSaving` passes
-/// on) reaches `Env::power_saving`, and a change while a bar sweeps takes effect at its
-/// next step: 31.25 ms steps, then 62.5 ms ones, then 31.25 ms again.
-/// `Host::power_saving` says whether a frame is wanted (the value
-/// changed), as `Host::config` does, so `HostActivity` schedules one: a binding that reads
-/// `Env::power_saving` is redrawn in it. The same value again wants none.
+/// A step takes 31.25 ms, and 62.5 ms while saving power.
 #[test]
 fn power_saving_change_redraws_readers_in_a_frame() {
     use framebind_core::{Dimension, LayoutStyle, Rgba, Visual};
@@ -481,7 +464,7 @@ fn power_saving_change_redraws_readers_in_a_frame() {
     assert!(host.config(DENSITY, 1.0, 0, false));
     let (fake, probe) = FakeBackend::new();
     host.attach(Box::new(fake), SIZE);
-    // The element is the root: its background is the frame's clear colour, not a quad.
+    // The root's background is the clear colour, not a quad.
     let (_, d) = draw(&mut host, &probe, 0);
     assert_eq!(d.clear, BUSY);
     assert!(host.power_saving(true), "a change wants a frame");
@@ -540,9 +523,6 @@ fn power_saving_reaches_app_and_slows_sweep() {
     assert!(near(&back[1..], 31_250_000), "{back:?}");
 }
 
-/// `Host::reduce_motion` (what `nativeReduceMotion` passes on) reaches `Env::reduce_motion`,
-/// false at start, and says whether a frame is wanted: the value changed. The same value again
-/// wants none.
 #[test]
 fn reduce_motion_reaches_env_and_wants_a_frame() {
     let seen: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
@@ -568,17 +548,10 @@ fn reduce_motion_reaches_env_and_wants_a_frame() {
     assert!(!host.core.app.update(|| reduce.get_untracked()));
 }
 
-/// Memory pressure (and the lock path) drops the scenes recycled between the
-/// threads, which hold the glyph instances of earlier frames: the next two frames are
-/// built in new scenes (no spare is left, and the scene on screen is freed once replaced),
-/// and the frames after reuse again.
+/// Recycled scenes hold the glyphs of earlier frames, so the next two frames are built in new ones.
 #[test]
 fn trim_memory_drops_the_recycled_scenes() {
-    let (mut host, _) = host();
-    assert!(host.config(DENSITY, 1.0, 0, false));
-    let (mut fake, probe) = FakeBackend::new();
-    fake.recycles = true;
-    host.attach(Box::new(fake), SIZE);
+    let (mut host, probe, _) = recycling_with(gallery());
     let _ticker = animate(&mut host);
     let steady: Vec<bool> = (0..5).map(|n| draw(&mut host, &probe, n).1.grew).collect();
     assert_eq!(steady[2..], [false; 3], "steady frames reuse");
@@ -600,7 +573,7 @@ fn app_warnings_are_logged_as_kinds_and_counts() {
         .filter(|l| l.starts_with("warning="))
         .collect();
     assert_eq!(logged, ["warning=ListRowsCut count=3", "warning=Other"]);
-    // Drained: not logged again.
+    // Drained, so it is not logged again.
     host.frame(FRAME_NS);
     let again = lines(&log_lines)
         .into_iter()
@@ -636,9 +609,8 @@ fn only_memory_pressure_clears_the_text_caches() {
     }
 }
 
-/// A trim before the first frame (the surface's uploads still queued) keeps the atlas's
-/// resize ahead of its `Clear`: the backend learns the texture's size only from the
-/// upload stream, and would otherwise drop every region and draw no text.
+/// The backend learns the atlas's size only from the upload stream. Without the resize it would
+/// drop every region and draw no text.
 #[test]
 fn a_trim_before_the_first_frame_keeps_the_atlas_size() {
     let (mut host, probe, _) = attached();

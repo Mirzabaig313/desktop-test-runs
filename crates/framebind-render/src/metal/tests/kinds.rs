@@ -1,6 +1,5 @@
-//! Frames drawn on a real Metal device and read back: checked byte for byte at pixel centres
-//! away from every edge, with whole-pixel rectangles and colours of 0 and 255 channels, then
-//! against the CPU reference within `MAX_METAL_CHANNEL_DELTA` for each kind of primitive.
+//! Each kind of primitive on a real Metal device: byte for byte at pixel centres away from every
+//! edge, then against the CPU reference within `MAX_METAL_CHANNEL_DELTA`.
 
 use std::mem::size_of;
 
@@ -17,6 +16,7 @@ use crate::geometry::Rect;
 use crate::identity::compare_rgba;
 use crate::instances::QuadInstance;
 use crate::scene::{Clipped, ColorGlyph, Glyph, Kind, Line, NO_CLIP, Quad, Scene, Shadow};
+use crate::test_support::rect;
 use crate::testing::reference::{Image, ReferenceAtlases, render};
 
 const BLACK: Rgba = Rgba(0, 0, 0, 255);
@@ -24,7 +24,7 @@ const RED: Rgba = Rgba(255, 0, 0, 255);
 const GREEN: Rgba = Rgba(0, 255, 0, 255);
 const BLUE: Rgba = Rgba(0, 0, 255, 255);
 
-/// Whether pixel `(x, y)` holds `rgba`. A failed test names the check, never the pixel (rule 7).
+/// A failed test names the check, never the pixel.
 fn has_pixel(image: &Image, x: u32, y: u32, rgba: [u8; 4]) -> bool {
     image.pixel(x, y) == rgba
 }
@@ -51,8 +51,8 @@ fn a_later_batch_draws_its_own_instances() {
     };
     let mut scene = Scene::default();
     scene.push_quad(quad(0.0, 0.0, 32.0, 64.0, RED));
-    // A shadow over the first quad starts a layer, so the second quad is a batch of its own that
-    // begins at instance 1 of the quad array. Its colour has no alpha: it draws nothing.
+    // The shadow starts a layer, so the second quad is a batch that begins at instance 1. The
+    // shadow has no alpha and draws nothing.
     scene.push_shadow(Shadow {
         bounds: Rect {
             x: 4.0,
@@ -119,10 +119,7 @@ fn an_oversized_scene_drops_and_warns() {
     renderer.read_image().expect("the frame reads back");
 }
 
-/// Wraps `item` as a scene entry with no clip and no darken, for a push straight into the
-/// scene's vectors. It skips the checks of `Scene::push_*` that drop a non-finite value, and so
-/// breaks on purpose the invariant `Scene::lines` documents (a width already checked and
-/// clamped): the test sends the GPU values that the fuzzer's rate can reach.
+/// Skips the checks of `Scene::push_*`, to give the GPU values that they drop.
 fn raw<T>(item: T) -> Clipped<T> {
     Clipped {
         item,
@@ -168,14 +165,12 @@ fn non_finite_values_draw_without_error() {
     renderer.read_image().expect("the frame reads back");
 }
 
-/// A scene and its clear colour, made from one colour of the exact test.
+/// A scene and its clear colour, made from one colour.
 type SceneOf = fn(Rgba) -> (Scene, Rgba);
 
-/// The clear under the whole-pixel quads of the exact test.
 const FIXED_CLEAR: Rgba = Rgba(40, 80, 120, 255);
 
-/// Draws one opaque frame for each of `colours` through `scene_of`, and counts the images and the
-/// pixels that differ from the reference byte for byte.
+/// Counts the images and the pixels that are not the reference's byte for byte.
 fn exact_mismatches(
     renderer: &mut Renderer,
     colours: &[Rgba],
@@ -193,11 +188,7 @@ fn exact_mismatches(
     (images, pixels)
 }
 
-/// Where nothing blends, Metal and the reference agree on every byte: an opaque clear alone, an
-/// opaque clear with a draw that covers no pixel, and whole-pixel opaque quads over an opaque
-/// clear, each for all 256 greys and for every colour with channels in steps of 17 (4,096). The
-/// 4-level allowance of the other comparisons would hide a bias that moves every pixel by one
-/// level; this test does not. A failure names the case and counts, never a pixel.
+/// The allowance of the other tests would hide a bias of one level on every pixel.
 #[test]
 fn opaque_colours_match_the_reference_exactly() {
     let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(64))) else {
@@ -227,18 +218,12 @@ fn opaque_colours_match_the_reference_exactly() {
     assert!(failures.is_empty(), "{}", failures.join("; "));
 }
 
-/// Draws `scene` on a `side` by `side` surface and holds it to the Metal bound with the known
-/// atlases. The bound leaves out a scene with a non-finite value and a scene with a quad, shadow
-/// or glyph edge within 1/256 px of a pixel-centre line, so each test refuses its own scene for
-/// either before it draws, and a later edit cannot slip one in.
+/// Refuses a scene that the bound does not cover: one with a non-finite value or an edge on a
+/// pixel-centre line.
 fn assert_kind_within_bound(name: &str, scene: &Scene, clear: Rgba, side: u32) {
     assert!(!has_non_finite(scene), "{name}: a non-finite value");
     assert!(!has_edge_tie(scene), "{name}: an edge on a pixel centre");
     assert_within_metal_bound(name, scene, atlas_uploads(), clear, surface(side));
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
-    Rect { x, y, w, h }
 }
 
 fn rounded(bounds: Rect, radii: [f32; 4], fill: Rgba, border_width: f32, border: Rgba) -> Quad {
@@ -318,7 +303,7 @@ fn shadows_match_the_reference() {
         4.0,
         Rgba(20, 20, 120, 200),
     ));
-    // The fractional one: a blur of 2.5 grows the bounds by 7.5 px a side.
+    // The blur of 2.5 grows the bounds by 7.5 px a side.
     scene.push_shadow(shadow(
         rect(12.25, 38.25, 20.5, 16.5),
         2.5,
@@ -330,10 +315,8 @@ fn shadows_match_the_reference() {
 
 #[test]
 fn lines_match_the_reference() {
-    // `has_edge_tie` does not read lines, so no check catches a tie in this scene. The
-    // coordinates of the axis-aligned lines are chosen by hand: each edge of the quad the vertex
-    // stage draws (the half-width and 1 px of feather around the segment) lies 1/8 px or more
-    // from every pixel-centre line. The slanted lines have no edge along one.
+    // `has_edge_tie` does not read lines. These are placed by hand, each axis-aligned edge 1/8 px
+    // or more from every pixel-centre line.
     let mut scene = Scene::default();
     let line = |from, to, width, color| Line {
         from,
@@ -359,7 +342,7 @@ fn lines_match_the_reference() {
         5.0,
         Rgba(255, 80, 160, 200),
     ));
-    // A width below one pixel: its edges are 0.375 and 0.125 px from the centre lines.
+    // A width below one pixel.
     scene.push_line(line(
         [4.25, 60.25],
         [40.25, 60.25],
@@ -369,7 +352,7 @@ fn lines_match_the_reference() {
     assert_kind_within_bound("lines", &scene, CLEAR, 64);
 }
 
-/// A grey glyph of `uv` mapped over `bounds`.
+/// `uv` is drawn over `bounds`.
 fn glyph(bounds: Rect, uv: Rect, color: Rgba) -> Glyph {
     Glyph { bounds, uv, color }
 }
@@ -377,7 +360,7 @@ fn glyph(bounds: Rect, uv: Rect, color: Rgba) -> Glyph {
 #[test]
 fn nearest_glyphs_match_the_reference() {
     let mut scene = Scene::default();
-    // Each glyph's bounds have the size of its source, so the sampler reads the nearest texel.
+    // At their own size, for the nearest sampler.
     let source = |x, y, w, h| rect(x, y, w, h);
     let white = Rgba(255, 255, 255, 255);
     scene.push_glyph(glyph(
@@ -413,7 +396,7 @@ fn scaled_glyphs_match_the_reference() {
     let mut scene = Scene::default();
     let whole = rect(0.0, 0.0, 8.0, 8.0);
     let white = Rgba(255, 255, 255, 255);
-    // Bounds at 1.5 and 2 times the source size: the linear sampler reads them.
+    // At 1.5 and 2 times their size, for the linear sampler.
     scene.push_glyph(glyph(rect(4.0, 4.0, 12.0, 12.0), whole, white));
     scene.push_glyph(glyph(
         rect(24.0, 4.0, 16.0, 16.0),
@@ -454,8 +437,7 @@ fn color_glyphs_match_the_reference() {
     assert_kind_within_bound("colour glyphs", &scene, CLEAR, 64);
 }
 
-/// The outline of a glass surface at 2 px a dp: a black shape with a soft edge of 0.35 px, one
-/// pixel past the sides and half a pixel past the top and the bottom, square and round.
+/// A glass outline at 2 px a dp: a black shape with a soft edge of 0.35 px.
 #[test]
 fn outlines_match_the_reference() {
     let mut scene = Scene::default();
@@ -470,7 +452,6 @@ fn outlines_match_the_reference() {
     assert_kind_within_bound("outlines", &scene, Rgba(255, 255, 255, 255), 64);
 }
 
-/// One of every kind inside a 48 by 48 cell at `(x, y)`, on whole pixels or quarters.
 fn push_every_kind(scene: &mut Scene, x: f32, y: f32) {
     let whole = rect(0.0, 0.0, 8.0, 8.0);
     scene.push_quad(rounded(
@@ -486,8 +467,7 @@ fn push_every_kind(scene: &mut Scene, x: f32, y: f32) {
         blur: 2.0,
         color: Rgba(0, 0, 0, 160),
     });
-    // `has_edge_tie` does not read lines. This line is slanted, so no edge of it lies along a
-    // pixel-centre line.
+    // Slanted, so it has no edge along a pixel-centre line, which `has_edge_tie` would miss.
     scene.push_line(Line {
         from: [x + 2.25, y + 24.25],
         to: [x + 40.25, y + 28.25],
@@ -514,7 +494,7 @@ fn push_every_kind(scene: &mut Scene, x: f32, y: f32) {
 #[test]
 fn clipped_primitives_match_the_reference() {
     let mut scene = Scene::default();
-    // A clip with fractional edges that cuts through every kind, and a nested clip inside it.
+    // The clip cuts through every kind, with a nested clip inside it.
     scene.push_clip(rect(8.25, 6.25, 40.5, 40.5));
     push_every_kind(&mut scene, 0.0, 0.0);
     scene.push_clip(rect(24.75, 24.25, 20.5, 16.5));

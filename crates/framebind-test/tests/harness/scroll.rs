@@ -1,5 +1,3 @@
-//! Wheel steps and trackpad scrolls, in dp.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -10,8 +8,7 @@ use crate::support::{item, screen};
 
 type Log = Rc<RefCell<Vec<AxisScroll>>>;
 
-/// A 200 by 300 dp area at (50, 100) dp that takes scroll input along both axes and records
-/// what its handler gets.
+/// A 200 by 300 dp area at (50, 100) dp that logs its scroll input on both axes.
 fn recorder() -> (TestApp, Log) {
     let log = Log::default();
     let l = log.clone();

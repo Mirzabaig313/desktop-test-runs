@@ -1,7 +1,5 @@
-//! The heap operations of the keyboard's text queries on a focused field (rule 11): a rectangle
-//! and an offset make none, a range of text makes what the text it hands back costs and no
-//! more. The counting allocator is this binary's global allocator, so it is its own test
-//! binary. `framebind-core` forbids `unsafe` and cannot count, so these tests live here.
+//! The heap operations of the keyboard's queries on a focused field. A rectangle and an offset make
+//! none, and a range of text costs only the text it returns.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -21,10 +19,10 @@ const INK: Rgba = Rgba(20, 20, 20, 255);
 const HIDDEN: InputKind = InputKind::Secret { revealed: false };
 const REVEALED: InputKind = InputKind::Secret { revealed: true };
 
-/// The focus signal and the field's element, handed out of the build.
+/// The focus signal and the field.
 type Built = (Signal<Option<ElementId>>, ElementId);
 
-/// One field, focused, painted and at rest: its text is `text`, its kind `kind`.
+/// One focused field of `kind` that holds `text`.
 fn focused_field(kind: InputKind, text: &str) -> TestApp {
     let text = text.to_owned();
     let made: Rc<Cell<Option<Built>>> = Rc::default();
@@ -79,7 +77,7 @@ const SAMPLE: &str = "A line of text that is long enough to matter";
 fn queries_allocate_nothing() {
     for kind in [InputKind::Text, REVEALED, HIDDEN] {
         let app = focused_field(kind, SAMPLE);
-        // Warm up: a first call may set up a lazily made structure of the runtime.
+        // The first call may set up something that the runtime keeps.
         app.app().ime_rect(0, 3);
         app.app().ime_offset_at(40.0, 20.0);
         let (rect, ops) = count(|| app.app().ime_rect(2, 9));
@@ -94,7 +92,6 @@ fn queries_allocate_nothing() {
     }
 }
 
-/// The heap operations of a text query on a focused field of `kind` that holds `SAMPLE`.
 fn query_ops(kind: InputKind, query: ImeText) -> u64 {
     let app = focused_field(kind, SAMPLE);
     app.app().ime_text(query);
@@ -103,9 +100,8 @@ fn query_ops(kind: InputKind, query: ImeText) -> u64 {
     ops
 }
 
-/// The exact counts, as recorded: one block for the plain text a range hands back; a secret
-/// builds its bullets in the buffer's answer, wipes that and builds them again for the field's
-/// own rule, which is what `Before` costs too.
+/// A plain range is one block for its text. A secret one builds its bullets twice and wipes the
+/// first copy.
 const PLAIN_RANGE_OPS: u64 = 1;
 const SECRET_RANGE_OPS: u64 = 7;
 
@@ -115,7 +111,7 @@ fn ime_text_range_counts_its_heap() {
     assert_eq!(query_ops(InputKind::Text, range), PLAIN_RANGE_OPS);
     assert_eq!(query_ops(REVEALED, range), SECRET_RANGE_OPS);
     assert_eq!(query_ops(HIDDEN, range), SECRET_RANGE_OPS);
-    // A range costs what the keyboard's other text queries cost for as much text.
+    // A range costs as much as the text before the caret.
     for kind in [InputKind::Text, REVEALED, HIDDEN] {
         assert_eq!(
             query_ops(kind, ImeText::Before(12)),

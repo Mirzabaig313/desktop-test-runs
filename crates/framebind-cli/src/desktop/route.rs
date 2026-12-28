@@ -1,5 +1,5 @@
-//! What the build of every desktop system shares: the app and its settings, cargo's build of the
-//! program, and the copy of it in the folder that ships.
+//! What the Linux and the Windows build share: the app and its settings, cargo's build and the
+//! folder that ships.
 
 use std::cell::Cell;
 use std::io::ErrorKind;
@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::arguments::{BuildOptions, Profile};
-use crate::cargo_report::{Package, Program, package_in, program_in};
+use crate::assets::Assets;
+use crate::cargo_report::{self, Package, Program, package_in, program_in};
 use crate::exit::{Failure, Outcome};
 use crate::output::Console;
 use crate::project::desktop::{DESKTOP_FILE, DesktopSettings, read_desktop};
@@ -17,24 +18,24 @@ use crate::project::{self, version};
 use crate::system::{ErrorTo, Os, SharedMode, System, announce};
 use crate::tools::{self, rust_probe};
 
-/// The variables `framebind_desktop::app!` reads the window's title and the app id from as it
-/// compiles.
+/// `framebind_desktop::app!` reads these two at compile time.
 const TITLE_VARIABLE: &str = "FRAMEBIND_DESKTOP_TITLE";
 const APP_ID_VARIABLE: &str = "FRAMEBIND_DESKTOP_APP_ID";
 
-/// The longest name of a program: it goes into the name of the archive.
+/// The library of `framebind-plugin-notifications-desktop`.
+const NOTIFICATIONS_LIBRARY: &str = "framebind_plugin_notifications_desktop";
+
+/// The name becomes part of the archive's name.
 const MAX_PROGRAM_NAME_BYTES: usize = 64;
 
-/// What a build is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Purpose {
-    /// `build`: everything a developer hands on.
+    /// For `build`: everything a developer hands on.
     Ship,
-    /// `run`: the program to start here, with no archive.
+    /// For `run`: no archive.
     Run,
 }
 
-/// One build as it was asked for.
 pub(super) struct Request<'a> {
     pub(super) options: &'a BuildOptions,
     pub(super) purpose: Purpose,
@@ -48,7 +49,7 @@ impl Request<'_> {
         self.options.profile == Profile::Release
     }
 
-    /// The build type's name, which is the name of the folder that ships.
+    /// Also the name of the folder that ships.
     pub(super) fn profile(&self) -> &'static str {
         if self.is_release() {
             "release"
@@ -57,8 +58,7 @@ impl Request<'_> {
         }
     }
 
-    /// Prints `text` and a line feed on standard output. A reader that stops reading (`| head -n 1`)
-    /// does not stop the build: it ends with exit 0, so it must be done.
+    /// Prints a line. A reader that closed the pipe (`| head -n 1`) does not stop the build.
     pub(super) fn say(&self, text: &str) -> Result<(), Failure> {
         match self.console.out(&format!("{text}\n")) {
             Err(closed) if closed.outcome() == Outcome::Done => Ok(()),
@@ -66,41 +66,49 @@ impl Request<'_> {
         }
     }
 
-    /// Prints `text` and a line feed on standard error.
     pub(super) fn warn(&self, text: &str) {
         self.console.err(&format!("{text}\n"));
     }
 }
 
-/// A program that was built and passed its checks.
+/// A program that passed its checks.
 pub(super) struct Built {
-    /// The program in the folder that ships.
+    /// In the folder that ships.
     pub(super) program: PathBuf,
     /// The app's root folder.
     pub(super) folder: PathBuf,
 }
 
-/// What one system adds to cargo's build.
+/// What cargo made of the desktop crate.
+pub(super) struct Compiled {
+    pub(super) program: Program,
+    /// The desktop crate depends on the notifications plugin's desktop half, itself or through
+    /// another crate.
+    pub(super) has_notifications: bool,
+}
+
+/// What one system adds to the `cargo build` call.
 pub(super) struct CargoBuild<'a> {
     pub(super) triple: &'a str,
-    /// A variable the desktop crate's build script reads.
+    /// A variable for the desktop crate's build script.
     pub(super) variable: Option<(&'static str, &'a Path)>,
-    /// Variables of the linker that would change what `.cargo/config.toml` says, beside `RUSTFLAGS`.
+    /// The linker's own variables, removed like `RUSTFLAGS`.
     pub(super) linker_variables: &'static [&'static str],
-    /// A feature of the host to turn on.
+    /// A Cargo feature to turn on.
     pub(super) feature: Option<&'static str>,
 }
 
-/// The app a desktop build is of, and the cargo that builds it.
+/// The app, and the cargo that builds it.
 pub(super) struct DesktopApp {
-    /// The app's root folder, its Cargo workspace.
+    /// The app's root folder, which is also its Cargo workspace.
     pub(super) folder: PathBuf,
     pub(super) settings: DesktopSettings,
+    pub(super) assets: Option<Assets>,
     cargo: PathBuf,
 }
 
-/// The app from the current folder up, whose settings must list the platform `word`, which `lists`
-/// reads from them.
+/// Finds the app from the current folder up. `lists` says whether the settings include the platform
+/// `word`.
 pub(super) fn find_app(
     system: &dyn System,
     word: &str,
@@ -134,6 +142,7 @@ pub(super) fn find_app(
         )
     })?;
     Ok(DesktopApp {
+        assets: Assets::find(system, &folder)?,
         folder,
         settings,
         cargo,
@@ -141,8 +150,8 @@ pub(super) fn find_app(
 }
 
 impl DesktopApp {
-    /// The triple the app's Rust toolchain is itself built for: a desktop app is built on the system
-    /// and the processor it is for.
+    /// The triple of the app's Rust toolchain. A desktop app is built on the system and the
+    /// processor it is for.
     pub(super) fn host_triple(&self, request: &Request<'_>) -> Result<String, Failure> {
         let system = request.system;
         let rustc = tools::rustc(system, Some(&self.cargo)).ok_or_else(|| {
@@ -161,7 +170,6 @@ impl DesktopApp {
             })
     }
 
-    /// The app's workspace as a cargo step sees it.
     pub(super) fn workspace(&self) -> Workspace<'_> {
         Workspace {
             cargo: &self.cargo,
@@ -170,7 +178,7 @@ impl DesktopApp {
         }
     }
 
-    /// The desktop crate as cargo knows it before a build.
+    /// What cargo knows about the desktop crate before the build.
     pub(super) fn package(&self, request: &Request<'_>) -> Result<Package, Failure> {
         let invocation = rust_probe(request.system, &self.cargo, &self.folder).args([
             "metadata",
@@ -202,22 +210,22 @@ impl DesktopApp {
         })
     }
 
-    /// The lock, the crates `triple` needs and the version check.
+    /// Makes the lock, fetches the crates and checks the app's Framebind version.
     pub(super) fn ready(&self, request: &Request<'_>, triple: &str) -> Result<(), Failure> {
         let workspace = self.workspace();
         lock_and_fetch(request.system, request.verbose, &workspace, Some(triple))?;
         version::check_desktop(request.system, request.verbose, &workspace)
     }
 
-    /// `cargo build` of the desktop crate, as `build` has it: the one program it reports. The title and the
-    /// app id reach the program as it is compiled. Compiler flags left in the developer's shell do not
-    /// reach it, as in the other builds: one could turn on code that is for tests only, or take the
-    /// place of the flags in `.cargo/config.toml`. A line names the variables that are set.
+    /// Builds the desktop crate, which has one program.
+    ///
+    /// Compiler flags from the environment are removed, with a note. They would replace the flags
+    /// in `.cargo/config.toml`, or turn on code that is only for tests.
     pub(super) fn cargo_program(
         &self,
         request: &Request<'_>,
         build: &CargoBuild<'_>,
-    ) -> Result<Program, Failure> {
+    ) -> Result<Compiled, Failure> {
         let triple = build.triple;
         let of_target = format!(
             "CARGO_TARGET_{}_RUSTFLAGS",
@@ -263,10 +271,12 @@ impl DesktopApp {
         }
         announce(&invocation, request.verbose);
         let mut programs = Vec::new();
+        let mut has_notifications = false;
         let status = request
             .system
             .run_lines(&invocation, ErrorTo::Terminal, &mut |line| {
                 programs.extend(program_in(line));
+                has_notifications |= cargo_report::is_library(line, NOTIFICATIONS_LIBRARY);
             })
             .map_err(|_| Failure::step_failed("cargo cannot be run"))?
             .status;
@@ -279,7 +289,10 @@ impl DesktopApp {
         match (programs.next(), programs.next()) {
             (Some(program), None) => {
                 request.say("ok cargo")?;
-                Ok(program)
+                Ok(Compiled {
+                    program,
+                    has_notifications,
+                })
             }
             (Some(_), Some(_)) => Err(Failure::step_failed(
                 "the desktop crate has more than one program; an app ships one",
@@ -292,8 +305,8 @@ impl DesktopApp {
     }
 }
 
-/// The file name of `program`, which goes into other names: letters, digits, `_`, `-` and `.`,
-/// starting with a letter or a digit.
+/// The program's file name. It goes into other names, so only letters, digits, `_`, `-` and `.` are
+/// allowed.
 pub(super) fn program_name(program: &Path) -> Result<&str, Failure> {
     let is_tidy = |name: &&str| {
         name.len() <= MAX_PROGRAM_NAME_BYTES
@@ -314,20 +327,21 @@ pub(super) fn program_name(program: &Path) -> Result<&str, Failure> {
         })
 }
 
-/// The most times a finished folder is put in place while other builds do the same.
+/// How often to try again when another build puts its folder in the same place.
 const MAX_PLACE_TRIES: u32 = 100;
 
-/// The most times a rename that Windows refuses is tried again, with the pause before each.
+/// How often to repeat a rename that Windows refuses.
 pub(super) const MAX_BUSY_TRIES: u32 = 20;
 const BUSY_PAUSE_MS: u64 = 100;
 
-/// Windows' numbers for a file another program holds open (`ERROR_SHARING_VIOLATION`,
-/// `ERROR_LOCK_VIOLATION`). The standard library has no kind for them.
+/// `ERROR_SHARING_VIOLATION` and `ERROR_LOCK_VIOLATION`, for which `ErrorKind` has no name.
 const HELD_OPEN: [i32; 2] = [32, 33];
 
-/// Renames `from` to `to`. Windows refuses to rename a file or folder that another program holds open,
-/// and a virus scanner opens what was just written: such a refusal is tried again for a short time. A
-/// folder that is already at `to` is no such refusal, whatever Windows calls it.
+/// Renames a file or a folder.
+///
+/// Windows refuses that while another program holds it open, as a virus scanner does with new
+/// files, so it is tried again for a while. Windows also answers `PermissionDenied` when a folder
+/// is at `to`, which is reported as `AlreadyExists`.
 pub(super) fn rename_when_free(system: &dyn System, from: &Path, to: &Path) -> std::io::Result<()> {
     let mut tries = 0;
     loop {
@@ -350,27 +364,26 @@ pub(super) fn rename_when_free(system: &dyn System, from: &Path, to: &Path) -> s
     }
 }
 
-/// The folder that ships, while it is made. It is filled in a folder of this run's own, beside the
-/// place where it ends, and renamed once it is complete: two builds at once do not see each other's
-/// work, and the last one's result stays. A build that fails changes nothing in that place; when the
-/// folder that was there cannot be put back, it is kept in this run's own. What a killed run leaves is
-/// its own hidden folder, which no other run touches.
+/// The folder that ships, while it is being made.
+///
+/// It is filled inside a work folder of this run and renamed when it is complete. Two builds at
+/// once do not see each other's files, and a build that fails leaves the old folder in place.
 pub(super) struct OutFolder<'a> {
     pub(super) system: &'a dyn System,
-    /// This run's own folder. Nothing else writes in it.
+    /// The work folder. No other run writes in it.
     pub(super) work: PathBuf,
-    /// The folder that ships, in `work`.
+    /// The new folder, inside `work`.
     pub(super) path: PathBuf,
-    /// Where it ends.
+    /// Its final place.
     target: PathBuf,
-    /// The place as a message names it, relative to the app.
+    /// The final place as messages name it, relative to the app.
     pub(super) shown: String,
-    /// Whether this run's folder holds the one that shipped before and could not be put back.
+    /// The work folder holds the old folder, which could not be put back.
     keeps_old: Cell<bool>,
 }
 
 impl<'a> OutFolder<'a> {
-    /// An empty folder that will end at `target`.
+    /// Makes an empty folder that will end at `target`.
     pub(super) fn make(
         system: &'a dyn System,
         target: PathBuf,
@@ -396,16 +409,17 @@ impl<'a> OutFolder<'a> {
             .create_dir_all(&out.path)
             .and_then(|()| system.set_mode(&out.path, SharedMode::Runs));
         if made.is_err() {
-            // The refusal below is the one to report.
+            // `unwritable` below is the error to report.
             let _ = out.discard_work();
             return Err(out.unwritable());
         }
         Ok(out)
     }
 
-    /// Puts the finished folder in its place. A folder with files cannot be renamed over, so the one
-    /// that is there moves into this run's folder first; when another build puts its own there in
-    /// between, that one moves too. A last step that fails puts the moved folder back.
+    /// Moves the finished folder to its place.
+    ///
+    /// A folder with files in it cannot be replaced by a rename, so the old one moves to the work
+    /// folder first. Another build can put its own there in between, and then that one moves too.
     pub(super) fn place(&self) -> Result<(), Failure> {
         let mut moved = None;
         for attempt in 0..MAX_PLACE_TRIES {
@@ -428,9 +442,8 @@ impl<'a> OutFolder<'a> {
         Err(self.unwritable())
     }
 
-    /// Puts the folder `moved` of this run's own back in the place, and returns the refusal. When
-    /// that fails too the folder is kept where it is, and the refusal says where; a folder another
-    /// build put in the place meanwhile takes its part.
+    /// Puts the old folder back after a failure and returns the error. When that fails too, the
+    /// error says where the folder is.
     fn put_back(&self, moved: Option<&str>) -> Failure {
         let Some(name) = moved else {
             return self.unwritable();
@@ -450,7 +463,7 @@ impl<'a> OutFolder<'a> {
         }
     }
 
-    /// This run's own folder as a message names it, relative to the app.
+    /// The work folder as messages name it, relative to the app.
     pub(super) fn shown_work(&self) -> String {
         let name = self.work.file_name().unwrap_or_default().to_string_lossy();
         match self.shown.rsplit_once('/') {
@@ -459,18 +472,17 @@ impl<'a> OutFolder<'a> {
         }
     }
 
-    /// Takes this run's own folder away, with what is left in it, unless it keeps the last good one.
-    /// False when it is still there and nothing said so.
+    /// Removes the work folder, unless it holds the old folder. Returns false when that fails.
     pub(super) fn discard_work(&self) -> bool {
         self.keeps_old.get() || self.system.remove_dir_all(&self.work).is_ok()
     }
 
-    /// The refusal of a write in the folder.
+    /// The refusal of a write in this folder.
     pub(super) fn unwritable(&self) -> Failure {
         unwritable(self.system, &self.shown)
     }
 
-    /// Copies `program` into the folder as `to`, for every user to run.
+    /// Copies `program` to `to` and lets every user run it.
     pub(super) fn take_program(&self, program: &Path, to: &Path) -> Result<(), Failure> {
         self.system
             .copy_file(program, to)

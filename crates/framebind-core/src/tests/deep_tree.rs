@@ -1,5 +1,3 @@
-//! A ten thousand deep tree builds, draws and drops on a small stack.
-
 use framebind_layout::{Edges, LayoutStyle};
 
 use super::{body, painter};
@@ -11,8 +9,7 @@ fn a_ten_thousand_deep_tree_draws_on_a_small_stack() {
     let run = || {
         let mut app = App::new(painter(), move || {
             move |cx: &mut BuildCx| {
-                // Each level in a scope of its own, inside the one above, as nested
-                // components make them.
+                // A scope inside the one above, as nested components have.
                 let mut scope = None;
                 let mut ids = Vec::with_capacity(DEPTH);
                 for _ in 0..DEPTH {
@@ -30,7 +27,7 @@ fn a_ten_thousand_deep_tree_draws_on_a_small_stack() {
                 let leaf = cx.text(|| "deep".to_owned(), body);
                 cx.on_tap(leaf, || {});
                 ids.push(leaf);
-                // From the bottom up, so each `set_children` walks a short ancestor chain.
+                // From the bottom up, so that each `set_children` walks a short ancestor chain.
                 for pair in ids.windows(2).rev() {
                     cx.set_children(pair[0], &[pair[1]]);
                 }
@@ -42,7 +39,7 @@ fn a_ten_thousand_deep_tree_draws_on_a_small_stack() {
         assert!(f.scene.instance_counts().iter().sum::<usize>() < DEPTH);
         let tree = app.accessibility_tree();
         assert!(tree.nodes.len() > 1);
-        // Layout left the levels past its cap out, and said so once, for the host's log.
+        // The levels past the cap are left out, with one warning.
         assert_eq!(
             app.take_warnings(),
             [Warning {
@@ -50,7 +47,6 @@ fn a_ten_thousand_deep_tree_draws_on_a_small_stack() {
                 count: 1
             }]
         );
-        // Removing it all goes on the same small stack.
         drop(app);
     };
     std::thread::Builder::new()

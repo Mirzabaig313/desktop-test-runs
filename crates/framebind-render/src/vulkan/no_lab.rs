@@ -1,6 +1,4 @@
-//! The lab of a build without the crate's `lab` feature: there is none. No lab pass, no readback, no
-//! retention check and no log line of theirs is part of the build, and every frame is the app's own.
-//! The calls are the ones of `lab/` that the backend makes.
+//! The lab of a build without the `lab` feature: every frame is the app's own, and no check runs.
 
 use ash::vk;
 
@@ -13,7 +11,6 @@ use crate::frame::PassPlan;
 use crate::pack::ARRAYS;
 use crate::scene::Scene;
 
-/// The one kind of frame there is: the app's own.
 #[derive(Clone, Copy)]
 pub(super) struct FrameKind;
 
@@ -22,13 +19,11 @@ impl FrameKind {
         true
     }
 
-    /// Whether the frame is the app's own.
     pub(super) fn runs_lab_passes(self) -> bool {
         true
     }
 }
 
-/// What a check would record of a frame; nothing reads it here.
 #[expect(dead_code, reason = "a build with no lab has no check to read it")]
 pub(super) struct CheckFrame<'a> {
     pub scene: &'a Scene,
@@ -39,8 +34,7 @@ pub(super) struct CheckFrame<'a> {
     pub plan: PassPlan,
 }
 
-/// The `unsafe` calls keep the real ones' form, so a call site reads the same in both builds; none of
-/// them needs anything of its caller here.
+/// The calls stay `unsafe` where the real ones are, so that both builds share the call sites.
 impl VulkanBackend {
     /// # Safety
     /// None is needed.
@@ -75,7 +69,6 @@ impl VulkanBackend {
     ) {
     }
 
-    /// Glass is drawn as glass.
     pub(super) fn lab_holds_glass(&self) -> bool {
         false
     }
@@ -94,7 +87,6 @@ impl VulkanBackend {
         FrameKind
     }
 
-    /// The app's scene and colour are drawn.
     pub(super) fn retention_clear_for(&mut self, _kind: FrameKind, _app: Rgba) -> Option<Rgba> {
         None
     }
@@ -128,7 +120,6 @@ impl VulkanBackend {
     /// None is needed.
     pub(super) unsafe fn begin_check_frame(&mut self, _fi: usize, _image: u32) {}
 
-    /// The frame's own passes.
     pub(super) fn check_pass_handles(&self, _fi: usize, handles: PassHandles) -> PassHandles {
         handles
     }
@@ -154,8 +145,6 @@ impl VulkanBackend {
     /// None is needed.
     pub(super) unsafe fn wipe_stranded_tail(&mut self, _fi: usize) {}
 
-    /// No check image holds a frame.
-    ///
     /// # Safety
     /// None is needed.
     pub(super) unsafe fn clear_check_images_now(&mut self) -> Result<(), vk::Result> {

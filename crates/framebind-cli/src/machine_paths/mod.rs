@@ -1,20 +1,14 @@
-//! Whether a release holds a path of the machine that built it. Rust keeps the names of source
-//! files for its panic messages, `/home/<name>/.cargo/registry/...` among them, unless the release
-//! profile has `trim-paths`, and Swift does unless `swiftc` is told otherwise. The desktop builds look
-//! into the program, the Apple builds into every file of the bundle.
+//! Looks for paths of the building machine in a release.
 //!
-//! A file is read in pieces that overlap, so a path that lies across two is found. Neither the
-//! paths nor what is found is printed.
+//! Rust keeps source file names such as `/home/<name>/.cargo/registry/...` for its panic messages
+//! unless the profile sets `trim-paths`, and Swift does unless `swiftc` is told otherwise.
 //!
-//! A folder of one part, such as `/src` of a container, is also a part of other paths:
-//! `/rustc/<hash>/library/std/src/path.rs` is in every Rust program. So it counts only where a path
-//! can start: after a byte that no path holds, or after `.rs`, since the compiler writes one file's
-//! name straight behind another's. Where such a folder follows other text, it is missed. A folder of
-//! two parts or more counts wherever it is.
+//! A folder of one part, such as `/src` in a container, also occurs inside other paths: every Rust
+//! program holds `/rustc/<hash>/library/std/src/path.rs`. It counts only where a path can start, so
+//! one that follows other text is missed.
 //!
-//! On Windows a path starts with its drive, so none of this applies there. Rust writes such a path
-//! with either separator, and Windows takes a letter in either case, so both are compared as one. A
-//! path stored in two bytes a letter, or with its backslashes doubled, is not looked for.
+//! Windows paths are compared with either separator and in either case. One stored as UTF-16 or
+//! with doubled backslashes is not found.
 
 #[cfg(test)]
 mod tests;
@@ -25,20 +19,20 @@ use crate::binary::{BinaryError, ByteSource, any_piece};
 use crate::system::{Os, System};
 use crate::tools::{absolute_variable, home};
 
-/// How much before a text decides whether a path starts there: `.rs`.
+/// How many bytes before a match [`starts_path`] looks at: the length of `.rs`.
 const CONTEXT_BYTES: usize = 3;
 
-/// A folder that would name the builder.
+/// A folder whose path would name the builder.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Folder {
-    /// Its path with a separator behind it, never empty; a Windows path in the form of [`folded`].
+    /// Ends in a separator. A Windows path is [`folded`].
     text: Vec<u8>,
-    /// Whether the path has one part only, and could be a part of another one.
+    /// The path has one part, so it may occur inside another path.
     is_short: bool,
     is_windows: bool,
 }
 
-/// `byte` of a Windows path, with one separator and one case.
+/// Makes `/` and `\` equal, and both cases of a letter.
 fn folded(byte: u8) -> u8 {
     if byte == b'/' {
         b'\\'
@@ -48,8 +42,7 @@ fn folded(byte: u8) -> u8 {
 }
 
 impl Folder {
-    /// The folder at `path`; none for the root folder, which is in every path, and for a path that is
-    /// not UTF-8.
+    /// `None` for the root folder, which every path holds, and for a path that is not UTF-8.
     pub(crate) fn new(os: Os, path: &Path) -> Option<Self> {
         if os == Os::Windows {
             return Self::on_windows(path.to_str()?);
@@ -66,9 +59,7 @@ impl Folder {
         })
     }
 
-    /// The folder at `path`, whose first part is its drive or its server.
-    /// Without the start of the long form (`\\?\`), which is before the path only where a program
-    /// asked for it.
+    /// `\\?\` is dropped, since other programs write the path without it.
     fn on_windows(path: &str) -> Option<Self> {
         let mut text: Vec<u8> = path.bytes().map(folded).collect();
         if let Some(server) = text.strip_prefix(br"\\?\unc\") {
@@ -91,7 +82,7 @@ impl Folder {
         })
     }
 
-    /// Whether `bytes` hold the folder with an end past `seen`, the bytes that were searched before.
+    /// The first `seen` bytes were searched before. Only a match that ends behind them counts.
     fn is_in(&self, bytes: &[u8], seen: usize) -> bool {
         let length = self.text.len();
         let first = (seen + 1).saturating_sub(length);
@@ -101,9 +92,7 @@ impl Folder {
             .skip(first)
             .any(|(at, window)| self.is_text(window) && (!self.is_short || starts_path(bytes, at)))
     }
-}
 
-impl Folder {
     fn is_text(&self, window: &[u8]) -> bool {
         if self.is_windows {
             window
@@ -117,7 +106,7 @@ impl Folder {
     }
 }
 
-/// Whether a path can start at `at` of `bytes`.
+/// The compiler writes file names one behind the other, so a path can also follow `.rs`.
 fn starts_path(bytes: &[u8], at: usize) -> bool {
     let before = &bytes[..at];
     before.ends_with(b".rs")
@@ -126,11 +115,11 @@ fn starts_path(bytes: &[u8], at: usize) -> bool {
         })
 }
 
-/// The folders that would name the builder: the home folder, on Windows the user's profile too (where
-/// Cargo's folder is, also when a shell sets `HOME`), Cargo's own and rustup's when `CARGO_HOME` and
-/// `RUSTUP_HOME` move them, and the build's `own` (the app's, and cargo's target folder where it is
-/// known). A folder reached through a link counts in both forms, since some tools write its real path,
-/// and one with a space also as a file URL writes it.
+/// The folders that would name the builder: the home folder, those of Cargo and rustup when they
+/// were moved, and the build's `own`.
+///
+/// On Windows the user's profile counts beside `HOME`, which a shell may set to another folder.
+/// Each folder counts with its links followed too, and in the form of a file URL.
 pub(crate) fn folders(system: &dyn System, own: &[&Path]) -> Vec<Folder> {
     let os = system.os();
     let home = home(system);
@@ -156,7 +145,6 @@ pub(crate) fn folders(system: &dyn System, own: &[&Path]) -> Vec<Folder> {
     found
 }
 
-/// Whether `source` holds one of `folders`.
 pub(crate) fn holds_any<S: ByteSource + ?Sized>(
     source: &S,
     folders: &[Folder],

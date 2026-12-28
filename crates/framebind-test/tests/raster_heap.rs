@@ -1,10 +1,5 @@
-//! The heap operations of rasterising glyphs the atlas lacks: a text laid out while culled is
-//! shown, so the counted frame rasterises its glyphs and shapes nothing (each counted frame
-//! asserts that the paragraph cache did not grow). Showing a text whose glyphs the atlas holds
-//! is the base; one and eight new outline glyphs at 17 px, and a second frame with a miss in
-//! the same app, give the cost per glyph and per frame. The font-crate move re-records them, and a moved pin elsewhere is checked
-//! against them. The counting allocator is this binary's global allocator, so it is its own
-//! test binary.
+//! The heap operations of rasterising glyphs that the atlas lacks. The texts are laid out while
+//! culled, so the counted frames shape nothing.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,38 +15,26 @@ static HEAP: CountingAllocator = CountingAllocator;
 
 const INK: Rgba = Rgba(20, 30, 40, 255);
 
-/// The text drawn from the first frame: its glyphs are in the atlas before any count.
+/// Drawn from the first frame, so its glyphs are in the atlas before any count.
 const DRAWN: &str = "abcdefgh";
 
-/// The heap operations of the frame that shows a text of eight glyphs the atlas holds, at the
-/// same sub-pixel positions as `DRAWN`'s: the repaint and the eight quads, nothing rasterised.
-/// 17 before the runtime kept its lists' room (2026-12-17): the binding's rerun made 8, and
-/// every frame below is 8 lower for it. 2 lower again since the reveal's `set` reuses its box
-/// (2026-12-18).
+/// Shows eight glyphs from the atlas: the repaint and the eight quads.
 const KNOWN_GLYPHS_OPS: u64 = 7;
 
-/// The same frame when one of the eight glyphs is new: the base plus one outline glyph at
-/// 17 px rasterised and its atlas upload, 2 operations: recorded with swash 0.2.10, and the same
-/// with read-fonts' outline filled by `raster/fill`, whose lists and grid the painter keeps.
+/// As [`KNOWN_GLYPHS_OPS`], with one glyph to rasterise and upload.
 const ONE_NEW_GLYPH_OPS: u64 = 9;
 
-/// The same frame when all eight glyphs are new. The cost is not linear in the glyphs: 1, 2,
-/// 4, 5 and 8 new glyphs add 2, 3, 5, 7 and 12 over the base (measured with the texts
-/// `abcdefgQ`, `abcdefQR`, `abcdQRST`, `abcQRSTU`, `QRSTUVWX`), about one per glyph plus the
-/// steps where the frame's lists grow.
+/// As [`KNOWN_GLYPHS_OPS`], with all eight glyphs to rasterise. The cost is not linear, because the
+/// frame's lists grow in steps.
 const EIGHT_NEW_GLYPHS_OPS: u64 = 19;
 
-/// In the same app, after a frame that showed one new glyph: the frame that shows a second
-/// text with one new glyph. It is 2 over `LATER_KNOWN_FRAME_OPS`, as the first such frame is
-/// over its base: the cost comes with every frame that rasterises, not once per painter.
+/// A later frame in the same app that shows a text with one new glyph.
 const LATER_MISS_FRAME_OPS: u64 = 4;
 
-/// In the same app, after a frame that showed one new glyph: the frame that shows a second
-/// text whose glyphs the atlas holds (the base of `LATER_MISS_FRAME_OPS`).
+/// A later frame in the same app that shows a text whose glyphs are in the atlas.
 const LATER_KNOWN_FRAME_OPS: u64 = 2;
 
-/// Placed at `(x, y)` dp, `w` dp wide and `height` high. A text's height is `Auto`, so the
-/// layout pass measures it, culled or not.
+/// An `Auto` height makes the layout measure the text, culled or not.
 fn placed(x: f32, y: f32, w: f32, height: Dimension) -> LayoutStyle {
     LayoutStyle {
         position: Position::Absolute,
@@ -66,9 +49,8 @@ fn placed(x: f32, y: f32, w: f32, height: Dimension) -> LayoutStyle {
     }
 }
 
-/// `DRAWN` at the top, and below it one box per `hidden` text that clips while its `shown`
-/// is false, holding the text past its edge: laid out from the first frame, drawn once its
-/// `shown` is set. One px per dp, so every text starts on a whole pixel.
+/// An app that shows [`DRAWN`], and below it a box for each of `hidden` that clips its text away
+/// until its signal is set. At one px per dp every text starts on a whole pixel.
 fn app_with_hidden(hidden: &'static [&'static str]) -> (TestApp, Vec<Signal<bool>>) {
     let out: Rc<Cell<Option<Vec<Signal<bool>>>>> = Rc::default();
     let given = Rc::clone(&out);
@@ -105,10 +87,9 @@ fn app_with_hidden(hidden: &'static [&'static str]) -> (TestApp, Vec<Signal<bool
     (app, shown)
 }
 
-/// Sets `shown` and draws one frame: its heap operations and the glyph regions it uploaded.
-/// The frame shapes nothing: the text was laid out while culled.
+/// Sets `shown` and draws one frame. Returns its heap operations and the glyph regions it uploaded.
 fn reveal(app: &mut TestApp, shown: Signal<bool>) -> (u64, usize) {
-    // What earlier frames queued (the atlas's texture, glyphs drawn), as a host takes it.
+    // Takes what earlier frames queued, as a host does.
     drop(app.app_mut().text_painter_mut().take_uploads());
     let paragraphs = app.app_mut().text_painter_mut().cached_paragraphs();
     let now = app.now_ns() + FRAME_NS;
@@ -126,8 +107,7 @@ fn reveal(app: &mut TestApp, shown: Signal<bool>) -> (u64, usize) {
     (n, uploads)
 }
 
-/// Shows each of `hidden` in turn, one frame each, in one app: each frame's operations and
-/// uploads.
+/// Shows each of `hidden` in turn in one app, one frame each.
 fn reveal_in_turn(hidden: &'static [&'static str]) -> Vec<(u64, usize)> {
     let (mut app, shown) = app_with_hidden(hidden);
     let counts = shown.iter().map(|&on| reveal(&mut app, on)).collect();

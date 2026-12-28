@@ -1,5 +1,4 @@
-//! A real window, made, sized, shown and destroyed on the test's own thread. Every window goes
-//! with its [`Window`], also when a test fails.
+//! Real windows, on the test's own thread.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -23,26 +22,22 @@ use crate::event_loop::waits::Waits;
 use crate::messages::window::WM_DPICHANGED;
 use crate::wake::WakeLatch;
 
-/// What the client was told, and what it answers.
 #[derive(Default)]
 struct Seen {
     events: Vec<WindowEvent>,
-    /// Asked for at the first size.
+    /// The answer to the first size.
     first: Option<WindowAsk>,
     /// Closes the window after this many ticks.
     ticks_left: Option<u32>,
     panics: bool,
-    /// Whether the window was still there when the client closed.
+    /// Whether the window still existed when the client closed.
     window_at_close: Option<bool>,
-    /// How many times the client closed.
     closes: u32,
-    /// The input messages the client was told; it takes the wheel and Left, and nothing else.
+    /// The client takes the wheel and the Left key only.
     inputs: u32,
-    /// The wheel's turns it was told.
     wheels: u32,
-    /// The key messages it was told.
     keys: u32,
-    /// The virtual keys that went down, and the units of the character messages, in order.
+    /// The virtual keys that went down and the units of the character messages, in order.
     pressed: Vec<u16>,
     units: Vec<usize>,
 }
@@ -102,7 +97,7 @@ impl WindowClient for Client {
         }
     }
 
-    /// The beam, so the window's cursor is not the arrow any window shows.
+    /// Not the arrow, which any window shows.
     fn cursor(&self) -> framebind_core::Cursor {
         framebind_core::Cursor::Text
     }
@@ -120,18 +115,17 @@ struct Rig {
     waits: Rc<Waits>,
     seen: Rc<RefCell<Seen>>,
     lines: Arc<std::sync::Mutex<Vec<String>>>,
-    /// The thread's COM apartment, as the start enters it: ended after the window is gone.
+    /// Ended after the window is gone.
     _apartment: Option<crate::start::win32::Apartment>,
-    /// Held until the window above is gone: fields drop in their order.
+    /// Has to be the last field: another test may make a window once it drops.
     _alone: std::sync::MutexGuard<'static, ()>,
 }
 
 fn open(first: Option<WindowAsk>, ticks_left: Option<u32>) -> Rig {
-    // One real window at a time in the process; a test holds one rig at a time.
     let alone = crate::window::one_at_a_time::real_window();
-    // Before the process's first window, whichever test makes it.
+    // Before the first window of the process, whichever test makes it.
     assert!(declare_dpi_awareness(), "the process has another awareness");
-    // As the start does: the first test's call takes it for the process.
+    // The first test's call sets it for the process.
     let _ = crate::input::win32::take_mouse_as_pointer();
     let seen = Rc::new(RefCell::new(Seen {
         first,
@@ -165,7 +159,7 @@ impl Rig {
         std::mem::take(&mut self.seen.borrow_mut().events)
     }
 
-    /// The sizes told since the last look.
+    /// Takes the sizes the client was told.
     fn sizes(&self) -> Vec<Viewport> {
         let sized = |event: &WindowEvent| match event {
             WindowEvent::Sized(viewport) => Some(*viewport),
@@ -174,8 +168,8 @@ impl Rig {
         self.events().iter().filter_map(sized).collect()
     }
 
-    /// Runs the loop until the window closes. After [`WAIT`] another thread asks for the close,
-    /// so a window that never ends its loop fails its test and does not hang.
+    /// Another thread asks for the close after [`WAIT`], so a loop that does not end fails its
+    /// test.
     fn run(&self) -> i32 {
         let latch = WakeLatch::new(self.waits.wake_signal());
         let at = self.window.window_ref();
@@ -221,7 +215,7 @@ fn a_window_is_made_sized_and_destroyed() {
     assert_eq!(lines(&rig.lines).len(), usize::from(falls_back(&rig)));
 }
 
-/// Whether the machine has no compositor clock, which logs one line.
+/// Whether the machine has no compositor clock.
 fn falls_back(rig: &Rig) -> bool {
     lines(&rig.lines)
         .iter()
@@ -293,7 +287,7 @@ fn a_window_destroyed_from_outside_closes_once() {
 
 #[test]
 fn a_forged_user_data_is_never_followed() {
-    // Any process of the session can write the window's own number: nothing reads it.
+    // Any process of the session can write this number.
     let rig = open(None, None);
     let at = rig.window.window_ref();
     rig.window.start();
@@ -315,13 +309,12 @@ fn ticks_reach_the_window_until_it_closes() {
     assert_eq!(rig.run(), 0);
     let events = rig.events();
     let ticks = events.iter().filter(|e| **e == WindowEvent::Tick).count();
-    // The answer to the sixth tick, at none left, closes.
+    // The answer to the sixth tick closes the window.
     assert_eq!(ticks, 6, "{} events", events.len());
     assert!(!is_window(rig.window.window_ref()));
 }
 
-/// Prints `direct_manipulation=` and whether the viewport was made. GitHub's machine has no
-/// touchpad, so no contact comes: this proves the making, the release and the quiet pump only.
+/// The test machine has no touchpad, so no contact comes.
 #[test]
 fn the_manager_starts_and_ends_with_the_window() {
     use std::sync::atomic::Ordering;
@@ -373,7 +366,7 @@ fn a_forged_dpi_address_is_harmless() {
     let rig = open(None, None);
     rig.window.start();
     let before = rig.sizes();
-    // 192 dpi, with addresses nothing is at: null, the first page, the last bytes.
+    // 192 dpi, with addresses that cannot be read: null, the first page and the last bytes.
     for lparam in [0, 8, -8] {
         send(
             rig.window.window_ref(),
@@ -389,7 +382,7 @@ fn a_forged_dpi_address_is_harmless() {
 
 #[test]
 fn a_thread_of_the_process_sees_every_dpi() {
-    // The first call declares it; every later one, from another test too, finds it declared.
+    // Another test may have declared it already.
     assert!(declare_dpi_awareness());
     assert!(declare_dpi_awareness());
 }
@@ -401,7 +394,7 @@ fn the_deadline_reaches_the_window() {
     rig.events();
     assert!(rig.waits.set_timer(TimerSetting::Fire { due_100ns: -1 }));
     let latch = WakeLatch::new(|| {});
-    // A message of the window's can end a turn before the timer does.
+    // A message can end a turn before the timer does.
     for _ in 0..100 {
         assert!(run_turn(&rig.window, &rig.waits, &latch));
         let events = rig.events();
@@ -457,8 +450,7 @@ fn a_made_up_pointer_message_reaches_no_client() {
     const WM_POINTERDOWN: u32 = 0x0246;
     let rig = open(None, None);
     rig.window.start();
-    // A pointer id no device has, in range and in contact, with its first button: what any
-    // process of the session can send.
+    // An id no device has, in range and in contact with its first button.
     let made_up = 0x7777 | 0x0016 << 16;
     send(rig.window.window_ref(), WM_POINTERDOWN, made_up, 0);
     assert_eq!(
@@ -474,11 +466,11 @@ fn alt_f4_closes() {
     const WM_SYSKEYDOWN: u32 = 0x0104;
     const VK_F4: u16 = 0x73;
     const VK_MENU: u16 = 0x12;
-    /// One press, the scan code of F4, and Alt held (the context bit).
+    /// One press of F4, with the bit for Alt.
     const ALT_F4: isize = 1 | 0x3E << 16 | 1 << 29;
     let closed = |rig: &Rig| rig.window.exit_code().is_some();
-    // First what any process can send: whether Windows reads the message's Alt bit or the keys
-    // really held. Printed, not asserted: Microsoft does not say.
+    // Microsoft does not say whether Windows reads the message's Alt bit or the real keys, so this
+    // is printed and not asserted.
     let sent = open(Some(WindowAsk::Show(ShowAs::Shown)), None);
     sent.window.start();
     send(
@@ -491,9 +483,9 @@ fn alt_f4_closes() {
     pump_until(&sent, 10, closed);
     println!("sent_alt_f4_closes={}", closed(&sent));
     sent.window.close();
-    // Gone, and its lock with it, before the next window.
+    // The first window has to go before the next one is made.
     drop(sent);
-    // Then the user's keys, to the window in front.
+    // Real keys, to the window in front.
     let rig = open(Some(WindowAsk::Show(ShowAs::Shown)), None);
     rig.window.start();
     in_front_with_the_keys(&rig);
@@ -518,8 +510,8 @@ fn alt_f4_closes() {
     );
 }
 
-/// Runs `turns` turns of the loop at most, each ended by the deadline timer 10 ms on if nothing
-/// else comes first, until `done` holds: no turn waits for ever.
+/// Runs the loop until `done` is true, for at most `turns` turns. The deadline timer ends each one
+/// after 10 ms.
 fn pump_until(rig: &Rig, turns: u32, done: impl Fn(&Rig) -> bool) {
     let latch = WakeLatch::new(|| {});
     for _ in 0..turns {
@@ -535,8 +527,7 @@ fn pump_until(rig: &Rig, turns: u32, done: impl Fn(&Rig) -> bool) {
     }
 }
 
-/// The window brought to the front and the cursor put on the centre of its client area; prints
-/// the window, the one in front and the one with the keyboard's focus.
+/// Brings the window to the front and puts the cursor on the centre of its client area.
 fn in_front_with_the_cursor_inside(rig: &Rig) {
     use windows::Win32::Foundation::POINT;
 
@@ -556,8 +547,7 @@ fn in_front_with_the_cursor_inside(rig: &Rig) {
     );
 }
 
-/// As [`in_front_with_the_cursor_inside`], for keys: the test fails here unless the window is in
-/// front with the keyboard's focus, where the keys it sends go.
+/// Also fails the test if the window does not have the keyboard focus.
 fn in_front_with_the_keys(rig: &Rig) {
     in_front_with_the_cursor_inside(rig);
     let hwnd = rig.window.window_ref().hwnd();
@@ -606,7 +596,7 @@ fn alt_left_taken_starts_no_menu_loop() {
     rig.window.start();
     in_front_with_the_keys(&rig);
     let before = crate::window::seen::menu_loops();
-    // A menu loop is modal and would hold this thread: another thread ends one with Escape.
+    // A menu's modal loop would hold this thread, so another one ends it with Escape.
     let (finished, finish) = channel::<()>();
     let guard = std::thread::spawn(move || {
         if finish.recv_timeout(WAIT) == Err(RecvTimeoutError::Timeout) {
@@ -639,7 +629,7 @@ fn text_sent_as_unicode_reaches_the_client() {
     let rig = open(Some(WindowAsk::Show(ShowAs::Shown)), None);
     rig.window.start();
     in_front_with_the_keys(&rig);
-    // A letter, one past ASCII and one past U+FFFF: four units.
+    // A letter, one past ASCII, and one past U+FFFF: four units.
     let text = "a\u{e4}\u{1f600}";
     let units: Vec<usize> = text.encode_utf16().map(usize::from).collect();
     assert!(
@@ -656,8 +646,7 @@ fn text_sent_as_unicode_reaches_the_client() {
     rig.window.close();
 }
 
-/// On the PC: the window is kept out of captures before it is first shown, with the value its
-/// build takes. The Snipping Tool's own view is checked by eye.
+/// That captures really leave the window out was checked by eye.
 #[test]
 fn display_affinity_hides_the_window_from_capture() {
     use crate::security::win32::{display_affinity_of, os_build};
@@ -684,10 +673,8 @@ fn display_affinity_hides_the_window_from_capture() {
     );
 }
 
-/// On the PC: every setting is read, on a thread that is a single-threaded apartment as the
-/// window's is (`UISettings` is WinRT). Only whether each was read is printed, never its value.
-/// The theme's registry values exist only once a user chose a theme, so they are printed and not
-/// required.
+/// Prints only whether each value was read. The theme's registry values exist only once the user
+/// has chosen a theme, so they are not required.
 #[test]
 fn the_system_settings_are_read() {
     let (_, log) = recording_log();
@@ -710,9 +697,7 @@ fn the_system_settings_are_read() {
     assert!(readings.system_status_flag.is_some());
 }
 
-/// On the PC: the text size's event is registered for a real window, and the handler's post,
-/// made from another thread, reaches the window's client as a settings change on the window's
-/// thread.
+/// The message comes from another thread, as from WinRT's pool.
 #[test]
 fn the_text_scale_message_reads_the_settings_again() {
     let rig = open(None, None);
@@ -722,7 +707,6 @@ fn the_text_scale_message_reads_the_settings_again() {
     println!("text_scale_watch={}", watch.is_some());
     assert!(watch.is_some(), "UISettings' event refused");
     let _ = rig.events();
-    // The handler's post, from another thread as WinRT's pool calls it.
     std::thread::spawn(move || crate::settings::win32::post_text_scale(hwnd))
         .join()
         .unwrap_or_else(|_| panic!("the posting thread"));
@@ -730,7 +714,7 @@ fn the_text_scale_message_reads_the_settings_again() {
     assert_eq!(rig.events(), [WindowEvent::SettingsChanged]);
 }
 
-/// On the PC: the limit lines this machine's build writes at start, printed.
+/// Prints the lines.
 #[test]
 fn the_start_lines_of_this_build() {
     use crate::security::win32::os_build;
@@ -742,7 +726,6 @@ fn the_start_lines_of_this_build() {
     assert!(build >= 17763, "{build}");
 }
 
-/// On the PC: the energy saver's notification registers for a real window, on its thread.
 #[test]
 fn the_energy_saver_notification_registers() {
     let rig = open(None, None);

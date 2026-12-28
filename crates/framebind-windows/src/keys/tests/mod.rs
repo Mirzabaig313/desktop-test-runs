@@ -1,5 +1,3 @@
-//! The table from virtual keys to keys, and the modifiers.
-
 use framebind_core::{Key, Modifiers};
 
 use super::*;
@@ -63,7 +61,7 @@ fn function_keys_go_from_1_to_24() {
             assert_eq!(key_of(virtual_key, mods, None), Some(Key::F(number)));
         }
     }
-    // The keys beside them: the last numpad key, and one Windows reserves.
+    // The last key of the number pad, and one Windows reserves.
     for virtual_key in [0x6F, 0x88] {
         assert_eq!(key_of(virtual_key, NONE, None), None);
     }
@@ -84,11 +82,11 @@ fn control_resolves_letters_and_digits() {
     let letters = (0x41..=0x5A).zip('a'..='z');
     let digits = (0x30..=0x39).zip('0'..='9');
     for (virtual_key, character) in letters.chain(digits) {
-        // The virtual key names it, whatever the layout types: a Greek key is a Latin letter.
+        // A Greek key is a Latin letter here.
         for base in [None, Some('\u{3b1}')] {
             assert_eq!(key_of(virtual_key, CTRL, base), Some(Key::Char(character)));
         }
-        // Without Ctrl the character comes as WM_CHAR, and so does AltGr's.
+        // The character comes in a `WM_CHAR`.
         for mods in [NONE, SHIFT, ALT, ALT_GR] {
             assert_eq!(key_of(virtual_key, mods, None), None);
         }
@@ -97,7 +95,8 @@ fn control_resolves_letters_and_digits() {
 
 #[test]
 fn control_takes_a_keys_base_character() {
-    // VK_OEM_COMMA, VK_OEM_PLUS, VK_OEM_MINUS, VK_OEM_2, VK_SPACE and VK_NUMPAD0 on a US layout.
+    // `VK_OEM_COMMA`, `VK_OEM_PLUS`, `VK_OEM_MINUS`, `VK_OEM_2`, `VK_SPACE` and `VK_NUMPAD0` on a
+    // US layout.
     let keys = [
         (0xBC, ','),
         (0xBB, '='),
@@ -114,7 +113,7 @@ fn control_takes_a_keys_base_character() {
             ..CTRL
         };
         assert_eq!(key(with_shift), Some(Key::Char(character)));
-        // Without Ctrl the character comes in a message of its own, and AltGr types text.
+        // The character comes in a message of its own.
         for mods in [NONE, SHIFT, ALT, ALT_GR] {
             assert_eq!(key(mods), None);
         }
@@ -128,14 +127,14 @@ fn a_base_character_comes_from_the_layout() {
         (0x2C, ','),
         (0x41, 'a'),
         (0xD6, '\u{f6}'),
-        // Two characters in lower case, so it stays.
+        // Its lower case is two characters.
         (0x130, '\u{130}'),
         // A dead apostrophe.
         (0x8000_0027, '\''),
     ] {
         assert_eq!(base_character(mapped), Some(character));
     }
-    // No character, a control character, half a pair, and numbers no layout gives.
+    // No character, control characters, half a pair, and numbers no layout gives.
     for mapped in [0, 0x08, 0x7F, 0xD800, 0x1_0041, 0x8000_0000, u32::MAX] {
         assert_eq!(base_character(mapped), None);
     }
@@ -152,7 +151,7 @@ fn a_system_character_is_a_shortcut() {
 
 #[test]
 fn the_high_bit_of_a_state_is_held() {
-    // Bit 15 is down; bit 0 is toggled (Caps Lock on).
+    // Bit 15 is down, bit 0 is toggled.
     let (down, up, toggled) = (i16::MIN, 0, 1);
     assert_eq!(modifiers([down, up, toggled, up, up]), SHIFT);
     assert_eq!(modifiers([up, down, up, up, up]), CTRL);

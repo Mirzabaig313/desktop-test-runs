@@ -1,5 +1,4 @@
-//! The navigator driven through an `App`: pushes, pops, predictive back in any order, and
-//! input while screens move. Positions are read from the painted quads (1 px per dp).
+//! Positions come from the painted quads, at 1 px per dp.
 
 use framebind_core::testing;
 use std::cell::{Cell, RefCell};
@@ -33,8 +32,7 @@ fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// A screen that fills the navigator with `color` and logs its taps. Sets `dropped` when its
-/// scope is disposed.
+/// Fills the navigator with `color`, logs its taps, and sets `dropped` when its scope goes.
 fn screen(
     name: &'static str,
     color: Rgba,
@@ -57,23 +55,20 @@ fn screen(
     })
 }
 
-/// One painted quad.
 struct Quad {
     /// x, y, w, h.
     bounds: [f32; 4],
     radii: [f32; 4],
-    /// Linear premultiplied, as the scene darkened it.
+    /// Linear and premultiplied, after the scene darkened it.
     fill: [f32; 4],
 }
 
-/// What a frame painted.
 struct Drawn {
     quads: Vec<Quad>,
     wants_next: bool,
 }
 
-/// The factor `k` in (0, 1] when `fill` is `c`'s linear premultiplied colour with its red,
-/// green and blue times `k` and its alpha as it is: how the scene draws `c` under a darken.
+/// The factor by which the scene darkened `c` to `fill`, if it did.
 fn dark_factor(fill: [f32; 4], c: Rgba) -> Option<f32> {
     let plain = to_linear_premul(c);
     if fill[3] != plain[3] {
@@ -97,7 +92,7 @@ fn dark_factor(fill: [f32; 4], c: Rgba) -> Option<f32> {
 }
 
 impl Drawn {
-    /// The x of the quad filled with `c` (darkened or not), or None when it is not painted.
+    /// The x of the quad filled with `c`, darkened or not.
     fn x(&self, c: Rgba) -> Option<f32> {
         let found: Vec<f32> = self
             .quads
@@ -109,8 +104,7 @@ impl Drawn {
         found.first().copied()
     }
 
-    /// The dims drawn: the x and the amount `1 − k` of each screen colour painted darkened.
-    /// The dim is in the colour of the page below, not in a black quad over it.
+    /// The x and the dim (`1 - k`) of each darkened screen.
     fn dims(&self) -> Vec<(f32, f32)> {
         let screens = [RED, GREEN, BLUE];
         self.quads
@@ -131,15 +125,15 @@ struct Fixture {
     nav: Navigator,
     log: Log,
     now: i64,
-    /// How many times the root screen was built.
+    /// How often the root screen was built.
     root_builds: Rc<Cell<u32>>,
-    /// Set when the root screen's scope is disposed.
+    /// Set when the root screen's scope goes.
     root_dropped: Rc<Cell<bool>>,
-    /// A signal made inside the root screen, holding 7.
+    /// A signal made in the root screen, holding 7.
     root_state: Rc<Cell<Option<Signal<u32>>>>,
 }
 
-/// A 400 × 800 dp navigator whose root screen is red, settled.
+/// 400 x 800 dp with a red root screen.
 fn fixture() -> Fixture {
     let log: Log = Rc::default();
     let slot: Rc<Cell<Option<Navigator>>> = Rc::default();
@@ -180,7 +174,7 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    /// The next frame, painted whether or not anything changed.
+    /// The next frame, painted even if nothing changed.
     fn draw(&mut self) -> Drawn {
         self.now += FRAME_NS;
         self.app.repaint_all();
@@ -199,7 +193,7 @@ impl Fixture {
         }
     }
 
-    /// Frames until none is wanted; returns every one drawn.
+    /// Draws frames until none is wanted, and returns them.
     fn settle(&mut self) -> Vec<Drawn> {
         let mut frames = Vec::new();
         for _ in 0..600 {
@@ -250,7 +244,7 @@ fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-3
 }
 
-/// The resting state: only `top` is painted, at 0, with no dim.
+/// Only `top` is painted, at 0 and with no dim.
 fn assert_rest(d: &Drawn, top: Rgba, hidden: &[Rgba]) {
     assert_eq!(d.x(top), Some(0.0), "the top screen is in place");
     for &c in hidden {
@@ -280,7 +274,6 @@ fn push_then_pop_disposes_screen_after_animation() {
         "from the end edge: {xs:?}"
     );
     assert!(xs[0] > W / 2.0, "starts near the end edge: {xs:?}");
-    // Mid-way, the screen below shows dimmed and shifted towards the start.
     let mid = frames
         .iter()
         .find(|d| d.x(GREEN).is_some_and(|x| x > 100.0 && x < 300.0))
@@ -319,7 +312,6 @@ fn push_then_pop_disposes_screen_after_animation() {
         "its scope is gone"
     );
     assert!(!f.pop(), "the root screen stays");
-    // The root screen lived through it all: built once, its scope and state kept.
     assert_eq!(f.root_builds.get(), 1);
     assert!(!f.root_dropped.get());
     let state = f.root_state.get().expect("root built");
@@ -390,7 +382,7 @@ fn predictive_back_progress_then_cancel_restores() {
     assert_eq!(d.x(RED), Some(-100.0), "the screen below shows, shifted");
     assert!(f.app.back(BackEvent::Progress { fraction: 0.5 }));
     let d = f.draw();
-    // 8% of the width at full progress, towards the end edge for a swipe from the left.
+    // 8 % of the width.
     assert!(close(d.x(GREEN).expect("top"), 16.0), "{:?}", d.x(GREEN));
     assert!(close(d.x(RED).expect("below"), -96.0), "{:?}", d.x(RED));
     assert!(f.app.back(BackEvent::Progress { fraction: 1.0 }));
@@ -414,7 +406,6 @@ fn predictive_back_progress_then_cancel_restores() {
     f.tap(200.0, 400.0);
     assert_eq!(f.taps(), ["tap B"], "the screen works again");
 
-    // From the right edge it moves towards the start.
     assert!(f.app.back(BackEvent::Started {
         edge: BackEdge::Right
     }));
@@ -445,7 +436,7 @@ fn predictive_back_invoked_pops() {
     assert_eq!(f.depth(), 1);
     assert!(!f.can_pop());
     let frames = f.settle();
-    // From where the gesture left it: no jump back to 0, and the one below never jumps.
+    // No jump back to 0 first.
     let xs: Vec<f32> = frames.iter().filter_map(|d| d.x(GREEN)).collect();
     assert!(xs[0] >= start - 1e-3, "{start} then {xs:?}");
     assert!(xs.windows(2).all(|w| w[1] >= w[0]), "{xs:?}");
@@ -455,13 +446,13 @@ fn predictive_back_invoked_pops() {
     assert!(dropped.get());
     assert_rest(frames.last().expect("frames"), RED, &[GREEN]);
 
-    // Invoked without Started is a plain pop.
+    // `Invoked` without `Started`.
     f.push("C", BLUE, None);
     f.settle();
     assert!(f.app.back(BackEvent::Invoked));
     assert_rest(f.settle().last().expect("frames"), RED, &[BLUE]);
 
-    // Progress without Started counts as a start from the left edge.
+    // `Progress` without `Started`.
     f.push("C", BLUE, None);
     f.settle();
     assert!(f.app.back(BackEvent::Progress { fraction: 0.5 }));
@@ -474,8 +465,7 @@ fn predictive_back_invoked_pops() {
 #[test]
 fn back_during_push_animation_is_sane() {
     let mut f = fixture();
-    // A gesture during a push: the push carries on, and the back pops from where it is
-    // (`back_during_push_reverses_from_where_it_is` checks the motion).
+    // The push goes on, and the back pops from where it is.
     f.push("B", GREEN, None);
     for _ in 0..3 {
         f.draw();
@@ -493,7 +483,6 @@ fn back_during_push_animation_is_sane() {
     assert_rest(f.settle().last().expect("frames"), RED, &[GREEN]);
     assert_eq!(f.depth(), 1);
 
-    // A plain back during a push: in, then out, never stuck half-way.
     f.push("B", GREEN, None);
     f.draw();
     f.draw();
@@ -502,7 +491,6 @@ fn back_during_push_animation_is_sane() {
     let frames = f.settle();
     assert_rest(frames.last().expect("frames"), RED, &[GREEN]);
 
-    // Two backs in a row: the second pops the next screen while the first still slides out.
     f.push("B", GREEN, None);
     f.push("C", BLUE, None);
     f.settle();
@@ -515,7 +503,6 @@ fn back_during_push_animation_is_sane() {
     assert!(!f.app.back(BackEvent::Invoked), "nothing more to pop");
     assert_rest(f.settle().last().expect("frames"), RED, &[GREEN, BLUE]);
 
-    // A push during a pop drops the screen sliding out at once.
     f.push("B", GREEN, None);
     f.settle();
     assert!(f.pop());
@@ -526,7 +513,6 @@ fn back_during_push_animation_is_sane() {
     assert_eq!(f.depth(), 2);
     assert_rest(f.settle().last().expect("frames"), BLUE, &[RED, GREEN]);
 
-    // A cancel with no gesture, and a progress after the pop, change nothing.
     assert!(!f.app.back(BackEvent::Cancelled));
     assert!(f.app.back(BackEvent::Invoked));
     assert!(!f.app.back(BackEvent::Progress { fraction: 0.5 }));
@@ -536,9 +522,7 @@ fn back_during_push_animation_is_sane() {
 #[test]
 fn input_ignored_on_exiting_screen() {
     let mut f = fixture();
-    // While B slides in, it takes input once it has been on the stack for 150 ms (not at
-    // once: `double_tap_during_push_slide_misses_the_new_screen`); the screen below does
-    // not.
+    // B takes input after 150 ms on the stack.
     f.push("B", GREEN, None);
     for _ in 0..10 {
         f.draw();
@@ -551,7 +535,7 @@ fn input_ignored_on_exiting_screen() {
     assert!(f.taps().is_empty(), "the covered screen ignores it");
     f.settle();
 
-    // While B slides out, it ignores input; the screen it uncovers takes it.
+    // The screen that B uncovers takes the input.
     assert!(f.pop());
     for _ in 0..4 {
         f.draw();
@@ -581,7 +565,7 @@ fn width_changes_keep_screens_in_place() {
 #[test]
 fn stack_survives_garbage_and_zero_width() {
     let mut s = Stack::new(0);
-    // Not laid out yet: no width.
+    // Not laid out yet.
     s.push(1);
     assert!(s.back(BackEvent::Progress { fraction: f32::NAN }));
     assert!(s.back(BackEvent::Progress {
@@ -661,7 +645,7 @@ fn dead_handle_is_harmless() {
     }
 }
 
-/// Pushes B and draws frames until it is about half-way in; returns its x.
+/// Pushes B, stops about half-way and returns its x.
 fn half_pushed(f: &mut Fixture) -> f32 {
     f.push("B", GREEN, None);
     for _ in 0..60 {
@@ -684,7 +668,7 @@ fn back_during_push_reverses_from_where_it_is() {
     assert!(f.app.back(BackEvent::Invoked));
     let frames = f.settle();
     let xs: Vec<f32> = frames.iter().filter_map(|d| d.x(GREEN)).collect();
-    // It only ever moves out: no snap in first, no momentum carrying it further in.
+    // Neither a snap in nor momentum that carries it further in.
     assert!(xs[0] >= x0 - W * 0.1, "no jump: {x0} then {xs:?}");
     assert!(xs.windows(2).all(|w| w[1] >= w[0]), "{xs:?}");
     let below: Vec<f32> = frames.iter().filter_map(|d| d.x(RED)).collect();
@@ -705,7 +689,6 @@ fn predictive_back_during_push_keeps_moving_and_cancels_in() {
     let x1 = d.x(GREEN).expect("top");
     assert!(x1 > 0.0 && x1 <= x0, "no snap in: {x0} then {x1}");
     assert!(d.x(RED).is_some(), "the screen below shows");
-    // The push carries on under the finger.
     assert!(f.app.back(BackEvent::Progress { fraction: 0.5 }));
     let mut last = f.draw().x(GREEN).expect("top");
     for _ in 0..40 {
@@ -724,7 +707,7 @@ fn predictive_back_during_push_keeps_moving_and_cancels_in() {
 
 #[test]
 fn predictive_back_without_an_edge_only_dims() {
-    // A back gesture with no edge (3-button navigation, Android 16): nothing shifts.
+    // A back gesture without an edge, as from 3-button navigation.
     let mut f = fixture();
     f.push("B", GREEN, None);
     f.settle();
@@ -756,7 +739,6 @@ fn push_takes_the_focus_from_the_covered_screen() {
     app.set_viewport(W as u32, H as u32, 1.0);
     app.frame(0).expect("first frame");
     let (nav, focus, buffer) = made.get().expect("built");
-    // Focus the field at the top of the root screen and type.
     for phase in [PointerPhase::Down, PointerPhase::Up] {
         app.pointer(PointerEvent::touch(phase, 0, 100.0, 24.0, FRAME_NS));
     }
@@ -768,8 +750,7 @@ fn push_takes_the_focus_from_the_covered_screen() {
         cursor: 1,
     }));
 
-    // A screen pushed over it takes the focus away, and the keyboard hides: typing can no
-    // longer reach the covered field.
+    // The focus goes, so typing cannot reach the covered field.
     app.update(move || nav.push(|| |cx: &mut BuildCx| cx.element()));
     assert_eq!(app.update(move || focus.get_untracked()), None);
     assert!(
@@ -797,8 +778,7 @@ fn push_mid_gesture_ignores_the_rest_of_it() {
     assert!(f.app.back(BackEvent::Progress { fraction: 0.5 }));
     assert!(close(f.draw().x(GREEN).expect("top"), 16.0));
 
-    // A push lands while the finger is still on the back gesture: the rest of that gesture
-    // belongs to B, not to C, and is swallowed (not left to the platform).
+    // A push during the back gesture. The rest of the gesture belongs to B and is swallowed.
     f.push("C", BLUE, None);
     assert!(f.app.back(BackEvent::Progress { fraction: 0.9 }));
     assert!(f.app.back(BackEvent::Invoked));
@@ -811,7 +791,6 @@ fn push_mid_gesture_ignores_the_rest_of_it() {
     );
     assert_rest(frames.last().expect("frames"), BLUE, &[RED, GREEN]);
 
-    // The next gesture is a new one, and works.
     assert!(f.app.back(BackEvent::Started {
         edge: BackEdge::Left
     }));
@@ -834,8 +813,7 @@ fn pop_mid_gesture_ignores_the_rest_of_it() {
     assert!(f.app.back(BackEvent::Progress { fraction: 0.5 }));
     f.draw();
 
-    // The app pops C itself while the finger is on the gesture: the gesture was for C, so
-    // it must not shift or pop B.
+    // The app pops C during the gesture, which was meant for C and must not move B.
     assert!(f.pop());
     assert!(f.app.back(BackEvent::Progress { fraction: 0.8 }));
     f.draw();
@@ -843,13 +821,12 @@ fn pop_mid_gesture_ignores_the_rest_of_it() {
     assert_eq!(f.depth(), 2, "B stays");
     assert_rest(f.settle().last().expect("frames"), GREEN, &[RED, BLUE]);
 
-    // A plain back afterwards is a new one, and pops B.
     assert!(f.app.back(BackEvent::Invoked));
     assert_eq!(f.depth(), 1);
     assert_rest(f.settle().last().expect("frames"), RED, &[GREEN]);
 
-    // Popped down to the root mid-gesture: the end of the gesture is swallowed, not handed
-    // to the platform (which would leave the app), and nothing moves.
+    // Popped to the root during the gesture. Its end must not reach the platform, which would leave
+    // the app.
     f.push("B", GREEN, None);
     f.settle();
     assert!(f.app.back(BackEvent::Started {
@@ -861,11 +838,10 @@ fn pop_mid_gesture_ignores_the_rest_of_it() {
     assert!(f.app.back(BackEvent::Cancelled));
     assert_eq!(f.depth(), 1);
     assert_rest(f.settle().last().expect("frames"), RED, &[GREEN]);
-    // The gesture is over: the root's back is the platform's again.
     assert!(!f.app.back(BackEvent::Invoked));
 }
 
-/// Pushes B, settles, and holds a predictive back from the left at half progress.
+/// Pushes B and holds a predictive back from the left at half progress.
 fn held_back(f: &mut Fixture) {
     f.push("B", GREEN, None);
     f.settle();
@@ -882,12 +858,11 @@ fn held_back(f: &mut Fixture) {
 fn unended_gesture_is_cleared_by_the_next_touch() {
     let mut f = fixture();
     held_back(&mut f);
-    // The host never sent Cancelled or Invoked; a touch on the app means the gesture is over.
+    // The platform never ended the gesture.
     f.tap(200.0, 400.0);
     assert_eq!(f.taps(), ["tap B"]);
     assert_rest(f.settle().last().expect("frames"), GREEN, &[RED]);
     assert_eq!(f.depth(), 2);
-    // A later back is an ordinary one.
     assert!(f.app.back(BackEvent::Invoked));
     assert_rest(f.settle().last().expect("frames"), RED, &[GREEN]);
 }
@@ -906,15 +881,14 @@ fn unended_gesture_is_cleared_in_the_background() {
 fn unended_gesture_is_cleared_after_a_timeout() {
     let mut f = fixture();
     held_back(&mut f);
-    // Four seconds of silence: still held (a finger may rest).
+    // Held for four seconds.
     f.now += 4_000 * 1_000_000;
     assert!(close(f.draw().x(GREEN).expect("top"), 16.0));
-    // Each back event restarts the wait.
+    // Each event restarts the wait.
     assert!(f.app.back(BackEvent::Progress { fraction: 0.5 }));
     f.draw();
     f.now += 4_000 * 1_000_000;
     assert!(close(f.draw().x(GREEN).expect("top"), 16.0));
-    // Five seconds after the last event, it is dropped.
     f.now += 1_100 * 1_000_000;
     f.draw();
     assert_rest(f.settle().last().expect("frames"), GREEN, &[RED]);
@@ -924,7 +898,7 @@ fn unended_gesture_is_cleared_after_a_timeout() {
 #[test]
 fn double_tap_during_push_slide_misses_the_new_screen() {
     let mut f = fixture();
-    // The first tap of a double tap pushes B; the second lands where B is sliding in.
+    // The first tap pushes B, and the second lands where B slides in.
     f.tap(390.0, 400.0);
     assert_eq!(f.taps(), ["tap A"]);
     f.push("B", GREEN, None);
@@ -935,9 +909,7 @@ fn double_tap_during_push_slide_misses_the_new_screen() {
     assert!(x < 380.0, "B is under the second tap: {x}");
     f.tap(390.0, 400.0);
     assert!(f.taps().is_empty(), "B ignores input for its first 150 ms");
-    // Its shield does not show: B is not dimmed.
     assert!(f.draw().dims().iter().all(|&(dx, _)| dx < 0.0));
-    // Past 150 ms it takes input, still sliding in.
     for _ in 0..7 {
         x = f.draw().x(GREEN).expect("sliding in");
     }
@@ -950,17 +922,16 @@ fn double_tap_during_push_slide_misses_the_new_screen() {
 fn interrupted_gesture_outlives_the_timeout() {
     let mut f = fixture();
     held_back(&mut f);
-    // A push mid-gesture, then the finger holds still for over 5 s.
+    // A push during the gesture, then no event for over 5 s.
     f.push("C", BLUE, None);
     f.settle();
     f.now += 5_100 * 1_000_000;
     f.draw();
     f.settle();
-    // The late end is still the old gesture's: swallowed, C stays.
+    // The late end still belongs to the old gesture.
     assert!(f.app.back(BackEvent::Invoked));
     assert_eq!(f.depth(), 3);
     assert_rest(f.settle().last().expect("frames"), BLUE, &[RED, GREEN]);
-    // That end closed it: the next back is an ordinary one.
     assert!(f.app.back(BackEvent::Invoked));
     assert_eq!(f.depth(), 2);
 }
@@ -978,13 +949,12 @@ fn timed_out_gesture_resumes_from_its_edge() {
     f.now += 5_100 * 1_000_000;
     f.draw();
     assert_rest(f.settle().last().expect("frames"), GREEN, &[RED]);
-    // The host resumes the same gesture: it still comes from the right edge.
+    // The same gesture goes on, still from the right edge.
     assert!(f.app.back(BackEvent::Progress { fraction: 0.5 }));
     let x = f.draw().x(GREEN).expect("top");
     assert!(close(x, -16.0), "towards the start: {x}");
     assert!(f.app.back(BackEvent::Cancelled));
     assert_rest(f.settle().last().expect("frames"), GREEN, &[RED]);
-    // After an end, a Progress with no Started is from the left again.
     assert!(f.app.back(BackEvent::Progress { fraction: 0.5 }));
     assert!(close(f.draw().x(GREEN).expect("top"), 16.0));
 }
@@ -1022,7 +992,6 @@ fn push_or_pop_mid_gesture_frees_its_timer() {
     f.settle();
     assert_eq!(AppCounts::of(&f.app).live_reactive_nodes, with_b);
 
-    // A push mid-gesture: the gesture's timeout goes with it.
     assert!(f.app.back(BackEvent::Started {
         edge: BackEdge::Left
     }));
@@ -1036,7 +1005,6 @@ fn push_or_pop_mid_gesture_frees_its_timer() {
         "the interrupted end is swallowed"
     );
 
-    // A pop mid-gesture too.
     assert!(f.app.back(BackEvent::Started {
         edge: BackEdge::Left
     }));
@@ -1047,8 +1015,8 @@ fn push_or_pop_mid_gesture_frees_its_timer() {
     assert_eq!(AppCounts::of(&f.app).live_reactive_nodes, with_b, "pop");
 }
 
-/// A navigator whose red root screen pushes a blue screen `B` with the handle
-/// the navigator hands it, on a tap. Also the handle the root received, kept by the test.
+/// The root pushes a blue screen on a tap, with the handle that the navigator gave it. Also returns
+/// that handle.
 fn handle_fixture() -> (Fixture, Rc<Cell<Option<Navigator>>>) {
     let log: Log = Rc::default();
     let slot: Rc<Cell<Option<Navigator>>> = Rc::default();
@@ -1127,8 +1095,7 @@ fn the_root_is_built_once() {
     );
 }
 
-/// A settled navigator whose root screen is what `root` builds; the fixture counts the root's
-/// builds.
+/// A navigator with the root screen that `root` builds. Counts the builds.
 fn fixture_with<V: View + 'static>(root: impl FnOnce(Navigator) -> V + 'static) -> Fixture {
     let slot: Rc<Cell<Option<Navigator>>> = Rc::default();
     let root_builds: Rc<Cell<u32>> = Rc::default();
@@ -1188,8 +1155,7 @@ fn the_navigator_is_freed_with_its_app() {
     let sentinel = Rc::new(());
     let kept = Rc::clone(&sentinel);
     let log: Log = Rc::default();
-    // The root runs once and is then dropped, so the sentinel lives in the root screen's
-    // scope, which the navigator owns.
+    // The root closure is dropped after it ran, so the sentinel lives in the root screen's scope.
     let f = fixture_with(move |_| {
         let inner = screen("A", RED, &log, None);
         move |cx: &mut BuildCx| {
@@ -1205,15 +1171,13 @@ fn the_navigator_is_freed_with_its_app() {
     let nav = f.nav;
     drop(f);
     assert_eq!(Rc::strong_count(&sentinel), 1, "the navigator is freed");
-    // Past its app a handle is dead, and a call on it panics outside any runtime, as a call
-    // on every reactive handle does.
+    // A handle that outlives its app is dead, and a call on it panics outside any runtime.
     let used = std::panic::catch_unwind(move || nav.depth());
     assert!(used.is_err(), "a call past the app panics");
 }
 
-/// An app whose navigator is made only once `on` is set, so a panic in its root's build
-/// comes from a flush the app lives through. Also the switch, the navigator once made, and
-/// how many times the root was called; the root panics on its first call.
+/// The navigator is made once `on` is set, so the app survives a panic in its root's build. The
+/// root panics on its first call.
 type Switched = (
     App,
     Signal<bool>,
@@ -1271,7 +1235,7 @@ fn a_panicking_root_is_not_called_again() {
     assert_eq!(app.update(move || nav.depth()), 1, "the navigator lives on");
     app.update(move || nav.push(crate::spacer));
     assert_eq!(app.update(move || nav.depth()), 2, "and pushes");
-    // The push is a stack change, where a root that ran again would have built its screen.
+    // A root that ran again would have built its screen here.
     let mut now = 4 * FRAME_NS;
     let mut settle = |app: &mut App| -> bool {
         let mut red = false;
@@ -1297,7 +1261,7 @@ fn a_panicking_root_is_not_called_again() {
     assert_eq!(calls.get(), 1, "nor after the pop");
 }
 
-/// The words an app over `navigator(root)` gives accessibility services, after `push`.
+/// What screen readers get from the app after `push`.
 fn words_after_push<V: View + 'static, P: View + 'static>(
     root: impl FnOnce(Navigator) -> V + 'static,
     pushed: impl FnOnce() -> P + 'static,
@@ -1350,7 +1314,7 @@ fn a_boxed_pushed_screen_still_works() {
 
 #[test]
 fn a_root_may_move_what_it_captured() {
-    // Not `Clone` and moved into the view: an `Fn` root cannot do this, an `FnOnce` can.
+    // Not `Clone`, so the root must be `FnOnce`.
     struct Greeting(String);
     let greeting = Greeting(String::from("Moved word"));
     let mut app = App::new(painter(), move || {
@@ -1367,10 +1331,10 @@ fn a_root_may_move_what_it_captured() {
     assert!(words.contains(&"Moved word"), "{words:?}");
 }
 
-/// A 120 Hz phone screen: 1080 × 2200 px at 2.75 px per dp, a navigator 392.7 dp wide.
+/// 120 Hz.
 const PHONE_FRAME_NS: i64 = 8_333_333;
 
-/// A navigator on the phone screen with a red root, settled, and a clock at its last frame.
+/// 1080 x 2200 px at 2.75 px per dp.
 fn phone_navigator() -> (App, Navigator, i64) {
     let slot: Rc<Cell<Option<Navigator>>> = Rc::default();
     let s = slot.clone();
@@ -1384,7 +1348,6 @@ fn phone_navigator() -> (App, Navigator, i64) {
     let mut now = 0;
     app.frame(now);
     let nav = slot.get().expect("built");
-    // Past the first frames' layout, until nothing is wanted.
     for _ in 0..600 {
         now += PHONE_FRAME_NS;
         if !app.frame(now).is_some_and(|f| f.wants_next) {
@@ -1394,8 +1357,7 @@ fn phone_navigator() -> (App, Navigator, i64) {
     (app, nav, now)
 }
 
-/// Draws frames at 120 Hz from `now` until the app stops asking for the next one; returns the
-/// green screen's x (px) in each frame drawn, and moves `now` on.
+/// Draws frames at 120 Hz until none is wanted. Returns the green screen's x in each, in px.
 fn frames_until_still(app: &mut App, now: &mut i64) -> Vec<Option<f32>> {
     let mut xs = Vec::new();
     for _ in 0..600 {
@@ -1417,7 +1379,6 @@ fn frames_until_still(app: &mut App, now: &mut i64) -> Vec<Option<f32>> {
     panic!("never stopped asking for frames");
 }
 
-/// One push of a green screen and the pop after it, on the phone screen.
 fn phone_push_and_pop() -> (Vec<Option<f32>>, Vec<Option<f32>>) {
     let (mut app, nav, mut now) = phone_navigator();
     let log: Log = Rc::default();
@@ -1430,9 +1391,8 @@ fn phone_push_and_pop() -> (Vec<Option<f32>>, Vec<Option<f32>>) {
 
 #[test]
 fn a_push_stops_asking_for_frames_within_half_a_pixel() {
-    // A critically damped spring of stiffness 700 is half a pixel (0.5 / 1080.75 of the width)
-    // from its end at (1 + u) * exp(-u) = 4.6e-4, u = 10.09, so after 0.38 s: about 46 frames
-    // at 120 Hz, 47 drawn here. The old rule (0.01 dp) drew 77.
+    // A critically damped spring of stiffness 700 is half a pixel (0.5 / 1080.75 of the width) from
+    // its end after 0.38 s, or 46 frames.
     let (push, _) = phone_push_and_pop();
     assert!(push.len() <= 48, "{} frames", push.len());
 }
@@ -1450,8 +1410,7 @@ fn a_push_ends_exactly_in_place() {
 
 #[test]
 fn a_pop_takes_no_more_frames_than_before() {
-    // 42 frames at 120 Hz with the old rule: a pop ends when the screen is 0.5 dp from the
-    // end edge, which comes before the half-pixel rule (0.18 dp here) would settle it.
+    // The pop ends 0.5 dp before the end edge, before the half-pixel rule would settle it.
     let (_, pop) = phone_push_and_pop();
     assert!(pop.len() <= 42, "{} frames", pop.len());
 }
@@ -1506,7 +1465,7 @@ fn the_page_below_is_darkened_by_whole_bytes() {
     let mut seen = 0;
     for d in &frames {
         let Some(x) = d.x(RED) else { continue };
-        // The screen below sits at `−25% × cover` of the width, so its x gives the cover.
+        // The screen below is at -25 % × cover of the width.
         let cover = -x / (UNDER_SHIFT * W);
         let expected = (DIM * cover * 255.0).round() / 255.0;
         let dimmed = d.dims();
@@ -1539,8 +1498,8 @@ fn the_darkened_page_is_opaque_with_square_corners() {
             if k > 0.999 {
                 continue;
             }
-            // `dark_factor` matches only a quad with the background's alpha, which is 1: the page
-            // is opaque by the match itself.
+            // `dark_factor` matches only a quad with the background's alpha of 1, so the page is
+            // opaque.
             assert_eq!(q.radii, [0.0; 4], "the page has square corners");
             seen += 1;
         }
@@ -1567,7 +1526,7 @@ fn at_rest_no_page_is_darkened_or_drawn() {
     }
 }
 
-/// A 400 × 800 dp navigator in the blended-dim mode whose root screen is red, settled.
+/// [`fixture`] with a black layer in place of the darkened page.
 fn blended_fixture() -> Fixture {
     let log: Log = Rc::default();
     let slot: Rc<Cell<Option<Navigator>>> = Rc::default();
@@ -1591,7 +1550,7 @@ fn blended_fixture() -> Fixture {
     f
 }
 
-/// The translucent black quads of a frame: x and alpha.
+/// The x and the alpha of the translucent black quads.
 fn black_layers(d: &Drawn) -> Vec<(f32, f32)> {
     d.quads
         .iter()
@@ -1608,7 +1567,7 @@ fn blend_draws_a_black_layer_over_the_page() {
     for d in &frames {
         assert!(d.dims().is_empty(), "no page is darkened: {:?}", d.dims());
         let Some(x) = d.x(RED) else { continue };
-        // The screen below sits at `−25% × cover` of the width, so its x gives the cover.
+        // The screen below is at -25 % × cover of the width.
         let cover = -x / (UNDER_SHIFT * W);
         let alpha = (DIM * cover * 255.0).round();
         let layers = black_layers(d);
@@ -1660,9 +1619,7 @@ fn blended_navigator_rests_without_frames_or_layers() {
     assert_rest(&last, RED, &[GREEN]);
 }
 
-// Reduce motion: a push or pop is a 150 ms fade of the screen that comes or goes, in place.
-
-/// The reduced setting on, with the fixture settled.
+/// [`fixture`] with reduce motion on.
 fn reduced_fixture() -> Fixture {
     let mut f = fixture();
     f.app.set_reduce_motion(true);
@@ -1671,8 +1628,7 @@ fn reduced_fixture() -> Fixture {
 }
 
 impl Drawn {
-    /// The x and the opacity of the quad that is `c` drawn at an opacity below 1 (its red,
-    /// green, blue and alpha all times the opacity), or None.
+    /// The x and the opacity of the quad that shows `c` at an opacity below 1.
     fn faded(&self, c: Rgba) -> Option<(f32, f32)> {
         let plain = to_linear_premul(c);
         self.quads.iter().find_map(|q| {
@@ -1682,7 +1638,7 @@ impl Drawn {
         })
     }
 
-    /// The opacity `c` is drawn at (1 when it is not faded), and its x.
+    /// The opacity is 1 when `c` is not faded.
     fn opacity_and_x(&self, c: Rgba) -> Option<(f32, f32)> {
         self.faded(c)
             .map(|(x, k)| (k, x))
@@ -1690,12 +1646,12 @@ impl Drawn {
     }
 }
 
-/// Every frame of `frames` that paints `c`: its opacity and x.
+/// The opacity and the x of `c` in every frame that paints it.
 fn fades(frames: &[Drawn], c: Rgba) -> Vec<(f32, f32)> {
     frames.iter().filter_map(|d| d.opacity_and_x(c)).collect()
 }
 
-/// Frames in 150 ms at 60 Hz, and one more for the one that snaps.
+/// 150 ms at 60 Hz, and one frame that snaps.
 const REDUCED_FRAMES: usize = 11;
 
 #[test]
@@ -1715,7 +1671,6 @@ fn reduced_push_is_a_short_crossfade() {
         new[0].0 < 0.5 && new.last().expect("frames").0 == 1.0,
         "{new:?}"
     );
-    // The screen below stays where it is and is not dimmed: it shows through the new one.
     for (i, d) in frames[..frames.len() - 1].iter().enumerate() {
         assert_eq!(d.x(RED), Some(0.0), "frame {i}: no shift");
         assert!(d.dims().is_empty(), "frame {i}: no dim: {:?}", d.dims());
@@ -1757,7 +1712,6 @@ fn reduced_pop_is_a_short_crossfade() {
 #[test]
 fn reduce_motion_off_keeps_todays_transition() {
     let mut f = fixture();
-    // A setting turned on and off again leaves the usual motion.
     f.app.set_reduce_motion(true);
     f.app.set_reduce_motion(false);
     f.settle();
@@ -1790,7 +1744,7 @@ fn reduce_motion_off_keeps_todays_transition() {
 
 #[test]
 fn change_during_a_transition_waits_for_the_next() {
-    // A fade that began under the setting ends as a fade when it is turned off.
+    // A fade that has begun ends as one.
     let mut f = reduced_fixture();
     f.push("B", GREEN, None);
     let mut frames = vec![f.draw(), f.draw(), f.draw()];
@@ -1803,7 +1757,6 @@ fn change_during_a_transition_waits_for_the_next() {
     );
     assert!(new.windows(2).all(|w| w[1].0 >= w[0].0), "{new:?}");
     assert_rest(frames.last().expect("frames"), GREEN, &[RED]);
-    // The next one takes the new setting.
     assert!(f.pop());
     let frames = f.settle();
     let xs: Vec<f32> = frames.iter().filter_map(|d| d.x(GREEN)).collect();
@@ -1817,7 +1770,7 @@ fn change_during_a_transition_waits_for_the_next() {
         "it slides out: {xs:?}"
     );
 
-    // A slide that began without it ends as a slide when it is turned on.
+    // A slide that has begun ends as one.
     let mut f = fixture();
     f.push("B", GREEN, None);
     let mut frames = vec![f.draw(), f.draw(), f.draw()];
@@ -1858,7 +1811,6 @@ fn reduced_transition_settles_then_wants_no_frame() {
     assert_rest(&last, RED, &[GREEN]);
 }
 
-/// The heap operations of one drawn frame.
 fn frame_ops(f: &mut Fixture) -> u64 {
     f.now += FRAME_NS;
     let now = f.now;
@@ -1867,12 +1819,7 @@ fn frame_ops(f: &mut Fixture) -> u64 {
     ops
 }
 
-/// The heap operations of each frame of a reduced push: the first makes 30, each step after it
-/// writes the opacity and runs the page's binding again (6; a slide's frame makes 8,
-/// `PUSH_FRAME_OPS` in the gallery's `dim.rs`), and the last snaps the screen in
-/// place and parks the one below (10). 15, 14 and 50 before effect reruns kept their lists'
-/// room (2026-12-17). The first was 31 with `Env`'s `window_focused` and is 30 with `touch_input`
-/// too (2026-12-27): one of the runtime's lists grows in that frame at some counts of signals only.
+/// The heap operations of each frame of a reduced push.
 const REDUCED_PUSH_OPS: [u64; 10] = [30, 5, 4, 4, 4, 4, 4, 4, 4, 4];
 
 #[test]

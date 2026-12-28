@@ -88,7 +88,7 @@ fn picture_pixels_are_wiped_when_dropped() {
 
 #[test]
 fn a_dropped_create_wipes_its_spare_capacity() {
-    // A decoder that packs padded rows in place and truncates leaves pixels past `len`.
+    // A decoder may pack rows in place and truncate, which leaves pixels past the length.
     let mut pixels = vec![200; 16];
     pixels.truncate(8);
     assert_eq!(pixels.capacity(), 16);
@@ -97,7 +97,6 @@ fn a_dropped_create_wipes_its_spare_capacity() {
 
 #[test]
 fn a_dropped_region_wipes_its_spare_capacity() {
-    // Glyph pixels past a region's length can still tell what text was shown.
     for atlas in [Atlas::Grey, Atlas::Color] {
         let mut data = vec![200; 16];
         data.truncate(8);
@@ -113,9 +112,8 @@ fn wipe_vec_zeroes_the_whole_capacity() {
     pixels.truncate(8);
     wipe_vec(&mut pixels);
     assert_eq!(pixels.capacity(), 16, "the block is kept");
-    // SAFETY: `pixels` is alive and owns its block of `capacity()` bytes at `as_ptr()`; `vec!`
-    // wrote every byte of it and the wipe wrote each again, so all are initialised, and nothing
-    // writes the block while this slice lives.
+    // SAFETY: `pixels` is alive and owns `capacity()` bytes at `as_ptr()`. `vec!` initialised all
+    // of them, and nothing writes to them while the slice lives.
     let block = unsafe { std::slice::from_raw_parts(pixels.as_ptr(), pixels.capacity()) };
     assert!(block.iter().all(|&b| b == 0), "a byte is not wiped");
 }
@@ -160,7 +158,6 @@ fn a_slot_set_ignores_slots_past_the_bound() {
     assert!(set.is_empty());
 }
 
-/// A backend that counts its `draw` calls and keeps the clear colour of the last one.
 #[derive(Default)]
 struct CountingBackend {
     draws: u32,
@@ -212,7 +209,6 @@ fn a_deadline_cuts_later_waits() {
     deadline.end_by(Instant::now() + Duration::from_millis(500));
     let left = deadline.time_left(second);
     assert!(left <= Duration::from_millis(500), "{left:?}");
-    // The first deadline counts: a later one does not give time back.
     deadline.end_by(Instant::now() + 60 * second);
     assert!(deadline.time_left(second) <= Duration::from_millis(500));
     let past = BackendDeadline::default();

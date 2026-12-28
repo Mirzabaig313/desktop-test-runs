@@ -1,5 +1,3 @@
-//! `KeyCommand`'s `Debug`: it never shows a typed character (rule 7).
-
 use framebind_text::CaretMotion;
 
 use super::KeyCommand;

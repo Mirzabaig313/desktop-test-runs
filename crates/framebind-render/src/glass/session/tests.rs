@@ -1,5 +1,3 @@
-//! The floor and the budget, with no GPU.
-
 use std::time::Duration;
 
 use super::{
@@ -18,7 +16,7 @@ fn started() -> (GlassSession, WarningLog) {
     (session, warnings)
 }
 
-/// Notes the next `frames` frames of `times`; whether the glass is still on after the last.
+/// Notes `frames` frames and returns whether glass is still on.
 fn note(
     session: &mut GlassSession,
     warnings: &mut WarningLog,
@@ -30,13 +28,12 @@ fn note(
     })
 }
 
-/// Notes `frames` frames that have no time.
 fn note_none(session: &mut GlassSession, warnings: &mut WarningLog, frames: u32) -> bool {
     (0..frames).fold(true, |_, _| session.note_frame(None, warnings))
 }
 
-/// The frame that ends the glass when each takes `gpu_ns`, `gap` apart, among the first `most`. In a thread
-/// of its own, where no session has ended.
+/// The frame at which glass ends, if it does within `most`. Runs in its own thread, because the end
+/// is kept per thread in tests.
 fn ends_at(gap: Duration, gpu_ns: u64, most: u32) -> Option<u32> {
     let session = std::thread::spawn(move || {
         let (mut session, mut warnings) = started();
@@ -57,7 +54,7 @@ fn the_floor_is_the_a13_or_mac2() {
         (5, false, false),
         (6, false, true),
         (10, true, true),
-        // An Intel Mac, and the GPU of a virtual Mac.
+        // An Intel Mac, and a virtual Mac.
         (0, true, true),
         (5, true, true),
     ] {
@@ -71,7 +68,6 @@ fn a_weak_gpu_starts_no_glass() {
     let mut warnings = WarningLog::default();
     assert!(GlassSession::start(false, &mut warnings).is_none());
     assert_eq!(kinds(&mut warnings), [(WARN_GLASS_GPU, 1)]);
-    // The next backend of the session says nothing more, and gets none whatever it answers.
     assert!(GlassSession::start(false, &mut warnings).is_none());
     assert!(GlassSession::start(true, &mut warnings).is_none());
     assert_eq!(kinds(&mut warnings), []);
@@ -83,7 +79,6 @@ fn budget_trips_after_thirty_frames() {
     let last = GLASS_BUDGET_FRAMES - 1;
     let mut over = ToldTimes::steady(OVER);
     assert!(note(&mut session, &mut warnings, &over, last));
-    // One frame at the budget ends the run: it is thirty in a row, not thirty in all.
     over.gpu_ns = BUDGET;
     assert!(note(&mut session, &mut warnings, &over, 1));
     over.gpu_ns = OVER;
@@ -97,10 +92,10 @@ fn budget_trips_after_thirty_frames() {
 
 #[test]
 fn a_run_lasts_half_a_second() {
-    // At 120 Hz thirty frames take 232 ms, at 62.5 Hz 464 ms: neither is enough.
+    // 30 frames are over before [`GLASS_BUDGET_SPAN`] is.
     assert_eq!(ends_at(8 * MS, OVER, 200), Some(64));
     assert_eq!(ends_at(16 * MS, OVER, 200), Some(33));
-    // Slower than that the thirty decide.
+    // From here on the number of frames decides.
     assert_eq!(ends_at(20 * MS, OVER, 200), Some(GLASS_BUDGET_FRAMES));
     assert_eq!(ends_at(GLASS_RUN_GAP, OVER, 200), Some(GLASS_BUDGET_FRAMES));
     assert_eq!(GLASS_BUDGET_SPAN, 500 * MS);
@@ -110,7 +105,6 @@ fn a_run_lasts_half_a_second() {
 fn frames_far_apart_never_end_the_glass() {
     assert_eq!(ends_at(250 * MS, OVER, 100), None, "a caret's blinks");
     assert_eq!(ends_at(GLASS_RUN_GAP + 3 * MS, OVER, 100), None);
-    // The pause starts the run again: what came before it does not count.
     let (mut session, mut warnings) = started();
     let mut times = ToldTimes::steady(OVER);
     let last = GLASS_BUDGET_FRAMES - 1;
@@ -124,7 +118,7 @@ fn frames_far_apart_never_end_the_glass() {
 
 #[test]
 fn a_gpu_that_fills_the_gap_itself_ends_the_glass() {
-    // Four frames a second, because the glass takes that long.
+    // The gap is long only because the glass takes that long.
     let slow = u64::try_from((240 * MS).as_nanos()).expect("it fits");
     assert_eq!(ends_at(250 * MS, slow, 100), Some(GLASS_BUDGET_FRAMES));
 }
@@ -134,7 +128,6 @@ fn reused_frames_do_not_count() {
     let (mut session, mut warnings) = started();
     let over = ToldTimes::steady(OVER);
     let last = GLASS_BUDGET_FRAMES - 1;
-    // A frame with no time neither adds to the run nor ends it.
     assert!(note_none(&mut session, &mut warnings, 100));
     assert!(note(&mut session, &mut warnings, &over, last));
     assert!(note_none(&mut session, &mut warnings, 100));

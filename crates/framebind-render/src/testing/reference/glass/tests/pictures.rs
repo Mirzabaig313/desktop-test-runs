@@ -1,4 +1,4 @@
-//! Pictures under glass on the reference: the glass shows their own colours, and nothing they hide.
+//! Pictures under glass: it shows their colours, and nothing they hide.
 
 use super::super::pass::render_glass;
 use crate::color::Rgba;
@@ -24,7 +24,7 @@ fn glass_over_a_photo_shows_the_photo() {
     }
 }
 
-/// The picture's own mark does what the paint walk's does, each without the other.
+/// The picture's own mark and the paint walk's, each without the other.
 #[test]
 fn either_mark_turns_glass_over_a_photo_solid() {
     let mut atlases = ReferenceAtlases::new();
@@ -39,8 +39,7 @@ fn either_mark_turns_glass_over_a_photo_solid() {
     assert!(drawn(true, false) == walk, "the picture's mark alone");
 }
 
-/// What a photo leaves uncovered shows under the glass as it does beside it: through its fade, at its round
-/// corners, and where its slot holds no texture.
+/// Through its fade, at its round corners, and where its slot holds no texture.
 #[test]
 fn glass_shows_what_a_photo_leaves_uncovered() {
     let mut atlases = ReferenceAtlases::new();
@@ -61,7 +60,6 @@ fn glass_shows_what_a_photo_leaves_uncovered() {
         s
     };
     let drawn = |scene: &Scene| render_glass(scene, PAGE, SURFACE, &atlases);
-    // The middle of the photo, and its corner.
     for (what, change, middle, corner) in [
         ("whole", (|p| p) as fn(Picture) -> Picture, false, false),
         ("faded", |p| Picture { opacity: 128, ..p }, true, true),

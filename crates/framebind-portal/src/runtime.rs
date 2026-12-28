@@ -1,9 +1,9 @@
-//! What a connection of `zbus` runs on: tasks that run only while [`Tasks::run`] is polled. Its
-//! socket is not the runtime's (`crate::socket`), so `zbus` asks it for tasks and timers alone.
+//! The runtime of a `zbus` connection: tasks that run only while [`Tasks::run`] is polled. The
+//! socket is opened elsewhere (`crate::socket`), so `zbus` asks for tasks and timers alone.
 //!
-//! `zbus` brings a runtime of its own (its feature `default-rt`, left off here), whose helper thread
-//! takes a connection over whenever no thread is inside its `block_on`. A half keeps a connection
-//! between two calls, and it does nothing then: no thread reads what other programs send.
+//! The runtime that `zbus` brings (`default-rt`, left off here) has a helper thread that runs a
+//! connection whenever nobody else does. Here an idle connection does nothing, so no thread reads
+//! what other programs send.
 
 use std::io;
 use std::net::SocketAddr;
@@ -19,34 +19,29 @@ use async_io::Timer;
 use zbus::runtime::traits::{PollIo, Runtime, TaskHandle};
 use zbus::runtime::{Interest, IoSource};
 
-/// The tasks of one connection. The last clone that drops ends what is left of them, and with that
-/// the socket that they hold.
+/// The tasks of one connection. The last clone to drop ends them and closes the socket they hold.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Tasks(Arc<Executor<'static>>);
 
 impl Tasks {
-    /// Runs the tasks on the calling thread, and never ends.
     pub(crate) async fn run<T>(&self) -> T {
         loop {
             self.0.tick().await;
         }
     }
 
-    /// Runs the tasks until none is left.
     pub(crate) async fn run_out(&self) {
         while !self.0.is_empty() {
             self.0.tick().await;
         }
     }
 
-    /// The runtime for the connection. It does not keep the tasks: they hold the runtime
-    /// themselves, and would keep each other for good.
+    /// Holds the tasks weakly: they hold the runtime.
     pub(crate) fn runtime(&self) -> TaskRuntime {
         TaskRuntime(Arc::downgrade(&self.0))
     }
 }
 
-/// The runtime of one connection.
 pub(crate) struct TaskRuntime(Weak<Executor<'static>>);
 
 impl Runtime for TaskRuntime {
@@ -91,8 +86,8 @@ impl Runtime for TaskRuntime {
         Err(io::ErrorKind::Unsupported.into())
     }
 
-    /// On the calling thread, where the default starts one: `zbus` asks for it for TCP, for Windows
-    /// and for a hand-over only, none of which is used.
+    /// Runs on the calling thread. `zbus` asks for it only for TCP, Windows and process hand-over,
+    /// and none of them is used.
     fn spawn_blocking<T>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
@@ -104,7 +99,6 @@ impl Runtime for TaskRuntime {
     }
 }
 
-/// A socket that `zbus` made. There is none.
 pub(crate) enum NoSource {}
 
 impl PollIo for NoSource {
@@ -128,7 +122,6 @@ impl Future for Sleep {
     }
 }
 
-/// A task, which ends when this drops; `None` when the connection's tasks were gone by its start.
 pub(crate) struct Task<T>(Option<async_executor::Task<T>>);
 
 impl<T> Future for Task<T> {

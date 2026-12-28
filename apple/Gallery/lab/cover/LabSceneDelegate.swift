@@ -2,13 +2,11 @@ import ObjectiveC
 import QuartzCore
 import UIKit
 
-/// The gallery's scene delegate in a cover lab build (`scripts/lab-cover.sh`), in place of
-/// `Gallery/SceneDelegate.swift`; never shipped. The app behaves as the shipped one does. It writes to
-/// standard error when each scene call began and ended, whether an opaque window is over the page then,
-/// and when each drawable was asked for and shown, in seconds of `CACurrentMediaTime`, the clock the UI
-/// test writes too. One launch argument changes it: `--lab-uncovered` turns the cover off as an app may.
+/// Stands in for `Gallery/SceneDelegate.swift` in the build of `scripts/lab-cover.sh`. It writes to
+/// standard error when each scene call began and ended, whether the cover was up, and when each
+/// drawable was shown. `--lab-uncovered` opts out of the cover, as an app can.
 final class SceneDelegate: HostSceneDelegate {
-    override var coversWhenInactive: Bool { !CommandLine.arguments.contains("--lab-uncovered") } // cover only
+    override var coversWhenInactive: Bool { !CommandLine.arguments.contains("--lab-uncovered") }
 
     override func scene(
         _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
@@ -34,7 +32,8 @@ final class SceneDelegate: HostSceneDelegate {
     }
 }
 
-/// The lab lines, `LABT <seconds> <what>`: fixed words and numbers.
+/// Writes `LABT <seconds> <what>`, in the seconds of `CACurrentMediaTime`, which the UI test uses
+/// too.
 private enum LabClock {
     static func line(_ text: String) {
         fputs("LABT " + String(format: "%.4f", CACurrentMediaTime()) + " " + text + "\n", stderr)
@@ -47,8 +46,8 @@ private enum LabClock {
         line("\(name) end cover=\(covers?.count ?? 0)")
     }
 
-    /// Writes a line for each drawable a Metal layer hands out and, on a phone, for the time it was on
-    /// the screen (0 when it never was). The Simulator's SDK declares no presented handler.
+    /// Logs each drawable of a Metal layer and, on a phone, when it was on the screen, or 0 when it
+    /// never was. The Simulator's SDK has no presented handler.
     static func watchLayers() {
         let selector = #selector(CAMetalLayer.nextDrawable)
         guard let method = class_getInstanceMethod(CAMetalLayer.self, selector) else { return }

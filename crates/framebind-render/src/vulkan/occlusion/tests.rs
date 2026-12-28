@@ -11,13 +11,12 @@ use crate::test_support::{line, rect};
 const EXACT: OcclusionPlan = OcclusionPlan::exact();
 const IMPRECISE: OcclusionPlan = OcclusionPlan::zero_or_non_zero();
 
-/// A query set with no pool: the pure parts never touch it.
+/// Without a pool, which the parts tested here never touch.
 fn queries(plan: OcclusionPlan) -> OcclusionQueries {
     OcclusionQueries::with_pool(vk::QueryPool::null(), plan)
 }
 
-/// Plans a sampled frame for slot `slot` at `now_ns`, with `drawn_px` of pass B, and marks it
-/// submitted as `Draw::submit` does after `queue_submit` succeeds.
+/// Plans a frame that is sampled and marks it submitted.
 fn sample(q: &mut OcclusionQueries, slot: usize, now_ns: i64, drawn_px: f64) -> PassBQuery {
     let planned = q
         .plan_frame(now_ns, true, || drawn_px)
@@ -26,7 +25,6 @@ fn sample(q: &mut OcclusionQueries, slot: usize, now_ns: i64, drawn_px: f64) -> 
     planned
 }
 
-/// A square-cornered quad with no border.
 fn quad_of(bounds: Rect, fill: Rgba) -> Quad {
     Quad {
         bounds,
@@ -37,7 +35,6 @@ fn quad_of(bounds: Rect, fill: Rgba) -> Quad {
     }
 }
 
-/// A scene of one opaque quad, `side` px wide and high, at whole pixels.
 fn opaque_quad(side: f32) -> Scene {
     let mut scene = Scene::default();
     scene.push_quad(quad_of(
@@ -53,16 +50,12 @@ fn hidden_is_drawn_minus_passed() {
     assert_eq!(exact(1_000.0, 400), Some(600));
     assert_eq!(exact(1_000.0, 0), Some(1_000));
     assert_eq!(exact(1_000.0, 1_000), Some(0));
-    // The area is an estimate: a count past it is not a negative number.
     assert_eq!(exact(1_000.0, 1_001), Some(0));
-    // The area rounds to the nearest sample.
     assert_eq!(exact(1_000.4, 0), Some(1_000));
     assert_eq!(exact(1_000.6, 0), Some(1_001));
-    // An area that is not a number draws nothing.
     for bad in [f64::NAN, f64::NEG_INFINITY, -5.0] {
         assert_eq!(exact(bad, 3), Some(0), "{bad}");
     }
-    // Through the query set: the sampled frame's area and the read count.
     let mut q = queries(EXACT);
     sample(&mut q, 0, 0, 1_000.0);
     assert_eq!(q.collect(0, |_| Ok(400)), Some(600));
@@ -71,8 +64,7 @@ fn hidden_is_drawn_minus_passed() {
 
 #[test]
 fn imprecise_queries_give_the_area_or_none() {
-    // Any non-zero count only says that something passed: it is not a count, so no number is
-    // known, and it is not read as 0 hidden pixels.
+    // A query that is not precise only says that something passed.
     for passed in [1, 2, 77, u64::MAX] {
         assert_eq!(
             hidden_pixels_of(1_000.0, passed, Precision::ZeroOrNonZero),
@@ -80,7 +72,6 @@ fn imprecise_queries_give_the_area_or_none() {
             "{passed}"
         );
     }
-    // Nothing passed: pass B was hidden whole, which a boolean does tell.
     assert_eq!(
         hidden_pixels_of(1_000.0, 0, Precision::ZeroOrNonZero),
         Some(1_000)
@@ -89,7 +80,6 @@ fn imprecise_queries_give_the_area_or_none() {
     let mut q = queries(IMPRECISE);
     sample(&mut q, 0, 0, 5_000.0);
     assert_eq!(q.collect(0, |_| Ok(0)), Some(5_000));
-    // A later sample that only says "something passed" leaves no number, not the old one.
     sample(&mut q, 1, OCCLUSION_SAMPLE_INTERVAL_NS, 5_000.0);
     assert_eq!(q.collect(1, |_| Ok(123_456)), None);
     assert_eq!(q.last_hidden(), None);
@@ -116,14 +106,13 @@ fn a_second_without_a_depth_frame_drops_it() {
     let mut q = queries(EXACT);
     sample(&mut q, 0, 0, 900.0);
     assert_eq!(q.collect(0, |_| Ok(100)), Some(800));
-    // The second is not over: the number stays, whatever the frame is.
+    // The second is not over.
     q.plan_frame(OCCLUSION_SAMPLE_INTERVAL_NS - 1, false, || 0.0);
     assert_eq!(q.last_hidden(), Some(800));
-    // The second is over and the frame is not a depth frame of the app: no number is current.
+    // The second is over without a depth frame.
     let planned = q.plan_frame(OCCLUSION_SAMPLE_INTERVAL_NS, false, || 0.0);
     assert!(planned.is_none());
     assert_eq!(q.last_hidden(), None);
-    // The next depth frame is sampled, and its result is a number again.
     sample(&mut q, 1, OCCLUSION_SAMPLE_INTERVAL_NS + 500, 900.0);
     assert_eq!(q.collect(1, |_| Ok(300)), Some(600));
     assert_eq!(q.last_hidden(), Some(600));
@@ -134,7 +123,6 @@ fn a_number_that_is_never_replaced_goes_stale() {
     let mut q = queries(EXACT);
     sample(&mut q, 0, 0, 900.0);
     assert_eq!(q.collect(0, |_| Ok(100)), Some(800));
-    // Every later sample is unread, so the number stays only while it is young.
     sample(&mut q, 1, OCCLUSION_SAMPLE_INTERVAL_NS, 900.0);
     assert_eq!(q.collect(1, |_| Err(vk::Result::NOT_READY)), None);
     assert_eq!(q.last_hidden(), Some(800));
@@ -146,13 +134,11 @@ fn a_number_that_is_never_replaced_goes_stale() {
 #[test]
 fn a_slot_never_submitted_is_not_read() {
     let mut q = queries(EXACT);
-    // Planned, but the submit failed: the slot is never marked.
     q.plan_frame(0, true, || 10.0).expect("due");
     assert_eq!(
         q.collect(0, |_| panic!("an unsubmitted slot is not read")),
         None
     );
-    // A read slot is used up.
     sample(&mut q, 1, OCCLUSION_SAMPLE_INTERVAL_NS, 10.0);
     assert_eq!(q.collect(1, |_| Ok(4)), Some(6));
     assert_eq!(
@@ -165,7 +151,6 @@ fn a_slot_never_submitted_is_not_read() {
 fn no_query_pool_when_the_report_is_off() {
     assert!(OcclusionPlan::for_device(false, true, true).is_none());
     assert!(OcclusionPlan::for_device(false, true, false).is_none());
-    // No depth frame is ever drawn without depth, so no pass B has a query.
     assert!(OcclusionPlan::for_device(true, false, true).is_none());
     assert_eq!(OcclusionPlan::for_device(true, true, true), Some(EXACT));
     assert_eq!(
@@ -191,7 +176,6 @@ fn a_sample_is_taken_once_a_second() {
     assert!(s.due(OCCLUSION_SAMPLE_INTERVAL_NS, true));
     assert!(!s.due(OCCLUSION_SAMPLE_INTERVAL_NS + 5, true));
     assert!(s.due(2 * OCCLUSION_SAMPLE_INTERVAL_NS, true));
-    // 60 frames a second sample one of them.
     let mut s = Sampler::default();
     let frame_ns = 1_000_000_000 / 60;
     let taken = (0..600).filter(|i| s.due(i * frame_ns, true)).count();
@@ -203,9 +187,7 @@ fn only_depth_frames_are_sampled() {
     assert!(eligible_for_sample(FrameLayout::Depth, true));
     assert!(!eligible_for_sample(FrameLayout::Plain, true));
     assert!(!eligible_for_sample(FrameLayout::Runs, true));
-    // The retention check's marker and held frames are not the app's.
     assert!(!eligible_for_sample(FrameLayout::Depth, false));
-    // A frame that is not eligible does not use up the second.
     let mut s = Sampler::default();
     assert!(!s.due(0, false));
     assert!(s.due(1, true));
@@ -242,15 +224,12 @@ fn each_sample_takes_the_next_query() {
     seen.sort_unstable();
     seen.dedup();
     assert_eq!(seen.len(), MAX_OCCLUSION_QUERIES as usize);
-    // The pool is the approved size. That it exceeds the frames in flight is a compile-time
-    // assertion beside the constant.
     assert_eq!(MAX_OCCLUSION_QUERIES, 4);
 }
 
 #[test]
 fn a_query_in_flight_is_never_reset_again() {
-    // Two slots are submitted and unread when the next sample is planned: the next query is
-    // neither of theirs.
+    // Two queries are unread, and the next sample must take another.
     let mut q = queries(EXACT);
     let a = sample(&mut q, 0, 0, 1.0);
     let b = sample(&mut q, 1, OCCLUSION_SAMPLE_INTERVAL_NS, 1.0);
@@ -273,7 +252,6 @@ fn the_area_leaves_out_the_interiors() {
     let scene = opaque_quad(100.0);
     let surface = Size { w: 400, h: 400 };
     let drawn = pass_b_drawn_px(&scene, surface);
-    // The whole quad, priced as a plain frame, less what pass A draws: the strips only.
     let whole = scene.cost(surface);
     assert_eq!(whole.blended_plain.area_px, 10_000.0);
     assert!(drawn > 0.0 && drawn < 1_000.0, "{drawn}");
@@ -283,8 +261,7 @@ fn the_area_leaves_out_the_interiors() {
 
 #[test]
 fn the_area_is_priced_without_hiding_anything() {
-    // Two quads, the later one covering the earlier one's interior. The depth test hides the
-    // earlier one's strips; the area drawn is what pass B rasterises before that test.
+    // The later quad hides the strips of the earlier one, but they count as drawn.
     let mut scene = opaque_quad(100.0);
     scene.push_quad(Quad {
         bounds: Rect {
@@ -337,7 +314,7 @@ fn pass_b_area_allocates_nothing() {
     let surface = Size { w: 400, h: 400 };
     let mut drawn = 0.0;
     assert_eq!(heap_ops(|| drawn = pass_b_drawn_px(&scene, surface)), 0);
-    // Every kind is in the walk, so a count of 0 is not an empty one.
+    // Every kind is in the walk.
     assert!(drawn > 1_000.0, "{drawn}");
 }
 
@@ -359,7 +336,6 @@ fn pass_b_starts_before_its_first_draw() {
 
 #[test]
 fn pass_b_without_interiors_still_starts() {
-    // With no interior there is no pass A draw: the first step is pass B's.
     let mut marks = PassBMarks::new(Some(3_u32));
     assert_eq!(
         marks.before(&bind(PipelineRef::PassB(Kind::Shadow))),
@@ -371,8 +347,7 @@ fn pass_b_without_interiors_still_starts() {
 
 #[test]
 fn an_empty_pass_b_still_pairs() {
-    // Only pass A drew: the query is begun and ended with nothing between, so its result is 0
-    // and not an unavailable query.
+    // Begun and ended empty, so that a result becomes available.
     let mut marks = PassBMarks::new(Some(5_u32));
     assert_eq!(
         marks.before(&bind(PipelineRef::Opaque(RenderPassUse::ColourDepth))),
@@ -384,7 +359,6 @@ fn an_empty_pass_b_still_pairs() {
 
 #[test]
 fn a_draw_without_a_query_records_none() {
-    // The lab's draws pass no query: nothing begins and nothing ends, whatever the steps.
     let mut marks = PassBMarks::<u32>::new(None);
     for step in [
         bind(PipelineRef::PassB(Kind::Quad)),
@@ -417,8 +391,6 @@ fn draw() -> Step {
     Step::Draw { first: 0, count: 1 }
 }
 
-/// The config the backend prices the frame with in depth mode: the opaque path with its two
-/// stages on.
 fn opaque_config() -> RendererConfig {
     RendererConfig::new()
         .with_stage(RendererStage::PositionCoordinates, StageChoice::On)

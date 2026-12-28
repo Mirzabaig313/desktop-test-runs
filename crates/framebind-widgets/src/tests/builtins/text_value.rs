@@ -1,20 +1,20 @@
-//! `TextValue`: a text argument given as a `&'static str`, a `String` or a closure that
-//! follows the signals it reads. The probe compiles every call form found in the tree.
+//! `TextValue`: a text argument given as a `&'static str`, a `String` or a closure that follows the
+//! signals it reads.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{App, BuildCx, EditBuffer, Signal, View, signal};
 
-use super::{FRAME_NS, app_at, assert_steady};
+use super::{FRAME, app_at, assert_steady};
 use crate::tests::accessibility::{tree, words};
 use crate::{
     SwipeEdge, TextValue, button, dialog, icon, icon_button, icons, progress_bar, secret_field,
     show_snackbar, snackbar, spacer, spinner, swipe_row, text, text_field,
 };
 
-/// Calls `$call` (an expression over `$v`) with every text-argument form in use in the tree
-/// on 2026-11-18, each in its own block so each form is its own type.
+/// Calls `$call` (an expression over `$v`) with every form of text argument, each in its own block
+/// so each form is its own type.
 macro_rules! each_form {
     ($v:ident => $call:expr) => {{
         let s: Signal<String> = signal("x".to_owned());
@@ -95,7 +95,7 @@ fn generic(f: impl Fn() -> String + 'static) -> impl Fn() -> String + 'static {
     f
 }
 
-/// The gallery's `label("x")` shape: a function that returns a text closure.
+/// A function that returns a text closure.
 fn label(s: &'static str) -> impl Fn() -> String + Clone + 'static {
     move || s.to_owned()
 }
@@ -114,8 +114,6 @@ fn every_call_form_converts() {
     });
 }
 
-/// Every text argument of the widgets takes every form: the nine functions that
-/// took `impl Fn() -> String` before `TextValue`.
 #[test]
 fn every_text_argument_takes_every_call_form() {
     let _app = app_at(400, 1.0, || {
@@ -143,15 +141,13 @@ fn every_text_argument_takes_every_call_form() {
     });
 }
 
-/// The words an app over `root` gives accessibility services.
 fn words_of<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> Vec<String> {
     let mut app = app_at(400, 1.0, root);
     let u = tree(&mut app);
     words(&u).into_iter().map(str::to_owned).collect()
 }
 
-/// Each of the nine text arguments given a fixed `&'static str` shows it: its words reach the
-/// accessibility tree. The open dialog hides what is behind it, so it has an app of its own.
+/// The open dialog hides what is behind it, so it has an app of its own.
 #[test]
 fn every_text_argument_shows_a_fixed_text() {
     let mut seen = words_of(|| {
@@ -186,7 +182,6 @@ fn every_text_argument_shows_a_fixed_text() {
     }
 }
 
-/// An app over a text built from `value`, and its build count.
 fn text_app(value: impl Fn() -> TextValue + 'static) -> (App, Rc<Cell<u32>>) {
     let builds = Rc::new(Cell::new(0));
     let counted = Rc::clone(&builds);
@@ -223,16 +218,11 @@ fn a_closure_value_follows_its_signal() {
     assert!(words(&tree(&mut app)).contains(&"1 items"));
     let n = slot.get().expect("set by the build");
     app.update(move || n.set(2));
-    app.frame(FRAME_NS).expect("the text changed");
+    app.frame(FRAME).expect("the text changed");
     assert!(words(&tree(&mut app)).contains(&"2 items"));
     assert_eq!(builds.get(), 1, "followed without a rebuild");
 }
 
-/// Not a heap count (this crate forbids `unsafe`, so it has no counting allocator): steady
-/// frames over a fixed text make no reactive node, measure and lay out nothing again, keep
-/// the same scene in the same room, and ask for no frame. The exact heap count is the host
-/// test `a_static_text_at_rest_allocates_nothing` in
-/// `crates/framebind-android/src/host/tests/frames.rs`.
 #[test]
 fn a_static_text_at_rest_makes_no_node_layout_or_frame() {
     let (mut app, _) = text_app(|| TextValue::from("Still"));

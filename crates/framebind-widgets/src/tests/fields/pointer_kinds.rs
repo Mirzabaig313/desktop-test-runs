@@ -6,17 +6,13 @@ use framebind_core::{
     PointerButton, PointerEvent, PointerKind, PointerPhase, View, signal,
 };
 
-use super::{Built, HANDLE, Harness, MS, NONE, SCALE, Slot, at, harness, painter, probe};
+use super::{Built, HANDLE, Harness, MS, NONE, SCALE, SHIFT, Slot, at, harness, painter, probe};
 use crate::text_field;
 
 const TEXT: &str = "hello brave world";
 /// The middle of a one-line field at the window's top, in dp.
 const MIDDLE: f32 = 24.0;
 const ALL: [&str; 4] = ["Cut", "Copy", "Paste", "Select all"];
-const SHIFT: Modifiers = Modifiers {
-    shift: true,
-    ..NONE
-};
 const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
 
 fn field() -> Harness {
@@ -63,7 +59,7 @@ impl Harness {
         self.frames(2);
     }
 
-    /// The handles and the menu's items that show.
+    /// How many handles show, and the menu's items.
     fn tools(&mut self) -> (usize, Vec<&'static str>) {
         (self.handles().len(), self.labels())
     }
@@ -109,7 +105,6 @@ fn a_finger_on_the_word_a_mouse_selected_brings_them() {
     h.held(PointerKind::Touch, at(TEXT, 8));
     assert_eq!(h.selection(), 6..11, "the same word");
     assert_eq!(h.tools(), (2, ALL.to_vec()));
-    // And a mouse takes them away again.
     h.held(PointerKind::Mouse, at(TEXT, 8));
     assert_eq!(h.selection(), 6..11);
     assert_eq!(h.tools(), (0, vec![]));

@@ -3,10 +3,7 @@
 use jni::objects::JString;
 use jni::{Env, jni_sig, jni_str};
 
-/// The default locale as a BCP 47 tag (`Locale.getDefault().toLanguageTag()`, such as
-/// "ja-JP" or "zh-Hant-TW"), as Java gives it: the font chain checks it with
-/// `system_fonts::is_usable_locale_tag` and `Env::locale` with `Locale::parse`
-/// (`host::values::locale`). A Java exception is cleared and counts as unknown.
+/// The default locale's BCP 47 tag, unchecked, or `None` after a Java exception, which is cleared.
 pub(super) fn system_locale(env: &mut Env<'_>) -> Option<String> {
     fn tag(env: &mut Env<'_>) -> jni::errors::Result<String> {
         let locale = env

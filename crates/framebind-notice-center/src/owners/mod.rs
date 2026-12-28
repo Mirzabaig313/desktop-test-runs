@@ -1,9 +1,7 @@
-//! Whose notification it is that the center's one delegate is asked about.
+//! Finds the plugin that a notification belongs to, for the center's one delegate.
 //!
-//! The center has one delegate for the app, so each plugin that posts registers its names with an
-//! owner, and the delegate asks the owner of the notification's name. A notification with no owner
-//! gets the answer it has with no delegate. The names of two prefixes never meet ([`Names`]), so
-//! the order in which they register changes nothing.
+//! Each plugin registers its names with an owner. A notification without an owner is handled as if
+//! there were no delegate.
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -17,36 +15,35 @@ use crate::notices::{Kind, NoticeId, Posts, presentation};
 #[cfg(test)]
 mod tests;
 
-/// The most plugins of one app that post notifications.
+/// The most plugins of one app that can post notifications.
 pub const MAX_NOTICE_OWNERS: usize = 4;
 
 const OTHER_COUNT: &str = "a plugin registers one number of names";
 
-/// A plugin's answers about its own notifications. Each method runs on whatever thread the system
-/// calls the delegate on, often the main one, and the system waits for it: it returns at once. A
-/// panic in one counts as no answer.
+/// A plugin's answers about its own notifications. The system waits for each method, often on the
+/// main thread, so return at once. A panic counts as no answer.
 pub trait NoticeOwner: Send + Sync {
-    /// How `arrival` shows, which arrives while the app is in front. Not asked for one that the
-    /// plugin removed since it was posted, which shows nothing.
+    /// How a notification that arrives while the app is in front shows. Not called for one that the
+    /// plugin has removed.
     fn present(&self, arrival: Arrival) -> Presentation;
 
-    /// The same for one that an earlier run of the app posted or scheduled, and that this run did
-    /// not remove. Not at all, unless the owner says otherwise: what an earlier run showed can be
-    /// out of date, while what it scheduled comes at the time it was meant for.
+    /// [`present`](NoticeOwner::present) for a notification that an earlier run of the app posted
+    /// or scheduled and this run has not removed. It does not show by default, since its content
+    /// can be out of date.
     fn present_left(&self, arrival: Arrival) -> Presentation {
         let _ = arrival;
         Presentation::Nothing
     }
 
-    /// Whether the plugin posts with a sound ([`Notice::has_sound`](crate::Notice::has_sound)), so
-    /// that the user is asked for that too. The system asks once for the whole app, so the question
-    /// of any plugin asks for what all of them need.
+    /// Whether the plugin posts with a sound ([`Notice::has_sound`](crate::Notice::has_sound)). The
+    /// system asks the user once for the whole app, so any plugin's question covers what all of
+    /// them need.
     fn plays_sound(&self) -> bool {
         false
     }
 
-    /// The user tapped a notification that this run of the app or an earlier one posted. The app is
-    /// in front, or comes there.
+    /// The user tapped a notification of this run or an earlier one. The app is in front, or about
+    /// to be.
     fn tapped(&self, tap: Tap);
 }
 
@@ -56,8 +53,8 @@ pub trait NoticeOwner: Send + Sync {
 pub struct Tap {
     /// The notification's slot.
     pub slot: usize,
-    /// The number it was posted with ([`Notice::place`](crate::Notice::place)); `None` when it has
-    /// none, or something that is no such number.
+    /// The number it was posted with ([`Notice::place`](crate::Notice::place)). `None` if it has
+    /// none, or something else in its place.
     pub place: Option<u32>,
 }
 
@@ -65,9 +62,9 @@ pub struct Tap {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Arrival {
-    /// Its slot.
+    /// The notification's slot.
     pub slot: usize,
-    /// Whether it was posted as one that raises a banner.
+    /// Whether it was posted to raise a banner.
     pub raises_banner: bool,
 }
 
@@ -77,7 +74,7 @@ pub struct Arrival {
 pub enum Presentation {
     /// Not at all.
     Nothing,
-    /// In the list alone.
+    /// In the list only.
     List,
     /// In the list, and as a banner.
     ListAndBanner,
@@ -87,7 +84,7 @@ pub enum Presentation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RegisterError {
-    /// The app has [`MAX_NOTICE_OWNERS`] plugins that post already.
+    /// The app already has [`MAX_NOTICE_OWNERS`] plugins that post.
     TooManyOwners,
 }
 
@@ -101,22 +98,18 @@ impl fmt::Display for RegisterError {
 
 impl std::error::Error for RegisterError {}
 
-/// One of the app's notifications, as the delegate and the list hand it over. What it says is read
-/// once its name is known.
 pub(crate) trait Delivered {
     fn is_named(&self, name: &str) -> bool;
-    /// The number that a post of this crate's put under `key`, `None` for anything else there.
+    /// The number that this crate stored under `key`. `None` for anything else.
     fn number(&self, key: &str) -> Option<u64>;
-    /// Whether it was posted at the level that raises a banner.
     fn is_active(&self) -> bool;
-    /// Whether it was posted for a later time.
     fn is_scheduled(&self) -> bool;
-    /// That time, when it waits for it and has it under `key`.
+    /// When it is due, stored under `key`.
     fn due(&self, key: &str) -> Option<Instant>;
 }
 
-/// Which of the notifications of `names` this is; `None` for any other of the app's. One with no
-/// numbers that read as ones has the run 0 and the number 0, which no post has.
+/// Which notification of `names` this is. `None` for any other. Without readable numbers it has run
+/// 0 and number 0, which no post has.
 pub(crate) fn notice_id(names: &Names, notice: &impl Delivered) -> Option<NoticeId> {
     let slot = names.slot(|name| notice.is_named(name))?;
     Some(NoticeId {
@@ -132,7 +125,6 @@ pub(crate) fn notice_id(names: &Names, notice: &impl Delivered) -> Option<Notice
     })
 }
 
-/// The plugins of one app that post, and the posts of each.
 pub(crate) struct Owners {
     run: OnceLock<u64>,
     /// At most [`MAX_NOTICE_OWNERS`].
@@ -143,20 +135,19 @@ pub(crate) struct Owners {
 #[derive(Clone)]
 struct Claim {
     names: Names,
-    /// Every half of the plugin in this process posts under the same names, so they share these.
+    /// Shared by all halves of the plugin, which post under the same names.
     posts: Arc<Posts>,
-    /// The owners of its halves that are not closed, the newest last. The halves keep them.
+    /// The owners of the halves that are not closed, the newest last. The halves keep them alive.
     owners: Vec<Weak<dyn NoticeOwner>>,
 }
 
 impl Claim {
-    /// The owner that answers: the newest half's.
+    /// The newest half's owner answers.
     fn owner(&self) -> Option<Arc<dyn NoticeOwner>> {
         self.owners.iter().rev().find_map(Weak::upgrade)
     }
 }
 
-/// One half's place among the owners. It keeps the half's owner.
 pub(crate) struct Registration {
     names: Names,
     owner: Arc<dyn NoticeOwner>,
@@ -171,7 +162,6 @@ impl Owners {
         }
     }
 
-    /// Those of a run of the app with this number, for a test's center.
     pub(crate) fn of_run(run: u64) -> Owners {
         Owners {
             run: OnceLock::from(run),
@@ -180,23 +170,21 @@ impl Owners {
         }
     }
 
-    /// The app's time in the background, which the calls of all plugins share.
     pub(crate) fn background(&self) -> &Background {
         &self.background
     }
 
-    /// No code of anyone else's runs under the lock, so a poisoned one is whole.
+    /// A poisoned lock is safe to use: no foreign code runs under it.
     fn lock(&self) -> MutexGuard<'_, Vec<Claim>> {
         self.claims.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Has `owner` answer for `names` until its half closes, and gives the posts under them. A
-    /// second half of one plugin answers in the place of the first while it is there, and has the
-    /// same posts.
+    /// Registers `owner` for `names` until its half closes, and returns the plugin's posts. A
+    /// second half of one plugin shares the posts and answers in place of the first.
     ///
     /// # Panics
     ///
-    /// When the prefix of `names` is registered with another number of names.
+    /// If the prefix of `names` is registered with another number of names.
     pub(crate) fn register(
         &self,
         names: Names,
@@ -224,14 +212,13 @@ impl Owners {
             drop(claims);
             panic!("{OTHER_COUNT}");
         }
-        // The owners of halves that were dropped unclosed go here, so there is one for each half.
+        // Drops the owners of halves that were dropped without being closed.
         claim.owners.retain(|owner| owner.strong_count() > 0);
         claim.owners.push(Arc::downgrade(&owner));
         Ok((Arc::clone(&claim.posts), Registration { names, owner }))
     }
 
-    /// The half of `registration` closed: its owner is asked no more, and the half before it
-    /// answers again.
+    /// Removes a closed half's owner. The half before it answers again.
     pub(crate) fn withdraw(&self, registration: &Registration) {
         let closed = Arc::downgrade(&registration.owner);
         let mut claims = self.lock();
@@ -243,25 +230,21 @@ impl Owners {
         }
     }
 
-    /// The claim that `notice` falls under, and which notification it is.
     fn find(&self, notice: &impl Delivered) -> Option<(Claim, NoticeId)> {
-        // The system is asked about each name with no lock held.
+        // The system is asked about each name without the lock.
         let claims = self.lock().clone();
         claims
             .into_iter()
             .find_map(|claim| notice_id(&claim.names, notice).map(|id| (claim, id)))
     }
 
-    /// Whether a plugin that is not closed plays a sound.
     pub(crate) fn any_plays_sound(&self) -> bool {
-        // Asked with no lock held.
+        // Asked without the lock.
         let claims = self.lock().clone();
         let mut owners = claims.iter().filter_map(Claim::owner);
         owners.any(|owner| guarded(|| owner.plays_sound()).unwrap_or(false))
     }
 
-    /// How `notice` shows, which arrives while the app is in front: not at all with no owner, as
-    /// with no delegate, and when anything here fails.
     pub(crate) fn presentation_of(&self, notice: &impl Delivered) -> Presentation {
         let shown = guarded(|| {
             let (claim, id) = self.find(notice)?;
@@ -269,7 +252,7 @@ impl Owners {
                 slot: id.slot,
                 raises_banner: notice.is_active(),
             };
-            // Asked again after the answer: the plugin can have ended it while its owner answered.
+            // Checked again after the answer: the plugin can have ended it meanwhile.
             if claim.posts.is_left(id) {
                 let shown = claim.owner()?.present_left(arrival);
                 return claim.posts.is_left(id).then_some(shown);
@@ -284,8 +267,7 @@ impl Owners {
         shown.flatten().unwrap_or(Presentation::Nothing)
     }
 
-    /// Tells the owner of `notice` that the user tapped it. Nobody hears of one with no owner, nor
-    /// of one whose halves are all closed.
+    /// Tells the owner of `notice` that the user tapped it, if a half is still open.
     pub(crate) fn tapped(&self, notice: &impl Delivered) {
         guarded(|| {
             let (claim, id) = self.find(notice)?;
@@ -299,9 +281,8 @@ impl Owners {
     }
 }
 
-/// A number for this run of the app: the time it is first asked for, in ms since 1970, and the
-/// process id in the low 20 bits. A run before this one, and a second instance beside it, have
-/// another. It fits a signed number, as Foundation reads it.
+/// Identifies this run of the app: the time in ms since 1970, with the process id in the low 20
+/// bits. The top bit is clear, since Foundation reads a signed number.
 fn run_number() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let millis = now.map_or(0, |now| u64::try_from(now.as_millis()).unwrap_or(0));
@@ -319,14 +300,12 @@ pub enum DelegateHolder {
     App,
 }
 
-/// The center's place for its delegate, on the main thread.
 pub(crate) trait DelegatePlace {
     fn holder(&self) -> DelegateHolder;
     fn set_ours(&self);
 }
 
-/// Has this crate answer for the center when nobody does. An app's own delegate stays. Whether this
-/// crate answers now.
+/// Sets this crate's delegate if there is none. Returns whether it is in place.
 pub(crate) fn claim_delegate(place: &impl DelegatePlace) -> bool {
     if place.holder() == DelegateHolder::Nobody {
         place.set_ours();

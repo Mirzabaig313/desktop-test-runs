@@ -1,11 +1,12 @@
 use super::*;
+use crate::plugin::bridge::wiped_by;
 
 const VECTORS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../plugins/codec-vectors.txt"
 ));
 
-/// One op of a vector line (the file's header documents the format).
+/// One value of a vector line. The header of the vectors file describes the format.
 #[derive(Debug, Clone)]
 enum Op {
     U8(u8),
@@ -21,7 +22,7 @@ enum Op {
     Some,
 }
 
-/// A read-only op of the invalid section.
+/// What a line of the invalid section reads.
 #[derive(Debug, Clone, Copy)]
 enum ReadOp {
     U8,
@@ -149,7 +150,7 @@ fn write(writer: &mut Writer, ops: &[Op]) {
     }
 }
 
-/// Reads `ops` back, checking each value; the first decode error is returned.
+/// Reads `ops` and checks each value. Returns the first decode error.
 fn read_checked(reader: &mut Reader<'_>, ops: &[Op]) -> Result<(), DecodeError> {
     for op in ops {
         match op {
@@ -169,7 +170,7 @@ fn read_checked(reader: &mut Reader<'_>, ops: &[Op]) -> Result<(), DecodeError> 
     Ok(())
 }
 
-/// Reads `ops` without checking values, as hostile input would be read.
+/// Reads `ops` without checking the values.
 fn read_blind(reader: &mut Reader<'_>, ops: &[ReadOp]) -> Result<(), DecodeError> {
     for op in ops {
         match op {
@@ -287,7 +288,6 @@ fn the_vectors_file_has_what_the_brief_asks_for() {
     has("bool false", &alone(|op| matches!(op, Op::Bool(false))));
     has("bool true", &alone(|op| matches!(op, Op::Bool(true))));
     has("list min", &alone(|op| matches!(op, Op::List(0))));
-    // The largest count cannot be a valid message: its items would not fit. It is refused.
     assert!(
         invalid.iter().any(|v| matches!(v.1[..], [ReadOp::List(1)])
             && v.2 == [0xff; 4]
@@ -336,7 +336,6 @@ fn no_prefix_of_a_valid_message_panics() {
         let read_ops = as_read_ops(ops);
         for cut in 0..bytes.len() {
             let mut reader = Reader::new(&bytes[..cut]);
-            // A cut message is always short of something: it never decodes clean.
             let got = read_blind(&mut reader, &read_ops).and_then(|()| reader.finish());
             assert!(got.is_err(), "{line} cut at {cut} decoded");
         }
@@ -349,7 +348,6 @@ fn a_huge_length_does_not_allocate() {
     assert_eq!(r.bytes(), Err(DecodeError::Truncated));
     let mut r = Reader::new(&[0xff, 0xff, 0xff, 0xff]);
     assert_eq!(r.list_len(1), Err(DecodeError::TooLong));
-    // `count * min_item_bytes` must not overflow into a small number.
     let mut r = Reader::new(&[0xff, 0xff, 0xff, 0xff, 0]);
     assert_eq!(r.list_len(usize::MAX), Err(DecodeError::TooLong));
     let mut r = Reader::new(&[2, 0, 0, 0, 0, 0]);
@@ -371,7 +369,7 @@ fn a_failed_read_does_not_move_the_reader() {
 fn a_sensitive_writer_wipes_what_it_held() {
     let mut w = Writer::sensitive();
     w.bytes(&[7; 10]);
-    // Growing past the first allocation moves the 14 bytes held: the old copy is wiped.
+    // The buffer moves when it grows, and the 14 bytes in the old one are wiped.
     assert_eq!(
         wiped_by(|| {
             w.bytes(&[9; 1000]);
@@ -380,14 +378,12 @@ fn a_sensitive_writer_wipes_what_it_held() {
     );
     assert_eq!(wiped_by(|| drop(w)), 1018, "dropped unfinished");
 
-    // A finished buffer belongs to the caller: nothing is wiped, nothing is lost.
     let mut w = Writer::sensitive();
     w.str("secret");
     let mut out = Vec::new();
     assert_eq!(wiped_by(|| out = w.finish()), 0);
     assert_eq!(out, b"\x06\0\0\0secret");
 
-    // A plain writer wipes nothing.
     let mut w = Writer::new();
     w.bytes(&[7; 10]);
     assert_eq!(

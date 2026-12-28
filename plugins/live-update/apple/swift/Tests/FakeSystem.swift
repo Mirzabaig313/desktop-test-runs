@@ -3,30 +3,28 @@ import XCTest
 
 @testable import LiveActivityParts
 
-/// How long a test waits for another thread before it calls that a hang.
+/// In seconds. A test that waits longer has hung.
 let hangGuard: TimeInterval = 10
 
-/// What a fake activity does when it is asked to end.
 enum EndBehaviour {
-    /// It is dismissed, and the call returns.
     case dismissed
     /// It is over, and still on the Lock Screen.
     case ended
-    /// The call never returns, and nothing changes. It holds no thread.
+    /// The call never returns and holds no thread.
     case hangs
-    /// The call holds its thread until the semaphore is signalled, and nothing changes.
+    /// The call holds its thread until the semaphore is signalled.
     case blocks(DispatchSemaphore)
 }
 
 final class FakeActivity: LiveActivity, @unchecked Sendable {
     let id: String
     let slot: Int
-    /// Fulfilled by each call of `end`, before it does anything.
+    /// Fulfilled at the start of each call of `end`.
     let endAsked = XCTestExpectation(description: "end")
     let updateAsked = XCTestExpectation(description: "update")
     let followed = XCTestExpectation(description: "states followed")
 
-    // Behind `lock`, which makes the class safe to share.
+    // Everything below is guarded by `lock`.
     private let lock = NSLock()
     private var current: LiveActivityState
     private var posts: [LivePost]
@@ -59,18 +57,17 @@ final class FakeActivity: LiveActivity, @unchecked Sendable {
         return state
     }
     var endCalls: Int { lock.withLock { ends } }
-    /// The titles it was given, in order.
     var titles: [String] { lock.withLock { posts.map(\.state.title) } }
 
-    /// The state changes, and the state stream does not say so.
+    /// Changes the state without a report.
     func becomes(_ state: LiveActivityState) { lock.withLock { current = state } }
 
-    /// The state stream says `state`; reading the state does not.
+    /// Reports a state without a change of the state.
     func reports(_ state: LiveActivityState) {
         for told in lock.withLock({ told }) { told(state) }
     }
 
-    /// Runs `work` in the middle of the next read, which then answers what was true before.
+    /// Runs `work` in the middle of the next read, which still answers the old state.
     func duringTheNextRead(_ work: @escaping @Sendable () -> Void) {
         lock.withLock { onNextRead = work }
     }
@@ -101,11 +98,9 @@ final class FakeActivity: LiveActivity, @unchecked Sendable {
         }
     }
 
-    /// Holds the thread it runs on, as ActivityKit's calls do.
     private func block(on semaphore: DispatchSemaphore) { semaphore.wait() }
 
-    /// The stream stays open until its task is cancelled, as ActivityKit's does. It says nothing by
-    /// itself: `reports` does.
+    /// Stays open until its task is cancelled. Only `reports` sends something.
     func followStates(_ told: @escaping @Sendable (LiveActivityState) -> Void) async {
         lock.withLock { self.told.append(told) }
         followed.fulfill()
@@ -118,9 +113,8 @@ final class FakeActivity: LiveActivity, @unchecked Sendable {
     }
 }
 
-/// Holds whoever waits until it opens.
 final class Gate: @unchecked Sendable {
-    // Behind `lock`, which makes the class safe to share.
+    // Everything below is guarded by `lock`.
     private let lock = NSLock()
     private var isOpen = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -146,7 +140,7 @@ final class Gate: @unchecked Sendable {
         }
     }
 
-    /// A gate that never opens lives on: a checked continuation that drops prints a warning.
+    /// Never released, since a checked continuation that is dropped prints a warning.
     private final class Hung: @unchecked Sendable {
         private let lock = NSLock()
         private var gates: [Gate] = []
@@ -156,10 +150,10 @@ final class Gate: @unchecked Sendable {
 
 struct Refused: Error {}
 
-/// The system, whose clock the test moves. `run` runs its work at once on the caller's thread, or on
-/// one of its own when a test makes something hang.
+/// The system, with a clock that the test moves. `run` works on the caller's thread, or on one of
+/// its own when a test makes something hang.
 final class FakeSystem: LiveSystem, @unchecked Sendable {
-    // Behind `lock`, which makes the class safe to share.
+    // Everything below is guarded by `lock`.
     private let lock = NSLock()
     private var listed: [FakeActivity] = []
     private var requested: [FakeActivity] = []
@@ -174,7 +168,7 @@ final class FakeSystem: LiveSystem, @unchecked Sendable {
     private var listCalls = 0
     private var emptyReads = 0
     private var usesThreads = false
-    /// Work on a thread of its own that has not returned.
+    /// Work on threads of its own that has not returned.
     private var openRuns = 0
     private var refusal: (any Error)?
     private var onRequest: (@Sendable () -> Void)?
@@ -188,11 +182,10 @@ final class FakeSystem: LiveSystem, @unchecked Sendable {
         self.maxBlockedCalls = maxBlockedCalls
     }
 
-    // What a test sets.
     func refuseRequests(with error: any Error = Refused()) { lock.withLock { refusal = error } }
     func beforeRequest(_ work: @escaping @Sendable () -> Void) { lock.withLock { onRequest = work } }
     func newActivities(end: EndBehaviour) { lock.withLock { newEnds = end } }
-    /// The system's list never holds an activity that this run started.
+    /// The list never names an activity of this run.
     func hideNewActivities() { lock.withLock { listsNew = false } }
     /// Each read of the list waits for a signal, on a thread of its own.
     func hangTheList() -> DispatchSemaphore {
@@ -203,7 +196,7 @@ final class FakeSystem: LiveSystem, @unchecked Sendable {
         }
         return hang
     }
-    /// Later reads answer at once again. Those that wait still wait.
+    /// Later reads answer at once. Those that wait still do.
     func stopHanging() {
         lock.withLock {
             listHang = nil
@@ -211,7 +204,7 @@ final class FakeSystem: LiveSystem, @unchecked Sendable {
         }
     }
     func useThreads() { lock.withLock { usesThreads = true } }
-    /// The next `count` reads of the list cannot be made, and do not say so.
+    /// The next `count` reads give an empty list.
     func failReads(_ count: Int) { lock.withLock { emptyReads = count } }
     func list(_ activities: [FakeActivity]) { lock.withLock { listed = activities } }
     func forgetHolds() {
@@ -224,9 +217,7 @@ final class FakeSystem: LiveSystem, @unchecked Sendable {
     func setTimeRemaining(_ seconds: Double) { lock.withLock { timeRemaining = seconds } }
     func expireAtOnce() { lock.withLock { expiresAtOnce = true } }
 
-    // What a test reads.
     var started: [FakeActivity] { lock.withLock { requested } }
-    /// Every text on a screen.
     var onScreen: [String] {
         let all = lock.withLock { requested }
         return all.filter { $0.state != .dismissed }.compactMap(\.titles.last)
@@ -251,7 +242,6 @@ final class FakeSystem: LiveSystem, @unchecked Sendable {
         lock.withLock { now = end }
     }
 
-    /// The system takes the background time back.
     func expireBackgroundTasks() {
         for expiry in lock.withLock({ Array(held.values) }) { expiry() }
     }
@@ -323,10 +313,9 @@ final class FakeSystem: LiveSystem, @unchecked Sendable {
     }
 }
 
-/// The answers a call got, in order, and a wait for the first.
 final class Answers: @unchecked Sendable {
     let first = XCTestExpectation(description: "an answer")
-    // Behind `lock`, which makes the class safe to share.
+    // Everything below is guarded by `lock`.
     private let lock = NSLock()
     private var given: [LiveOutcome] = []
 
@@ -350,8 +339,8 @@ func post(_ title: String, slot: Int = 0, text: String? = nil) -> LivePost {
         staleDate: Date(timeIntervalSinceReferenceDate: 0))
 }
 
-/// `LiveActivities` over a fake system, with calls that a test waits for. It is some seconds into its
-/// run, when an empty list is believed at once; `isFresh` is one that has read none.
+/// `LiveActivities` over a fake system, some seconds into its run, when an empty list is believed
+/// at once. `isFresh` is one that has read no list.
 struct Calls {
     let system: FakeSystem
     let activities: LiveActivities
@@ -388,7 +377,7 @@ extension XCTestCase {
         XCTAssertEqual(result, .completed, "it hangs", file: file, line: line)
     }
 
-    /// Lets other threads run until `isTrue`; `hangGuard` only stops a test that hangs.
+    /// Lets other threads run until `isTrue`.
     func eventually(
         _ isTrue: () -> Bool, file: StaticString = #filePath, line: UInt = #line
     ) {

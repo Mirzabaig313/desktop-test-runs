@@ -1,5 +1,5 @@
-//! A block freed with the marker in it, with nobody watching, leaves the marker at its address. The
-//! next block there is not counted for it.
+//! A block freed with the marker in it while nobody watches leaves the marker at its address. The
+//! next block there must not be counted for it.
 
 use framebind_test::free_spy::{FreeSpy, watch};
 

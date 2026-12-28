@@ -1,5 +1,3 @@
-//! The values a host hands a platform half: the call, its reply handle and the events.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -22,7 +20,7 @@ fn taken(seen: &Answers) -> Vec<(u64, Result<Vec<u8>, PluginError>)> {
     std::mem::take(&mut *seen.lock().expect("answers lock"))
 }
 
-/// Call 7 of method 3 with `payload`, and the flag its reply reads for a cancel.
+/// Call 7 of method 3, and the flag that cancels it.
 fn half_call(sensitive: bool, payload: &[u8], answer: HalfAnswer) -> (HalfCall, Arc<AtomicBool>) {
     let cancelled = Arc::new(AtomicBool::new(false));
     let reply = HalfReply::new(7, sensitive, Arc::clone(&cancelled), answer);
@@ -184,7 +182,7 @@ fn message_limit_and_is_sensitive_read_the_channel() {
     assert_eq!(SET.message_limit(), 64);
 }
 
-/// A half with only the required methods: the others do nothing.
+/// Has only the required methods.
 struct Bare;
 
 impl PlatformHalf for Bare {

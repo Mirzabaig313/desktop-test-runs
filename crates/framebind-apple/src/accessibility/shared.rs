@@ -1,12 +1,9 @@
-//! What the glue and the elements share on the main thread: the consumer tree, the element map,
-//! the view's address, the bounded action queue, the flags of the action path, and the shell's
-//! hook.
+//! What the glue and the elements share on the main thread. The system calls an element outside any
+//! export, so an element holds a `Weak<Shared>`.
 //!
-//! The system calls an element outside any export, so an element reaches the tree and the other
-//! elements only through a `Weak<Shared>`. Every borrow here is a `try_borrow`: a read that
-//! finds a borrow held answers nothing, and no panic reaches the system. No borrow is held while the
-//! hook runs, and an element leaves the map under a borrow but is dropped after it, since an
-//! element's drop can read the map.
+//! Every borrow is a `try_borrow`, so a call from inside another finds nothing and does not panic
+//! into the system. No borrow is held while the hook runs or while an element is dropped, since
+//! both can come back here.
 
 use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, VecDeque};
@@ -19,14 +16,12 @@ use accesskit_consumer::Tree;
 
 use super::mapping::ElementRule;
 
-/// Element actions that wait for the next flush, at most. A person acts far slower than the
-/// main queue turns, so a full queue means the flush is not running: the newest action is
-/// refused and counted, and no hook is called for it.
+/// Most element actions that wait for a flush. A person never fills the queue, so a full one means
+/// that no flush runs. Further actions are refused and counted.
 pub(crate) const MAX_QUEUED_ACTIONS: usize = 32;
 
-/// The shell's hook: a C function and its context. The shell's function must only schedule a
-/// flush on the main queue. The glue calls it on the main thread, never under a borrow of
-/// [`Shared`].
+/// The shell's hook, a C function and its context. It only schedules a flush on the main queue, and
+/// is never called under a borrow of [`Shared`].
 #[derive(Clone, Copy)]
 pub(crate) struct Hook {
     call: extern "C" fn(*mut c_void),
@@ -43,14 +38,13 @@ impl Hook {
     }
 }
 
-/// An element's action, waiting for the flush: a node and what to do, no text.
+/// An element's action, waiting for the flush.
 #[derive(Clone, Copy)]
 pub(super) struct Queued {
     pub(super) node: NodeId,
     pub(super) action: Action,
 }
 
-/// The state the glue and every element share. `E` is the port's element.
 pub(crate) struct Shared<E> {
     tree: RefCell<Option<Tree>>,
     elements: RefCell<HashMap<NodeId, E>>,
@@ -58,18 +52,18 @@ pub(crate) struct Shared<E> {
     hook: Cell<Option<Hook>>,
     actions: RefCell<VecDeque<Queued>>,
     refused: Cell<u32>,
-    /// Pixels per point, from the last tree the glue built.
+    /// Pixels per point of the held tree.
     scale: Cell<f64>,
-    /// The element VoiceOver's cursor is on, as the elements report it.
+    /// The element VoiceOver's cursor is on.
     platform_focus: Cell<Option<NodeId>>,
     activated: Cell<bool>,
     deactivated: Cell<bool>,
     flush_scheduled: Cell<bool>,
     retry_wanted: Cell<bool>,
-    /// An action of the last flush changed the app, or panicked and may have. It is here and not
-    /// in the flush's answer, so a panic in a later action does not take it away.
+    /// An action changed the app, or panicked and may have. Not in the flush's answer, which a
+    /// panic in a later action would lose.
     frame_wanted: Cell<bool>,
-    /// Questions and element methods running now.
+    /// Questions and element methods that run now.
     busy: Cell<u32>,
 }
 
@@ -94,8 +88,8 @@ impl<E> Default for Shared<E> {
     }
 }
 
-/// Raises `busy` while a question export or an element method runs, and lowers it on drop.
-/// When the last one ends and a flush answered busy meanwhile, the hook is called once.
+/// Held while a question or an element method runs. When the last one ends, it calls the hook for a
+/// flush that found the state busy.
 pub(crate) struct Question<'a, E> {
     shared: &'a Shared<E>,
 }
@@ -110,8 +104,8 @@ impl<E> Drop for Question<'_, E> {
     }
 }
 
-/// Held while a flush runs the queued actions. On drop, a panic's unwind included, it asks for
-/// another flush when actions still wait: a panic leaves those behind it in the queue.
+/// Held while a flush runs the queued actions. A panic leaves the rest in the queue, and the drop
+/// then asks for another flush.
 pub(super) struct Running<'a, E> {
     shared: &'a Shared<E>,
 }
@@ -124,21 +118,19 @@ impl<E> Drop for Running<'_, E> {
     }
 }
 
-/// What an element reads and asks for.
 impl<E> Shared<E> {
-    /// Marks a question or an element method as running, until the guard drops.
     pub(crate) fn question(&self) -> Question<'_, E> {
         self.busy.set(self.busy.get().saturating_add(1));
         Question { shared: self }
     }
 
-    /// Runs `read` on the tree, or answers `None` while there is none or it is borrowed.
+    /// `None` while there is no tree or it is borrowed.
     pub(crate) fn read_tree<T>(&self, read: impl FnOnce(&Tree) -> T) -> Option<T> {
         let tree = self.tree.try_borrow().ok()?;
         tree.as_ref().map(read)
     }
 
-    /// Runs `read` on the element map, or answers `None` while it is borrowed.
+    /// `None` while the map is borrowed.
     pub(crate) fn read_elements<T>(
         &self,
         read: impl FnOnce(&HashMap<NodeId, E>) -> T,
@@ -146,8 +138,8 @@ impl<E> Shared<E> {
         self.elements.try_borrow().ok().map(|map| read(&map))
     }
 
-    /// Keeps `element` for `node`; false, and nothing kept, while the map is borrowed. An
-    /// element it replaces is dropped after the borrow.
+    /// Keeps `element` for `node`. False while the map is borrowed. An element it replaces is
+    /// dropped after the borrow.
     pub(crate) fn insert_element(&self, node: NodeId, element: E) -> bool {
         let Ok(mut map) = self.elements.try_borrow_mut() else {
             return false;
@@ -158,9 +150,9 @@ impl<E> Shared<E> {
         true
     }
 
-    /// Queues `action` on `node` for the next flush. Refused (false, no hook call) before
-    /// attach, for a node the tree does not hold, while the tree or the queue is borrowed, and
-    /// when [`MAX_QUEUED_ACTIONS`] wait. The first action after a flush calls the hook.
+    /// Queues `action` for the next flush. Refused before attach, for a node that is not in the
+    /// tree, while the tree or the queue is borrowed, and when the queue is full. The first action
+    /// after a flush calls the hook.
     pub(crate) fn queue(&self, node: NodeId, action: Action) -> bool {
         if !self.is_attached() {
             return false;
@@ -188,30 +180,26 @@ impl<E> Shared<E> {
         true
     }
 
-    /// Notes the element VoiceOver's cursor is on, or none.
     #[cfg(any(test, target_os = "ios"))]
     pub(crate) fn set_platform_focus(&self, node: Option<NodeId>) {
         self.platform_focus.set(node);
     }
 
-    /// The host view's address, until the glue is dropped.
+    /// The host view's address, from attach until the glue is dropped.
     pub(crate) fn view(&self) -> Option<NonNull<c_void>> {
         self.view.get()
     }
 
-    /// Pixels per point.
     pub(crate) fn scale(&self) -> f64 {
         self.scale.get()
     }
 }
 
-/// Clones of a kept element: for a platform's object, one more reference to it.
 impl<E: Clone> Shared<E> {
-    /// The element of `node`: the one the map keeps, or the one `make` gives, kept. `None` for the
-    /// root (the view stands for it), a node the tree lacks or hides (a kept element too: a node
-    /// that turned hidden keeps its element until it leaves the tree, but is not handed out),
-    /// while the tree or the map is borrowed, and when `make` gives none. No borrow is held while
-    /// `make` runs, and an element the new one replaces is dropped after the borrow.
+    /// The element of `node`, made with `make` and kept when the map has none. `None` for the root,
+    /// which the view stands for, for a node that is hidden or not in the tree, and while the tree
+    /// or the map is borrowed. A node that turned hidden keeps its element, but it is not handed
+    /// out. No borrow is held while `make` runs.
     pub(crate) fn element_or_make(
         &self,
         node: NodeId,
@@ -236,9 +224,8 @@ impl<E: Clone> Shared<E> {
     }
 }
 
-/// What the glue does with it.
 impl<E> Shared<E> {
-    /// Keeps the view and the hook, and takes the queue's room; false for a second attach.
+    /// Keeps the view and the hook. False for a second attach.
     pub(super) fn attach(&self, view: NonNull<c_void>, hook: Hook) -> bool {
         let Ok(mut actions) = self.actions.try_borrow_mut() else {
             return false;
@@ -252,7 +239,6 @@ impl<E> Shared<E> {
         true
     }
 
-    /// Forgets the view and the hook (the glue's drop).
     pub(super) fn detach(&self) {
         self.view.set(None);
         self.hook.set(None);
@@ -262,7 +248,6 @@ impl<E> Shared<E> {
         self.view.get().is_some()
     }
 
-    /// Whether a borrow of the tree is held (an element's read).
     pub(super) fn is_tree_borrowed(&self) -> bool {
         self.tree.try_borrow_mut().is_err()
     }
@@ -287,16 +272,14 @@ impl<E> Shared<E> {
         self.platform_focus.get()
     }
 
-    /// Asks the flush to activate (`true`) or deactivate (`false`), calling the hook when no
-    /// flush is asked for already.
+    /// Asks the flush to turn accessibility on or off.
     pub(super) fn ask_activation(&self, active: bool) {
         self.activated.set(active);
         self.deactivated.set(!active);
         self.schedule();
     }
 
-    /// Takes the activation the flush was asked for: `Some(true)` to build, `Some(false)` to
-    /// turn off.
+    /// Takes what the flush was asked for: `Some(true)` to build, `Some(false)` to turn off.
     pub(super) fn take_activation(&self) -> Option<bool> {
         if self.deactivated.replace(false) {
             return Some(false);
@@ -304,26 +287,23 @@ impl<E> Shared<E> {
         self.activated.replace(false).then_some(true)
     }
 
-    /// A flush that found a question running: the flush stays asked for and is retried when
-    /// the question ends.
+    /// Keeps the flush asked for and retries it when the running question ends.
     pub(super) fn answer_busy(&self) {
         self.flush_scheduled.set(true);
         self.retry_wanted.set(true);
     }
 
-    /// Marks the queued actions as running, until the guard drops.
     pub(super) fn running(&self) -> Running<'_, E> {
         Running { shared: self }
     }
 
-    /// Runs one action. A frame is wanted when it answers true, and when it panics.
+    /// Runs one action. A frame is wanted when it answers true and when it panics.
     pub(super) fn run_action(&self, action: impl FnOnce() -> bool) {
         let before = self.frame_wanted.replace(true);
         let wanted = action();
         self.frame_wanted.set(before || wanted);
     }
 
-    /// Whether an action wants a frame, and forgets it.
     pub(super) fn take_frame_wanted(&self) -> bool {
         self.frame_wanted.replace(false)
     }
@@ -336,26 +316,21 @@ impl<E> Shared<E> {
         self.actions.try_borrow().map_or(0, |actions| actions.len())
     }
 
-    /// The oldest queued action, taken under a short borrow.
     pub(super) fn pop_action(&self) -> Option<Queued> {
         self.actions.try_borrow_mut().ok()?.pop_front()
     }
 
-    /// Empties the queue; its room stays.
     pub(super) fn clear_actions(&self) {
         if let Ok(mut actions) = self.actions.try_borrow_mut() {
             actions.clear();
         }
     }
 
-    /// Takes the tree and every element out. The tree is dropped after the borrows; the elements
-    /// are the caller's to drop, with no borrow held.
+    /// Takes the tree and every element out. The caller drops the elements, with no borrow held.
     pub(super) fn drop_tree(&self) -> HashMap<NodeId, E> {
         let (tree, elements) = (self.tree.try_borrow_mut(), self.elements.try_borrow_mut());
-        // The glue drops the tree from its own calls only (the background, a lock, a
-        // deactivation, its drop), which run inside an export, and an element method never
-        // calls an export while it holds a borrow: both borrows succeed. A failure would keep
-        // the app's text, so a debug build stops on it.
+        // Only the glue's own calls drop the tree. They run inside an export, and no element calls
+        // an export while it holds a borrow. A failure would keep the app's text in memory.
         debug_assert!(
             tree.is_ok() && elements.is_ok(),
             "the tree or the map is borrowed while the glue drops them"
@@ -367,8 +342,7 @@ impl<E> Shared<E> {
         elements.unwrap_or_default()
     }
 
-    /// Takes the elements of `removed` out of the map, for the caller to drop with no borrow held.
-    /// An id with no element is ignored.
+    /// Takes the elements of `removed` out of the map. The caller drops them, with no borrow held.
     pub(super) fn take_elements(&self, removed: &[NodeId]) -> Vec<E> {
         let Ok(mut map) = self.elements.try_borrow_mut() else {
             return Vec::new();
@@ -389,7 +363,6 @@ impl<E> Shared<E> {
     }
 }
 
-/// What the tests read and hold.
 #[cfg(test)]
 impl<E> Shared<E> {
     pub(crate) fn refused(&self) -> u32 {
@@ -416,7 +389,6 @@ impl<E> Shared<E> {
         self.tree.borrow_mut()
     }
 
-    /// Whether no borrow of the tree, the map or the queue is held.
     pub(crate) fn is_free(&self) -> bool {
         self.tree.try_borrow_mut().is_ok()
             && self.elements.try_borrow_mut().is_ok()
@@ -424,7 +396,7 @@ impl<E> Shared<E> {
     }
 }
 
-/// Counts and flags only: the tree and the elements hold the app's text.
+/// Counts and flags only, since the tree and the elements hold the app's text.
 impl<E> fmt::Debug for Shared<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let elements = self.elements.try_borrow().map(|map| map.len()).ok();

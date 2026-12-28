@@ -1,4 +1,4 @@
-//! The wheel and the touchpad over event sequences written by hand after the protocol.
+//! The scroll decoder over hand-written events.
 
 use framebind_core::{ScrollInput, ScrollInputPhase};
 
@@ -33,7 +33,7 @@ const fn stop(time_ms: u32, axis: u32) -> PointerSignal {
     PointerSignal::AxisStop { time_ms, axis }
 }
 
-/// The scroll inputs of `signals`. Nothing else comes of them.
+/// The scroll inputs of `signals`, which must make no other step.
 fn scrolls(pointer: &mut PointerState, signals: &[PointerSignal]) -> Vec<ScrollInput> {
     scrolls_at(pointer, NOW, signals)
 }
@@ -60,7 +60,7 @@ fn step(dx_px: f32, dy_px: f32) -> ScrollInput {
     input(dx_px, dy_px, ScrollInputPhase::Step)
 }
 
-/// The velocity of the one end in `inputs`, which is the last of them.
+/// The velocity of the last input, which must be the only end.
 fn end_velocity(inputs: &[ScrollInput]) -> [f32; 2] {
     match inputs.last().map(|input| input.phase) {
         Some(ScrollInputPhase::End { velocity }) => velocity,
@@ -68,8 +68,8 @@ fn end_velocity(inputs: &[ScrollInput]) -> [f32; 2] {
     }
 }
 
-/// A finger's moves down, one every `every_ms` from 1,000 ms on, each its own frame, read when
-/// they happen; then the stop `rest_ms` after the last.
+/// A finger that scrolls down by `values`, one every `every_ms`, and lifts `rest_ms` after the
+/// last.
 fn finger_scroll(values: &[f64], every_ms: u32, rest_ms: u32) -> Vec<ScrollInput> {
     let mut pointer = inside();
     let mut inputs = Vec::new();
@@ -148,7 +148,7 @@ fn a_stop_beside_a_move_goes_on() {
 
 #[test]
 fn the_end_carries_the_measured_velocity() {
-    // 10 units every 10 ms down: 1,000 units/s, 1,500 px/s, the content moving up.
+    // 10 units every 10 ms are 1,000 units/s or 1,500 px/s. The content moves up.
     let inputs = finger_scroll(&[10.0; 8], 10, 5);
     assert_eq!(end_velocity(&inputs), [0.0, -1_500.0]);
 }
@@ -307,8 +307,8 @@ fn an_ended_scroll_has_no_velocity() {
     assert_eq!(again, [], "nothing is open outside the window");
 }
 
-/// A finger's moves down of `value` units, one every `every_ms` from `first_ms` on, and the stop
-/// with the last of them, all read at `read_ns`, one event a little after the other.
+/// A finger that scrolls down in steps of `value`, one every `every_ms` from `first_ms` on, and
+/// lifts with the last. All events are read at about `read_ns`.
 fn finger_burst(
     pointer: &mut PointerState,
     (first_ms, every_ms, moves): (u32, u32, u32),
@@ -332,7 +332,7 @@ fn finger_burst(
     inputs
 }
 
-/// 2 px every 10 ms: a slow scroll of 200 px/s.
+/// 2 px every 10 ms, a slow scroll of 200 px/s.
 const SLOW: f64 = 2.0 / VIEWPORT.scale as f64;
 const SLOW_PX_PER_S: f32 = 200.0;
 

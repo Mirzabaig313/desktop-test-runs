@@ -1,11 +1,8 @@
-//! The file's bytes: what the writer makes, and every way the reader refuses a file.
-
 use framebind_test::wire_vectors::hex_field;
 
 use super::*;
 
-/// The lines of `file-vectors.txt` with `parts` parts: 2 for a file that is read, 3 for one that is
-/// refused.
+/// The lines of `file-vectors.txt` with `parts` parts: 2 for an accepted file, 3 for a refused one.
 fn vectors(parts: usize) -> Vec<Vec<&'static str>> {
     let lines: Vec<Vec<&str>> = include_str!("../../file-vectors.txt")
         .lines()
@@ -29,7 +26,7 @@ fn entries(values: &[(&str, Value)]) -> Entries {
     entries
 }
 
-/// A file with one entry of these raw parts.
+/// A file with one entry, whose parts may be invalid.
 fn file_with(key: &[u8], kind: u8, value: &[u8]) -> Vec<u8> {
     let mut file = b"FBS\x01\x01\x00".to_vec();
     file.push(key.len() as u8);
@@ -47,7 +44,7 @@ fn refusal(file: &[u8]) -> Option<SettingsError> {
 #[test]
 fn each_type_round_trips() {
     let settings = entries(&[
-        // Not in the order of the keys, which the file has.
+        // Not in key order.
         ("scale", Value::F64(1.5)),
         ("dark", Value::Bool(true)),
         ("name", Value::Text("Zo\u{eb}".into())),
@@ -228,7 +225,7 @@ fn the_size_bound_refuses_a_change() {
     let file = full.encode();
     assert_eq!(file.len(), MAX_SETTINGS_FILE_BYTES);
     assert_eq!(refusal(&file), None, "the largest file is read");
-    // A value that grows is counted without the one it replaces.
+    // The replaced value does not count towards the limit.
     let same_size = Value::Text("b".repeat(last));
     assert_eq!(full.set("z", same_size), Ok(true));
 }
@@ -245,7 +242,7 @@ fn the_version_is_judged_before_the_size() {
     assert_eq!(refusal(&file), Some(SettingsError::Corrupt), "version 0");
 }
 
-/// Entries that are all good and one byte too many in all: only the size speaks against them.
+/// Every entry is valid; only the size is wrong.
 #[test]
 fn a_whole_file_past_the_cap_is_corrupt() {
     let mut file = b"FBS\x01\x11\x00".to_vec();

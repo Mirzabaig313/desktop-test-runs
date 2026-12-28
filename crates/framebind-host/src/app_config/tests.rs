@@ -1,5 +1,3 @@
-//! The host's start-up check of the app's allocator choice (`check_zero_on_free`).
-
 use std::cell::RefCell;
 
 use super::{AppConfig, StartRefusal, ZERO_ON_FREE_OFF_LINE, ZeroOnFreeChoice, check_zero_on_free};
@@ -8,7 +6,6 @@ fn config(choice: ZeroOnFreeChoice) -> AppConfig {
     AppConfig::new(framebind_gallery::gallery).__declared_by_app(choice)
 }
 
-/// Runs the check, returning its outcome and every line it wrote to the info log.
 fn checked(config: AppConfig) -> (Result<ZeroOnFreeChoice, StartRefusal>, Vec<String>) {
     let lines = RefCell::new(Vec::new());
     let info = |line: &str| lines.borrow_mut().push(line.to_owned());
@@ -60,7 +57,6 @@ mod declared {
         panic!("the app's config panics")
     }
 
-    /// The choice of the config `declared_config` returns, and its info and error lines.
     fn declared(
         config: fn() -> AppConfig,
         choice: ZeroOnFreeChoice,
@@ -110,10 +106,9 @@ mod declared {
         );
     }
 
-    /// The code [`event_loop`] returns, which no start-up step returns.
+    /// Returned by no start-up step.
     const LOOP_CODE: i32 = 7;
 
-    /// A stand-in event loop: it writes the choice of the config it got and returns its code.
     fn event_loop(config: AppConfig, errors: &Log) -> i32 {
         errors(match config.zero_on_free() {
             ZeroOnFreeChoice::On => "loop=on",
@@ -123,7 +118,6 @@ mod declared {
         LOOP_CODE
     }
 
-    /// The code `start_declared_app` returns, and its info and error lines.
     fn started(
         config: fn() -> AppConfig,
         choice: ZeroOnFreeChoice,
@@ -199,7 +193,7 @@ mod lab_root {
 
     const COUNT_ONE: &str = "warning=RendererProp count=1";
 
-    /// A config whose normal root and, when `with_lab_root`, lab root note which one ran.
+    /// The roots note which of them ran.
     fn config(with_lab_root: bool) -> (AppConfig, Events) {
         let events = Events::default();
         let normal = Rc::clone(&events);
@@ -219,7 +213,6 @@ mod lab_root {
         (config, events)
     }
 
-    /// Starts a host on `config`, which runs the root it chose.
     pub(super) fn start(config: AppConfig) {
         let (_, log) = recording_log();
         drop(Host::new(
@@ -229,7 +222,6 @@ mod lab_root {
         ));
     }
 
-    /// `config` with the lab property `value`, and the lines it wrote to the log.
     fn applied(config: AppConfig, value: &[u8]) -> (AppConfig, Vec<String>) {
         let lines = RefCell::new(Vec::new());
         let info = |line: &str| lines.borrow_mut().push(line.to_owned());
@@ -273,8 +265,6 @@ mod lab_root {
         assert_eq!(*events.borrow(), ["lab SmallChangeAtRest"]);
     }
 
-    /// What [`AppConfig::apply_lab_start`] made of `value`: the config and the screen it opens,
-    /// or `None` for a refused value.
     fn started(config: AppConfig, value: &[u8]) -> (AppConfig, Option<Option<LabScreen>>) {
         let (config, started) = config.apply_lab_start(value);
         (config, started.map(|started| started.screen))
@@ -294,8 +284,6 @@ mod lab_root {
         assert_eq!(*events.borrow(), ["lab List"]);
     }
 
-    /// Only a lab start says that a recording shows the app: without the value, and in an app that does
-    /// not allow the lab, the app's own choice holds.
     #[test]
     fn lab_start_shows_the_app_in_a_capture() {
         let hides = |config: AppConfig, value: &[u8]| {
@@ -313,7 +301,6 @@ mod lab_root {
 
     #[test]
     fn lab_start_takes_page_and_report_only() {
-        // Every other key of the property, a pair the parser counts, no value and one too long.
         let long = [b'x'; crate::statistics::MAX_PROP_VALUE_BYTES];
         for value in [
             &b"report=0,partial=1"[..],
@@ -457,7 +444,7 @@ mod lab_root {
 
     #[test]
     fn the_counts_of_one_property_are_one_line() {
-        // `bogus` and the missing lab root: two pairs, one line, a count and no text.
+        // `bogus` and the missing lab root.
         let (config, _) = config(false);
         let (_, lines) = applied(config, b"open=s6,bogus=1");
         assert_eq!(lines, ["warning=RendererProp count=2"]);
@@ -637,14 +624,13 @@ mod host_values {
     use super::super::AppConfig;
     use super::lab_root::start;
 
-    /// What each root that ran read from `app_version`, with the root's name.
+    /// The name of each root that ran, and what it read from `app_version`.
     type Seen = Rc<RefCell<Vec<(&'static str, Option<AppVersion>)>>>;
 
     fn version() -> AppVersion {
         AppVersion::new("3.1", 31).expect("short, printable")
     }
 
-    /// A config whose normal root and lab root note what they read, with the lab override on.
     fn recording_config() -> (AppConfig, Seen) {
         let seen = Seen::default();
         let normal = Rc::clone(&seen);
@@ -682,7 +668,6 @@ mod host_values {
     #[test]
     fn the_lab_root_gets_the_values_too() {
         let values = HostValues::new().with_app_version(version());
-        // The host may set the values before or after the lab property is applied.
         let (config, seen) = recording_config();
         start(open_lab(config.with_host_values(values.clone())));
         assert_eq!(*seen.borrow(), [("lab", Some(version()))]);

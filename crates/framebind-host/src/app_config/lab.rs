@@ -1,5 +1,5 @@
-//! Framebind's own lab: the screens a lab value can start an app on, and what the value does to the
-//! app's config. It is part of a build with the crate's `lab` feature only.
+//! The screens a lab value can start an app on, and how such a value changes the app's config.
+//! Built with the `lab` feature only.
 
 use framebind_core::{App, HostValues, View};
 #[cfg(doc)]
@@ -9,92 +9,64 @@ use framebind_text::TextPainter;
 use super::{AppConfig, CaptureHiding};
 use crate::lab_property;
 
-/// A screen the lab property `debug.framebind.renderer` can ask an app to start on, with a key
-/// of the form `open=<name>`. It reaches the app only through [`AppConfig::with_lab_root`].
-///
-/// The iPhone and the Mac take the same keys from the launch argument `--lab`, which any
-/// unsandboxed process of the user can pass on a Mac. The lab root's screen replaces the app's
-/// normal root, so an unlock screen there is skipped unless the lab root builds it too. An app
-/// that ships to users leaves [`RendererConfig::with_lab_override`] off.
-///
-/// The enum is `#[non_exhaustive]`: a lab root matches it with a fallback arm.
+/// A screen for the lab property's key `open`. An app builds it with [`AppConfig::with_lab_root`].
 ///
 /// For Framebind's own lab, [outside the version promise](crate#what-is-promised).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LabScreen {
-    /// `open=s6`: the renderer lab's scene S6, a page at rest with one spinner, shown on the
-    /// whole surface.
+    /// `open=s6`: a page at rest with one spinner.
     SmallChangeAtRest,
-    /// `open=s2`: the renderer lab's scene S2, a feed of cards at its top, shown on the whole
-    /// surface. A user's drag or fling scrolls it.
+    /// `open=s2`: a feed of cards, at its top.
     CardFeed,
-    /// `open=s3`: the renderer lab's scene S3, the card feed with an opaque sheet over its lower
-    /// 60% and a dialog, shown on the whole surface with the sheet shown and the dialog closed.
-    /// The sheet's "Done" button opens the dialog and the dialog's "Close" button closes it.
+    /// `open=s3`: the card feed under an open sheet. The sheet's "Done" button opens a dialog, and
+    /// "Close" closes it.
     StackedSheets,
-    /// `open=s7`: the renderer lab's scene S7, a navigator whose root is the card feed at its
-    /// top, shown on the whole surface. Each card's "Open" button pushes a text page with the
-    /// navigator's own transition, and the system back pops it.
+    /// `open=s7`: a navigator over the card feed. A card's "Open" button pushes a page, and back
+    /// pops it.
     Transition,
-    /// `open=s9`: the renderer lab's scene S3 with its dialog in the island motion, shown on the
-    /// whole surface with the sheet shown and the dialog closed. The sheet's "Done" button opens
-    /// the dialog, which grows out of a pill, and the dialog's "Close" button closes it.
+    /// `open=s9`: like `open=s3`, with a dialog that grows out of a pill.
     IslandDialog,
-    /// `open=s7,dim=blend`: scene S7 as for `open=s7`, with the navigator's dim drawn as a
-    /// translucent black layer over the page below and not as a darkened page, for a lab run
-    /// that compares the two in one build. `dim=blend` names no other screen.
+    /// `open=s7,dim=blend`: like `open=s7`, with the dim drawn as a translucent layer over the page
+    /// below.
     TransitionBlendedDim,
-    /// `open=glass_weight`: the renderer lab's calibration scene of the glass pass, one glass surface over
-    /// a checker, drawn for 600 frames and then at rest. With `replay` and `glass=again` the log holds the
-    /// figures the glass weight of the cost model is worked out from.
+    /// `open=glass_weight`: one glass surface over a checker, drawn for 600 frames. With `replay`
+    /// and `glass=again` it measures the cost of glass.
     GlassWeight,
-    /// `open=https`: the HTTPS lab screen, for the HTTPS plugin's comparison against a direct
-    /// platform call. The app's lab root gives that screen the host of the measure server its
-    /// build trusts.
+    /// `open=https`: compares the HTTPS plugin with a direct platform call.
     Https,
-    /// `open=images`: the gallery's Images page as a screen of its own, for the comparison of
-    /// pictures against a native page: a hero, rows of photo thumbnails from the app's assets
-    /// and cards of the other picture sources. A fling scrolls the thumbnails.
+    /// `open=images`: the gallery's Images page.
     Images,
-    /// `open=list`: the app's list page at its top, at rest.
+    /// `open=list`: the list page, at its top.
     List,
-    /// `open=list_flings`: the list page as for `open=list`, for a run with no person. The Apple
-    /// host flings it a fixed number of times; the other hosts send no fling of their own, so
-    /// there it is `open=list`.
+    /// `open=list_flings`: the list page, which the Apple host flings a fixed number of times. On
+    /// other hosts the same as `open=list`.
     ListFlings,
-    /// `open=text`: the app's page of mixed text, at rest.
+    /// `open=text`: the page of mixed text.
     Text,
-    /// `open=fields`: the app's page of text fields, with no field focused.
+    /// `open=fields`: the page of text fields, none focused.
     Fields,
 }
 
-/// What [`AppConfig::apply_lab_start`] took from a value.
+/// The result of [`AppConfig::apply_lab_start`].
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LabStarted {
-    /// The screen the app starts on, when the value names one.
+    /// The screen that the app starts on, if the value names one.
     pub screen: Option<LabScreen>,
 }
 
-/// Builds an app around the root an app gave for a lab screen, with the host's text painter and
-/// the host's values.
 pub(super) type LabRootBuild = Box<dyn FnOnce(LabScreen, TextPainter, HostValues) -> App>;
 
 impl AppConfig {
-    /// With a root for the lab screens the lab property can name (`open=<name>`, see
-    /// [`LabScreen`]). When the app allows the lab override
-    /// ([`RendererConfig::with_lab_override`]) and the property names a screen, the host builds
-    /// the app around `root(screen)` in place of the root given to [`AppConfig::new`]; the
-    /// closure runs once, when the host starts. A config without this call ignores `open`: the
-    /// host counts the key as an ignored pair and builds the normal root. An app that does not
-    /// allow the lab override never has the property read.
+    /// Sets a root for the lab screens ([`LabScreen`]). If the app allows the lab override
+    /// ([`RendererConfig::with_lab_override`]) and the lab property names a screen, the host builds
+    /// the app around `root(screen)` instead of its normal root. Without this call the key `open`
+    /// is ignored.
     ///
-    /// On the iPhone and the Mac the launch argument `--lab open=<name>` names the screen, and on
-    /// a Mac any unsandboxed process of the user can pass it. `root(screen)` replaces the app's
-    /// normal root, so an unlock screen there is skipped unless the lab root builds it too. An
-    /// app that ships to users leaves the lab override off.
+    /// The lab root replaces an unlock screen too. On a Mac any unsandboxed process of the user can
+    /// pass `--lab open=<name>`, so an app for users must leave the override off.
     ///
     /// ```
     /// use framebind_host::{AppConfig, LabScreen};
@@ -127,12 +99,8 @@ impl AppConfig {
         self
     }
 
-    /// This config for the lab property `value` (its bytes without the NUL): the renderer
-    /// config the keys set, and the lab root built in place of the normal root when `open`
-    /// names a screen and the app gave a lab root. A pair that was not applied, `open` without
-    /// a lab root included, is logged to `info` as one count, never as text
-    /// ([`lab_property::warning_line`]). A config that does not allow the lab override comes
-    /// back unchanged and logs nothing.
+    /// Applies the lab property `value`, without its NUL. Pairs that are ignored are logged to
+    /// `info` as a count. If the app does not allow the lab override, nothing changes.
     #[doc(hidden)]
     pub fn apply_lab_property(self, value: &[u8], info: &dyn Fn(&str)) -> AppConfig {
         let merged = lab_property::merge(self.renderer, value);
@@ -148,13 +116,10 @@ impl AppConfig {
         config
     }
 
-    /// This config for a lab start `value` that may choose a page, the frame report and
-    /// whether a capture shows the app, and nothing else (`open`, `dim=blend` beside `open=s7`,
-    /// `report`, `capture=show`): the launch argument of the
-    /// Apple host, which a release build reads. The value is the lab property's, read by the same
-    /// parser. It is taken whole or refused whole: `None`, with the config unchanged, for a value
-    /// with any pair the parser ignores, any other key, no key at all, a screen no lab root
-    /// opens, and an app that does not allow the lab override. It logs nothing.
+    /// Applies a lab `value` that only chooses the start: `open`, `dim`, `report` and `capture`. A
+    /// release build of the Apple host reads this from its launch argument. The value is taken as a
+    /// whole or not at all: `None` if any other key or an ignored pair is in it, if there is no lab
+    /// root for its screen, or if the app does not allow the lab override.
     #[doc(hidden)]
     #[must_use]
     pub fn apply_lab_start(self, value: &[u8]) -> (AppConfig, Option<LabStarted>) {
@@ -181,8 +146,7 @@ impl AppConfig {
         (config, Some(started))
     }
 
-    /// Builds the lab root for `screen`, when there is one to open and the app gave a lab root.
-    /// The second value is 1 for a screen with no lab root to open it, and 0 otherwise.
+    /// Builds the lab root for `screen`. The number is 1 if there is no lab root for it, else 0.
     pub(super) fn open_screen(mut self, screen: Option<LabScreen>) -> (AppConfig, u32) {
         let Some(screen) = screen else {
             return (self, 0);

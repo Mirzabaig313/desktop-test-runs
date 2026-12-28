@@ -1,5 +1,4 @@
-//! A capture through the exports: what the next frame draws and what the cover answers, for each choice
-//! of the app.
+//! A capture of the screen, through the exports.
 
 use framebind_host::CaptureHiding;
 
@@ -10,8 +9,7 @@ use crate::codes::{
     COVER_EVENT_INACTIVE, COVER_UP,
 };
 
-/// The glyphs of the first frame after the capture started, and the cover's answer, in an app that
-/// hides `hiding`.
+/// The glyphs of the first frame after a capture started, and the cover's answer.
 fn captured(hiding: CaptureHiding) -> (usize, i32) {
     APP_MODE.set(AppMode::Hides(hiding));
     let host = new_host();
@@ -44,8 +42,7 @@ fn a_capture_hides_what_the_app_chose() {
     assert_eq!(captured(CaptureHiding::Nothing), (4, 0));
 }
 
-/// A host of an app that hides `hiding` and whose own code panics on a capture when `panics`, drawing into
-/// `fake`, with one frame drawn.
+/// After one frame. With `panics` the app's own code panics on a capture.
 fn host_that(hiding: CaptureHiding, panics: bool, fake: FakeBackend, probe: &Probe) -> i64 {
     APP_MODE.set(if panics {
         AppMode::PanicsInCapture(hiding)
@@ -63,8 +60,6 @@ fn host_that(hiding: CaptureHiding, panics: bool, fake: FakeBackend, probe: &Pro
     host
 }
 
-/// The app's code panics on hearing of the capture: the shell is told of a change all the same, so it
-/// asks for the cover and draws the frame that shows no secret.
 #[test]
 fn a_panic_in_the_app_stops_no_hiding() {
     for (hiding, cover) in [
@@ -87,8 +82,7 @@ fn a_panic_in_the_app_stops_no_hiding() {
     }
 }
 
-/// Control Centre is over the app, a recording starts, and the scene is active again: the cover goes
-/// once two masked frames were committed, drawn without the app asking for one.
+/// A recording started from Control Centre. The app itself asks for no frame.
 #[test]
 fn a_capture_under_the_cover_shows_masked_frames_only() {
     let (fake, probe) = FakeBackend::new();
@@ -119,15 +113,13 @@ fn a_capture_under_the_cover_shows_masked_frames_only() {
     framebind_host_destroy(host);
 }
 
-/// The next frame's timer panics, so that frame is lost before it is painted.
+/// Its timer panics before the paint.
 fn lose_next_frame(host: i64) {
     app_update(host, || {
         framebind_core::after(0, || panic!("the app's mistake"));
     });
 }
 
-/// The first frame of a capture in front of the user is lost: an empty page takes the secret's place in the
-/// same turn, no cover flashes, and the shell is told of the next frame.
 #[test]
 fn a_frame_lost_as_a_capture_starts_leaves_no_secret() {
     let (fake, probe) = FakeBackend::new();
@@ -149,8 +141,7 @@ fn a_frame_lost_as_a_capture_starts_leaves_no_secret() {
     framebind_host_destroy(host);
 }
 
-/// The same under the cover, in an app whose every frame panics: no frame wants a next one, and the end of
-/// the wait is a deadline, so the cover does not stay.
+/// No frame wants a next one, so the end of the wait has to be a deadline.
 #[test]
 fn an_app_that_panics_under_the_cover_is_not_locked_out() {
     let (fake, probe) = FakeBackend::new();
@@ -175,7 +166,6 @@ fn an_app_that_panics_under_the_cover_is_not_locked_out() {
     framebind_host_destroy(host);
 }
 
-/// The app leaves while the cover waits for masked frames: in the background no frame is due.
 #[test]
 fn the_wait_for_masked_frames_wakes_no_app_in_the_background() {
     let (fake, probe) = FakeBackend::new();
@@ -190,8 +180,7 @@ fn the_wait_for_masked_frames_wakes_no_app_in_the_background() {
     framebind_host_destroy(host);
 }
 
-/// The renderer finds out that it is refused as the first masked frame comes: the cover goes up over the
-/// old page, for an app that opted out too, until a new renderer drew the page without its secret.
+/// The renderer is refused as the first masked frame comes.
 #[test]
 fn a_renderer_that_stops_as_a_capture_starts_is_covered() {
     let (mut fake, probe) = FakeBackend::new();
@@ -225,8 +214,7 @@ fn a_renderer_that_stops_as_a_capture_starts_is_covered() {
     framebind_host_destroy(host);
 }
 
-/// The second renderer stops too, so the cover has no end but the capture's: no frame is asked for by
-/// itself, and the phone sleeps. A new layer gets its frames, and they take the cover off.
+/// Only a new renderer or the end of the capture ends the cover, so no frame is asked for.
 #[test]
 fn a_cover_with_no_end_asks_for_no_frames() {
     let refused = || Err(framebind_render::backend::RenderError::SurfaceLost);
@@ -270,9 +258,7 @@ fn a_cover_with_no_end_asks_for_no_frames() {
     framebind_host_destroy(host);
 }
 
-/// The masked frame is committed after the cover was last asked for, and the renderer stops at a later one:
-/// the page on the layer has no secret, so no cover goes up. One that stops at the masked frame itself
-/// leaves the secret there.
+/// Without a secret on the layer there is nothing to cover.
 #[test]
 fn a_renderer_that_stops_over_a_masked_page_is_not_covered() {
     let refused = || Err(framebind_render::backend::RenderError::SurfaceLost);
@@ -289,7 +275,6 @@ fn a_renderer_that_stops_over_a_masked_page_is_not_covered() {
         assert!(framebind_host_set_captured(host, true));
         framebind_host_frame(host, 2 * FRAME_NS);
         if !covered {
-            // No cover is asked for between this commit and the stop.
             wait_until_committed(host);
             {
                 let mut held = host_of(host).expect("a live host");
@@ -306,8 +291,6 @@ fn a_renderer_that_stops_over_a_masked_page_is_not_covered() {
     }
 }
 
-/// An app that opted out of the cover of a scene that is not active is covered in a capture as it chose
-/// for that, in the background too.
 #[test]
 fn an_opt_out_leaves_the_capture_s_cover() {
     for (hiding, cover) in [
@@ -321,7 +304,7 @@ fn an_opt_out_leaves_the_capture_s_cover() {
         framebind_host_frame(host, 2 * FRAME_NS);
         wait_until_committed(host);
         assert_eq!(tell(COVER_EVENT_FRAME), cover, "{hiding:?}");
-        // Long enough for the page of before the capture to be off the glass.
+        // Long enough for the old page to be off the display.
         super::background::time_goes_by(host, 2 * crate::cover::LINGERS);
         for event in [COVER_EVENT_INACTIVE, COVER_EVENT_BACKGROUND] {
             assert_eq!(tell(event), cover, "{hiding:?}");
@@ -334,8 +317,6 @@ fn an_opt_out_leaves_the_capture_s_cover() {
     }
 }
 
-/// A capture that starts, or ends, while the app is in the background: the first frame of the return is
-/// drawn as the system says now.
 #[test]
 fn a_capture_heard_of_while_away_holds_for_the_return() {
     for starts in [true, false] {
@@ -364,7 +345,6 @@ fn a_capture_heard_of_while_away_holds_for_the_return() {
     }
 }
 
-/// No frame reaches the layer: the cover goes a second of frames later.
 #[test]
 fn a_capture_with_no_frames_locks_nobody_out() {
     let host = new_host();

@@ -1,11 +1,5 @@
-//! A paste's read on the `clip-reader` thread: the selection's text from the pipe the source
-//! client writes into, bounded in time ([`MAX_PASTE_READ_MS`]) and size ([`MAX_PASTE_BYTES`]),
-//! then checked as UTF-8 and counted in UTF-16 units ([`MAX_TEXT_UNITS`]) before it reaches the
-//! app. Every byte read is held in a wiping buffer, and every refusal wipes what was read.
-//!
-//! The read runs on a thread of its own because the other client decides how fast it writes; the
-//! UI thread never waits for it. One runs at a time (the clipboard refuses a second paste while
-//! one reads), and it ends after its one read, within the bound.
+//! Reads a paste on a `clip-reader` thread, because the other client decides how fast it writes.
+//! Time and size are limited, and all bytes read are kept in wiping buffers.
 
 use std::io::{self, ErrorKind};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -14,56 +8,46 @@ use framebind_core::image::Zeroizing;
 use framebind_host::utf16::MAX_TEXT_UNITS;
 use framebind_text::unwind::drop_panic_payload;
 
-/// How long a paste's read may take, in ms: the source client's whole write, from the read's
-/// start. Past it the paste is refused.
+/// A paste that takes longer is refused.
 pub(crate) const MAX_PASTE_READ_MS: u32 = 2_000;
 
-/// The most bytes a paste may read: [`MAX_TEXT_UNITS`] UTF-16 units take at most 3 UTF-8 bytes
-/// each. More is refused whole, never cut.
+/// A UTF-16 unit takes at most 3 UTF-8 bytes. A longer paste is refused, not cut.
 pub(crate) const MAX_PASTE_BYTES: usize = MAX_TEXT_UNITS * 3;
 
-/// The thread's name.
 const READER_NAME: &str = "clip-reader";
 
-/// The bytes one read takes at most.
 const CHUNK_BYTES: usize = 4_096;
 
-/// What a wait on a pipe's end found.
+/// The result of waiting for a pipe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WaitStep {
-    /// It is ready: data or the end to read, room to write.
+    /// Data, the end or room to write. An error counts too, and the next call reports it.
     Ready,
-    /// The time given passed first, or a signal ended the wait.
+    /// The time is up, or a signal ended the wait.
     TimedOut,
-    /// The wait failed.
     Failed,
 }
 
-/// The read end of the pipe a paste reads, as the read sees it.
+/// Where a paste reads from.
 pub(crate) trait PasteSource {
     /// Waits at most `timeout_ms` for data or the end.
     fn wait_readable(&mut self, timeout_ms: u32) -> WaitStep;
-    /// One read; 0 is the end.
+    /// 0 means the end.
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize>;
 }
 
-/// Why a paste was refused. Its `Debug` holds no text.
+/// Why a paste was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PasteRefusal {
-    /// More than [`MAX_PASTE_BYTES`].
     TooLong,
-    /// The source client did not finish within the bound.
     TimedOut,
-    /// The pipe failed.
     Failed,
-    /// The read panicked.
     Panicked,
 }
 
-/// The bytes a paste read, or why it was refused.
 pub(crate) type Pasted = Result<Zeroizing<Vec<u8>>, PasteRefusal>;
 
-/// Reads `source` to its end within `bound_ms`, on the clock `now_ms`, into a wiping buffer.
+/// Reads `source` to its end.
 pub(crate) fn read_paste(
     source: &mut impl PasteSource,
     bound_ms: u32,
@@ -100,8 +84,7 @@ pub(crate) fn read_paste(
     }
 }
 
-/// Makes room in `text` for `more` bytes in a new buffer, so the old one is wiped as it drops
-/// rather than freed by a growth unwiped.
+/// Makes room by moving to a new buffer. `Vec` would free the old one without wiping it.
 fn grow(text: &mut Zeroizing<Vec<u8>>, more: usize) {
     let needed = text.len() + more;
     if needed <= text.capacity() {
@@ -115,8 +98,7 @@ fn grow(text: &mut Zeroizing<Vec<u8>>, more: usize) {
     *text = bigger;
 }
 
-/// The paste's bytes as UTF-16 units for `HostCore::paste`, in a wiping buffer; `None` for bytes
-/// that are not UTF-8 or for more than [`MAX_TEXT_UNITS`] units.
+/// The paste in UTF-16 units. `None` if it is not UTF-8 or longer than [`MAX_TEXT_UNITS`].
 pub(crate) fn text_units(bytes: &[u8]) -> Option<Zeroizing<Vec<u16>>> {
     let text = std::str::from_utf8(bytes).ok()?;
     let count = text.encode_utf16().count();
@@ -128,9 +110,8 @@ pub(crate) fn text_units(bytes: &[u8]) -> Option<Zeroizing<Vec<u16>>> {
     Some(units)
 }
 
-/// Hands the read's result to the UI thread once: by [`Delivery::deliver`], or as
-/// [`PasteRefusal::Panicked`] when the thread unwinds before it, so the clipboard never waits for
-/// a read that ended.
+/// Delivers the result exactly once. If the thread panics first, it delivers
+/// [`PasteRefusal::Panicked`], so the clipboard does not wait forever.
 struct Delivery<F: FnOnce(Pasted)>(Option<F>);
 
 impl<F: FnOnce(Pasted)> Delivery<F> {
@@ -147,10 +128,9 @@ impl<F: FnOnce(Pasted)> Drop for Delivery<F> {
     }
 }
 
-/// Starts the `clip-reader` thread on `source`, on the clock `now_ms`; `deliver` gets its
-/// result once, on that thread (it sends it to the UI thread and wakes the loop). A panic in the
-/// read refuses that paste only. The error is the thread's start, refused by the system; the
-/// paste is then refused and nothing is delivered.
+/// Starts the thread. `deliver` is called once, on that thread.
+///
+/// # Errors The system refused to start the thread. `deliver` is not called then.
 pub(crate) fn spawn_reader<S, C, F>(source: S, now_ms: C, deliver: F) -> io::Result<()>
 where
     S: PasteSource + Send + 'static,

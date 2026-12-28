@@ -1,5 +1,4 @@
-//! Which text gets its new letters first: a label that is on screen, the texts over a page that
-//! fills for a long time, and those behind one that moves.
+//! Which text gets its new letters first.
 
 use framebind_text::TextPainter;
 
@@ -10,10 +9,10 @@ use crate::Transform;
 /// A text, its size in px, its weight and where it is moved to.
 type Look = (String, f32, u16, f32);
 
-/// The height of a text's box, in px: each is drawn in one of its own.
+/// The height of each text's own box, in px.
 const BOX_PX: f32 = 20_000.0;
 
-/// An app of `N` texts, painted in this order.
+/// `N` texts, painted in this order.
 struct Texts<const N: usize> {
     app: App,
     looks: [Signal<Look>; N],
@@ -72,7 +71,7 @@ impl<const N: usize> Texts<N> {
     }
 }
 
-/// The text `look` in the `i`th box, as a field or not.
+/// The text `look` in the `i`th box.
 fn element(cx: &mut BuildCx, look: Signal<Look>, i: usize, is_field: bool) -> crate::ElementId {
     let style = move || {
         let (px, weight) = look.with(|l| (l.1, l.2));
@@ -102,8 +101,7 @@ fn element(cx: &mut BuildCx, look: Signal<Look>, i: usize, is_field: bool) -> cr
     holder
 }
 
-/// A label whose weight or letters change in the frame that new pages are painted above and below
-/// it is in that frame.
+/// The label changes in the frame in which new pages are painted above and below it.
 #[test]
 fn a_label_on_screen_stays() {
     for (text, weight) in [("Settings", 700), ("Networks", 400)] {
@@ -126,9 +124,8 @@ fn a_label_on_screen_stays() {
     }
 }
 
-/// A page of 1,400 kanji takes many frames. The texts of a dialog over it come one in each frame
-/// from its second on, the last painted first, and those of a list painted before it do not hold
-/// them.
+/// The texts of a dialog come one in each frame from the second on, the last painted first. Those
+/// of a list painted before it do not hold them.
 #[test]
 fn a_dialog_over_a_long_page_comes() {
     let mut app = Texts::new(["", "", "", "", ""], None);
@@ -155,8 +152,8 @@ fn a_dialog_over_a_long_page_comes() {
     assert!(more > 2, "the page went on for {more} frames");
 }
 
-/// A field over such a page, with another one painted after it, shows its letters in its second
-/// frame, and a letter typed later in the frame of its own.
+/// The field shows its letters in its second frame, and a letter typed later in the frame of its
+/// own.
 #[test]
 fn a_field_over_a_long_page_does_not_wait() {
     let mut app = Texts::new(["", "", ""], Some(1));
@@ -173,7 +170,7 @@ fn a_field_over_a_long_page_does_not_wait() {
 }
 
 /// A page that slides sideways needs its letters at new positions, and one that grows needs new
-/// letters, in every frame. A text behind it comes in its second frame.
+/// letters, in every frame.
 #[test]
 fn a_text_behind_a_moving_one_comes() {
     let slide: fn(&mut Look) = |l| l.3 += 0.3;
@@ -196,7 +193,7 @@ fn a_text_behind_a_moving_one_comes() {
     }
 }
 
-/// A label that a canvas draws stays too, while a page painted before the canvas fills.
+/// The page is painted before the canvas.
 #[test]
 fn a_canvas_label_stays() {
     let made = slot::<Signal<bool>>();

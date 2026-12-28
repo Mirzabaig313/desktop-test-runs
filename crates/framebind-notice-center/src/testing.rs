@@ -1,9 +1,8 @@
-//! For the tests of the halves: a notification center with no system behind it. It answers at once,
-//! inside the call, unless the test holds that answer back. No half uses it outside its tests.
+//! A fake notification center for the halves' tests. It answers inside the call, unless the test
+//! holds the answer back.
 //!
-//! Its time stands still until [`FakeCenter::pass_time`] moves it: how long a post is on its way to
-//! the screen, and how old a removal is, are measured in it. The bounds of a half's waits are real
-//! time.
+//! Its clock moves only with [`FakeCenter::pass_time`]. Delivery and the age of a removal are
+//! measured by it. The time limits of a half's calls are real time.
 
 use std::fmt;
 use std::num::NonZeroU32;
@@ -22,15 +21,15 @@ use crate::wait::Done;
 pub use crate::notices::PostAnswer;
 pub use crate::owners::DelegateHolder;
 
-/// A hang guard only: every wait ends by the event it waits for.
+/// Only guards against a hang.
 pub(crate) const LONG: Duration = Duration::from_secs(10);
 
-/// `Notices::new` on `center`, with no call that waits longer than `wait`, nor in it a first show
-/// for the delegate. Several plugins may have theirs on one center.
+/// `Notices::new` on `center`, where no call waits longer than `wait`. Several plugins may share a
+/// center.
 ///
 /// # Errors
 ///
-/// As `Notices::new`.
+/// Same as `Notices::new`.
 pub fn notices(
     center: &Arc<FakeCenter>,
     names: Names,
@@ -40,7 +39,6 @@ pub fn notices(
     Notices::on(center_of(center, names), names, owner, [wait, wait])
 }
 
-/// The center as the plugin of `names` has it.
 pub(crate) fn center_of(center: &Arc<FakeCenter>, names: Names) -> Arc<dyn Center> {
     Arc::new(PluginCenter {
         center: Arc::clone(center),
@@ -49,7 +47,6 @@ pub(crate) fn center_of(center: &Arc<FakeCenter>, names: Names) -> Arc<dyn Cente
     })
 }
 
-/// Locks a test's mutex; a panic of another test thread does not hide this one's result.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -57,21 +54,21 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What a half asked its center.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asked {
-    /// What the user allows.
+    /// The authorization status.
     Status,
     /// The question to the user.
     Authorization,
-    /// The delegate, when nobody has one.
+    /// Setting the delegate.
     Delegate,
     /// A post.
     Post,
-    /// The list.
+    /// The list of what is on screen.
     List,
-    /// The list of those that wait for their time.
+    /// The list of what is scheduled.
     ListScheduled,
     /// A removal.
     Remove,
-    /// The page in the system's settings.
+    /// The settings page.
     Settings,
 }
 
@@ -80,11 +77,11 @@ pub enum Asked {
 pub struct Posted {
     /// The slot it was posted in.
     pub slot: usize,
-    /// Whether it raises a banner.
+    /// Whether it was posted as a first show.
     pub is_first: bool,
-    /// Its title.
+    /// The title.
     pub title: String,
-    /// Its text.
+    /// The text.
     pub body: Option<String>,
 }
 
@@ -99,13 +96,13 @@ impl fmt::Debug for Posted {
     }
 }
 
-/// The rest of a post, which a [`Posted`] does not say.
+/// The parts of a post that [`Posted`] leaves out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PostedDetails {
-    /// The time until it is delivered; `None` for at once.
+    /// The time until it is delivered, in milliseconds. `None` for at once.
     pub after_ms: Option<u32>,
-    /// Whether it lights the screen and raises a banner.
+    /// Whether it raises a banner.
     pub raises_banner: bool,
     /// Whether it plays the system's sound.
     pub has_sound: bool,
@@ -115,76 +112,76 @@ pub struct PostedDetails {
     pub place: Option<u32>,
 }
 
-/// What a [`FakeCenter`] says, and what it was asked.
+/// What a [`FakeCenter`] answers, and what it was asked.
 #[derive(Debug)]
 pub struct CenterState {
-    /// Whether the half calls from the main thread.
+    /// Whether calls count as made on the main thread.
     pub is_main_thread: bool,
     /// Whether the program has a center.
     pub is_available: bool,
     /// The `UNAuthorizationStatus`.
     pub status: isize,
-    /// What becomes of a post.
+    /// The answer to a post.
     pub post_answer: PostAnswer,
     /// Who answers for the center.
     pub delegate: DelegateHolder,
-    /// The one question whose answers are held back, and those answers.
+    /// The question whose answers are held back until [`FakeCenter::release`].
     pub holds: Option<Asked>,
     held: Held,
-    /// How many removals the system takes until it carries one out.
+    /// How many removals the system ignores before it carries one out.
     pub removals_ignored: usize,
     /// What is on screen, of every plugin and of the app.
     pub list: Vec<FakeNotice>,
-    /// What waits for its time, likewise.
+    /// What is scheduled, of every plugin and of the app.
     pub scheduled: Vec<FakeNotice>,
-    /// How long a notification is on its way to the screen, in milliseconds of the center's time:
-    /// a post, and a scheduled one from its time on. It is in neither list meanwhile.
+    /// How long a notification takes to reach the screen, in milliseconds of the center's time. It
+    /// is in neither list meanwhile.
     pub delivery_ms: u32,
     on_their_way: Vec<OnItsWay>,
-    /// How long the system keeps a notification that is on screen out of its list, in milliseconds
-    /// of the center's time; 0 lists everything. A removal reaches it all the same.
+    /// How long a notification on screen is missing from the list, in milliseconds of the center's
+    /// time. A removal reaches it all the same.
     pub listing_ms: u32,
     unlisted: Vec<(String, Duration)>,
-    /// How long a removal takes to be carried out, in milliseconds of the center's time. The time
-    /// that a half waits between two looks passes for it. A later post of a name comes after it.
+    /// How long a removal takes, in milliseconds of the center's time, which then also passes in a
+    /// half's pauses. A later post of the same name is not affected.
     pub removal_ms: u32,
     removals: Vec<SlowRemoval>,
-    /// What came due, and what was removed on its way to the screen, can land after a newer post of
-    /// its name, and take its place.
+    /// Lets a scheduled notification that came due, or one removed on its way, land after a newer
+    /// post of its name and replace it.
     pub lands_in_any_order: bool,
-    /// The time that a half waits between two looks passes, also with no `removal_ms`.
+    /// Lets time pass in a half's pauses even without `removal_ms`.
     pub passes_time_in_pauses: bool,
-    /// How long the system takes for each answer to a list or a settings read, in real time.
+    /// How long the system takes to answer a list or a status, in real time.
     pub answers_after: Option<Duration>,
-    /// Whether the system gives the app time in the background, as an iPhone does.
+    /// Whether the system gives background time, as an iPhone does.
     pub gives_background_time: bool,
-    /// How long the system says that it still lets the app run in the background, in milliseconds.
+    /// The background time that the system says is left, in milliseconds.
     pub background_left_ms: Option<u32>,
-    /// The system takes that time back while it gives it.
+    /// Expires a background task while it is being given.
     pub expires_at_once: bool,
     /// How many questions came while no task was held.
     pub asked_before_a_task: usize,
-    /// How many background tasks began, and how many of them are held.
+    /// How many background tasks began.
     pub tasks_begun: usize,
-    /// See `tasks_begun`.
+    /// How many background tasks are held.
     pub tasks_held: usize,
     expiries: Vec<Work>,
-    /// When it last took the time back. It gives a task that begins within [`SILENT_MS`] of that,
-    /// and never says that its time is over.
+    /// When it last took the time back. A task begun within [`SILENT_MS`] of that is given but
+    /// never told of its end.
     expired_at: Option<Duration>,
     timers: Vec<(Duration, Work)>,
-    /// A post whose answer is held back is taken as the answer is given, and not before.
+    /// Takes a post whose answer is held back only when the answer is given.
     pub takes_posts_late: bool,
-    /// The app is in front: what arrives is shown as the center's delegate says, and is not in the
-    /// list when that says nothing.
+    /// Whether the app is in front. The delegate then decides about each arrival, and one that it
+    /// refuses is not listed.
     pub is_in_front: bool,
-    /// The system has a page for the app's notifications.
+    /// Whether there is a settings page for the app's notifications.
     pub has_settings_page: bool,
-    /// Whether the last question to the user was for the sound too.
+    /// Whether the last question to the user included the sound.
     pub asked_for_sound: bool,
     /// The time that passed.
     passed: Duration,
-    /// The time that the device slept beside it.
+    /// The time that the device slept, not part of `passed`.
     slept: Duration,
     /// How far the user set the clock back.
     set_back: Duration,
@@ -192,28 +189,27 @@ pub struct CenterState {
     pub asked: Vec<Asked>,
     /// What it posted, in order.
     pub posted: Vec<Posted>,
-    /// The rest of each, in the same order.
+    /// The details of each post, in the same order.
     pub details: Vec<PostedDetails>,
     /// The slots of each removal of both kinds, in order.
     pub removed: Vec<Vec<usize>>,
-    /// Those of each removal of what is on screen alone.
+    /// The slots of each removal of what is on screen only.
     pub removed_shown: Vec<Vec<usize>>,
-    /// Those of each removal of what is scheduled alone.
+    /// The slots of each removal of what is scheduled only.
     pub removed_scheduled: Vec<Vec<usize>>,
 }
 
-/// The longest step in which the center's time moves: what is due within one is done in no order.
+/// The longest step of the center's time. Events within one step have no order.
 const TIME_STEP_MS: u32 = 25;
 
-/// How long after the system took the app's time back a new background task gets no word of its end
-/// (seen in the iOS 26.5 simulator).
+/// How long after an expiry the system gives a background task without ever reporting its end (iOS
+/// 26.5 simulator).
 const SILENT_MS: u32 = 5_000;
 
-/// The most scheduled notifications that the system keeps of one app. One more takes the place of
-/// the oldest, and nobody is told (seen in the iOS 26.5 simulator).
+/// The most scheduled notifications the system keeps for one app. One more silently replaces the
+/// oldest (iOS 26.5 simulator).
 pub const MAX_KEPT_SCHEDULED: usize = 64;
 
-/// A notification that is in neither list.
 #[derive(Debug)]
 struct OnItsWay {
     notice: FakeNotice,
@@ -222,7 +218,7 @@ struct OnItsWay {
     is_overtaken: bool,
 }
 
-/// A removal that was asked for and is not carried out.
+/// A removal that is not carried out yet.
 #[derive(Debug)]
 struct SlowRemoval {
     names: Vec<String>,
@@ -230,7 +226,6 @@ struct SlowRemoval {
     done_at: Duration,
 }
 
-/// Something that the system runs later.
 struct Work(Box<dyn FnOnce() + Send>);
 
 impl fmt::Debug for Work {
@@ -240,7 +235,6 @@ impl fmt::Debug for Work {
 }
 
 impl CenterState {
-    /// Takes away what `scope` has of `names`.
     fn carry_out(&mut self, names: &[String], scope: Scope) {
         let is_kept = |notice: &FakeNotice| !names.contains(&notice.identifier);
         if scope != Scope::Scheduled {
@@ -254,7 +248,6 @@ impl CenterState {
         }
     }
 
-    /// Carries out the removals that `is_done` says yes to.
     fn carry_out_removals(&mut self, is_done: impl Fn(&SlowRemoval) -> bool) {
         let done: Vec<_> = self
             .removals
@@ -265,7 +258,6 @@ impl CenterState {
         }
     }
 
-    /// The notifications on screen that the system lists.
     fn listed(&self) -> impl Iterator<Item = &FakeNotice> {
         let is_listed = |notice: &&FakeNotice| {
             let mut unlisted = self.unlisted.iter();
@@ -276,7 +268,6 @@ impl CenterState {
     }
 }
 
-/// The answers that are held back.
 #[derive(Default)]
 struct Held(Vec<Box<dyn FnOnce() + Send>>);
 
@@ -286,15 +277,13 @@ impl fmt::Debug for Held {
     }
 }
 
-/// A run of the app: how many were before it, and its plugins.
 struct Run {
     number: u64,
     owners: Arc<Owners>,
 }
 
-/// A notification center of a test's.
+/// A fake notification center.
 pub struct FakeCenter {
-    /// Those of the app's run that is on.
     run: Mutex<Run>,
     started: Instant,
     state: Mutex<CenterState>,
@@ -307,7 +296,7 @@ impl FakeCenter {
         FakeCenter::with(|_| {})
     }
 
-    /// The same, with `change` made.
+    /// A new center, with `change` applied to its state.
     pub fn with(change: impl FnOnce(&mut CenterState)) -> FakeCenter {
         let mut state = CenterState {
             is_main_thread: false,
@@ -364,13 +353,13 @@ impl FakeCenter {
         }
     }
 
-    /// What `read` makes of the state, which it may change.
+    /// Reads or changes the state.
     pub fn read<T>(&self, read: impl FnOnce(&mut CenterState) -> T) -> T {
         read(&mut lock(&self.state))
     }
 
-    /// The app ended, and starts again: the halves that are made from now on are those of another
-    /// run, and the center has no delegate. What the system has stays.
+    /// Restarts the app: halves made from now on belong to a new run, and the center has no
+    /// delegate. The system keeps its notifications.
     pub fn restart(&self) {
         let mut run = lock(&self.run);
         let number = run.number + 1;
@@ -387,12 +376,11 @@ impl FakeCenter {
         });
     }
 
-    /// The plugins of the run that is on.
     fn owners(&self) -> Arc<Owners> {
         Arc::clone(&lock(&self.run).owners)
     }
 
-    /// Moves the center's time, and has the system do what is due by then, in its order.
+    /// Moves the center's time forward, and does what comes due on the way.
     pub fn pass_time(&self, millis: u32) {
         let mut left = millis;
         while left > 0 {
@@ -428,8 +416,8 @@ impl FakeCenter {
         }
     }
 
-    /// The system takes the app's time in the background back. How many tasks are held after that:
-    /// it ends an app that still has one.
+    /// Takes the background time back. Returns how many tasks are still held, for which the system
+    /// would kill the app.
     pub fn expire_background_time(&self) -> usize {
         let expiries = self.read(|state| {
             state.expired_at = Some(state.passed);
@@ -441,13 +429,12 @@ impl FakeCenter {
         self.read(|state| state.tasks_held)
     }
 
-    /// The app comes back to the front.
+    /// Brings the app back to the front.
     pub fn come_to_front(&self) {
         self.owners().background().came_to_front();
     }
 
-    /// The user sets the clock back by `millis`, less than a day. The system's own timer does not
-    /// mind.
+    /// Sets the user's clock back by `millis`, less than a day. Delivery times do not change.
     pub fn set_clock_back(&self, millis: u32) {
         let set_back = Duration::from_millis(millis.into());
         self.read(|state| {
@@ -458,9 +445,8 @@ impl FakeCenter {
         });
     }
 
-    /// The device sleeps for `millis`: the user's clock goes on and the scheduled ones come closer,
-    /// while the clock that the half counts with stands still. What came due meanwhile comes with
-    /// the next time that passes.
+    /// Lets the device sleep for `millis`: the user's clock goes on, the half's clock stands still.
+    /// What came due arrives when time next passes.
     pub fn sleep(&self, millis: u32) {
         let slept = Duration::from_millis(millis.into());
         self.read(|state| {
@@ -473,39 +459,37 @@ impl FakeCenter {
         });
     }
 
-    /// Delivers everything that is on its way, and carries out every removal that was asked for.
+    /// Delivers everything on its way, and carries out every pending removal.
     pub fn deliver_all(&self) {
         self.deliver(|_, _| true);
         self.read(|state| state.carry_out_removals(|_| true));
     }
 
-    /// The time of the scheduled notification `at` comes: it leaves the list of those that wait,
-    /// and is on its way.
+    /// Makes the scheduled notification at index `at` come due.
     ///
     /// # Panics
     ///
-    /// When there is none.
+    /// If there is none.
     pub fn come_due(&self, at: usize) {
         let notice = self.read(|state| state.scheduled.remove(at));
         self.send(notice);
     }
 
-    /// The user set the clock ahead: the scheduled notification `at` seems to have been due `millis`
-    /// ago. The system's own timer does not mind.
+    /// Sets the user's clock ahead, so that the scheduled notification at index `at` seems to have
+    /// been due `millis` ago. Its delivery does not change.
     ///
     /// # Panics
     ///
-    /// When there is none.
+    /// If there is none.
     pub fn set_clock_ahead(&self, at: usize, millis: u32) {
         let seems = self.started + self.read(|state| state.passed);
         let seems = seems.checked_sub(Duration::from_millis(millis.into()));
         self.read(|state| state.scheduled[at].says_due = seems);
     }
 
-    /// Puts `notice` on its way to the screen. One of the same name that is ahead of it gets there
-    /// first when the system keeps an order. When it keeps none, one that was removed can come later,
-    /// and so can one that came due when `notice` is a post. Two that came due keep theirs: the
-    /// newer one is due by its own delay after the older one.
+    /// Puts `notice` on its way to the screen. Usually an earlier one of the same name lands first.
+    /// With `lands_in_any_order`, a removed one can land later, and so can one that came due when
+    /// `notice` is a post. Two that came due always keep their order.
     fn send(&self, notice: FakeNotice) {
         let keeps_order = !self.read(|state| state.lands_in_any_order);
         self.deliver(|ahead, _| {
@@ -527,8 +511,6 @@ impl FakeCenter {
         }
     }
 
-    /// Brings those on screen that are on their way and that `is_there` says yes to, with the time
-    /// that passed.
     fn deliver(&self, is_there: impl Fn(&OnItsWay, Duration) -> bool) {
         let (arrived, is_in_front) = self.read(|state| {
             let passed = state.passed;
@@ -537,7 +519,7 @@ impl FakeCenter {
             (arrived.collect::<Vec<_>>(), state.is_in_front)
         });
         for OnItsWay { notice, .. } in arrived {
-            // The delegate is asked with no lock held.
+            // The delegate is asked without the lock.
             if is_in_front && self.arrive(&notice) == Presentation::Nothing {
                 continue;
             }
@@ -552,7 +534,7 @@ impl FakeCenter {
         }
     }
 
-    /// The system answers what it held back.
+    /// Gives the answers that were held back.
     pub fn release(&self) {
         let held = self.read(|state| {
             state.holds = None;
@@ -563,13 +545,13 @@ impl FakeCenter {
         }
     }
 
-    /// The system drops what it held back, unanswered.
+    /// Drops the held answers uncalled.
     pub fn drop_held(&self) {
         let held = self.read(|state| std::mem::take(&mut state.held));
         drop(held);
     }
 
-    /// Waits until the half did what `is_so` looks for.
+    /// Waits until the state satisfies `is_so`.
     ///
     /// # Panics
     ///
@@ -583,8 +565,8 @@ impl FakeCenter {
         assert!(!timeout.timed_out(), "the half does it");
     }
 
-    /// What the center's delegate has shown of `notice`, which arrives while the app is in front;
-    /// nothing with no delegate of this crate's.
+    /// How the delegate shows `notice` while the app is in front. Nothing without this crate's
+    /// delegate.
     pub fn arrive(&self, notice: &FakeNotice) -> Presentation {
         match self.holder() {
             DelegateHolder::Ours => self.owners().presentation_of(notice),
@@ -592,14 +574,13 @@ impl FakeCenter {
         }
     }
 
-    /// The user taps `notice`.
+    /// Taps `notice`.
     pub fn tap(&self, notice: &FakeNotice) {
         if self.holder() == DelegateHolder::Ours {
             self.owners().tapped(notice);
         }
     }
 
-    /// Records the question, and answers it now or, when it is held, at `release`.
     fn answer(&self, asked: Asked, answer: impl FnOnce() + Send + 'static) {
         let mut state = lock(&self.state);
         state.asked.push(asked);
@@ -649,14 +630,12 @@ impl DelegatePlace for FakeCenter {
     }
 }
 
-/// Puts `notice` in the place of the one with its name.
 fn replace(list: &mut Vec<FakeNotice>, notice: FakeNotice) {
     list.retain(|listed| !listed.is_named(&notice.identifier));
     list.push(notice);
 }
 
-/// A [`FakeCenter`] with the names of one plugin, as the real center is used by one in one run of
-/// the app.
+/// A [`FakeCenter`] as used by one plugin in one run of the app.
 struct PluginCenter {
     center: Arc<FakeCenter>,
     owners: Arc<Owners>,
@@ -664,7 +643,6 @@ struct PluginCenter {
 }
 
 impl PluginCenter {
-    /// Hands `done` those of the plugin's that `of` has.
     fn answer_list(
         &self,
         asked: Asked,
@@ -679,9 +657,8 @@ impl PluginCenter {
     }
 }
 
-/// The system takes `notice`.
 fn take(center: &FakeCenter, notice: FakeNotice) {
-    // What was asked for before a post of its name is over when that is taken.
+    // Removals asked for before a post of the same name are done when it is taken.
     center.read(|state| {
         state.carry_out_removals(|removal| removal.names.contains(&notice.identifier));
     });
@@ -861,24 +838,21 @@ impl Center for PluginCenter {
     }
 }
 
-/// One of the app's notifications, as the system hands it over. `Debug` prints the length of its
-/// title.
+/// A notification as the system hands it over. `Debug` prints the length of its title.
 #[derive(Clone, PartialEq, Eq)]
 pub struct FakeNotice {
     identifier: String,
     title: String,
-    /// What it carries, by key.
     numbers: Vec<(String, u64)>,
     is_active: bool,
     is_scheduled: bool,
-    /// When it is due.
+    /// When the system delivers it.
     due: Option<Instant>,
-    /// When it is due by its own word, read by the clock of today.
+    /// When it is due by its own `userInfo`, read by the user's current clock.
     says_due: Option<Instant>,
 }
 
 impl FakeNotice {
-    /// The post `id` of a plugin with these names.
     #[cfg(test)]
     pub(crate) fn of(names: &Names, id: NoticeId, raises_banner: bool) -> FakeNotice {
         let mut notice = crate::notices::Notice::new("");
@@ -913,7 +887,7 @@ impl FakeNotice {
         }
     }
 
-    /// One that carries no number of a post: one of the app's own, or one that an earlier run left.
+    /// One without a post's numbers, such as one of the app's own.
     pub fn named(identifier: &str) -> FakeNotice {
         FakeNotice {
             identifier: identifier.to_owned(),
@@ -926,8 +900,7 @@ impl FakeNotice {
         }
     }
 
-    /// The same with `number` under `key`, in place of what it has there; `None` for something that
-    /// is no number.
+    /// Replaces the number under `key`. `None` stands for something that is no number.
     pub fn with_number(mut self, key: &str, number: Option<u64>) -> FakeNotice {
         self.numbers.retain(|(name, _)| name != key);
         let number = number.map(|number| (key.to_owned(), number));
@@ -935,7 +908,7 @@ impl FakeNotice {
         self
     }
 
-    /// Its name in the center.
+    /// Its identifier in the center.
     pub fn identifier(&self) -> &str {
         &self.identifier
     }

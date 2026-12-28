@@ -1,5 +1,3 @@
-//! `with_native`, `install_native` and two apps on one thread.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -19,7 +17,7 @@ fn answer_with_the_byte_plus_41(native: &TestNative) {
     });
 }
 
-/// Where a reply landed: `Some(byte)` for an answer, and `None` before one.
+/// The first byte of an answer; `None` before one.
 type Reply = Rc<Cell<Option<u8>>>;
 
 #[test]
@@ -92,7 +90,7 @@ fn a_tap_changes_only_its_own_apps_tree() {
     assert!(second.shows(&Finder::label("Count 0")));
     first.tap(&Finder::label("Count 0"));
     assert!(first.shows(&Finder::label("Count 1")));
-    // The second app's tree is its own: the first app's later build did not replace it.
+    // The first app's later build did not replace the second app's tree.
     assert!(second.shows(&Finder::label("Count 0")));
     assert!(!second.shows(&Finder::label("Count 1")));
     second.tap(&Finder::label("Count 0"));

@@ -1,6 +1,3 @@
-//! The bridge's bound on pending calls ([`MAX_PENDING_CALLS`]), and a native side whose `send`
-//! panics: neither leaves a call waiting for ever.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::thread;
@@ -11,7 +8,7 @@ use crate::plugin::bridge::wiped_by;
 use crate::plugin::{MAX_PENDING_CALLS, NativeSide, Outgoing, PluginError};
 use crate::reactive::create_scope;
 
-/// A native side that takes every message and never answers.
+/// Takes every message and never answers.
 struct Silent;
 
 impl NativeSide for Silent {
@@ -20,7 +17,7 @@ impl NativeSide for Silent {
     }
 }
 
-/// A native side whose `send` panics on every `Call`, as a broken host might.
+/// Panics on every `Call`.
 struct PanicsOnCall;
 
 impl NativeSide for PanicsOnCall {
@@ -31,7 +28,7 @@ impl NativeSide for PanicsOnCall {
     }
 }
 
-/// Longer than any of these tests takes; a call that reaches it has hung.
+/// Only a call that hangs reaches this timeout.
 const LONG: Duration = Duration::from_secs(30);
 
 #[test]
@@ -52,7 +49,6 @@ fn a_ui_call_past_the_pending_bound_is_answered_busy() {
     app.deliver_plugin();
     assert_eq!(*past.borrow(), [Err(PluginError::Busy)]);
 
-    // One answer makes room again.
     assert!(bridge.reply(1, Ok(vec![])));
     let next = seen();
     let s = record(&next);
@@ -62,8 +58,6 @@ fn a_ui_call_past_the_pending_bound_is_answered_busy() {
     assert!(next.borrow().is_empty(), "sent, waiting for its reply");
 }
 
-/// A native side that never answers fills the bound only until the app lets go of its calls:
-/// disposing the calls' owner scope ends them, and a new call is sent again.
 #[test]
 fn abandoned_calls_leave_the_pending_bound_when_their_owner_goes() {
     let mut app = app();

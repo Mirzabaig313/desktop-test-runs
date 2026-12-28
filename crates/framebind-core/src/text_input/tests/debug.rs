@@ -1,5 +1,5 @@
-//! What the keyboard's types print with `Debug` (rule 7): never a position in the text, and a
-//! length only where the type knows the text is not a secret.
+//! `Debug` of the keyboard's types never shows a position in the text, and shows a length only when
+//! the text is known not to be a secret.
 
 use framebind_text::EditBuffer;
 
@@ -15,7 +15,6 @@ const SELECTION: ImeSelection = ImeSelection {
 
 #[test]
 fn what_cannot_know_its_text_prints_no_length() {
-    // A selection or an edit from the keyboard does not know whether its field is a secret.
     assert_eq!(format!("{SELECTION:?}"), "ImeSelection { .. }");
     let commit = ImeEdit::Commit {
         text: "hunter2".into(),

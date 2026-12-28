@@ -1,6 +1,3 @@
-//! The host-set fling config (its default, how the app writes it, bad limits), and host-run
-//! flings: the handle, the requests, the reports, the watchdog and every way a fling stops.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -21,7 +18,6 @@ fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// An app with an empty root, after its first frame, and its env.
 fn app_and_env() -> (App, Env) {
     let made = Rc::new(Cell::new(None::<Env>));
     let m = Rc::clone(&made);
@@ -77,7 +73,7 @@ fn set_fling_config_writes_only_a_change() {
     assert_eq!(runs.get(), 2, "the same value writes nothing");
     assert!(app.frame(0).is_none(), "and asks for no frame");
 
-    // A bad config repeated is the same sanitised value: one write, not one per call.
+    // A bad config repeated is the same checked value, so it writes once.
     let bad = FlingConfig::new(FlingCurve::Spline, f32::NAN, 8_000.0);
     app.set_fling_config(bad);
     assert_eq!((runs.get(), seen.get()), (3, FlingConfig::default()));
@@ -103,7 +99,7 @@ fn bad_limits_fall_back() {
         (9_000.0, 8_000.0),
     ];
     for (min, max) in bad {
-        // A good config between each, so every bad one is a change.
+        // A good config in between, so that every bad one is a change.
         let good = FlingConfig::new(FlingCurve::Spline, 30.0, 6_000.0);
         app.set_fling_config(good);
         assert_eq!(fling_of(&mut app, env), good);
@@ -115,7 +111,6 @@ fn bad_limits_fall_back() {
         );
     }
 
-    // In order and positive is kept as given, equal limits included.
     let equal = FlingConfig::new(FlingCurve::Host, 400.0, 400.0);
     app.set_fling_config(equal);
     assert_eq!(fling_of(&mut app, env), equal);
@@ -126,36 +121,29 @@ fn new_keeps_the_values_as_given() {
     let raw = FlingConfig::new(FlingCurve::Host, f32::NAN, -1.0);
     assert!(raw.min_speed.is_nan(), "not checked by `new`");
     assert_eq!((raw.curve, raw.max_speed), (FlingCurve::Host, -1.0));
-    // `checked` is what makes them usable.
     assert_eq!(
         raw.checked(),
         FlingConfig::new(FlingCurve::Host, 20.0, 8_000.0)
     );
 }
 
-// Host-run flings.
-
 const MS: i64 = 1_000_000;
-/// A 120 Hz frame, rounded. Nothing here relies on frames being evenly spaced.
+/// A 120 Hz frame, rounded.
 const FRAME: i64 = 8 * MS;
 const HOST: FlingConfig = FlingConfig::new(FlingCurve::Host, 20.0, 8_000.0);
 
-/// What each follower's ticker saw at its last call.
 type Seen = Rc<RefCell<Vec<Option<FlingSample>>>>;
-/// What the rig's root view made: the env, the handles and their followers.
+/// The env, the handles and their followers.
 type Made = Rc<RefCell<Option<(Env, Vec<HostFling>, Vec<Ticker>)>>>;
 
 /// An app whose root view made `n` host-fling handles, each with a ticker that follows it as a
-/// scroll view does: it reads the sample every frame and goes on while the fling runs. The
-/// tickers start stopped; [`Rig::start`] starts a fling and its ticker. The first frame, at 0,
-/// is drawn; the host curve is set.
+/// scroll view does. The host curve is set and the first frame, at 0, is drawn.
 struct Rig {
     app: App,
     env: Env,
     flings: Vec<HostFling>,
     tickers: Vec<Ticker>,
     seen: Seen,
-    /// The time of the last frame drawn or attempted.
     now: i64,
 }
 
@@ -195,7 +183,7 @@ impl Rig {
         }
     }
 
-    /// Starts fling `i` (outside a frame or event) and its follower; returns what `start` said.
+    /// Starts fling `i` outside a frame or an event, and its follower.
     fn start(&mut self, i: usize, speed: f32) -> bool {
         let (f, t) = (self.flings[i], self.tickers[i]);
         self.app.update(|| {
@@ -207,7 +195,7 @@ impl Rig {
         })
     }
 
-    /// The id of fling `i`'s running fling, from the start request just queued.
+    /// The id in the start request just queued.
     fn started_id(&mut self) -> FlingId {
         match self.fling_requests().as_slice() {
             [PlatformRequest::FlingStart { id, .. }] => *id,
@@ -234,7 +222,7 @@ impl Rig {
             .collect()
     }
 
-    /// The next frame, 8 ms on; whether it wants another.
+    /// Draws the next frame, 8 ms on. Returns whether it wants another.
     fn frame(&mut self) -> bool {
         self.now += FRAME;
         self.app.frame(self.now).is_some_and(|f| f.wants_next)
@@ -322,9 +310,8 @@ fn host_fling_needs_the_host_curve() {
     );
     assert!(ia.get() < 1 << 24 && ib.get() < 1 << 24, "exact in an f32");
 
-    // A start under another curve still stops the fling the handle ran: the caller is about
-    // to run its own curve, and two motions must not run at once. (An app may write the
-    // signal directly.)
+    // A start under another curve still stops the old fling, since the caller runs its own curve
+    // now.
     let env = rig.env;
     rig.app.update(|| env.fling.set(FlingConfig::default()));
     assert!(!rig.app.update(|| a.start(1_000.0, FlingAxis::Vertical)));
@@ -354,11 +341,9 @@ fn reports_reach_the_running_fling_only() {
     assert_eq!(rig.sample(0), Some(moving(10.0, 900.0, t)));
     assert_eq!(rig.sample(1), None, "only its own fling's");
 
-    // `travelled` never goes back; the speed and time are the report's.
     rig.app
         .report_fling(ia, 5.0, 800.0, FlingState::Moving, t + 1);
     assert_eq!(rig.sample(0), Some(moving(10.0, 800.0, t + 1)));
-    // Values that are not finite are no report; a negative speed is 0.
     rig.app
         .report_fling(ia, f32::NAN, 700.0, FlingState::Moving, t + 2);
     rig.app
@@ -367,7 +352,6 @@ fn reports_reach_the_running_fling_only() {
     rig.app
         .report_fling(ia, 12.0, -3.0, FlingState::Moving, t + 3);
     assert_eq!(rig.sample(0), Some(moving(12.0, 0.0, t + 3)));
-    // Nor does its time.
     rig.app
         .report_fling(ia, 13.0, 2.0, FlingState::Moving, t + 1);
     assert_eq!(
@@ -376,7 +360,7 @@ fn reports_reach_the_running_fling_only() {
         "the time kept"
     );
 
-    // Ids no fling holds: never issued (generation 0), or out of range.
+    // Generation 0 was never issued.
     rig.app
         .report_fling(FlingId::new(0).unwrap(), 50.0, 1.0, FlingState::Moving, t);
     rig.app
@@ -384,7 +368,6 @@ fn reports_reach_the_running_fling_only() {
     assert_eq!(rig.sample(0), Some(moving(13.0, 2.0, t + 3)));
     assert_eq!(rig.sample(1), None);
 
-    // A stopped fling's reports are ignored, also once its slot is reused.
     rig.stop(0);
     assert_eq!(rig.fling_requests(), [stop_of(ia)]);
     rig.report(ia, 20.0, 500.0, FlingState::Moving);
@@ -406,8 +389,7 @@ fn generations_wrap_below_the_id_limit() {
     rig.run(0);
     rig.stop(0);
     rig.fling_requests();
-    // 2^21 generations of a slot fit below 2^24: start slot 0 three before the last one, and
-    // run past the wrap.
+    // Slot 0 starts three generations before the last one and runs past the wrap.
     rig.app
         .update(|| super::host_flings().set_generation(0, super::host::GENERATIONS - 3));
     let mut last = rig.run(0);
@@ -442,7 +424,6 @@ fn stop_queues_a_stop_once() {
     let f = rig.flings[0];
     assert_eq!(rig.app.update(|| f.start_time_ns()), None);
 
-    // A fling the host finished or dropped needs no stop.
     for state in [FlingState::Finished, FlingState::Dropped] {
         let id = rig.run(0);
         rig.report(id, 4.0, 0.0, state);
@@ -486,7 +467,6 @@ fn the_scope_going_stops_its_fling() {
     );
     assert_eq!(app.take_requests(), []);
 
-    // Its slot is free: eight others can run.
     let mut rig = Rig::new(MAX_HOST_FLINGS + 1);
     rig.run(0);
     let flings = rig.flings.clone();
@@ -529,12 +509,10 @@ fn a_silent_host_drops_the_fling_after_three_frames() {
     let mut rig = Rig::new(1);
     let id = rig.run(0);
     let started = rig.now;
-    // A host that reports keeps it running, a first report of 0 included.
     for n in 0..10 {
         rig.report(id, n as f32 * 8.0, 1_000.0, FlingState::Moving);
         assert!(rig.frame(), "frame {n}");
     }
-    // Two silent frames, then a report: the count starts again.
     assert!(rig.frame());
     assert!(rig.frame());
     rig.report(id, 100.0, 900.0, FlingState::Moving);
@@ -544,7 +522,6 @@ fn a_silent_host_drops_the_fling_after_three_frames() {
     assert!(rig.is_running(0), "two silent frames since the last report");
     assert_eq!(rig.fling_requests(), []);
 
-    // The third silent frame drops it: the follower sees `Dropped` in that frame and stops.
     rig.frame();
     assert!(!rig.is_running(0));
     assert_eq!(rig.fling_requests(), [stop_of(id)]);
@@ -558,12 +535,11 @@ fn a_silent_host_drops_the_fling_after_three_frames() {
     assert!(rig.app.frame(rig.now + FRAME).is_none(), "no frame after");
     assert_eq!(rig.app.next_deadline_ns(), None, "no deadline");
 
-    // A late report for it changes nothing and queues nothing.
     rig.report(id, 200.0, 800.0, FlingState::Moving);
     assert_eq!(rig.sample(0), Some(dropped));
     assert_eq!(rig.fling_requests(), []);
 
-    // A host that never answers: dropped after three frames, at its start values.
+    // A host that never answers.
     let id = rig.run(0);
     assert!(rig.frame() && rig.frame());
     rig.frame();
@@ -578,8 +554,7 @@ fn a_silent_host_drops_the_fling_after_three_frames() {
 
 #[test]
 fn a_fling_without_frames_is_not_counted() {
-    // The table asks for no frame: with nothing following the fling, no frame comes, so no
-    // frame counts a missed report. (A scroll view always follows its fling with a ticker.)
+    // Nothing follows the fling, so no frame comes and no missed report is counted.
     let mut rig = Rig::new(1);
     let f = rig.flings[0];
     assert!(rig.app.update(|| f.start(1_000.0, FlingAxis::Vertical)));
@@ -614,7 +589,6 @@ fn the_background_drops_host_flings() {
     assert_eq!(rig.sample(2), None, "never ran");
     rig.app.set_foreground(true);
     assert_eq!(rig.fling_requests(), [], "nothing on return");
-    // The followers see the drop at their next call and stop.
     rig.frame();
     assert_eq!(rig.seen(1).map(|s| s.state), Some(FlingState::Dropped));
     assert!(rig.app.frame(rig.now + FRAME).is_none());
@@ -665,7 +639,6 @@ fn a_finished_report_is_seen_before_the_slot_is_freed() {
     assert_eq!(rig.app.next_deadline_ns(), None);
     assert_eq!(rig.fling_requests(), [], "the host ended it: no stop");
 
-    // A report after the end (the host repeating its final position) changes nothing.
     rig.report(id, 450.0, 51.0, FlingState::Moving);
     assert_eq!(
         rig.sample(0),
@@ -673,8 +646,7 @@ fn a_finished_report_is_seen_before_the_slot_is_freed() {
         "kept until the handle starts or stops"
     );
 
-    // The slot itself is free at once: an idle view that finished does not hold it, so eight
-    // others run while it still reads its final report.
+    // The slot is free at once, while the handle still reads its final report.
     for i in 1..=MAX_HOST_FLINGS {
         assert!(rig.start(i, 1_000.0), "fling {i}");
     }
@@ -687,7 +659,7 @@ fn a_finished_report_is_seen_before_the_slot_is_freed() {
 fn the_start_counts_from_the_event() {
     let mut rig = Rig::new(1);
     let f = rig.flings[0];
-    // Outside a frame or event: from the next frame.
+    // Outside a frame or an event.
     assert!(rig.app.update(|| f.start(1_000.0, FlingAxis::Vertical)));
     assert_eq!(rig.app.update(|| f.start_time_ns()), None);
     let t = rig.tickers[0];
@@ -695,7 +667,6 @@ fn the_start_counts_from_the_event() {
     rig.frame();
     assert_eq!(rig.app.update(|| f.start_time_ns()), Some(rig.now));
 
-    // In a pointer handler: the event's time.
     let made: Rc<Cell<Option<HostFling>>> = Rc::default();
     let m = made.clone();
     let mut app = App::new(painter(), move || {
@@ -734,7 +705,6 @@ fn the_start_counts_from_the_event() {
         "kept across a frame"
     );
 
-    // Inside a frame (a ticker's call, as a bounce's throw-back): the frame's time.
     let t = app.update(|| {
         let t = ticker(move |_| {
             assert!(f.start(500.0, FlingAxis::Horizontal));
@@ -743,14 +713,13 @@ fn the_start_counts_from_the_event() {
         t.start();
         t
     });
-    // The ticker's only call starts the fling and ends; the frame may draw nothing.
+    // The ticker's only call starts the fling and ends, so the frame may draw nothing.
     app.frame(60 * MS);
     assert!(app.update(|| f.is_running()));
     assert_eq!(app.update(|| f.start_time_ns()), Some(60 * MS));
     assert!(!app.update(|| t.is_running()));
 
-    // An event whose time the app cannot trust (over a day after the latest): from the next
-    // frame, as a timer counts.
+    // Over a day after the latest known time, so the app does not trust the event.
     app.pointer(touch(PointerPhase::Down, 62 * MS));
     app.pointer(touch(PointerPhase::Up, 62 * MS + 2 * 86_400_000 * MS));
     assert!(app.update(|| f.is_running()));
@@ -759,9 +728,7 @@ fn the_start_counts_from_the_event() {
     assert_eq!(app.update(|| f.start_time_ns()), Some(70 * MS));
 }
 
-/// A frame that carries reports makes nothing new: `report_fling` and `sample` write fixed
-/// slots and copy values. `framebind-core` cannot count heap operations (it forbids `unsafe`),
-/// so the steps that could touch the heap are pinned, as `docs/guides/testing.md` §5 says.
+/// `framebind-core` has no counting allocator, so this pins the steps that could allocate.
 #[test]
 fn a_frame_with_reports_makes_nothing_new() {
     let mut rig = Rig::new(2);
@@ -824,7 +791,6 @@ fn a_restart_stops_the_old_fling_first() {
         shown,
         "the old fling's report changes nothing"
     );
-    // The old fling's slot is free: with the new one, eight run, and no more.
     for i in 1..MAX_HOST_FLINGS {
         assert!(rig.start(i, 1_000.0), "fling {i}");
     }
@@ -835,7 +801,6 @@ fn a_restart_stops_the_old_fling_first() {
 fn a_restart_in_the_same_slot_counts_afresh() {
     let mut rig = Rig::new(1);
     let a = rig.run(0);
-    // A report marks the slot; a stop and a start before any frame reuse it.
     rig.report(a, 4.0, 900.0, FlingState::Moving);
     rig.stop(0);
     rig.fling_requests();
@@ -876,7 +841,6 @@ fn no_fling_starts_in_the_background() {
     let f = rig.flings[0];
     assert!(!rig.app.update(|| f.start(1_000.0, FlingAxis::Vertical)));
     assert_eq!(rig.fling_requests(), [], "nothing queued");
-    // The frame a host draws on its way to the background: a throw-back there starts nothing.
     rig.app.update(|| {
         ticker(move |_| {
             assert!(!f.start(1_000.0, FlingAxis::Vertical));

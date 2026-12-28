@@ -1,5 +1,4 @@
-//! The quiet controls of the Glass look that rest on `Fill`, a bordered button and a chip, under a
-//! mouse pointer: the hover is a step towards the pressed fill, never past it.
+//! A tonal button and a chip of the Glass look under a mouse pointer.
 
 use framebind_core::{
     BuildCx, Density, ElementId, PointerEvent, PointerKind, PointerPhase, View, testing,
@@ -14,7 +13,6 @@ const SCALE: f32 = 2.0;
 /// A control named "Go".
 type Make = fn(&mut BuildCx) -> ElementId;
 
-/// The control in a column in the Glass look at `density`, in the dark theme when `dark`.
 fn app(make: Make, dark: bool, density: Density) -> TestApp {
     let config = TestAppConfig {
         width_px: 800,
@@ -30,8 +28,8 @@ fn app(make: Make, dark: bool, density: Density) -> TestApp {
     app
 }
 
-/// The red of the control's fill over the look's card, linear, as the renderer blends it. The fills
-/// are greys, so one channel tells them apart.
+/// The red channel, in linear light, of the control's fill over a card. The fills are greys, so one
+/// channel is enough.
 fn shown(app: &TestApp, dark: bool, density: Density) -> f32 {
     let input = LookInput::new(dark, density);
     let card = to_linear_premul(GLASS.theme(input).colors.surface);
@@ -58,7 +56,7 @@ fn assert_hover_stays_short_of_the_press(make: Make) {
             app.app_mut().pointer(down.with_kind(PointerKind::Mouse));
             app.settle();
             let pressed = shown(&app, dark, density);
-            // The share of the way from rest to the press that the hover goes.
+            // How far the hover goes from rest to the press.
             let share = (hovered - rest) / (pressed - rest);
             assert!(
                 share > 0.2 && share < 0.8,

@@ -1,9 +1,5 @@
-//! Swipe rows: content that a horizontal drag slides sideways, and that commits an action
-//! when swiped far or fast enough.
-//!
-//! The slide is a paint translation of the content ([`BuildCx::bind_transform`]), so a swipe
-//! repaints but never lays out. The release runs a [`SpringConfig::SNAPPY`] spring in a
-//! [`ticker`], with time only from the pointer events and the frames.
+//! Swipe rows: a horizontal drag slides the content, and a long or fast one runs an action. The
+//! slide is a paint transform and needs no layout.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,7 +12,7 @@ use framebind_core::{
 
 use crate::TextValue;
 use crate::button::{ButtonVariant, OnContainer, button};
-use crate::containers::{fill_parent, raised_sheet};
+use crate::containers::{fill_parent, hidden, raised_sheet};
 use crate::look::theme_source;
 use crate::scroll::{finite, rubber, unrubber};
 use crate::settle::{RestFrame, SETTLE_PX, spring_toward, valid_scale};
@@ -24,27 +20,26 @@ use crate::theme::ColorRole;
 
 /// A release past this share of the row's width commits.
 const COMMIT_SHARE: f32 = 0.4;
-/// A release faster than this (dp/s) towards a swipeable edge commits, once past
-/// [`MIN_FLING_TRAVEL`].
+/// In dp per second. A faster release towards an edge commits after [`MIN_FLING_TRAVEL`].
 const COMMIT_SPEED: f32 = 1_000.0;
-/// How far (dp) a fast release must have moved the content to commit.
+/// In dp.
 const MIN_FLING_TRAVEL: f32 = 8.0;
-/// The furthest the content follows towards an edge with no handler, as a share of the width.
+/// How far the content follows towards an edge without a handler, as a share of the width.
 const MAX_RESISTED: f32 = 0.15;
 const SPRING: SpringConfig = SpringConfig::SNAPPY;
 
-/// A side a row is swiped towards.
+/// The side a row is swiped towards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SwipeEdge {
-    /// Towards the start of the line: to the left (the framework lays out left to right).
+    /// To the left. The layout does not mirror for right-to-left text.
     Start,
-    /// Towards the end of the line: to the right.
+    /// To the right.
     End,
 }
 
 impl SwipeEdge {
-    /// The sign of the content's x when it is swiped towards this edge.
+    /// The sign of the content's x.
     fn sign(self) -> f32 {
         match self {
             SwipeEdge::Start => -1.0,
@@ -52,7 +47,6 @@ impl SwipeEdge {
         }
     }
 
-    /// Its place in a per-edge array: start, end.
     fn index(self) -> usize {
         match self {
             SwipeEdge::Start => 0,
@@ -72,51 +66,21 @@ pub struct SwipeRow {
     end: Option<Handler>,
     start_label: Option<Label>,
     end_label: Option<Label>,
-    /// The colour shown where the content uncovers the row while it is swiped towards each
-    /// edge: start, end.
+    /// The background for each edge, by [`SwipeEdge::index`].
     backings: [Option<ColorRole>; 2],
 }
 
-/// A row whose `content` slides sideways under a horizontal drag. Give it an action per edge
-/// with [`SwipeRow::on_swipe`]; a row without any only resists.
+/// A row whose `content` slides sideways under a horizontal drag. Give it an action per edge with
+/// [`SwipeRow::on_swipe`]. Towards an edge without one it only resists.
 ///
-/// - The content follows the finger 1:1 towards an edge with a handler (at most the row's
-///   width), and with rubber-band resistance towards one without (at most 15% of the width).
-/// - On release it commits when the content moved past 40% of the row's width (unless the
-///   finger was flinging it back faster than 1000 dp/s), or the finger was moving faster than
-///   1000 dp/s towards that edge and the content had moved more than 8 dp. The finger's speed
-///   is capped at `Env::fling`'s `max_speed`, as a scroll view's release is. It slides out to
-///   the edge with a [`SpringConfig::SNAPPY`] spring, and once within half a physical pixel of it,
-///   the edge's handler runs once. A handler that removes the row's item (in a list keyed by item,
-///   see [`VirtualList::key`](crate::VirtualList::key)) takes the row with it; when the row is
-///   still there at the next frame (the item was kept), the content springs back in from the
-///   edge. A release that does not commit springs back to its place.
-/// - Inside a vertical [`scroll_view`](crate::scroll_view) or
-///   [`virtual_list`](crate::virtual_list), a drag that starts mostly horizontal swipes the row,
-///   and one that starts mostly vertical scrolls the list (the gesture arena decides on the
-///   first 8 dp). A tap on the content still taps it.
-/// - A drag that catches the content springing back grabs it where it is. While it slides out
-///   to commit, new drags are ignored, and taps on it are swallowed.
-/// - The row clips its content to its own box while the content is off its place (at rest it
-///   lies inside, and a focus ring around it shows whole). The row is laid out as its content
-///   is (it wraps it); it takes the width its parent gives it.
-/// - When the row is removed while it slides out, the handler does not run.
-/// - [`SwipeRow::background`] gives an edge a colour, painted only while the content is off its
-///   place, over the strip between the row's edge and the moved content (and one pixel under
-///   the content's edge, so no seam shows at a fractional position). The row then comes in a
-///   box with the background under it, laid out as the row is; that box is what the view builds.
-///   The background assumes the content fills the row's box, as a list row does.
-/// - Accessibility services cannot swipe: each edge with a handler is offered to them as an
-///   action button on the row ([`BuildCx::accessibility_action`]), named by
-///   [`SwipeRow::button_label`] ("Swipe start" or "Swipe end" without one). Activating it
-///   runs the handler at once, with no slide; not while the row slides out to commit.
-/// - **Keys:** those action buttons are no elements, so keyboard focus does not stop on them.
-///   Instead the context-menu key ([`BuildCx::on_context_key`]), with the focus on the row's
-///   content, opens a sheet over the row's end: the same actions as `Text` buttons in a
-///   box in the look's sheet material and raised level, on top, the focus on its first. A button runs its action as
-///   the service's does, closes the sheet and gives the focus back to the content; so does
-///   Back, with no action. The focus or a press going elsewhere closes it too, leaving the
-///   focus where it went. A row with no actions takes no context-menu key.
+/// A release runs the action after 40 % of the row's width, or earlier when it is fast. The content
+/// slides out first. If the action removes the row's item from a list with a
+/// [key](crate::VirtualList::key), the row goes with it, and otherwise the content slides back in.
+/// In a scroll view, a drag that starts up or down scrolls and does not swipe.
+///
+/// Screen readers get each action as a button on the row, named by [`SwipeRow::button_label`]. On
+/// the keyboard the context-menu key opens a small sheet with the same actions while the focus is
+/// in the row.
 pub fn swipe_row<V: View + 'static>(content: V) -> SwipeRow {
     SwipeRow {
         content: Box::new(move |cx| content.build(cx)),
@@ -129,8 +93,8 @@ pub fn swipe_row<V: View + 'static>(content: V) -> SwipeRow {
 }
 
 impl SwipeRow {
-    /// Runs `f` when the row is swiped towards `edge` and released past the threshold. One
-    /// handler per edge: a later call replaces the earlier one.
+    /// Runs `f` when the row is swiped towards `edge`. There is one handler per edge: a later call
+    /// replaces it.
     pub fn on_swipe(mut self, edge: SwipeEdge, f: impl FnMut() + 'static) -> Self {
         let f: Handler = Box::new(f);
         match edge {
@@ -140,9 +104,8 @@ impl SwipeRow {
         self
     }
 
-    /// Names the button that offers `edge`'s action to accessibility services, following what
-    /// `label` reads ("Archive", "Delete"). It names nothing while the edge has no handler. One
-    /// label per edge: a later call replaces the earlier one.
+    /// The name of `edge`'s action for screen readers and in the keyboard's sheet, such as
+    /// "Archive". "Swipe start" or "Swipe end" by default.
     pub fn button_label(mut self, edge: SwipeEdge, label: impl Into<TextValue>) -> Self {
         let label: Label = label.into().into_reader();
         match edge {
@@ -152,61 +115,52 @@ impl SwipeRow {
         self
     }
 
-    /// Shows `role`'s colour where the content uncovers the row while it is off its place
-    /// towards `edge`: a delete action's Danger red behind the row. Nothing is painted for it
-    /// while the content is at its place. One background per edge: a later call replaces the
-    /// earlier one. It is shown on an edge without a handler too, as far as the content
-    /// follows there.
+    /// The colour behind the content while it is moved towards `edge`, such as red for a delete
+    /// action. It assumes that the content fills the row.
     pub fn background(mut self, edge: SwipeEdge, role: ColorRole) -> Self {
         self.backings[edge.index()] = Some(role);
         self
     }
 }
 
-/// What moves the content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Motion {
     Idle,
-    /// Following the finger: the unresisted x is `from + (finger − at)`, where `from` is the
-    /// unresisted x at the claim and `at` the finger's x then (dp from its `Down`).
+    /// Without resistance the content is at `from + (finger - at)`. `at` is the finger's x when the
+    /// drag began.
     Dragging {
         from: f32,
         at: f32,
     },
-    /// Springing back to 0.
+    /// To 0.
     Returning,
-    /// Sliding out towards `edge`.
     Committing {
         edge: SwipeEdge,
     },
 }
 
-/// What a frame of motion ended in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Moving,
     Stopped,
-    /// Slid out towards this edge: its handler runs now, and the content springs back from
-    /// there unless the row goes.
+    /// Slid out. The handler runs now, and the content springs back unless the row goes.
     Committed(SwipeEdge),
 }
 
-/// The swipe physics, with no signals: the view feeds it events and frames.
+/// The swipe physics, without signals.
 #[derive(Debug)]
 struct Swipe {
-    /// The content's x, in dp.
+    /// In dp.
     x: f32,
-    /// Its velocity, in dp/s.
+    /// In dp per second.
     v: f32,
-    /// The row's width (0 until it is laid out: nothing commits then).
+    /// 0 before the layout. Nothing commits then.
     width: f32,
-    /// Which edges have a handler.
     start: bool,
     end: bool,
     motion: Motion,
-    /// Physical pixels per dp, for the spring's rest rule; 1 until the row says.
+    /// Physical pixels per dp.
     scale: f32,
-    /// The frame the spring's rest is judged by.
     frame: RestFrame,
 }
 
@@ -224,12 +178,10 @@ impl Swipe {
         }
     }
 
-    /// The physical pixels per dp the row is drawn at (1 when it is not a positive number).
     fn set_scale(&mut self, scale: f32) {
         self.scale = valid_scale(scale);
     }
 
-    /// Whether the content can be swiped towards the side of x's `sign`.
     fn swipeable(&self, sign: f32) -> bool {
         if sign < 0.0 { self.start } else { self.end }
     }
@@ -238,7 +190,7 @@ impl Swipe {
         self.width * MAX_RESISTED
     }
 
-    /// The x shown for an unresisted x `raw`.
+    /// The x shown for an unresisted `raw`.
     fn band(&self, raw: f32) -> f32 {
         let sign = raw.signum();
         if raw == 0.0 {
@@ -250,7 +202,7 @@ impl Swipe {
         }
     }
 
-    /// The inverse of [`Swipe::band`], for a grab: the unresisted x that shows `x`.
+    /// The inverse of [`Swipe::band`].
     fn unband(&self, x: f32) -> f32 {
         let sign = x.signum();
         if x == 0.0 || self.swipeable(sign) {
@@ -260,13 +212,13 @@ impl Swipe {
         }
     }
 
-    /// Whether the content is moving by itself or held (taps on it are swallowed then).
+    /// Whether the content moves or is held. Taps on it are swallowed then.
     fn busy(&self) -> bool {
         !matches!(self.motion, Motion::Idle)
     }
 
-    /// The pan claimed with the finger at `at`: the content is grabbed where it is, unless it
-    /// is sliding out. Returns whether the drag is followed.
+    /// A drag began with the finger at `at`. It grabs the content where it is, but not while it
+    /// slides out. Returns whether the drag is followed.
     fn drag_start(&mut self, at: f32) -> bool {
         if matches!(self.motion, Motion::Committing { .. }) {
             return false;
@@ -279,7 +231,6 @@ impl Swipe {
         true
     }
 
-    /// The finger moved to `at`. Not finite, or not dragging: ignored.
     fn drag_to(&mut self, at: f32) {
         if !at.is_finite() {
             return;
@@ -289,9 +240,8 @@ impl Swipe {
         }
     }
 
-    /// The finger lifted, moving at `vx` dp/s, capped at `fling`'s `max_speed` as a scroll
-    /// view's release is (checked here: an app can write bad limits into `Env::fling`). Returns
-    /// whether the content moves on (a frame ticker is needed). Ignored unless dragging.
+    /// The finger lifted at `vx` dp/s. Returns whether the content moves on. `fling` is checked
+    /// here, as an app can write bad limits into `Env::fling`.
     fn release(&mut self, vx: f32, fling: FlingConfig) -> bool {
         if !matches!(self.motion, Motion::Dragging { .. }) {
             return self.busy();
@@ -321,7 +271,7 @@ impl Swipe {
         true
     }
 
-    /// The pan was cancelled: back to the start.
+    /// Returns whether the content moves back.
     fn cancel(&mut self) -> bool {
         if !matches!(self.motion, Motion::Dragging { .. }) {
             return self.busy();
@@ -335,7 +285,6 @@ impl Swipe {
         self.busy()
     }
 
-    /// Moves on by `dt_ms`.
     fn step(&mut self, dt_ms: f32) -> Step {
         let dt_ms = finite(dt_ms).max(0.0);
         let target = match self.motion {
@@ -352,12 +301,11 @@ impl Swipe {
             (dt_ms, rest_ms),
             self.scale,
         );
-        // Within half a pixel of the edge (or past it, under the clip): out, without waiting
-        // for the spring's invisible tail.
+        // Out, without waiting for the invisible end of the spring.
         if let Motion::Committing { edge } = self.motion
             && (self.x - target) * edge.sign() * self.scale >= -SETTLE_PX
         {
-            // Shown at the edge; from there it springs back in if the row stays.
+            // From here it springs back in if the row stays.
             self.x = target;
             self.v = 0.0;
             self.motion = Motion::Returning;
@@ -370,7 +318,7 @@ impl Swipe {
         Step::Moving
     }
 
-    /// The row's new width. A slide out retargets to the new edge.
+    /// A row that slides out goes on to the new edge.
     fn set_width(&mut self, w: f32) {
         self.width = finite(w).max(0.0);
         if matches!(self.motion, Motion::Dragging { .. } | Motion::Idle) {
@@ -379,19 +327,18 @@ impl Swipe {
     }
 }
 
-/// The swipe state shared by the row's handlers, effect and ticker.
+/// Shared by the row's handlers, effect and ticker.
 struct Shared {
     swipe: RefCell<Swipe>,
-    /// The content's x, as painted.
+    /// As painted.
     x: Signal<f32>,
     start: RefCell<Option<Handler>>,
     end: RefCell<Option<Handler>>,
 }
 
 impl Shared {
-    /// Writes the content's x to its signal when it changed.
     fn publish(&self) {
-        // A handler that disposed the row (and the signal with it) leaves nothing to show.
+        // A handler may have disposed of the row and its signal.
         let Some(shown) = self.x.try_get_untracked() else {
             return;
         };
@@ -401,8 +348,8 @@ impl Shared {
         }
     }
 
-    /// Runs `edge`'s action at once, with no slide, as a service or the context sheet asks;
-    /// not while a slide out commits on its own, which would run it twice.
+    /// Runs `edge`'s action without a slide. Not while the row slides out, which would run it
+    /// twice.
     fn run(&self, edge: SwipeEdge) {
         let committing = matches!(self.swipe.borrow().motion, Motion::Committing { .. });
         if !committing {
@@ -410,14 +357,13 @@ impl Shared {
         }
     }
 
-    /// Runs `edge`'s handler, with no borrow of the swipe held.
+    /// Do not hold a borrow of the swipe.
     fn commit(&self, edge: SwipeEdge) {
         let slot = match edge {
             SwipeEdge::Start => &self.start,
             SwipeEdge::End => &self.end,
         };
-        // Taken out while it runs (no borrow is held, so it may drop the row), and put back
-        // after, on a panic too.
+        // Taken out while it runs, as it may drop the row. Put back afterwards, also on a panic.
         let mut lent = Lent {
             slot,
             handler: slot.borrow_mut().take(),
@@ -428,8 +374,8 @@ impl Shared {
     }
 }
 
-/// Puts the content back in place when a handler panics: the panic stops the ticker, which
-/// would leave the row out at the edge. Forgotten when the handler returns.
+/// Puts the content back when a handler panics. The panic stops the ticker, and the row would stay
+/// out at the edge.
 struct ResetOnUnwind<'a>(&'a Shared);
 
 impl Drop for ResetOnUnwind<'_> {
@@ -443,7 +389,7 @@ impl Drop for ResetOnUnwind<'_> {
     }
 }
 
-/// A handler taken out of its slot while it runs: put back on drop (on unwind too).
+/// Puts the handler back into its slot on drop.
 struct Lent<'a> {
     slot: &'a RefCell<Option<Handler>>,
     handler: Option<Handler>,
@@ -459,10 +405,7 @@ impl Drop for Lent<'_> {
     }
 }
 
-/// The context sheet of `row` (see [`swipe_row`]): its `actions` as text buttons in a
-/// box in the look's sheet material and raised level over the row's end, on top, opened by the
-/// context-menu key.
-/// Returns the sheet, a child of `row` after `content`.
+/// The sheet with the row's actions as buttons, opened by the context-menu key. A child of `row`.
 fn context_sheet(
     cx: &mut BuildCx,
     row: ElementId,
@@ -485,8 +428,7 @@ fn context_sheet(
     sheet
 }
 
-/// The sheet's box: over the row's end, on top, a box in the look's sheet material and raised
-/// level while `open`, nothing (no input, no node, no paint) while closed.
+/// The sheet's box over the row's end. It is nothing while closed.
 fn sheet_box(cx: &mut BuildCx, open: Signal<bool>) -> ElementId {
     let source = theme_source(cx);
     let sheet = cx.element();
@@ -502,7 +444,7 @@ fn sheet_box(cx: &mut BuildCx, open: Signal<bool>) -> ElementId {
         ..LayoutStyle::default()
     });
     cx.bind_pass_through(sheet, move || !open.get());
-    // Closed, it is nothing: no empty group in the tree for every row.
+    // No empty group in the tree for every row.
     cx.bind_semantics(sheet, move || Semantics {
         hidden: !open.get(),
         ..Semantics::default()
@@ -516,9 +458,8 @@ fn sheet_box(cx: &mut BuildCx, open: Signal<bool>) -> ElementId {
     sheet
 }
 
-/// The sheet's buttons, built while it is open: one per action, the first focused and
-/// holding a Back handler that closes the sheet. `(focus, content)`: where a closing sheet
-/// puts the focus back.
+/// The sheet's buttons, built while it is open. The first one gets the focus and holds the Back
+/// handler. The focus goes back to `content` when the sheet closes.
 fn sheet_buttons(
     cx: &mut BuildCx,
     sheet: ElementId,
@@ -527,7 +468,7 @@ fn sheet_buttons(
     shared: &Rc<Shared>,
     actions: Vec<(SwipeEdge, Rc<dyn Fn() -> String>)>,
 ) {
-    // Closes the sheet; with `restore`, the focus goes back to the content.
+    // With `restore`, the focus goes back to the content.
     let close = move |restore: bool| {
         if open.get_untracked() {
             open.set(false);
@@ -549,7 +490,7 @@ fn sheet_buttons(
                     .variant(ButtonVariant::Plain)
                     .on_container(OnContainer::SHEET)
                     .on_tap(move || {
-                        // Closed first: the action may remove the row.
+                        // First, as the action may remove the row.
                         close(true);
                         sh.run(edge);
                     })
@@ -557,7 +498,6 @@ fn sheet_buttons(
             })
             .collect();
         let first = buttons[0];
-        // Back closes it, while it is open (its buttons go with it, and the handler too).
         cx.on_back(first, open, move |e| {
             if matches!(e, BackEvent::Invoked) {
                 close(true);
@@ -569,7 +509,7 @@ fn sheet_buttons(
     });
 }
 
-/// The focus or a press elsewhere closes the sheet, leaving the focus where it went.
+/// Closes the sheet when the focus or a press goes elsewhere.
 fn close_when_focus_or_press_leaves(
     cx: &mut BuildCx,
     sheet: ElementId,
@@ -631,8 +571,7 @@ impl View for SwipeRow {
 
         let x = shared.x;
         cx.bind_transform(row, move || Transform::translate(x.get(), 0.0));
-        // The row clips the content only while it is off its place: at rest nothing of it
-        // lies outside, and the content's focus ring, just outside, is not cut.
+        // Only while the content is moved. At rest the clip would cut the focus ring around it.
         let moved = memo(move || x.get() != 0.0);
         cx.bind_visual(row, move || Visual::default().clip(moved.get()));
 
@@ -657,10 +596,8 @@ impl View for SwipeRow {
     }
 }
 
-/// `row` in a box that paints the background under it: a canvas filling the box, drawn before the
-/// row, outside the row's translation, so it stays put while the content moves. Returns the
-/// box. The canvas is hidden from accessibility services: the row's actions name what a swipe
-/// does.
+/// Puts `row` in a box with a canvas under it that paints the background. The canvas is outside the
+/// row's transform and stays in place.
 fn backed(
     cx: &mut BuildCx,
     row: ElementId,
@@ -668,8 +605,7 @@ fn backed(
     backings: [Option<ColorRole>; 2],
 ) -> ElementId {
     let holder = cx.element();
-    let env = cx.env();
-    let scale = env.scale;
+    let scale = cx.env().scale;
     let source = theme_source(cx);
     let backing = cx.canvas(fill_parent(), move |p| {
         let x = x.get();
@@ -688,15 +624,12 @@ fn backed(
         let color = source.get().colors.get(role);
         p.fill_rect(PaintRect::new(left, 0.0, width, h), [0.0; 4], color);
     });
-    cx.bind_semantics(backing, || Semantics {
-        hidden: true,
-        ..Semantics::default()
-    });
+    cx.bind_semantics(backing, hidden);
     cx.set_children(holder, &[backing, row]);
     holder
 }
 
-/// One physical pixel in dp at `scale` px per dp; 0 for a scale that is not a positive number.
+/// One physical pixel in dp, or 0 for a scale that is not positive.
 fn px_dp(scale: f32) -> f32 {
     if scale > 0.0 && scale.is_finite() {
         1.0 / scale
@@ -705,14 +638,11 @@ fn px_dp(scale: f32) -> f32 {
     }
 }
 
-/// The part of a row `width` dp wide that content moved `x` dp sideways uncovers, as `(left,
-/// width)` in dp, grown by `seam` dp under the content's edge and held to the row; `None` while
-/// the content is at its place (or `x` is not finite).
+/// The part of the row that the moved content uncovers, as left edge and width in dp, or `None` at
+/// rest.
 ///
-/// The content's edge lands between pixels at a fractional x, where its antialiased fringe is
-/// partly transparent: the background runs `seam` (one pixel) under it, so no sliver of what is
-/// behind the row shows between the two. The content is opaque over that pixel except for the
-/// fringe, so the overlap is not seen.
+/// It reaches `seam` dp under the content. At a fractional x the content's edge is antialiased, and
+/// what is behind the row would show through.
 fn uncovered_strip(x: f32, width: f32, seam: f32) -> Option<(f32, f32)> {
     if x == 0.0 || !x.is_finite() || width.is_nan() || width <= 0.0 {
         return None;
@@ -724,11 +654,10 @@ fn uncovered_strip(x: f32, width: f32, seam: f32) -> Option<(f32, f32)> {
     Some((left, width - left))
 }
 
-/// An edge of a swipe row: the edge, whether it has a handler, its label, and the label used
-/// without one.
+/// An edge, whether it has a handler, its label and the label used without one.
 type EdgeSpec = (SwipeEdge, bool, Option<Label>, &'static str);
 
-/// The edges with a handler, each with its label, each also an accessibility action of `row`.
+/// The edges with a handler and their labels. Each is also an accessibility action of `row`.
 fn edge_actions(
     cx: &mut BuildCx,
     row: ElementId,
@@ -751,7 +680,7 @@ fn edge_actions(
     actions
 }
 
-/// The row's motion: steps the swipe each frame and runs a committed edge's handler.
+/// Steps the swipe and runs the handler of an edge it reached.
 fn swipe_motion(shared: &Rc<Shared>) -> Ticker {
     let sh = shared.clone();
     ticker(move |dt_ms| {
@@ -761,8 +690,8 @@ fn swipe_motion(shared: &Rc<Shared>) -> Ticker {
             Step::Moving => true,
             Step::Stopped => false,
             Step::Committed(edge) => {
-                // A handler that removes the row's item disposes the row (and this ticker)
-                // in the flush after it, before the next frame; a kept row springs back.
+                // A handler that removes the row's item disposes of the row and this ticker in the
+                // next flush. A row that stays springs back.
                 let reset = ResetOnUnwind(&sh);
                 sh.commit(edge);
                 std::mem::forget(reset);
@@ -772,7 +701,7 @@ fn swipe_motion(shared: &Rc<Shared>) -> Ticker {
     })
 }
 
-/// The row's touch: a press while it moves is the row's, and a horizontal drag moves it.
+/// A press on a moving row is swallowed.
 fn bind_drag(cx: &mut BuildCx, row: ElementId, shared: &Rc<Shared>, motion: Ticker) {
     let sh = shared.clone();
     cx.on_down(row, move || sh.swipe.borrow().busy());
@@ -780,15 +709,14 @@ fn bind_drag(cx: &mut BuildCx, row: ElementId, shared: &Rc<Shared>, motion: Tick
     let sh = shared.clone();
     let fling = cx.env().fling;
     cx.on_pan(row, Axis::Horizontal, move |e: PanEvent| {
-        // The content moves by a translation of the row's own dp, which is drawn `zoom` times as
-        // long: the finger's distances on the screen are divided by it.
+        // The content moves in the row's own dp, and the finger in screen dp.
         let (dx, vx) = (e.dx / e.zoom, e.vx / e.zoom);
         let moving = {
             let mut swipe = sh.swipe.borrow_mut();
             match e.phase {
                 PanPhase::Start => {
                     if swipe.drag_start(dx) {
-                        // A grab stops the spring-back.
+                        // A grab stops the spring.
                         motion.stop();
                     }
                     return;
@@ -801,7 +729,7 @@ fn bind_drag(cx: &mut BuildCx, row: ElementId, shared: &Rc<Shared>, motion: Tick
                     swipe.drag_to(dx);
                     swipe.release(vx, fling.get_untracked())
                 }
-                // `Cancel`, and a phase added later: the row springs back.
+                // `Cancel` and any later phase let the row spring back.
                 _ => swipe.cancel(),
             }
         };

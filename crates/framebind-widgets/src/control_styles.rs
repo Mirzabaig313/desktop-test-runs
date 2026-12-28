@@ -1,18 +1,14 @@
-//! The metrics of the controls a look sizes per density, in dp: the switch, the grouped list, the
-//! bottom bar, the chip, the top bar, the search field, the checkbox, the radio, the slider, the
-//! sidebar and the scroll bar. A look sets one of each per density in
-//! [`Controls`](crate::Controls); a widget reads it from
-//! [`Theme::controls`](crate::Theme::controls). The default look's `Touch` values are the
-//! `TOUCH_*` constants here; they are what [`Controls::new`](crate::Controls::new) sets.
+//! The metrics of the controls, in dp. A look sets one of each per density in
+//! [`Controls`](crate::Controls). The `TOUCH_*` constants are the default look's values.
 
 use framebind_core::{Rgba, ShadowStyle};
 
 use crate::theme::ColorRole;
 
-/// The metrics of a switch, in dp. A switch is a track with a knob inside it; the knob is
-/// [`SwitchStyle::knob_width`] wide and as tall as the track less two insets. A look that draws a
-/// checkbox in place of a switch (`ToggleShape::Checkbox`) holds the box's width and height in
-/// `track_width` and `track_height`, and the other fields are not read. More fields may come.
+/// The metrics of a switch, in dp: a track with a knob inside.
+///
+/// A look that draws a checkbox in place of a switch (`ToggleShape::Checkbox`) gives the box's size
+/// in `track_width` and `track_height`. The other fields are then not read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SwitchStyle {
@@ -28,13 +24,13 @@ pub struct SwitchStyle {
     pub press_widen: f32,
     /// The shadow under the knob.
     pub knob_shadow: ShadowStyle,
-    /// The colour role of the knob on the on track: `SwitchKnob` unless the look sets another. The
-    /// knob on the off track is always `SwitchKnob`.
+    /// The colour role of the knob while the switch is on. While it is off the knob is always
+    /// `SwitchKnob`.
     pub on_knob_role: ColorRole,
 }
 
 impl SwitchStyle {
-    /// A style with these sizes and this shadow under the knob.
+    /// A style with these sizes and this shadow, and a `SwitchKnob` knob in both states.
     pub const fn new(
         track_width: f32,
         track_height: f32,
@@ -62,10 +58,10 @@ impl SwitchStyle {
     }
 }
 
-/// The metrics of a grouped list's rows and sections, in dp. A row starts with an optional
-/// leading slot (an icon tile or an avatar), then its text. A separator starts at the row's text
-/// when the row has a leading slot (the row's padding, the slot and [`ListStyle::leading_gap`]),
-/// and [`ListStyle::separator_inset`] from the row's edge when it has none. More fields may come.
+/// The metrics of a grouped list's rows and sections, in dp.
+///
+/// A separator starts at the row's text when the row has a leading slot, and
+/// [`ListStyle::separator_inset`] from the row's edge when it has none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ListStyle {
@@ -87,13 +83,13 @@ pub struct ListStyle {
     pub leading_gap: f32,
     /// The corner radius of an icon tile.
     pub tile_radius: f32,
-    /// The line around an icon tile: its width in dp and its colour role; `None` draws none.
+    /// The line around an icon tile, as its width and colour role. `None` draws none.
     pub tile_line: Option<(f32, ColorRole)>,
 }
 
 impl ListStyle {
-    /// A style with these sizes, a 12 dp gap after a leading slot and a tile of radius 9 with no
-    /// line; change those with [`ListStyle::with_leading_gap`] and [`ListStyle::with_tile`].
+    /// A style with these sizes, a 12 dp gap after a leading slot, and tiles of radius 9 with no
+    /// line.
     pub const fn new(
         one_line_height: f32,
         two_line_height: f32,
@@ -124,8 +120,7 @@ impl ListStyle {
         self
     }
 
-    /// This style with an icon tile of corner `radius` dp and a `line` (its width in dp and its
-    /// colour role) around it, or none.
+    /// This style with [`ListStyle::tile_radius`] and [`ListStyle::tile_line`] set.
     #[must_use]
     pub const fn with_tile(mut self, radius: f32, line: Option<(f32, ColorRole)>) -> Self {
         self.tile_radius = radius;
@@ -134,31 +129,30 @@ impl ListStyle {
     }
 }
 
-/// The metrics of a bottom tab bar, in dp. An item is an icon over a label; the chosen item
-/// shows a pill. A bar with a non-zero [`TabBarStyle::side_inset`] floats above the bottom edge
-/// as a capsule; one with 0 is attached to the screen's edge. More fields may come.
+/// The metrics of a bottom tab bar, in dp. An item is an icon over a label, and the chosen item
+/// shows a pill.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TabBarStyle {
     /// The height of the bar.
     pub height: f32,
-    /// The width of an item; 0 shares the bar's width equally between the items.
+    /// The width of an item. 0 shares the bar's width equally between the items.
     pub item_width: f32,
-    /// The width of the chosen item's pill; 0 is the item's width.
+    /// The width of the chosen item's pill. 0 is the item's width.
     pub pill_width: f32,
-    /// The height of the chosen item's pill. Its corners are as round as the height allows.
+    /// The height of the chosen item's pill. Its ends are round.
     pub pill_height: f32,
     /// The side of an item's icon.
     pub icon_size: f32,
     /// The space between the bar and the screen's bottom edge.
     pub bottom_inset: f32,
-    /// The least space between the bar and the screen's sides; 0 attaches the bar to the bottom
-    /// edge. A floating bar is centred, 90 dp wide a tab (times the text scale when it is above 1),
-    /// at least this far from each side and at most 480 dp wide.
+    /// The least space between the bar and the screen's sides. 0 attaches the bar to the bottom
+    /// edge. Any other value makes a centred, floating capsule, at most 480 dp wide with 90 dp per
+    /// tab (times the text scale when that is above 1).
     pub side_inset: f32,
     /// The colour role of the chosen item's pill.
     pub pill_role: ColorRole,
-    /// Whether the pill holds the label as well as the icon; otherwise the label is below it.
+    /// Whether the pill holds the label as well as the icon. Otherwise the label is below it.
     pub label_in_pill: bool,
     /// The font size of an item's label, before the user's font scale.
     pub label_size: f32,
@@ -167,9 +161,8 @@ pub struct TabBarStyle {
 }
 
 impl TabBarStyle {
-    /// A style with these sizes, an `AccentTint` pill that holds the icon only, and labels of 12 dp
-    /// at weight 500; change those with [`TabBarStyle::with_pill_role`],
-    /// [`TabBarStyle::with_label_in_pill`] and [`TabBarStyle::with_label`].
+    /// A style with these sizes, an `AccentTint` pill behind the icon only, and labels of 12 dp at
+    /// weight 500.
     pub const fn new(
         height: f32,
         item_width: f32,
@@ -208,7 +201,7 @@ impl TabBarStyle {
         self
     }
 
-    /// This style with labels of `size` dp at `weight`.
+    /// This style with [`TabBarStyle::label_size`] and [`TabBarStyle::label_weight`] set.
     #[must_use]
     pub const fn with_label(mut self, size: f32, weight: u16) -> Self {
         self.label_size = size;
@@ -217,9 +210,7 @@ impl TabBarStyle {
     }
 }
 
-/// The metrics of a filter chip, in dp: a capsule with a label. A chosen chip fills with
-/// `ChipOn`; the line around a chip is the controls' `border_width` in `Outline`. More fields
-/// may come.
+/// The metrics of a filter chip, in dp.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ChipStyle {
@@ -236,8 +227,7 @@ pub struct ChipStyle {
 }
 
 impl ChipStyle {
-    /// A style with these sizes and a `Surface` fill; change the fill with
-    /// [`ChipStyle::with_fill`].
+    /// A style with these sizes and a `Surface` fill.
     pub const fn new(height: f32, padding: f32, gap: f32, label_size: f32) -> Self {
         Self {
             height,
@@ -256,13 +246,13 @@ impl ChipStyle {
     }
 }
 
-/// The metrics of a top bar, in dp. More fields may come.
+/// The metrics of a top bar, in dp.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TopBarStyle {
     /// The height of the bar.
     pub height: f32,
-    /// The height of the bar's row when its title is large.
+    /// The height of the bar while its title is large.
     pub large_height: f32,
     /// The side of an icon button's drawn box.
     pub button_size: f32,
@@ -282,16 +272,15 @@ impl TopBarStyle {
     }
 }
 
-/// The shape of a search field. Its sizes and radius are a text field's. More fields may come.
+/// The shape of a search field. Its sizes and radius are a text field's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SearchStyle {
-    /// Whether the field is a capsule, as round as its height allows, in place of a rounded
-    /// rectangle with the text field's radius.
+    /// Whether the field's ends are fully round. Otherwise it has the text field's radius.
     pub capsule: bool,
     /// The colour role of the field's fill.
     pub fill: ColorRole,
-    /// The colour role of the field's 1 dp border; `None` draws none.
+    /// The colour role of the field's 1 dp border. `None` draws none.
     pub border: Option<ColorRole>,
 }
 
@@ -306,9 +295,7 @@ impl SearchStyle {
     }
 }
 
-/// The metrics of a checkbox, in dp: a rounded box with a [`CheckboxStyle::border_role`] border
-/// when it is off, filled with `ControlAccent` and holding a mark in its
-/// [`CheckboxStyle::mark_role`] when it is on or mixed. More fields may come.
+/// The metrics of a checkbox, in dp.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct CheckboxStyle {
@@ -322,14 +309,13 @@ pub struct CheckboxStyle {
     pub mark_inset: f32,
     /// The colour role of the border of a box that is off.
     pub border_role: ColorRole,
-    /// The colour role of the check and the minus on the filled box: `SwitchKnob` unless the look
-    /// sets another. It is drawn on `ControlAccent`, so it needs contrast against that.
+    /// The colour role of the check and the minus. It needs contrast against `ControlAccent`, which
+    /// fills a checked box.
     pub mark_role: ColorRole,
 }
 
 impl CheckboxStyle {
-    /// A style with these sizes and a `FieldBorder` border; change the border's role with
-    /// [`CheckboxStyle::with_border_role`].
+    /// A style with these sizes, a `FieldBorder` border and a `SwitchKnob` mark.
     pub const fn new(box_size: f32, radius: f32, line_width: f32, mark_inset: f32) -> Self {
         Self {
             box_size,
@@ -356,13 +342,11 @@ impl CheckboxStyle {
     }
 }
 
-/// The metrics of a radio, in dp: a [`RadioStyle::border_role`] ring when it is off, a
-/// `ControlAccent` disc with a centre dot in its [`RadioStyle::mark_role`] when it is chosen. More
-/// fields may come.
+/// The metrics of a radio, in dp.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct RadioStyle {
-    /// The diameter of the ring and of the disc.
+    /// The diameter of the radio.
     pub size: f32,
     /// The width of the ring.
     pub line_width: f32,
@@ -370,14 +354,13 @@ pub struct RadioStyle {
     pub dot_size: f32,
     /// The colour role of the ring of a radio that is off.
     pub border_role: ColorRole,
-    /// The colour role of the chosen radio's dot: `SwitchKnob` unless the look sets another. It is
-    /// drawn on `ControlAccent`, so it needs contrast against that.
+    /// The colour role of the chosen radio's dot. It needs contrast against `ControlAccent`, which
+    /// fills a chosen radio.
     pub mark_role: ColorRole,
 }
 
 impl RadioStyle {
-    /// A style with these sizes and a `FieldBorder` ring; change the ring's role with
-    /// [`RadioStyle::with_border_role`].
+    /// A style with these sizes, a `FieldBorder` ring and a `SwitchKnob` dot.
     pub const fn new(size: f32, line_width: f32, dot_size: f32) -> Self {
         Self {
             size,
@@ -403,11 +386,10 @@ impl RadioStyle {
     }
 }
 
-/// The metrics of a slider, in dp: a track with a thumb on it. The track up to the thumb is
-/// `ControlAccent` and the track past it [`SliderStyle::track_role`]. The thumb is
-/// [`SliderStyle::thumb_height`] tall and [`SliderStyle::thumb_width`] wide, a disc when the two are
-/// equal and a capsule when it is wider; while pressed it grows by
-/// `thumb_pressed_height - thumb_height` in both directions. More fields may come.
+/// The metrics of a slider, in dp: a track with a thumb on it. The track is `ControlAccent` up to
+/// the thumb and [`SliderStyle::track_role`] past it.
+///
+/// A pressed thumb grows by `thumb_pressed_height - thumb_height` in both directions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SliderStyle {
@@ -417,24 +399,22 @@ pub struct SliderStyle {
     pub thumb_height: f32,
     /// The height of the thumb while it is pressed.
     pub thumb_pressed_height: f32,
-    /// The width of the thumb at rest.
+    /// The width of the thumb at rest. Its ends are round, so a thumb as wide as it is tall is a
+    /// disc.
     pub thumb_width: f32,
-    /// The height the slider draws at; 0 is the look's `min_target`.
+    /// The height of the slider. 0 is the look's `min_target`.
     pub height: f32,
-    /// The colour role of the track past the thumb. Glass's track is `SwitchOff`, so recolouring
-    /// that role recolours the slider; set `track_role` to separate them.
+    /// The colour role of the track past the thumb.
     pub track_role: ColorRole,
     /// The colour role of the thumb.
     pub thumb_role: ColorRole,
-    /// The shadow under the thumb; `None` draws none.
+    /// The shadow under the thumb. `None` draws none.
     pub thumb_shadow: Option<ShadowStyle>,
 }
 
 impl SliderStyle {
-    /// A style with these sizes: a disc thumb in `ControlAccent` with no shadow, on a track in
-    /// `FillPressed`, the slider as tall as the look's target. Change those with
-    /// [`SliderStyle::with_thumb_width`], [`SliderStyle::with_thumb`],
-    /// [`SliderStyle::with_track_role`] and [`SliderStyle::with_height`].
+    /// A style with these sizes: a disc in `ControlAccent` with no shadow as the thumb, on a
+    /// `FillPressed` track, as tall as the look's smallest target.
     pub const fn new(track_height: f32, thumb_height: f32, thumb_pressed_height: f32) -> Self {
         Self {
             track_height,
@@ -469,7 +449,7 @@ impl SliderStyle {
         self
     }
 
-    /// This style with a thumb in the colour of `role` and this shadow under it, or none.
+    /// This style with [`SliderStyle::thumb_role`] and [`SliderStyle::thumb_shadow`] set.
     #[must_use]
     pub const fn with_thumb(mut self, role: ColorRole, shadow: Option<ShadowStyle>) -> Self {
         self.thumb_role = role;
@@ -478,17 +458,18 @@ impl SliderStyle {
     }
 }
 
-/// The metrics of a [`sidebar`](fn@crate::sidebar), in dp: the pane of rows at the leading side and
-/// the content panel beside it. A panel with a [`SidebarStyle::content_inset`] is raised: it draws
-/// the look's card, at [`SidebarStyle::content_radius`], on
-/// [`Chrome`](ColorRole::Chrome). One with no inset is flat: the page's
-/// [`Background`](ColorRole::Background) fills the window, under the pane too. More fields may come.
+/// The metrics of a [`sidebar`](fn@crate::sidebar), in dp: a pane of rows with the content panel
+/// beside it.
+///
+/// With a [`SidebarStyle::content_inset`] the panel is a raised card on
+/// [`Chrome`](ColorRole::Chrome). Without one it is flat, and [`Background`](ColorRole::Background)
+/// fills the window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SidebarStyle {
     /// The width of the pane.
     pub width: f32,
-    /// The least height of a row. A row is never shorter than the smallest target.
+    /// The least height of a row. A row is never shorter than the look's smallest target.
     pub row_height: f32,
     /// The corner radius of a row.
     pub row_radius: f32,
@@ -496,25 +477,25 @@ pub struct SidebarStyle {
     pub row_inset: f32,
     /// The space around the pane.
     pub pane_inset: f32,
-    /// The space between a raised content panel and the window's edges; 0 for a flat one. The
-    /// panel has none at the side of a shown pane.
+    /// The space between a raised content panel and the window's edges, or 0 for a flat one. There
+    /// is none at the side of a visible pane.
     pub content_inset: f32,
     /// The corner radius of a raised content panel.
     pub content_radius: f32,
     /// The corner radius of the pane.
     pub pane_radius: f32,
-    /// The fill of a row under the pointer: a colour role, and how much of it is drawn, 0 to 1.
+    /// The fill of a row under the pointer: a colour role and its opacity, 0 to 1.
     pub hover: (ColorRole, f32),
     /// Whether the selected row draws the look's [`Levels::lift`](crate::Levels::lift).
     pub selected_lift: bool,
-    /// The colour of the focus ring of a row that is not selected, which has to reach 3:1 on the
-    /// pane. The selected row's ring is in [`ColorRole::OnSidebarSelected`].
+    /// The colour of the focus ring on a row that is not selected. It needs a contrast of 3:1
+    /// against the pane. The selected row's ring is in [`ColorRole::OnSidebarSelected`].
     pub focus_role: ColorRole,
 }
 
 impl SidebarStyle {
-    /// A style with these sizes, a pane with square corners, a hover fill of all of
-    /// [`ColorRole::Hover`], a selected row with no lift and a focus ring in [`ColorRole::Focus`].
+    /// A style with these sizes, square pane corners, a full [`ColorRole::Hover`] fill, no lift on
+    /// the selected row and a [`ColorRole::Focus`] ring.
     pub const fn new(
         width: f32,
         row_height: f32,
@@ -539,9 +520,8 @@ impl SidebarStyle {
         }
     }
 
-    /// The colour the content panel stands on: [`ColorRole::Chrome`] under a raised one, and the
-    /// page's own [`ColorRole::Background`] under a flat one. An app paints it behind the sidebar, so
-    /// a strip that the safe area keeps clear reads as part of the window.
+    /// The colour behind the content panel. Paint it behind the sidebar too, and the strip that the
+    /// safe area keeps clear looks like part of the window.
     pub const fn ground(&self) -> ColorRole {
         if self.is_raised() {
             ColorRole::Chrome
@@ -550,7 +530,6 @@ impl SidebarStyle {
         }
     }
 
-    /// Whether the content panel is a card that stands on the window's chrome.
     pub(crate) const fn is_raised(&self) -> bool {
         self.content_inset > 0.0
     }
@@ -562,14 +541,14 @@ impl SidebarStyle {
         self
     }
 
-    /// This style with `share` (0 to 1) of the colour of `role` under the pointer.
+    /// This style with [`SidebarStyle::hover`] set. `share` is 0 to 1.
     #[must_use]
     pub const fn with_hover(mut self, role: ColorRole, share: f32) -> Self {
         self.hover = (role, share);
         self
     }
 
-    /// This style with the look's lift on the selected row.
+    /// This style with [`SidebarStyle::selected_lift`] on.
     #[must_use]
     pub const fn with_selected_lift(mut self) -> Self {
         self.selected_lift = true;
@@ -584,66 +563,41 @@ impl SidebarStyle {
     }
 }
 
-/// The shadow under the default look's switch knob: 1 dp down, sigma 1, zinc 950 at 0.2.
 const KNOB_SHADOW: ShadowStyle = ShadowStyle::new(1.0, 1.0, Rgba(9, 9, 11, 51));
 
-/// The default look's switch at `Density::Touch`: a 44 x 26 track, a 22 dp knob at inset 2 that
-/// widens by 4 dp while pressed.
 pub(crate) const TOUCH_SWITCH: SwitchStyle =
     SwitchStyle::new(44.0, 26.0, 22.0, 2.0, 4.0, KNOB_SHADOW);
 
-/// The default look's list at `Density::Touch`: rows of 56 and 68 dp, 16 dp of padding, a 32 dp
-/// tile (radius 9, a `Separator` line), a 40 dp avatar, a 16 dp separator inset, 24 dp above a
-/// section and 12 dp after a leading slot.
 pub(crate) const TOUCH_LIST: ListStyle = ListStyle::new(56.0, 68.0, 16.0, 32.0, 40.0, 16.0, 24.0)
     .with_leading_gap(12.0)
     .with_tile(9.0, Some((1.0, ColorRole::Separator)));
 
-/// The default look's bottom bar: 80 dp tall, items 72 dp wide, a 56 x 30 pill, 22 dp icons, the
-/// bar attached to the edge.
 pub(crate) const TOUCH_TAB_BAR: TabBarStyle =
     TabBarStyle::new(80.0, 72.0, 56.0, 30.0, 22.0, 0.0, 0.0);
 
-/// The default look's chip at `Density::Touch`: 32 dp tall, 12 dp of padding, 8 dp between chips,
-/// a 14 dp label.
 pub(crate) const TOUCH_CHIP: ChipStyle = ChipStyle::new(32.0, 12.0, 8.0, 14.0);
 
-/// The default look's top bar at `Density::Touch`: 64 dp tall with 40 dp icon buttons and a 20 dp
-/// title inset.
 pub(crate) const TOUCH_TOP_BAR: TopBarStyle = TopBarStyle::new(64.0, 64.0, 40.0, 20.0);
 
-/// The default look's search field: a rounded rectangle on `Surface` with a `FieldBorder` line.
 pub(crate) const TOUCH_SEARCH: SearchStyle =
     SearchStyle::new(false, ColorRole::Surface, Some(ColorRole::FieldBorder));
 
-/// The default look's checkbox at `Density::Touch`: a 20 dp box of radius 6 with a 1.5 dp border
-/// and its mark 2 dp inside it (proposed).
 pub(crate) const TOUCH_CHECKBOX: CheckboxStyle = CheckboxStyle::new(20.0, 6.0, 1.5, 2.0);
 
-/// The default look's radio at `Density::Touch`: a 20 dp ring of 1.5 dp and an
-/// 8 dp centre (proposed: the design gives no size).
 pub(crate) const TOUCH_RADIO: RadioStyle = RadioStyle::new(20.0, 1.5, 8.0);
 
-/// The default look's slider at `Density::Touch`, proposed (the design draws no slider): a 4 dp
-/// track, a 20 dp thumb that is 24 while pressed, as tall as the target.
 pub(crate) const TOUCH_SLIDER: SliderStyle = SliderStyle::new(4.0, 20.0, 24.0);
 
-/// The default look's sidebar, the same at both densities: a 236 dp pane against the window's
-/// edges, rows of 30 dp with a radius of 7 and 8 dp beside them, and a content panel 6 dp from the
-/// window's edges with a radius of 8. A row under the pointer takes 0.55 of
-/// [`ColorRole::FillPressed`], since `Hover` is the light pane's own colour, and the selected one
-/// the lift.
+/// The default look's sidebar at both densities. Its hover fill is a share of
+/// [`ColorRole::FillPressed`], since `Hover` is the light pane's own colour.
 pub const DEFAULT_SIDEBAR_STYLE: SidebarStyle =
     SidebarStyle::new(236.0, 30.0, 7.0, 8.0, 0.0, 6.0, 8.0)
         .with_hover(ColorRole::FillPressed, 0.55)
         .with_selected_lift();
 
-/// The metrics of a scroll view's bar, in dp: a thumb along the viewport's end edge (its bottom
-/// edge for a horizontal view), as long as the share of the content that shows, and never shorter
-/// than [`ScrollBarStyle::min_thumb`]. A look sets one per density in
-/// [`Controls::scroll_bar`](crate::Controls::scroll_bar); with
-/// [`ScrollBar::Look`](crate::ScrollBar::Look) the bar shows at `Density::Compact` only. More
-/// fields may come.
+/// The metrics of a scroll view's bar, in dp: a thumb along the end edge, or along the bottom edge
+/// of a horizontal view. [`ScrollBar::Look`](crate::ScrollBar::Look) shows it at `Density::Compact`
+/// only.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ScrollBarStyle {
@@ -653,18 +607,16 @@ pub struct ScrollBarStyle {
     pub inset: f32,
     /// The shortest thumb.
     pub min_thumb: f32,
-    /// Whether the bar fades out once the view stops scrolling (an overlay bar), or stays.
+    /// Whether the bar fades out once the view stops scrolling.
     pub fades: bool,
     /// The colour role of the thumb.
     pub thumb_role: ColorRole,
-    /// The colour role of the track behind the thumb; `None` draws none.
+    /// The colour role of the track behind the thumb. `None` draws none.
     pub track_role: Option<ColorRole>,
 }
 
 impl ScrollBarStyle {
-    /// A bar with these sizes that fades, its thumb in `OnSurfaceMuted`, with no track. Change
-    /// those with [`ScrollBarStyle::with_fades`], [`ScrollBarStyle::with_thumb_role`] and
-    /// [`ScrollBarStyle::with_track_role`].
+    /// A bar with these sizes that fades, with an `OnSurfaceMuted` thumb and no track.
     pub const fn new(thickness: f32, inset: f32, min_thumb: f32) -> Self {
         Self {
             thickness,
@@ -690,7 +642,7 @@ impl ScrollBarStyle {
         self
     }
 
-    /// This style with a track in the colour of `role` behind the thumb.
+    /// This style with [`ScrollBarStyle::track_role`] set.
     #[must_use]
     pub const fn with_track_role(mut self, role: ColorRole) -> Self {
         self.track_role = Some(role);
@@ -698,7 +650,5 @@ impl ScrollBarStyle {
     }
 }
 
-/// The default scroll bar, the same at both densities (proposed, after the Mac's overlay
-/// scroller): a 6 dp thumb 3 dp from the edges, at least 24 dp long, that fades, with no track.
-/// [`ScrollBar::Look`](crate::ScrollBar::Look) shows it at `Density::Compact` only.
+/// The default look's scroll bar at both densities.
 pub const DEFAULT_SCROLL_BAR_STYLE: ScrollBarStyle = ScrollBarStyle::new(6.0, 3.0, 24.0);

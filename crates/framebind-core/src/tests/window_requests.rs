@@ -1,5 +1,5 @@
-//! The window's requests: what a drag area and a window button queue, the pull's order and
-//! bound, and the window's state ([`Env::window_frame`]) written only on a change.
+//! The window's requests, from a drag area or a window button, and its state
+//! ([`Env::window_frame`]).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,8 +11,8 @@ use crate::{
     WindowFrame, WindowRequest, effect,
 };
 
-/// A 400 by 300 dp window with a bar along its top, 400 by 47 dp (0 by 0 when `hidden`), that
-/// is a drag area, and a close button in the bar at (350, 0), 47 by 47 dp.
+/// A 400 × 47 dp drag area along the top (0 × 0 when `hidden`) with a 47 × 47 dp close button at
+/// (350, 0).
 fn window(hidden: bool) -> (App, Env) {
     let made = slot::<Env>();
     let given = made.clone();
@@ -60,7 +60,7 @@ fn a_drag_on_the_bar_queues_a_move() {
     app.pointer(down(0, 100.0, 20.0));
     assert!(app.take_window_requests().is_empty(), "a press alone");
     app.pointer(mv(0, 130.0, 22.0));
-    // Taken with the press still held, as a host takes it.
+    // The press is still held, as when a host takes it.
     assert_eq!(app.take_window_requests(), vec![WindowRequest::Move]);
     app.pointer(mv(0, 160.0, 22.0));
     app.pointer(up(0, 160.0, 22.0));

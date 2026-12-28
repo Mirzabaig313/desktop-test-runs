@@ -1,10 +1,8 @@
-//! The half-pixel settle rule on plain numbers: distance, speed and the length of a frame.
-
 use framebind_core::SpringConfig;
 
 use super::{RestFrame, SETTLE_PX, is_settled_px, spring_toward, valid_scale};
 
-/// A 120 Hz frame, in ms.
+/// 120 Hz.
 const FRAME_MS: f32 = 8.0;
 
 #[test]
@@ -14,7 +12,7 @@ fn under_half_a_pixel_and_slow_is_settled() {
 
 #[test]
 fn near_but_fast_is_not_settled() {
-    // 200 px/s over 8 ms moves 1.6 px in a frame.
+    // 200 px/s is 1.6 px in 8 ms.
     assert!(!is_settled_px(0.3, 200.0, FRAME_MS));
 }
 
@@ -32,7 +30,7 @@ fn exactly_half_a_pixel_away_is_not_settled() {
 
 #[test]
 fn half_a_pixel_per_frame_is_not_settled() {
-    // 500 px/s over 1 ms is exactly 0.5 px.
+    // 500 px/s is exactly 0.5 px in 1 ms.
     assert!(!is_settled_px(0.0, 500.0, 1.0));
     assert!(is_settled_px(0.0, 499.0, 1.0));
 }
@@ -61,12 +59,11 @@ fn a_scale_that_is_not_usable_is_one() {
 #[test]
 fn a_short_first_call_is_judged_by_a_whole_frame() {
     let mut frame = RestFrame::new();
-    // The first call after a start: 1 ms since the start, judged by a 60 Hz frame.
+    // 1 ms after the start, judged by a 60 Hz frame.
     assert!((frame.judge_by(1.0) - 1_000.0 / 60.0).abs() < 1e-4);
-    // Then the display's own 8 ms frames, each judged by itself.
     assert_eq!(frame.judge_by(8.0), 8.0);
     assert_eq!(frame.judge_by(8.0), 8.0);
-    // A stalled frame is judged by itself, and holds the next one to it.
+    // A long frame is judged by itself, and the next one by it.
     assert_eq!(frame.judge_by(40.0), 40.0);
     assert_eq!(frame.judge_by(8.0), 40.0);
     assert_eq!(frame.judge_by(8.0), 8.0);
@@ -81,8 +78,8 @@ fn a_frame_that_is_not_a_time_counts_as_none() {
     assert_eq!(frame.judge_by(8.0), 8.0);
 }
 
-/// One step of SNAPPY from `x` at `v` towards 0, drawn at 2.625 px per dp: whether it moves,
-/// and where it is after.
+/// One step from `x` at `v` towards 0, at 2.625 px per dp. Returns whether it still moves, and the
+/// new `x` and `v`.
 fn step(x: f32, v: f32, frame_ms: f32) -> (bool, f32, f32) {
     let (mut x, mut v) = (x, v);
     let moving = spring_toward(
@@ -118,9 +115,7 @@ fn a_spring_at_its_target_with_no_speed_does_not_move() {
     assert!(!moving && x == 0.0 && v == 0.0);
 }
 
-/// A spring still moving away from its target is not at rest, though a frame moves it by under
-/// half a pixel: 22 dp/s at 120 Hz is 0.48 px a frame, and it peaks 0.8 px out. Moving towards
-/// its target at the same speed it is at rest.
+/// 22 dp/s at 120 Hz is only 0.48 px a frame, but the spring peaks 0.8 px out.
 #[test]
 fn a_spring_moving_away_is_not_at_rest_until_its_peak_is() {
     let (moving, ..) = step(0.0, 22.0, 8.0);
@@ -129,14 +124,11 @@ fn a_spring_moving_away_is_not_at_rest_until_its_peak_is() {
     assert!(moving, "the same speed outward on the other side");
     let (moving, ..) = step(0.0, 10.0, 8.0);
     assert!(!moving, "peaks 0.37 px out: under half a pixel");
-    // Towards the target: nothing is left to go out.
     let (moving, ..) = step(0.15, -10.0, 8.0);
     assert!(!moving);
 }
 
-/// A step takes the time given and the rest is judged by the frame: a spring moving towards its
-/// target at 150 dp/s looks slow over a 0.1 ms step and would snap; over the 16 ms frame it does
-/// not.
+/// At 150 dp/s the spring looks slow over a 0.1 ms step, but not over the 16 ms frame.
 #[test]
 fn rest_is_judged_by_the_frame_not_the_step() {
     let (mut x, mut v) = (0.1_f32, -150.0_f32);

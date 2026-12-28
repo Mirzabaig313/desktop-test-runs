@@ -1,13 +1,6 @@
-//! The AppKit elements of the native Mac, on the main thread: an `NSView` in a window away from the
-//! screen's corner, the exports as a C caller calls them, and each element asked by Objective-C
-//! messages as AppKit asks it, over the gallery's real trees.
-//!
-//! An element answers nothing off the main thread, where a harness runs its tests, so this binary
-//! runs with `harness = false` and its own `main` runs each check in turn, in an autorelease pool
-//! of its own. It is an integration test, so it links the library as an app does, with the element
-//! port that ships. The window is never shown, and nothing is sent to another process: the
-//! notifications are recorded by this binary's own `NSAccessibilityPostNotificationWithUserInfo`,
-//! which the library's calls reach in AppKit's place.
+//! The AppKit elements over the gallery's real trees, asked by Objective-C messages as AppKit asks
+//! them. They answer on the main thread only, so this binary has a `main` of its own. The window is
+//! never shown, and the notifications are recorded and not sent (`notices.rs`).
 
 #[cfg(target_os = "macos")]
 mod checks;
@@ -20,7 +13,6 @@ mod secrets;
 
 use std::process::ExitCode;
 
-/// Heap operations are counted over the system allocator.
 #[global_allocator]
 static COUNTING: framebind_host::testing::heap::Counting<std::alloc::System> =
     framebind_host::testing::heap::Counting::new(std::alloc::System);

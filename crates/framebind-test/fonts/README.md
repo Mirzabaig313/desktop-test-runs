@@ -1,8 +1,7 @@
 # framebind-test fixture font
 
-`framebind-test` carries the font below so a test of an app, a widget or a plugin needs no font
-file of its own. The crate reads it with `include_bytes!` from `src/font.rs`, and the path stays
-inside this crate's folder so `cargo package` includes it.
+`framebind-test` carries this font so that a test of an app, a widget or a plugin needs no font
+file of its own.
 
 ## MPLUS1p-Latin.ttf
 

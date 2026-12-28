@@ -1,5 +1,5 @@
-//! The real binary end to end on shell stubs of the tools, on a `PATH` the test controls, as
-//! `scripts/build-android-test.sh` does. Unix only: on Windows a stub must be a `.exe`.
+//! The real binary with shell stubs in place of the tools. On Windows a stub would have to be a
+//! `.exe`.
 #![cfg(unix)]
 
 use std::fs;
@@ -14,31 +14,25 @@ mod version;
 use support::TempFolder;
 use version::pin;
 
-/// Writes `text` to `path` with its parents.
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().expect("a parent")).expect("the folder is created");
     fs::write(path, text).expect("the file is written");
 }
 
-/// Writes a shell stub that runs `body`; stubs use shell builtins only, since `PATH` holds
-/// nothing but the stub folder.
+/// `PATH` holds only stubs, so `body` may use shell builtins only.
 fn stub(path: &Path, body: &str) {
     write(path, &format!("#!/bin/sh\n{body}\n"));
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("the stub runs");
 }
 
-/// The Apple targets the stub `rustup` lists, as `echo` lines: a Mac's rows check them.
 const APPLE_TARGET_ECHOES: &str =
     r#"echo "aarch64-apple-ios"; echo "aarch64-apple-ios-sim"; echo "aarch64-apple-darwin""#;
 
-/// The name and the hash the stub `security` prints for one identity: the report must hold
-/// neither.
+/// Must not appear in the report.
 const IDENTITY_NAME: &str = "Apple Development: Jane Doe (TEAM123456)";
 const IDENTITY_HASH: &str = "0A1B2C3D4E5F60718293A4B5C6D7E8F901234567";
 
-/// Stubs of the Mac's own tools in `bin`, answering as a healthy Mac does: a selected Xcode
-/// folder that exists, Xcode 26.1, every tool and SDK, one identity, one simulator runtime.
-/// Off a Mac the Apple rows are not applicable and none of them runs.
+/// The tools of a healthy Mac.
 fn apple_stubs(root: &Path, bin: &Path) {
     let developer = root.join("Xcode.app/Contents/Developer");
     fs::create_dir_all(&developer).expect("the developer folder is created");
@@ -67,8 +61,7 @@ esac"#,
     );
 }
 
-/// A machine of stubs: rustup, cargo, cargo-ndk, java and adb in `bin`, the Mac's tools, and an
-/// SDK with every package but the NDK.
+/// Every tool, and an SDK without the NDK.
 fn stub_machine(root: &Path) -> (PathBuf, PathBuf) {
     let bin = root.join("bin");
     let sdk = root.join("sdk");
@@ -83,7 +76,7 @@ esac"#
             .replace("APPLE_ECHOES", APPLE_TARGET_ECHOES),
     );
     apple_stubs(root, &bin);
-    // What the Linux rows ask: the C compiler, the toolchain's host and the fonts.
+    // For the Linux rows.
     stub(&bin.join("cc"), "exit 1");
     stub(
         &bin.join("rustc"),
@@ -126,14 +119,12 @@ fn doctor(root: &Path, bin: &Path, sdk: &Path) -> Output {
     doctor_in(root, root, bin, sdk, &[])
 }
 
-/// Runs `framebind doctor --offline` and `extra` in `folder`, with `HOME` at `root`.
 fn doctor_in(root: &Path, folder: &Path, bin: &Path, sdk: &Path, extra: &[&str]) -> Output {
     doctor_command(root, folder, bin, sdk, extra)
         .output()
         .expect("the framebind binary runs")
 }
 
-/// The run of [`doctor_in`], not started.
 fn doctor_command(root: &Path, folder: &Path, bin: &Path, sdk: &Path, extra: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_framebind"));
     command
@@ -208,7 +199,6 @@ fn doctor_prints_the_apple_rows_end_to_end() {
             assert!(report.contains(&line), "{line}in {report}");
         }
     }
-    // Neither the identity's name nor its hash, nor the stub folder, reaches the report.
     for secret in [IDENTITY_NAME, IDENTITY_HASH, "Jane", "TEAM123456"] {
         assert!(!report.contains(secret), "{secret} in {report}");
     }
@@ -218,7 +208,7 @@ fn doctor_prints_the_apple_rows_end_to_end() {
     );
 }
 
-/// The libraries and the drivers are the machine's own, so their rows are checked by name alone.
+/// The libraries and drivers are this machine's own, so only the names of their rows are checked.
 #[test]
 fn doctor_prints_the_linux_rows_end_to_end() {
     let folder = TempFolder::new("doctor-linux");
@@ -266,7 +256,6 @@ fn doctor_prints_the_linux_rows_end_to_end() {
     assert!(!report.contains("secret"), "{report}");
 }
 
-/// The stubs are Unix programs, so the Windows rows are never the machine's own here.
 #[test]
 fn doctor_prints_the_windows_rows_end_to_end() {
     let folder = TempFolder::new("doctor-windows");
@@ -294,7 +283,7 @@ fn doctor_prints_the_windows_rows_end_to_end() {
 fn a_failing_security_with_v_leaks_no_identity_end_to_end() {
     let folder = TempFolder::new("doctor-apple-v");
     let (bin, sdk) = stub_machine(&folder.path);
-    // The identity is on standard output and on standard error of a failing `security`.
+    // `security` fails and prints the identity.
     stub(
         &bin.join("security"),
         &format!(
@@ -310,7 +299,6 @@ fn a_failing_security_with_v_leaks_no_identity_end_to_end() {
                 .contains("warn signing identities: not checked: security find-identity failed\n"),
             "{report}"
         );
-        // `-v` prints the command line, which holds no identity.
         assert!(
             error.contains("security find-identity -v -p codesigning\n"),
             "{error}"
@@ -322,13 +310,7 @@ fn a_failing_security_with_v_leaks_no_identity_end_to_end() {
     }
 }
 
-// --- doctor --fix ------------------------------------------------------------------------------
-// The stubs log their arguments in `STUB_LOG`; a fix leaves a file there, so the stub's answer
-// to the checks run again changes.
-
-/// Runs `framebind doctor --offline --fix` in `root`, with `HOME` at `root` and `STUB_LOG` at
-/// `log`, writing `input` to its standard input from another thread: a reader that stops reading
-/// closes the pipe, and the write then ends with an error, which is dropped.
+/// Writes from a thread, since the tool may stop reading.
 fn fix_with_input(root: &Path, bin: &Path, sdk: &Path, log: &Path, input: Vec<u8>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_framebind"))
         .args(["doctor", "--offline", "--fix"])
@@ -352,7 +334,6 @@ fn fix_with_input(root: &Path, bin: &Path, sdk: &Path, log: &Path, input: Vec<u8
     output
 }
 
-/// A stub machine for `--fix` and its log folder.
 fn fix_machine(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let (bin, sdk) = stub_machine(root);
     let log = root.join("log");
@@ -427,7 +408,7 @@ fn fix_gives_sdkmanager_no_standard_input() {
     let ndk = pin("ndk");
     let ndk_folder = sdk.join("ndk").join(&ndk);
     fs::create_dir_all(&ndk_folder).expect("the NDK folder is created");
-    // The stub keeps every line it reads, as a licence prompt would read the answer.
+    // As a licence prompt would.
     stub(
         &sdk.join("cmdline-tools/latest/bin/sdkmanager"),
         &format!(
@@ -437,8 +418,7 @@ echo "Pkg.Revision = {ndk}" >"{}/source.properties""#,
             ndk_folder.display()
         ),
     );
-    // Far more than the tool's own read takes from the pipe, so a fix command that shared the
-    // tool's standard input would read the rest.
+    // More than the tool reads, so a command that shared its input would get the rest.
     let input = b"y\n".repeat(64 * 1024);
     let output = fix_with_input(&folder.path, &bin, &sdk, &log, input);
     let report = String::from_utf8(output.stdout).expect("the report is UTF-8");
@@ -476,22 +456,13 @@ fn a_missing_workspace_runs_no_tool_in_it() {
     );
 }
 
-// --- build -------------------------------------------------------------------------------------
-// The cases of `scripts/build-android-test.sh` that apply to an app root. The stubs log their
-// folder and arguments as `<folder> | <arguments>`; `GRADLE_EXIT`, `ZIPALIGN_EXIT` and
-// `ZIPALIGN_OUT` set the stub Gradle's and zipalign's answers, `ADB_DEVICES` and `ADB_ABI` the
-// stub adb's.
-
-/// The manifest of the script's test apps: the Gradle root and the workspace beside the
-/// manifest's folder.
+/// The Gradle root and the workspace are beside the manifest's folder.
 const BUILD_MANIFEST: &str = "app.android.id = dev.framebind.example\n\
                               app.android.project = ../android\n\
                               app.rust.workspace = ..\n\
                               app.rust.crate = example-app-android\n";
 
-/// A machine for `build`: stub cargo in `bin`, an SDK with stub zipalign and adb, and the log
-/// folder. Its root is canonical, as the tool's current folder reads it (`/private/var` on
-/// macOS).
+/// The root is canonical, since macOS resolves `/var` to `/private/var`.
 struct BuildMachine {
     _folder: TempFolder,
     root: PathBuf,
@@ -541,9 +512,7 @@ esac"#,
         }
     }
 
-    /// Writes an app as the script's test does: a Gradle root at `<name>/android` with its
-    /// settings, build file and stub wrapper, a workspace at `<name>` with its lock, and the
-    /// manifest `<name>/app/framebind-app.properties` with `extra` lines.
+    /// An app with its Gradle root in `<name>/android` and its manifest in `<name>/app`.
     fn app(&self, name: &str, extra: &str) -> PathBuf {
         let app = self.root.join(name);
         write(
@@ -568,13 +537,10 @@ exit "${GRADLE_EXIT:-0}""#,
         app
     }
 
-    /// Runs `framebind build` with `arguments` in `folder`, after clearing the logs, with the
-    /// variables `extra`.
     fn build(&self, folder: &Path, arguments: &[&str], extra: &[(&str, &str)]) -> BuildRun {
         self.command("build", folder, arguments, extra)
     }
 
-    /// Runs `framebind <command>` as [`Self::build`] describes.
     fn command(
         &self,
         command: &str,
@@ -614,7 +580,6 @@ struct BuildRun {
 }
 
 impl BuildRun {
-    /// The lines stub `name` logged; empty when it never ran.
     fn log_of(&self, name: &str) -> String {
         fs::read_to_string(self.log.join(name)).unwrap_or_default()
     }
@@ -625,7 +590,6 @@ impl BuildRun {
     }
 }
 
-/// An empty file at `path`: the stub Gradle builds nothing.
 fn make_apk(path: &Path) {
     write(path, "");
 }
@@ -650,7 +614,7 @@ fn build_release_matches_the_script_end_to_end() {
              framebind-android\n"
         )
     );
-    // The script's line, `-p <root>` less: the root is the wrapper's working folder.
+    // The arguments of the script, without `-p <root>`.
     assert_eq!(
         run.log_of("gradle"),
         format!(
@@ -670,7 +634,7 @@ fn build_release_matches_the_script_end_to_end() {
     assert_eq!(run.err, "");
 }
 
-/// The bytes are those of the certificate the Android build tools make.
+/// The bytes of the certificate Android's build tools make.
 #[test]
 fn a_debug_signed_release_is_warned_of_end_to_end() {
     let machine = BuildMachine::new("build-debug-key");
@@ -872,17 +836,11 @@ fn a_nested_module_and_no_lock_end_to_end() {
     );
 }
 
-// --- run ---------------------------------------------------------------------------------------
-// `run` on the build machine, with a stub adb that answers the whole sequence: `ADB_DEVICES`,
-// `ADB_ABI`, `ADB_RESOLVE` (the resolve answer, with `\n` escapes), `ADB_NO_PIDOF`,
-// `ADB_INSTALL_EXIT` and `ADB_LOGCAT_EXIT` set its answers. No test touches a device.
-
 const RUN_ID: &str = "dev.framebind.example";
 const RUN_COMPONENT: &str = "dev.framebind.example/dev.framebind.example.MainActivity";
 const INSTALL_NOTICE: &str = "Confirm the install on the phone if it asks.\n";
 const FOLLOWING_NOTICE: &str = "Following the log of the app (tag Framebind); Ctrl-C ends it.\n";
 
-/// A build machine whose adb answers every call `run` makes.
 fn run_machine(name: &str) -> BuildMachine {
     let machine = BuildMachine::new(name);
     stub(
@@ -1060,13 +1018,7 @@ fn run_falls_back_to_ps_end_to_end() {
     assert!(log.ends_with("logcat --pid=4242 -s Framebind\n"), "{log}");
 }
 
-// --- add ---------------------------------------------------------------------------------------
-// `add --plugin` on an app `framebind create --offline` wrote, with the fixture plugin package
-// `tests/fixtures/star-rating` copied beside it and a stub cargo that logs `<folder> | <arguments>`.
-// The fixture's manifest is stored as `Cargo.toml.in`, as the template's are, since `cargo package`
-// leaves out a folder that holds a `Cargo.toml`; the copy writes it as `Cargo.toml`.
-
-/// Copies the folder `from` into `to`, file by file, writing `Cargo.toml.in` as `Cargo.toml`.
+/// `cargo package` leaves out a folder with a `Cargo.toml`, so the fixture's has another name.
 fn copy_folder(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).expect("the fixture folder is read") {
         let entry = entry.expect("an entry");
@@ -1085,7 +1037,6 @@ fn copy_folder(from: &Path, to: &Path) {
     }
 }
 
-/// Every file under `folder` with its bytes, keyed by its path inside `folder`.
 fn snapshot(folder: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     let mut files = std::collections::BTreeMap::new();
     let mut folders = vec![folder.to_path_buf()];

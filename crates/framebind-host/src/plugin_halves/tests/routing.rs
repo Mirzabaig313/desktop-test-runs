@@ -1,5 +1,3 @@
-//! Where each message goes: the half's pool, the plugin queue, or a `Missing` answer.
-
 use std::time::Duration;
 
 use framebind_core::App;
@@ -116,7 +114,7 @@ fn held_calls_go_through_the_router() {
         "sent by the router"
     );
     host.set_counting_wake();
-    // The first wake can be for the other channel's answer alone.
+    // The first wake can be for the other channel's answer.
     while replies.borrow().is_empty() {
         host.deliver_after_wake();
     }
@@ -161,7 +159,7 @@ fn no_more_calls_run_than_the_concurrency() {
     assert_eq!(host.halves().pool(HALF.name()).live(), 2, "no third thread");
 }
 
-/// An app and a router of `half` whose idle threads end at once, with no host around them.
+/// Idle threads end at once.
 fn app_with_quick_pool(half: FakeHalf) -> (App, Arc<Halves>) {
     let app = App::new(
         TextPainter::with_collection(FontCollection::single(font())),

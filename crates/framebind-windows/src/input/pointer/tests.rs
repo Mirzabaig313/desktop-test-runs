@@ -1,6 +1,4 @@
-//! The pointer's and the wheel's messages through the driver to an app: what a click, a right
-//! click, the back button, a coalesced move and a wheel notch do, and that nothing stays open
-//! however the input ends.
+//! Pointer and wheel messages through the driver to an app.
 
 use framebind_host::testing::heap;
 use framebind_host::vsync_arm::NextWake;
@@ -50,7 +48,7 @@ fn a_right_button_while_the_left_is_held_comes_as_an_update() {
     window.pointer(WM_POINTERUPDATE, (MOUSE, PRESSED), PT_MOUSE, ON);
     window.pointer(WM_POINTERUP, (MOUSE, IN_RANGE), PT_MOUSE, ON);
     let seen = window.seen();
-    // The core keeps the two apart: a button pressed during a primary press does nothing.
+    // The core ignores another button while the first one is pressed.
     assert!(
         !seen.iter().any(|line| line.starts_with("secondary")),
         "{seen:?}"
@@ -117,7 +115,7 @@ fn only_the_newest_samples_are_routed() {
 #[test]
 fn a_press_routes_only_its_own_sample() {
     let mut window = window();
-    // An older sample beside the target would be a press there, and no tap here.
+    // If the older sample were used, the press would be beside the target.
     let samples = [window.sample(PT_TOUCH, BESIDE), window.sample(PT_TOUCH, ON)];
     window.pointer_samples(WM_POINTERDOWN, (FINGER, PRESSED | PRIMARY), &samples);
     window.pointer(WM_POINTERUP, (FINGER, PRIMARY), PT_TOUCH, ON);
@@ -143,7 +141,7 @@ fn losing_activation_cancels_and_releases_keys() {
 
     let _ = window.fixture.driver.end_input();
     assert_eq!(window.seen(), ["press false"], "no tap, and nothing hovers");
-    // Nothing was left open: the lift and the right release that come later do nothing.
+    // The releases that come later do nothing.
     window.pointer(WM_POINTERUP, (MOUSE, IN_RANGE), PT_MOUSE, ON);
     let seen = window.seen();
     assert!(
@@ -202,7 +200,7 @@ fn a_pointer_update_makes_no_heap_operation() {
     let hover = |window: &mut Window, at| {
         window.pointer(WM_POINTERUPDATE, (MOUSE, IN_RANGE), PT_MOUSE, at);
     };
-    // The first hover of each kind keeps its room.
+    // The first hovers allocate.
     hover(&mut window, BESIDE);
     hover(&mut window, (510.0, 510.0));
     let _serial = heap::exclusive();
@@ -217,7 +215,7 @@ fn buttons_held_through_the_end_press_nothing_after() {
     window.pointer(WM_POINTERUPDATE, (MOUSE, PRESSED | SECOND), PT_MOUSE, ON);
     let _ = window.fixture.driver.end_input();
     window.seen();
-    // The user still holds both buttons, then lets them go: nothing was pressed again.
+    // The buttons were held all along, so nothing is pressed again.
     window.pointer(WM_POINTERUPDATE, (MOUSE, PRESSED | SECOND), PT_MOUSE, ON);
     window.pointer(WM_POINTERUPDATE, (MOUSE, PRESSED), PT_MOUSE, ON);
     window.pointer(WM_POINTERUP, (MOUSE, IN_RANGE), PT_MOUSE, ON);
@@ -228,7 +226,7 @@ fn buttons_held_through_the_end_press_nothing_after() {
         !seen.iter().any(|line| line.starts_with("secondary")),
         "{seen:?}"
     );
-    // The next press is a press.
+    // A new press works.
     click(&mut window, ON);
     assert!(window.seen().contains(&"tap".to_owned()));
 }

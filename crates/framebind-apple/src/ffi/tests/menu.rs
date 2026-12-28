@@ -1,6 +1,4 @@
-//! What a Mac's menu bar may offer (`framebind_host_menu_enabled`), read beside what each item
-//! then does: on the gallery's Fields page, on its wide form with a sidebar, and on an app with a
-//! shortcut of its own.
+//! The menu bar's items (`framebind_host_menu_enabled`), compared with what each item then does.
 
 use super::input::{commit, info, of_kind, send, take_all_keeping_copy};
 use super::secrets::password_with;
@@ -19,17 +17,15 @@ fn enabled(host: i64) -> u32 {
     framebind_host_menu_enabled(host)
 }
 
-/// The Edit items alone: the Fields page is a page the app can also go back from.
+/// Without Back, which this page also has.
 fn editing(host: i64) -> u32 {
     enabled(host) & EDITING
 }
 
-/// The app of `mode`, drawing into a fake backend as a Mac window of 900 by 800 dp.
 fn mac_window(mode: AppMode) -> (i64, Clock) {
     mac_window_of(mode, Size { w: 1800, h: 1600 })
 }
 
-/// The app of `mode` in a Mac window of `size`, in px at `SCALE`.
 fn mac_window_of(mode: AppMode, size: Size) -> (i64, Clock) {
     APP_MODE.set(mode);
     let host = new_host();
@@ -49,7 +45,7 @@ fn control_command_s(host: i64) -> i32 {
 fn no_focus_enables_nothing() {
     let (host, _clock) = fields_host();
     assert_eq!(editing(host), 0);
-    // And what is off does nothing when it is sent anyway.
+    // An item that is off does nothing when it is sent anyway.
     assert!(!send(host, EDIT_MENU, "", i64::from(MENU_COPY), 0));
     assert_eq!(take_all_keeping_copy(host).len(), 0);
     framebind_host_destroy(host);
@@ -63,7 +59,7 @@ fn the_focused_field_enables_its_items() {
     assert_eq!(editing(host), MENU_ENABLED_PASTE | MENU_ENABLED_SELECT_ALL);
     send(host, EDIT_SET_SELECTION, "", 0, 5);
     assert_eq!(editing(host), EDITING);
-    // Tab goes through the fields to a button, which takes the focus and no text.
+    // Tab reaches a button, which has the focus and takes no text.
     for _ in 0..40 {
         if info(host).is_none() {
             break;
@@ -132,7 +128,7 @@ fn the_sidebar_item_follows_the_window() {
     let (host, _clock) = mac_window(AppMode::Declared);
     assert_eq!(enabled(host), MENU_ENABLED_SIDEBAR);
     framebind_host_destroy(host);
-    // A phone's form has no sidebar: its key is nobody's.
+    // The phone's form has no sidebar.
     let (phone, _phone_clock) = home_host();
     assert_eq!(enabled(phone), 0);
     assert_eq!(control_command_s(phone), 0);
@@ -142,7 +138,7 @@ fn the_sidebar_item_follows_the_window() {
 #[test]
 fn a_narrow_window_shows_the_sidebar_over_the_page() {
     let (host, mut clock) = mac_window_of(AppMode::Declared, Size { w: 1000, h: 1600 });
-    // The home screen has the pane's title too; this page has not.
+    // This page does not have the title that the pane has.
     click(host, &mut clock, "Fields");
     assert!(!shows(host, "Gallery"), "no room beside the page");
     assert_ne!(enabled(host) & MENU_ENABLED_SIDEBAR, 0);
@@ -229,7 +225,7 @@ fn the_back_item_follows_the_page() {
 
 #[test]
 fn a_shown_password_offers_no_copy_in_its_own_menu() {
-    // The Mac drops that copy, so an item for it would do nothing (D-SEC-21).
+    // The Mac refuses that copy.
     for iphone in [false, true] {
         let (host, mut clock) = password_with("hunter2", true);
         if iphone {

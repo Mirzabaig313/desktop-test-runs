@@ -15,13 +15,11 @@ fn model(bytes: &[u8]) -> Model {
     Model::new(bytes.to_vec(), 0).expect("model")
 }
 
-/// The glyph `c` maps to in `font`.
 fn glyph_of(font: &Model, c: char) -> u16 {
     let glyph = font.charmap().map_unicode(c).expect("glyph");
     u16::try_from(glyph.to_u32()).expect("a 16-bit glyph")
 }
 
-/// Draws `glyph` of `bytes` at `px` from its paint graph, with fresh working memory.
 fn draw_in(bytes: &[u8], glyph: u16, px: f32) -> ColrGlyph {
     draw(
         &model(bytes),
@@ -32,18 +30,14 @@ fn draw_in(bytes: &[u8], glyph: u16, px: f32) -> ColrGlyph {
     )
 }
 
-/// Draws `glyph` of `bytes` at `px` from its version 0 layers, with the working memory of
-/// `scratch`.
 fn draw_layers_in(bytes: &[u8], glyph: u16, px: f32, scratch: &mut OutlineScratch) -> ColrGlyph {
     draw(&model(bytes), glyph, px, scratch, Records::Layers)
 }
 
-/// Draws "O" of `bytes`.
 fn draw_o(bytes: &[u8], px: f32) -> ColrGlyph {
     draw_in(bytes, latin_glyph('O'), px)
 }
 
-/// The paints a walk of `glyph` visits, when its budget allows them.
 fn visits(colr: &[u8], glyph: u16, root: Root) -> Option<u64> {
     super::super::budget::count(colr, glyph, root).map(|walk| walk.paints)
 }
@@ -103,25 +97,22 @@ fn painted_bounds_cover_the_clip_box() {
     assert!(painted.y_max <= clip.y_max + 1.0 && painted.y_max >= clip.y_max - slack);
 }
 
-/// A font whose "O" glyph has this COLRv1 paint graph (offsets relative to their own
-/// paint, the first paint at the start of `paints`) and whose LayerList has `layers`
-/// (offsets relative to the paint bytes start), with a one-color palette.
+/// A font whose "O" has this paint graph, at the start of `paints`. `layers` are offsets into
+/// `paints`.
 fn colr_font(paints: &[u8], layers: &[u32]) -> Vec<u8> {
     colr_font_with(&[(latin_glyph('O'), 0)], paints, layers, &[], &[])
 }
 
 #[test]
 fn shared_subtree_bombs_fall_back_to_the_outline() {
-    // A shallow graph draws.
     let bytes = colr_font(&composite_bomb(2), &[]);
     assert!(matches!(draw_o(&bytes, 32.0), ColrGlyph::Drawn { .. }));
-    // 2^12 solids: over budget, so it is not drawn (the outline draws instead).
+    // 2^12 solids are over the budget.
     let bytes = colr_font(&composite_bomb(12), &[]);
     assert!(matches!(draw_o(&bytes, 32.0), ColrGlyph::Failed));
-    // 2^60 would never finish; it is refused just as fast.
     let bytes = colr_font(&composite_bomb(60), &[]);
     assert!(matches!(draw_o(&bytes, 32.0), ColrGlyph::Failed));
-    // PaintColrLayers: each level is 255 layers of the next level, four levels deep.
+    // Each level is 255 layers of the next one, four levels deep.
     let levels = 4u32;
     let mut paints = glyph_over(&[1, 255, 0, 0, 0, 0]);
     let mut layers = Vec::new();
@@ -137,7 +128,7 @@ fn shared_subtree_bombs_fall_back_to_the_outline() {
     }
     let bytes = colr_font(&paints, &layers);
     assert!(matches!(draw_o(&bytes, 32.0), ColrGlyph::Failed));
-    // A glyph that paints itself (PaintColrGlyph of its own id): a cycle, refused.
+    // A PaintColrGlyph of its own id: a cycle.
     let o = latin_glyph('O');
     let mut paints = vec![11];
     paints.extend(o.to_be_bytes());
@@ -152,8 +143,7 @@ fn shared_subtree_bombs_fall_back_to_the_outline() {
 
 #[test]
 fn a_bomb_under_paint_glyph2_is_counted() {
-    // PaintGlyph2 (format 33, a 24-bit glyph id) over a composite bomb: read-fonts walks
-    // under it, so the budget must count what is under it too.
+    // read-fonts walks under a PaintGlyph2 (format 33), so the budget must too.
     let o = latin_glyph('O');
     let mut paints = vec![33, 0, 0, 7, 0];
     paints.extend(o.to_be_bytes());
@@ -174,8 +164,8 @@ fn a_bomb_under_paint_glyph2_is_counted() {
 
 #[test]
 fn a_paint_error_falls_back_to_the_outline() {
-    // PaintColrLayers of two layers where the LayerList holds one: read-fonts paints the
-    // first (a red "O") and then stops with an error. A glyph cut short is not drawn.
+    // PaintColrLayers of two layers where the LayerList holds one. read-fonts paints the first and
+    // then stops with an error.
     let mut paints = vec![1, 2, 0, 0, 0, 0];
     let layer = paints.len() as u32;
     paints.extend(glyph_over(&SOLID));
@@ -187,13 +177,13 @@ fn a_paint_error_falls_back_to_the_outline() {
         glyph.paint(&mut NoPaint).is_err(),
         "read-fonts stops with an error"
     );
-    // The bounds pass meets the error first (the font has no clip list) ...
+    // The font has no clip list, so the bounds pass meets the error first.
     assert!(matches!(draw_o(&bytes, 32.0), ColrGlyph::Failed));
     let mut scratch = OutlineScratch::default();
     let work = ColorWork::of_glyph(32.0);
     let mut outlines = ModelOutlines::new(&font, &mut scratch, &work);
     assert!(painted_bounds(&glyph, &mut outlines, false).is_err());
-    // ... and the painting does too, given a box: the red "O" it painted is not drawn.
+    // Given a box, the painting meets it, after a red "O".
     let placed = Placement {
         w: 40,
         h: 40,
@@ -204,7 +194,6 @@ fn a_paint_error_falls_back_to_the_outline() {
     let scale = 32.0 / f32::from(font.units_per_em());
     let painted = paint(&glyph, &placed, scale, 1, palette, &mut outlines);
     assert!(matches!(painted, ColrGlyph::Failed), "{painted:?}");
-    // With one layer it draws.
     let mut whole = vec![1, 1, 0, 0, 0, 0];
     whole.extend(glyph_over(&SOLID));
     assert!(matches!(
@@ -213,7 +202,6 @@ fn a_paint_error_falls_back_to_the_outline() {
     ));
 }
 
-/// A sink that paints nothing.
 struct NoPaint;
 
 impl PaintSink for NoPaint {
@@ -229,8 +217,8 @@ impl PaintSink for NoPaint {
 #[test]
 fn the_budget_reads_the_record_read_fonts_paints() {
     let o = latin_glyph('O');
-    // Two cheap graphs, then a bomb, all for "O": read-fonts' search (the standard
-    // library's binary search) settles on the last of equal records.
+    // Two cheap graphs, then a bomb, all for "O". read-fonts' search settles on the last of equal
+    // records.
     let cheap = composite_bomb(1);
     let bomb = composite_bomb(14);
     let mut paints = cheap.clone();
@@ -238,18 +226,15 @@ fn the_budget_reads_the_record_read_fonts_paints() {
     let bomb_at = cheap.len() as u32;
     let dup = colr_font_with(&[(o, 0), (o, 0), (o, bomb_at)], &paints, &[], &[], &[]);
     assert!(matches!(draw_o(&dup, 32.0), ColrGlyph::Failed));
-    // The cheap graph alone, by the same search, draws.
     let one = colr_font_with(&[(o, 0), (o, 0), (o, 0)], &paints, &[], &[], &[]);
     assert!(matches!(draw_o(&one, 32.0), ColrGlyph::Drawn { .. }));
-    // An unsorted list: the search lands where read-fonts' does, on the bomb.
+    // An unsorted list: the search lands on the bomb.
     let unsorted = colr_font_with(&[(o, 0), (o - 1, 0), (o, bomb_at)], &paints, &[], &[], &[]);
     assert!(matches!(draw_o(&unsorted, 32.0), ColrGlyph::Failed));
-    // The other way round: the bomb is the record read-fonts does not paint, and the
-    // glyph draws.
+    // Here the bomb is a record that read-fonts does not paint.
     let skipped = colr_font_with(&[(o, bomb_at), (o, 0), (o, 0)], &paints, &[], &[], &[]);
     assert!(matches!(draw_o(&skipped, 32.0), ColrGlyph::Drawn { .. }));
-    // A version 0 glyph with two records, none and then 4,000 layers: the count is that of
-    // the record read-fonts paints, and the other way round too.
+    // Two version 0 records of one glyph, with no layers and with 4,000.
     let i = latin_glyph('I');
     let layers = vec![(o, 0u16); 4_000];
     let counted = |records: &[(u16, u16, u16)]| {
@@ -288,9 +273,8 @@ fn color_layers(color: &ColorGlyph<'_>) -> u64 {
 
 #[test]
 fn the_count_follows_the_record_read_fonts_paints() {
-    // "O" has a version 1 record whose paint lies past the table and a version 0 record of
-    // 4,000 layers: read-fonts paints the layers, and the budget counts them, not the paint
-    // graph.
+    // "O" has a version 1 record whose paint lies past the table and a version 0 record of 4,000
+    // layers. read-fonts paints the layers.
     let o = latin_glyph('O');
     let layers = vec![(o, 0u16); 4_000];
     let bytes = colr_font_with(&[(o, 0x00FF_FFFF)], &[], &[], &[(o, 0, 4_000)], &layers);
@@ -307,8 +291,7 @@ fn the_count_follows_the_record_read_fonts_paints() {
 
 #[test]
 fn colr_layers_without_a_layer_list_paint_nothing_more() {
-    // PaintColrLayers with 255 layers but no LayerList: there is no layer to walk, and the
-    // count must not read the table's start as one.
+    // Without a LayerList the count must not read the table's start as one.
     let paints = glyph_over(&[1, 255, 0, 0, 0, 0]);
     let bytes = colr_font(&paints, &[]);
     let font = model(&bytes);
@@ -333,23 +316,20 @@ fn draws_or_says_why_not() {
         panic!("drawn");
     };
     assert_eq!(rgba.len(), (w * h * 4) as usize);
-    // The joiner has no paint record.
     let zwj = glyph_of(&font, '\u{200D}');
     assert!(matches!(draw_in(&bytes, zwj, 48.0), ColrGlyph::NotColor));
-    // A size whose box is over the largest canvas allocates nothing.
+    // Over the largest canvas.
     assert!(matches!(draw_in(&bytes, glyph, 2000.0), ColrGlyph::TooBig));
     assert!(matches!(
         draw_in(&bytes, glyph, f32::NAN),
         ColrGlyph::Failed
     ));
     assert!(matches!(draw_in(&bytes, glyph, 0.0), ColrGlyph::Failed));
-    // A clip list offset past the table's end: the clip list does not read, so the glyph's
-    // box is not known.
+    // A clip list offset past the table's end.
     let broken = with_colr_patched(&bytes, |colr| {
         colr[22..26].copy_from_slice(&0xFFFF_FFF0u32.to_be_bytes());
     });
     assert!(matches!(draw_in(&broken, glyph, 48.0), ColrGlyph::Failed));
-    // A font with no `COLR` table cannot be drawn in color.
     let plain = crate::test_support::latin_bytes();
     assert!(matches!(
         draw_in(&plain, latin_glyph('O'), 48.0),
@@ -359,7 +339,6 @@ fn draws_or_says_why_not() {
 
 #[test]
 fn a_drawn_glyphs_debug_shows_sizes_only() {
-    // No pixel and no bearing: the size, and the pixels' length.
     let drawn = ColrGlyph::Drawn {
         w: 2,
         h: 1,
@@ -393,7 +372,6 @@ fn a_spent_budget_draws_no_more_outlines() {
     let work = ColorWork::new(u64::MAX, 0);
     assert!(bounds(&work, &mut scratch).0);
     let one = u64::MAX - work.outlines.left();
-    // A budget for ten: ten are drawn, and of the eleventh no point is.
     let work = ColorWork::new(11 * one - 1, 0);
     for _ in 0..10 {
         assert!(bounds(&work, &mut scratch).0);
@@ -401,8 +379,8 @@ fn a_spent_budget_draws_no_more_outlines() {
     assert_eq!(bounds(&work, &mut scratch), (false, None));
 }
 
-/// A font whose "I" has a version 0 record of `layers` layers of `layer`, each in palette color
-/// 0, and whose "O" has a version 1 paint graph, in a version 1 table with no clip list.
+/// "I" has a version 0 record of `layers` layers of `layer`, and "O" a version 1 paint graph. There
+/// is no clip list.
 fn layered_font(layer: u16, layers: u16) -> Vec<u8> {
     let i = latin_glyph('I');
     colr_font_with(
@@ -428,15 +406,13 @@ fn version_0_layers_count_against_the_budget() {
 
 #[test]
 fn a_layer_bomb_is_refused_before_any_outline() {
-    // 65,535 layers and no clip list: the bounds pass would run first. The glyph is refused
-    // before it, and no outline is drawn.
+    // Refused before the bounds pass, so no outline is drawn.
     let i = latin_glyph('I');
     let mut scratch = OutlineScratch::default();
     let bomb = layered_font(latin_glyph('O'), 65_535);
     let drawn = draw_layers_in(&bomb, i, 32.0, &mut scratch);
     assert!(matches!(drawn, ColrGlyph::Failed), "{drawn:?}");
     assert_eq!(scratch.memory_len(), 0, "an outline was drawn");
-    // Three layers draw, and drawing them uses the working memory.
     let three = layered_font(latin_glyph('O'), 3);
     let drawn = draw_layers_in(&three, i, 32.0, &mut scratch);
     assert!(matches!(drawn, ColrGlyph::Drawn { .. }), "{drawn:?}");
@@ -445,9 +421,8 @@ fn a_layer_bomb_is_refused_before_any_outline() {
 
 #[test]
 fn the_bounds_pass_stops_at_the_call_budget() {
-    // 65,535 layers of the space, whose outline has no point: the outline budget never stops
-    // the pass. read-fonts fills each layer with three calls (clip, fill, pop), so the call
-    // budget stops it after about a third of that many outlines.
+    // The outline of a space has no point, so the outline budget never stops the pass. read-fonts
+    // makes three calls per layer, so the call budget does after about a third of them.
     let i = GlyphId::new(u32::from(latin_glyph('I')));
     let bytes = layered_font(latin_glyph(' '), 65_535);
     let font = model(&bytes);
@@ -465,7 +440,6 @@ fn the_bounds_pass_stops_at_the_call_budget() {
         "{} outlines",
         outlines.asked
     );
-    // Within the budget the pass ends, and finds no outline point.
     let bytes = layered_font(latin_glyph(' '), 100);
     let font = model(&bytes);
     let color = font
@@ -485,17 +459,15 @@ fn the_bounds_pass_stops_at_the_call_budget() {
 fn the_layers_path_paints_either_version() {
     let (o, i) = (latin_glyph('O'), latin_glyph('I'));
     let mut scratch = OutlineScratch::default();
-    // "O" has only a paint graph, "I" only layers: each is painted from the record it has.
+    // "O" has only a paint graph, "I" only layers.
     let bytes = layered_font(o, 1);
     let layered = draw_layers_in(&bytes, o, 32.0, &mut scratch);
     assert!(matches!(layered, ColrGlyph::Drawn { .. }), "{layered:?}");
     let layered = draw_layers_in(&bytes, i, 32.0, &mut scratch);
     assert!(matches!(layered, ColrGlyph::Drawn { .. }), "{layered:?}");
-    // A glyph with neither is no color glyph.
     let plain = draw_layers_in(&bytes, latin_glyph('H'), 32.0, &mut scratch);
     assert!(matches!(plain, ColrGlyph::NotColor), "{plain:?}");
-    // A font with layers and no `CPAL`, and one with no `COLR`: a strike font's layers are an
-    // optional source, so neither has a color glyph there.
+    // With layers but no `CPAL`, or without a `COLR`, a strike font has no colour glyph.
     let colr = crate::test_support::colr_table(0, &[(o, &[(o, 0xFFFF)])]);
     let no_cpal =
         crate::test_support::with_table(&crate::test_support::latin_bytes(), b"COLR", &colr);
@@ -514,8 +486,8 @@ fn an_unreadable_paint_falls_to_layers() {
         crate::test_support::colr_font_with(&[(i, 0x00FF_FFFF)], &[], &[], &[(i, 0, 1)], &[(i, 0)]);
     let drawn = draw_layers_in(&with_layers, i, 32.0, &mut scratch);
     assert!(matches!(drawn, ColrGlyph::Drawn { .. }), "{drawn:?}");
-    // With no layers behind it the `Layers` source has no color glyph (the outline is drawn),
-    // where the paint graph source calls the record a broken color glyph.
+    // Without layers behind it, `Records::Layers` finds no colour glyph, and `Records::Graph` a
+    // broken one.
     let alone = crate::test_support::colr_font_with(&[(i, 0x00FF_FFFF)], &[], &[], &[], &[]);
     let drawn = draw_layers_in(&alone, i, 32.0, &mut scratch);
     assert!(matches!(drawn, ColrGlyph::NotColor), "{drawn:?}");
@@ -525,7 +497,6 @@ fn an_unreadable_paint_falls_to_layers() {
 
 #[test]
 fn version_0_glyphs_that_cover_nothing_are_blank() {
-    // As swash drew them: a record of no layers, and layers whose outline has no point.
     let i = latin_glyph('I');
     let mut scratch = OutlineScratch::default();
     for bytes in [
@@ -539,8 +510,7 @@ fn version_0_glyphs_that_cover_nothing_are_blank() {
 
 #[test]
 fn version_0_placement_rounds_as_swash() {
-    // At 1/16 px a unit: x 0.5..48.5 and y -1.5..43.5 px. swash takes the left rounded down
-    // and the size rounded up, and the bottom rounded up, with no padding.
+    // At 1/16 px a unit: x 0.5..48.5 and y -1.5..43.5 px.
     let b = BoundingBox {
         x_min: 8.0,
         y_min: -24.0,
@@ -567,8 +537,8 @@ fn version_0_placement_rounds_as_swash() {
 
 #[test]
 fn layers_never_read_the_clip_list() {
-    // A clip list offset past the table: "O"'s paint graph has no known box, while "I"'s
-    // layers, which read-fonts never clips, still draw.
+    // With a clip list offset past the table, "O"'s paint graph has no known box, but "I"'s layers
+    // still draw.
     let (o, i) = (latin_glyph('O'), latin_glyph('I'));
     let broken = with_colr_patched(&layered_font(o, 1), |colr| {
         colr[22..26].copy_from_slice(&0xFFFF_FFF0u32.to_be_bytes());
@@ -581,8 +551,8 @@ fn layers_never_read_the_clip_list() {
 
 #[test]
 fn a_colour_glyph_as_a_layer_is_its_outline() {
-    // "I"'s one layer is "O". With "O" a colour glyph of its own (a paint graph) the layer is
-    // still "O"'s plain outline in palette color 0: the same pixels as when "O" is not.
+    // "I"'s one layer is "O". It is drawn as "O"'s plain outline even when "O" is a colour glyph
+    // itself.
     let (o, i) = (latin_glyph('O'), latin_glyph('I'));
     let mut scratch = OutlineScratch::default();
     let colour = draw_layers_in(&layered_font(o, 1), i, 32.0, &mut scratch);
@@ -594,14 +564,11 @@ fn a_colour_glyph_as_a_layer_is_its_outline() {
         panic!("both draw");
     };
     assert!(a == b, "the layer is drawn as the plain outline");
-    // One solid color: every pixel is red, at some coverage.
     let opaque = a.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).count();
     assert!(opaque > 0 && opaque < (w * h) as usize);
     assert!(a.as_chunks::<4>().0.iter().all(|p| p[1] == 0 && p[2] == 0));
 }
 
-/// A colour glyph is filled in the grid the scratch keeps, and leaves it no larger than text does and
-/// all zeros, drawn or not.
 #[test]
 fn the_grid_goes_back_to_the_scratch() {
     let font = model(&noto_colrv1_bytes());
@@ -617,7 +584,7 @@ fn the_grid_goes_back_to_the_scratch() {
     assert!(is_drawn && held > 0);
     assert_eq!(held_after(500.0, u64::MAX), (true, held));
     assert_eq!(held_after(48.0, 5_000), (false, held));
-    // The next glyph starts on zeros: it is what a fresh grid gives.
+    // The next glyph draws the same as with a fresh grid.
     let draw_with = |scratch: &mut OutlineScratch| {
         let drawn = draw(&font, glyph, 48.0, scratch, Records::Graph);
         let ColrGlyph::Drawn { rgba, .. } = drawn else {

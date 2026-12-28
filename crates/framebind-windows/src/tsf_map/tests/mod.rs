@@ -1,5 +1,4 @@
-//! The text store's pure parts, over call sequences as a text service makes them. The sequences
-//! are written by hand: none is recorded from a Windows run.
+//! Call sequences as a text service makes them, written by hand.
 
 use super::*;
 

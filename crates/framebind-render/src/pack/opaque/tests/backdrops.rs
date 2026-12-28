@@ -1,5 +1,3 @@
-//! The quads that glass backdrops draw, in a frame that cuts the scene's.
-
 use bytemuck::bytes_of;
 
 use super::*;
@@ -10,7 +8,6 @@ use crate::test_support::glass_page;
 
 const PAGE: Size = Size { w: 96, h: 96 };
 
-/// The bytes a quad takes in the ring.
 const QUAD_BYTES: u64 = size_of::<QuadInstance>() as u64;
 
 fn facts() -> FrameFacts {
@@ -21,7 +18,6 @@ fn facts() -> FrameFacts {
     }
 }
 
-/// `scene` packed split into a slice of `bytes`, with what was written.
 fn pack(scene: &Scene, plan: &GlassPlan, ordering: FrameOrdering, bytes: u64) -> (Packed, Vec<u8>) {
     let mut ring = vec![0; bytes as usize];
     let frame = SplitFrame {
@@ -35,7 +31,6 @@ fn pack(scene: &Scene, plan: &GlassPlan, ordering: FrameOrdering, bytes: u64) ->
     (packed, ring)
 }
 
-/// Asserts that `packed` holds the quads the backdrops of `plan` draw as `scene` has them.
 fn assert_whole(scene: &Scene, plan: &GlassPlan, packed: &Packed, ring: &[u8]) {
     let drawn = plan.backdrop_quads();
     let whole = packed.whole_quads;
@@ -65,7 +60,6 @@ fn a_split_frame_keeps_backdrop_quads_whole() {
         assert!(packed.split);
         assert!(packed.arrays[OPAQUE_ARRAY].1 > 0, "a quad is cut");
         assert_whole(&scene, &plan, &packed, &ring);
-        // After every array, and no more of them than the backdrops draw.
         assert!(packed.whole_quads.start >= packed_end(&packed.arrays));
         assert_eq!(packed.whole_quads.count, drawn.end - drawn.start);
     }
@@ -101,7 +95,7 @@ fn quads_that_do_not_fit_leave_the_frame_uncut() {
     let all = whole.start + u64::from(whole.count) * QUAD_BYTES;
     let (fits, _) = pack(&scene, &plan, FrameOrdering::Depth, all);
     assert!(fits.split);
-    // The pieces alone still fit: without the check, the last copies would be written past the slice.
+    // The pieces alone still fit.
     let (packed, ring) = pack(&scene, &plan, FrameOrdering::Depth, all - 1);
     assert!(!packed.split && packed.split_skipped && !packed.dropped);
     assert_whole(&scene, &plan, &packed, &ring);

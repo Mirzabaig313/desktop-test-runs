@@ -1,10 +1,10 @@
-//! Expected colours come from the formulas of ICC.1 and IEC 61966-2-1, worked out by hand or with a
-//! calculator in the comments, never from the module under test. sRGB's curve, from linear `l` to
-//! stored `s`: `12.92 l` up to 0.0031308, else `1.055 l^(1/2.4) - 0.055`; a level is `255 s`.
+//! Expected colours are worked out from ICC.1 and IEC 61966-2-1, not read from the module. The sRGB
+//! curve from linear `l` to stored `s` is `12.92 l` up to 0.0031308, else `1.055 l^(1/2.4) -
+//! 0.055`, and a level is `255 s`.
 
 use crate::color::{ColorConversion, MAX_PROFILE_BYTES, StoredColor};
 
-/// The primaries of sRGB's own profiles under D50, as 16.16 numbers.
+/// The primaries of sRGB's own profiles under D50, in 16.16 fixed point.
 const SRGB: [[i32; 3]; 3] = [
     [0x6fa2, 0x38f5, 0x0390],
     [0x6299, 0xb785, 0x18da],
@@ -32,7 +32,7 @@ fn formula(kind: u16, numbers: &[i32]) -> Vec<u8> {
     tag
 }
 
-/// A `curv` tag with these points.
+/// A `curv` tag.
 fn points(points: &[u16]) -> Vec<u8> {
     let mut tag = b"curv\0\0\0\0".to_vec();
     tag.extend((points.len() as u32).to_be_bytes());
@@ -40,7 +40,7 @@ fn points(points: &[u16]) -> Vec<u8> {
     tag
 }
 
-/// sRGB's curve as the formula that version 4 profiles hold.
+/// The sRGB curve as version 4 profiles hold it.
 fn srgb_formula() -> Vec<u8> {
     let numbers = [2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045];
     formula(3, &numbers.map(fixed))
@@ -52,7 +52,6 @@ fn primary(color: [i32; 3]) -> Vec<u8> {
     tag
 }
 
-/// A profile of this colour space with these tags, its data right after the tag table.
 fn profile(space: &[u8; 4], tags: &[Tag]) -> Vec<u8> {
     let mut header = vec![0; 128];
     header[8] = 4;
@@ -91,7 +90,6 @@ fn rgb_profile(primaries: [[i32; 3]; 3], curve: &[u8]) -> Vec<u8> {
     profile(b"RGB ", &rgb_tags(primaries, curve))
 }
 
-/// Display P3 as photos carry it.
 pub(super) fn display_p3() -> Vec<u8> {
     rgb_profile(DISPLAY_P3, &srgb_formula())
 }
@@ -100,7 +98,7 @@ fn grey_profile(curve: Vec<u8>) -> Vec<u8> {
     profile(b"GRAY", &[(*b"kTRC", curve)])
 }
 
-/// What `color` becomes, with an alpha that has to stay.
+/// Converts `color` and checks that alpha stays.
 fn converted(profile: &[u8], color: [u8; 3]) -> [u8; 3] {
     let conversion = ColorConversion::from_profile(profile, StoredColor::Rgb)
         .expect("the profile asks for a conversion");
@@ -111,7 +109,6 @@ fn converted(profile: &[u8], color: [u8; 3]) -> [u8; 3] {
     [pixel[0], pixel[1], pixel[2]]
 }
 
-/// What the grey levels become under a grey profile with this curve.
 fn grey<const N: usize>(curve: Vec<u8>, levels: [u8; N]) -> [u8; N] {
     let conversion = ColorConversion::from_profile(&grey_profile(curve), StoredColor::Grey)
         .expect("the profile asks for a conversion");
@@ -156,8 +153,8 @@ fn a_display_p3_red_becomes_clipped_srgb() {
     //   -0.04209  1.04215  0.00003
     //   -0.01962 -0.07863  1.09799
     let p3 = rgb_profile(DISPLAY_P3, &srgb_formula());
-    // Its columns are P3's own red, green and blue: past 1 or below 0, but for blue's red and
-    // green, which are 0.05 and 0.1 of a level.
+    // The columns are P3's red, green and blue. All values are past 1 or below 0, except the red
+    // and green of blue, which are 0.05 and 0.1 of a level.
     assert_eq!(converted(&p3, [255, 0, 0]), [255, 0, 0]);
     assert_eq!(converted(&p3, [0, 255, 0]), [0, 255, 0]);
     assert_eq!(converted(&p3, [0, 0, 255]), [0, 0, 255]);
@@ -169,7 +166,7 @@ fn a_display_p3_red_becomes_clipped_srgb() {
 
 #[test]
 fn greys_stay_grey_under_display_p3() {
-    // Every row of the product above adds up to 1.
+    // Each row of the matrix product adds up to 1.
     let p3 = rgb_profile(DISPLAY_P3, &srgb_formula());
     for level in 0..=u8::MAX {
         assert_eq!(converted(&p3, [level; 3]), [level; 3]);
@@ -185,21 +182,22 @@ fn a_grey_profile_decodes() {
         grey(gamma.clone(), [0, 64, 128, 200, 255]),
         [0, 81, 146, 210, 255]
     );
-    // A coloured picture has no use for a grey curve.
+    // A grey curve does not apply to a coloured picture.
     let profile = grey_profile(gamma);
     assert!(ColorConversion::from_profile(&profile, StoredColor::Rgb).is_none());
 }
 
 #[test]
 fn a_curve_of_points_is_interpolated() {
-    // Points at 0, 1/2 and 1: 0, 1/4 and 1. 64 is 0.12549, 128 is 0.25294, 200 is 0.67647.
+    // Points at 0, 1/2 and 1 with the values 0, 1/4 and 1. 64 is 0.12549, 128 is 0.25294, 200 is
+    // 0.67647.
     let curve = points(&[0, 16_384, 65_535]);
     assert_eq!(grey(curve, [0, 64, 128, 200, 255]), [0, 99, 138, 215, 255]);
 }
 
 #[test]
 fn a_curve_with_no_points_is_the_identity() {
-    // The level is linear already: 10/255 is 55.8, 64/255 is 137.2, 128/255 is 187.8.
+    // The level is linear already: 10/255 becomes 55.8, 64/255 137.2, 128/255 187.8.
     assert_eq!(
         grey(points(&[]), [0, 10, 64, 128, 255]),
         [0, 56, 137, 188, 255]
@@ -229,8 +227,7 @@ fn a_version_4_curve_matches_its_formula() {
 
 #[test]
 fn every_linear_value_gets_its_nearest_level() {
-    // Through a grey table of two points, a straight line from `linear` to `linear`: every level
-    // then has that linear value.
+    // A grey table of two equal points gives every level the same linear value.
     for point in (0..=u16::MAX).step_by(7) {
         let linear = f64::from(point) / 65_535.0;
         let stored = if linear <= 0.0031308 {
@@ -239,7 +236,7 @@ fn every_linear_value_gets_its_nearest_level() {
             1.055 * linear.powf(1.0 / 2.4) - 0.055
         };
         let exact = stored * 255.0;
-        // Halfway between two levels either is right.
+        // Halfway between two levels, either is right.
         if (exact.fract() - 0.5).abs() < 1e-3 {
             continue;
         }
@@ -252,11 +249,11 @@ fn an_unknown_profile_reads_as_srgb() {
     let tags = rgb_tags(DISPLAY_P3, &srgb_formula());
     let known = profile(b"RGB ", &tags);
     assert!(!is_ignored(&known));
-    // Ink, a colour space with three channels that is not RGB, and one with no meaning.
+    // Ink, a space with three channels that is not RGB, and one with no meaning.
     for space in [b"CMYK", b"Lab ", b"\0\0\0\0"] {
         assert!(is_ignored(&profile(space, &tags)));
     }
-    // The version, the class, the connection space and the mark.
+    // The version, the class, the connection space and the signature.
     for (offset, value) in [(8, 5), (8, 0), (12, b'l'), (20, b'L'), (36, b'x')] {
         let mut other = known.clone();
         other[offset] = value;
@@ -284,7 +281,7 @@ fn a_cut_profile_is_ignored() {
     for length in 0..whole.len() {
         let mut cut = whole[..length].to_vec();
         assert!(is_ignored(&cut), "{length} bytes");
-        // The same with a size that tells the truth: the tags reach past the end.
+        // The same with a correct size: the tags reach past the end.
         if let Some(size) = cut.first_chunk_mut() {
             *size = (length as u32).to_be_bytes();
         }
@@ -296,7 +293,7 @@ fn a_cut_profile_is_ignored() {
 fn a_lying_profile_size_is_ignored() {
     let whole = rgb_profile(DISPLAY_P3, &points(&[0, 20_000, 65_535]));
     let size = whole.len() as u32;
-    // Past the file's end, and one byte short of the last curve, which is there all the same.
+    // Past the end of the file, and one byte short of the last curve.
     for lie in [size + 1, u32::MAX, size - 1, 0] {
         let mut bytes = whole.clone();
         bytes[..4].copy_from_slice(&lie.to_be_bytes());
@@ -326,13 +323,13 @@ fn every_offset_past_the_end_is_ignored() {
 #[test]
 fn a_lying_count_is_ignored() {
     let whole = rgb_profile(DISPLAY_P3, &points(&[0, 20_000, 65_535]));
-    // The count of tags. 0x1555_5556 entries of 12 bytes are 8 past the range of 32 bits.
+    // The tag count. 0x1555_5556 entries of 12 bytes overflow 32 bits by 8.
     for count in [0, 1_000, 0x1555_5556, 0x8000_0000, u32::MAX] {
         let mut bytes = whole.clone();
         bytes[128..132].copy_from_slice(&count.to_be_bytes());
         assert!(is_ignored(&bytes), "{count} tags");
     }
-    // The count of a curve's points; twice 0x8000_0001 is 2 past the range of 32 bits.
+    // The point count. Twice 0x8000_0001 overflows 32 bits by 2.
     for count in [4, 0x7fff_ffff, 0x8000_0001, u32::MAX] {
         let mut curve = points(&[0, 20_000, 65_535]);
         curve[8..12].copy_from_slice(&count.to_be_bytes());
@@ -400,8 +397,8 @@ fn a_part_of_a_pixel_stays() {
     conversion.convert_row(&mut []);
 }
 
-/// The profiles above as seeds of the fuzz target `image_profile`. Each converts; with
-/// `IMAGE_PROFILE_FUZZ_SEEDS` set, the files are written into that folder.
+/// Also writes the profiles as seeds of the fuzz target `image_profile` when
+/// `IMAGE_PROFILE_FUZZ_SEEDS` names a folder.
 #[test]
 fn profile_fuzz_seeds_convert_and_are_written() {
     let one = fixed(1.0);

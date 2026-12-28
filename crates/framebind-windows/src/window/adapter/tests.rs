@@ -1,6 +1,4 @@
-//! The app's window client over the gallery's driver, the host's fake backend and fake calls of
-//! Windows: the first size draws and shows, a refused start closes with its code, the background
-//! masks and suspends, and the close drops the backend on the render thread before the join.
+//! The window client over the gallery, with a fake backend and fake calls of Windows.
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -36,11 +34,10 @@ use crate::test_support::fonts;
 use crate::window::{ShowAs, WindowAsk, WindowClient, WindowEvent};
 use framebind_host::driver::check::{CHECK_POLL_MS, CHECK_REST_WINDOW_MS, CheckRun};
 
-/// A hang guard only.
+/// Only reached by a hang.
 const WAIT: Duration = Duration::from_secs(10);
 
-/// The calls of Windows as the tests give them: Vulkan starts with the fake backend unless
-/// `vulkan` is false, Direct3D is not built.
+/// Vulkan starts with the fake backend unless `vulkan` is false. Direct3D is not built.
 struct FakeCalls {
     backend: Mutex<Option<FakeBackend>>,
     vulkan: bool,
@@ -48,10 +45,10 @@ struct FakeCalls {
     on_release: Mutex<Receiver<()>>,
     /// How many times the close waited.
     waits: Arc<AtomicUsize>,
-    /// Whether the client said no backend started.
+    /// The client said that no backend started.
     no_backend: Rc<Cell<bool>>,
     cpu_ticks: Cell<u64>,
-    /// What the system's settings read.
+    /// The system's settings.
     readings: Rc<Cell<Readings>>,
 }
 
@@ -85,7 +82,7 @@ impl ClientCalls<TestWindow> for FakeCalls {
         })
     }
 
-    /// Waits on the signal, as the Windows wait does on its event.
+    /// Waits for the signal, as the wait on Windows does.
     fn wait_released(&self, release: &Release) {
         self.waits.fetch_add(1, Ordering::SeqCst);
         let on_release = self.on_release.lock().expect("lock");
@@ -103,7 +100,6 @@ impl ClientCalls<TestWindow> for FakeCalls {
     }
 }
 
-/// A client of the gallery, its log, the fake backend's probe and the close's waits.
 struct Rig {
     client: Box<DriverClient<TestWindow, FakeCalls>>,
     logged: Arc<Mutex<Vec<String>>>,
@@ -271,7 +267,7 @@ fn an_earlier_code_wins_at_the_close() {
     assert_eq!(rig.client.close(), DISPATCH_PANIC_EXIT_CODE);
 }
 
-/// A platform half whose `close` waits until the test lets go of its other end.
+/// Its `close` waits until the test drops the other end.
 struct StuckHalf(Mutex<Receiver<()>>);
 
 impl PlatformHalf for StuckHalf {
@@ -323,7 +319,7 @@ fn the_sessions_end_waits_for_the_halves_once() {
     drop(go);
 }
 
-/// The gallery, with its `Env::foreground` kept where the test reads it.
+/// The gallery, with its `Env::foreground` for the test to read.
 fn watched_gallery(kept: &Rc<Cell<Option<Signal<bool>>>>) -> AppConfig {
     let kept = Rc::clone(kept);
     AppConfig::new(move || {
@@ -390,8 +386,7 @@ fn the_page_colour_paints_until_a_frame_is_presented() {
     assert_eq!(rig.client.background(), None, "the frame covers the window");
 }
 
-/// Spins until the render thread has counted what it presented: it counts right after the draw
-/// the probe saw.
+/// The count goes up right after the draw that the probe saw.
 fn wait_presented(client: &DriverClient<TestWindow, FakeCalls>) {
     for _ in 0..10_000_000 {
         let presented = client.driver.core.presented_frames();
@@ -438,8 +433,7 @@ fn a_check_waits_for_a_frame_then_rests_then_closes() {
     );
 }
 
-/// Answers each tick the client asks for until it asks for none, then waits until the render
-/// thread presented every frame handed to it.
+/// Answers the client's ticks until it wants none, then waits for the last frame.
 fn settle(client: &mut DriverClient<TestWindow, FakeCalls>) {
     let mut now = FRAME_NS;
     for _ in 0..200 {
@@ -482,7 +476,6 @@ fn a_steady_tick_makes_no_heap_operation() {
     assert_eq!(ops, 0, "a tick, its answer and the background's read");
 }
 
-/// A key message of `virtual_key` with `mods`, as the window decodes it.
 fn key_input(msg: u32, virtual_key: u16, mods: Modifiers) -> crate::window::input::InputMessage {
     let message = crate::messages::key::key(msg, usize::from(virtual_key), 1).expect("a key");
     crate::window::input::InputMessage::Key {
@@ -551,10 +544,8 @@ fn input_after_the_app_ended_asks_for_the_close() {
     assert_eq!(answer.answer.ask, WindowAsk::Close);
 }
 
-/// The purges the fake backend was sent that keep no last scene: the background's wipe of what
-/// the renderer holds (`HostCore::foreground`; the app's own text and the scenes handed back are
-/// wiped there too, tested in `framebind-host`'s `background_draws_the_masked_frame_then_purges`
-/// and `background_wipes_the_scenes_handed_back`). Read once the render thread stopped.
+/// Purges that keep no scene, which the move to the background sends. Read them once the render
+/// thread has stopped.
 fn wiping_purges(probe: &Probe) -> usize {
     let calls = probe.calls.lock().expect("lock");
     calls
@@ -571,7 +562,7 @@ fn wiping_purges(probe: &Probe) -> usize {
         .count()
 }
 
-/// The purges the fake backend was sent. Read once the render thread stopped.
+/// Read them once the render thread has stopped.
 fn purges(probe: &Probe) -> usize {
     let calls = probe.calls.lock().expect("lock");
     calls
@@ -580,9 +571,7 @@ fn purges(probe: &Probe) -> usize {
         .count()
 }
 
-/// The app moved to the background by Windows' `msg` with `wparam`, as the window's state hands
-/// it on (`Background`), then closed: masked, and purged once. The wipe is
-/// `HostCore::foreground`'s own, tested in the host.
+/// Moves the app to the background with a message of Windows, then closes it.
 fn background_by(msg: u32, wparam: usize) {
     let kept = Rc::default();
     let mut rig = rig_of(watched_gallery(&kept), true, None);
@@ -623,7 +612,7 @@ fn the_close_runs_the_background_sequence_first() {
     assert_eq!(purges(&probe), 1);
 }
 
-/// The gallery with an effect that panics as the app leaves the screen.
+/// An effect panics when the app goes to the background.
 fn panics_on_leave() -> AppConfig {
     AppConfig::new(|| {
         |cx: &mut BuildCx| {
@@ -634,8 +623,7 @@ fn panics_on_leave() -> AppConfig {
     })
 }
 
-/// An app's panic in the background sequence stops neither the purge nor the rest of the close: the
-/// backend goes on the render thread and the driver is finished before the panic goes on.
+/// The panic goes on only after the backend is gone and the driver is finished.
 #[test]
 fn a_panic_in_the_background_sequence_does_not_stop_the_close() {
     let mut rig = rig_of(panics_on_leave(), true, None);
@@ -672,7 +660,7 @@ fn low_memory_clears_caches_without_a_purge() {
     assert_eq!(purges(&probe), 1, "the close's own: low memory sent none");
 }
 
-/// The gallery, with its `Env::system_dark` kept where the test reads it.
+/// The gallery, with its `Env::system_dark` for the test to read.
 fn dark_watched_gallery(kept: &Rc<Cell<Option<Signal<bool>>>>) -> AppConfig {
     let kept = Rc::clone(kept);
     AppConfig::new(move || {

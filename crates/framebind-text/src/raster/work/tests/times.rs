@@ -1,6 +1,6 @@
-//! How long the costliest glyph of each kind takes, and how much of the budgets real glyphs need.
-//! Measurements, not tests: they read a clock or the fonts of the machine, so they are ignored. The
-//! tests beside them hold the counts, and the fuzz target `outline` the time.
+//! Measures how long the costliest glyph of each kind takes, and how much of the budgets real
+//! glyphs need. The tests beside this file check the counts, and the fuzz target `outline` the
+//! time.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,11 +12,11 @@ use super::fonts::{glyf, simple};
 use super::*;
 use crate::font::FontData;
 
-/// The sizes measured, up to the largest a grey atlas holds.
+/// Up to the largest size a grey atlas holds.
 const SIZES: [f32; 7] = [17.0, 32.0, 100.0, 200.0, 400.0, 1_000.0, 2_000.0];
 
-/// The time "O" of `font` takes at `px`: the first time, with what read-fonts keeps from then on
-/// still to be read, and the best of eleven more. `None` for a glyph that is refused.
+/// The time "O" takes at `px`: the first time, when read-fonts' caches are empty, and the best of
+/// eleven more. False for a glyph that is refused.
 fn times(font: &Font, px: f32, embolden: f32) -> (bool, Duration, Duration) {
     let request = RasterRequestAt { px }.of(latin_glyph('O'));
     let look = crate::weight::Raster { embolden };
@@ -34,17 +34,17 @@ fn times(font: &Font, px: f32, embolden: f32) -> (bool, Duration, Duration) {
     (is_refused, first, best)
 }
 
-/// A font whose "O" has so many points in a box of so many units a side.
+/// A font whose "O" has this many points in a box of this many units a side.
 type Shape = Box<dyn Fn(usize, i32) -> Vec<u8>>;
 
 /// Outlines whose fill costs much.
 fn shapes() -> Vec<(&'static str, Shape)> {
-    /// A number from 0 to `end` that looks random, the `k`th.
+    /// The `k`th of a sequence of numbers from 0 to `end` that looks random.
     fn scattered(k: usize, end: i32) -> i32 {
         let mixed = (k as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         ((mixed ^ (mixed >> 29)) % (end as u64 + 1)) as i32
     }
-    // `flags(k)` says what point k is; `at(k)` gives its place in the em.
+    // `flags(k)` says what point k is, and `at(k)` gives its place in the em.
     let shape = |flags: fn(usize) -> u8, at: fn(usize, i32) -> (i32, i32)| {
         move |n: usize, side: i32| {
             let mut g = simple([n as u16 - 1].into_iter(), 0, 0, 0, |_| 0);
@@ -62,7 +62,7 @@ fn shapes() -> Vec<(&'static str, Shape)> {
     const QUADS: fn(usize) -> u8 = |_| 0;
     const CUBICS: fn(usize) -> u8 = |k| if k % 3 == 0 { 1 } else { 0x80 };
     let random = |k: usize, side: i32| (scattered(2 * k, side), scattered(2 * k + 1, side));
-    // An eighth of the em around a place that moves along: short curves.
+    // An eighth of the em around a place that moves along, for short curves.
     let near = |k: usize, side: i32| {
         let along = |k: usize| scattered(k, 125) + (k as i32 * 7) % (side - 125);
         (along(2 * k), along(2 * k + 1))
@@ -103,8 +103,7 @@ fn shapes() -> Vec<(&'static str, Shape)> {
 }
 
 /// Prints the longest a glyph of each kind takes in microseconds: the first draw of a font, then
-/// the best of the others. `cargo test -p framebind-text --release --lib worst_glyph_times --
-/// --ignored --nocapture`.
+/// the best of the others.
 #[test]
 #[ignore = "a measurement: run in release with --nocapture"]
 fn worst_glyph_times() {
@@ -127,7 +126,7 @@ fn worst_glyph_times() {
         for ems in [1, 15] {
             for px in SIZES {
                 for bold in [0.0, px / 48.0] {
-                    // The most points that draw, by halves.
+                    // The most points that draw, by bisection.
                     let at = |n: usize| {
                         let font = opened(font(n, ems * 1_000));
                         (n, times(&font, px, bold))
@@ -155,7 +154,7 @@ fn worst_glyph_times() {
     }
 }
 
-/// The font files in `folder` and the folders in it.
+/// The font files in `folder`, recursively.
 fn font_files(folder: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -172,7 +171,7 @@ fn font_files(folder: &Path, found: &mut Vec<PathBuf>) {
 type Share = (u64, String);
 
 /// The glyphs of `font` that need the largest share of the budget for reading and of the one for
-/// all, drawn at `weight` as `settings` say.
+/// all.
 fn largest_needs(font: &Font, weight: u16, settings: OutlineSettings) -> [Share; 2] {
     let glyphs = font.call(|model| u16::try_from(model.num_glyphs()).unwrap_or(u16::MAX));
     let mut largest = [(0, String::new()), (0, String::new())];
@@ -205,9 +204,10 @@ fn largest_needs(font: &Font, weight: u16, settings: OutlineSettings) -> [Share;
 
 /// Prints the glyph that needs the largest share of each budget at each size: at the regular
 /// weight, at both ends of a `wght` axis, and with synthetic bold. `FONTS=<folder>[:<folder>]`
-/// names the fonts; the 814 faces of macOS take about 15 minutes in a release build. A font with
-/// a `COLR` table is left out: many of its glyphs are shapes that its colour glyphs are painted
-/// from, which no text names and another budget pays for.
+/// names the fonts. The fonts of macOS take about 15 minutes.
+///
+/// Fonts with a `COLR` table are left out, because many of their glyphs are only parts of colour
+/// glyphs, which have another budget.
 #[test]
 #[ignore = "a measurement over the fonts of FONTS: run in release with --nocapture"]
 fn what_real_glyphs_need() {

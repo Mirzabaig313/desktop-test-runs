@@ -1,22 +1,16 @@
-//! How the Direct3D 11 shaders' WGSL source is composed for naga's HLSL writer, and the shaders the
-//! backend draws with. Included by `build.rs` (`#[path]`, which embeds each shader's bytecode for a
-//! Windows target), by the Direct3D backend (`src/d3d/shaders.rs`) and by the integration test that
-//! writes and checks `shaders/d3d/*.hlsl` (`tests/d3d_shaders/`), so the build, the backend and the
-//! test read one table. It names no naga type: WGSL has no includes, so composing is text.
+//! Composes the WGSL for naga's HLSL writer. Included by `build.rs`, by the Direct3D backend
+//! (`src/d3d/shaders.rs`) and by `tests/d3d_shaders/`, which writes and checks
+//! `shaders/d3d/*.hlsl`.
 //!
-//! The composition starts from the source the MSL step composes (`msl.rs`'s prelude, whose
-//! `to_clip` writes the y-up clip space Direct3D shares with Metal) and changes two things naga
-//! would otherwise write for Direct3D 12 only:
+//! The source is the one the MSL step composes, since Direct3D's clip space is y-up as Metal's is.
+//! Two things are changed that naga would write for Direct3D 12 only:
 //!
-//! - the push block: naga writes `var<immediate>` as `ConstantBuffer<T>`, a Shader Model 5.1 type;
-//!   a `var<uniform>` is a `cbuffer`, which Shader Model 4 has;
-//! - the samplers: naga writes every sampler as a read from Direct3D 12's sampler heap, so each
-//!   `textureSampleLevel` of these shaders becomes a read of `texel_fetch.wgsl`, which needs no
-//!   sampler, and the sampler bindings go.
+//! - the push block becomes a uniform buffer, since `ConstantBuffer<T>` needs Shader Model 5.1;
+//! - each `textureSampleLevel` becomes a texel fetch, since naga reads every sampler from Direct3D
+//!   12's sampler heap.
 
-/// The shaders the backend draws with, without extension, in the order of the scene kinds they draw:
-/// shadow, quad (glass surfaces too, as their fallback quads), picture (colour form U), line, glyph
-/// and colour glyph. Each is the position variant (`line.wgsl` has none) that Metal draws with.
+/// The shaders the backend draws with, in the order of the scene kinds: shadow, quad (also for the
+/// fallback of a glass surface), picture, line, glyph and colour glyph.
 pub const HLSL_SHADERS: [&str; 6] = [
     "shadow_position",
     "quad_position",
@@ -26,26 +20,22 @@ pub const HLSL_SHADERS: [&str; 6] = [
     "color_glyph_position",
 ];
 
-/// The folder, under the crate, of the written HLSL, its bytecode and the manifest of their hashes.
+/// The folder of the HLSL, its bytecode and the manifest of their hashes.
 pub const HLSL_FOLDER: &str = "shaders/d3d";
 
-/// The push block's declaration as `common.wgsl` writes it. The composition replaces this text, so
-/// it must match the file exactly.
+/// The push block as `common.wgsl` declares it.
 pub const IMMEDIATE_PUSH: &str = "var<immediate> pc: PushConstants;";
 
-/// The `@group(0)` binding of the push block as a uniform buffer: register `b0`.
+/// The push block's binding: register `b0`.
 pub const PUSH_BINDING: u32 = 15;
 
-/// The push block as a uniform buffer at [`PUSH_BINDING`].
+/// The push block as a uniform buffer.
 pub const UNIFORM_PUSH: &str = "@group(0) @binding(15) var<uniform> pc: PushConstants;";
 
-/// The `@group(0)` binding of the texture a shader reads (the atlas, or a picture's slot texture):
-/// register `t0`.
+/// The binding of the atlas or picture texture: register `t0`.
 pub const TEXTURE_BINDING: u32 = 0;
 
-/// The glyph shaders' samplers, and their reads of the atlas, each with the text that takes its
-/// place: the declarations go, the reads become `texel_fetch.wgsl`'s. Each must occur once in a
-/// shader that holds the first.
+/// The glyph shaders' samplers and texture reads, each with its replacement.
 pub const ATLAS_EDITS: [(&str, &str); 4] = [
     ("@group(0) @binding(1) var atlas_sampler: sampler;", ""),
     (
@@ -62,7 +52,7 @@ pub const ATLAS_EDITS: [(&str, &str); 4] = [
     ),
 ];
 
-/// The picture shader's samplers and reads (`picture_shade.wgsl`), as [`ATLAS_EDITS`].
+/// The same for `picture_shade.wgsl`.
 pub const PICTURE_EDITS: [(&str, &str); 4] = [
     ("@group(0) @binding(1) var picture_sampler: sampler;", ""),
     (
@@ -79,15 +69,10 @@ pub const PICTURE_EDITS: [(&str, &str); 4] = [
     ),
 ];
 
-/// `source`, a shader composed as the MSL step composes it, with the push block as a uniform buffer
-/// and each sampler read in [`ATLAS_EDITS`] and [`PICTURE_EDITS`] made a texel fetch, with `fetch`
-/// (`texel_fetch.wgsl`) added when it reads a texture.
+/// `source`, composed as for MSL, in the form Direct3D 11 takes. `fetch` is `texel_fetch.wgsl`.
 ///
 /// # Panics
-/// When `source` does not hold [`IMMEDIATE_PUSH`] exactly once, when it holds the first text of an
-/// edit list but not each of the list's texts exactly once, or when a sampler or a
-/// `textureSample` call is left after the edits: an edit to a shader's sampling would otherwise
-/// write HLSL that no Direct3D 11 compiler takes, with no word on why.
+/// When a text to replace is missing or there twice, or when a sampler is left.
 pub fn direct3d_source(source: &str, fetch: &str) -> String {
     assert_eq!(
         source.matches(IMMEDIATE_PUSH).count(),

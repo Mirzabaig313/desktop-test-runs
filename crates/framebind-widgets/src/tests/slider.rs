@@ -1,6 +1,5 @@
-//! The slider: the tree and its range, the value model (snap, clamp, the keys and a service's
-//! actions), drags and taps, the three disabled paths, the target, the track and the thumb, and
-//! rule 11 at rest, on a drag move and on a key step.
+//! The slider: its range and value model (snap, clamp, the keys and a service's actions), drags and
+//! taps, the target, and the track and the thumb.
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -9,13 +8,12 @@ use std::rc::Rc;
 use accesskit::{Action, ActionData, ActionRequest, Node, Role, TreeId};
 use framebind_core::testing;
 use framebind_core::{
-    BuildCx, Density, ElementId, Key, KeyEvent, Modifiers, PointerEvent, PointerPhase, Signal,
-    View, signal,
+    BuildCx, Density, ElementId, Key, PointerEvent, PointerPhase, Signal, View, signal,
 };
 use framebind_render::instances::QuadInstance;
-use framebind_test::{Finder, TestApp, TestAppConfig, heap};
+use framebind_test::{Finder, TestApp, heap};
 
-use super::{close_to, premul, quads};
+use super::{close_to, key, phone_config, premul, quads, theme_at};
 use crate::slider::{BAD_RANGE, BAD_STEP};
 use crate::{
     DEFAULT_LOOK, LookInput, SliderStyle, Theme, column, default_theme, scroll_view, set_look,
@@ -30,7 +28,7 @@ const NAME: &str = "Volume";
 /// How far apart two values may be and still be one value, after `f32` sums.
 const NEAR: f32 = 1e-4;
 
-/// Which slider a fixture builds: 0 to 1 with no step, or 0 to 10 by 1.
+/// 0 to 1 with no step, or 0 to 10 by 1.
 #[derive(Clone, Copy, Debug)]
 enum Kind {
     Continuous,
@@ -41,11 +39,9 @@ fn find() -> Finder {
     Finder::label(NAME).and_role(Role::Slider)
 }
 
-/// The value and the enabled flag of the fixture.
 type Signals = (Signal<f32>, Signal<bool>);
 
-/// The app of one slider, its value and enabled flag, what `on_change` and `on_change_end` were
-/// given, and the count of its builds.
+/// The app of one slider, and what `on_change` and `on_change_end` were given.
 struct Fixture {
     app: TestApp,
     value: Signal<f32>,
@@ -55,20 +51,10 @@ struct Fixture {
     builds: Rc<Cell<u32>>,
 }
 
-fn config() -> TestAppConfig {
-    TestAppConfig {
-        width_px: 800,
-        height_px: 1600,
-        scale: SCALE,
-        ..TestAppConfig::default()
-    }
-}
-
 fn fixture(kind: Kind, start: f32) -> Fixture {
     fixture_with(kind, start, |s| s)
 }
 
-/// The fixture with `adjust` applied to the slider before it is built.
 fn fixture_with(kind: Kind, start: f32, adjust: fn(crate::Slider) -> crate::Slider) -> Fixture {
     // Room for every report a test makes, so the logs' growth is not counted with an event.
     let changes = Rc::new(RefCell::new(Vec::with_capacity(64)));
@@ -76,7 +62,7 @@ fn fixture_with(kind: Kind, start: f32, adjust: fn(crate::Slider) -> crate::Slid
     let builds = Rc::new(Cell::new(0));
     let slot: Rc<Cell<Option<Signals>>> = Rc::new(Cell::new(None));
     let (log, end_log, count, keep) = (changes.clone(), ends.clone(), builds.clone(), slot.clone());
-    let app = TestApp::from_config(config(), move || {
+    let app = TestApp::from_config(phone_config(SCALE), move || {
         let (value, enabled) = (signal(start), signal(true));
         move |cx: &mut BuildCx| -> ElementId {
             keep.set(Some((value, enabled)));
@@ -109,12 +95,6 @@ fn fixture_with(kind: Kind, start: f32, adjust: fn(crate::Slider) -> crate::Slid
     f
 }
 
-fn key(app: &mut TestApp, key: Key) -> bool {
-    app.app_mut()
-        .key_event(KeyEvent::new(key, Modifiers::default()))
-}
-
-/// Sends `action` with `data` to the slider's node; the app's answer.
 fn act(f: &mut Fixture, action: Action, data: Option<ActionData>) -> bool {
     let id = f.app.node(&find()).id;
     f.app.app_mut().accessibility_action(ActionRequest {
@@ -129,7 +109,6 @@ fn set_value(f: &mut Fixture, v: f64) -> bool {
     act(f, Action::SetValue, Some(ActionData::NumericValue(v)))
 }
 
-/// The slider's node as the tree holds it now.
 fn slider_node(f: &mut Fixture) -> Node {
     let id = f.app.node(&find()).id;
     let tree = f.app.tree().clone();
@@ -163,16 +142,11 @@ fn set_density(f: &mut Fixture, density: Density) {
     f.app.settle();
 }
 
-fn theme_at(dark: bool, density: Density) -> Theme {
-    DEFAULT_LOOK.theme(LookInput::new(dark, density))
-}
-
 fn style_at(density: Density) -> SliderStyle {
     theme_at(false, density).controls.slider
 }
 
-/// The x in dp where the thumb's centre sits at `fraction` of the range, from the node's bounds
-/// and the style's thumb at `density`.
+/// The x in dp where the thumb's centre sits at `fraction` of the range.
 fn x_at(f: &mut Fixture, density: Density, fraction: f32) -> f32 {
     let b = f.app.node(&find()).bounds_dp;
     let half = style_at(density).thumb_width / 2.0;
@@ -193,7 +167,7 @@ fn quads_of_height(app: &TestApp, h: f32) -> Vec<QuadInstance> {
         .collect()
 }
 
-/// The thumb: the quad `side` dp tall and wide, filled in `fill` (linear premultiplied).
+/// The quad `side` dp tall and wide, filled in `fill` (linear premultiplied).
 fn thumb(app: &TestApp, side: f32, fill: [f32; 4]) -> Option<QuadInstance> {
     quads(app).into_iter().find(|q| {
         close_to(q.bounds[2], side * SCALE, 0.01)
@@ -208,8 +182,6 @@ fn press(f: &mut Fixture, phase: PointerPhase, x: f32, y: f32) {
         .app_mut()
         .pointer(PointerEvent::touch(phase, 0, x * SCALE, y * SCALE, now));
 }
-
-// ---- the tree and the value model ----
 
 #[test]
 fn slider_is_a_slider_with_its_range() {
@@ -325,7 +297,7 @@ fn release_reports_the_end_once() {
 fn a_vertical_drag_scrolls_the_page() {
     let changes: Rc<RefCell<Vec<f32>>> = Rc::default();
     let log = changes.clone();
-    let mut app = TestApp::from_config(config(), move || {
+    let mut app = TestApp::from_config(phone_config(SCALE), move || {
         let value = signal(0.5_f32);
         let above: Vec<_> = (0..20).map(|_| text("Above")).collect();
         let below: Vec<_> = (0..60).map(|_| text("Below")).collect();
@@ -423,7 +395,7 @@ fn set_value_is_clamped_and_snapped() {
     assert_eq!(last_change(&f), 1.0, "a step past the end stops there");
 }
 
-/// A slider of 0 to 10 by 3: the steps do not reach the end, and one is wider than a page.
+/// 0 to 10 by 3: the steps do not reach the end, and one is wider than a page.
 fn by_three(s: crate::Slider) -> crate::Slider {
     s.range(0.0, 10.0).step(3.0)
 }
@@ -469,8 +441,8 @@ fn values_of_keys(f: &mut Fixture, k: Key, times: usize) -> Vec<f32> {
 
 #[test]
 fn keys_visit_every_fine_step() {
-    // A step of 0.01 is about 164 of the gaps between `f32` values at 1,000, so a value on a
-    // step can be more than a thousandth of a step off it.
+    // A step of 0.01 is about 164 of the gaps between `f32` values at 1,000, so a value on a step
+    // can be more than a thousandth of a step off it.
     let mut f = fixture_with(Kind::Continuous, 1000.0, |s| {
         s.range(1000.0, 1001.0).step(0.01)
     });
@@ -484,8 +456,8 @@ fn keys_visit_every_fine_step() {
 
 #[test]
 fn page_keys_reach_both_ends() {
-    // A step wider than a page, where the page core asks for is a little under a tenth of the
-    // range: 10,000 plus 0.1 is 10,000.0996 as an `f32`. Each key moves one step.
+    // A step wider than a page, where the page is a little under a tenth of the range: 10,000 plus
+    // 0.1 is 10,000.0996 as an `f32`. Each key moves one step.
     let mut f = fixture_with(Kind::Continuous, 10_000.0, |s| {
         s.range(10_000.0, 10_001.0).step(0.5)
     });
@@ -573,7 +545,6 @@ fn a_non_finite_value_reads_as_the_minimum() {
     assert_eq!(slider_node(&mut f).numeric_value(), Some(3.0), "snapped");
 }
 
-/// The message `f` panics with.
 fn panic_message(f: impl FnOnce()) -> String {
     let payload = catch_unwind(AssertUnwindSafe(f)).expect_err("it panics");
     payload
@@ -605,8 +576,6 @@ fn a_bad_step_panics_with_its_message() {
     }
 }
 
-// ---- disabled, and what a slider never does ----
-
 #[test]
 fn a_disabled_slider_ignores_touch() {
     let mut f = fixture(Kind::Continuous, 0.4);
@@ -624,7 +593,7 @@ fn a_disabled_slider_ignores_touch() {
     // Without `on_change` it is disabled too, and a touch runs nothing.
     let ended: Rc<RefCell<Vec<f32>>> = Rc::default();
     let log = ended.clone();
-    let mut app = TestApp::from_config(config(), move || {
+    let mut app = TestApp::from_config(phone_config(SCALE), move || {
         let log = log.clone();
         column((slider(NAME)
             .value(|| 0.5)
@@ -706,9 +675,6 @@ fn a_click_enter_and_space_change_nothing() {
     );
 }
 
-// ---- the target ----
-
-/// A tap at `(x, y)` dp; true when it reaches the slider.
 fn tap_hits(f: &mut Fixture, x: f32, y: f32) -> bool {
     let before = f.ends.borrow().len();
     f.app.tap_at(x, y);
@@ -751,8 +717,6 @@ fn the_thumb_meets_the_target_in_each_density() {
         );
     }
 }
-
-// ---- the track and the thumb ----
 
 #[test]
 fn soft_draws_the_track_and_the_thumb() {
@@ -813,7 +777,7 @@ fn the_thumb_grows_while_pressed_or_dragged() {
 
 #[test]
 fn a_slider_without_on_change_shows_no_press() {
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         column((slider(NAME).value(|| 0.5),)).padding(MARGIN)
     });
     let s = style_at(Density::Touch);
@@ -828,7 +792,6 @@ fn a_slider_without_on_change_shows_no_press() {
         now,
     ));
     app.settle();
-    // Disabled, the thumb is the accent at 0.45 opacity.
     let mut accent = premul(default_theme(false).colors.control_accent);
     accent.iter_mut().for_each(|c| *c *= 0.45);
     let found = |side: f32| {
@@ -916,12 +879,11 @@ fn a_thumb_that_doubles_is_not_cut() {
     assert_nothing_is_cut(&f.app, "doubled");
 }
 
-/// Moves the pointer, with no button down, to `(x, y)` dp.
 fn hover(f: &mut Fixture, x: f32, y: f32) {
     f.app.hover(x, y);
 }
 
-/// The hover halos: the quads in the halo's colour, at any opacity, wider than a pressed thumb.
+/// The quads in the halo's colour, at any opacity, wider than a pressed thumb.
 fn halos(f: &Fixture) -> usize {
     let tint = premul(default_theme(false).colors.accent_tint);
     let pressed = style_at(Density::Touch).thumb_pressed_height * SCALE;
@@ -975,8 +937,6 @@ fn focused_slider_draws_the_look_ring() {
     );
 }
 
-// ---- rule 11 ----
-
 #[test]
 fn slider_at_rest_wants_no_frame() {
     let mut f = fixture(Kind::Continuous, 0.4);
@@ -991,17 +951,12 @@ fn slider_at_rest_wants_no_frame() {
     f.app.assert_at_rest();
 }
 
-/// The heap operations of one pointer move in a drag that changes the value, and of the frame
-/// that draws it, once the drag has started and moved: core's step of the pan (1), the node's
-/// label and spoken value `String`s (4), and the value's memo's new value (2); the app's signal
-/// write reuses its box. The bindings they rerun (the node's, the
-/// thumb's translation, the track canvas's dirty mark) touch no heap, and the track's repaint
-/// in the frame keeps its read list. 37 and 1 before effect and memo reruns kept their lists'
-/// room (2026-12-17), then 9 and 0 before a set reused its box (2026-12-18).
+/// One pointer move in a drag that changes the value: the core's step of the pan (1), the node's
+/// label and spoken value (4), and the value's memo (2).
 const DRAG_MOVE_OPS: u64 = 7;
 const DRAG_FRAME_OPS: u64 = 0;
-/// The heap operations of one pointer move in a drag whose snapped value stays the same: core's
-/// dispatch of the pan's step, which a pan handler that does nothing costs as well.
+/// One pointer move in a drag whose snapped value stays the same: the core's dispatch of the pan's
+/// step.
 const DRAG_SAME_OPS: u64 = 1;
 
 #[test]
@@ -1033,10 +988,7 @@ fn a_drag_move_costs_its_pinned_count() {
     assert_eq!(ops, DRAG_SAME_OPS, "a move within one step");
 }
 
-/// The heap operations of one arrow key on the focused slider and of the frame that draws it,
-/// once a first step has drawn: the key's route to `on_adjust` costs 0 in core, so the 8 are a
-/// drag move's without the pan's 1, and the frame makes none, as a drag's (36 and 1 before
-/// 2026-12-17, then 8 and 0 before 2026-12-18).
+/// One arrow key on the focused slider: a drag move's without the pan's 1.
 const KEY_STEP_OPS: u64 = 6;
 const KEY_FRAME_OPS: u64 = 0;
 
@@ -1083,8 +1035,7 @@ fn dark_mode_repaints_without_rebuild() {
     f.app.app_mut().set_system_dark(true);
     f.app.settle();
     assert_eq!(rest(&f), premul(default_theme(true).colors.fill_pressed));
-    // The canvas's tracker takes one node at its first repaint after a change; every change
-    // after it takes none.
+    // The canvas's tracker takes one node at its first repaint after a change, and none later.
     let nodes = f.app.counts().live_reactive_nodes;
     set_density(&mut f, Density::Compact);
     f.app.app_mut().set_system_dark(false);

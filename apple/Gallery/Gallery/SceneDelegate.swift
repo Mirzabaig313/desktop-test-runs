@@ -1,3 +1,2 @@
-/// The gallery's one scene: the shared host scene delegate, which `Info.plist` names as
-/// `Gallery.SceneDelegate`.
+/// Named in Info.plist. The shared scene delegate does everything.
 final class SceneDelegate: HostSceneDelegate {}

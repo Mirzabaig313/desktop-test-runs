@@ -1,34 +1,12 @@
-//! Hidden pixels on the device: one occlusion query around pass B of a depth frame.
+//! Counts the pixels that the depth test hides, for
+//! [`FrameReport::hidden_pixels`](crate::report::FrameReport::hidden_pixels).
 //!
-//! A depth frame of the opaque path draws pass A (every opaque interior, nearest first) and then
-//! pass B (every other primitive, in paint order) in one render pass. The depth test rejects the
-//! fragments of pass B that a later interior covers. One occlusion query, begun before pass B's
-//! first draw and ended after its last, counts the samples that passed that test. The area pass B
-//! rasterises (the cost model, [`pass_b_drawn_px`]) less that count is the area the test
-//! rejected: [`FrameReport::hidden_pixels`](crate::report::FrameReport::hidden_pixels). Pricing
-//! the area is one linear walk of the scene in runs order, with no pair search, once a sampling
-//! interval.
+//! An occlusion query around pass B counts the samples that pass the test. The area pass B draws,
+//! taken from the cost model, less that count is the hidden area. One depth frame a second is
+//! measured.
 //!
-//! The pool exists only when the frame report is on and the device draws with depth
-//! ([`OcclusionPlan::for_device`]); otherwise no command differs from a backend without
-//! occlusion queries. A sample is taken once a second, on a depth frame of the app
-//! ([`Sampler`], [`eligible_for_sample`]). The query is an explicit input of the production
-//! frame's draw call; the lab's draws, which share the draw walk, pass none.
-//!
-//! Slot `fi`'s result is read when frame `fi` is recorded again, after that frame's fence wait,
-//! with `get_query_pool_results` into one `u64` (`TYPE_64`, no `WAIT`), so it belongs to the
-//! frame drawn two draws earlier. The read never waits: a result that is not ready, a slot that
-//! was never submitted and a failed read all give no new number, and the last number stays while
-//! it is young. A number is dropped once a sampling second passes with no depth frame of the
-//! app, and once it is [`MAX_HIDDEN_AGE_NS`] old, so a number shown is that of a recent frame.
-//! The query is reset by the frame's command buffer, outside the render pass, before the pass
-//! begins.
-//!
-//! The query is `PRECISE` only when the device was made with `occlusionQueryPrecise`. Without
-//! it the count is zero or non-zero, and [`hidden_pixels_of`] says what the report reads then.
-//!
-//! The decoding (the area, the count, the sampling, the slot state, where in a frame's steps the
-//! query begins) is pure and tested; the Vulkan calls run only on a device.
+//! A slot's result is read after the fence wait when the slot is used again, and the read never
+//! waits. The number is dropped when it is too old or no depth frame was drawn for a second.
 
 use std::time::Instant;
 
@@ -39,13 +17,10 @@ use crate::draw_plan::{FrameLayout, PipelineRef, Step};
 use crate::geometry::Size;
 use crate::scene::Scene;
 
-/// Reported when the occlusion query pool could not be made: the backend draws without it and the
-/// report's `hidden_pixels` stays `None`.
+/// The occlusion query pool could not be made, so no hidden pixels are measured.
 pub(super) const WARN_OCCLUSION_UNAVAILABLE: &str = "OcclusionPoolFailed";
 
-/// Size of the occlusion query pool. A sampled frame takes the next query in turn, so a query is
-/// reset again only after this many samples, and never while the frames in flight still hold an
-/// unread one.
+/// Samples take the queries in turn.
 pub(super) const MAX_OCCLUSION_QUERIES: u32 = 4;
 
 const _: () = assert!(
@@ -53,11 +28,10 @@ const _: () = assert!(
     "a query a frame in flight has not read must not be reset by the next sample"
 );
 
-/// Time between two samples: one depth frame a second is measured.
+/// One frame a second is sampled.
 pub(super) const OCCLUSION_SAMPLE_INTERVAL_NS: i64 = 1_000_000_000;
 
-/// How old a number may be, counted from the time of its sampled frame: two sampling intervals.
-/// A result that stays unread would otherwise keep an old number for ever.
+/// Drops a number when newer results stay unread.
 const MAX_HIDDEN_AGE_NS: i64 = 2_000_000_000;
 
 const _: () = assert!(
@@ -65,16 +39,15 @@ const _: () = assert!(
     "a number must outlive the next sample and its read"
 );
 
-/// How exact the passed count is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Precision {
-    /// `occlusionQueryPrecise` is enabled: the count is the number of samples that passed.
+    /// `occlusionQueryPrecise` is enabled, and the query counts the samples.
     Exact,
-    /// It is not: the query tells zero from non-zero, and any non-zero value is not a count.
+    /// The query only tells zero from non-zero.
     ZeroOrNonZero,
 }
 
-/// What the occlusion queries are made with.
+/// How the queries are made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct OcclusionPlan {
     precise: bool,
@@ -89,9 +62,8 @@ impl OcclusionPlan {
         Self { precise: false }
     }
 
-    /// The plan of a device, or `None` when no pool is wanted: the frame report is off, or the
-    /// device draws without depth (no depth frame, so no pass B and no query). `precise_enabled`
-    /// is whether the device was made with `occlusionQueryPrecise`.
+    /// `None` when the frame report is off, or without depth, since only depth frames have a pass
+    /// B. `precise_enabled` is whether the device has `occlusionQueryPrecise` enabled.
     pub(super) fn for_device(report_on: bool, depth: bool, precise_enabled: bool) -> Option<Self> {
         (report_on && depth).then(|| {
             if precise_enabled {
@@ -102,8 +74,7 @@ impl OcclusionPlan {
         })
     }
 
-    /// The control flags of the query: `PRECISE` only when the feature was enabled, since a
-    /// device that did not enable it must not be given the bit.
+    /// `PRECISE` is allowed only with the device feature.
     pub(super) fn control_flags(self) -> vk::QueryControlFlags {
         if self.precise {
             vk::QueryControlFlags::PRECISE
@@ -121,21 +92,13 @@ impl OcclusionPlan {
     }
 }
 
-/// The pixels pass B drew and the depth test rejected: `drawn_px`, the area pass B rasterises,
-/// less `passed`, the samples that passed.
+/// The part of `drawn_px`, the area pass B draws, that did not pass the depth test. The area is
+/// continuous and `passed` counts samples, so the result is off by up to half a pixel per pixel of
+/// edge.
 ///
-/// `drawn_px` is a continuous area and `passed` counts rasterised samples, so the edges of each
-/// primitive of pass B move the difference in either direction, by at most half a pixel for each
-/// pixel of edge. The clamp at 0 (a count past the area gives 0, and so does an area that is not
-/// a positive number) removes the negative errors and keeps the positive ones, so the result errs
-/// upward.
-///
-/// With [`Precision::ZeroOrNonZero`] the count is not a count: the result is the whole drawn
-/// area when no sample passed (pass B was hidden whole, which a boolean tells) and `None` when
-/// one did, since no number is known then.
+/// A query that is not precise gives the whole area when nothing passed, and `None` otherwise.
 pub(super) fn hidden_pixels_of(drawn_px: f64, passed: u64, precision: Precision) -> Option<u64> {
     let drawn = if drawn_px.is_finite() && drawn_px > 0.0 {
-        // Saturates for an area past `u64::MAX`, which no surface has.
         drawn_px.round() as u64
     } else {
         0
@@ -147,14 +110,9 @@ pub(super) fn hidden_pixels_of(drawn_px: f64, passed: u64, precision: Precision)
     }
 }
 
-/// The area pass B rasterises for `scene` on `surface`: every class the shaders run on except the
-/// interiors (`opaque_flat`, which pass A draws), priced before the depth test removes anything.
-/// It is the model of the opaque path in runs ([`Scene::cost_in_runs`]), which hides nothing and so
-/// needs none of the search for what later interiors cover.
-///
-/// It is an estimate: the model counts the continuous area of each primitive, and prices every
-/// instance of the scene, so an instance the ring dropped or a glyph batch whose atlas is missing
-/// is counted although it is not drawn.
+/// The area pass B draws for `scene`, before the depth test. The runs cost counts just that, since
+/// it takes nothing off for what later interiors hide. An instance that was dropped from the ring
+/// is counted too.
 pub(super) fn pass_b_drawn_px(scene: &Scene, surface: Size) -> f64 {
     let cost = scene.cost_in_runs(surface);
     [
@@ -170,21 +128,18 @@ pub(super) fn pass_b_drawn_px(scene: &Scene, surface: Size) -> f64 {
     .sum()
 }
 
-/// Whether a frame may be sampled: a depth frame of the app. A plain or runs frame has no pass B,
-/// and the retention check's marker and held frames are not the app's.
+/// Only a depth frame has a pass B, and the retention check's frames are not the app's.
 pub(super) fn eligible_for_sample(layout: FrameLayout, app_frame: bool) -> bool {
     app_frame && layout == FrameLayout::Depth
 }
 
-/// When the next sample is taken: once a second, on an eligible frame. A frame that is not
-/// eligible does not use up the second.
+/// Decides when to sample. A frame that is not eligible does not use up the second.
 #[derive(Debug, Default)]
 pub(super) struct Sampler {
     last_ns: Option<i64>,
 }
 
 impl Sampler {
-    /// Whether the frame at `now_ns` is sampled; the first eligible frame is.
     pub(super) fn due(&mut self, now_ns: i64, eligible: bool) -> bool {
         let due = eligible && self.interval_over(now_ns);
         if due {
@@ -193,15 +148,13 @@ impl Sampler {
         due
     }
 
-    /// Whether a sampling second has passed at `now_ns` since the last sample (or there was
-    /// none): the next eligible frame is sampled.
     pub(super) fn interval_over(&self, now_ns: i64) -> bool {
         self.last_ns
             .is_none_or(|last| now_ns.saturating_sub(last) >= OCCLUSION_SAMPLE_INTERVAL_NS)
     }
 }
 
-/// One query of the pool, as the draw walk begins and ends it.
+/// One query of the pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PassBQuery {
     pool: vk::QueryPool,
@@ -210,34 +163,20 @@ pub(super) struct PassBQuery {
 }
 
 impl PassBQuery {
-    /// Begins the query.
-    ///
     /// # Safety
-    /// `cmd` is recording inside a render pass, the query was reset earlier in `cmd`, outside any
-    /// render pass, `device` is the pool's device, and the query is not active. `PRECISE` is in
-    /// the flags only when the device enabled `occlusionQueryPrecise` (`OcclusionPlan`).
+    /// `device` is the pool's device. `cmd` is recording inside a render pass, and the query was
+    /// reset earlier in `cmd`, outside a render pass, and is not active.
     pub(super) unsafe fn begin(self, device: &ash::Device, cmd: vk::CommandBuffer) {
-        // SAFETY: `cmd_begin_query` needs a recording command buffer, a query that is reset and
-        // not active, and the precise bit only on a device that enabled the feature. The caller
-        // holds the first two: `OcclusionQueries::start_frame` records the reset of this query
-        // in `cmd` before the render pass begins, and `PassBMarks` and `Closing` begin it once
-        // for a frame. `flags` come from `OcclusionPlan::control_flags`, which sets `PRECISE`
-        // only for a device made with the feature. `pool` is an occlusion pool of `device`
-        // (`OcclusionQueries::new`) and `index` is below its size (`plan_frame`).
+        // SAFETY: this function's contract. `flags` has `PRECISE` only when the feature is enabled
+        // (`OcclusionPlan::control_flags`).
         unsafe { device.cmd_begin_query(cmd, self.pool, self.index, self.flags) };
     }
 
-    /// Ends the query.
-    ///
     /// # Safety
-    /// `device` is the pool's device, and the query was begun in `cmd`, in the render pass `cmd`
-    /// is still recording and the same subpass.
+    /// `device` is the pool's device, and the query was begun in the render pass that `cmd` is
+    /// recording.
     unsafe fn end(self, device: &ash::Device, cmd: vk::CommandBuffer) {
-        // SAFETY: `cmd_end_query` needs a query that is active in `cmd`, ended in the render
-        // pass and subpass it began in. `Closing::record` is the only caller, and it ends only a
-        // query this command buffer began: after `PassBMarks::before` gave the begin in the
-        // frame's one render pass (`begin_frame_pass`), or after the `begin` of
-        // `Closing::BeginAndEnd` right above it.
+        // SAFETY: this function's contract.
         unsafe { device.cmd_end_query(cmd, self.pool, self.index) };
     }
 }
@@ -247,23 +186,20 @@ impl PassBQuery {
 pub(super) enum Closing<Q> {
     /// The frame has no query.
     Nothing,
-    /// The query was begun before pass B's first draw: end it.
+    /// The query was begun.
     End(Q),
-    /// No step started pass B, so the query was not begun: begin and end it with nothing between,
-    /// so its result is 0 and the query is not left unavailable.
+    /// No step belonged to pass B. The query is begun and ended empty, so that its result becomes
+    /// available.
     BeginAndEnd(Q),
 }
 
 impl Closing<PassBQuery> {
-    /// Records what is left.
-    ///
     /// # Safety
-    /// `cmd` is recording inside the render pass, after the frame's last draw, and the query (when
-    /// there is one) was reset earlier in `cmd`, outside any render pass, and begun only if
-    /// `self` is [`Closing::End`]. `device` is the pool's device.
+    /// `device` is the pool's device. `cmd` is recording inside the render pass, after the last
+    /// draw. The query was reset in `cmd` before the render pass, and it was begun only if `self`
+    /// is [`Closing::End`].
     pub(super) unsafe fn record(self, device: &ash::Device, cmd: vk::CommandBuffer) {
-        // SAFETY: the duties of `begin` and `end` are this function's contract: a query that is
-        // not begun is begun here, and one that was begun is ended once.
+        // SAFETY: this function's contract.
         unsafe {
             match self {
                 Closing::Nothing => {}
@@ -277,8 +213,8 @@ impl Closing<PassBQuery> {
     }
 }
 
-/// Where in a frame's steps a query begins and ends: before the first bind of a pipeline that is
-/// not the flat opaque one (pass A's), and after the last step. Without a query it records nothing.
+/// Finds the place of a query in a frame's steps: before the first pipeline of pass B and after the
+/// last step.
 #[derive(Debug)]
 pub(super) struct PassBMarks<Q> {
     query: Option<Q>,
@@ -293,8 +229,7 @@ impl<Q: Copy> PassBMarks<Q> {
         }
     }
 
-    /// The query to begin before `step`: the first step that binds a pass B pipeline. In a depth
-    /// frame pass A binds the flat pipeline once and draws, and every other bind is pass B's.
+    /// The query to begin before `step`, if it starts pass B.
     pub(super) fn before(&mut self, step: &Step) -> Option<Q> {
         let query = self.query?;
         if self.begun || !starts_pass_b(step) {
@@ -304,7 +239,6 @@ impl<Q: Copy> PassBMarks<Q> {
         Some(query)
     }
 
-    /// What to record after the last step.
     pub(super) fn finish(self) -> Closing<Q> {
         match (self.query, self.begun) {
             (None, _) => Closing::Nothing,
@@ -314,7 +248,7 @@ impl<Q: Copy> PassBMarks<Q> {
     }
 }
 
-/// Whether `step` binds a pipeline of pass B.
+/// In a depth frame every pipeline but the flat one belongs to pass B.
 fn starts_pass_b(step: &Step) -> bool {
     matches!(
         step,
@@ -322,36 +256,32 @@ fn starts_pass_b(step: &Step) -> bool {
     )
 }
 
-/// The query planned for the frame being recorded and the area pass B draws, kept until the
-/// frame's result is read.
+/// A query and the area pass B draws in its frame, kept until the result is read.
 #[derive(Clone, Copy, Debug)]
 struct Planned {
     index: u32,
     drawn_px: f64,
-    /// The time the frame was planned at.
     at_ns: i64,
 }
 
-/// A number read from a sampled frame, with that frame's time.
+/// A number that was read, with the time of its frame.
 #[derive(Clone, Copy, Debug)]
 struct Sampled {
     pixels: u64,
     at_ns: i64,
 }
 
-/// The occlusion query pool and what is known of each slot's query.
 pub(super) struct OcclusionQueries {
     pool: vk::QueryPool,
     plan: OcclusionPlan,
     epoch: Instant,
     sampler: Sampler,
-    /// The query the next sample takes.
+    /// The query of the next sample.
     next: u32,
-    /// The query of the frame being recorded, planned by [`OcclusionQueries::plan_frame`].
+    /// The query of the frame being recorded.
     current: Option<Planned>,
-    /// Per frame slot: the query a submission reset and wrote, until it is read.
+    /// The query that a slot's submission wrote, until it is read.
     pending: [Option<Planned>; FRAMES_IN_FLIGHT as usize],
-    /// The last number read, until it is dropped as old ([`OcclusionQueries::drop_old_number`]).
     last_hidden: Option<Sampled>,
 }
 
@@ -369,31 +299,25 @@ impl OcclusionQueries {
         }
     }
 
-    /// The queries over the result of making the pool. `None` when the pool could not be made:
-    /// hidden pixels are an aid, and the backend draws without them.
     fn from_pool(pool: Result<vk::QueryPool, vk::Result>, plan: OcclusionPlan) -> Option<Self> {
         pool.ok().map(|pool| Self::with_pool(pool, plan))
     }
 
-    /// Creates the pool; `None` when the device could not make it.
+    /// `None` when the device could not make the pool.
     ///
     /// # Safety
-    /// `device` is valid, and was made with `occlusionQueryPrecise` when `plan` is precise.
+    /// `device` is valid, and has `occlusionQueryPrecise` enabled when `plan` is precise.
     pub(super) unsafe fn new(device: &ash::Device, plan: OcclusionPlan) -> Option<Self> {
         let info = vk::QueryPoolCreateInfo::default()
             .query_type(vk::QueryType::OCCLUSION)
             .query_count(MAX_OCCLUSION_QUERIES);
-        // SAFETY: `device` is valid (caller) and `info` outlives the call; an occlusion pool
-        // needs no pipeline statistics flags, and the feature only matters when a query is begun
-        // with the precise bit, which `OcclusionPlan::control_flags` allows only when enabled.
+        // SAFETY: `device` is valid (caller).
         let pool = unsafe { device.create_query_pool(&info, None) };
         Self::from_pool(pool, plan)
     }
 
-    /// The hidden pixels of the last sampled frame whose result was read; `None` before the
-    /// first, once a sampling second passed with no depth frame of the app, when the last sample
-    /// had no number (an imprecise query that counted something) and once the number is
-    /// [`MAX_HIDDEN_AGE_NS`] old.
+    /// The hidden pixels of the last frame that was read, unless the number is too old. `None` also
+    /// when a query that is not precise counted something.
     pub(super) fn last_hidden(&self) -> Option<u64> {
         self.last_hidden.map(|sampled| sampled.pixels)
     }
@@ -402,10 +326,8 @@ impl OcclusionQueries {
         i64::try_from(self.epoch.elapsed().as_nanos()).unwrap_or(i64::MAX)
     }
 
-    /// Plans the frame about to be recorded at `now_ns`: its query when a sample is due and the
-    /// frame is `eligible`, with `drawn_px` priced for it (called only then, so no frame that is
-    /// not sampled walks its scene); `None` for every other frame. Replaces the earlier plan, and
-    /// drops a number that is no longer current ([`OcclusionQueries::drop_old_number`]).
+    /// The query for the next frame, when a sample is due and the frame is `eligible`. `drawn_px`
+    /// prices the frame and is called only then.
     pub(super) fn plan_frame(
         &mut self,
         now_ns: i64,
@@ -427,11 +349,8 @@ impl OcclusionQueries {
         Some(self.query(index))
     }
 
-    /// Drops the number when it is not that of a recent depth frame: a sampling second is over
-    /// and this frame is not a depth frame of the app to sample (the frames since then were runs
-    /// or unsplit frames, or none was a depth frame), or the number is [`MAX_HIDDEN_AGE_NS`] old
-    /// (every sample since was unread). A due frame that is a depth frame leaves the number
-    /// until its own result is read.
+    /// Drops a number that no longer describes what is drawn: no depth frame came for a second, or
+    /// no newer result could be read.
     fn drop_old_number(&mut self, now_ns: i64, eligible: bool) {
         let unsampled_second = !eligible && self.sampler.interval_over(now_ns);
         let too_old = self
@@ -442,7 +361,7 @@ impl OcclusionQueries {
         }
     }
 
-    /// [`OcclusionQueries::plan_frame`] at the clock's now.
+    /// [`OcclusionQueries::plan_frame`] at the current time.
     pub(super) fn plan_frame_now(
         &mut self,
         eligible: bool,
@@ -459,21 +378,16 @@ impl OcclusionQueries {
         }
     }
 
-    /// Notes that slot `slot`'s command buffer, which resets the planned query and wrote it, was
-    /// submitted: the query may be read once the slot's fence signals. Called only after the
-    /// submit succeeded, so a slot whose submit failed is never read.
+    /// Slot `slot` was submitted, so its query may be read once its fence has signalled.
     pub(super) fn mark_submitted(&mut self, slot: usize) {
         if let Some(planned) = self.current.take() {
             self.pending[slot] = Some(planned);
         }
     }
 
-    /// Takes slot `slot`'s result through `read`, which gets the query's index and returns the
-    /// count of samples that passed. `read` is not called for a slot that was not submitted or was
-    /// read already. A result that is not ready, or a read that fails, gives no number and the
-    /// last number stays (while it is young). A result that is read but carries no number (an
-    /// imprecise query that counted something) gives none too, and replaces the last number with
-    /// none: it is the newer sample.
+    /// Reads slot `slot` through `read`, which gets the index of the query. A slot without an
+    /// unread query gives `None`. A failed read keeps the last number, while a result without a
+    /// number clears it.
     fn collect(
         &mut self,
         slot: usize,
@@ -489,14 +403,11 @@ impl OcclusionQueries {
         hidden
     }
 
-    /// Starts frame slot `slot` in `cmd`: takes the slot's last result, then records the reset of
-    /// the query planned for this frame, if there is one. Called after `cmd` begins and before its
-    /// render pass does.
+    /// Reads the slot's last result and resets the query planned for this frame.
     ///
     /// # Safety
-    /// `device` is the pool's device; `cmd` is in the recording state, outside a render pass, on
-    /// the graphics queue family; and slot `slot`'s fence was waited on, so the submission that
-    /// wrote its query has finished.
+    /// `device` is the pool's device. `cmd` is recording outside a render pass on the graphics
+    /// queue family. Slot `slot`'s fence was waited on.
     pub(super) unsafe fn start_frame(
         &mut self,
         device: &ash::Device,
@@ -506,36 +417,24 @@ impl OcclusionQueries {
         let pool = self.pool;
         self.collect(slot, |index| {
             let mut data = [0_u64; 1];
-            // SAFETY: a submission reset and recorded the query (`collect` calls this only for a
-            // slot marked submitted, which happens after the submit succeeded), and the slot's
-            // fence was waited on (this function's contract), so that submission has finished and
-            // the result can be read without waiting; `data` holds the one 64-bit result that
-            // `TYPE_64` asks for, at a stride of 8 bytes. A planned query is reset and then
-            // begun and ended in its frame (`Closing::BeginAndEnd` covers a frame with no pass B
-            // step), so after the fence its result is available; `NOT_READY` only comes from a
-            // driver that reports one anyway, and `collect` gives no number for it.
+            // SAFETY: the slot was submitted (`collect`) and its fence waited on, so the result is
+            // ready. `data` has room for one 64-bit result.
             unsafe {
                 device.get_query_pool_results(pool, index, &mut data, vk::QueryResultFlags::TYPE_64)
             }
             .map(|()| data[0])
         });
         if let Some(planned) = self.current {
-            // SAFETY: `cmd` is recording outside a render pass (this function's contract). The
-            // slot's last result was read above, before this command buffer is submitted, and the
-            // query is not one another unread slot holds (`MAX_OCCLUSION_QUERIES` exceeds the
-            // frames in flight), so the reset cannot run under a read.
+            // SAFETY: `cmd` is recording outside a render pass. No unread slot has this query,
+            // since the pool has more queries than there are frames in flight.
             unsafe { device.cmd_reset_query_pool(cmd, pool, planned.index, 1) };
         }
     }
 
-    /// Destroys the pool.
-    ///
     /// # Safety
-    /// `device` is the pool's device and no submission that uses the pool is pending: the device
-    /// is idle.
+    /// `device` is the pool's device, and it is idle.
     pub(super) unsafe fn destroy(&mut self, device: &ash::Device) {
-        // SAFETY: the device is idle (this function's contract), so no pending command buffer
-        // refers to the pool.
+        // SAFETY: the device is idle.
         unsafe { device.destroy_query_pool(self.pool, None) };
         self.pool = vk::QueryPool::null();
     }

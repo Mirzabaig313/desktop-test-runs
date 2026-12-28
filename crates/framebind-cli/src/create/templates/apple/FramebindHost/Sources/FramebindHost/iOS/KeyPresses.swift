@@ -2,15 +2,11 @@
 import FramebindHostFFI
 import UIKit
 
-/// The one mapping from UIKit's key presses to the header's codes. A view calls it from
-/// `pressesBegan` and decides nothing: Rust says whether the app took the press,
-/// and a press it did not take goes on to `super`.
+/// Maps UIKit's key presses to the header's codes.
 enum KeyPress {
-    /// The presses of a `pressesBegan`, each given to Rust through `send` (true when the app took
-    /// it) with the result in the order of the set. It reads and writes no state of the view: `send`
-    /// may run the after-call step, which can move the first responder, so nothing is held open
-    /// while it runs. `isRepeat` is always false: UIKit sends `pressesBegan` once for a held key
-    /// (to verify on a device), so no repeat reaches the app.
+    /// Gives each press to `send`, which is true when the app took it. `send` can move the first
+    /// responder, so this keeps no state of the view open meanwhile. UIKit is documented to send a
+    /// held key once, so `isRepeat` is always false. Not checked on a device.
     static func begin(_ presses: Set<UIPress>, send: (KeySample) -> Bool) -> [KeyBegin] {
         presses.map { press in
             guard let mapped = map(press), let usage = press.key?.keyCode.rawValue else {
@@ -23,17 +19,13 @@ enum KeyPress {
         }
     }
 
-    /// The code, the character and the modifier bits of `press`, or nil for a press with no key
-    /// (a remote's button) and for a key that has neither a code nor one Unicode scalar (a
-    /// modifier key on its own, a dead key). A key with a code of its own sends 0 as its
-    /// character, as the header says.
+    /// Nil for a press without a key, and for a key without a code or a character of its own, such
+    /// as Shift.
     static func map(_ press: UIPress) -> (key: Int32, character: UInt32, modifiers: Int32)? {
         guard let key = press.key else { return nil }
         let modifiers = modifierBits(key.modifierFlags)
         if let code = code(of: key.keyCode) { return (code, 0, modifiers) }
-        // `charactersIgnoringModifiers` is documented to keep Shift and drop every other
-        // modifier, so an Option key still names its base letter. That is not read for `UIKey` on
-        // Catalyst (to verify: Shift-a gives "A"; Command-c with Caps Lock on still gives "c").
+        // The character with Shift and no other modifier. Not checked on Mac Catalyst.
         let scalars = key.charactersIgnoringModifiers.unicodeScalars
         guard scalars.count == 1, let scalar = scalars.first else { return nil }
         return (Int32(FRAMEBIND_KEY_CHARACTER), scalar.value, modifiers)
@@ -69,29 +61,24 @@ enum KeyPress {
     }
 }
 
-/// What became of one press of a `pressesBegan`: its key's usage number (nil for a press with no
-/// key) and whether the app took it.
+/// A press, its key's usage number and whether the app took it.
 struct KeyBegin {
     let press: UIPress
     let usage: Int?
     let taken: Bool
 }
 
-/// Which keys went on to UIKit at their begin, so their end goes to UIKit too and to no other
-/// responder. A press with no key, and a key not recorded, always goes on. One object is shared by
-/// the host view and the text input view: a key that begins in one view and ends in the other
-/// (the first responder moved while it was down) still finds its record.
+/// Remembers which key presses went on to UIKit, so that their ends go there too. The host view and
+/// the text input view share one, since the first responder can move while a key is down.
 final class HeldKeys {
-    /// The usage numbers of the keys down, each with whether UIKit got its begin.
+    /// Whether UIKit got the press, by usage number.
     private var held: [Int: Bool] = [:]
 
-    /// Records the results of `KeyPress.begin` and returns the presses to pass to `super`: the
-    /// ones the app did not take. It calls nothing of the view.
+    /// Returns the presses the app did not take, which go on to `super`.
     func record(_ begins: [KeyBegin]) -> Set<UIPress> {
         var passOn = Set<UIPress>()
         for begin in begins {
             if let usage = begin.usage {
-                // True once UIKit has been given this key's begin.
                 held[usage] = (held[usage] ?? false) || !begin.taken
             }
             if !begin.taken { passOn.insert(begin.press) }
@@ -99,7 +86,7 @@ final class HeldKeys {
         return passOn
     }
 
-    /// The presses of a `pressesEnded` or `pressesCancelled` that UIKit saw begin: pass these on.
+    /// Returns the presses whose begin UIKit got, which go on to `super`.
     func end(_ presses: Set<UIPress>) -> Set<UIPress> {
         var passOn = Set<UIPress>()
         for press in presses {
@@ -112,8 +99,7 @@ final class HeldKeys {
         return passOn
     }
 
-    /// Forgets every key: the view lost the focus or the scene went inactive, and no end comes
-    /// for the keys that are down.
+    /// No end comes for the keys that are down: the view lost the focus or the scene is inactive.
     func releaseAll() {
         held.removeAll()
     }

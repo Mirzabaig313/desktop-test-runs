@@ -1,5 +1,4 @@
-//! A `CancelToken` against the calls it races, the bridges it serves, and a native side that
-//! misuses it.
+//! A `CancelToken` that races its calls, changes its bridge or is misused by a native side.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Barrier, Mutex, PoisonError};
@@ -13,13 +12,13 @@ use crate::plugin::{
     BlockingChannel, CancelToken, NativeSide, Outgoing, Payload, PluginError, TestNative,
 };
 
-// `CancelToken` crosses threads and is cloned per session: checked at compile time.
+// Checked at compile time.
 const _: fn() = || {
     fn shareable<T: Send + Sync + Clone>() {}
     shareable::<CancelToken>();
 };
 
-/// A native side that records each message's kind and id and answers nothing.
+/// Records each message's kind and id and answers nothing.
 #[derive(Default)]
 struct Recorder {
     record: Mutex<Vec<(&'static str, u64)>>,
@@ -51,8 +50,7 @@ impl NativeSide for Recorder {
     }
 }
 
-/// A repeated race: which side wins a round depends on the scheduling, so only the
-/// property is asserted, in every round.
+/// The scheduling decides who wins a round, so only the property is asserted.
 #[test]
 fn a_cancel_racing_a_call_never_lets_it_out_after_cancel_returned() {
     let mut app = app();
@@ -68,8 +66,7 @@ fn a_cancel_racing_a_call_never_lets_it_out_after_cancel_returned() {
             let (blocking, token, barrier) = (blocking.clone(), token.clone(), barrier.clone());
             thread::spawn(move || {
                 barrier.wait();
-                // Shifts the call against the cancel from round to round, so the rounds
-                // spread over both orders; no assertion depends on where a round falls.
+                // Shifts the call against the cancel, so that the rounds cover both orders.
                 for _ in 0..round % 16 {
                     thread::yield_now();
                 }
@@ -98,14 +95,13 @@ fn a_cancel_racing_a_call_never_lets_it_out_after_cancel_returned() {
     }
 }
 
-/// Forced: `cancel` has returned before the call starts.
 #[test]
 fn a_cancel_before_the_call_sends_nothing() {
     let mut app = app();
     let native = TestNative::install(&mut app);
     native.answer("test.echo", |_, payload| Ok(payload.to_vec()));
     let blocking = app.update(|| ECHO.blocking());
-    // A token that knows the bridge, so the refusal is the flag's, not a missing bridge's.
+    // The token knows the bridge, so the refusal comes from its flag.
     let token = token_bound_to(&blocking);
     native.take();
     token.cancel();
@@ -114,8 +110,7 @@ fn a_cancel_before_the_call_sends_nothing() {
     assert_eq!(native.take(), []);
 }
 
-/// An app whose native side answers `test.echo` with the payload, and that channel's blocking
-/// front end.
+/// An app whose native side answers `test.echo` with the payload.
 fn echoing_app() -> (App, Arc<TestNative>, BlockingChannel) {
     let mut app = app();
     let native = TestNative::install(&mut app);
@@ -124,16 +119,16 @@ fn echoing_app() -> (App, Arc<TestNative>, BlockingChannel) {
     (app, native, blocking)
 }
 
-/// A call on app B's bridge with a token that serves app A's open bridge, made on a worker:
-/// its result (or its panic, in debug builds). Asserts first, on either path, that its payload
-/// was wiped (on a plain channel too) and that B's native side got nothing.
+/// A call on app B's bridge with a token that serves app A's open one, made on a worker. Checks
+/// that the payload was wiped and that B's native side got nothing, and returns the result, or the
+/// panic in debug builds.
 fn call_on_a_second_bridge() -> std::thread::Result<Result<Payload, PluginError>> {
     let (_a, _native_a, on_a) = echoing_app();
     let token = token_bound_to(&on_a);
     let (_b, native_b, on_b) = echoing_app();
     let caller = thread::spawn(move || {
         let mut result = None;
-        // `wiped_by` counts on the thread that wipes: this one, before any panic.
+        // `wiped_by` counts on the current thread, so the panic has to be caught inside.
         let wiped = wiped_by(|| {
             let call = AssertUnwindSafe(|| on_b.call_with(2, vec![7; 8], LONG, &token));
             result = Some(panic::catch_unwind(call));
@@ -146,7 +141,6 @@ fn call_on_a_second_bridge() -> std::thread::Result<Result<Payload, PluginError>
     result
 }
 
-/// Departure 4, release builds: the call fails closed.
 #[cfg(not(debug_assertions))]
 #[test]
 fn a_token_serves_one_bridge() {
@@ -154,7 +148,6 @@ fn a_token_serves_one_bridge() {
     assert_eq!(result, Err(PluginError::Cancelled));
 }
 
-/// Departure 4, debug builds: the same call names the mistake, after wiping the payload.
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "one bridge")]
@@ -164,7 +157,6 @@ fn a_token_serves_one_bridge() {
     }
 }
 
-/// Once its app is dropped (the bridge closed and gone), the token takes the next bridge.
 #[test]
 fn a_token_takes_the_next_bridge_once_its_app_is_dropped() {
     let (a, _native_a, on_a) = echoing_app();
@@ -177,14 +169,12 @@ fn a_token_takes_the_next_bridge_once_its_app_is_dropped() {
     assert_eq!(native_b.take(), [call(1, "test.echo", 2, false, &[2])]);
 }
 
-/// A closed bridge counts as gone even while a handle keeps it alive (an
-/// activity recreated while a session's channel outlives it). A call made on the old bridge
-/// afterwards ends `HostGone` and leaves the token where it is.
+/// A session's channel can outlive an Android activity that is recreated.
 #[test]
 fn a_token_takes_a_new_bridge_once_the_old_one_closed() {
     let (a, _native_a, on_a) = echoing_app();
     let token = token_bound_to(&on_a);
-    // `on_a` keeps A's bridge alive; dropping the app closes it.
+    // `on_a` keeps A's bridge alive, and dropping the app closes it.
     drop(a);
     let (_b, native_b, on_b) = echoing_app();
     let calls = thread::spawn(move || {
@@ -207,7 +197,7 @@ fn a_token_takes_a_new_bridge_once_the_old_one_closed() {
     );
 }
 
-/// A native side that reads its caller's token from inside `send`, as no native side may.
+/// Reads its caller's token inside `send`, which is not allowed.
 #[cfg(debug_assertions)]
 struct UsesTheToken {
     token: CancelToken,
@@ -220,7 +210,7 @@ impl NativeSide for UsesTheToken {
     }
 }
 
-/// Without the check the caller would wait on the lock it holds, forever.
+/// Without the check the caller would wait for the lock it holds.
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "inside `NativeSide::send`")]
@@ -238,8 +228,7 @@ fn using_the_token_inside_send_panics_in_debug() {
     }
 }
 
-/// A call cancelled but not yet taken by its caller when its native side is replaced owes
-/// the new side no `Cancel` (it never heard of the call). Forced on one thread.
+/// The new side never heard of the call. All steps run on one thread.
 #[test]
 fn a_cancel_owed_to_a_replaced_native_side_is_not_sent() {
     let (mut app, old, blocking) = echoing_app();
@@ -259,8 +248,6 @@ fn a_cancel_owed_to_a_replaced_native_side_is_not_sent() {
     assert_eq!(old.take(), [call(id, "test.secret", 1, true, &[])]);
 }
 
-/// The same when the bridge closes instead (a pin: `close` lets go of the native side, so no
-/// `Cancel` could go out anyway).
 #[test]
 fn a_cancel_owed_when_the_bridge_closes_is_not_sent() {
     let (app, native, blocking) = echoing_app();

@@ -1,5 +1,3 @@
-//! The place of the assets folder, for programs at made-up paths and for this test program.
-
 use std::process::Command;
 
 use super::*;
@@ -33,7 +31,6 @@ fn a_program_elsewhere_reads_beside_itself() {
         let found = assets_folder(Path::new(program), ID, true);
         assert_eq!(found.as_deref(), Some(Path::new(folder)), "{program}");
     }
-    // Where `bin` means nothing (Windows), a program there reads beside itself too.
     let found = assets_folder(Path::new("/x/bin/app"), ID, false);
     assert_eq!(found.as_deref(), Some(Path::new("/x/bin/assets")));
 }
@@ -58,11 +55,10 @@ fn an_app_id_that_is_none_names_no_folder() {
     assert_eq!(assets_folder(Path::new("/"), ID, true), None);
 }
 
-/// The variable that tells a second run what the first one found.
+/// Tells a second run what the first one found.
 const FOUND: &str = "FRAMEBIND_TEST_FOUND";
 
-/// Runs the test `name` of this module again with `again`, this test program started in some
-/// other way, where it calls [`finds_the_same`].
+/// Runs the test `name` again in a process started by `again`. There it ends in [`finds_the_same`].
 fn run_again(mut again: Command, name: &str) {
     let found = program_assets(ID).expect("this program has a path");
     let name = format!("assets::places::tests::{name}");
@@ -73,7 +69,6 @@ fn run_again(mut again: Command, name: &str) {
     assert!(said.contains("1 passed"), "the test ran again: {said}");
 }
 
-/// Whether this is a second run, which finds the same folder as the first.
 fn finds_the_same() -> bool {
     let first = std::env::var_os(FOUND);
     if let Some(first) = &first {
@@ -87,7 +82,6 @@ fn this_program() -> PathBuf {
     std::fs::canonicalize(program).expect("a real path")
 }
 
-/// The variables that name folders elsewhere, and another working folder, move nothing.
 #[test]
 fn no_variable_moves_the_folder() {
     if finds_the_same() {
@@ -109,8 +103,6 @@ fn no_variable_moves_the_folder() {
     run_again(again, "no_variable_moves_the_folder");
 }
 
-/// Started through a link that lies elsewhere (on Windows a junction to its folder) and, on Unix
-/// systems, with a false `argv[0]`, the program reads beside itself, not beside the link.
 #[test]
 fn a_link_to_the_program_moves_nothing() {
     if finds_the_same() {
@@ -128,7 +120,7 @@ fn a_link_to_the_program_moves_nothing() {
     };
     #[cfg(windows)]
     let again = {
-        // `mklink` takes no `\\?\` path, which `this_program` answers.
+        // `mklink` takes no `\\?\` path, which `this_program` returns.
         let program = std::env::current_exe().expect("a path");
         make_junction(&link, program.parent().expect("a folder"));
         Command::new(link.join(program.file_name().expect("a name")))

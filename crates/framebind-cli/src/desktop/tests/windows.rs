@@ -1,9 +1,5 @@
-//! `build windows` and `run windows` on a fake Windows machine: the refusals, the calls in their
-//! order, the checks of the program, what the folder and the archive hold, and how a run ends.
-//!
-//! Paths are joined with the same `Path::join` the code uses, so they are one key on every machine
-//! the tests run on. Nothing here has run on Windows: the answers of its tools are those of the
-//! tests of `tools::windows`.
+//! The answers of the Windows tools are those of the tests of `tools::windows`. They were not
+//! recorded on a Windows machine.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -44,7 +40,6 @@ const BUILD_QUERY: [&str; 4] = [
     "CurrentBuildNumber",
 ];
 
-/// `parts`, joined by `/`, below `folder`.
 fn below(folder: impl AsRef<Path>, parts: &str) -> PathBuf {
     let folder = folder.as_ref().to_path_buf();
     parts.split('/').fold(folder, |path, part| path.join(part))
@@ -70,7 +65,6 @@ fn vswhere() -> String {
     text_of(&folder.join("vswhere.exe"))
 }
 
-/// The arguments of `vswhere.exe`'s three searches.
 fn searches(component: &str) -> [Vec<String>; 3] {
     let common = "-products * -property installationPath -utf8";
     [
@@ -85,7 +79,6 @@ fn words(list: &[String]) -> Vec<&str> {
     list.iter().map(String::as_str).collect()
 }
 
-/// A program that passes every check of a build with `profile`.
 fn good(profile: Profile) -> Options<'static> {
     Options {
         subsystem: match profile {
@@ -98,7 +91,6 @@ fn good(profile: Profile) -> Options<'static> {
     }
 }
 
-/// A Windows machine with an app at [`ROOT`] and an answer for every tool of its build.
 struct Machine {
     fake: FakeSystem,
     triple: &'static str,
@@ -109,7 +101,6 @@ impl Machine {
         Self::of(X64, X64)
     }
 
-    /// The machine whose Rust toolchain is for `host` and whose app is built for `triple`.
     fn of(host: &str, triple: &'static str) -> Self {
         let mut fake = FakeSystem::new(Os::Windows);
         fake.variable("PATH", r"relative;C:\cargo\bin")
@@ -160,7 +151,6 @@ impl Machine {
         machine
     }
 
-    /// The registry, Visual Studio and the Windows SDK, for `processor`.
     fn has_tools(&mut self, processor: &str) {
         let reg = system32("reg.exe");
         let folder_query = |key: &'static str, name: &'static str| {
@@ -191,7 +181,7 @@ impl Machine {
             self.fake.answer(&vswhere(), &words(search), found);
         }
         let version = below(KITS, "Lib/10.0.26100.0");
-        // rustc looks for the x64 library whatever the processor.
+        // rustc looks for the x64 library on every processor.
         self.fake
             .file(&below(&version, "um/x64/kernel32.lib"), b"")
             .file(
@@ -204,7 +194,6 @@ impl Machine {
             );
     }
 
-    /// Replaces what `tool` of the Rust toolchain prints for `arguments`.
     fn answers(&mut self, tool: &str, arguments: &[&str], printed: &str) {
         let answer = Captured::exited(0, printed, "");
         self.fake
@@ -229,7 +218,6 @@ impl Machine {
         below(ROOT, &format!("target/{}/{folder}/{name}", self.triple))
     }
 
-    /// cargo's line for the program `name`, its paths as JSON has them.
     fn report(&self, name: &str, profile: Profile) -> String {
         let built = json(&self.built(name, profile));
         let manifest = json(&below(ROOT, "crates/hello-desktop/Cargo.toml"));
@@ -241,7 +229,6 @@ impl Machine {
         )
     }
 
-    /// `cargo metadata` of a workspace whose desktop crate has `programs`.
     fn metadata(&self, programs: &[&str]) -> String {
         let targets: Vec<String> = programs
             .iter()
@@ -257,7 +244,6 @@ impl Machine {
         )
     }
 
-    /// Makes cargo leave the program `options` describes.
     fn makes(&mut self, profile: Profile, options: &Options<'_>) {
         self.makes_bytes(profile, &exe(options));
     }
@@ -269,7 +255,6 @@ impl Machine {
             .effect(&cargo_tool("cargo.exe"), &line, &built, bytes);
     }
 
-    /// Windows' tar ends with `code`, leaving a file as the archive.
     fn packs(&mut self, code: i32) {
         let archive = format!("{ARCHIVE_NAME}.zip");
         let line = tar_arguments(&archive);
@@ -314,7 +299,6 @@ impl Machine {
         (outcome, console)
     }
 
-    /// Every tool call so far, without the tools' folders.
     fn ran(&self) -> Vec<String> {
         let name = |run: &Invocation| {
             let program = run.program().file_name().expect("a name");
@@ -325,7 +309,6 @@ impl Machine {
         self.fake.invocations().iter().map(name).collect()
     }
 
-    /// The files below `path` of the app's folder, relative to it.
     fn files_in(&self, path: &str) -> Vec<String> {
         let folder = below(ROOT, path);
         self.fake
@@ -337,7 +320,6 @@ impl Machine {
     }
 }
 
-/// `path` as cargo prints it in a JSON string.
 fn json(path: &Path) -> String {
     text_of(path).replace('\\', "\\\\")
 }
@@ -356,7 +338,6 @@ fn tar_arguments(archive: &str) -> [&str; 9] {
     ]
 }
 
-/// The folder of the fake's one run for a build with `profile`.
 fn work_folder(profile: &str) -> PathBuf {
     let name = format!(".{profile}.1-0.framebind-tmp");
     below(ROOT, "target/desktop/windows").join(name)
@@ -370,12 +351,10 @@ fn options(profile: Profile) -> BuildOptions {
     }
 }
 
-/// A path as the tool prints it, with the separators the test machine joins with.
 fn shown(path: &str) -> String {
     in_unix_form(&text_of(&below(ROOT, path)))
 }
 
-/// The failure of a build whose program is `changed`; nothing of it may be left to ship.
 fn failure_of(profile: Profile, changed: &Options<'_>) -> String {
     let mut machine = Machine::new();
     machine.packs(0);
@@ -481,7 +460,7 @@ fn the_settings_and_resources_reach_cargo() {
     assert!(written.windows(title.len()).any(|bytes| bytes == title));
 }
 
-/// A resource file that did not change keeps its time, so cargo does not link again for it.
+/// cargo links again when the time of the file changes.
 #[test]
 fn the_resource_file_is_written_when_it_changes() {
     let mut machine = Machine::new();
@@ -618,7 +597,7 @@ fn a_missing_msvc_target_names_doctor_fix() {
     }
 }
 
-/// An answer that was not read stops no build: cargo's own error follows, if there is one.
+/// cargo reports what is missing, if anything is.
 #[test]
 fn an_unread_lookup_stops_no_build() {
     let mut machine = Machine::new();
@@ -697,7 +676,7 @@ fn a_vcruntime_import_names_the_static_runtime() {
 
 #[test]
 fn an_unlisted_import_warns_when_this_pc_has_it() {
-    // Windows' own, whatever the start of their names says.
+    // These belong to Windows, whatever their names start with.
     for name in [
         "bcrypt.dll",
         "msvcrt.dll",
@@ -730,7 +709,7 @@ fn an_unlisted_import_warns_when_this_pc_has_it() {
     }
 }
 
-/// An API set is no file, so nothing on this PC says whether another one has it.
+/// An API set is not a file.
 #[test]
 fn an_unknown_api_set_warns() {
     let sets = [
@@ -818,7 +797,7 @@ fn every_listed_dll_passes() {
     }
 }
 
-/// 0x800 alone: with 0x200 beside it the program's own folder would be searched too.
+/// With 0x200 beside it, the program's own folder would be searched too.
 #[test]
 fn a_missing_load_flag_fails_the_build() {
     let search_own_folder = LOAD_LIBRARY_SEARCH_SYSTEM32 | 0x0200;
@@ -886,7 +865,6 @@ fn a_release_names_no_folder_of_its_pdb() {
         "{failure}"
     );
     assert!(!failure.contains("dev"), "{failure}");
-    // A debug build is not one to give away.
     let mut machine = Machine::new();
     let changed = Options {
         pdb,
@@ -924,6 +902,31 @@ fn the_folder_holds_the_exe_alone() {
             "release/hello.exe"
         ]
     );
+}
+
+#[test]
+fn the_assets_ship_beside_the_exe() {
+    let mut machine = Machine::new();
+    machine.packs(0);
+    machine
+        .fake
+        .file(&below(ROOT, "assets/images/beach.jpg"), b"a beach");
+    let packed = work_folder("release").join(ARCHIVE_NAME);
+    machine
+        .fake
+        .watch(&below(packed, "assets/images/beach.jpg"));
+    let console = machine.builds(&options(Profile::Release));
+    assert!(console.out().contains("\nok assets\nok archive\n"));
+    let release = "target/desktop/windows/release";
+    assert_eq!(
+        machine.files_in(release),
+        ["assets/images/beach.jpg", "hello.exe"]
+    );
+    let at_tar = machine.fake.watched_at_runs().pop().expect("tar ran");
+    assert!(at_tar[0].is_some(), "the archive has them");
+    machine.fake.remove(&below(ROOT, "assets"));
+    machine.builds(&options(Profile::Release));
+    assert_eq!(machine.files_in(release), ["hello.exe"]);
 }
 
 #[test]
@@ -966,7 +969,6 @@ fn a_release_needs_tar_before_any_tool() {
     machine.builds(&options(Profile::Debug));
 }
 
-/// A failed build leaves the last good folder whole, and no archive that looks like its own.
 #[test]
 fn a_failed_tar_leaves_no_archive() {
     let mut machine = Machine::new();
@@ -1036,8 +1038,7 @@ fn allow_screenshots_turns_the_host_feature_on() {
     assert!(!cargo.contains("--features"), "{cargo}");
 }
 
-/// Windows refuses to rename a folder while another program, such as a virus scanner, holds a file in
-/// it open.
+/// A virus scanner may hold a new file open.
 #[test]
 fn a_busy_folder_is_tried_again() {
     let mut machine = Machine::new();
@@ -1045,7 +1046,7 @@ fn a_busy_folder_is_tried_again() {
     let place = below(ROOT, "target/desktop/windows/debug");
     machine.fake.busy(&place, 2);
     machine.builds(&options(Profile::Debug));
-    // The two numbers of a file that is held open, which are of no kind.
+    // `ErrorKind` has no name for these two errors.
     machine.fake.locked(&place, 1, 33);
     machine.builds(&options(Profile::Debug));
     assert_eq!(machine.fake.pauses(), [Duration::from_millis(100); 3]);
@@ -1066,7 +1067,6 @@ fn a_busy_folder_is_tried_again() {
     );
 }
 
-/// The place of the archive in the folder of the fake's one release build.
 fn made_archive() -> PathBuf {
     work_folder("release").join(format!("{ARCHIVE_NAME}.zip"))
 }
@@ -1091,7 +1091,6 @@ fn an_archive_held_open_is_tried_again() {
         machine.files_in("target/desktop/windows"),
         ["hello.res", "release/hello.exe"]
     );
-    // An error of another kind is none to wait for.
     let mut machine = Machine::new();
     machine.packs(0);
     machine.fake.locked(&made_archive(), u32::MAX, 5_000);
@@ -1107,7 +1106,7 @@ fn the_last_good_folder_is_put_back_or_kept() {
     let moved = work_folder("debug").join("old-0");
     let mut machine = Machine::new();
     machine.fake.file(&old, b"");
-    // The new folder is held for good, the old one for a moment.
+    // The new folder stays locked, the old one is free again soon.
     machine.fake.busy(&new, u32::MAX).busy(&moved, 3);
     let failure = machine.refuses(&options(Profile::Debug)).to_string();
     assert!(
@@ -1118,7 +1117,7 @@ fn the_last_good_folder_is_put_back_or_kept() {
         machine.files_in("target/desktop/windows"),
         ["debug/last-good", "hello.res"]
     );
-    // Both for good: it stays, and the line says where.
+    // Both stay locked.
     machine.fake.busy(&new, u32::MAX).busy(&moved, u32::MAX);
     let failure = machine.refuses(&options(Profile::Debug)).to_string();
     let kept = "target/desktop/windows/.debug.1-0.framebind-tmp/old-0";
@@ -1139,7 +1138,6 @@ fn a_work_folder_that_stays_is_named() {
     assert!(console.out().contains("\nAPP: "));
 }
 
-/// The resource file of an icon near 1 MiB is longer than one read of the port.
 #[test]
 fn a_large_resource_file_is_compared_whole() {
     let mut machine = Machine::new();
@@ -1162,7 +1160,7 @@ fn a_large_resource_file_is_compared_whole() {
     assert_eq!(written(&machine), 2);
 }
 
-/// Windows answers "access denied" for a folder that is there, not "already exists".
+/// Windows answers "access denied" and not "already exists".
 #[test]
 fn a_folder_put_there_in_between_is_replaced() {
     let mut machine = Machine::new();
@@ -1182,7 +1180,6 @@ fn a_folder_put_there_in_between_is_replaced() {
 const PROGRAM: &str = "target/desktop/windows/debug/hello.exe";
 const PASS: &str = "fonts=1\r\npresented=1\r\nrest_frames=0 rest_cpu_ticks=0\r\n";
 
-/// A machine whose built app ends with `answer`, with its path.
 fn started(profile: Profile, check: bool, answer: Captured) -> (Machine, RunOptions) {
     let mut machine = Machine::new();
     let path = match profile {
@@ -1200,7 +1197,7 @@ fn started(profile: Profile, check: bool, answer: Captured) -> (Machine, RunOpti
     (machine, options)
 }
 
-/// The app's lines come through a pipe: a release program has no console, and a pipe it writes to.
+/// A release program has no console to write to.
 #[test]
 fn a_run_hands_the_log_over() {
     for (profile, sentence) in [
@@ -1235,7 +1232,7 @@ fn windows_exit_codes_have_their_sentences() {
         (2, "the app refused to start; its line above says why"),
         (
             3,
-            "no Vulkan device draws here; framebind doctor checks the driver",
+            "neither Direct3D 11 nor Vulkan started; framebind doctor checks both",
         ),
         (
             4,

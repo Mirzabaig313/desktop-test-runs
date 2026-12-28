@@ -1,4 +1,4 @@
-//! What an upload records, on a device whose commands are written down and go nowhere.
+//! Records what an upload does on a device that only writes its commands down.
 
 use std::cell::RefCell;
 use std::ffi::{CStr, c_void};
@@ -9,15 +9,13 @@ use super::*;
 use crate::backend::TextureUpload;
 use crate::upload_plan::plan_uploads;
 
-/// A command as it was recorded.
 #[derive(Debug, PartialEq)]
 enum Recorded {
-    /// The accesses before and after it, and the layouts.
+    /// The accesses before and after, then the layouts.
     Barrier(
         (vk::AccessFlags, vk::AccessFlags),
         (vk::ImageLayout, vk::ImageLayout),
     ),
-    /// A clear to zero.
     Clear,
     /// The place and the size of each region.
     Copy(Vec<[u32; 4]>),
@@ -82,7 +80,7 @@ unsafe extern "system" fn copy_buffer_to_image(
     note(Recorded::Copy(regions.iter().map(place).collect()));
 }
 
-/// A device with the three commands an upload records; any other panics.
+/// Has the three commands an upload records. Any other panics.
 fn recording_device() -> ash::Device {
     let command = |name: &CStr| -> *const c_void {
         match name.to_bytes() {
@@ -94,16 +92,16 @@ fn recording_device() -> ash::Device {
             _ => std::ptr::null(),
         }
     };
-    // SAFETY: each pointer is a function of the type ash loads under that name, and the
-    // functions read no handle.
+    // SAFETY: each pointer is a function of the type that ash loads under that name, and none reads
+    // a handle.
     unsafe { ash::Device::load_with(command, vk::Device::null()) }
 }
 
-/// The commands `uploads` record into `texture`, a grey atlas of 8 texels a side.
+/// `texture` is a grey atlas of 8 by 8 texels.
 fn recorded(texture: &mut AtlasTexture, uploads: &[TextureUpload]) -> Vec<Recorded> {
     let plan = plan_uploads(uploads, Atlas::Grey, Some(8), 4096, 0);
     let (cmd, staging) = (vk::CommandBuffer::null(), vk::Buffer::from_raw(1));
-    // SAFETY: the device's functions write down what they get and touch no handle.
+    // SAFETY: the device's functions touch no handle.
     unsafe { texture.record_uploads(&recording_device(), cmd, staging, &plan) };
     RECORDED.with(RefCell::take)
 }
@@ -116,10 +114,8 @@ const WRITE: vk::AccessFlags = vk::AccessFlags::TRANSFER_WRITE;
 const TARGET: vk::ImageLayout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
 const SAMPLED: vk::ImageLayout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
 
-/// Puts the writes after it behind those before it.
 const BETWEEN_WRITES: Recorded = Recorded::Barrier((WRITE, WRITE), (TARGET, TARGET));
 
-/// The barrier before the first write and the one after the last.
 fn start_and_end(from: vk::ImageLayout) -> [Recorded; 2] {
     let none = vk::AccessFlags::empty();
     [
@@ -128,8 +124,6 @@ fn start_and_end(from: vk::ImageLayout) -> [Recorded; 2] {
     ]
 }
 
-/// A resize is followed by a region smaller than the texture, or by none: the texture is zeroed
-/// before the first copy either way, and not again.
 #[test]
 fn a_new_texture_is_zeroed_before_its_first_copy() {
     let mut texture = AtlasTexture::unbacked(false);
@@ -156,7 +150,6 @@ fn a_new_texture_is_zeroed_before_its_first_copy() {
     );
 }
 
-/// A glyph in the free room of the old square goes in a copy of its own, after the square's.
 #[test]
 fn regions_that_overlap_are_copied_one_after_the_other() {
     let square = [0, 0, 4, 4];

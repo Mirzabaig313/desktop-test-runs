@@ -1,6 +1,3 @@
-//! The held backend: the surface call drops it once, the render thread's own drop releases it
-//! too, and what comes after the drop is refused or does nothing.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -14,7 +11,7 @@ use framebind_render::geometry::Size;
 
 use super::{HeldBackend, Release, hold};
 
-/// A held fake backend, its release, its probe and the count of the release's signals.
+/// With the number of times the release was signalled.
 fn held() -> (HeldBackend, Arc<Release>, Probe, Arc<AtomicUsize>) {
     let (fake, probe) = FakeBackend::new();
     let signals = Arc::new(AtomicUsize::new(0));
@@ -86,7 +83,7 @@ fn a_held_backend_forwards_each_call() {
 #[test]
 fn reading_a_held_backend_makes_no_heap_operation() {
     let (backend, _release, _probe, _) = held();
-    // The first lock: on Apple targets std's lock is made on its first use.
+    // On Apple targets `Mutex` allocates at its first lock.
     assert!(!backend.stale());
     let _serial = heap::exclusive();
     let ops = heap::ops_here(|| {
@@ -96,7 +93,6 @@ fn reading_a_held_backend_makes_no_heap_operation() {
     assert_eq!(ops, 0);
 }
 
-/// A backend whose drop panics.
 struct PanickingDrop;
 
 impl Drop for PanickingDrop {

@@ -2,17 +2,15 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::{INK, PAGE, filled, painter, placed};
+use super::{FRAME_NS, INK, PAGE, filled, painter, placed};
 use crate::{
     App, BuildCx, Capitalize, EditBuffer, EditColors, ElementId, EnterAction, InputConfig,
     InputKind, Signal, TextInputConfig, TextStyle, Visual, signal,
 };
 
-const FRAME_NS: i64 = 16_666_667;
-
 type Part = fn(&mut BuildCx) -> ElementId;
 
-/// A 400 x 800 dp window that clips at its edge and holds `part` for as long as `on`, at `top` dp.
+/// A window that clips at its edge and holds `part` while `on`, at `top` dp.
 fn page(part: Part) -> (App, Signal<bool>, Signal<f32>) {
     let mut signals = None;
     let mut app = App::new(painter(), || {
@@ -97,8 +95,7 @@ fn what_counts_is_a_secret_the_frame_painted() {
     }
 }
 
-/// The answer is of the frames: a change is in it once it is drawn, as the screen shows it then, and a
-/// page at rest keeps it with no frame.
+/// A change counts once its frame is drawn. A page at rest keeps the answer with no frame.
 #[test]
 fn it_changes_with_the_frame() {
     let (mut app, on, top) = page(sensitive);
@@ -117,7 +114,7 @@ fn it_changes_with_the_frame() {
     assert!(!app.shows_secret());
 }
 
-/// The move to the background wipes after its last frame, and the screen still shows that frame.
+/// The screen still shows the last frame before the move to the background.
 #[test]
 fn a_wipe_keeps_the_answer() {
     let (mut app, ..) = page(sensitive);
@@ -126,7 +123,7 @@ fn a_wipe_keeps_the_answer() {
     assert!(app.shows_secret());
 }
 
-/// A paint that panics gives no frame: the one before it stays on the screen, and so does its answer.
+/// The frame before it stays on the screen.
 #[test]
 fn a_panic_in_the_paint_keeps_the_answer() {
     let mut kept = None;
@@ -154,7 +151,7 @@ fn a_panic_in_the_paint_keeps_the_answer() {
     assert!(app.shows_secret());
 }
 
-/// A canvas that draws a code in a sensitive style, which nothing marks.
+/// A code in a sensitive style, on a canvas that nothing marks.
 fn canvas(cx: &mut BuildCx) -> ElementId {
     cx.canvas(placed(0.0, 0.0, 200.0, 40.0), |p| {
         let style = TextStyle::new(16.0).with_sensitive(true);
@@ -162,15 +159,14 @@ fn canvas(cx: &mut BuildCx) -> ElementId {
     })
 }
 
-/// A field that masks itself in a capture: its bullets show.
+/// It masks itself in a capture, so its bullets show.
 fn self_masking(cx: &mut BuildCx) -> ElementId {
     let field = field(cx, InputKind::Secret { revealed: false });
     cx.mark_self_masking(field);
     field
 }
 
-/// A plain shape in place of a secret is no secret on the screen, once the frame with it is handed over:
-/// the one before it still counts. A field's bullets count as they do without a capture.
+/// A field's bullets count as they do without a capture.
 #[test]
 fn a_secret_hidden_in_a_capture_is_gone_with_its_frame() {
     for (what, part, hidden) in [

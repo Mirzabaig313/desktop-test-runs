@@ -6,38 +6,33 @@ import Foundation
     extension FramebindLiveUpdateAttributesV1: ActivityAttributes {}
 #endif
 
-/// The data of a live update's Live Activity, compiled into the app and into its widget extension:
-/// the app encodes it, ActivityKit carries it, and the extension decodes it.
+/// The data of a Live Activity, compiled into the app and its widget extension.
 ///
-/// **The name never changes after a release, and no field is renamed or removed.** ActivityKit finds
-/// an app's activities by the type's name, without its module, and stores the fields as they are. An
-/// app update must still find and read an activity that the version before it started, or it can never
-/// end it, and its text stays on the Lock Screen. A field added later is optional. Data that cannot
-/// follow these rules gets a second type, `...V2`, and an end then covers both.
+/// **Never rename this type, and never rename or remove a field.** ActivityKit finds activities by
+/// the type's name and stores the fields as they are. An updated app has to read an activity that
+/// the version before it started, or it cannot end it and the text stays on the Lock Screen. A new
+/// field has to be optional.
 struct FramebindLiveUpdateAttributesV1: Codable, Hashable, Sendable {
-    /// The most bytes of the attributes and the state together, encoded. Apple: "can't exceed a
-    /// combined size of 4 KB".
+    /// ActivityKit's limit of 4 KB for the attributes and the state together.
     static let maxEncodedBytes = 4_096
 
-    /// The live update's slot, 0 to 3: how an end finds an activity of an earlier run.
+    /// 0 to 3. An end finds the activities of an earlier run by it.
     let slot: Int
-    /// The app's name as the home screen shows it.
+    /// As the Home Screen shows it.
     let appName: String
 
-    /// What the views show now.
     struct ContentState: Codable, Hashable, Sendable {
         var title: String
         var text: String?
         var chipText: String?
-        /// `nil` when every view shows the content. Otherwise the views that a locked phone can show
-        /// keep to the public form, and this is all that the Lock Screen's view shows.
+        /// Nil when every view may show the content. Otherwise the text of the Lock Screen's view,
+        /// and the minimal view shows only the app's icon.
         var lockScreenTitle: String?
         var progress: LiveProgress?
         var countdownEnd: Date?
     }
 }
 
-/// A live update's progress.
 struct LiveProgress: Codable, Hashable, Sendable {
     enum Kind: Int, Codable, Sendable {
         case indeterminate, determinate, journey
@@ -46,7 +41,7 @@ struct LiveProgress: Codable, Hashable, Sendable {
     var kind: Kind
     var value: UInt32 = 0
     var max: UInt32 = 0
-    /// The parts of a journey's bar, in order from its start.
+    /// In order from the bar's start.
     var segments: [LiveMark] = []
     var points: [LiveMark] = []
 }
@@ -59,7 +54,6 @@ struct LiveMark: Codable, Hashable, Sendable {
 }
 
 extension FramebindLiveUpdateAttributesV1 {
-    /// Whether ActivityKit takes these attributes with `state`.
     func fits(_ state: ContentState) -> Bool {
         let encoder = JSONEncoder()
         guard let own = try? encoder.encode(self), let states = try? encoder.encode(state) else {
@@ -69,7 +63,7 @@ extension FramebindLiveUpdateAttributesV1 {
     }
 }
 
-/// Lengths only: a state that ends up in a message carries no text there.
+/// Lengths only, so that no log or message shows a text.
 extension FramebindLiveUpdateAttributesV1.ContentState: CustomStringConvertible, CustomDebugStringConvertible {
     var description: String {
         "ContentState(titleBytes: \(title.utf8.count), textBytes: \(text?.utf8.count ?? 0), "

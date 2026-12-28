@@ -1,7 +1,4 @@
-//! The heap operations of a styled focus ring (rule 11): a frame that draws a ring with its own
-//! width, offset and gap makes none once the app is warm. The counting allocator is this
-//! binary's global allocator, so it is its own test binary. `framebind-core` forbids `unsafe`
-//! and cannot count, so these tests live here.
+//! A steady frame that draws a styled focus ring allocates nothing.
 
 use framebind_core::{BuildCx, Dimension, Key, KeyEvent, LayoutStyle, Modifiers, Rgba, Visual};
 use framebind_test::TestApp;
@@ -19,7 +16,7 @@ const NO_KEYS: Modifiers = Modifiers {
     meta: false,
 };
 
-/// One tappable box with a styled ring, focused by a Tab, painted and at rest.
+/// One tappable box with a styled ring, focused by a Tab.
 fn focused_with_ring() -> TestApp {
     let mut app = TestApp::new(|| {
         |cx: &mut BuildCx| {
@@ -52,10 +49,8 @@ fn focused_with_ring() -> TestApp {
 fn styled_ring_frame_allocates_nothing() {
     assert!(heap::is_installed(), "the counting allocator counts");
     let mut app = focused_with_ring();
-    // The gap and the ring are the scene's two quads: the frames below draw them.
     assert_eq!(app.scene().quad_instances().count(), 2, "gap and ring");
-    // `assert_steady` repaints ten frames and counts the heap operations of each, because this
-    // binary installs the counting allocator; the first run also warms the scene's lists.
+    // The first run also warms the scene's lists.
     app.assert_steady();
     app.assert_steady();
 }

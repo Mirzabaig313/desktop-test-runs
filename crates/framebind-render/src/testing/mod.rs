@@ -1,7 +1,4 @@
-//! Reading a [`Scene`] for tests: [`instances`] collects every instance array, so a test that
-//! asserts on a colour or a position reads one `Vec` per primitive kind. The renderer streams
-//! instances with the iterators of [`Scene`] instead, and nothing outside tests calls this
-//! (rule 93 of `AGENTS.md`, [D-API-18](../../../docs/decisions.md#d-api-18)).
+//! Test support: a [`Scene`]'s instances as plain arrays, and renderers that draw it into an image.
 
 use crate::instances::{
     ColorGlyphInstance, GlassInstance, GlyphInstance, LineInstance, PictureInstance, QuadInstance,
@@ -9,39 +6,36 @@ use crate::instances::{
 };
 use crate::scene::Scene;
 
-/// A CPU renderer of a [`Scene`] for tests and tools: it draws a scene into an RGBA8 image, and
-/// compares two images.
+/// A CPU renderer of a [`Scene`], and the comparison of two images.
 pub mod reference;
 
-/// The Metal renderer for tests and tools (Apple targets): draws a [`Scene`] off-screen and reads
-/// the image back.
+/// A Metal renderer that draws a [`Scene`] off-screen and reads the image back.
 #[cfg(target_vendor = "apple")]
 pub mod metal;
 
-/// The Direct3D 11 renderer for tests and tools (Windows): draws a [`Scene`] off-screen on the GPU's
-/// adapter or on WARP and reads the image back.
+/// A Direct3D 11 renderer that draws a [`Scene`] off-screen and reads the image back.
 #[cfg(target_os = "windows")]
 pub mod d3d;
 
-/// GPU-ready instance arrays; colors are linear premultiplied.
+/// The instances of a scene by kind, each in push order. Colours are linear and premultiplied.
 pub struct InstanceData {
-    /// The shadows, in push order.
+    /// The shadows.
     pub shadows: Vec<ShadowInstance>,
-    /// The glass surfaces, in push order.
+    /// The glass surfaces.
     pub glass: Vec<GlassInstance>,
-    /// The quads, in push order.
+    /// The quads.
     pub quads: Vec<QuadInstance>,
-    /// The pictures, in push order.
+    /// The pictures.
     pub pictures: Vec<PictureInstance>,
-    /// The lines, in push order.
+    /// The lines.
     pub lines: Vec<LineInstance>,
-    /// The grey glyphs, in push order.
+    /// The grey glyphs.
     pub glyphs: Vec<GlyphInstance>,
-    /// The colour glyphs, in push order.
+    /// The colour glyphs.
     pub color_glyphs: Vec<ColorGlyphInstance>,
 }
 
-/// Every instance array of `scene`, collected. It allocates one `Vec` per kind.
+/// Collects every instance of `scene`.
 pub fn instances(scene: &Scene) -> InstanceData {
     InstanceData {
         shadows: scene.shadow_instances().collect(),

@@ -24,8 +24,7 @@ use crate::scene::Kind;
 #[path = "../../shaders/slots.rs"]
 pub(super) mod slots;
 
-/// The MSL of each kind's position shader, as `(kind, shader name, text)` in the ring's kind
-/// order. `build.rs` writes each text on an Apple target.
+/// Each kind's position shader as `(kind, shader name, text)`, written by `build.rs`.
 pub(crate) const MSL_SOURCES: [(Kind, &str, &str); 5] = [
     (
         Kind::Shadow,
@@ -54,15 +53,13 @@ pub(crate) const MSL_SOURCES: [(Kind, &str, &str); 5] = [
     ),
 ];
 
-/// The MSL of the picture shader: the position variant in colour form U, for a slot's `RGBA8Unorm`
-/// texture. `build.rs` composes it from several files, so it is not one of [`MSL_SOURCES`].
+/// The picture shader, which `build.rs` composes from several files. It decodes the sRGB bytes
+/// itself.
 pub(crate) const PICTURE_MSL: &str =
     include_str!(concat!(env!("OUT_DIR"), "/picture_position.metal"));
 
-/// A render pipeline.
 pub(crate) type PipelineState = ProtocolObject<dyn MTLRenderPipelineState>;
 
-/// How `kind`'s instance struct feeds its pipeline: the table the Vulkan backend reads.
 pub(crate) fn layout_of(kind: Kind) -> &'static InstanceLayout {
     match kind {
         Kind::Shadow => &SHADOW_LAYOUT,
@@ -75,10 +72,8 @@ pub(crate) fn layout_of(kind: Kind) -> &'static InstanceLayout {
     }
 }
 
-/// Turns fast-math reordering off, so the shaders compute what the WGSL says. `mathMode` exists
-/// from macOS 15 and iOS 18; below that the selector is missing, and sending it raises an
-/// Objective-C exception that aborts the process, so the older `fastMathEnabled` is used there
-/// (the iOS host's minimum is iOS 16).
+/// The shaders must compute what the WGSL says. `mathMode` exists from macOS 15 and iOS 18, and
+/// sending it to an older system raises an Objective-C exception that aborts the process.
 pub(super) fn use_strict_math(options: &MTLCompileOptions) {
     if available!(
         ios = 18.0,
@@ -98,9 +93,7 @@ pub(super) fn use_strict_math(options: &MTLCompileOptions) {
     }
 }
 
-/// Compiles `source` (MSL 2.4, strict floating point: no fast-math reordering, so the
-/// shaders compute what the WGSL says) into a library. A compile error is `Device` with the
-/// error's code; its text can quote the source and is never kept.
+/// A compile error is `Device` with its code. Its text can quote the source, so it is dropped.
 pub(crate) fn compile_library(
     device: &Device,
     source: &str,
@@ -113,9 +106,7 @@ pub(crate) fn compile_library(
         .map_err(|error| device_error(&error))
 }
 
-/// The pipeline of `library`'s `vs_main` and `fs_main`, reading instances as `descriptor` says,
-/// drawing into one `format` attachment with premultiplied "over" blending (the twin of
-/// `vulkan/pipelines/mod.rs`'s `premultiplied_over`).
+/// A pipeline that draws instances into one `format` attachment with premultiplied "over" blending.
 pub(crate) fn make_pipeline(
     device: &Device,
     library: &ProtocolObject<dyn MTLLibrary>,
@@ -128,8 +119,7 @@ pub(crate) fn make_pipeline(
     pipeline.setVertexFunction(Some(&*vertex));
     pipeline.setFragmentFunction(Some(&*fragment));
     pipeline.setVertexDescriptor(Some(descriptor));
-    // SAFETY: attachment 0 is below Metal's 8 colour attachments, and the array belongs to the
-    // descriptor just made.
+    // SAFETY: index 0 is one of the 8 colour attachments Metal has.
     let attachment = unsafe { pipeline.colorAttachments().objectAtIndexedSubscript(0) };
     attachment.setPixelFormat(format);
     attachment.setBlendingEnabled(true);
@@ -144,7 +134,6 @@ pub(crate) fn make_pipeline(
         .map_err(|error| device_error(&error))
 }
 
-/// The function `name` of `library`; one it lacks is `Device(METAL_ALLOCATION_FAILED)`.
 pub(super) fn entry_point(
     library: &ProtocolObject<dyn MTLLibrary>,
     name: &str,
@@ -154,10 +143,9 @@ pub(super) fn entry_point(
         .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))
 }
 
-/// The five pipelines of [`MSL_SOURCES`], in the ring's kind order, the picture pipeline, and the two
-/// samplers.
+/// A pipeline for every kind but glass, and the two samplers.
 pub(crate) struct Pipelines {
-    /// The target's pixel format.
+    /// The pixel format of the target.
     format: MTLPixelFormat,
     states: Vec<Retained<PipelineState>>,
     picture: Retained<PipelineState>,
@@ -166,9 +154,6 @@ pub(crate) struct Pipelines {
 }
 
 impl Pipelines {
-    /// Compiles the six libraries and makes a pipeline of each for a target of pixel format
-    /// `format` (the off-screen target's `RGBA8Unorm_sRGB`, a layer's `BGRA8Unorm_sRGB`), and the
-    /// two samplers.
     pub(crate) fn new(device: &Device, format: MTLPixelFormat) -> Result<Pipelines, RenderError> {
         let build = |kind, source| {
             let library = compile_library(device, source)?;
@@ -191,13 +176,11 @@ impl Pipelines {
         })
     }
 
-    /// The pixel format of the target the pipelines draw to.
     pub(crate) fn format(&self) -> MTLPixelFormat {
         self.format
     }
 
-    /// The pipeline of `kind`, or `None` for glass, whose pipeline the glass pass makes when a frame
-    /// needs it.
+    /// `None` for glass, whose pipeline belongs to the glass pass.
     pub(crate) fn state(&self, kind: Kind) -> Option<&PipelineState> {
         if kind == Kind::Picture {
             return Some(&self.picture);
@@ -206,22 +189,19 @@ impl Pipelines {
         self.states.get(at).map(|state| &**state)
     }
 
-    /// The sampler the atlases and a picture at its own size are read with: the twin of `vulkan/pipelines/mod.rs`'s
-    /// `atlas_sampler_info`.
+    /// For the atlases and for a picture at its own size.
     pub(crate) fn nearest(&self) -> &ProtocolObject<dyn MTLSamplerState> {
         &self.nearest
     }
 
-    /// The sampler of glyphs and pictures drawn scaled: the twin of `vulkan/pipelines/mod.rs`'s
-    /// `linear_atlas_sampler_info`.
+    /// For glyphs and pictures drawn scaled.
     pub(crate) fn linear(&self) -> &ProtocolObject<dyn MTLSamplerState> {
         &self.linear
     }
 }
 
-/// A sampler with `filter` for both magnifying and minifying, clamped to the edge on all three axes,
-/// with normalised coordinates, that reads mip levels 0 to `last_mip`, mixing two of them linearly; 0
-/// reads no mipmap.
+/// A sampler clamped to the edge that reads mip levels 0 to `last_mip` and mixes two of them
+/// linearly. With 0 it reads no mipmap.
 pub(super) fn make_sampler(
     device: &Device,
     filter: MTLSamplerMinMagFilter,

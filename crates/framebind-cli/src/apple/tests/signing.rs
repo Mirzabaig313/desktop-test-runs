@@ -1,6 +1,3 @@
-//! `--sign` and `--profile`: one argument each, ad hoc by default, and no identity name in
-//! anything the build prints or keeps.
-
 use std::path::Path;
 
 use super::steps::{Step, find, mac_steps, with_answer};
@@ -9,7 +6,6 @@ use crate::arguments::Platform;
 use crate::exit::Outcome;
 use crate::system::System;
 
-/// An identity name with a team id in it, as a real one looks; no output may hold it.
 const MARKER: &str = "ZZ Marker: Jane Doe (TEAMMARK42)";
 
 const MAC_BUNDLE: &str = "/work/hello/target/apple/mac/hello.app";
@@ -18,7 +14,7 @@ fn signed_with(steps: &[Step], arguments: &[&str]) -> Vec<Step> {
     let ad_hoc = find(steps, "codesign", &["--force"]).clone();
     let mut changed = ad_hoc.clone();
     changed.args = arguments.iter().map(|each| (*each).to_owned()).collect();
-    // `codesign` names the identity on both streams, on success too.
+    // `codesign` names the identity on success too.
     changed = changed.noisy(&format!("{MARKER}: signed"));
     steps
         .iter()
@@ -32,7 +28,6 @@ fn signed_with(steps: &[Step], arguments: &[&str]) -> Vec<Step> {
         .collect()
 }
 
-/// Everything the build left: the console's two streams and the bytes of every file.
 fn everything(mac: &Mac, out: &str, err: &str) -> String {
     let mut text = format!("{out}\n{err}\n");
     for file in mac.fake.file_paths() {

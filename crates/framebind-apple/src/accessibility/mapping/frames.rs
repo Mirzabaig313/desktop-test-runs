@@ -1,25 +1,21 @@
 // Portions derived from accesskit_ios 0.3.0. Copyright 2026 The AccessKit Authors. Used under the MIT licence; see THIRD-PARTY.md.
 // Derived from the Flutter engine. Copyright 2013 The Flutter Authors. All rights reserved. BSD-style licence; see THIRD-PARTY.md.
 
-//! A node's frame in points. The step from the view's points to the screen is UIKit's, in the
-//! element classes.
+//! A node's frame in the view's points. The element classes turn it into the screen's.
 
 use accesskit::Rect;
 use accesskit_consumer::NodeRef;
 
-/// Where a node's frame comes from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Frame {
     /// `[x, y, width, height]` in the view's points.
     Rect([f64; 4]),
-    /// The root has no bounds of its own: its frame is the view's.
+    /// The view's own bounds, for a root with no bounds.
     ViewBounds,
-    /// A node with no bounds: UIKit gets an empty frame.
+    /// A node with no bounds.
     Zero,
 }
 
-/// The frame of `node`. Its bounds are in pixels, with the root's scale applied, so the points
-/// are the pixels divided by the view's `content_scale`.
 pub(crate) fn frame(node: &NodeRef, content_scale: f64) -> Frame {
     match node.bounding_box() {
         Some(bounds) => Frame::Rect(screen_rect(bounds, content_scale)),
@@ -28,8 +24,8 @@ pub(crate) fn frame(node: &NodeRef, content_scale: f64) -> Frame {
     }
 }
 
-/// `bounds_px` as `[x, y, width, height]` in points. A scale that is not a positive number, or
-/// bounds that are not numbers, give the empty rectangle: UIKit never gets a NaN or an infinity.
+/// `[x, y, width, height]` in points. Empty for a bad scale or bounds: UIKit never gets a NaN or an
+/// infinity.
 pub(crate) fn screen_rect(bounds_px: Rect, content_scale: f64) -> [f64; 4] {
     if !(content_scale.is_finite() && content_scale > 0.0) {
         return [0.0; 4];
@@ -40,7 +36,7 @@ pub(crate) fn screen_rect(bounds_px: Rect, content_scale: f64) -> [f64; 4] {
         bounds_px.width() / content_scale,
         bounds_px.height() / content_scale,
     ];
-    // The inputs can be finite while a result is not: a width that overflows, a tiny scale.
+    // Finite inputs can still overflow.
     if points.iter().all(|n| n.is_finite()) {
         points
     } else {

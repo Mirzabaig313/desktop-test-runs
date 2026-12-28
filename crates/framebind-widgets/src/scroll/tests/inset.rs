@@ -1,5 +1,3 @@
-//! The content inset: a page that scrolls under bars floating over its top and bottom.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -15,13 +13,11 @@ use crate::{
     ContentInset, ScrollBar, ScrollHandle, bars_inset, column, default_theme, virtual_list,
 };
 
-/// The test app's viewport height, in dp (1080 x 2400 px at 2.75).
+/// 2,400 px at 2.75 px per dp.
 const VIEWPORT_DP: f32 = 2400.0 / 2.75;
-/// The rows' height, in dp, and their count.
 const ROW_DP: f32 = 50.0;
 const ROWS: usize = 40;
 
-/// What a test drives: the app, the inset and a handle on the list.
 struct Under {
     app: TestApp,
     inset: Signal<ContentInset>,
@@ -30,8 +26,7 @@ struct Under {
 
 type Made = Rc<Cell<Option<(Signal<ContentInset>, ScrollHandle)>>>;
 
-/// A list of [`ROWS`] rows named "Row i", [`ROW_DP`] tall, filling the screen, with `inset` as
-/// its content inset, given through a `bars_inset` around it when `inherited`.
+/// Rows named "Row i". With `inherited` the inset comes from a `bars_inset` around the list.
 fn under(inset: ContentInset, inherited: bool) -> Under {
     let made: Made = Rc::default();
     let out = Rc::clone(&made);
@@ -51,7 +46,6 @@ fn under(inset: ContentInset, inherited: bool) -> Under {
     Under { app, inset, handle }
 }
 
-/// A row that fills its slot, named "Row i" for accessibility services.
 fn named_row(i: usize) -> impl View + 'static {
     move |cx: &mut BuildCx| -> ElementId {
         let e = cx.element();
@@ -69,7 +63,7 @@ fn named_row(i: usize) -> impl View + 'static {
 }
 
 impl Under {
-    /// The box of row `i` on screen, top and bottom in dp; `None` when it is not built.
+    /// The top and bottom of row `i` on the screen, in dp.
     fn row(&mut self, i: usize) -> Option<(f32, f32)> {
         let found = self.app.nodes(&Finder::label(&format!("Row {i}")));
         found
@@ -110,7 +104,7 @@ fn the_last_row_rests_above_the_bar() {
 fn rows_scroll_under_the_bars() {
     let mut u = under(ContentInset::new(300.0, 80.0), false);
     u.jump(600.0);
-    // The rows' top is at 300 - 600: row 5 ends at 0, row 6 shows under the top bar.
+    // Row 5 ends at 0, and row 6 shows under the top bar.
     let (top, _) = u.row(6).expect("a row under the top bar is built");
     assert!(close(top, 0.0), "row 6 at {top}");
     let last = ((600.0 - 300.0 + VIEWPORT_DP) / ROW_DP) as usize;
@@ -148,8 +142,6 @@ fn bad_insets_are_zero() {
     assert_eq!(ContentInset::new(f32::INFINITY, 3.0).start(), 0.0);
 }
 
-/// The scroll bar's track runs between the bars: the thumb starts under the top inset at the
-/// start and ends above the bottom inset at the end.
 #[test]
 fn the_scroll_bar_ends_at_the_bars() {
     let style = default_theme(false).controls.scroll_bar;
@@ -161,7 +153,7 @@ fn the_scroll_bar_ends_at_the_bars() {
         "starts at {}",
         first.start
     );
-    // The thumb is the share that shows clear of the bars, 620 of 4,000 dp, of the track.
+    // 620 of 4,000 dp show clear of the bars.
     let track = viewport - 180.0 - 2.0 * style.inset;
     let share = track * 620.0 / content;
     assert!(
@@ -185,7 +177,6 @@ fn insets_that_fill_the_viewport_are_ignored() {
     );
 }
 
-/// A focused field near the bottom comes to rest above the bar, not under it.
 #[test]
 fn a_reveal_rests_above_the_bar() {
     let mut s = Scroll::new(0.0);
@@ -219,16 +210,14 @@ fn a_page_is_the_box_between_the_bars() {
     s.set_sizes(800.0, 5_000.0);
     s.set_insets(100.0, 100.0);
     assert!(s.page(ScrollStep::Forward));
-    // 600 dp between the bars, less the 48 dp kept.
+    // 600 dp between the bars, less the 48 dp that a page keeps.
     assert!(close(s.offset, 552.0), "paged to {}", s.offset);
 }
 
-/// What a fling frame of a list of fixed rows costs, measured on 2026-12-23 with the inset and
-/// the scroll bar and without either: the same 2 operations each way, so neither adds any.
+/// The heap operations of a fling frame of a list of fixed rows.
 const LIST_FLING_FRAME_OPS: u64 = 2;
 
-/// The heap operations of one fling frame of a list of tall fixed rows, with a scroll bar that
-/// stays when `bar`, and with `inset` as its content inset when given.
+/// With a bar that stays when `bar`, on rows a viewport tall.
 fn fling_frame_ops(bar: bool, inset: Option<ContentInset>) -> u64 {
     let mut app = TestApp::new(move || {
         let inset = inset.map(signal);
@@ -252,10 +241,8 @@ fn fling_frame_ops(bar: bool, inset: Option<ContentInset>) -> u64 {
     ops
 }
 
-/// A fling under the bars costs a frame what a fling with no bars costs. Built on a list with a
-/// scroll bar that stays, the two readers of the inset each frame: the list's range of rows and
-/// the bar's thumb. The rows are a viewport tall, so no row comes into the range (and is built)
-/// in the frame measured.
+/// The list has a bar that stays, so both readers of the inset run in each frame. No row comes in
+/// during the frame that is measured.
 #[test]
 fn a_fling_under_the_bars_costs_no_more() {
     let plain = fling_frame_ops(false, None);

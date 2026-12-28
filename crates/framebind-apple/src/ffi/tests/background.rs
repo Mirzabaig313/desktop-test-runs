@@ -1,6 +1,4 @@
-//! The move to the background: the shell's call returns once the render thread has run the purge, since
-//! an iPhone refuses the app's GPU work after it. On an iPhone the call also lets go of the layer
-//! (`framebind_host_enter_background`); a Mac Catalyst window keeps it (`framebind_host_foreground`).
+//! The move to the background and the privacy cover, through the exports.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -17,7 +15,6 @@ use crate::codes::{
     COVER_EVENT_INACTIVE, COVER_UP,
 };
 
-/// A host that logs to `recorder`, drawing into `fake`.
 pub(super) fn host_into(fake: FakeBackend) -> i64 {
     let host = new_host();
     host_of(host)
@@ -65,8 +62,7 @@ fn a_late_background_purge_is_not_waited_out() {
     framebind_host_destroy(host);
 }
 
-/// An app's effect that panics as the app leaves the screen, its auto-lock for example, does not
-/// skip the purge or the wait for it: the system refuses the GPU work after the call.
+/// The app's own code panics as it leaves the screen, for example in an auto-lock.
 #[test]
 fn a_panic_on_leaving_still_waits_for_the_purge() {
     take_lines();
@@ -129,8 +125,6 @@ fn a_hidden_catalyst_window_keeps_its_layer() {
     framebind_host_destroy(host);
 }
 
-/// Every call the shell can make while the app is in the background: none draws, and none
-/// attaches a layer again.
 #[test]
 fn nothing_draws_before_the_return() {
     let (fake, probe) = FakeBackend::new();
@@ -139,7 +133,7 @@ fn nothing_draws_before_the_return() {
     assert!(framebind_host_enter_background(host));
     let (handed, drawn) = (framebind_host_submitted_frames(host), draws(&probe));
     let layer = layer();
-    // SAFETY: `layer` is a live `CAMetalLayer` in no window, kept past every call that uses it.
+    // SAFETY: a live `CAMetalLayer` in no window, kept past every call that uses it.
     let attached = unsafe { framebind_host_attach_layer(host, as_ptr(&layer), 400, 400) };
     assert!(!attached, "a layout in the background attaches nothing");
     assert!(!framebind_host_resize(host, 500, 400));
@@ -173,8 +167,7 @@ fn the_return_draws_into_a_new_renderer() {
     framebind_host_destroy(host);
 }
 
-/// The app is covered for a moment (a system dialog, the app switcher opened and closed): the
-/// shell cancels the touches and nothing else, and the frames go on.
+/// A system dialog covers the app for a moment.
 #[test]
 fn a_short_trip_keeps_the_layer() {
     let (fake, probe) = FakeBackend::new();
@@ -213,7 +206,7 @@ fn a_masked_frame_not_completed_is_answered() {
     framebind_host_destroy(host);
 }
 
-/// A second renderer for `host`, back on the screen, after one frame.
+/// Back on the screen with a second renderer, after one frame.
 pub(super) fn returned(host: i64, fake: FakeBackend) {
     framebind_host_foreground(host, true);
     host_of(host)
@@ -222,8 +215,6 @@ pub(super) fn returned(host: i64, fake: FakeBackend) {
     framebind_host_frame(host, 2 * FRAME_NS);
 }
 
-/// The whole trip through the exports: up at the first move, and off when the scene is active again, on
-/// a layer of its own that no frame has to reach first.
 #[test]
 fn the_cover_goes_when_active_again() {
     let (fake, _old) = FakeBackend::new();
@@ -244,8 +235,7 @@ fn the_cover_goes_when_active_again() {
     assert_eq!(ended, COVER_UP);
 }
 
-/// The first frame of the return was refused: the frames go on until the renderer finds out and stops,
-/// and the shell is asked once for a new one.
+/// The renderer finds out only later that its first frame was refused.
 #[test]
 fn a_refused_return_asks_for_a_renderer() {
     let (fake, _old) = FakeBackend::new();
@@ -281,8 +271,6 @@ fn a_refused_return_asks_for_a_renderer() {
     framebind_host_destroy(host);
 }
 
-/// Metal did not start: the shell is asked for one more attach in each activation, and not before the
-/// first attach was made.
 #[test]
 fn a_failed_attach_is_tried_once_more() {
     let host = new_host();
@@ -290,7 +278,7 @@ fn a_failed_attach_is_tried_once_more() {
     let answer = || framebind_host_cover(host, COVER_EVENT_FRAME, true);
     assert_eq!(active(), 0, "no layout came yet");
     let object = NSObject::new();
-    // SAFETY: `object` is a live Objective-C object; the backend checks its class first.
+    // SAFETY: a live Objective-C object. The backend checks its class first.
     let fails = || !unsafe { framebind_host_attach_layer(host, as_ptr(&object), 64, 64) };
     assert!(fails());
     assert_eq!(answer(), COVER_ATTACH);
@@ -303,7 +291,7 @@ fn a_failed_attach_is_tried_once_more() {
 /// Where the page of [`one_line`] leaves its signal.
 type Hand = std::rc::Rc<Cell<Option<Signal<bool>>>>;
 
-/// An app of one line of text, sensitive while its signal says so.
+/// One line of text, which is a secret while its signal says so.
 fn one_line() -> (AppConfig, Hand) {
     let hand = Hand::default();
     let kept = hand.clone();
@@ -323,8 +311,6 @@ fn one_line() -> (AppConfig, Hand) {
     (AppConfig::new(app), hand)
 }
 
-/// The opt-out, with a secret on the page when it leaves, with one shown in the turn it leaves in, and
-/// with none: the answer at the event, then the one of the move.
 #[test]
 fn an_opt_out_covers_a_secret() {
     for (drawn, late, at_event, moved) in [
@@ -359,7 +345,6 @@ fn an_opt_out_covers_a_secret() {
     }
 }
 
-/// A page of [`one_line`] with its secret on the screen, drawn into `fake`: the host and the signal.
 fn secret_on_screen(config: AppConfig, hand: &Hand, fake: FakeBackend) -> (i64, Signal<bool>) {
     let host = new_host_of(config, record);
     let secret = hand.get().expect("the page is built");
@@ -377,7 +362,7 @@ pub(super) fn app_update(host: i64, change: impl FnOnce()) {
     held.core_mut().app_mut().update(change);
 }
 
-/// The cover's clock reads `by` more from now on.
+/// Moves the cover's clock.
 pub(super) fn time_goes_by(host: i64, by: Duration) {
     let mut held = host_of(host).expect("a live host");
     held.started = held.started.checked_sub(by).expect("the Mac runs longer");
@@ -391,7 +376,6 @@ pub(super) fn wait_until_committed(host: i64) {
     }
 }
 
-/// The secret goes and the app leaves: at once, later, or later with the frame that hid it still held.
 #[test]
 fn a_secret_hidden_a_moment_ago_covers_despite_the_opt_out() {
     for (later, held, up) in [
@@ -402,7 +386,7 @@ fn a_secret_hidden_a_moment_ago_covers_despite_the_opt_out() {
         let (config, hand) = one_line();
         let (fake, probe) = FakeBackend::new();
         let (host, secret) = secret_on_screen(config, &hand, fake.gated());
-        // The fake holds its first draw alone: while it does, the frame without the secret waits behind it.
+        // The fake holds its first draw, and the frame without the secret waits behind it.
         if !held {
             probe.go.send(()).expect("the first draw goes on");
             wait_until_committed(host);
@@ -419,15 +403,14 @@ fn a_secret_hidden_a_moment_ago_covers_despite_the_opt_out() {
         }
         assert_eq!(tell(COVER_EVENT_INACTIVE), 0, "in sight");
         assert_eq!(tell(COVER_EVENT_BACKGROUND), up);
-        // The held draw goes on, so the masked frame gets its turn.
+        // Lets the masked frame have its turn.
         let _ = probe.go.send(());
         assert_eq!(framebind_host_enter_background(host), up == 0);
         framebind_host_destroy(host);
     }
 }
 
-/// A page with a line that is sensitive while its signal says so, over a box whose hover handler panics as
-/// the pointer leaves it: the box moves away when the secret goes.
+/// A secret above a box whose hover handler panics. The box moves away when the secret goes.
 fn failing_hover() -> (AppConfig, Hand) {
     let hand = Hand::default();
     let kept = Rc::clone(&hand);
@@ -462,8 +445,7 @@ fn failing_hover() -> (AppConfig, Hand) {
     (AppConfig::new(app), hand)
 }
 
-/// The frame without the secret is lost to a panic after its paint. The glass shows the secret, so the
-/// background is covered however late the app leaves; and the shell is told of a frame to draw.
+/// The page has no secret any more, but the frame that says so was lost to a panic.
 #[test]
 fn a_lost_frame_hides_no_secret_from_the_cover() {
     for drawn_again in [false, true] {
@@ -504,7 +486,6 @@ fn an_opt_out_still_covers_an_unmasked_frame() {
         assert_eq!(framebind_host_cover(host, event, false), 0);
         assert_eq!(framebind_host_enter_background(host), up == 0);
         assert_eq!(framebind_host_cover(host, event, false), up);
-        // The return is on a fresh layer, which holds no old frame.
         let (fake, _probe) = FakeBackend::new();
         returned(host, fake);
         assert_eq!(framebind_host_cover(host, COVER_EVENT_FRAME, false), 0);

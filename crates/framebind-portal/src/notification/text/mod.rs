@@ -1,5 +1,5 @@
-//! What one notification of the desktop portal holds, and the texts that a notification server
-//! could read as markup. It knows no bus.
+//! The content of a notification, and the guard against text that a notification server could read
+//! as markup.
 
 use std::fmt;
 
@@ -12,11 +12,11 @@ mod tests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Priority {
-    /// For which a desktop can leave the banner out.
+    /// The desktop may leave out the banner.
     Low,
     /// With a banner, where the desktop shows them.
     Normal,
-    /// More urgent than `Normal`. What that changes is the desktop's.
+    /// More urgent than `Normal`. The desktop decides what that means.
     High,
 }
 
@@ -31,13 +31,13 @@ impl Priority {
     }
 }
 
-/// What a notification asks of a locked screen, which the desktop may ignore.
+/// What a notification asks of a locked screen. The desktop may ignore it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DisplayHint {
-    /// Not to show it there.
+    /// Do not show it there.
     HideOnLockScreen,
-    /// To show there that it is, and not what it says.
+    /// Show that there is one, but not its content.
     HideContentOnLockScreen,
 }
 
@@ -51,10 +51,9 @@ impl DisplayHint {
     }
 }
 
-/// A text as it is posted. [`plain`] alone makes one, so none is posted that could start a tag.
+/// A text ready to post. Only [`plain`] makes one, so no posted text can start a tag.
 pub struct PostedText<'a>(Text<'a>);
 
-/// The app's own text, or a copy that wipes itself.
 enum Text<'a> {
     Same(&'a str),
     Changed(Zeroizing<String>),
@@ -70,16 +69,15 @@ impl PostedText<'_> {
     }
 }
 
-/// What a tap on a notification calls on the app itself: `ActivateAction` of
-/// `org.freedesktop.Application`, on the app's id as a bus name. The bus starts the app for it when
-/// it does not run and a service file names it.
+/// What a tap calls on the app: `ActivateAction` of `org.freedesktop.Application`, on the app's id
+/// as a bus name. If the app does not run and a service file names it, the bus starts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TapAction {
-    /// The action's name as it comes with the call. It is posted with `app.` in front, which has
-    /// the desktop call the app and not send a signal.
+    /// The action's name as it arrives with the call. It is posted with `app.` in front, which
+    /// makes the desktop call the app instead of sending a signal.
     pub name: &'static str,
-    /// The two numbers that come with it.
+    /// Two numbers that come with the call.
     pub target: (u32, u32),
 }
 
@@ -90,27 +88,26 @@ impl TapAction {
     }
 }
 
-/// One notification. `Debug` shows lengths, never a text.
+/// One notification. `Debug` shows the lengths of the texts, never the texts.
 #[non_exhaustive]
 pub struct Notice<'a> {
     /// The first line.
     pub title: PostedText<'a>,
     /// The text below it.
     pub body: Option<PostedText<'a>>,
-    /// How loud it is. On Plasma every notification is of low priority, since that desktop keeps
-    /// an expired one of another in its history.
+    /// How urgent it is. On Plasma it is always posted as low, since that desktop keeps other
+    /// expired notifications in its history.
     pub priority: Priority,
-    /// The portal's `display-hint`. A portal of the interface's version 1
-    /// is not given it.
+    /// The portal's `display-hint`. Left out on a portal of the interface's version 1.
     pub display_hint: Option<DisplayHint>,
-    /// What a tap calls on the app. A portal with no registry for app ids is not given it
-    /// ([`Notices::has_registry`](super::Notices::has_registry)). With `None` the desktop does what it does by itself: GNOME
-    /// opens the app, others do nothing.
+    /// What a tap calls on the app. Left out on a portal with no registry for app ids
+    /// ([`Notices::has_registry`](super::Notices::has_registry)). With `None` the desktop decides:
+    /// GNOME opens the app, others do nothing.
     pub tap_action: Option<TapAction>,
 }
 
 impl<'a> Notice<'a> {
-    /// A notification of the title alone, which asks nothing of a lock screen.
+    /// A notification with a title only and no display hint.
     pub const fn new(title: PostedText<'a>, priority: Priority) -> Notice<'a> {
         Notice {
             title,
@@ -139,17 +136,17 @@ impl fmt::Debug for Notice<'_> {
 
 /// `text` with `‹` for each `<`.
 ///
-/// The portal's `title` and `body` are plain text, and the GTK and the KDE portal pass them on to a
-/// notification server that can read XML markup in them: a name that somebody else chose for a file
-/// could make a link there. Readers differ in what may stand between a `<` and the tag's name, so
-/// none is left, not even that of `3 < 5`. An escape (`&lt;`) shows as it is on a server that reads
-/// none.
+/// The portal's `title` and `body` are plain text, but the GTK and the KDE portal pass them to a
+/// notification server that may read markup in them. A file name chosen by somebody else could then
+/// make a link. Servers differ in what they accept between `<` and a tag's name, so every `<` is
+/// replaced, even in `3 < 5`. An escape (`&lt;`) would show as it is on a server that reads no
+/// markup.
 pub fn plain(text: &str) -> PostedText<'_> {
     let count = text.matches('<').count();
     if count == 0 {
         return PostedText(Text::Same(text));
     }
-    // Made at its full length: a copy that grows leaves the shorter one unwiped.
+    // Allocated at full length: growing would leave an unwiped copy behind.
     let len = text.len() + count * ('‹'.len_utf8() - '<'.len_utf8());
     let mut changed = Zeroizing::new(String::with_capacity(len));
     changed.extend(text.chars().map(|c| if c == '<' { '‹' } else { c }));

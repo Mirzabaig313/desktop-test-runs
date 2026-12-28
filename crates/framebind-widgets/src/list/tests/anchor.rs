@@ -1,6 +1,4 @@
-//! A measured list keeps the rows on screen still when a row above them takes a new height,
-//! whatever moves the content then, and a jump to a row holds that row. Rows are told apart by
-//! their fill, one colour an item.
+//! Rows are told apart by their fill, one colour per item.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -23,18 +21,15 @@ use crate::{ScrollHandle, ScrollPhase, virtual_list};
 
 use ScrollPhase::{Animating, Bouncing, Dragging, Flinging, Idle};
 
-/// Both curves a host may set. Under `Host` the host runs a release's fling.
+/// With `Host` the host runs the fling after a release.
 pub(super) const CURVES: [FlingCurve; 2] = [FlingCurve::Spline, FlingCurve::Host];
-/// The frames a list may take to rest after one change: the change's own, and the 8 that core
-/// lets go on with a layout cut off at its round limit.
+/// The change's own frame, and the 8 that the core allows after a layout that hit its round limit.
 pub(super) const MAX_REST_FRAMES: usize = 1 + 8;
 
-/// The fill of item `id`'s row.
 pub(super) fn fill(id: usize) -> Rgba {
     Rgba((id >> 16) as u8, (id >> 8) as u8, id as u8, 255)
 }
 
-/// What the list's root hands out to the test.
 #[derive(Clone, Copy)]
 pub(super) struct Handles {
     pub(super) items: Signal<Vec<usize>>,
@@ -43,8 +38,7 @@ pub(super) struct Handles {
     pub(super) handle: ScrollHandle,
 }
 
-/// A 400 x 800 dp screen filled by a measured list of items keyed by id, each as tall as its
-/// height function says, with a handle, its offset and the phases it told.
+/// A 400 x 800 dp screen filled by a measured list, keyed by item id.
 pub(super) struct Rig {
     pub(super) app: App,
     pub(super) probe: Rc<Probe>,
@@ -52,12 +46,12 @@ pub(super) struct Rig {
     pub(super) heard: Rc<RefCell<Vec<ScrollPhase>>>,
     /// How many times the list called its key function.
     keys: Rc<Cell<usize>>,
-    /// The frames whose layout was cut off at its round limit.
+    /// The frames whose layout hit its round limit.
     pub(super) capped: usize,
     pub(super) now: i64,
 }
 
-/// A rig of items `0..len`, estimated `estimate` dp tall, its first frame drawn.
+/// Items `0..len` with the first frame drawn.
 pub(super) fn rig(len: usize, estimate: f32, height: impl Fn(usize) -> f32 + 'static) -> Rig {
     let mut r = undrawn(len, estimate, Rc::new(height));
     r.frame(0);
@@ -108,7 +102,7 @@ pub(super) fn undrawn(len: usize, estimate: f32, height: Heights) -> Rig {
 }
 
 impl Rig {
-    /// Draws the frame at `ms`; whether another is wanted.
+    /// Returns whether another frame is wanted.
     pub(super) fn frame(&mut self, ms: i64) -> bool {
         self.now = ms;
         let out = self.app.frame(ms * MS);
@@ -116,12 +110,11 @@ impl Rig {
         out.is_some_and(|f| f.wants_next)
     }
 
-    /// The next frame, 16 ms on.
     pub(super) fn next(&mut self) -> bool {
         self.frame(self.now + 16)
     }
 
-    /// Frames until none is wanted; how many were drawn.
+    /// Draws frames until none is wanted, and returns how many.
     pub(super) fn rest(&mut self) -> usize {
         for drawn in 1..1_000 {
             if !self.next() {
@@ -131,7 +124,7 @@ impl Rig {
         panic!("the list never rested");
     }
 
-    /// Runs `f` in the app's runtime and draws the next frame.
+    /// Runs `f` and draws the next frame.
     pub(super) fn change(&mut self, f: impl FnOnce(Handles)) -> bool {
         let h = self.h;
         self.app.update(|| f(h));
@@ -148,7 +141,7 @@ impl Rig {
         self.app.update(|| offset.get_untracked())
     }
 
-    /// Scrolls down to `to` in jumps of at most 100 dp, a frame each, so every row is measured.
+    /// Scrolls down to `to` in small jumps, so every row is measured.
     pub(super) fn step_to(&mut self, to: f32) {
         while self.offset() < to {
             let next = (self.offset() + 100.0).min(to);
@@ -156,7 +149,7 @@ impl Rig {
         }
     }
 
-    /// Each row that shows: its item, screen top and height in dp, from the top down.
+    /// Each visible row as item, screen top and height in dp.
     pub(super) fn shown(&mut self) -> Vec<(usize, f32, f32)> {
         let ids: HashMap<[u32; 4], usize> = self
             .probe
@@ -173,7 +166,7 @@ impl Rig {
         rows
     }
 
-    /// Item `id`'s screen top in dp. Panics when it does not show.
+    /// In dp. Panics when the item does not show.
     pub(super) fn top(&mut self, id: usize) -> f32 {
         let shown = self.shown();
         let row = shown.iter().find(|r| r.0 == id);
@@ -181,7 +174,7 @@ impl Rig {
             .1
     }
 
-    /// The last row that shows and its bottom on screen, in dp.
+    /// The last visible row and its bottom on the screen, in dp.
     pub(super) fn bottom(&mut self) -> (usize, f32) {
         let &(id, top, h) = self.shown().last().expect("rows show");
         (id, top + h)
@@ -193,8 +186,8 @@ impl Rig {
             .pointer(PointerEvent::touch(phase, 0, 200.0, y, at));
     }
 
-    /// Down at `from`, then five moves of `step` dp up the screen, a frame after each, and the
-    /// lift: a fling. Under `Host`, the id of the fling the host runs.
+    /// A flick of five upward moves of `step` dp. With `Host`, returns the id of the fling that the
+    /// host runs.
     pub(super) fn flick(&mut self, curve: FlingCurve, from: f32, step: f32) -> Option<FlingId> {
         self.app
             .set_fling_config(FlingConfig::new(curve, 20.0, 8_000.0));
@@ -207,13 +200,12 @@ impl Rig {
         (curve == FlingCurve::Host).then(|| the_host_fling(&mut self.app))
     }
 
-    /// Frame `n` after a release, with the host's report of a fling at 1,200 dp/s before it when
-    /// the host runs one.
+    /// Frame `n` after a release, after the host's report of a fling at 1,200 dp/s when it runs
+    /// one.
     pub(super) fn fling_frame(&mut self, host: Option<FlingId>, n: i64) -> bool {
         self.fling_frame_at(1_200.0, host, n)
     }
 
-    /// [`Rig::fling_frame`] for a host's fling at `speed` dp/s.
     pub(super) fn fling_frame_at(&mut self, speed: f32, host: Option<FlingId>, n: i64) -> bool {
         if let Some(id) = host {
             let (travelled, speed, state) = fake_report(speed, n * 16);
@@ -223,7 +215,7 @@ impl Rig {
         self.next()
     }
 
-    /// An accessibility service pages the list back. The next frame shows it.
+    /// The next frame shows it.
     pub(super) fn page_back(&mut self) {
         assert!(page_back(&mut self.app), "it pages");
     }
@@ -237,13 +229,13 @@ impl Rig {
     }
 }
 
-/// An accessibility service pages the app's one list back; whether it moved.
+/// Returns whether the list moved.
 pub(super) fn page_back(app: &mut App) -> bool {
     let (list, _) = only(&tree(app), Role::List);
     act(app, list, Action::ScrollUp)
 }
 
-/// `rows` moved by `by` dp on screen.
+/// `rows` moved by `by` dp on the screen.
 fn moved(rows: &[(usize, f32, f32)], by: f32) -> Vec<(usize, f32, f32)> {
     rows.iter().map(|r| (r.0, r.1 + by, r.2)).collect()
 }
@@ -254,8 +246,6 @@ fn correction_above_keeps_anchor_row_still() {
     r.step_to(3_030.0);
     let before = r.shown();
     assert_eq!(before[0], (17, -180.0, mixed(17)), "row 17 is the anchor");
-    // Built above the viewport, taller and then shorter: the frame that shows the new height
-    // shows every row where it was.
     for (height, offset) in [(320.0, 3_150.0), (60.0, 2_890.0)] {
         let more = r.grow(&[(15, height)]);
         assert_eq!(r.shown(), before, "row 15 at {height} dp");
@@ -266,8 +256,6 @@ fn correction_above_keeps_anchor_row_still() {
     assert_eq!(r.capped, 0, "every layout settles");
 }
 
-/// Several rows above change in one go: the shift is their sum (made once:
-/// `correction_frame_costs_its_pinned_count`).
 #[test]
 fn changes_in_one_flush_add_up() {
     let mut r = rig(100, ROW, mixed);
@@ -280,7 +268,6 @@ fn changes_in_one_flush_add_up() {
     assert_eq!(r.capped, 0, "every layout settles");
 }
 
-/// A scroll that brings no row in or out changes the anchor too.
 #[test]
 fn anchor_follows_a_scroll_that_builds_nothing() {
     let mut r = rig(50, ROW, |i| if i == 4 { 2_000.0 } else { 50.0 });
@@ -300,7 +287,7 @@ fn correction_below_moves_only_the_end() {
     let mut r = rig(100, ROW, mixed);
     r.step_to(3_030.0);
     let before = r.shown();
-    // The anchor row itself, then the row under it: what is below the change moves by it.
+    // The anchor row, then the row below it. What is below the change moves.
     for (k, id) in [(0, 17), (1, 18)] {
         let grow = 30.0;
         r.grow(&[(id, mixed(id) + grow)]);
@@ -316,8 +303,6 @@ fn correction_below_moves_only_the_end() {
     assert_eq!(r.capped, 0, "every layout settles");
 }
 
-/// The anchor row becomes shorter than how far the viewport's top was into it: it is above the
-/// viewport from then on, and the row under it is the anchor.
 #[test]
 fn shrunk_anchor_hands_over_to_the_next() {
     let mut r = rig(100, ROW, mixed);
@@ -337,16 +322,13 @@ fn corrections_at_top_shift_nothing() {
     r.grow(&[(0, 180.0)]);
     assert_eq!(r.offset(), 0.0);
     assert_eq!(r.shown()[..2], [(0, 0.0, 180.0), (1, 180.0, mixed(1))]);
-    // An item put in at the top shows there.
     r.change(|h| h.items.update(|v| v.insert(0, 999)));
     assert_eq!(r.offset(), 0.0);
     assert_eq!(r.shown()[0].0, 999);
     assert_eq!(r.capped, 0, "every layout settles");
 }
 
-/// Two lists flung the same way, one with rows above the viewport changing height on the way:
-/// frame by frame the one's rows are where the other's are, both move on the same frames, and
-/// no `FlingStop` is queued.
+/// Two lists are flung the same way, and only in one do rows above the viewport change.
 #[test]
 fn correction_mid_fling_keeps_the_fling() {
     for curve in CURVES {
@@ -359,7 +341,6 @@ fn correction_mid_fling_keeps_the_fling() {
         let mut grown = Vec::new();
         for n in 1..400 {
             if n % 4 == 0 && n < 24 {
-                // A row built above the viewport: two above the first that shows.
                 let above = r.shown()[0].0 - 2;
                 if grown.iter().all(|&(row, _)| row != above) {
                     grown.push((above, mixed(above) + 70.0));
@@ -412,8 +393,6 @@ fn correction_mid_drag_keeps_finger_content() {
     assert_eq!(r.capped, 0, "every layout settles");
 }
 
-/// Held past the end, the content shows as far out as before whichever way a row above the
-/// viewport changes, also by more than the overscroll.
 #[test]
 fn correction_past_the_end_keeps_the_overscroll() {
     for height in [260.0, 100.0, 1_000.0] {
@@ -437,7 +416,6 @@ fn correction_past_the_end_keeps_the_overscroll() {
                 "{height}: {a:?} {b:?}"
             );
         }
-        // Let go, it springs back to the end.
         r.next();
         r.touch(PointerPhase::Up, 580.0);
         r.rest();
@@ -447,8 +425,6 @@ fn correction_past_the_end_keeps_the_overscroll() {
     }
 }
 
-/// A bounce at the end goes on over a correction above, and lands with the last row at the
-/// viewport's bottom.
 #[test]
 fn correction_mid_bounce_moves_the_edge() {
     let mut lists = [rig(100, ROW, mixed), rig(100, ROW, mixed)];
@@ -479,8 +455,6 @@ fn correction_mid_bounce_moves_the_edge() {
     assert_eq!(r.capped, 0, "every layout settles");
 }
 
-/// Rows never measured come in above the viewport during a drag back up: every row that shows
-/// moves by the finger's move and nothing else.
 #[test]
 fn rows_coming_in_above_move_nothing() {
     let mut r = rig(10_000, ROW, mixed);
@@ -505,8 +479,6 @@ fn rows_coming_in_above_move_nothing() {
     assert_eq!(r.capped, 0, "every layout settles");
 }
 
-/// A fling back up through rows never measured goes frame by frame where it goes through rows
-/// that all were.
 #[test]
 fn fling_up_through_unmeasured_rows_runs_on() {
     for curve in CURVES {
@@ -553,15 +525,15 @@ fn jump_to_row_survives_later_measuring() {
     r.grow(&[(4_998, 777.0), (4_999, 1.0)]);
     assert_eq!(r.top(5_000), 0.0, "and measured again");
     assert_ne!(r.offset(), offset);
-    // Again, to where it is.
+    // To where it is already.
     r.change(|h| h.handle.jump_to_row(5_000));
     r.grow(&[]);
     assert_eq!(r.top(5_000), 0.0);
     assert_eq!(r.capped, 0, "every layout settles");
 }
 
-/// Far down, an `f32` offset moves in steps of 0.25 dp and more, so the row jumped to has its
-/// top at no offset: worked out again from the offset, the anchor is the row above.
+/// Far down an `f32` offset moves in steps of 0.25 dp and more, so no offset is exactly at the
+/// row's top.
 #[test]
 fn far_row_stays_still_at_a_fractional_top() {
     let estimate = 7.3_f32;
@@ -578,7 +550,7 @@ fn far_row_stays_still_at_a_fractional_top() {
         r.grow(&[(row - 1, height)]);
         assert_eq!(r.top(row), 0.0, "the row above at {height} dp");
     }
-    // Drags away and back keep the anchor: the offset is the same again.
+    // Drags away and back to the same offset.
     for (k, away) in [560.0, 571.25, 543.5, 420.0].into_iter().enumerate() {
         r.touch(PointerPhase::Down, 600.0);
         for y in [580.0, away, 580.0] {
@@ -592,7 +564,7 @@ fn far_row_stays_still_at_a_fractional_top() {
         r.touch(PointerPhase::Up, 580.0);
         r.rest();
     }
-    // Back near the start, what rounding left of the position there is gone.
+    // Rounding left over from far down must be gone here.
     r.grow(&[]);
     let left = top(row) - f64::from(r.offset());
     assert!(left > 0.05, "the row's top is {left} dp from the offset");
@@ -609,20 +581,17 @@ fn far_row_stays_still_at_a_fractional_top() {
 
 #[test]
 fn jump_near_the_end_shows_the_end() {
-    // The last row's top is past the range: the jump ends at the end of the list, also once
-    // the rows there are measured and take more room than the estimate.
+    // The last row's top lies past the scroll range.
     let mut r = rig(10_000, ROW, |i| 2.0 * mixed(i));
     r.change(|h| h.handle.jump_to_row(9_999));
     r.rest();
     assert_eq!(r.bottom(), (9_999, 800.0));
-    // At rest there, a row in view that grows moves what is below it, as anywhere else.
     let before = r.shown();
     let (id, _, height) = before[1];
     r.grow(&[(id, height + 40.0)]);
     let after = r.shown();
     assert_eq!(after[..1], before[..1]);
     assert_eq!(after[1], (id, before[1].1, height + 40.0));
-    // Before the first frame too.
     let mut r = undrawn(10_000, ROW, Rc::new(|i| 2.0 * mixed(i)));
     let handle = r.h.handle;
     r.app.update(|| handle.jump_to_row(9_999));
@@ -641,19 +610,18 @@ fn jump_to_an_item_just_added_shows_it() {
     });
     r.rest();
     assert_eq!(r.bottom(), (2_000, 800.0));
-    // One that comes with no call moves nothing: the list does not stick to its end.
+    // Without a call the list does not stick to its end.
     let before = r.shown();
     r.change(|h| h.items.update(|v| v.push(2_001)));
     r.rest();
     assert_eq!(r.shown(), before);
-    // A screen of them, and a call to one in the middle.
     r.change(|h| {
         h.items.update(|v| v.extend(2_002..2_052));
         h.handle.jump_to_row(1_010);
     });
     r.rest();
     assert_eq!(r.top(2_010), 0.0);
-    // The row a call names is in the new items: the row built there before shows another.
+    // The row of a call is meant in the new items.
     r.change(|h| h.offset.set(150.0));
     r.change(|h| {
         h.items.update(|v| v.insert(0, 3_001));
@@ -661,7 +629,6 @@ fn jump_to_an_item_just_added_shows_it() {
     });
     r.rest();
     assert_eq!(r.top(3), 0.0);
-    // And at the top.
     r.change(|h| {
         h.items.update(|v| v.insert(0, 3_000));
         h.handle.jump_to_row(0);
@@ -673,8 +640,7 @@ fn jump_to_an_item_just_added_shows_it() {
 
 #[test]
 fn animate_to_row_lands_on_measured_top() {
-    // Down through rows not measured, in the three viewports and from further away, then back
-    // up through rows a jump passed over.
+    // Down through unmeasured rows, then up through rows a jump passed over.
     let height = |i: usize| 1.5 * mixed(i);
     for to in [10, 20, 400] {
         let mut r = rig(1_000, ROW, height);
@@ -699,8 +665,6 @@ fn animate_to_row_lands_on_measured_top() {
     assert_eq!(r.top(405), 0.0, "and it is the anchor");
 }
 
-/// An animated scroll up to a place in the list, not a row, ends there: the rows measured on the
-/// way lie below it.
 #[test]
 fn animate_to_start_reaches_the_start() {
     for to in [0.0, 1_000.0] {
@@ -719,7 +683,6 @@ fn animate_to_start_reaches_the_start() {
     assert_eq!(r.top(0), 0.0);
 }
 
-/// Items go above while the list animates to a row: it lands on the item it was sent to.
 #[test]
 fn animated_row_moves_with_its_item() {
     let mut r = rig(1_000, ROW, |i| 1.5 * mixed(i));
@@ -741,8 +704,6 @@ fn animate_to_last_row_shows_the_end() {
     assert_eq!(*r.heard.borrow(), [Animating, Idle]);
 }
 
-/// A scroll that takes over from a row call drops its row: later measuring moves nothing
-/// towards it.
 #[test]
 fn a_new_scroll_drops_the_row() {
     let mut r = rig(1_000, ROW, mixed);
@@ -752,7 +713,7 @@ fn a_new_scroll_drops_the_row() {
     r.change(|h| h.handle.animate_to(3_400.0));
     r.rest();
     assert_eq!(r.offset(), 3_400.0);
-    // A touch takes over, drags rows in from below, and lets go at rest.
+    // A touch takes over, drags rows in from below and lets go at rest.
     r.change(|h| h.handle.animate_to_row(60));
     r.next();
     r.touch(PointerPhase::Down, 700.0);
@@ -770,7 +731,7 @@ fn a_new_scroll_drops_the_row() {
 
 #[test]
 fn deleting_above_keeps_the_viewport_still() {
-    // Mixed heights, and rows all of one height, where only the indices move.
+    // Mixed heights, and one height for all, where only the indices change.
     for height in [mixed as fn(usize) -> f32, |_| ROW] {
         let mut r = rig(200, ROW, height);
         r.change(|h| h.handle.jump_to_row(100));
@@ -779,8 +740,8 @@ fn deleting_above_keeps_the_viewport_still() {
         let before = r.shown();
         let built = r.probe.builds.borrow().clone();
         assert_eq!(before[0].1, -30.0);
-        // One above, out of range; one built above the viewport; twenty of them; then fifty put
-        // in above.
+        // One item out of range goes, then one above the viewport, then twenty. Then fifty are
+        // inserted above.
         r.change(|h| h.items.update(|v| v.retain(|&id| id != 3)));
         assert_eq!(r.shown(), before, "item 3 goes");
         r.change(|h| h.items.update(|v| v.retain(|&id| id != 98)));
@@ -800,11 +761,9 @@ fn deleting_above_keeps_the_viewport_still() {
     }
 }
 
-/// An item is looked for on both sides of where it was, the nearest first, and no further than
-/// the limit. Without it, the nearest of the items built below it takes its place.
 #[test]
 fn item_search_stops_at_its_limit() {
-    // `now` holds (the row an item is in, the row it was in).
+    // `now` holds pairs of the row an item is in and the row it was in.
     let find = |from, len, now: &[(usize, usize)]| {
         find_item(from, len, |row| {
             now.iter().find(|at| at.0 == row).map(|at| at.1)
@@ -815,7 +774,7 @@ fn item_search_stops_at_its_limit() {
     assert_eq!(find(50, 100, &[(60, 50), (59, 49)]), Some(60));
     assert_eq!(find(50, 60, &[(60, 50)]), None, "past the rows");
     assert_eq!(find(50, 20, &[(19, 50)]), Some(19), "the rows end above it");
-    // Gone: rows 51 and 49 stayed, and 53.
+    // The items of rows 51, 49 and 53 are still there.
     assert_eq!(find(50, 100, &[(48, 53), (47, 51), (46, 49)]), Some(47));
     assert_eq!(find(50, 100, &[(46, 49)]), None, "only rows above stayed");
     let (from, most) = (5_000, MAX_ITEM_SEARCH_ROWS);
@@ -828,7 +787,6 @@ fn item_search_stops_at_its_limit() {
     assert_eq!(find(0, 0, &[(0, 0)]), None);
 }
 
-/// Through a list: an item that moved by the limit is followed, one that moved further is not.
 #[test]
 fn moved_item_is_followed_to_the_limit() {
     for (by, followed) in [
@@ -846,13 +804,11 @@ fn moved_item_is_followed_to_the_limit() {
         });
         r.rest();
         assert_eq!(r.shown()[0].0 == 2_000, followed, "moved by {by} rows");
-        // Not followed, it is taken as gone: the item that was below it is at the top.
+        // An item that is not followed counts as gone, and the one below it is at the top.
         assert!(followed || r.top(2_001) == 0.0);
     }
 }
 
-/// The item at the viewport's top goes with items above and below it: the rows in view close up
-/// over the ones that went, and none of those that stayed leaves the view.
 #[test]
 fn deleting_the_anchor_with_rows_above_closes_up() {
     for height in [mixed as fn(usize) -> f32, |_| ROW] {
@@ -872,8 +828,6 @@ fn deleting_the_anchor_with_rows_above_closes_up() {
     }
 }
 
-/// A tall item goes with rows above it while the view is deep in it: the short one that takes its
-/// place ends above the viewport, so it is above from then on, and what it does moves nothing.
 #[test]
 fn short_item_in_a_tall_ones_place_is_above() {
     let mut r = rig(200, ROW, |i| if i == 50 { 300.0 } else { 60.0 });
@@ -893,7 +847,6 @@ fn short_item_in_a_tall_ones_place_is_above() {
     assert_eq!(r.shown(), before);
 }
 
-/// The rows looked at for an item are not followed: a change of one far from the view runs no key.
 #[test]
 fn item_search_follows_no_row() {
     type Kept = (Signal<Vec<Signal<usize>>>, ScrollHandle);
@@ -933,9 +886,6 @@ fn item_search_follows_no_row() {
     assert_eq!(calls.get(), before);
 }
 
-/// The key function runs once more than for the rows built in each run of the keys, and not at
-/// all in a frame that builds no row; only the run after the anchor's item went looks further, at
-/// most 2,001 rows.
 #[test]
 fn item_search_calls_the_key_once_a_run() {
     let mut r = rig(5_000, ROW, |_| ROW);
@@ -980,8 +930,6 @@ fn item_search_calls_the_key_once_a_run() {
     }
 }
 
-/// The item at the viewport's top goes: the rows below it move up and the rest stays, as in a
-/// list of fixed rows.
 #[test]
 fn deleting_the_anchor_item_keeps_the_index() {
     let mut r = rig(200, ROW, |_| ROW);
@@ -995,8 +943,6 @@ fn deleting_the_anchor_item_keeps_the_index() {
     assert_eq!(r.offset(), 5_030.0);
 }
 
-/// An app that changes its items and writes the offset in one go gets its offset, not the kept
-/// row.
 #[test]
 fn an_offset_write_wins_over_the_kept_row() {
     let mut r = rig(200, ROW, mixed);
@@ -1011,8 +957,6 @@ fn an_offset_write_wins_over_the_kept_row() {
     assert_eq!(r.shown()[0], (60, 0.0, mixed(60)));
 }
 
-/// The list shrinks under the position: it clamps to the new end, as a fixed list does, and
-/// from there the rows that come in above move nothing.
 #[test]
 fn shrinking_under_the_position_clamps() {
     let mut r = rig(200, ROW, mixed);
@@ -1032,8 +976,8 @@ fn shrinking_under_the_position_clamps() {
     assert_eq!((r.offset(), r.shown().len()), (0.0, 0));
 }
 
-/// A list of 1,000 rows of one to four lines of text (more on a narrower screen), with a handle,
-/// whose rows hear the pointer. Returns the app, the handle and the count of hover changes told.
+/// 1,000 rows of one to four lines of text. Returns the app, the handle and the number of hover
+/// changes.
 pub(super) fn text_rows() -> (App, ScrollHandle, Rc<Cell<u32>>) {
     let (slot, hovers): (Rc<Cell<Option<ScrollHandle>>>, Rc<Cell<u32>>) = Default::default();
     let (s, heard) = (slot.clone(), hovers.clone());
@@ -1049,7 +993,6 @@ pub(super) fn text_rows() -> (App, ScrollHandle, Rc<Cell<u32>>) {
     (app, slot.get().expect("built"), hovers)
 }
 
-/// Row `i` of [`text_rows`].
 fn text_row(i: usize, hovers: Rc<Cell<u32>>) -> impl View {
     move |cx: &mut BuildCx| {
         let row = cx.element();
@@ -1068,7 +1011,7 @@ fn text_row(i: usize, hovers: Rc<Cell<u32>>) -> impl View {
     }
 }
 
-/// Each text row that shows: its index and screen top.
+/// The index and the screen top of each visible text row.
 pub(super) fn text_tops(app: &mut App, ms: i64) -> HashMap<usize, f32> {
     let fills: HashMap<[u32; 4], usize> = (0..1_000)
         .map(|i| (to_linear_premul(fill(i)).map(f32::to_bits), i))
@@ -1079,7 +1022,7 @@ pub(super) fn text_tops(app: &mut App, ms: i64) -> HashMap<usize, f32> {
         .collect()
 }
 
-/// Draws frames from `ms` until none is wanted, at most [`MAX_REST_FRAMES`]; the last one's time.
+/// Draws frames until none is wanted. Returns the time of the last.
 pub(super) fn rest_within_limit(app: &mut App, mut ms: i64, what: &str) -> i64 {
     for _ in 0..MAX_REST_FRAMES {
         ms += 16;
@@ -1090,8 +1033,6 @@ pub(super) fn rest_within_limit(app: &mut App, mut ms: i64, what: &str) -> i64 {
     panic!("{what}: not at rest after {MAX_REST_FRAMES} frames");
 }
 
-/// After the font scale changes, the rows out of range keep their old heights until they are
-/// built: each is corrected above the viewport on the way back up, and nothing else moves.
 #[test]
 fn rows_of_the_old_scale_move_nothing() {
     let (mut app, handle, _) = text_rows();
@@ -1130,8 +1071,7 @@ fn rows_of_the_old_scale_move_nothing() {
     assert!(last.keys().min() < Some(&188), "rows came in above");
 }
 
-/// The end was measured before the font scale grew: a jump to the last row still ends with the
-/// last row at the viewport's bottom, since the rows there are measured again as they are built.
+/// The end was measured at the old font scale.
 #[test]
 fn jump_to_last_row_after_font_change_shows_it() {
     let (mut app, handle, _) = text_rows();
@@ -1150,8 +1090,6 @@ fn jump_to_last_row_after_font_change_shows_it() {
     assert_eq!(shown, Some(800.0), "the last row ends at the bottom");
 }
 
-/// Far down the list the width changes, which wraps every row anew, and then the height: the row
-/// at the top stays there.
 #[test]
 fn resize_keeps_the_top_row() {
     let (mut app, handle, _) = text_rows();
@@ -1170,8 +1108,6 @@ fn resize_keeps_the_top_row() {
     }
 }
 
-/// Pulled past the start while the first rows change height: the overscroll stays, and let go
-/// the list springs back to 0.
 #[test]
 fn correction_past_the_start_keeps_the_overscroll() {
     for curve in CURVES {
@@ -1196,8 +1132,6 @@ fn correction_past_the_start_keeps_the_overscroll() {
     }
 }
 
-/// With time moving and a pointer resting on a row, the list rests within the limit after a
-/// jump into rows not measured and after a change of the font scale.
 #[test]
 fn list_rests_under_a_resting_pointer() {
     let (mut app, handle, hovers) = text_rows();
@@ -1224,8 +1158,6 @@ fn list_rests_under_a_resting_pointer() {
     assert!(hovers.get() > 5, "the pointer was on rows");
 }
 
-/// Jumps into rows of half to three times the estimate, never measured: each settles in its own
-/// frame, with its row at the top and the viewport filled.
 #[test]
 fn jumps_into_unmeasured_rows_settle_at_once() {
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
@@ -1248,22 +1180,14 @@ fn jumps_into_unmeasured_rows_settle_at_once() {
 }
 
 /// The heap operations of a frame in which a row above the viewport takes a new height, with 17
-/// rows built and 14 of them below it, from the write that grows the row on. All but
-/// [`SHIFT_OPS`] of them are the new height's own, as for a row in view: the row's layout, the
-/// slots that read the index again, [`MOVED_SLOT_OPS`] for each slot that moves, and the second
-/// layout. 576 before effect reruns kept their lists' room (2026-12-17).
+/// rows built and 14 of them below it.
 const CORRECTION_FRAME_OPS: u64 = 240;
-/// What each slot below the row adds: its layout and its frame signal (the effect that reads it
-/// reruns off the heap since the runtime keeps its lists' room; 20 before, 2026-12-17).
+/// What each moved slot adds: its layout and its frame signal.
 const MOVED_SLOT_OPS: u64 = 12;
-/// What keeping the rows still adds to that frame, once however many rows changed: the two
-/// offsets the effect that moves the view writes. The effect and what reads the offsets (the
-/// range, the rows' keys, the content's translation, the scroll position) rerun off the heap
-/// (30 before, 2026-12-17).
+/// What moving the view adds.
 const SHIFT_OPS: u64 = 0;
 
-/// The heap operations of the frame in which `rows` take new heights, in a list of 90 dp rows
-/// that shows row 11 at its top.
+/// Row 11 is at the top of the viewport.
 fn correction_ops(rows: &[usize]) -> u64 {
     let mut r = rig(100, ROW, |_| 90.0);
     r.step_to(1_000.0);
@@ -1284,25 +1208,21 @@ fn correction_frame_costs_its_pinned_count() {
     assert!(heap::is_installed(), "the counting allocator counts");
     let above = correction_ops(&[9]);
     assert_eq!(above, CORRECTION_FRAME_OPS);
-    // Rows 12 and 13 show: a change there moves no view.
+    // Rows 12 and 13 show, so a change there moves no view.
     let (at_12, at_13) = (correction_ops(&[12]), correction_ops(&[13]));
     assert_eq!(at_12 - at_13, MOVED_SLOT_OPS);
     assert_eq!(above - at_12, 3 * MOVED_SLOT_OPS + SHIFT_OPS);
-    // A second changed row adds its own moved slot. A shift costs no heap operation, so one
-    // shift and two read the same here: `changes_in_one_flush_add_up` checks where the view is.
+    // A second changed row adds only its own moved slot.
     let second_row = correction_ops(&[8, 9]) - correction_ops(&[8]);
     assert_eq!(second_row, MOVED_SLOT_OPS, "one shift for both");
 }
 
-/// What a row call's animated scroll adds to a frame that brings one row in, to the same frame of
-/// an animated scroll to a place: the correction that moves its target on, which reruns off the
-/// heap (6 before, 2026-12-17).
+/// What a row call adds to a frame of an animated scroll that brings one row in.
 const GOAL_OPS: u64 = 0;
-/// The heap operations of that frame of the row call, with 14 rows built (268 before,
-/// 2026-12-17).
+/// With 14 rows built.
 const ROW_CALL_ENTRY_OPS: u64 = 124;
 
-/// The heap operations of the first frame of an animated scroll down in which one row comes in.
+/// The first frame of the scroll in which one row comes in.
 fn animated_entry_ops(scroll: impl FnOnce(Handles)) -> u64 {
     let mut r = rig(100, ROW, |_| 90.0);
     let h = r.h;

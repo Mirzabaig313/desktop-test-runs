@@ -1,5 +1,5 @@
-//! `Debug` of the widget builders: the type's name and nothing else. A builder holds the app's
-//! closures and texts, and a text may be one that must not reach a log.
+//! `Debug` for the builders prints the type's name only. A builder holds the app's texts, which may
+//! be secret and must not reach a log.
 
 use std::fmt;
 
@@ -13,7 +13,7 @@ macro_rules! name_only {
     };
 }
 
-// `missing_debug_implementations` (the crate root) names a builder that is missing here.
+// The `missing_debug_implementations` lint names a builder that is missing here.
 name_only!(
     Avatar,
     Button,

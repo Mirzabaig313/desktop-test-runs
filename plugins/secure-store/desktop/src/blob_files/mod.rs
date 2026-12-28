@@ -15,7 +15,7 @@
 //! **The first call of a run** removes temporary files that no process holds open: those of a put
 //! that did not end. It opens each one shared with nobody and deletes it through that handle, so a
 //! file that another process is about to rename is not touched. A file with this process's own id
-//! is left alone.
+//! is left alone. A delete does the same for the temporary files of its secret.
 //!
 //! **A file that another program holds,** as a virus scanner or an indexer does for a moment, is
 //! tried again. One call waits [`MAX_HELD_WAITS`] times in all, whatever it waits for. Then it is
@@ -107,7 +107,7 @@ pub(crate) enum Step {
     Renamed,
     /// The file of a secret is about to be removed; again for each try.
     Remove,
-    /// The same for a temporary file, in a clear.
+    /// The same for a temporary file, in a clear or a delete.
     RemoveLeft,
 }
 
@@ -228,16 +228,43 @@ impl BlobFiles {
             .map_err(ErrorCode::from)
     }
 
-    /// Removes the file of `name`; whether it was there.
+    /// Removes the file of `name`, and what a put of it left whose process is gone; whether the
+    /// file was there.
     pub(crate) fn delete(&self, name: &str) -> Result<bool, ErrorCode> {
         let folder = self.folder()?;
-        match self.remove(&folder, &folder.path.join(names::secret_file(name))) {
+        let removed = match self.remove(&folder, &folder.path.join(names::secret_file(name))) {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 folder.check_nothing_there().map(|()| false)
             }
             Err(_) => Err(ErrorCode::Io),
+        };
+        // Also when the file itself stays: each of these holds a secret too.
+        let left = self.delete_left(&folder, name);
+        let was_there = removed?;
+        left.map(|()| was_there)
+    }
+
+    /// Removes the temporary files for the secret `name` by the rule of the [`sweep`]: none of this
+    /// process, and none that is held, which is one that another process is writing.
+    fn delete_left(&self, folder: &Folder, name: &str) -> Result<(), ErrorCode> {
+        for entry in self.entries(folder)?.into_iter().flatten() {
+            let entry = entry.map_err(|_| ErrorCode::Io)?;
+            let writer = names::temporary_for(&entry.file_name(), name);
+            if writer.is_none_or(|id| id == process::id()) {
+                continue;
+            }
+            let removed = self
+                .reach(Step::RemoveLeft)
+                .and_then(|()| own_file::remove_left(&entry.path()));
+            match removed {
+                Err(error) if error.kind() != ErrorKind::NotFound && !is_held(&error) => {
+                    return Err(ErrorCode::Io);
+                }
+                _ => {}
+            }
         }
+        Ok(())
     }
 
     /// Removes the file of every secret, and what puts left. It goes on past a file that cannot be

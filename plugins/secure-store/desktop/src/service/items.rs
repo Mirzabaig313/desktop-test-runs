@@ -382,6 +382,7 @@ impl Keyring {
             Standing::MaybeLocked | Standing::Locked => return Err(Failure::Locked),
             Standing::Open => {}
         }
+        let may_hide_one = found.may_hide_one();
         let mut items = self.dated_if_several(found.open).await?;
         if items.is_empty() {
             // All of them went since the search: the next call says "none", if that is so.
@@ -404,7 +405,14 @@ impl Keyring {
                 None => newest = Some((item.modified, secret)),
             }
         }
-        Ok(newest.map(|(_, secret)| secret))
+        if let Some((_, secret)) = newest {
+            return Ok(Some(secret));
+        }
+        // Items without a secret are as good as none, and "none" has to be certain here too.
+        if may_hide_one || self.default_collection().await?.is_none() {
+            return Err(Failure::Locked);
+        }
+        Ok(None)
     }
 
     /// The items at `paths`, the newest last. One alone is not asked for its time.

@@ -50,8 +50,7 @@ fn color_glyph(scene: &mut Scene, x: f32, y: f32) {
     });
 }
 
-/// Two opaque cards, a glyph over the first, and a card over the glyph (a second layer): the
-/// batches are quads 0..2, the glyph, quads 2..3.
+/// The glyph lies over the first card and the third card over the glyph, so there are two layers.
 fn cards_over_text() -> Scene {
     let mut scene = Scene::default();
     opaque(&mut scene, 0.0, 0.0, 120.0);
@@ -61,7 +60,7 @@ fn cards_over_text() -> Scene {
     scene
 }
 
-/// A scene packed into a 1 MiB ring, split in the given ordering.
+/// A packed scene.
 struct Frame {
     scene: Scene,
     packed: Packed,
@@ -112,7 +111,6 @@ impl Frame {
         FrameLayout::of(&self.packed)
     }
 
-    /// The steps of the frame under the clamped set, with the given atlases.
     fn steps(&self, atlases: AtlasUse) -> Vec<Step> {
         self.steps_in(CLAMPED, atlases)
     }
@@ -136,8 +134,7 @@ impl Frame {
         steps
     }
 
-    /// The steps of the frame under the clamped set with both atlases, the slots of `held`
-    /// holding a texture, and what the plan found besides.
+    /// With textures in the slots of `held` only.
     fn steps_holding(&self, held: &[u32]) -> (Vec<Step>, PlannedFrame) {
         let mut slots = SlotSet::new();
         for &slot in held {
@@ -183,7 +180,7 @@ fn bases(steps: &[Step]) -> Vec<u32> {
         .collect()
 }
 
-/// The ring slots the steps draw from `array`, in order.
+/// The slots of `array` that the steps draw, in order.
 fn drawn_slots(steps: &[Step], array: usize) -> Vec<u32> {
     let mut slots = Vec::new();
     let mut bound = None;
@@ -208,10 +205,8 @@ fn depth_mode_records_pass_a_then_b() {
     let steps = frame.steps(BOTH);
     let interiors = frame.packed.arrays[OPAQUE_ARRAY].1;
     assert_eq!(interiors, 3, "every card has an interior");
-    // Pass A: every interior in one instanced draw, with the depth-writing flat pipeline.
     let pass_a = PipelineRef::Opaque(RenderPassUse::ColourDepth);
     assert_eq!(steps[..2], [bind(pass_a, OPAQUE_ARRAY), draw(0..interiors)]);
-    // Pass B: every other bind is a depth-testing pipeline, and the pieces are drawn once.
     for step in &steps[2..] {
         let Step::Bind { pipeline, .. } = step else {
             continue;
@@ -252,7 +247,7 @@ fn runs_mode_records_each_run_in_order() {
 
 #[test]
 fn the_overflow_frame_uses_the_colour_pass() {
-    // The split frame needs more than the slice holds; the frame as it was before fits.
+    // The split frame does not fit, but the plain one does.
     let ring = Ring::new(2048, 2);
     let frame = Frame::split_in(cards_over_text(), FrameOrdering::Depth, &ring);
     assert!(frame.packed.split_skipped, "the full-ring rule fired");
@@ -270,7 +265,6 @@ fn the_overflow_frame_uses_the_colour_pass() {
     });
     assert!(!uses_opaque_or_pass_b, "{steps:?}");
     assert!(bases(&steps).is_empty(), "no number is pushed");
-    // Each quad batch draws its own range of the quad array, as an unsplit frame does.
     assert_eq!(drawn_slots(&steps, QUADS), [0, 1, 2]);
 }
 
@@ -285,13 +279,12 @@ fn a_frame_not_split_is_plain() {
     }
 }
 
-/// A grey glyph batch, a colour glyph batch that no atlas can draw, then a grey glyph batch.
 fn glyphs_around_a_colour_glyph() -> Scene {
     let mut scene = Scene::default();
     glyph(&mut scene, 0.0, 0.0);
     glyph(&mut scene, 50.0, 0.0);
     color_glyph(&mut scene, 100.0, 0.0);
-    // Over the colour glyph: a new layer.
+    // Over the colour glyph, so it starts a new layer.
     glyph(&mut scene, 100.0, 0.0);
     scene
 }
@@ -304,7 +297,6 @@ fn a_skipped_colour_glyph_advances_the_glyph_base() {
         batches.iter().map(|b| b.kind).collect::<Vec<_>>(),
         [Kind::Glyph, Kind::ColorGlyph, Kind::Glyph]
     );
-    // Numbers: the first glyph batch 1, the colour glyph 2, the last glyph batch 3.
     let atlases = AtlasUse {
         grey: true,
         color: false,
@@ -320,8 +312,7 @@ fn each_glyph_batch_pushes_its_base() {
         grey: true,
         color: false,
     };
-    // The colour glyph batch binds nothing, so the grey glyph pipeline stays bound: the second
-    // batch's number is pushed with no bind in front of it.
+    // The pipeline stays bound, but the number still has to be pushed.
     let glyphs = PipelineRef::PassB(Kind::Glyph);
     let g = kind_index(Kind::Glyph);
     let steps = frame.steps(atlases);
@@ -356,7 +347,6 @@ fn a_glass_batch_draws_its_fallback_quads() {
     let frame = Frame::plain(scene());
     let kinds: Vec<Kind> = frame.scene.batches().iter().map(|b| b.kind).collect();
     assert_eq!(kinds, [Kind::Quad, Kind::Glass, Kind::Quad]);
-    // The quad pipeline over the glass array, between the quad batches.
     let quads = PipelineRef::Kind(CLAMPED, Kind::Quad);
     assert_eq!(
         frame.steps(BOTH),
@@ -369,7 +359,6 @@ fn a_glass_batch_draws_its_fallback_quads() {
             draw(1..2),
         ]
     );
-    // The split layouts draw it whole, between the runs, with the quad pipeline of their pass.
     for (ordering, quads) in [
         (FrameOrdering::Runs, quads),
         (FrameOrdering::Depth, PipelineRef::PassB(Kind::Quad)),
@@ -386,9 +375,7 @@ fn a_glass_batch_draws_its_fallback_quads() {
 
 #[test]
 fn cost_draws_equal_the_plan_around_glass() {
-    // A glass surface ends the open run in the packer and in the cost, so the quads on either
-    // side of it are two runs: pass A's draw and one draw for each run's strips with depth, two
-    // draws for each run without, and the glass's own.
+    // The glass ends the run, so the two quads are not drawn together.
     let scene = || {
         let mut scene = Scene::default();
         opaque(&mut scene, 0.0, 0.0, 120.0);
@@ -414,7 +401,6 @@ fn cost_draws_equal_the_plan_around_glass() {
 fn a_picture_batch_takes_its_own_number() {
     let mut scene = Scene::default();
     glyph(&mut scene, 0.0, 0.0);
-    // Over the glyph: a new layer, with the next glyph in it.
     scene.push_picture(crate::scene::Picture {
         bounds: rect(0.0, 0.0, 8.0, 12.0),
         uv: rect(0.0, 0.0, 8.0, 12.0),
@@ -435,7 +421,6 @@ fn a_picture_batch_takes_its_own_number() {
         [0],
         "{steps:?}"
     );
-    // The picture takes number 2, so the glyph batch after it takes 3.
     assert_eq!(bases(&steps), [1, 3]);
 }
 
@@ -464,7 +449,6 @@ fn a_split_quad_batch_maps_through_its_runs() {
 
 #[test]
 fn a_run_into_the_next_batch_draws_once() {
-    // Two quad batches with nothing between them are one run.
     let mut scene = Scene::default();
     opaque(&mut scene, 0.0, 0.0, 100.0);
     scene.new_layer();
@@ -478,7 +462,6 @@ fn a_run_into_the_next_batch_draws_once() {
 
 #[test]
 fn a_quad_with_no_piece_draws_nothing() {
-    // A quad drawn whole by the unsplit path is one piece; a run with no piece binds nothing.
     let mut scene = Scene::default();
     quad(&mut scene, rect(0.0, 0.0, 100.0, 100.0), 255);
     let mut frame = Frame::split(scene, FrameOrdering::Runs);
@@ -487,7 +470,7 @@ fn a_quad_with_no_piece_draws_nothing() {
     assert!(drawn_slots(&steps, QUADS).is_empty(), "{steps:?}");
 }
 
-/// Pushes two lines under one clip: one inside it, one crossing it.
+/// The first line lies inside the clip, the second crosses it.
 fn push_lines_in_and_across_a_clip(scene: &mut Scene) {
     scene.push_clip(rect(0.0, 0.0, 50.0, 50.0));
     let line = |from, to| Line {
@@ -501,15 +484,13 @@ fn push_lines_in_and_across_a_clip(scene: &mut Scene) {
     scene.pop_clip();
 }
 
-/// Two lines in one batch under one clip: one inside it, one crossing it.
 fn lines_in_and_across_a_clip() -> Scene {
     let mut scene = Scene::default();
     push_lines_in_and_across_a_clip(&mut scene);
     scene
 }
 
-/// A glyph batch, then (in a second layer) a batch of two lines and a glyph batch. The numbers:
-/// the first glyph batch 1, the lines 2 and 3, the second glyph batch 4.
+/// Numbers: the first glyph batch 1, the lines 2 and 3, the second glyph batch 4.
 fn glyph_lines_glyph() -> Scene {
     let mut scene = Scene::default();
     glyph(&mut scene, 0.0, 100.0);
@@ -529,8 +510,7 @@ fn a_line_batch_advances_the_glyph_base() {
 
 #[test]
 fn a_batch_cut_to_nothing_advances_the_base() {
-    // Two lines, then a glyph in one layer. The ring kept no line, so the line batch draws
-    // nothing; it still used the numbers 1 and 2.
+    // The ring kept no line, but the lines still use numbers 1 and 2.
     let mut scene = lines_in_and_across_a_clip();
     glyph(&mut scene, 300.0, 300.0);
     let mut frame = Frame::split(scene, FrameOrdering::Depth);
@@ -543,8 +523,7 @@ fn a_batch_cut_to_nothing_advances_the_base() {
 
 #[test]
 fn a_run_spanning_two_batches_keeps_numbers() {
-    // The second quad batch draws nothing (its run began in the first), and the glyph after it
-    // still counts from the numbers of both.
+    // The second batch draws nothing, because its run began in the first, but it uses its numbers.
     let mut scene = Scene::default();
     opaque(&mut scene, 0.0, 0.0, 100.0);
     scene.new_layer();
@@ -585,7 +564,6 @@ fn lines_draw_by_route_in_every_pass() {
 
 #[test]
 fn a_plain_frame_draws_what_the_ring_kept() {
-    // The batches cover 3 quads; the ring kept 2.
     let mut frame = Frame::plain(cards_over_text());
     frame.packed.arrays[QUADS].1 = 2;
     let steps = frame.steps(BOTH);
@@ -619,7 +597,7 @@ fn a_depth_frame_takes_full_damage() {
 
 #[test]
 fn the_sequence_base_sits_at_byte_16() {
-    // Two `vec2<f32>` (8 bytes each) come before it in the push constant block.
+    // Two `vec2<f32>` come before it.
     let block = "viewport: vec2<f32>,\n    atlas_size: vec2<f32>,\n    sequence_base: u32,";
     assert!(crate::test_support::COMMON_WGSL.contains(block));
     assert_eq!(SEQUENCE_BASE_OFFSET, 16);
@@ -629,7 +607,6 @@ const USERS: [LabUser; 3] = [LabUser::Replay, LabUser::Readback, LabUser::Partia
 
 #[test]
 fn replay_draws_depth_frames() {
-    // With a lab depth pass, replay draws a depth frame.
     assert!(lab_passes_run(
         LabUser::Replay,
         true,
@@ -640,8 +617,6 @@ fn replay_draws_depth_frames() {
 
 #[test]
 fn the_partial_check_never_draws_depth_frames() {
-    // A depth frame takes the whole surface, so comparing it with a full redraw would compare two
-    // full redraws and always pass: the check refuses it, with or without a lab depth pass.
     for lab_depth in [true, false] {
         assert!(!lab_passes_run(
             LabUser::Partial,
@@ -650,7 +625,6 @@ fn the_partial_check_never_draws_depth_frames() {
             lab_depth
         ));
     }
-    // A runs frame keeps its region, so the check draws it.
     assert!(lab_passes_run(
         LabUser::Partial,
         true,
@@ -661,7 +635,6 @@ fn the_partial_check_never_draws_depth_frames() {
 
 #[test]
 fn the_readback_checks_never_draw_depth_frames() {
-    // They compare two colour-only pipeline sets, which have no depth variants.
     for lab_depth in [true, false] {
         assert!(!lab_passes_run(
             LabUser::Readback,
@@ -688,7 +661,6 @@ fn colour_frames_run_the_lab_in_both_modes() {
         for lab_depth in [true, false] {
             for layout in [FrameLayout::Plain, FrameLayout::Runs] {
                 assert!(lab_passes_run(user, true, layout, lab_depth), "{user:?}");
-                // Not the app's own frame: never.
                 assert!(!lab_passes_run(user, false, layout, lab_depth), "{user:?}");
             }
         }
@@ -710,16 +682,12 @@ fn each_lab_user_runs_by_its_own_gate() {
         partial: false,
         opaque: false,
     };
-    // A colour frame of the app runs every user, with or without a lab depth pass.
     for layout in [FrameLayout::Plain, FrameLayout::Runs] {
         for lab_depth in [true, false] {
             assert_eq!(users(true, layout, lab_depth), all, "{layout:?}");
             assert_eq!(users(false, layout, lab_depth), none, "{layout:?}");
         }
     }
-    // A depth frame: replay with a lab depth pass, never the readback checks or the partial check
-    // (a depth frame has no region to compare); the opaque check packs its own frames, so it
-    // runs with or without a lab depth pass.
     let drawn = LabUsers {
         readback: false,
         partial: false,
@@ -740,7 +708,6 @@ fn the_opaque_check_runs_on_every_app_frame() {
         for lab_depth in [true, false] {
             let run = |app_frame| lab_passes_run(LabUser::Opaque, app_frame, layout, lab_depth);
             assert!(run(true), "{layout:?} lab_depth={lab_depth}");
-            // The retention check's marker, held and copy frames are not the app's.
             assert!(!run(false), "{layout:?} lab_depth={lab_depth}");
         }
     }
@@ -758,7 +725,6 @@ fn the_opaque_path_needs_numbers_flat_and_clamped() {
 
 #[test]
 fn the_opaque_check_never_counts_a_skipped_frame() {
-    // It is never skipped for a layout, so a live opaque check has no skip warning to count.
     for layout in [FrameLayout::Plain, FrameLayout::Runs, FrameLayout::Depth] {
         assert!(!skipped_for_layout(
             skipped(true, layout, LabFeatures::default()),
@@ -788,15 +754,12 @@ fn a_skipped_frame_counts_one_check_warning() {
         partial: true,
         ..LabFeatures::default()
     };
-    // A readback check refuses a depth frame whatever the lab has.
     assert!(skip_counts_warning(skipped(true, depth, readback)));
     let with_depth = LabFeatures {
         depth: true,
         ..readback
     };
     assert!(skip_counts_warning(skipped(true, depth, with_depth)));
-    // The partial check refuses it too, with or without a lab depth pass: a depth frame is a full
-    // redraw, so the check would compare it with itself.
     assert!(skip_counts_warning(skipped(true, depth, partial)));
     let partial_with_depth = LabFeatures {
         depth: true,
@@ -807,17 +770,14 @@ fn a_skipped_frame_counts_one_check_warning() {
         depth,
         partial_with_depth
     )));
-    // Once.
     let mut frame = skipped(true, depth, readback);
     frame.noted = true;
     assert!(!skip_counts_warning(frame));
-    // A lab that only replays has no check to refuse.
     let replay = LabFeatures {
         replay: true,
         ..LabFeatures::default()
     };
     assert!(!skip_counts_warning(skipped(true, depth, replay)));
-    // A frame the lab draws, or one that is not the app's, is not skipped for its layout.
     for layout in [FrameLayout::Runs, FrameLayout::Plain] {
         assert!(!skip_counts_warning(skipped(true, layout, readback)));
     }
@@ -831,21 +791,17 @@ fn a_skipped_frame_counts_one_warning_for_replay() {
         replay: true,
         ..LabFeatures::default()
     };
-    // A lab that replays and has no depth pass counts the depth frame it cannot time, once.
     assert!(replay_skip_counts_warning(skipped(true, depth, replay)));
     let mut frame = skipped(true, depth, replay);
     frame.replay_noted = true;
     assert!(!replay_skip_counts_warning(frame));
-    // With a depth pass replay draws the frame.
     let drawn = LabFeatures {
         depth: true,
         ..replay
     };
     assert!(!replay_skip_counts_warning(skipped(true, depth, drawn)));
-    // A lab with no replay has nothing to refuse.
     let none = LabFeatures::default();
     assert!(!replay_skip_counts_warning(skipped(true, depth, none)));
-    // A frame replay draws, or one that is not the app's, is not skipped for its layout.
     assert!(!replay_skip_counts_warning(skipped(true, runs, replay)));
     assert!(!replay_skip_counts_warning(skipped(true, plain, replay)));
     assert!(!replay_skip_counts_warning(skipped(false, depth, replay)));
@@ -857,7 +813,7 @@ fn a_run_past_the_kept_count_is_held() {
         let mut frame = Frame::split(cards_over_text(), ordering);
         let kept = frame.packed.arrays[QUADS].1;
         assert!(kept > 2);
-        // The ring kept 2 pieces and 1 interior; the runs name more.
+        // The runs name more than the ring kept.
         frame.packed.arrays[QUADS].1 = 2;
         frame.packed.arrays[OPAQUE_ARRAY].1 = 1;
         let steps = frame.steps(BOTH);
@@ -865,7 +821,6 @@ fn a_run_past_the_kept_count_is_held() {
         let interiors = drawn_slots(&steps, OPAQUE_ARRAY);
         assert!(pieces.iter().all(|slot| *slot < 2), "{ordering:?}");
         assert!(interiors.iter().all(|slot| *slot < 1), "{ordering:?}");
-        // Nothing is drawn from an array the ring kept none of.
         frame.packed.arrays[QUADS].1 = 0;
         frame.packed.arrays[OPAQUE_ARRAY].1 = 0;
         let steps = frame.steps(BOTH);
@@ -909,7 +864,7 @@ fn each_packing_gives_its_layout() {
     }
 }
 
-/// One of each kind, apart from one another: one layer, five batches.
+/// They do not overlap, so they share one layer.
 fn one_of_each_kind() -> Scene {
     let mut scene = Scene::default();
     scene.push_shadow(Shadow {
@@ -951,7 +906,6 @@ fn a_plain_frame_binds_each_sets_pipeline() {
         .collect();
         assert_eq!(frame.steps_in(set, BOTH), expected, "{set:?}");
     }
-    // The clamped set routes the line by its clip, in the colour-only pass.
     let steps = frame.steps_in(PipelineSet::Clamped, BOTH);
     let line = steps.iter().find_map(|step| match step {
         Step::Bind {
@@ -980,12 +934,10 @@ fn packing_follows_the_device_and_the_numbers() {
         choose_packing(ask(true, true, true), fits),
         Packing::Split(FrameOrdering::Depth)
     );
-    // A frame past the limit is split in runs.
     assert_eq!(
         choose_packing(ask(true, true, true), past),
         Packing::Split(FrameOrdering::Runs)
     );
-    // A device without depth splits in runs and asks no number.
     assert_eq!(
         choose_packing(ask(true, true, false), fits),
         Packing::Split(FrameOrdering::Runs)
@@ -994,7 +946,6 @@ fn packing_follows_the_device_and_the_numbers() {
         choose_packing(ask(false, true, true), fits),
         Packing::Split(FrameOrdering::Runs)
     );
-    // Not split: plain, whatever the config asked.
     assert_eq!(
         choose_packing(ask(true, false, false), fits),
         Packing::Plain
@@ -1007,9 +958,6 @@ fn packing_follows_the_device_and_the_numbers() {
 
 #[test]
 fn an_unsplit_frame_takes_no_numbers() {
-    // The frames that are not the app's own (the retention check's marker, held and copy frames)
-    // are not split and draw plain: nothing reads their numbers, so none are packed and the
-    // limit is not counted against them, in runs and with depth alike.
     for depth in [false, true] {
         let asked = Cell::new(0);
         let packing = choose_packing(ask(true, false, depth), || {
@@ -1039,7 +987,7 @@ fn numbers_are_checked_once_or_not_at_all() {
     }
 }
 
-/// Two quad layers with nothing between them: one run over two batches.
+/// One run over two batches.
 fn adjacent_quad_layers() -> Scene {
     let mut scene = Scene::default();
     opaque(&mut scene, 0.0, 0.0, 100.0);
@@ -1048,7 +996,7 @@ fn adjacent_quad_layers() -> Scene {
     scene
 }
 
-/// A quad whose interior covers the strips of the quad before it: an overlap ends the run.
+/// The second card's interior covers strips of the first, which ends the run.
 fn overlapping_cards() -> Scene {
     let mut scene = Scene::default();
     opaque(&mut scene, 0.0, 0.0, 100.0);
@@ -1081,7 +1029,6 @@ fn the_cost_model_draws_what_the_plan_draws() {
             let modelled = frame.scene.cost_for(SURFACE, config).draws;
             assert_eq!(modelled, drawn, "{name} in {ordering:?}");
             if ordering == FrameOrdering::Runs {
-                // The scene is what its name says: the runs the packer closed.
                 assert_eq!(frame.runs.len(), runs_in_runs, "{name}");
             }
         }
@@ -1093,8 +1040,7 @@ fn a_glass_batch_splits_by_layer_and_form() {
     use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
     use crate::scene::Glass;
     use crate::test_support::glass_at;
-    // Five surfaces of one batch: two apart, one that only falls back, one apart from all, and one
-    // that reads the first, so that it has a layer of its own.
+    // The third only draws its fallback, and the last overlaps the first.
     let mut scene = Scene::default();
     for (bounds, fallback_only) in [
         (rect(0.0, 0.0, 60.0, 30.0), false),
@@ -1158,15 +1104,13 @@ fn a_glass_batch_splits_by_layer_and_form() {
             draw(3..4),
         ]
     );
-    // A surface whose slot the ring dropped is drawn as its fallback.
     let mut cut = counts;
     cut[PLACED_GLASS_ARRAY] = 2;
     assert_eq!(
         steps(cut, FrameLayout::Runs),
         [placed(0), draw(0..2), fallback, draw(2..5)]
     );
-    // The depth pass has a glass pipeline of its own. The batch's five surfaces are numbered 1 to 5, and
-    // each run pushes what its slots add to for their numbers.
+    // The surfaces have the numbers 1 to 5.
     let placed = |layer| bind(PipelineRef::GlassPassB { layer }, PLACED_GLASS_ARRAY);
     let fallback = bind(PipelineRef::PassB(Kind::Quad), kind_index(Kind::Glass));
     assert_eq!(
@@ -1201,7 +1145,6 @@ fn a_glass_batch_splits_by_layer_and_form() {
 fn a_depth_frame_pushes_the_stamped_numbers() {
     use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
     use crate::instances::{GlassInstance, PLACED_GLASS_SEQUENCE};
-    // Surfaces over one another between other primitives, one a fallback.
     let scene = crate::test_support::glass_page(true);
     let surface = Size { w: 96, h: 96 };
     let facts = FrameFacts {
@@ -1268,7 +1211,7 @@ fn a_depth_frame_pushes_the_stamped_numbers() {
     }
 }
 
-/// A picture of slot `slot`, an 8 px square at (`x`, `y`).
+/// An 8 px square.
 fn picture(scene: &mut Scene, x: f32, y: f32, slot: u32) {
     scene.push_picture(crate::scene::Picture {
         bounds: rect(x, y, 8.0, 8.0),
@@ -1282,7 +1225,7 @@ fn picture(scene: &mut Scene, x: f32, y: f32, slot: u32) {
     });
 }
 
-/// A quad, then pictures of `slots` side by side over it: one picture batch.
+/// One batch of pictures side by side over a quad.
 fn pictures_over_a_card(slots: &[u32]) -> Scene {
     let mut scene = Scene::default();
     quad(&mut scene, rect(0.0, 0.0, 200.0, 20.0), 255);
@@ -1298,7 +1241,7 @@ fn picture_bind() -> Step {
     bind(PipelineRef::Kind(CLAMPED, Kind::Picture), PICTURES)
 }
 
-/// The steps from the picture batch's bind on.
+/// The steps from the binding of the picture pipeline on.
 fn from_picture_bind(steps: &[Step]) -> &[Step] {
     let at = steps.iter().position(|step| *step == picture_bind());
     at.map_or(&[], |at| &steps[at..])
@@ -1343,7 +1286,6 @@ fn one_slot_draws_in_one_run() {
 #[test]
 fn a_missing_slot_draws_nothing_and_warns_once() {
     let mut scene = pictures_over_a_card(&[3, 1, 3]);
-    // Over the pictures: a glyph, then a second picture batch with slot 3 again.
     glyph(&mut scene, 0.0, 0.0);
     picture(&mut scene, 0.0, 0.0, 3);
     let frame = Frame::plain(scene);
@@ -1428,8 +1370,7 @@ fn planning_pictures_allocates_nothing() {
 #[test]
 fn a_slot_past_the_bound_still_warns() {
     use crate::backend::MAX_PICTURE_TEXTURES;
-    // The scene drops a picture of such a slot, so the plan is given one directly: the set has no
-    // place for the slot, and the frame warns all the same.
+    // Given to the plan directly, since the scene drops a picture with such a slot.
     let frame = Frame::plain(pictures_over_a_card(&[1, 1]));
     let pictures: Vec<Clipped<Picture>> = frame
         .scene

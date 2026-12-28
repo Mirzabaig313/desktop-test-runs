@@ -1,5 +1,4 @@
-//! The controls inside a leaf where the platform lists them beside it (AppKit): where they are
-//! listed, what holds them, what a hit and the focus find, and which custom actions are left.
+//! Controls inside a leaf, where the platform lists them beside it.
 
 use accesskit::{Action, Node, NodeId, Point, Rect, Role};
 use accesskit_consumer::Tree;
@@ -18,8 +17,6 @@ const STAR: NodeId = NodeId(5);
 const DELETE: NodeId = NodeId(6);
 const WORDS: NodeId = NodeId(7);
 
-/// A named group that holds a field with an eye button inside it, and a row with a text, a star
-/// button and an extra action inside it.
 fn nodes() -> Vec<(NodeId, Node)> {
     let mut group = Node::new(Role::Group);
     group.set_label("Account");
@@ -153,8 +150,7 @@ fn a_text_is_read_as_its_row() {
     assert_eq!(reader, Some(ROW));
 }
 
-/// A swipe row's owner: a list item with no name around the row a person reads. UIKit has no
-/// element for a container, and AppKit's would be a group with nothing to say.
+/// The owner of a swipe row is a list item with no name around the row.
 #[test]
 fn a_nameless_row_is_seen_through() {
     let list = |name: Option<&str>, focusable: bool| {
@@ -199,8 +195,7 @@ fn a_nameless_row_is_seen_through() {
     }
 }
 
-/// A nameless group that is modal keeps its element: seen through, its controls would lose the
-/// mark that the rest of the window is behind them.
+/// Without its element, nothing would mark the rest of the window as behind it.
 #[test]
 fn a_nameless_modal_group_is_never_seen_through() {
     let tree = |modal: bool| {

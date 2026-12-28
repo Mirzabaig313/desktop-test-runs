@@ -1,9 +1,7 @@
-//! The ImageIO decoder on the Mac host: real decodes of small pictures made here or kept in
-//! `fixtures/` (`opaque.jpg`, an 8 by 8 grey JPEG; `rotated.jpg`, a 16 by 8 JPEG whose left half
-//! is red and right half blue, with the EXIF orientation 6, a quarter turn clockwise;
-//! `opaque.gif`, `.bmp`, `.heic`, `.avif` and `.webp`, the same grey picture in each offered format,
-//! the first four written by `sips`, the WebP by `cwebp -lossless`; `sequence.heics`, an image
-//! sequence `sips` wrote from it), and the constants and layouts against the SDK's headers.
+//! The ImageIO decoder on small pictures, made here or kept in `fixtures/`. `rotated.jpg` is 16 by
+//! 8, red on the left and blue on the right, with a quarter turn clockwise as its EXIF orientation.
+//! The other fixtures are one grey picture of 8 by 8, and `sequence.heics` is an image sequence of
+//! it.
 
 use std::mem::{offset_of, size_of};
 
@@ -20,7 +18,6 @@ use crate::test_support::in_own_process;
 
 const OPAQUE_JPEG: &[u8] = include_bytes!("fixtures/opaque.jpg");
 const ROTATED_JPEG: &[u8] = include_bytes!("fixtures/rotated.jpg");
-/// The grey 8 by 8 picture in each offered format but PNG and JPEG.
 const OFFERED: [(&str, &[u8]); 5] = [
     ("gif", include_bytes!("fixtures/opaque.gif")),
     ("bmp", include_bytes!("fixtures/opaque.bmp")),
@@ -30,8 +27,7 @@ const OFFERED: [(&str, &[u8]); 5] = [
 ];
 const SEQUENCE_HEICS: &[u8] = include_bytes!("fixtures/sequence.heics");
 
-/// A PNG of `width` by `height` RGBA pixels (8 bits a channel, rows top first), marked sRGB,
-/// its image data in stored (uncompressed) deflate blocks.
+/// An sRGB PNG with 8 bits a channel, top row first, in stored deflate blocks.
 pub(crate) fn png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     let row = width as usize * 4;
     let mut raw = Vec::with_capacity((row + 1) * height as usize);
@@ -94,8 +90,7 @@ fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-/// The 2 by 2 picture of `a_png_decodes_premultiplied_srgb`: opaque red, half-transparent
-/// green, clear blue, opaque white.
+/// 2 by 2: opaque red, half-transparent green, clear blue, opaque white.
 fn four_pixels() -> Vec<u8> {
     png(
         2,
@@ -179,8 +174,7 @@ fn sides_past_the_cap_are_refused_before_decoding() {
 
 #[test]
 fn a_truncated_file_is_refused() {
-    // ImageIO answers a truncated file's status as complete and decodes what it has, so every
-    // cut is refused before ImageIO reads it.
+    // ImageIO would take a cut file for a complete one.
     let whole = png(64, 64, &[90; 64 * 64 * 4]);
     probe::reset();
     for cut in [
@@ -223,7 +217,7 @@ fn a_truncated_jpeg_is_refused_before_decoding() {
 
 #[test]
 fn an_unchecked_format_is_unsupported() {
-    // TIFF, PDF and the other formats ImageIO reads are not offered to it.
+    // ImageIO could read a PDF.
     assert_eq!(
         decode(b"%PDF-1.7 rest of a file", big_ask()).err(),
         Some(ImageError::Unsupported)
@@ -254,8 +248,7 @@ fn every_offered_format_decodes_opaque() {
 
 #[test]
 fn an_image_sequence_is_unsupported() {
-    // `public.heics` passes the box walk but is not an offered type: ImageIO's sequence reader
-    // is kept away from outside bytes.
+    // The walk passes an image sequence. Its type is refused.
     assert_eq!(check_whole(SEQUENCE_HEICS).map(|_| ()), Ok(()));
     assert_eq!(
         decode(SEQUENCE_HEICS, big_ask()).err(),
@@ -275,7 +268,7 @@ fn a_rotated_jpeg_decodes_upright() {
         let i = (y * 8 + x) * 4;
         (image.pixels()[i], image.pixels()[i + 2])
     };
-    // A quarter turn clockwise puts the stored left column on top.
+    // The stored left column is on top.
     let (red, blue) = at(4, 3);
     assert!(red > 200 && blue < 60, "the top half is red: {red}, {blue}");
     let (red, blue) = at(4, 12);
@@ -299,7 +292,7 @@ fn every_cf_object_is_released() {
     decode(&four_pixels(), big_ask()).expect("decodes");
     decode(OPAQUE_JPEG, big_ask()).expect("decodes");
     let _ = decode(&OPAQUE_JPEG[..100], big_ask());
-    // A GIF whose blocks reach the trailer, so it passes the walk, with no image in it.
+    // Passes the walk, but has no image in it.
     let _ = decode(b"GIF89a\x01\x00\x01\x00\x00\x00\x00;", big_ask());
     let _ = AppleDecoder.header(OPAQUE_JPEG, &CancelToken::new());
     assert!(probe::made() > 10, "objects were made: {}", probe::made());
@@ -312,7 +305,7 @@ fn the_cf_data_retain_count_returns_to_one() {
     decode(&four_pixels(), big_ask()).expect("decodes");
     assert_eq!(probe::data_retains(), vec![1]);
     probe::reset();
-    // A GIF whose blocks reach the trailer, so it passes the walk, with no image in it.
+    // Passes the walk, but has no image in it.
     let _ = decode(b"GIF89a\x01\x00\x01\x00\x00\x00\x00;", big_ask());
     let _ = AppleDecoder.header(ROTATED_JPEG, &CancelToken::new());
     assert_eq!(probe::data_retains(), vec![1, 1]);
@@ -367,11 +360,9 @@ fn a_thousand_decodes_leave_the_footprint_flat() {
     });
 }
 
-/// The process's physical footprint, `task_vm_info.phys_footprint` from `task_info`.
+/// `phys_footprint` of this process.
 fn footprint_bytes() -> u64 {
-    // `mach/task_info.h`: `TASK_VM_INFO` is 22; the structure is packed to 4 bytes, and
-    // `phys_footprint` is its 19th field, at byte 144 (`virtual_size`, two `integer_t`, then
-    // 64-bit fields).
+    // See `lab::usage`.
     const TASK_VM_INFO: u32 = 22;
     const PHYS_FOOTPRINT_WORD: usize = 144 / 4;
     unsafe extern "C" {
@@ -380,8 +371,8 @@ fn footprint_bytes() -> u64 {
     }
     let mut info = [0u32; 128];
     let mut count = info.len() as u32;
-    // SAFETY: `info` holds `count` words, which `task_info` writes at most; `mach_task_self_`
-    // is the task port the system sets at start, read once.
+    // SAFETY: `info` holds `count` words, which is the most the call writes. The system sets
+    // `mach_task_self_` at the start.
     let result = unsafe { task_info(mach_task_self_, TASK_VM_INFO, info.as_mut_ptr(), &mut count) };
     assert_eq!(result, 0, "task_info answers");
     assert!(
@@ -391,8 +382,8 @@ fn footprint_bytes() -> u64 {
     u64::from(info[PHYS_FOOTPRINT_WORD]) | (u64::from(info[PHYS_FOOTPRINT_WORD + 1]) << 32)
 }
 
-/// Each declared name, at the header and line `bindings.rs` names, with its availability where
-/// the header states one. Run on a Mac with Xcode-beta: `-- --ignored`.
+/// Finds each declaration at its line in the SDK's headers. Run with `-- --ignored` on a Mac with
+/// Xcode-beta.
 #[test]
 #[ignore = "reads the SDK of /Applications/Xcode-beta.app"]
 fn declarations_match_the_sdk_headers() {

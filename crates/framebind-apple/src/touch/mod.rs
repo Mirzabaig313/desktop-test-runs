@@ -1,6 +1,5 @@
-//! One touch from the shell, checked and put in the form the host takes: `framebind_host`'s
-//! `PointerSample` carries Android's action and tool type codes, so the shell's three phases and
-//! three kinds are mapped to those.
+//! One touch from the shell in the form the host takes. [`PointerSample`] has Android's codes for
+//! actions and tool types.
 
 use framebind_host::host::{
     ACTION_DOWN, ACTION_MOVE, ACTION_POINTER_DOWN, ACTION_UP, PointerSample, TOOL_TYPE_FINGER,
@@ -11,8 +10,7 @@ use crate::codes::{
     POINTER_MOUSE, POINTER_PEN, POINTER_TOUCH, TOUCH_BEGAN, TOUCH_ENDED, TOUCH_MOVED,
 };
 
-/// The values of one `framebind_host_touch` call, as the shell passed them. Nothing is checked
-/// yet but what [`TouchArgs::sample`] checks.
+/// The values of one `framebind_host_touch` call, unchecked.
 #[derive(Clone, Copy)]
 pub(crate) struct TouchArgs {
     pub(crate) phase: i32,
@@ -21,17 +19,14 @@ pub(crate) struct TouchArgs {
     pub(crate) x_px: f32,
     pub(crate) y_px: f32,
     pub(crate) time_ns: i64,
-    /// A `TOUCH_BEGAN` while no other touch is down: it starts a gesture and ends any the last
-    /// one left open.
+    /// A began while no other touch is down. It ends a gesture that was left open.
     pub(crate) first: bool,
 }
 
 impl TouchArgs {
-    /// The host's sample, or `None` for a phase or a kind the shell's header does not name, and
-    /// for a began or a moved at a position that is not finite: nothing of the host changes then,
-    /// not even its last touch time. An ended is taken whatever its position, so a press always
-    /// ends (`HostCore::touch` taps only on a finite one). The id is checked by
-    /// `HostCore::touch` (above 31 is refused there), and the time is moved forward there.
+    /// `None` for an unknown phase or kind, and for a began or a moved at a position that is not
+    /// finite. An ended is always taken, so that a press ends. `HostCore::touch` checks the id and
+    /// the time.
     pub(crate) fn sample(self) -> Option<PointerSample> {
         let action = match self.phase {
             TOUCH_BEGAN if self.first => ACTION_DOWN,

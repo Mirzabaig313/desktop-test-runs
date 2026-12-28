@@ -1,5 +1,5 @@
-//! A plain field over a secret buffer is a secret's field: `InputKind::holds_secret` asks the buffer
-//! as well as the kind, on every side the text can leave by.
+//! A plain field over a secret buffer is a secret's field: `InputKind::holds_secret` asks the
+//! buffer as well as the kind.
 
 use super::*;
 
@@ -76,7 +76,7 @@ fn its_eye_reveals_it_and_the_background_masks_it() {
     assert!(drawn_masked(&mut h), "masked again");
 }
 
-/// A long press selects a word of a plain text, which would show where a secret's spaces are.
+/// Selecting one word would show where a secret's spaces are.
 #[test]
 fn a_long_press_selects_all_of_it() {
     let mut h = harness(400.0, EditBuffer::new_secret(), text_field);
@@ -88,7 +88,7 @@ fn a_long_press_selects_all_of_it() {
     assert_eq!(h.selection(), 0..9);
 }
 
-/// So does a double tap, once the tap that focused the field is too old to be its first.
+/// The tap that focused the field is too old to be the first of the double tap.
 #[test]
 fn a_double_tap_selects_all_of_it() {
     let mut h = harness(400.0, EditBuffer::new_secret(), text_field);
@@ -102,7 +102,6 @@ fn a_double_tap_selects_all_of_it() {
     assert_eq!(h.selection(), 0..9);
 }
 
-/// A password hint goes on a secret's field, and this is one.
 #[test]
 fn it_takes_a_password_hint() {
     let mut h = harness(400.0, EditBuffer::new_secret(), |b| {
@@ -114,7 +113,6 @@ fn it_takes_a_password_hint() {
     assert_eq!(fields[0].config.kind, InputKind::Secret { revealed: false });
 }
 
-/// A buffer that turns secret once the field is built is masked from then on, with no eye.
 #[test]
 fn a_buffer_that_turns_secret_later_is_masked() {
     let mut h = harness(400.0, EditBuffer::new(TEXT), text_field);
@@ -128,8 +126,6 @@ fn a_buffer_that_turns_secret_later_is_masked() {
     assert!(all(&u, Role::Button).is_empty());
 }
 
-/// A search field is not for secrets; given one, it masks it, with the eye in the clear button's
-/// place.
 #[test]
 fn a_search_field_masks_it_too() {
     let mut h = harness(400.0, EditBuffer::new_secret(), crate::search_field);

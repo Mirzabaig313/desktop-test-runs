@@ -1,30 +1,26 @@
-//! Which picture each slot holds, as a number no other picture of the backend has.
-//!
-//! The glass plan keys a kept backdrop by it: a slot that is freed and filled again, a create the device
-//! refused and one that comes late each change the number, whatever the scene's own
-//! [`Picture::generation`](crate::scene::Picture::generation) says.
+//! Gives each picture that enters a slot a number no other picture of the backend has. The glass
+//! plan uses it to notice that the content of a slot changed.
 
 use std::num::NonZeroU64;
 
 use crate::backend::{MAX_PICTURE_TEXTURES, PictureUpload, TextureSlot, TextureUpload};
 
-/// The number of the picture in each slot, 0 for a slot that holds none.
+/// The number of the picture in each slot, 0 when it is empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PictureStamps([u64; MAX_PICTURE_TEXTURES as usize]);
 
 impl PictureStamps {
-    /// Every slot holds none.
+    /// Every slot is empty.
     pub(crate) const NONE: PictureStamps = PictureStamps([0; MAX_PICTURE_TEXTURES as usize]);
 
-    /// Every slot holds a picture that never changes: for a plan made with no slots to ask, where the
-    /// scene's generations alone tell one picture from another.
+    /// Every slot holds a picture that never changes. For a plan made without a backend.
     #[cfg_attr(
         not(any(test, feature = "glass")),
         expect(dead_code, reason = "only the glass plan asks")
     )]
     pub(crate) const ALL: PictureStamps = PictureStamps([1; MAX_PICTURE_TEXTURES as usize]);
 
-    /// The number of the picture in `slot`; `None` when it holds none.
+    /// The number of the picture in `slot`, or `None` when it is empty.
     #[cfg_attr(
         not(any(test, feature = "glass")),
         expect(dead_code, reason = "only the glass plan asks")
@@ -43,7 +39,7 @@ impl PictureStamps {
     }
 }
 
-/// The numbers of one backend's slots, and the last one given.
+/// The numbers of a backend's slots.
 #[derive(Debug)]
 pub(crate) struct StampBook {
     stamps: PictureStamps,
@@ -60,7 +56,6 @@ impl Default for StampBook {
 }
 
 impl StampBook {
-    /// The numbers now.
     #[cfg_attr(
         not(any(test, feature = "glass")),
         expect(dead_code, reason = "only the glass plan asks")
@@ -75,20 +70,19 @@ impl StampBook {
         self.stamps.set(slot, self.last);
     }
 
-    /// `slot` holds none.
+    /// `slot` is empty.
     pub(crate) fn emptied(&mut self, slot: TextureSlot) {
         self.stamps.set(slot, 0);
     }
 
-    /// A create into `slot` gave no texture. It takes a number all the same: the one
-    /// [`StampBook::after`] told the frame's plan it would have, which no later picture may have.
+    /// A create for `slot` failed. Uses up a number, because [`StampBook::after`] has already given
+    /// it to the frame's plan.
     pub(crate) fn refused(&mut self, slot: TextureSlot) {
         self.last += 1;
         self.emptied(slot);
     }
 
-    /// The numbers once a backend has carried out `steps`, the steps the picture plan kept, and the device
-    /// gave every texture they ask for.
+    /// The numbers once `steps` are carried out, if every create succeeds.
     pub(crate) fn after(&self, steps: &[TextureUpload]) -> PictureStamps {
         let (mut stamps, mut last) = (self.stamps.clone(), self.last);
         for step in steps {

@@ -1,6 +1,3 @@
-//! The driver with the fake backend: what a frame callback, a configure, a wake, a panic and
-//! the close do to the app and its surface.
-
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -29,13 +26,11 @@ use crate::test_support::{TinyDecoder, encoded, fonts};
 use crate::testing::{FakeBackend, heap, lines, recording_log};
 use crate::vsync_arm::NextWake;
 
-/// A hang guard only.
+/// Only guards against a hang.
 const WAIT: Duration = Duration::from_secs(10);
 
-/// The driver's fixture with the tests' input.
 type Fixture = testing::Fixture<TestInput>;
 
-/// A driver of `config`'s app with the tests' input.
 fn fixture_of(config: AppConfig) -> Fixture {
     testing::fixture_of(fonts(), config, TestInput)
 }
@@ -63,7 +58,7 @@ fn a_frame_callback_draws_only_when_armed() {
     let mut fixture = gallery();
     assert!(fixture.driver.is_at_rest());
     let before = fixture.submitted();
-    // A change the app would draw, while nothing asked for a frame.
+    // Something to draw, although no frame was asked for.
     fixture.driver.core.app.repaint_all();
     let next = fixture.driver.tick(FRAME_NS * 300);
     assert_eq!(fixture.submitted(), before, "an unarmed tick draws nothing");
@@ -107,12 +102,12 @@ fn a_same_size_configure_allocates_nothing() {
         });
     });
     assert_eq!(ops, 0);
-    // Read outside the guard, which would catch a failed assertion.
+    // Checked outside the guard, which would catch a failed assertion.
     assert_eq!(next, Some(Ok(NextWake::Unchanged)));
 }
 
-/// A draw outside a tick would present twice while the window is hidden, which blocks the render
-/// thread in Mesa's FIFO present.
+/// Presenting twice while the window is hidden would block the render thread in Mesa's FIFO
+/// present.
 #[test]
 fn the_next_tick_draws_a_new_size() {
     let mut fixture = gallery();
@@ -242,7 +237,6 @@ fn a_panic_in_dispatch_closes_the_window_once() {
     );
 }
 
-/// A window whose drop panics, so the close of its driver does.
 struct PanickingWindow;
 
 impl SurfaceWindow for PanickingWindow {
@@ -257,7 +251,6 @@ impl Drop for PanickingWindow {
     }
 }
 
-/// A driver of the gallery whose close panics.
 fn panicking_close() -> Driver<PanickingWindow, TestInput> {
     let (_, log) = recording_log();
     let log: Log = Arc::new(log);
@@ -349,10 +342,8 @@ fn a_wake_delivers_and_asks_for_a_tick() {
     );
 }
 
-/// The channel of [`KeepingHalf`].
 const HALF: Channel = Channel::plain("test.half");
 
-/// A platform half that hands each call's reply to the test, which answers when it wants.
 struct KeepingHalf {
     replies: Mutex<mpsc::Sender<HalfReply>>,
 }
@@ -368,8 +359,6 @@ impl PlatformHalf for KeepingHalf {
     }
 }
 
-/// An app whose root called a platform half: its driver, the call's open reply, and how many
-/// answers the app got.
 fn waiting_for_a_half() -> (Fixture, HalfReply, Rc<Cell<u32>>) {
     let (replies, kept) = mpsc::channel();
     let answers = Rc::new(Cell::new(0));
@@ -386,7 +375,6 @@ fn waiting_for_a_half() -> (Fixture, HalfReply, Rc<Cell<u32>>) {
     (fixture, reply, answers)
 }
 
-/// Sets a wake hook on `driver` that counts its calls.
 fn count_wakes(driver: &mut Driver<TestWindow, TestInput>) -> Arc<AtomicUsize> {
     let wakes = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&wakes);
@@ -418,7 +406,6 @@ fn a_reply_before_the_hook_is_not_lost() {
     assert_eq!(answers.get(), 1);
 }
 
-/// Both desktop hosts make their core with `start_core`, as the fixture does.
 #[test]
 fn a_call_with_no_half_answers_missing() {
     const OTHER: Channel = Channel::plain("test.other");
@@ -436,8 +423,6 @@ fn a_call_with_no_half_answers_missing() {
     assert_eq!(*answer.borrow(), Some(Err(PluginError::Missing)));
 }
 
-/// A picture written to `folder`, which goes with the value; a folder it made goes too when it is
-/// empty.
 struct PictureFile {
     folder: PathBuf,
     path: PathBuf,
@@ -459,8 +444,7 @@ impl Drop for PictureFile {
     }
 }
 
-/// A picture of each source: in memory, a file on the disk, and one of the program's own, beside
-/// this test binary.
+/// In memory, a file on the disk, and one of the program's own assets, beside this test binary.
 fn a_picture_of_each_source() -> (Vec<Image>, [PictureFile; 2]) {
     let name = format!("framebind-ports-{}.tiny", std::process::id());
     let program = std::env::current_exe().expect("this program's path");
@@ -477,8 +461,6 @@ fn a_picture_of_each_source() -> (Vec<Image>, [PictureFile; 2]) {
     (images, [own, file])
 }
 
-/// The start installs the decoder and both readers, and the move to the background, which both
-/// desktop hosts make with `set_background`, drops what they gave.
 #[test]
 fn the_core_has_the_three_picture_ports() {
     let (images, _files) = a_picture_of_each_source();
@@ -502,7 +484,6 @@ fn no_decoder_leaves_pictures_unavailable() {
     assert_eq!(states, [ImageState::Failed(ImageError::Unavailable)]);
 }
 
-/// A platform half whose `close` returns once the test sends, or drops, its go.
 struct ClosingHalf {
     go: Mutex<mpsc::Receiver<()>>,
     closed: Arc<AtomicBool>,
@@ -523,7 +504,6 @@ impl PlatformHalf for ClosingHalf {
     }
 }
 
-/// A driver of an app with a [`ClosingHalf`]: its go, and whether its `close` ran to its end.
 fn with_closing_half() -> (Fixture, mpsc::Sender<()>, Arc<AtomicBool>) {
     let (go, wait) = mpsc::channel();
     let closed = Arc::new(AtomicBool::new(false));
@@ -534,14 +514,13 @@ fn with_closing_half() -> (Fixture, mpsc::Sender<()>, Arc<AtomicBool>) {
     (fixture_of(config), go, closed)
 }
 
-/// The line of the window's drop after a whole close.
 const WINDOW_DROPPED: &str = "window_dropped backend_dropped=true queue_closed=true";
 
 #[test]
 fn a_slow_half_has_closed_before_the_window_goes() {
     let (mut fixture, go, closed) = with_closing_half();
     let halves = fixture.driver.core.halves.as_ref().expect("the router");
-    // The half's `close` cannot return before the driver reached its wait.
+    // The half's `close` cannot return before the driver waits for it.
     halves.seam_in_close_wait(move || {
         let _ = go.send(());
     });
@@ -605,7 +584,6 @@ fn a_stale_deadline_asks_for_nothing() {
     );
 }
 
-/// A configure of `width` by `height` at `scale`, shown.
 fn scaled(width: i32, height: i32, scale: f32) -> Configure {
     Configure {
         scale,
@@ -649,8 +627,6 @@ fn a_refused_scale_keeps_the_window() {
     }
 }
 
-/// A driver of an app whose root is one field, with the shell's `field_keys`, the field focused,
-/// and the field's buffer.
 fn field_fixture(field_keys: FieldKeyRules) -> (Fixture, Signal<EditBuffer>) {
     let kept: Rc<Cell<Option<Signal<EditBuffer>>>> = Rc::default();
     let root = Rc::clone(&kept);
@@ -673,7 +649,7 @@ fn field_fixture(field_keys: FieldKeyRules) -> (Fixture, Signal<EditBuffer>) {
     (fixture, buffer)
 }
 
-/// What the field of `field_fixture` holds after Alt+X, with `field_keys`.
+/// The field's text after Alt+X.
 fn after_alt_x(field_keys: FieldKeyRules) -> String {
     let (mut fixture, buffer) = field_fixture(field_keys);
     let alt = Modifiers {
@@ -706,7 +682,6 @@ fn the_shells_field_keys_reach_the_app() {
 fn the_check_reads_the_drivers_counts() {
     let mut fixture = gallery();
     let before = fixture.driver.empty_ticks();
-    // A tick at rest draws nothing.
     fixture.driver.tick(FRAME_NS * 300);
     let counts = fixture.driver.check_counts();
     assert_eq!(counts.empty_ticks, before + 1);
@@ -715,7 +690,6 @@ fn the_check_reads_the_drivers_counts() {
     assert!(counts.at_rest);
 }
 
-/// An app with one line of text, which writes down every change of `Env::lifecycle`.
 fn lifecycle_app(seen: &Rc<RefCell<Vec<Lifecycle>>>) -> AppConfig {
     let seen = Rc::clone(seen);
     AppConfig::new(move || {
@@ -727,8 +701,7 @@ fn lifecycle_app(seen: &Rc<RefCell<Vec<Lifecycle>>>) -> AppConfig {
     })
 }
 
-/// The end of the open input runs app code. Its panic goes on, but only after the mask and the
-/// wipe: the close behind it finds the window suspended and wipes no more.
+/// The panic goes on only after the wipe, which the close would not repeat for a suspended window.
 #[test]
 fn a_panic_as_the_input_ends_does_not_stop_the_wipe() {
     let seen = Rc::default();
@@ -753,8 +726,6 @@ fn a_panic_as_the_input_ends_does_not_stop_the_wipe() {
     assert!(fixture.driver.is_suspended());
 }
 
-/// The whole move, in one call: the app hears it, its text is wiped, nothing asks for a tick, and
-/// the return lays it out again.
 #[test]
 fn the_background_wipes_and_the_return_lays_out() {
     let seen = Rc::default();
@@ -811,8 +782,7 @@ fn a_masked_frame_is_drawn_again_and_wiped() {
     );
 }
 
-/// An app that keeps its text draws no frame when nothing changed, so a frame the window never
-/// showed has to be asked for again: at the next tick, and at the return.
+/// Nothing changed, so the app would not draw that frame again by itself.
 #[test]
 fn a_kept_texts_unseen_frame_is_drawn_again() {
     let (_, log) = recording_log();
@@ -820,7 +790,6 @@ fn a_kept_texts_unseen_frame_is_drawn_again() {
     let config = lifecycle_app(&Rc::default()).keep_text_in_background();
     let core = start_core(fonts(), &log, config).expect("the app builds");
     let (mut fake, probe) = FakeBackend::new();
-    // The window takes no frame.
     fake.unpresented = u32::MAX;
     let window = TestWindow {
         id: 1,

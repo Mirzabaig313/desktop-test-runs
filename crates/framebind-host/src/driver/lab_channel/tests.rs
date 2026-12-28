@@ -1,5 +1,3 @@
-//! The lab channel's desktop keys, read only with the override, and a refused pair counted.
-
 use framebind_render::renderer_config::RendererConfig;
 
 use super::*;

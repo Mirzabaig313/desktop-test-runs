@@ -1,6 +1,5 @@
-//! Two glass surfaces of the look that overlap, drawn by the CPU reference as the app draws them: past
-//! its own round shape the upper one changes nothing of the lower one but for its outline and its shadow,
-//! and it leaves no part of the lower one out in the corners of its box.
+//! Overlapping glass surfaces, drawn by the CPU reference. Outside its own shape, the upper surface
+//! adds only its outline and its shadow to the lower one.
 
 use framebind_core::{
     BuildCx, Density, Dimension, ElementId, GlassLevel, GlassMaterial, GlassStyle, LayoutStyle,
@@ -14,11 +13,9 @@ use framebind_widgets::{LookInput, Material, MaterialRole};
 
 const SCALE: f32 = 2.0;
 const SIDE_DP: f32 = 200.0;
-/// How far past the shape an outline draws, px: its 0.5 dp, its soft edge's 3 sigmas, and the half pixel
-/// of an edge.
+/// How far an outline draws past the shape: 0.5 dp, three sigmas of its soft edge and half a pixel.
 const OUTLINE_PX: f32 = 2.6;
 
-/// A surface: its box in dp (x, y, w, h), its corners' radius, its glass and its element's own shadow.
 #[derive(Clone, Copy)]
 struct Surface {
     at: [f32; 4],
@@ -50,16 +47,14 @@ fn placed([x, y, w, h]: [f32; 4]) -> LayoutStyle {
     }
 }
 
-/// What the surfaces lie on and what is drawn between them.
 #[derive(Clone, Copy, Debug)]
 struct Page {
     dark: bool,
     text: bool,
-    /// A mark on the first surface, drawn before the second, clear of the second's shape.
+    /// Draws a mark on the first surface before the second, clear of the second's shape.
     between: bool,
 }
 
-/// The page with `surfaces` on it, in order, drawn as glass.
 fn drawn(page: Page, surfaces: &[Surface]) -> Image {
     let side = (SIDE_DP * SCALE) as u32;
     let config = TestAppConfig {
@@ -113,7 +108,7 @@ fn drawn(page: Page, surfaces: &[Surface]) -> Image {
     render_glass(app.scene(), ground, size, &atlases)
 }
 
-/// How far the centre of the pixel `(x, y)` lies outside `surface`'s rounded shape, px; below 0 inside.
+/// The distance in px from the centre of a pixel to `surface`'s rounded shape, negative inside.
 fn outside(surface: &Surface, x: u32, y: u32) -> f32 {
     let [left, top, w, h] = surface.at.map(|v| v * SCALE);
     let r = (surface.radius * SCALE).min(w.min(h) / 2.0);
@@ -131,9 +126,8 @@ fn light(level: u8) -> f32 {
     }
 }
 
-/// Draws `lower` with and without `upper` on `page` and holds every pixel outside `upper`'s shape to the
-/// picture without it: equal where only an outline can lie, no lighter anywhere, and past the outline
-/// no darker than its shadows make it.
+/// Compares every pixel outside `upper` with the picture without it: never lighter, no darker than
+/// its shadows make it past the outline, and equal where it casts none.
 fn check(what: &str, page: Page, lower: Surface, upper: Surface) {
     let (alone, both) = (drawn(page, &[lower]), drawn(page, &[lower, upper]));
     let model = upper.style.shadow.map_or(0.0, |s| s.alpha);
@@ -154,7 +148,7 @@ fn check(what: &str, page: Page, lower: Surface, upper: Surface) {
                 assert_eq!(a, b, "{at}");
             }
             assert!(b <= a, "lighter: {at}");
-            // Half a level each for the two pictures' rounding.
+            // One level for the rounding of the two pictures.
             let least = light(a.saturating_sub(1)) * through;
             assert!(line || light(b.saturating_add(1)) >= least, "darker: {at}");
             if line && outside(&lower, x, y) < -4.0 {
@@ -170,8 +164,8 @@ fn check(what: &str, page: Page, lower: Surface, upper: Surface) {
     }
 }
 
-/// `check` on a light and a dark page, over a plain page and over text, with nothing between the two
-/// surfaces and with a mark that parts them.
+/// Runs [`check`] in both themes, on a plain page and over text, without and with a mark between
+/// the surfaces.
 fn check_pages(what: &str, pair: impl Fn(bool) -> (Surface, Surface)) {
     for dark in [false, true] {
         let (lower, upper) = pair(dark);
@@ -191,8 +185,8 @@ const RIGHT: [f32; 4] = [112.0, 80.0, 70.0, 36.0];
 
 #[test]
 fn overlapping_capsules_leave_no_gap() {
-    // The capsules of Apple's capture that overlap by 8 dp: as the look draws them, and with no line
-    // and no shadow, when both lie in one layer of the scene.
+    // Two capsules that overlap by 8 dp. Without outlines and shadows they share one layer of the
+    // scene.
     let capsule = |dark: bool, at: [f32; 4]| Surface {
         at,
         radius: 18.0,
@@ -215,8 +209,6 @@ fn overlapping_capsules_leave_no_gap() {
 
 #[test]
 fn a_surface_over_a_bar_leaves_no_gap() {
-    // What the widgets lay over a tab bar: a snackbar, and a menu or a dialog, each with its level's
-    // shadow, and the corners of each on the bar.
     let level = Some(ShadowStyle::new(10.0, 16.5, Rgba(0, 0, 0, 51)));
     for (what, role, at, radius) in [
         (

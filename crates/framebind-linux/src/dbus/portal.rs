@@ -1,25 +1,11 @@
-//! The `framebind-dbus` thread's body on Linux: the session bus, the settings portal's `ReadAll`
-//! and `SettingChanged`, the power profile portal's property and the screen savers' signals, and
-//! the system bus for `systemd-logind`'s (`super::session`), through `zbus` on an executor
-//! this thread drives. The connection is `framebind-portal`'s, as the plugins' halves' are: made to
-//! a Unix socket only, run by this thread alone, told the app's id before anything else, and ended
-//! so that nothing of it stays.
+//! The body of the `framebind-dbus` thread: follows the settings portal and the session's lock.
 //!
-//! Every wait but the connection's end races the host's stop ([`Stop::fired`]), so the close ends
-//! the thread wherever it waits; the end has a bound of its own. The connection has one too,
-//! the app's id included (`super::following`), and each call [`CALL_BOUND_MS`], so a portal that
-//! answers one of the two reads and not the other still gives that one.
+//! Every wait races the host's [`Stop`], except the connection's end, which has its own bound.
+//! Every call has a time limit.
 //!
-//! One thread beside this one serves the connections: `async-io`'s reactor thread (`async-io`, one
-//! per process, made on first use and never ended; at rest it blocks in the reactor).
-//!
-//! The signal streams are `zbus` proxies' streams, which take a signal only from the portal's
-//! current owner, so another peer on the bus cannot send a setting. A proxy's stream has no
-//! setting for its queue: each holds at most `zbus`'s 64 messages, and at the bound the
-//! connection's reader waits until this thread reads the stream. So each stream is read from the
-//! moment it is there, also while this thread waits for an answer ([`beside`]). `zbus` itself waits
-//! for one with a queue of its own unread as it makes a stream: who fills that one ends the
-//! subscription's bound, and the connection is made anew.
+//! A `zbus` signal stream holds 64 messages. When it is full, `zbus` stops reading the connection,
+//! answers included. Streams are therefore read as soon as they exist, also while a call is pending
+//! ([`beside`]).
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -40,15 +26,12 @@ use super::{Client, NO_LOGIND_LINE, SESSION_BUS_LINE, SYSTEM_BUS_LINE, Stop};
 
 const SETTINGS: &str = "org.freedesktop.portal.Settings";
 pub(super) const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
-/// The longest one method call waits for its answer, in milliseconds: the first read may start the
-/// portal.
+/// The longest wait for one answer. The first call may start the portal.
 pub(super) const CALL_BOUND_MS: u32 = 2_000;
-/// The longest one subscription takes: it is three calls of the bus itself (two match rules and the
-/// name's owner).
+/// A subscription makes three calls to the bus: two match rules and the name's owner.
 pub(super) const SUBSCRIBE_BOUND_MS: u32 = 3 * CALL_BOUND_MS;
 
-/// The thread's body: follows the settings and the session's lock on the session bus and the
-/// system bus until the stop fires.
+/// Runs until the stop fires.
 pub(super) fn serve(client: &Client, stop: &Stop) {
     let pauses = Pauses::OF_THE_HOST;
     block_on(future::zip(
@@ -57,7 +40,7 @@ pub(super) fn serve(client: &Client, stop: &Stop) {
     ));
 }
 
-/// The size of the two halves, each in bytes.
+/// The size of the two futures in bytes.
 #[cfg(test)]
 pub(super) fn sizes(client: &Client, stop: &Stop) -> [usize; 2] {
     let pauses = Pauses::OF_THE_HOST;
@@ -67,20 +50,19 @@ pub(super) fn sizes(client: &Client, stop: &Stop) -> [usize; 2] {
     ]
 }
 
-/// The session bus's half of [`serve`] alone, on `bus`.
+/// Only the session bus's half of [`serve`].
 #[cfg(test)]
 pub(super) fn serve_at(bus: &Bus, client: &Client, stop: &Stop, pauses: Pauses) {
     block_on(serve_session_bus(bus, client, stop, pauses));
 }
 
-/// The system bus's half of [`serve`] alone, on `bus`.
+/// Only the system bus's half of [`serve`].
 #[cfg(test)]
 pub(super) fn serve_system_at(bus: &Bus, client: &Client, stop: &Stop, pauses: Pauses) {
     block_on(serve_system_bus(bus, client, stop, pauses));
 }
 
-/// Follows the settings portal and the screen savers on `bus`. Without the portal, the savers
-/// alone, until one comes.
+/// Follows the settings portal and the screen savers.
 async fn serve_session_bus(bus: &Bus, client: &Client, stop: &Stop, pauses: Pauses) {
     let lost = |has_none| {
         if has_none {
@@ -98,7 +80,7 @@ async fn serve_session_bus(bus: &Bus, client: &Client, stop: &Stop, pauses: Paus
     stay_on_bus(bus, stop, pauses, lost, settings_and_savers).await;
 }
 
-/// Follows `systemd-logind` on `bus`. Without it, or in a sandbox that hides it, nothing.
+/// Follows `systemd-logind`, if there is one.
 async fn serve_system_bus(bus: &Bus, client: &Client, stop: &Stop, pauses: Pauses) {
     let is_hinted = Cell::new(false);
     let gap = Gap::new(client, pauses);
@@ -117,13 +99,12 @@ async fn serve_system_bus(bus: &Bus, client: &Client, stop: &Stop, pauses: Pause
     stay.or(gap.watch()).await;
 }
 
-/// What a change on the bus is about.
 enum Event {
     Setting(Message),
     PowerProfile(Message),
 }
 
-/// `call`'s value, `None` for an error or for none within `bound_ms` milliseconds.
+/// `None` for an error or after `bound_ms`.
 pub(super) fn bounded<T>(
     bound_ms: u32,
     call: impl Future<Output = zbus::Result<T>>,
@@ -132,18 +113,17 @@ pub(super) fn bounded<T>(
     async move { within(bound_ms, call).await?.ok() }
 }
 
-/// What the portal said to a read.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Answered {
     Yes,
-    /// The bus or the portal answered with errors alone.
+    /// Only errors came back.
     Absent,
-    /// Nothing came in time.
+    /// At least one call timed out, and none succeeded.
     Silent,
 }
 
-/// Follows the settings on `connection` until it is lost. A portal that is not there is waited for,
-/// and one that does not answer is asked again after a pause.
+/// Follows the settings until the connection is lost. Waits for a missing portal, and asks a silent
+/// one again after a pause.
 async fn follow_settings(connection: &Connection, client: &Client, mut pauses: Pauses) {
     loop {
         let begun = Instant::now();
@@ -161,7 +141,7 @@ async fn follow_settings(connection: &Connection, client: &Client, mut pauses: P
     }
 }
 
-/// Ready once a program takes the portal's name; `None` when the connection is lost.
+/// Returns once the portal's name has an owner, or `None` when the connection is lost.
 async fn wait_for_portal(connection: &Connection) -> Option<()> {
     let portal = portal_object(connection, PORTAL_PATH, SETTINGS).await?;
     let mut owners = bounded(SUBSCRIBE_BOUND_MS, portal.receive_owner_changed()).await?;
@@ -169,16 +149,15 @@ async fn wait_for_portal(connection: &Connection) -> Option<()> {
     Some(())
 }
 
-/// Reads every key, subscribes to the changes and reads again, then follows the changes until
-/// the connection is lost, which is [`Answered::Yes`]; else why the first read gave nothing.
+/// Returns [`Answered::Yes`] when the connection was lost after a successful read.
 async fn follow_portal(connection: &Connection, client: &Client) -> Answered {
     let settings = portal_object(connection, PORTAL_PATH, SETTINGS).await;
     let properties = portal_object(connection, PORTAL_PATH, PROPERTIES).await;
     let (Some(settings), Some(properties)) = (settings, properties) else {
         return Answered::Absent;
     };
-    // The first read comes before the subscriptions, so the UI thread's wait for it holds as
-    // few round trips as it can; the read after them gives a change made in between.
+    // Read before subscribing, because the UI thread waits for this. `follow_changes` reads again
+    // to catch a change in between.
     let answered = read_all(&settings, &properties, client).await;
     if answered != Answered::Yes {
         return answered;
@@ -188,7 +167,7 @@ async fn follow_portal(connection: &Connection, client: &Client) -> Answered {
     Answered::Yes
 }
 
-/// `None` when the connection is lost, as at the end of the changes.
+/// Returns when the connection is lost.
 async fn follow_changes(
     settings: &Proxy<'_>,
     properties: &Proxy<'_>,
@@ -212,8 +191,7 @@ async fn follow_changes(
     None
 }
 
-/// Reads every key, with one `ReadAll` of [`PORTAL_NAMESPACES`], and the power-saver property,
-/// the two calls at once, into `client`. One answer of the two is a yes.
+/// Reads all settings and the power-saver property at the same time. One success is enough.
 async fn read_all(settings: &Proxy<'_>, properties: &Proxy<'_>, client: &Client) -> Answered {
     let namespaces = PORTAL_NAMESPACES.as_slice();
     let power = (POWER_PROFILE_MONITOR, POWER_SAVER_ENABLED);
@@ -241,8 +219,7 @@ async fn read_all(settings: &Proxy<'_>, properties: &Proxy<'_>, client: &Client)
     }
 }
 
-/// A `ReadAll` answer, `a{sa{sv}}`: each of the [`PORTAL_KEYS`] it holds handed to `client`, in
-/// their order; the other keys are not looked at, and a body of another signature gives nothing.
+/// Decodes `a{sa{sv}}` and passes the [`PORTAL_KEYS`] on in their order.
 fn read_all_reply(reply: &Message, client: &Client) {
     let body = reply.body();
     let Ok(namespaces) = body.deserialize::<HashMap<&str, HashMap<&str, Variant<'_>>>>() else {
@@ -255,7 +232,7 @@ fn read_all_reply(reply: &Message, client: &Client) {
     }
 }
 
-/// A `Get` answer, a `v`, handed to `client`; a body of another signature is refused.
+/// Decodes `v`. Another type is refused.
 fn read_reply(reply: &Message, namespace: &str, key: &str, client: &Client) {
     let body = reply.body();
     let value = body
@@ -264,7 +241,7 @@ fn read_reply(reply: &Message, namespace: &str, key: &str, client: &Client) {
     client.value(namespace, key, &value);
 }
 
-/// A `SettingChanged` signal, `(ssv)`, handed to `client`; another body is ignored.
+/// Decodes `(ssv)`.
 fn setting_changed(message: &Message, client: &Client) {
     client.guarded(|| {
         let body = message.body();
@@ -275,8 +252,7 @@ fn setting_changed(message: &Message, client: &Client) {
     });
 }
 
-/// A `PropertiesChanged` signal of the power profile portal, `(sa{sv}as)`: the power-saver
-/// property when it is among the changed ones.
+/// Decodes `(sa{sv}as)` and passes the power-saver property on.
 fn power_profile_changed(message: &Message, client: &Client) {
     client.guarded(|| {
         let body = message.body();
@@ -294,16 +270,14 @@ fn power_profile_changed(message: &Message, client: &Client) {
     });
 }
 
-/// The decoder's view of `value`: the types the portal's keys use, a variant at most
-/// [`MAX_VARIANT_LAYERS`] deep (one deeper is kept as a variant of [`PortalValue::Other`], which
-/// the decoder refuses), a string of at most [`MAX_BUTTON_LAYOUT_BYTES`] bytes, and
-/// [`PortalValue::Other`] for the rest.
+/// Converts the types that the portal's keys use. Anything else, variants nested too deep included,
+/// becomes [`PortalValue::Other`], which the decoder refuses.
 pub(super) fn portal_value(value: &Variant<'_>, depth: usize) -> PortalValue {
     match value {
         Variant::U32(number) => PortalValue::U32(*number),
         Variant::Bool(on) => PortalValue::Bool(*on),
         Variant::F64(number) => PortalValue::F64(*number),
-        // A longer string is not copied: the decoder refuses it as another type.
+        // A longer string is not copied.
         Variant::Str(text) if text.len() <= MAX_BUTTON_LAYOUT_BYTES => {
             PortalValue::Str(text.as_str().to_owned())
         }

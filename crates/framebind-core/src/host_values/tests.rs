@@ -1,5 +1,3 @@
-//! The host values: their checks, their `Debug`, and their reads inside the app.
-
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -11,7 +9,7 @@ use super::{
 use crate::test_support::painter;
 use crate::{App, BuildCx, Runtime};
 
-/// An absolute path to `name` in the system's temporary folder: absolute on every target.
+/// In the system's temporary folder, so it is absolute on every target.
 fn folder(name: &str) -> PathBuf {
     std::env::temp_dir().join(name)
 }
@@ -29,11 +27,9 @@ fn version() -> AppVersion {
     AppVersion::new("1.2.3", 42).expect("short, printable")
 }
 
-/// What the root's build read from the three readers.
+/// What the root's build read.
 type Seen = (Option<AppFolders>, Option<DeviceInfo>, Option<AppVersion>);
 
-/// Builds an app on `values` whose root's build reads the three readers, and returns what it
-/// read.
 fn read_in_build(values: HostValues) -> Seen {
     let seen: Rc<RefCell<Option<Seen>>> = Rc::default();
     let out = Rc::clone(&seen);
@@ -83,8 +79,7 @@ fn app_new_gives_no_host_values() {
 
 #[test]
 fn each_app_reads_its_own_values() {
-    // An app built inside another's build reads its own values, and the outer app reads its
-    // own again after.
+    // An app can be built inside another's build.
     let reads: Rc<RefCell<Vec<Option<AppVersion>>>> = Rc::default();
     let outer = Rc::clone(&reads);
     let app = App::with_host_values(
@@ -147,7 +142,6 @@ fn an_empty_folder_is_refused() {
     );
 }
 
-/// An absolute path of exactly `len` bytes.
 fn path_of_len(len: usize) -> PathBuf {
     let base = folder("x");
     let base_len = base.as_os_str().len();
@@ -195,7 +189,7 @@ fn a_folder_with_nul_is_refused() {
     }
 }
 
-/// The five device texts with `bad` in slot `slot` and good texts elsewhere.
+/// Good texts but for `bad` in slot `slot`.
 fn device_with(slot: usize, bad: &str) -> Result<DeviceInfo, HostValueError> {
     let mut texts = ["TestOS", "16", "Maker", "Model 7"].map(String::from);
     texts[slot] = bad.to_owned();
@@ -222,7 +216,7 @@ fn device_text_past_its_limit_is_refused() {
             "slot {slot}"
         );
     }
-    // Counted in bytes: 43 three-byte characters are 129 bytes.
+    // 43 characters of three bytes are 129 bytes.
     let wide = "\u{20ac}".repeat(43);
     assert_eq!(
         device_with(3, &wide).map(|_| ()),

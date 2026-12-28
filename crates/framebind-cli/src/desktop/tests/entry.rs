@@ -1,6 +1,4 @@
-//! The desktop entry, against the gallery's of `scripts/build-desktop.sh`.
-
-use super::super::entry::text;
+use super::super::entry::{service_text, text};
 use crate::project::desktop::DesktopSettings;
 use crate::project::platforms::Platforms;
 
@@ -14,7 +12,6 @@ fn settings(categories: Option<&str>) -> DesktopSettings {
     }
 }
 
-/// The value of the entry's `Exec` line for `path`.
 fn exec_of(path: &str) -> String {
     text(&settings(None), path)
         .lines()
@@ -53,5 +50,22 @@ fn reserved_characters_are_escaped() {
         ("/A9/._+-", "/A9/._+-"),
     ] {
         assert_eq!(exec_of(path), value, "{path}");
+    }
+}
+
+#[test]
+fn a_service_starts_the_program_for_the_bus() {
+    let of = |path| service_text("com.example.hello_app", path);
+    let lines = "[D-BUS Service]\nName=com.example.hello_app\nExec=";
+    assert_eq!(
+        of("/usr/bin/hello"),
+        Some(format!("{lines}/usr/bin/hello\n"))
+    );
+    assert_eq!(
+        of("/opt/My App/hello"),
+        Some(format!("{lines}\"/opt/My App/hello\"\n"))
+    );
+    for refused in ["hello", r#"/a"b"#, r"/a\b", "/a`b", "/a$b"] {
+        assert_eq!(of(refused), None, "{refused}");
     }
 }

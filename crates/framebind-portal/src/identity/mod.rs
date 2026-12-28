@@ -1,8 +1,8 @@
 //! The app's id, by which the portal and the desktop know the program.
 //!
-//! The portal takes the id of a program outside a sandbox from the systemd unit it runs in, which
-//! has none when a terminal started it. The registry lets the program name itself, for one
-//! connection (`xdg-desktop-portal` 1.19.4 and later).
+//! The portal takes the id of an unsandboxed program from its systemd unit, and a program started
+//! in a terminal has none. The registry (`xdg-desktop-portal` 1.19.4 and later) lets a program name
+//! itself, once per connection.
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -16,27 +16,27 @@ use zbus::Variant;
 
 use crate::connection::{Connection, NO_REPLY, PORTAL, PORTAL_PATH, drive, error_name, within};
 
-/// The longest app id, in bytes: with `.desktop` behind it, a file name of 255 bytes.
+/// The longest app id, in bytes. With `.desktop` it makes a file name of 255 bytes, the limit on
+/// Linux.
 pub const MAX_APP_ID_BYTES: usize = 247;
 
 const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
 
-/// The longest [`register`] waits for the portal, in milliseconds. It also starts one that does not
-/// run.
+/// The longest [`register`] waits for the portal, in milliseconds. The call also starts a portal
+/// that does not run.
 const MAX_REGISTER_MS: u32 = 1_000;
 
 static APP_ID: OnceLock<String> = OnceLock::new();
 
-/// Who waits in [`wait_for_app_id`], one for each thread that does.
 static WAITING: Mutex<Vec<Waker>> = Mutex::new(Vec::new());
 
 /// Why [`set_app_id`] refused an id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AppIdError {
-    /// It is no id that a desktop takes.
+    /// Not an id that desktops accept.
     Invalid,
-    /// The process has one.
+    /// The process already has an id.
     AlreadySet,
 }
 
@@ -51,15 +51,15 @@ impl fmt::Display for AppIdError {
 
 impl Error for AppIdError {}
 
-/// Sets the app's id for the whole process, once, before a half's first call. The host does it.
+/// Sets the app's id for the whole process, once. The host calls it before a half's first call.
 ///
-/// An id is the name of the app's `.desktop` file without `.desktop`: at least two parts split by
-/// `.`, each of ASCII letters, digits, `_` and `-` and not starting with a digit, of
-/// [`MAX_APP_ID_BYTES`] bytes at most. GNOME takes no other (GLib's `g_application_id_is_valid`).
+/// The id is the name of the app's `.desktop` file without `.desktop`: at least two parts separated
+/// by `.`, each made of ASCII letters, digits, `_` and `-` and not starting with a digit, at most
+/// [`MAX_APP_ID_BYTES`] bytes in all. GNOME accepts no other (GLib's `g_application_id_is_valid`).
 ///
 /// # Errors
 ///
-/// [`AppIdError::Invalid`] for another text, and [`AppIdError::AlreadySet`] for a second id.
+/// [`AppIdError::Invalid`] for any other text, [`AppIdError::AlreadySet`] for a second id.
 pub fn set_app_id(id: &str) -> Result<(), AppIdError> {
     if !is_app_id(id) {
         return Err(AppIdError::Invalid);
@@ -73,19 +73,20 @@ pub fn set_app_id(id: &str) -> Result<(), AppIdError> {
     Ok(())
 }
 
-/// The app's id, when the host set one.
+/// The app's id, if the host has set one.
 pub fn app_id() -> Option<&'static str> {
     APP_ID.get().map(String::as_str)
 }
 
-/// The app's id, once the host set it, for a half that needs it before its first call: an app makes
-/// its halves before the host sets the id.
+/// Waits until the host has set the app's id. An app makes its halves before that, so a half that
+/// needs the id before its first call waits for it here.
 ///
-/// It has no bound of its own: a caller puts it in [`within`], and polls it on one thread.
+/// There is no time limit: wrap it in [`within`]. Poll it on one thread.
 pub async fn wait_for_app_id() -> &'static str {
     poll_fn(|cx| {
         let mut waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
-        // Looked at under the lock, which `set_app_id` takes after it set the id.
+        // Checked under the lock, which `set_app_id` takes after it set the id. No wake is lost
+        // between.
         if let Some(id) = app_id() {
             return Poll::Ready(id);
         }
@@ -106,47 +107,45 @@ fn is_app_id(id: &str) -> bool {
     id.len() <= MAX_APP_ID_BYTES && id.contains('.') && id.split('.').all(is_part)
 }
 
-/// Tells the portal the app's id for `connection`; without one it sends nothing.
+/// Tells the portal the app's id for `connection`. Without an id it sends nothing.
 ///
-/// [`connect`](crate::connect) does this before any other call. A half that keeps a connection does
-/// it again before each use: a portal that restarted knows the connection no more, and would take
-/// the app for another one. It waits for the answer, for at most 1,000 ms, since a portal may carry
-/// a call behind it out first (1.19.4 and 1.20.0). An error changes nothing: "registered too late"
-/// is the usual one of a second time, and a portal that has no registry, no `.desktop` file for the
-/// id, or a sandboxed app goes on with the id it found itself.
+/// [`connect`](crate::connect) does this before any other call. A half that keeps a connection
+/// repeats it before each use: a portal that restarted no longer knows the connection and would
+/// take the app for another one.
+///
+/// It waits for the answer, for at most 1,000 ms, since a portal may handle a call sent behind it
+/// first (1.19.4 and 1.20.0). Errors are ignored: a second registration on one connection is
+/// answered with one, and a portal without a registry or without a `.desktop` file for the id goes
+/// on with the id it found itself.
 pub async fn register(connection: &Connection) {
     let _ = register_as(app_id(), connection).await;
 }
 
-/// What a portal made of the app's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Registration {
-    /// It answered from its registry: it took the id, or goes by the one it found itself.
+    /// Its registry answered: it took the id, or keeps the one it found itself.
     Answered,
-    /// It has no registry, as before 1.19.4. It goes by the systemd unit that the program runs in,
-    /// so one app can have two ids: what the desktop started has the app's, and what a terminal or
-    /// the bus started has none.
+    /// It has no registry (before 1.19.4) and goes by the program's systemd unit. One app can then
+    /// have two ids: started from the desktop it has its own, started from a terminal or by the bus
+    /// it has none.
     NoRegistry,
-    /// It was told nothing, since the app has no id.
+    /// The app has no id to tell.
     NotTold,
-    /// It gave no answer in time, or left without one. What is posted then can come under another
-    /// app's id, where no removal reaches it.
+    /// No answer in time, or the portal left. A post could now be filed under another app's id,
+    /// where no removal reaches it.
     Unanswered,
-    /// Another error of the bus's: no portal is there, or none started.
+    /// Any other error: no portal is there, or it did not start.
     Failed,
 }
 
-/// The errors for a call of an interface that the portal does not have.
 const NO_REGISTRY: [&str; 3] = [
     "org.freedesktop.DBus.Error.UnknownMethod",
     "org.freedesktop.DBus.Error.UnknownInterface",
     "org.freedesktop.DBus.Error.UnknownObject",
 ];
 
-/// How the errors of the portal's own start.
 const PORTAL_ERROR: &str = "org.freedesktop.portal.Error.";
 
-/// [`register`] with the app id `id`, and what came of it.
 pub(crate) async fn register_as(id: Option<&str>, connection: &Connection) -> Registration {
     let Some(id) = id else {
         return Registration::NotTold;

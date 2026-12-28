@@ -1,5 +1,4 @@
-//! The dialog: its focus trap, Back, actions and announcement, its size and theme, and what it
-//! does with a chained dialog or a snackbar shown above it.
+//! The dialog: its focus trap, Back, actions, announcement and size.
 
 use framebind_core::testing;
 use std::cell::{Cell, RefCell};
@@ -19,7 +18,6 @@ use super::{
 };
 use crate::{button, column, default_theme, dialog, navigator, show_snackbar, snackbar_host, text};
 
-/// The labels of every button in the tree, in order.
 pub(super) fn buttons(u: &TreeUpdate) -> Vec<String> {
     all(u, Role::Button)
         .into_iter()
@@ -27,7 +25,6 @@ pub(super) fn buttons(u: &TreeUpdate) -> Vec<String> {
         .collect()
 }
 
-/// The focused element now.
 pub(super) fn focused(app: &mut App, env: Env) -> Option<ElementId> {
     app.update(move || env.focus.get_untracked())
 }
@@ -41,13 +38,10 @@ pub(super) struct DialogFixture {
     pub(super) deleted: Rc<Cell<u32>>,
 }
 
-/// What a dialog screen hands its test once built: the env, `open`, the title and the Open
-/// button.
+/// The env, `open`, the title and the Open button.
 pub(super) type DialogOut =
     Rc<RefCell<Option<(Env, Signal<bool>, Signal<&'static str>, ElementId)>>>;
 
-/// A screen with "Behind" and "Open" buttons and a dialog "Delete note?" with a body and the
-/// actions Cancel and Delete.
 pub(super) fn dialog_screen(
     dismissible: bool,
     behind: &Rc<Cell<u32>>,
@@ -81,8 +75,7 @@ pub(super) fn dialog_screen(
     }
 }
 
-/// [`dialog_app_in`] with the user's animations off: the dialog opens and closes in one
-/// frame, so these tests see its settled look at once.
+/// [`dialog_app_in`] with animations off: the dialog opens and closes in one frame.
 pub(super) fn dialog_app(dismissible: bool, w: u32) -> (App, DialogFixture) {
     dialog_app_in(dismissible, w, true)
 }
@@ -126,7 +119,6 @@ fn a_dialog_traps_focus_and_restores_it() {
         ["Behind", "Open"],
         "closed: not there"
     );
-    // Tab to Open, and open it with Enter.
     assert!(app.key_event(KeyEvent::new(Key::Tab, NONE)));
     assert!(app.key_event(KeyEvent::new(Key::Tab, NONE)));
     assert_eq!(focused(&mut app, d.env), Some(d.opener));
@@ -139,7 +131,6 @@ fn a_dialog_traps_focus_and_restores_it() {
     assert_eq!(u.focus, dialog_node, "the focus moved into the dialog");
     assert_eq!(buttons(&u), ["Cancel", "Delete"], "nothing behind it");
     let [cancel, delete] = ["Cancel", "Delete"].map(|l| labelled(&u, Role::Button, l).0);
-    // Tab and Shift+Tab go round inside it.
     for expected in [cancel, delete, cancel, delete] {
         assert!(app.key_event(KeyEvent::new(Key::Tab, NONE)));
         assert_eq!(tree(&mut app).focus, expected);
@@ -148,7 +139,7 @@ fn a_dialog_traps_focus_and_restores_it() {
         assert!(app.key_event(KeyEvent::new(Key::Tab, SHIFT)));
         assert_eq!(tree(&mut app).focus, expected);
     }
-    // Delete (focused now) closes it: the focus is back on Open.
+    // Delete, focused now, closes it.
     assert!(app.key_event(KeyEvent::new(Key::Enter, NONE)));
     assert_eq!(d.deleted.get(), 1);
     assert!(!is_open(&mut app, &d));
@@ -156,7 +147,6 @@ fn a_dialog_traps_focus_and_restores_it() {
     app.frame(0).expect("the dialog leaves");
     assert_eq!(buttons(&tree(&mut app)), ["Behind", "Open"]);
 
-    // Closed by whoever owns `open`: the dialog follows, and gives the focus back too.
     app.update(|| d.open.set(true));
     app.frame(0);
     assert_ne!(focused(&mut app, d.env), Some(d.opener));
@@ -174,15 +164,14 @@ fn back_closes_a_dialog_and_nothing_behind_is_reachable() {
     app.update(|| d.open.set(true));
     app.frame(0);
     assert!(app.can_go_back(), "the dialog takes Back");
-    // Nothing behind it can be acted on: not by a service, nor by a touch (the scrim takes
-    // it, and closes the dialog).
+    // Neither a service nor a touch reaches what is behind. The scrim takes the touch and closes
+    // the dialog.
     let _ = tree(&mut app);
     assert!(!act(&mut app, behind, Action::Click));
     tap(&mut app, behind_at.0, behind_at.1);
     assert_eq!(d.behind.get(), 0);
     assert!(!is_open(&mut app, &d), "a tap on the scrim closes it");
 
-    // Back closes it, and then it is the platform's again.
     app.update(|| d.open.set(true));
     app.frame(0);
     assert!(app.back(BackEvent::Started {
@@ -252,7 +241,6 @@ fn a_gone_dialog_leaves_no_overlay() {
     let u = tree(&mut app);
     assert_eq!(all(&u, Role::Dialog).len(), 1);
 
-    // The screen goes, the dialog open: its scrim, its trap and its Back go with it.
     app.update(|| assert!(nav.pop()));
     run_frames(&mut app, &mut ns, 120);
     assert_eq!(app.update(|| nav.depth()), 1);
@@ -302,7 +290,6 @@ fn a_dialog_announces_its_title_once() {
     );
     app.frame(0);
     assert_eq!(AppCounts::of(&app).pending_announcements, 0);
-    // Closing says nothing; each opening says it once.
     app.update(|| d.open.set(false));
     assert_eq!(AppCounts::of(&app).pending_announcements, 0);
     app.update(|| d.open.set(true));
@@ -311,7 +298,6 @@ fn a_dialog_announces_its_title_once() {
 
 #[test]
 fn a_dialog_is_centred_capped_in_width_inside_the_safe_area_and_themed() {
-    // Wide: 560 dp, centred.
     let (mut app, d) = dialog_app(true, 1600);
     app.update(|| d.open.set(true));
     app.frame(0);
@@ -333,14 +319,14 @@ fn a_dialog_is_centred_capped_in_width_inside_the_safe_area_and_themed() {
 
     themed_and_following_text_settings(&mut app, height);
     assert_eq!(builds.get(), 1, "no rebuild");
-    // Its actions are drawn at the control height; the hit outset reaches the 48 dp target.
+    // Drawn at the control height. The hit outset reaches the 48 dp target.
     let u = tree(&mut app);
     let cancel = bounds(&u, labelled(&u, Role::Button, "Cancel").0);
     assert!(cancel.y1 - cancel.y0 >= 44.0);
 }
 
-/// A 400 × 800 dp app at scale 1 over [`dialog_screen`], with a 24 dp safe area on the left;
-/// its build count and the dialog's `open`.
+/// A 400 × 800 dp app at scale 1 over [`dialog_screen`], with a 24 dp safe area on the left.
+/// Returns its build count and the dialog's `open`.
 fn narrow_dialog_app() -> (App, Rc<Cell<u32>>, Signal<bool>) {
     let builds = Rc::new(Cell::new(0));
     let behind = Rc::new(Cell::new(0));
@@ -366,16 +352,13 @@ fn narrow_dialog_app() -> (App, Rc<Cell<u32>>, Signal<bool>) {
     (app, builds, open)
 }
 
-/// The open dialog of [`narrow_dialog_app`], `height` dp tall: the theme's colours in both
-/// themes, bold glyphs, and a taller card at font scale 2.
 fn themed_and_following_text_settings(app: &mut App, height: f64) {
-    // The theme's colours, in both themes, with no rebuild.
     for dark in [false, true] {
         app.set_system_dark(dark);
         let c = default_theme(dark).colors;
         let fills = fills_at(app, 0);
         let scrim = fills.iter().position(|f| *f == premul(c.scrim));
-        // The card is the sheet material: `Surface` in light, `Fill` in the dark theme.
+        // The sheet material is `Surface` in light and `Fill` in dark.
         let card = if dark { c.fill } else { c.surface };
         let surface = fills.iter().rposition(|f| *f == premul(card));
         assert!(
@@ -383,7 +366,6 @@ fn themed_and_following_text_settings(app: &mut App, height: f64) {
             "dark={dark}: the card above the scrim"
         );
     }
-    // Text follows the bold-text setting (heavier glyphs) and the font scale: the card grows.
     let uvs = |app: &mut App| {
         app.repaint_all();
         let f = app.frame(0).expect("drawn");
@@ -423,7 +405,6 @@ fn dialog_keeps_at_most_three_actions_and_warns() {
     assert_eq!(warnings[0].count, 1);
 }
 
-/// What [`actions_app`] hands its tests.
 pub(super) struct Actions {
     env: Env,
     pub(super) open: Signal<bool>,
@@ -434,9 +415,9 @@ pub(super) struct Actions {
     opener: Slot,
 }
 
-/// A screen with "Behind", "Open" (in a box that is there while `alive`) and two dialogs. The
-/// second, "Next", is built first. The first, "First", has the actions "Again" (opens itself
-/// again), "Elsewhere" (moves the focus to Behind) and "Chain" (opens "Next").
+/// A screen with "Behind", "Open" and two dialogs, "Next" built first. "First" has the actions
+/// "Again" (opens itself again), "Elsewhere" (moves the focus to Behind) and "Chain" (opens
+/// "Next").
 fn actions_app() -> (App, Actions) {
     actions_app_in(true)
 }
@@ -496,7 +477,7 @@ pub(super) fn actions_app_in(next_first: bool) -> (App, Actions) {
     (app, a)
 }
 
-/// Clicks the one button named `name` through the keyboard: focus it, then Enter.
+/// Focuses the button named `name` and presses Enter.
 fn press(app: &mut App, env: Env, name: &str) {
     let u = tree(app);
     let id = labelled(&u, Role::Button, name).0;
@@ -506,8 +487,6 @@ fn press(app: &mut App, env: Env, name: &str) {
     assert!(app.key_event(KeyEvent::new(Key::Enter, NONE)), "{name}");
 }
 
-/// An action that opens its dialog again keeps it open (no second
-/// announcement, the focus stays in it); one that moves the focus keeps that move.
 #[test]
 fn dialog_action_may_reopen_it_or_move_focus() {
     let (mut app, a) = actions_app();
@@ -537,10 +516,8 @@ fn dialog_action_may_reopen_it_or_move_focus() {
     );
 }
 
-/// The focus goes back only to an element that is still there. A
-/// dialog opened from another one's action, and built before it, gives it back to that
-/// action's button, closed with its dialog and so out of the tree: the app clears a focus on a
-/// detached element, so it ends on nothing (the documented limit).
+/// A dialog opened from another one's action, and built before it, gives the focus back to that
+/// action's button. The button has left the tree with its dialog, so the focus ends on nothing.
 #[test]
 fn a_dialog_gives_the_focus_back_only_to_what_is_still_there() {
     let (mut app, a) = actions_app();
@@ -558,7 +535,7 @@ fn a_dialog_gives_the_focus_back_only_to_what_is_still_there() {
         "not to an element that is gone"
     );
 
-    // The chain: First's Chain opens Next, which records Chain's button (focused then).
+    // First's Chain opens Next, which records Chain's button.
     app.update(|| a.open.set(true));
     app.frame(0);
     let u = tree(&mut app);
@@ -580,8 +557,7 @@ fn a_dialog_gives_the_focus_back_only_to_what_is_still_there() {
     );
 }
 
-/// The dialog itself never writes a focus on an element that is gone: every value the focus
-/// signal takes while it closes is seen, not only the one the app leaves after its own check.
+/// Watches every value the focus signal takes, not only the one left after the app's own check.
 #[test]
 fn a_closing_dialog_never_writes_the_focus_to_an_element_that_is_gone() {
     let (mut app, a) = actions_app();
@@ -606,9 +582,8 @@ fn a_closing_dialog_never_writes_the_focus_to_an_element_that_is_gone() {
     );
 }
 
-/// When the chained dialog is built after the one that opens it, the first one's
-/// close runs first and gives the focus back to its opener, which the second one then hands
-/// back when it closes.
+/// The first dialog's close runs first and gives the focus back to its opener, which the second one
+/// then hands back when it closes.
 #[test]
 fn a_chained_dialog_built_after_its_opener_gives_the_focus_back_to_the_first_opener() {
     let (mut app, a) = actions_app_in(false);
@@ -625,9 +600,7 @@ fn a_chained_dialog_built_after_its_opener_gives_the_focus_back_to_the_first_ope
     assert_eq!(focused(&mut app, a.env), Some(opener), "back to Open");
 }
 
-/// Pins the current behaviour of a snackbar shown while a dialog is open,
-/// which the docs tell callers to avoid. It paints above the scrim, but the modal dialog keeps
-/// it from accessibility services. A window-level overlay layer will change this test.
+/// The snackbar paints above the scrim, but the modal dialog keeps it from accessibility services.
 #[test]
 fn a_snackbar_shown_during_a_dialog_paints_above_it_but_is_out_of_reach() {
     let behind = Rc::new(Cell::new(0));
@@ -658,8 +631,7 @@ fn a_snackbar_shown_during_a_dialog_paints_above_it_but_is_out_of_reach() {
 fn the_scrim_covers_the_window_from_a_padded_page() {
     let open = Rc::new(Cell::new(None));
     let o = Rc::clone(&open);
-    // The dialog is built in the inner column: the 400 x 800 window less 40 dp at the sides and
-    // 60 dp above and below.
+    // The inner column is the 400 x 800 window less 40 dp at the sides and 60 dp above and below.
     let mut app = app_at(400, 1.0, move || {
         let shown = signal(false);
         o.set(Some(shown));
@@ -691,7 +663,7 @@ fn the_scrim_covers_the_window_from_a_padded_page() {
     let card = bounds(&u, labelled(&u, Role::Dialog, "Boxed").0);
     assert_eq!((card.x0, card.x1), (16.0, 384.0), "in the window's width");
     assert!((card.y0 + card.y1 - 800.0).abs() < 1.0, "in its middle");
-    // The strip above the box is the scrim's too: a tap there closes the dialog.
+    // The strip above the box is the scrim's too.
     tap(&mut app, 200.0, 10.0);
     assert!(!app.update(move || shown.get_untracked()));
 }

@@ -1,6 +1,4 @@
-//! `framebind_host.h` and the exports of `src/ffi/mod.rs` list the same functions, and the
-//! header's version and codes are the crate's. Both files are read as text, so the test builds
-//! and runs on any host.
+//! `framebind_host.h` against the crate's exports and constants, both read as text.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -20,7 +18,6 @@ fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|_| panic!("a repository file is readable"))
 }
 
-/// `source` without its `/* */` and `//` comments.
 fn without_comments(source: &str) -> String {
     let mut out = String::new();
     let mut rest = source;
@@ -48,7 +45,7 @@ fn is_ffi_name(name: &str) -> bool {
         || (name.starts_with("framebind_") && name.ends_with("_free"))
 }
 
-/// The function names the header declares: an identifier of the ffi families followed by `(`.
+/// Every identifier of the header's function families that a `(` follows.
 fn declared_names(header: &str) -> BTreeSet<String> {
     let text = without_comments(header);
     let bytes = text.as_bytes();
@@ -72,7 +69,6 @@ fn declared_names(header: &str) -> BTreeSet<String> {
     names
 }
 
-/// The names of `pub extern "C" fn` and `pub unsafe extern "C" fn` in `source`.
 fn exported_names(source: &str) -> BTreeSet<String> {
     source
         .lines()
@@ -111,7 +107,6 @@ fn header_and_exports_list_the_same_names() {
     );
 }
 
-/// The text after `#define <name>` in the header.
 fn defined_text(header: &str, name: &str) -> String {
     let text = without_comments(header);
     let value = text
@@ -123,18 +118,15 @@ fn defined_text(header: &str, name: &str) -> String {
     value.trim().to_owned()
 }
 
-/// The value of `#define <name> <integer>` in the header.
 fn defined(header: &str, name: &str) -> i64 {
     defined_text(header, name)
         .parse()
         .unwrap_or_else(|_| panic!("{name} is a number"))
 }
 
-/// One function as a list: its return type and each parameter as `(name, type)`, the types
-/// written as Rust writes them, with no spaces.
+/// The return type, then each parameter's name and type, as Rust writes them without spaces.
 type Signature = (String, Vec<(String, String)>);
 
-/// The Rust type a C type of the header stands for.
 fn rust_type_of(c_type: &str) -> String {
     let squeezed: String = c_type.split_whitespace().collect();
     match squeezed.as_str() {
@@ -163,7 +155,6 @@ fn rust_type_of(c_type: &str) -> String {
     .to_owned()
 }
 
-/// The text between the parenthesis that starts at `open` and its closing one.
 fn inside_parentheses(text: &str, open: usize) -> &str {
     let mut depth = 0;
     for (at, c) in text[open..].char_indices() {
@@ -181,8 +172,6 @@ fn inside_parentheses(text: &str, open: usize) -> &str {
     panic!("the parenthesis closes");
 }
 
-/// The signature the header declares for `name`: the return type is what stands before the name
-/// on its line, and each parameter is `type name`.
 fn header_signature(header: &str, name: &str) -> Signature {
     let text = without_comments(header);
     let call = format!("{name}(");
@@ -209,7 +198,6 @@ fn header_signature(header: &str, name: &str) -> Signature {
     (ret, params)
 }
 
-/// The signature the Rust export `name` has in `source`.
 fn exported_signature(source: &str, name: &str) -> Signature {
     let call = format!("fn {name}(");
     let at = source
@@ -257,7 +245,6 @@ fn header_and_exports_have_the_same_parameters() {
             "{name}: parameter names and types, in order"
         );
     }
-    // The new exports are in the list the loop walked.
     for name in [
         "framebind_host_touch",
         "framebind_host_next_deadline_ns",
@@ -503,7 +490,7 @@ fn header_codes_match_the_rust_codes() {
     ] {
         assert_eq!(defined(&header, name), i64::from(value), "{name}");
     }
-    // A haptic's kind travels in the request's first number, an `int64_t`.
+    // The first number of a request is an `int64_t`.
     for (name, value) in [
         ("FRAMEBIND_HAPTIC_TAP", codes::HAPTIC_TAP),
         ("FRAMEBIND_HAPTIC_LONG_PRESS", codes::HAPTIC_LONG_PRESS),
@@ -516,7 +503,7 @@ fn header_codes_match_the_rust_codes() {
     ] {
         assert_eq!(defined(&header, name), value, "{name}");
     }
-    // The flag bits are `uint32_t` values.
+    // The flag bits are `uint32_t`.
     for (name, value) in [
         (
             "FRAMEBIND_REQUEST_TRAITS_CHANGED",
@@ -556,11 +543,14 @@ fn header_codes_match_the_rust_codes() {
             "FRAMEBIND_DISPLAY_POWER_SAVING",
             codes::DISPLAY_POWER_SAVING,
         ),
+        (
+            "FRAMEBIND_DISPLAY_REDUCE_MOTION",
+            codes::DISPLAY_REDUCE_MOTION,
+        ),
     ] {
         assert_eq!(defined(&header, name), i64::from(value), "{name}");
     }
-    // The ten kinds are the whole closed set, and the entry struct and the version are as they
-    // were: the probe codes are new values of the existing `kind` field.
+    // No other number is a kind.
     assert_eq!(codes::FONT_PROBE_EMOJI, 9);
     assert!(
         header.contains("FRAMEBIND_STATIC_ASSERT(sizeof(FramebindFontEntry) == 40"),
@@ -577,9 +567,7 @@ fn header_codes_match_the_rust_codes() {
     );
 }
 
-/// The three structs the text input exports fill: their sizes and the offsets of every field are
-/// asserted by the header, so a compiler that lays them out otherwise stops. `src/ime/tests.rs`
-/// compares the same numbers with the Rust structs.
+/// `src/ime/tests.rs` compares the same numbers with the Rust structs.
 #[test]
 fn header_asserts_the_text_input_structs() {
     let header = read(&header_path());
@@ -604,8 +592,7 @@ fn header_asserts_the_text_input_structs() {
     }
 }
 
-/// The back codes are `framebind_host`'s own (`framebind_host_back` hands them on unchanged), so
-/// a number that moves there moves the header with it.
+/// `framebind_host_back` hands the codes on as they are.
 #[test]
 fn back_codes_are_the_hosts_codes() {
     use framebind_host::host;

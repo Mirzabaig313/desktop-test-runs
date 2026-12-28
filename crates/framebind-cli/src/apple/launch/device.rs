@@ -1,23 +1,14 @@
-//! `run ios`: install the signed bundle on one iPhone with `xcrun devicectl` and launch it with
-//! the console attached, until the app ends or Ctrl-C.
+//! `run ios`: installs the signed app on an iPhone with `devicectl` and starts it.
 //!
-//! The calls are `devicectl device install app --device <id> <bundle>` and `devicectl device
-//! process launch --device <id> --terminate-existing --console <bundle id>`, read from
-//! `xcrun devicectl <subcommand> --help` (Xcode 27 beta); they are not run against a device in
-//! any test. A device refuses an ad-hoc app, so a run without `--sign` and `--profile` is refused
-//! before anything runs. The device is named with `--device` (a name, an identifier, a serial
-//! number or a UDID, which `xcrun devicectl list devices` shows): the human output of
-//! `list devices` is not stable and its JSON is not read, so the tool picks no device itself.
-//! `--console` carries the app's standard output and error; the shell's `os_log` lines do not
-//! reach the Mac from a device through `devicectl`, so there are none to follow. The name is
-//! one argument, and one that starts with `-` or holds a control character is refused, so it
-//! can be neither an option of `devicectl` nor a second command line.
+//! The developer names the device, since the text output of `devicectl list devices` is not stable.
+//! The console shows the app's standard output and error, but not the shell's `os_log` lines, which
+//! `devicectl` does not carry. Checked against the help of Xcode 27 beta, not on a device.
 
 use super::Run;
 use crate::exit::Failure;
 use crate::system::Invocation;
 
-/// The most characters of a device name or identifier the tool passes to `devicectl`.
+/// The longest name or identifier passed to `devicectl`.
 const MAX_DEVICE_CHARS: usize = 128;
 
 pub(super) fn run(run: &Run<'_>) -> Result<(), Failure> {
@@ -68,8 +59,7 @@ pub(super) fn run(run: &Run<'_>) -> Result<(), Failure> {
     ))
 }
 
-/// The device as one argument of `devicectl`: 1 to [`MAX_DEVICE_CHARS`] characters, no control
-/// character, and not starting with `-`.
+/// A name that starts with `-` would be an option.
 fn check_device(device: &str) -> Result<(), Failure> {
     let length = device.chars().count();
     if length == 0

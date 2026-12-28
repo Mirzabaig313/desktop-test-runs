@@ -1,12 +1,8 @@
-//! The command line, `framebind [-v] <command> [options]`, parsed by hand: the crate has no
-//! dependency.
+//! The command line, `framebind [-v] <command> [options]`.
 //!
-//! `-v`, `--help` and `--version` are the tool's own anywhere before `--`; `--help` wins over
-//! `--version`, and both over a command and its options; given twice, each of the three counts
-//! once. Everything after the first `--` reaches Gradle unchanged, and only `build` takes it. A
-//! command's option given twice is refused, as are an empty argument or value and a value of
-//! `--abi` outside its list. A refusal is one fixed sentence that never quotes the argument, so
-//! nothing a user typed is printed back.
+//! `-v`, `--help` and `--version` work anywhere before `--`. What follows `--` goes to Gradle
+//! unchanged, and only `build` takes it. A refusal never quotes the argument, so nothing the user
+//! typed is printed back.
 
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -14,11 +10,10 @@ use std::slice;
 
 use crate::exit::Failure;
 
-/// The line printed under every refusal of the arguments.
+/// Printed below every refusal of the arguments.
 pub(crate) const USAGE: &str = "usage: framebind [-v] <doctor|create|build|run|add> [options]; \
                                 framebind --help lists the options of each command";
 
-/// What `framebind --help` prints.
 pub(crate) const HELP: &str = concat!(
     "framebind ",
     env!("CARGO_PKG_VERSION"),
@@ -73,10 +68,9 @@ const HELP_OPTION: &str = "--help";
 const VERSION_OPTION: &str = "--version";
 const PLUGIN_OPTION: &str = "--plugin";
 
-/// The five commands, in the order `--help` lists them.
+/// In the order of `--help`.
 const COMMANDS: [&str; 5] = ["doctor", "create", "build", "run", "add"];
 
-/// What the tool was asked to do.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Request {
     /// `-v`: print each command line before it runs.
@@ -84,18 +78,13 @@ pub(crate) struct Request {
     pub(crate) action: Action,
 }
 
-/// The one thing a run does.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Action {
-    /// Print [`HELP`].
     Help,
-    /// Print the version and the pins.
     Version,
-    /// Run a command.
     Command(Command),
 }
 
-/// A command with its options.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     Doctor(DoctorOptions),
@@ -114,20 +103,20 @@ pub(crate) struct DoctorOptions {
     pub(crate) offline: bool,
 }
 
-/// `create <folder> [--id <id>] [--name <label>] [--platforms <list>] [--offline]`. The id, the
-/// label and the platforms are checked by `create`, not here.
+/// `create <folder> [--id <id>] [--name <label>] [--platforms <list>] [--offline]`. `create` checks
+/// the values.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CreateOptions {
     pub(crate) folder: PathBuf,
     pub(crate) id: Option<String>,
     pub(crate) name: Option<String>,
-    /// The platforms the app builds for, as given: words such as `ios` joined by commas.
+    /// As given: words such as `ios`, joined by commas.
     pub(crate) platforms: Option<String>,
-    /// Leave `Cargo.lock` for the first build.
+    /// Leave `Cargo.lock` to the first build.
     pub(crate) offline: bool,
 }
 
-/// `debug` or `release`.
+/// The build type.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Profile {
     #[default]
@@ -135,7 +124,6 @@ pub(crate) enum Profile {
     Release,
 }
 
-/// The processor types `--abi` names.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Abi {
     #[default]
@@ -143,7 +131,7 @@ pub(crate) enum Abi {
     X86_64,
     /// Both of the above.
     All,
-    /// The one attached device's processor type.
+    /// The one the attached device has.
     Device,
 }
 
@@ -159,20 +147,19 @@ impl Abi {
     }
 }
 
-/// What `build` makes: the Android APK, an Apple app or a program for Linux or Windows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Platform {
     #[default]
     Android,
-    /// An `.ipa` for an iPhone.
+    /// An `.ipa` for the iPhone.
     Ios,
-    /// A `.zip` of the app for the iOS Simulator.
+    /// A `.zip` for the iOS Simulator.
     IosSim,
     /// A Mac `.app`.
     Mac,
-    /// A Linux program with its desktop entry, and for a release its archive.
+    /// A folder, and for a release an archive of it.
     Linux,
-    /// A Windows program, and for a release its archive.
+    /// A folder, and for a release a `.zip` of it.
     Windows,
 }
 
@@ -189,49 +176,40 @@ impl Platform {
     }
 }
 
-/// `build [ios|ios-sim|mac|linux|windows] [debug|release] [--abi <abi>] [--allow-screenshots]
-/// [--sign <identity>] [--profile <file>] [--exec <path>] [-- <Gradle arguments>]`. The Android
-/// options go with no platform (`--allow-screenshots` with Linux and Windows too), `--sign` and `--profile` with
-/// an Apple one and `--exec` with Linux, as `build` checks. `Debug` prints no identity name.
+/// The options of `build`. [`check_platform_options`] says which go with which platform. `Debug`
+/// leaves out the identity's name.
 #[derive(Default, PartialEq, Eq)]
 pub(crate) struct BuildOptions {
     pub(crate) platform: Platform,
     pub(crate) profile: Profile,
     pub(crate) abi: Abi,
     pub(crate) allow_screenshots: bool,
-    /// Everything after `--`, unchanged.
+    /// Everything after `--`.
     pub(crate) gradle_arguments: Vec<String>,
-    /// `--sign`: the signing identity's name, which only `codesign` reads.
+    /// `--sign`: the name of the signing identity.
     pub(crate) sign: Option<String>,
-    /// `--profile`: the provisioning profile file, as given.
     pub(crate) provisioning_profile: Option<PathBuf>,
-    /// `--exec`: the path a Linux package installs the program at, checked by [`is_exec_path`].
+    /// `--exec`: where a Linux package installs the program. Checked by [`is_exec_path`].
     pub(crate) exec: Option<String>,
 }
 
-/// `run [ios|ios-sim|mac|linux|windows] [debug|release] [--device <id>] [--sign <identity>]
-/// [--profile <file>] [--check]`.
-/// With no platform the app runs on an Android device and `--device` is its serial; with an
-/// Apple one `--device` names an iPhone or a simulator and the signing options are `build`'s.
-/// `--check` goes with Linux and Windows.
-/// `Debug` prints no identity name.
+/// The options of `run`. `Debug` leaves out the names of the device and the identity.
 #[derive(Default, PartialEq, Eq)]
 pub(crate) struct RunOptions {
     pub(crate) platform: Platform,
     pub(crate) profile: Profile,
-    /// `--device`: an Android serial, an iPhone's name or identifier, or a simulator's UDID. Only
-    /// the tool that asks the device reads it.
+    /// `--device`: an Android serial, an iPhone's name or identifier, or a simulator's UDID.
     pub(crate) device: Option<String>,
-    /// `--sign`: the signing identity's name, which only `codesign` reads.
+    /// As in [`BuildOptions`].
     pub(crate) sign: Option<String>,
-    /// `--profile`: the provisioning profile file, as given.
+    /// As in [`BuildOptions`].
     pub(crate) provisioning_profile: Option<PathBuf>,
-    /// `--check`: a run that ends by itself once the app drew a frame and came to rest.
+    /// `--check`: end once the app has drawn a frame and come to rest.
     pub(crate) check: bool,
 }
 
 impl RunOptions {
-    /// The options of the build a run starts with: the same platform, build type and signing.
+    /// The build a run starts with.
     pub(crate) fn build_options(&self) -> BuildOptions {
         BuildOptions {
             platform: self.platform,
@@ -257,17 +235,17 @@ impl std::fmt::Debug for RunOptions {
     }
 }
 
-/// `add <crate> [cargo add options]` or `add --plugin <folder>`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AddOptions {
-    /// A Rust package: the crate and the options that follow it, for `cargo add` unchanged
-    /// (less the tool's own `-v`, `--help` and `--version`).
+    /// The options go to `cargo add` unchanged, except for the tool's own `-v`, `--help` and
+    /// `--version`.
     Crate {
         name: String,
         cargo_arguments: Vec<String>,
     },
-    /// A plugin package in a local folder.
-    Plugin { folder: PathBuf },
+    Plugin {
+        folder: PathBuf,
+    },
 }
 
 impl std::fmt::Debug for BuildOptions {
@@ -286,7 +264,6 @@ impl std::fmt::Debug for BuildOptions {
     }
 }
 
-/// Parses the arguments after the program name.
 pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Request, Failure> {
     let (before, after) = split_at_separator(utf8(arguments)?);
     let mut verbose = false;
@@ -322,7 +299,6 @@ fn utf8(arguments: impl IntoIterator<Item = OsString>) -> Result<Vec<String>, Fa
         .collect()
 }
 
-/// The words before the first `--`, and the words after it when there is one.
 fn split_at_separator(mut words: Vec<String>) -> (Vec<String>, Option<Vec<String>>) {
     match words.iter().position(|word| word == SEPARATOR) {
         Some(index) => {
@@ -353,14 +329,13 @@ fn command(words: &[String], after: Option<Vec<String>>) -> Result<Command, Fail
     }
 }
 
-/// The options one command takes, by name.
 struct Spec {
     command: &'static str,
     flags: &'static [&'static str],
     values: &'static [&'static str],
 }
 
-/// One argument of a command, its option names taken from its [`Spec`].
+/// One argument. The option names come from the [`Spec`].
 enum Word {
     Flag(&'static str),
     Value(&'static str, String),
@@ -391,18 +366,17 @@ const RUN: Spec = Spec {
     values: &["--device", "--sign", "--profile"],
 };
 
-/// The refusal of an empty argument, such as `framebind create ""`.
+/// The refusal of `framebind create ""`.
 fn empty_argument() -> Failure {
     Failure::bad_arguments("an argument is empty")
 }
 
-/// The refusal of an option or a word a command does not take, which names only the command.
+/// Names only the command, never the argument.
 fn not_taken(command: &str) -> Failure {
     Failure::bad_arguments(format!("an argument is not one framebind {command} takes"))
 }
 
-/// Splits a command's options into words, refusing an unknown option, a missing or empty
-/// value, an empty word, a value on a flag and an option given twice.
+/// Splits a command's arguments by its [`Spec`] and refuses unknown, empty and repeated ones.
 fn words(spec: &Spec, options: &[String]) -> Result<Vec<Word>, Failure> {
     let mut found = Vec::with_capacity(options.len());
     let mut seen: Vec<&'static str> = Vec::new();
@@ -428,10 +402,11 @@ fn words(spec: &Spec, options: &[String]) -> Result<Vec<Word>, Failure> {
     Ok(found)
 }
 
-/// One option, `--name`, `--name value` or `--name=value`. A value given apart may not start
-/// with `-` unless it is a bare `-` (the ad-hoc identity), so `--id --offline` reads as a missing
-/// value; `--name=-x` passes such a value, except `--sign=--x`, which would be an option for
-/// `codesign`. An empty value is no value, in either form.
+/// Reads `--name`, `--name value` or `--name=value`.
+///
+/// A separate value may not start with `-`, so `--id --offline` is a missing value. A bare `-` is
+/// allowed, as `codesign` takes it for ad hoc signing. An identity that starts with `--` would
+/// become an option of `codesign`, so `--sign` refuses it in either form.
 fn option_word(
     spec: &Spec,
     option: &str,
@@ -506,7 +481,7 @@ fn create(options: &[String]) -> Result<CreateOptions, Failure> {
     })
 }
 
-/// Sets the build type from a positional word, once.
+/// Reads the build type, which may be given once.
 fn set_profile(profile: &mut Option<Profile>, word: &str, command: &str) -> Result<(), Failure> {
     let given = match word {
         "debug" => Profile::Debug,
@@ -555,7 +530,7 @@ fn build(options: &[String], gradle_arguments: Vec<String>) -> Result<BuildOptio
     Ok(parsed)
 }
 
-/// A positional word of `build` or `run`: the platform or the build type, each once.
+/// Reads the platform or the build type, each of which may be given once.
 fn platform_or_profile(
     word: &str,
     platform: &mut Option<Platform>,
@@ -573,10 +548,8 @@ fn platform_or_profile(
     }
 }
 
-/// The options `build` takes with each platform: the Android ones with none, `--sign` and
-/// `--profile` as the platform's signing takes them (an iPhone both, a Mac the identity alone,
-/// the simulator neither), `--exec` with Linux alone, `--allow-screenshots` with a debug build of
-/// Linux or Windows too. The sentences quote no value.
+/// Refuses options that do not go with the platform. An iPhone build takes `--sign` and `--profile`
+/// together, a Mac build `--sign` alone, a simulator build neither.
 fn check_platform_options(parsed: &BuildOptions, abi_given: bool) -> Result<(), Failure> {
     let signing = parsed.sign.is_some() || parsed.provisioning_profile.is_some();
     let refused = match parsed.platform {
@@ -608,8 +581,8 @@ fn check_platform_options(parsed: &BuildOptions, abi_given: bool) -> Result<(), 
     Err(Failure::bad_arguments(refused))
 }
 
-/// The options `build linux` and `build windows` take. `others` is whether an Android or Apple option
-/// was given.
+/// As [`check_platform_options`], for Linux and Windows. `others` says that an Android or an Apple
+/// option was given.
 fn check_desktop_options(parsed: &BuildOptions, others: bool) -> Result<(), Failure> {
     let is_windows = parsed.platform == Platform::Windows;
     let refused = if others || !parsed.gradle_arguments.is_empty() {
@@ -630,10 +603,11 @@ fn check_desktop_options(parsed: &BuildOptions, others: bool) -> Result<(), Fail
     Err(Failure::bad_arguments(refused))
 }
 
-/// Whether `path` can be the program of a desktop entry's `Exec` key: an absolute path of printable
-/// ASCII, the characters of a value of type string, with no `=` (the specification forbids it) and no
-/// `%` (GLib looks the program up before it turns `%%` into `%`, so it finds none). The rule of
-/// `is_exec_path` in `scripts/build-desktop.sh`.
+/// Whether `path` can be the `Exec` key of a desktop entry.
+///
+/// The Desktop Entry Specification forbids `=` in it. GLib looks the program up before it turns
+/// `%%` into `%`, so a path with `%` is never found. Same rule as `is_exec_path` in
+/// `scripts/build-desktop.sh`.
 pub(crate) fn is_exec_path(path: &str) -> bool {
     path.starts_with('/')
         && !path.ends_with('/')
@@ -689,8 +663,7 @@ fn is_plugin_option(word: &str) -> bool {
     word == PLUGIN_OPTION || word.starts_with("--plugin=")
 }
 
-/// `add <crate> [cargo add options]`: the crate comes first, and the options after it pass to
-/// `cargo add` as they are. `add --plugin <folder>` takes nothing else.
+/// `add <crate> [cargo add options]` or `add --plugin <folder>`.
 fn add(options: &[String]) -> Result<AddOptions, Failure> {
     let Some((first, rest)) = options.split_first() else {
         return Err(add_needs_a_crate());
@@ -721,14 +694,12 @@ fn add(options: &[String]) -> Result<AddOptions, Failure> {
     })
 }
 
-/// The `cargo add` options that would point it at another manifest, another package of the
-/// workspace or other configuration, each by its long name.
+/// Options of `cargo add` that would point it at another crate or another configuration.
 const RETARGETING_OPTIONS: [&str; 3] = ["--manifest-path", "--package", "--config"];
 
-/// The long name of the retargeting option `word` gives, in any spelling cargo takes: the long
-/// name alone or with `=value`, or `-m` or `-p` as a short option alone, with its value joined,
-/// or inside a cluster of flags (`-nm`, `-qp`). In a cluster, `-F` and `-Z` take the rest of
-/// the word as their value, so `-Fmp` names features, not a package.
+/// The retargeting option `word` gives, in any spelling cargo takes: `--package`, `--package=x`,
+/// `-p`, `-px` or in a cluster such as `-qp`. `-F` and `-Z` take the rest of a cluster as their
+/// value, so `-Fmp` names features.
 fn retargeting_option(word: &str) -> Option<&'static str> {
     if let Some(long) = word.strip_prefix("--") {
         let name = long.split('=').next().unwrap_or_default();
@@ -776,8 +747,8 @@ fn plugin(options: &[String]) -> Result<AddOptions, Failure> {
     })
 }
 
-/// The folder a user names. On Windows `C:app` means the current folder of drive C, which is not
-/// the folder the tool runs in, so a drive with no `\` after it is refused.
+/// On Windows `C:app` is relative to the current folder of drive C, not to the folder the tool runs
+/// in, so it is refused.
 fn folder_argument(given: &str) -> Result<PathBuf, Failure> {
     let folder = Path::new(given);
     let names_a_drive = matches!(folder.components().next(), Some(Component::Prefix(_)));

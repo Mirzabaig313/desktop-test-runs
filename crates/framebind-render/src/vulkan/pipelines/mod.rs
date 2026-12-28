@@ -1,6 +1,5 @@
-//! The render pass and the shadow, quad, line, glyph and color-glyph pipelines,
-//! built to the pipeline contract of the shaders in `shaders/` (see
-//! `shaders/mod.rs`).
+//! The render pass, the pipelines and the atlas descriptor sets. `shaders/mod.rs` describes what
+//! the shaders expect.
 
 use ash::vk;
 
@@ -34,7 +33,6 @@ use crate::shaders::{
 };
 use crate::vertex_format::VertexFormat;
 
-/// The push constant range of every pipeline layout.
 fn push_constant_range() -> vk::PushConstantRange {
     vk::PushConstantRange {
         stage_flags: vk::ShaderStageFlags::VERTEX,
@@ -43,9 +41,7 @@ fn push_constant_range() -> vk::PushConstantRange {
     }
 }
 
-/// One pipeline of a variant set: the kind it draws, its shaders, the instance layout it
-/// shares with the kind's own pipeline, and whether it samples an atlas (and so uses the glyph
-/// pipeline layout).
+/// One pipeline of a variant set. One that samples an atlas uses the glyph pipeline layout.
 pub(crate) struct SetVariant {
     pub kind: Kind,
     pub words: ShaderModuleWords,
@@ -53,7 +49,7 @@ pub(crate) struct SetVariant {
     pub samples_atlas: bool,
 }
 
-/// The kinds with a position variant; `line.wgsl` already computes from the position.
+/// `line.wgsl` has no variant, since it computes from the position anyway.
 pub(crate) const POSITION_VARIANTS: [SetVariant; 4] = [
     SetVariant {
         kind: Kind::Shadow,
@@ -81,9 +77,8 @@ pub(crate) const POSITION_VARIANTS: [SetVariant; 4] = [
     },
 ];
 
-/// The kinds with a clamped variant: the four of [`POSITION_VARIANTS`] in their order, then the
-/// line. The line's is `line.wgsl` with no clip test, for a line that lies inside its clip; a
-/// line that crosses its clip keeps today's pipeline, which tests it.
+/// The order of [`POSITION_VARIANTS`], then the line without a clip test, for lines that lie inside
+/// their clip.
 pub(crate) const CLAMPED_VARIANTS: [SetVariant; 5] = [
     SetVariant {
         kind: Kind::Shadow,
@@ -120,48 +115,40 @@ pub(crate) const CLAMPED_VARIANTS: [SetVariant; 5] = [
 pub(crate) struct Pipelines {
     pub render_pass: vk::RenderPass,
     set_layout: vk::DescriptorSetLayout,
-    /// Shadow, quad and line: no descriptor sets.
+    /// Shadow, quad and line: no descriptor set.
     pub plain_layout: vk::PipelineLayout,
-    /// Glyph and color glyph: one set with an atlas image and its sampler.
+    /// Glyphs and pictures: one set with a texture and two samplers.
     pub glyph_layout: vk::PipelineLayout,
     pub shadow: vk::Pipeline,
     pub quad: vk::Pipeline,
     pub line: vk::Pipeline,
     pub glyph: vk::Pipeline,
     pub color_glyph: vk::Pipeline,
-    /// The position set, parallel to [`POSITION_VARIANTS`]; null until
-    /// [`Self::create_position_set`] makes it.
+    /// As [`POSITION_VARIANTS`]. Null until [`Self::create_position_set`].
     position: [vk::Pipeline; POSITION_VARIANTS.len()],
-    /// The clamped set, parallel to [`CLAMPED_VARIANTS`]; null until
-    /// [`Self::create_clamped_set`] makes it.
+    /// As [`CLAMPED_VARIANTS`]. Null until [`Self::create_clamped_set`].
     clamped: [vk::Pipeline; CLAMPED_VARIANTS.len()],
-    /// The flat opaque pipeline of the colour-only pass (`PipelineGroup::OpaqueRuns`); null until
-    /// [`Self::create_opaque_runs`] makes it.
+    /// Null until [`Self::create_opaque_runs`].
     opaque_runs: vk::Pipeline,
-    /// The colour-plus-depth render pass (`depth::create_depth_pass`); null until
-    /// [`Self::create_depth_groups`] makes it. The depth framebuffers are made for it.
+    /// Null until [`Self::create_depth_groups`].
     depth_pass: vk::RenderPass,
-    /// The flat opaque pipeline of the depth pass (`PipelineGroup::OpaqueDepth`, pass A); null
-    /// until [`Self::create_depth_groups`] makes it.
+    /// Pass A's pipeline. Null until [`Self::create_depth_groups`].
     opaque_depth: vk::Pipeline,
-    /// Pass B's pipelines, parallel to [`PASS_B_VARIANTS`]; null until
-    /// [`Self::create_depth_groups`] makes them.
+    /// As [`PASS_B_VARIANTS`]. Null until [`Self::create_depth_groups`].
     pass_b: [vk::Pipeline; PASS_B_VARIANTS.len()],
-    /// The picture pipeline of each set and of pass B, each made with its set or group.
+    /// Each made with its set or with pass B.
     pictures: PicturePipelines,
-    /// The nearest-texel sampler of an atlas set's binding 1.
     sampler: vk::Sampler,
-    /// The linear sampler of an atlas set's binding 2, for glyphs drawn scaled.
+    /// For glyphs drawn scaled.
     linear_sampler: vk::Sampler,
     pool: vk::DescriptorPool,
-    /// Grey atlas image (binding 0) and samplers (bindings 1 and 2); see [`Self::bind_atlas`].
+    /// See [`Self::bind_atlas`].
     pub atlas_set: vk::DescriptorSet,
-    /// The same for the color atlas.
     pub color_atlas_set: vk::DescriptorSet,
 }
 
 impl Pipelines {
-    /// Placeholder owning nothing; destroying it is a no-op.
+    /// Owns nothing. Destroying it does nothing.
     pub fn null() -> Self {
         Self {
             render_pass: vk::RenderPass::null(),
@@ -188,8 +175,8 @@ impl Pipelines {
         }
     }
 
-    /// The render pass, today's pipelines, the interpolated picture pipeline in `form` and the
-    /// atlases' sets; the other sets, and their picture pipelines, come later.
+    /// Makes the render pass, the interpolated pipelines and the atlas sets. The other pipelines
+    /// come later. Pictures are drawn in `form`.
     ///
     /// # Safety
     /// `device` must be valid.
@@ -200,12 +187,12 @@ impl Pipelines {
     ) -> Result<Self, RenderError> {
         let mut p = Self::null();
         p.pictures = PicturePipelines::null(form);
-        // SAFETY: valid device (caller); on error every handle made so far is
-        // destroyed (destroying a null handle is a no-op) and never used.
+        // SAFETY: valid device (caller). `p` is destroyed on an error, and null handles are
+        // ignored.
         match unsafe { p.fill(device, format) } {
             Ok(()) => Ok(p),
             Err(e) => {
-                // SAFETY: nothing has been submitted that uses these objects.
+                // SAFETY: nothing was submitted that uses these objects.
                 unsafe { p.destroy(device) };
                 Err(e)
             }
@@ -215,8 +202,7 @@ impl Pipelines {
     /// # Safety
     /// `device` must be valid.
     unsafe fn fill(&mut self, d: &ash::Device, format: vk::Format) -> Result<(), RenderError> {
-        // SAFETY (whole body): create infos and the arrays they point to live
-        // until each call returns; the device is valid (caller).
+        // SAFETY: valid device (caller).
         unsafe {
             self.render_pass = create_render_pass(d, format)?;
             self.create_layouts(d)?;
@@ -226,13 +212,10 @@ impl Pipelines {
         Ok(())
     }
 
-    /// The atlas set layout and the two pipeline layouts: plain, and glyph (with the set).
-    ///
     /// # Safety
     /// `device` must be valid.
     unsafe fn create_layouts(&mut self, d: &ash::Device) -> Result<(), RenderError> {
-        // SAFETY (whole body): create infos and the arrays they point to live
-        // until each call returns; the device is valid (caller).
+        // SAFETY: valid device (caller). The create infos and their arrays outlive each call.
         unsafe {
             let bindings = atlas_set_bindings();
             let set_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
@@ -250,15 +233,12 @@ impl Pipelines {
         Ok(())
     }
 
-    /// The five pipelines, in the render pass.
-    ///
     /// # Safety
     /// `device` must be valid.
     unsafe fn create_pipelines(&mut self, d: &ash::Device) -> Result<(), RenderError> {
-        let state = group_plan(PipelineGroup::Today).state;
-        // SAFETY (whole body): create infos and the arrays they point to live
-        // until each call returns; the device is valid (caller); today's state has no depth,
-        // as the colour-only pass has no depth attachment.
+        let state = group_plan(PipelineGroup::Interpolated).state;
+        // SAFETY: valid device (caller). The state has no depth test, and the render pass no depth
+        // attachment.
         unsafe {
             self.shadow = create_pipeline(
                 d,
@@ -305,12 +285,11 @@ impl Pipelines {
         Ok(())
     }
 
-    /// Makes the picture pipeline of `variant` in `render_pass` with the glyph layout and
-    /// `state`, in the form chosen at start. One that exists already is kept.
+    /// Makes the picture pipeline `variant`, unless it exists.
     ///
     /// # Safety
-    /// `d` made the render pass and the layouts, and `state` fits `render_pass` (depth state only
-    /// in the depth pass).
+    /// `d` made the render pass and the layouts, and `state` has a depth test only when
+    /// `render_pass` has a depth attachment.
     unsafe fn make_picture(
         &mut self,
         d: &ash::Device,
@@ -323,24 +302,18 @@ impl Pipelines {
         }
         let words = self.pictures.words(variant);
         let layout = PicturePipelines::layout(variant);
-        // SAFETY: the caller's duty. Every picture shader reads the glyph atlases' set (texture at
-        // 0, the two samplers at 1 and 2) and the 48-byte push block from the vertex stage, and
-        // takes `PICTURE_LAYOUT`, or `PICTURE_DEPTH_LAYOUT` for pass B, as its inputs
-        // (`picture_inputs_follow_the_instance_layout` in `tests/shader_layout.rs`,
-        // `the_depth_picture_layout_adds_only_the_sequence`), so the glyph layout fits it.
+        // SAFETY: this function's contract. The picture shaders read the atlas set and the push
+        // block, and take the instance layout of their variant (`tests/shader_layout.rs`), so the
+        // glyph layout fits.
         let pipeline =
             unsafe { create_pipeline(d, render_pass, self.glyph_layout, words, layout, state) }?;
         self.pictures.put(variant, pipeline);
         Ok(())
     }
 
-    /// The pipeline that draws `kind` from `set`: a null handle for a kind of the position or
-    /// the clamped set (the picture's among them) before [`Self::create_position_set`] or
-    /// [`Self::create_clamped_set`] has made it, and in every set for glass, which has no
-    /// pipeline. `VulkanBackend` chooses either set only after that call succeeded, and the draw
-    /// plan draws a glass batch with the quad's pipeline, so a draw does not meet the null handle. In
-    /// the clamped set the line is the one with no clip test, which draws only a line that lies
-    /// inside its clip: a draw of lines takes [`Self::line_pipeline`], by each line's route.
+    /// The pipeline that draws `kind` from `set`, null when it was not made. The backend chooses a
+    /// set only after it was made. The line of the clamped set has no clip test, so draw lines with
+    /// [`Self::line_pipeline`].
     pub fn pipeline(&self, set: PipelineSet, kind: Kind) -> vk::Pipeline {
         let variant = |variants: &[SetVariant], slots: &[vk::Pipeline]| {
             variants
@@ -358,7 +331,8 @@ impl Pipelines {
         }
         match kind {
             Kind::Shadow => self.shadow,
-            // None here: the draw plan draws a fallback with the quad's, and glass with the glass pass's.
+            // The draw plan draws a fallback with the quad's pipeline and glass with that of the
+            // glass pass.
             Kind::Glass => vk::Pipeline::null(),
             Kind::Quad => self.quad,
             Kind::Picture => self.picture_pipeline(set),
@@ -368,18 +342,11 @@ impl Pipelines {
         }
     }
 
-    /// The picture pipeline of the colour-only pass's `set`: a null handle before its set was
-    /// made.
     fn picture_pipeline(&self, set: PipelineSet) -> vk::Pipeline {
         self.pictures.for_set(set)
     }
 
-    /// The pipeline that draws a line of `route` in `pass`. In the colour-only pass, under the
-    /// clamped set: today's line, in every set, for a line that keeps the clip test, and the
-    /// clamped set's own for one that does not (a null handle before
-    /// [`Self::create_clamped_set`] has made it). In the colour-plus-depth pass, pass B's two
-    /// depth-writing lines: the clip-tested one and the clamped one (null before
-    /// [`Self::create_depth_groups`] has made them).
+    /// The pipeline for lines of `route` in `pass`, null when it was not made.
     pub fn line_pipeline(&self, route: LineRoute, pass: RenderPassUse) -> vk::Pipeline {
         match (pass, route) {
             (RenderPassUse::ColourOnly, LineRoute::WithClipTest) => self.line,
@@ -395,16 +362,13 @@ impl Pipelines {
         }
     }
 
-    /// The pipeline `pipeline` names: a null handle for one that was not made (the position and
-    /// clamped sets, the flat opaque pipelines and pass B's), which a frame draws only after the
-    /// choice that makes it succeeded ([`Self::pipeline`], [`Self::line_pipeline`],
-    /// [`Self::has_opaque_runs`], [`Self::has_depth_groups`]). A kind with no pass B variant of
-    /// its own (a line draws by route) names the first slot of its kind.
+    /// The pipeline that `pipeline` names, null when it was not made. The backend plans only with
+    /// pipelines that exist.
     pub(super) fn pipeline_for(&self, pipeline: PipelineRef) -> vk::Pipeline {
         match pipeline {
             PipelineRef::Kind(set, kind) => self.pipeline(set, kind),
             PipelineRef::Line(route, pass) => self.line_pipeline(route, pass),
-            // The glass pass has its own (`GlassPass::surface_draw`), bound with its layer's set.
+            // The glass pass has its own (`GlassPass::surface_draw`).
             PipelineRef::Glass { .. } | PipelineRef::GlassPassB { .. } => vk::Pipeline::null(),
             PipelineRef::PassB(Kind::Picture) => self.pictures.get(PictureVariant::Depth),
             PipelineRef::PassB(kind) => PASS_B_VARIANTS
@@ -416,23 +380,19 @@ impl Pipelines {
         }
     }
 
-    /// Whether every pipeline of the clamped set exists.
     pub fn has_clamped_set(&self) -> bool {
         self.clamped.iter().all(|p| *p != vk::Pipeline::null())
             && self.pictures.get(PictureVariant::Clamped) != vk::Pipeline::null()
     }
 
-    /// Makes the position set beside today's pipelines, in the same render pass and with the
-    /// same pipeline layouts. A pipeline that exists already is kept. When one fails, the ones
-    /// made before it stay and `destroy` frees them.
+    /// Makes the pipelines of [`PipelineSet::Position`], unless they exist. After an error,
+    /// `destroy` frees those that were made.
     ///
     /// # Safety
-    /// `d` must be the device the render pass and the layouts were made on, and no pending
-    /// command buffer may be recording a draw that replaces these pipelines (none does: they
-    /// are only added).
+    /// `d` made the render pass and the layouts.
     pub unsafe fn create_position_set(&mut self, d: &ash::Device) -> Result<(), RenderError> {
         let state = group_plan(PipelineGroup::Position).state;
-        // SAFETY: the caller's contract; `position` is parallel to `POSITION_VARIANTS`.
+        // SAFETY: this function's contract. `position` is parallel to `POSITION_VARIANTS`.
         unsafe {
             create_variants(
                 d,
@@ -445,15 +405,13 @@ impl Pipelines {
         }
     }
 
-    /// Makes the clamped set beside the others, in the same render pass and with the same
-    /// pipeline layouts, as [`Self::create_position_set`] does the position set.
+    /// Makes the pipelines of [`PipelineSet::Clamped`], as [`Self::create_position_set`] does.
     ///
     /// # Safety
-    /// As [`Self::create_position_set`]: `d` must be the device the render pass and the layouts
-    /// were made on, and nothing recorded may be replaced (the call only adds pipelines).
+    /// As [`Self::create_position_set`].
     pub unsafe fn create_clamped_set(&mut self, d: &ash::Device) -> Result<(), RenderError> {
         let state = group_plan(PipelineGroup::Clamped).state;
-        // SAFETY: the caller's contract; `clamped` is parallel to `CLAMPED_VARIANTS`.
+        // SAFETY: this function's contract. `clamped` is parallel to `CLAMPED_VARIANTS`.
         unsafe {
             create_variants(
                 d,
@@ -466,13 +424,11 @@ impl Pipelines {
         }
     }
 
-    /// Makes the flat opaque pipeline (`PipelineGroup::OpaqueRuns`: blend off, no depth state) in
-    /// today's colour-only pass, beside the others, with the plain pipeline layout. A pipeline
-    /// that exists already is kept.
+    /// Makes the flat pipeline that draws opaque interiors in the colour-only pass, unless it
+    /// exists.
     ///
     /// # Safety
-    /// As [`Self::create_position_set`]: `d` must be the device the render pass and the layout
-    /// were made on, and nothing recorded may be replaced (the call only adds a pipeline).
+    /// As [`Self::create_position_set`].
     pub(super) unsafe fn create_opaque_runs(&mut self, d: &ash::Device) -> Result<(), RenderError> {
         if self.opaque_runs != vk::Pipeline::null() {
             return Ok(());
@@ -483,11 +439,9 @@ impl Pipelines {
             RenderPassUse::ColourOnly,
             "`render_pass` is the colour-only pass"
         );
-        // SAFETY: the caller's contract. The shader reads no descriptor set and the 48-byte push
-        // constant block `plain_layout` declares (`the_opaque_shader_is_flat_and_binds_nothing`
-        // and `every_shader_declares_the_48_byte_push_constant` in `tests/shader_layout.rs`), and
-        // its vertex inputs are `OPAQUE_LAYOUT`'s (`the_opaque_vertex_reads_32_bytes`). The plan's
-        // state has no depth, which the colour-only pass has no attachment for.
+        // SAFETY: this function's contract. The shader reads only the push block and takes
+        // `OPAQUE_LAYOUT` (`tests/shader_layout.rs`). The state has no depth test, as the pass has
+        // no depth attachment.
         self.opaque_runs = unsafe {
             create_pipeline(
                 d,
@@ -501,18 +455,16 @@ impl Pipelines {
         Ok(())
     }
 
-    /// Whether the flat opaque pipeline of the colour-only pass exists.
     pub fn has_opaque_runs(&self) -> bool {
         self.opaque_runs != vk::Pipeline::null()
     }
 
-    /// The colour-plus-depth render pass: a null handle before [`Self::create_depth_groups`]
-    /// has made it.
+    /// Null until [`Self::create_depth_groups`].
     pub fn depth_pass(&self) -> vk::RenderPass {
         self.depth_pass
     }
 
-    /// Whether the colour-plus-depth pass and every pipeline made for it exist.
+    /// Whether the depth pass and all its pipelines exist.
     pub fn has_depth_groups(&self) -> bool {
         self.depth_pass != vk::RenderPass::null()
             && self.opaque_depth != vk::Pipeline::null()
@@ -520,19 +472,12 @@ impl Pipelines {
             && self.pictures.get(PictureVariant::Depth) != vk::Pipeline::null()
     }
 
-    /// Makes the colour-plus-depth render pass for `colour_format` and the pipelines made for
-    /// it: `opaque_depth` (`PipelineGroup::OpaqueDepth`: blend off, depth test LESS with write,
-    /// pass A) and pass B's six ([`PASS_B_VARIANTS`], `PipelineGroup::PassB`: blend over,
-    /// depth test LESS, no write). A pass or a pipeline that exists already is kept; when one
-    /// fails, the ones made before it stay and `destroy` frees them. An error without making
-    /// anything when `opaque_runs` does not exist: the overflow frame draws with it in the
-    /// colour-only pass, so a depth mode without it would have no pipeline for that frame
-    /// (`depth_groups_wanted`).
+    /// Makes the depth pass and its pipelines, unless they exist. It is an error to call it without
+    /// the flat pipeline of the colour-only pass, which draws a frame with too many instances for
+    /// depth.
     ///
     /// # Safety
-    /// As [`Self::create_position_set`]: `d` must be the device the layouts were made on, and
-    /// nothing recorded may be replaced (the call only adds a pass and pipelines).
-    /// `colour_format` must be the format the colour-only pass was made with.
+    /// As [`Self::create_position_set`]. The colour-only pass was made with `colour_format`.
     pub(super) unsafe fn create_depth_groups(
         &mut self,
         d: &ash::Device,
@@ -552,13 +497,11 @@ impl Pipelines {
                 RenderPassUse::ColourDepth,
                 "`depth_pass` is the colour-plus-depth pass"
             );
-            // SAFETY: the caller's contract; the row's state has a depth test, which
-            // `depth_pass` has an attachment for (`depth_pass_plan`'s attachment 1).
+            // SAFETY: this function's contract. The state has a depth test, and `depth_pass` a
+            // depth attachment.
             unsafe { self.make_depth_group(d, entry, row.state) }?;
         }
-        // Pass B's picture pipeline, with pass B's state.
-        // SAFETY: the caller's contract; pass B's state has a depth test, which `depth_pass` has
-        // an attachment for.
+        // SAFETY: as above.
         unsafe {
             self.make_picture(
                 d,
@@ -569,13 +512,10 @@ impl Pipelines {
         }
     }
 
-    /// Makes the pipelines of `entry` in the depth pass with `state`: a `One` entry is
-    /// `opaque_depth`, a `Variants` entry fills `pass_b`, which is parallel to
-    /// [`PASS_B_VARIANTS`]. A pipeline that exists already is kept.
+    /// Makes the pipelines of `entry` in the depth pass, unless they exist.
     ///
     /// # Safety
-    /// As [`Self::create_depth_groups`], with `depth_pass` made; `state` must be the row of
-    /// `entry.group`, whose depth state suits the pass.
+    /// As [`Self::create_depth_groups`]. `depth_pass` exists, and `state` is that of `entry.group`.
     unsafe fn make_depth_group(
         &mut self,
         d: &ash::Device,
@@ -587,17 +527,14 @@ impl Pipelines {
                 if self.opaque_depth != vk::Pipeline::null() {
                     return Ok(());
                 }
-                // SAFETY: the caller's contract. The shader reads no descriptor set and the
-                // 48-byte push constant block `plain_layout` declares
-                // (`the_opaque_shader_is_flat_and_binds_nothing` and
-                // `every_shader_declares_the_48_byte_push_constant` in `tests/shader_layout.rs`),
-                // and its vertex inputs are `OPAQUE_LAYOUT`'s (`the_opaque_vertex_reads_32_bytes`).
+                // SAFETY: this function's contract. The shader reads only the push block and takes
+                // `OPAQUE_LAYOUT` (`tests/shader_layout.rs`).
                 self.opaque_depth = unsafe {
                     create_pipeline(d, self.depth_pass, self.plain_layout, words, layout, state)
                 }?;
                 Ok(())
             }
-            // SAFETY: the caller's contract; `variants` is `PASS_B_VARIANTS`, as `pass_b` is.
+            // SAFETY: this function's contract. `variants` is `PASS_B_VARIANTS`, as `pass_b` is.
             DepthGroupPipelines::Variants(variants) => unsafe {
                 create_variants(
                     d,
@@ -610,15 +547,11 @@ impl Pipelines {
         }
     }
 
-    /// The two atlas samplers, the descriptor pool, and one set per atlas.
-    ///
     /// # Safety
     /// `device` must be valid.
     unsafe fn create_descriptor_sets(&mut self, d: &ash::Device) -> Result<(), RenderError> {
-        // SAFETY (whole body): create infos and the arrays they point to live
-        // until each call returns; the device is valid (caller). A sampler made here is owned
-        // by `self` and destroyed once by `destroy` (a failure after it leaves the handle in
-        // `self`, which `new` destroys).
+        // SAFETY: valid device (caller). The create infos and their arrays outlive each call. After
+        // an error `new` destroys what was made.
         unsafe {
             self.sampler = d
                 .create_sampler(&atlas_sampler_info(), None)
@@ -627,7 +560,6 @@ impl Pipelines {
                 .create_sampler(&linear_atlas_sampler_info(), None)
                 .map_err(vk_err)?;
 
-            // One set per atlas, both with the glyph set layout.
             let sizes = atlas_pool_sizes(ATLAS_SETS);
             let pool = vk::DescriptorPoolCreateInfo::default()
                 .max_sets(ATLAS_SETS)
@@ -644,7 +576,6 @@ impl Pipelines {
         Ok(())
     }
 
-    /// The descriptor set that samples `atlas`.
     pub fn set_for(&self, atlas: Atlas) -> vk::DescriptorSet {
         match atlas {
             Atlas::Grey => self.atlas_set,
@@ -652,33 +583,30 @@ impl Pipelines {
         }
     }
 
-    /// Points `atlas`'s descriptor set at a new atlas view, and at both samplers.
+    /// Points the descriptor set of `atlas` at a new view.
     ///
     /// # Safety
-    /// No pending command buffer may use the set (the caller waits for the
-    /// device to be idle), and `view` must stay alive while the set is used.
+    /// No pending command buffer uses the set, and `view` outlives its use.
     pub unsafe fn bind_atlas(&self, d: &ash::Device, atlas: Atlas, view: vk::ImageView) {
-        // SAFETY: the caller's duty.
+        // SAFETY: this function's contract.
         unsafe { self.write_texture_set(d, self.set_for(atlas), view) };
     }
 
-    /// The descriptor set layout of the atlases' sets, which the picture sets and the glass pass's glyph
-    /// pipelines share.
+    /// The layout of the atlas sets, which the picture sets and the glass pass share.
     pub(super) fn texture_set_layout(&self) -> vk::DescriptorSetLayout {
         self.set_layout
     }
 
-    /// The pool sizes of `sets` sets of the atlases' layout.
+    /// The pool sizes for `sets` sets of [`Self::texture_set_layout`].
     pub(super) fn texture_pool_sizes(&self, sets: u32) -> Vec<vk::DescriptorPoolSize> {
         atlas_pool_sizes(sets)
     }
 
-    /// Writes `set`, a set of the atlases' layout, to name `view` (in
-    /// `SHADER_READ_ONLY_OPTIMAL`) at binding 0 and the nearest and linear samplers at bindings 1
-    /// and 2.
+    /// Lets `set` name `view`, which is sampled in `SHADER_READ_ONLY_OPTIMAL`, and the two
+    /// samplers.
     ///
     /// # Safety
-    /// `set` is a set of this device of the atlases' layout, and no pending command buffer binds
+    /// `set` has the layout of [`Self::texture_set_layout`], and no pending command buffer binds
     /// it.
     pub(super) unsafe fn write_texture_set(
         &self,
@@ -718,17 +646,16 @@ impl Pipelines {
                 .descriptor_type(vk::DescriptorType::SAMPLER)
                 .image_info(&linear),
         ];
-        // SAFETY: the caller's duties (no pending command buffer uses the set, `view` lives on)
-        // are what make the update legal; the three writes name this set's own bindings, each
-        // with the descriptor type the layout declares, and the info arrays outlive the call.
+        // SAFETY: this function's contract. The writes name the bindings and types that the layout
+        // declares.
         unsafe { d.update_descriptor_sets(&writes, &[]) };
     }
 
     /// # Safety
-    /// The GPU must be done with every object (device idle).
+    /// The device is idle.
     pub unsafe fn destroy(&mut self, d: &ash::Device) {
-        // SAFETY: guaranteed by the caller; reverse creation order. Freeing
-        // the pool frees the set; null handles are ignored by Vulkan.
+        // SAFETY: this function's contract. Freeing the pool frees its sets, and null handles are
+        // ignored.
         unsafe {
             d.destroy_descriptor_pool(self.pool, None);
             d.destroy_sampler(self.linear_sampler, None);
@@ -756,11 +683,8 @@ impl Pipelines {
     }
 }
 
-/// The one color attachment of a render pass, as plain values: cleared on load, stored. Both
-/// the swapchain's pass and the lab's offscreen pass are built from it with a different
-/// `final_layout`, so every pipeline made for one is compatible with the other (render pass
-/// compatibility depends on the formats and the sample counts; layouts and operations do not
-/// take part). A test compares the two plans field by field.
+/// The colour attachment of a render pass. Passes that differ only in layouts and load or store
+/// operations are compatible, so they share pipelines and framebuffers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct AttachmentPlan {
     pub format: vk::Format,
@@ -774,7 +698,6 @@ pub(super) struct AttachmentPlan {
 }
 
 impl AttachmentPlan {
-    /// The attachment of `format` that ends in `final_layout`.
     pub(super) fn colour(format: vk::Format, final_layout: vk::ImageLayout) -> Self {
         Self {
             format,
@@ -788,12 +711,9 @@ impl AttachmentPlan {
         }
     }
 
-    /// The attachment of `format` that keeps what the image holds: loaded, not cleared, from
-    /// `COLOR_ATTACHMENT_OPTIMAL` back to `PRESENT_SRC_KHR`. For the lab's look check, which
-    /// loads a presented image and draws nothing. The image is in `PRESENT_SRC_KHR` when it is
-    /// acquired, so a barrier before the pass moves it to the initial layout, with the read
-    /// access the load needs (`ImageUse::ColourReadWrite`); the pass's dependency stays the
-    /// production pass's (see [`AttachmentPlan::dependency`]).
+    /// Keeps what the image holds. A barrier before the pass moves the image from `PRESENT_SRC_KHR`
+    /// to the initial layout, with the read access that the load needs. The pass's dependency has
+    /// to stay as it is ([`AttachmentPlan::dependency`]).
     #[cfg(any(test, feature = "lab"))]
     pub(super) fn colour_loaded(format: vk::Format) -> Self {
         Self {
@@ -803,12 +723,9 @@ impl AttachmentPlan {
         }
     }
 
-    /// The pass's external dependency: the acquire semaphore is waited at
-    /// `COLOR_ATTACHMENT_OUTPUT`, so the layout transition and the colour writes wait for it too.
-    /// It is the same for every plan, on purpose: render pass compatibility requires identical
-    /// subpass dependencies, and the lab and look passes draw into framebuffers made with the
-    /// swapchain's pass. A plan that needs more (the look pass's read) gets it from a barrier
-    /// before its pass, not from here. A test compares this value across the plans.
+    /// Makes the layout transition and the colour writes wait for the acquire semaphore, which the
+    /// submit waits for at `COLOR_ATTACHMENT_OUTPUT`. It must be the same for every plan, since
+    /// compatible passes have identical dependencies.
     pub(super) fn dependency(self) -> vk::SubpassDependency {
         vk::SubpassDependency {
             src_subpass: vk::SUBPASS_EXTERNAL,
@@ -834,8 +751,7 @@ impl AttachmentPlan {
     }
 }
 
-/// The render pass the swapchain draws with: one color attachment, cleared on load, stored,
-/// handed to present.
+/// The render pass the swapchain is drawn with.
 ///
 /// # Safety
 /// `d` must be valid.
@@ -847,9 +763,7 @@ unsafe fn create_render_pass(
     unsafe { create_pass_ending_in(d, format, vk::ImageLayout::PRESENT_SRC_KHR) }
 }
 
-/// A render pass whose one color attachment ends in `final_layout`: the same pass as
-/// [`create_render_pass`] otherwise. The lab's offscreen pass is this with
-/// `COLOR_ATTACHMENT_OPTIMAL`, the layout the pass draws in, so its end changes no layout.
+/// As [`create_render_pass`], but the attachment ends in `final_layout`.
 ///
 /// # Safety
 /// `d` must be valid.
@@ -862,8 +776,7 @@ pub(super) unsafe fn create_pass_ending_in(
     unsafe { create_pass(d, AttachmentPlan::colour(format, final_layout)) }
 }
 
-/// A render pass whose one color attachment is `plan`, with the subpass of
-/// [`create_render_pass`] and the dependency every plan has ([`AttachmentPlan::dependency`]).
+/// A render pass with the one attachment `plan`.
 ///
 /// # Safety
 /// `d` must be valid.
@@ -884,19 +797,16 @@ pub(super) unsafe fn create_pass(
         .attachments(&attachments)
         .subpasses(&subpasses)
         .dependencies(&deps);
-    // SAFETY: valid device (caller); arrays outlive the call.
+    // SAFETY: valid device (caller).
     unsafe { d.create_render_pass(&info, None) }.map_err(vk_err)
 }
 
-/// Makes each pipeline of `variants` into the slot of `slots` at its index, in `pass_and_layouts`
-/// (the render pass, the plain pipeline layout and the glyph one), with `state`. A slot that
-/// holds a pipeline already is kept; when one fails, the ones made before it stay.
+/// Makes the pipeline of each variant in the slot with its index, unless the slot is taken.
+/// `pass_and_layouts` has the render pass, the plain layout and the glyph layout.
 ///
 /// # Safety
-/// `d` must be the device the render pass and the layouts were made on, and no pending command
-/// buffer may be recording a draw that replaces these pipelines (none does: they are only
-/// added). `slots` must be parallel to `variants`, and `state` must suit the render pass: depth
-/// state only for a pass with a depth attachment.
+/// `d` made the render pass and the layouts, and `state` has a depth test only when the pass has a
+/// depth attachment.
 unsafe fn create_variants(
     d: &ash::Device,
     pass_and_layouts: (vk::RenderPass, vk::PipelineLayout, vk::PipelineLayout),
@@ -915,20 +825,9 @@ unsafe fn create_variants(
             continue;
         }
         let layout = if variant.samples_atlas { glyph } else { plain };
-        // SAFETY: `d`, the render pass and the layout are valid (caller). The variant's shaders
-        // read the same instance inputs (`the_variants_take_the_same_instance_inputs` and
-        // `clamped_variants_take_the_same_inputs`; for a depth variant the base's and the
-        // paint-order number that `variant.layout` adds:
-        // `a_depth_variant_adds_the_sequence_input` against
-        // `a_variant_layout_adds_only_the_sequence`; for the colour glyph, whose base reads the
-        // darken factor at location 4 so the number is at 5,
-        // `colour_glyph_factor_is_four_and_number_five` too), the same
-        // `@group`/`@binding` resources (`the_variants_declare_the_same_bindings`,
-        // `a_depth_variant_keeps_bindings_and_flat_outputs`) and the same 48-byte push
-        // constant block (`every_shader_declares_the_48_byte_push_constant`,
-        // `every_depth_variant_validates_and_has_both_stages`) as their base's, all in
-        // `tests/shader_layout.rs` and `pipelines/pass_b/tests.rs`, so the base's pipeline layout
-        // fits them.
+        // SAFETY: this function's contract. A variant reads the same bindings, push block and
+        // instance inputs as its base, a depth variant also the paint-order number that its layout
+        // adds (`tests/shader_layout.rs`, `pipelines/pass_b/tests.rs`). So the base's layout fits.
         *slot = unsafe {
             create_pipeline(d, render_pass, layout, variant.words, variant.layout, state)
         }?;
@@ -936,11 +835,10 @@ unsafe fn create_variants(
     Ok(())
 }
 
-/// A pipeline drawing 4-vertex triangle strips, one per instance, fed by `instances` (see
-/// [`InstanceLayout`]), with the blending and depth state of `state`.
+/// A pipeline that draws one 4-vertex triangle strip per instance.
 ///
 /// # Safety
-/// `d`, `render_pass` and `layout` must be valid, and `state.depth` must be `Some` exactly when
+/// `d`, `render_pass` and `layout` are valid, and `state.depth` is `Some` exactly when
 /// `render_pass` has a depth attachment.
 pub(super) unsafe fn create_pipeline(
     d: &ash::Device,
@@ -985,7 +883,7 @@ pub(super) unsafe fn create_pipeline(
         .rasterization_samples(vk::SampleCountFlags::TYPE_1);
     let (blend_attachments, depth_stencil) = fixed_state_parts(state);
     let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
-    // Viewport and scissor are dynamic so swapchain recreation keeps pipelines.
+    // Dynamic, so a new swapchain keeps the pipelines.
     let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
     let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
     let mut info = vk::GraphicsPipelineCreateInfo::default()
@@ -1003,10 +901,9 @@ pub(super) unsafe fn create_pipeline(
     if let Some(depth_stencil) = depth_stencil.as_ref() {
         info = info.depth_stencil_state(depth_stencil);
     }
-    // SAFETY: every state struct lives until the call returns; the modules
-    // may be destroyed once the pipeline exists.
+    // SAFETY: this function's contract. Every state struct outlives the call.
     let result = unsafe { d.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) };
-    // SAFETY: modules are only needed during pipeline creation.
+    // SAFETY: the modules are needed only while the pipeline is made.
     unsafe {
         d.destroy_shader_module(fs, None);
         d.destroy_shader_module(vs, None);
@@ -1014,7 +911,7 @@ pub(super) unsafe fn create_pipeline(
     first_pipeline(d, result)
 }
 
-/// The vertex and fragment modules of `words`; neither is left behind on an error.
+/// The vertex and fragment modules of `words`.
 ///
 /// # Safety
 /// `d` must be valid.
@@ -1022,7 +919,7 @@ unsafe fn create_shader_modules(
     d: &ash::Device,
     words: ShaderModuleWords,
 ) -> Result<(vk::ShaderModule, vk::ShaderModule), RenderError> {
-    // SAFETY: valid device; the words are SPIR-V compiled at build time.
+    // SAFETY: valid device (caller). The words are SPIR-V compiled at build time.
     let vs = unsafe {
         d.create_shader_module(
             &vk::ShaderModuleCreateInfo::default().code(words.vertex),
@@ -1039,7 +936,7 @@ unsafe fn create_shader_modules(
     } {
         Ok(fs) => fs,
         Err(e) => {
-            // SAFETY: unused module.
+            // SAFETY: nothing uses the module.
             unsafe { d.destroy_shader_module(vs, None) };
             return Err(vk_err(e));
         }
@@ -1047,7 +944,6 @@ unsafe fn create_shader_modules(
     Ok((vs, fs))
 }
 
-/// The Vulkan format of an instance-layout attribute format.
 pub(crate) fn vk_format(format: VertexFormat) -> vk::Format {
     match format {
         VertexFormat::F32x4 => vk::Format::R32G32B32A32_SFLOAT,
@@ -1057,7 +953,7 @@ pub(crate) fn vk_format(format: VertexFormat) -> vk::Format {
     }
 }
 
-/// One vertex attribute per entry of `instances.attrs`, at location `i`, from binding 0.
+/// Attribute `i` of `instances` is at location `i`, all from binding 0.
 fn vertex_attributes(instances: &InstanceLayout) -> Vec<vk::VertexInputAttributeDescription> {
     (0u32..)
         .zip(instances.attrs)
@@ -1072,9 +968,7 @@ fn vertex_attributes(instances: &InstanceLayout) -> Vec<vk::VertexInputAttribute
         .collect()
 }
 
-/// The sampler both atlases are read with: the nearest texel, clamped to the edge, with
-/// normalised coordinates and one level. The reference renderer's glyph replica samples the
-/// same way (`src/testing/reference/shaders.rs`).
+/// Glyphs drawn at their own size take the nearest texel.
 fn atlas_sampler_info() -> vk::SamplerCreateInfo<'static> {
     vk::SamplerCreateInfo::default()
         .mag_filter(vk::Filter::NEAREST)
@@ -1088,20 +982,15 @@ fn atlas_sampler_info() -> vk::SamplerCreateInfo<'static> {
         .unnormalized_coordinates(false)
 }
 
-/// The sampler of glyphs drawn scaled (binding 2 of the atlas set): the same as
-/// [`atlas_sampler_info`] with linear filtering. A glyph whose quad size differs from its
-/// source rectangle's takes it (the glyph shaders derive that from the instance), and the
-/// atlas packer's empty pixel around every entry keeps the filter's extra texel from reading a
-/// neighbour.
+/// For glyphs drawn scaled. The atlas keeps an empty pixel around each entry, so the filter never
+/// reads a neighbour.
 fn linear_atlas_sampler_info() -> vk::SamplerCreateInfo<'static> {
     atlas_sampler_info()
         .mag_filter(vk::Filter::LINEAR)
         .min_filter(vk::Filter::LINEAR)
 }
 
-/// The atlas set's three bindings, read by the fragment stage: the atlas image (0), the
-/// nearest-texel sampler (1) and the linear sampler (2). The glyph shaders declare the same
-/// numbers (`tests/shader_layout.rs` checks it).
+/// The texture, the nearest and the linear sampler, as the glyph shaders declare them.
 fn atlas_set_bindings() -> [vk::DescriptorSetLayoutBinding<'static>; 3] {
     let binding = |binding, descriptor_type| {
         vk::DescriptorSetLayoutBinding::default()
@@ -1117,11 +1006,9 @@ fn atlas_set_bindings() -> [vk::DescriptorSetLayoutBinding<'static>; 3] {
     ]
 }
 
-/// The descriptor sets of the atlas pool: one for the grey atlas and one for the colour atlas.
 const ATLAS_SETS: u32 = 2;
 
-/// What a pool holds `sets` sets of the atlas layout with: for each descriptor type, the
-/// descriptors of that type in one set ([`atlas_set_bindings`]) times `sets`.
+/// The descriptors of each type for `sets` atlas sets.
 fn atlas_pool_sizes(sets: u32) -> Vec<vk::DescriptorPoolSize> {
     let mut sizes: Vec<vk::DescriptorPoolSize> = Vec::new();
     for b in atlas_set_bindings() {
@@ -1137,10 +1024,8 @@ fn atlas_pool_sizes(sets: u32) -> Vec<vk::DescriptorPoolSize> {
     sizes
 }
 
-/// The one colour attachment's blending. The reference renderer blends the same way
-/// (`src/testing/reference/blend.rs`).
+/// Premultiplied "over". The sRGB attachment encodes the linear result.
 fn premultiplied_over() -> [vk::PipelineColorBlendAttachmentState; 1] {
-    // Premultiplied "over"; the sRGB attachment encodes the linear result.
     [vk::PipelineColorBlendAttachmentState {
         blend_enable: vk::TRUE,
         src_color_blend_factor: vk::BlendFactor::ONE,
@@ -1153,7 +1038,7 @@ fn premultiplied_over() -> [vk::PipelineColorBlendAttachmentState; 1] {
     }]
 }
 
-/// The one pipeline `result` made, or its error after destroying any it made in part.
+/// The pipeline of `result`, or its error after destroying what was made.
 fn first_pipeline(
     d: &ash::Device,
     result: Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>,
@@ -1162,7 +1047,7 @@ fn first_pipeline(
         Ok(p) => Ok(p[0]),
         Err((partial, e)) => {
             for p in partial {
-                // SAFETY: failed creation; null handles are ignored.
+                // SAFETY: nothing uses the pipeline. Null handles are ignored.
                 unsafe { d.destroy_pipeline(p, None) };
             }
             Err(vk_err(e))

@@ -1,5 +1,4 @@
-//! What the text services are owed: the app's own changes of the served field, once each, after
-//! the last lock; nothing of their own edits, nothing of a secret, nothing of a field left.
+//! What the text services are told after a change.
 
 use framebind_core::InputKind;
 use framebind_host::testing::heap;
@@ -9,7 +8,7 @@ use super::super::store::StoreCalls;
 use super::{TS_LF_READWRITE, config, typist};
 use crate::tsf_map::lock::{Notices, WholeTextChange};
 
-/// "abc" in the focused first field, its focus taken.
+/// "abc" in the focused first field, with its work taken.
 fn focused() -> super::Typist {
     let mut typist = typist(config(InputKind::Text), "abc");
     typist.focus_first();
@@ -171,7 +170,7 @@ fn the_apps_end_of_a_composition_ends_the_services() {
         assert!(ok);
     });
     assert!(!typist.work().end_compositions);
-    // The app's own code replaces the text: its input starts again.
+    // The app's own code replaces the text.
     typist.set_first("new");
     assert!(typist.work().end_compositions);
     assert!(!typist.store().composition.is_composing());

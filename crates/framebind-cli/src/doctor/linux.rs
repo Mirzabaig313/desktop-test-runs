@@ -1,15 +1,8 @@
-//! The Linux rows of `framebind doctor`: what a build needs (the C library the toolchain is for, a
-//! C compiler to link with) and what running the app needs (a Wayland session, the libraries the
-//! host loads as it starts, a Vulkan driver, a font). On any other OS each row is "not applicable
-//! on this OS" and no tool runs.
+//! The Linux rows of `framebind doctor`.
 //!
-//! A row fails only for what a build needs; what only a run needs is a warning, so a build machine
-//! with no display or GPU passes. The rows read variables, files and three tools (`rustc -vV`,
-//! `ldconfig -p`, `fc-list`); none connects to a display or loads a library. A variable's value, a
-//! path, a font's name and a line of a tool are never printed: a row prints fixed sentences,
-//! counts, names from the lists below and the names of the variables it found set. `--fix`
-//! installs nothing for these rows: a system package needs the administrator and changes the
-//! whole machine, so each fix is a line the developer runs.
+//! A row fails only for what a build needs. What only a run needs is a warning, so a build machine
+//! without a display or a GPU passes. No variable's value, path or font name is printed. `--fix`
+//! installs nothing here, since a system package needs the administrator.
 
 use std::path::{Path, PathBuf};
 
@@ -19,7 +12,7 @@ use crate::pins::LINUX_TARGETS;
 use crate::system::Os;
 use crate::tools;
 
-/// The eight checks, in the report's order.
+/// In the report's order.
 const LINUX_CHECKS: [Check; 8] = [
     Check::CLibrary,
     Check::CLinker,
@@ -31,11 +24,10 @@ const LINUX_CHECKS: [Check; 8] = [
     Check::LoaderVariables,
 ];
 
-/// The compositors the row names; any other value of `XDG_CURRENT_DESKTOP` reads "other".
+/// The compositors the report names. Any other is "other".
 const COMPOSITORS: [&str; 5] = ["GNOME", "KDE", "sway", "weston", "Hyprland"];
 
-/// The libraries the Linux host loads as an app starts, each with the package Debian and Ubuntu
-/// have it in: the Wayland client, the keymaps, the fonts' list and the Vulkan loader.
+/// The libraries the Linux host opens as an app starts, with the Debian package of each.
 const RUNTIME_LIBRARIES: [(&str, &str); 4] = [
     ("libwayland-client.so.0", "libwayland-client0"),
     ("libxkbcommon.so.0", "libxkbcommon0"),
@@ -43,13 +35,11 @@ const RUNTIME_LIBRARIES: [(&str, &str); 4] = [
     ("libvulkan.so.1", "libvulkan1"),
 ];
 
-/// What `ldconfig -p` writes in the flags of a library for the 64-bit processors apps are built
-/// for. A 32-bit library of the same name has neither.
+/// The flags `ldconfig -p` prints for a 64-bit library. A 32-bit one has neither.
 const LIBRARY_PROCESSORS: [&str; 2] = ["x86-64", "AArch64"];
 
-/// The folders the Vulkan loader reads its drivers' manifests from, those of a user left out. The
-/// last is NixOS's: nixpkgs builds the loader with `SYSCONFDIR` as `/run/opengl-driver/share`
-/// (`driverLink` in its `add-driver-runpath.nix`), to which the loader adds `vulkan/icd.d`.
+/// Where the Vulkan loader looks for drivers, without the user's own folders. The last one is
+/// NixOS's (`driverLink` in `add-driver-runpath.nix`).
 const DRIVER_FOLDERS: [&str; 4] = [
     "/usr/share/vulkan/icd.d",
     "/etc/vulkan/icd.d",
@@ -57,16 +47,15 @@ const DRIVER_FOLDERS: [&str; 4] = [
     "/run/opengl-driver/share/vulkan/icd.d",
 ];
 
-/// Where the kernel puts a node for each graphics device, and how the name of one that can draw
-/// starts (`renderD128`); a `card` node may be a display alone. That every graphics driver makes a
-/// render node is not checked, so the row only warns.
+/// Each device that can draw has a node such as `renderD128`. A `card` node may be a display alone.
+/// Whether every driver makes a render node is not checked, so the row only warns.
 const DEVICE_FOLDER: &str = "/dev/dri";
 const RENDER_NODE: &str = "renderD";
 
-/// How the manifests of Mesa's lavapipe start, the Vulkan driver that draws on the processor.
+/// The manifests of Mesa's lavapipe, the Vulkan driver that draws on the CPU.
 const LAVAPIPE: &str = "lvp_icd";
 
-/// The variables that make the dynamic loader or the Vulkan loader look elsewhere.
+/// Variables that send the dynamic loader or the Vulkan loader elsewhere.
 const LOADER_VARIABLES: [&str; 7] = [
     "LD_LIBRARY_PATH",
     "LD_PRELOAD",
@@ -77,8 +66,7 @@ const LOADER_VARIABLES: [&str; 7] = [
     "VK_INSTANCE_LAYERS",
 ];
 
-/// The eight rows, in the report's order. `host` asks `rustc` for the triple the toolchain checked
-/// is for, and runs only where the rows apply.
+/// `host` runs `rustc`, so it is called only when the rows apply.
 pub(super) fn rows(machine: &Machine<'_>, host: impl FnOnce() -> Host) -> Vec<Row> {
     if machine.os != Os::Linux {
         return LINUX_CHECKS.map(Row::not_applicable).into();
@@ -100,8 +88,7 @@ pub(super) fn rows(machine: &Machine<'_>, host: impl FnOnce() -> Host) -> Vec<Ro
     ]
 }
 
-/// The toolchain's own triple is the one an app is built for, and it must be one of
-/// [`LINUX_TARGETS`].
+/// A desktop app is built for the toolchain's own triple.
 fn c_library_row(host: &Host) -> Row {
     let host = match host {
         Ok(host) => host.as_str(),
@@ -127,8 +114,8 @@ fn c_linker_row(machine: &Machine<'_>) -> Row {
     }
 }
 
-/// The socket `WAYLAND_DISPLAY` names, looked for as the Wayland client library does: an absolute
-/// path as it is, any other name inside `XDG_RUNTIME_DIR`, which must be absolute.
+/// Looks for the socket as the Wayland client library does: `WAYLAND_DISPLAY` is an absolute path,
+/// or a name in `XDG_RUNTIME_DIR`.
 fn session_row(machine: &Machine<'_>) -> Row {
     let warn =
         |found: &str| Row::warn_with_fix(Check::WaylandSession, found, hints::wayland_session());
@@ -157,7 +144,7 @@ fn session_row(machine: &Machine<'_>) -> Row {
     }
 }
 
-/// The value of variable `name` as a path, when it is set and not empty.
+/// The value of a variable, unless it is empty.
 pub(super) fn set_variable(machine: &Machine<'_>, name: &str) -> Option<PathBuf> {
     machine
         .system
@@ -166,8 +153,8 @@ pub(super) fn set_variable(machine: &Machine<'_>, name: &str) -> Option<PathBuf>
         .map(PathBuf::from)
 }
 
-/// Never fails: which protocols a compositor has is read over a Wayland connection only.
-/// `XDG_CURRENT_DESKTOP` is a list with `:` between its names (`ubuntu:GNOME`).
+/// Never fails, since only a Wayland connection would show what a compositor can do. The variable
+/// is a list such as `ubuntu:GNOME`.
 fn compositor_row(machine: &Machine<'_>) -> Row {
     let value = machine
         .system
@@ -215,8 +202,7 @@ fn libraries_row(machine: &Machine<'_>) -> Row {
     )
 }
 
-/// Whether `line` of `ldconfig -p` (`<name> (<flags>) => <path>`) lists library `name` for a
-/// 64-bit processor.
+/// Whether a line `<name> (<flags>) => <path>` is the 64-bit library `name`.
 fn lists_library(line: &str, name: &str) -> bool {
     let Some(rest) = line.trim_start().strip_prefix(name) else {
         return false;
@@ -232,9 +218,8 @@ fn lists_library(line: &str, name: &str) -> bool {
         .any(|flag| LIBRARY_PROCESSORS.contains(&flag))
 }
 
-/// The drivers by the names of their manifests; no manifest is read. A folder that is not there or
-/// cannot be listed holds none. Mesa's package holds the manifests of all its drivers, so files
-/// alone do not say that a graphics device is there.
+/// Counts manifests, without reading them. Mesa's package holds those of all its drivers, so they
+/// do not prove that there is a graphics device.
 fn driver_row(machine: &Machine<'_>) -> Row {
     let check = Check::VulkanDriver;
     let manifests: Vec<String> = DRIVER_FOLDERS
@@ -278,7 +263,7 @@ fn driver_files(count: usize) -> String {
     format!("{count} driver file{plural}")
 }
 
-/// The names in `folder`; none for one that is not there or cannot be listed.
+/// Empty when the folder is missing or cannot be listed.
 fn names_in(machine: &Machine<'_>, folder: &str) -> Vec<String> {
     machine
         .system
@@ -289,7 +274,6 @@ fn names_in(machine: &Machine<'_>, folder: &str) -> Vec<String> {
         .collect()
 }
 
-/// `fc-list` prints one line for each font.
 fn fonts_row(machine: &Machine<'_>) -> Row {
     let Some(list) = tools::font_list(machine.system) else {
         return Row::warn(Check::Fonts, "not checked: fc-list not found");

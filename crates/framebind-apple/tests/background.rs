@@ -1,8 +1,4 @@
-//! The move to the background and the privacy cover in the iPhone's shell, read as text: the cover comes
-//! first and Rust decides when it goes, one call masks, purges and lets go of the layer, the return puts
-//! a fresh layer in the old one's place before anything else, and a renderer that stopped is replaced.
-//! What the calls do is tested in Rust (`src/cover/tests.rs`, `src/ffi/tests/background.rs`,
-//! `framebind-host`'s surface tests).
+//! The move to the background and the privacy cover in the iPhone's Swift shell, read as text.
 
 mod shell_code;
 
@@ -13,12 +9,10 @@ const COVER: &str = "iOS/PrivacyCover.swift";
 const VIEW: &str = "iOS/HostView.swift";
 const METAL_VIEW: &str = "iOS/MetalView.swift";
 
-/// The body of `head` in `file`, with its white space squeezed.
 fn body(file: &str, head: &str) -> String {
     squeezed(body_of(&code_of(file), head))
 }
 
-/// Checks that each of `steps` is in `body` and comes after the one before it.
 fn in_order(body: &str, steps: &[&str]) {
     for pair in steps.windows(2) {
         assert!(
@@ -30,7 +24,7 @@ fn in_order(body: &str, steps: &[&str]) {
     }
 }
 
-/// The two halves of the first `#if targetEnvironment(macCatalyst)` in `body`.
+/// Both halves of the first `#if targetEnvironment(macCatalyst)` in `body`.
 fn catalyst_and_iphone(body: &str) -> (&str, &str) {
     let (_, rest) = body
         .split_once("#if targetEnvironment(macCatalyst)")
@@ -83,7 +77,6 @@ fn an_iphone_scene_starts_away() {
     assert!(scene.contains("private var isAway = HostSceneDelegate.startsAway"));
 }
 
-/// A delegate whose scene ended starts as a new one, and the cover is the last to go.
 #[test]
 fn an_ended_scene_leaves_nothing_behind() {
     let end = body(SCENE, "func sceneDidDisconnect(");
@@ -103,7 +96,7 @@ fn an_ended_scene_leaves_nothing_behind() {
 
 #[test]
 fn no_layout_attaches_while_away() {
-    // The size is kept, for the return.
+    // Kept for the return.
     in_order(
         &body(SCENE, "private func layout("),
         &[
@@ -114,17 +107,17 @@ fn no_layout_attaches_while_away() {
     );
 }
 
-/// The old layer goes before the app is told and before a renderer is made: it may hold a picture of
-/// before the trip. A first show and a Mac Catalyst window (never away) keep theirs.
+/// The old layer may hold a picture from before the trip, so it goes first. A window that was never
+/// away keeps its layer.
 #[test]
 fn a_theme_change_on_the_screen_reaches_the_app() {
     let changed = body(SCENE, "view.onTraitChange =");
+    in_order(&changed, &["session.setDensity(", "self.resendConfig()"]);
     in_order(
-        &changed,
+        &body(SCENE, "private func resendConfig("),
         &[
-            "session.setDensity(",
-            "if self.layerAttached {",
-            "self.afterCall(self.sendConfig(session, view, scale: self.configuredScale))",
+            "guard layerAttached,",
+            "afterCall(sendConfig(session, hostView, scale: configuredScale))",
         ],
     );
 }
@@ -144,8 +137,6 @@ fn the_return_attaches_before_other_frames() {
     );
 }
 
-/// The fresh layer has all that the old one had but its picture, is in its place under the text input
-/// view, and the old one is out of the tree in a transaction that is handed over at once.
 #[test]
 fn a_fresh_layer_takes_the_old_ones_place() {
     let replace = body(VIEW, "func replaceMetalView(");
@@ -176,8 +167,6 @@ fn a_fresh_layer_takes_the_old_ones_place() {
     in_order(&layout, &["metalView.frame = bounds", "onLayout?("]);
 }
 
-/// The view with the layer takes no touch, so every touch and pointer still lands on the host view, and
-/// it holds what every fresh one needs.
 #[test]
 fn the_metal_view_only_shows() {
     let view = squeezed(&code_of(METAL_VIEW));
@@ -192,8 +181,7 @@ fn the_metal_view_only_shows() {
     }
 }
 
-/// The host view's own layer is a plain one, whose scale UIKit chooses: every conversion between
-/// points and pixels reads the Metal layer's through `pixelsPerPoint`.
+/// UIKit chooses the scale of the host view's own layer. The right one is the Metal layer's.
 #[test]
 fn no_input_reads_a_plain_layers_scale() {
     let view = squeezed(&code_of(VIEW));
@@ -213,7 +201,6 @@ fn no_input_reads_a_plain_layers_scale() {
     }
 }
 
-/// Rust alone takes the cover off, and the scene asks it at each move and after each frame.
 #[test]
 fn the_cover_follows_the_answer() {
     let scene = squeezed(&code_of(SCENE));
@@ -240,7 +227,7 @@ fn the_cover_follows_the_answer() {
 fn the_cover_is_on_by_default() {
     let scene = squeezed(&code_of(SCENE));
     assert!(scene.contains("var coversWhenInactive: Bool { true }"));
-    // An iPhone's scene makes one; an iPhone app on a Mac does not, as Catalyst does not.
+    // Not for an iPhone app on a Mac.
     let made = "#if !targetEnvironment(macCatalyst) \
                 if !ProcessInfo.processInfo.isiOSAppOnMac { \
                 privacyCover = PrivacyCover(scene: windowScene)";
@@ -248,8 +235,6 @@ fn the_cover_is_on_by_default() {
     assert_eq!(scene.matches("PrivacyCover(scene:").count(), 1);
 }
 
-/// A window over alerts, opaque in both themes, never the key one, and on the screen before the caller
-/// goes on.
 #[test]
 fn the_cover_is_an_opaque_window_on_top() {
     let cover = squeezed(&code_of(COVER));

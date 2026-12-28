@@ -1,8 +1,5 @@
-//! The decoder's tests. `pictures` holds what a right file decodes to, `refusals` the files that
-//! are refused, `limits` the working memory, the scans, the time and the turn of the large decodes,
-//! `tables` what a lossless WebP's code tables take, and `time`, run by hand, how long a decode
-//! runs with nothing to stop it. The peak of the heap is measured in `tests/memory/`, a program of
-//! its own, and the wiping in `tests/wipe.rs` and `tests/zero_on_free.rs`.
+//! `time` is run by hand. Heap peaks are measured in `tests/memory/`, and wiping in `tests/wipe.rs`
+//! and `tests/zero_on_free.rs`.
 
 mod color;
 mod files;
@@ -19,7 +16,7 @@ use framebind_core::plugin::CancelToken;
 
 use crate::RustDecoder;
 
-/// The largest ask: a picture at its own size, for the small ones here.
+/// An ask larger than the test pictures, which gives them at their own size.
 fn whole() -> DecodeAsk {
     DecodeAsk::new(4_096, 4_096)
 }

@@ -83,6 +83,9 @@ under the app's name.** `in_hardware()` is `NoHardware`.
   database may not be open in a tab or its group not be shown, KWallet's file with the attributes
   may be lost. A vault that has data under a key treats `None` as a lost key: it asks for the
   password, makes no new key for the old data and deletes nothing.
+- **`delete` can be `true` while a copy is left:** in a second KeePassXC database that is locked,
+  since KeePassXC does not say what is in one. An app that has to be sure calls `clear`, which is
+  `Locked` in that state; it calls `unlock`, and then `clear` again.
 - **Names are visible.** The app's id and the name of each secret are attributes and the label of
   the item. KWallet writes attributes to a plain file, and KeePassXC shows the label in a
   notification when an item is read.

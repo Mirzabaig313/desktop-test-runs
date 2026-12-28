@@ -1,29 +1,23 @@
-//! Who can change a file, read from its security descriptor: a file is mapped only when nobody
-//! but the system and its administrators can.
+//! Decides from a file's security descriptor whether only the system and its administrators can
+//! change it.
 //!
-//! The descriptor is the self-relative form `GetKernelObjectSecurity` writes: one block of bytes,
-//! whose parts are found by offsets. It is read here as bytes, with no pointer and no Windows
-//! call, so every rule is tested on any machine. A descriptor that is cut short, or that holds an
-//! entry of a kind not known here, is refused: the file is then read, not mapped.
-//!
-//! The layouts are those of `SECURITY_DESCRIPTOR_RELATIVE`, `ACL`, `ACE_HEADER`,
-//! `ACCESS_ALLOWED_ACE` and `SID` in `winnt.h`.
+//! The descriptor is the self-relative form that `GetKernelObjectSecurity` writes, laid out as in
+//! `winnt.h`. It is parsed as plain bytes, so this is tested on every system. A malformed
+//! descriptor or an unknown entry refuses the file, which is then read instead of mapped.
 
-/// `SE_DACL_PRESENT`: the descriptor says something about its access list.
+/// The descriptor has an access list.
 const SE_DACL_PRESENT: u16 = 0x0004;
-/// `SE_SELF_RELATIVE`: the parts are in the block, at their offsets.
+/// The parts are at offsets inside the block.
 const SE_SELF_RELATIVE: u16 = 0x8000;
 
 /// `ACCESS_ALLOWED_ACE_TYPE` and `ACCESS_DENIED_ACE_TYPE`.
 const ACCESS_ALLOWED: u8 = 0;
 const ACCESS_DENIED: u8 = 1;
-/// `INHERIT_ONLY_ACE`: the entry is for what is made inside the folder, not for the folder.
+/// `INHERIT_ONLY_ACE`: the entry applies to a folder's content, not to the folder.
 const INHERIT_ONLY: u8 = 0x08;
 
-/// The rights that change nothing: `FILE_READ_DATA` (`FILE_LIST_DIRECTORY`), `FILE_READ_EA`,
-/// `FILE_EXECUTE` (`FILE_TRAVERSE`), `FILE_READ_ATTRIBUTES`, `READ_CONTROL`, `SYNCHRONIZE`,
-/// `GENERIC_EXECUTE` and `GENERIC_READ`. Every other right counts as a change, one this list does
-/// not know among them.
+/// `FILE_READ_DATA`, `FILE_READ_EA`, `FILE_EXECUTE`, `FILE_READ_ATTRIBUTES`, `READ_CONTROL`,
+/// `SYNCHRONIZE`, `GENERIC_EXECUTE` and `GENERIC_READ`. Every other right counts as a change.
 const READ_ONLY_RIGHTS: u32 = 0x0000_0001
     | 0x0000_0008
     | 0x0000_0020
@@ -33,29 +27,28 @@ const READ_ONLY_RIGHTS: u32 = 0x0000_0001
     | 0x2000_0000
     | 0x8000_0000;
 
-/// The length of a descriptor's header and the places of its offsets.
+/// Positions in the descriptor.
 const CONTROL_AT: usize = 2;
 const OWNER_AT: usize = 4;
 const DACL_AT: usize = 16;
 
-/// The length of an `ACL`'s header, and of an entry's before its mask.
+/// The bytes before an `ACL`'s first entry, and before an entry's mask.
 const ACL_HEADER_BYTES: usize = 8;
 const ACE_HEADER_BYTES: usize = 4;
 
-/// The most parts (`SubAuthority`) a `SID` has.
+/// `SID_MAX_SUB_AUTHORITIES`.
 const MAX_SUB_AUTHORITIES: usize = 15;
 
-/// The authority of every account below (`SECURITY_NT_AUTHORITY`), big-endian.
+/// `SECURITY_NT_AUTHORITY`, big-endian.
 const NT_AUTHORITY: [u8; 6] = [0, 0, 0, 0, 0, 5];
-/// The authorities of everyone (`SECURITY_WORLD_SID_AUTHORITY`), of the creator's entries
-/// (`SECURITY_CREATOR_SID_AUTHORITY`) and of app containers (`SECURITY_APP_PACKAGE_AUTHORITY`).
+/// `SECURITY_WORLD_SID_AUTHORITY`, `SECURITY_CREATOR_SID_AUTHORITY` and
+/// `SECURITY_APP_PACKAGE_AUTHORITY`.
 const WORLD_AUTHORITY: [u8; 6] = [0, 0, 0, 0, 0, 1];
 const CREATOR_AUTHORITY: [u8; 6] = [0, 0, 0, 0, 0, 3];
 const PACKAGE_AUTHORITY: [u8; 6] = [0, 0, 0, 0, 0, 15];
 
-/// The accounts that may own or change a mapped file, by the parts of their `SID`: the system
-/// (`S-1-5-18`), the administrators' group (`S-1-5-32-544`) and Windows' own installer
-/// (`NT SERVICE\TrustedInstaller`), which owns the files Windows came with.
+/// The system (`S-1-5-18`), the administrators' group (`S-1-5-32-544`) and `NT
+/// SERVICE\TrustedInstaller`, which owns the files that Windows came with.
 const ADMINISTRATORS: [&[u32]; 3] = [
     &[18],
     &[32, 544],
@@ -69,63 +62,53 @@ const ADMINISTRATORS: [&[u32]; 3] = [
     ],
 ];
 
-/// What kind of account an entry names, by fixed words: a log line or a test's message says whose
-/// entry it is without the account's own number.
+/// The kind of an account, which can be logged without the account's own number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AccountKind {
     /// `S-1-1-0`.
     Everyone,
-    /// `S-1-3-0`, `CREATOR OWNER`.
+    /// `S-1-3-0`.
     CreatorOwner,
-    /// `S-1-3-4`, `OWNER RIGHTS`.
+    /// `S-1-3-4`.
     OwnerRights,
     /// `S-1-5-11`.
     AuthenticatedUsers,
-    /// `S-1-5-32-545`, the users' group.
+    /// `S-1-5-32-545`.
     Users,
     /// `S-1-5-5-...`, the session of one sign-in.
     LogonSession,
-    /// `S-1-5-21-...`: a person's account or a group of this machine or of a domain.
+    /// `S-1-5-21-...`, an account or a group of this machine or a domain.
     MachineOrDomain,
-    /// `S-1-5-80-...`, a service.
+    /// `S-1-5-80-...`.
     Service,
     /// `S-1-15-...`, an app container or its capability.
     AppPackage,
-    /// Any other account.
     Other,
 }
 
-/// Why a file is not left to administrators alone. It holds numbers and fixed words only.
+/// Why a file is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Refusal {
-    /// The descriptor is cut short, or an offset or a length in it leads outside it.
+    /// The descriptor is cut short, or an offset or a length leads outside it.
     Malformed,
-    /// The owner, who can always change the access list, is none of [`ADMINISTRATORS`].
+    /// The owner is not one of [`ADMINISTRATORS`]. An owner can always change the access list.
     Owner,
-    /// There is no access list: everyone may do everything.
+    /// Without an access list everyone may do everything.
     NoAccessList,
-    /// The entry at this place lets someone else change the file, with these rights.
+    /// An entry lets someone else change the file.
     Writer {
-        /// Its place in the list.
         entry: u16,
-        /// Its access mask.
         rights: u32,
-        /// Whose entry it is.
         account: AccountKind,
     },
-    /// The entry at this place is of a kind this check does not know.
-    UnknownEntry {
-        /// Its place in the list.
-        entry: u16,
-        /// Its `AceType`.
-        kind: u8,
-    },
+    /// An entry is of an unknown kind.
+    UnknownEntry { entry: u16, kind: u8 },
 }
 
-/// Whether only [`ADMINISTRATORS`] can change the object whose self-relative `descriptor` (with
-/// its owner and its access list) this is.
+/// Checks that only [`ADMINISTRATORS`] can change the object with this self-relative `descriptor`.
 ///
 /// # Errors
+///
 /// The first reason found against it.
 pub(super) fn only_administrators_change(descriptor: &[u8]) -> Result<(), Refusal> {
     let control = u16_at(descriptor, CONTROL_AT)?;
@@ -143,8 +126,7 @@ pub(super) fn only_administrators_change(descriptor: &[u8]) -> Result<(), Refusa
     check_entries(list)
 }
 
-/// The bytes from the part whose offset is at `at` to the block's end, or `None` for no such
-/// part (an offset of 0).
+/// The bytes from the part whose offset is stored at `at`. `None` for an offset of 0.
 fn part(descriptor: &[u8], at: usize) -> Result<Option<&[u8]>, Refusal> {
     let offset = usize::try_from(u32_at(descriptor, at)?).map_err(|_| Refusal::Malformed)?;
     if offset == 0 {
@@ -153,14 +135,13 @@ fn part(descriptor: &[u8], at: usize) -> Result<Option<&[u8]>, Refusal> {
     descriptor.get(offset..).map(Some).ok_or(Refusal::Malformed)
 }
 
-/// Checks every entry of the access list that starts `list`.
 fn check_entries(list: &[u8]) -> Result<(), Refusal> {
     let len = usize::from(u16_at(list, 2)?);
     let count = u16_at(list, 4)?;
     let mut rest = list.get(ACL_HEADER_BYTES..len).ok_or(Refusal::Malformed)?;
     for entry in 0..count {
         let len = usize::from(u16_at(rest, 2)?);
-        // A length below the header would never reach the list's end.
+        // A shorter length would never reach the end of the list.
         if len < ACE_HEADER_BYTES {
             return Err(Refusal::Malformed);
         }
@@ -171,8 +152,7 @@ fn check_entries(list: &[u8]) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Checks the one entry `bytes`, at the place `entry` of the list. A denial takes rights away
-/// only, so it is passed over.
+/// Checks one entry. A denial only takes rights away, so it is skipped.
 fn check_entry(bytes: &[u8], entry: u16) -> Result<(), Refusal> {
     let (kind, flags) = (bytes[0], bytes[1]);
     if flags & INHERIT_ONLY != 0 || kind == ACCESS_DENIED {
@@ -194,15 +174,13 @@ fn check_entry(bytes: &[u8], entry: u16) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Whether the `SID` that starts `bytes` is one of [`ADMINISTRATORS`].
 fn is_administrator(bytes: &[u8]) -> Result<bool, Refusal> {
     Ok(Sid::read(bytes)?.is_administrator())
 }
 
-/// A `SID` read from the bytes that start with it.
 struct Sid<'a> {
     authority: &'a [u8],
-    /// The parts, each 4 bytes, little-endian.
+    /// Little-endian.
     parts: &'a [[u8; 4]],
 }
 
@@ -221,12 +199,10 @@ impl<'a> Sid<'a> {
         Ok(Sid { authority, parts })
     }
 
-    /// The part at `at`, if there is one.
     fn part(&self, at: usize) -> Option<u32> {
         self.parts.get(at).map(|bytes| u32::from_le_bytes(*bytes))
     }
 
-    /// Whether its authority is `authority` and its parts are `parts`.
     fn is(&self, authority: [u8; 6], parts: &[u32]) -> bool {
         self.authority == authority
             && self.parts.len() == parts.len()
@@ -268,7 +244,6 @@ impl<'a> Sid<'a> {
     }
 }
 
-/// The little-endian number at `at`.
 fn u16_at(bytes: &[u8], at: usize) -> Result<u16, Refusal> {
     let number = bytes.get(at..).and_then(|rest| rest.first_chunk());
     number
@@ -276,7 +251,6 @@ fn u16_at(bytes: &[u8], at: usize) -> Result<u16, Refusal> {
         .ok_or(Refusal::Malformed)
 }
 
-/// The little-endian number at `at`.
 fn u32_at(bytes: &[u8], at: usize) -> Result<u32, Refusal> {
     let number = bytes.get(at..).and_then(|rest| rest.first_chunk());
     number

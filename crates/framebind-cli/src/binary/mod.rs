@@ -1,21 +1,14 @@
-//! Readers of the two kinds of binary a desktop build makes: the ELF file of a Linux build
-//! ([`elf`]) and the PE file of a Windows build ([`pe`]). Each reads only the fields the build's
-//! checks need: the libraries the binary loads, where it searches for them, its processor, and on
-//! Windows its subsystem, its load flags, whether it carries a version resource and whether it names
-//! a folder of its PDB file.
+//! Readers for the binaries of a desktop build: ELF for Linux ([`elf`]) and PE for Windows
+//! ([`pe`]). They read only what the build's checks need.
 //!
-//! A binary is untrusted input. Every offset, size and count read from it is checked against the
-//! file's size with checked arithmetic before a read, every count has a named limit, and a
-//! malformed file is refused with a fixed sentence ([`BinaryError`]) that names the field, never
-//! a byte read from the file. A name the reader returns (a library, a DLL) is printable ASCII of
-//! at most [`MAX_NAME_BYTES`], so a caller may print it.
+//! A binary is untrusted. Offsets, sizes and counts are checked before use, and every count has a
+//! limit. An error names the field, never a value from the file. Names that are returned are
+//! printable ASCII, so callers may print them.
 //!
-//! The readers are pure: they read through a [`ByteSource`], in ranges of at most
-//! [`MAX_PIECE_BYTES`], so a binary of any size is checked without being read whole, and the
-//! tests read bytes built in memory. [`any_piece`] searches a file of any kind in the same pieces.
+//! The readers go through a [`ByteSource`] in pieces of at most [`MAX_PIECE_BYTES`], so no file is
+//! read whole.
 
-// No index and no unchecked arithmetic on a value read from a file: every read goes through the
-// `get`-based readers below, every sum through `checked_*`, so the readers cannot panic.
+// Malformed files must not cause a panic.
 #![cfg_attr(
     not(test),
     deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)
@@ -36,22 +29,18 @@ use std::path::Path;
 use crate::system::System;
 pub(crate) use scan::any_piece;
 
-/// The most bytes the readers ask a [`ByteSource`] for at once: the largest piece is the ELF
-/// dynamic segment at [`elf::MAX_DYNAMIC_ENTRIES`] entries of 16 bytes. It is under the port's
-/// `MAX_READ_BYTES`, so one read of the port serves each piece.
+/// The largest piece read at once: the ELF dynamic segment with [`elf::MAX_DYNAMIC_ENTRIES`]
+/// entries. Below the port's `MAX_READ_BYTES`.
 pub(crate) const MAX_PIECE_BYTES: usize = 64 * 1024;
 
-/// The most bytes of one name read from a binary (a needed library, an imported DLL), without
-/// its ending zero byte.
+/// The longest name read from a binary, without its zero byte.
 pub(crate) const MAX_NAME_BYTES: usize = 255;
 
-/// A file read by range: the port's file in the build routes ([`BinaryFile`]), a byte slice in the tests.
+/// A file that is read in ranges.
 pub(crate) trait ByteSource {
-    /// The file's length in bytes.
     fn size(&self) -> u64;
 
-    /// `length` bytes from `offset`. The readers ask only for ranges inside [`Self::size`]; an
-    /// answer with fewer bytes is refused as a file that ends early.
+    /// `length` bytes from `offset`, inside [`Self::size`]. A shorter answer is refused.
     fn read_at(&self, offset: u64, length: usize) -> io::Result<Vec<u8>>;
 }
 
@@ -71,9 +60,8 @@ impl ByteSource for [u8] {
     }
 }
 
-/// A built binary read through the port, for the build routes. Its size is the one it had when
-/// it was opened here, and each piece opens it again: a route checks the copy it ships, in the
-/// folder it just made, and not the file cargo may still replace.
+/// A file read through the port. Each read opens it again, so it must be one that nothing else
+/// writes, such as the copy that ships.
 pub(crate) struct BinaryFile<'a> {
     system: &'a dyn System,
     path: &'a Path,
@@ -81,7 +69,6 @@ pub(crate) struct BinaryFile<'a> {
 }
 
 impl<'a> BinaryFile<'a> {
-    /// The file at `path`.
     pub(crate) fn open(system: &'a dyn System, path: &'a Path) -> Result<Self, BinaryError> {
         let size = system
             .file_size(path)
@@ -100,30 +87,40 @@ impl ByteSource for BinaryFile<'_> {
     }
 }
 
-/// Why a binary was refused. Each sentence names a field of the format, never a value read.
+/// Why a binary was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BinaryError {
-    /// The file does not start with the ELF magic.
+    /// No ELF magic at the start.
     NotElf,
-    /// The file does not start with `MZ`, or holds no `PE\0\0` where its DOS header points.
+    /// No `MZ` at the start, or no `PE\0\0` where the DOS header points.
     NotPe,
-    /// The field holds a value of the format that the tool does not read (a 32-bit or
-    /// big-endian ELF file, a PE32 file).
-    Unsupported { field: &'static str },
-    /// The binary is for another processor than the build's target.
+    /// Valid, but a kind that is not read, such as a 32-bit file.
+    Unsupported {
+        field: &'static str,
+    },
+    /// Built for another processor.
     WrongMachine,
-    /// The field lies past the end of the file.
-    PastEnd { field: &'static str },
-    /// An offset or size of the field does not fit 64 bits when added up.
-    Overflow { field: &'static str },
-    /// The field holds more entries than the named limit.
-    TooMany { field: &'static str, limit: usize },
-    /// The field is larger than one read of [`MAX_PIECE_BYTES`].
-    TooLarge { field: &'static str },
-    /// The field breaks a rule of the format: a wrong size, a second copy, a missing end, an
-    /// address no segment or section holds, a name that is not printable ASCII.
-    Malformed { field: &'static str },
-    /// The file could not be read.
+    /// The field is past the end of the file.
+    PastEnd {
+        field: &'static str,
+    },
+    /// An offset or a size of the field overflows.
+    Overflow {
+        field: &'static str,
+    },
+    /// The field has more entries than `limit`.
+    TooMany {
+        field: &'static str,
+        limit: usize,
+    },
+    /// The field is larger than [`MAX_PIECE_BYTES`].
+    TooLarge {
+        field: &'static str,
+    },
+    /// The field breaks a rule of the format.
+    Malformed {
+        field: &'static str,
+    },
     Read(io::ErrorKind),
 }
 
@@ -157,8 +154,7 @@ impl fmt::Display for BinaryError {
 
 impl std::error::Error for BinaryError {}
 
-/// The `length` bytes at `offset` of `source`, `field` naming them in a refusal: refused when
-/// the range overflows, leaves the file or is longer than [`MAX_PIECE_BYTES`].
+/// Reads `length` bytes at `offset`. `field` names them in the error.
 fn piece<S: ByteSource + ?Sized>(
     source: &S,
     offset: u64,
@@ -182,9 +178,8 @@ fn piece<S: ByteSource + ?Sized>(
     }
 }
 
-/// The name that starts at `offset`, read up to its zero byte, which must come within
-/// `available` bytes (the rest of its table) and within [`MAX_NAME_BYTES`]. An empty name, or one
-/// with a byte that is not printable ASCII (a space or a control byte among them), is refused.
+/// Reads the name at `offset`. Its zero byte must come within `available` bytes and
+/// [`MAX_NAME_BYTES`].
 fn name_at<S: ByteSource + ?Sized>(
     source: &S,
     offset: u64,
@@ -203,8 +198,7 @@ fn name_at<S: ByteSource + ?Sized>(
     printable_name(name, field)
 }
 
-/// `name` as a string: refused when it is empty or holds a byte that is not printable ASCII (a
-/// space, a zero or another control byte among them).
+/// Refuses an empty name and any byte that is not printable ASCII, a space too.
 fn printable_name(name: &[u8], field: &'static str) -> Result<String, BinaryError> {
     if name.is_empty() || !name.iter().all(|byte| matches!(byte, 0x21..=0x7E)) {
         return Err(BinaryError::Malformed { field });
@@ -212,7 +206,7 @@ fn printable_name(name: &[u8], field: &'static str) -> Result<String, BinaryErro
     String::from_utf8(name.to_vec()).map_err(|_| BinaryError::Malformed { field })
 }
 
-/// The `N` bytes at `at` of `bytes`.
+/// The `N` bytes at `at`.
 fn array_at<const N: usize>(
     bytes: &[u8],
     at: usize,
@@ -225,40 +219,33 @@ fn array_at<const N: usize>(
         .ok_or(BinaryError::PastEnd { field })
 }
 
-/// The little-endian `u16` at `at` of `bytes`.
 fn u16_at(bytes: &[u8], at: usize, field: &'static str) -> Result<u16, BinaryError> {
     array_at(bytes, at, field).map(u16::from_le_bytes)
 }
 
-/// The little-endian `u32` at `at` of `bytes`.
 fn u32_at(bytes: &[u8], at: usize, field: &'static str) -> Result<u32, BinaryError> {
     array_at(bytes, at, field).map(u32::from_le_bytes)
 }
 
-/// The little-endian `u64` at `at` of `bytes`.
 fn u64_at(bytes: &[u8], at: usize, field: &'static str) -> Result<u64, BinaryError> {
     array_at(bytes, at, field).map(u64::from_le_bytes)
 }
 
-/// `left + right`, refused when it overflows.
 fn add(left: u64, right: u64, field: &'static str) -> Result<u64, BinaryError> {
     left.checked_add(right)
         .ok_or(BinaryError::Overflow { field })
 }
 
-/// `count * size`, refused when it overflows.
 fn multiply(count: u64, size: u64, field: &'static str) -> Result<u64, BinaryError> {
     count
         .checked_mul(size)
         .ok_or(BinaryError::Overflow { field })
 }
 
-/// `value` as a `usize`, refused when it does not fit.
 fn to_usize(value: u64, field: &'static str) -> Result<usize, BinaryError> {
     usize::try_from(value).map_err(|_| BinaryError::Overflow { field })
 }
 
-/// `value` as a `u64`, refused when it does not fit.
 fn to_u64(value: usize, field: &'static str) -> Result<u64, BinaryError> {
     u64::try_from(value).map_err(|_| BinaryError::Overflow { field })
 }

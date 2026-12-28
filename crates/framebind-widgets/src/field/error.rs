@@ -1,5 +1,4 @@
-//! The field's error: [`TextField::error`], the line under the box that shows the message, and
-//! its announcement.
+//! [`TextField::error`], the line under the box that shows it, and its announcement.
 
 use framebind_core::{
     BuildCx, Dimension, ElementId, LayoutFrame, LayoutStyle, Memo, Offsets, Position, Signal,
@@ -11,46 +10,30 @@ use crate::containers::hidden;
 use crate::theme::{SPACE, TypeRole};
 
 impl TextField {
-    /// A message shown under the field while `message` gives one ("Enter an email address"),
-    /// following what `message` reads: in `Danger` caption type, `SPACE.xs` under the box,
-    /// from its left edge and wrapping to its width. While it shows, the field takes the
-    /// line's height and `SPACE.xs` more room below it, so what follows moves down; with no
-    /// message the field looks and lays out as one without an error. The box is still what
-    /// the field's build returns, and its border does not change. The room is a margin under
-    /// the box: inside a parent of fixed height, a message that appears overflows it. A
-    /// focused field's keyboard reveal reaches the bottom of the line, and is asked for again
-    /// when the line appears under a focused field.
+    /// Shows a message under the field while `message` returns one, such as "Enter an email
+    /// address". The closure follows the signals it reads.
     ///
-    /// To accessibility services the message is the field's error (its description, with the
-    /// field marked invalid), read with the field and never as a text of its own; it is
-    /// announced once, assertively, when it appears (a message there when the field is built
-    /// too) or changes to another message, not when it clears or the same message is set
-    /// again; a message that returns after it cleared is announced again. A touch on the line
-    /// reaches what is below it, never the field. Showing, changing and clearing it rebuild
-    /// nothing.
+    /// The line adds a margin below the field, so what follows moves down. The keyboard keeps the
+    /// line of the focused field in view. Screen readers read the message as the field's error, and
+    /// announce it when it appears or changes.
     ///
-    /// The message is the app's text, never the field's: do not put what the user typed in
-    /// it, and on a [`secret_field`](crate::secret_field) give nothing that hints at the
-    /// secret. The field never reads its own text into it.
+    /// Never put what the user typed into the message, nor anything that hints at a secret.
     pub fn error(mut self, message: impl Fn() -> Option<String> + 'static) -> Self {
         self.error = Some(Box::new(message));
         self
     }
 }
 
-/// The error line the build made: its element, its text's frame and whether it shows a
-/// message.
 #[derive(Clone, Copy)]
 pub(super) struct ErrorLine {
-    /// The line, an absolutely placed child of the box.
+    /// An absolute child of the box.
     pub(super) line: ElementId,
-    /// The message's layout frame: its height is the line's.
+    /// As tall as the line.
     pub(super) frame: Signal<LayoutFrame>,
-    /// A message shows.
     pub(super) shown: Memo<bool>,
 }
 
-/// The line's height while a message shows, in dp: the message's, as last laid out; else 0.
+/// The message's height as last laid out, or 0 without one.
 fn line_height(line: ErrorLine) -> f32 {
     if line.shown.get() {
         line.frame.get().h
@@ -59,8 +42,7 @@ fn line_height(line: ErrorLine) -> f32 {
     }
 }
 
-/// The room the line takes under the box, in dp: its height and `SPACE.xs` while a message
-/// shows, else 0. Read inside the box's layout binding.
+/// The room under the box, in dp. Read it inside the box's layout binding.
 pub(super) fn room_below(line: Option<ErrorLine>) -> f32 {
     match line {
         Some(l) if l.shown.get() => line_height(l) + SPACE.xs,
@@ -68,12 +50,8 @@ pub(super) fn room_below(line: Option<ErrorLine>) -> f32 {
     }
 }
 
-/// Makes the line under the box for the app's error `message` and the eye's `notice`, which shows in its
-/// place, in `OnSurfaceMuted`, while it gives one: caption type, placed
-/// `SPACE.xs` under the box and 0 tall with no message, hidden from accessibility (the box
-/// carries the message), passing touches through, and inside the reveal of the focused
-/// field's caret (asked for again when the line appears under a focused field); and the
-/// effect that announces each new error (the eye announces its own).
+/// The line for the app's error `message`. The eye's `notice` shows in its place while there is
+/// one. The line is hidden from screen readers, since the box carries the message.
 pub(super) fn build_error_line(
     cx: &mut BuildCx,
     p: Parts,
@@ -105,10 +83,9 @@ pub(super) fn build_error_line(
             )
         },
     );
-    // In the flow of the line and never shrunk, so it takes its own height whatever the
-    // line's: the layout gives an absolute child with an auto height no more than the room
-    // left in its parent's box, which is none under the box. With no message it is held at 0,
-    // as an empty text still lays out one line tall.
+    // The layout gives an absolute child with an auto height only the room left in its parent,
+    // which is none below the box. So the text sits in the line's flow and never shrinks. Without a
+    // message it is held at 0, as an empty text is one line tall.
     cx.bind_layout(text, move || LayoutStyle {
         shrink: 0.0,
         height: if shown.get() {
@@ -127,22 +104,20 @@ pub(super) fn build_error_line(
     };
     place_line(cx, field, error_line);
     cx.bind_semantics(line, hidden);
-    // A touch on the message reaches what is painted below it, never the field.
+    // Touches on the message reach what is below it, not the field.
     cx.set_pass_through(line, true);
     cx.set_pass_through(text, true);
     if let Some(message) = message {
         announce_each_new(message);
     }
-    // The keyboard's reveal of the caret also shows the line, so the keyboard does not
-    // cover the message.
+    // The keyboard must not cover the message.
     cx.bind_reveal_below(field, move || room_below(Some(error_line)));
     reveal_when_shown(field, focus, shown);
     error_line
 }
 
-/// Asks for the focused field's reveal again each time its message appears, so a line that
-/// shows under a field already focused (the usual order: typed, then checked) is shown too;
-/// the reveal reads the line's room after the next paint lays it out.
+/// Reveals the focused field again when its message appears. The reveal reads the line's height
+/// after the next layout.
 fn reveal_when_shown(field: ElementId, focus: Signal<Option<ElementId>>, shown: Memo<bool>) {
     effect(move || {
         if shown.get() && untrack(|| focus.get()) == Some(field) {
@@ -151,8 +126,6 @@ fn reveal_when_shown(field: ElementId, focus: Signal<Option<ElementId>>, shown: 
     });
 }
 
-/// The line's layout: `SPACE.xs` under the box, as wide as it, and as tall as the message
-/// (0 with none).
 fn place_line(cx: &mut BuildCx, field: ElementId, error_line: ErrorLine) {
     let box_frame = cx.frame_signal(field);
     cx.bind_layout(error_line.line, move || LayoutStyle {
@@ -167,8 +140,7 @@ fn place_line(cx: &mut BuildCx, field: ElementId, error_line: ErrorLine) {
     });
 }
 
-/// Announces `message` assertively each time it gives one that differs from the last it
-/// announced; a cleared message forgets it, so the same one returning is announced again.
+/// Announces each new message. One that was cleared and returns is announced again.
 fn announce_each_new(message: Memo<Option<String>>) {
     let mut last: Option<String> = None;
     effect(move || match message.get() {

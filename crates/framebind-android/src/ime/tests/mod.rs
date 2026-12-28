@@ -9,10 +9,7 @@ fn config(kind: InputKind) -> InputConfig {
 
 const ALWAYS: i32 = IME_FLAG_NO_EXTRACT_UI | IME_FLAG_NO_FULLSCREEN;
 
-/// [`editor_info_maps_each_input_kind`], the secret kinds, the config's suggestions and
-/// capitals, and the Enter actions.
 fn assert_secrets_suggestions_and_actions_map() {
-    // A secret: no suggestions and no learning, even when the config would allow them.
     let mut masked = config(InputKind::Secret { revealed: false });
     masked.capitalize = Capitalize::Sentences;
     let secret_options = ALWAYS | IME_FLAG_NO_PERSONALIZED_LEARNING;
@@ -31,7 +28,6 @@ fn assert_secrets_suggestions_and_actions_map() {
         )
     );
 
-    // The config's suggestions and capitals.
     let mut plain = config(InputKind::Text);
     plain.suggestions = false;
     plain.capitalize = Capitalize::Sentences;
@@ -57,7 +53,6 @@ fn assert_secrets_suggestions_and_actions_map() {
         let mut c = config(InputKind::Text);
         c.action = action;
         assert_eq!(editor_info(&c).1, ALWAYS | code, "{action:?}");
-        // And back, as `performEditorAction` sends it.
         assert_eq!(
             ime_edit(OP_ACTION, None, code, 0),
             Some(ImeEdit::Action(action)),
@@ -104,11 +99,11 @@ fn mods(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
     }
 }
 
-/// [`key_codes_map_to_keys`], Ctrl with a letter, printable characters, the context-menu
-/// key, and what is not a key of ours.
+/// Ctrl with a letter, printable characters, the context-menu key, and keys the app has no name
+/// for.
 fn assert_ctrl_letters_characters_and_menu_keys_map() {
     let none = Modifiers::default();
-    // Ctrl+A, C, X and V from the key code, whatever character the layout gives.
+    // From the key code, whatever character the layout gives.
     for (code, c) in [
         (KEYCODE_A, 'a'),
         (KEYCODE_C, 'c'),
@@ -130,14 +125,14 @@ fn assert_ctrl_letters_characters_and_menu_keys_map() {
         Some((Key::Char('z'), mods(false, true, false, false)))
     );
 
-    // A printable character, as the layout resolved it (shift applied).
+    // As the layout resolved it, with Shift applied.
     assert_eq!(
         key(KEYCODE_A, META_SHIFT_ON, 'A' as i32),
         Some((Key::Char('A'), mods(true, false, false, false)))
     );
     assert_eq!(key(0, 0, 'é' as i32), Some((Key::Char('é'), none)));
 
-    // The context-menu key: Menu, or Shift+F10 (F10 alone is no key of ours).
+    // F10 alone has no name.
     assert_eq!(key(KEYCODE_MENU, 0, 0), Some((Key::ContextMenu, none)));
     assert_eq!(
         key(KEYCODE_F10, META_SHIFT_ON, 0),
@@ -146,7 +141,7 @@ fn assert_ctrl_letters_characters_and_menu_keys_map() {
     assert_eq!(key(KEYCODE_F10, 0, 0), None);
     assert_eq!(key(0, 0, 0x1F44D), Some((Key::Char('👍'), none)));
 
-    // No character, a control character, a dead key, a surrogate or out of range: not ours.
+    // No character, a control character, a dead key, a surrogate, out of range.
     const BACK: i32 = 4;
     for (code, unicode) in [
         (BACK, 0),
@@ -169,7 +164,6 @@ fn key_codes_map_to_keys() {
         (KEYCODE_FORWARD_DEL, Key::Delete),
         (KEYCODE_ENTER, Key::Enter),
         (KEYCODE_NUMPAD_ENTER, Key::Enter),
-        // A D-pad's centre button clicks, as Enter does.
         (KEYCODE_DPAD_CENTER, Key::Enter),
         (KEYCODE_TAB, Key::Tab),
         (KEYCODE_ESCAPE, Key::Escape),
@@ -180,11 +174,10 @@ fn key_codes_map_to_keys() {
         (KEYCODE_MOVE_HOME, Key::Home),
         (KEYCODE_MOVE_END, Key::End),
     ] {
-        // A named key wins over the character it carries (Enter's '\n', Tab's '\t').
+        // A named key wins over the character it carries.
         assert_eq!(key(code, 0, 10), Some((want, none)), "{code}");
     }
 
-    // Shift, Ctrl, Alt and Meta from the meta state.
     assert_eq!(
         key(KEYCODE_DPAD_LEFT, META_SHIFT_ON | META_CTRL_ON, 0),
         Some((Key::Left, mods(true, true, false, false)))
@@ -199,7 +192,7 @@ fn key_codes_map_to_keys() {
 
 #[test]
 fn page_keys_map_from_android_key_codes() {
-    // `KeyEvent.KEYCODE_PAGE_UP` and `KEYCODE_PAGE_DOWN`, as the SDK numbers them.
+    // As the SDK numbers them.
     assert_eq!((KEYCODE_PAGE_UP, KEYCODE_PAGE_DOWN), (92, 93));
     let none = Modifiers::default();
     assert_eq!(key(KEYCODE_PAGE_UP, 0, 0), Some((Key::PageUp, none)));
@@ -213,8 +206,7 @@ fn page_keys_map_from_android_key_codes() {
 
 #[test]
 fn an_unknown_key_code_stays_unmapped() {
-    // Keys with no character that the app has no name for: Back, Volume Up, the codes on
-    // either side of Page Up and Page Down, a media key, and codes no SDK has.
+    // Back, Volume Up, the codes around Page Up and Page Down, a media key, and codes no SDK has.
     const BACK: i32 = 4;
     const VOLUME_UP: i32 = 24;
     const MUTE: i32 = 91;
@@ -242,12 +234,11 @@ const KEYCODE_SHIFT_LEFT: i32 = 59;
 const KEYCODE_SPACE: i32 = 62;
 const ACUTE: char = '\u{00B4}';
 
-/// `getUnicodeChar` for a dead key with `accent`.
+/// What `getUnicodeChar` gives for a dead key.
 fn dead(accent: char) -> i32 {
     COMBINING_ACCENT | accent as i32
 }
 
-/// A machine holding ´ (as on a German layout's dead key next to Backspace).
 fn holding_acute() -> DeadKeys {
     let mut d = DeadKeys::default();
     assert_eq!(
@@ -275,7 +266,7 @@ fn dead_key_then_a_letter_composes() {
         "the next e is plain"
     );
 
-    // Shift comes down between the accent and the letter, and leaves it held.
+    // Shift between the accent and the letter leaves it held.
     let mut d = holding_acute();
     assert_eq!(
         d.press(KEYCODE_SHIFT_LEFT, META_SHIFT_ON, 0, false, true),
@@ -337,7 +328,7 @@ fn plain_backspace_takes_the_accent_back() {
     let mut d = holding_acute();
     assert_eq!(d.press(KEYCODE_DEL, 0, 0, false, true), DeadStep::Cancel);
     assert_eq!(d.held(), None);
-    // With a modifier it is another key: the accent goes in, then that key.
+    // With a modifier it is another key.
     for meta in [META_CTRL_ON, META_ALT_ON, META_SHIFT_ON, META_META_ON] {
         let mut d = holding_acute();
         assert_eq!(
@@ -350,7 +341,6 @@ fn plain_backspace_takes_the_accent_back() {
 
 #[test]
 fn keys_without_a_character_and_shortcuts_follow_the_accent() {
-    // Escape (unhandled by the app, so it still reaches the platform), an arrow, Enter.
     for (code, unicode) in [
         (KEYCODE_ESCAPE, 0),
         (KEYCODE_DPAD_LEFT, 0),
@@ -363,7 +353,7 @@ fn keys_without_a_character_and_shortcuts_follow_the_accent() {
             "{code}"
         );
     }
-    // Ctrl+C and Meta+E: shortcuts, never combined, whatever character the layout gives.
+    // Shortcuts never combine.
     let mut d = holding_acute();
     assert_eq!(
         d.press(KEYCODE_C, META_CTRL_ON, 'c' as i32, false, true),
@@ -374,7 +364,7 @@ fn keys_without_a_character_and_shortcuts_follow_the_accent() {
         d.press(KEYCODE_E, META_META_ON, 'e' as i32, false, true),
         DeadStep::AccentThenKey(ACUTE)
     );
-    // Alt (AltGr on many layouts) still types characters, so it combines.
+    // AltGr still types characters, so it combines.
     let mut d = holding_acute();
     assert_eq!(
         d.press(KEYCODE_E, META_ALT_ON, 'e' as i32, false, true),
@@ -406,16 +396,15 @@ fn a_dead_key_with_no_field_goes_on_as_it_came() {
         DeadStep::Key
     );
     assert_eq!(d.held(), None);
-    // A held one ends too.
     let mut d = holding_acute();
     assert_eq!(
         d.press(KEYCODE_GRAVE, 0, dead('`'), false, false),
         DeadStep::Key
     );
     assert_eq!(d.held(), None);
-    // Either way the key itself types nothing.
+    // The key itself types nothing.
     assert_eq!(key(KEYCODE_EQUALS, 0, dead(ACUTE)), None);
-    // A malformed one (no accent, or a control character) is not held.
+    // No accent, or a control character.
     let mut d = DeadKeys::default();
     assert_eq!(d.press(0, 0, COMBINING_ACCENT, false, true), DeadStep::Key);
     assert_eq!(d.press(0, 0, dead('\u{7}'), false, true), DeadStep::Key);
@@ -449,7 +438,7 @@ fn dead_char_matches_key_character_map() {
         // Not an accent Android knows: nothing combines, but twice still gives it.
         ('§', 'a', None),
         ('§', '§', Some('§')),
-        // ¨ then ´ is Greek dialytika tonos, as NFC makes it; ^ then ´ is nothing.
+        // ¨ then ´ is the Greek dialytika tonos.
         (ACUTE, '\u{00A8}', Some('\u{0385}')),
         (ACUTE, '^', None),
     ] {
@@ -457,8 +446,6 @@ fn dead_char_matches_key_character_map() {
     }
 }
 
-/// [`edits_decode_with_their_values_checked`], the batch ends, reset, the menu actions and
-/// the text queries.
 fn assert_batches_menus_and_text_queries_decode() {
     assert_eq!(ime_edit(OP_END_BATCH, None, 0, 0), Some(ImeEdit::EndBatch));
     assert_eq!(ime_edit(OP_RESET, None, 0, 0), Some(ImeEdit::Reset));

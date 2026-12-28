@@ -1,6 +1,3 @@
-//! The height index on its own: tops, the row at an offset, growing and shrinking, the bound,
-//! the heap, and its `Debug`.
-
 use framebind_core::MAX_DP;
 use framebind_test::heap;
 
@@ -14,7 +11,7 @@ fn index(len: usize) -> HeightIndex {
     index
 }
 
-/// A fixed-seed generator (SplitMix64), so the property test sees the same heights every run.
+/// SplitMix64 with a fixed seed.
 struct Seeded(u64);
 
 impl Seeded {
@@ -48,7 +45,7 @@ fn top_of_row_sums_heights_above_it() {
     let mut index = index(6);
     index.set(1, 10.0);
     index.set(3, 200.5);
-    // 72, 10, 72, 200.5, 72, 72
+    // Heights: 72, 10, 72, 200.5, 72, 72.
     let tops = [0.0, 72.0, 82.0, 154.0, 354.5, 426.5];
     for (i, top) in tops.into_iter().enumerate() {
         assert_eq!(index.top(i), top, "row {i}");
@@ -67,7 +64,7 @@ fn row_at_offset_finds_the_covering_row() {
     let mut index = index(5);
     index.set(1, 10.0);
     index.set(2, 0.0);
-    // Tops: 0, 72, 82, 82, 154; row 2 has no height.
+    // Tops: 0, 72, 82, 82, 154. Row 2 has no height.
     assert_eq!(index.row_at(-5.0), 0, "above the top is row 0");
     assert_eq!(index.row_at(f64::NAN), 0, "a NaN offset is the top");
     assert_eq!(index.row_at(0.0), 0);
@@ -104,7 +101,7 @@ fn setting_a_height_moves_later_tops_only() {
     let before: Vec<f64> = (0..=9).map(|i| index.top(i)).collect();
     assert_eq!(index.set(4, 100.0), 28.0, "set returns the change");
     for (i, &top) in before.iter().enumerate() {
-        // Rows 0 to 4 start at or above row 4's top; rows 5 to 9 (9 is the end) below it.
+        // Rows 0 to 4 start at or above row 4's top.
         let moved = if i <= 4 { 0.0 } else { 28.0 };
         assert_eq!(index.top(i), top + moved, "row {i}");
     }
@@ -273,9 +270,8 @@ fn random_heights_match_a_plain_prefix_sum() {
     let mut rng = Seeded(0x5EED_1234);
     let mut index = HeightIndex::new(ESTIMATE);
     let mut heights: Vec<f32> = Vec::new();
-    // The list grows in uneven steps, now and then shrinks, and rows are measured between the
-    // steps, so grown nodes cover measured rows. Heights are in steps of 1/64 dp up to 512 dp,
-    // some 0 dp: their f64 sums are exact, so the sums are compared for equality.
+    // Uneven growth with measuring in between, so that new nodes cover measured rows. Heights are
+    // multiples of 1/64 dp, whose `f64` sums are exact.
     while heights.len() < ROWS {
         let len = if rng.below(5) == 0 {
             heights.len() - rng.below(heights.len() as u64 / 2 + 1) as usize
@@ -313,8 +309,8 @@ fn row_at_agrees_with_top_to_the_bit() {
     const ROWS: usize = 300_000;
     let mut rng = Seeded(0xB17_5EED);
     let mut index = index(ROWS);
-    // Heights in steps of 1/97.3 dp, none 0: their sums round, so only the same order of adding
-    // in `top` and `row_at` keeps a row's top inside that row.
+    // Heights whose sums round, so only the same order of adding in `top` and `row_at` keeps a
+    // row's top inside that row.
     let mut sum = 0.0_f64;
     for i in 0..ROWS {
         let h = (1 + rng.below(50_000)) as f32 / 97.3;

@@ -1,6 +1,6 @@
 use crate::orientation::{MAX_EXIF_BYTES, Orientation};
 
-/// One directory entry: tag, type, count and the four value bytes.
+/// A directory entry: tag, type, count and the four value bytes.
 type Entry = (u16, u16, u32, [u8; 4]);
 
 struct Block {
@@ -46,7 +46,7 @@ fn block(big_endian: bool, offset: u32, entries: &[Entry], next: u32) -> Vec<u8>
     block.bytes
 }
 
-/// A little-endian block that says the picture is turned by `value`.
+/// A little-endian block with this orientation.
 fn turned(value: u16) -> Vec<u8> {
     let [low, high] = value.to_le_bytes();
     block(false, 8, &[(0x0112, 3, 1, [low, high, 0, 0])], 0)
@@ -56,7 +56,7 @@ fn is_upright(exif: &[u8]) -> bool {
     Orientation::from_exif(exif) == Orientation::UPRIGHT
 }
 
-/// The rows of `stored` put upright by the orientation an EXIF block with `value` names.
+/// The rows of `stored` after the orientation `value` is applied.
 fn upright(value: u16, stored: &[&str]) -> Vec<String> {
     let orientation = Orientation::from_exif(&turned(value));
     let sides = (stored[0].len() as u32, stored.len() as u32);
@@ -77,8 +77,8 @@ fn upright(value: u16, stored: &[&str]) -> Vec<String> {
 
 #[test]
 fn each_of_the_eight_turns_is_upright() {
-    // The upright picture is ABC over DEF. The EXIF standard says where the first stored row and
-    // the first stored column lie in it, and that gives what each file holds.
+    // The upright picture is ABC over DEF. The comments say where the first stored row and column
+    // lie in it.
     let stored: [(u16, &[&str]); 8] = [
         (1, &["ABC", "DEF"]),     // row at the top, column at the left
         (2, &["CBA", "FED"]),     // top, right
@@ -144,7 +144,7 @@ fn an_unusable_tag_means_upright() {
 #[test]
 fn a_cut_exif_block_means_upright() {
     let whole = turned(6);
-    // The entry ends 4 bytes before the block does; what is behind it is not read.
+    // The entry ends 4 bytes before the block does, and nothing after it is read.
     let entry_end = whole.len() - 4;
     for length in 0..entry_end {
         assert!(is_upright(&whole[..length]), "{length} bytes");
@@ -167,11 +167,11 @@ fn a_lying_directory_ends_at_the_block() {
         bytes[4..8].copy_from_slice(&offset.to_le_bytes());
         assert!(is_upright(&bytes), "offset {offset}");
     }
-    // More entries than there are, with no orientation among them.
+    // A count past the end of the block, with no orientation in it.
     let mut bytes = block(false, 8, &[(0x010f, 2, 1, [0; 4])], 0);
     bytes[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
     assert!(is_upright(&bytes));
-    // None, with one there.
+    // A count of 0 with an entry behind it.
     let mut bytes = turned(6);
     bytes[8..10].copy_from_slice(&[0, 0]);
     assert!(is_upright(&bytes));
@@ -197,12 +197,11 @@ fn an_exif_block_past_the_cap_means_upright() {
 
 #[test]
 fn the_far_corner_of_the_largest_sides_turns() {
-    // Turned by 6, the last stored column is the last upright row, the last stored row the first
+    // The last stored column becomes the last upright row, and the last stored row the first
     // upright column.
     let orientation = Orientation::from_exif(&turned(6));
     let stored = (u32::MAX, 32_768);
     let corner = orientation.upright_position((u32::MAX - 1, 32_767), stored);
     assert_eq!(corner, (0, u32::MAX - 1));
-    // A picture with no pixels has no position to ask for; its sides still turn.
     assert_eq!(orientation.turned_sides((0, 5)), (5, 0));
 }

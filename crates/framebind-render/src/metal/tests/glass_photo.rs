@@ -1,6 +1,4 @@
-//! Pictures behind glass on Metal: what the glass shows of them, when a kept backdrop is drawn again for
-//! one, and what no texture of the pass may hold of what they hide; and glass at a purge, which tells of
-//! the targets it could not clear and frees none of them.
+//! Pictures behind glass, and glass at a purge that cannot clear its targets.
 
 use super::super::Renderer;
 use super::super::backend::MetalBackend;
@@ -33,8 +31,7 @@ const WHOLE: Rect = Rect {
     h: 400.0,
 };
 
-/// Draws `scene` over `clear` on `renderer`, a surface of `size`, and holds the frame to the reference with
-/// `atlases`, which has the uploads of every frame so far and takes `uploads`.
+/// Holds the frame to the reference with `atlases`, which has the uploads of every frame so far.
 fn draw_with(
     (renderer, atlases): (&mut Renderer, &mut ReferenceAtlases),
     what: &str,
@@ -124,8 +121,7 @@ fn a_backdrop_follows_its_slot() {
     }
 }
 
-/// A create Metal refuses: the screen draws nothing for the picture, and neither does the glass. The next
-/// create into the slot is another picture, though the scene says the same of it.
+/// The next create into the slot is another picture, though the scene says the same of it.
 #[test]
 fn a_refused_photo_is_not_under_the_glass() {
     let Some(mut renderer) = renderer() else {
@@ -147,8 +143,6 @@ fn a_refused_photo_is_not_under_the_glass() {
     assert_eq!(leaks(&shown.pixel(200, 200)), 0, "the green photo");
 }
 
-/// Each frame frees most of the photos the frame before it blurs, with nothing waited for between them, and
-/// one in five is read.
 #[test]
 fn photos_go_while_frames_blur_them() {
     let size = surface(220);
@@ -175,8 +169,7 @@ fn photos_go_while_frames_blur_them() {
     }
 }
 
-/// The picture's own mark and the paint walk's, each without the other: the same solid surface, and no
-/// texture left of the glass that showed the photo before.
+/// The picture's own mark and the paint walk's, each without the other.
 #[test]
 fn either_mark_turns_glass_over_a_photo_solid() {
     let Some(mut renderer) = renderer() else {
@@ -219,8 +212,7 @@ fn a_secret_photo_turns_its_own_bar_alone() {
     }
 }
 
-/// Photos hide boxes no one marked: no texture of the pass and no pixel of the frame has their colour, and
-/// glass over a photo has the photo's own.
+/// The photos hide boxes that no one marked as secret.
 #[test]
 fn glass_shows_photos_and_nothing_they_hide() {
     let (mut shown, mut boxes, mut read, mut live) = (0, 0, 0, 0);
@@ -289,7 +281,7 @@ fn a_steady_frame_of_photos_under_glass_allocates_nothing() {
     assert_eq!(ops, 0);
 }
 
-/// What a bar over a photo grid that scrolls costs on this GPU, beside the same bar over plain boxes.
+/// What a bar over a scrolling photo grid costs on this GPU, beside the same bar over plain boxes.
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn photo_grid_gpu_time() {
@@ -339,7 +331,7 @@ fn photo_grid_gpu_time() {
     }
 }
 
-/// A backend that drew glass and has no area, so that a purge draws nothing.
+/// It has no area, so a purge draws nothing.
 fn backend_with_glass() -> Option<MetalBackend> {
     let size = surface(SIDE);
     let (_layer, mut backend) = backend_over(size, size, &RendererConfig::new())?;
@@ -351,13 +343,13 @@ fn backend_with_glass() -> Option<MetalBackend> {
     backend.draw(packet).expect("the frame draws");
     backend.resize(Size { w: 0, h: 0 }).expect("resized");
     backend.core().wait_all_slots().expect("the frame ends");
-    // The frame's own buffers are seen done already: what fails is the purge's clear.
+    // The frame's own buffers are done, so only the purge's clear can fail.
     backend.core().slots = Default::default();
     Some(backend)
 }
 
-/// `step` on a backend that holds glass targets, with each clear it commits read as ending in `state`: it
-/// returns an error and frees no target, and a purge after it, whose clear ends well, zeroes them all.
+/// Each clear that `step` commits is read as ending in `state`. The step must return an error and
+/// free no target, and the next purge zeroes them all.
 fn told_and_kept(state: BufferState, step: fn(&mut MetalBackend) -> Result<(), RenderError>) {
     let Some(mut backend) = backend_with_glass() else {
         return;
@@ -380,7 +372,6 @@ fn a_purge_tells_of_glass_it_could_not_clear() {
     }
 }
 
-/// The step that lets go of the targets a purge's own present drew.
 #[test]
 fn the_glass_step_of_a_purge_tells_its_error() {
     for state in [BufferState::Failed(NOT_PERMITTED), BufferState::Pending] {

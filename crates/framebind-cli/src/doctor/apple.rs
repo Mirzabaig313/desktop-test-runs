@@ -1,14 +1,8 @@
-//! The Apple rows of `framebind doctor`, for a Mac: Xcode, its version, its tools and SDKs, the
-//! Apple Rust targets, the signing identities and the simulator runtimes. On any other OS each
-//! row is "not applicable on this OS" and no tool runs.
+//! The Apple rows of `framebind doctor`: Xcode, its tools and SDKs, the Rust targets, the signing
+//! identities and the simulator runtimes.
 //!
-//! Every probe only reads: `xcode-select -p` (never `-s`), `xcodebuild -version`,
-//! `xcrun --find`, `xcrun --sdk <name> --show-sdk-path`, `security find-identity -v -p
-//! codesigning` and `xcrun simctl list runtimes`. A row prints fixed sentences, versions and
-//! counts; no path from `xcode-select` or `xcrun` is printed, and the identity row prints a
-//! count for each of three fixed kinds and for all the others together, never a name, a hash or
-//! a team id (an identity's name holds the developer's own name). A row that needs Xcode is a
-//! warning that says so while the Xcode row fails.
+//! The probes only read. No path is printed. An identity's name holds the developer's own name, so
+//! its row prints counts only. While the Xcode row fails, the rows that need Xcode are warnings.
 
 use std::path::Path;
 
@@ -18,31 +12,29 @@ use crate::project::version::is_version;
 use crate::system::Os;
 use crate::tools;
 
-/// The lowest Xcode major version App Store Connect takes for an upload: Xcode 26 since
-/// 2026-04-28 (unverified on this date).
+/// The oldest Xcode App Store Connect takes. Not verified.
 const MIN_XCODE_MAJOR: u32 = 26;
 
-/// The tools the build needs from Xcode, each asked with `xcrun --find`.
+/// Asked for with `xcrun --find`.
 const XCODE_TOOLS: [&str; 4] = ["swiftc", "actool", "codesign", "lipo"];
 
-/// The SDK names `xcrun --sdk` takes for the iPhone and the simulator, and for the Mac.
+/// The names `xcrun --sdk` takes.
 const IOS_SDKS: [&str; 2] = ["iphoneos", "iphonesimulator"];
 const MAC_SDKS: [&str; 1] = ["macosx"];
 
-/// The kinds of signing identity the row counts by name; every other kind is counted as
-/// "other" and its name is never printed.
+/// Kinds that are counted by name. All others count as "other".
 const IDENTITY_KINDS: [&str; 3] = [
     "Apple Development",
     "Apple Distribution",
     "Developer ID Application",
 ];
 
-/// The folder name of the Command Line Tools, which hold no `actool` and no SDK of Xcode's.
+/// The folder of the Command Line Tools, which have no `actool` and no iPhone SDK.
 const COMMAND_LINE_TOOLS: &str = "CommandLineTools";
 
 const NEEDS_XCODE: &str = "not checked: needs Xcode";
 
-/// The seven checks, in the report's order.
+/// In the report's order.
 const APPLE_CHECKS: [Check; 7] = [
     Check::Xcode,
     Check::XcodeVersion,
@@ -53,7 +45,6 @@ const APPLE_CHECKS: [Check; 7] = [
     Check::SimulatorRuntimes,
 ];
 
-/// The seven rows, in the report's order.
 pub(super) fn rows(
     machine: &Machine<'_>,
     channel: &Channel,
@@ -97,7 +88,7 @@ pub(super) fn rows(
     ]
 }
 
-/// Where the developer folder was named.
+/// Where the developer folder comes from.
 #[derive(Clone, Copy)]
 enum Named {
     DeveloperDir,
@@ -113,8 +104,7 @@ impl Named {
     }
 }
 
-/// The Xcode row: `DEVELOPER_DIR` when set, else the folder `xcode-select -p` prints; the
-/// folder must be an absolute, existing folder that is not the Command Line Tools'.
+/// Checks the folder `DEVELOPER_DIR` names, else the one `xcode-select -p` prints.
 fn xcode_row(machine: &Machine<'_>) -> Row {
     let from_variable = machine
         .system
@@ -162,7 +152,7 @@ fn xcode_row(machine: &Machine<'_>) -> Row {
     Row::ok(Check::Xcode, format!("selected with {setting}"))
 }
 
-/// The folder `xcode-select -p` prints, or what the Xcode row says is wrong.
+/// The folder `xcode-select -p` prints. The error is the row's text.
 fn selected_folder(machine: &Machine<'_>) -> Result<String, &'static str> {
     let select = tools::xcode_select(machine.system).ok_or("xcode-select not found")?;
     let captured = machine
@@ -197,8 +187,7 @@ fn version_row(machine: &Machine<'_>) -> Row {
     }
 }
 
-/// The version and its major number from `Xcode 26.1`: the word after `Xcode ` when it has a
-/// version's shape and starts with a number.
+/// `Xcode 26.1` is `("26.1", 26)`.
 fn xcode_version(line: &str) -> Option<(&str, u32)> {
     let version = line.strip_prefix("Xcode ")?.split_whitespace().next()?;
     if !is_version(version) {
@@ -226,8 +215,7 @@ fn tools_row(machine: &Machine<'_>) -> Row {
     )
 }
 
-/// The SDKs the app needs: the iPhone's two for `ios`, the Mac's for `mac`; every one outside an
-/// app.
+/// The SDKs for the app's platforms, or all of them outside an app.
 fn needed_sdks(machine: &Machine<'_>) -> Vec<&'static str> {
     let mut sdks = Vec::new();
     if machine.ios() {
@@ -259,7 +247,7 @@ fn sdks_row(machine: &Machine<'_>) -> Row {
     )
 }
 
-/// Whether `xcrun` with `arguments` exits 0 and prints something; the line is never kept.
+/// Whether `xcrun` succeeds and prints something.
 fn prints_a_line(machine: &Machine<'_>, xcrun: &Path, arguments: &[&str]) -> bool {
     machine
         .tool(xcrun, arguments)
@@ -272,7 +260,6 @@ fn prints_a_line(machine: &Machine<'_>, xcrun: &Path, arguments: &[&str]) -> boo
         })
 }
 
-/// How many valid signing identities hold each kind of name.
 #[derive(Default)]
 struct IdentityCounts {
     named: [usize; IDENTITY_KINDS.len()],
@@ -284,7 +271,7 @@ impl IdentityCounts {
         self.named.iter().sum::<usize>() + self.other
     }
 
-    /// The row's text: a count for each kind and for the rest.
+    /// The count of each kind, and of the rest.
     fn text(&self) -> String {
         let mut parts: Vec<String> = IDENTITY_KINDS
             .iter()
@@ -330,9 +317,8 @@ fn identities_row(machine: &Machine<'_>) -> Row {
     )
 }
 
-/// What an identity line is: none when the line is not one (`  1) <hash> "<name>"`); else the
-/// index in [`IDENTITY_KINDS`] of its kind, or none inside when the kind is not listed. The
-/// name is compared and never kept.
+/// The kind of the identity in a line such as `  1) <hash> "<name>"`, as an index into
+/// [`IDENTITY_KINDS`]. `Some(None)` is an identity of another kind.
 fn identity_kind(line: &str) -> Option<Option<usize>> {
     let (number, rest) = line.trim_start().split_once(')')?;
     if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {

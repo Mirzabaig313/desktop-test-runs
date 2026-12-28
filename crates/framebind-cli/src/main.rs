@@ -1,6 +1,5 @@
-//! The `framebind` tool: creates, checks, builds and runs a Framebind app, by running the
-//! developer's own tools (cargo, rustup, Gradle, adb). It keeps no log file and sends nothing
-//! anywhere except through the tools it runs.
+//! The `framebind` tool: creates, checks, builds and runs a Framebind app with the developer's own
+//! tools. It keeps no log file, and only the tools it runs use the network.
 
 #![forbid(unsafe_code)]
 
@@ -8,6 +7,7 @@ mod add;
 mod apk;
 mod apple;
 mod arguments;
+mod assets;
 mod binary;
 mod cargo_report;
 mod create;
@@ -40,8 +40,7 @@ fn main() -> ExitCode {
     outcome.into()
 }
 
-/// Writes a failure's sentence, and the usage line under a refusal of the arguments, to
-/// standard error in one write.
+/// One write, so that no other output lands between the message and the usage line.
 fn report(failure: &Failure) {
     let Some(message) = failure.message() else {
         return;
@@ -62,8 +61,7 @@ fn run(request: Request) -> Result<(), Failure> {
     }
 }
 
-/// One arm per command. `verbose` is `-v`: each command prints a tool's command line before it
-/// runs it (`system::announce`); `system` is the port every command reaches the machine through.
+/// `verbose` prints each tool's command line before it runs.
 fn dispatch(command: Command, verbose: bool, system: &dyn System) -> Result<(), Failure> {
     match command {
         Command::Doctor(options) => doctor::run(&options, verbose, system),

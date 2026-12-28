@@ -1,6 +1,3 @@
-//! [`Settings`]: opening, changes in memory, and when the file is written. The bytes and the disk
-//! have tests of their own (`format/tests.rs`, `folder/tests.rs`).
-
 mod app;
 mod processes;
 
@@ -15,7 +12,7 @@ use super::*;
 use crate::folder::Step;
 use crate::test_support::{EMPTY_FILE, HANG, ON_FILE, TemporaryFolder, within};
 
-/// Waits until every saver that was started has ended, and says how many there were.
+/// Waits until every saver has ended, and returns how many there were.
 fn join_savers(settings: &Settings) -> usize {
     let mut joined = 0;
     loop {
@@ -29,7 +26,7 @@ fn join_savers(settings: &Settings) -> usize {
     }
 }
 
-/// [`Settings::flush`] on a worker thread, as an app calls it.
+/// [`Settings::flush`] on a worker thread.
 fn flush(settings: &Settings) -> Result<(), SettingsError> {
     let settings = settings.clone();
     within("a flush", move || settings.flush())
@@ -48,11 +45,11 @@ fn count_writes(settings: &Settings) -> Arc<AtomicUsize> {
     writes
 }
 
-/// The writes of one file, each held before its rename until the test lets it go.
+/// Holds each write of one file before its rename until the test lets it go.
 struct HeldWrites {
     reached: Receiver<()>,
     lets_go: Sender<()>,
-    /// Set when a write waited for [`HANG`]: the test did not come to let it go.
+    /// A write waited for [`HANG`].
     waited_too_long: Arc<AtomicBool>,
 }
 
@@ -84,21 +81,20 @@ impl HeldWrites {
         self.reached.recv_timeout(HANG).expect("a write comes");
     }
 
-    /// Lets the write go that is held, or the next one. Fails when the one held did not wait for
-    /// this: then what the test did since [`reach`](Self::reach) waited for the write.
+    /// Lets one write go. Fails when the held write timed out: then the test itself waited for it.
     fn let_go(&self) {
         let too_long = self.waited_too_long.load(Ordering::SeqCst);
         assert!(!too_long, "the test waited for the write it holds");
         self.lets_go.send(()).expect("the hook is there");
     }
 
-    /// How many writes came that [`reach`](Self::reach) did not hear of.
+    /// How many writes came that [`reach`](Self::reach) did not wait for.
     fn unheard(&self) -> usize {
         self.reached.try_iter().count()
     }
 }
 
-/// Makes every write fail, and hands on the waits before the tries again, which take no time.
+/// Makes every write fail, and returns the delays before each new try, which are skipped.
 fn fail_writes(settings: &Settings) -> Receiver<Duration> {
     let (pauses, paused) = channel();
     *settings.shared.seams.on_pause.lock().expect("no panic") = Some(Box::new(move |delay| {
@@ -119,7 +115,7 @@ fn opened(folder: &Path) -> Settings {
     Settings::open_in(folder, "app").expect("the file is whole")
 }
 
-/// What the file on disk holds, whatever is open in this process.
+/// What the file on disk holds, read past any state open in this process.
 fn on_disk(folder: &Path) -> Settings {
     let file = SettingsFile::new(folder, "app").expect("a good name");
     let entries = file.read().expect("the file is whole");
@@ -190,7 +186,6 @@ fn a_change_is_saved_by_itself() {
     assert_eq!(writes.load(Ordering::Relaxed), 1);
     assert_eq!(on_disk(&folder).bool("on"), Some(true));
     assert_eq!(settings.shared.counts(), (1, 0));
-    // The saver ended; the next change has one of its own.
     settings.set_bool("on", false).expect("room");
     assert_eq!(join_savers(&settings), 1);
     assert_eq!(writes.load(Ordering::Relaxed), 2);
@@ -249,7 +244,7 @@ fn ten_changes_queue_at_most_one_save() {
 
 #[test]
 fn a_save_never_runs_twice_at_once() {
-    // A sync on Apple systems waits for the drive itself.
+    // A sync on Apple systems waits for the drive and is slow.
     const CHANGES: i64 = if cfg!(target_vendor = "apple") { 5 } else { 20 };
     let folder = TemporaryFolder::new();
     let settings = opened(&folder);
@@ -288,7 +283,7 @@ fn a_save_never_runs_twice_at_once() {
     }
 }
 
-/// Starts a flush on a thread of its own, returns once it waits, and hands on its answer.
+/// Starts a flush on its own thread and returns once it waits.
 fn start_flush_and_wait(settings: &Settings) -> Receiver<Result<(), SettingsError>> {
     let (waits, hears) = channel();
     *settings.shared.seams.flush_waits.lock().expect("no panic") = Some(waits);
@@ -298,7 +293,7 @@ fn start_flush_and_wait(settings: &Settings) -> Receiver<Result<(), SettingsErro
     hears
         .recv_timeout(HANG)
         .expect("the flush comes to its wait");
-    // The flush said so under the state's lock, which it lets go only by waiting.
+    // The flush notified under the state's lock, so once this gets the lock the flush is waiting.
     settings.shared.counts();
     answer
 }
@@ -360,7 +355,6 @@ fn a_refused_thread_leaves_the_change() {
         .expect("a change in memory works");
     assert_eq!(settings.last_error(), Some(SettingsError::Io));
     assert_eq!(settings.shared.counts(), (1, 1));
-    // The next change starts a saver, which saves both.
     settings
         .shared
         .seams
@@ -491,7 +485,7 @@ fn an_error_is_one_fixed_sentence() {
     ];
     let mut sentences = errors.map(|error| error.to_string()).to_vec();
     assert!(sentences.iter().all(|s| s.ends_with('.') && s.len() > 20));
-    // A wrong key and a missing folder are the app's to put right: the sentence says how.
+    // These two sentences tell the developer what to do.
     assert!(sentences[1].contains("1 to 64 of a-z, 0-9"));
     assert!(sentences[7].contains("Settings::open_in"));
     let longest = format!("longer than {} bytes", crate::MAX_SETTING_TEXT_BYTES);
@@ -536,7 +530,7 @@ fn a_try_again_saves_the_newest_change() {
     let settings = opened(&folder);
     let _pauses = fail_writes(&settings);
     let again = settings.clone();
-    // The disk is good again in the first wait, and a change comes in it.
+    // The disk works again during the first delay, and a change comes in.
     *settings.shared.seams.on_pause.lock().expect("no panic") = Some(Box::new(move |_| {
         write_again(&again);
         again.set_i64("n", 2).expect("room");
@@ -651,7 +645,6 @@ fn a_zero_of_the_other_sign_is_a_change() {
     assert!(read.is_sign_positive());
 }
 
-/// The check is a `debug_assert!`, so a release build has none.
 #[test]
 fn a_read_of_a_bad_key_panics_in_debug() {
     let folder = TemporaryFolder::new();

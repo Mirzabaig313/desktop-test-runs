@@ -1,10 +1,7 @@
-//! The pointer's and the wheel's messages through the driver to the app: the calls each decoded
-//! sample makes on the app's core (`messages::pointer`, `messages::buttons`, `messages::wheel`).
+//! Pointer, wheel and touchpad messages for the app.
 //!
-//! Whatever opens a press or a hover ends it too, on every way out: the pointer's own lift,
-//! cancel or leave, and the end of the input (`ShellInput::end`: the focus lost, a modal loop of
-//! Windows' own, the window minimised, its close). Windows has no dead key of its own (a dead key
-//! comes as `WM_DEADCHAR`, and its character as `WM_CHAR`), so a press holds no accent.
+//! Every press and hover is ended, also when the window loses the input: on a lost focus, a modal
+//! loop of Windows, a minimise or the close ([`Pointers::end`]).
 
 use framebind_core::{PointerButton, ScrollInput};
 use framebind_host::driver::Driver;
@@ -27,32 +24,29 @@ use crate::messages::wheel::{WheelMessage, WheelSettings};
 #[cfg(test)]
 mod tests;
 
-/// The most samples of one pointer message the shell reads (`GetPointerInfoHistory`): the
-/// newest, when Windows kept more. A move coalesces the samples since the last message, a few
-/// at a frame's pace; more are dropped, oldest first, and the app sees a coarser path.
+/// Most samples of one pointer message that are read. A move carries all samples since the last
+/// message. If there are more, the oldest are left out and the app sees a coarser path.
 pub(crate) const MAX_POINTER_SAMPLES: usize = 16;
 
-/// A time that is none: the core keeps the last one it was given.
+/// The core then keeps the last time it was given.
 const NO_TIME: i64 = 0;
 
-/// What the shell keeps of the pointers over the window.
 #[derive(Debug)]
 pub(super) struct Pointers {
     table: PointerTable,
-    /// The mouse's other buttons the app was told are down.
+    /// The other mouse buttons that the app knows are down.
     told: OtherButtons,
-    /// The host's id the mouse pressed them with.
+    /// The host's pointer id they were pressed with.
     buttons_pointer: i32,
-    /// Windows' id of the mouse, and its buttons as its last message reported them, apart from
-    /// what the app was told: only a button that goes down after an up presses, so one held
-    /// through the end of the input presses nothing when it comes back.
+    /// The mouse's id in Windows, and its buttons in its last message. This is kept apart from what
+    /// the app was told: a button held through [`Pointers::end`] must not press again when the
+    /// pointer comes back.
     mouse: Option<u16>,
     reported_first: bool,
     reported: OtherButtons,
 }
 
 impl Pointers {
-    /// No press and no button down.
     pub(super) fn new() -> Pointers {
         Pointers {
             table: PointerTable::new(),
@@ -64,7 +58,7 @@ impl Pointers {
         }
     }
 
-    /// Ends every press with one cancel, then the hover. True when a frame is wanted.
+    /// Cancels every press, then ends the hover. True when a frame is wanted.
     pub(super) fn end(&mut self, core: &mut HostCore) -> bool {
         let mut wanted = false;
         if self.table.is_pressed() || !self.told.is_empty() {
@@ -76,8 +70,8 @@ impl Pointers {
         wanted | core.hover_end()
     }
 
-    /// `message` as the table takes it: a mouse's first button that was down at its last message
-    /// and holds no press (the end of the input took it) moves with no press, so it hovers.
+    /// Turns a move into a hover when the first button was held through [`Pointers::end`], so its
+    /// press is over for the app.
     fn as_routed(&self, message: PointerMessage, input: PointerInput) -> PointerMessage {
         let held_through = input.pointer_type == PT_MOUSE
             && message.step == PointerStep::Move
@@ -95,7 +89,6 @@ impl Pointers {
         }
     }
 
-    /// Keeps what a mouse's message reported of its first button.
     fn report_first(&mut self, message: PointerMessage, input: PointerInput) {
         if input.pointer_type == PT_MOUSE && is_report(message.step) {
             self.mouse = Some(message.id);
@@ -103,7 +96,7 @@ impl Pointers {
         }
     }
 
-    /// The calls of one sample, through the table.
+    /// Makes the app calls for one sample.
     fn route(&mut self, core: &mut HostCore, message: PointerMessage, input: PointerInput) -> bool {
         let PointerRoute { press, hover } = self.table.route(message, input);
         let pressed = match press {
@@ -123,9 +116,8 @@ impl Pointers {
         pressed | hovered
     }
 
-    /// The presses and releases of the mouse's other buttons since its last message, at the
-    /// sample `input`: a press when a button went down, a release of a button the app was told
-    /// of. The mouse's cancel ends them with no release.
+    /// Tells the app which of the other buttons changed since the mouse's last message. A cancel
+    /// ends them without a release.
     fn buttons(
         &mut self,
         core: &mut HostCore,
@@ -153,7 +145,7 @@ impl Pointers {
         wanted
     }
 
-    /// One button down or up. A press with every id taken is not told, nor is its release.
+    /// A press is dropped when no pointer id is free, and then so is its release.
     fn button(
         &mut self,
         core: &mut HostCore,
@@ -188,12 +180,9 @@ impl Pointers {
     }
 }
 
-/// The pointer's and the wheel's messages, as the shell hands them to the driver.
 pub(crate) trait PointerEvents {
-    /// Takes one pointer message with its samples, oldest first, the message's own last. A move
-    /// or a hover routes each sample, the newest [`MAX_POINTER_SAMPLES`] at most; any other step
-    /// only the last. `None` when nothing reached
-    /// the app: no sample, a window with no size yet or closed, or a sample the table drops.
+    /// A pointer message with its samples, oldest first. A move or a hover uses the newest
+    /// [`MAX_POINTER_SAMPLES`], any other step only the last. `None` when the app gets nothing.
     fn pointer(
         &mut self,
         message: PointerMessage,
@@ -201,8 +190,8 @@ pub(crate) trait PointerEvents {
         now_ns: i64,
     ) -> Option<NextWake>;
 
-    /// Takes one wheel message over a client area whose corner is at `origin` on the screen,
-    /// with the user's wheel `settings`. `None` when it scrolls nothing.
+    /// A wheel message. `origin` is the client area's corner on the screen. `None` when nothing
+    /// scrolls.
     fn wheel(
         &mut self,
         wheel: WheelMessage,
@@ -211,7 +200,7 @@ pub(crate) trait PointerEvents {
         now_ns: i64,
     ) -> Option<NextWake>;
 
-    /// Takes one scroll phase of a touchpad's manipulation. `None` when the window takes no input.
+    /// One phase of a touchpad's scroll. `None` when the window takes no input.
     fn touchpad(&mut self, scroll: ScrollInput, now_ns: i64) -> Option<NextWake>;
 }
 
@@ -265,12 +254,12 @@ impl<W: SurfaceWindow, A: AccessibilitySync> PointerEvents for Driver<W, Windows
     }
 }
 
-/// Whether a step reports the buttons: a leave and a cancel carry none of their own.
+/// Whether the message reports the buttons. A leave and a cancel do not.
 fn is_report(step: PointerStep) -> bool {
     !matches!(step, PointerStep::Leave | PointerStep::Cancel)
 }
 
-/// Whether the window takes input: it has a size and is not closed.
+/// False before the window has a size and after it is closed.
 pub(super) fn takes_input<W: SurfaceWindow, A: AccessibilitySync>(
     driver: &Driver<W, WindowsInput, A>,
 ) -> bool {

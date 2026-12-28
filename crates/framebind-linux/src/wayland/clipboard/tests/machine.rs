@@ -1,6 +1,5 @@
-//! The transfers over real pipes and the clipboard's timer on `CLOCK_BOOTTIME`: Linux only, no
-//! compositor (GitHub's Linux machine, the container). The bounds here are short and the clock
-//! real: these tests check the kernel's side, which the scripted tests cannot.
+//! The transfers over real pipes and the timer on `CLOCK_BOOTTIME`, with short limits and the real
+//! clock.
 
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
@@ -63,7 +62,7 @@ fn a_send_to_a_closed_pipe_ends_quietly() {
     drop(read_end);
     let write_end = OwnedFd::from(write_end);
     set_nonblocking(&write_end).expect("non-blocking");
-    // `EPIPE`, not a signal: Rust's runtime ignores `SIGPIPE`.
+    // `EPIPE` and not a signal, because Rust's runtime ignores `SIGPIPE`.
     assert!(!write_clip(
         &mut FdEnd(write_end),
         b"clip",
@@ -90,7 +89,7 @@ fn the_clipboard_timer_fires() {
     assert!(!descriptors.drain_clip());
 }
 
-/// `CLOCK_BOOTTIME`'s number in the kernel's `fdinfo`.
+/// `CLOCK_BOOTTIME` as the kernel's `fdinfo` shows it.
 const BOOTTIME_CLOCK_ID: &str = "clockid: 7";
 
 #[test]

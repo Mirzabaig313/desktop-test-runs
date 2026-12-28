@@ -1,6 +1,3 @@
-//! [`Scene::push_picture`]: the picture kind, its place in a layer, what it drops, and the
-//! instance it becomes.
-
 use super::*;
 use crate::alloc_count::heap_ops;
 use crate::backend::MAX_PICTURE_TEXTURES;
@@ -26,8 +23,7 @@ fn a_picture_lands_in_its_kind_and_slot() {
 
 #[test]
 fn pictures_draw_after_quads_in_a_layer() {
-    // A card and its cover: the cover is pushed first and still draws over the card, with a
-    // line over both, all in one layer.
+    // The cover is pushed first and still draws over the card.
     let mut s = Scene::default();
     s.push_picture(picture_at(rect(0.0, 0.0, 10.0, 10.0)));
     s.push_quad(quad_at(rect(20.0, 0.0, 10.0, 10.0)));
@@ -35,7 +31,6 @@ fn pictures_draw_after_quads_in_a_layer() {
     s.push_shadow(shadow_at(rect(60.0, 0.0, 4.0, 4.0), 1.0));
     let kinds: Vec<Kind> = s.batches().iter().map(|b| b.kind).collect();
     assert_eq!(kinds, [Kind::Shadow, Kind::Quad, Kind::Picture, Kind::Line]);
-    // A picture over a card in the same layer stays in it: pictures draw after quads.
     let mut s = Scene::default();
     s.push_quad(quad_at(rect(0.0, 0.0, 10.0, 10.0)));
     s.push_picture(picture_at(rect(0.0, 0.0, 10.0, 5.0)));
@@ -47,7 +42,6 @@ fn a_quad_over_a_picture_starts_a_layer() {
     let mut s = Scene::default();
     s.push_picture(picture_at(rect(0.0, 0.0, 10.0, 10.0)));
     s.push_quad(quad_at(rect(5.0, 5.0, 10.0, 10.0)));
-    // A quad elsewhere joins the second layer; a picture under a line starts a third.
     s.push_quad(quad_at(rect(40.0, 0.0, 4.0, 4.0)));
     s.push_line(line([60.0, 0.0], [70.0, 0.0], 2.0));
     s.push_picture(picture_at(rect(60.0, 0.0, 10.0, 4.0)));
@@ -114,7 +108,6 @@ fn a_slot_past_the_bound_is_dropped() {
         });
     }
     assert!(s.is_empty());
-    // A dropped picture starts no layer: a quad pushed over its place joins the first layer.
     s.push_quad(quad_at(rect(0.0, 0.0, 4.0, 4.0)));
     s.push_picture(Picture {
         texture: TextureSlot::new(MAX_PICTURE_TEXTURES - 1),
@@ -134,7 +127,7 @@ fn the_generation_reaches_the_instance() {
     }
     let got: Vec<u32> = s.picture_instances().map(|i| i.generation).collect();
     assert_eq!(got, [0, 7, u32::MAX]);
-    // The generation is the instance's last word, the bytes the damage hash reads.
+    // The damage hash reads it there.
     let i = s.picture_instances().last().expect("three pictures");
     let bytes = bytemuck::bytes_of(&i);
     assert_eq!(bytes[76..80], u32::MAX.to_ne_bytes());

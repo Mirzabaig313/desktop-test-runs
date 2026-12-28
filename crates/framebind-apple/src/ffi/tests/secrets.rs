@@ -1,7 +1,5 @@
-//! The secret audit through the exports, on the gallery's Fields page: a password, masked and
-//! revealed, answers bullets and no geometry measured from its text, keeps its secure traits,
-//! reaches no log line and no `Debug`, and masks itself again when the app goes to the
-//! background. The freed-block audit is `tests/secrets.rs`, which needs its own allocator.
+//! What the exports, the log and `Debug` give away of a password on the gallery's Fields page.
+//! `tests/secrets.rs` watches the freed blocks, which needs an allocator of its own.
 
 use accesskit::{Role, Toggled};
 use framebind_core::{ImeSelection, PlatformRequest};
@@ -19,20 +17,15 @@ use crate::ime::{self, WireEditorInfo, WireRect, WireRequest};
 use crate::keys::{FieldState, key_action};
 use crate::test_support::{SECRET_FLAGS, secret_config, utf16};
 
-/// A marker password of 29 UTF-16 units: a length no other number in the session's log lines
-/// has, so a `key=29` token can only come from it.
+/// Its length of 29 is no other number in the session's log lines.
 const MARKER: &str = "Fb8-secret-marker-pass-QzW!#7";
 
-// ASCII, so its length in bytes is its length in UTF-16 units.
 const _: () = assert!(MARKER.is_ascii());
 
-/// The marker's length in UTF-16 units.
 const MARKER_UNITS: usize = MARKER.len();
 
-/// [`MARKER_UNITS`] as the exports take an offset.
 const MARKER_END: i64 = MARKER_UNITS as i64;
 
-/// Whether the password's eye says the text is shown (its toggle is on).
 fn eye_shows(host: i64) -> bool {
     let tree = host_of(host)
         .expect("a live host")
@@ -48,7 +41,6 @@ fn eye_shows(host: i64) -> bool {
     eye == Some(Toggled::True)
 }
 
-/// The password focused with `text` typed, and revealed when `reveal` is set.
 pub(super) fn password_with(text: &str, reveal: bool) -> (i64, Clock) {
     let (host, mut clock) = password_focused();
     if !text.is_empty() {
@@ -63,8 +55,7 @@ pub(super) fn password_with(text: &str, reveal: bool) -> (i64, Clock) {
     (host, clock)
 }
 
-/// The UTF-16 ranges every query of a secret is asked: empty, short, inside, the whole text and
-/// past it.
+/// The last one ends past the text.
 const RANGES: [(i64, i64); 7] = [
     (0, 0),
     (0, 1),
@@ -98,7 +89,6 @@ fn a_secret_answers_only_bullets() {
             assert_eq!(answer.chars().count(), units, "a bullet per unit");
         }
         if !reveal {
-            // A masked password refuses to copy and to cut: its text never reaches the shell.
             assert!(send(host, EDIT_MENU, "", i64::from(MENU_SELECT_ALL), 0));
             send(host, EDIT_MENU, "", i64::from(MENU_COPY), 0);
             send(host, EDIT_MENU, "", i64::from(MENU_CUT), 0);
@@ -116,13 +106,11 @@ fn a_secret_answers_only_bullets() {
     framebind_host_destroy(host);
 }
 
-/// The password's length in UTF-16 units, read from the editor's info.
 fn password_units(host: i64) -> i64 {
     info(host).expect("the password has the focus").len_utf16
 }
 
-/// Every rect a revealed secret holding `text` answers for [`RANGES`], and the offsets it
-/// answers at points spread over the window, with its selection's end.
+/// Every box for [`RANGES`], the offsets at points over the window, and the selection's end.
 fn secret_answers(text: &str) -> (Vec<[f32; 4]>, Vec<i64>, i64) {
     let (host, _clock) = password_with(text, true);
     let rects: Vec<[f32; 4]> = RANGES
@@ -150,7 +138,7 @@ fn secret_answers(text: &str) -> (Vec<[f32; 4]>, Vec<i64>, i64) {
 
 #[test]
 fn secret_geometry_ignores_the_text() {
-    // Narrow and wide glyphs, of one length and of two lengths.
+    // Narrow and wide glyphs.
     let texts = ["iiii", "WWWW", "ii", "WWWWWWWWWWWW"];
     let answers: Vec<_> = texts.iter().map(|text| secret_answers(text)).collect();
     let first = answers[0].0[0];
@@ -171,10 +159,8 @@ fn secret_geometry_ignores_the_text() {
     }
 }
 
-/// The lines a session on the password logs: the field focused and, when `typing`, the marker
-/// typed; then revealed, copied (when `handed`, the copy handed over as an iPhone hands it over,
-/// through the test seam; otherwise refused, as everywhere else), cut, backgrounded and brought
-/// back.
+/// The lines of a session that types the marker, reveals it, copies it, cuts it and goes to the
+/// background and back. With `handed` the copy is handed over as on an iPhone.
 fn password_session_lines(typing: bool, handed: bool) -> Vec<String> {
     take_lines();
     let (host, mut clock) = password_with(if typing { MARKER } else { "" }, true);
@@ -186,8 +172,7 @@ fn password_session_lines(typing: bool, handed: bool) -> Vec<String> {
     settle(host, &mut clock);
     let copies = of_kind(&take_all_keeping_copy(host), REQUEST_COPY);
     if typing {
-        // A revealed password's copy is sensitive: it reaches the shell on an iPhone only, and
-        // is refused elsewhere, its text wiped (D-SEC-21).
+        // Refused everywhere but on an iPhone.
         assert_eq!(
             copies.len(),
             usize::from(handed),
@@ -212,7 +197,6 @@ fn password_session_lines(typing: bool, handed: bool) -> Vec<String> {
     take_lines().into_iter().map(|(_, line)| line).collect()
 }
 
-/// The `key=value` tokens of `line` whose value is the marker's length.
 fn length_tokens(line: &str) -> Vec<&str> {
     line.split(|c: char| c.is_whitespace() || c == ',')
         .filter(|token| {
@@ -225,8 +209,7 @@ fn length_tokens(line: &str) -> Vec<&str> {
 
 #[test]
 fn no_log_line_holds_the_password() {
-    // The control: the same session with nothing typed logs no token of the marker's length, so
-    // a hit below comes from the password.
+    // With nothing typed there is no such token, so a hit below comes from the password.
     let quiet = password_session_lines(false, true);
     for line in &quiet {
         assert!(
@@ -234,7 +217,6 @@ fn no_log_line_holds_the_password() {
             "a line without typing: {line}"
         );
     }
-    // The copy handed over, as on an iPhone, then refused, as everywhere else.
     for handed in [true, false] {
         let lines = password_session_lines(true, handed);
         assert!(!lines.is_empty(), "the session logs its fixed lines");
@@ -251,8 +233,8 @@ fn no_log_line_holds_the_password() {
     }
 }
 
-/// Whether `T` has a `Debug` impl. An inherent constant bound on `Debug` is found first when the
-/// bound holds; otherwise the trait's default answers.
+/// Whether `T` has a `Debug`. The inherent constant exists only with the bound, and is found before
+/// the trait's default.
 struct Probe<T: ?Sized>(std::marker::PhantomData<T>);
 
 trait NoDebug {
@@ -265,7 +247,6 @@ impl<T: ?Sized + std::fmt::Debug> Probe<T> {
     const HAS_DEBUG: bool = true;
 }
 
-/// Checks that `shown` holds no part of the marker and not its length.
 fn hides_marker(shown: &str) {
     assert!(
         !shown.contains("marker") && !shown.contains("QzW"),
@@ -278,7 +259,7 @@ fn hides_marker(shown: &str) {
 fn debug_of_every_new_type_hides_text() {
     let units = utf16(MARKER);
     let mut last = None;
-    // A copy of a revealed secret is sensitive: no text, no length.
+    // Sensitive: no text and no length.
     let copy = PlatformRequest::Copy {
         text: MARKER.to_owned(),
         sensitive: true,
@@ -288,7 +269,7 @@ fn debug_of_every_new_type_hides_text() {
         "{:?}",
         ime::encode(copy, &mut last, None).expect("encoded")
     ));
-    // A plain copy may show its length, never its text.
+    // Not sensitive: the length may show.
     let plain = PlatformRequest::Copy {
         text: MARKER.to_owned(),
         sensitive: false,
@@ -302,7 +283,6 @@ fn debug_of_every_new_type_hides_text() {
         !shown.contains("marker") && !shown.contains("QzW"),
         "{shown}"
     );
-    // A secret's start of input and selection change carry its length: neither prints it.
     let selection = ImeSelection::new(MARKER_UNITS, MARKER_UNITS, None);
     let start = PlatformRequest::StartInput {
         config: secret_config(true),
@@ -318,12 +298,10 @@ fn debug_of_every_new_type_hides_text() {
     let config = secret_config(false);
     let encoded = ime::encode(moved, &mut last, Some(&config)).expect("encoded");
     hides_marker(&format!("{encoded:?}"));
-    // The edit arguments: a commit and a compose of the marker.
     for op in [EDIT_COMMIT, EDIT_COMPOSE] {
         let edit = ime::edit(op, Some(&units), 1, 0).expect("a valid edit");
         hides_marker(&format!("{edit:?}"));
     }
-    // The key arguments: a character typed into a field the text view does not hold.
     let action = key_action(
         KEY_CHARACTER,
         u32::from('Q'),
@@ -335,10 +313,7 @@ fn debug_of_every_new_type_hides_text() {
     .expect("a character");
     let shown = format!("{action:?}");
     assert!(!shown.contains('Q'), "{shown}");
-    // The host and the wire structs have no `Debug` at all: the host holds a copy's text and
-    // the keyboard's traits, a rect is measured from the text.
-    // The last is the probe's control: it sees a `Debug` where one exists, so the others can
-    // fail.
+    // The last one has a `Debug`, which proves that the probe finds one.
     let printed = [
         Probe::<AppleHost>::HAS_DEBUG,
         Probe::<WireRequest>::HAS_DEBUG,

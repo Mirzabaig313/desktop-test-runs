@@ -1,7 +1,4 @@
-//! The Images page over what both desktop hosts install: the Rust decoder and the reader of an assets
-//! folder, here one folder with the shared photos and the desktop's own. Every photo of the desktop
-//! decodes, HEIF is refused by name, the page shows its photos, and every hostile row is refused with
-//! its word.
+//! The Images page with the Rust decoder and the assets reader that both desktop hosts install.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -21,8 +18,7 @@ use framebind_widgets::{SOFT, column, image, show_when};
 /// A hang guard only.
 const WAIT: Duration = Duration::from_secs(60);
 
-/// The shared photos and the desktop's own in one temporary folder, as a desktop build has them, which
-/// goes with this value.
+/// The shared photos and the desktop's own in one temporary folder, deleted on drop.
 struct Assets(PathBuf);
 
 impl Assets {
@@ -52,7 +48,7 @@ impl Drop for Assets {
     }
 }
 
-/// An app on what `make` builds, over the decoder and the photos' folder, once `done` holds.
+/// An app over the real decoder and `assets`, drawn until `done` holds.
 fn shown<V: View + 'static>(
     assets: &Assets,
     height_px: u32,
@@ -96,7 +92,6 @@ fn shown<V: View + 'static>(
     }
 }
 
-/// Every text of the app's tree.
 fn lines(app: &mut TestApp) -> Vec<String> {
     let nodes = app.tree().nodes.iter();
     nodes
@@ -172,7 +167,7 @@ fn the_page_shows_its_photos_and_refuses_each_hostile_row() {
         || images_lab(SOFT, None),
         |app| {
             let found = of_card(app);
-            // The hero, 36 thumbnails, the two in the program, two of the puppy, three avatars, three
+            // The hero, 36 thumbnails, two in the program, two of the puppy, three avatars, three
             // on the canvas and the hostile card's own file.
             let pictures = app.scene().picture_instances().len();
             pictures == 48

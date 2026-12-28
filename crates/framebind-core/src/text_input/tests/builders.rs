@@ -1,6 +1,3 @@
-//! The builder setters of [`InputConfig`] and [`EditColors`]: each changes its own field and
-//! keeps the others, and all of them work in a `const`.
-
 use framebind_render::color::Rgba;
 
 use crate::{Capitalize, EditColors, EnterAction, InputConfig, InputKind};

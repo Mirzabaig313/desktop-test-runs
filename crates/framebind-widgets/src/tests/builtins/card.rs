@@ -1,10 +1,7 @@
-//! `card`: a raised surface whose children are `SPACE.s` apart by default (Q7, 2026-11-18).
-
 use super::app_at;
 use crate::tests::{Slot, frame_of, probe};
 use crate::{Flex, SPACE, card, text};
 
-/// The gap between a card's two lines, as `shape` leaves the card.
 fn gap_between_lines(shape: fn(Flex) -> Flex) -> f32 {
     let (first, second) = (Slot::default(), Slot::default());
     let (a, b) = (first.clone(), second.clone());

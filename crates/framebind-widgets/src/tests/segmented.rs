@@ -1,5 +1,4 @@
-//! The segmented control: its tree, taps and keys, targets, tokens in both looks' shapes, the
-//! thumb's motion, and rule 11 at rest and on a change.
+//! The segmented control: its tree, taps and keys, targets, and the thumb's motion.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -7,9 +6,9 @@ use std::rc::Rc;
 use accesskit::{Role, Toggled};
 use framebind_core::testing;
 use framebind_core::{BuildCx, Density, ElementId, Key, KeyEvent, Modifiers, Signal, View, signal};
-use framebind_test::{Finder, TestApp, TestAppConfig, heap};
+use framebind_test::{Finder, TestApp, heap};
 
-use super::{contrast, premul};
+use super::{contrast, key, phone_config, premul};
 use crate::soft::soft_theme;
 use crate::{
     ColorRole, Look, MAX_SEGMENTS, SOFT, button, column, default_theme, icons, segment, segmented,
@@ -19,11 +18,8 @@ use crate::{
 const SCALE: f32 = 2.0;
 const NAMES: [&str; 3] = ["System", "Light", "Dark"];
 
-/// The choice and the enabled flag of the fixture.
 type Signals = (Signal<usize>, Signal<bool>);
 
-/// The app of one segmented control (System, Light, Dark, named "Theme"), its state, and the
-/// count of its builds.
 struct Fixture {
     app: TestApp,
     choice: Signal<usize>,
@@ -32,21 +28,12 @@ struct Fixture {
     builds: Rc<Cell<u32>>,
 }
 
-fn config() -> TestAppConfig {
-    TestAppConfig {
-        width_px: 800,
-        height_px: 1600,
-        scale: SCALE,
-        ..TestAppConfig::default()
-    }
-}
-
 fn fixture() -> Fixture {
     let changes = Rc::new(RefCell::new(Vec::new()));
     let builds = Rc::new(Cell::new(0));
     let slot: Rc<Cell<Option<Signals>>> = Rc::new(Cell::new(None));
     let (log, count, keep) = (changes.clone(), builds.clone(), slot.clone());
-    let app = TestApp::from_config(config(), move || {
+    let app = TestApp::from_config(phone_config(SCALE), move || {
         let (choice, enabled) = (signal(0_usize), signal(true));
         keep.set(Some((choice, enabled)));
         move |cx: &mut BuildCx| -> ElementId {
@@ -77,12 +64,7 @@ fn find(name: &str) -> Finder {
     Finder::label(name).and_role(Role::RadioButton)
 }
 
-fn key(app: &mut TestApp, key: Key) -> bool {
-    app.app_mut()
-        .key_event(KeyEvent::new(key, Modifiers::default()))
-}
-
-/// The thumb's left edge in dp, from the quad drawn in the thumb's colour; `None` while none is.
+/// The thumb's left edge in dp, from the quad drawn in the thumb's colour.
 fn thumb_x(app: &TestApp, dark: bool) -> Option<f32> {
     let want = premul(default_theme(dark).colors.segment_thumb);
     testing::instances(app.scene())
@@ -92,8 +74,8 @@ fn thumb_x(app: &TestApp, dark: bool) -> Option<f32> {
         .map(|q| q.bounds[0] / SCALE)
 }
 
-/// Draws frames until none is wanted; the thumb's left edge in dp after each, and the time the
-/// motion took in ms.
+/// Draws frames until none is wanted. Returns the thumb's left edge in dp after each, and the time
+/// the motion took in ms.
 fn play(app: &mut TestApp, dark: bool) -> (Vec<f32>, f32) {
     let mut xs = Vec::new();
     let start = app.now_ns();
@@ -103,8 +85,6 @@ fn play(app: &mut TestApp, dark: bool) -> (Vec<f32>, f32) {
     }
     (xs, (app.now_ns() - start) as f32 / 1e6)
 }
-
-// ---- the tree, taps and keys ----
 
 #[test]
 fn a_segmented_control_is_a_radio_group() {
@@ -181,7 +161,7 @@ fn arrows_move_the_focus_and_space_chooses() {
 
 #[test]
 fn the_segments_are_one_stop_entered_at_the_choice() {
-    let mut app = TestApp::from_config(config(), move || {
+    let mut app = TestApp::from_config(phone_config(SCALE), move || {
         let choice = signal(2_usize);
         move |cx: &mut BuildCx| -> ElementId {
             column((
@@ -239,21 +219,21 @@ fn only_max_segments_show_and_none_is_fine() {
     let many: Vec<_> = (0..MAX_SEGMENTS + 2)
         .map(|i| segment(format!("S{i}")))
         .collect();
-    let mut app = TestApp::from_config(config(), move || column((segmented(many.clone()),)));
+    let mut app = TestApp::from_config(phone_config(SCALE), move || {
+        column((segmented(many.clone()),))
+    });
     assert_eq!(
         app.nodes(&Finder::role(Role::RadioButton)).len(),
         MAX_SEGMENTS
     );
-    let mut empty = TestApp::from_config(config(), || {
+    let mut empty = TestApp::from_config(phone_config(SCALE), || {
         column((segmented(Vec::<crate::Segment>::new()).label("None"),))
     });
     assert_eq!(empty.nodes(&Finder::role(Role::RadioButton)).len(), 0);
     empty.assert_at_rest();
 }
 
-// ---- targets and the look's tokens ----
-
-/// A tap `below` dp under the middle of "Light" lands on it or misses it.
+/// Whether a tap `below` dp under the middle of "Light" lands on it.
 fn tap_below(f: &mut Fixture, below: f32) -> bool {
     let (x, y) = f.app.node(&find("Light")).middle_dp();
     let before = f.changes.borrow().len();
@@ -268,7 +248,8 @@ fn tap_below(f: &mut Fixture, below: f32) -> bool {
 
 #[test]
 fn a_segment_reaches_the_look_s_target_by_a_hit_outset() {
-    // Soft at Touch: a 34 dp thumb in a 48 dp target, 7 dp over and under (the control sits at the top of the screen, so the checks go below).
+    // Soft at Touch: a 34 dp thumb in a 48 dp target, 7 dp over and under. The control sits at the
+    // top of the screen, so the checks go below.
     let mut f = fixture();
     assert!(
         tap_below(&mut f, 19.0),
@@ -306,6 +287,20 @@ fn the_track_is_the_looks_height_and_grows_with_the_font() {
     f.app.app_mut().set_font_scale(2.0);
     f.app.frame();
     assert!(track(&mut f) > 30.0, "text drives it at font scale 2");
+}
+
+#[test]
+fn the_thumb_fills_the_track_at_a_large_font() {
+    let mut f = fixture();
+    f.app.app_mut().set_font_scale(2.0);
+    f.app.settle();
+    let track = f.app.node(&Finder::label("Theme")).bounds_dp;
+    let fill = premul(default_theme(false).colors.segment_thumb);
+    let scene = testing::instances(f.app.scene());
+    let thumb = scene.quads.iter().find(|q| q.fill == fill);
+    let height = thumb.expect("the thumb").bounds[3] / SCALE;
+    // The line and the inset of the track, above and below.
+    assert_eq!(height, (track.y1 - track.y0) as f32 - 2.0 * 4.0);
 }
 
 #[test]
@@ -415,12 +410,12 @@ fn theme_font_and_bold_changes_rebuild_nothing() {
     );
 }
 
-// ---- items ----
-
 #[test]
 fn an_icon_is_drawn_and_an_icon_only_segment_keeps_its_name() {
     let glyphs = |items: Vec<crate::Segment>| {
-        let mut app = TestApp::from_config(config(), move || column((segmented(items.clone()),)));
+        let mut app = TestApp::from_config(phone_config(SCALE), move || {
+            column((segmented(items.clone()),))
+        });
         app.settle();
         testing::instances(app.scene()).glyphs.len()
     };
@@ -432,7 +427,7 @@ fn an_icon_is_drawn_and_an_icon_only_segment_keeps_its_name() {
     ]);
     assert!(icon > plain, "the icon is one more: {icon} against {plain}");
     assert_eq!(only, plain, "the icon stands for the text");
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         column((segmented([
             segment("Star").icon(icons::STAR).icon_only(),
             segment("B"),
@@ -440,8 +435,6 @@ fn an_icon_is_drawn_and_an_icon_only_segment_keeps_its_name() {
     });
     app.node(&find("Star"));
 }
-
-// ---- motion ----
 
 #[test]
 fn the_thumb_springs_to_the_new_choice_in_about_220_ms() {
@@ -495,8 +488,6 @@ fn no_choice_draws_no_thumb_and_a_choice_returns_it() {
     assert!(thumb_x(&f.app, false).is_some());
 }
 
-// ---- rule 11 ----
-
 #[test]
 fn a_settled_control_is_steady_and_asks_for_nothing() {
     let mut f = fixture();
@@ -512,9 +503,8 @@ fn a_settled_control_is_steady_and_asks_for_nothing() {
     f.app.assert_steady();
 }
 
-/// The heap operations of the frame that follows a change of choice in Soft, where only the
-/// colour changes, and of the frames of the thumb's slide. Found by running the test once (15
-/// and 12 before effect and memo reruns kept their lists' room, 2026-12-17).
+/// The frame that follows a change of choice in Soft, where only the colour changes, and each frame
+/// of the thumb's slide.
 const CHANGE_FRAME_OPS: u64 = 12;
 const SLIDE_FRAME_OPS: u64 = 2;
 
@@ -538,22 +528,14 @@ fn a_change_costs_a_pinned_number_of_heap_operations() {
     assert!(slide.iter().all(|ops| *ops == SLIDE_FRAME_OPS), "{slide:?}");
 }
 
-/// A look whose selected label is bold, as Glass's is, so a change re-shapes two labels.
+/// A look whose selected label is bold, so a change re-shapes two labels.
 fn bold_look(input: crate::LookInput) -> crate::Theme {
     let t = soft_theme(input);
     let style = t.controls.segmented.with_selected_weight(600);
     t.with_controls(t.controls.with_segmented(style))
 }
 
-/// The change frame in a look that bolds the chosen label: two labels are laid out again, which
-/// allocates once for each, and the same frame after that is steady. 274 on rustybuzz 0.20.1:
-/// 6 layouts and 3 shaped runs, 10 and 6 fewer operations each on harfrust with the Latin
-/// fixture font (2026-12-12). 196 before each font kept its shape plans (2026-12-15): the 3 runs
-/// find their plans, 77 fewer. Traced: "Dark" at 600 finds the Latin plan, and two 3-byte runs
-/// with no script of their own (at 500 and 600) find the plan of no script; a Latin plan costs
-/// 27 operations to build with this font (the top bar's push), so each plan of no script costs
-/// 25. 119 before a run's glyphs went straight into the paragraph's list (2026-12-15): 2 fewer
-/// for each of the 3 runs. 113 before effect and memo reruns kept their lists' room (2026-12-17).
+/// The change frame in a look that bolds the chosen label: two labels are laid out again.
 const BOLD_CHANGE_FRAME_OPS: u64 = 110;
 
 #[test]

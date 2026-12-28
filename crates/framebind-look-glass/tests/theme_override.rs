@@ -1,5 +1,4 @@
-//! A button under a `theme_override` while the Glass look is installed: it draws the override's
-//! roles from Glass's own theme, at both densities, and dark mode repaints it with no rebuild.
+//! A button under a `theme_override` takes its colours from the Glass theme.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -10,7 +9,7 @@ use framebind_render::color::to_linear_premul;
 use framebind_test::{TestApp, TestAppConfig};
 use framebind_widgets::{ColorRole, LookInput, Theme, button, column, set_look, theme_override};
 
-/// Filled buttons in ink: the theme's text colour, labelled in its surface colour.
+/// Fills buttons with the text colour and labels them in the surface colour.
 fn ink_fill(_: LookInput, base: Theme) -> Theme {
     let mut themed = base;
     themed.colors = base

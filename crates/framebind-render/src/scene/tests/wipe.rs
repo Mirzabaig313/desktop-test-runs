@@ -1,11 +1,8 @@
-//! [`Scene::wipe`]: every list is overwritten up to its room, then emptied, and the scene is
-//! left as a fresh one with its memory kept.
-
 use super::*;
 use crate::alloc_count::heap_ops;
 use crate::test_support::glass_at;
 
-/// A scene with every kind, a second layer, a clip and a clear colour.
+/// Every kind, several layers, a clip and a clear colour.
 fn shown() -> Scene {
     let mut s = Scene::default();
     s.set_clear_color(Rgba(9, 9, 9, 255));
@@ -21,15 +18,13 @@ fn shown() -> Scene {
     s.push_glyph(glyph_at(rect(2.0, 2.0, 3.0, 3.0)));
     s.push_color_glyph(color_glyph_at(rect(2.0, 2.0, 3.0, 3.0)));
     s.push_picture(picture_at(rect(1.0, 1.0, 5.0, 5.0)));
-    // A quad over the glyphs starts a second layer.
     s.push_quad(quad_at(rect(2.0, 2.0, 3.0, 3.0)));
-    // A glass surface over all of it starts a third.
     s.push_glass(glass_at(rect(1.0, 1.0, 9.0, 9.0)));
     s
 }
 
-/// Pushes copies of each list's first entry until every list is full to its room, so every
-/// slot the wipe must overwrite holds a value that is not zero, the stored darken byte included.
+/// Fills each list to its capacity with copies of its first entry, so that every byte the wipe has
+/// to overwrite is not zero.
 fn fill_to_capacity(s: &mut Scene) {
     fn fill<T>(v: &mut Vec<T>, make: impl Fn() -> T) {
         while v.len() < v.capacity() {
@@ -85,16 +80,15 @@ fn fill_to_capacity(s: &mut Scene) {
 
 const ZERO: Rect = rect(0.0, 0.0, 0.0, 0.0);
 
-/// The slots past a list's length, read as values. Only for a list whose every slot was
-/// written: [`fill_to_capacity`] wrote them all before the wipe, and the wipe overwrites them
-/// with zeros, so each slot's bytes stay initialized whatever the wipe did.
+/// The spare capacity of `v`.
 ///
 /// # Safety
-/// Every slot of `v`'s spare capacity holds initialised bytes that are a valid `T`.
+///
+/// Every slot of it holds initialised bytes that are a valid `T`.
 pub(super) unsafe fn room<T>(v: &mut Vec<T>) -> &[T] {
     let spare = v.spare_capacity_mut();
-    // SAFETY: every slot of the room holds a valid `T` (this function's contract), and
-    // `MaybeUninit<T>` has `T`'s layout, so the slice may be read as `[T]`.
+    // SAFETY: every slot holds a valid `T`, by this function's contract, and `MaybeUninit<T>` has
+    // the layout of `T`.
     unsafe { std::slice::from_raw_parts(spare.as_ptr().cast::<T>(), spare.len()) }
 }
 
@@ -126,15 +120,14 @@ fn wipe_leaves_no_darken_to_draw_with() {
 fn a_wiped_scene_is_a_fresh_one() {
     let mut s = shown();
     s.wipe();
-    // The clear colour is forgotten: a quad of that colour is kept.
+    // Kept, since the clear colour is forgotten.
     s.push_quad(Quad {
         fill: Rgba(9, 9, 9, 255),
         border_width: 0.0,
         ..quad_at(rect(1.0, 1.0, 5.0, 5.0))
     });
     assert_eq!(s.instance_counts(), [0, 0, 1, 0, 0, 0, 0]);
-    // Nothing painted before the wipe counts: told the colour again, a quad over the old
-    // content is dropped.
+    // Nothing painted before the wipe counts.
     let mut s = shown();
     s.wipe();
     s.set_clear_color(Rgba(9, 9, 9, 255));
@@ -144,8 +137,7 @@ fn a_wiped_scene_is_a_fresh_one() {
         ..quad_at(rect(1.0, 1.0, 5.0, 5.0))
     });
     assert!(s.is_empty());
-    // No kind's extent is left: a quad pushed after a glyph elsewhere, at the place of the
-    // old glyphs, starts no layer, so it draws first.
+    // The old glyphs' extent is gone, so the quad starts no layer.
     let mut s = shown();
     s.wipe();
     s.push_glyph(glyph_at(rect(30.0, 30.0, 3.0, 3.0)));
@@ -154,7 +146,7 @@ fn a_wiped_scene_is_a_fresh_one() {
     assert_eq!(kinds, [Kind::Quad, Kind::Glyph], "one layer");
 }
 
-/// Where each list's block starts.
+/// The address of each list's allocation.
 fn blocks(s: &Scene) -> [usize; 9] {
     [
         s.shadows.as_ptr().addr(),
@@ -176,12 +168,8 @@ fn wipe_overwrites_every_slot_of_every_list_with_zeros() {
     let before = blocks(&s);
     s.wipe();
     assert_eq!(blocks(&s), before, "the same blocks, not new ones");
-    // SAFETY: `fill_to_capacity` above wrote a valid value to every slot of every list, and
-    // the wipe, the only thing run since, overwrote them with zeros. Every list's element
-    // type (the clipped primitives, `[u32; INSTANCE_KINDS]`, `Rect`) is built from `f32`, `u32`
-    // and `u8` (through `Rect`, `Rgba` and `TextureSlot`), for which any initialised bytes are a
-    // valid value, and a picture's `opaque` and a glass surface's `fallback_only` `bool`, which
-    // the fill wrote as 1 and the wipe as 0.
+    // SAFETY: `fill_to_capacity` wrote a valid value to every slot, and the wipe then wrote zeros.
+    // The elements are built from `f32`, `u32`, `u8` and `bool`, for which zero is valid.
     unsafe {
         assert_primitives_zero(&mut s);
         assert!(
@@ -193,15 +181,14 @@ fn wipe_overwrites_every_slot_of_every_list_with_zeros() {
     }
 }
 
-/// Every slot of each kind's list, filled by [`fill_to_capacity`], holds zeros.
+/// Checks that the spare capacity of each kind's list holds only zeros.
 ///
 /// # Safety
-/// As [`room`], for each kind's list: every slot of its spare capacity holds initialised bytes
-/// that are a valid value ([`fill_to_capacity`] filled `s`, and since then only
-/// [`Scene::wipe`] ran, which writes zeros, a valid value of each clipped primitive).
+///
+/// Every slot of it holds initialised bytes that are a valid value.
 unsafe fn assert_primitives_zero(s: &mut Scene) {
     const NONE: Rgba = Rgba(0, 0, 0, 0);
-    // SAFETY: every slot of each list holds a valid value (this function's contract).
+    // SAFETY: every slot holds a valid value, by this function's contract.
     let (shadows, glass, quads, pictures, lines, glyphs, color_glyphs) = unsafe {
         (
             room(&mut s.shadows),

@@ -1,6 +1,5 @@
-//! What this Mac's UserNotifications can show with no notification center: the request as the
-//! system reads it, the delegate, an error's meaning, and a program with no bundle identifier. No
-//! test asks for the center, and none posts.
+//! Tests with real UserNotifications objects but no notification center: requests, the delegate,
+//! errors, and a program with no bundle identifier. Nothing is posted.
 
 use std::cell::{Cell, RefCell};
 use std::num::NonZeroU32;
@@ -38,7 +37,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[name = "FramebindTestNotification"]
     #[ivars = Retained<AnyObject>]
-    /// A `UNNotification` as far as this crate reads one: `UNNotification` itself has no `init`.
+    /// Stands in for `UNNotification`, which has no `init`.
     struct FakeNotification;
 
     impl FakeNotification {
@@ -62,7 +61,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[name = "FramebindTestCenter"]
     #[ivars = RefCell<Option<Retained<AnyObject>>>]
-    /// A center as far as `install` uses one.
+    /// Stands in for a center, as far as `install` uses one.
     struct FakeDelegateSlot;
 
     impl FakeDelegateSlot {
@@ -97,7 +96,7 @@ impl FakeDelegateSlot {
     }
 }
 
-/// The request for a post of these names; `None` when they have no such slot.
+/// The request for a post. `None` if `NAMES` has no such slot.
 fn request_with(id: NoticeId, is_first: bool, text: Option<&str>) -> Option<Retained<AnyObject>> {
     let mut notice = Notice::new("Title é");
     notice.text = text;
@@ -114,12 +113,10 @@ fn request(id: NoticeId, is_first: bool, text: Option<&str>) -> Retained<AnyObje
     request_with(id, is_first, text).expect("a slot of the plugin's")
 }
 
-/// The post `id`, as the system hands it back.
 fn delivered(id: NoticeId, is_first: bool) -> Retained<FakeNotification> {
     FakeNotification::new(request(id, is_first, None))
 }
 
-/// A notification of the app's own.
 fn foreign() -> Retained<FakeNotification> {
     // SAFETY: as in `request_of`.
     let request: Retained<AnyObject> = unsafe {
@@ -214,7 +211,6 @@ fn a_notice_with_no_number_is_over() {
     );
 }
 
-/// The rule of a plugin whose first show alone raises a banner, and the taps it hears of.
 struct Owner(Mutex<Vec<usize>>);
 
 impl NoticeOwner for Owner {
@@ -236,7 +232,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[name = "FramebindTestResponse"]
     #[ivars = Retained<FakeNotification>]
-    /// A `UNNotificationResponse` as far as this crate reads one: the real one has no `init`.
+    /// Stands in for `UNNotificationResponse`, which has no `init`.
     struct FakeResponse;
 
     impl FakeResponse {
@@ -265,7 +261,6 @@ fn the_apps_delegate_is_left_alone() {
     assert_eq!(Place(&center).holder(), DelegateHolder::App);
 }
 
-/// The delegate, set where there was none, and called as the system calls it.
 #[test]
 fn a_missing_delegate_is_set_and_answers() {
     let owner = Arc::new(Owner(Mutex::default()));
@@ -387,7 +382,7 @@ fn a_program_with_no_bundle_asks_nothing() {
     center.post(&post, Box::new(move |_| posted()));
     center.remove(&[0, 1, 2, 3], Scope::Both);
     drop(answered_to);
-    // Every end was dropped uncalled, before its method returned.
+    // Every `done` was dropped uncalled before its method returned.
     assert!(answered.recv().is_err());
 }
 
@@ -396,7 +391,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[name = "FramebindTestRemovals"]
     #[ivars = RefCell<Vec<(&'static str, Vec<String>)>>]
-    /// A center as far as `remove_from` uses one: it notes what it is asked to remove.
+    /// Stands in for a center in `remove_from`, and notes what it is asked to remove.
     struct FakeRemovals;
 
     impl FakeRemovals {
@@ -425,7 +420,7 @@ impl FakeRemovals {
     }
 }
 
-/// One that waits to be delivered goes too: it would arrive after the removal.
+/// A pending one has to go too, or it would arrive after the removal.
 #[test]
 fn a_removal_names_pending_and_delivered() {
     let center = FakeRemovals::new();
@@ -438,7 +433,7 @@ fn a_removal_names_pending_and_delivered() {
     );
 }
 
-/// No test runs on the main thread, and nothing runs its queue: work that ran did so here.
+/// Tests do not run on the main thread and nothing drains its queue, so work that ran did so here.
 #[test]
 fn work_for_the_main_thread_waits_for_it() {
     assert!(!SystemCenter(NAMES).is_main_thread());
@@ -462,7 +457,7 @@ fn a_completion_ends_its_call_once() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
-/// What a block that goes uncalled drops can panic too, in the system's frames.
+/// Dropping an uncalled block runs foreign code in the system's frames.
 #[test]
 fn a_dropped_completion_keeps_its_panic() {
     struct Loud(Cell<bool>);
@@ -485,7 +480,7 @@ fn each_removal_names_its_own_list() {
     }
 }
 
-/// The request of a post with everything a notice can have, 90 minutes ahead.
+/// The request of a post that uses every field of a notice, due in 90 minutes.
 fn full_request(is_quiet: bool) -> Retained<AnyObject> {
     let mut notice = Notice::new("Title");
     notice.is_quiet = is_quiet;
@@ -530,7 +525,6 @@ fn a_scheduled_request_has_its_time() {
     }
 }
 
-/// The system takes no delay of 0, and the shortest one is above it.
 #[test]
 fn the_shortest_delay_makes_a_trigger() {
     let mut notice = Notice::new("Title");
@@ -551,7 +545,6 @@ fn the_shortest_delay_makes_a_trigger() {
     assert!(Seen::of_request(Some(&request)).is_scheduled());
 }
 
-/// All that a notification carries besides its texts, read back as the system hands it over.
 #[test]
 fn the_info_is_four_numbers() {
     let request = full_request(false);
@@ -570,7 +563,6 @@ fn the_info_is_four_numbers() {
     assert_eq!(count, 4);
 }
 
-/// A notification with `value` as its place.
 fn with_place(value: &AnyObject) -> Retained<FakeNotification> {
     // SAFETY: as in `request_of`; `NSDictionary.h`'s `dictionaryWithObject:forKey:` takes an object
     // and a key that can be copied, which a string can.
@@ -621,7 +613,6 @@ fn only_a_whole_number_is_read() {
     assert_eq!(place(&number), None, "not what a post writes");
 }
 
-/// The block of each list, called as the system calls it.
 #[test]
 fn a_list_has_the_plugins_own() {
     let id = NoticeId {
@@ -686,7 +677,7 @@ fn the_sound_is_asked_for_with_the_alert() {
     assert_eq!(options_asked(true), 1 << 2 | 1 << 1);
 }
 
-/// A post with no trigger can be pending too, for a moment.
+/// A post without a trigger can be pending for a moment too.
 #[test]
 fn only_those_with_a_time_are_scheduled() {
     let shown = NoticeId {
@@ -716,7 +707,7 @@ fn work_for_later_runs_once() {
     assert_eq!(ran.recv(), Err(RecvError), "and lets go of what it had");
 }
 
-/// A Mac suspends no app that left the front.
+/// A Mac does not suspend an app that left the front.
 #[cfg(any(target_os = "macos", target_abi = "macabi"))]
 #[test]
 fn a_mac_gives_no_background_task() {

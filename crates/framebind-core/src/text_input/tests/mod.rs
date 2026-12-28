@@ -7,7 +7,7 @@ use framebind_layout::{Edges, LayoutStyle, Offsets, Position};
 use framebind_render::color::Rgba;
 use framebind_text::{EditBuffer, Font, TextPainter, TextStyle};
 
-use crate::test_support::Bomb;
+use crate::test_support::{Bomb, NO_KEYS as NONE};
 use crate::{
     App, BuildCx, Capitalize, Dimension, EditColors, Editable, ElementId, EnterAction, ImeEdit,
     ImeSelection, ImeText, InputConfig, InputKind, Key, KeyEvent, MenuAction, Modifiers,
@@ -22,7 +22,6 @@ const SCALE: f32 = 2.0;
 /// Every field is 300 × 100 dp at x = 20 dp, with 4 dp of padding.
 const LEFT: f32 = 20.0;
 const PAD: f32 = 4.0;
-/// Field a's and field b's top (dp).
 const TOP_A: f32 = 30.0;
 const TOP_B: f32 = 200.0;
 
@@ -58,12 +57,6 @@ fn sel(start: usize, end: usize, composing: Option<(usize, usize)>) -> ImeSelect
     }
 }
 
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
 const SHIFT: Modifiers = Modifiers {
     shift: true,
     ..NONE
@@ -78,7 +71,7 @@ struct Field {
     kind: Signal<InputKind>,
     /// Disposing it removes the field.
     scope: Scope,
-    /// Owns `buffer` alone: disposing it kills the buffer and leaves the field's element.
+    /// Owns `buffer` alone. Disposing it leaves the element.
     buffer_scope: Scope,
 }
 
@@ -86,22 +79,20 @@ struct Fields {
     app: App,
     a: Field,
     b: Field,
-    /// A button between the fields (an `on_tap`, no text input), for focus that points at an
-    /// element that is not a field.
+    /// A button between the fields.
     plain: ElementId,
     /// Disposing it removes `plain`.
     plain_scope: Scope,
     focus: Signal<Option<ElementId>>,
     foreground: Signal<bool>,
-    /// How many times the root was asked to reveal a caret.
+    /// How often the root was asked to reveal a caret.
     reveals: Rc<Cell<u32>>,
     /// What the fields' `on_action` and `on_menu` got.
     log: Log,
 }
 
-/// A field: an editable text element at (`LEFT`, `top`) whose tap focuses it. Its menu
-/// handler logs the action, copies the selection (sensitive for a secret) on Copy and asks
-/// for a paste on Paste.
+/// An editable text element at (`LEFT`, `top`) that a tap focuses. Its menu handler logs the action
+/// and carries out Copy and Paste.
 fn field(
     cx: &mut BuildCx,
     buffer: EditBuffer,
@@ -170,8 +161,7 @@ fn field(
     }
 }
 
-/// Field a holds `a`, field b holds "b"; a button sits between them, and the root counts the
-/// reveals it is asked for. Painted once, nothing focused, the outbox empty.
+/// Field a holds `a` and field b holds "b". Painted once, nothing focused, the outbox empty.
 fn fields(a: EditBuffer, kind: InputKind) -> Fields {
     let out = Rc::new(Cell::new(None));
     let o = out.clone();
@@ -223,7 +213,7 @@ fn fields(a: EditBuffer, kind: InputKind) -> Fields {
 }
 
 impl Fields {
-    /// Taps the middle of `f`'s first line (physical px).
+    /// Taps the middle of the first line of the field at `top`.
     fn tap(&mut self, top: f32) {
         let (x, y) = ((LEFT + 150.0) * SCALE, (top + 10.0) * SCALE);
         self.app
@@ -259,8 +249,6 @@ impl Fields {
     }
 }
 
-// ---- focus -------------------------------------------------------------------------------
-
 #[test]
 fn tap_focus_starts_input_with_config() {
     let mut f = fields(EditBuffer::new("héllo"), InputKind::Email);
@@ -269,7 +257,6 @@ fn tap_focus_starts_input_with_config() {
     f.tap(TOP_A);
     let focus = f.focus;
     assert_eq!(f.app.update(|| focus.get_untracked()), Some(f.a.id));
-    // The caret is at the end of the 5 UTF-16 units.
     assert_eq!(
         f.app.take_requests(),
         [PlatformRequest::StartInput {
@@ -281,7 +268,6 @@ fn tap_focus_starts_input_with_config() {
     );
     assert_eq!(f.app.input_config(), Some(config(InputKind::Email)));
     assert_eq!(f.app.ime_selection(), Some((sel(5, 5, None), 5)));
-    // Tapping it again starts nothing new.
     f.tap(TOP_A);
     assert_eq!(f.app.take_requests(), []);
 }
@@ -290,7 +276,6 @@ fn tap_focus_starts_input_with_config() {
 fn focus_change_and_clear_hide_keyboard() {
     let mut f = fields(EditBuffer::new("a"), InputKind::Text);
     f.focus_a();
-    // Moving to another field restarts input there, with no hide in between.
     f.tap(TOP_B);
     assert_eq!(
         f.app.take_requests(),
@@ -301,13 +286,10 @@ fn focus_change_and_clear_hide_keyboard() {
             focus_moved: true,
         }]
     );
-    // Giving the focus up hides the keyboard.
     let focus = f.focus;
     f.app.update(|| focus.set(None));
     assert_eq!(f.app.take_requests(), [PlatformRequest::HideKeyboard]);
     assert_eq!(f.app.input_config(), None);
-    // Focus on an element without a text input stays; the keyboard, already hidden, is not
-    // told again (`focus_on_a_button_stays_and_hides_keyboard` covers a field before it).
     let plain = f.plain;
     f.app.update(|| focus.set(Some(plain)));
     assert_eq!(f.app.take_requests(), []);
@@ -328,10 +310,8 @@ fn focus_on_a_button_stays_and_hides_keyboard() {
     f.app.update(|| focus.set(Some(plain)));
     assert_eq!(f.app.update(|| focus.get_untracked()), Some(plain));
     assert_eq!(f.app.take_requests(), [PlatformRequest::HideKeyboard]);
-    // The field's composition ends, keeping its text, as when the focus is given up.
     assert_eq!(f.app.update(move || a.with(EditBuffer::composing)), None);
     assert_eq!(f.text(f.a), "hel");
-    // The button is no keyboard target: every keyboard call is refused.
     assert!(!f.app.ime_edit(ImeEdit::Commit {
         text: "x".into(),
         cursor: 1,
@@ -342,7 +322,6 @@ fn focus_on_a_button_stays_and_hides_keyboard() {
     assert_eq!(f.app.ime_selection(), None);
     assert_eq!(f.app.input_config(), None);
     assert_eq!(f.text(f.a), "hel");
-    // Later flushes and frames neither drop the focus nor hide again.
     f.app.frame(SECOND_NS);
     f.app.update(|| ());
     assert_eq!(f.app.update(|| focus.get_untracked()), Some(plain));
@@ -358,9 +337,7 @@ fn focus_on_removed_element_goes_back_to_none() {
     assert_eq!(f.app.take_requests(), [PlatformRequest::HideKeyboard]);
     f.app.update(|| scope.dispose());
     assert_eq!(f.app.update(|| focus.get_untracked()), None);
-    // The keyboard was already hidden.
     assert_eq!(f.app.take_requests(), []);
-    // A focus set on an element that is already gone goes back at once too.
     f.app.update(|| focus.set(Some(plain)));
     assert_eq!(f.app.update(|| focus.get_untracked()), None);
     assert_eq!(f.app.take_requests(), []);
@@ -394,8 +371,8 @@ fn focus_from_button_back_to_field_restarts_input() {
 #[test]
 fn focus_from_button_back_to_field_reveals_again() {
     let mut f = fields(EditBuffer::new("abc"), InputKind::Text);
-    // Nothing in the fixture redraws on a focus change, so each step flips the theme to get a
-    // painted frame (the reveal check runs after a paint).
+    // The reveal check runs after a paint. A focus change does not repaint this fixture, but a
+    // theme switch does.
     let paint = |f: &mut Fields, n: i64| {
         f.app.set_system_dark(n % 2 == 1);
         f.app.frame(n * SECOND_NS).expect("a painted frame");
@@ -430,7 +407,7 @@ fn set_foreground_updates_env() {
     f.focus_a();
     f.app.frame(SECOND_NS);
     let (focus, foreground) = (f.focus, f.foreground);
-    // How many times a binding on the signal ran: an equal `set` would still wake it.
+    // Even an equal `set` would run the binding.
     let runs = Rc::new(Cell::new(0));
     let r = runs.clone();
     f.app.update(move || {
@@ -441,7 +418,6 @@ fn set_foreground_updates_env() {
     });
     assert_eq!(runs.get(), 1);
     assert!(f.app.update(|| foreground.get_untracked()), "true at start");
-    // The same value writes nothing, so nothing runs and no frame is wanted.
     f.app.set_foreground(true);
     assert_eq!(runs.get(), 1);
     assert!(f.app.frame(2 * SECOND_NS).is_none());
@@ -465,8 +441,7 @@ fn focused_field_with_dead_buffer_keeps_focus_and_hides_keyboard() {
     f.focus_a();
     let (focus, a, buffer_scope) = (f.focus, f.a.id, f.a.buffer_scope);
     f.app.update(|| buffer_scope.dispose());
-    // Painting the field over its dead buffer paints nothing new and does not panic, before
-    // and after a relayout (which lays its kept content out again).
+    // The relayout lays out the kept content again.
     f.app.frame(SECOND_NS);
     f.app.set_font_scale(2.0);
     assert!(f.app.frame(2 * SECOND_NS).is_some());
@@ -493,9 +468,8 @@ fn keyboard_calls_wait_for_field_start() {
     f.focus_a();
     let (focus, plain, plain_scope, b) = (f.focus, f.plain, f.plain_scope, f.b);
     f.app.update(|| plain_scope.dispose());
-    // Each time the focus goes back to `None` this moves it on: twice to the removed button
-    // (each dropped by a flush round), then to field b in the last round, which has no input
-    // sync left. So the focus is b, but the keyboard was never started for it.
+    // Moves the focus on each time it goes back to `None`: twice to the removed button, then to
+    // field b in the last round of the flush. The keyboard is then not started for b yet.
     let moves = Rc::new(Cell::new(0));
     let m = moves.clone();
     f.app.update(move || {
@@ -509,7 +483,6 @@ fn keyboard_calls_wait_for_field_start() {
     f.app.update(|| focus.set(Some(plain)));
     assert_eq!(moves.get(), 3);
     assert_eq!(f.app.take_requests(), [PlatformRequest::HideKeyboard]);
-    // Nothing flushes in between: keyboard calls are refused until b's input is started.
     assert!(!f.app.ime_edit(ImeEdit::Commit {
         text: "x".into(),
         cursor: 1,
@@ -520,7 +493,6 @@ fn keyboard_calls_wait_for_field_start() {
     assert_eq!(f.app.ime_selection(), None);
     assert_eq!(f.app.input_config(), None);
     assert_eq!(f.app.take_requests(), []);
-    // The next flush starts it, and then they reach b.
     assert_eq!(f.app.update(|| focus.get_untracked()), Some(b.id));
     assert_eq!(
         f.app.take_requests(),
@@ -547,7 +519,6 @@ fn focused_field_removed_hides_keyboard() {
     assert_eq!(f.app.take_requests(), [PlatformRequest::HideKeyboard]);
     let focus = f.focus;
     assert_eq!(f.app.update(|| focus.get_untracked()), None);
-    // Removed in a frame (a timer, say) works the same way.
     f.tap(TOP_B);
     f.app.take_requests();
     let b = f.b.scope;
@@ -558,10 +529,8 @@ fn focused_field_removed_hides_keyboard() {
     assert_eq!(f.app.take_requests(), [PlatformRequest::HideKeyboard]);
 }
 
-/// A root that shows field a (holding "abc") and a button while `shown` is true and nothing
-/// while it is false: hiding them detaches both, alive. While `bounce` is true, an effect puts
-/// them back as soon as they are hidden, in the same flush. `runs` logs what each children run
-/// was given.
+/// The root shows field a and a button while `shown` is true. Hiding detaches both, still alive.
+/// While `bounce` is true, an effect puts them back in the same flush. `runs` logs the children.
 struct Detachable {
     app: App,
     field: Field,
@@ -622,8 +591,7 @@ fn detachable() -> Detachable {
     }
 }
 
-/// A holder with field a (holding "abc") and a 100 dp button in it, faded to opacity 0 while
-/// `faded` and moved by `shift` dp (a transform on the holder): attached either way.
+/// Field a and a button in a holder that `faded` fades out and `shift` moves. Both stay attached.
 struct Hideable {
     app: App,
     field: Field,
@@ -680,8 +648,6 @@ fn hideable() -> Hideable {
     }
 }
 
-/// Only detaching drops the focus; an attached element that is hidden
-/// or moved off screen keeps it.
 #[test]
 fn a_focused_button_hidden_or_moved_off_screen_keeps_the_focus() {
     let mut h = hideable();
@@ -743,7 +709,6 @@ fn a_focused_button_that_is_detached_loses_the_focus() {
     d.app.update(|| shown.set(false));
     assert_eq!(d.app.update(|| focus.get_untracked()), None);
     assert_eq!(d.app.take_requests(), [], "no keyboard was up");
-    // Attached again, it does not take the focus back by itself.
     d.app.update(|| shown.set(true));
     assert_eq!(d.app.update(|| focus.get_untracked()), None);
 }
@@ -797,7 +762,6 @@ fn an_element_detached_and_attached_again_in_one_flush_keeps_the_focus() {
 #[test]
 fn ime_calls_after_removal_are_ignored() {
     let mut f = fields(EditBuffer::new("abc"), InputKind::Text);
-    // Nothing focused yet: every call is refused.
     assert!(!f.app.ime_edit(ImeEdit::Commit {
         text: "x".into(),
         cursor: 1,
@@ -805,7 +769,7 @@ fn ime_calls_after_removal_are_ignored() {
     f.focus_a();
     let scope = f.a.scope;
     let buffer = f.a.buffer;
-    // Keep the buffer alive past the field, as a screen's state would.
+    // Keeps the buffer alive past the field, as a screen's state would.
     let kept = f.app.update(|| buffer.get_untracked());
     f.app.update(|| scope.dispose());
     f.app.take_requests();
@@ -822,8 +786,6 @@ fn ime_calls_after_removal_are_ignored() {
     assert_eq!(f.app.take_requests(), []);
     assert_eq!(kept.text(), "abc");
 }
-
-// ---- reports to the keyboard ---------------------------------------------------------------
 
 #[test]
 fn ime_commit_reports_selection_not_restart() {
@@ -846,8 +808,8 @@ fn ime_commit_reports_selection_not_restart() {
         [PlatformRequest::SelectionChanged(sel(5, 5, None))]
     );
     assert_eq!(f.text(f.a), "hello");
-    // A caret placed inside a grapheme is rounded, and the keyboard is told where it went,
-    // even though the selection did not move.
+    // A caret inside a grapheme is rounded, and the keyboard has to be told, although the selection
+    // did not move.
     assert!(f.app.ime_edit(ImeEdit::Commit {
         text: "e\u{301}".into(),
         cursor: 1,
@@ -873,13 +835,11 @@ fn programmatic_text_change_restarts_input() {
         InputKind::Secret { revealed: false },
     );
     f.focus_a();
-    // A selection-only change by the app is a selection report.
     f.edit(f.a, |b| b.select(0, 2));
     assert_eq!(
         f.app.take_requests(),
         [PlatformRequest::SelectionChanged(sel(0, 2, None))]
     );
-    // A text change by the app restarts input.
     f.edit(f.a, |b| b.set_text("wxyz"));
     assert_eq!(
         f.app.take_requests(),
@@ -890,7 +850,7 @@ fn programmatic_text_change_restarts_input() {
             focus_moved: false,
         }]
     );
-    // So does a config change (the eye button revealing the secret).
+    // The eye button that reveals the secret changes the config.
     let kind = f.a.kind;
     f.app
         .update(|| kind.set(InputKind::Secret { revealed: true }));
@@ -903,7 +863,6 @@ fn programmatic_text_change_restarts_input() {
             focus_moved: false,
         }]
     );
-    // An unrelated update reports nothing.
     f.app.update(|| {});
     assert_eq!(f.app.take_requests(), []);
 }
@@ -922,7 +881,6 @@ fn batch_defers_one_selection_report() {
         text: "b".into(),
         cursor: 1,
     }));
-    // The app moving the selection inside the batch waits too.
     f.edit(f.a, |b| b.select(0, 1));
     assert!(f.app.ime_edit(ImeEdit::EndBatch));
     assert_eq!(f.app.take_requests(), [], "still inside the outer batch");
@@ -932,18 +890,15 @@ fn batch_defers_one_selection_report() {
         [PlatformRequest::SelectionChanged(sel(0, 1, None))]
     );
     assert_eq!(f.text(f.a), "ab");
-    // An unbalanced end changes nothing and reports nothing.
     assert!(f.app.ime_edit(ImeEdit::EndBatch));
     assert_eq!(f.app.take_requests(), []);
     assert_eq!(f.text(f.a), "ab");
-    // The next edit reports at once: the count did not go below zero.
     assert!(f.app.ime_edit(ImeEdit::FinishComposing));
     assert_eq!(
         f.app.take_requests(),
         [PlatformRequest::SelectionChanged(sel(0, 1, None))]
     );
 
-    // A batch left open is closed when the focus moves.
     assert!(f.app.ime_edit(ImeEdit::BeginBatch));
     f.tap(TOP_B);
     f.app.take_requests();
@@ -969,7 +924,6 @@ fn focus_leaving_a_field_finishes_its_composition() {
         cursor: 1,
     }));
     f.app.take_requests();
-    // Focus moves to b: a keeps its text, without the underline.
     f.tap(TOP_B);
     assert_eq!(composing(&mut f, a), None);
     assert_eq!(f.text(f.a), "hel");
@@ -982,7 +936,6 @@ fn focus_leaving_a_field_finishes_its_composition() {
             focus_moved: true,
         }]
     );
-    // Focus given up: the same.
     assert!(f.app.ime_edit(ImeEdit::Compose {
         text: "x".into(),
         cursor: 1,
@@ -1002,12 +955,10 @@ fn reset_finishes_composing_and_closes_batches() {
         cursor: 1,
     }));
     f.app.take_requests();
-    // A new connection: the keyboard believes nothing is composing, and Rust agrees. It reads
-    // the state itself, so nothing is reported.
+    // The keyboard reads the state itself, so nothing is reported.
     assert!(f.app.ime_edit(ImeEdit::Reset));
     assert_eq!(f.app.take_requests(), []);
     assert_eq!(f.app.ime_selection(), Some((sel(3, 3, None), 3)));
-    // The next commit goes at the caret, not over "hel".
     assert!(f.app.ime_edit(ImeEdit::Commit {
         text: "p".into(),
         cursor: 1,
@@ -1018,7 +969,6 @@ fn reset_finishes_composing_and_closes_batches() {
         [PlatformRequest::SelectionChanged(sel(4, 4, None))]
     );
 
-    // A batch the old connection left open does not hold back the new one's reports.
     assert!(f.app.ime_edit(ImeEdit::BeginBatch));
     assert!(f.app.ime_edit(ImeEdit::Reset));
     assert!(f.app.ime_edit(ImeEdit::Commit {
@@ -1053,7 +1003,6 @@ fn cut_deletes_only_once_the_copy_is_confirmed() {
     assert_eq!(text, "world");
     let serial = *serial;
     assert_eq!(f.text(f.a), "hello world", "not before the clip is set");
-    // A copy that failed is never confirmed; another copy's confirmation does nothing.
     assert!(!f.app.confirm_copy(serial + 1));
     assert_eq!(f.text(f.a), "hello world");
     assert!(f.app.confirm_copy(serial));
@@ -1065,7 +1014,6 @@ fn cut_deletes_only_once_the_copy_is_confirmed() {
     ));
     assert!(!f.app.confirm_copy(serial), "once");
 
-    // A selection that changed before the confirmation is left alone.
     f.edit(f.a, |b| b.select(0, 5));
     f.app.update(move || clipboard_cut(buffer));
     let serial = match f.app.take_requests()[..] {
@@ -1090,12 +1038,9 @@ fn clipboard_cut_on_dead_buffer_does_nothing() {
     assert_eq!(f.app.take_requests(), []);
 }
 
-// ---- secrets --------------------------------------------------------------------------------
-
 #[test]
 fn cut_refuses_a_secret_buffer() {
-    // Fields never offer Cut on a secret, but app code can call `clipboard_cut` itself: it must
-    // queue no copy (a plaintext, non-sensitive one) and delete nothing.
+    // A field never offers Cut on a secret, but app code can call `clipboard_cut`.
     let mut buffer = EditBuffer::new_secret();
     buffer.insert("hunter2");
     let mut f = fields(buffer, InputKind::Secret { revealed: true });
@@ -1117,8 +1062,7 @@ fn cut_refuses_a_secret_buffer() {
 
 #[test]
 fn secret_config_masks_a_plain_buffer() {
-    // A secret field over a buffer that is not `new_secret`: what the keyboard reads is still
-    // bullets, in release builds too.
+    // The secret kind over a plain buffer.
     let mut f = fields(
         EditBuffer::new("pass"),
         InputKind::Secret { revealed: false },
@@ -1128,7 +1072,6 @@ fn secret_config_masks_a_plain_buffer() {
     f.edit(f.a, |b| b.select(1, 3));
     assert_eq!(f.app.ime_text(ImeText::Selected), Some("••".into()));
     assert_eq!(f.app.ime_text(ImeText::After(10)), Some("•".into()));
-    // Revealed, it is still a secret to the keyboard.
     let kind = f.a.kind;
     f.app
         .update(|| kind.set(InputKind::Secret { revealed: true }));
@@ -1137,9 +1080,8 @@ fn secret_config_masks_a_plain_buffer() {
 
 #[test]
 fn a_revealed_secret_field_over_a_plain_buffer_is_a_secret_to_the_text_too() {
-    // I2: the keyboard and accessibility key a secret on the field or the buffer, and so does
-    // the text: a revealed secret field over a plain buffer is never kept in the paragraph
-    // cache, and every copy of it the editor drops is wiped.
+    // The secret kind over a plain buffer. Its text must not stay in the paragraph cache, and every
+    // copy of it has to be wiped.
     let mut f = fields(EditBuffer::new(""), InputKind::Secret { revealed: false });
     f.focus_a();
     let cached = f.app.text_painter_mut().cached_paragraphs();
@@ -1157,19 +1099,17 @@ fn a_revealed_secret_field_over_a_plain_buffer_is_a_secret_to_the_text_too() {
         cached,
         "the revealed password is not kept"
     );
-    // A copy for the widget (its `on_change`) is wiped after the call.
+    // The copy for the widget's `on_change`.
     let w = crate::element::wipes();
     let editable = f.a.editable;
     let seen = f.app.update(move || editable.with_text(str::to_owned));
     assert_eq!(seen.as_deref(), Some("hunter2"));
     assert_eq!(crate::element::wipes(), w + 1, "the copy is wiped");
-    // Masked again, the plaintext the element held is wiped.
     f.app
         .update(|| kind.set(InputKind::Secret { revealed: false }));
     assert_eq!(f.app.text_content(f.a.id).as_deref(), Some("•••••••"));
     assert_eq!(crate::element::wipes(), w + 2, "the plaintext is wiped");
 
-    // A plain field over a plain buffer is neither: its text is kept, and nothing is wiped.
     let mut g = fields(EditBuffer::new(""), InputKind::Text);
     g.focus_a();
     let cached = g.app.text_painter_mut().cached_paragraphs();
@@ -1191,12 +1131,12 @@ fn secret_ime_text_is_bullets() {
     buffer.insert("pa👍s");
     let mut f = fields(buffer, InputKind::Secret { revealed: false });
     f.focus_a();
-    // One bullet per UTF-16 unit, so offsets line up: 👍 is two.
+    // One bullet per UTF-16 unit, and 👍 is two.
     assert_eq!(f.app.ime_selection(), Some((sel(5, 5, None), 5)));
     assert_eq!(f.app.ime_text(ImeText::Before(10)), Some("•••••".into()));
     assert_eq!(f.app.ime_text(ImeText::After(10)), Some(String::new()));
     assert_eq!(f.app.ime_text(ImeText::Selected), None, "nothing selected");
-    // "a👍s": four units.
+    // "a👍s" is four units.
     f.edit(f.a, |b| b.select(1, 7));
     assert_eq!(f.app.ime_text(ImeText::Selected), Some("••••".into()));
     assert_eq!(f.app.ime_text(ImeText::Before(10)), Some("•".into()));
@@ -1204,7 +1144,6 @@ fn secret_ime_text_is_bullets() {
     assert_eq!(f.app.ime_text(ImeText::Before(10)), Some(String::new()));
     assert_eq!(f.app.ime_text(ImeText::After(4)), Some("••••".into()));
 
-    // Neither keyboard edits nor requests ever print the text.
     let commit = ImeEdit::Commit {
         text: "hunter2".into(),
         cursor: 1,
@@ -1219,8 +1158,6 @@ fn secret_ime_text_is_bullets() {
     assert!(!format!("{:?}", Key::Char('q')).contains('q'));
 }
 
-// ---- keys -----------------------------------------------------------------------------------
-
 #[test]
 fn keys_move_and_extend() {
     let mut f = fields(EditBuffer::new("one two"), InputKind::Text);
@@ -1229,7 +1166,6 @@ fn keys_move_and_extend() {
     assert_eq!(f.selection(f.a), (6, 6));
     assert!(f.app.key_event(KeyEvent::new(Key::Left, SHIFT)));
     assert_eq!(f.selection(f.a), (6, 5));
-    // Reported as a selection change, never a restart.
     assert_eq!(
         f.app.take_requests(),
         [
@@ -1255,7 +1191,6 @@ fn keys_move_and_extend() {
     assert_eq!(f.selection(f.a), (0, 0));
     assert!(f.app.key_event(KeyEvent::new(Key::Right, NONE)));
     assert_eq!(f.selection(f.a), (1, 1));
-    // Typing and deleting are keyboard edits too: no restart.
     f.app.take_requests();
     assert!(f.app.key_event(KeyEvent::new(Key::Char('X'), SHIFT)));
     assert!(f.app.key_event(KeyEvent::new(Key::Delete, NONE)));
@@ -1269,7 +1204,6 @@ fn keys_move_and_extend() {
             PlatformRequest::SelectionChanged(sel(1, 1, None)),
         ]
     );
-    // Escape, control characters and Meta shortcuts are not the field's.
     assert!(!f.app.key_event(KeyEvent::new(Key::Escape, NONE)));
     assert!(!f.app.key_event(KeyEvent::new(Key::Char('\u{7}'), NONE)));
     assert!(!f.app.key_event(KeyEvent::new(
@@ -1277,7 +1211,6 @@ fn keys_move_and_extend() {
         Modifiers { meta: true, ..NONE }
     )));
     assert_eq!(f.text(f.a), "oe two");
-    // Tab is no edit either: it moves the focus on, to the button.
     let (focus, plain) = (f.focus, f.plain);
     assert!(f.app.key_event(KeyEvent::new(Key::Tab, NONE)));
     assert_eq!(f.app.update(|| focus.get_untracked()), Some(plain));
@@ -1292,7 +1225,6 @@ fn up_down_keep_goal_x() {
     );
     f.focus_a();
     f.edit(f.a, |b| b.set_caret(6));
-    // Through the short line and back to the same column.
     assert!(f.app.key_event(KeyEvent::new(Key::Down, NONE)));
     assert_eq!(f.selection(f.a), (11, 11), "the end of the short line");
     assert!(f.app.key_event(KeyEvent::new(Key::Down, NONE)));
@@ -1304,17 +1236,14 @@ fn up_down_keep_goal_x() {
     assert!(f.app.key_event(KeyEvent::new(Key::Up, NONE)));
     assert!(f.app.key_event(KeyEvent::new(Key::Up, NONE)));
     assert_eq!(f.selection(f.a), (6, 6));
-    // A horizontal move drops the goal: down from column 1 through the short line stays at 1.
     f.edit(f.a, |b| b.set_caret(2));
     assert!(f.app.key_event(KeyEvent::new(Key::Down, NONE)));
     assert_eq!(f.selection(f.a), (11, 11));
     assert!(f.app.key_event(KeyEvent::new(Key::Left, NONE)));
     assert!(f.app.key_event(KeyEvent::new(Key::Down, NONE)));
     assert_eq!(f.selection(f.a), (13, 13), "column 1 of the last line");
-    // Shift extends; past the last line is the end of the text.
     assert!(f.app.key_event(KeyEvent::new(Key::Down, SHIFT)));
     assert_eq!(f.selection(f.a), (13, 20));
-    // Up with a selection and no Shift collapses to its start.
     assert!(f.app.key_event(KeyEvent::new(Key::Up, NONE)));
     assert_eq!(f.selection(f.a), (13, 13));
 }
@@ -1326,7 +1255,6 @@ fn enter_is_action_in_single_line_newline_in_multiline() {
     assert!(f.app.key_event(KeyEvent::new(Key::Enter, NONE)));
     assert_eq!(f.text(f.a), "ab");
     assert_eq!(f.log(), ["a Done"]);
-    // The keyboard's own editor action goes the same way.
     assert!(f.app.ime_edit(ImeEdit::Action(EnterAction::Next)));
     assert_eq!(f.log(), ["a Next"]);
 
@@ -1337,8 +1265,7 @@ fn enter_is_action_in_single_line_newline_in_multiline() {
     assert_eq!(f.log(), Vec::<String>::new());
 }
 
-/// Each repeat of a held Enter could be one more sign-in: it is taken and calls nothing. A
-/// multiline field's newline goes on repeating.
+/// Each repeat of a held Enter could sign in once more.
 #[test]
 fn a_held_enter_runs_the_action_once() {
     let mut f = fields(EditBuffer::new("ab"), InputKind::Text);
@@ -1368,16 +1295,12 @@ fn ctrl_shortcuts_go_to_on_menu() {
     }
     assert!(f.app.ime_edit(ImeEdit::Menu(MenuAction::SelectAll)));
     assert_eq!(f.log(), ["a SelectAll", "a Cut", "a Paste", "a SelectAll"]);
-    // framebind-core leaves the doing to the widget: nothing was selected, cut or typed.
     assert_eq!(f.text(f.a), "abc");
     assert_eq!(f.selection(f.a), (3, 3));
     assert_eq!(f.app.take_requests(), [PlatformRequest::Paste]);
-    // Other Ctrl letters are not the field's.
     assert!(!f.app.key_event(KeyEvent::new(Key::Char('z'), CTRL)));
     assert_eq!(f.text(f.a), "abc");
 }
-
-// ---- clipboard ------------------------------------------------------------------------------
 
 #[test]
 fn sensitive_copy_queues_clear_after_60s() {
@@ -1403,11 +1326,10 @@ fn sensitive_copy_queues_clear_after_60s() {
         }
         other => panic!("{other:?}"),
     };
-    // The timer counts from the next frame (a key carries no time).
+    // A key carries no time, so the timer counts from the next frame.
     f.app.frame(t0);
     f.app.frame(t0 + 59_999_000_000);
     assert_eq!(f.app.take_requests(), []);
-    // A plain copy meanwhile gets a later serial and no clear of its own.
     f.tap(TOP_B);
     f.app.take_requests();
     f.edit(f.b, |b| b.select_all());
@@ -1426,7 +1348,6 @@ fn sensitive_copy_queues_clear_after_60s() {
         "one clear, for the sensitive copy"
     );
 
-    // The clear comes even when the field that copied is gone by then.
     f.tap(TOP_A);
     f.app.take_requests();
     assert!(f.app.key_event(KeyEvent::new(Key::Char('c'), CTRL)));
@@ -1453,10 +1374,9 @@ fn paste_inserts_at_selection_respecting_max_len() {
     f.focus_a();
     f.edit(f.a, |b| b.select(1, 3));
     f.app.take_requests();
-    // Ctrl+V asks the platform, which answers with `paste`.
     assert!(f.app.key_event(KeyEvent::new(Key::Char('v'), CTRL)));
     assert_eq!(f.app.take_requests(), [PlatformRequest::Paste]);
-    // "el" (2 bytes) out, room for 5 of the 6 in.
+    // 2 bytes out, and room for 5 of the 6 in.
     assert!(f.app.paste("XYZWQR"));
     assert_eq!(f.text(f.a), "hXYZWQlo");
     assert_eq!(f.selection(f.a), (6, 6));
@@ -1464,16 +1384,13 @@ fn paste_inserts_at_selection_respecting_max_len() {
         f.app.take_requests(),
         [PlatformRequest::SelectionChanged(sel(6, 6, None))]
     );
-    // A full buffer takes nothing more.
     assert!(f.app.paste("!"));
     assert_eq!(f.text(f.a), "hXYZWQlo");
 }
 
-// ---- the goal column -----------------------------------------------------------------------
-
 #[test]
 fn goal_x_goes_with_any_other_key_or_selection_change() {
-    // Lines: "abcdefgh" (0..8), "ab" (9..11), "abcdefgh" (12..20).
+    // The lines are 0..8, 9..11 and 12..20.
     let mut f = fields(
         EditBuffer::new("abcdefgh\nab\nabcdefgh"),
         InputKind::Multiline,
@@ -1484,38 +1401,33 @@ fn goal_x_goes_with_any_other_key_or_selection_change() {
         assert!(f.app.key_event(KeyEvent::new(Key::Down, NONE)));
         assert_eq!(f.selection(f.a), (11, 11), "the end of the short line");
     };
-    // Left then Right puts the caret back where Down left it; the goal is gone all the same.
     column_six(&mut f);
     assert!(f.app.key_event(KeyEvent::new(Key::Left, NONE)));
     assert!(f.app.key_event(KeyEvent::new(Key::Right, NONE)));
     assert!(f.app.key_event(KeyEvent::new(Key::Down, NONE)));
     assert_eq!(f.selection(f.a), (14, 14), "column 2, where the caret is");
-    // A key that moves nothing (End at the line's end) drops it too.
     column_six(&mut f);
     assert!(f.app.key_event(KeyEvent::new(Key::End, NONE)));
     assert_eq!(f.selection(f.a), (11, 11));
     assert!(f.app.key_event(KeyEvent::new(Key::Down, NONE)));
     assert_eq!(f.selection(f.a), (14, 14));
-    // So does a selection change from elsewhere, even one that comes back.
     column_six(&mut f);
     f.edit(f.a, |b| b.set_caret(10));
     f.edit(f.a, |b| b.set_caret(11));
     assert!(f.app.key_event(KeyEvent::new(Key::Down, NONE)));
     assert_eq!(f.selection(f.a), (14, 14));
-    // And one from the keyboard.
     column_six(&mut f);
     assert!(f.app.ime_edit(ImeEdit::SetSelection { start: 10, end: 10 }));
     assert!(f.app.ime_edit(ImeEdit::SetSelection { start: 11, end: 11 }));
     assert!(f.app.key_event(KeyEvent::new(Key::Down, NONE)));
     assert_eq!(f.selection(f.a), (14, 14));
-    // Down after Down keeps it.
     column_six(&mut f);
     assert!(f.app.key_event(KeyEvent::new(Key::Down, NONE)));
     assert_eq!(f.selection(f.a), (18, 18));
 }
 
-/// Gives field `f` a new text input over `buffer` whose `on_menu` counts its calls, selects
-/// everything and then panics, and whose config holds `token`.
+/// Gives field `f` a text input whose `on_menu` counts its calls, selects everything and panics,
+/// and whose config holds `token`.
 fn panicking_menu(
     app: &mut App,
     f: Field,
@@ -1604,12 +1516,11 @@ fn menu_panic_wins_over_effect_flush_panic() {
     ];
     for call in menu_calls {
         let app = &mut f.app;
-        // The effect's panic in the flush unwinds while the handler's payload is held: dropped
-        // then, that payload would abort the process.
+        // Dropping the handler's payload while the effect's panic unwinds would abort the process.
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(app)));
         let payload = ran.expect_err("a panic is re-raised");
         assert!(payload.is::<Bomb>(), "the handler's, the first");
-        // Its drop panics by design.
+        // Its drop panics.
         std::mem::forget(payload);
     }
 }
@@ -1640,7 +1551,6 @@ fn replacing_a_focused_fields_input_restarts_it() {
     );
     assert_eq!(f.app.input_config(), Some(config(InputKind::Email)));
     assert_eq!(f.app.ime_text(ImeText::Before(10)), Some("wxyz".into()));
-    // Replaced again: the old config (and what it holds) is dropped.
     let new = Rc::new(());
     panicking_menu(
         &mut f.app,
@@ -1690,7 +1600,6 @@ fn secret_buffer_marks_keyboard_secret_despite_plain_config() {
     f.edit(f.a, |b| b.select(1, 3));
     assert_eq!(f.app.ime_text(ImeText::Selected), Some("••".into()));
     assert_eq!(f.app.ime_text(ImeText::After(10)), Some("•".into()));
-    // A new connection reads the same config: the next edit is no restart.
     f.app.take_requests();
     assert!(f.app.ime_edit(ImeEdit::Reset));
     assert!(f.app.ime_edit(ImeEdit::Commit {
@@ -1701,7 +1610,6 @@ fn secret_buffer_marks_keyboard_secret_despite_plain_config() {
         f.app.take_requests(),
         [PlatformRequest::SelectionChanged(sel(2, 2, None))]
     );
-    // Every kind is a masked secret over this buffer; only a revealed secret shows.
     let kind = f.a.kind;
     for k in [
         InputKind::Multiline,
@@ -1744,7 +1652,7 @@ fn ime_revision_changes_with_the_text_only() {
         Some(revision),
         "a caret move is no change"
     );
-    // Rewritten to the same length with the caret where it was: only the revision tells.
+    // Same length and same caret, so only the revision tells.
     f.app.update(|| {
         buffer.update(|b| {
             b.set_text("cd");
@@ -1757,7 +1665,6 @@ fn ime_revision_changes_with_the_text_only() {
 
 #[test]
 fn a_value_kept_for_accessibility_is_wiped_when_replaced_or_forgotten() {
-    // Not only on the lock path.
     let mut f = fields(EditBuffer::new("a private note"), InputKind::Text);
     f.app.accessibility_tree();
     assert!(!f.app.a11y_cache_is_empty());
@@ -1766,7 +1673,6 @@ fn a_value_kept_for_accessibility_is_wiped_when_replaced_or_forgotten() {
     f.app.frame(SECOND_NS).expect("the edit shows");
     f.app.accessibility_tree();
     assert_eq!(crate::element::wipes(), w + 1, "the old value is wiped");
-    // The field goes: its value is forgotten at the next build, wiped.
     let scope = f.a.scope;
     f.app.update(|| scope.dispose());
     f.app.frame(2 * SECOND_NS).expect("the removal shows");
@@ -1790,7 +1696,6 @@ fn clear_text_caches_wipes_the_values_kept_for_accessibility() {
     f.app.clear_text_caches();
     assert!(f.app.a11y_cache_is_empty());
     assert!(crate::element::wipes() > wipes, "wiped, not just dropped");
-    // The next build reads the fields again.
     f.app
         .frame(SECOND_NS)
         .expect("cleared layouts want a frame");

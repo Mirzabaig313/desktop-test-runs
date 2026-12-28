@@ -1,21 +1,18 @@
-//! The time since the phone booted, counting deep sleep: [`boot_time`] reads `CLOCK_BOOTTIME`.
+//! The time since the phone booted, deep sleep included.
 //!
-//! `std::time::Instant` on Android follows `CLOCK_MONOTONIC` (Rust 1.101.0,
-//! `library/std/src/sys/time/unix.rs`), which stops while the phone sleeps, so a token's expiry or
-//! a short window measured with it runs late by the time slept. `CLOCK_BOOTTIME` keeps counting;
-//! its native twin is `SystemClock.elapsedRealtimeNanos()`.
-//!
-//! The conversion and the never-back keeper are compiled on every target so their tests run on
-//! the host; only the clock call is Android-only.
+//! `std::time::Instant` follows `CLOCK_MONOTONIC` on Android, which stops while the phone sleeps,
+//! so a token's expiry measured with it comes late. This clock, `CLOCK_BOOTTIME`, keeps counting,
+//! as `SystemClock.elapsedRealtimeNanos()` does.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const NANOS_PER_SECOND: i64 = 1_000_000_000;
 
-/// The time since the phone booted, deep sleep included (`CLOCK_BOOTTIME`). It never goes back:
-/// a reading smaller than an earlier one returns the earlier one, and a reading that fails or
-/// is out of range returns the last value (zero before the first good reading). Any thread may call it.
+/// The time since the phone booted, deep sleep included (`CLOCK_BOOTTIME`).
+///
+/// It never goes back. When the clock cannot be read it returns the last value, or zero before the
+/// first good reading. Any thread may call it.
 #[cfg(target_os = "android")]
 #[must_use]
 pub fn boot_time() -> Duration {
@@ -23,28 +20,25 @@ pub fn boot_time() -> Duration {
     KEEPER.keep(read_boot_clock())
 }
 
-/// One reading of `CLOCK_BOOTTIME`, or `None` when the call fails or returns a value out of range.
 #[cfg(target_os = "android")]
 fn read_boot_clock() -> Option<Duration> {
-    // `CLOCK_BOOTTIME` is 7 in the NDK's headers, which fits `clockid_t` (an `i32`).
+    // 7 in the NDK's headers, which fits `clockid_t`.
     const BOOT_CLOCK: ndk_sys::clockid_t = ndk_sys::CLOCK_BOOTTIME as ndk_sys::clockid_t;
     let mut ts = ndk_sys::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
-    // SAFETY: `clock_gettime` writes one `timespec` through its pointer and touches no other
-    // memory; `ts` is a valid, writable, aligned `timespec` that lives across the call.
+    // SAFETY: `clock_gettime` writes one `timespec` through its pointer, and `ts` is a valid,
+    // writable one that lives across the call.
     let status = unsafe { ndk_sys::clock_gettime(BOOT_CLOCK, &mut ts) };
     if status != 0 {
         return None;
     }
-    // Both Android targets built (arm64-v8a, x86_64) are 64-bit, where `time_t` and `c_long`
-    // are `i64`.
+    // Both Android targets are 64-bit, where `time_t` and `c_long` are `i64`.
     to_duration(ts.tv_sec, ts.tv_nsec)
 }
 
-/// A `timespec` reading as a `Duration`, or `None` for a negative second or a nanosecond count
-/// outside `0..1_000_000_000`.
+/// `None` for a negative second or a nanosecond count outside `0..1_000_000_000`.
 #[cfg_attr(
     not(any(target_os = "android", test)),
     expect(
@@ -61,7 +55,7 @@ fn to_duration(sec: i64, nsec: i64) -> Option<Duration> {
     Some(Duration::new(sec, nsec))
 }
 
-/// Keeps the largest reading seen, in nanoseconds, so the clock it serves never goes back.
+/// Keeps the largest reading seen, in nanoseconds.
 #[cfg_attr(
     not(any(target_os = "android", test)),
     expect(
@@ -87,8 +81,7 @@ impl NeverBack {
         }
     }
 
-    /// The larger of `reading` and every earlier reading; the last value for `None`. A reading
-    /// past `u64::MAX` nanoseconds (about 584 years) is held at that bound.
+    /// The largest reading so far, `reading` included.
     fn keep(&self, reading: Option<Duration>) -> Duration {
         let largest = match reading {
             Some(reading) => {

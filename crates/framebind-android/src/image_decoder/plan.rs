@@ -1,9 +1,7 @@
-//! The pure half of a decode: the checks of what the platform answers, the size to decode at
-//! and the meaning of each result code. It calls nothing of the platform and allocates
-//! nothing, so the build machine tests it and the fuzz target `image_plan` feeds it.
+//! The checks and the arithmetic of a decode, without platform calls.
 //!
-//! A picture's header is hostile input, and so is every number the platform derives from it:
-//! the sides, a sampled size and the row stride are each checked here before a buffer is made.
+//! A picture's header is hostile input, and so is every number the platform derives from it. Each
+//! is checked here before a buffer is made.
 
 use framebind_core::image::{
     DecodeAsk, IMAGE_SIZE_STEP_PX, ImageError, ImageHeader, MAX_DECODED_IMAGE_BYTES,
@@ -11,8 +9,8 @@ use framebind_core::image::{
 pub(crate) use framebind_host::picture_size::Sides;
 use framebind_host::picture_size::{MAX_DECODED_PIXELS, PIXEL_BYTES, Target};
 
-// `AImageDecoder`'s result codes (`imagedecoder.h:75-130`), declared here so that the table
-// below builds on every target; `platform.rs` checks each against `ndk-sys`'s.
+// `AImageDecoder`'s result codes, declared here for every target. `platform.rs` checks them against
+// `ndk-sys`.
 pub(super) const SUCCESS: i32 = 0;
 pub(super) const INCOMPLETE: i32 = -1;
 pub(super) const ERROR: i32 = -2;
@@ -26,17 +24,15 @@ pub(super) const UNSUPPORTED_FORMAT: i32 = -9;
 pub(super) const FINISHED: i32 = -10;
 pub(super) const INVALID_STATE: i32 = -11;
 
-/// The alpha flags of a picture whose header declares no alpha
-/// (`ANDROID_BITMAP_FLAGS_ALPHA_OPAQUE`).
+/// `ANDROID_BITMAP_FLAGS_ALPHA_OPAQUE`.
 pub(super) const ALPHA_OPAQUE: i32 = 1;
 
-/// A sampled size is close to its target when no side is short of it by more than one part in
-/// this many: a smaller picture is drawn scaled up, and looks soft.
+/// A sampled size may fall short of the target by one part in this many. A smaller picture is drawn
+/// scaled up and looks soft.
 const SHORTFALL_DIVISOR: u32 = 8;
 
-/// Why creating a decoder or decoding with it failed. Every code the header does not name is a
-/// failure too. The header's other codes (a conversion, a scale, a parameter, a seek, an
-/// animation's state) have no cause in a decode from a buffer, so the file is blamed.
+/// Why creating a decoder or decoding failed. The codes not named here have no cause of ours in a
+/// decode from a buffer, so the file is blamed.
 pub(super) fn failure(code: i32) -> ImageError {
     match code {
         UNSUPPORTED_FORMAT => ImageError::Unsupported,
@@ -45,12 +41,12 @@ pub(super) fn failure(code: i32) -> ImageError {
     }
 }
 
-/// The result of creating a decoder or decoding with it.
+/// The result of creating a decoder or decoding.
 ///
 /// # Errors
 ///
-/// [`failure`]'s error for every code but success: a partial decode (`INCOMPLETE`, `ERROR`)
-/// leaves its missing lines transparent, so it is refused.
+/// Every code but success. A partial decode (`INCOMPLETE`, `ERROR`) leaves lines transparent, so it
+/// is refused too.
 pub(crate) fn check_result(code: i32) -> Result<(), ImageError> {
     if code == SUCCESS {
         Ok(())
@@ -59,12 +55,12 @@ pub(crate) fn check_result(code: i32) -> Result<(), ImageError> {
     }
 }
 
-/// The result of a call that only sets or reads an option of an open decoder.
+/// The result of setting or reading an option.
 ///
 /// # Errors
 ///
-/// [`ImageError::Platform`] for every code but success: the options are the framework's own
-/// and the same for every picture, so a refusal is the platform's, not the file's.
+/// [`ImageError::Platform`] for every code but success. The options are the same for every picture,
+/// so the file is not to blame.
 pub(super) fn check_option(code: i32) -> Result<(), ImageError> {
     if code == SUCCESS {
         Ok(())
@@ -73,19 +69,19 @@ pub(super) fn check_option(code: i32) -> Result<(), ImageError> {
     }
 }
 
-/// The picture's upright `(width, height)` as the platform read it, checked against the caps
-/// of a source.
+/// The picture's upright `(width, height)`, checked against the caps of a source.
 ///
 /// # Errors
 ///
-/// [`ImageError::Malformed`] for a side of 0 or less; [`ImageHeader::new`]'s for the caps.
+/// [`ImageError::Malformed`] for a side of 0 or less, and [`ImageHeader::new`]'s errors for the
+/// caps.
 pub(crate) fn read_header((width, height): (i32, i32)) -> Result<ImageHeader, ImageError> {
     let side = |px: i32| u32::try_from(px).map_err(|_| ImageError::Malformed);
     ImageHeader::new(side(width)?, side(height)?)
 }
 
-/// The size one picture is decoded at: the largest with the source's aspect that fits the ask,
-/// the source's own sides and [`MAX_DECODED_IMAGE_BYTES`].
+/// The size a picture is decoded at: the largest with the source's aspect that fits the ask, the
+/// source and [`MAX_DECODED_IMAGE_BYTES`].
 pub(crate) struct Plan {
     source: ImageHeader,
     ask: DecodeAsk,
@@ -100,7 +96,7 @@ impl Plan {
             sides: target,
             wide,
         } = Target::new(source, ask);
-        // Read off the side that set the scale: the other one is rounded.
+        // From the side that set the scale, as the other one is rounded.
         let sample = if wide {
             width_px.div_ceil(target.width_px())
         } else {
@@ -115,26 +111,24 @@ impl Plan {
         }
     }
 
-    /// The size to decode at.
     pub(crate) fn target(&self) -> Sides {
         self.target
     }
 
-    /// Whether the target is smaller than the source, so that the platform has to be told it.
+    /// Whether the target is smaller than the source.
     pub(crate) fn scales(&self) -> bool {
         self.target.width_px() != self.source.width_px()
             || self.target.height_px() != self.source.height_px()
     }
 
-    /// The sampling rate to ask the platform's own size for: how many source px one px of the
-    /// target covers, rounded up, so that the sampled picture is no larger than the target.
+    /// How many source px one target px covers, rounded up, so that the sampled picture is no
+    /// larger than the target.
     pub(crate) fn sample(&self) -> i32 {
         self.sample
     }
 
-    /// The platform's sampled `(width, height)`, when it is a size this picture may be decoded
-    /// at. The platform works it out from the file, so it is checked as the header is: each
-    /// side from 1 to the source's and the ask's, and the pixels within the byte cap.
+    /// The platform's sampled size, if this picture may be decoded at it. The platform works it out
+    /// from the file, so it is checked like the header.
     pub(crate) fn allowed(&self, (width, height): (i32, i32)) -> Option<Sides> {
         let width_px = u32::try_from(width).ok().filter(|&px| px > 0)?;
         let height_px = u32::try_from(height).ok().filter(|&px| px > 0)?;
@@ -144,8 +138,8 @@ impl Plan {
         fits.then_some(Sides::new(width_px, height_px))
     }
 
-    /// Whether `sampled` can stand in for the target: no side is short of it by a whole
-    /// [`IMAGE_SIZE_STEP_PX`], the rounding already in the ask, nor by more than one part in
+    /// Whether `sampled` can stand in for the target: each side is short by less than
+    /// [`IMAGE_SIZE_STEP_PX`], the rounding already in the ask, and by at most one part in
     /// [`SHORTFALL_DIVISOR`].
     pub(crate) fn is_close(&self, sampled: Sides) -> bool {
         let close = |side: u32, target: u32| {
@@ -157,7 +151,7 @@ impl Plan {
     }
 }
 
-/// The rows of a decode's buffer: 4 bytes a pixel, no padding.
+/// The rows of a decode's buffer, 4 bytes a pixel with no padding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Rows {
     stride: usize,
@@ -165,15 +159,11 @@ pub(crate) struct Rows {
 }
 
 impl Rows {
-    /// The rows of a picture of `sides` whose smallest stride the platform says is
-    /// `minimum_stride` bytes.
-    ///
     /// # Errors
     ///
-    /// [`ImageError::TooManyPixels`] when rows of that stride pass
-    /// [`MAX_DECODED_IMAGE_BYTES`]; [`ImageError::Platform`] when it is not 4 bytes a pixel of
-    /// the width. The header documents exactly that (`imagedecoder.h:576-578`), so another
-    /// stride means the decoder does not hold the size or the format it was given.
+    /// [`ImageError::TooManyPixels`] when the rows pass [`MAX_DECODED_IMAGE_BYTES`].
+    /// [`ImageError::Platform`] when `minimum_stride` is not 4 bytes a pixel, as `imagedecoder.h`
+    /// documents it: the decoder then does not have the size or the format it was given.
     pub(crate) fn new(sides: Sides, minimum_stride: usize) -> Result<Rows, ImageError> {
         let len = minimum_stride
             .checked_mul(sides.height_px() as usize)
@@ -188,12 +178,10 @@ impl Rows {
         })
     }
 
-    /// The bytes from one row to the next.
     pub(crate) fn stride(self) -> usize {
         self.stride
     }
 
-    /// The bytes of every row.
     pub(crate) fn len(self) -> usize {
         self.len
     }

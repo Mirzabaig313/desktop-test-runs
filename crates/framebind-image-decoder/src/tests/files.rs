@@ -1,9 +1,7 @@
-//! Picture files made in code, whole and hostile. What a test compares the decoder's answer with is
-//! what was written here, so the writers are plain: PNG with stored or run-length data, JPEG with
-//! flat blocks, and the container of WebP by hand. Lossy and lossless WebP data and LZW codes come
-//! from the packages' own writers, whose input is the expected picture.
+//! Writes picture files, whole and hostile. PNG, JPEG and the WebP container are written by hand.
+//! WebP data and LZW codes mostly come from the packages' own encoders.
 
-/// Bits put in bytes, the first one lowest, as deflate, lossless WebP and GIF have them.
+/// Writes bits from the lowest of each byte, as deflate, lossless WebP and GIF do.
 #[derive(Default)]
 pub(crate) struct LowBits {
     pub(crate) bytes: Vec<u8>,
@@ -22,15 +20,13 @@ impl LowBits {
         }
     }
 
-    /// A Huffman code, whose highest bit comes first.
+    /// A Huffman code starts with its highest bit.
     fn put_code(&mut self, code: u32, count: u32) {
         for bit in (0..count).rev() {
             self.put(code >> bit, 1);
         }
     }
 }
-
-// PNG
 
 pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = u32::MAX;
@@ -53,7 +49,7 @@ pub(crate) fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     chunk
 }
 
-/// The header chunk's data.
+/// The data of an `IHDR` chunk.
 pub(crate) fn ihdr((width, height): (u32, u32), depth: u8, color: u8, interlaced: bool) -> Vec<u8> {
     let mut data = width.to_be_bytes().to_vec();
     data.extend(height.to_be_bytes());
@@ -71,7 +67,7 @@ pub(crate) fn png_of(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     file
 }
 
-/// `data` in deflate's stored blocks, in zlib's wrapping.
+/// A zlib stream of stored blocks.
 pub(crate) fn stored_zlib(data: &[u8]) -> Vec<u8> {
     let mut out = vec![0x78, 0x01];
     let blocks = data.chunks(65_535).count();
@@ -90,7 +86,7 @@ pub(crate) fn stored_zlib(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `count` zeros, rounded up to one and a multiple of 258, about 160 of them to a byte.
+/// At least `count` zeros, compressed about 160 to 1.
 pub(crate) fn zeros_zlib(count: usize) -> Vec<u8> {
     let mut bits = LowBits::default();
     // The last block, with the fixed codes: the byte 0, then runs of 258 from one byte back.
@@ -110,16 +106,16 @@ pub(crate) fn zeros_zlib(count: usize) -> Vec<u8> {
     out
 }
 
-/// `count` bytes or a few more of deflate blocks that bring codes of their own and no data. Each is
-/// 12 bytes that a reader builds two tables from.
+/// At least `count` bytes of deflate blocks without data. Each is 12 bytes and makes a reader build
+/// two tables.
 pub(crate) fn empty_blocks_zlib(count: usize) -> Vec<u8> {
     let mut bits = LowBits::default();
     while bits.bytes.len() < count {
-        // Not the last block, codes of its own: 257 symbols, 1 distance, and all 19 lengths' codes.
+        // Not the last block, dynamic codes: 257 symbols, 1 distance and all 19 code lengths.
         for (value, size) in [(0, 1), (2, 2), (0, 5), (0, 5), (15, 4)] {
             bits.put(value, size);
         }
-        // Of the lengths, 1 has the code 0 and a run of zeros, 18, the code 1.
+        // Length 1 has the code 0, and 18, a run of zeros, the code 1.
         for length in [
             16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
         ] {
@@ -135,7 +131,7 @@ pub(crate) fn empty_blocks_zlib(count: usize) -> Vec<u8> {
     [&[0x78, 0x01][..], &bits.bytes].concat()
 }
 
-/// Rows of `row_bytes`, each after the number of a filter that changes nothing.
+/// Puts the filter type "none" before each row.
 pub(crate) fn unfiltered(data: &[u8], row_bytes: usize) -> Vec<u8> {
     data.chunks(row_bytes)
         .flat_map(|row| [&[0], row].concat())
@@ -152,11 +148,11 @@ pub(crate) fn png(sides: (u32, u32), samples: u8, data: &[u8]) -> Vec<u8> {
     ])
 }
 
-/// The rows of `data`'s seven passes.
+/// The rows of the seven Adam7 passes.
 pub(crate) fn interlaced_rows(sides: (u32, u32), pixel_bytes: usize, data: &[u8]) -> Vec<u8> {
     let (width, height) = (sides.0 as usize, sides.1 as usize);
     let mut rows = Vec::new();
-    // Where each pass starts and how far it steps, across and down.
+    // Where each pass starts and its steps, across and down.
     for (left, top, across, down) in [
         (0, 0, 8, 8),
         (4, 0, 8, 8),
@@ -180,26 +176,23 @@ pub(crate) fn interlaced_rows(sides: (u32, u32), pixel_bytes: usize, data: &[u8]
     rows
 }
 
-// JPEG
-
-/// How a JPEG's scans are ordered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scans {
     /// One scan with every component.
     Together,
     /// A baseline scan for each component.
     Apart,
-    /// The means of all blocks first, then the rest of each component, in a progressive file.
+    /// The DC values of all blocks first, then the rest of each component, in a progressive file.
     Progressive,
 }
 
 /// A JPEG of flat blocks.
 pub(crate) struct Jpeg<'a> {
     pub(crate) sides: (u16, u16),
-    /// The sampling factors of each component, across and down.
+    /// Horizontal and vertical sampling factors.
     pub(crate) components: &'a [(u8, u8)],
     pub(crate) scans: Scans,
-    /// Segments after the start: a marker and its data.
+    /// Extra segments after the start: a marker and its data.
     pub(crate) segments: &'a [(u8, &'a [u8])],
 }
 
@@ -229,8 +222,8 @@ impl HighBits {
         }
     }
 
-    /// The mean of a block, as the difference from the one before it, in our code: the count of its
-    /// bits in 4 bits, then the bits.
+    /// A block's DC value as the difference from the last one: 4 bits with the number of bits, then
+    /// the bits.
     fn put_mean(&mut self, difference: i32) {
         let bits = 32 - difference.unsigned_abs().leading_zeros();
         self.put(bits, 4);
@@ -270,10 +263,10 @@ impl Jpeg<'_> {
         for (marker, data) in self.segments {
             file.extend(jpeg_segment(*marker, data));
         }
-        // Every step of the quantisation is 8, so a block's mean is its level less 128.
+        // Every quantisation step is 8, so a block's DC value is its level less 128.
         file.extend(jpeg_segment(0xdb, &[&[0][..], &[8; 64]].concat()));
         file.extend(self.frame());
-        // The means' code: 0 to 11 bits, 4 bits for each count. The rest's code: only "no more".
+        // The DC code has the lengths 0 to 11, each in 4 bits. The AC code has only "end of block".
         let mut means = vec![0x00, 0, 0, 0, 12];
         means.extend([0; 12]);
         means.extend(0..12);
@@ -317,7 +310,7 @@ impl Jpeg<'_> {
         jpeg_segment(marker, &frame)
     }
 
-    /// One scan of `components` over the coefficients `band`, its header included.
+    /// One scan of `components` over the coefficients `band`, with its header.
     fn scan(
         &self,
         components: &[usize],
@@ -345,7 +338,7 @@ impl Jpeg<'_> {
             }
         };
         if let &[component] = components {
-            // A scan of one component has the blocks its own samples need, row by row.
+            // A scan of one component has only the blocks its own samples need, row by row.
             let (h, v) = self.components[component];
             let wide = (width * usize::from(h)).div_ceil(8 * across);
             let high = (height * usize::from(v)).div_ceil(8 * down);
@@ -390,7 +383,7 @@ pub(crate) fn jpeg(
     .file(|component, x, y| color(x, y)[component])
 }
 
-/// An EXIF block that names an orientation, as a JPEG's or a WebP's.
+/// An EXIF block with an orientation, for a JPEG or a WebP.
 pub(crate) fn exif(orientation: u8) -> Vec<u8> {
     let mut block = b"II*\0\x08\0\0\0\x01\0".to_vec();
     block.extend([0x12, 0x01, 3, 0, 1, 0, 0, 0, orientation, 0, 0, 0]);
@@ -398,16 +391,13 @@ pub(crate) fn exif(orientation: u8) -> Vec<u8> {
     block
 }
 
-// WebP
-
-/// How the package's writer writes a WebP's data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WebPKind {
     Lossless,
     Lossy,
 }
 
-/// A whole WebP file of `data`, 3 or 4 bytes a pixel.
+/// A WebP file of `data`, 3 or 4 bytes a pixel.
 pub(crate) fn webp((width, height): (u32, u32), kind: WebPKind, data: &[u8]) -> Vec<u8> {
     let mut file = Vec::new();
     let mut encoder = image_webp::WebPEncoder::new(&mut file);
@@ -459,8 +449,7 @@ pub(crate) fn webp_chunk(file: &[u8], kind: &[u8; 4]) -> Vec<u8> {
     }
 }
 
-/// Bits in the coder of a lossy WebP's data (RFC 6386, section 7.3): each is written with the odds
-/// of a 0, in 256ths, and costs little when it was likely.
+/// The boolean encoder of lossy WebP (RFC 6386, section 7.3). Odds are those of a 0, in 256ths.
 struct OddsCoder {
     bytes: Vec<u8>,
     bottom: u32,
@@ -502,7 +491,7 @@ impl OddsCoder {
         }
     }
 
-    /// Adds one to the number that the bytes written so far are.
+    /// Carries into the bytes already written.
     fn carry(&mut self, carry: bool) {
         if carry {
             for byte in self.bytes.iter_mut().rev() {
@@ -527,7 +516,7 @@ impl OddsCoder {
     }
 }
 
-/// Lossy data of `sides`: `first`, then `rest` behind it.
+/// Lossy data of `sides`: `first`, then `rest`.
 fn lossy_data(sides: (u32, u32), first: &[u8], rest: &[u8]) -> Vec<u8> {
     let mut data = low_24(((first.len() as u32) << 5) | 0x10).to_vec();
     data.extend([0x9d, 0x01, 0x2a]);
@@ -538,10 +527,10 @@ fn lossy_data(sides: (u32, u32), first: &[u8], rest: &[u8]) -> Vec<u8> {
     data
 }
 
-/// The start of a lossy picture's data, 16 by 16, in two parts, the first of which `claims` this
-/// many bytes, and 40 bytes behind it.
+/// The start of a lossy picture of 16 by 16 in two partitions. The first claims `claims` bytes, and
+/// 40 bytes follow.
 pub(crate) fn lossy_with_claim(claims: u32) -> Vec<u8> {
-    // The header's 16 bits: all are 0 but the last, which makes the parts two.
+    // 16 bits of header, all 0 but the last, which sets two partitions.
     let mut first = OddsCoder::new();
     first.put_number(1, 16);
     let rest = [&low_24(claims)[..], &[0x55; 40]].concat();
@@ -561,7 +550,7 @@ pub(crate) fn vp8x(flags: u8, (width, height): (u32, u32)) -> Vec<u8> {
     data
 }
 
-/// The data of an animation's frame at `place` with `sides`, holding these chunks.
+/// The data of an animation frame.
 pub(crate) fn anmf(place: (u32, u32), sides: (u32, u32), chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     let mut data = Vec::new();
     for number in [place.0 / 2, place.1 / 2, sides.0 - 1, sides.1 - 1, 100] {
@@ -572,7 +561,7 @@ pub(crate) fn anmf(place: (u32, u32), sides: (u32, u32), chunks: &[(&[u8; 4], &[
     data
 }
 
-/// The start of lossless data: its mark and the sides.
+/// The start of lossless data: its signature and the sides.
 pub(crate) fn lossless_head((width, height): (u32, u32), has_alpha: bool) -> LowBits {
     let mut bits = LowBits::default();
     bits.put(0x2f, 8);
@@ -583,7 +572,7 @@ pub(crate) fn lossless_head((width, height): (u32, u32), has_alpha: bool) -> Low
     bits
 }
 
-/// The order in which a lossless WebP writes the lengths of its code for lengths.
+/// The order in which lossless WebP stores the lengths of its length code.
 const WEBP_LENGTH_ORDER: [u32; 19] = [
     17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
 ];
@@ -596,7 +585,7 @@ pub(crate) fn put_single_code(bits: &mut LowBits, symbol: u32) {
     bits.put(symbol, 8);
 }
 
-/// A prefix code of two symbols of 1 bit, each at most 255, written in this order.
+/// A prefix code of two 1-bit symbols, each at most 255, written in this order.
 pub(crate) fn put_code_of_two(bits: &mut LowBits, first: u32, second: u32) {
     bits.put(0b111, 3);
     bits.put(first, 8);
@@ -604,15 +593,15 @@ pub(crate) fn put_code_of_two(bits: &mut LowBits, first: u32, second: u32) {
 }
 
 /// A prefix code in which symbol 0 has 1 bit, symbol 1 has 2, and so on up to `longest` bits, which
-/// two symbols have. It makes the largest tables for its few bytes.
+/// two symbols have. It makes the largest tables for its size.
 pub(crate) fn put_deep_code(bits: &mut LowBits, longest: u32) {
     bits.put(0, 1);
-    // The code for lengths: 16 lengths of 4 bits each, for the lengths 0 to 15.
+    // The length code: 4 bits for each of the lengths 0 to 15.
     bits.put(15, 4);
     for place in WEBP_LENGTH_ORDER {
         bits.put(if place < 16 { 4 } else { 0 }, 3);
     }
-    // Only the first `longest + 1` symbols are written: the count less 2, in 8 bits.
+    // Only the first `longest + 1` symbols are written. The count less 2 takes 8 bits.
     bits.put(1, 1);
     bits.put(3, 3);
     bits.put(longest - 1, 8);
@@ -622,20 +611,20 @@ pub(crate) fn put_deep_code(bits: &mut LowBits, longest: u32) {
     bits.put_code(longest, 4);
 }
 
-/// Lossless data of `sides` that names `groups` groups of codes, whose codes `put_code` writes, and
-/// whose pixels all come from the last group.
+/// Lossless data that names `groups` groups of codes, written by `put_code`. All pixels use the
+/// last group.
 pub(crate) fn lossless_with_groups(
     sides: (u32, u32),
     groups: u32,
     put_code: impl Fn(&mut LowBits),
 ) -> Vec<u8> {
     let mut bits = lossless_head(sides, true);
-    // No transform, no colour cache, and a picture of groups with blocks of 512 pixels.
+    // No transform, no colour cache, and groups for blocks of 512 pixels.
     bits.put(0, 1);
     bits.put(0, 1);
     bits.put(1, 1);
     bits.put(7, 3);
-    // That picture: no cache, and every pixel the last group's number in red and green.
+    // The group picture: no cache, and every pixel holds the last group's number in red and green.
     let last = groups - 1;
     bits.put(0, 1);
     put_single_code(&mut bits, last & 0xff);
@@ -655,12 +644,12 @@ pub(crate) fn lossless_with_groups(
     bits.bytes
 }
 
-/// Lossless data of one pixel that names 1 group of codes to a reader that gives the bit 0 to the
-/// symbol written first, as `image-webp` 0.2.5 does, and 65,536 to one that gives it to the smaller
-/// symbol, as the format says. All of them are there.
+/// Lossless data of one pixel with 65,536 groups of codes as the format says, and 1 group as
+/// `image-webp` 0.2.5 reads it. All 65,536 are there.
 pub(crate) fn lossless_with_groups_in_doubt() -> Vec<u8> {
     let mut bits = lossless_head((1, 1), true);
-    // No transform, no colour cache, a picture of groups with blocks of 512 pixels and no cache.
+    // No transform, no colour cache, groups for blocks of 512 pixels, and no cache in the group
+    // picture.
     bits.put(0b100, 3);
     bits.put(7, 3);
     bits.put(0, 1);
@@ -678,9 +667,8 @@ pub(crate) fn lossless_with_groups_in_doubt() -> Vec<u8> {
     bits.bytes
 }
 
-/// Lossless data of one pixel with a code that names one symbol twice. It takes a bit in
-/// `image-webp` 0.2.5, which then finds 6 groups of codes, and none in a reader that takes the two
-/// for one, which finds 65,286. All of them are there.
+/// Lossless data of one pixel with a code that names one symbol twice. `image-webp` 0.2.5 spends a
+/// bit on it and finds 6 groups of codes. A reader that spends none finds 65,286. All are there.
 pub(crate) fn lossless_with_a_doubled_symbol() -> Vec<u8> {
     let mut bits = lossless_head((1, 1), true);
     bits.put(0b100, 3);
@@ -700,12 +688,12 @@ pub(crate) fn lossless_with_a_doubled_symbol() -> Vec<u8> {
     bits.bytes
 }
 
-/// A prefix code that was written: its symbols, each with its bits, highest first, and their count.
+/// A written prefix code: symbol, bits from the highest, and their count.
 struct PrefixCode(Vec<(u32, u32, u32)>);
 
 impl PrefixCode {
-    /// Writes a code of `symbols` out of an alphabet of `alphabet`, in one of the ways there are,
-    /// with lengths of at most `longest` that come from `random`.
+    /// Writes a random code for `symbols` out of an alphabet of `alphabet`, with lengths of at most
+    /// `longest`.
     fn put(
         bits: &mut LowBits,
         random: &mut Random,
@@ -725,8 +713,7 @@ impl PrefixCode {
             // As `image-webp` 0.2.5 reads it.
             return PrefixCode(vec![(first, 0, 1), (second, 1, 1)]);
         }
-        // Bits are given out by splitting one string of them again and again, often the last one,
-        // so some come out long.
+        // Splits one code again and again, often the last one, so some come out long.
         let mut lengths = vec![0];
         while lengths.len() < symbols.len() {
             let place = if random.below(2) == 0 {
@@ -755,15 +742,15 @@ impl PrefixCode {
         PrefixCode(written)
     }
 
-    /// Writes one of the symbols and answers it.
+    /// Writes one of the symbols and returns it.
     fn put_any(&self, bits: &mut LowBits, random: &mut Random) -> u32 {
         let (symbol, code, length) = self.0[random.below(self.0.len() as u32) as usize];
         bits.put_code(code, length);
         symbol
     }
 
-    /// The bytes of the package's table for a code of at most 10 bits: 2 for each string of as many
-    /// bits as the longest has, and none for a code of one symbol.
+    /// The size of the package's table for a code of at most 10 bits: 2 bytes for each string as
+    /// long as the longest code, and none for a code of one symbol.
     fn table_bytes(&self) -> u64 {
         match self.0.iter().map(|&(_, _, length)| length).max() {
             None | Some(0) => 0,
@@ -772,8 +759,8 @@ impl PrefixCode {
     }
 }
 
-/// Writes a code by the length of each symbol, with the signs for repeated lengths and for zeros
-/// now and then, and sometimes with the count of the signs in place of the zeros at the end.
+/// Writes a code by its lengths. Now and then it uses the run symbols, and a count in place of the
+/// zeros at the end.
 fn put_lengths(bits: &mut LowBits, random: &mut Random, lengths: &[u32]) {
     let end = if random.below(2) == 0 {
         lengths.len()
@@ -781,7 +768,7 @@ fn put_lengths(bits: &mut LowBits, random: &mut Random, lengths: &[u32]) {
         let last = lengths.iter().rposition(|&length| length > 0);
         last.expect("a symbol") + 1
     };
-    // Each sign with its extra bits and their count.
+    // Each length symbol with its extra bits and their count.
     let mut signs = Vec::new();
     let (mut at, mut previous) = (0, 8);
     while at < end {
@@ -800,7 +787,7 @@ fn put_lengths(bits: &mut LowBits, random: &mut Random, lengths: &[u32]) {
         signs.push(sign);
         at += covered as usize;
     }
-    // The code for the signs: 4 bits for the first 13, 5 for the other 6.
+    // The length code: 4 bits for the first 13 symbols, 5 for the other 6.
     bits.put(0, 1);
     bits.put(15, 4);
     for sign in WEBP_LENGTH_ORDER {
@@ -824,9 +811,9 @@ fn put_lengths(bits: &mut LowBits, random: &mut Random, lengths: &[u32]) {
     }
 }
 
-/// Writes one of the pictures inside a lossless one: random pixels with a red below `reds`, runs
-/// copied from before, and colours out of a cache. Answers how many runs were copied. With
-/// `is_outer` it is written as the picture of a file of its own.
+/// Writes one of the pictures inside a lossless one: random pixels with a red below `reds`, copied
+/// runs, and cache hits. Returns the number of copied runs. `is_outer` writes it as a picture file
+/// of its own.
 fn put_small_picture(
     bits: &mut LowBits,
     random: &mut Random,
@@ -862,7 +849,7 @@ fn put_small_picture(
     let blue = put_code(bits, random, 256, 256);
     let alpha = put_code(bits, random, 256, 256);
     let distance = put_code(bits, random, 16, 40);
-    // The number that a symbol of the lengths and the distances starts.
+    // The number that a length or distance symbol starts.
     let put_number = |bits: &mut LowBits, random: &mut Random, symbol: u32| {
         if symbol < 4 {
             return symbol + 1;
@@ -875,7 +862,7 @@ fn put_small_picture(
     let (mut written, mut copies) = (0, 0);
     while written < width * height {
         let left = width * height - written;
-        // The furthest that a distance here can reach: 7 rows and 8 pixels, or 136 pixels.
+        // The furthest a distance reaches here: 7 rows and 8 pixels, or 136 pixels.
         let can_copy = written >= 8 * width.max(17) && left >= 32;
         let (symbol, code, length) = green.0[random.below(green.0.len() as u32) as usize];
         if (256..280).contains(&symbol) && !can_copy {
@@ -897,7 +884,7 @@ fn put_small_picture(
     copies
 }
 
-/// A lossless picture that uses everything the form has, by chance.
+/// A random lossless picture that uses every feature of the format.
 pub(crate) struct RandomLossless {
     pub(crate) sides: (u32, u32),
     pub(crate) data: Vec<u8>,
@@ -905,7 +892,7 @@ pub(crate) struct RandomLossless {
     pub(crate) kept_bytes: u64,
     /// The runs copied inside its small pictures.
     pub(crate) copies: u32,
-    /// Whether a palette packs several of its pixels in one.
+    /// Whether a palette packs several of its pixels into one.
     pub(crate) is_packed: bool,
 }
 
@@ -920,8 +907,7 @@ impl RandomLossless {
         for kind in random.some_of(0..4, transforms) {
             bits.put(1, 1);
             bits.put(kind, 2);
-            // A predictor or a colour factor for each block; green taken from the others, which has
-            // no data; or a palette.
+            // A predictor or colour factor for each block, subtract green (no data), or a palette.
             if kind < 2 {
                 let blocks = put_blocks(&mut bits, &mut random, (width, height));
                 kept_bytes += u64::from(blocks.0 * blocks.1) * 4;
@@ -969,7 +955,7 @@ impl RandomLossless {
                 kept_bytes += code.table_bytes();
             }
         }
-        // Those codes have only pixels, of at most 40 bits each, and any bits are some of them.
+        // These codes have only literal pixels of at most 40 bits, so any bits are valid.
         let mut data = bits.bytes;
         data.extend(noise((sides.0 * sides.1 * 5) as usize));
         RandomLossless {
@@ -982,7 +968,7 @@ impl RandomLossless {
     }
 }
 
-/// Writes a size of blocks and answers how many a picture of `sides` has, across and down.
+/// Writes a block size and returns how many blocks a picture of `sides` has, across and down.
 fn put_blocks(bits: &mut LowBits, random: &mut Random, sides: (u32, u32)) -> (u32, u32) {
     let shift = random.below(3);
     bits.put(shift, 3);
@@ -990,8 +976,7 @@ fn put_blocks(bits: &mut LowBits, random: &mut Random, sides: (u32, u32)) -> (u3
     (blocks(sides.0), blocks(sides.1))
 }
 
-/// The groups that the small picture `random` leads to names: the package's own answer, from the
-/// picture written as a file of its own.
+/// The number of groups in the small picture that `random` leads to, as the package decodes it.
 fn groups_of_picture(mut random: Random, sides: (u32, u32)) -> u32 {
     let mut bits = lossless_head(sides, true);
     bits.put(0, 1);
@@ -1009,19 +994,19 @@ fn groups_of_picture(mut random: Random, sides: (u32, u32)) -> u32 {
     u32::from(groups.max().expect("a pixel")) + 1
 }
 
-/// The numbers a lossy WebP's coefficients are made of, for [`costly_lossy`].
+/// The coefficients of [`costly_lossy`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Coefficients {
-    /// Each is a 0 that has to be read, and takes next to no data.
+    /// Zeros that have to be read. They take almost no data.
     Zero,
-    /// Each is a 1 or a -1, about a bit of data.
+    /// 1 or -1, about a bit of data.
     One,
-    /// Each is of the largest kind, with extra bits that are all 0: 19 readings for 7 bits of data.
+    /// The largest kind, with extra bits of 0: 19 reads for 7 bits of data.
     Largest,
 }
 
-/// Where the odds that new odds follow are not 255 in 256 (RFC 6386, section 13.4), in the order
-/// they are read: how many of the others come before, and the odds.
+/// The coefficient update odds that are not 255 (RFC 6386, section 13.4), in reading order: how
+/// many 255s come before, and the odds.
 #[rustfmt::skip]
 const UPDATE_ODDS: [(u8, u8); 158] = [
     (33, 176), (0, 246), (9, 223), (0, 241), (0, 252), (8, 249), (0, 253), (0, 253),
@@ -1046,8 +1031,8 @@ const UPDATE_ODDS: [(u8, u8); 158] = [
     (9, 249), (1, 254), (10, 254), (10, 253), (8, 250), (32, 254),
 ];
 
-/// The odds on the way to the prediction "horizontal, down" of 4 by 4 pixels, by whether the blocks
-/// above and to the left have it too or are at the edge (RFC 6386, section 11.5).
+/// The odds on the way to the 4 by 4 prediction "horizontal, down", by whether the blocks above and
+/// to the left have it too or are at the edge (RFC 6386, section 11.5).
 const HORIZONTAL_DOWN: [[[u8; 7]; 2]; 2] = [
     [
         [231, 120, 48, 89, 120, 152, 112],
@@ -1056,13 +1041,13 @@ const HORIZONTAL_DOWN: [[[u8; 7]; 2]; 2] = [
     [[164, 50, 31, 137, 25, 35, 218], [18, 11, 7, 63, 4, 4, 246]],
 ];
 
-/// A lossy WebP that takes its reader as long as its pixels and its data can: a prediction for each
-/// 4 by 4 pixels, the strongest filter on each edge, and every coefficient there.
+/// A lossy WebP that is as slow to decode as possible: a prediction for each 4 by 4 pixels, the
+/// strongest filter on each edge, and every coefficient present.
 pub(crate) fn costly_lossy(sides: (u32, u32), coefficients: Coefficients) -> Vec<u8> {
     let (wide, high) = (sides.0.div_ceil(16), sides.1.div_ceil(16));
     let mut head = OddsCoder::new();
-    // Colour space, clamp, segments and the kind of filter are 0; the filter's strength is 63 and
-    // its sharpness 0; no change to it, and one part. The largest quantiser, with no change to it.
+    // Colour space, clamp, segments and filter type are 0. Filter strength 63, sharpness 0, no
+    // filter changes, one partition. The largest quantiser, unchanged.
     for (value, count) in [
         (0, 4),
         (63, 6),
@@ -1075,7 +1060,7 @@ pub(crate) fn costly_lossy(sides: (u32, u32), coefficients: Coefficients) -> Vec
     ] {
         head.put_number(value, count);
     }
-    // New odds for each of the 11 steps to a coefficient's kind, which make its own way likely.
+    // New odds for each of the 11 steps to a coefficient, which make its own path likely.
     let ones = match coefficients {
         Coefficients::Zero => 1,
         Coefficients::One => 2,
@@ -1091,7 +1076,7 @@ pub(crate) fn costly_lossy(sides: (u32, u32), coefficients: Coefficients) -> Vec
         head.put(true, odds);
         head.put_number(if place % 11 < ones { 1 } else { 255 }, 8);
     }
-    // No block is without coefficients.
+    // No block may skip its coefficients.
     head.put_number(0, 1);
     for y in 0..high {
         for x in 0..wide {
@@ -1103,7 +1088,7 @@ pub(crate) fn costly_lossy(sides: (u32, u32), coefficients: Coefficients) -> Vec
                     head.put(step < 6, odds);
                 }
             }
-            // The colours follow the change from the pixels above and before.
+            // The chroma prediction follows the pixels above and to the left.
             for odds in [142, 114, 183] {
                 head.put(true, odds);
             }
@@ -1143,9 +1128,7 @@ pub(crate) fn costly_lossy(sides: (u32, u32), coefficients: Coefficients) -> Vec
     riff(&[(b"VP8 ", &data)])
 }
 
-// GIF
-
-/// A frame for [`gif`]: palette numbers at a place on the screen.
+/// A frame for [`gif`]: palette indices at a place on the screen.
 #[derive(Clone, Copy)]
 pub(crate) struct GifFrame<'a> {
     pub(crate) place: (u16, u16),
@@ -1155,7 +1138,7 @@ pub(crate) struct GifFrame<'a> {
     pub(crate) interlaced: bool,
 }
 
-/// A GIF with a palette for the whole file.
+/// A GIF with a global palette.
 pub(crate) fn gif(screen: (u16, u16), palette: &[u8], frames: &[GifFrame<'_>]) -> Vec<u8> {
     let mut file = Vec::new();
     let mut encoder =
@@ -1187,16 +1170,14 @@ pub(crate) fn gif(screen: (u16, u16), palette: &[u8], frames: &[GifFrame<'_>]) -
     file
 }
 
-/// The rows of an interlaced GIF frame in the order they are stored.
+/// The rows of an interlaced frame in file order.
 fn interlaced_order(height: usize) -> impl Iterator<Item = usize> {
     [(0, 8), (4, 8), (2, 4), (1, 2)]
         .into_iter()
         .flat_map(move |(first, step)| (first..height).step_by(step))
 }
 
-// Test pictures
-
-/// Numbers that look random and are the same in every run.
+/// A pseudo-random generator, the same in every run.
 #[derive(Clone)]
 pub(crate) struct Random(u32);
 
@@ -1217,7 +1198,7 @@ impl Random {
         self.next() % end
     }
 
-    /// `count` different numbers of a range that has at least as many.
+    /// `count` different numbers of `range`, which must hold that many.
     fn some_of(&mut self, range: std::ops::Range<u32>, count: u32) -> Vec<u32> {
         let mut chosen = Vec::new();
         while chosen.len() < count as usize {
@@ -1230,7 +1211,7 @@ impl Random {
     }
 }
 
-/// Levels that look random and are the same in every run.
+/// Pseudo-random levels, the same in every run.
 pub(crate) fn noise(count: usize) -> Vec<u8> {
     let mut random = Random(0x2545_f491);
     (0..count).map(|_| (random.next() >> 16) as u8).collect()

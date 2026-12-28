@@ -1,17 +1,10 @@
-//! Flex layout (CSS Flexible Box Layout Level 1, section 9, simplified).
+//! Flex layout after section 9 of the CSS Flexible Box Layout Level 1 specification.
 //!
-//! Sizes are border-box. Every input is sanitised first (NaN, infinity and negatives become 0,
-//! values are capped at [`MAX_DP`]), so frames are always finite and non-negative in size.
-//! Simplifications: rows may wrap ([`FlexWrap`]) but columns never do, no `wrap-reverse` or
-//! `align-content` choice, no `auto` margins, no margin collapsing, and an `Auto` minimum size
-//! is 0 (not min-content).
+//! Sizes are border-box. Inputs are sanitised first, so frames are finite and never negative in
+//! size. An `Auto` minimum size is 0, not min-content.
 //!
-//! A row that wraps breaks its children into lines greedily, in order, by their outer
-//! hypothetical main sizes; each line then resolves its flexible lengths and justifies on its
-//! own. Its content size depends on the width it is given, like a text leaf's, and goes through
-//! the same memoised [`intrinsic`] query, so a parent learns the wrapped height in the same pass.
-//! A wrapping row whose children fit on one line at its content width, and at the width offered
-//! to it, is measured and laid out exactly as without wrap (see [`measure_wrapping`]).
+//! The size of a wrapping row depends on the width it is given, like that of a text leaf. Both go
+//! through the cached [`intrinsic`] query.
 
 use crate::style::{
     Align, Dimension, Direction, Edges, FlexWrap, Justify, LayoutFrame, LayoutStyle, Offsets,
@@ -19,30 +12,16 @@ use crate::style::{
 };
 use crate::tree::{LayoutTree, Measure, NodeId, SizeKey};
 
-/// Largest size or offset, in dp: 2^23, the last value where `f32` still
-/// resolves whole dp (above it the spacing between floats exceeds 1 dp), and
-/// far from overflow in sums. A long scrolling content box (10 000 rows of
-/// 72 dp is 720 000 dp) fits with room to spare; larger lists are virtualised.
+/// Largest size or offset, in dp: 2^23. Above it the spacing between `f32` values exceeds 1 dp.
 pub const MAX_DP: f32 = 8_388_608.0;
 const NONE_BITS: u32 = u32::MAX;
-/// Deepest node laid out; the root is depth 0. Children of a node at this depth are left out:
-/// zero size, never measured, never visited. Layout recurses once per level (four frames per
-/// level when sizing content), and a debug build spends about 3 KiB of stack per level, so 256
-/// levels take about 800 KiB of a 2 MiB thread stack (and far less in release). Real screens
-/// nest a few dozen levels; only a runaway build (a view that contains itself, say) gets here.
-/// Caches hold across depths only where the cap cuts a subtree the same way: a clean subtree
-/// moved deeper is laid out again if the cap now reaches into it (see [`fit_caches`]).
+/// Layout recurses once per level. Deeper nodes get a zero size, which keeps a view that contains
+/// itself from overflowing the stack.
 pub(crate) const MAX_DEPTH: usize = 256;
-/// Most passes of the freeze loop in [`resolve_lengths`]. Each pass freezes at least one item,
-/// and forcing one more pass needs the space still to share to roughly halve, so `f32` sizes
-/// under [`MAX_DP`] run out of precision after a few dozen; real rows settle in two or three.
-/// The cap bounds a hostile row at 32 sweeps of its items instead of one per item. A row that
-/// reaches it keeps the items still unfrozen at their last proposal, clamped to their limits,
-/// so the line misses its available space by that last pass's total violation.
+/// Most passes of the freeze loop in [`resolve_lengths`]. Real rows settle in two or three. The cap
+/// keeps a hostile row from taking one pass per item.
 pub(crate) const MAX_FLEX_PASSES: usize = 32;
-/// Most content-size answers a node keeps in its `sizes` cache, one per distinct query. A query
-/// past the bound drops the oldest answer to make room; a dropped answer is computed again when
-/// asked.
+/// Most sizes a node caches, one per distinct query. The oldest is dropped first.
 pub(crate) const MAX_CACHED_SIZES: usize = 16;
 
 type O2 = (Option<f32>, Option<f32>);
@@ -97,7 +76,7 @@ pub(crate) fn sanitize_style(s: LayoutStyle) -> LayoutStyle {
     }
 }
 
-/// `Auto` and percentages of an unknown size give `None`.
+/// `None` for `Auto` and for percentages of an unknown size.
 fn resolve(d: Dimension, base: Option<f32>) -> Option<f32> {
     match d {
         Dimension::Auto => None,
@@ -106,13 +85,12 @@ fn resolve(d: Dimension, base: Option<f32>) -> Option<f32> {
     }
 }
 
-/// Min wins over max, so `min > max` behaves as `max = min`.
+/// Min wins over a smaller max.
 fn clamp(v: f32, min: f32, max: f32) -> f32 {
     fin(v.min(max).max(min))
 }
 
-/// With an aspect ratio, one definite side of a box gives the other, held to the other's
-/// limits; with both sides or neither definite the sides are as given.
+/// With an aspect ratio and one definite side, gives the other side within its limits.
 fn by_ratio(ratio: Option<f32>, lim: &Limits, (dw, dh): O2) -> O2 {
     match (ratio, dw, dh) {
         (Some(r), Some(w), None) => (Some(w), Some(clamp(w / r, lim.min_h, lim.max_h))),
@@ -121,9 +99,8 @@ fn by_ratio(ratio: Option<f32>, lim: &Limits, (dw, dh): O2) -> O2 {
     }
 }
 
-/// Whether the in-flow child with style `cs` of a container with style `s` is stretched to its
-/// line's cross size: aligned `Stretch`, with no definite cross size of its own against the
-/// cross-axis percentage base `pct_cross`.
+/// Whether a container styled `s` stretches its child styled `cs`: the child is aligned `Stretch`
+/// and has no definite cross size against the percentage base `pct_cross`.
 fn stretched(s: &LayoutStyle, cs: &LayoutStyle, pct_cross: Option<f32>) -> bool {
     let align = cs.align_self.unwrap_or(s.align_items);
     let cross_dim = if s.direction == Direction::Row {
@@ -134,13 +111,12 @@ fn stretched(s: &LayoutStyle, cs: &LayoutStyle, pct_cross: Option<f32>) -> bool 
     align == Align::Stretch && resolve(cross_dim, pct_cross).is_none()
 }
 
-/// The cross size an in-flow child with style `cs` takes while its main size is found: the
-/// size its line would stretch it to (`limit`, the cross space offered less its margins, held
-/// to its cross limits). A child with an aspect ratio takes it so its main size follows from
-/// it. A child that holds a box with a ratio (`holds`, see [`holds_ratio`]) takes it so it is
-/// measured at the cross size it is laid out at: a ratio box that grows, or has a percentage
-/// size, or sits in a box that grows, then gives the child the size it has in the layout.
-/// `None` for any other child, without that space, or when the child is not stretched.
+/// The cross size a stretched child takes while its main size is found, or `None` when its main
+/// size does not depend on it. `limit` is the cross space offered, less the child's margins.
+///
+/// It matters to a child with an aspect ratio, and to one that holds such a box (`holds`, see
+/// [`holds_ratio`]): measured at another cross size than it is laid out at, it would get the wrong
+/// main size.
 fn ratio_cross(
     s: &LayoutStyle,
     cs: &LayoutStyle,
@@ -156,16 +132,13 @@ fn ratio_cross(
     Some(clamp(limit, min, max))
 }
 
-/// Whether `id` has an in-flow descendant with an aspect ratio, reached through in-flow
-/// boxes. Not only children: a ratio box in a cell that grows in a row takes its width from
-/// the row's, so the row must be measured at the width it is stretched to.
+/// Whether `id` has an in-flow descendant with an aspect ratio, at any depth.
 fn holds_ratio(t: &mut LayoutTree, id: NodeId) -> bool {
     holds_ratio_within(t, id, MAX_DEPTH).0
 }
 
-/// [`holds_ratio`] looking at most `levels` levels down, and whether that bound cut the
-/// search. An answer the bound did not cut is a fact of the subtree, kept on the node until
-/// the node or a descendant is dirtied, so a layout pass asks each subtree once.
+/// [`holds_ratio`] for at most `levels` levels, and whether that bound cut the search. An answer
+/// that was not cut is cached on the node.
 fn holds_ratio_within(t: &mut LayoutTree, id: NodeId, levels: usize) -> (bool, bool) {
     let Some(node) = t.node(id) else {
         return (false, false);
@@ -225,7 +198,13 @@ fn margin_sum(e: &Edges) -> (f32, f32) {
     (e.start + e.end, e.top + e.bottom)
 }
 
-/// Box limits (min and max, width then height) with percentages resolved against `pct`.
+/// The margins of a child on the main and the cross axis.
+fn axis_margins(row: bool, cs: &LayoutStyle) -> (f32, f32) {
+    let (h, v) = margin_sum(&cs.margin);
+    swap(row, h, v)
+}
+
+/// Box limits, with percentages resolved.
 struct Limits {
     min_w: f32,
     max_w: f32,
@@ -247,7 +226,7 @@ impl Limits {
         }
     }
 
-    /// `(min, max)` on the main (`main == true`) or cross axis.
+    /// `(min, max)` on the main or the cross axis.
     fn axis(&self, row: bool, main: bool) -> (f32, f32) {
         let width = row == main;
         if width {
@@ -258,18 +237,16 @@ impl Limits {
     }
 }
 
-/// One layout pass: the leaf measurer, how deep the current computation has gone, and the
-/// nodes whose children the depth cap left out.
+/// The state of one layout pass.
 struct Pass<'a> {
     m: &'a mut dyn Measure,
-    /// The deepest level reached since the node being computed was entered (see [`enter`]);
-    /// past [`MAX_DEPTH`] when something below was left out. After the pass, the whole tree's.
+    /// The deepest level reached since [`enter`], past [`MAX_DEPTH`] when nodes were left out.
     reach: usize,
-    /// Nodes at [`MAX_DEPTH`] whose children this pass left out.
+    /// Nodes at [`MAX_DEPTH`] whose children were left out.
     cut_at: Vec<NodeId>,
 }
 
-/// Whether the children of a node at `depth` are past [`MAX_DEPTH`]; notes the cut if so.
+/// Whether the children of a node at `depth` are past [`MAX_DEPTH`]. Records the cut.
 fn cut_below(cx: &mut Pass<'_>, depth: usize) -> bool {
     let cut = depth >= MAX_DEPTH;
     if cut {
@@ -278,11 +255,8 @@ fn cut_below(cx: &mut Pass<'_>, depth: usize) -> bool {
     cut
 }
 
-/// Before `id`'s caches are used at `depth`: they were computed at `cache_depth` and reached
-/// `reach` levels down. Moved to another depth, they still hold only if the cap cut the
-/// subtree at neither depth, as an uncut layout does not depend on depth; otherwise they go.
-/// A move does not dirty the moved subtree, so this is what keeps a cut (or an uncut layout)
-/// from following a subtree to a depth where the cap falls differently.
+/// Drops the caches of `id` if they do not hold at `depth`. Moving a subtree does not dirty it, but
+/// sizes computed at another depth are only valid if the depth cap cut the subtree at neither.
 fn fit_caches(t: &mut LayoutTree, id: NodeId, depth: usize) {
     let Some(node) = t.node_mut(id) else { return };
     let (was, reach) = (node.cache_depth, node.reach);
@@ -294,12 +268,12 @@ fn fit_caches(t: &mut LayoutTree, id: NodeId, depth: usize) {
     node.cache_depth = depth;
 }
 
-/// Starts computing a node at `depth`; returns the outer reach for [`leave`].
+/// Starts computing a node at `depth`. Returns the outer reach for [`leave`].
 fn enter(cx: &mut Pass<'_>, depth: usize) -> usize {
     std::mem::replace(&mut cx.reach, depth)
 }
 
-/// Ends computing `id` at `depth`: records how far down it reached, and passes that up.
+/// Ends computing `id`: records how far down it reached and passes that up.
 fn leave(t: &mut LayoutTree, id: NodeId, cx: &mut Pass<'_>, depth: usize, outer: usize) {
     if let Some(node) = t.node_mut(id) {
         node.reach = node.reach.max(cx.reach - depth);
@@ -307,7 +281,7 @@ fn leave(t: &mut LayoutTree, id: NodeId, cx: &mut Pass<'_>, depth: usize, outer:
     cx.reach = cx.reach.max(outer);
 }
 
-/// A cache hit on `id` at `depth`: the reach behind the cached result counts as reached.
+/// Counts the reach of a cached result of `id` as reached.
 fn reuse(t: &LayoutTree, id: NodeId, cx: &mut Pass<'_>, depth: usize) {
     if let Some(node) = t.node(id) {
         cx.reach = cx.reach.max(depth + node.reach);
@@ -318,9 +292,8 @@ fn style_of(t: &LayoutTree, id: NodeId) -> LayoutStyle {
     t.node(id).map(|n| n.style).unwrap_or_default()
 }
 
-/// Final size of a child (border box). `pct` is the parent's definite content size, `avail` the
-/// space the child may take (fit-content on `Auto` sizes), `forced` an externally decided size
-/// (flex result or stretch). `depth` is the child's depth in the tree.
+/// Final border-box size of a child at `depth`. `pct` is the parent's definite content size,
+/// `avail` the space the child may take, `forced` a size already decided by flex or stretch.
 fn child_size(
     t: &mut LayoutTree,
     id: NodeId,
@@ -348,18 +321,15 @@ fn child_size(
     let ah = dh.or(avail.1.map(|a| fin(a).min(lim.max_h)));
     let (iw, ih) = intrinsic(t, id, (aw, ah), (dw, dh), cx, depth);
     let measured_w = iw;
-    // Fit-content: never wider than the space offered.
     let iw = avail.0.map_or(iw, |a| iw.min(fin(a)));
     let ih = avail.1.map_or(ih, |a| ih.min(fin(a)));
     let w = dw.unwrap_or_else(|| clamp(iw, lim.min_w, lim.max_w));
     if let Some(r) = s.aspect_ratio {
-        // Neither side was definite: the height follows the width found from the content.
+        // Neither side was definite, so the content gave the width.
         return (w, clamp(w / r, lim.min_h, lim.max_h));
     }
     if wraps(&s) && dw.is_none() && dh.is_none() && w != measured_w {
-        // A wrapping row's lines were broken at the width it measured, and its limits (or the
-        // space offered) give it another: its height is the one of the lines at that width,
-        // the width its layout breaks them at.
+        // The lines were broken at the measured width. Measure the height again at the final one.
         let (_, ih) = intrinsic(t, id, (Some(w), ah), (Some(w), None), cx, depth);
         let ih = avail.1.map_or(ih, |a| ih.min(fin(a)));
         return (w, clamp(ih, lim.min_h, lim.max_h));
@@ -367,8 +337,8 @@ fn child_size(
     (w, dh.unwrap_or_else(|| clamp(ih, lim.min_h, lim.max_h)))
 }
 
-/// Content-based border-box size under an availability hint and optional definite sizes.
-/// Memoised per node until the node or a descendant is dirtied.
+/// Border-box size from the content, for the available space `avail` and the definite sizes `def`.
+/// Cached until the node or a descendant is dirtied.
 fn intrinsic(
     t: &mut LayoutTree,
     id: NodeId,
@@ -444,10 +414,10 @@ fn intrinsic_uncached(
         );
         (items, main, content_def, false)
     };
-    // The outer cross size of each item at its resolved main size.
+    // The cross size of an item at its resolved main size, with margins.
     let outer_cross = |t: &mut LayoutTree, it: &Item, cx: &mut Pass<'_>| {
         let cs = style_of(t, it.id);
-        let (_, cm_cross) = swap(row, margin_sum(&cs.margin).0, margin_sum(&cs.margin).1);
+        let (_, cm_cross) = axis_margins(row, &cs);
         let limit = cross_limit.map(|c| (c - cm_cross).max(0.0));
         let (fw, fh) = swap(row, Some(it.target), None);
         let (aw, ah) = swap(row, None, limit);
@@ -456,7 +426,6 @@ fn intrinsic_uncached(
     };
     let mut cross: f32 = 0.0;
     if wrapped {
-        // The lines' tallest items and the gaps between the lines.
         let mut start = 0;
         while start < items.len() {
             let end = line_end(t, &items, start, main, s.gap);
@@ -479,31 +448,12 @@ fn intrinsic_uncached(
     (fin(w) + ph, fin(h) + pv)
 }
 
-/// The content-size flow of a wrapping row (`s`, content sizes `content_def` and
-/// `content_avail`): its items, its content width, the percentage base it used, and whether it
-/// is measured in lines (`false`: as a single line, exactly as without wrap).
+/// Measures the flow of the wrapping row `id`. Returns its items, its content width, the percentage
+/// base, and whether to break it into lines. `false` means measured as without wrap.
 ///
-/// With a definite width the row breaks its lines at that width, its children's percentage
-/// base, as its layout does. Without one, its width is decided here, and its layout runs
-/// at that width, or at the width offered when a parent stretches it:
-///
-/// - Measured as without wrap (percentages `Auto`, as CSS sizes to content), the row gets its
-///   content width `m`. If its children, with their percentages resolved against `m`, and
-///   again against the width offered `a`, fit on one line at both, the row is measured as
-///   without wrap. Its layout runs at `m` when it is sized to content and at `a` when a parent
-///   stretches it (a width its own limits impose instead is definite, and measured again at
-///   that width by [`child_size`]). One line fits at either, as checked here with the
-///   layout's own percentage base and line breaking, so the layout takes the single-line
-///   path: frame for frame what the same row without wrap gives. This cannot flip back and
-///   forth: the checks only look at the two widths and decide once.
-/// - Otherwise the row really wraps: it fills the width offered, with percentages of it, and
-///   breaks its lines there. Fit-content or stretched, its layout then runs at that same
-///   width, so measure and layout break the same lines and size the children at the same
-///   widths. With no width offered it is measured on one line, as before; a parent that later
-///   gives it a width measures it again at that width (see [`child_size`]).
-///
-/// Nothing here loops: at most four flows (as without wrap, the two checks, the wrapped one),
-/// and the whole result is memoised by [`intrinsic`] like any other content size.
+/// A row without a definite width may be laid out at its content width or, when stretched, at the
+/// width offered. If its children fit on one line at both, it is measured as without wrap.
+/// Otherwise it fills the width offered and breaks its lines there, as its layout will.
 fn measure_wrapping(
     t: &mut LayoutTree,
     id: NodeId,
@@ -513,7 +463,6 @@ fn measure_wrapping(
     cx: &mut Pass<'_>,
     depth: usize,
 ) -> (Vec<Item>, f32, O2, bool) {
-    // A wrapping row is a row: its main size is the width.
     let offered = content_def.0.or(content_avail.0);
     if content_def.0.is_none() {
         let (items, m) = flow(t, id, content_def, content_avail, (None, false), cx, depth);
@@ -533,7 +482,7 @@ fn measure_wrapping(
 
 pub(crate) struct Item {
     id: NodeId,
-    /// Margins on the main axis (start + end).
+    /// Margins on the main axis.
     margin: f32,
     base: f32,
     hyp: f32,
@@ -542,17 +491,17 @@ pub(crate) struct Item {
     grow: f32,
     shrink: f32,
     target: f32,
-    /// The last pass's clamped size minus its unclamped one (CSS Flexbox 9.7 step 4d).
+    /// The clamped size minus the unclamped one in the last pass (CSS Flexbox 9.7 step 4d).
     violation: f32,
     frozen: bool,
 }
 
-/// Collects the in-flow children, resolves their main sizes and returns them with the content
-/// main size. `pct` is the definite content size (percent base), `avail` the available content
-/// size; `main_def` is the definite content main size, if any. Without one the container is
-/// fit-content: the sum of the hypothetical sizes, shrunk to the available space. With `wrap`
-/// the items resolve their lengths line by line (see [`line_end`]), otherwise as one line.
-/// `depth` is the container's depth in the tree.
+/// Resolves the main sizes of the in-flow children of `id`. Returns them with the content main
+/// size.
+///
+/// `pct` is the percentage base, `avail` the available content size and `main_def` the definite
+/// content main size. Without the last, the main size is the sum of the hypothetical sizes, at most
+/// the space available. With `wrap` each line resolves its lengths on its own.
 fn flow(
     t: &mut LayoutTree,
     id: NodeId,
@@ -564,8 +513,7 @@ fn flow(
 ) -> (Vec<Item>, f32) {
     let s = style_of(t, id);
     let row = s.direction == Direction::Row;
-    let (_, avail_cross) = swap(row, avail.0, avail.1);
-    let (avail_main, _) = swap(row, avail.0, avail.1);
+    let (avail_main, avail_cross) = swap(row, avail.0, avail.1);
     let kids: Vec<NodeId> = t.node(id).map(|n| n.children.clone()).unwrap_or_default();
     let mut items = Vec::new();
     for kid in kids {
@@ -573,7 +521,7 @@ fn flow(
         if cs.position != Position::Relative {
             continue;
         }
-        let (mm, cm) = swap(row, margin_sum(&cs.margin).0, margin_sum(&cs.margin).1);
+        let (mm, cm) = axis_margins(row, &cs);
         let (min, max) = Limits::of(&cs, pct).axis(row, true);
         let (pct_main, _) = swap(row, pct.0, pct.1);
         let main_dim = if row { cs.width } else { cs.height };
@@ -587,7 +535,7 @@ fn flow(
             None => {
                 let limit = avail_cross.map(|a| (a - cm).max(0.0));
                 let (aw, ah) = swap(row, None, limit);
-                // The walk runs only where `ratio_cross` would use its answer.
+                // Checked first, to walk the subtree only when `ratio_cross` uses the answer.
                 let (_, pct_cross) = swap(row, pct.0, pct.1);
                 let holds = cs.aspect_ratio.is_none()
                     && limit.is_some()
@@ -616,7 +564,6 @@ fn flow(
     let hyp_sum: f32 = items.iter().map(|i| i.hyp + i.margin).sum::<f32>() + gaps;
     let main = fin(main_def.unwrap_or_else(|| avail_main.map_or(hyp_sum, |a| hyp_sum.min(fin(a)))));
     if wrap {
-        // Each line on its own; one line is the whole row, exactly as without wrap.
         let mut start = 0;
         while start < items.len() {
             let end = line_end(t, &items, start, main, s.gap);
@@ -634,21 +581,15 @@ fn flow(
     (items, main)
 }
 
-/// Whether a container with style `s` wraps its children onto further lines: rows only.
 fn wraps(s: &LayoutStyle) -> bool {
     s.wrap == FlexWrap::Wrap && s.direction == Direction::Row
 }
 
-/// The end (exclusive) of the line of a wrapping row that starts at `items[start]`, for a
-/// content main size of `main` and a gap of `gap`: items are taken in order, by outer
-/// hypothetical main size, while they fit. A line always takes at least one item, so a child
-/// wider than the line has one of its own and each call moves on; breaking a row is linear.
+/// The end (exclusive) of the line that starts at `items[start]`: items are taken while their outer
+/// hypothetical sizes fit `main`, and always at least one.
 ///
-/// Lines may run past `main` by a hundredth of a dp (or a millionth of `main`, if more): a
-/// border-box size turned into a content size and back can lose an ulp, and items that fit
-/// exactly must not wrap because of it. An item kept by that slack shrinks into the line.
-///
-/// `t` only counts the items looked at, in tests (see `LayoutTree::line_steps`).
+/// A size converted from content to border box and back can lose an ulp. The slack in `limit` keeps
+/// items that fit exactly from wrapping because of it.
 #[cfg_attr(
     not(test),
     expect(
@@ -675,21 +616,17 @@ fn line_end(t: &mut LayoutTree, items: &[Item], start: usize, main: f32, gap: f3
     end
 }
 
-/// "Resolve flexible lengths" (CSS Flexbox section 9.7) for one line, in at most `max_passes`
-/// passes; returns the number of passes. Items still unfrozen after the last pass keep their
-/// last proposal, clamped to their limits.
+/// Resolves the flexible lengths of one line (CSS Flexbox 9.7) in at most `max_passes` passes and
+/// returns the number of passes. Items not frozen by then keep their last size, clamped to their
+/// limits.
 ///
-/// Each pass is two sweeps and allocates nothing: one proposes sizes, the other freezes items
-/// and gathers the sums the next pass needs. Those sums are rebuilt in item order, as a fresh
-/// sum would be, rather than kept as running totals: subtracting frozen items would drift in
-/// `f32`, and the `factor_sum < 1.0` rule turns a drift of one ulp into a different layout.
+/// The sums are rebuilt in every pass. Subtracting frozen items from a running total drifts in
+/// `f32`, and one ulp can flip the `factor < 1.0` test and change the layout.
 pub(crate) fn resolve_lengths(items: &mut [Item], avail: f32, max_passes: usize) -> usize {
     let hyp_outer: f32 = items.iter().map(|i| i.hyp + i.margin).sum();
     let growing = hyp_outer < avail;
     let factor = |i: &Item| if growing { i.grow } else { i.shrink };
     let weight = |i: &Item| if growing { i.grow } else { i.shrink * i.base };
-    // Per pass: the space taken (frozen items at their target, the rest at their base, plus
-    // margins), and the flex factors, weights and count of the unfrozen items.
     let mut sums = LineSums::default();
     for it in items.iter_mut() {
         it.target = it.hyp;
@@ -716,7 +653,7 @@ pub(crate) fn resolve_lengths(items: &mut [Item], avail: f32, max_passes: usize)
             } else {
                 0.0
             };
-            let want = it.base + share; // unfloored: a floor at 0 counts as a min violation
+            let want = it.base + share; // may be negative, which counts as a min violation
             let got = clamp(want, it.min, it.max);
             it.target = got;
             it.violation = got - want;
@@ -739,7 +676,7 @@ pub(crate) fn resolve_lengths(items: &mut [Item], avail: f32, max_passes: usize)
     passes
 }
 
-/// The sums one pass of [`resolve_lengths`] reads, gathered item by item in line order.
+/// Totals of a line for one pass of [`resolve_lengths`].
 #[derive(Default)]
 struct LineSums {
     used: f32,
@@ -774,18 +711,10 @@ pub(crate) fn layout_root(
     let s = style_of(t, root);
     let (mh, mv) = margin_sum(&s.margin);
     let (iw, ih) = ((aw - mh).max(0.0), (ah - mv).max(0.0));
-    // The root fills the viewport unless its style says otherwise.
+    // The root fills the space available unless its style sets a size.
     let forced = (
-        if resolve(s.width, Some(aw)).is_none() {
-            Some(iw)
-        } else {
-            None
-        },
-        if resolve(s.height, Some(ah)).is_none() {
-            Some(ih)
-        } else {
-            None
-        },
+        resolve(s.width, Some(aw)).is_none().then_some(iw),
+        resolve(s.height, Some(ah)).is_none().then_some(ih),
     );
     let (w, h) = child_size(
         t,
@@ -809,16 +738,14 @@ pub(crate) fn layout_root(
     if cx.reach <= MAX_DEPTH {
         t.depth_warned = false;
     } else if !t.depth_warned {
-        // Counted for the caller to report (see `LayoutTree::take_depth_cuts`).
         t.depth_warned = true;
         t.depth_cuts = t.depth_cuts.saturating_add(1);
     }
 }
 
-/// Zeroes the frames of the subtrees below `id`, a node at [`MAX_DEPTH`] whose children were
-/// left out, and forgets their layouts so they are laid out again once they fit. Iterative, as
-/// what hangs below can be arbitrarily deep. Their content-size caches stay: [`fit_caches`]
-/// checks those against the depth they are next used at.
+/// Zeroes the frames below `id`, whose children were left out, and forgets their layouts.
+/// Iterative, because the subtree can be arbitrarily deep. [`fit_caches`] deals with their cached
+/// sizes.
 fn zero_cut_off(t: &mut LayoutTree, id: NodeId) {
     let mut stack: Vec<NodeId> = t.node(id).map(|n| n.children.clone()).unwrap_or_default();
     while let Some(id) = stack.pop() {
@@ -829,8 +756,8 @@ fn zero_cut_off(t: &mut LayoutTree, id: NodeId) {
     }
 }
 
-/// Sets the node's frame and lays out its children for the frame's border-box size. Skipped
-/// when the node is clean and was already laid out at this size. `depth` is the node's depth.
+/// Sets the frame of a node at `depth` and lays out its children. Skipped when the node is clean
+/// and was already laid out at this size.
 fn layout_node(
     t: &mut LayoutTree,
     id: NodeId,
@@ -883,7 +810,6 @@ fn layout_children(
     let (pad_main, pad_cross) = swap(row, s.padding.start, s.padding.top);
 
     let avail = flow_space(t, id, s, (w, h), cx, depth);
-    // `main` is `cmain`: a frame's size is already finite and in range.
     let (items, main) = flow(t, id, pct, avail, (Some(cmain), wraps(s)), cx, depth);
 
     if wraps(s) && !items.is_empty() && line_end(t, &items, 0, main, s.gap) < items.len() {
@@ -908,8 +834,6 @@ fn layout_children(
         );
     }
 
-    // Absolute children: placed within the padding box, which is the whole border box (no
-    // borders), and not part of the flow.
     for &kid in kids {
         let cs = style_of(t, kid);
         if cs.position != Position::Absolute {
@@ -919,14 +843,12 @@ fn layout_children(
     }
 }
 
-/// The space [`layout_children`] offers the children of `id` (style `s`, border box `(w, h)`,
-/// at `depth`) while their main sizes are found: its content box, or that box with no cross
-/// size when the cross size is its content's own. That is so for a box laid along its
-/// parent's main axis, with no cross size of its own, that holds a ratio child, and whose
-/// frame has the cross size its content measures with none offered. Offered that size, the
-/// ratio child would take it as its cross size and grow its main size, and its cross size
-/// with it, past what the box was measured for; offered none, as when the box was measured,
-/// measure and layout agree.
+/// The space offered to the children of `id` while their main sizes are found: its content box, in
+/// most cases.
+///
+/// No cross size is offered when the box got its cross size from its content and holds a child with
+/// an aspect ratio. The box was measured with none offered. Offered one, the child would derive a
+/// larger main size from it and outgrow the box.
 fn flow_space(
     t: &mut LayoutTree,
     id: NodeId,
@@ -975,8 +897,8 @@ fn flow_space(
     swap(row, content_main, None)
 }
 
-/// Places `items`, the in-flow children of a container at `depth` with style `s`, on one line
-/// filling the content box of size `(cmain, ccross)` that starts at `(pad_main, pad_cross)`.
+/// Places `items` on one line in the content box of size `(cmain, ccross)` that starts at
+/// `(pad_main, pad_cross)`.
 fn place_line(
     t: &mut LayoutTree,
     s: &LayoutStyle,
@@ -989,11 +911,10 @@ fn place_line(
     let row = s.direction == Direction::Row;
     let pct: O2 = swap(row, Some(cmain), Some(ccross));
 
-    // Cross size and alignment offset of each item.
-    let mut placed: Vec<(f32, f32, f32)> = Vec::with_capacity(items.len()); // (cross size, cross offset, margin start cross)
+    let mut placed: Vec<(f32, f32)> = Vec::with_capacity(items.len()); // (cross size, cross position)
     for it in items {
         let cs = style_of(t, it.id);
-        let (_, cm_cross) = swap(row, margin_sum(&cs.margin).0, margin_sum(&cs.margin).1);
+        let (_, cm_cross) = axis_margins(row, &cs);
         let (_, ms_cross) = swap(row, cs.margin.start, cs.margin.top);
         let avail_cross = (ccross - cm_cross).max(0.0);
         let align = cs.align_self.unwrap_or(s.align_items);
@@ -1002,51 +923,44 @@ fn place_line(
         let (cmin, cmax) = lim.axis(row, false);
         // A box with a ratio takes its cross size from its main size instead.
         let stretch = cs.aspect_ratio.is_none() && stretched(s, &cs, pct_cross);
-        let forced_cross = if stretch {
-            Some(clamp(avail_cross, cmin, cmax))
-        } else {
-            None
-        };
+        let forced_cross = stretch.then(|| clamp(avail_cross, cmin, cmax));
         let (fw, fh) = swap(row, Some(it.target), forced_cross);
         let (aw, ah) = swap(row, None, Some(avail_cross));
         let (rw, rh) = child_size(t, it.id, pct, (aw, ah), (fw, fh), cx, depth + 1);
         let size = swap(row, rh, rw).0;
         let free = (avail_cross - size).max(0.0);
-        let off = match align {
-            Align::Start | Align::Stretch => 0.0,
-            Align::Center => free / 2.0,
-            Align::End => free,
-        };
-        placed.push((size, pad_cross + ms_cross + off, ms_cross));
+        let off = align_offset(align, free);
+        placed.push((size, pad_cross + ms_cross + off));
     }
 
-    // Main-axis distribution.
     let (lead, between) = justify_line(s, items, cmain);
     let mut cursor = pad_main + lead;
-    for (it, &(cross, cross_pos, _)) in items.iter().zip(&placed) {
+    for (it, &(cross, cross_pos)) in items.iter().zip(&placed) {
         let cs = style_of(t, it.id);
         let (ms_main, _) = swap(row, cs.margin.start, cs.margin.top);
         let main_pos = cursor + ms_main;
         let (x, y) = swap(row, main_pos, cross_pos);
-        let (cw_, ch_) = swap(row, it.target, cross);
-        let frame = LayoutFrame {
-            x,
-            y,
-            w: cw_,
-            h: ch_,
-        };
-        layout_node(t, it.id, frame, cx, depth + 1);
+        let (w, h) = swap(row, it.target, cross);
+        layout_node(t, it.id, LayoutFrame { x, y, w, h }, cx, depth + 1);
         cursor += it.margin + it.target + s.gap + between;
     }
 }
 
-/// The space before the first item of a line and between its items, for `s.justify` and a
-/// content main size of `cmain`.
+/// The cross offset of an item in a line with `free` space beside it.
+fn align_offset(align: Align, free: f32) -> f32 {
+    match align {
+        Align::Start | Align::Stretch => 0.0,
+        Align::Center => free / 2.0,
+        Align::End => free,
+    }
+}
+
+/// The space before the first item of a line and the extra space between its items.
 fn justify_line(s: &LayoutStyle, items: &[Item], cmain: f32) -> (f32, f32) {
     let n = items.len();
     let gaps = s.gap * n.saturating_sub(1) as f32;
     let used: f32 = items.iter().map(|i| i.target + i.margin).sum::<f32>() + gaps;
-    // Free space is never negative here: overflow stays at the start edge so positions stay >= 0.
+    // Overflowing items stay at the start edge, where scrolling can reach them.
     let free = (cmain - used).max(0.0);
     let nf = n as f32;
     match s.justify {
@@ -1061,15 +975,11 @@ fn justify_line(s: &LayoutStyle, items: &[Item], cmain: f32) -> (f32, f32) {
     }
 }
 
-/// Places `items`, the in-flow children of a wrapping row at `depth` with style `s`, on the
-/// two or more lines [`line_end`] breaks them into, in the content box of size
-/// `(cmain, ccross)` that starts at `(pad_main, pad_cross)`.
+/// Places the `items` of a wrapping row on two or more lines, in the content box of size `(cmain,
+/// ccross)` that starts at `(pad_main, pad_cross)`.
 ///
-/// Each item's hypothetical cross size is found once, at its resolved main size with the
-/// content box's cross size available (CSS Flexbox 9.4 step 7); a line is as tall as its
-/// tallest item. A content box taller than the lines and the gaps between them shares the rest
-/// equally between the lines (CSS `align-content: normal`). Within its line an item is then
-/// stretched (laid out again at the line's cross size) or aligned like a single line's.
+/// An item's cross size is found at its resolved main size (CSS Flexbox 9.4 step 7). The lines
+/// share spare cross space equally (CSS `align-content: normal`).
 fn place_lines(
     t: &mut LayoutTree,
     s: &LayoutStyle,
@@ -1083,7 +993,7 @@ fn place_lines(
     let pct: O2 = swap(row, Some(cmain), Some(ccross));
     let (_, pct_cross) = swap(row, pct.0, pct.1);
 
-    // Each item's hypothetical cross size (border box), and the lines' total cross size.
+    // The border-box cross size of each item, before any stretching.
     let mut hyp_cross: Vec<f32> = Vec::with_capacity(items.len());
     let (mut total, mut lines) = (0.0f32, 0usize);
     let mut start = 0;
@@ -1092,7 +1002,7 @@ fn place_lines(
         let mut tallest: f32 = 0.0;
         for it in &items[start..end] {
             let cs = style_of(t, it.id);
-            let (_, cm_cross) = swap(row, margin_sum(&cs.margin).0, margin_sum(&cs.margin).1);
+            let (_, cm_cross) = axis_margins(row, &cs);
             let avail_cross = (ccross - cm_cross).max(0.0);
             let (fw, fh) = swap(row, Some(it.target), None);
             let (aw, ah) = swap(row, None, Some(avail_cross));
@@ -1119,7 +1029,7 @@ fn place_lines(
         let mut tallest: f32 = 0.0;
         for (it, &size) in line.iter().zip(sizes) {
             let cs = style_of(t, it.id);
-            let (_, cm_cross) = swap(row, margin_sum(&cs.margin).0, margin_sum(&cs.margin).1);
+            let (_, cm_cross) = axis_margins(row, &cs);
             tallest = tallest.max(size + cm_cross);
         }
         let line_cross = tallest + spare;
@@ -1127,11 +1037,10 @@ fn place_lines(
         let mut cursor = pad_main + lead;
         for (it, &hyp) in line.iter().zip(sizes) {
             let cs = style_of(t, it.id);
-            let (_, cm_cross) = swap(row, margin_sum(&cs.margin).0, margin_sum(&cs.margin).1);
+            let (_, cm_cross) = axis_margins(row, &cs);
             let (ms_main, ms_cross) = swap(row, cs.margin.start, cs.margin.top);
             let avail_cross = (line_cross - cm_cross).max(0.0);
             let align = cs.align_self.unwrap_or(s.align_items);
-            // A box with a ratio takes its cross size from its main size instead.
             let stretch = cs.aspect_ratio.is_none() && stretched(s, &cs, pct_cross);
             let size = if stretch {
                 let (cmin, cmax) = Limits::of(&cs, pct).axis(row, false);
@@ -1144,11 +1053,7 @@ fn place_lines(
                 hyp
             };
             let free = (avail_cross - size).max(0.0);
-            let off = match align {
-                Align::Start | Align::Stretch => 0.0,
-                Align::Center => free / 2.0,
-                Align::End => free,
-            };
+            let off = align_offset(align, free);
             let (x, y) = swap(row, cursor + ms_main, line_pos + ms_cross + off);
             let (w, h) = swap(row, it.target, size);
             layout_node(t, it.id, LayoutFrame { x, y, w, h }, cx, depth + 1);
@@ -1159,7 +1064,7 @@ fn place_lines(
     }
 }
 
-/// Places `kid`, an absolute child at `depth`, in its parent's padding box of size `(w, h)`.
+/// Places the absolute child `kid` at `depth` in its parent's border box of size `(w, h)`.
 fn layout_absolute(
     t: &mut LayoutTree,
     kid: NodeId,
@@ -1175,11 +1080,9 @@ fn layout_absolute(
     let box_w = (w - i.start.unwrap_or(0.0) - i.end.unwrap_or(0.0) - mh).max(0.0);
     let box_h = (h - i.top.unwrap_or(0.0) - i.bottom.unwrap_or(0.0) - mv).max(0.0);
     let forced = (stretch_w.then_some(box_w), stretch_h.then_some(box_h));
-    // With no bottom inset nothing below limits an automatic height: the child is as tall as
-    // its content and may overflow its parent, as in CSS (placed below it, `box_h` is 0).
+    // As in CSS, a child without a bottom inset may be taller than its parent.
     let avail = (Some(box_w), i.bottom.map(|_| box_h));
     let (aw, ah) = child_size(t, kid, (Some(w), Some(h)), avail, forced, cx, depth);
-    // Start/top win when set; otherwise end/bottom anchor; neither: the padding-box start.
     let x = match (i.start, i.end) {
         (Some(l), _) => l + cs.margin.start,
         (None, Some(r)) => w - r - cs.margin.end - aw,

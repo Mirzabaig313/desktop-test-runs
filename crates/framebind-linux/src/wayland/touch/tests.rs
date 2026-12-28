@@ -1,5 +1,3 @@
-//! Touches over event sequences written by hand after the protocol.
-
 use framebind_host::host::viewport::Viewport;
 use framebind_host::testing::heap;
 
@@ -48,7 +46,7 @@ fn steps(touches: &mut TouchState, signals: &[TouchSignal]) -> Vec<InputStep> {
     steps
 }
 
-/// A finger's step as pointer `pointer`, at `x_px`.
+/// A step of a finger at `x_px`.
 fn finger(action: i32, pointer: i32, x_px: f32) -> InputStep {
     InputStep::Touch {
         action,

@@ -1,6 +1,5 @@
-//! The heap cost of core's edit filter (`BuildCx::set_edit_filter`) on a keystroke, pinned with
-//! the counting allocator, which core's own tests do not have: a field with a filter against
-//! the same field without one.
+//! The heap cost of the core's edit filter (`BuildCx::set_edit_filter`) on a keystroke: a field
+//! with a filter against the same field without one.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -12,30 +11,20 @@ use framebind_core::{
 };
 use framebind_test::heap;
 
-use super::painter;
+use super::{MS, painter};
 
-const MS: i64 = 1_000_000;
 const INK: Rgba = Rgba(20, 20, 20, 255);
 
-/// The heap operations of a typed character a field without a filter takes, the key event
-/// alone. Found by running the test once (19 before effect and memo reruns kept their lists'
-/// room, 2026-12-17, and 20 for the commit below).
 const PLAIN_KEY_OPS: u64 = 3;
-/// The same with a digits-only filter and a limit the field is far from: the filter adds no
-/// heap operation.
 const FILTERED_KEY_OPS: u64 = PLAIN_KEY_OPS;
-/// A typed character the filter refuses, at a caret: nothing changes, so nothing is written,
-/// reported or laid out.
+/// A refused character writes, reports and lays out nothing.
 const REFUSED_KEY_OPS: u64 = 0;
-/// The keyboard's commit of one character a field without a filter takes, the call alone (the
-/// commit's `String` is made before the count).
+/// The commit's `String` is made before the count.
 const PLAIN_COMMIT_OPS: u64 = 4;
-/// A commit the filter changes ("a4" to "4", in place): the restart it asks for in place of a
-/// selection report costs no more.
+/// "a4" becomes "4" in place.
 const FILTERED_COMMIT_OPS: u64 = PLAIN_COMMIT_OPS;
 
-/// A focused one-line field over "12", with `filter` when given; the keyboard started and one
-/// key typed, so every kept buffer has its room.
+/// A focused one-line field over "12", with one key typed, so every kept buffer has its room.
 fn field(filter: Option<fn() -> EditFilter>) -> (App, Signal<EditBuffer>) {
     let out: Rc<Cell<Option<Built>>> = Rc::default();
     let given = Rc::clone(&out);
@@ -81,7 +70,6 @@ fn field(filter: Option<fn() -> EditFilter>) -> (App, Signal<EditBuffer>) {
     (app, buffer)
 }
 
-/// What the build hands out: the buffer, the focus signal and the field.
 type Built = (Signal<EditBuffer>, Signal<Option<ElementId>>, ElementId);
 
 fn digits() -> EditFilter {

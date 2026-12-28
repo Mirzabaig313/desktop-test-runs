@@ -1,5 +1,5 @@
-//! The spinner and the progress bar: their labels, theme colours, value, and the steps their
-//! animations draw at, while painted, in the foreground and under power saving.
+//! The spinner and the progress bar: their labels, colours and value, and when their animations
+//! draw.
 
 use framebind_core::testing;
 use std::cell::Cell;
@@ -42,28 +42,25 @@ fn spinner_app() -> (App, Signal<f32>) {
     (app, out.get().expect("built"))
 }
 
-/// 120 Hz, as the test phone.
 const FRAME_120: i64 = 8_333_333;
 /// One step of the spinner's lead dot.
 const STEP: i64 = 125 * MS;
 
-/// What one offered frame did: drawn or not, the lead dot's index when drawn (its fill is
-/// fully opaque), and whether it wanted another frame.
+/// What the offered frames did: how many were drawn, and the lead dot's index in each (its fill is
+/// fully opaque).
 struct Offered {
     drawn: usize,
     leads: Vec<usize>,
-    /// For each drawn frame that wanted no next frame: whether the app's deadline was then the
-    /// next step boundary after it.
+    /// Whether the app's deadline was the next step boundary after each drawn frame that wanted no
+    /// next one.
     deadlines_on_steps: bool,
 }
 
-/// Offers frames at 120 Hz from `*ns` for `ms`, as a host whose display runs at 120 Hz would
-/// if the app asked for every frame; deadlines are checked against the spinner's steps.
+/// Offers frames at 120 Hz from `*ns` for `ms`, with deadlines checked against the spinner's steps.
 fn offer(app: &mut App, ns: &mut i64, ms: i64) -> Offered {
     offer_steps(app, ns, ms, STEP)
 }
 
-/// [`offer`], with deadlines checked against steps of `step` ns.
 fn offer_steps(app: &mut App, ns: &mut i64, ms: i64, step: i64) -> Offered {
     let end = *ns + ms * MS;
     let mut out = Offered {
@@ -80,8 +77,8 @@ fn offer_steps(app: &mut App, ns: &mut i64, ms: i64, step: i64) -> Offered {
             out.leads.push(lead);
         }
         if !f.wants_next {
-            // The next step boundary (a frame within 1 ms before one counts as at it); the
-            // wake time, given in f32 ms, may be a few ns off it.
+            // A frame within 1 ms before a boundary counts as at it. The wake time, given in `f32`
+            // ms, may be a few ns off it.
             let next = ((*ns + MS) / step + 1) * step;
             let deadline = app.next_deadline_ns();
             if !deadline.is_none_or(|d| (d - next).abs() < 1_000) {
@@ -93,10 +90,6 @@ fn offer_steps(app: &mut App, ns: &mut i64, ms: i64, step: i64) -> Offered {
     out
 }
 
-/// A spinner's picture changes eight times a second, so it asks for a frame only
-/// then (one per 125 ms step): offered frames at 120 Hz, it draws 8 a second, not 120, and
-/// between steps the app wants no frame and waits for the next step. It moves only while
-/// painted and in the foreground, and stops within a step of leaving the screen.
 #[test]
 fn a_spinner_requests_frames_only_while_painted() {
     let (mut app, offset) = spinner_app();
@@ -111,8 +104,8 @@ fn a_spinner_requests_frames_only_while_painted() {
         second.deadlines_on_steps,
         "between steps it waits for the next one"
     );
-    // The lead dot advances one step a frame and wraps after eight (a little more time, so
-    // the frame at 1 s, just past the offered second, is in too).
+    // The lead dot advances one step a frame and wraps after eight. The frame at 1 s, just past the
+    // offered second, is in too.
     let mut leads = second.leads.clone();
     leads.extend(offer(&mut app, &mut ns, 200).leads);
     let leads = &leads;
@@ -132,7 +125,6 @@ fn a_spinner_requests_frames_only_while_painted() {
     assert_eq!(app.next_deadline_ns(), None, "nothing to wake for");
     assert!(app.frame(ns + FRAME_120).is_none(), "idle");
 
-    // Back in view: it steps again.
     app.update(|| offset.set(0.0));
     let back = offer(&mut app, &mut ns, 500);
     assert!(
@@ -141,7 +133,6 @@ fn a_spinner_requests_frames_only_while_painted() {
         back.drawn
     );
 
-    // In the background: no frames, nothing to wake for.
     app.set_foreground(false);
     let away = offer(&mut app, &mut ns, 500);
     assert!(away.drawn <= 2, "{} frames in the background", away.drawn);
@@ -185,7 +176,6 @@ fn a_spinner_is_a_labelled_progress_indicator_in_theme_colours() {
         let lead = premul(default_theme(dark).colors.primary);
         let fills = fills_at(&mut app, 0);
         assert_eq!(fills.len(), 16, "eight dots each");
-        // The lead dot is the theme's colour itself; the others fade it.
         assert_eq!(
             fills.iter().filter(|f| **f == lead).count(),
             2,
@@ -202,16 +192,13 @@ fn a_spinner_is_a_labelled_progress_indicator_in_theme_colours() {
     assert_eq!(builds.get(), 1, "no rebuild");
 }
 
-/// Rule 6 for an animation: its frames (one per step) make no reactive node, measure and
-/// lay out nothing, and draw the same instances into the same room, so all they change is its
-/// own state.
 #[test]
 fn spinner_allocates_nothing_beyond_its_animation() {
     let (mut app, _) = spinner_app();
     let mut ns = 0;
     // Each frame at the time the app asks to be woken: the next step.
     let mut frame = |app: &mut App| {
-        // (Right after the first paint the clock runs, not yet asleep: the next frame.)
+        // Right after the first paint the clock runs, not yet asleep.
         ns = app.next_deadline_ns().unwrap_or(ns + FRAME_120).max(ns + 1);
         let drawn = app.frame(ns).expect("a step");
         assert!(!drawn.wants_next, "nothing until the next step");
@@ -269,8 +256,8 @@ fn a_progress_bar_clamps_and_reports_its_value() {
         app.repaint_all();
         let frame = app.frame(0).expect("drawn");
         let quads = testing::instances(&frame.scene).quads;
-        // The track across the 360 dp column, and the fill over it (none when empty; the
-        // sweep starts just off the track).
+        // The track across the 360 dp column, and the fill over it. The sweep starts just off the
+        // track.
         assert_eq!(quads[0].fill, premul(c.outline), "{v:?}");
         let track = quads[0].bounds[2];
         match share {
@@ -290,8 +277,6 @@ fn a_progress_bar_clamps_and_reports_its_value() {
             ),
         }
         if share.is_some() {
-            // At rest: no next frame, and (a sleeping ticker asks for none either) nothing to
-            // wake for.
             assert!(!frame.wants_next, "a measured bar is at rest");
             assert_eq!(app.next_deadline_ns(), None, "{v:?}: no sweep left asleep");
         }
@@ -300,7 +285,6 @@ fn a_progress_bar_clamps_and_reports_its_value() {
         assert_eq!(node.value(), said, "{v:?}");
         assert!(node.live().is_none(), "read where it is, never announced");
     }
-    // Measured again, after a step of the sweep: it stops at once.
     let mut ns = app.next_deadline_ns().expect("the sweep's next step");
     app.frame(ns).expect("a step");
     app.update(|| value.set(Some(0.5)));
@@ -336,7 +320,6 @@ fn a_progress_bar_follows_the_theme_without_a_rebuild() {
     assert_eq!(builds.get(), 1);
 }
 
-/// Two signals a test's builder hands back.
 type Pair<A, B> = Rc<Cell<Option<(Signal<A>, Signal<B>)>>>;
 
 /// A spinner shown (by `show`) inside a column, with a second one shown by `second`.
@@ -365,9 +348,8 @@ fn shown_spinners() -> (App, Signal<bool>, Signal<bool>) {
     (app, show, second)
 }
 
-/// A spinner shown at any time paints the frame clock's step at once
-/// (no stale dot for a frame, then a jump), and a second spinner shown mid-turn adds no frame
-/// outside the step rate.
+/// No stale dot for a frame, then a jump. A second spinner shown mid-turn adds no frame outside the
+/// step rate.
 #[test]
 fn a_spinner_starts_on_the_frame_clocks_step() {
     let (mut app, show, second) = shown_spinners();
@@ -386,7 +368,7 @@ fn a_spinner_starts_on_the_frame_clocks_step() {
         Some(1_375)
     );
 
-    // A second one shown mid-step: its frame draws it; after that only step frames come.
+    // A second one shown mid-step: its frame draws it. After that only step frames come.
     let mut ns = 1_420 * MS;
     app.update(|| second.set(true));
     let f = app.frame(ns).expect("it shows");
@@ -410,7 +392,7 @@ fn a_spinner_starts_on_the_frame_clocks_step() {
     }
 }
 
-/// The bar's sweep: 32 steps a second, 31.25 ms each.
+/// 32 steps a second.
 const SWEEP_STEP: i64 = 1_000 * MS / 32;
 
 /// A bar inside a 200 dp clipping box moved by `offset`, with its value in `value`.
@@ -438,10 +420,6 @@ fn bar_app() -> (App, Signal<f32>, Signal<Option<f32>>) {
     (app, offset, value)
 }
 
-/// The indeterminate bar's sweep draws 32 times a second, not at the
-/// display's rate: offered frames at 120 Hz it draws 32 a second, between steps it wants no
-/// frame and waits for the next step, and the segment moves the same distance each step. A
-/// measured value, leaving the screen and the background stop it.
 #[test]
 fn sweeping_bar_draws_at_32_hz_when_painted() {
     let (mut app, offset, value) = bar_app();
@@ -457,8 +435,7 @@ fn sweeping_bar_draws_at_32_hz_when_painted() {
         "between steps it waits for the next one"
     );
 
-    // Even motion: the segment's leading edge moves the same distance at each step (360 dp
-    // bar, 1.5 s sweep of 48 steps: (360 + 144) / 48 = 10.5 dp).
+    // A 360 dp bar and a 1.5 s sweep of 48 steps: (360 + 144) / 48 = 10.5 dp.
     let mut xs = Vec::new();
     for _ in 0..6 {
         ns = app.next_deadline_ns().expect("a step");
@@ -478,7 +455,6 @@ fn sweeping_bar_draws_at_32_hz_when_painted() {
         );
     }
 
-    // Measured: it stops at once.
     app.update(|| value.set(Some(0.5)));
     let measured = offer_steps(&mut app, &mut ns, 300, SWEEP_STEP);
     assert!(
@@ -488,7 +464,6 @@ fn sweeping_bar_draws_at_32_hz_when_painted() {
     );
     assert_eq!(app.next_deadline_ns(), None);
 
-    // Sweeping again, then culled: stops; back: sweeps; background: stops.
     app.update(|| value.set(None));
     let again = offer_steps(&mut app, &mut ns, 300, SWEEP_STEP);
     // 300 ms at 32 a second, and the frame that shows the change.
@@ -506,8 +481,8 @@ fn sweeping_bar_draws_at_32_hz_when_painted() {
     assert_eq!(app.next_deadline_ns(), None);
 }
 
-/// Every spinner step (125 ms) falls on a sweep step (31.25 ms), so a bar and a
-/// spinner showing together draw at most 33 frames a second, not 36 or 37.
+/// Every spinner step (125 ms) falls on a sweep step (31.25 ms), so together they draw at most 33
+/// frames a second, not 36 or 37.
 #[test]
 fn a_bar_and_a_spinner_together_share_their_frames() {
     let mut app = app_at(400, 1.0, || column((spinner(), progress_bar(|| None))));
@@ -518,11 +493,11 @@ fn a_bar_and_a_spinner_together_share_their_frames() {
     assert!(second.deadlines_on_steps, "between steps they wait");
 }
 
-/// The bar's sweep while power saving: 16 steps a second, 62.5 ms each.
+/// 16 steps a second.
 const SLOW_SWEEP_STEP: i64 = 1_000 * MS / 16;
 
-/// The leading edge of the bar's segment in each of `n` frames drawn at the app's deadlines
-/// (`None` while it is off the track), and those frames' times.
+/// The leading edge of the bar's segment in each of `n` frames drawn at the app's deadlines (`None`
+/// while it is off the track), and those frames' times.
 fn sweep_edges(app: &mut App, ns: &mut i64, n: usize) -> Vec<(i64, Option<f32>)> {
     (0..n)
         .map(|_| {
@@ -537,9 +512,7 @@ fn sweep_edges(app: &mut App, ns: &mut i64, n: usize) -> Vec<(i64, Option<f32>)>
         .collect()
 }
 
-/// While the host asks to save power the sweep draws 16 times a second, in even
-/// steps of 21 dp on a 360 dp bar (504 / 24); the spinner keeps its 8; a measured bar asks
-/// for nothing.
+/// Even steps of 21 dp on a 360 dp bar (504 / 24). The spinner keeps its 8 a second.
 #[test]
 fn a_bar_sweeps_at_half_rate_while_power_saving() {
     let (mut app, _, value) = bar_app();
@@ -569,15 +542,12 @@ fn a_bar_sweeps_at_half_rate_while_power_saving() {
             );
         }
     }
-    // Measured: at rest in this mode too.
     app.update(|| value.set(Some(0.5)));
     let measured = offer_steps(&mut app, &mut ns, 300, SLOW_SWEEP_STEP);
     assert!(measured.drawn <= 1, "{}", measured.drawn);
     assert_eq!(app.next_deadline_ns(), None);
 }
 
-/// Flipping power saving while the bar sweeps changes the rate at the next step,
-/// with no rebuild and no jump back: the segment simply goes on in larger steps.
 #[test]
 fn power_saving_changes_the_sweep_at_the_next_step() {
     let (mut app, _, _) = bar_app();
@@ -586,8 +556,8 @@ fn power_saving_changes_the_sweep_at_the_next_step() {
     app.set_power_saving(true);
     let after = sweep_edges(&mut app, &mut ns, 6);
     let all: Vec<_> = before.iter().chain(&after).copied().collect();
-    // Before: 31.25 ms steps; after the flip: 62.5 ms steps (the first one may be shorter,
-    // to the next 62.5 ms boundary).
+    // 31.25 ms steps before, 62.5 ms after. The first one after may be shorter, to the next 62.5 ms
+    // boundary.
     for pair in before.windows(2) {
         assert!((pair[1].0 - pair[0].0 - SWEEP_STEP).abs() < MS, "{all:?}");
     }
@@ -597,8 +567,8 @@ fn power_saving_changes_the_sweep_at_the_next_step() {
             "{all:?}"
         );
     }
-    // Continuous: never back, and only by whole 10.5 dp steps (or a wrap round). The step
-    // that switches may not move at all: the slow steps fall on every other normal one.
+    // Never back, and only by whole 10.5 dp steps or a wrap round. The step that switches may not
+    // move at all: the slow steps fall on every other normal one.
     for pair in all.windows(2) {
         if let (Some(a), Some(b)) = (pair[0].1, pair[1].1) {
             if b < a - 100.0 {
@@ -611,7 +581,6 @@ fn power_saving_changes_the_sweep_at_the_next_step() {
             );
         }
     }
-    // And back: 31.25 ms again from the next step.
     app.set_power_saving(false);
     let again = sweep_edges(&mut app, &mut ns, 4);
     for pair in again[1..].windows(2) {
@@ -619,8 +588,7 @@ fn power_saving_changes_the_sweep_at_the_next_step() {
     }
 }
 
-/// While power saving, a spinner still draws 8 times a second, and a bar and a
-/// spinner together at most 17 (the spinner's steps fall on the bar's 62.5 ms steps).
+/// The spinner's steps fall on the bar's 62.5 ms steps.
 #[test]
 fn power_saving_keeps_the_spinner_and_shares_frames() {
     let (mut app, _) = spinner_app();

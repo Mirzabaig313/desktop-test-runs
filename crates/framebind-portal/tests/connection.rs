@@ -1,5 +1,3 @@
-//! The connection on a private bus and with none. The tests that need `dbus-daemon` are ignored by
-//! default; run all on Linux with `cargo test -p framebind-portal -- --include-ignored`.
 #![cfg(target_os = "linux")]
 
 mod fixture;
@@ -30,7 +28,6 @@ fn no_bus_gives_no_connection() {
     assert!(!folder.0.join("made").exists(), "no program runs");
 }
 
-/// The number of a bus in its address holds for that bus alone.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn another_bus_at_the_address_is_not_used() {
@@ -47,7 +44,6 @@ fn another_bus_at_the_address_is_not_used() {
     assert!(Peer::join(&bus).count_connections() > 0);
 }
 
-/// Asks the bus behind `address` something; whether it answered.
 fn is_answered(address: &zbus::Address) -> bool {
     let Some(connection) = bounded(connect(&Bus::At(address.clone()))) else {
         return false;
@@ -106,7 +102,6 @@ fn a_bus_with_a_full_queue_is_waited_for() {
     let address = format!("unix:path={}", path.display());
     let bus = Bus::At(address.parse().expect("the address parses"));
     let connecting = thread::spawn(move || block_on(within(5_000, connect(&bus))));
-    // It is turned away several times by then.
     thread::sleep(Duration::from_millis(100));
     drop(listener.accept().expect("the first"));
     let (second, _) = listener.accept().expect("the one that waited");
@@ -117,7 +112,7 @@ fn a_bus_with_a_full_queue_is_waited_for() {
 
 #[test]
 fn a_step_ends_at_its_bound() {
-    // On a thread of its own: `bounded` ends by the same bound.
+    // On a thread of its own, as `bounded` has the same time limit.
     let (ended_to, ended) = mpsc::channel();
     thread::spawn(move || {
         let begun = Instant::now();
@@ -162,8 +157,6 @@ fn an_object_hears_the_portal_only() {
     assert_eq!(heard, Some(2));
 }
 
-/// One use of a connection that listens, up to its end. With `freeze` the bus stops answering
-/// before that.
 fn listen_and_end(bus: &TestBus, freeze: bool) {
     let connection = bounded(connect(&bus.bus())).expect("the bus takes it");
     let listen = async {
@@ -258,7 +251,6 @@ fn a_connection_that_nobody_drives_does_nothing() {
     bounded(end_connection(connection));
 }
 
-/// A connection that a thread drives, as the host's, and one that is held, as a live update's.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn a_quiet_connection_wakes_no_thread() {
@@ -281,7 +273,6 @@ fn a_quiet_connection_wakes_no_thread() {
     listening
         .recv_timeout(fixture::LONG)
         .expect("the thread listens");
-    // An idle thread of a pool may end in this time.
     thread::sleep(Duration::from_millis(1_000));
     let names = thread_names();
     let before = sleeps_of_others();
@@ -290,7 +281,6 @@ fn a_quiet_connection_wakes_no_thread() {
     bounded(end_connection(held));
 }
 
-/// `zbus` gives the errors of D-Bus itself in another variant than all others.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn an_answered_error_has_its_name() {
@@ -314,10 +304,8 @@ fn an_answered_error_has_its_name() {
     assert!(error_name(&zbus::Error::InvalidReply).is_none());
 }
 
-/// The calls a portal got: who called, the interface, and the id of a registration.
 type Calls = mpsc::Receiver<(String, String, Option<String>)>;
 
-/// A portal that answers each call as `answer_error` says: with nothing in it, or an error.
 fn registry(bus: &TestBus, answer_error: Option<&'static str>) -> (PortalService, Calls) {
     let (called_to, called) = mpsc::channel();
     let portal = PortalService::serve(&bus.address, async move |connection, message| {
@@ -361,7 +349,7 @@ fn a_connection_tells_the_app_id_first() {
             assert_eq!(set_app_id("org.example.App"), Err(AppIdError::AlreadySet));
             assert_eq!(app_id(), Some("org.example.App"));
         }
-        // After the portal is on the bus, whose own connection names the app too.
+        // Made after the portal is on the bus, whose own connection registers too.
         let (_portal, called) = registry(&bus, answer_error);
         let connection = bounded(connect(&bus.bus())).expect("an error of the registry's is none");
         let own = connection
@@ -399,7 +387,7 @@ fn a_connection_without_portal_tells_it_nothing() {
     let bus = TestBus::start();
     let (_portal, called) = registry(&bus, None);
     let connection = bounded(connect_without_portal(&bus.bus())).expect("the bus takes it");
-    // The portal has seen all that was sent before this one.
+    // The portal handles calls in order, so it has seen all earlier ones by now.
     let ask = async {
         let object = portal_object(&connection, PORTAL_PATH, INTERFACE).await?;
         object.call_method("Method", &()).await.ok()
@@ -436,7 +424,7 @@ fn the_app_id_is_waited_for() {
     for _ in &waits {
         assert_eq!(told.recv_timeout(fixture::LONG), Ok(None));
     }
-    // Both can be waiting again by now; one that is not finds the id at its first look.
+    // Long enough for both to wait. One that does not finds the id at its first look.
     thread::sleep(Duration::from_millis(100));
     set_app_id("org.example.App").expect("the first");
     for _ in &waits {

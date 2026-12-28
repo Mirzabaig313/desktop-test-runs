@@ -1,6 +1,4 @@
-//! The window's clipboard over fake calls of Windows: a request is carried out only once the
-//! client returned, the client is told what came of it, the clipboard's messages and timer never
-//! reach the client, and the close clears a secret before the window goes.
+//! The clipboard in the window's state, over fake calls of Windows.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -26,11 +24,10 @@ use crate::messages::window::WindowRect;
 use crate::vsync::VsyncNews;
 
 const OURS: isize = 0x42;
-/// The clipboard's clock at the copy.
+/// The clock at the copy.
 const T0: i64 = 1_000;
 const SIXTY_S: i64 = 60_000_000_000;
 
-/// What happened, in order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     Event(WindowEvent),
@@ -50,11 +47,11 @@ enum Step {
 struct Record {
     steps: RefCell<Vec<Step>>,
     window: RefCell<Weak<WindowState<Calls>>>,
-    /// What the client hands over at its next take.
+    /// What the client's next take returns.
     requests: RefCell<ClipRequests>,
-    /// The request the app makes when it takes the next input message, as a shortcut does.
+    /// The app makes this request when it gets the next input message.
     shortcut: RefCell<Option<PlatformRequest>>,
-    /// The clipboard's owner: ours after our empty.
+    /// Ours after our own `EmptyClipboard`.
     owner: Cell<isize>,
     now_ns: Cell<i64>,
 }
@@ -116,7 +113,7 @@ impl ClipboardPort for Calls {
         self.0.push(Step::Open);
         true
     }
-    /// Sends `WM_DESTROYCLIPBOARD` back, as Windows does: the client must be free.
+    /// Sends `WM_DESTROYCLIPBOARD` back, as Windows does.
     fn empty(&self) -> bool {
         self.0.push(Step::Empty);
         let window = self.0.window();
@@ -143,14 +140,14 @@ impl ClipboardPort for Calls {
         self.0.push(Step::ClipTimer(delay_ms));
         true
     }
-    /// Every message here comes from this thread, as a posted one would.
+    /// As for a posted message.
     fn in_send(&self) -> u32 {
         0
     }
     fn pause(&self, _ms: u32) {}
 }
 
-/// No pointer and no setting: the tests here send key messages only.
+/// The tests here send key messages only.
 impl InputReads for Calls {
     fn pointer_readings(&self, _id: u16, _history: bool, _into: &mut Readings) {}
     fn client_origin(&self) -> Option<crate::messages::ScreenPoint> {
@@ -181,7 +178,7 @@ impl WindowClient for Client {
         Answer::new(NextWake::Unchanged, WindowAsk::Nothing)
     }
 
-    /// Takes the message, making the shortcut's request when one is set.
+    /// Makes the shortcut's request if there is one.
     fn input(&mut self, _message: InputMessage, _now_ns: i64) -> InputAnswer {
         self.0.push(Step::Input);
         if let Some(request) = self.0.shortcut.take() {
@@ -236,7 +233,7 @@ fn copy(sensitive: bool) -> PlatformRequest {
     }
 }
 
-/// The window with our sensitive clip on the clipboard, the steps taken.
+/// Our sensitive clip is on the clipboard, and the steps so far are taken.
 fn with_a_secret() -> (Rc<WindowState<Calls>>, Rc<Record>) {
     let (window, record) = window();
     ask(&record, copy(true));
@@ -311,7 +308,7 @@ fn the_clipboard_messages_never_reach_the_client() {
 fn the_wake_from_sleep_checks_the_deadline() {
     let (window, record) = with_a_secret();
     record.now_ns.set(T0 + SIXTY_S);
-    // Windows' own handling of the message goes on.
+    // Windows still handles the message.
     assert_eq!(
         window.message(WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0),
         None
@@ -341,7 +338,7 @@ fn the_close_clears_a_secret_before_the_window_goes() {
     );
 }
 
-/// The key message of a shortcut, Ctrl and the letter `virtual_key`, as the window decodes it.
+/// Ctrl and the letter `virtual_key`.
 fn ctrl_key(virtual_key: usize) -> InputMessage {
     let message = crate::messages::key::key(0x0100, virtual_key, 1).expect("a key");
     InputMessage::Key {

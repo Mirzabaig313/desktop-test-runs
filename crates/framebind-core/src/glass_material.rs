@@ -1,17 +1,16 @@
-//! Which glass a look draws: the app's choice of one of three materials.
+//! The glass material of a look.
 
-/// The glass a look makes its see-through surfaces of. The app chooses it in
-/// [`Env::glass_material`](crate::Env::glass_material), for a look to read; core itself draws
-/// nothing by it. [`GlassLevel`](crate::GlassLevel) moves each from clear to tinted. More materials
-/// may come.
+/// The material of a look's glass surfaces, which the app chooses in
+/// [`Env::glass_material`](crate::Env::glass_material). The core only stores it.
+/// [`GlassLevel`](crate::GlassLevel) sets how tinted each material is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum GlassMaterial {
-    /// The standard glass: what is under it is blurred and tinted, bent at the rim and lit there.
+    /// Blurs and tints what is under it, with a bent and lit rim.
     #[default]
     Regular,
-    /// The most see-through: nearly no blur, so what is under it can be read, with the bent rim.
+    /// Has nearly no blur, so what is under it stays readable. The rim is bent.
     Clear,
-    /// The blur and the tint alone, with no bent rim and no light at it.
+    /// Blurs and tints, without the rim.
     Blur,
 }

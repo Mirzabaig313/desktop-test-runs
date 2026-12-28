@@ -5,9 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# The app as an Apple static library: the archive the Swift shell in `apple/` links
-# (lib{{apple_library}}.a). The host (the C functions the shell calls, the UI and render threads)
-# is framebind-apple, which this links.
+# The app as the static library the Swift code in `apple/` links, lib{{apple_library}}.a.
 [lib]
 name = "{{apple_library}}"
 crate-type = ["staticlib"]

@@ -1,7 +1,4 @@
-//! Accessibility in the window's state over a fake adapter: the first `WM_GETOBJECT` for UI
-//! Automation's root asks the client for its tree, another object id goes to Windows, the
-//! client's work reaches the adapter after it returned, actions reach the client, and the
-//! adapter goes before the window.
+//! Accessibility in the window's state, over a fake adapter.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -24,7 +21,7 @@ use crate::messages::ScreenPoint;
 use crate::messages::window::WindowRect;
 use crate::vsync::VsyncNews;
 
-/// `OBJID_CLIENT`: MSAA's client area, which Windows answers.
+/// MSAA's client area, which Windows answers.
 const OBJID_CLIENT: isize = -4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,13 +39,13 @@ enum Step {
 #[derive(Default)]
 struct Record {
     steps: RefCell<Vec<Step>>,
-    /// The adapter is active: it asks for no tree again.
+    /// Active: it asks for no tree again.
     active: Cell<bool>,
-    /// What the client's next take hands over.
+    /// What the client's next take returns.
     work: Cell<Option<bool>>,
     actions: RefCell<Vec<ActionRequest>>,
     window: RefCell<Weak<WindowState<Calls>>>,
-    /// A message Windows sends the window from inside the client's next event, and its answer.
+    /// A message that comes from inside the client's next event, and its answer.
     inside: Cell<Option<(u32, isize)>>,
     inside_answer: Cell<Option<Option<isize>>>,
 }

@@ -1,43 +1,43 @@
-//! `ImageError`: why a picture is not shown.
+//! Why a picture is not shown.
 
 use std::fmt;
 
-/// Why a picture could not be read, decoded or shown. Its `Display` is a fixed sentence per
-/// case and never holds a path, a byte or a pixel.
+/// Why a picture could not be read, decoded or shown. `Display` prints a fixed sentence and never a
+/// path or content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ImageError {
-    /// The encoded bytes or a path are over their limit
+    /// The encoded bytes, a path or a loader's key are over their limit
     /// ([`MAX_ENCODED_IMAGE_BYTES`](super::MAX_ENCODED_IMAGE_BYTES),
     /// [`MAX_ASSET_PATH_BYTES`](super::MAX_ASSET_PATH_BYTES),
-    /// [`MAX_FILE_PATH_BYTES`](super::MAX_FILE_PATH_BYTES)).
+    /// [`MAX_FILE_PATH_BYTES`](super::MAX_FILE_PATH_BYTES),
+    /// [`MAX_IMAGE_KEY_BYTES`](super::MAX_IMAGE_KEY_BYTES)).
     TooLarge,
-    /// The picture has more pixels than a limit allows: its header's sides
-    /// ([`MAX_SOURCE_SIDE_PX`](super::MAX_SOURCE_SIDE_PX),
-    /// [`MAX_SOURCE_PIXELS`](super::MAX_SOURCE_PIXELS)) or its decoded size
+    /// The source ([`MAX_SOURCE_SIDE_PX`](super::MAX_SOURCE_SIDE_PX),
+    /// [`MAX_SOURCE_PIXELS`](super::MAX_SOURCE_PIXELS)) or the decoded picture
     /// ([`MAX_IMAGE_SIDE_PX`](super::MAX_IMAGE_SIDE_PX),
-    /// [`MAX_DECODED_IMAGE_BYTES`](super::MAX_DECODED_IMAGE_BYTES)).
+    /// [`MAX_DECODED_IMAGE_BYTES`](super::MAX_DECODED_IMAGE_BYTES)) has too many pixels.
     TooManyPixels,
-    /// The encoded bytes cannot be decoded, a decode was partial, a decoded buffer's length
-    /// does not match its sides, or a path has a form the checks refuse.
+    /// The bytes cannot be decoded completely, a pixel buffer does not match its sides, or a path
+    /// has a form that is refused.
     Malformed,
     /// The platform's decoder does not read this format.
     Unsupported,
-    /// The platform's decoder failed for a reason of its own, such as a failed allocation.
+    /// The platform's decoder failed, for example because it ran out of memory.
     Platform,
     /// The GPU could not hold the picture.
     OutOfMemory,
-    /// No decoder, asset reader or file reader is installed for a source that needs one.
+    /// No decoder, asset reader or file reader is installed for the source.
     Unavailable,
     /// There is no such asset or file.
     NotFound,
-    /// The asset or file could not be read, or a file is not a regular file.
+    /// The asset or file could not be read, or it is not a regular file.
     Io,
     /// The app's loader failed.
     Load,
-    /// The work was cancelled before it ended.
+    /// The work was cancelled.
     Cancelled,
-    /// The image cache is full of pictures on screen.
+    /// The image cache is full of pictures that are on the screen.
     CacheFull,
 }
 

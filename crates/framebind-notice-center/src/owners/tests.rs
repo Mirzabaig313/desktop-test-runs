@@ -1,5 +1,3 @@
-//! Who is asked about a notification, and who answers for the center.
-
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,14 +12,12 @@ use crate::testing::{FakeCenter, FakeNotice, LONG, notices};
 const FIRST: Names = Names::new("dev.framebind.first.", 4);
 const SECOND: Names = Names::new("dev.framebind.second.", 24);
 
-/// What an owner was asked, in order.
 #[derive(Debug, PartialEq, Eq)]
 enum Heard {
     Arrival(usize, bool),
     Tap(usize),
 }
 
-/// An owner that notes what it hears and always gives one answer.
 struct Noting {
     heard: Mutex<Vec<Heard>>,
     answer: Presentation,
@@ -57,13 +53,11 @@ fn register(owners: &Owners, names: Names, owner: &Arc<Noting>) -> Arc<Posts> {
     half(owners, names, owner).0
 }
 
-/// A half of the plugin of `names`: its posts, and its place among the owners.
 fn half(owners: &Owners, names: Names, owner: &Arc<Noting>) -> (Arc<Posts>, Registration) {
     let owner = Arc::clone(owner) as Arc<dyn NoticeOwner>;
     owners.register(names, owner).expect("there is room")
 }
 
-/// A post in `slot` that nothing ended, as it arrives.
 fn posted(names: &Names, posts: &Posts, slot: usize) -> FakeNotice {
     let id = posts.begin(slot, posts.ends(slot)).expect("a post");
     FakeNotice::of(names, id, true)
@@ -96,7 +90,7 @@ fn an_identifier_with_no_owner_shows_nothing() {
     assert_eq!(owner.take(), [], "it hears of none");
 }
 
-/// Two owners in the order that `is_first_ahead` says, and what each hears and shows.
+/// Registers two owners, the first one first if `is_first_ahead`, and checks what each hears.
 fn both_hear_their_own(is_first_ahead: bool) {
     let owners = Owners::new();
     let first = Noting::new(Presentation::List);
@@ -170,7 +164,7 @@ fn a_fifth_owner_is_refused() {
     assert_eq!(owners.presentation_of(&of_fourth), Presentation::List);
 }
 
-/// An app can make its halves more than once, one for each window.
+/// An app can make its halves more than once, for example per window.
 #[test]
 fn a_second_half_shares_the_posts() {
     let owners = Owners::new();
@@ -215,7 +209,7 @@ fn a_closed_half_hears_nothing_more() {
     assert_eq!(heard_by(), [0, 0, 0]);
 }
 
-/// The registry keeps no owner alive: one whose half was dropped unclosed goes too.
+/// The registry holds owners weakly, so a half dropped without a close goes too.
 #[test]
 fn a_dropped_half_hears_nothing_more() {
     let owners = Owners::new();
@@ -271,12 +265,11 @@ fn an_owner_is_not_asked_about_an_ended_one() {
         Presentation::Nothing
     );
     assert_eq!(owner.take(), []);
-    // A tap is told all the same: an app that a tap starts posted it in an earlier run.
+    // A tap is still reported: it may have started the app, on a notification of an earlier run.
     owners.tapped(&left);
     assert_eq!(owner.take(), [Heard::Tap(2)]);
 }
 
-/// An owner that ends its notification while it answers, as a lock on another thread does.
 struct Ending(Mutex<Option<Arc<Posts>>>);
 
 impl NoticeOwner for Ending {
@@ -304,7 +297,7 @@ fn an_end_during_the_answer_shows_nothing() {
     assert_eq!(owners.presentation_of(&notice), Presentation::Nothing);
 }
 
-/// An owner that calls back into the crate: it is asked with no lock held.
+/// An owner that calls back into the crate, which would deadlock if a lock were held.
 struct Registering(Mutex<Option<Arc<Owners>>>);
 
 impl NoticeOwner for Registering {
@@ -398,7 +391,6 @@ fn a_run_has_a_number_of_its_own() {
     assert_eq!(run & 0xf_ffff, u64::from(std::process::id()) & 0xf_ffff);
 }
 
-/// A notification that an earlier run of the app left, which is still to come.
 fn left(posts: &Posts, kind: Kind) -> FakeNotice {
     let id = NoticeId {
         slot: 2,
@@ -410,7 +402,6 @@ fn left(posts: &Posts, kind: Kind) -> FakeNotice {
     FakeNotice::of(&FIRST, id, true)
 }
 
-/// An owner that schedules, and plays a sound.
 struct Scheduling;
 
 impl NoticeOwner for Scheduling {
@@ -429,7 +420,7 @@ impl NoticeOwner for Scheduling {
     fn tapped(&self, _tap: Tap) {}
 }
 
-/// What an earlier run scheduled shows, until this run removes what its slot has of the kind.
+/// Until this run removes something of that kind in the slot.
 #[test]
 fn an_owner_decides_about_an_earlier_run() {
     for kind in [Kind::Shown, Kind::Scheduled] {
@@ -446,13 +437,12 @@ fn an_owner_decides_about_an_earlier_run() {
         assert_eq!(owners.presentation_of(&left), Presentation::ListAndBanner);
         posts.end_in(&[2], Scope::Both);
         assert_eq!(owners.presentation_of(&left), Presentation::Nothing);
-        // One with no number of a run is nobody's post.
+        // Without a run number it is nobody's post.
         let no_number = FakeNotice::named("dev.framebind.first.3");
         assert_eq!(owners.presentation_of(&no_number), Presentation::Nothing);
     }
 }
 
-/// An owner that says nothing of it shows none.
 #[test]
 fn an_earlier_run_shows_nothing_as_a_rule() {
     let owners = Owners::new();
@@ -462,7 +452,6 @@ fn an_earlier_run_shows_nothing_as_a_rule() {
     assert_eq!(owners.presentation_of(&left), Presentation::Nothing);
 }
 
-/// The user is asked once for the whole app, whichever plugin asks.
 #[test]
 fn a_question_asks_for_what_all_need() {
     let center = Arc::new(FakeCenter::new());
@@ -481,7 +470,6 @@ fn a_question_asks_for_what_all_need() {
 
 #[test]
 fn a_tap_has_its_checked_place() {
-    /// Notes the place of each tap.
     #[derive(Default)]
     struct Places(Mutex<Vec<Option<u32>>>);
 

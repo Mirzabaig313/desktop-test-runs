@@ -75,9 +75,8 @@ fn packed_entries_never_overlap() {
     }
 }
 
-/// Fails unless every packed entry of `atlas` has an empty pixel on all four sides, inside the
-/// atlas: a linear read at the edge of a drawn glyph then meets 0, never a neighbour's coverage.
-/// Every bitmap the tests pack is non-zero, so any pixel of the ring that is not 0 is one.
+/// Fails unless every packed entry has an empty pixel on all four sides. Every bitmap the tests
+/// pack is non-zero.
 fn assert_gutters(atlas: &GlyphAtlas) {
     let side = atlas.size as usize;
     let bpp = atlas.bpp as usize;
@@ -140,7 +139,7 @@ fn every_entry_has_a_gutter_on_four_sides() {
 
 #[test]
 fn a_repacked_atlas_keeps_the_gutters() {
-    // Six 21 px cells fill a row of 128 px: 36 entries fill the atlas, which cannot grow.
+    // Six 21 px cells fill a row of 128 px, so 36 entries fill the atlas.
     let mut atlas = GlyphAtlas::new(128, 128);
     atlas.begin_frame();
     fill(&mut atlas, 0..36);
@@ -205,7 +204,7 @@ fn atlas_evicts_lru_then_reports_full() {
     }
     let fresh = key(1000);
     assert!(atlas.get_or_insert(fresh, || Some(bmp(20, 20))).is_some());
-    // Same frame: nothing is stale any more, so it fills up and then says so.
+    // In the same frame nothing is stale any more.
     let mut got_none = false;
     for i in 2000..2100u16 {
         if atlas.get_or_insert(key(i), || Some(bmp(20, 20))).is_none() {
@@ -258,15 +257,15 @@ fn repack_bumps_generation_and_moves_entries() {
     assert_ne!(before, after);
 }
 
-/// Fills an atlas of 100 px, its largest size, with small and tall bitmaps in turn: each new shelf
-/// is as high as the tall ones, so the small ones waste half of theirs. Returns it with the first
-/// key that found no room, a tall one's.
+/// Fills an atlas of 100 px, its largest size, with small and tall bitmaps in turn, so the small
+/// ones waste half of their shelves. Returns it with the first key that found no room, a tall
+/// one's.
 fn untidy_atlas() -> (GlyphAtlas, u16) {
     let mut atlas = GlyphAtlas::new(100, 100);
     atlas.begin_frame();
     for i in 0u16.. {
         let is_tall = i % 10 == 0;
-        // At the largest size with everything in use: the packer alone is asked.
+        // As if packed in this frame, so that only the packer is asked.
         atlas.packed_in = Some(atlas.frame);
         if atlas
             .insert(key(i), bmp(9, if is_tall { 19 } else { 9 }))
@@ -294,8 +293,6 @@ fn a_full_atlas_is_packed_more_tightly() {
     assert_gutters(&atlas);
 }
 
-/// One that packs first moves nothing for a bitmap without room, not even past entries that are
-/// stale, and is packed before the next frame draws: more tightly, or without the stale ones.
 #[test]
 fn an_atlas_that_packs_first_waits_for_the_next_frame() {
     for is_in_use in [true, false] {
@@ -319,8 +316,8 @@ fn an_atlas_that_packs_first_waits_for_the_next_frame() {
     }
 }
 
-/// Whether the first upload is a region of all of the atlas, with the rows it had when it was
-/// packed again: those of what is in it now, but for what was put in since.
+/// Whether the first upload is a region of the whole atlas that holds what was in it when it was
+/// packed.
 fn uploads_the_pixels(atlas: &mut GlyphAtlas) -> bool {
     let mut now = vec![0; atlas.pixels.len()];
     let side = atlas.size as usize;
@@ -335,8 +332,6 @@ fn uploads_the_pixels(atlas: &mut GlyphAtlas) -> bool {
     now == atlas.pixels
 }
 
-/// Bitmaps of random sizes that fit the atlas together, put in in a random order: all of them get
-/// room, those that found none in the first frame two frames later at most, and none is lost.
 #[test]
 fn bitmaps_that_fit_together_all_get_room() {
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
@@ -395,7 +390,7 @@ fn bitmaps_that_fit_together_all_get_room() {
     assert!(packed_again > 200, "{packed_again}");
 }
 
-/// One that fits is found among those that do not: here the lowest is too wide beside what is there.
+/// The lowest bitmap is too wide here, so one that fits is behind it.
 #[test]
 fn a_bitmap_that_fits_is_found_behind_one_that_does_not() {
     let mut atlas = GlyphAtlas::new(32, 32);
@@ -413,8 +408,6 @@ fn a_bitmap_that_fits_is_found_behind_one_that_does_not() {
     assert!(!atlas.contains(key(1)));
 }
 
-/// Neither the sizes of what found no room nor the cells kept for it outlive a clear, and a glyph
-/// tried again is not noted twice.
 #[test]
 fn clear_forgets_what_found_no_room() {
     let (mut atlas, next) = untidy_atlas();
@@ -437,7 +430,6 @@ fn clear_forgets_what_found_no_room() {
     assert!(!atlas.may_make_room_later());
 }
 
-/// Packing again leaves nothing of the pixels before it in the block that goes to the upload.
 #[test]
 fn a_repacked_atlas_uploads_what_it_holds() {
     let (mut atlas, next) = untidy_atlas();
@@ -464,7 +456,6 @@ fn a_repacked_atlas_uploads_what_it_holds() {
     assert!(atlas.len() < usize::from(next));
 }
 
-/// Drawing goes over a frame once more when entries moved, and no third time.
 #[test]
 fn an_atlas_is_packed_once_a_frame() {
     let (mut atlas, next) = untidy_atlas();
@@ -478,7 +469,6 @@ fn an_atlas_is_packed_once_a_frame() {
     assert_eq!(atlas.generation(), generation + 1);
 }
 
-/// Bitmaps that find no room in a tidy atlas do not each have it looked at again.
 #[test]
 fn a_tidy_atlas_is_not_packed_again() {
     let mut atlas = GlyphAtlas::new(100, 100);
@@ -494,7 +484,6 @@ fn a_tidy_atlas_is_not_packed_again() {
     assert!(!atlas.may_make_room_later());
 }
 
-/// A grow sends the atlas as it was, not the empty room around it, and nothing twice.
 #[test]
 fn growing_queues_the_old_pixels_alone() {
     let mut atlas = GlyphAtlas::new(64, 256);
@@ -515,7 +504,6 @@ fn growing_queues_the_old_pixels_alone() {
     };
     assert_eq!(data, &old);
     assert_eq!(replay(&uploads, 64, 1), atlas.pixels);
-    // With the queue taken before, and twice in one frame.
     fill(&mut atlas, 10..120);
     assert_eq!(atlas.size(), 256);
     let uploads = atlas.take_uploads();
@@ -599,7 +587,6 @@ fn color_atlas_packs_four_bytes_per_pixel() {
     assert_eq!(atlas.bytes_per_pixel(), 4);
     let ups = atlas.take_uploads();
     assert!(matches!(ups[..], [AtlasUpload::Resize(64)]));
-    // A grey-sized bitmap is refused; an RGBA one is packed and uploaded as is.
     assert!(atlas.get_or_insert(key(1), || Some(bmp(5, 3))).is_none());
     let e = atlas.get_or_insert(key(2), || Some(rgba(5, 3, 7))).unwrap();
     match &atlas.take_uploads()[..] {
@@ -617,7 +604,6 @@ fn color_atlas_packs_four_bytes_per_pixel() {
         }
         other => panic!("unexpected {other:?}"),
     }
-    // Growing and repacking move whole texels.
     fill_rgba(&mut atlas, 10..40);
     assert_eq!(atlas.size(), 128);
     atlas.reupload_all();
@@ -665,8 +651,6 @@ fn fill_rgba(atlas: &mut GlyphAtlas, keys: std::ops::Range<u16>) {
 
 #[test]
 fn untaken_uploads_stay_bounded() {
-    // Nobody takes the uploads (no surface, or a host that does not know this atlas):
-    // the queue collapses to one copy of the atlas instead of growing without end.
     let mut atlas = GlyphAtlas::new_color(64, 64);
     let limit = 64 * 64 * 4;
     for frame in 0..50u16 {
@@ -684,7 +668,6 @@ fn untaken_uploads_stay_bounded() {
             .sum();
         assert!(queued <= 3 * limit, "{queued} bytes queued");
     }
-    // What is left still rebuilds the atlas exactly.
     let ups = atlas.take_uploads();
     assert!(matches!(ups[0], AtlasUpload::Resize(64)), "{:?}", ups.len());
     let mut texture = vec![0u8; limit];
@@ -712,20 +695,15 @@ fn clear_forgets_every_glyph_and_wipes_the_pixels() {
     assert_ne!(atlas.generation(), generation, "uvs from before are stale");
     assert_eq!(atlas.size(), 64);
     assert!(atlas.pixels.iter().all(|&b| b == 0));
-    // The pixels and the four glyph regions queued are wiped.
     assert_eq!(wiped, 64 * 64 + 4 * 20 * 20);
-    // The queued glyph regions are gone; a clear blanks the texture. The new atlas's
-    // resize, not taken yet, stays ahead of it: only the upload stream tells the backend
-    // the texture's size.
+    // The resize was not taken yet, so it stays ahead of the clear.
     let uploads = atlas.take_uploads();
     assert_eq!(kinds(&uploads), "RC");
     assert!(matches!(uploads[0], AtlasUpload::Resize(64)));
-    // It fills again from the first cell, one pixel in from the corner, as a new atlas does.
     let e = atlas
         .get_or_insert(key(9), || Some(bmp(20, 20)))
         .expect("fits");
     assert_eq!((e.uv.x, e.uv.y), (1.0, 1.0));
-    // With no resize waiting and the size unchanged, the clear alone.
     drop(atlas.take_uploads());
     atlas.clear();
     assert_eq!(kinds(&atlas.take_uploads()), "C");
@@ -734,8 +712,8 @@ fn clear_forgets_every_glyph_and_wipes_the_pixels() {
 #[test]
 fn pixels_and_regions_let_go_of_are_wiped() {
     let area = 64 * 64;
-    // Nine 20 px glyphs fill a 64 px atlas; the tenth grows it: the queued regions go, and the
-    // old pixels are handed on as the one that takes their place.
+    // Nine 20 px glyphs fill a 64 px atlas and the tenth grows it. The queued regions are wiped and
+    // the old pixels handed on.
     let mut atlas = GlyphAtlas::new(64, 128);
     fill(&mut atlas, 0..9);
     assert_eq!(wiped_by(|| fill(&mut atlas, 9..10)), 9 * 20 * 20, "grow");
@@ -745,17 +723,15 @@ fn pixels_and_regions_let_go_of_are_wiped() {
         4 * area + area + 20 * 20,
         "the atlas and its queue"
     );
-    // A repack after eviction: the old pixels go.
     let mut atlas = GlyphAtlas::new(64, 64);
     fill(&mut atlas, 0..9);
     drop(atlas.take_uploads());
     for _ in 0..3 {
         atlas.begin_frame();
     }
-    // ... as the new ones are written over them, in the block that is the upload.
+    // The repack writes the new pixels over the old ones instead of wiping them.
     assert_eq!(wiped_by(|| fill(&mut atlas, 9..10)), 0, "repack");
     assert!(uploads_the_pixels(&mut atlas));
-    // Regions nobody took collapse into one copy: the ones dropped go.
     let mut atlas = GlyphAtlas::new(64, 64);
     drop(atlas.take_uploads());
     let full = || AtlasUpload::Region {
@@ -772,7 +748,6 @@ fn pixels_and_regions_let_go_of_are_wiped() {
     });
     assert_eq!(wiped, 3 * area, "collapse");
     assert_eq!(kinds(&atlas.uploads), "G");
-    // Queuing everything again for a new texture: the regions queued before go.
     let mut atlas = GlyphAtlas::new(64, 64);
     drop(atlas.take_uploads());
     fill(&mut atlas, 0..2);
@@ -781,11 +756,9 @@ fn pixels_and_regions_let_go_of_are_wiped() {
 
 #[test]
 fn dropping_the_atlas_wipes_its_pixels_and_queue() {
-    // The pixels, plus every region queued and not taken: two 20 x 20 glyphs.
     let mut atlas = GlyphAtlas::new(64, 128);
     fill(&mut atlas, 0..2);
     assert_eq!(wiped_by(|| drop(atlas)), 64 * 64 + 2 * 20 * 20);
-    // Nothing queued: the pixels alone.
     let mut atlas = GlyphAtlas::new(64, 128);
     drop(atlas.take_uploads());
     assert_eq!(wiped_by(|| drop(atlas)), 64 * 64);
@@ -794,21 +767,18 @@ fn dropping_the_atlas_wipes_its_pixels_and_queue() {
 #[test]
 fn refused_bitmaps_are_wiped() {
     let mut atlas = GlyphAtlas::new(64, 128);
-    // Its data does not match its size.
     let bad = Bitmap {
         data: vec![200; 7],
         ..bmp(2, 2)
     };
     assert_eq!(wiped_by(|| assert!(atlas.insert(key(1), bad).is_none())), 7);
-    // Too big for the atlas at its largest.
     let wiped = wiped_by(|| assert!(atlas.insert(key(2), bmp(128, 4)).is_none()));
     assert_eq!(wiped, 128 * 4, "too big");
-    // No room even at the largest size, with every glyph in use this frame.
+    // Every glyph is in use in this frame.
     let mut atlas = GlyphAtlas::new(64, 64);
     fill(&mut atlas, 0..9);
     let wiped = wiped_by(|| assert!(atlas.insert(key(9), bmp(20, 20)).is_none()));
     assert_eq!(wiped, 20 * 20, "full");
-    // A packed glyph's bytes are not wiped: they go to the texture.
     let mut atlas = GlyphAtlas::new(64, 64);
     assert_eq!(wiped_by(|| fill(&mut atlas, 0..1)), 0);
 }
@@ -827,7 +797,6 @@ fn glyphs_and_icons_share_the_atlas_but_never_an_entry() {
         .expect("fits");
     assert_eq!(atlas.len(), 2);
     assert!(atlas.get_or_insert(icon, || panic!("cached")).is_some());
-    // Eviction and repacking treat both alike: a stale icon goes, a used one moves.
     fill(&mut atlas, 1..8);
     for _ in 0..3 {
         atlas.begin_frame();
@@ -838,16 +807,12 @@ fn glyphs_and_icons_share_the_atlas_but_never_an_entry() {
     let moved = atlas.get(icon).expect("the used icon stays");
     assert_ne!(moved.uv, i.uv, "repacked into the first cell");
     assert_eq!((moved.uv.x, moved.uv.y), (1.0, 1.0));
-    // Clearing forgets icons too.
     atlas.clear();
     assert!(atlas.is_empty() && !atlas.contains(icon));
 }
 
-/// How much faster the atlas's hasher looks glyphs up than std's SipHash, for one screen of
-/// text looked up 60 times, and what keying the map by [`AtlasKey`] (glyphs and icons) costs.
-/// A measurement to run by hand (`cargo test -p framebind-text --release -- --ignored --nocapture
-/// hash_lookup`), not a check: timings vary by machine and load,
-/// so it asserts nothing about them.
+/// Prints how much faster the atlas's hasher is than SipHash, for one screen of text looked up 60
+/// times, and what keying the map by [`AtlasKey`] costs.
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn hash_lookup_speed() {
@@ -882,7 +847,6 @@ fn hash_lookup_speed() {
          {shared_time:?} for 60 x {} lookups",
         keys.len()
     );
-    // As the atlas looks up: the slot it keeps per key, marked used.
     let slot = || Slot {
         entry: AtlasEntry {
             uv: Rect {
@@ -922,7 +886,7 @@ fn hash_lookup_speed() {
         s.last_used = frame;
         Some(s.entry)
     }));
-    // The atlas's `get` as it was before icons came, beside today's, called the same way.
+    // The atlas's `get` with glyph keys alone, for comparison.
     struct Before {
         entries: FxHashMap<GlyphKey, Slot>,
         frame: u64,
@@ -956,14 +920,13 @@ fn hash_lookup_speed() {
     );
 }
 
-/// The texture `uploads` build, replayed from `side` × `side` blank pixels of `bpp` bytes.
+/// Replays `uploads` on a texture of `side` × `side` blank pixels of `bpp` bytes.
 fn replay(uploads: &[AtlasUpload], mut side: u32, bpp: usize) -> Vec<u8> {
     let mut texture = vec![0u8; area(side, bpp as u32)];
     for u in uploads {
         match u {
             AtlasUpload::Resize(s) => {
                 side = *s;
-                // Every backend zeroes a new texture.
                 texture = vec![0; area(side, bpp as u32)];
             }
             AtlasUpload::Clear => texture.fill(0),
@@ -986,7 +949,6 @@ fn clear_shrinks_the_atlas_and_queues_a_blank_without_a_copy() {
     assert!(atlas.size() > 64);
     drop(atlas.take_uploads());
     atlas.clear();
-    // Under memory pressure the grown buffer goes, and nothing as large is queued.
     assert_eq!(atlas.size(), 64);
     assert_eq!(atlas.pixels.capacity(), 64 * 64);
     let uploads = atlas.take_uploads();
@@ -997,12 +959,10 @@ fn clear_shrinks_the_atlas_and_queues_a_blank_without_a_copy() {
         atlas.pixels,
         "a blank texture of the new size"
     );
-    // It grows again as text needs it, and the stream still builds what it holds.
     fill(&mut atlas, 30..40);
     let more = atlas.take_uploads();
     let all: Vec<AtlasUpload> = uploads.into_iter().chain(more).collect();
     assert_eq!(replay(&all, 128, 1), atlas.pixels);
-    // The color atlas too.
     let mut color = GlyphAtlas::new_color(64, 256);
     fill_rgba(&mut color, 0..30);
     drop(color.take_uploads());
@@ -1011,8 +971,7 @@ fn clear_shrinks_the_atlas_and_queues_a_blank_without_a_copy() {
     assert_eq!(kinds(&color.take_uploads()), "RC");
 }
 
-/// Each upload as `R` (a resize), `G` (a region) or `C` (a clear), for messages: the data
-/// is long.
+/// Each upload as `R` (a resize), `G` (a region) or `C` (a clear).
 fn kinds(uploads: &[AtlasUpload]) -> String {
     uploads
         .iter()
@@ -1026,7 +985,6 @@ fn kinds(uploads: &[AtlasUpload]) -> String {
 
 #[test]
 fn atlas_debug_shows_sizes_only() {
-    // No glyph id, atlas position, bearing or pixel: sizes and lengths only.
     assert_eq!(
         format!("{:?}", key(77)),
         "GlyphKey { px_q: 128, weight: 400, .. }"
@@ -1058,8 +1016,6 @@ fn atlas_debug_shows_sizes_only() {
     assert_eq!(format!("{:?}", AtlasUpload::Clear), "Clear");
 }
 
-/// Whether room may come is known from counts, which hold whatever happens to the entries: used
-/// again, replaced, blank, evicted, or left for more than one frame.
 #[test]
 fn the_counts_of_use_match_the_entries() {
     let mut atlas = GlyphAtlas::new(32, 64);

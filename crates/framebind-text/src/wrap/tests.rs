@@ -1,6 +1,7 @@
 use super::*;
 use crate::TextPainter;
-use crate::test_support::font;
+use crate::raster::png::tests::fonts::{font_of, tables};
+use crate::test_support::{TEXT_PAGE, font};
 use framebind_render::color::Rgba;
 use framebind_render::scene::Scene;
 use framebind_render::testing;
@@ -19,7 +20,6 @@ fn lay(text: &str, max_width: Option<f32>, max_lines: Option<u32>) -> TextLayout
     TextPainter::new(font()).layout(text, &style(max_lines), max_width)
 }
 
-/// [`is_quiet_cut`] of a cut at `b` in the paragraph `text`.
 fn quiet(text: &str, b: usize) -> bool {
     is_quiet_cut(text, b, script_settled_from(text))
 }
@@ -131,7 +131,7 @@ fn max_lines_adds_ellipsis_and_truncated() {
 
 #[test]
 fn break_positions_skip_boundaries_inside_a_cluster() {
-    // Graphemes at 0, 1, 2, 3; one glyph covers the clusters at 1..3 (a ligature).
+    // One glyph covers the clusters at 1..3 (a ligature).
     assert_eq!(break_positions(&[0, 1, 2, 3], &[0, 1, 3]), vec![0, 1, 3]);
     assert_eq!(break_positions(&[0, 1, 2], &[]), vec![0, 1, 2]);
     assert_eq!(break_positions(&[], &[0]), Vec::<usize>::new());
@@ -159,7 +159,7 @@ fn wrapped_glyphs_are_neither_lost_nor_duplicated() {
                 .collect();
             let want: Vec<u16> = whole.lines[0].glyphs.iter().map(|g| g.id).collect();
             assert_eq!(ids, want);
-            // Each line's glyphs come from its own range: shaping the range alone gives the same count.
+            // Shaping a line's range alone gives the same number of glyphs.
             for line in &l.lines {
                 let own = lay(&text[line.range.clone()], None, None);
                 assert_eq!(own.lines[0].glyphs.len(), line.glyphs.len());
@@ -262,8 +262,8 @@ fn degenerate_input_is_finite_and_does_not_panic() {
 
 #[test]
 fn wrap_across_runs_keeps_break_rules() {
-    // The Latin font is a subset of the full one, so a two-font layout must wrap exactly
-    // like the full font alone: only the shaping runs differ.
+    // The Latin font is a subset of the full one, so a two-font layout must wrap like the full font
+    // alone.
     let (fonts, _) = crate::test_support::fixture_collection(None);
     let mut mixed = TextPainter::with_collection(fonts);
     let mut single = TextPainter::new(font());
@@ -298,7 +298,6 @@ fn wrap_across_runs_keeps_break_rules() {
             assert_eq!(x.glyphs.len(), y.glyphs.len());
             assert!(bounds.contains(&x.range.start) && bounds.contains(&x.range.end));
         }
-        // Glyphs keep their fonts through wrapping.
         let wrapped: Vec<u32> = a
             .lines
             .iter()
@@ -306,7 +305,6 @@ fn wrap_across_runs_keeps_break_rules() {
             .collect();
         assert_eq!(wrapped, fonts, "at {max}");
     }
-    // The ellipsis still cuts on a grapheme boundary and comes from the primary font.
     let cut = mixed.layout(text, &style(Some(1)), Some(80.0));
     assert!(cut.truncated);
     assert_eq!(cut.lines[0].glyphs.last().map(|g| g.font), Some(0));
@@ -379,7 +377,7 @@ fn offset_at_clamps_outside_the_text() {
     assert_eq!(l.offset_at(1e6, 1e6), text.len());
     assert_eq!(l.offset_at(1e6, 1.0), l.lines[0].range.end);
     assert_eq!(l.offset_at(f32::NAN, f32::NAN), 0);
-    // Nearest stop: just past the middle of "a" rounds to after "a".
+    // Just past the middle of "a" rounds to after "a".
     let mid = l.lines[0].carets[1].1;
     assert_eq!(l.offset_at(mid + 0.1, 1.0), 1);
     assert_eq!(l.offset_at(mid - 0.1, 1.0), 1);
@@ -399,7 +397,6 @@ fn selection_rects_span_lines() {
     assert_eq!((r[1][0], r[1][1], r[1][3]), (0.0, lp, lp));
     assert!((r[1][2] - l.lines[1].carets[1].1).abs() < 1e-3);
     assert!(l.selection_rects(2..2).is_empty());
-    // An empty line inside the selection still has width.
     let l = lay("a\n\nb", None, None);
     let r = l.selection_rects(0..4);
     assert_eq!(r.len(), 3);
@@ -419,8 +416,7 @@ fn empty_text_has_one_caret_stop() {
 
 #[test]
 fn ligature_interior_has_no_stop() {
-    // Find a pair the fixture font ligates (fewer glyphs than graphemes) and check that
-    // no stop falls inside its cluster.
+    // Find a pair the fixture font ligates and check that no stop falls inside its cluster.
     let pairs = ["fi", "fl", "ff", "ffi", "ffl"];
     let (text, l) = pairs
         .iter()
@@ -438,7 +434,6 @@ fn tap_past_a_soft_wrapped_line_stays_on_it() {
     let at = l.offset_at(1e6, 1.0);
     assert_eq!(l.caret(at).line, 0);
     assert!(at < l.lines[0].range.end);
-    // The last line and a hard-break line keep their end stop.
     assert_eq!(l.offset_at(1e6, l.line_px + 1.0), text.len());
     let h = lay("ab\ncd", None, None);
     assert_eq!(h.offset_at(1e6, 1.0), 2);
@@ -470,7 +465,6 @@ fn zero_line_height_still_separates_lines() {
     let l = TextPainter::new(font()).layout("ab\ncd", &s, None);
     assert!(l.line_px > 0.0, "{}", l.line_px);
     assert!(l.lines[1].baseline > l.lines[0].baseline);
-    // A tap on the second line lands on it.
     let y = l.lines[1].baseline;
     assert_eq!(l.offset_at(0.0, y), 3);
     assert_eq!(l.caret(4).line, 1);
@@ -496,7 +490,6 @@ fn caret_inside_a_grapheme_rounds_down() {
         assert_eq!(l.caret(byte), start, "byte {byte}");
     }
     assert!(l.caret(9).x > start.x);
-    // Inside a ligature too: between its stops the caret stays at the first.
     let pairs = ["fi", "fl", "ff", "ffi", "ffl"];
     let (t, l) = pairs
         .iter()
@@ -517,18 +510,16 @@ fn selection_rects_over_a_soft_wrap() {
     assert_eq!(r.len(), 2, "{r:?}");
     let lp = l.line_px;
     let x2 = l.lines[0].carets[2].1;
-    // The first line from "l" to the line's end stop, with no extra width: a soft wrap is
-    // not a selected line break.
+    // From "l" to the line's end stop, with no extra width, because a soft wrap is not a selected
+    // line break.
     let end_x = l.lines[0].carets.last().map(|c| c.1).expect("stops");
     assert!((r[0][0] - x2).abs() < 1e-3);
     assert!((r[0][2] - (end_x - x2)).abs() < 1e-3, "{r:?}");
     assert_eq!((r[0][1], r[0][3]), (0.0, lp));
-    // The second from its start to after "aga".
+    // From its start to after "aga".
     assert_eq!((r[1][0], r[1][1], r[1][3]), (0.0, lp, lp));
     assert!((r[1][2] - l.lines[1].carets[3].1).abs() < 1e-3);
-    // A selection that ends exactly at the wrap stays on the first line.
     assert_eq!(l.selection_rects(2..wrap).len(), 1);
-    // One that starts there is on the second line only.
     let r = l.selection_rects(wrap..wrap + 3);
     assert_eq!(r.len(), 1);
     assert_eq!(r[0][1], lp);
@@ -559,7 +550,7 @@ fn builders_set_one_field_each() {
 
 #[test]
 fn the_cache_spares_what_the_current_frame_used() {
-    // The cache's clock is the painter's frame, so every layout of a frame is "the latest".
+    // The cache's clock is the painter's frame.
     let mut p = TextPainter::new(font());
     for _ in 0..3 {
         p.atlas_mut().begin_frame();
@@ -568,7 +559,7 @@ fn the_cache_spares_what_the_current_frame_used() {
     p.layout("b", &style(None), None);
     let c = p.paras_mut();
     assert_eq!(c.tick, 3);
-    // Both paragraphs are kept, so the check below is not of an empty cache.
+    // So that the check below is not of an empty cache.
     assert_eq!(c.entries.values().flatten().count(), 2);
     assert!(c.entries.values().flatten().all(|e| e.used == 3));
 }
@@ -588,21 +579,20 @@ fn sensitive_text_is_not_kept() {
         p.clear_text_caches();
         assert!(p.paras_mut().is_empty());
         let l = p.layout(text, &secret, Some(200.0));
-        // The same lines; only the sensitive flag differs, and equality includes it.
+        // Equality includes the sensitive flag.
         let mut want = fresh.clone();
         want.sensitive = true;
         assert_eq!(l, want, "{text:?}: laid out the same");
         assert!(p.paras_mut().is_empty(), "{text:?}: nothing kept");
     }
-    // Plain text is kept until the caches are cleared.
     p.layout("plain", &style(None), None);
     assert!(!p.paras_mut().is_empty());
     p.clear_text_caches();
     assert!(p.paras_mut().is_empty());
 }
 
-/// `n` characters of Japanese on one line, punctuated but without a single space, in a
-/// pseudo-random order so no two chunks are alike.
+/// `n` characters of punctuated Japanese without a space, in a pseudo-random order, so that no two
+/// chunks are alike.
 fn japanese_line(n: usize) -> String {
     let chars: Vec<char> = "日本語のテキストですこれはメモの文章で毎書きます、。"
         .chars()
@@ -641,7 +631,6 @@ fn editing_one_long_line_reshapes_one_chunk() {
         );
         start = end;
     }
-    // A character typed early in a chunk in the middle.
     let at = ends[ends.len() / 2] + 30;
     let mut edited = note.clone();
     edited.insert(at, 'あ');
@@ -655,12 +644,12 @@ fn editing_one_long_line_reshapes_one_chunk() {
 
 #[test]
 fn chunked_shaping_matches_shaping_whole() {
-    // Chunks of 64 to 128 bytes here, so there are many cuts, and x stays small enough
-    // that f32 rounding does not hide a shift at a cut.
+    // Small chunks, so that there are many cuts and x stays small enough for f32 rounding not to
+    // hide a shift.
     let latin = "The quick brown fox jumps over the lazy dog, then naps. ".repeat(20);
     let cjk = "日本語 のテキスト です。 これは メモの文章で、毎日 書きます。 ".repeat(12);
-    // "★" is in an early fallback and in the CJK font: after Japanese the CJK font keeps
-    // it, wherever a chunk starts. Emoji followed by spaces, and brackets after a cut.
+    // "★" is in an early fallback and in the CJK font. After Japanese the CJK font keeps it,
+    // wherever a chunk starts.
     let mixed = "日本語 \u{2605} notes \u{1F600} ok, (メモ) \u{1F44D}  done x\u{2605}. ".repeat(12);
     let fixture = || crate::test_support::fixture_collection(None).0;
     let cases: [(String, &dyn Fn() -> FontCollection); 3] = [
@@ -694,43 +683,40 @@ fn chunked_shaping_matches_shaping_whole() {
         }
         assert!(chunked.fonts().paragraphs_shaped > whole.fonts().paragraphs_shaped);
     }
-    // No cut right after an emoji and its spaces: the spaces' font depends on the text
-    // after them.
+    // The font of spaces after an emoji depends on the text after them.
     assert!(!quiet("x\u{1F600}  y", "x\u{1F600}  ".len()));
     assert!(quiet("x a  y", "x a  ".len()));
-    // Nor after an emoji, neutral characters and then spaces; after text, neutral
-    // characters and spaces it may.
+    // Nor after an emoji, neutral characters and then spaces. After text they are fine.
     assert!(!quiet("x\u{1F600}!  y", "x\u{1F600}!  ".len()));
     assert!(!quiet(
         "\u{1F600}, (\u{2014}) y",
         "\u{1F600}, (\u{2014}) ".len()
     ));
     assert!(quiet("x a!  y", "x a!  ".len()));
-    // Nor where only neutral characters come before (they take the font after them).
+    // Neutral characters at the start take the font after them.
     assert!(!quiet("!? (y", "!? ".len()));
     assert!(quiet("\u{1F600} a, (-) y", "\u{1F600} a, (-) ".len()));
-    // Only the space and ASCII punctuation may lie between the text and the cut: the
-    // primary font has those, but a dash the text's font lacks may come from any font.
+    // The primary font has the space and ASCII punctuation, but a dash may come from any font.
     assert!(!quiet(
         "\u{1F600} a, (\u{2014}) y",
         "\u{1F600} a, (\u{2014}) ".len()
     ));
-    // Nor after a symbol, which an emoji font may draw.
+    // An emoji font may draw the symbol.
     assert!(!quiet("a \u{2665} y", "a \u{2665} ".len()));
     // Before a pictograph that follows text, the emoji font's run begins.
     assert!(quiet("great\u{1F389} y", "great".len()));
     assert!(quiet("great! \u{1F389}", "great! ".len()));
     assert!(!quiet("\u{1F389}\u{1F389} y", "\u{1F389}".len()));
-    // Not before a keycap or "©" plus VS16: a text font may draw their first character.
+    // A text font may draw the first character of a keycap or of "©" plus VS16.
     assert!(!quiet("a1\u{FE0F}\u{20E3}", 1));
     assert!(!quiet("a\u{a9}\u{FE0F}", 1));
-    // Not inside a grapheme: a mark on a space, a modifier on a letter.
+    // Inside a grapheme: a mark on a space, a modifier on a letter.
     assert!(!quiet("a \u{301}b", 2));
     assert!(!quiet("a\u{1F3FB}b", 1));
 }
 
-/// Latin primary font; then a family with only "★"; then the full font as Japanese; then
-/// a color emoji font.
+/// A Latin primary font, a family with only "★", the full font as Japanese, and a colour emoji
+/// font.
 fn mixed_collection() -> FontCollection {
     use crate::test_support::{
         chain_of, emoji_font_bytes, full_bytes, latin_bytes, latin_glyph, with_cmap12,
@@ -752,7 +738,7 @@ fn mixed_collection() -> FontCollection {
     })
 }
 
-/// The break opportunities of one paragraph, as [`Ctx::para`] finds them.
+/// As [`Ctx::para`] finds them.
 fn allowed_of(paragraph: &str) -> Vec<usize> {
     linebreaks(paragraph)
         .filter(|&(_, op)| op == BreakOpportunity::Allowed)
@@ -760,8 +746,8 @@ fn allowed_of(paragraph: &str) -> Vec<usize> {
         .collect()
 }
 
-/// Asserts two layouts of `text` are the same: lines, fonts, glyph ids and caret offsets
-/// exactly, x positions to within the rounding of the sums that place them.
+/// Lines, fonts, glyph ids and caret offsets must be equal, x positions up to the rounding of their
+/// sums.
 fn assert_same_layout(text: &str, a: &TextLayout, b: &TextLayout) {
     assert_eq!(a.lines.len(), b.lines.len(), "{text:?}");
     for (x, y) in a.lines.iter().zip(&b.lines) {
@@ -788,19 +774,15 @@ struct Cuts {
     short: usize,
     /// Exact cuts after the window.
     long: usize,
-    /// Forced cuts: the accepted exception.
+    /// Forced cuts.
     forced: usize,
 }
 
-/// Checks [`chunk_ends`] on every paragraph of `text` at `max` bytes a chunk, and returns
-/// how many of its cuts were forced.
+/// Checks [`chunk_ends`] on every paragraph of `text` and returns how many cuts were forced.
 ///
-/// Every end is a grapheme boundary past the one before, and every cut has text before it.
-/// Itemised chunk by chunk, each after the carry of the one before, the paragraph gets the
-/// fonts and scripts it gets whole, forced cuts included. A cut is exact (a break opportunity that
-/// [`is_quiet_cut`] accepts) or forced, and a forced one is the stated exception: the
-/// `2 * max` bytes from the chunk's start hold no exact cut and the paragraph goes on
-/// after them.
+/// Every end is a grapheme boundary past the one before, with text before it. Itemised chunk by
+/// chunk, the paragraph gets the fonts and scripts it gets whole. A forced cut comes only when the
+/// `2 * max` bytes from the chunk's start hold no exact one.
 fn check_chunk_ends(text: &str, max: usize, fonts: &mut FontCollection, cuts: &mut Cuts) -> usize {
     let mut forced = 0;
     let mut from = 0;
@@ -871,13 +853,12 @@ fn mixed_painter(bytes: usize) -> TextPainter {
     p
 }
 
-/// Checks the chunk ends of a text at 16, 32 and 64 bytes a chunk ([`check_chunk_ends`]),
-/// and that its layout in chunks is its layout whole, at every size that forced no cut.
-/// The layouts are wrapped narrow, so the break positions show in the line ranges, and
-/// have caret stops.
+/// Checks the chunk ends of a text at 16, 32 and 64 bytes a chunk, and that its layout in chunks
+/// equals its layout whole at every size without a forced cut. The layouts are wrapped narrow, so
+/// break positions show in the line ranges.
 ///
-/// The fixture's advances are multiples of 0.02 px at this size, so no line fits
-/// [`NARROW`] to within the rounding of the sums, where the two could break apart.
+/// The fixture's advances are multiples of 0.02 px at this size, so no line fits [`NARROW`] so
+/// closely that rounding could move a break.
 struct ChunkCheck {
     whole: TextPainter,
     chunked: [(usize, TextPainter); 3],
@@ -906,9 +887,8 @@ impl ChunkCheck {
         self.check_sizes(text, 0, 3);
     }
 
-    /// [`Self::check`], but with at most `layouts` chunked layouts, tried from the
-    /// `first` size on: shaping is what takes the time, and the chunk ends and the fonts
-    /// are still checked at all three sizes.
+    /// [`Self::check`] with at most `layouts` chunked layouts, from the `first` size on, because
+    /// shaping takes the time. Chunk ends and fonts are still checked at all sizes.
     fn check_sizes(&mut self, text: &str, first: usize, layouts: usize) {
         let s = TextStyle {
             editable: true,
@@ -930,7 +910,7 @@ impl ChunkCheck {
     }
 }
 
-/// xorshift64: a fixed seed gives the same texts on every run, with no new dependency.
+/// xorshift64, with a fixed seed.
 struct Rng(u64);
 
 impl Rng {
@@ -942,11 +922,9 @@ impl Rng {
     }
 }
 
-/// What the generated texts are made of. Words with the fixture font's ligatures (fi, ff,
-/// fl) and kerning pairs (AV, To, Wa, LT, Yo); digits; the space; ASCII punctuation;
-/// other neutral characters; emoji the emoji font has (with a modifier, a flag and a ZWJ
-/// family) and two it lacks; symbols; combining marks, one of them on a space; Japanese;
-/// and a hard break.
+/// What the generated texts are made of: words with ligatures and kerning pairs, digits, the space,
+/// ASCII punctuation, other neutral characters, emoji (two of which the emoji font lacks), symbols,
+/// combining marks, Japanese, and a hard break.
 const TOKENS: [&[&str]; 10] = [
     &[
         "fine", "office", "fluff", "file", "AVATAR", "Wave", "To", "Type", "LT", "Yo", "the", "a",
@@ -997,9 +975,9 @@ const TOKENS: [&[&str]; 10] = [
     &["\n"],
 ];
 
-/// How often each kind of [`TOKENS`] comes up, per kind of text: prose, emoji with spaces
-/// and little text, words run together, words with nothing between them at all, Japanese,
-/// an even mix, words and emoji by turns, and prose thick with punctuation and symbols.
+/// How often each kind of [`TOKENS`] comes up, per kind of text: prose, emoji with spaces and
+/// little text, words run together, words with nothing between them, Japanese, an even mix, words
+/// and emoji by turns, and prose with much punctuation.
 const MIXES: [[usize; 10]; 8] = [
     [40, 5, 45, 8, 2, 3, 1, 3, 0, 1],
     [2, 1, 40, 4, 2, 45, 3, 1, 2, 1],
@@ -1035,24 +1013,22 @@ fn chunked_shaping_matches_whole_on_generated_text() {
     let mut rng = Rng(0x2d3_5eed);
     for n in 0..48 {
         let text = generated(&mut rng, &MIXES[n % MIXES.len()]);
-        // One chunked layout a text keeps the test fast; the size goes round.
+        // One chunked layout a text keeps the test fast.
         check.check_sizes(&text, n / MIXES.len(), 1);
     }
     println!(
         "{:?}, {} layouts compared, {} sizes with a forced cut",
         check.cuts, check.compared, check.skipped
     );
-    // Every way a chunk can end came up often, and nearly every text that had a size
-    // without a forced cut (all but the unbroken words) was compared in full.
+    // Every way a chunk can end came up often, and most texts were compared in full.
     let cuts = &check.cuts;
     assert!(cuts.window > 300 && cuts.short > 50 && cuts.long > 50 && cuts.forced > 50);
     assert!(check.compared >= 40, "{}", check.compared);
 }
 
-/// The script each byte of `text` is shaped with, laid out by a new painter on M+ 1p alone
-/// (Latin, Cyrillic and Japanese in one font, so only the script splits its runs) in chunks
-/// of `chunk_bytes`, and the layout. Laid out as sensitive text, which is never cached, so a
-/// chunk that repeats an earlier one is shaped again and every byte is counted.
+/// The script each byte of `text` is shaped with, in chunks of `chunk_bytes`, and the layout. The
+/// font has Latin, Cyrillic and Japanese, so only the script splits its runs. Sensitive text is
+/// never cached, so every byte is counted.
 fn byte_scripts(text: &str, chunk_bytes: usize) -> (Vec<u32>, TextLayout) {
     use crate::test_support::full_bytes;
     let font = crate::Font::from_bytes(full_bytes(), 0).expect("M+ 1p parses");
@@ -1070,15 +1046,12 @@ fn byte_scripts(text: &str, chunk_bytes: usize) -> (Vec<u32>, TextLayout) {
 #[test]
 fn chunked_scripts_match_whole_on_mixed_text() {
     let texts = [
-        // Latin and Cyrillic by turns: a chunk may start with either.
         "Notes and заметки, hello мир. Добрый день, good day. ".repeat(12),
-        // More than a chunk of digits and spaces opens the paragraph, then Cyrillic: whole,
-        // the digits take the script after them.
+        // More than a chunk of digits and spaces opens the paragraph, and takes the Cyrillic script
+        // after it.
         "1234 5678 ".repeat(20) + "мир, добрый день",
-        // Japanese with Latin words.
         "日本語のテキスト and notes です。 メモ ok ".repeat(10),
-        // Greek and Cyrillic with Latin, and Arabic, which M+ 1p draws as `.notdef` but whose
-        // runs the shaper still joins across a cut by their context.
+        // The font has no Arabic, but the shaper still joins its `.notdef` runs across a cut.
         "Καλημέρα κόσμε, hello мир. Γεια σου, good day. ".repeat(10),
         "مرحبا بالعالم hello, السلام عليكم ok. ".repeat(10),
     ];
@@ -1098,9 +1071,6 @@ fn chunked_scripts_match_whole_on_mixed_text() {
     }
 }
 
-/// Laid out whole and in chunks, every run is shaped with the paragraph's text on each side
-/// of it as context, up to [`MAX_CONTEXT_CHARS`] characters, across a script change and a
-/// chunk cut alike.
 #[test]
 fn every_run_reads_the_paragraph_around_it() {
     use crate::test_support::full_bytes;
@@ -1141,8 +1111,7 @@ fn every_run_reads_the_paragraph_around_it() {
     }
 }
 
-/// A chunk is found in the cache only beside the text it was shaped beside: the shaper read
-/// that text as context. Forced cuts (one long word) fall every 16 bytes here.
+/// The shaper read the text around it as context. Forced cuts fall every 16 bytes here.
 #[test]
 fn a_chunk_beside_other_text_is_shaped_again() {
     let mut painter = TextPainter::new(font());
@@ -1150,8 +1119,8 @@ fn a_chunk_beside_other_text_is_shaped_again() {
     let first = "a".repeat(100);
     painter.layout(&first, &style(None), None);
     let shaped = painter.fonts().paragraphs_shaped;
-    // The chunk 0..16 changes; the chunk 16..32 keeps its text, but the characters before it
-    // are not the same, so it is shaped again too. Every later chunk comes from the cache.
+    // The chunk 0..16 changes. The chunk 16..32 keeps its text but not the characters before it.
+    // Every later chunk comes from the cache.
     let second = "a".repeat(14) + "b" + &"a".repeat(85);
     painter.layout(&second, &style(None), None);
     assert_eq!(painter.fonts().paragraphs_shaped - shaped, 2);
@@ -1161,12 +1130,12 @@ fn a_chunk_beside_other_text_is_shaped_again() {
 fn chunk_cuts_that_once_went_wrong() {
     let mut check = ChunkCheck::new();
     let cases = [
-        // The forward scan cut "f|ine", and the fi ligature was lost.
+        // A cut inside "f|ine" would lose the ligature.
         "\u{1F389} ".repeat(200) + "fine",
-        // Cut inside "great", though a cut before each emoji is exact.
+        // A cut before each emoji is exact, so none may fall inside "great".
         "great\u{1F389} ".repeat(40),
         "great\u{1F389} thanks\u{1F64F} ".repeat(30),
-        // Cut between a space and the mark on it, inside a grapheme.
+        // A cut between a space and the mark on it would be inside a grapheme.
         "ab \u{301}cd ef ".repeat(30),
     ];
     for text in &cases {
@@ -1178,7 +1147,7 @@ fn chunk_cuts_that_once_went_wrong() {
 
 #[test]
 fn the_cache_stays_bounded_within_one_frame() {
-    // 50 different long texts, no frame in between: the current frame cannot keep all.
+    // 50 different long texts in one frame are more than the cache keeps.
     let mut p = TextPainter::new(font());
     for k in 0..50 {
         let text = format!("{k} ") + &"lorem ipsum dolor ".repeat(560);
@@ -1186,7 +1155,6 @@ fn the_cache_stays_bounded_within_one_frame() {
         let size = p.paras_mut().size;
         assert!(size <= 2 * MAX_CACHED_BOUNDS, "after {k}: {size}");
     }
-    // The latest layout is still cached.
     let text = "49 ".to_owned() + &"lorem ipsum dolor ".repeat(560);
     let shaped = p.fonts().paragraphs_shaped;
     p.layout(&text, &style(None), Some(300.0));
@@ -1195,27 +1163,25 @@ fn the_cache_stays_bounded_within_one_frame() {
 
 #[test]
 fn chunk_ends_without_breaks_fall_on_graphemes() {
-    // 18 KB of one word with combining marks: no break anywhere, so the cuts are forced,
-    // on grapheme boundaries at the window's end. What is left within two chunk sizes of
-    // the end is one chunk, not cut again.
+    // 18 KB of one word with combining marks has no break, so the cuts are forced. What is left
+    // within two chunk sizes of the end is one chunk.
     let text = "e\u{301}".repeat(6000);
     let ends = chunk_ends(&text, &[], CHUNK_BYTES);
     assert_eq!(ends, vec![4095, 8190, 12_285, text.len()]);
     assert_eq!(chunk_ends("short", &[], CHUNK_BYTES), vec![5]);
     assert_eq!(chunk_ends("", &[], CHUNK_BYTES), vec![0]);
-    // Emoji and spaces with text only at the end: the fonts are settled nowhere before
-    // the text, and no exact cut follows it, so the paragraph is one chunk.
+    // The fonts are settled nowhere before the text, and no exact cut follows it, so the paragraph
+    // is one chunk.
     let party = "\u{1F389} ".repeat(200) + "fine";
     assert_eq!(
         chunk_ends(&party, &allowed_of(&party), 64),
         vec![party.len()]
     );
-    // With more text after it, the chunk ends at the first exact cut, not inside "fine".
+    // With more text after it, the chunk ends at the first exact cut and not inside "fine".
     let party = "\u{1F389} ".repeat(200) + "fine words " + &"x".repeat(200);
     let ends = chunk_ends(&party, &allowed_of(&party), 64);
     assert_eq!(ends[0], 1000 + "fine ".len());
-    // A word and an emoji by turns: every cut is exact, before an emoji or after the
-    // space that follows a word.
+    // Every cut is exact, before an emoji or after the space that follows a word.
     let mixed = "word\u{1F389} more ".repeat(100);
     let allowed = allowed_of(&mixed);
     let ends = chunk_ends(&mixed, &allowed, 64);
@@ -1231,7 +1197,7 @@ fn chunk_ends_without_breaks_fall_on_graphemes() {
     }
 }
 
-/// The work [`chunk_ends`] does on `text` (cuts looked at plus bytes walked), per byte.
+/// The work [`chunk_ends`] does on `text`, per byte.
 fn chunk_work(text: &str, max: usize) -> f64 {
     let allowed = allowed_of(text);
     WORK.with(|w| w.set(0));
@@ -1242,10 +1208,7 @@ fn chunk_work(text: &str, max: usize) -> f64 {
 
 #[test]
 fn chunk_finding_is_linear() {
-    // Texts made to send every look back, and every scan forward, as far as it can go:
-    // no settled fonts anywhere, cuts refused one after another, one cluster that is the
-    // whole text, text only at the very start or the very end, and a cut just past each
-    // window's start.
+    // Texts that send every look back and every scan forward as far as it can go.
     let texts: [(&str, &dyn Fn(usize) -> String); 10] = [
         ("flags", &|n| "\u{1F1E9}\u{1F1EA}".repeat(n)),
         ("emoji and spaces", &|n| "\u{1F389} ".repeat(n)),
@@ -1268,7 +1231,7 @@ fn chunk_finding_is_linear() {
     ];
     for (name, make) in texts {
         for max in [16, 256] {
-            // The same work per byte at four times the length, and little of it.
+            // The same work per byte at four times the length.
             let (small, large) = (chunk_work(&make(1_000), max), chunk_work(&make(4_000), max));
             assert!(
                 large < 1.2 * small + 1.0,
@@ -1305,11 +1268,10 @@ fn editing_a_long_note_reshapes_one_paragraph() {
         "100k Japanese: first layout {first_time:?}, {shaped} paragraphs, {checks} slot checks"
     );
     assert_eq!(shaped, 1000, "every paragraph once");
-    // Each character reuses the font of the one before it: the fallback chain (9 slots)
-    // is looked at once per paragraph, not once per character (712,000 checks before).
+    // Each character reuses the font of the one before it, so the chain of 9 slots is looked at
+    // once per paragraph.
     assert!(checks <= 9 * 1000, "{checks} slot checks");
 
-    // One character typed in the middle: one paragraph is shaped again.
     let at = note
         .char_indices()
         .nth(50_050)
@@ -1322,21 +1284,19 @@ fn editing_a_long_note_reshapes_one_paragraph() {
     println!("one-character edit: {:?}", started.elapsed());
     assert_eq!(p.fonts().paragraphs_shaped - shaped, 1);
     assert!(p.fonts().slot_checks - checks < 10);
-    // And the result is the layout a fresh painter makes.
     let (fonts, _) = crate::test_support::fixture_collection(None);
     let started = std::time::Instant::now();
     let fresh = TextPainter::with_collection(fonts).layout(&edited, &style(None), Some(300.0));
     println!("the same without the cache: {:?}", started.elapsed());
     assert_eq!(second, fresh);
     assert!(second.lines.len() >= first.lines.len());
-    // Laying the same text out again at another width reshapes nothing.
+    // At another width nothing is shaped again.
     let before = p.fonts().paragraphs_shaped;
     let narrow = p.layout(&edited, &style(None), Some(150.0));
     assert_eq!(p.fonts().paragraphs_shaped, before);
     assert!(narrow.lines.len() > second.lines.len());
 }
 
-/// Texts with every kind of hard break and the break rules around them.
 const BREAK_CORPUS: [&str; 10] = [
     "ab\ncd\r\nef\rgh\u{b}ij\u{c}kl\u{85}mn\u{2028}op\u{2029}qr",
     "a \n b\n\n\r\n\r\r\n",
@@ -1354,11 +1314,10 @@ const BREAK_CORPUS: [&str; 10] = [
 fn paragraphs_split_where_uax14_breaks() {
     for text in BREAK_CORPUS {
         if text.is_empty() {
-            // UAX #14 has no break in an empty text; layout makes it one empty paragraph.
+            // UAX #14 has no break in an empty text. Layout makes it one empty paragraph.
             assert_eq!(paragraph_ends(text), vec![0]);
             continue;
         }
-        // The mandatory breaks of the whole text, the end included.
         let mandatory: Vec<usize> = linebreaks(text)
             .filter(|&(_, op)| op == BreakOpportunity::Mandatory)
             .map(|(i, _)| i)
@@ -1388,8 +1347,8 @@ fn paragraphs_split_where_uax14_breaks() {
 fn the_weight_is_part_of_the_cache_key() {
     use crate::test_support::variable_latin_bytes;
     use crate::weight::{BOLD, MAX, MIN, REGULAR};
-    // A variable face, whose advances widen with the weight: a shape kept at one weight
-    // and reused at another would show.
+    // A variable face, whose advances widen with the weight, would show a shape reused at another
+    // weight.
     let painter = |chunk: usize| {
         let font = Font::from_bytes(variable_latin_bytes(), 0).expect("font");
         let mut p = TextPainter::new(font);
@@ -1414,7 +1373,6 @@ fn the_weight_is_part_of_the_cache_key() {
         assert_eq!(bold, painter(chunk).layout(text, &at(BOLD), None));
         assert!(bold.width > regular.width + 1.0);
         assert_eq!((regular.weight(), bold.weight()), (REGULAR, BOLD));
-        // Both are kept: laying either out again shapes nothing.
         assert_eq!(p.layout(text, &at(REGULAR), None), regular);
         assert_eq!(p.layout(text, &at(BOLD), None), bold);
         assert_eq!(p.fonts().paragraphs_shaped, 2 * shaped);
@@ -1447,8 +1405,7 @@ fn sensitive_text_is_not_kept_at_any_weight() {
 
 #[test]
 fn cached_paragraphs_lay_out_as_fresh_ones() {
-    // One painter for everything, laying out each text at several widths, against a
-    // new painter (an empty cache) every time.
+    // One painter with its cache against a new painter every time.
     let mut cached = TextPainter::new(font());
     for text in BREAK_CORPUS {
         for max in [None, Some(0.0), Some(25.0), Some(80.0)] {
@@ -1463,7 +1420,6 @@ fn cached_paragraphs_lay_out_as_fresh_ones() {
             }
         }
     }
-    // The same paragraph at another size is shaped again.
     let shaped = cached.fonts().paragraphs_shaped;
     let big = TextStyle {
         size: PX * 2.0,
@@ -1473,7 +1429,7 @@ fn cached_paragraphs_lay_out_as_fresh_ones() {
     assert_eq!(cached.fonts().paragraphs_shaped, shaped + 1);
 }
 
-/// A paragraph of `n` boundaries, for the cache's bookkeeping.
+/// A paragraph of `n` boundaries.
 fn para_of(n: usize) -> Arc<Para> {
     Arc::new(Para {
         run: Run {
@@ -1506,7 +1462,7 @@ fn paragraph_cache_drops_the_least_recently_used() {
     put(&mut c, "b", big);
     c.trim();
     assert_eq!(c.size, 2 * big, "at the budget, not over it");
-    // "a" is used again in the next layout; "b" is not, so it goes first.
+    // "a" is used again in the next layout and "b" is not, so "b" goes first.
     c.tick = 3;
     assert!(c.para("a", k(20.0)).is_some());
     put(&mut c, "c", big);
@@ -1521,7 +1477,6 @@ fn paragraph_cache_drops_the_least_recently_used() {
     assert!(c.para("d", k(20.0)).is_some());
     assert!(c.para("a", k(20.0)).is_none() && c.para("c", k(20.0)).is_none());
     assert_eq!(c.size, MAX_CACHED_BOUNDS * 2);
-    // The size is part of the key, and so are the weight and every byte of the text.
     assert!(c.para("d", k(21.0)).is_none() && c.para("d\n", k(20.0)).is_none());
     let bold = ShapeKey {
         weight: crate::weight::BOLD,
@@ -1540,7 +1495,7 @@ fn draw_layout_pushes_glyphs_at_baselines() {
     p.draw_layout(&mut scene, &l, (10.0, 100.0), Rgba(255, 255, 255, 255));
     let g = testing::instances(&scene).glyphs;
     assert_eq!(g.len(), 4);
-    // Same glyphs on both lines: the second sits one line height lower.
+    // The second line sits one line height lower.
     let dy = g[2].bounds[1] - g[0].bounds[1];
     assert!((dy - PX * 1.3).abs() <= 1.0, "dy {dy}");
     assert_eq!(g[2].bounds[0], g[0].bounds[0]);
@@ -1554,15 +1509,14 @@ fn secret(max_lines: Option<u32>) -> TextStyle {
     style(max_lines).with_sensitive(true)
 }
 
-/// The wipes of each kind this thread ran since `before` (a [`wipes`] reading), in [`Wiped`]
-/// order: layouts, paragraphs, runs, lists.
+/// The wipes on this thread since `before`, in [`Wiped`] order: layouts, paragraphs, runs, lists.
 fn since(before: [usize; WIPED_KINDS]) -> [usize; WIPED_KINDS] {
     let now = wipes();
     std::array::from_fn(|i| now[i] - before[i])
 }
 
-/// What a sensitive paragraph of one run wipes by the end of its layout: itself, its run, and
-/// nine lists (four working lists, its run's glyphs, its bounds, xs, trimmed ends and breaks).
+/// What a sensitive paragraph of one run wipes: itself, its run, and nine lists (four working
+/// lists, its run's glyphs, its bounds, xs, trimmed ends and breaks).
 const PARA_WIPES: [usize; WIPED_KINDS] = [0, 1, 1, 9];
 
 #[test]
@@ -1580,7 +1534,6 @@ fn a_sensitive_layout_wipes_once_at_its_last_drop() {
     drop(held);
     // The layout, and its one line's glyphs and caret stops.
     assert_eq!(since(before), [1, 0, 0, 2]);
-    // A clone of the layout itself owns its own lines, so each copy wipes its own.
     let l = p.layout("hunter2", &secret(None), None);
     let copy = l.clone();
     let before = wipes();
@@ -1601,7 +1554,6 @@ fn a_plain_layout_never_wipes() {
         drop(l);
     }
     assert_eq!(since(before), [0; WIPED_KINDS]);
-    // The cache wipes the paragraphs and runs it lets go of; no layout wipes itself.
     p.clear_text_caches();
     drop(p);
     let after = since(before);
@@ -1625,14 +1577,13 @@ fn a_sensitive_layout_evicts_the_plain_entries_of_its_text() {
     p.paras_mut().set_chunk_bytes(64);
     let long = "hunter2 correct horse ".repeat(40);
     let text = format!("hunter2 battery\n{long}");
-    // Laid out plain at two sizes, beside another text.
     p.layout(&text, &style(None), Some(200.0));
     p.layout(&text, &style(None).with_size(PX * 2.0), Some(200.0));
     p.layout("a plain note", &style(None), None);
     assert!(p.cached_paragraphs() > 3);
     let before = wipes();
     drop(p.layout(&text, &secret(None), Some(200.0)));
-    // Only the other text's entry stays; what went was wiped.
+    // Only the other text's entry stays.
     assert_eq!(p.cached_paragraphs(), 1);
     assert!(since(before)[2] > 0, "the evicted runs were wiped");
     let key = ShapeKey::of(&style(None)).expect("a usable size");
@@ -1688,7 +1639,7 @@ fn a_cached_paragraph_is_not_wiped_while_in_use() {
         .expect("kept in the cache");
     let before = wipes();
     p.clear_text_caches();
-    // The cache let go of it unwiped, since a layout still reads it.
+    // Not wiped, because a layout still reads it.
     assert_eq!(since(before), [0; WIPED_KINDS]);
     assert!(held.run.glyphs.iter().any(|g| g.glyph.id != 0));
     drop(held);
@@ -1748,8 +1699,7 @@ fn the_layout_wipe_overwrites_every_line() {
 
 #[test]
 fn an_ellipsised_lines_glyphs_fill_their_block_exactly() {
-    // The ellipsis has room from the start: no regrowth, which would free a block of the
-    // line's glyphs unwiped (and leave room to spare).
+    // The ellipsis has room from the start. Growing would free the line's glyphs unwiped.
     let mut p = TextPainter::new(font());
     let l = p.layout(
         "hunter2 correct horse battery",
@@ -1820,7 +1770,7 @@ fn the_paragraph_wipe_overwrites_its_glyphs_and_positions() {
     assert!(para.can_break.iter().all(|&b| !b));
 }
 
-/// What no `Debug` output of a layout may hold: field names of glyphs, ranges and positions.
+/// What no `Debug` output of a layout may hold.
 const DEBUG_LEAKS: [&str; 6] = ["id:", "range", ", x:", "carets: [", "glyphs: [", ".."];
 
 #[test]
@@ -1836,7 +1786,6 @@ fn a_sensitive_layouts_debug_shows_no_glyph_range_or_position() {
             l.line_px, l.px, l.weight
         )
     );
-    // The pretty form is built from the same fields.
     let pretty = format!("{l:#?}");
     for leak in &DEBUG_LEAKS[..5] {
         assert!(!out.contains(leak) && !pretty.contains(leak), "{leak}");
@@ -1888,18 +1837,6 @@ fn lines_glyphs_and_carets_debug_show_no_field() {
     assert_eq!(format!("{run_glyph:?}"), "RunGlyph { .. }");
 }
 
-/// The Text page's paragraphs (`framebind-gallery`'s `scene_set/text_page.rs`), which it
-/// repeats 6 times: 18 paragraphs.
-const TEXT_PAGE_PARAGRAPHS: [&str; 3] = [
-    "The first paragraph of the fixture page holds plain sentences of ordinary length. They \
-     wrap at the edge of the column and break only between words, as body text does.",
-    "A second paragraph follows with different words, so the atlas holds more than one set of \
-     shapes: numbers such as 1234567890, punctuation, and a few longer words like \
-     configuration and measurement.",
-    "The third paragraph is short.",
-];
-
-/// Paragraphs in Latin, Cyrillic, Greek, Arabic, Devanagari and emoji, and one that mixes them.
 const MIXED_SCRIPT_PARAGRAPHS: [&str; 7] = [
     "The quick brown fox jumps over the lazy dog, office and fluffy.",
     "Съешь же ещё этих мягких французских булок, да выпей чаю.",
@@ -1911,20 +1848,19 @@ const MIXED_SCRIPT_PARAGRAPHS: [&str; 7] = [
     "Hello Привет Γειά σου مرحبا नमस्ते \u{1F600}",
 ];
 
-/// Shapes every paragraph of `paragraphs` `rounds` times as line layout does (the fixture
-/// collection, 17 px, regular, left to right) and returns the mean time per paragraph in µs.
+/// Shapes every paragraph `rounds` times as line layout does and returns the mean time per
+/// paragraph in µs.
 fn shaping_us_per_paragraph(paragraphs: &[&str], rounds: u32) -> f64 {
     let (fonts, _) = crate::test_support::fixture_collection(None);
     shaping_us_with(fonts, paragraphs, rounds)
 }
 
-/// [`shaping_us_per_paragraph`] with `fonts`.
 fn shaping_us_with(mut fonts: FontCollection, paragraphs: &[&str], rounds: u32) -> f64 {
     // The test seams record each run, which a timing should not count.
     crate::shape::record_runs(false);
     let mut shaper = crate::shape::Shaper::new();
     let config = crate::shape::ShapeConfig::paragraph(17.0, crate::weight::REGULAR, true);
-    // One unmeasured pass loads the fonts the paragraphs fall back to.
+    // One unmeasured pass loads the fallback fonts.
     for p in paragraphs {
         crate::shape::shape_text(&mut fonts, &mut shaper, p, config);
     }
@@ -1942,19 +1878,11 @@ fn shaping_us_with(mut fonts: FontCollection, paragraphs: &[&str], rounds: u32) 
     us
 }
 
-/// Prints the shaping time per paragraph of the Text page, the 100k-character Japanese note
-/// and the mixed-script set, and of the last two with M+ 1p alone (`FontCollection::single`),
-/// for comparing shapers (run in release with `--nocapture`; there
-/// is no timed assertion).
+/// Prints the shaping time per paragraph of the Text page, a long Japanese note and mixed scripts.
 #[test]
 #[ignore = "a benchmark: run in release with --nocapture"]
 fn shaping_time_per_paragraph() {
-    let page: Vec<&str> = TEXT_PAGE_PARAGRAPHS
-        .iter()
-        .copied()
-        .cycle()
-        .take(18)
-        .collect();
+    let page: Vec<&str> = TEXT_PAGE.iter().copied().cycle().take(18).collect();
     let note = japanese_note();
     let lines: Vec<&str> = note.lines().collect();
     let rounds = if cfg!(debug_assertions) { 1 } else { 200 };
@@ -1985,15 +1913,13 @@ fn shaping_time_per_paragraph() {
     println!("mixed scripts, M+ 1p alone: {mixed_one_us:.2} us per paragraph");
 }
 
-/// The baseline [`Metrics::new`] puts each fixture's line at, at 17 px in line boxes of 20 and
-/// 30 px, by exact bits. The baseline is (line - (ascent + descent)) / 2 + ascent, that is
-/// line / 2 + (ascent - descent) / 2: layout reads the font's metrics only through ascent minus
-/// descent, so that is what the pin holds; ascent and descent apart do not reach a layout.
+/// At 17 px in line boxes of 20 and 30 px, by exact bits. The baseline is line / 2 + (ascent -
+/// descent) / 2.
 #[test]
 fn fixture_baselines_match_their_pins() {
     use crate::test_support::{full_bytes, latin_bytes, noto_colrv1_bytes, variable_latin_bytes};
-    // 16.4175 and 21.4175 for M PLUS 1p and the fixtures made from it, 15.810547 and
-    // 20.810547 for the Noto subset.
+    // 16.4175 and 21.4175 for M PLUS 1p and the fixtures made from it, 15.810547 and 20.810547 for
+    // the Noto subset.
     let m_plus = [0x4183_570a, 0x41ab_570a];
     let pins: [(&str, Vec<u8>, [u32; 2]); 4] = [
         ("latin", latin_bytes(), m_plus),
@@ -2030,61 +1956,25 @@ fn with_u16(bytes: &[u8], tag: &[u8; 4], offset: usize, value: u16) -> Vec<u8> {
     out
 }
 
-/// `bytes` with its table `tag` replaced by `data` (the directory rebuilt in tag order).
 fn with_table_replaced(bytes: &[u8], tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
-    let tables = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
-    let mut kept: Vec<([u8; 4], Vec<u8>)> = (0..tables)
-        .map(|t| {
-            let mut name = [0; 4];
-            name.copy_from_slice(&bytes[12 + 16 * t..16 + 16 * t]);
-            (name, table_of(bytes, &name))
-        })
-        .filter(|(name, _)| name != tag)
-        .collect();
+    let mut kept = tables(bytes);
+    kept.retain(|(name, _)| name != tag);
     kept.push((*tag, data.to_vec()));
-    kept.sort_by_key(|t| t.0);
-    let mut out = bytes[..4].to_vec();
-    out.extend((kept.len() as u16).to_be_bytes());
-    out.extend([0u8; 6]);
-    let mut body = Vec::new();
-    for (name, table) in &kept {
-        out.extend(name);
-        out.extend(0u32.to_be_bytes());
-        out.extend(((12 + 16 * kept.len() + body.len()) as u32).to_be_bytes());
-        out.extend((table.len() as u32).to_be_bytes());
-        body.extend(table);
-        while !body.len().is_multiple_of(4) {
-            body.push(0);
-        }
-    }
-    out.extend(body);
-    out
+    font_of(kept)
 }
 
-/// The table `tag` of `bytes`.
 fn table_of(bytes: &[u8], tag: &[u8; 4]) -> Vec<u8> {
-    let be32 =
-        |at: usize| u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
-    let tables = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
-    let rec = (0..tables)
-        .map(|t| 12 + 16 * t)
-        .find(|&rec| &bytes[rec..rec + 4] == tag)
-        .expect("the table");
-    let (at, len) = (be32(rec + 8) as usize, be32(rec + 12) as usize);
-    bytes[at..at + len].to_vec()
+    let found = tables(bytes).into_iter().find(|(name, _)| name == tag);
+    found.expect("the table").1
 }
 
-/// The line metrics written out from the font model follow the rule ttf-parser 0.25.1 applied,
-/// whose answers on these fonts are pinned here: `hhea`, `USE_TYPO_METRICS` in an `OS/2` of
-/// version 4 or later (ignored before, and an `OS/2` shorter than its version, or of a version
-/// past 5, ignored whole), and the typographic and then Windows values where `hhea`'s are 0, a
-/// Windows descent past `i16` included. Each answer is (ascender, descender, units per em).
+/// Each expected value is (ascender, descender, units per em).
 #[test]
 fn vertical_metrics_follow_the_hhea_then_os2_rule() {
     use crate::test_support::latin_bytes;
     // OS/2: version 0, fsSelection 62, sTypoAscender 68, sTypoDescender 70, usWinAscent 74,
-    // usWinDescent 76. hhea: ascender 4, descender 6. The fixture's OS/2 is version 1, 86
-    // bytes; versions 2 to 4 have 96.
+    // usWinDescent 76. hhea: ascender 4, descender 6. The fixture's OS/2 is version 1, 86 bytes.
+    // Versions 2 to 4 have 96.
     let base = latin_bytes();
     let typo = |b: &[u8], ascender: i16, descender: i16| {
         let b = with_u16(b, b"OS/2", 68, ascender as u16);
@@ -2144,9 +2034,7 @@ fn vertical_metrics_follow_the_hhea_then_os2_rule() {
         seen.insert(want);
     }
     assert_eq!(seen.len(), 4, "the cases reach four rules: {seen:?}");
-    // A Windows descent of 0x8000 is -32,768 as an `i16`, which ttf-parser negates with an
-    // overflow (a panic in a debug build, -32,768 in a release one): the rule written out
-    // wraps as the release build did.
+    // A Windows descent of 0x8000 is -32,768 as an `i16`, whose negation wraps.
     let font = Font::from_bytes(win(&no_hhea(&base), 0x8000), 0).expect("font");
     assert_eq!(
         font.call(vertical_metrics).flatten(),
@@ -2154,8 +2042,7 @@ fn vertical_metrics_follow_the_hhea_then_os2_rule() {
     );
 }
 
-/// Entries that are not `Copy` move down when `retain` removes some, and the slots they leave
-/// keep bitwise copies: the room past the new length is zeroed, and counted as one list.
+/// The slots that `retain` leaves keep bitwise copies of the entries.
 #[test]
 fn retain_wiping_zeroes_the_room_it_leaves() {
     let mut v: Vec<[u8; 32]> = Vec::with_capacity(8);
@@ -2169,8 +2056,6 @@ fn retain_wiping_zeroes_the_room_it_leaves() {
     assert_eq!(list_wipes().0, after, "nothing removed, nothing wiped");
 }
 
-/// A full list of entries grows into a new block, and the room the old block keeps (the slots
-/// the entries moved out of) is zeroed before it is freed.
 #[test]
 fn growing_entries_wipes_the_block_they_leave() {
     let mut v: Vec<[u8; 32]> = Vec::with_capacity(4);
@@ -2183,8 +2068,7 @@ fn growing_entries_wipes_the_block_they_leave() {
     assert!(v.iter().enumerate().all(|(i, e)| *e == [i as u8 + 1; 32]));
 }
 
-/// The paragraph cache's bucket of one text holds an entry for each size it was laid out at:
-/// the fifth size outgrows the bucket's first block of four, which is wiped as it goes.
+/// The fifth size outgrows the bucket's first block of four.
 #[test]
 fn a_fifth_size_of_a_text_wipes_the_bucket_it_leaves() {
     let mut painter = TextPainter::new(font());

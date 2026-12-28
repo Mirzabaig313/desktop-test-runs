@@ -1,16 +1,8 @@
-//! The whole glass pass on the CPU: the steps of the glass plan (`draw_plan/glass/mod.rs`), in its
+//! The whole glass pass on the CPU: the steps of the glass plan (`draw_plan/glass/mod.rs`) in its
 //! order, then the main pass with each planned surface composited from its blurred backdrop.
 //!
-//! Each glass layer's target is one image with every surface's place in it, as the GPU's is, so a
-//! shrink, a tap or a read that is not held to its place shows here as the wrong pixels, not as a panic.
-//! The strips of every page are drawn on one image, 8-bit and sRGB as the page target the GPU draws on. It
-//! starts a frame filled with [`OLD_PAGE`] and is cleared only as far as each pass goes, so a read of what
-//! an earlier pass or frame left there shows too. A blur pass reads one level and writes the one below it,
-//! or a rung over the level above it, each one's texels rounded as the target stores them.
-//!
-//! [`render_glass`] plans each frame on its own. [`GlassFrames`] plans frame after frame and keeps the
-//! backdrop keys between them as a backend does, to tell which glass layers a backend would not blur
-//! again.
+//! The surfaces of a layer share one target, and all pages one image that is cleared only as far as
+//! each pass goes, as on the GPU. So a read outside a surface's own place shows as wrong pixels.
 
 use super::composite::{LayerRungs, glass_fs_main, glass_vs_main};
 use super::{Rounding, Texels, rounded, run_pass};
@@ -30,25 +22,24 @@ use crate::testing::reference::target::Target;
 use crate::testing::reference::{Image, ReferenceAtlases, clear_pixel, draw_instance, rect_of};
 use crate::testing::{InstanceData, instances};
 
-/// What a frame's glass plan holds, in numbers ([`GlassFrames::plan`]).
+/// What a frame's glass plan holds ([`GlassFrames::plan`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct GlassFrame {
-    /// The glass layers: the surfaces of one share a backdrop target.
+    /// The glass layers. The surfaces of one share a backdrop.
     pub layers: usize,
-    /// The layers whose backdrop is the last frame's, which are not drawn and blurred again.
+    /// The layers that keep the last frame's backdrop.
     pub reused_layers: usize,
     /// The surfaces drawn as glass.
     pub glass_surfaces: usize,
-    /// The surfaces drawn as their fallback quad: marked so
-    /// ([`Glass::fallback_only`](crate::scene::Glass::fallback_only)), over a picture marked as a secret
-    /// ([`Picture::secret`](crate::scene::Picture::secret)), off the surface, or past one of the plan's
-    /// bounds.
+    /// The surfaces drawn as their fallback quad: marked with
+    /// [`Glass::fallback_only`](crate::scene::Glass::fallback_only), over a [secret
+    /// picture](crate::scene::Picture::secret), off the surface or past a bound of the plan.
     pub fallback_surfaces: usize,
 }
 
-/// The glass plans of frames that follow one another, with the backdrop keys kept from one to the
-/// next as a backend that runs the glass pass keeps them. It draws nothing.
+/// Plans frame after frame, as a backend with the glass pass does, to tell which backdrops it would
+/// keep. It draws nothing.
 pub struct GlassFrames {
     plan: GlassPlan,
     keys: BackdropKeys,
@@ -61,7 +52,7 @@ impl Default for GlassFrames {
 }
 
 impl GlassFrames {
-    /// No frame so far: every layer of the first one is drawn and blurred.
+    /// No frame so far, so every layer of the first one is blurred.
     pub fn new() -> GlassFrames {
         GlassFrames {
             plan: GlassPlan::new(),
@@ -70,8 +61,8 @@ impl GlassFrames {
     }
 
     /// Plans the next frame, `scene` over `surface` px cleared to `clear`, and takes it as drawn.
-    /// `atlas_uploaded` says whether the frame carries atlas uploads, after which no earlier
-    /// backdrop is used again. Every picture counts as decoded; a new
+    /// After a frame with atlas uploads (`atlas_uploaded`) no earlier backdrop is kept. Every
+    /// picture counts as decoded, and a new
     /// [`Picture::generation`](crate::scene::Picture::generation) is a new picture.
     pub fn plan(
         &mut self,
@@ -85,7 +76,7 @@ impl GlassFrames {
             clear,
             atlas_uploaded,
         };
-        // No slots to ask: a picture counts as drawn, and its generation tells one from another.
+        // There are no slots here, so every picture counts as drawn.
         let slots = &PictureStamps::ALL;
         self.plan.make((scene, slots), facts, &mut self.keys);
         self.keys.commit();
@@ -102,7 +93,6 @@ impl GlassFrames {
     }
 }
 
-/// The frame's inputs, which every draw reads.
 struct Frame<'a> {
     scene: &'a Scene,
     data: &'a InstanceData,
@@ -110,14 +100,9 @@ struct Frame<'a> {
     plan: &'a GlassPlan,
 }
 
-/// `scene` over a surface of `surface` px cleared to `clear`, with the glass pass run: each surface
-/// the glass plan places is drawn as glass, every other one as its fallback quad.
-/// [`render`](super::super::render) draws the same scene with every surface as its fallback, as a
-/// backend that does not run the pass does.
-///
-/// The image is the one [`render`](super::super::render) gives for a scene with no glass. It allocates
-/// the image, each glass layer's backdrop target with its blur levels, and the scene's instance
-/// arrays.
+/// Draws `scene` over a surface of `surface` px cleared to `clear` with the glass pass. A surface
+/// that the glass plan does not place is drawn as its fallback quad. A scene with no glass gives
+/// the image of [`render`](super::super::render).
 pub fn render_glass(
     scene: &Scene,
     clear: Rgba,
@@ -127,7 +112,7 @@ pub fn render_glass(
     rendered(GlassPlan::new(), scene, (clear, surface), atlases)
 }
 
-/// [`render_glass`] with every page drawn whole, on a target of any height.
+/// [`render_glass`] with every page drawn whole.
 #[cfg(test)]
 pub(crate) fn render_on_whole_pages(
     scene: &Scene,
@@ -139,7 +124,6 @@ pub(crate) fn render_on_whole_pages(
     rendered(plan, scene, (clear, surface), atlases)
 }
 
-/// The frame of `scene` as `plan` plans it.
 fn rendered(
     mut plan: GlassPlan,
     scene: &Scene,
@@ -164,8 +148,8 @@ fn rendered(
     composited(&frame, clear, surface, &backdrops)
 }
 
-/// `now` drawn after `before` as a backend that keeps its targets draws it: a glass layer whose backdrop
-/// key is the last frame's reads what `before` left in its target. With the image, which layers were kept.
+/// Draws `before`, then `now` as a backend that keeps its targets does. Returns the second image
+/// and which layers were kept.
 #[cfg(test)]
 pub(crate) fn render_after(
     before: &Scene,
@@ -202,8 +186,7 @@ pub(crate) fn render_after(
     (image, kept)
 }
 
-/// The main pass of `frame` over a surface of `surface` px cleared to `clear`, each surface that draws as
-/// glass read from its layer's `rungs`.
+/// The main pass, with each glass surface read from its layer's `rungs`.
 fn composited(frame: &Frame<'_>, clear: Rgba, surface: Size, rungs: &[LayerRungs]) -> Image {
     let mut target = Target::new(Image::filled(surface, clear_pixel(clear)));
     frame.scene.for_each_batch(|batch| {
@@ -222,7 +205,7 @@ fn composited(frame: &Frame<'_>, clear: Rgba, surface: Size, rungs: &[LayerRungs
     target.finish().image
 }
 
-/// Instance `i` of `kind` (`at`) drawn with the position shaders' maths: glass as its fallback quad.
+/// Draws instance `i` of `kind` (`at`), glass as its fallback quad.
 fn draw_position(target: &mut Target, frame: &Frame<'_>, at: (Kind, usize)) {
     draw_instance(
         target,
@@ -234,11 +217,10 @@ fn draw_position(target: &mut Target, frame: &Frame<'_>, at: (Kind, usize)) {
     );
 }
 
-/// What the page target holds before a frame's first pass, in place of what earlier frames left there: a
-/// colour no scene has by chance.
+/// Stands for what earlier frames left on the page: a colour no scene has by chance.
 const OLD_PAGE: [u8; 4] = [255, 0, 255, 255];
 
-/// The rungs of each glass layer's target after the plan's steps.
+/// The rungs of each glass layer after the plan's steps.
 fn blurred_backdrops(frame: &Frame<'_>, clear: Rgba) -> Vec<LayerRungs> {
     let mut steps = Vec::new();
     frame.plan.steps(&mut |step| steps.push(step));
@@ -246,7 +228,7 @@ fn blurred_backdrops(frame: &Frame<'_>, clear: Rgba) -> Vec<LayerRungs> {
     let mut layers = Vec::new();
     let mut steps = steps.into_iter().peekable();
     while let Some(GlassStep::BackdropBegin { layer, target }) = steps.next() {
-        // A layer none of whose surfaces fits its target has no step, and no surface reads it.
+        // A layer without steps has no surface that fits its target, and none reads it.
         layers.resize_with(usize::from(layer), LayerRungs::none);
         let mut half = Texels::zeroed(target.w, target.h);
         while let Some(GlassStep::PageBegin { extent, .. }) =
@@ -278,9 +260,8 @@ fn strip_of(frame: &Frame<'_>, surface: u16, strip: u16) -> PageStrip {
     strip.expect("a step names a strip of the plan")
 }
 
-/// The page target `page` after one pass over it: its first `extent` pixels cleared to `clear`, then the
-/// draws of `steps` up to the shrink that ends them, each on its strip. With it, whether that shrink keeps
-/// what its target holds.
+/// One pass over the page: clears the first `extent` pixels and draws up to the shrink. Returns the
+/// page, and whether the shrink keeps what its target holds.
 fn drawn_strips(
     frame: &Frame<'_>,
     page: Image,
@@ -318,9 +299,8 @@ fn drawn_strips(
     panic!("a pass over the page ends in its shrink");
 }
 
-/// `fs_main` of blur_shrink.wgsl over `strip`'s region of `half`: each texel one bilinear read of the
-/// page target at the corner between the four pixels it covers, held half a pixel inside what the strip has
-/// of the surface's reach, rounded as the 8-bit target stores it.
+/// `fs_main` of blur_shrink.wgsl over `strip`'s region of `half`. Each texel is one bilinear read
+/// between four pixels, held inside the strip.
 fn shrink(page: &Texels, strip: &PageStrip, half: &mut Texels) {
     let [left, top, right, bottom] = strip.held_on_target().map(|edge| edge as f32);
     let origin = strip.shrink_origin();
@@ -336,9 +316,8 @@ fn shrink(page: &Texels, strip: &PageStrip, half: &mut Texels) {
     }
 }
 
-/// The rungs of `backdrop` (a layer's level 0 as its target holds it) after the blur steps `steps`:
-/// each pass over the places of the surfaces it takes. A pass up writes over the level it goes up
-/// into, or for rung 1 a texture of its own, as Metal's targets do.
+/// The rungs after the blur `steps`. A pass up writes over the level it goes up into, and rung 1
+/// has a texture of its own.
 fn blur_places(backdrop: Texels, plan: &GlassPlan, steps: &[GlassStep]) -> LayerRungs {
     let half = Size {
         w: backdrop.width,
@@ -371,8 +350,8 @@ fn blur_places(backdrop: Texels, plan: &GlassPlan, steps: &[GlassStep]) -> Layer
     LayerRungs { levels, light_blur }
 }
 
-/// One pass over one surface's `place`: from level `source` to the one below it, or up into the level
-/// of rung `source`, in place.
+/// One pass over one surface's `place`, from level `source` to the one below it, or up to rung
+/// `source`.
 fn blur_place(levels: &mut [Texels], (pass, source): (Pass, u8), place: PixelRect) {
     let to = match pass {
         Pass::Down => source + 1,
@@ -385,7 +364,6 @@ fn blur_place(levels: &mut [Texels], (pass, source): (Pass, u8), place: PixelRec
     levels[usize::from(to)] = out;
 }
 
-/// The glass surface `glass` composited into `target` from its layer's `rungs`.
 fn draw_glass(target: &mut Target, glass: &GlassInstance, rungs: &LayerRungs) {
     let varying = glass_vs_main(glass);
     let (size, pass) = (target.size(), target.pass());

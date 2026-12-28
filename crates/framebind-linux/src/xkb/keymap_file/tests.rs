@@ -1,11 +1,9 @@
-//! The read of a keymap's file: exactly the size the compositor sent, which the file must have.
-
 use std::io::Write;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 
-/// An open file of `contents`, with no name left in the temporary folder.
+/// An open file of `contents` whose name is already removed.
 fn file(contents: &[u8]) -> OwnedFd {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let name = format!(
@@ -34,8 +32,8 @@ fn a_keymap_is_read_at_its_size() {
     let contents = b"xkb_keymap { };\0";
     let keymap = read_keymap(file(contents), size(contents.len())).expect("it fits");
     assert_eq!(keymap, contents);
-    // A file may be longer than the keymap, and its offset, at the end after the write, is not
-    // where the read starts.
+    // The file may be longer than the keymap, and its offset, which is at the end here, does not
+    // matter.
     let shorter = read_keymap(file(contents), 10).expect("it fits");
     assert_eq!(shorter, contents[..10]);
 }

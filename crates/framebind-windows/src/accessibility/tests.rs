@@ -1,5 +1,4 @@
-//! The pacing, the trees handed over and the action handler, over a driver of an app with a
-//! label and a secret field. No UI Automation runs here: the machine tests on Windows ask it.
+//! Without UI Automation, which the machine tests use.
 
 use std::sync::{Arc, Mutex};
 
@@ -22,7 +21,7 @@ pub(super) const SECRET: &str = "hunter2";
 const INK: Rgba = Rgba(20, 20, 20, 255);
 /// After every settling frame.
 const T: i64 = FRAME_NS * 300;
-/// The pacing's interval: 100 ms.
+/// The pacing's interval.
 const INTERVAL_NS: i64 = 100_000_000;
 
 struct Rig {
@@ -47,12 +46,10 @@ fn at(cx: &mut BuildCx, id: framebind_core::ElementId, top_dp: f32) {
     });
 }
 
-/// The app: a label, and a field of `kind` over a secret buffer holding [`SECRET`]. The core
-/// masks revealed secrets, as the driver of `super::driver` has it.
+/// The signals of [`secret_app`].
 type Made = (Signal<String>, Signal<InputKind>);
 
-/// The app of [`rig`]: a label, and a field of `kind` over a secret buffer holding [`SECRET`];
-/// `made` gets their signals.
+/// An app with a label and a field of `kind` whose secret buffer holds [`SECRET`].
 pub(super) fn secret_app(
     kind: InputKind,
     made: &std::rc::Rc<std::cell::Cell<Option<Made>>>,
@@ -109,7 +106,7 @@ impl Rig {
         self.sync.activate(app)
     }
 
-    /// The label's text becomes `text` (a routine change), and a frame `after_ns` later.
+    /// Changes the label's text, which is not urgent, and draws a frame `after_ns` later.
     fn relabel(&mut self, text: &str, after_ns: i64) {
         let (label, text) = (self.label, text.to_owned());
         self.fixture
@@ -126,7 +123,7 @@ impl Rig {
     }
 }
 
-/// The text inputs' roles, and the values of every node, in `tree`.
+/// The roles of the text inputs, and the values of all nodes.
 fn fields_of(tree: &TreeUpdate) -> (Vec<Role>, Vec<String>) {
     let roles = tree
         .nodes
@@ -142,7 +139,7 @@ fn fields_of(tree: &TreeUpdate) -> (Vec<Role>, Vec<String>) {
     (roles, values)
 }
 
-/// The field is a password of bullets, one per character, and no node holds the secret.
+/// One bullet per character, and no node holds the secret.
 fn assert_masked(tree: &TreeUpdate) {
     let (roles, values) = fields_of(tree);
     assert_eq!(roles, [Role::PasswordInput], "marked a password");
@@ -249,7 +246,7 @@ fn only_the_root_object_id_asks_for_the_root() {
     // -25 sign-extended, and zero-extended as a 32-bit sender gives it.
     assert!(asks_for_root(-25));
     assert!(asks_for_root(0xFFFF_FFE7));
-    // OBJID_CLIENT, OBJID_WINDOW and a child id.
+    // `OBJID_CLIENT`, `OBJID_WINDOW` and a child id.
     assert!(!asks_for_root(-4));
     assert!(!asks_for_root(0));
     assert!(!asks_for_root(5));
@@ -294,8 +291,7 @@ fn actions_past_the_bound_are_dropped() {
     assert_eq!(actions.queue.take().len(), MAX_ACTIONS);
 }
 
-/// Actions the window could not run yet go before those that came since, in their order, and the
-/// bound holds: past it the newest go.
+/// Past the limit the newest actions go.
 #[test]
 fn actions_put_back_go_first() {
     let of = |id| ActionRequest {
@@ -320,8 +316,8 @@ fn actions_put_back_go_first() {
     assert_eq!(kept[..3], [900, 901, 0]);
 }
 
-/// The plan's `a_panic_in_the_provider_returns_e_fail`: the providers are `accesskit_windows`'s,
-/// and the only code of ours they run is this handler, whose panic stays inside the guard.
+/// The providers belong to `accesskit_windows`. This handler is the only code of ours that they
+/// call.
 #[test]
 fn a_panic_in_the_action_handler_stays_in_the_guard() {
     let (mut actions, logged) = handler(Arc::new(|| panic!("nudge")));

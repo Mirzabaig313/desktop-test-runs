@@ -1,6 +1,5 @@
-//! The request and back codes and the request slots, against the list both sides share:
-//! `android/host/src/test/resources/request-and-back-codes.txt`, which the Kotlin test
-//! `RequestAndBackCodesTest` reads against `HostActivity`'s constants.
+//! The request and back codes against `request-and-back-codes.txt`, which `RequestAndBackCodesTest`
+//! compares with `HostActivity`.
 
 use std::collections::BTreeMap;
 
@@ -16,8 +15,7 @@ const SHARED_LIST: &str = include_str!(concat!(
     "/../../android/host/src/test/resources/request-and-back-codes.txt"
 ));
 
-/// The shared list as name and value. Fails on a line that is not `NAME = <whole number>` and
-/// on a name written twice.
+/// Fails on a line that is not `NAME = <whole number>` and on a name written twice.
 fn shared_list() -> BTreeMap<&'static str, i64> {
     let mut codes = BTreeMap::new();
     for line in SHARED_LIST.lines() {
@@ -38,7 +36,6 @@ fn shared_list() -> BTreeMap<&'static str, i64> {
     codes
 }
 
-/// Every Rust constant the shared list names, with its value.
 fn rust_codes() -> BTreeMap<&'static str, i64> {
     let slot = |s: usize| i64::try_from(s).expect("a small slot");
     BTreeMap::from([
@@ -117,13 +114,11 @@ fn the_rust_codes_equal_the_shared_list() {
     }
 }
 
-/// The numbers `nativeTakeRequest` writes for `r`.
 fn numbers(r: PlatformRequest) -> [i64; REQUEST_ARRAY_LENGTH] {
     encode(r, 1.0).numbers()
 }
 
-/// The array a request of `kind` with `slots` holds: each value in its named slot, 0 in the
-/// others.
+/// Each value in its named slot, 0 in the others.
 fn expected(kind: i32, slots: &[(usize, i64)]) -> [i64; REQUEST_ARRAY_LENGTH] {
     let mut want = [0; REQUEST_ARRAY_LENGTH];
     want[0] = kind.into();
@@ -133,8 +128,6 @@ fn expected(kind: i32, slots: &[(usize, i64)]) -> [i64; REQUEST_ARRAY_LENGTH] {
     want
 }
 
-/// Each number sits in the slot its name gives, and the slots a kind does not use hold 0: the
-/// slots are what Kotlin reads by name.
 #[test]
 fn each_request_number_sits_in_its_named_slot() {
     let selection = ImeSelection::new(11, 12, Some((13, 14)));
@@ -216,8 +209,6 @@ fn each_request_number_sits_in_its_named_slot() {
     );
 }
 
-/// The four host actions: each kind has its code, a haptic its kind's number in its slot, and
-/// no other number is set.
 #[test]
 fn host_actions_encode_with_their_codes() {
     let url = PlatformRequest::OpenUrl {
@@ -254,7 +245,6 @@ fn host_actions_encode_with_their_codes() {
     }
 }
 
-/// A link's and a share's text go to Kotlin with the request; the others carry none.
 #[test]
 fn a_link_and_a_share_carry_their_text() {
     let url = encode(
@@ -270,7 +260,6 @@ fn a_link_and_a_share_carry_their_text() {
     assert_eq!(encode(PlatformRequest::Haptic(Haptic::Tap), 1.0).text, None);
 }
 
-/// The requests for Android's autofill carry the field's id, and the cancel nothing.
 #[test]
 fn autofill_requests_carry_the_id_alone() {
     let id = AutofillId::new(41).expect("positive");
@@ -285,14 +274,13 @@ fn autofill_requests_carry_the_id_alone() {
     );
 }
 
-/// The Rust sources that hold the shared codes, for the completeness check.
 const REQUEST_RS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ime/request.rs"));
 const HOST_CORE_RS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../framebind-host/src/host/mod.rs"
 ));
 
-/// The names of `const`s in `source` that start with one of `prefixes`, any visibility.
+/// The names of the `const`s that start with one of `prefixes`, any visibility.
 fn constants_named(source: &'static str, prefixes: &[&str]) -> Vec<&'static str> {
     source
         .lines()
@@ -308,8 +296,6 @@ fn constants_named(source: &'static str, prefixes: &[&str]) -> Vec<&'static str>
         .collect()
 }
 
-/// A code added to `request.rs` or `framebind-host/src/host/mod.rs` without the shared list fails here, so a code
-/// cannot cross JNI unchecked.
 #[test]
 fn every_request_slot_and_back_code_is_in_the_shared_list() {
     let shared = shared_list();

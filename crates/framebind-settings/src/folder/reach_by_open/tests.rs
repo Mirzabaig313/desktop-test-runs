@@ -1,5 +1,3 @@
-//! The iPhone's way to a settings file, on the Mac.
-
 use std::io::Read;
 use std::os::unix::fs::symlink;
 use std::process::Command;
@@ -43,7 +41,7 @@ fn only_a_file_is_read() {
     assert_eq!(read(&link), Err(SettingsError::Corrupt));
     assert_eq!(read(&folder.join(".")), Err(SettingsError::Corrupt));
 
-    // It must not wait for a writer.
+    // A blocking open would wait for a writer.
     let pipe = folder.join("pipe");
     let made = Command::new("mkfifo").arg(&pipe).status().expect("run");
     assert!(made.success());

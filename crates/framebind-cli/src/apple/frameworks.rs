@@ -1,23 +1,20 @@
-//! The system frameworks the app's crates ask for. A Rust crate's own `#[link(kind = "framework")]`
-//! does not reach the `swiftc` link of a static library, so a crate that calls a framework names it
-//! in its `Cargo.toml`, and the route adds the names to the ones every app links:
+//! The system frameworks the app's crates need.
+//!
+//! `#[link(kind = "framework")]` in a Rust crate does not reach the link that `swiftc` makes, so a
+//! crate names its frameworks in its `Cargo.toml`:
 //!
 //! ```toml
 //! [package.metadata.framebind.apple]
 //! frameworks = ["Network"]
 //! ```
 //!
-//! The crates are the ones cargo reported for the Apple crate's build (`manifest_path` of each
-//! `compiler-artifact` line), so a crate of another platform's half adds nothing. `cargo metadata`
-//! is not used: it reports the crates of every platform, and its report can pass what the tool keeps
-//! of an output (`MAX_CAPTURE_BYTES`), as this repository's does.
+//! Only crates cargo built for the Apple crate count. `cargo metadata` would list those of every
+//! platform.
 //!
-//! No TOML parser is part of the tool. A manifest is walked statement by statement, each value over
-//! all its lines, so a table in a text or in a list is not read as one. The table is read in every
-//! spelling with a header or dotted keys (cargo writes a published crate's `Cargo.toml` anew, always
-//! with the header above); an inline table that holds the names is refused, not passed over. A
-//! dependency writes the names, so each one is checked before it reaches a command line: ASCII
-//! letters and digits, at most [`MAX_NAME_CHARS`], and at most [`MAX_FRAMEWORKS`] for an app.
+//! There is no TOML parser here. A manifest is read statement by statement, so a table inside a
+//! string is not taken for one. Headers and dotted keys are understood, and an inline table with
+//! the names is refused. The names come from dependencies and are checked before they reach a
+//! command line.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -25,24 +22,23 @@ use std::path::{Path, PathBuf};
 use super::steps::Build;
 use crate::exit::Failure;
 
-/// The table and the key a crate names its frameworks under, as one dotted key.
+/// Where a crate names its frameworks, as one dotted key.
 const KEY: &str = "package.metadata.framebind.apple.frameworks";
 
-/// The tables above it that are refused as an array of tables.
+/// Refused as arrays of tables.
 const NOT_ARRAYS: [&str; 2] = [
     "package.metadata.framebind",
     "package.metadata.framebind.apple",
 ];
 
-/// The most characters of a framework's name.
+/// The longest name of a framework.
 const MAX_NAME_CHARS: usize = 64;
 
-/// The most frameworks the crates of one app name, each counted once.
+/// The most frameworks for one app.
 const MAX_FRAMEWORKS: usize = 64;
 
-/// The frameworks `manifests` name, each once and in name order. A manifest that cannot be read, whose
-/// table is not a list of framework names, or that takes the app past [`MAX_FRAMEWORKS`], stops the
-/// build with its path.
+/// The frameworks that `manifests` name. Any manifest that cannot be read or is refused stops the
+/// build.
 pub(super) fn named_in(
     build: &Build<'_>,
     manifests: &BTreeSet<PathBuf>,
@@ -77,8 +73,7 @@ fn refused(manifest: &Path) -> Failure {
     ))
 }
 
-/// The frameworks one manifest names, none when it has no table; `None` for a table that is not
-/// read or a name that is refused.
+/// The frameworks one manifest names. `None` when they are written in a form that is not read.
 pub(super) fn names_of(manifest: &str) -> Option<Vec<String>> {
     let mut table = String::new();
     let mut rest = manifest;
@@ -113,17 +108,15 @@ pub(super) fn names_of(manifest: &str) -> Option<Vec<String>> {
     }
 }
 
-/// Whether `value`, the value of a table above [`KEY`], is an inline table with the rest of
-/// [`KEY`]'s parts in it.
+/// Whether `value` is an inline table that holds the names.
 fn holds_the_table(key: &str, value: &str) -> bool {
     KEY.strip_prefix(key)
         .and_then(|below| below.strip_prefix('.'))
         .is_some_and(|below| below.split('.').all(|part| value.contains(part)))
 }
 
-/// The length of the statement `text` starts with (a header, a key with its value, or a comment):
-/// up to the end of the line on which no text, list or inline table is open. `None` when one never
-/// closes.
+/// The length of the first statement: a header, a comment, or a key with its value. It ends with
+/// the line on which no string, list or inline table is open.
 fn statement_end(text: &str) -> Option<usize> {
     let mut open = 0_usize;
     let mut at = 0;
@@ -147,8 +140,7 @@ fn statement_end(text: &str) -> Option<usize> {
     (open == 0).then_some(at)
 }
 
-/// The length of the quoted text `text` starts with, its quotes (`quote`, or three of them for a
-/// text of several lines) included; `None` when it never closes.
+/// The length of the string `text` starts with, with its quotes.
 fn quoted_len(text: &str, quote: char) -> Option<usize> {
     let several = if quote == '"' { "\"\"\"" } else { "\'\'\'" };
     let mark = if text.starts_with(several) {
@@ -160,7 +152,7 @@ fn quoted_len(text: &str, quote: char) -> Option<usize> {
     loop {
         let rest = &text[at..];
         if let Some(after) = rest.strip_prefix(mark) {
-            // A text of several lines may end in one or two quotes of its own before its mark.
+            // A multi-line string may end in one or two quotes of its own.
             let own = if mark == several {
                 after
                     .chars()
@@ -180,14 +172,14 @@ fn quoted_len(text: &str, quote: char) -> Option<usize> {
     }
 }
 
-/// A dotted key without its quotes and spaces.
+/// A dotted key without quotes and spaces.
 fn dotted(key: &str) -> String {
     key.chars()
         .filter(|character| !matches!(character, '"' | '\'' | ' ' | '\t'))
         .collect()
 }
 
-/// The names of the TOML list `text` starts with, over one line or several, comments passed over.
+/// The names in the TOML list `text` starts with.
 fn names_in(text: &str) -> Option<Vec<String>> {
     let mut names = Vec::new();
     let mut rest = text.trim_start().strip_prefix('[')?;

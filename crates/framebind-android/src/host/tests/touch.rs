@@ -1,25 +1,22 @@
-//! Touches on the Android host: what the enabled value of an element's activation handlers
-//! (`BuildCx::bind_enabled`) costs a tap on the heap, and a dropped touch beside a held accent.
+//! What `BuildCx::bind_enabled` costs a tap on the heap, and a dropped touch beside a held accent.
 
 use super::*;
 use crate::test_support::heap;
 use framebind_core::{Dimension, LayoutStyle, Offsets, Position, Visual, memo};
 
-/// What the tapped element's activation handlers follow in a [`TapRig`].
+/// What the tapped element's handlers are gated by.
 #[derive(Clone, Copy, Debug)]
 enum Gate {
     /// No `bind_enabled` call.
     None,
-    /// The rig's signal, which starts with this value.
+    /// A signal that starts with this value.
     Signal(bool),
-    /// A memo of the rig's signal, which starts with this value, and its second input (above
-    /// zero).
+    /// A memo of the signal and of a second input, which has to be above zero.
     Memo(bool),
 }
 
-/// A host whose app is one 200 × 200 dp element at the origin with an `on_tap` that counts,
-/// gated by `gate`. Every rig makes the same signals and memo, gated or not, so the only
-/// difference between two rigs is the `bind_enabled` call.
+/// One 200 × 200 dp element that counts its taps. Every rig makes the same signals and memo, so two
+/// rigs differ only in the `bind_enabled` call.
 struct TapRig {
     host: Host,
     taps: Rc<Cell<u32>>,
@@ -29,15 +26,13 @@ struct TapRig {
     now: i64,
 }
 
-/// Where the finger lands, px: inside the element (55 × 55 dp at the tests' density).
+/// In px, inside the element.
 const TAP_PX: (f32, f32) = (150.0, 150.0);
-/// Time between two taps: far past a double tap's window.
+/// Far past a double tap's window.
 const TAP_GAP_NS: i64 = 1_000_000_000;
-/// Taps before the measured ones, so what the first taps grow (timer slots, maps) has grown.
+/// Lets the timer slots and maps of the first taps grow.
 const WARM_UP_TAPS: usize = 3;
-/// Taps measured on each rig.
 const MEASURED_TAPS: usize = 3;
-/// The tapped element's accessibility label.
 const TARGET_LABEL: &str = "Target";
 
 fn tap_target_style() -> LayoutStyle {
@@ -71,8 +66,7 @@ fn tap_rig(gate: Gate) -> TapRig {
             });
             let t = Rc::clone(&t);
             cx.on_tap(target, move || t.set(t.get() + 1));
-            // A button with a label, so the keyboard can focus it and accessibility can
-            // click it.
+            // The keyboard can focus it and accessibility can click it.
             cx.bind_semantics(target, || framebind_core::Semantics {
                 role: framebind_core::Role::Button,
                 label: Some(TARGET_LABEL.to_owned()),
@@ -105,7 +99,6 @@ fn tap_rig(gate: Gate) -> TapRig {
 }
 
 impl TapRig {
-    /// A finger down and up on the element, 50 ms apart.
     fn tap(&mut self) {
         let (x, y) = TAP_PX;
         self.now += TAP_GAP_NS;
@@ -127,7 +120,6 @@ impl TapRig {
         ));
     }
 
-    /// Frames until the app wants no more, from after the last tap.
     fn settle(&mut self) {
         self.now += TAP_GAP_NS;
         for _ in 0..600 {
@@ -139,8 +131,8 @@ impl TapRig {
         panic!("the app never settled");
     }
 
-    /// The UI thread's heap operations of one tap: the counted window holds its `Down` and
-    /// its `Up`, and nothing else. Checks the tap ran (`taps` rose) when the gate is open.
+    /// The heap operations of one tap's `Down` and `Up`. Checks that the tap ran when the gate is
+    /// open.
     fn measured_tap(&mut self, runs: bool) -> u64 {
         let before = self.taps.get();
         let (ui, _) = heap::measure(|| self.tap());
@@ -156,9 +148,8 @@ impl TapRig {
             .collect()
     }
 
-    /// The UI thread's heap operations of [`MEASURED_TAPS`] activations of the element made
-    /// as `how` says, after as many unmeasured ones (the keyboard focuses it with Tab first,
-    /// accessibility starts first). Checks each ran when the gate is open.
+    /// The heap operations of [`MEASURED_TAPS`] activations, after as many unmeasured ones. Checks
+    /// that each ran when the gate is open.
     fn measured_activations(&mut self, how: Activation, runs: bool) -> Vec<u64> {
         match how {
             Activation::Enter => {
@@ -201,18 +192,13 @@ impl TapRig {
     }
 }
 
-/// How [`TapRig::measured_activations`] activates the element.
 #[derive(Clone, Copy, Debug)]
 enum Activation {
-    /// Enter on the focused element.
     Enter,
-    /// An accessibility service's click.
     AccessibilityClick,
 }
 
-/// A tap on an element whose enabled value is a signal costs the UI thread exactly the heap
-/// operations of a tap on the same element with none: reading the gate allocates nothing. A
-/// closed gate costs no more (it runs less).
+/// A closed gate costs no more, as it runs less.
 #[test]
 fn a_gated_tap_costs_no_more_heap_than_an_ungated_one() {
     let _serial = heap::exclusive();
@@ -232,10 +218,7 @@ fn a_gated_tap_costs_no_more_heap_than_an_ungated_one() {
     }
 }
 
-/// The same for a memo. A memo allocates when it recomputes, once per change of its inputs:
-/// what is pinned here is a tap with the memo unchanged since it was last read (the warm-up
-/// taps read it), which equals a tap with no gate. The first tap after an input changed, in
-/// which the memo recomputes, is measured too but not pinned.
+/// A memo allocates when it recomputes, so only taps after a read with no change since are pinned.
 #[test]
 fn a_memo_gated_tap_costs_no_more_heap_than_an_ungated_one() {
     let _serial = heap::exclusive();
@@ -243,8 +226,7 @@ fn a_memo_gated_tap_costs_no_more_heap_than_an_ungated_one() {
     let ungated = tap_rig(Gate::None).measured_taps(true);
     let mut rig = tap_rig(Gate::Memo(true));
     let unchanged = rig.measured_taps(true);
-    // An input changes outside the window and the memo stays true; its recomputation falls
-    // in the next tap's window. Reported in the message, not pinned.
+    // The memo recomputes in the next tap. Reported, not pinned.
     let input = rig.input;
     rig.host.core.app.update(|| input.set(2));
     let after_change = rig.measured_tap(true);
@@ -255,7 +237,6 @@ fn a_memo_gated_tap_costs_no_more_heap_than_an_ungated_one() {
     );
 }
 
-/// A memo gate that is closed costs a tap no more than no gate (it runs less).
 #[test]
 fn a_closed_memo_gate_costs_a_tap_no_more_heap_than_no_gate() {
     let _serial = heap::exclusive();
@@ -270,8 +251,6 @@ fn a_closed_memo_gate_costs_a_tap_no_more_heap_than_no_gate() {
     }
 }
 
-/// An activation by Enter or by an accessibility click through an open gate costs the
-/// UI thread exactly what it costs with no gate, and through a closed gate no more.
 #[test]
 fn a_gated_key_or_accessibility_click_costs_no_more_heap_than_an_ungated_one() {
     let _serial = heap::exclusive();
@@ -292,7 +271,6 @@ fn a_gated_key_or_accessibility_click_costs_no_more_heap_than_an_ungated_one() {
     }
 }
 
-/// A finger event at time 1 ns with the `MotionEvent` flags `flags`.
 fn flagged(host: &mut Host, action: i32, id: i32, flags: i32, at: (f32, f32)) -> bool {
     let sample = PointerSample::new(action, id, TOOL_TYPE_FINGER, at.0, at.1, 1);
     host.touch(sample.with_flags(flags))
@@ -306,8 +284,7 @@ fn an_obscured_down_keeps_a_held_accent() {
     assert!(host.ime_edit(ime::OP_COMMIT, Some(&utf16("ab")), 1, 0));
     press_acute(&mut host);
     assert_eq!(text_of(&mut host, buffer), "ab´");
-    // A dropped touch moves neither the caret nor the focus, so the accent is still the
-    // keyboard's and a touch the app never saw does not edit the field.
+    // A dropped touch moves neither the caret nor the focus, so the accent stays.
     flagged(&mut host, ACTION_DOWN, 0, OBSCURED, (1.0, 1.0));
     flagged(&mut host, ACTION_UP, 0, 0, (1.0, 1.0));
     assert_eq!(text_of(&mut host, buffer), "ab´");

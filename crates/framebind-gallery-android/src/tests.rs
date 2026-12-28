@@ -1,4 +1,4 @@
-//! The gallery's lab root: which screen each case of `LabScreen` starts on.
+//! Which screen each `LabScreen` starts on.
 
 use framebind_android::LabScreen;
 use framebind_core::testing::instances;
@@ -9,10 +9,9 @@ use framebind_widgets::{DEFAULT_LOOK, SOFT};
 
 use crate::{lab_root, plain_gallery};
 
-/// The text page's third paragraph, which is on screen at the page's top.
+/// The last paragraph on screen at the page's top.
 const TEXT_PAGE_LAST_PARAGRAPH: &str = "The third paragraph is short.";
 
-/// A settled app on the lab root for `screen`.
 fn started_on(screen: LabScreen) -> TestApp {
     let mut app = TestApp::new(|| lab_root(screen));
     app.settle();
@@ -54,7 +53,7 @@ fn the_page_cases_open_their_pages() {
 
 #[test]
 fn the_glass_weight_case_keeps_drawing_its_scene() {
-    // The gallery's own test holds the 600 frames; the plain gallery rests long before a hundred.
+    // The plain gallery rests long before a hundred frames.
     let mut app = TestApp::new(|| lab_root(LabScreen::GlassWeight));
     let drawn = (0..100).filter(|_| app.frame()).count();
     assert_eq!(drawn, 100);
@@ -64,7 +63,7 @@ fn the_glass_weight_case_keeps_drawing_its_scene() {
 fn the_card_feed_case_starts_the_feed() {
     let mut app = started_on(LabScreen::CardFeed);
     assert!(app.shows(&Finder::label("Card 1")), "the feed's first card");
-    // The feed keeps no timer at rest; S6's spinner does.
+    // S6's spinner keeps a timer at rest, the feed does not.
     assert_eq!(app.app().next_deadline_ns(), None);
 }
 
@@ -78,8 +77,7 @@ fn the_small_change_case_starts_s6() {
     );
 }
 
-/// Whether a node of the tree reads exactly `line`, as its label or its value (a long text is
-/// a value).
+/// As a label or as a value, which a long text is.
 fn shows_text(app: &mut TestApp, line: &str) -> bool {
     let tree = app.tree();
     tree.nodes
@@ -87,7 +85,7 @@ fn shows_text(app: &mut TestApp, line: &str) -> bool {
         .any(|(_, n)| n.label() == Some(line) || n.value() == Some(line))
 }
 
-/// Taps the first node labelled `label` (the feed has an "Open" button on every card).
+/// The feed has an "Open" button on every card.
 fn tap_first(app: &mut TestApp, label: &str) {
     let (x, y) = app.nodes(&Finder::label(label))[0].middle_dp();
     app.tap_at(x, y);
@@ -185,7 +183,7 @@ fn the_blended_transition_pushes_and_pops() {
     assert_eq!(app.app().next_deadline_ns(), None, "back at rest");
 }
 
-/// How many translucent black quads the frames of the first "Open"'s push draw.
+/// How many translucent black quads the push of the first "Open" draws.
 fn black_layers_during_a_push(screen: LabScreen) -> usize {
     let mut app = started_on(screen);
     let (x, y) = app.nodes(&Finder::label("Open"))[0].middle_dp();
@@ -210,7 +208,7 @@ fn only_the_blended_start_draws_a_black_layer() {
     assert!(black_layers_during_a_push(LabScreen::TransitionBlendedDim) > 20);
 }
 
-/// Taps the sheet's "Done", then draws one frame: the dialog has begun to open.
+/// Taps the sheet's "Done" and draws one frame, in which the dialog begins to open.
 fn open_the_dialog_one_frame(app: &mut TestApp) {
     let (x, y) = app.nodes(&Finder::label("Done"))[0].middle_dp();
     app.tap_at(x, y);
@@ -244,7 +242,6 @@ fn the_stacked_sheets_case_keeps_the_platform_motion() {
     );
 }
 
-/// The fills of the app's last scene.
 fn fills(app: &TestApp) -> Vec<[f32; 4]> {
     instances(app.scene())
         .quads
@@ -253,10 +250,9 @@ fn fills(app: &TestApp) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// The fills of the Lab page of `root`, with the Look switch's "Glass" button tapped when `glass`.
+/// The fills of the Lab page, with "Glass" tapped on its Look switch when `glass`.
 fn lab_fills(root: fn() -> Box<dyn View>, glass: bool) -> Vec<[f32; 4]> {
-    // Tall, so every row of the home screen's Pages list is in the accessibility tree: a row
-    // below the fold is not.
+    // Tall, as a row below the fold is not in the accessibility tree.
     let config = TestAppConfig {
         height_px: 6000,
         ..TestAppConfig::default()
@@ -294,8 +290,7 @@ fn the_plain_gallery_starts_with_soft() {
     );
 }
 
-/// The lab root's start for each screen, and the same start the gallery gives with the default
-/// look, which is Soft, and no Glass behind the Look switch.
+/// The gallery's own start has the default look, Soft, and no Glass look.
 const LAB_STARTS: [(LabScreen, LabStart); 6] = [
     (LabScreen::SmallChangeAtRest, LabStart::SmallChangeAtRest),
     (LabScreen::CardFeed, LabStart::CardFeed),
@@ -310,10 +305,8 @@ const LAB_STARTS: [(LabScreen, LabStart); 6] = [
 
 #[test]
 fn every_lab_start_takes_soft_and_offers_glass() {
-    // The lab frames draw the scene set's own colours, so the look shows once Back opens the Lab
-    // page, where "Glass" installs the Glass look and the Glass layout. The framework's own start
-    // has no Glass look, so its switch shows the Glass layout in the default look's colours: the
-    // app's start is the one that offers the Glass look.
+    // The lab frames have colours of their own, so the look shows only on the Lab page, which Back
+    // opens. Without a Glass look its switch shows the Glass layout in Soft's colours.
     for (screen, start) in LAB_STARTS {
         let mut soft = started_on(screen);
         let mut plain = TestApp::new(|| start.root());

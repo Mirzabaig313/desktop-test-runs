@@ -83,7 +83,7 @@ The Mac App Store requires the App Sandbox. The tool adds no sandbox entitlement
 - **The sandbox without the hardened runtime.** A small program that links the gallery's library, signed ad hoc with `com.apple.security.app-sandbox` only, ran with the sandbox on (its home was `~/Library/Containers/<bundle id>/Data`, and `opendir` of the real `~/Documents` failed with "Operation not permitted"). The font folders opened: `opendir` of `/System/Library/Fonts` and the `FontServices` folder succeeded, each of the 39 files of the font chain opened with `O_RDONLY | O_NOFOLLOW`, and CoreText gave the same 390 paths as without the sandbox. `mlock` of one page (16,384 bytes) succeeded and `RLIMIT_MEMLOCK` read unlimited. `ZeroOnFree` showed no problem: the host started and ended.
 - **The hardened runtime without the sandbox**, above.
 
-Not read: the sandbox and the hardened runtime together, a sandboxed `mlock` of more than one page, a store-signed build, and a store review. A sandboxed app that uses the HTTPS plugin needs the entitlement `com.apple.security.network.client`. A Mac app that uses the secure store plugin, sandboxed or not, needs a provisioning profile and its entitlements, or every call of the store is `NotSigned`; `build mac --sign` passes neither, so sign the built app again with Apple's tools ([what it needs](../../plugins/secure-store/apple/README.md#what-only-a-real-device-shows)).
+Not read: the sandbox and the hardened runtime together, a sandboxed `mlock` of more than one page, a store-signed build, and a store review. A sandboxed app that uses the HTTPS plugin needs the entitlement `com.apple.security.network.client`. A Mac app that uses the secure store plugin, sandboxed or not, needs a provisioning profile and its entitlements, or every call of the store is `NotSigned`; `build mac --sign` passes neither, so sign the built app again with Apple's tools ([the steps](building-an-app.md#sign-a-mac-app-for-the-store), which nobody has run).
 
 ## The privacy manifest
 
@@ -92,7 +92,7 @@ Not read: the sandbox and the hardened runtime together, a sandboxed `mlock` of 
 Apple refuses an upload from App Store Connect that uses an API of its required-reason list without a declared reason, for iOS and iPadOS. macOS is not in that list, so `build mac` copies no manifest and runs no check. `build ios` and `build ios-sim` do both before they sign:
 
 - The manifest is copied to the bundle's root and checked with `plutil -lint`.
-- The executable is read with `nm -u` and `strings -a` for each of the 28 names of Apple's list (file timestamps, system boot time, disk space, active keyboards, user defaults), and each one found needs its category declared with at least one reason, except the file timestamp APIs, which are refused even when declared (below). A category that is not Apple's, or a reason that is not one Apple gives for that category, fails the build. A failure is exit 1 and one line that names each problem, for example `PrivacyInfo.xcprivacy: _stat needs NSPrivacyAccessedAPICategoryFileTimestamp`.
+- The executable is read with `nm -u` and `strings -a` for each of the 28 names of Apple's list (file timestamps, system boot time, disk space, active keyboards, user defaults), and each one found needs its category declared with at least one reason. A category that is not Apple's, or a reason that is not one Apple gives for that category, fails the build. A failure is exit 1 and one line that names each problem, for example `PrivacyInfo.xcprivacy: _stat needs NSPrivacyAccessedAPICategoryFileTimestamp`, and what to declare.
 - A name reached only through `dlsym` is not seen.
 - The build links with `-dead_strip`, which takes out the parts of std and `objc2` that nothing calls, with their `stat`, `lstat` and `fstatat`.
 
@@ -102,9 +102,22 @@ Apple refuses an upload from App Store Connect that uses an API of its required-
 kept undeclared: _fstat (no reason of Apple's list fits the two version lookups, and its callers stay linked)
 ```
 
-Any other caller of `_fstat`, your own `std::fs::read` included, fails the build, and so does any other file-timestamp API; declaring the file timestamp category does not change that. Limits of the reading: a function held as a plain pointer or in a table of data is not seen, and neither is a call that `otool` shows as a bare address. Whether App Store Connect accepts the undeclared `_fstat` is not known. `C617.1` covers files inside the app's container, so it may fit the backtrace printer's read of the app's own executable, and it does not fit the version lookups. Apple has a form for proposing a new reason. The decision to declare `C617.1` or not is open and waits for the first upload.
+Any other caller of `_fstat`, your own `std::fs::read` included, fails the build unless the file timestamp category is declared. Limits of the reading: a function held as a plain pointer or in a table of data is not seen, and neither is a call that `otool` shows as a bare address. Whether App Store Connect accepts the undeclared `_fstat` is not known. `C617.1` covers files inside the app's container, so it may fit the backtrace printer's read of the app's own executable, and it does not fit the version lookups. Apple has a form for proposing a new reason. The template does not declare it.
 
-An app of your own that calls `stat`, `lstat`, `fstatat` or reads a file's dates sees the build fail whatever the manifest declares; the fix is to remove the call. That includes `std::fs::read`, `std::fs::metadata` and `std::fs::create_dir`, which reach `_fstat` or `_stat`, from any caller but the three above.
+**An app that reads its own files** declares the file timestamp category. `std::fs::read`, `std::fs::metadata` and `std::fs::create_dir` reach `_fstat` or `_stat`, which are on Apple's list. Add this after "Framebind: end":
+
+```xml
+<dict>
+	<key>NSPrivacyAccessedAPIType</key>
+	<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+	<key>NSPrivacyAccessedAPITypeReasons</key>
+	<array>
+		<string>C617.1</string>
+	</array>
+</dict>
+```
+
+`C617.1` is Apple's reason for files inside the app's own container. The build knows only that a reason is on Apple's list: whether it fits what your app does is for you to check, in [Apple's list](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype).
 
 The build also refuses an archive whose `nm -u` lists `UIAccessibilityTraitToggleButton`, `UIAccessibilitySpeechAttributeAnnouncementPriority` or `UIAccessibilityPriorityHigh`: they exist from iOS 17, and a static reference would stop the app at launch on iOS 16.
 

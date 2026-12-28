@@ -1,5 +1,4 @@
-//! The read's steps against a scripted platform: which calls are made, in which order, what
-//! each refusal answers, and how the host's owner waits for reads before it lets go.
+//! A read against a scripted platform, and how the host's owner waits for reads before it lets go.
 
 use std::ffi::CStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -14,7 +13,6 @@ use framebind_core::plugin::CancelToken;
 use super::plan::{ASSET_READ_CHUNK_BYTES, SetAssetsRefusal, check_set_assets};
 use super::{AssetCalls, Owner, Reference};
 
-/// One call the read made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Call {
     Open,
@@ -23,14 +21,13 @@ enum Call {
     Close,
 }
 
-/// What happened, in order, across the read and the owner's release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Event {
     Closed,
     Released { read_inside: bool },
 }
 
-/// How long a latch waits before the test fails: a hang guard only, never a timing.
+/// A hang guard only, never a timing.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
 /// A one-way gate a thread waits on until another opens it.
@@ -46,7 +43,7 @@ impl Latch {
         self.opened.notify_all();
     }
 
-    /// Waits until it is open; past [`HANG_GUARD`] the test fails rather than hangs.
+    /// Fails past [`HANG_GUARD`] rather than hang.
     fn wait(&self) {
         let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         let (open, waited) = self
@@ -67,13 +64,12 @@ struct Hold {
     go: Latch,
 }
 
-/// A platform that answers what the test set, and records every call.
+/// Answers what the test set and records every call.
 struct Script {
     found: bool,
     length: i64,
-    /// The asset's bytes, which reads hand out in order.
     bytes: Vec<u8>,
-    /// The most bytes one read answers with; `None` answers all that was asked.
+    /// The most bytes one read answers with. `None` answers all that was asked.
     step: Option<usize>,
     /// Answers every read with this in place of the bytes.
     read_answer: Option<i32>,
@@ -89,7 +85,6 @@ struct Script {
 }
 
 impl Script {
-    /// An asset holding `bytes`, which every call reads.
     fn new(bytes: Vec<u8>) -> Script {
         Script {
             found: true,
@@ -192,7 +187,6 @@ impl Reference for Recorded {
     }
 }
 
-/// The owner of a reader over `script`, and the script's event log.
 fn owner(script: Script) -> (Owner<Script, Recorded>, Arc<Mutex<Vec<Event>>>) {
     let events = Arc::clone(&script.events);
     let reference = Recorded {
@@ -206,7 +200,6 @@ fn path(text: &str) -> AssetPath {
     AssetPath::new(text).expect("a valid test path")
 }
 
-/// A read of `script` with cap `max`, and the calls it made.
 fn read(script: Script, max: usize) -> (Result<Vec<u8>, ImageError>, Vec<Call>) {
     let cancel = script.cancel.clone();
     let (owner, _) = owner(script);
@@ -263,8 +256,7 @@ fn a_negative_length_is_an_io_error() {
     assert_eq!(calls, [Call::Open, Call::Length, Call::Close]);
 }
 
-/// The reader hands an empty asset on as no bytes, as `framebind_test`'s `FakeAssets` does; the
-/// decoder refuses empty bytes `Malformed` (`image_decoder`'s `with_decoder`).
+/// The decoder then refuses the empty bytes.
 #[test]
 fn an_empty_asset_reads_no_bytes() {
     let (result, calls) = read(Script::new(Vec::new()), 100);
@@ -371,7 +363,6 @@ fn the_platform_gets_the_path_and_a_nul() {
     assert_eq!(*names, [b"images/photo.jpg\0".to_vec()]);
 }
 
-/// The reader takes only an `AssetPath`, and none can name a file outside the asset folder.
 #[test]
 fn a_path_outside_the_root_cannot_be_made() {
     for outside in [
@@ -406,14 +397,13 @@ fn a_panicking_read_closes_and_leaves_the_gate() {
     assert_eq!(reader.calls.calls().last(), Some(&Call::Close));
     let inside = reader.gate().inside();
     if inside != 0 {
-        // Its drop would wait for a read that never leaves, and the test would hang, not fail.
+        // Its drop would wait for a read that never leaves, and the test would hang.
         std::mem::forget(owner);
     }
     assert_eq!(inside, 0, "the read left the gate");
 }
 
-/// A job keeps its clone of the reader after the host dropped its owner; its read touches
-/// nothing of the platform.
+/// A job keeps its clone of the reader after the host dropped the owner.
 #[test]
 fn a_read_after_the_close_is_refused() {
     let script = Script::new(pattern(10));
@@ -448,7 +438,7 @@ fn destroy_waits_for_reads_before_the_reference_goes() {
             .iter()
             .any(|event| matches!(event, Event::Released { .. }))
     };
-    // The destroyer either parks on the gate (it waits) or releases (it did not wait).
+    // Either it parks on the gate, or it releases without waiting.
     let guard = Instant::now();
     while !reader.gate().is_parked() && !released() {
         assert!(
@@ -479,7 +469,7 @@ fn a_dead_handle_is_refused() {
     assert!(!asked.load(Ordering::SeqCst), "the JVM is not asked");
 }
 
-/// JNI's `IsInstanceOf` answers true for null, so the probe here does too.
+/// JNI's `IsInstanceOf` answers true for null, so the probe does too.
 #[test]
 fn set_assets_refuses_a_null_object() {
     let checked = check_set_assets(Some(false), true, || true);
@@ -532,7 +522,7 @@ fn each_refusal_logs_its_own_fixed_line() {
     );
 }
 
-/// The JNI export and Kotlin's declaration are checked by name, as the keyboard's pair is.
+/// The JNI entry is built for Android only, so the names are compared as text.
 const ASSETS_EXPORT: &str = include_str!("../jni_exports/assets.rs");
 const BRIDGE_KOTLIN: &str =
     include_str!("../../../../android/host/src/main/java/dev/framebind/host/RustBridge.kt");

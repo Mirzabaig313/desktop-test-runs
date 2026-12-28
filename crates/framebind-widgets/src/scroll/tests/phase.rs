@@ -1,6 +1,3 @@
-//! The scroll phase a listener hears (`ScrollView::on_phase`, `VirtualList::on_phase`): one
-//! call per change, after the event or frame that made it, never one per frame.
-
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -14,23 +11,20 @@ use super::super::phase::{MAX_PHASE_TELLS, PhaseReport};
 use super::{Log, list_row};
 use crate::{ScrollPhase, scroll_view, virtual_list};
 
-/// Physical pixels per dp of a `TestApp` made with the defaults.
+/// Physical pixels per dp in a `TestApp`.
 const SCALE: f32 = 2.75;
-/// Across the list, in dp: where every touch goes down.
+/// Where every touch goes down across the list, in dp.
 pub(super) const ACROSS_DP: f32 = 200.0;
 
-/// The phases a listener heard, in order.
 pub(super) type Heard = Rc<RefCell<Vec<ScrollPhase>>>;
 
-/// A scroll view over rows of 100 dp filling the screen, its offset, and the phases its
-/// listener heard (none set when it has no listener).
+/// A scroll view over rows of 100 dp, and what its listener heard.
 struct Phased {
     app: TestApp,
     offset: Signal<f32>,
     heard: Heard,
 }
 
-/// What a [`Phased`] view is built with.
 #[derive(Clone, Copy)]
 struct Setup {
     rows: usize,
@@ -83,26 +77,22 @@ impl Phased {
         self.app.update(|| offset.get_untracked())
     }
 
-    /// Writes the offset from outside: a jump.
     fn jump(&mut self, to: f32) {
         let offset = self.offset;
         self.app.update(|| offset.set(to));
     }
 
-    /// A touch at `y_dp` (dp from the top), now.
     fn touch(&mut self, phase: PointerPhase, y_dp: f32) {
         touch(&mut self.app, phase, y_dp);
     }
 
-    /// Down at `from` dp, then five moves of `step` dp up the screen (the content goes towards
-    /// its end) one frame apart, a frame after each, and the lift at the last one: a release at
-    /// `step` dp per frame. The first move claims the pan.
+    /// Five moves of `step` dp up the screen, a frame apart. The first one claims the pan.
     fn flick(&mut self, from: f32, step: f32) {
         flick(&mut self.app, from, step);
     }
 }
 
-/// A touch at `y_dp` (dp from the top), at the app's clock.
+/// At `y_dp` from the top, at the app's clock.
 pub(super) fn touch(app: &mut TestApp, phase: PointerPhase, y_dp: f32) {
     let at = app.now_ns();
     app.app_mut().pointer(PointerEvent::touch(
@@ -114,7 +104,6 @@ pub(super) fn touch(app: &mut TestApp, phase: PointerPhase, y_dp: f32) {
     ));
 }
 
-/// See [`Phased::flick`].
 pub(super) fn flick(app: &mut TestApp, from: f32, step: f32) {
     touch(app, PointerPhase::Down, from);
     let mut at = from;
@@ -161,13 +150,11 @@ fn fling_reports_flinging_then_idle() {
 
 #[test]
 fn fling_into_edge_reports_bouncing_then_idle() {
-    // 1,200 dp of rows in an 873 dp viewport: the flick's drag stays in range, and its fling
-    // reaches the end and bounces.
+    // The drag stays in range, and the fling reaches the end.
     let mut p = Phased::new(Setup::new(12, FlingCurve::Spline));
     p.flick(600.0, 40.0);
     p.app.settle();
     assert_eq!(p.heard(), [Dragging, Flinging, Bouncing, Idle]);
-    // A release past the start springs back with no fling.
     let mut p = Phased::new(Setup::new(10, FlingCurve::Spline));
     p.touch(PointerPhase::Down, 300.0);
     p.touch(PointerPhase::Move, 320.0);
@@ -183,16 +170,13 @@ fn fling_into_edge_reports_bouncing_then_idle() {
     p.app.assert_at_rest();
 }
 
-/// The touch that stops a fling holds the content, as Compose's drag starts at once on a
-/// scrolling list: `Dragging` at the down, `Idle` after a lift with no drag. On every curve, the
-/// host's glide too.
 #[test]
 fn touch_stopping_fling_reports_dragging_then_idle() {
     for curve in [FlingCurve::Spline, FlingCurve::Decay, FlingCurve::Host] {
         let mut p = Phased::new(Setup::new(40, curve));
         p.flick(600.0, 20.0);
         if curve == FlingCurve::Host {
-            // The host's report keeps the glide going, as the platform's scroller does.
+            // The host's report keeps the glide going.
             let id = the_host_fling(p.app.app_mut());
             let at = p.app.now_ns() + FRAME_NS;
             p.app
@@ -224,8 +208,6 @@ fn touch_stopping_fling_reports_dragging_then_idle() {
     }
 }
 
-/// The touch that stops a fling and then pans: the claim tells nothing (the phase is already
-/// `Dragging`), and the release flings or rests as any drag's does.
 #[test]
 fn touch_stopping_fling_then_dragging_releases_as_usual() {
     let mut p = Phased::new(Setup::new(40, FlingCurve::Spline));
@@ -263,7 +245,6 @@ fn touch_stopping_fling_then_dragging_releases_as_usual() {
     p.app.assert_at_rest();
 }
 
-/// A touch on content at rest tells nothing, down or up: no motion stopped, no drag claimed.
 #[test]
 fn a_touch_at_rest_reports_nothing() {
     let mut p = Phased::new(Setup::new(40, FlingCurve::Spline));
@@ -275,8 +256,6 @@ fn a_touch_at_rest_reports_nothing() {
     p.app.assert_at_rest();
 }
 
-/// A trackpad scroll's begin on a fling tells `Dragging`, as a touch's down does, and its end
-/// with no speed `Idle`, as a lift does.
 #[test]
 fn trackpad_begin_on_fling_agrees_with_touch() {
     let mut p = Phased::new(Setup::new(40, FlingCurve::Spline));
@@ -287,8 +266,6 @@ fn trackpad_begin_on_fling_agrees_with_touch() {
     assert_eq!(p.heard(), [Dragging, Flinging, Dragging, Idle]);
 }
 
-/// A touch during a bounce holds the content past the edge, as a Compose list catches its
-/// overscroll: `Dragging` at the down. The lift lets go there, and the bounce springs back.
 #[test]
 fn a_touch_on_a_bounce_holds_it() {
     let mut p = Phased::new(Setup::new(12, FlingCurve::Spline));
@@ -337,7 +314,7 @@ fn trackpad_scroll_reports_dragging_then_flinging() {
     assert_eq!(p.heard(), [Dragging, Flinging, Idle]);
 }
 
-/// The id of the one fling the view asked the host for.
+/// The one fling that the view asked the host for.
 pub(crate) fn the_host_fling(app: &mut App) -> framebind_core::FlingId {
     let ids: Vec<_> = app
         .take_requests()
@@ -351,8 +328,6 @@ pub(crate) fn the_host_fling(app: &mut App) -> framebind_core::FlingId {
     ids[0]
 }
 
-/// Under `FlingCurve::Host` the content glides on the host's reports: `Flinging` until the
-/// report that says the fling finished.
 #[test]
 fn host_glide_reports_flinging_until_finished() {
     let mut p = Phased::new(Setup::new(40, FlingCurve::Host));
@@ -377,8 +352,6 @@ fn host_glide_reports_flinging_until_finished() {
     p.app.assert_at_rest();
 }
 
-/// Many moves and many fling frames, one call per change; a jump that stops a fling is one
-/// more change, a jump or a wheel step at rest none.
 #[test]
 fn listener_runs_once_per_change_never_per_frame() {
     let mut p = Phased::new(Setup::new(40, FlingCurve::Spline));
@@ -406,7 +379,6 @@ fn listener_runs_once_per_change_never_per_frame() {
     );
 }
 
-/// The heap operations of the fifth frame of the same fling, with a listener and without.
 #[test]
 fn phase_listener_adds_no_heap_to_fling_frames() {
     let mut ops = Vec::new();
@@ -425,12 +397,10 @@ fn phase_listener_adds_no_heap_to_fling_frames() {
     assert_eq!(ops[0], ops[1], "with a listener, then without: {ops:?}");
 }
 
-/// A view's offset, and a signal its listener reads.
 type OffsetAndOther = (Signal<f32>, Signal<u32>);
 
-/// The listener runs untracked: what it reads does not subscribe the jump effect that told it,
-/// so a later write of that signal is no jump. Tracked, the effect would run again on that
-/// write (before the next write of the offset drops what it read) and jump, ending the drag.
+/// If the reads were tracked, a later write of the signal would run the jump effect and end the
+/// drag.
 #[test]
 fn what_the_listener_reads_ends_no_drag() {
     let heard = Heard::default();
@@ -449,10 +419,9 @@ fn what_the_listener_reads_ends_no_drag() {
     let (offset, other) = slot.get().expect("built");
     flick(&mut app, 600.0, 20.0);
     app.frames(2);
-    // The jump effect tells `Idle`, calling the listener.
     app.update(|| offset.set(100.0));
     assert_eq!(heard.borrow().last(), Some(&Idle));
-    // A pan's claim moves nothing, so the offset is not written before `other` is.
+    // The claim moves nothing, so the offset is not written before `other`.
     touch(&mut app, PointerPhase::Down, 600.0);
     touch(&mut app, PointerPhase::Move, 580.0);
     assert_eq!(heard.borrow().last(), Some(&Dragging));
@@ -471,7 +440,6 @@ fn virtual_list_forwards_its_phases() {
     let heard = Heard::default();
     let h = heard.clone();
     let mut app = TestApp::new(move || {
-        // Empty rows: the list's phases are its scroll view's, whatever the rows hold.
         virtual_list(|| 1_000, 100.0, |_| |cx: &mut BuildCx| cx.element())
             .on_phase(move |p| h.borrow_mut().push(p))
     });
@@ -480,8 +448,6 @@ fn virtual_list_forwards_its_phases() {
     assert_eq!(*heard.borrow(), [Dragging, Flinging, Idle]);
 }
 
-/// A listener that changes the scroll hears that change after it returns, once: the tell made
-/// from inside it waits for the one running.
 #[test]
 fn a_change_inside_the_listener_is_told_after() {
     let mut app = TestApp::new(|| |cx: &mut BuildCx| cx.element());
@@ -492,7 +458,7 @@ fn a_change_inside_the_listener_is_told_after() {
     let report = Rc::new(PhaseReport::new(Some(Box::new(move |p| {
         h.borrow_mut().push(p);
         if p == Flinging {
-            // A stop from inside the listener, as a jump it makes would be.
+            // A stop from inside the listener, as a jump would cause.
             s.set(Idle);
             again.get().expect("set below").tell(|| s.get());
         }
@@ -503,8 +469,6 @@ fn a_change_inside_the_listener_is_told_after() {
     assert_eq!(*heard.borrow(), [Flinging, Idle]);
 }
 
-/// A listener that jumps when it hears `Flinging` stops the fling it heard of, and hears that
-/// stop once, after it returns.
 #[test]
 fn a_jump_from_the_listener_is_told_after() {
     let heard = Heard::default();
@@ -526,15 +490,11 @@ fn a_jump_from_the_listener_is_told_after() {
     flick(&mut app, 600.0, 20.0);
     assert_eq!(*heard.borrow(), [Dragging, Flinging, Idle]);
     assert_eq!(app.update(|| offset.get_untracked()), 50.0, "jumped");
-    // The jump repaints once, then nothing moves.
     app.settle();
     assert_eq!(*heard.borrow(), [Dragging, Flinging, Idle]);
     app.assert_at_rest();
 }
 
-/// A listener that changes the phase each time it is called is told [`MAX_PHASE_TELLS`] times
-/// per tell, then the tell returns with one `ScrollPhaseLoop` warning; the next tell goes on
-/// from the phase told last, and warns no more.
 #[test]
 fn a_listener_flipping_the_phase_is_bounded() {
     let mut app = TestApp::new(|| |cx: &mut BuildCx| cx.element());
@@ -554,7 +514,7 @@ fn a_listener_flipping_the_phase_is_bounded() {
         (warnings[0].kind, warnings[0].count),
         ("ScrollPhaseLoop", u64::from(MAX_PHASE_TELLS))
     );
-    // Told last: `Idle`, and the state now reads `Flinging`, which the next tell tells first.
+    // The state reads `Flinging`, which the next tell reports first.
     assert_eq!(heard.borrow().last(), Some(&Idle));
     app.update(|| report.tell(|| state.get()));
     assert_eq!(heard.borrow()[told], Flinging);
@@ -562,7 +522,6 @@ fn a_listener_flipping_the_phase_is_bounded() {
     assert!(app.app_mut().take_warnings().is_empty(), "warned once");
 }
 
-/// A wheel step that moves the content stops a fling and tells `Idle`, as the reference says.
 #[test]
 fn a_wheel_step_stopping_a_fling_tells_idle() {
     let mut p = Phased::new(Setup::new(40, FlingCurve::Spline));
@@ -574,7 +533,6 @@ fn a_wheel_step_stopping_a_fling_tells_idle() {
     assert_eq!(p.heard(), [Dragging, Flinging, Idle], "nothing more");
 }
 
-/// An accessibility page during a fling jumps a page, stops the fling and tells `Idle`.
 #[test]
 fn a_page_stopping_a_fling_tells_idle() {
     use framebind_test::accesskit::{Action, ActionRequest, Role, TreeId};
@@ -599,8 +557,6 @@ fn a_page_stopping_a_fling_tells_idle() {
     assert_eq!(p.heard(), [Dragging, Flinging, Idle], "nothing more");
 }
 
-/// A focused field's caret, flung out of view, is revealed when the field asks (it is typed
-/// in): the reveal jumps, stops the fling and tells `Idle`.
 #[test]
 fn a_reveal_stopping_a_fling_tells_idle() {
     let heard = Heard::default();
@@ -615,13 +571,13 @@ fn a_reveal_stopping_a_fling_tells_idle() {
             .on_phase(move |p| h.borrow_mut().push(p))
     });
     let offset = slot.get().expect("built");
-    // Focus the field (from 100 dp down), then fling it out of view.
+    // The field is 100 dp down.
     app.tap_at(ACROSS_DP, 120.0);
     app.settle();
     flick(&mut app, 700.0, 40.0);
     app.frames(2);
     let flung = app.update(|| offset.get_untracked());
-    // The field (a 44 dp box at 100 dp) is above the viewport.
+    // The field is above the viewport.
     assert!(flung > 200.0, "the field is out of view: {flung}");
     assert_eq!(*heard.borrow(), [Dragging, Flinging]);
     assert!(app.app_mut().ime_edit(framebind_core::ImeEdit::Commit {
@@ -633,9 +589,6 @@ fn a_reveal_stopping_a_fling_tells_idle() {
     assert!(app.update(|| offset.get_untracked()) < 100.0, "revealed");
 }
 
-/// A caret reveal asked while a finger holds the content (it stopped a fling) waits, as during a
-/// drag: the content stays under the finger. The lift lets go and asks again, and the caret is
-/// revealed then.
 #[test]
 fn a_reveal_during_a_hold_waits_for_the_lift() {
     let heard = Heard::default();
@@ -677,7 +630,6 @@ fn a_reveal_during_a_hold_waits_for_the_lift() {
     assert_eq!(*heard.borrow(), [Dragging, Flinging, Dragging, Idle]);
 }
 
-/// `dp` of space in a vertical scroll view.
 pub(super) fn gap(dp: f32) -> impl View + 'static {
     move |cx: &mut BuildCx| {
         let e = cx.element();
@@ -690,11 +642,10 @@ pub(super) fn gap(dp: f32) -> impl View + 'static {
     }
 }
 
-/// The outer and the inner views' offsets and the phases each heard.
+/// The outer offset, and the phases that the outer and the inner view reported.
 type Nested = (Signal<f32>, Heard, Heard);
 
-/// An outer scroll view over a 300 dp inner one of 10 rows, then 20 rows; each tells its
-/// phases to its own list.
+/// A 300 dp view of 10 rows inside another with 20 more rows.
 fn nested() -> (TestApp, Nested) {
     let slot: Rc<RefCell<Option<Nested>>> = Rc::default();
     let keep = slot.clone();
@@ -716,20 +667,16 @@ fn nested() -> (TestApp, Nested) {
     (app, made)
 }
 
-/// In nested views only the view whose motion changes tells: a touch on the inner view stops
-/// the outer one's fling and holds it (the outer tells `Dragging`, the inner, at rest, nothing);
-/// the inner pan's claim ends the outer hold (`Idle`) and alone tells `Dragging`.
 #[test]
 fn nested_views_tell_only_their_own_changes() {
     let (mut app, (outer, heard_outer, heard_inner)) = nested();
-    // A gentle flick on the rows below the inner view flings the outer one a little.
     flick(&mut app, 700.0, 10.0);
     app.frames(2);
     assert_eq!(*heard_outer.borrow(), [Dragging, Flinging]);
     assert_eq!(*heard_inner.borrow(), [], "the inner view did not move");
     let o = app.update(|| outer.get_untracked());
     assert!(o < 200.0, "the inner view still shows: {o}");
-    // The inner view shows from -o to 300 - o: touch its middle.
+    // The inner view shows from -o to 300 - o.
     let on_inner = (300.0 - o) / 2.0;
     touch(&mut app, PointerPhase::Down, on_inner);
     assert_eq!(*heard_outer.borrow(), [Dragging, Flinging, Dragging]);

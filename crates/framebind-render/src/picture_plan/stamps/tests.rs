@@ -16,7 +16,7 @@ fn release(slot: u32) -> TextureUpload {
     })
 }
 
-/// Carries out `steps` as a backend does, with a texture for each create but the ones into `refused`.
+/// Carries out `steps` like a backend whose creates into `refused` fail.
 fn carry_out(book: &mut StampBook, steps: &[TextureUpload], refused: &[u32]) {
     for step in steps {
         match step {
@@ -39,7 +39,6 @@ fn a_frames_numbers_are_known_before_its_steps() {
     let frames = [
         vec![create(3), create(0)],
         vec![TextureUpload::Resize(8)],
-        // Freed and filled again in one frame, beside one freed.
         vec![release(3), create(3), release(0)],
         vec![release(3)],
     ];
@@ -62,7 +61,7 @@ fn no_picture_takes_the_number_of_another() {
             carry_out(&mut book, &steps, &[]);
         }
     }
-    // One the device refused: the number its frame was planned with is not the next picture's.
+    // The number planned for a refused create must not go to the next picture.
     let steps = [create(5), create(6)];
     let told = book.after(&steps);
     seen.extend(told.of(slot));

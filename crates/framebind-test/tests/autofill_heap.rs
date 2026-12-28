@@ -1,6 +1,5 @@
-//! The heap cost of autofill: a host lists the fields after every call while a form is open, so a
-//! list allocates nothing once its buffer has room, with a modal element shown too. The counting
-//! allocator is this binary's global allocator.
+//! A host lists the autofill fields after every call while a form is open, so listing them into a
+//! buffer with room must not allocate.
 
 use framebind_core::{
     AutofillField, AutofillHint, BuildCx, Capitalize, Dimension, EditBuffer, EditColors, ElementId,
@@ -35,7 +34,7 @@ fn field(cx: &mut BuildCx, hint: Option<AutofillHint>) -> ElementId {
     text
 }
 
-/// Three fields in a box, the box a modal element or not.
+/// Three fields in a box, which is modal or not.
 fn form(modal: bool) -> TestApp {
     TestApp::new(move || {
         move |cx: &mut BuildCx| {

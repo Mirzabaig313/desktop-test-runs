@@ -1,8 +1,5 @@
-//! The heap operations of hover (rule 11): a pointer move inside one element, or over nothing
-//! that is hovered, makes none; entering and leaving cost what any signal write that reruns a
-//! binding costs, and the frames around them make none. The counting allocator is this binary's
-//! global allocator, so it is its own test binary. `framebind-core` forbids `unsafe` and cannot
-//! count, so these tests live here.
+//! A pointer move that enters and leaves nothing allocates nothing. Entering and leaving cost what
+//! a signal write that reruns a binding costs.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,26 +17,22 @@ static HEAP: CountingAllocator = CountingAllocator;
 const IDLE: Rgba = Rgba(240, 240, 240, 255);
 const LIT: Rgba = Rgba(30, 30, 30, 255);
 
-/// One dp is one px in this window, so a position in dp is the same number in px.
+/// One dp is one px here.
 const SCALE: f32 = 1.0;
 
-/// The heap operations of a signal write that reruns one binding: none. The new value takes the
-/// old one's place in its box (`Signal::set`), and the write's walk and the binding's rerun
-/// touch no heap, as the runtime keeps its lists' room (`reactive_heap.rs`,
-/// `docs/architecture.md` §8; 10 before 2026-12-17, then 2, the box, before 2026-12-18).
+/// The new value takes the old one's box, and the runtime keeps the room of its lists.
 const BINDING_WRITE_OPS: u64 = 0;
 
-/// The heap operations of a hover handler that writes no signal, entering or leaving: none, the
-/// handler's call scope included.
+/// Entering or leaving a box whose hover handler writes no signal.
 const QUIET_HOVER_OPS: u64 = 0;
 
-/// Where the elements are, in dp: the box that repaints, the box with a handler that writes
-/// nothing, and the box with no handler at all.
+/// The box that repaints, the one whose handler writes nothing, and the one without a handler, in
+/// dp.
 const LIT_BOX: (f32, f32) = (20.0, 20.0);
 const QUIET_BOX: (f32, f32) = (220.0, 20.0);
 const BARE_BOX: (f32, f32) = (20.0, 220.0);
 
-/// A box 100 dp square at `(x, y)` dp, filled with `fill`'s current value.
+/// A box 100 dp square at `(x, y)` dp.
 fn square(cx: &mut BuildCx, (x, y): (f32, f32), fill: impl Fn() -> Rgba + 'static) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, move || LayoutStyle {
@@ -57,15 +50,14 @@ fn square(cx: &mut BuildCx, (x, y): (f32, f32), fill: impl Fn() -> Rgba + 'stati
     e
 }
 
-/// What the tests drive: the app and the control flag, whose write is the yardstick.
+/// The app and a control flag, whose write is the yardstick.
 struct Window {
     app: TestApp,
     control: Signal<bool>,
 }
 
-/// Three squares in a 400 dp window, drawn and at rest: the first lights while hovered, the
-/// second has a hover handler that writes nothing, the third has none. A fourth square follows
-/// the control flag, which a plain write changes, to count a signal write's own cost.
+/// Three squares: the first lights up while hovered, the second has a hover handler that does
+/// nothing, and the third has none. A fourth follows the control flag.
 fn window() -> Window {
     let made: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
     let out = Rc::clone(&made);
@@ -103,14 +95,13 @@ fn window() -> Window {
 }
 
 impl Window {
-    /// Hovers at `(x, y)` dp, at the time the harness's clock shows now.
     fn hover(&mut self, (x, y): (f32, f32)) -> bool {
         let at = self.app.now_ns();
         self.app.app_mut().hover(x * SCALE, y * SCALE, at)
     }
 
-    /// The window after the first hover has set up what a hover uses, at rest, the pointer on
-    /// the bare square: both handlers have been entered and left once.
+    /// The window at rest after both handlers were entered and left. The pointer is on the bare
+    /// square.
     fn warmed() -> Window {
         let mut w = window();
         for at in [LIT_BOX, QUIET_BOX, BARE_BOX, LIT_BOX, BARE_BOX] {
@@ -126,7 +117,6 @@ impl Window {
     }
 }
 
-/// A point `offset` dp inside the box at `origin`.
 fn inside(origin: (f32, f32), offset: f32) -> (f32, f32) {
     (origin.0 + offset, origin.1 + offset)
 }
@@ -231,8 +221,7 @@ fn looking_again_under_a_still_pointer_allocates_nothing() {
     let mut w = Window::warmed();
     w.hover(inside(QUIET_BOX, 10.0));
     w.app.settle();
-    // A repaint under a pointer that has not moved: the frame looks again for what is hovered,
-    // finds the same element and calls nothing.
+    // A repaint under a still pointer looks again for what is hovered and finds the same element.
     let control = w.control;
     w.app.update(|| control.set(true));
     let (drew, ops) = count(|| w.app.frame());

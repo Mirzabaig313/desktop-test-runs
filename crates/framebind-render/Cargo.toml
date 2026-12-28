@@ -3,35 +3,29 @@ name = "framebind-render"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
-# only the crates that inherit it.
 license.workspace = true
 description = "The renderer of Framebind: the scene display list, the GPU instance types, the Vulkan backend, on Apple targets the Metal backend and on Windows the Direct3D 11 backend."
 repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "renderer", "vulkan", "metal", "gpu"]
 categories = ["rendering::graphics-api", "graphics"]
-# Left out of the package: tests that read files outside this crate. They run in the
-# repository.
+# Reads files outside this crate.
 exclude = ["tests/public_api.rs"]
 
 [dependencies]
 bytemuck.workspace = true
-# Wipes glyph bytes (queued atlas regions, staging memory) before they are freed.
+# Wipes glyphs, pictures and scenes before their memory is freed.
 zeroize.workspace = true
 
-# The Vulkan backend. Every iOS target, Mac Catalyst included, builds without it:
-# `scripts/check-target-deps.sh` checks the two iOS targets.
+# The Vulkan backend. iOS and Mac Catalyst build without it.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 ash.workspace = true
 
-# The Metal backend: this table holds these crates for Apple targets only, so no non-Apple target
-# builds them. `scripts/check-target-deps.sh` checks the two Android targets.
+# The Metal backend.
 [target.'cfg(target_vendor = "apple")'.dependencies]
 objc2.workspace = true
 objc2-foundation = { workspace = true, features = ["NSError", "NSString"] }
-# `objc2-core-foundation` brings in the crate of `CFTimeInterval`, the type of a command buffer's
-# `GPUStartTime` and `GPUEndTime` (the frame report's GPU time); Apple targets only, as this table.
+# `objc2-core-foundation` is needed for `GPUStartTime` and `GPUEndTime` of a command buffer.
 objc2-metal = { workspace = true, features = [
   "MTLAllocation",
   "MTLBlitCommandEncoder",
@@ -61,35 +55,30 @@ objc2-quartz-core = { workspace = true, features = [
   "objc2-metal",
 ] }
 
-# The Direct3D 11 backend: this table holds `windows` for Windows targets only (D-SCOPE-11), so no
-# other target builds it; `scripts/check-target-deps.sh` checks the two Linux targets. Each feature
-# is a module of bindings, with the calls that need it.
+# The Direct3D 11 backend.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true, features = [
-  "Win32_Foundation",          # HWND, HANDLE, HMODULE, the results and CloseHandle
-  "Win32_Graphics_Direct3D",   # the feature levels, driver types and the primitive topology
-  "Win32_Graphics_Direct3D11", # the device, its context, the resources, shaders, states and queries
-  "Win32_Graphics_Dxgi",       # the factory, the adapters, the swap chain and its waitable object
-  "Win32_Graphics_Dxgi_Common", # the formats and the sample count
-  "Win32_System_Threading",    # WaitForSingleObjectEx, the wait on the swap chain's waitable object
+  "Win32_Foundation",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_System_Threading", # `WaitForSingleObjectEx`, for the swap chain's waitable object
 ] }
 
 [features]
-# The glass pass: the glass plan, its shaders, the reference's pass, Metal's and Vulkan's. `Kind::Glass`, `GlassInstance`
-# and `Scene::push_glass` exist in every build. Without the feature each glass surface is drawn as its fallback quad.
-# `framebind-core`'s `glass` feature turns it on.
+# The glass pass. Without it, `Scene::push_glass` still exists and draws each surface's fallback.
+# Turned on by the `glass` feature of `framebind-core`.
 glass = []
-# Framebind's own lab: replay passes, the readback and retention checks, partial redraw, the second colour form of the
-# pictures, and what a config asks them with. Our galleries and tests turn it on; an app leaves it off and has none of
-# this code. With it a config still has to allow the lab override (`RendererConfig::with_lab_override`), so a crate that
-# turns the feature on changes nothing in an app that does not.
+# Measurements and checks for Framebind's own development. An app leaves it off. Even with it, a
+# config has to allow them with `RendererConfig::with_lab_override`.
 lab = []
 
 [build-dependencies]
 naga = { workspace = true, features = ["wgsl-in", "spv-out", "msl-out"] }
 
 [dev-dependencies]
-# `hlsl-out`: the test that writes `shaders/d3d/*.hlsl` and checks each against its WGSL.
+# `hlsl-out` is for the test that writes `shaders/d3d/*.hlsl`.
 naga = { workspace = true, features = ["wgsl-in", "hlsl-out"] }
 
 [lints]

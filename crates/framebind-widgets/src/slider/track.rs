@@ -1,33 +1,29 @@
-//! The slider's drawing: the track with its part up to the thumb, and the thumb with its hover
-//! halo and its shadow.
+//! Draws the slider's track and thumb.
 
 use framebind_core::{PaintRect, Painter};
 
 use crate::control_styles::SliderStyle;
 use crate::theme::{ColorRole, Theme, faded};
 
-/// How far the hover halo reaches past the thumb at rest on each side, in dp (proposed: the
-/// design draws no slider).
+/// How far the hover halo reaches past the resting thumb.
 const HALO_DP: f32 = 6.0;
 
-/// How many sigmas of its blur a shadow draws at most past its shape.
+/// How far a shadow reaches past its shape, in sigmas of its blur.
 const SHADOW_SIGMAS: f32 = 3.0;
 
-/// What the thumb shows: pressed or dragged, and how strongly it is under the pointer, 0 to 1.
+/// `hover` is a strength from 0 to 1.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ThumbState {
     pub(super) pressed: bool,
     pub(super) hover: f32,
 }
 
-/// How far the thumb's centre travels on a slider `width` dp wide: from half a thumb in from the
-/// start to half a thumb in from the end.
+/// How far the thumb's centre can move on a slider `width` dp wide.
 pub(super) fn travel(style: &SliderStyle, width: f32) -> f32 {
     (width - style.thumb_width).max(0.0)
 }
 
-/// How far anything drawn around the thumb reaches past the thumb at rest, in dp on any side:
-/// the halo, or the pressed thumb with its shadow.
+/// How far the halo or the pressed thumb with its shadow reaches past the resting thumb, in dp.
 pub(super) fn overhang(style: &SliderStyle) -> f32 {
     let shadow = style
         .thumb_shadow
@@ -35,14 +31,12 @@ pub(super) fn overhang(style: &SliderStyle) -> f32 {
     HALO_DP.max(growth(style).max(0.0) / 2.0 + shadow)
 }
 
-/// How much taller and wider the thumb is while pressed.
+/// How much larger the thumb is while pressed.
 fn growth(style: &SliderStyle) -> f32 {
     style.thumb_pressed_height - style.thumb_height
 }
 
-/// The track in the slider's box: across the whole width in the style's `track_role`, and up to
-/// the thumb's centre, with the thumb at `at` (0 at the minimum, 1 at the maximum), in
-/// `ControlAccent`.
+/// `at` is the thumb's place, 0 at the minimum and 1 at the maximum.
 pub(super) fn paint_track(p: &mut Painter<'_>, theme: &Theme, at: f32) {
     let style = theme.controls.slider;
     let (width, height) = p.size();
@@ -60,9 +54,7 @@ pub(super) fn paint_track(p: &mut Painter<'_>, theme: &Theme, at: f32) {
     }
 }
 
-/// The thumb in the middle of its box: the halo in `AccentTint` under the pointer, then the
-/// shadow and the thumb. Pressed, it grows by `thumb_pressed_height - thumb_height` in both
-/// directions.
+/// The halo, the shadow and the thumb, in the middle of the canvas.
 pub(super) fn paint_thumb(p: &mut Painter<'_>, theme: &Theme, state: ThumbState) {
     let style = theme.controls.slider;
     let colors = &theme.colors;

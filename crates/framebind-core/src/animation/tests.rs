@@ -1,4 +1,4 @@
-//! The frame clock, springs, tweens and timers, driven through an [`App`]'s frames.
+//! The frame clock, springs, tweens, timers and tickers, driven through an [`App`]'s frames.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -22,8 +22,8 @@ fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// An app whose root view runs `make` (in the view scope) and draws one empty element. The
-/// first frame, at time 0, is drawn.
+/// An app whose root view runs `make` and draws one empty element, with its first frame drawn at
+/// time 0.
 fn app_with<T: 'static>(make: impl FnOnce() -> T + 'static) -> (App, T) {
     let slot = Rc::new(RefCell::new(None));
     let s = slot.clone();
@@ -37,7 +37,6 @@ fn app_with<T: 'static>(make: impl FnOnce() -> T + 'static) -> (App, T) {
     (app, made)
 }
 
-/// A spring following a signal that starts at 0.
 fn spring_app(config: SpringConfig) -> (App, Signal<f32>, Animated) {
     let (app, (target, anim)) = app_with(move || {
         let target = signal(0.0_f32);
@@ -50,14 +49,12 @@ fn value(app: &mut App, a: Animated) -> f32 {
     app.update(|| a.get_untracked())
 }
 
-/// Draws frames every 16 ms after `t` until none is wanted, collecting the value after each.
-/// Returns the values and the last frame time. (Nothing here reads the value, so the frame
-/// where it settles may draw nothing.)
+/// Draws a frame every 16 ms after `t` until none is wanted. Returns the value after each and the
+/// time of the last one.
 fn run_until_idle(app: &mut App, a: Animated, t: i64) -> (Vec<f32>, i64) {
     run_for(app, a, t, 1000)
 }
 
-/// [`run_until_idle`], for at most `max_frames` frames.
 fn run_for(app: &mut App, a: Animated, mut t: i64, max_frames: usize) -> (Vec<f32>, i64) {
     let mut values = Vec::new();
     for _ in 0..max_frames {
@@ -71,7 +68,7 @@ fn run_for(app: &mut App, a: Animated, mut t: i64, max_frames: usize) -> (Vec<f3
     panic!("the animation never settled");
 }
 
-/// An app whose 100 × 100 dp root calls `on_tap` when tapped. The first frame, at 0, is drawn.
+/// An app whose 100 × 100 dp root calls `on_tap`, with its first frame drawn at time 0.
 fn tap_app(on_tap: impl FnMut() + 'static) -> App {
     let mut app = App::new(painter(), move || {
         move |cx: &mut BuildCx| {
@@ -155,8 +152,7 @@ fn spring_retarget_keeps_velocity() {
     t += FRAME;
     app.frame(t).expect("still moving");
     let x1 = value(&mut app, anim);
-    // Starting again from rest would move it by about ½·k·d·dt² ≈ 12; carrying the velocity
-    // moves it by at least v·dt.
+    // Starting again from rest would move it by about ½·k·d·dt² ≈ 12.
     assert!(x1 - x0 > v0 * 0.016, "moved {} from {x0}", x1 - x0);
     let (_, _) = run_until_idle(&mut app, anim, t);
     assert_eq!(value(&mut app, anim), 200.0);
@@ -188,7 +184,7 @@ fn bouncy_overshoots_then_settles() {
 
 #[test]
 fn standard_accelerate_follows_its_curve() {
-    // Sampled cubic-bezier(0.3, 0, 1, 1), solved independently by bisection to 1e-6.
+    // cubic-bezier(0.3, 0, 1, 1), solved independently by bisection to 1e-6.
     let accelerate = [
         (0.1, 0.027562),
         (0.25, 0.128502),
@@ -209,8 +205,7 @@ fn standard_accelerate_follows_its_curve() {
 
 #[test]
 fn fast_out_slow_in_follows_its_curve() {
-    // Sampled cubic-bezier(0.4, 0, 0.2, 1), solved independently by bisection to 1e-6: Compose's
-    // `FastOutSlowInEasing`.
+    // cubic-bezier(0.4, 0, 0.2, 1), solved independently by bisection to 1e-6.
     let curve = [(0.25, 0.236587), (0.5, 0.775561), (0.75, 0.959368)];
     for (x, y) in curve {
         let got = Easing::FastOutSlowIn.ease(x);
@@ -225,7 +220,7 @@ fn fast_out_slow_in_follows_its_curve() {
 
 #[test]
 fn tween_follows_easing_curve() {
-    // Sampled cubic-bezier(0.2, 0, 0, 1), solved independently by bisection to 1e-6.
+    // cubic-bezier(0.2, 0, 0, 1), solved independently by bisection to 1e-6.
     let standard = [
         (0.1, 0.15625),
         (0.2, 0.5),
@@ -350,7 +345,7 @@ fn timer_set_in_a_handler_counts_from_the_event_time() {
         let f = f.clone();
         after(100, move || f.set(f.get() + 1));
     });
-    // A 10 s idle gap: the tap's own time counts, not the last frame's.
+    // After a 10 s idle gap the tap's own time counts, not the last frame's.
     tap(&mut app, 10_000 * MS, 10_010 * MS);
     assert_eq!(app.next_deadline_ns(), Some(10_110 * MS));
     app.frame(10_020 * MS);
@@ -448,8 +443,7 @@ fn what_a_timer_made_goes_at_the_next_timer_of_its_scope() {
 
 #[test]
 fn the_scopes_timer_callbacks_ran_in_follow_their_owners() {
-    // Short-lived owners (rows, screens) that each ran a timer: the clock does not keep one
-    // entry per owner it ever saw.
+    // Many short-lived owners that each ran a timer.
     let (mut app, ()) = app_with(|| ());
     let live = app.live_reactive_nodes();
     for n in 1..=1000 {
@@ -532,7 +526,6 @@ fn spring_disposed_with_its_scope_stops_wanting_frames() {
     app.update(|| scope.dispose());
     assert!(!app.update(|| anim.is_alive()));
     assert_eq!(app.update(|| anim.velocity()), 0.0);
-    // Handing off to a dead animation does nothing.
     app.update(|| {
         anim.set_velocity(10.0);
         anim.set_position(1.0);
@@ -544,7 +537,7 @@ fn spring_disposed_with_its_scope_stops_wanting_frames() {
 #[test]
 fn position_and_velocity_hand_off() {
     let (mut app, _target, anim) = spring_app(SpringConfig::SNAPPY);
-    // A fling's velocity handed to a spring at rest: it moves away, then comes back.
+    // A fling's velocity handed to a spring at rest.
     app.update(|| anim.set_velocity(2_000.0));
     assert_eq!(app.update(|| anim.velocity()), 2_000.0);
     let (values, t) = run_until_idle(&mut app, anim, 0);
@@ -552,7 +545,6 @@ fn position_and_velocity_hand_off() {
     assert!(max > 10.0, "the velocity carried it out to {max}");
     assert_eq!(*values.last().expect("frames"), 0.0);
 
-    // A jump shows at once and springs back from there.
     app.update(|| anim.set_position(40.0));
     assert_eq!(value(&mut app, anim), 40.0);
     let frame = app.frame(t + FRAME).expect("moving");
@@ -608,13 +600,13 @@ fn time_jumps_neither_freeze_nor_spin() {
     app.update(|| target.set(100.0));
     app.frame(FRAME);
     app.frame(i64::MAX);
-    // Back to the real clock: the new time is the base, and the spring carries on.
+    // Back to the real clock: the new time is the base.
     let (values, t) = run_until_idle(&mut app, anim, 0);
     assert!(values.len() > 5, "it still animates: {values:?}");
     assert_eq!(value(&mut app, anim), 100.0);
     assert!(app.frame(t + FRAME).is_none());
 
-    // A jump forward of over 10 s steps by 0, not by a capped 64 ms.
+    // A jump forward of over 10 s.
     app.update(|| target.set(0.0));
     app.frame(t + 2 * FRAME);
     app.frame(t + 3 * FRAME);
@@ -622,7 +614,7 @@ fn time_jumps_neither_freeze_nor_spin() {
     app.frame(t + 3 * FRAME + 60_000 * MS);
     assert_eq!(value(&mut app, anim), before);
 
-    // A pointer event from a broken clock does not poison later timers.
+    // An event with a broken time.
     let fired = Rc::new(Cell::new(0));
     let f = fired.clone();
     let mut app = tap_app(move || {
@@ -645,8 +637,8 @@ fn time_jumps_neither_freeze_nor_spin() {
 
 #[test]
 fn poisoned_event_time_does_not_anchor_timers() {
-    // A tap whose Up carries a broken (huge) time: a timer set by its handler must count from
-    // the next frame, not from the broken time (which saturates and then fires at once).
+    // The `Up` carries a huge time. A timer set by its handler would saturate and fire at once if
+    // it counted from there.
     let fired = Rc::new(Cell::new(0));
     let f = fired.clone();
     let mut app = tap_app(move || {
@@ -662,7 +654,7 @@ fn poisoned_event_time_does_not_anchor_timers() {
     app.frame(base + 120 * MS);
     assert_eq!(fired.get(), 1, "100 ms after the frame it counted from");
 
-    // An event over 10 s before the latest known time (a clock reset) does not anchor either.
+    // An event over 10 s before the latest known time.
     let fired = Rc::new(Cell::new(0));
     let f = fired.clone();
     let mut app = tap_app(move || {
@@ -690,7 +682,7 @@ fn poisoned_event_time_does_not_anchor_timers() {
     app.frame(5_120 * MS);
     assert_eq!(fired.get(), 1);
 
-    // More than a day ahead is not a real idle gap.
+    // More than a day ahead.
     let fired = Rc::new(Cell::new(0));
     let f = fired.clone();
     let mut app = tap_app(move || {
@@ -708,8 +700,7 @@ fn poisoned_event_time_does_not_anchor_timers() {
 
 #[test]
 fn event_after_a_long_idle_anchors_timers() {
-    // The app drew its last frame at 0 and idled; a Down 11 s later sets a timer in its press
-    // handler. It counts from the Down, not from the frame the Down asks for.
+    // The app drew its last frame at 0. A `Down` 11 s later sets a timer in its press handler.
     let fired = Rc::new(Cell::new(0));
     let f = fired.clone();
     let mut app = App::new(painter(), move || {
@@ -798,7 +789,6 @@ fn timer_handle_cancels_and_reports_pending() {
     let f = fired.clone();
     let kept = app.update(|| after(10, move || f.set(f.get() + 10)));
     let f = fired.clone();
-    // Dropping a handle does not cancel its timer.
     app.update(|| {
         let _ = after(10, move || f.set(f.get() + 100));
     });
@@ -846,8 +836,6 @@ fn is_running_follows_the_motion() {
     app.frame(t + FRAME);
 }
 
-// ---- tickers ----
-
 type Calls = Rc<RefCell<Vec<f32>>>;
 
 /// A ticker that logs each `dt_ms` and stops after `frames` calls.
@@ -868,17 +856,15 @@ fn ticker_runs_each_frame_until_it_returns_false() {
     let (mut app, t, calls) = ticker_app(3);
     assert!(app.frame(FRAME).is_none(), "stopped: no frames");
     assert!(calls.borrow().is_empty());
-    // Started outside a frame or event: the first call gets 0.
+    // Started outside a frame or an event, so the first call gets 0.
     app.update(|| t.start());
     assert!(wants_next(app.frame(2 * FRAME)));
     assert!(wants_next(app.frame(3 * FRAME)));
-    // A stalled frame counts as 64 ms at most; the third call returns false.
     assert!(!wants_next(app.frame(10 * FRAME)));
     assert_eq!(*calls.borrow(), [0.0, 16.0, 64.0]);
     assert!(!app.update(|| t.is_running()));
     assert!(app.frame(11 * FRAME).is_none(), "idle once it stopped");
 
-    // A backwards frame time steps by 0.
     let (mut app, t, calls) = ticker_app(10);
     app.update(|| t.start());
     app.frame(5 * FRAME);
@@ -960,7 +946,7 @@ fn spring_step_matches_the_animated_spring() {
             value(&mut app, a)
         })
         .collect();
-    // The animated spring stepped 0, then 16 ms × 4 from 0 towards 100.
+    // The spring stepped by 0, then by 16 ms × 4 from 0 towards 100.
     let (mut d, mut v) = (-100.0_f32, 0.0_f32);
     for (i, &shown) in values.iter().enumerate().skip(1) {
         (d, v) = SpringConfig::SNAPPY.step(d, v, 16.0);
@@ -977,7 +963,6 @@ fn spring_step_matches_the_animated_spring() {
     );
     assert!(SpringConfig::SNAPPY.is_settled(0.005, -0.005));
     assert!(!SpringConfig::SNAPPY.is_settled(0.02, 0.0));
-    // ω is the clamped one the spring uses.
     assert!((SpringConfig::SNAPPY.angular_frequency() - 700.0_f32.sqrt()).abs() < 1e-4);
     let soft = SpringConfig {
         stiffness: 1.0,
@@ -985,8 +970,6 @@ fn spring_step_matches_the_animated_spring() {
     };
     assert_eq!(soft.angular_frequency(), 5.0, "stiffness clamped to 25");
 }
-
-// ---- the first frame after idle ----
 
 #[test]
 fn event_started_spring_moves_on_its_first_frame() {
@@ -1013,7 +996,7 @@ fn event_started_spring_moves_on_its_first_frame() {
     tap(&mut app, 100 * MS, 105 * MS);
     assert!(app.update(|| sprung.is_running() && tweened.is_running()));
     app.frame(121 * MS).expect("moving");
-    // Both count from the Up at 105 ms, as a ticker started there does: 16 ms on.
+    // Both count from the `Up` at 105 ms, 16 ms before the frame.
     let (d, _) = SpringConfig::SNAPPY.step(-100.0, 0.0, 16.0);
     assert!((value(&mut app, sprung) - (100.0 + d)).abs() < 1e-3);
     assert!((value(&mut app, tweened) - 10.0).abs() < 1e-3);
@@ -1030,7 +1013,7 @@ fn tween_started_in_a_frame_moves_on_the_next_one() {
                 easing: Easing::Linear,
             },
         );
-        // Fires in the frame at 10 ms, after that frame stepped the (idle) animations.
+        // Fires in the frame at 10 ms, after that frame has stepped the animations.
         after(10, move || target.set(100.0));
         anim
     });
@@ -1044,8 +1027,6 @@ fn tween_started_in_a_frame_moves_on_the_next_one() {
     );
 }
 
-/// A motion that code ends (a snap, or its scope going) is over for the clock too: the next one
-/// counts from its own start, not from the last frame of the one before.
 #[test]
 fn an_ended_animation_leaves_no_step_base() {
     let (mut app, (target, anim, scope)) = app_with(|| {
@@ -1070,7 +1051,6 @@ fn an_ended_animation_leaves_no_step_base() {
     assert!((value(&mut app, anim) - 8.4).abs() < 1e-4);
 }
 
-/// The same for one an event starts: it counts from the event, as one after a rest does.
 #[test]
 fn a_tap_after_a_snap_starts_at_the_tap() {
     let slot: Rc<Cell<Option<Signal<f32>>>> = Rc::default();
@@ -1092,13 +1072,12 @@ fn a_tap_after_a_snap_starts_at_the_tap() {
     app.update(|| anim.snap_to_target());
     tap(&mut app, 1_000 * MS, 1_005 * MS);
     app.frame(1_021 * MS);
-    // 16 ms of 160 after the Up, and not the 64 ms a frame moves at most.
+    // 16 ms of 160 after the `Up`, and not the 64 ms a frame moves at most.
     assert!((value(&mut app, anim) - 90.0).abs() < 1e-3);
 }
 
 #[test]
 fn a_running_animation_keeps_its_step_base() {
-    // A second animation started while one runs does not reset the first one's frame base.
     let slot: Rc<Cell<Option<Signal<f32>>>> = Rc::default();
     let s = slot.clone();
     let mut app = tap_app(move || {
@@ -1133,8 +1112,6 @@ fn a_running_animation_keeps_its_step_base() {
         value(&mut app, b)
     );
 }
-
-// ---- what calls create (O-I9) ----
 
 #[test]
 fn ticker_calls_do_not_pile_up_what_they_create() {
@@ -1210,9 +1187,7 @@ fn a_ticker_call_keeps_the_timers_it_sets() {
 
 #[test]
 fn a_timer_set_by_a_ticker_made_in_a_handler_call_goes_with_that_call() {
-    // The tap makes a ticker (in its call scope); the ticker's call sets a timer. The timer
-    // belongs one level up from the ticker's call, which is the tap's call: the next tap ends
-    // it, together with the ticker.
+    // The timer belongs one level up from the ticker's call, which is the tap's call.
     let fired = Rc::new(Cell::new(0));
     let taps = Rc::new(Cell::new(0));
     let (f, n) = (fired.clone(), taps.clone());
@@ -1249,8 +1224,7 @@ fn a_timer_set_by_a_ticker_made_in_a_handler_call_goes_with_that_call() {
 
 #[test]
 fn a_timer_from_a_call_reaches_that_calls_handles_with_try_set() {
-    // A timer outlives the call that set it, but what the call created goes at the next call:
-    // written with `try_set`, the first tap's timer does nothing once the second tap came.
+    // The first tap's signal is gone when its timer fires.
     let seen: Rc<RefCell<Vec<Option<()>>>> = Rc::default();
     let s = seen.clone();
     let mut app = tap_app(move || {
@@ -1269,11 +1243,6 @@ fn a_timer_from_a_call_reaches_that_calls_handles_with_try_set() {
     );
 }
 
-/// A ticker that sleeps between calls (a stepped animation) is called
-/// at its interval, not every frame: the frame of each call is drawn (with nothing else
-/// changed); between calls it asks for no frame, and the app reports its wake time as the
-/// next deadline. `start` does not wake it early; returning false stops it, and `stop` drops
-/// the wake time with it.
 #[test]
 fn a_sleeping_ticker_runs_at_its_interval_not_every_frame() {
     let calls: Rc<RefCell<Vec<(i64, f32)>>> = Rc::default();
@@ -1299,7 +1268,7 @@ fn a_sleeping_ticker_runs_at_its_interval_not_every_frame() {
     assert!(app.frame(0).is_some());
     let t = made.get().expect("built");
     app.update(|| t.start());
-    // Frames offered at 120 Hz over a second: called (and drawn) at 0, 125, 250 … ms.
+    // Frames offered at 120 Hz over a second. Called and drawn at 0, 125, 250 … ms.
     let frame_120 = 8_333_333;
     let mut drawn = 0;
     let mut ns = 0;
@@ -1329,15 +1298,11 @@ fn a_sleeping_ticker_runs_at_its_interval_not_every_frame() {
             "the interval, or the first frame after it: {at:?}"
         );
     }
-    // `dt` is the time since the last call, capped at 64 ms as always.
     assert!(calls.borrow()[1..].iter().all(|(_, dt)| *dt == 64.0));
-    // The ninth call returned false (or comes next and does): then it stops, with nothing
-    // left to wake for.
+    // The ninth call stops the ticker, and it may still be ahead.
     if let Some(wake) = app.next_deadline_ns() {
-        // `start` while it runs (asleep) changes nothing.
         app.update(|| t.start());
         assert!(app.frame(wake - MS).is_none(), "still asleep");
-        // The last call stops it: a ticker that does not go on draws no frame.
         assert!(app.frame(wake).is_none());
         ns = wake;
     }
@@ -1346,7 +1311,6 @@ fn a_sleeping_ticker_runs_at_its_interval_not_every_frame() {
     assert_eq!(app.next_deadline_ns(), None);
     assert!(app.frame(ns + 200 * MS).is_none());
 
-    // `stop` while asleep: no wake left.
     calls.borrow_mut().clear();
     app.update(|| t.start());
     assert!(app.frame(ns + 300 * MS).is_some());
@@ -1354,7 +1318,6 @@ fn a_sleeping_ticker_runs_at_its_interval_not_every_frame() {
     app.update(|| t.stop());
     assert_eq!(app.next_deadline_ns(), None);
     assert!(app.frame(ns + 500 * MS).is_none());
-    // A zero interval sleeps not at all: the next frame calls it.
     app.update(|| t.start());
     assert!(app.frame(ns + 600 * MS).is_some());
     let n = calls.borrow().len();
@@ -1363,8 +1326,6 @@ fn a_sleeping_ticker_runs_at_its_interval_not_every_frame() {
     assert_eq!(calls.borrow().len(), n + 1);
 }
 
-/// A frame whose ticker panicked, while another ticker ran and went on
-/// to sleep, leaves nothing behind that would draw the next frame with nothing changed.
 #[test]
 fn a_panicking_ticker_leaves_no_frame_to_draw_after_it() {
     let boom = Rc::new(Cell::new(true));
@@ -1401,8 +1362,7 @@ fn a_panicking_ticker_leaves_no_frame_to_draw_after_it() {
     );
 }
 
-/// A ticker that sleeps `delay` ms (read at each call) after every call, counting its calls.
-/// Built in a scope of its own, returned so a test can dispose of it.
+/// A ticker that sleeps `delay` ms after every call and counts its calls, with its own scope.
 struct Sleeper {
     ticker: Ticker,
     calls: Rc<Cell<u32>>,
@@ -1448,15 +1408,14 @@ fn sleepers() -> (App, [Sleeper; 2]) {
     (app, made)
 }
 
-/// The sleeping ticker's edges.
 #[test]
 fn sleeping_tickers_wake_at_the_earliest_deadline_and_replace_sleeps() {
     let (mut app, [a, b]) = sleepers();
-    // Both slept 100 ms from 1 s; make b sleep 300 ms instead (a later sleep replaces).
+    // Both slept 100 ms from 1 s. The later sleep replaces b's.
     app.frame(1_000 * MS);
     b.delay.set(300);
     app.update(|| a.ticker.sleep(50));
-    // Outside a frame it counts from the next frame (as `after`): due now, for that frame.
+    // Outside a frame it counts from the next one, so it is due now.
     assert_eq!(app.next_deadline_ns(), Some(1_000 * MS));
     assert!(
         app.frame(1_010 * MS).is_none(),
@@ -1470,7 +1429,7 @@ fn sleeping_tickers_wake_at_the_earliest_deadline_and_replace_sleeps() {
     assert!(app.frame(1_060 * MS).is_some());
     assert_eq!(a.calls.get(), 2);
     assert_eq!(b.calls.get(), 1);
-    // b still sleeps till 1.1 s: the earliest of the two.
+    // b still sleeps until 1.1 s.
     assert_eq!(app.next_deadline_ns(), Some(1_100 * MS));
     app.frame(1_100 * MS);
     assert_eq!(b.calls.get(), 2, "b woke at its own time");
@@ -1485,7 +1444,7 @@ fn sleeping_tickers_wake_at_the_earliest_deadline_and_replace_sleeps() {
 fn a_sleep_outside_a_frame_counts_from_the_next_frame_not_an_old_one() {
     let (mut app, [a, b]) = sleepers();
     app.update(|| b.ticker.stop());
-    // Idle for ten minutes: the last time the app saw is old.
+    // Idle for ten minutes, so the last time the app saw is old.
     let later = 600_000 * MS;
     app.update(|| a.ticker.sleep(200));
     assert!(app.frame(later).is_none(), "a frame to count from");
@@ -1517,14 +1476,13 @@ fn ticker_wake_due_counts_tickers_not_timers() {
     assert!(!app.ticker_wake_due(1_099 * MS), "a wakes at 1.1 s");
     assert!(app.ticker_wake_due(1_100 * MS));
     assert!(app.ticker_wake_due(2_000 * MS), "and stays due");
-    // A timer due before the wake is a deadline, not a ticker's wake.
+    // A timer due before the wake.
     app.update(|| {
         after(50, || {});
     });
     app.frame(1_010 * MS);
     assert_eq!(app.next_deadline_ns(), Some(1_060 * MS), "the timer's");
     assert!(!app.ticker_wake_due(1_060 * MS), "no ticker is due then");
-    // A sleep set outside a frame is due at once, as `next_deadline_ns` reports it.
     app.update(|| a.ticker.sleep(500));
     assert!(app.ticker_wake_due(1_010 * MS));
     app.update(|| a.ticker.stop());
@@ -1535,7 +1493,7 @@ fn ticker_wake_due_counts_tickers_not_timers() {
 fn a_clock_reset_moves_a_wake_time_back() {
     let (mut app, [a, b]) = sleepers();
     app.update(|| b.ticker.stop());
-    // A frame 20 s back: a clock reset. The 100 ms left move back with it.
+    // A clock reset by 20 s. The 100 ms left move back with it.
     let _ = a;
     assert!(app.frame(1_000 * MS - 20_000 * MS + 10 * MS).is_none());
     assert_eq!(
@@ -1548,12 +1506,11 @@ fn a_clock_reset_moves_a_wake_time_back() {
 #[test]
 fn sleep_on_a_stopped_ticker_or_odd_delays() {
     let (mut app, [a, b]) = sleepers();
-    // On a stopped ticker: nothing.
     app.update(|| b.ticker.stop());
     app.update(|| b.ticker.sleep(10));
     assert!(!app.update(|| b.ticker.is_running()));
     assert_eq!(app.next_deadline_ns(), Some(1_100 * MS), "only a's");
-    // The longest delay: counted from the next frame, without overflow.
+    // The longest delay does not overflow.
     a.delay.set(u32::MAX);
     app.update(|| a.ticker.sleep(u32::MAX));
     assert!(app.frame(1_200 * MS).is_none());
@@ -1561,7 +1518,6 @@ fn sleep_on_a_stopped_ticker_or_odd_delays() {
         app.next_deadline_ns(),
         Some((1_200 + i64::from(u32::MAX)) * MS)
     );
-    // Zero: due at once (the next frame calls it).
     let before = a.calls.get();
     a.delay.set(10_000);
     app.update(|| a.ticker.sleep(0));
@@ -1571,7 +1527,6 @@ fn sleep_on_a_stopped_ticker_or_odd_delays() {
 
 #[test]
 fn spring_and_tween_configs_come_from_constructors() {
-    // The structs are `#[non_exhaustive]`: outside this crate `new` is the way to build one.
     const GENTLE: SpringConfig = SpringConfig::new(300.0, 0.85);
     assert_eq!(GENTLE, SpringConfig::GENTLE);
     let config = SpringConfig::new(f32::NAN, -1.0);
@@ -1588,8 +1543,7 @@ fn spring_and_tween_configs_come_from_constructors() {
     assert_eq!((FADE.duration_ms, FADE.easing), (200, Easing::EaseOut));
 }
 
-/// A ticker that, at each call, sleeps until the absolute time in `wake` (read at the call),
-/// counting its calls.
+/// A ticker that at each call sleeps until the time in `wake`, and counts its calls.
 fn waking_at(wake: Rc<Cell<i64>>, calls: Rc<Cell<u32>>) -> Ticker {
     let slot: Rc<Cell<Option<Ticker>>> = Rc::default();
     let s = slot.clone();
@@ -1604,8 +1558,6 @@ fn waking_at(wake: Rc<Cell<i64>>, calls: Rc<Cell<u32>>) -> Ticker {
     t
 }
 
-/// `sleep_until` wakes at the exact nanosecond given, where a delay in f32 ms would
-/// round by a few ns at a large frame time.
 #[test]
 fn sleep_until_wakes_at_the_exact_time() {
     let wake = Rc::new(Cell::new(1_333_333_333_i64));
@@ -1631,9 +1583,6 @@ fn sleep_until_wakes_at_the_exact_time() {
     assert_eq!(app.next_deadline_ns(), Some(1_666_666_666));
 }
 
-/// Outside a frame the wake time is already absolute: it does not count from the next
-/// frame as `sleep` does. A time already past wakes it at the next frame. Stopped, it does
-/// nothing.
 #[test]
 fn sleep_until_outside_a_frame_keeps_its_time() {
     let wake = Rc::new(Cell::new(i64::MAX));

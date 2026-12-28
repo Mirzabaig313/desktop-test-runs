@@ -1,5 +1,4 @@
-//! The mapping's tests: hand-built trees (`shapes`), the gallery's real trees (`gallery`), and the
-//! scroll directions and the notification plan here.
+//! The scroll directions and the notification plan.
 
 use accesskit::{
     Action, ActionRequest, Live, Node, NodeId, Point, Rect, Role, TreeId, TreeInfo, TreeUpdate,
@@ -18,7 +17,7 @@ mod values;
 
 pub(super) const ROOT: NodeId = NodeId(0);
 
-/// The window at the top of every hand-built tree: 200 by 200, holding `children`.
+/// The window of a hand-built tree, 200 by 200.
 pub(super) fn window(children: &[NodeId]) -> (NodeId, Node) {
     let mut node = Node::new(Role::Window);
     node.set_bounds(Rect::new(0.0, 0.0, 200.0, 200.0));
@@ -39,7 +38,6 @@ pub(super) fn build(nodes: Vec<(NodeId, Node)>) -> Tree {
     Tree::new(update(nodes), true)
 }
 
-/// Runs `read` on the node `id` of `tree`.
 pub(super) fn with<T>(tree: &Tree, id: NodeId, read: impl FnOnce(&NodeRef) -> T) -> T {
     let node = tree
         .state()
@@ -48,7 +46,7 @@ pub(super) fn with<T>(tree: &Tree, id: NodeId, read: impl FnOnce(&NodeRef) -> T)
     read(&node)
 }
 
-/// The plan `update` makes against `tree`, with `platform_focus` as UIKit's own focus.
+/// The plan for `update`, with the platform's focus on `platform_focus`.
 pub(super) fn plan_of(
     tree: &mut Tree,
     update: TreeUpdate,
@@ -59,7 +57,6 @@ pub(super) fn plan_of(
     builder.finish()
 }
 
-/// A click on `node`, as an assistive technology asks for it.
 pub(super) fn click(node: NodeId) -> ActionRequest {
     ActionRequest {
         action: Action::Click,
@@ -69,12 +66,10 @@ pub(super) fn click(node: NodeId) -> ActionRequest {
     }
 }
 
-/// The element at `point`, in the root's pixels.
 pub(super) fn hit(tree: &Tree, point: Point) -> Option<NodeId> {
     node_at(tree.state().root(), point, NestedControls::Folded).map(|node| node.locate().0)
 }
 
-/// A button with a label and a click.
 pub(super) fn button(label: &str, bounds: Rect) -> Node {
     let mut node = Node::new(Role::Button);
     node.set_label(label);
@@ -83,7 +78,6 @@ pub(super) fn button(label: &str, bounds: Rect) -> Node {
     node
 }
 
-/// A label with `text` as its value, as the core builds a text.
 pub(super) fn label(text: &str, bounds: Rect) -> Node {
     let mut node = Node::new(Role::Label);
     node.set_value(text);
@@ -101,7 +95,7 @@ fn live_label(text: &str, live: Live) -> Node {
 
 #[test]
 fn scroll_up_asks_scroll_down() {
-    // UIKit's direction is where the bar moves; AccessKit's is where the content moves.
+    // UIKit names where the bar moves, AccessKit where the content moves.
     assert_eq!(scroll_action(3), Some(Action::ScrollDown));
     assert_eq!(scroll_action(4), Some(Action::ScrollUp));
 }
@@ -220,7 +214,6 @@ fn a_new_element_plans_a_layout_change() {
 
 #[test]
 fn an_element_in_a_generic_container_plans_layout() {
-    // The container is filtered out, so only the new element's own addition says anything.
     let (group, a, b) = (NodeId(1), NodeId(2), NodeId(3));
     let wrapper = |kids: &[NodeId]| {
         let mut node = Node::new(Role::GenericContainer);
@@ -338,8 +331,7 @@ fn the_mapping_debug_prints_counts_only() {
 
 #[test]
 fn a_clipped_live_label_stays_silent() {
-    // A live label outside its scroll view's box is filtered out. Its bounds changing is no
-    // news: it is not on the screen.
+    // Outside its scroll view's box, so filtered out.
     let (scroll, label_id) = (NodeId(1), NodeId(2));
     let clipped = |y: f64| {
         let mut node = live_label("Saved", Live::Polite);
@@ -364,7 +356,6 @@ fn a_clipped_live_label_stays_silent() {
 
 #[test]
 fn a_dropped_announcement_node_plans_nothing() {
-    // An announcement was never an element, so the filter dropping it removes none.
     let a = NodeId(1);
     let mut announcement = label("Saved", Rect::ZERO);
     announcement.set_live(Live::Polite);

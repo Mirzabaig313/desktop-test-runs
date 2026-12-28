@@ -2,21 +2,16 @@ use super::*;
 use crate::scene::NO_CLIP;
 use crate::testing::reference::shaders::outside_clip;
 
-/// The Poco's surface in px (stage 0's scene set, `Config`).
 const POCO: Size = Size { w: 1268, h: 2756 };
 
-/// A wide, one pixel high surface, for the tests that read columns only.
 fn row_surface(width: u32) -> Size {
     Size { w: width, h: 1 }
 }
 
-/// Whether `snapped` holds pixel `(x, y)`.
 fn snapped_holds(snapped: &PixelRect, x: u32, y: u32) -> bool {
     snapped.columns().contains(&x) && snapped.rows().contains(&y)
 }
 
-/// Fails unless, for every pixel of `xs` by `ys`, `snap_clip` keeps it exactly when
-/// `outside_clip` keeps the pixel's centre.
 fn assert_matches_the_test(clip: [f32; 4], surface: Size, xs: Range<u32>, ys: Range<u32>) {
     let snapped = snap_clip(clip, surface);
     for y in ys {
@@ -31,7 +26,6 @@ fn assert_matches_the_test(clip: [f32; 4], surface: Size, xs: Range<u32>, ys: Ra
     }
 }
 
-/// The columns around `k`, clipped to `width`.
 fn around(k: u32, width: u32) -> Range<u32> {
     k.saturating_sub(2)..(k + 3).min(width)
 }
@@ -65,9 +59,7 @@ fn a_right_half_pixel_edge_is_dropped() {
     assert_eq!(snapped.columns(), 0..2);
 }
 
-/// The half pixel `k + 0.5` and its two `f32` neighbours, each as the left edge and as the
-/// right edge of a clip that starts at 0, on columns and on rows, against the clip test on the
-/// pixels around `k`.
+/// Tests `k + 0.5` and its two `f32` neighbours as each edge of a clip.
 fn assert_half_pixel_neighbours(k: u32, surface: Size) {
     let half = k as f32 + 0.5;
     for edge in [half, half.next_up(), half.next_down()] {
@@ -88,7 +80,7 @@ fn one_ulp_either_side_of_half_pixels() {
     for k in 0..=POCO.h {
         assert_half_pixel_neighbours(k, POCO);
     }
-    // Where `f32` steps by 2^-10 (8,192 and up), on the largest surface the crate targets.
+    // From 8,192 on an `f32` steps by 2^-10.
     let widest = Size {
         w: 16_384,
         h: 16_384,
@@ -100,9 +92,8 @@ fn one_ulp_either_side_of_half_pixels() {
 
 #[test]
 fn the_right_edge_uses_the_rounded_sum() {
-    // At 8,192 an f32 steps by 2^-10. The exact sum is a quarter step past the half pixel
-    // 8,192.5, so the f32 sum is 8,192.5 itself, and the shader drops the centre 8,192.5 while
-    // the exact sum would keep it.
+    // The exact sum is a quarter step past the half pixel 8,192.5, so the `f32` sum is 8,192.5
+    // itself and the shader drops that centre.
     let (x, w) = (8_190.25_f32, 2.25_f32 + 2.0_f32.powi(-12));
     let rounded = x + w;
     assert_eq!(
@@ -164,38 +155,31 @@ fn the_snap_stays_inside_the_surface() {
         snap_clip([0.0, 0.0, f32::INFINITY, f32::INFINITY], surface),
         whole
     );
-    // Partly outside on the left and top, and wholly outside on the right.
     let snapped = snap_clip([-10.0, -10.0, 20.0, 20.0], surface);
     assert_eq!((snapped.columns(), snapped.rows()), (0..10, 0..10));
     assert!(snap_clip([100.0, 0.0, 5.0, 5.0], surface).is_empty());
     assert!(snap_clip([0.0, 40.0, 5.0, 5.0], surface).is_empty());
-    // A clip reaching past the right and bottom edges stops at them; its half pixel left and
-    // top edges keep the pixel whose centre is on them.
     let snapped = snap_clip([60.5, 30.5, 100.0, 100.0], surface);
     assert_eq!((snapped.columns(), snapped.rows()), (60..64, 30..32));
 }
 
-/// Steps of 1/64 px, which an f32 holds exactly up to 2^18.
+/// An `f32` holds multiples of this exactly up to 2^18.
 const STEP_PX: f32 = 1.0 / 64.0;
 
 #[test]
 fn the_snap_matches_outside_clip_everywhere() {
     let surface = Size { w: 64, h: 1 };
     let edges = |from: f32, count: u32| (0..count).map(move |i| from + i as f32 * STEP_PX);
-    // Every left edge from 2 px left of the row to 2 px past it, with widths that end inside,
-    // on and past the row.
     for x in edges(-2.0, 66 * 64) {
         for w in [0.0, STEP_PX, 0.5, 1.0, 3.25, 70.0] {
             assert_matches_the_test([x, 0.0, w, 1.0], surface, 0..64, 0..1);
         }
     }
-    // Every right edge, from three left edges.
     for x in [0.0, 0.25, 1.5] {
         for w in edges(-2.0, 66 * 64) {
             assert_matches_the_test([x, 0.0, w, 1.0], surface, 0..64, 0..1);
         }
     }
-    // The same where f32 is coarsest on a real surface: the last 64 px of a 16,384 px row.
     let wide = row_surface(16_384);
     let last = 16_384 - 64;
     for x in edges(last as f32 - 2.0, 66 * 64) {

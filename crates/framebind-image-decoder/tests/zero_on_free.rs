@@ -1,6 +1,5 @@
-//! Under the allocator that `app!` installs, no block is freed with a picture in it: not the
-//! packages' rows, planes and unpacked data either, which nothing else wipes. `wipe.rs` shows that
-//! they are left without it, so a count of 0 here is the allocator's work.
+//! With the allocator that `app!` installs, no freed block still holds picture data, the decoding
+//! packages' buffers included.
 
 #[path = "../src/tests/files.rs"]
 #[expect(dead_code, reason = "the unit tests use the rest")]
@@ -14,22 +13,20 @@ use framebind_core::plugin::CancelToken;
 use framebind_host::ZeroOnFree;
 use framebind_image_decoder::RustDecoder;
 
-/// Two pixels as the file and the packages have them, not premultiplied, and as the answer has
-/// them.
+/// Two pixels before and after premultiplication.
 const MARKERS: [&[u8; 8]; 2] = [b"~~~\x7f~~~\x7f", b"???\x7f???\x7f"];
 
 thread_local! {
-    /// The blocks looked through while this thread watches, and those with a marker in them.
+    /// The blocks freed while this thread watches, and how many held a marker.
     static SEEN: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
 }
 
-/// Stands where the system's allocator stands in an app, below `ZeroOnFree`, and looks through each
-/// block it is handed back.
+/// The allocator below `ZeroOnFree`. Searches each block it gets back.
 struct Below;
 
-// SAFETY: every method hands the caller's arguments to the system allocator and returns its answer,
-// so the system allocator's guarantees hold. The look reads the block that is about to be freed and
-// a const-initialised thread-local: it never allocates and never unwinds.
+// SAFETY: every method passes its arguments to the system allocator and returns its answer. The
+// search reads the block before it is freed and a const-initialised thread-local, and neither
+// allocates nor unwinds.
 unsafe impl GlobalAlloc for Below {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract.

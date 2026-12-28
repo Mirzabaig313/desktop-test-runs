@@ -1,6 +1,6 @@
-//! Random frames with fixed seeds: a frame that redraws a part of its image equals the same frame drawn from
-//! nothing on another device, and no image of the pass holds a secret's colour. The seeds fix the scenes and what
-//! happens between them, but not how many frames redraw a part alone: 21 to 27 of 160 in different runs.
+//! Random frames with fixed seeds. A frame that redraws a part must equal the same frame drawn in
+//! full on another device, and no glass image may hold a secret's colour. How many frames redraw
+//! only a part differs from run to run.
 
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use crate::test_support::{create_picture, glass_at, lens_of, picture_at, rect, r
 use crate::testing::reference::fuzz::SplitMix64;
 use crate::vulkan::headless::Headless;
 
-/// The surfaces the frames are drawn on: even and odd sides, one smaller than a page's strip step.
+/// One is smaller than a page's strip step.
 const SIZES: [Size; 4] = [
     Size { w: 200, h: 160 },
     Size { w: 61, h: 97 },
@@ -38,7 +38,7 @@ impl Rng {
         of[self.below(of.len() as u32) as usize]
     }
 
-    /// A box with corners on quarters of a pixel, at most `most` px a side, some of it off the surface.
+    /// Has corners on quarters of a pixel, and may lie partly off the surface.
     fn bounds(&mut self, size: Size, most: u32) -> Rect {
         let quarters = |v: u32| v as f32 * 0.25;
         rect(
@@ -54,12 +54,10 @@ impl Rng {
     }
 }
 
-/// What the frames of a run are made of.
 #[derive(Clone, Copy, PartialEq)]
 enum Theme {
-    /// Every kind in every colour, a photo among them.
     Any,
-    /// Greens alone, which the glass keeps, and secrets, the one thing with red or blue in it.
+    /// Greens, which the glass keeps, and secrets, the only things with red or blue.
     GreensAndSecrets,
 }
 
@@ -71,10 +69,10 @@ struct Photo {
     opacity: u8,
 }
 
-/// How many slots the photos have. One in eight frames fills one of them anew.
+/// One in eight frames fills one of them.
 const SLOTS: usize = 3;
 
-/// How many times each slot was filled, which is its photos' generation and picks its texels.
+/// How often each slot was filled. This is its photo's generation.
 type Filled = [u32; SLOTS];
 
 #[derive(Clone, Copy)]
@@ -113,7 +111,7 @@ fn random_glass(rng: &mut Rng, size: Size, theme: Theme) -> Glass {
     };
     match theme {
         Theme::Any => glass,
-        // Its tone keeps the colours it reads, and nothing it draws of its own has red or blue.
+        // Its tone keeps only green.
         Theme::GreensAndSecrets => Glass {
             tone: [0.0, 1.0, 0.0, 1.0],
             rim: NO_RIM,
@@ -165,7 +163,6 @@ fn change(part: &mut Part, rng: &mut Rng, (size, theme): (Size, Theme)) {
     }
 }
 
-/// Changes up to three parts: one moves or looks another way, comes, goes, or swaps its place.
 fn mutate(parts: &mut Vec<Part>, rng: &mut Rng, run: (Size, Theme)) {
     for _ in 0..rng.below(4) {
         let at = rng.below(parts.len() as u32) as usize;
@@ -183,7 +180,6 @@ fn mutate(parts: &mut Vec<Part>, rng: &mut Rng, run: (Size, Theme)) {
     }
 }
 
-/// Whether a pixel of `secret` can show in what `reach` holds.
 fn near(secret: &Rect, reach: Rect) -> bool {
     secret.x - 1.0 < reach.x + reach.w
         && reach.x < secret.x + secret.w + 1.0
@@ -191,7 +187,7 @@ fn near(secret: &Rect, reach: Rect) -> bool {
         && reach.y < secret.y + secret.h + 1.0
 }
 
-/// The scene of `parts`, each surface over a secret marked as the paint walk marks it, and the secrets.
+/// Marks each surface over a secret, as the paint walk does.
 fn scene_of(parts: &[Part], filled: Filled) -> (Scene, Vec<Rect>) {
     let (mut scene, mut secrets) = (Scene::default(), Vec::new());
     for part in parts {
@@ -234,7 +230,7 @@ fn scene_of(parts: &[Part], filled: Filled) -> (Scene, Vec<Rect>) {
     (scene, secrets)
 }
 
-/// Fills `slot` for the `time`th time, with four colours no other time has.
+/// Four colours that no other `time` has.
 fn fill(slot: u32, time: u32) -> TextureUpload {
     let [r, g, b, ..] = (slot * 7919 + time * 104_729).to_le_bytes();
     create_picture(slot, [2, 2], true, |x, y| match (x, y) {
@@ -245,7 +241,6 @@ fn fill(slot: u32, time: u32) -> TextureUpload {
     })
 }
 
-/// The picture steps of frame `frame`, with the count of each slot they fill raised.
 fn photo_steps(rng: &mut Rng, frame: usize, filled: &mut Filled) -> Vec<TextureUpload> {
     let slots = match rng.below(8) {
         _ if frame == 0 => 0..SLOTS,
@@ -276,7 +271,7 @@ fn partial_gpu(size: Size, depth: bool) -> Option<Headless> {
     }
 }
 
-/// What a host does between two frames now and then: a new swapchain, a purge, a long rest.
+/// A new swapchain, a purge or a long rest, now and then.
 fn disturb(gpu: &mut Headless, rng: &mut Rng, size: Size) {
     match rng.below(16) {
         0 => gpu.backend_mut().resize(size).expect("a swapchain"),
@@ -317,7 +312,6 @@ fn random_partial_frames_equal_whole_ones() {
             let before = filled;
             let steps = rng.0.clone();
             photo_steps(&mut rng, frame, &mut filled);
-            // The same steps for both devices.
             let uploads = || {
                 let mut uploads = if frame == 0 {
                     atlas_uploads()
@@ -328,7 +322,7 @@ fn random_partial_frames_equal_whole_ones() {
                 uploads
             };
             if frame > 0 {
-                // Another image than the last frame's, now and then, which missed what came since.
+                // Now and then another image, which missed the last changes.
                 match held.take() {
                     Some(image) => gpu.give_back(image),
                     None if rng.below(3) == 0 => held = Some(gpu.hold_image()),
@@ -362,7 +356,7 @@ fn random_partial_frames_equal_whole_ones() {
     assert!(partial_frames > 10 && kept > 10 && over_photos > 10);
 }
 
-/// The texels of `bytes` with red or blue in them.
+/// Counts the texels with red or blue.
 fn secret_texels(bytes: &[u8]) -> usize {
     let texels = bytes.as_chunks::<4>().0.iter();
     texels.filter(|texel| texel[0] > 0 || texel[2] > 0).count()
@@ -371,7 +365,7 @@ fn secret_texels(bytes: &[u8]) -> usize {
 #[test]
 fn random_frames_keep_secrets_out_of_every_image() {
     const FRAMES: usize = 45;
-    // The harness fills new memory with a byte that has red in it, so an older owner's texel shows too.
+    // New memory is filled with a byte that has red, so an earlier owner's texels show too.
     let clear = Rgba(0, 180, 0, 255);
     let (mut marked, mut read) = (0, 0);
     for (seed, size) in (100u64..).zip(SIZES) {
@@ -392,7 +386,6 @@ fn random_frames_keep_secrets_out_of_every_image() {
                 Vec::new()
             };
             gpu.submit(scene, uploads, clear).expect("a frame");
-            // Two frames in flight, then a look.
             if frame % 3 == 0 {
                 let shown = gpu.image();
                 for image in images(&gpu) {

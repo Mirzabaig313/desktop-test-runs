@@ -1,41 +1,16 @@
-//! The opaque path's frame drawn from the packer's own output, in the two orderings that keep
-//! paint order: with depth, and in runs.
+//! The opaque path on the CPU: packs a scene with `pack_split`, reads the arrays back as the GPU
+//! would, and draws them in one of two orderings.
 //!
-//! [`render_ordered`](super::render_ordered) is the public face of this module. `render_ordered`
-//! here packs the scene with `pack_split` into a byte buffer, reads the instance
-//! arrays back as the GPU would (the quad array holds strips and whole quads, the opaque array
-//! the interiors), and draws them:
+//! - Depth: pass A draws the interiors, nearest first, with the depth test LESS and a depth write.
+//!   Pass B draws the rest in paint order with the test and no write. A primitive's depth is that
+//!   of its paint-order number.
+//! - Runs: each run draws its interiors, then its strips and whole quads. There is no depth.
 //!
-//! - **Depth.** Pass A draws the opaque array, in its order (nearest first), with the depth test
-//!   LESS and a depth write, blending off. Pass B draws every other instance in paint order with
-//!   the test and no write. A primitive's depth is its paint-order number's
-//!   (`pack::opaque::sequence_depth`); an instance of a kind that carries a number reads the one
-//!   the packer wrote, and a glyph batch takes the one [`Sequencer`] gives its batch.
-//! - **Runs.** Each run draws its interiors in paint order, blending off, then its strips and
-//!   whole quads. No depth is used, and nothing is hidden.
+//! Before a frame is drawn, the numbers, interiors and run ranges of the packer are compared with
+//! what [`Sequencer`] and `split_quad` give for the scene. Any difference panics.
 //!
-//! Both equal the stage before's painter's order (`render_clamped`) byte for byte; the tests and
-//! the fuzzer hold them to it. The frame goes through the clamped routing: a strip is a quad with
-//! its clip replaced by the strip's rectangle.
-//!
-//! **What is checked about the numbers.** Before a frame is drawn, the numbers the packer wrote
-//! are compared with what [`Sequencer`] gives, so the packer, the recorder and the reference keep
-//! one rule. The scene's batches are walked with a sequencer, and each scene quad is cut with
-//! `split_quad` to know its pieces. Every shadow, glass fallback, line and colour glyph carries
-//! its batch's first number plus its place in the batch. Every piece of the quad array carries
-//! the number of the quad it was cut from, and the pieces and interiors of each run are exactly
-//! those of the run's quads (the run list's ranges are compared with the cut). Under depth the
-//! opaque array holds the interiors' numbers, nearest first (strictly falling, since the quads'
-//! numbers are unique and the comparison is exact), each with its quad's rectangle. In runs every
-//! number is 0. A glyph batch has no number in its instances: its depth is the
-//! sequencer's for the batch. Any difference panics.
-//!
-//! **What is modelled and what is not.** Pass B's depth is taken from `sequence_depth`, the value
-//! the depth-writing variants of the shaders write; the variants' own replicas are checked
-//! against it in `tests/depth_shader.rs`. The depth attachment is a D16 with the conversion
-//! modelled as one of three roundings ([`DepthRounding`]). A GPU's early or late test, tile
-//! memory and the rasteriser's depth interpolation are not modelled: every vertex of a primitive
-//! has one depth, so its interpolated depth is that value.
+//! A GPU's early depth test and tile memory are not modelled. Every vertex of a primitive has the
+//! same depth, so interpolation cannot change it.
 
 use std::mem::size_of;
 use std::ops::Range;
@@ -60,59 +35,40 @@ use crate::pack::{OPAQUE_ARRAY, Ring, SplitFrame, pack_split};
 use crate::scene::{Batch, Kind, Scene, kind_index};
 use crate::testing::InstanceData;
 
-/// The ring the frame is packed into: so large that no frame is cut. The buffer behind it grows
-/// with what the packer writes, so a small frame costs a small buffer.
+/// So large that no frame is cut. The buffer behind it grows only as far as the packer writes.
 const RING_BYTES: u64 = 1 << 32;
 
-/// The message of the panic for a depth frame that needs more paint-order numbers than
-/// `MAX_DEPTH_SEQUENCE` (32,767), which the public `render_ordered` documents.
 const DEPTH_SEQUENCE_PANIC: &str =
     "a frame past MAX_DEPTH_SEQUENCE numbers cannot be ordered by depth";
 
-/// A frame drawn in one of the two orderings.
 pub(super) struct Ordered {
-    /// The surface after the frame.
     pub(super) image: Image,
-    /// The pass B fragments the depth test rejects, because an interior of the same or a later
-    /// number is stored at their pixel: the work the opaque path does not shade. It counts
-    /// writes, not pixels (three primitives under one interior pixel count 3), one for each
-    /// fragment the shader runs, so a write with zero alpha or zero coverage counts. A fragment
-    /// the clip-tested line shader discards (`outside_clip`) is neither hidden nor passed.
-    /// Only depth's pass A hides anything: zero in runs. A later opaque quad too small for an
-    /// interior, a strip and a translucent quad hide nothing here, though stage 0's
-    /// `Rendered::hidden_writes` counts the writes they cover.
+    /// See [`OpaqueRendered::hidden_under_interiors`].
     pub(super) hidden_under_interiors: u64,
-    /// The pass B fragments the depth test passes, counted as `hidden_under_interiors` is: the
-    /// number a precise occlusion query around pass B returns (a query counts samples that pass;
-    /// `hidden_under_interiors` is what it does not count). Zero in runs.
+    /// See [`OpaqueRendered::pass_b_passed`].
     pub(super) pass_b_passed: u64,
-    /// The pass A writes that passed over a pixel an earlier pass A write had stored. Zero when
-    /// the opaque array is front to back: the nearest interior writes first and the rest fail.
+    /// Pass A writes over a pixel that pass A had written. Zero when the interiors are front to
+    /// back.
     #[cfg(test)]
     pub(super) pass_a_overwrites: u64,
-    /// How many interiors the frame has.
     #[cfg(test)]
     pub(super) interiors: usize,
-    /// How many runs the packer made.
     #[cfg(test)]
     pub(super) runs: usize,
-    /// How many of those runs reach past the end of the quad batch they begin in, into the next
-    /// quad batch.
+    /// The runs that reach into the next quad batch.
     #[cfg(test)]
     pub(super) spanning_runs: usize,
 }
 
-/// How a frame keeps paint order under the opaque path: [`render_ordered`](super::render_ordered)
-/// draws it either way, and both draw the stage before's image.
+/// How the opaque path keeps paint order. Both ways draw the same image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OpaqueOrdering {
-    /// Pass A draws the interiors nearest first with a depth test and write; pass B draws every
-    /// other instance in paint order with the test and no write. A fragment under a later
-    /// interior is rejected, so [`OpaqueRendered::hidden_under_interiors`] counts it.
+    /// The interiors first, nearest first, with a depth test and write, then every other instance
+    /// in paint order with the test and no write.
     Depth,
-    /// Each run of quads draws its interiors, then its strips and whole quads, in paint order,
-    /// with no depth. Nothing is hidden.
+    /// Each run of quads draws its interiors, then its strips and whole quads, with no depth.
+    /// Nothing is hidden.
     Runs,
 }
 
@@ -125,35 +81,23 @@ impl OpaqueOrdering {
     }
 }
 
-/// What [`render_ordered`](super::render_ordered) returns: the image and the two counts of pass B
-/// fragments that the depth test decided.
+/// What [`render_ordered`](super::render_ordered) returns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OpaqueRendered {
     /// The surface after the frame.
     pub image: Image,
-    /// The pass B fragments the depth test rejects, because an interior of the same or a later
-    /// paint-order number is stored at their pixel (a quad's own strips lie outside its own
-    /// interior, so in practice a later one): the work the opaque path does not shade. It counts
-    /// fragments, not pixels (three primitives under one interior pixel count 3), one for each
-    /// fragment the shader runs, so a write with zero alpha or zero coverage counts. A fragment
-    /// the clip-tested line shader discards is neither hidden nor passed. Zero in
-    /// [`OpaqueOrdering::Runs`]. A later opaque quad too small for an interior, a strip and a
-    /// translucent quad hide nothing here, though [`Rendered::hidden_writes`](super::Rendered)
-    /// counts the writes they cover; that count is an upper bound of this one.
+    /// The fragments of the second pass that the depth test rejects, because a later opaque
+    /// interior covers their pixel: the work the opaque path does not shade. It counts fragments,
+    /// not pixels, transparent ones too, but not those a line's clip test discards. Zero in
+    /// [`OpaqueOrdering::Runs`]. Never more than [`Rendered::hidden_writes`](super::Rendered).
     pub hidden_under_interiors: u64,
-    /// The pass B fragments the depth test passes, counted as `hidden_under_interiors` is: the
-    /// number a precise occlusion query around pass B returns. Zero in
-    /// [`OpaqueOrdering::Runs`].
+    /// The fragments of the second pass that pass the depth test, which is what a precise occlusion
+    /// query around it counts. Zero in [`OpaqueOrdering::Runs`].
     pub pass_b_passed: u64,
 }
 
-/// `scene` drawn over `surface` px cleared to `clear` in `ordering`, with the depth stored to
-/// the nearest step.
-///
-/// # Panics
-///
-/// As [`render_frame`].
+/// [`render_frame`] with the depth rounded to the nearest step.
 pub(super) fn render_ordered(
     scene: &Scene,
     clear: Rgba,
@@ -165,11 +109,6 @@ pub(super) fn render_ordered(
     render_frame(scene, clear, surface, atlases, how, |_| {})
 }
 
-/// [`render_ordered`] with the depth stored under `rounding`, which only depth uses.
-///
-/// # Panics
-///
-/// As [`render_frame`].
 #[cfg(test)]
 pub(super) fn render_ordered_with(
     scene: &Scene,
@@ -182,8 +121,7 @@ pub(super) fn render_ordered_with(
     render_frame(scene, clear, surface, atlases, (ordering, rounding), |_| {})
 }
 
-/// [`render_ordered`] after `alter` has changed what the packer wrote, to show that the checks
-/// of its numbers and run ranges refuse a frame that is wrong.
+/// [`render_ordered`] after `alter` changed what the packer wrote, to test the checks.
 #[cfg(test)]
 pub(super) fn render_altered(
     scene: &Scene,
@@ -197,14 +135,11 @@ pub(super) fn render_altered(
     render_frame(scene, clear, surface, atlases, how, alter)
 }
 
-/// The frame packed, checked and drawn; the one place the orderings are drawn.
+/// Packs the frame, checks it and draws it.
 ///
 /// # Panics
 ///
-/// With `FrameOrdering::Depth` for a frame past `MAX_DEPTH_SEQUENCE` numbers, which depth cannot
-/// order (`pack::opaque::frame_ordering` says `Runs` for it), when the packer's output is not a
-/// split frame, and when a number or a run range it wrote differs from what the scene gives
-/// (the module doc lists the checks).
+/// As [`super::render_ordered`].
 pub(super) fn render_frame(
     scene: &Scene,
     clear: Rgba,
@@ -249,7 +184,6 @@ pub(super) fn render_frame(
     }
 }
 
-/// [`render_ordered`] as the public item answers it: the image and the two counts.
 pub(super) fn render_public(
     scene: &Scene,
     clear: Rgba,
@@ -281,18 +215,15 @@ fn spanning_runs(scene: &Scene, runs: &[Run]) -> usize {
 
 /// What the packer wrote, read back.
 pub(super) struct PackedFrame {
-    /// The scene's instances as the ring holds them: the quad array holds the strips and the
-    /// whole quads, and every instance of a numbered kind carries its number.
+    /// The quad array holds the strips and the whole quads. The glass list is empty.
     pub(super) data: InstanceData,
-    /// The glass array: each surface's fallback quad, with its number. `data`'s own glass list is
-    /// empty.
+    /// Each surface's fallback quad.
     pub(super) glass_quads: Vec<QuadInstance>,
-    /// The opaque array, in ring order: nearest first under depth, in paint order in runs.
+    /// In ring order: nearest first under depth, in paint order in runs.
     pub(super) interiors: Vec<OpaqueInstance>,
     pub(super) runs: Vec<Run>,
 }
 
-/// `scene` packed split in `ordering` and read back.
 fn pack_frame(scene: &Scene, surface: Size, ordering: FrameOrdering) -> PackedFrame {
     let ring = Ring::new(RING_BYTES, 1);
     let mut bytes: Vec<u8> = Vec::new();
@@ -343,7 +274,6 @@ fn pack_frame(scene: &Scene, surface: Size, ordering: FrameOrdering) -> PackedFr
     }
 }
 
-/// The `count` instances of one array that start at byte `offset`.
 fn read_array<T: Pod>(bytes: &[u8], (offset, count): (u64, u32)) -> Vec<T> {
     (0..count as usize)
         .map(|i| {
@@ -353,8 +283,7 @@ fn read_array<T: Pod>(bytes: &[u8], (offset, count): (u64, u32)) -> Vec<T> {
         .collect()
 }
 
-/// The paint-order number written into instance `i` of `kind`; `None` for a glyph, which has no
-/// room for it.
+/// `None` for a grey glyph, which has no room for a number.
 fn written_number(frame: &PackedFrame, kind: Kind, i: usize) -> Option<u32> {
     let data = &frame.data;
     match kind {
@@ -368,8 +297,7 @@ fn written_number(frame: &PackedFrame, kind: Kind, i: usize) -> Option<u32> {
     }
 }
 
-/// Compares what the packer wrote with what the scene gives, and panics on a difference. The
-/// module doc lists what is checked.
+/// Panics when the packer's output is not what the scene gives.
 fn check_numbers(scene: &Scene, surface: Size, ordering: FrameOrdering, frame: &PackedFrame) {
     let numbered = ordering == FrameOrdering::Depth;
     let quad_numbers = number_scene(scene, frame, numbered);
@@ -382,9 +310,7 @@ fn check_numbers(scene: &Scene, surface: Size, ordering: FrameOrdering, frame: &
     check_runs(frame, &cuts);
 }
 
-/// Walks the scene's batches with a [`Sequencer`] and checks the number written into every
-/// shadow, glass fallback, line and colour glyph (a glyph has none). Returns the number each scene
-/// quad must give its pieces and interior. With no numbering every number is 0.
+/// Checks the numbers of all kinds but quads. Returns the number of each scene quad.
 fn number_scene(scene: &Scene, frame: &PackedFrame, numbered: bool) -> Vec<u32> {
     let mut quad_numbers = vec![0; scene.instance_counts()[kind_index(Kind::Quad)]];
     let mut sequencer = Sequencer::new();
@@ -406,8 +332,7 @@ fn number_scene(scene: &Scene, frame: &PackedFrame, numbered: bool) -> Vec<u32> 
     quad_numbers
 }
 
-/// How many instances of the quad array a quad leaves: its strips, or itself when it has no
-/// interior.
+/// How many instances of the quad array a quad gives.
 fn piece_count(cut: &Split) -> u32 {
     match cut.interior {
         Some(_) => u32::from(cut.strip_count),
@@ -415,8 +340,7 @@ fn piece_count(cut: &Split) -> u32 {
     }
 }
 
-/// The pieces of the quad array are the quads' pieces in paint order, each with its quad's
-/// number.
+/// The pieces are in paint order, each with its quad's number.
 fn check_pieces(frame: &PackedFrame, quad_numbers: &[u32], cuts: &[Split]) {
     let expected: Vec<u32> = cuts
         .iter()
@@ -443,9 +367,7 @@ fn check_pieces(frame: &PackedFrame, quad_numbers: &[u32], cuts: &[Split]) {
     );
 }
 
-/// The opaque array holds the interiors of the quads that have one, with their numbers and
-/// rectangles: in paint order, or nearest first under depth. The numbers of the quads are unique
-/// and rise in paint order, so under depth the exact comparison also makes them strictly fall.
+/// The interiors are in paint order, or nearest first when numbered.
 fn check_interiors(frame: &PackedFrame, quad_numbers: &[u32], cuts: &[Split], numbered: bool) {
     let mut expected: Vec<(u32, [u16; 4])> = cuts
         .iter()
@@ -474,8 +396,7 @@ fn interior_rect(interior: crate::clip::PixelRect) -> [u16; 4] {
     [interior.x, interior.y, interior.w, interior.h].map(|v| u16::try_from(v).unwrap_or(u16::MAX))
 }
 
-/// A run's pieces and interiors are those of the quads it covers, and the runs follow one
-/// another.
+/// The runs follow one another, and each has the pieces and interiors of its quads.
 fn check_runs(frame: &PackedFrame, cuts: &[Split]) {
     let mut next = (0, 0, 0);
     for run in &frame.runs {
@@ -505,7 +426,6 @@ fn check_runs(frame: &PackedFrame, cuts: &[Split]) {
     assert_eq!(next.0 as usize, cuts.len(), "the runs cover every quad");
 }
 
-/// A frame being drawn: what it was made from and what the packer made of it.
 struct Draw<'a> {
     scene: &'a Scene,
     frame: &'a PackedFrame,
@@ -513,7 +433,6 @@ struct Draw<'a> {
 }
 
 impl Draw<'_> {
-    /// Pass A, then pass B.
     fn depth(&self, target: &mut Target) {
         depth_of(target).begin_pass_a();
         for interior in &self.frame.interiors {
@@ -522,13 +441,12 @@ impl Draw<'_> {
         depth_of(target).begin_pass_b();
         let mut sequencer = Sequencer::new();
         self.scene.for_each_batch(|batch| {
-            // Every batch takes its number first, so a batch drawn as nothing still counts.
+            // A batch that draws nothing still takes its numbers.
             let first = sequencer.batch(&batch);
             self.numbered_batch(target, &batch, first);
         });
     }
 
-    /// Every batch in paint order; a quad batch is its runs.
     fn runs(&self, target: &mut Target) {
         self.scene.for_each_batch(|batch| {
             if batch.kind != Kind::Quad {
@@ -543,7 +461,6 @@ impl Draw<'_> {
         });
     }
 
-    /// One run: its interiors in paint order, then its strips and whole quads.
     fn run(&self, target: &mut Target, run: &Run) {
         let interiors = &self.frame.interiors[range_of(&run.interiors)];
         for interior in interiors {
@@ -554,8 +471,8 @@ impl Draw<'_> {
         }
     }
 
-    /// The runs of `batch`: those that begin among its quads. A run may reach into the next quad
-    /// batch when nothing of another kind lies between them, and then draws there no more.
+    /// The runs that begin in `batch`. One may reach into the next quad batch, which then does not
+    /// draw it again.
     fn runs_of<'r>(&'r self, batch: &'r Batch) -> impl Iterator<Item = &'r Run> {
         self.frame
             .runs
@@ -563,8 +480,6 @@ impl Draw<'_> {
             .filter(|run| batch.range.contains(&run.source.start))
     }
 
-    /// Pass B for one batch, whose first number is `first`: each instance with the depth of its
-    /// number (checked by `check_numbers`), a quad batch through its runs.
     fn numbered_batch(&self, target: &mut Target, batch: &Batch, first: u32) {
         if batch.kind == Kind::Quad {
             for run in self.runs_of(batch) {
@@ -576,14 +491,14 @@ impl Draw<'_> {
             return;
         }
         for i in batch.range.clone() {
-            // A glyph batch's number is its batch's, which the recorder pushes.
+            // A grey glyph takes its batch's number, which the backend pushes.
             let written = written_number(self.frame, batch.kind, i as usize);
             set_number(target, written.unwrap_or(first));
             self.piece(target, batch.kind, i as usize);
         }
     }
 
-    /// Instance `i` of `kind` drawn with no per-pixel clip test, as the clamped routing does.
+    /// Draws instance `i` of `kind` with the clamped routing.
     fn piece(&self, target: &mut Target, kind: Kind, i: usize) {
         if kind == Kind::Glass {
             clamped::draw_quad(target, &self.frame.glass_quads[i]);
@@ -605,13 +520,12 @@ fn depth_of(target: &mut Target) -> &mut DepthTest {
         .expect("depth mode draws with a depth test")
 }
 
-/// The writes that follow are of the primitive numbered `number`.
+/// The writes that follow have the depth of `number`.
 fn set_number(target: &mut Target, number: u32) {
     depth_of(target).set_depth(sequence_depth(number));
 }
 
-/// An interior: the opaque shader's two stages over the pixels of its rectangle, the fill written
-/// as it is. Under depth its depth is its vertex stage's.
+/// Writes the fill over the interior's rectangle with no blending.
 fn draw_interior(target: &mut Target, interior: &OpaqueInstance) {
     let size = target.size();
     let varying = opaque_vs_main(interior, 0, [size.w as f32, size.h as f32]);

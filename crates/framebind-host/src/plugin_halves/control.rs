@@ -1,15 +1,12 @@
-//! The host's `framebind-plugin-control` thread: at most one per `Halves`, made when a job is
-//! queued and none runs, ended after [`HALF_KEEP_ALIVE_MS`](super::HALF_KEEP_ALIVE_MS) idle, or
-//! once its queue is empty after the host closed. It runs every half's `cancel`, `listen`,
-//! `unlisten`, `unrun` and `close`, in arrival order, each in `catch_unwind`, so no half code runs
-//! on the UI thread or on a blocking caller's thread. Its Kotlin twin is `plugin-control`.
+//! The thread that runs the hooks of plugins' halves (`cancel`, `listen`, `unlisten`, `unrun`,
+//! `close`), in order and each in `catch_unwind`, so that no plugin code runs on the UI thread or a
+//! caller's thread. There is at most one per `Halves`. It starts with the first job and ends after
+//! [`HALF_KEEP_ALIVE_MS`](super::HALF_KEEP_ALIVE_MS) idle, or once its queue is empty after the
+//! close.
 //!
-//! One `Mutex` guards the jobs, the count of queued cancels, whether the thread lives and
-//! `closed`; one `Condvar` wakes the thread, and another one the host's close, which waits a
-//! bounded time for the thread's end ([`Control::wait_until_ended`]). The look at the queue and
-//! the decision to end are one step under that lock, and a push that finds the thread live counts
-//! on that look, so no job is stranded. No job runs or drops under the lock, and the lock is never
-//! held with a pool's, the bridge's or a token's.
+//! One mutex guards the state. The thread checks the queue and decides to end in one step under it,
+//! so no job is left behind. No job runs or drops under the lock, and it is never held together
+//! with another one.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -21,28 +18,26 @@ use std::time::Duration;
 use framebind_core::plugin::{HalfEvents, PlatformHalf};
 use framebind_text::unwind::drop_panic_payload;
 
+use super::lock;
 use crate::plugin_native::MAX_QUEUED;
 
-/// The name of the control thread.
 const THREAD_NAME: &str = "framebind-plugin-control";
 
-/// One piece of a half's work for the control thread.
 pub(super) enum Job {
-    /// The half's `cancel(id)`: a call it took was cancelled.
+    /// A call that the half took was cancelled.
     Cancel(Arc<dyn PlatformHalf>, u64),
-    /// The half's `listen(events)`: the first listener arrived.
+    /// The first listener arrived.
     Listen(Arc<dyn PlatformHalf>, HalfEvents),
-    /// The half's `unlisten()`: the last listener left.
+    /// The last listener left.
     Unlisten(Arc<dyn PlatformHalf>),
-    /// The half's `unrun(call)`: the host closed before a thread took the call. Not run, it wipes
-    /// the call's payload.
+    /// The host closed before a thread took the call. Dropping it wipes the call's payload.
     Unrun(Box<dyn FnOnce() + Send>),
-    /// The half's `close()`, once, after the host closed.
+    /// The last hook, after the host closed.
     Close(Arc<dyn PlatformHalf>),
 }
 
 impl Job {
-    /// Runs the half's hook. The job, and with it a reference to the half, drops here.
+    /// The job drops here, and its reference to the half with it.
     fn run(self) {
         match self {
             Job::Cancel(half, id) => half.cancel(id),
@@ -54,65 +49,63 @@ impl Job {
     }
 }
 
-/// The control thread of one `Halves`.
 pub(super) struct Control {
     shared: Arc<ControlShared>,
 }
 
 struct ControlShared {
     state: Mutex<ControlState>,
-    /// Wakes the idle thread: a pushed job, and the close.
+    /// Signalled for a new job and for the close.
     work: Condvar,
-    /// Wakes the close's wait: `live` turned false, whichever way the thread ended.
+    /// Signalled when `live` turns false.
     ended: Condvar,
     keep_alive: Duration,
     #[cfg(test)]
     handles: Mutex<Vec<thread::JoinHandle<()>>>,
-    /// Set by `Control::refuse_thread_starts`: every later thread start is refused.
+    /// See [`Control::refuse_thread_starts`].
     #[cfg(test)]
     refuse_starts: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     seams: Mutex<Seams>,
 }
 
-/// The tests' seams, each run at a point production passes too.
+/// Hooks for the tests, at points that production code passes too.
 #[cfg(test)]
 #[derive(Default)]
 struct Seams {
-    /// A close found the thread live and is about to wait for its end.
+    /// A close found the thread live and is about to wait.
     in_close_wait: Option<Arc<dyn Fn() + Send + Sync>>,
-    /// The thread is marked live and the OS is about to be asked for it.
+    /// The thread is marked live but not started yet.
     before_start: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 #[derive(Default)]
 struct ControlState {
     jobs: VecDeque<Job>,
-    /// The `Cancel` jobs in `jobs`, at most [`MAX_QUEUED`].
+    /// The `Cancel` jobs in `jobs`, at most [`MAX_QUEUED`] before the close.
     cancels: usize,
-    /// `Cancel` jobs dropped at the bound: the call's flag was set already, so the half sees
-    /// `is_cancelled()`.
+    /// `Cancel` jobs dropped at the limit. The half still sees `is_cancelled()`.
     dropped_cancels: u64,
     /// The thread was started and has not ended.
     live: bool,
     closed: bool,
-    /// The OS refused the thread for the last jobs: the halves' `close` never runs.
+    /// The OS refused the thread, so the halves' `close` never runs.
     refused_close: bool,
 }
 
-/// How the wait of a host's close ended ([`Control::wait_until_ended`]).
+/// How the wait in [`Control::wait_until_ended`] ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CloseEnd {
-    /// Every job ran, each half's `close` among them, or there was none.
+    /// Every job ran, or there was none.
     Ran,
-    /// The bound passed with a hook still running.
+    /// A hook was still running at the time limit.
     Late,
     /// The OS refused the thread, so no half's `close` ran.
     Refused,
 }
 
 impl Control {
-    /// No thread until the first job; the thread ends after `keep_alive` idle.
+    /// The thread starts with the first job and ends after `keep_alive` idle.
     pub(super) fn new(keep_alive: Duration) -> Control {
         Control {
             shared: Arc::new(ControlShared {
@@ -130,9 +123,8 @@ impl Control {
         }
     }
 
-    /// Queues `job` behind every job queued before it. A `Cancel` that finds [`MAX_QUEUED`]
-    /// cancels waiting is dropped and counted; a listen, unlisten or close is always queued.
-    /// After [`close`](Control::close) a job is dropped. Never blocks on the thread.
+    /// Queues `job` without blocking. A `Cancel` past [`MAX_QUEUED`] is dropped and counted. After
+    /// [`close`](Control::close) every job is dropped.
     pub(super) fn push(&self, job: Job) {
         let mut state = self.shared.lock();
         if state.closed {
@@ -153,10 +145,8 @@ impl Control {
         self.wake_or_start(state);
     }
 
-    /// Queues `last` (the owed cancels, the calls that never ran, then each half's close), refuses
-    /// every later job, and lets the thread end once its queue is empty. It waits for no thread.
-    /// The owed cancels are queued whatever [`MAX_QUEUED`] says: one per running call, which the
-    /// bridge's `MAX_PENDING_CALLS` bounds.
+    /// Queues `last` as the final jobs and refuses later ones. It does not block. [`MAX_QUEUED`]
+    /// does not apply to the cancels in `last`, of which there is one per running call.
     pub(super) fn close(&self, last: Vec<Job>) {
         let mut state = self.shared.lock();
         if state.closed {
@@ -165,7 +155,7 @@ impl Control {
             return;
         }
         state.closed = true;
-        // The owed cancels count as any queued cancel does: the thread uncounts each it takes.
+        // The thread subtracts each cancel that it takes.
         let cancels = last
             .iter()
             .filter(|job| matches!(job, Job::Cancel(..)))
@@ -175,9 +165,8 @@ impl Control {
         self.wake_or_start(state);
     }
 
-    /// After [`close`](Control::close): waits at most `bound` until the thread ran its last job
-    /// and ended. It returns at once when no thread lives: no job was queued, or the OS refused the
-    /// thread. A job that panics ends as one that returns.
+    /// Call after [`close`](Control::close). Waits at most `bound` until the thread has run its
+    /// last job.
     pub(super) fn wait_until_ended(&self, bound: Duration) -> CloseEnd {
         #[cfg(test)]
         self.at_close_wait();
@@ -194,8 +183,7 @@ impl Control {
         }
     }
 
-    /// Wakes the thread when it lives (it looks at the queue under the lock before it waits
-    /// or ends), or starts it.
+    /// Wakes the thread, or starts it if there is a job.
     fn wake_or_start(&self, mut state: MutexGuard<'_, ControlState>) {
         if state.live {
             drop(state);
@@ -210,11 +198,9 @@ impl Control {
         self.start_thread();
     }
 
-    /// Starts the thread, already marked live. When the OS refuses, the queued `Cancel` jobs
-    /// are dropped and counted (each call's flag is set already, so the half sees
-    /// `is_cancelled()`), and the `Listen` and `Unlisten` jobs stay queued, in order, for the
-    /// next push to start a thread for; once closed no push comes, and every job is dropped
-    /// here, the halves' `close` with them.
+    /// Starts the thread, which is already marked live. If the OS refuses, the cancels are dropped,
+    /// and `Listen` and `Unlisten` wait for the next push. After the close there is no next push,
+    /// so every job is dropped.
     fn start_thread(&self) {
         let shared = Arc::clone(&self.shared);
         let started = self.spawn_os_thread(move || shared.work_until_done());
@@ -228,8 +214,7 @@ impl Control {
         }
     }
 
-    /// Asks the OS for the named thread running `body`. In tests, a control told to refuse
-    /// gets the OS's refusal instead.
+    /// Tests can make this fail.
     fn spawn_os_thread(
         &self,
         body: impl FnOnce() + Send + 'static,
@@ -252,7 +237,7 @@ impl Control {
         lock(&self.shared.handles).push(handle);
     }
 
-    /// Outside tests the thread is detached: it ends by itself when idle or closed.
+    /// Detached: the thread ends by itself.
     #[cfg(not(test))]
     fn keep_handle(&self, handle: thread::JoinHandle<()>) {
         drop(handle);
@@ -260,8 +245,8 @@ impl Control {
 }
 
 impl ControlState {
-    /// After a refused thread start: no thread lives. Takes out the jobs to drop: every
-    /// `Cancel` (counted as dropped), and once closed every job.
+    /// Handles a refused start, and returns the jobs to drop: every `Cancel`, and after the close
+    /// every job.
     fn refused_start(&mut self) -> VecDeque<Job> {
         self.live = false;
         let jobs = std::mem::take(&mut self.jobs);
@@ -283,13 +268,11 @@ impl ControlState {
 }
 
 impl ControlShared {
-    /// A poisoned lock is taken over: no half code runs under it, so its state is whole.
+    /// A poisoned lock is safe to use: no plugin code runs under it.
     fn lock(&self) -> MutexGuard<'_, ControlState> {
         lock(&self.state)
     }
 
-    /// The thread's life: run jobs in order, wait while none waits, and end when none waits
-    /// after the keep-alive, or once closed.
     fn work_until_done(&self) {
         let live = LiveFlag { shared: self };
         let mut state = self.lock();
@@ -322,8 +305,8 @@ impl ControlShared {
     }
 }
 
-/// Marks the thread ended if it unwinds, so the next push starts another and no close waits for
-/// it. Nothing here unwinds outside tests: every job runs in `catch_unwind`.
+/// Marks the thread as ended if it unwinds, so that a push starts a new one and no close waits for
+/// it.
 struct LiveFlag<'a> {
     shared: &'a ControlShared,
 }
@@ -335,25 +318,18 @@ impl Drop for LiveFlag<'_> {
     }
 }
 
-/// Runs `job` with `step` in `catch_unwind`; the job drops inside it too, since it holds a
-/// half, whose `Drop` is the plugin's code. A panic is ignored, as Kotlin ignores a throwing
-/// hook, and its payload is dropped inside a second `catch_unwind`.
+/// Runs `step` on the job in `catch_unwind`. The job drops inside it too, since the `Drop` of a
+/// half is plugin code.
 fn drop_job_after(job: Job, step: fn(Job)) {
     if let Err(panic) = catch_unwind(AssertUnwindSafe(move || step(job))) {
         drop_panic_payload(panic);
     }
 }
 
-/// Drops a job unrun, its half's `Drop` caught as a run is.
 fn drop_job(job: Job) {
     drop_job_after(job, drop);
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Counts only.
 impl fmt::Debug for Control {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let state = self.shared.lock();
@@ -368,29 +344,27 @@ impl fmt::Debug for Control {
 
 #[cfg(test)]
 impl Control {
-    /// `Cancel` jobs dropped at the bound so far.
     pub(crate) fn dropped_cancels(&self) -> u64 {
         self.shared.lock().dropped_cancels
     }
 
-    /// The join handles of the threads started since the last call.
     pub(crate) fn take_handles(&self) -> Vec<thread::JoinHandle<()>> {
         std::mem::take(&mut *lock(&self.shared.handles))
     }
 
-    /// Makes the OS refuse every later thread start (`true`) or allow it again (`false`).
+    /// Makes the OS refuse later thread starts, or allow them again.
     pub(crate) fn refuse_thread_starts(&self, refuse: bool) {
         self.shared
             .refuse_starts
             .store(refuse, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Runs `seam` each time a close finds the thread live, before it waits for its end.
+    /// Runs `seam` when a close finds the thread live, before it waits.
     pub(crate) fn seam_in_close_wait(&self, seam: impl Fn() + Send + Sync + 'static) {
         lock(&self.shared.seams).in_close_wait = Some(Arc::new(seam));
     }
 
-    /// Runs `seam` each time a thread is marked live, before the OS is asked for it.
+    /// Runs `seam` when a thread is marked live, before it starts.
     pub(crate) fn seam_before_start(&self, seam: impl Fn() + Send + Sync + 'static) {
         lock(&self.shared.seams).before_start = Some(Arc::new(seam));
     }
@@ -409,7 +383,6 @@ impl Control {
         }
     }
 
-    /// Jobs queued now.
     pub(crate) fn queued_jobs(&self) -> usize {
         self.shared.lock().jobs.len()
     }

@@ -1,5 +1,4 @@
-//! What keys do in a field where platforms differ ([`FieldKeyRules`]): the older clipboard keys,
-//! and a character with Alt.
+//! The keys that differ between platforms ([`FieldKeyRules`]).
 
 use super::*;
 use crate::FieldKeyRules;
@@ -8,7 +7,7 @@ const ALT: Modifiers = Modifiers { alt: true, ..NONE };
 const CLIPBOARD_KEYS: FieldKeyRules = FieldKeyRules::new().with_clipboard_keys(true);
 const ALT_SHORTCUTS: FieldKeyRules = FieldKeyRules::new().with_alt_shortcuts(true);
 
-/// Each older key and its Ctrl twin.
+/// Each Insert or Delete key and its Ctrl twin.
 const TWINS: [(KeyEvent, KeyEvent); 3] = [
     (
         KeyEvent::new(Key::Insert, SHIFT),
@@ -35,7 +34,7 @@ fn one(secret: bool) -> EditBuffer {
     buffer
 }
 
-/// Field a over `buffer`, focused with all its text selected, with `rules` set.
+/// Field a over `buffer`, focused with all its text selected.
 fn selected(buffer: EditBuffer, kind: InputKind, rules: FieldKeyRules) -> Fields {
     let mut f = fields(buffer, kind);
     f.app.set_field_key_rules(rules);
@@ -45,8 +44,7 @@ fn selected(buffer: EditBuffer, kind: InputKind, rules: FieldKeyRules) -> Fields
     f
 }
 
-/// What `key` did to a field selected so: whether it was taken, what the menu handler got, the
-/// requests and the text after.
+/// Whether `key` was taken, what the menu handler got, the requests and the text after.
 fn pressed(mut f: Fields, key: KeyEvent) -> (bool, Vec<String>, Vec<PlatformRequest>, String) {
     let taken = f.app.key_event(key);
     (taken, f.log(), f.app.take_requests(), f.text(f.a))
@@ -67,8 +65,7 @@ fn the_older_clipboard_keys_act() {
     }
 }
 
-/// The same handler, the same requests and the same text as Ctrl+V, Ctrl+C and Ctrl+X, over a
-/// secret buffer and under a secret kind too, so a field that refuses one refuses the other.
+/// A field that refuses one of the two keys has to refuse the other.
 #[test]
 fn the_older_keys_take_the_ctrl_path() {
     let secret = |revealed| InputKind::Secret { revealed };
@@ -84,7 +81,6 @@ fn the_older_keys_take_the_ctrl_path() {
 
 #[test]
 fn a_secret_field_refuses_the_older_cut() {
-    // A widget's cut: `clipboard_cut`, which refuses a secret.
     let cut = |secret: bool| {
         let mut f = selected(one(secret), InputKind::Text, CLIPBOARD_KEYS);
         let buffer = f.a.buffer;
@@ -135,13 +131,12 @@ fn a_host_that_says_nothing_keeps_its_keys() {
     for key in [TWINS[0].0, TWINS[1].0] {
         assert!(!f.app.key_event(key), "{key:?}");
     }
-    // Option, which is Alt to the app, has made the character.
+    // Option arrives as Alt and has made the character.
     assert!(f.app.key_event(KeyEvent::new(Key::Char('å'), ALT)));
     assert_eq!(f.text(f.a), "å");
 }
 
-/// A focused field, and a shortcut of Alt and `a`, one of Ctrl, Alt and `c` beside it. The count
-/// is of both.
+/// A focused field with a shortcut on Alt+A and one on Ctrl+Alt+C, and a count of both.
 fn shortcuts(rules: FieldKeyRules) -> (App, Field, Rc<Cell<u32>>) {
     let ran = Rc::new(Cell::new(0));
     let built = Rc::new(Cell::new(None));
@@ -189,7 +184,7 @@ fn a_character_with_alt_types_nothing() {
 #[test]
 fn text_a_layout_made_stays_text() {
     let (mut app, a, _) = shortcuts(ALT_SHORTCUTS);
-    // AltGr made it: the host sends no Alt with it.
+    // The host sends no Alt with a character made by AltGr.
     assert!(app.key_event(KeyEvent::new(Key::Char('€'), NONE)));
     let (mut option, b, ran) = shortcuts(FieldKeyRules::new());
     assert!(option.key_event(KeyEvent::new(Key::Char('a'), ALT)));

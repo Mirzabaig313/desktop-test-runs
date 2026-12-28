@@ -3,43 +3,27 @@ name = "framebind-linux"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
-# only the crates that inherit it.
 license.workspace = true
 description = "The Linux host of Framebind: runs a Framebind app in a Wayland window."
 repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "linux", "wayland", "window", "ui"]
 categories = ["gui", "os::linux-apis"]
-# Left out of the package: a test that reads files outside this crate. It runs in the
-# repository.
+# This test reads files outside this crate.
 exclude = ["tests/public_api.rs"]
 
-# The Linux host (`rlib`): Wayland only, over `framebind-host`. An app reaches
-# it through `framebind-desktop`, whose manifest depends on it for `target_os = "linux"` only. It
-# builds on every target, so its tests run on any machine; only the OS calls are
-# `cfg(target_os = "linux")`.
 [lib]
 name = "framebind_linux"
 crate-type = ["rlib"]
 
 [dependencies]
-# `Density`, for the desktop's control density.
 framebind-core = { path = "../framebind-core", version = "=0.1.0" }
 framebind-host = { path = "../framebind-host", version = "=0.1.0" }
-# The Vulkan backend and its `PlatformSurface` port, which the Wayland surface implements.
 framebind-render = { path = "../framebind-render", version = "=0.1.0" }
-# `FontCollection`, which the host is built with.
 framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 
-# The Wayland connection, the event loop's descriptors and the keyboard's layout: Linux only
-# (D-SCOPE-11).
 [target.'cfg(target_os = "linux")'.dependencies]
-# The decoder of the app's picture files, with the feature `pictures`. For Linux only, so an Android
-# or iOS app has none of its packages.
 framebind-image-decoder = { path = "../framebind-image-decoder", version = "=0.1.0", optional = true }
-# The session bus's connection, the app's id told to the portal, and the connection's end: shared
-# with the plugins' halves.
 framebind-portal = { path = "../framebind-portal", version = "=0.1.0" }
 futures-lite = { workspace = true }
 rustix = { workspace = true }
@@ -50,29 +34,23 @@ xkbcommon-dl = { workspace = true }
 zbus = { workspace = true }
 
 [features]
-# Framebind's own lab (`framebind-host`'s feature of that name): the variable `FRAMEBIND_RENDERER`. An app leaves it off, and
-# then the host reads no lab value and has none of this code.
+# For Framebind's own measurements: reads the variable `FRAMEBIND_RENDERER`.
 lab = ["framebind-host/lab"]
-# The decoder of picture files (PNG, JPEG, WebP, a still GIF). `framebind-desktop` turns it on by
-# default. Without it a picture file is `ImageError::Unavailable`, and the app links no decoder.
+# Decodes picture files (PNG, JPEG, WebP, the first frame of a GIF). On by default in
+# `framebind-desktop`. Without it a picture file gives `ImageError::Unavailable`.
 pictures = ["dep:framebind-image-decoder"]
 
 [dev-dependencies]
-# The unit tests cover the lab channel, which needs the host's and the renderer's lab.
 framebind-host = { path = "../framebind-host", features = ["lab"] }
 framebind-render = { path = "../framebind-render", features = ["lab"] }
-# The tests give `run` the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }
-# `free_spy`, under the tests' counting allocator: the input method's text is wiped.
 framebind-test = { path = "../framebind-test" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-# The unit tests cover the pictures, whatever the features.
+# Not optional here: the tests cover pictures with any set of features.
 framebind-image-decoder = { path = "../framebind-image-decoder" }
-# An app's settings, in the folder the host found.
 framebind-settings = { path = "../framebind-settings" }
-# The portal, `logind` and the screen saver that the tests serve on a private bus, each on `zbus`'s own
-# runtime.
+# The tests serve their own portal, `logind` and screen saver on a private bus.
 zbus = { workspace = true, features = ["default-rt", "service"] }
 
 [lints]

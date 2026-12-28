@@ -1,5 +1,5 @@
-//! The keys of a focused field's own menu ([`BuildCx::on_menu_key`](crate::BuildCx::on_menu_key)):
-//! the first step of [`App::key_event`], before Tab and before the field.
+//! The keys of a focused field's own menu ([`BuildCx::on_menu_key`](crate::BuildCx::on_menu_key)).
+//! They come before Tab and before the field.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -9,7 +9,7 @@ use crate::element::ElementId;
 use crate::reactive::untrack;
 use crate::text_input::{Key, KeyEvent, Modifiers};
 
-/// Whether `e` is one of the keys that work a menu. A typed character is none but the space, so
+/// Whether `e` is one of the keys that work a menu. Of the typed characters only the space is, so
 /// what is typed into a field never reaches its menu's handler.
 fn works_a_menu(e: KeyEvent) -> bool {
     let named = matches!(
@@ -24,17 +24,17 @@ fn works_a_menu(e: KeyEvent) -> bool {
             | Key::Escape
             | Key::Char(' ')
     );
-    // Tab is never one: it closes the menu through the focus move and moves on.
+    // Tab is not one: it closes the menu through the focus move.
     named && e.modifiers == Modifiers::default()
 }
 
 impl App {
-    /// Whether the focused field's own menu shows and takes the keys that work it
-    /// ([`BuildCx::on_menu_key`](crate::BuildCx::on_menu_key)), which the field composing, a
-    /// disabled field and a shown modal element over it each end.
+    /// Whether the focused field's own menu is open and takes keys
+    /// ([`BuildCx::on_menu_key`](crate::BuildCx::on_menu_key)). False while the field composes, is
+    /// disabled, or lies behind a modal element.
     ///
-    /// A platform whose text system gets a field's Escape or Space before the app asks this, and
-    /// hands both to [`App::key_event`] while it is true. Allocates nothing.
+    /// A platform whose text system gets Escape or Space before the app hands both to
+    /// [`App::key_event`] while this is true.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     #[must_use]
@@ -42,8 +42,8 @@ impl App {
         self.menu_key_target().is_some()
     }
 
-    /// Offers `e` to the focused field's menu. `Edited` when it took the key, so the keyboard focus
-    /// ring does not switch on for the field.
+    /// Offers `e` to the focused field's menu. Returns `Edited` when it took the key, so the
+    /// keyboard focus ring does not switch on.
     pub(super) fn menu_key(&self, e: KeyEvent) -> Routed {
         if !works_a_menu(e) {
             return Routed::Unhandled;
@@ -63,15 +63,14 @@ impl App {
         if !self.flush_then_finish(ran) {
             return Routed::Unhandled;
         }
-        // An Escape the menu takes but leaves the menu showing goes on as if the menu had none,
-        // so a `shown` that stays true never holds Escape (and the field's Back) for ever.
+        // An Escape that leaves the menu open goes on, or a menu that never closes would hold
+        // Escape and Back for ever.
         if e.key == Key::Escape && self.menu_key_target() == Some(field) {
             return Routed::Unhandled;
         }
         Routed::Edited
     }
 
-    /// The focused field, when its menu takes keys now.
     fn menu_key_target(&self) -> Option<ElementId> {
         let (field, input) = self.keyboard_input()?;
         let shown = {

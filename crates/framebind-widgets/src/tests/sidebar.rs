@@ -1,6 +1,5 @@
-//! The drawn sidebar: its tree, taps and keys, the pane that hides and shows and that lies over the
-//! content of a narrow window, the tokens each look gives it, the rule that says whether a window has
-//! room for it, and what its changes cost.
+//! The drawn sidebar: its list, the pane that hides and shows and that lies over the content of a
+//! narrow window, and the rule that says whether a window has room for it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -29,14 +28,12 @@ const WIDTH: f64 = 900.0;
 const HEIGHT: f64 = 600.0;
 
 type Opened = Rc<RefCell<Vec<usize>>>;
-/// The signals the root makes, once it is built.
 type Signals = Rc<Cell<Option<(Signal<usize>, Signal<bool>, SidebarPane)>>>;
 
-/// A window that holds the sidebar of four rows and a page with a button, and what drives it.
 struct Fixture {
     app: TestApp,
     selected: Signal<usize>,
-    /// What the person wants, as the app keeps it.
+    /// What the user wants, as the app keeps it.
     wanted: Signal<bool>,
     pane: SidebarPane,
     opened: Opened,
@@ -60,7 +57,6 @@ fn page(pane: SidebarPane) -> impl View + 'static {
     ))
 }
 
-/// The sidebar of the fixture's rows in `look` at `density`, in a window `height_px` tall.
 fn fixture_with(look: Look, density: Density, height_px: u32) -> Fixture {
     let (opened, builds) = (Opened::default(), Rc::new(Cell::new(0)));
     let slot = Signals::default();
@@ -77,8 +73,8 @@ fn fixture_with(look: Look, density: Density, height_px: u32) -> Fixture {
             for name in NAMES {
                 view = view.row(name, |r| r);
             }
-            // In a box of its own, as an app's root has: a root's fill clears the window and is no
-            // quad the tests can read.
+            // In a box of its own: a root's fill clears the window and is no quad the tests can
+            // read.
             column((view,)).build(cx)
         }
     });
@@ -116,7 +112,7 @@ fn row(name: &str) -> Finder {
     Finder::label(name).and_role(Role::ListItem)
 }
 
-/// The pane: the list beside the content, and the modal group over it, which has the name then.
+/// The list beside the content, or the modal group over it, which has the name then.
 fn pane() -> Finder {
     Finder::label("Gallery")
 }
@@ -130,7 +126,6 @@ fn toggle() -> Finder {
     Finder::label("Sidebar").and_role(Role::Button)
 }
 
-/// Taps `find` and draws what the tap changed.
 fn tap(app: &mut TestApp, find: &Finder) {
     app.tap(find);
     app.settle();
@@ -172,7 +167,6 @@ fn bounds(app: &mut TestApp, find: &Finder) -> [f64; 4] {
     [b.x0, b.y0, b.x1, b.y1]
 }
 
-/// The quads filled with exactly `color`.
 fn filled(app: &TestApp, color: Rgba) -> Vec<QuadInstance> {
     let want = premul(color);
     quads(app)
@@ -181,7 +175,6 @@ fn filled(app: &TestApp, color: Rgba) -> Vec<QuadInstance> {
         .collect()
 }
 
-/// The colours of the glyphs drawn inside `find`'s box.
 fn glyphs_in(app: &mut TestApp, find: &Finder) -> Vec<[f32; 4]> {
     let [x0, y0, x1, y1] = bounds(app, find).map(|v| v as f32);
     testing::instances(app.scene())
@@ -202,8 +195,6 @@ fn selected_row(app: &mut TestApp) -> Vec<String> {
         .filter_map(|(_, n)| n.label().map(str::to_owned))
         .collect()
 }
-
-// ---- the tree, taps and keys ----
 
 #[test]
 fn sidebar_is_a_list_with_one_selected_item() {
@@ -392,7 +383,6 @@ fn hover_shows_the_fill_and_never_opens() {
     assert!(filled(&f.app, faded(HOVER, HOVER_SHARE)).is_empty());
 }
 
-/// A finger or the mouse's button goes down on the middle of `find`.
 fn hold(app: &mut TestApp, find: &Finder) {
     let (x, y) = app.node(find).middle_dp();
     let now = app.now_ns();
@@ -530,9 +520,6 @@ fn arrows_reach_every_row_of_a_short_pane() {
     }
 }
 
-// ---- rows ----
-
-/// A pane whose first row has an icon and whose second has none.
 fn icon_app() -> TestApp {
     let mut app = TestApp::from_config(window(600), || {
         |cx: &mut BuildCx| -> ElementId {
@@ -553,7 +540,6 @@ fn icon_app() -> TestApp {
 #[test]
 fn row_icon_draws_and_is_hidden() {
     let mut app = icon_app();
-    // The icon in its own role, and on the selected row in the label's.
     let first = glyphs_in(&mut app, &row("A"));
     assert_eq!(first, [premul(SIDEBAR_ICON), premul(ON_CHROME)]);
     assert_eq!(glyphs_in(&mut app, &row("B")), [premul(ON_SELECTED); 2]);
@@ -676,8 +662,6 @@ fn row_without_icon_draws_none() {
     assert_eq!(glyphs_in(&mut app, &row("C")), [premul(ON_CHROME)]);
 }
 
-// ---- the pane that hides and shows ----
-
 #[test]
 fn button_and_shortcut_hide_and_show_the_pane() {
     let mut f = fixture();
@@ -725,7 +709,6 @@ fn hidden_pane_gives_content_the_full_width() {
 #[test]
 fn hidden_pane_leaves_tree_and_focus_order() {
     let mut f = fixture_in(Look::new(marked));
-    // The focus is on a row when the pane goes.
     assert!(press(&mut f.app, Key::Tab));
     assert!(press(&mut f.app, Key::Down));
     assert!(hide_by_key(&mut f.app));
@@ -803,8 +786,6 @@ fn toggle_builds_nothing() {
     }
     assert_eq!(f.builds.get(), 1);
 }
-
-// ---- a window too narrow for the pane ----
 
 /// The width of a window that has no room for the pane.
 const NARROW: f32 = 500.0;
@@ -886,7 +867,6 @@ fn pane_over_the_page_moves_nothing() {
         .filter(|s| s.color == premul(OVER_SHADOW.color))
         .count();
     assert_eq!(lifted, 1, "the look's overlay level");
-    // Beside the page it is flat.
     resize(&mut f, WIDTH as f32);
     let shadows = testing::instances(f.app.scene()).shadows;
     assert!(shadows.iter().all(|s| s.color != premul(OVER_SHADOW.color)));
@@ -939,7 +919,6 @@ fn pane_over_the_page_holds_the_focus() {
     let mut f = narrow(SOFT, false);
     let selected = f.selected;
     f.app.update(|| selected.set(2));
-    // The page's second stop has the focus when the pane comes.
     press(&mut f.app, Key::Tab);
     press(&mut f.app, Key::Tab);
     let inside = f.app.node(&Finder::label("Inside")).id;
@@ -961,7 +940,7 @@ fn pane_over_the_page_holds_the_focus() {
     assert_eq!(focused(&mut f.app), inside, "back where it was");
 }
 
-/// Something a person does to the window.
+/// Something a user does to the window.
 type Act<'a> = &'a dyn Fn(&mut Fixture);
 
 #[test]
@@ -991,7 +970,6 @@ fn every_way_out_closes_the_pane() {
             !f.app.app().can_go_back(),
             "{name}: Back is the app's again"
         );
-        // It comes again, as often as it is asked.
         tap(&mut f.app, &toggle());
         assert!(f.app.shows(&pane()), "{name}");
     }
@@ -1069,7 +1047,6 @@ fn window_drags_leave_nothing_behind() {
     for width in [NARROW, WIDTH as f32, 639.0, 640.0, NARROW, WIDTH as f32] {
         resize(&mut f, width);
         if width < MIN_WIDTH_WITH_SIDEBAR_DP {
-            // Over the page when the window gets its room back.
             tap(&mut f.app, &toggle());
         } else {
             assert_eq!(counts(&f), before, "{width}");
@@ -1077,8 +1054,6 @@ fn window_drags_leave_nothing_behind() {
     }
     assert!(!f.app.app().can_go_back(), "no Back of the pane is left");
 }
-
-// ---- a dialog of the page ----
 
 /// Whether a dialog is open, and the selected row.
 type Choice = (Signal<bool>, Signal<usize>);
@@ -1129,8 +1104,8 @@ impl DialogFixture {
         self.app.settle();
     }
 
-    /// Opens the dialog and taps a point before a frame paints it: the tap is aimed at what the last
-    /// frame showed, so it lands beside the dialog's page.
+    /// Opens the dialog and taps a point before a frame paints it. The tap is aimed at what the
+    /// last frame showed, so it lands beside the dialog's page.
     fn open_and_tap_at_once(&mut self, (x, y): (f32, f32)) {
         let open = self.open;
         self.app.update(|| open.set(true));
@@ -1143,8 +1118,8 @@ impl DialogFixture {
         self.app.update(|| selected.get_untracked())
     }
 
-    /// Holds a finger on a point for long enough to show a press, and lifts it. Nothing may change on
-    /// screen.
+    /// Holds a finger on a point for long enough to show a press, and lifts it. Nothing may change
+    /// on screen.
     fn press_at(&mut self, (x, y): (f32, f32)) {
         let fills = |app: &TestApp| quads(app).iter().map(|q| q.fill).collect::<Vec<_>>();
         let before = fills(&self.app);
@@ -1254,8 +1229,6 @@ fn dialog_of_a_covered_page_holds_nothing() {
     assert_eq!(chosen(&mut app), 1, "its page is covered");
 }
 
-// ---- one handle for one sidebar ----
-
 #[test]
 #[should_panic(expected = "a SidebarPane is for one sidebar")]
 fn one_handle_for_two_sidebars_is_refused() {
@@ -1307,8 +1280,6 @@ fn rebuilt_sidebar_takes_its_handle_again() {
     assert!(!app.shows(&pane()));
 }
 
-// ---- looks, sizes and settings ----
-
 const HOVER: Rgba = Rgba(10, 200, 30, 255);
 const HOVER_SHARE: f32 = 0.5;
 const FILL_PRESSED: Rgba = Rgba(210, 21, 32, 255);
@@ -1328,7 +1299,7 @@ const RING_WIDTH: f32 = 3.0;
 const CARD_SHADOW: ShadowStyle = ShadowStyle::new(5.0, 6.0, Rgba(7, 8, 9, 100));
 const OVER_SHADOW: ShadowStyle = ShadowStyle::new(8.0, 20.0, Rgba(60, 5, 2, 120));
 
-/// Every size of the sidebar apart from each other.
+/// Every size differs from the others.
 const STYLE: SidebarStyle = SidebarStyle::new(200.0, 31.0, 5.0, 9.0, 4.0, 7.0, 11.0)
     .with_pane_radius(13.0)
     .with_hover(ColorRole::Hover, HOVER_SHARE)
@@ -1419,7 +1390,6 @@ fn pane_and_panel_follow_the_sidebar_style() {
     );
     assert_eq!(home_end - home, target, "at least the target");
     assert_eq!(home_end, list, "rows sit edge to edge");
-    // The title is in the muted role; the label of a row that is not selected in its own.
     let muted = testing::instances(f.app.scene())
         .glyphs
         .iter()
@@ -1452,7 +1422,6 @@ fn panel_draws_the_card_level() {
         .collect();
     assert_eq!(card.len(), 1, "the panel's one shadow");
     assert_eq!(card[0].blur, 6.0);
-    // The pane is flat.
     assert_eq!(filled(&f.app, PANE)[0].border_width, 0.0);
     assert_eq!(shadows.len(), 2, "the panel's and the selected row's");
 }
@@ -1647,7 +1616,6 @@ fn pane_draws_only_the_sidebar_material() {
 const PANE_GLASS: GlassStyle = GlassStyle::new(Rgba(1, 2, 3, 40), Rgba(33, 66, 99, 255))
     .with_border(0.5, Rgba(0, 0, 0, 80))
     .with_model(PANE_MODEL, PANE_MODEL);
-/// A blur of 22 dp and a lens of 12 dp.
 const PANE_MODEL: GlassModel = GlassModel::IDENTITY
     .with_blur_dp(22.0)
     .with_lens((0.5, 24.0), (0.25, 12.0));
@@ -1692,7 +1660,7 @@ fn sidebar_roles_and_material_stand_alone() {
 }
 
 #[test]
-fn new_role_pairs_meet_aa_contrast() {
+fn sidebar_role_pairs_meet_aa_contrast() {
     for look in [crate::DEFAULT_LOOK, SOFT] {
         for density in [Density::Touch, Density::Compact] {
             for dark in [false, true] {
@@ -1783,9 +1751,7 @@ fn rows_meet_each_density_target() {
     }
 }
 
-// ---- the rule ----
-
-/// What the rule says in an app of `width` dp at `density`, and each value it took.
+/// What the rule says in an app `width_px` wide at `density`, and each value it took.
 fn rule_at(width_px: u32, density: Density) -> (bool, Vec<bool>) {
     let slot: Rc<Cell<Option<Memo<bool>>>> = Rc::default();
     let seen: Rc<RefCell<Vec<bool>>> = Rc::default();
@@ -1826,8 +1792,7 @@ fn sidebar_fits_needs_compact_and_width() {
 
 #[test]
 fn sidebar_fits_knows_the_width_before_layout() {
-    // The rule reads the window's size, so it is settled when the host has said it: no frame and
-    // no layout is needed.
+    // The rule reads the window's size, so it needs no frame and no layout.
     let slot: Rc<Cell<Option<Memo<bool>>>> = Rc::default();
     let keep = slot.clone();
     let mut app = framebind_core::App::new(super::painter(), move || {
@@ -1842,8 +1807,6 @@ fn sidebar_fits_knows_the_width_before_layout() {
     app.set_viewport(1800, 1200, 2.0);
     assert!(app.update(|| fits.get()), "before the first frame");
 }
-
-// ---- rule 11 ----
 
 #[test]
 fn sidebar_at_rest_wants_no_frame() {
@@ -1868,8 +1831,7 @@ fn move_inside_a_row_allocates_nothing() {
     }
 }
 
-/// The heap operations of a whole hover fill, from the pointer's enter to the frame it rests in,
-/// after one fill that came and went, and the frames it drew.
+/// The heap operations of a whole hover fill, after one that came and went, and the frames it drew.
 fn hover_ops(app: &mut TestApp, find: &Finder) -> (u64, u32) {
     let (x, y) = app.node(find).middle_dp();
     app.hover(x, y);
@@ -1892,14 +1854,13 @@ fn row_hover_costs_what_button_hover_costs() {
     let mut f = fixture();
     let (button, button_frames) = hover_ops(&mut f.app, &Finder::label("Inside"));
     let (row, row_frames) = hover_ops(&mut f.app, &row("List"));
-    // A fill costs no heap operation since a signal's set reuses its box (2026-12-18), so the
-    // frames drawn show that each fill moved.
+    // A fill costs no heap operation, so the frames drawn show that each one moved.
     assert!(button_frames > 0 && row_frames > 0, "both fills moved");
     assert_eq!(row, button);
 }
 
-/// The heap operations of a Tab from the page's first control to its second, and its frame, beside a
-/// pane of `rows` rows.
+/// The heap operations of a Tab from the page's first control to its second, and its frame, beside
+/// a pane of `rows` rows.
 fn page_tab_ops(rows: usize) -> u64 {
     let mut app = TestApp::from_config(window(600), move || {
         move |cx: &mut BuildCx| -> ElementId {
@@ -1917,7 +1878,7 @@ fn page_tab_ops(rows: usize) -> u64 {
         press(app, Key::Tab);
         app.frame();
     };
-    // Once round first, which makes the room the later moves use again.
+    // The first round makes the room the later moves use again.
     for _ in 0..5 {
         to_second(&mut app);
     }
@@ -1930,16 +1891,13 @@ fn page_tab_ops(rows: usize) -> u64 {
 
 #[test]
 fn focus_on_the_page_runs_no_row() {
-    // What one more row adds is core's own walk over one more stop. 5 and 6 rows fit the same room of
+    // One more row adds the core's own walk over one more stop. 5 and 6 rows fit the same room of
     // the walk's lists.
     assert_eq!(page_tab_ops(6) - page_tab_ops(5), 3);
 }
 
-/// The heap operations of a tap that opens a row and its frame: the tap, the write of the choice,
-/// and the four bindings (fill, ring, label and semantics) of each of the two rows that change.
-/// Found by running it once. It was 149 before the row's fill read one state, the choice with the
-/// keyboard's focus, and before a row asked for the app's open dialogs, whose list the first tap makes
-/// (2026-12-17), and 171 before effect and memo reruns kept their lists' room (2026-12-17).
+/// A tap that opens a row and its frame: the write of the choice, and the four bindings (fill,
+/// ring, label and semantics) of each of the two rows that change.
 const OPEN_OPS: u64 = 54;
 
 #[test]
@@ -1958,8 +1916,7 @@ fn opening_a_row_costs_its_pinned_count() {
 
 #[test]
 fn opening_reruns_two_rows_only() {
-    // A row's label is read when its own bindings run: the row that loses the choice and the one
-    // that gains it run theirs again, and no other.
+    // Only the row that loses the choice and the one that gains it read their label again.
     let reads: Rc<Vec<Cell<u32>>> = Rc::new((0..5).map(|_| Cell::new(0)).collect());
     let slot: Rc<Cell<Option<Signal<usize>>>> = Rc::default();
     let (counted, keep) = (reads.clone(), slot.clone());
@@ -1997,19 +1954,15 @@ fn opening_reruns_two_rows_only() {
     assert_eq!(reran, [true, false, false, true, false]);
 }
 
-/// The heap operations of the key that hides the pane beside the content and its frame, of the key
-/// that shows it, and of the same two by the button, whose press adds 10. The write of the app's
-/// signal runs the pane's place, which its bindings read, and the frame lays the content out at its
-/// new width. Found by running them once; 86 and 116 before a narrow window had a place of its own
-/// for the pane (2026-12-17), 107 and 137 before effect and memo reruns kept their lists' room
-/// (2026-12-17).
+/// The key that hides the pane beside the content and its frame, and the key that shows it. The
+/// frame lays the content out at its new width.
 const KEY_OPS: [u64; 2] = [68, 68];
 const BUTTON_OPS: [u64; 2] = [78, 78];
 
 #[test]
 fn toggling_costs_its_pinned_count() {
     let mut f = fixture();
-    // Once there and back by each way: the first pass makes the room every later one uses again.
+    // The first pass makes the room every later one uses again.
     for _ in 0..2 {
         hide_by_key(&mut f.app);
         f.app.settle();

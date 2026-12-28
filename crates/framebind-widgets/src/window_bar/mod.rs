@@ -1,10 +1,9 @@
-//! The window bar: the header bar of a desktop window whose frame the app draws (GNOME, where
-//! the compositor draws none).
+//! The window bar: the header bar of a desktop window whose frame the app draws.
 
 use std::rc::Rc;
 
 use framebind_core::{
-    Align, BuildCx, Dimension, Direction, Edges, ElementId, IconData, Justify, LayoutStyle,
+    Align, BuildCx, Dimension, Direction, Edges, ElementId, IconData, Justify, LayoutStyle, Memo,
     Offsets, Position, Role, Semantics, View, Visual, WindowButton, WindowFrame, WindowRequest,
     memo, untrack,
 };
@@ -15,12 +14,10 @@ use crate::look::theme_source;
 use crate::theme::{SPACE, TypeRole};
 use crate::{icon_button, icons, text};
 
-/// How opaque the bar's title and buttons are while the window does not have the keyboard: the
-/// backdrop look, as GNOME's header bar dims its labels then. A design value of this widget.
+/// The opacity of the bar's title and buttons while the window does not have the keyboard.
 pub const BACKDROP_OPACITY: f32 = 0.55;
 
-/// The maximise button's icon: Lucide's `square`, as GNOME's `window-maximize-symbolic` is a
-/// square.
+/// Lucide's `square`, which is not among the bundled icons.
 const MAXIMIZE: IconData = IconData::new(
     "square",
     24.0,
@@ -35,7 +32,7 @@ pub struct WindowBar {
     names: Names,
 }
 
-/// What the bar's buttons are named to accessibility services.
+/// The buttons' names for screen readers.
 #[derive(Clone)]
 struct Names {
     minimize: TextValue,
@@ -44,21 +41,18 @@ struct Names {
     close: TextValue,
 }
 
-/// The header bar of a desktop window whose frame the app draws, as a desktop host says through
-/// [`Env::window_frame`](framebind_core::Env::window_frame): it shows only while
-/// [`WindowFrame::app_draws_frame`] is true and the window is not full screen, and builds nothing
-/// otherwise (on a phone, on Windows, and where the window manager draws the frame).
+/// The header bar of a desktop window whose frame the app draws, such as on GNOME. It shows only
+/// while [`Env::window_frame`](framebind_core::Env::window_frame) says so and the window is not
+/// full screen, so an app can always build it.
 ///
-/// It lies over the top of its parent (absolutely placed), as tall as
-/// [`Env::safe_area`](framebind_core::Env::safe_area)'s top, which the host sets to the bar's
-/// height; so put it last in the app's root, over content that keeps inside the safe area. It
-/// shows `title` in the middle and the window's buttons at the sides the desktop's
-/// [`ButtonLayout`](framebind_core::ButtonLayout) gives, each only when the window manager offers
-/// it: Close, Minimize, and Maximize, named Restore while the window is maximised (US English by default, as GNOME and KDE name them; an app gives its own words with [`WindowBar::close_name`] and the three like it). The bar is a group named by the title. A drag of the
-/// bar moves the window, a double click maximises or restores it, and a secondary click opens
-/// the window manager's menu ([`BuildCx::window_drag_area`]). While the window does not have the
-/// keyboard its title and buttons are dimmed ([`BACKDROP_OPACITY`]), the backdrop look. The
-/// colours, the buttons' size and the paddings come from the look, in both densities.
+/// It lies over the top of its parent, as tall as the top of
+/// [`Env::safe_area`](framebind_core::Env::safe_area). Put it last in the app's root, over content
+/// that keeps inside the safe area.
+///
+/// It shows `title` and the window's buttons, on the sides that the desktop chooses
+/// ([`ButtonLayout`](framebind_core::ButtonLayout)). A drag moves the window, a double click
+/// maximises or restores it, and a right click opens the window's menu. The buttons are named in US
+/// English by default: use [`WindowBar::close_name`] and the three like it for other languages.
 ///
 /// ```
 /// use framebind_core::View;
@@ -82,33 +76,31 @@ pub fn window_bar(title: impl Into<TextValue>) -> WindowBar {
 }
 
 impl WindowBar {
-    /// The Minimise button's name, "Minimize" by default (GNOME's and KDE's US English): an app
-    /// gives the word of its own language here, as for the other three names.
+    /// The Minimize button's name for screen readers. "Minimize" by default.
     pub fn minimize_name(mut self, name: impl Into<TextValue>) -> Self {
         self.names.minimize = name.into();
         self
     }
 
-    /// The Maximise button's name while the window is not maximised, "Maximize" by default.
+    /// The Maximize button's name for screen readers. "Maximize" by default.
     pub fn maximize_name(mut self, name: impl Into<TextValue>) -> Self {
         self.names.maximize = name.into();
         self
     }
 
-    /// The same button's name while the window is maximised, "Restore" by default.
+    /// The Maximize button's name while the window is maximised. "Restore" by default.
     pub fn restore_name(mut self, name: impl Into<TextValue>) -> Self {
         self.names.restore = name.into();
         self
     }
 
-    /// The Close button's name, "Close" by default.
+    /// The Close button's name for screen readers. "Close" by default.
     pub fn close_name(mut self, name: impl Into<TextValue>) -> Self {
         self.names.close = name.into();
         self
     }
 }
 
-/// Whether the bar shows in `frame`.
 fn shows(frame: WindowFrame) -> bool {
     frame.app_draws_frame && !frame.fullscreen
 }
@@ -166,7 +158,7 @@ impl View for WindowBar {
             Visual::default().background(fill)
         });
         cx.window_drag_area(root);
-        // A group named by the title: Role has no header or tool bar.
+        // `Role` has no header or tool bar.
         cx.bind_semantics(root, move || Semantics {
             role: Role::Group,
             label: shown.get().then(|| label()),
@@ -190,15 +182,13 @@ impl View for WindowBar {
     }
 }
 
-/// A side of the bar.
 #[derive(Clone, Copy)]
 enum Side {
     Start,
     End,
 }
 
-/// The dimming of a part of the bar by the window's `activated` state.
-fn dimmed(activated: framebind_core::Memo<bool>) -> Visual {
+fn dimmed(activated: Memo<bool>) -> Visual {
     let opacity = if activated.get() {
         1.0
     } else {
@@ -207,12 +197,7 @@ fn dimmed(activated: framebind_core::Memo<bool>) -> Visual {
     Visual::default().opacity(opacity)
 }
 
-/// The title in the middle of the bar, taking the room between the sides.
-fn title_part(
-    cx: &mut BuildCx,
-    title: TextValue,
-    activated: framebind_core::Memo<bool>,
-) -> ElementId {
+fn title_part(cx: &mut BuildCx, title: TextValue, activated: Memo<bool>) -> ElementId {
     let holder = cx.element();
     cx.bind_layout(holder, || LayoutStyle {
         grow: 1.0,
@@ -223,19 +208,13 @@ fn title_part(
     });
     cx.bind_visual(holder, move || dimmed(activated));
     let label = text(title).style(TypeRole::Title).max_lines(1).build(cx);
-    // The bar's group says it.
+    // The bar already has it as its name.
     cx.bind_semantics(label, hidden);
     cx.set_children(holder, &[label]);
     holder
 }
 
-/// The buttons of one side, each slot following the layout and what is offered.
-fn side(
-    cx: &mut BuildCx,
-    which: Side,
-    activated: framebind_core::Memo<bool>,
-    names: Rc<Names>,
-) -> ElementId {
+fn side(cx: &mut BuildCx, which: Side, activated: Memo<bool>, names: Rc<Names>) -> ElementId {
     let env = cx.env();
     let row = cx.element();
     cx.bind_layout(row, || LayoutStyle {
@@ -273,15 +252,13 @@ fn side(
     row
 }
 
-/// One window button: its icon, its name and the request a tap queues.
 fn window_button(
     cx: &mut BuildCx,
     button: WindowButton,
     restore: bool,
     names: &Names,
 ) -> ElementId {
-    // Restore: Lucide has no window-restore glyph; `copy`, two overlapping squares, is GNOME's
-    // `window-restore-symbolic` in shape.
+    // Lucide has no icon for Restore. `copy`, two overlapping squares, looks like GNOME's.
     let (icon, name, request) = match button {
         WindowButton::Minimize => (icons::MINUS, &names.minimize, WindowRequest::Minimize),
         WindowButton::Maximize if restore => {
@@ -291,7 +268,7 @@ fn window_button(
         _ => (icons::X, &names.close, WindowRequest::Close),
     };
     let name = name.clone();
-    // An empty tap makes the button usable; the window request replaces it.
+    // A button without a tap handler is disabled. The window request replaces this one.
     let id = icon_button(icon, name).on_tap(|| {}).build(cx);
     cx.window_button(id, request);
     id

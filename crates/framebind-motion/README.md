@@ -1,21 +1,17 @@
 # framebind-motion
 
-Motion helpers for Framebind, a Rust GPU UI framework, built on `framebind-core`'s animation:
+Motion helpers for Framebind, a Rust GPU UI framework, built on the animations of
+`framebind-core`:
 
-- `animated_show` fades a child in and out and grows and shrinks its height.
+- `animated_show` fades a child in and out and animates its height.
 - `cross_fade` fades from one keyed child to the next.
-- `animated_size` moves a box to its child's new size.
+- `animated_size` animates a box to its child's new size.
 
-The defaults are Compose's: a show and hide and a size run the spring of `fadeIn`, `expandIn` and
-`animateContentSize`, and a cross-fade runs `tween()`, 300 ms along `Easing::FastOutSlowIn`. Each
-helper asks for frames only while it moves.
+The default motions are those of Jetpack Compose: a spring for `animated_show` and
+`animated_size`, and a 300 ms tween along `Easing::FastOutSlowIn` for `cross_fade`. The helpers ask
+for frames only while they move.
 
-The crate uses `framebind-core` only, not `framebind-widgets`, and forbids `unsafe` code.
-
-## Repository-only tests
-
-The package leaves out `tests/public_api.rs`, which compares the crate with a record in the
-Framebind repository.
+The crate depends on `framebind-core` only, not on `framebind-widgets`, and forbids `unsafe` code.
 
 ## Licence
 

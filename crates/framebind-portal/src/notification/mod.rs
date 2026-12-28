@@ -1,15 +1,15 @@
-//! The notifications that a half posts through the portal's
-//! `org.freedesktop.portal.Notification`: the calls with their answers, the state of each slot, the
-//! names and the texts. What a plugin shows, and when, is its half's.
+//! Notifications through the portal's `org.freedesktop.portal.Notification`: the calls and their
+//! answers, the state of each slot, the names and the texts. The half decides what to show and
+//! when.
 //!
-//! A slot's notification has one name in every run of the app, so a post replaces the one before
-//! it, and a removal reaches what an earlier run left. A half listens to no signal here.
+//! A slot's notification has the same name in every run of the app, so a post replaces the one
+//! before it and a removal reaches what an earlier run left.
 //!
-//! **What an answer proves.** The portal answers a removal before the desktop carried it out, and a
-//! portal of version 1 answers a post before that too, so a removal can overtake a post
-//! (`xdg-desktop-portal` 1.18.4 and 1.20.0, `src/notification.c`): a half makes it twice
-//! ([`RemovalAnswer::Asked`]). One that comes too soon behind its post is lost for good on two of
-//! the desktops, so [`Notices::remove`] holds it back.
+//! The portal answers a removal before the desktop has carried it out, and a portal of version 1
+//! does the same for a post (`src/notification.c` in `xdg-desktop-portal` 1.18.4 and 1.20.0). A
+//! removal can therefore overtake a post, so a half removes twice ([`RemovalAnswer::Asked`]). On
+//! two desktops a removal that comes too soon after its post loses the notification for good, so
+//! [`Notices::remove`] holds it back.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -42,94 +42,82 @@ pub use late::LateAnswer;
 pub use slots::{ConnectionLife, SECOND_REMOVAL_MS};
 pub use text::{DisplayHint, Notice, PostedText, Priority, TapAction, plain};
 
-/// The panic for a slot that is not below the number of slots.
 const NO_SUCH_SLOT: &str = "the half has no such slot";
 
-/// The portal's interface for notifications.
 const NOTIFICATION: &str = "org.freedesktop.portal.Notification";
 
-/// The longest a show, an end or an end-all waits for the desktop, its connection and the hold of a
-/// removal included, in milliseconds. Past it the call has failed: a half makes a removal again,
-/// and hears of a post that lands late. The end of a lost or a last connection comes on top, up to
-/// 500 ms for each.
+/// The longest a call waits for the desktop, in milliseconds, including the connection and the time
+/// a removal is held back. After that it has failed. Ending a connection can add up to 500 ms each.
 pub const MAX_NOTIFY_CALL_MS: u32 = 2_000;
 
-/// What became of a [`Notices::show`].
+/// The result of [`Notices::show`].
 #[must_use = "a late answer is waited for"]
 #[non_exhaustive]
 pub enum ShowAnswer<const SLOTS: usize> {
-    /// The portal took the post, which does not say that the desktop shows it.
+    /// The portal took the post. The desktop may still not show it.
     Shown,
     /// There is no portal, it did not start, or it takes no notifications from this app.
     NotificationsOff,
-    /// It failed. The post may be on screen, or an ended one whose second removal was due when this
-    /// one was refused: the half asks for the slot's removal, and [`Notices::remove`] knows of
-    /// both.
+    /// It failed. The post, or an ended one whose second removal was still due, may be on screen,
+    /// so ask for the slot's removal.
     Failed,
-    /// It failed, since the portal did not answer in time. The post can land later.
+    /// The portal did not answer in time. The post can still land.
     Late(Box<LateAnswer<SLOTS>>),
 }
 
-/// What became of a removal.
+/// The result of a removal.
 #[derive(Debug, PartialEq, Eq)]
 #[must_use = "a removal is asked for twice, and one that failed is made again"]
 #[non_exhaustive]
 pub enum RemovalAnswer<const SLOTS: usize> {
-    /// The portal was asked. It can carry the removal out before the post ahead of it, so the half
-    /// gives the value to [`Notices::remove_again`] after [`SECOND_REMOVAL_MS`], which leaves out
-    /// the slots that were posted in since.
+    /// The portal was asked, but the removal can overtake the post before it. Pass the value to
+    /// [`Notices::remove_again`] after [`SECOND_REMOVAL_MS`].
     Asked(SecondRemoval<SLOTS>),
-    /// The portal was asked for the second time, and nothing more is to do.
+    /// The portal was asked for the second time. Nothing is left to do.
     Done,
     /// There was nothing to ask for: no slot, or no portal and nothing posted.
     NothingToRemove,
-    /// Something may be on screen: the half asks again with [`Notices::remove`], for the slots it
-    /// has not posted in since.
+    /// Something may be on screen. Call [`Notices::remove`] again for the slots without a newer
+    /// post.
     Failed,
 }
 
-/// The second removal that is due: the slots, and the posts it is for.
+/// A second removal that is due: its slots, and the post of each that it is for.
 #[derive(Debug, PartialEq, Eq)]
 #[must_use = "a post that the first removal overtook stays on screen"]
 pub struct SecondRemoval<const SLOTS: usize>([Option<u64>; SLOTS]);
 
 /// The notifications of one half, at most `SLOTS` at once. A slot is a number below that.
 ///
-/// A call waits for the desktop at most [`MAX_NOTIFY_CALL_MS`], and up to 500 ms more for each
-/// connection that it ends, so none runs on the UI thread. How long a connection lives is the
-/// half's choice ([`ConnectionLife`]). One that was lost is made again within the same call.
+/// A call blocks for up to [`MAX_NOTIFY_CALL_MS`], and up to 500 ms more for each connection it
+/// ends, so never call it on the UI thread. A lost connection is made again within the same call.
+/// [`ConnectionLife`] decides how long one is kept.
 ///
-/// Calls may come from several threads. Of two shows of one slot at once, the second fails, and so
-/// does a removal beside a show of its slot, which could come too soon behind the post: a half that
-/// ends what it shows asks for it once the show has returned. Once the half closes the removal is
-/// made all the same.
+/// Calls may come from several threads. Of two shows of one slot at once, the second fails. So does
+/// a removal beside a show of its slot, which could come too soon after the post, unless the half
+/// has closed: ask for it once the show has returned.
 pub struct Notices<const SLOTS: usize> {
     link: Arc<Link<SLOTS>>,
-    /// The start of each name, the plugin's own.
     prefix: &'static str,
-    /// The program's file name, read before an update can replace the file.
     program: String,
-    /// The app in the names of its notifications (see [`app_name`]). Known at the first call: the
-    /// host sets the app id after the app made its halves.
+    /// The app's part of the names (see [`app_name`]). Set at the first call, since the host sets
+    /// the app id after the app has made its halves.
     name: OnceLock<String>,
-    /// The desktop's portal puts a post beside the one it replaces ([`names::stacks_posts`]).
     stacks_posts: bool,
-    /// [`MAX_NOTIFY_CALL_MS`], or a test's own.
     bound_ms: u32,
 }
 
 impl<const SLOTS: usize> Notices<SLOTS> {
-    /// The notifications of a half on this desktop. It connects to nothing.
+    /// The notifications of a half on this desktop. It connects to nothing yet.
     ///
     /// The portal knows a notification by its name, `<prefix>-<app>-<slot>`, where the app is its
-    /// id, else the program's file name. `prefix` is the plugin's own: two plugins with one would
-    /// replace and remove each other's. It is the same in every version of the plugin, since a
-    /// removal reaches what an earlier one left by its name alone. Nothing here can check that, so
-    /// each half pins its own in a test.
+    /// id or else the program's file name. `prefix` must be unique to the plugin, or two plugins
+    /// would replace and remove each other's notifications. Keep it the same in every version,
+    /// since a removal finds what an earlier one left by its name alone. Nothing here checks
+    /// either.
     ///
-    /// `drop_payload` drops the payload of a panic that is caught here, and does not panic itself:
-    /// a half gives `framebind_text::unwind::drop_panic_payload`, since this crate uses no other of
-    /// Framebind's.
+    /// `drop_payload` drops the payload of a panic caught here and must not panic itself.
+    /// `framebind_text::unwind::drop_panic_payload` does that.
     pub fn new(
         prefix: &'static str,
         connection_life: ConnectionLife,
@@ -163,8 +151,8 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         }
     }
 
-    /// Posts `notice` in `slot`, in place of what the slot has on screen. While an earlier post of
-    /// the slot is on its way, or its answer is late, it fails and posts nothing.
+    /// Posts `notice` in `slot`, in place of what the slot has on screen. It fails while an earlier
+    /// post of the slot is on its way or its answer is late.
     ///
     /// # Panics
     ///
@@ -190,10 +178,9 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         }
     }
 
-    /// Has the portal remove what `slots` hold, also what an earlier run of the app left there.
-    /// Each removal waits until its post is old enough. One that comes [`SECOND_REMOVAL_MS`] or
-    /// more after the first is the second, also for a half that asks by slots and not with
-    /// [`remove_again`](Notices::remove_again).
+    /// Removes what `slots` hold, including what an earlier run of the app left there. Each removal
+    /// waits until its post is old enough. A call [`SECOND_REMOVAL_MS`] or more after the first
+    /// counts as the second removal, as [`remove_again`](Notices::remove_again) does.
     ///
     /// # Panics
     ///
@@ -203,8 +190,8 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         self.remove_slots(&slots.collect::<Vec<_>>())
     }
 
-    /// As [`remove`](Notices::remove), for slots that are not side by side: one call, with one time
-    /// limit, whatever is between them. Each slot is in the list once.
+    /// [`remove`](Notices::remove) for any list of slots, in one call with one time limit. List
+    /// each slot once.
     ///
     /// # Panics
     ///
@@ -214,10 +201,9 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         self.remove_slots(slots)
     }
 
-    /// Makes the second removal of the slots that `second` is for and that were not posted in
-    /// since, at least [`SECOND_REMOVAL_MS`] after the first; an earlier one counts as a first.
-    /// With no portal it fails: a post that the first one overtook can be on screen when the portal
-    /// is back.
+    /// Makes the second removal, leaving out slots with a newer post. Call it at least
+    /// [`SECOND_REMOVAL_MS`] after the first: an earlier one counts as a first again. Without a
+    /// portal it fails, since the notification can still be there when the portal is back.
     pub fn remove_again(&self, second: SecondRemoval<SLOTS>) -> RemovalAnswer<SLOTS> {
         self.remove_slots(&self.link.unposted(&second.0))
     }
@@ -228,8 +214,8 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         }
         let _user = self.link.enter();
         let link = &*self.link;
-        // A post with no answer has no age: its removal could come too soon. The half asks for it
-        // again once the answer came, or the show returned. At the close it is the last chance.
+        // A post with no answer has no age, so its removal could come too soon. The half asks again
+        // later. At the close there is no later, so it is made all the same.
         let has_answer = |slot: &usize| link.is_closing() || !link.is_unanswered(*slot);
         let answered: Vec<usize> = slots.iter().copied().filter(has_answer).collect();
         if answered.is_empty() {
@@ -237,8 +223,8 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         }
         let has_all = answered.len() == slots.len();
         let taken = link.take_posts(slots);
-        // Also after a portal that left. The one that takes its place knows the names when its
-        // desktop keeps them, as GNOME's does; the GTK and the KDE portal have forgotten them.
+        // Tried again after a portal left. GNOME keeps the names for the portal that takes its
+        // place, the GTK and the KDE portal do not.
         let mut was_lost = false;
         let is_lost = |failure| {
             let is_lost = matches!(failure, Failure::Disconnected | Failure::PortalLeft);
@@ -247,7 +233,7 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         };
         let removed = self.run(is_lost, async |connection, is_known| {
             self.withdraw(connection, &answered).await?;
-            // A portal that did not say that it knows the app may have looked under another's id.
+            // A portal that may not know the app may have looked under another id.
             is_known.then_some(()).ok_or(Failure::Failed)
         });
         match removed {
@@ -255,8 +241,8 @@ impl<const SLOTS: usize> Notices<SLOTS> {
                 Some(owed) => RemovalAnswer::Asked(SecondRemoval(owed)),
                 None => RemovalAnswer::Done,
             },
-            // With nothing posted there is nothing to remove, as far as this run can know. What a
-            // first removal took can still be there, and comes back with the portal.
+            // Nothing was posted, so there is nothing to remove. What a first removal was for can
+            // still be there, and comes back with the portal.
             Some(Err(Failure::NoNotifications))
                 if has_all
                     && !was_lost
@@ -269,8 +255,8 @@ impl<const SLOTS: usize> Notices<SLOTS> {
                 link.restore_posts(&taken);
                 let had_none = removed == Some(Err(Failure::NoNotifications)) && !was_lost;
                 if removed != Some(Ok(())) && !had_none {
-                    // A portal had the removal, or may have, and did not say that it carried it
-                    // out. With no portal the next call would find nothing to do.
+                    // A portal may have the removal and did not confirm it. Without this note a
+                    // next call with no portal would report nothing to remove.
                     link.note_lost_removal(&answered);
                 }
                 RemovalAnswer::Failed
@@ -278,33 +264,31 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         }
     }
 
-    /// Whether the portal has a registry for app ids (`xdg-desktop-portal` 1.19.4 and later), so
-    /// that it knows the app by one id however it was started. An older one goes by the systemd unit
-    /// that the program runs in: a program that the bus started for a tap has no id there, and its
-    /// removals do not reach what a run from the menu posted. So a [`TapAction`] is posted only
-    /// where this holds.
+    /// Whether the portal has a registry for app ids (`xdg-desktop-portal` 1.19.4 and later).
+    /// Without one, a program that the bus started for a tap has no id, and its removals do not
+    /// reach what a run from the menu posted. So a [`TapAction`] is posted only where this is true.
     ///
-    /// Each call to the portal finds it out on the way. Before the first one this asks, for as long
-    /// as any call; false when no portal says so.
+    /// Every call to the portal finds it out. Before the first one this asks, and blocks as long as
+    /// any call. False when no portal answers.
     pub fn has_registry(&self) -> bool {
         if self.link.has_registry().is_none() {
             let _user = self.link.enter();
-            // The connection's making tells the portal the id.
+            // Making the connection registers the app.
             let _ = self.run(|_| false, async |_, _| Ok(()));
         }
         self.link.has_registry().unwrap_or(false)
     }
 
-    /// The half closes: a show under way posts nothing more, no wait for a late answer goes on, and
-    /// the connection ends with the last removal. It waits for nothing and removes nothing: a
-    /// removal that is still owed is made after it, with the calls as before.
+    /// Closes the half: a running show posts nothing more, waits for late answers end, and the
+    /// connection ends with the last removal. It does not block, and removes nothing. Removals
+    /// still work afterwards.
     pub fn close(&self) {
         self.link.close();
     }
 
-    /// Runs `work` on the connection within the bound; `None` past it. When the connection turns
-    /// out to be lost, or when `is_lost` says so of a failure, `work` runs once more. It is told
-    /// whether the portal can know the app on the connection.
+    /// Runs `work` on the connection within the time limit, `None` after it, and once more if the
+    /// connection was lost or `is_lost` says so. `work` is told whether the portal can know the
+    /// app.
     fn run<T>(
         &self,
         mut is_lost: impl FnMut(Failure) -> bool,
@@ -324,14 +308,14 @@ impl<const SLOTS: usize> Notices<SLOTS> {
                 done => done,
             }
         };
-        // A panic is a fault under this crate, in `zbus`, after which nothing is known.
+        // A panic comes from `zbus`, and leaves unknown what the portal did.
         let link = &*self.link;
         link.caught(|| block_on(within(self.bound_ms, attempts)))
             .unwrap_or(Some(Err(Failure::PortalLeft)))
     }
 
-    /// Posts `notice` within the bound; `None` past it, with what is still waited for in
-    /// `unanswered`.
+    /// Posts `notice` within the time limit. After it the result is `None`, and `unanswered` holds
+    /// what is still waited for.
     fn try_post(
         &self,
         slot: usize,
@@ -340,19 +324,19 @@ impl<const SLOTS: usize> Notices<SLOTS> {
     ) -> Option<Result<(), Failure>> {
         let link = &*self.link;
         let mut had_post = link.may_show(slot);
-        // Read before the post begins, which forgets it.
+        // Read first: `begin_post` clears it.
         let owes_second = link.owes_second_of_post(slot);
         let mut was_lost = false;
         let posted = self.run(
             |failure| failure == Failure::Disconnected,
             async |connection, is_known| {
                 if !is_known {
-                    // It would come under another app's id, where no removal reaches it.
+                    // It would be filed under another app's id, where no removal reaches it.
                     return Err(Failure::Failed);
                 }
                 if self.stacks_posts {
-                    // Before a first show too: an earlier try, or an earlier notification of
-                    // the slot, can have left a post there.
+                    // Before a first show too: an earlier try, or an earlier notification of the
+                    // slot, can have left a post there.
                     self.withdraw(connection, &[slot]).await?;
                     had_post = false;
                 }
@@ -368,8 +352,8 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         match posted {
             // The first try's post may be on screen, whatever the second one found.
             Some(Err(_)) if was_lost => Some(Err(Failure::Disconnected)),
-            // Nothing took the place of the ended one, which can be on screen. The slot keeps that,
-            // and a failure has the half ask for its removal, which a refusal would not.
+            // The ended notification was not replaced and can be on screen. A failure makes the
+            // half ask for its removal, a refusal would not.
             Some(Err(failure)) if failure.is_refusal() && owes_second => Some(Err(Failure::Failed)),
             Some(Err(failure)) if failure.is_refusal() && !had_post => {
                 link.take_posts(&[slot]);
@@ -379,7 +363,6 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         }
     }
 
-    /// The name of a slot's notification, the same in every run.
     fn notification_id(&self, slot: usize) -> String {
         let name = self
             .name
@@ -387,7 +370,6 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         format!("{}-{name}-{slot}", self.prefix)
     }
 
-    /// Posts `notice`. The answer is left in `unanswered` while it is waited for.
     async fn post(
         &self,
         connection: &Connection,
@@ -400,13 +382,13 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         if posted != Err(Failure::InvalidArgument) || hint.is_none() {
             return posted;
         }
-        // A portal of version 1 refuses a key it does not know, and has no way to hide anything. A
-        // later one that refuses the hint is not asked without it.
+        // A portal of version 1 refuses keys it does not know. A later one refused the hint itself,
+        // and it is not dropped then.
         if version(&self.link, connection).await? > 1 {
             return posted;
         }
         if self.link.is_closing() {
-            // The close's removal may be done, as before the first try.
+            // The close's removal may be done already.
             return Err(Failure::Failed);
         }
         self.add(connection, slot, notice, None, unanswered).await
@@ -421,7 +403,6 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         }
     }
 
-    /// Asks for the post of `notice` with `display_hint`.
     async fn add(
         &self,
         connection: &Connection,
@@ -458,8 +439,6 @@ impl<const SLOTS: usize> Notices<SLOTS> {
         answered.map(drop)
     }
 
-    /// Asks for the removal of what `slots` hold, each once its post is old enough, and waits for
-    /// every answer.
     async fn withdraw(&self, connection: &Connection, slots: &[usize]) -> Result<(), Failure> {
         let holds = slots
             .iter()
@@ -481,13 +460,11 @@ impl<const SLOTS: usize> Notices<SLOTS> {
     }
 }
 
-/// Waits for `time`.
 async fn pause(time: Duration) {
     let time_ms = u32::try_from(time.as_micros().div_ceil(1_000)).unwrap_or(u32::MAX);
     within(time_ms, future::pending::<()>()).await;
 }
 
-/// The version of the portal's notifications.
 async fn version<const SLOTS: usize>(
     link: &Link<SLOTS>,
     connection: &Connection,

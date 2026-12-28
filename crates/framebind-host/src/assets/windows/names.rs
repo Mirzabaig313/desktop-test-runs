@@ -1,16 +1,15 @@
-//! What the Windows half refuses, decided on the text alone.
+//! The name checks, on text alone.
 
 use framebind_core::image::ImageError;
 
 use crate::files::windows::names::is_refused_part;
 
-/// Checks the asset's `path`, whose parts are split by `/`.
+/// Checks an asset's `path` before anything is opened.
 ///
 /// # Errors
 ///
-/// [`ImageError::Malformed`] for a `\`, which is a part of a name on the other systems, and for a
-/// `:`; [`ImageError::NotFound`] for a part that Windows would read as something else than the
-/// file of that name.
+/// [`ImageError::Malformed`] for a `\` or a `:`, [`ImageError::NotFound`] for a part that Windows
+/// would read as something else.
 pub(super) fn check_asked(path: &str) -> Result<(), ImageError> {
     if path.contains(['\\', ':']) {
         return Err(ImageError::Malformed);
@@ -21,13 +20,12 @@ pub(super) fn check_asked(path: &str) -> Result<(), ImageError> {
     Ok(())
 }
 
-/// Checks where the asset `path` below `root` led: `resolved` is the name the disk has for the
-/// file, with every link followed.
+/// Checks that `resolved`, the disk's name of the file with links followed, is `path` below `root`.
 ///
 /// # Errors
 ///
-/// [`ImageError::Io`] when it is not below `root`; [`ImageError::NotFound`] when it is another
-/// name than the one asked for: in another case, or a short name's long one.
+/// [`ImageError::Io`] when it is not below `root`, [`ImageError::NotFound`] when the name differs,
+/// in its case or as a short name.
 pub(super) fn check_resolved(root: &str, path: &str, resolved: &str) -> Result<(), ImageError> {
     let below = resolved
         .strip_prefix(root)

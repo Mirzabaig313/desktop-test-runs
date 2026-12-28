@@ -1,28 +1,21 @@
-//! The working lists of the reactive graph and the rule that bounds their room. A write's walk
-//! (its stack and the memos it passed), the flush queue and its round, the copies a pull takes
-//! and each reader's own lists are emptied after use and keep their room, so a write and the
-//! reruns it causes allocate nothing once the lists have their size. [`trim`] shrinks a list
-//! that is far bigger than its last use needed.
+//! The working lists of the reactive graph. They are emptied after use but keep their room, so a
+//! write and the reruns it causes do not allocate. [`trim`] shrinks a list that is far bigger than
+//! its last use needed.
 
 use framebind_text::hash::FxHashSet;
 
 use super::{Graph, Kind, NodeId, State};
 
-/// The need below which a working list (a reader's sources, the walk stack, the queue) is
-/// counted as needing this many entries, and the least room it shrinks to.
+/// Smaller needs count as this many entries. Also the least room a list shrinks to.
 pub(super) const MIN_KEPT_ROOM: usize = 32;
-/// A working list whose room is more than this many times what its last use needed (counted as
-/// at least `MIN_KEPT_ROOM`) shrinks to twice that need (and at least `MIN_KEPT_ROOM`). So one
-/// spike (a run that read 10,000 signals) leaves no lasting memory, a use of the same size as
-/// the last never reallocates, and a list of up to 128 entries never shrinks, so a quiet frame
-/// after a busy one costs nothing. Uses that alternate between a large need and one far
-/// smaller shrink and grow the list again each time.
+/// A list with more than this many times the room its last use needed shrinks to twice that need,
+/// so a spike leaves no lasting memory.
 pub(super) const MAX_ROOM_PER_NEED: usize = 4;
 
-/// An effect in the flush queue: its creation order and its id.
+/// Creation order and id of an effect in the flush queue.
 pub(super) type Queued = (u64, NodeId);
 
-/// The most entries each of the graph's working lists held since the last flush ended.
+/// The most entries each working list held since the last flush ended.
 #[derive(Default)]
 pub(super) struct Peaks {
     pub(super) walk_stack: usize,
@@ -31,22 +24,18 @@ pub(super) struct Peaks {
     pub(super) pull: usize,
 }
 
-/// The room a working list keeps after a use that needed `need` entries: `None` when what it
-/// has is within `MAX_ROOM_PER_NEED` times that need (counted as at least `MIN_KEPT_ROOM`), else
-/// what it shrinks to.
+/// The room to shrink to after a use that needed `need` entries, or `None` to keep `room`.
 pub(super) fn kept_room(room: usize, need: usize) -> Option<usize> {
     let need = need.max(MIN_KEPT_ROOM);
     (room > need.saturating_mul(MAX_ROOM_PER_NEED)).then(|| need.saturating_mul(2))
 }
 
-/// Shrinks `list` when its room is far more than its last use needed (see `MAX_ROOM_PER_NEED`).
 fn trim<T>(list: &mut Vec<T>, need: usize) {
     if let Some(room) = kept_room(list.capacity(), need) {
         list.shrink_to(room);
     }
 }
 
-/// [`trim`] for a set.
 fn trim_set(set: &mut FxHashSet<NodeId>, need: usize) {
     if let Some(room) = kept_room(set.capacity(), need) {
         set.shrink_to(room);
@@ -62,9 +51,7 @@ pub(super) fn enqueue(pending: &mut Vec<Queued>, queued: &mut bool, seq: u64, id
 }
 
 impl Graph {
-    /// An empty graph whose working lists have room for `MIN_KEPT_ROOM` entries from the start,
-    /// so the writes and flushes of an app that never needs more never grow them: their first
-    /// growth would land in whichever frame first needed it.
+    /// An empty graph with room in its working lists, so that no frame pays for their first growth.
     pub(super) fn with_working_room() -> Graph {
         Graph {
             pending: Vec::with_capacity(MIN_KEPT_ROOM),
@@ -76,8 +63,7 @@ impl Graph {
         }
     }
 
-    /// Bounds the room of `id`'s own lists after a run, by what that run needed (see
-    /// [`trim`]). A run that panicked is not trimmed: what it grew stays until its next run.
+    /// Bounds the room of `id`'s own lists by what its last run needed.
     pub(super) fn trim_reader(&mut self, id: NodeId) {
         let Some(node) = self.arena.get_mut(id) else {
             return;
@@ -91,18 +77,17 @@ impl Graph {
         trim(&mut node.owned, owned);
     }
 
-    /// Takes the queue for one flush round: its live, not clean effects in creation order,
-    /// last first (the round pops from the end). Every listed effect's `queued` flag is
-    /// cleared, so a write during the round lists it again for the next one. The queue keeps
-    /// the round's old room.
+    /// Takes the queue for one flush round: live effects that are not clean, in reverse creation
+    /// order, since the round pops from the end. Clears their `queued` flags, so a write during the
+    /// round lists them again.
     pub(super) fn take_round(&mut self) -> Vec<Queued> {
         let mut batch = std::mem::take(&mut self.round_room);
         std::mem::swap(&mut batch, &mut self.pending);
         self.dead_pending = 0;
         self.peaks.round = self.peaks.round.max(batch.len());
         let arena = &mut self.arena;
-        // An entry already clean (it ran later in the round that re-queued it) is not work,
-        // and must not count as a round or trip the cap; a disposed one is gone.
+        // An entry that is already clean ran later in the round that queued it again. It must not
+        // count as a round.
         batch.retain(|&(_, id)| {
             let Some(node) = arena.get_mut(id) else {
                 return false;
@@ -112,14 +97,14 @@ impl Graph {
             }
             node.state != State::Clean
         });
-        // `sort_unstable`: the stable sort allocates. Creation orders are unique per effect,
-        // and an effect a panic put back may be listed twice: `dedup` keeps one.
+        // Unstable, since the stable sort allocates. An effect put back by a panic may be listed
+        // twice.
         batch.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.0));
         batch.dedup_by_key(|entry| entry.0);
         batch
     }
 
-    /// Gives a round's emptied list back as the room of the next one.
+    /// Keeps a round's emptied list as the room of the next one.
     pub(super) fn end_round(&mut self, mut batch: Vec<Queued>) {
         batch.clear();
         if self.round_room.capacity() == 0 {
@@ -127,10 +112,8 @@ impl Graph {
         }
     }
 
-    /// Bounds the room of the working lists once a flush is done, each by the most it needed
-    /// since the previous flush ended (see [`trim`]), and starts counting afresh. The pull's
-    /// copies are left while a pull runs (a flush called from a memo's function outside a
-    /// flush).
+    /// Bounds the room of the working lists at the end of a flush. `pull` is left alone while a
+    /// memo's function that called the flush is still being pulled.
     pub(super) fn trim_working_lists(&mut self) {
         let peaks = std::mem::take(&mut self.peaks);
         trim(&mut self.walk_stack, peaks.walk_stack);
@@ -145,8 +128,8 @@ impl Graph {
         }
     }
 
-    /// Counts a listed effect that was disposed, and drops such entries once they are most of
-    /// the queue, so effects made and disposed between flushes do not pile up in it.
+    /// Counts a listed effect that was disposed. Drops such entries once they are most of the
+    /// queue.
     pub(super) fn forget_pending(&mut self) {
         self.dead_pending += 1;
         if self.pending.len() >= MIN_KEPT_ROOM && self.dead_pending * 2 > self.pending.len() {

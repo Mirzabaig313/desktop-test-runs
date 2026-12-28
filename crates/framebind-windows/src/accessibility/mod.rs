@@ -1,33 +1,11 @@
-//! Accessibility on Windows: the app's tree for UI Automation through `accesskit_windows`, and
-//! the screen reader's actions carried back to the app (desktop spec §10, HC §11).
+//! The app's tree for UI Automation, through `accesskit_windows`, and the screen reader's actions
+//! carried back to the app.
 //!
-//! Three parts, as on Android:
+//! Raising UI Automation's events can send the window `WM_GETOBJECT`. So [`WindowsSync`] only keeps
+//! the tree, and the window hands it to the [`AccessibilityPort`] once its client has returned.
 //!
-//! - [`WindowsSync`], the driver's [`AccessibilitySync`]: it paces the app's tree changes with
-//!   `framebind-host`'s [`Pacing`] (a routine change at most once per interval, an urgent one at
-//!   once) and keeps the tree to hand over, which the window takes once the client returned
-//!   ([`WindowsSync::take_work`]). Raising UI Automation's events can send the window
-//!   `WM_GETOBJECT`, so a tree's events are never raised while the client runs; the focus's
-//!   events (`WM_SETFOCUS`, `WM_KILLFOCUS`) are raised as the message comes, and a
-//!   `WM_GETOBJECT` they send while the client runs is answered from the adapter's tree.
-//! - [`AccessibilityPort`], the window's adapter. On Windows `win32::Win32Accessibility` holds
-//!   `accesskit_windows::Adapter`, made with the window: AccessKit's adapter must be made before
-//!   any `WM_GETOBJECT` is handled. It asks for no tree until the first `WM_GETOBJECT` for
-//!   [`UIA_ROOT_OBJECT_ID`], which is the activation, as a service's first query is on Android;
-//!   any other object id goes to Windows. It is dropped before the window is destroyed.
-//! - The actions: UI Automation calls the adapter's providers on its own threads, so a request
-//!   is only queued there (at most [`MAX_ACTIONS`]) and the window is posted
-//!   [`WM_ACCESSIBILITY_ACTION`], whose turn tells the client. That handler runs inside the
-//!   boundary guard: a panic there is logged as `panic=uia_action` and the request is dropped,
-//!   never unwound into the provider.
-//!
-//! **Secrets** (D-DESKTOP-09). The core builds a secret field as a `PasswordInput` of bullets,
-//! and the driver made by [`driver`] has it do so for a revealed secret too
-//! (`App::mask_revealed_secrets`), so the tree never holds a secret's text. AccessKit marks a
-//! `PasswordInput` `IsPassword`, and answers its value and text with the bullets: a screen
-//! reader can learn the length, which the maintainer accepts, never the text. **The
-//! background** replaces the adapter by a fresh one (`HostCore::foreground`'s
-//! `forget_tree`), which asks for the tree again, the masked one, when a client next asks.
+//! The tree never holds the text of a secret field: it gets bullets, also while the secret is
+//! revealed. A screen reader can learn the length.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -50,23 +28,19 @@ mod machine_tests;
 #[cfg(test)]
 mod tests;
 
-/// Windows asks the window for an accessibility object; `lparam` names which.
 pub(crate) const WM_GETOBJECT: u32 = 0x003D;
-/// The window took the keyboard focus.
 pub(crate) const WM_SETFOCUS: u32 = 0x0007;
 /// `UiaRootObjectId`: UI Automation asks for the window's provider.
 pub(crate) const UIA_ROOT_OBJECT_ID: i32 = -25;
-/// The window's own message (`WM_APP + 2`): actions wait. It carries nothing, since any process
-/// of the session can post it: the window takes the queue's own requests.
+/// `WM_APP + 2`: actions wait in the queue. It carries nothing, since any process of the session
+/// can post it.
 pub(crate) const WM_ACCESSIBILITY_ACTION: u32 = 0x8002;
-/// Requests kept until the window's turn; past this, new ones are dropped. A screen reader
-/// sends one per gesture.
+/// Most requests that wait for the window. Newer ones are dropped.
 pub(crate) const MAX_ACTIONS: usize = 64;
-/// The entry name of a panic in the action handler: `panic=uia_action`.
 const ACTION_ENTRY: &str = "uia_action";
 
-/// Whether a `WM_GETOBJECT`'s `lparam` asks for UI Automation's root. Senders differ in how
-/// they widen the id, so only its low 32 bits count, as AccessKit reads them.
+/// Whether a `WM_GETOBJECT` asks for UI Automation's root. Senders widen the id in different ways,
+/// so only the low 32 bits count.
 pub(crate) fn asks_for_root(lparam: isize) -> bool {
     #[expect(
         clippy::cast_possible_truncation,
@@ -76,8 +50,7 @@ pub(crate) fn asks_for_root(lparam: isize) -> bool {
     id == UIA_ROOT_OBJECT_ID
 }
 
-/// The driver of a Windows window: the shell's input and [`WindowsSync`], with the core told to
-/// mask revealed secrets in the tree (module docs).
+/// The driver of a Windows window. Its core masks revealed secrets in the accessibility tree.
 pub(crate) fn driver<W: SurfaceWindow, I: ShellInput>(
     mut core: HostCore,
     fling: FlingCurve,
@@ -96,31 +69,30 @@ pub(crate) fn driver<W: SurfaceWindow, I: ShellInput>(
     )
 }
 
-/// The window's accessibility adapter (module docs). Every call comes on the window's thread.
+/// The window's accessibility adapter, called on the window's thread only.
 pub(crate) trait AccessibilityPort {
-    /// `WM_GETOBJECT` for [`UIA_ROOT_OBJECT_ID`]: the answer, or `None` to hand it to Windows.
-    /// `initial` gives the first tree, on the first ask only.
+    /// Answers a `WM_GETOBJECT` for [`UIA_ROOT_OBJECT_ID`]. `None` leaves it to Windows. `initial`
+    /// gives the first tree and is called on the first ask only.
     fn root_object(
         &self,
         wparam: usize,
         lparam: isize,
         initial: &mut dyn FnMut() -> Option<TreeUpdate>,
     ) -> Option<isize>;
-    /// Hands the adapter a tree, and raises its events, when it is active.
+    /// Hands over a tree and raises its events, if the adapter is active.
     fn update(&self, tree: TreeUpdate);
-    /// The window took or lost the focus.
     fn focus(&self, focused: bool);
-    /// Replaces the adapter, with its copy of the tree, by a fresh one.
+    /// Replaces the adapter and its copy of the tree. The new one asks for a tree when a client
+    /// next asks.
     fn fresh(&self);
-    /// The actions queued since the last take, oldest first.
+    /// The queued actions, oldest first.
     fn take_actions(&self) -> Vec<ActionRequest>;
-    /// Puts `requests`, taken but not told, back before the others, in their order.
+    /// Puts requests that were taken but not delivered back in front, in their order.
     fn put_back(&self, requests: Vec<ActionRequest>);
-    /// Drops the adapter, before the window is destroyed.
+    /// Drops the adapter. Called before the window is destroyed.
     fn end(&self);
 }
 
-/// A window with no adapter: every `WM_GETOBJECT` goes to Windows.
 pub(crate) struct NoAccessibilityPort;
 
 impl AccessibilityPort for NoAccessibilityPort {
@@ -142,32 +114,27 @@ impl AccessibilityPort for NoAccessibilityPort {
     fn end(&self) {}
 }
 
-/// What the window carries out for the adapter once the client returned: a fresh adapter first,
-/// then the tree.
+/// What the window does for the adapter once the client has returned: `fresh` first, then `tree`.
 #[derive(Default)]
 pub(crate) struct AccessibilityWork {
-    /// The adapter goes for a fresh one (the background, a lock).
     pub(crate) fresh: bool,
-    /// The tree to hand over.
     pub(crate) tree: Option<TreeUpdate>,
 }
 
-/// The driver's [`AccessibilitySync`] on Windows (module docs). Builds nothing until a client's
-/// first ask ([`WindowsSync::activate`]).
+/// The driver's [`AccessibilitySync`]. Builds no tree before a client's first ask.
 #[derive(Debug, Default)]
 pub(crate) struct WindowsSync {
     pacing: Pacing,
-    /// The adapter asked for a tree and takes every change.
+    /// The adapter has asked for a tree and takes every change.
     active: bool,
-    /// The tree built for the adapter, until the window takes it.
+    /// Waits until the window takes it.
     tree: Option<TreeUpdate>,
-    /// The adapter goes for a fresh one.
+    /// The adapter has to be replaced.
     fresh: bool,
 }
 
 impl WindowsSync {
-    /// The first tree, for a client's first ask: the adapter is active from then on, and the
-    /// app keeps its announcements for it.
+    /// The first tree. From here on the adapter is active and the app keeps its announcements.
     pub(crate) fn activate(&mut self, app: &mut App) -> TreeUpdate {
         self.active = true;
         self.tree = None;
@@ -176,7 +143,6 @@ impl WindowsSync {
         app.accessibility_tree()
     }
 
-    /// What the window carries out for the adapter, taken.
     pub(crate) fn take_work(&mut self) -> AccessibilityWork {
         AccessibilityWork {
             fresh: std::mem::take(&mut self.fresh),
@@ -184,7 +150,6 @@ impl WindowsSync {
         }
     }
 
-    /// Builds the tree for the adapter, when it is active.
     fn build(&mut self, app: &mut App) {
         if self.active {
             self.pacing.tree_built();
@@ -214,7 +179,6 @@ impl AccessibilitySync for WindowsSync {
         self.pacing.deadline_ns(app.accessibility_urgency())
     }
 
-    /// The tree not yet handed over goes with the adapter.
     fn forget_tree(&mut self) {
         self.active = false;
         self.tree = None;
@@ -223,12 +187,12 @@ impl AccessibilitySync for WindowsSync {
     }
 }
 
-/// The actions the adapter's providers queued, shared with UI Automation's threads.
+/// The queued actions, shared with UI Automation's threads.
 #[derive(Clone, Default)]
 pub(crate) struct ActionQueue(Arc<Mutex<VecDeque<ActionRequest>>>);
 
 impl ActionQueue {
-    /// Keeps `request`, unless [`MAX_ACTIONS`] wait. True when kept.
+    /// False when the queue is full.
     fn push(&self, request: ActionRequest) -> bool {
         let mut queue = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let room = queue.len() < MAX_ACTIONS;
@@ -238,7 +202,7 @@ impl ActionQueue {
         room
     }
 
-    /// Puts `requests` back before the others, in their order; past [`MAX_ACTIONS`] the newest go.
+    /// Past [`MAX_ACTIONS`] the newest requests go.
     #[cfg(any(test, target_os = "windows"))]
     pub(crate) fn put_back(&self, requests: Vec<ActionRequest>) {
         let mut queue = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -248,18 +212,16 @@ impl ActionQueue {
         queue.truncate(MAX_ACTIONS);
     }
 
-    /// Every request, oldest first.
     pub(crate) fn take(&self) -> Vec<ActionRequest> {
         let mut queue = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         queue.drain(..).collect()
     }
 }
 
-/// The adapter's action handler: queues the request and nudges the window, inside the boundary
-/// guard (module docs).
+/// The adapter's action handler. UI Automation calls it on its own threads, so it only queues the
+/// request and wakes the window. A panic must not unwind into the provider.
 pub(crate) struct QueuedActions {
     pub(crate) queue: ActionQueue,
-    /// Posts [`WM_ACCESSIBILITY_ACTION`].
     pub(crate) nudge: Arc<dyn Fn() + Send + Sync>,
     pub(crate) errors: Log,
 }

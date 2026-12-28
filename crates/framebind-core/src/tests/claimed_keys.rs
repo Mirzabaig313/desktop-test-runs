@@ -1,5 +1,5 @@
-//! Keys a focused element claims ([`BuildCx::on_key`]): the handlers from the focus up are
-//! asked in turn, after the focused field's own keys and before the focus moves.
+//! Keys a focused element claims ([`BuildCx::on_key`]), asked from the focus up, after the field's
+//! own keys and before the focus moves.
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -8,6 +8,7 @@ use std::rc::Rc;
 use framebind_render::color::Rgba;
 
 use super::{FRAME_NS, INK, body, lin, painter, placed, sized, slot, take};
+use crate::test_support::{NO_KEYS as NONE, SHIFT};
 use crate::testing;
 use crate::{
     App, BuildCx, Capitalize, EditColors, ElementId, EnterAction, Env, FocusHandle, InputConfig,
@@ -16,23 +17,12 @@ use crate::{
 };
 use framebind_text::EditBuffer;
 
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
-const SHIFT: Modifiers = Modifiers {
-    shift: true,
-    ..NONE
-};
 const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
 const RING: Rgba = Rgba(10, 200, 30, 255);
 
-/// The claims asked, in order: the handler's name, the key and whether it was a repeat.
+/// The handler's name, the key, and whether it was a repeat.
 type Log = Rc<RefCell<Vec<(&'static str, Key, bool)>>>;
 
-/// Whether each handler takes the keys it is asked.
 #[derive(Default)]
 struct Takes {
     inner: Cell<bool>,
@@ -44,24 +34,22 @@ struct Built {
     env: Env,
     log: Log,
     takes: Rc<Takes>,
-    /// `inner`'s `Semantics::disabled` and its enabled value.
+    /// Both of `inner`.
     disabled: Signal<bool>,
     enabled: Signal<bool>,
-    /// Whether the dialog is modal.
     modal: Signal<bool>,
-    /// In `inner`, in `outer`: the focus of most tests.
+    /// In `inner` and in `outer`.
     leaf: ElementId,
     leaf2: ElementId,
-    /// The focus group's first member, which claims Right, and its second.
+    /// A focus group whose first member claims Right.
     member: ElementId,
     member2: ElementId,
-    /// Inside the dialog, which claims every key.
+    /// Inside a dialog that claims every key.
     in_dialog: ElementId,
-    /// A text field inside a box that claims every key.
+    /// In a box that claims every key.
     field: ElementId,
 }
 
-/// A handler that logs its calls under `name` and answers `take`.
 fn logging(
     log: &Log,
     name: &'static str,
@@ -74,7 +62,7 @@ fn logging(
     }
 }
 
-/// A tappable 100 × 40 dp box that draws a ring in `RING` while it shows the focus.
+/// Draws its focus ring in `RING`.
 fn tappable(cx: &mut BuildCx) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, || sized(100.0, 40.0));
@@ -118,9 +106,8 @@ pub(super) fn field(cx: &mut BuildCx, kind: InputKind) -> ElementId {
     text
 }
 
-/// `outer` holding `inner` holding `leaf` and `leaf2`; `inner` and `outer` claim keys as
-/// `takes` says. A focus group whose first member claims Right; a dialog that claims every key,
-/// modal while `modal`; a field in a box that claims every key.
+/// `outer` holds `inner` and `leaf2`, and `inner` holds `leaf`.
+/// Beside them are a focus group, a dialog that is modal while `modal`, and a field.
 fn build(cx: &mut BuildCx, log: &Log, takes: &Rc<Takes>) -> (Handles, ElementId) {
     let (disabled, enabled, modal) = (signal(false), signal(true), signal(false));
     let root = cx.element();
@@ -172,7 +159,6 @@ fn build(cx: &mut BuildCx, log: &Log, takes: &Rc<Takes>) -> (Handles, ElementId)
     (built, root)
 }
 
-/// What [`build`] hands out of the root closure.
 #[derive(Clone, Copy)]
 struct Handles {
     env: Env,
@@ -232,7 +218,6 @@ impl Built {
         self.app.key_event(KeyEvent::new(key, mods))
     }
 
-    /// The names of the handlers asked since the last call.
     fn asked(&mut self) -> Vec<&'static str> {
         self.log
             .borrow_mut()
@@ -251,7 +236,6 @@ fn a_focused_element_takes_its_claimed_key() {
     assert!(taken);
     assert_eq!(*b.log.borrow(), [("inner", Key::Char('k'), false)]);
     b.log.borrow_mut().clear();
-    // Any modifiers, a page key, and the context-menu key with no context handler reach it.
     for (key, mods) in [
         (Key::Left, CTRL),
         (Key::PageDown, NONE),
@@ -262,7 +246,6 @@ fn a_focused_element_takes_its_claimed_key() {
         assert!(b.press(key, mods), "{key:?} with {mods:?}");
         assert_eq!(b.asked(), ["inner"], "{key:?}");
     }
-    // A repeat reaches it as a repeat.
     assert!(
         b.app
             .key_event(KeyEvent::new(Key::Down, NONE).with_repeat(true))
@@ -272,7 +255,7 @@ fn a_focused_element_takes_its_claimed_key() {
 }
 
 #[test]
-fn an_unclaimed_key_moves_the_focus_as_before() {
+fn an_unclaimed_key_moves_the_focus() {
     let mut b = built();
     b.takes.inner.set(false);
     b.takes.outer.set(false);
@@ -281,10 +264,8 @@ fn an_unclaimed_key_moves_the_focus_as_before() {
     assert!(b.press(Key::Down, NONE));
     assert_eq!(b.asked(), ["inner", "outer"]);
     assert_eq!(b.focus(), Some(leaf2));
-    // A key that nothing takes stays unhandled.
     assert!(!b.press(Key::Char('k'), NONE));
     assert_eq!(b.asked(), ["inner", "outer"]);
-    // Unclaimed, the page keys do nothing.
     assert!(!b.press(Key::PageDown, NONE));
     assert_eq!(b.focus(), Some(leaf2));
 }
@@ -320,8 +301,8 @@ fn a_field_keeps_its_own_keys() {
     b.focus_on(field);
     assert!(b.press(Key::Left, NONE), "the caret moves");
     assert!(b.press(Key::Char('x'), NONE), "typed");
-    // A key the field refuses goes to shortcuts as before, not to a claim around the field:
-    // a field's keys (a secret's characters among them) never reach another handler.
+    // It goes on to shortcuts. A claim around a field never hears the field's keys, which may be
+    // the characters of a secret.
     assert!(!b.press(Key::Char('q'), CTRL));
     assert!(!b.press(Key::PageDown, NONE));
     assert!(b.asked().is_empty());
@@ -384,14 +365,12 @@ fn a_claimed_arrow_in_a_group_moves_nothing() {
     assert!(b.press(Key::Right, NONE));
     assert_eq!(b.asked(), ["member"]);
     assert_eq!(b.focus(), Some(member));
-    // From the member that claims nothing, the arrow moves as before.
     b.focus_on(member2);
     assert!(b.press(Key::Left, NONE));
     assert!(b.asked().is_empty());
     assert_eq!(b.focus(), Some(member));
 }
 
-/// The quads in `RING` of a frame drawn at `now_ns`.
 fn rings(app: &mut App, now_ns: i64) -> usize {
     app.repaint_all();
     let frame = app.frame(now_ns).expect("a frame");
@@ -412,7 +391,6 @@ fn a_claimed_key_turns_key_mode_on() {
         0,
         "a focus set by code shows no ring"
     );
-    // A key nothing takes leaves the mode off.
     b.takes.inner.set(false);
     b.takes.outer.set(false);
     assert!(!b.press(Key::Char('k'), NONE));
@@ -426,8 +404,7 @@ fn a_claimed_key_turns_key_mode_on() {
     );
 }
 
-/// Disposes a scope when it drops, which removes the scope's element: a drop under the tree's
-/// borrow would panic.
+/// Removes the scope's element as it drops, which panics while the tree is borrowed.
 struct DisposesOnDrop(Scope, Rc<Cell<bool>>);
 
 impl Drop for DisposesOnDrop {
@@ -473,9 +450,7 @@ fn a_replaced_handler_drops_outside_the_borrow() {
     assert_eq!(*log.borrow(), [("second", Key::Char('k'), false)]);
 }
 
-/// A box that claims keys as `takes` says, with a context-menu handler, around a tappable
-/// button that has the focus; shortcuts for Ctrl+S and plain K on the root. Every handler logs
-/// its name.
+/// A box that claims keys, around a focused button. The root has shortcuts for Ctrl+S and plain K.
 struct Steps {
     app: App,
     log: Log,
@@ -661,9 +636,8 @@ fn a_panicking_claim_is_kept_and_reraised() {
     assert_eq!(seen.get(), 2);
 }
 
-/// Two secret fields in a box that claims every key, and an effect that asks for the focus on
-/// the field that does not have it at every flush. Each flush ends at its round cap with the
-/// focus moved and no keyboard started for the field that has it.
+/// An effect asks for the focus on the other of two fields at every flush, so each flush ends at
+/// its round cap with no keyboard started for the focused field.
 #[test]
 fn an_unstarted_field_offers_claims_nothing() {
     let log: Log = Rc::default();

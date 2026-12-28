@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// Threads for calls into the system that may never return, at most `limit` of them at a time.
+/// Runs calls that may never return on threads of their own, at most `limit` at a time.
 final class LiveGate: Sendable {
     private let system: any LiveSystem
     private let limit: Int
@@ -12,8 +12,7 @@ final class LiveGate: Sendable {
         self.limit = limit
     }
 
-    /// Runs `work` on a thread of its own, or answers false with `limit` running: the caller tries
-    /// again later.
+    /// False when `limit` calls are running.
     func run(_ work: @escaping @Sendable () -> Void) -> Bool {
         let limit = self.limit
         let hasRoom = open.withLock { open in
@@ -30,27 +29,22 @@ final class LiveGate: Sendable {
     }
 }
 
-/// The calls that ask the system to end an activity.
-///
-/// ActivityKit's `end` can block its thread for as long as the system does not answer. So an activity
-/// has one such call at a time, and at most `limit` activities have one. An activity past the limit
-/// waits here until a call returns, and is asked for then, whatever became of the end that asked.
-/// Nobody waits for a call: an end's proof is the activity's state.
+/// Asks the system to end activities. ActivityKit's `end` can block its thread, so an activity has
+/// one such call at a time and at most `limit` have one. The others wait here and are asked even
+/// when their end is over.
 final class LiveEndCalls: Sendable {
-    /// Called when the call has returned.
     typealias Returned = @Sendable () -> Void
 
     private struct Call: Sendable {
         let activity: any LiveActivity
-        /// The last end's that asked: the others read the state by themselves.
+        /// From the last end that asked. The others read the state themselves.
         var returned: Returned
-        /// An end asked while the call ran: what it asks for may have been refused already.
+        /// Another end asked while the call ran, which the system may have refused already.
         var asksAgain = false
     }
 
     private struct State: Sendable {
         var open: [String: Call] = [:]
-        /// In the order they came, one for an activity.
         var waiting: [Call] = []
     }
 
@@ -111,13 +105,13 @@ final class LiveEndCalls: Sendable {
     }
 }
 
-/// Runs tasks on threads of a dispatch queue in place of Swift's shared ones, which are as few as the
-/// processor's cores: a call that blocks there holds up every task of the app.
+/// Runs tasks on a dispatch queue, since Swift's shared threads are as few as the cores and a
+/// blocked call would hold one.
 @available(iOS 18.0, macOS 15.0, *)
 final class LiveExecutor: TaskExecutor {
     private let queue: DispatchQueue
 
-    /// `queue` is concurrent.
+    /// `queue` has to be concurrent.
     init(_ queue: DispatchQueue) {
         self.queue = queue
     }

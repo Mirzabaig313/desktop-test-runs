@@ -1,5 +1,5 @@
-//! The snackbar and its host: showing, timing, actions, swipes, hosts that are freed, and
-//! touches around the bar.
+//! The snackbar and its host: showing, timing, actions, swipes, hosts that are freed, and touches
+//! around the bar.
 
 use framebind_core::testing;
 use std::cell::Cell;
@@ -79,7 +79,6 @@ fn snackbar_shows_announces_and_leaves_after_4_s() {
         .collect();
     assert_eq!(said, ["Saved"]);
     assert!(shows(&mut app, "Saved"));
-    // Above the safe area's bottom: 16 dp up from it, in the host's box.
     let u = tree(&mut app);
     let (id, _) = u
         .nodes
@@ -157,7 +156,6 @@ fn a_snackbar_action_runs_once_and_dismisses() {
     app.frame(10_100 * MS);
     assert!(!shows(&mut app, "Archived"));
     assert!(shows(&mut app, "Unarchived"));
-    // Without a tap, one with an action goes at 10 s.
     app.update(|| snackbar("Moved").button("Undo", || {}).show());
     app.frame(20_000 * MS);
     app.frame(29_999 * MS);
@@ -176,7 +174,6 @@ fn a_snackbar_host_gone_cancels_its_timer() {
     app.frame(FRAME);
     assert_eq!(app.next_deadline_ns(), None, "the timer went with its host");
     assert!(app.frame(5_000 * MS).is_none(), "nothing comes due");
-    // With no host, a snackbar shows nowhere and says so in the log.
     app.update(|| show_snackbar("Lost"));
     assert!(!shows(&mut app, "Lost"));
     let warnings = app.take_warnings();
@@ -184,7 +181,6 @@ fn a_snackbar_host_gone_cancels_its_timer() {
     assert_eq!(warnings[0].kind, "SnackbarWithoutHost");
 }
 
-/// Shows a snackbar when dropped.
 struct ShowOnDrop;
 
 impl Drop for ShowOnDrop {
@@ -193,11 +189,11 @@ impl Drop for ShowOnDrop {
     }
 }
 
-/// A screen whose inner box holds a snackbar host and, built after it in the same run, an
-/// effect that keeps a [`ShowOnDrop`]; `alive` false removes both. Freeing that run frees every
-/// node first and drops their contents after, so the value's drop shows a snackbar while the
-/// inner host's `Rc` (held by its own children effect, not dropped yet) is still alive and its
-/// signal is gone. With `outer`, the whole screen is wrapped in a live host of its own.
+/// A screen whose inner box holds a snackbar host and, built after it in the same run, an effect
+/// that keeps a [`ShowOnDrop`]. `alive` false removes both. Freeing that run frees every node first
+/// and drops their contents after, so the value's drop shows a snackbar while the inner host's `Rc`
+/// is still alive and its signal is gone. With `outer`, the whole screen is wrapped in a live host
+/// of its own.
 fn freed_host_app(outer: bool) -> (App, Signal<bool>) {
     let out: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
     let o = out.clone();
@@ -230,9 +226,7 @@ fn freed_host_app(outer: bool) -> (App, Signal<bool>) {
     (app, out.get().expect("built"))
 }
 
-/// A snackbar shown while its host's scope is being freed (its signal already
-/// gone, the host itself not yet), with no other host, shows nowhere and says so, instead of
-/// panicking. The skip count proves the freed host was there and passed over.
+/// The skip count proves the freed host was there and passed over.
 #[test]
 fn a_snackbar_shown_while_its_host_is_freed_shows_nowhere() {
     let (mut app, alive) = freed_host_app(false);
@@ -252,8 +246,6 @@ fn a_snackbar_shown_while_its_host_is_freed_shows_nowhere() {
     assert!(!shows(&mut app, "Bye"));
 }
 
-/// A host being freed does not hide an older live one: the snackbar
-/// shown as the inner screen goes falls back to the outer host, with no warning.
 #[test]
 fn a_snackbar_shown_while_an_inner_host_is_freed_goes_to_the_outer_one() {
     let (mut app, alive) = freed_host_app(true);
@@ -292,10 +284,7 @@ fn a_snackbar_swiped_down_goes() {
     a_short_slow_swipe_keeps_it(&mut app);
 }
 
-/// [`a_snackbar_swiped_down_goes`]: a short, slow swipe keeps the bar; it springs back to
-/// where it was, then rests.
 fn a_short_slow_swipe_keeps_it(app: &mut App) {
-    // A short, slow swipe: it stays, and springs back to where it was, then rests.
     app.update(|| show_snackbar("Kept"));
     app.frame(200 * MS);
     let at = |app: &mut App| bar_bounds(app, "Kept");
@@ -333,9 +322,8 @@ fn a_short_slow_swipe_keeps_it(app: &mut App) {
     assert_eq!(at(app), rest, "back where it was");
 }
 
-/// Drags the bar `dy_dp` down at `scale` px per dp, in steps of 100 ms (as the other drags here
-/// do), lets go held still, and counts the frames the spring-back draws. Also returns the bar's
-/// bounds at rest before, and after.
+/// Drags the bar `dy_dp` down at `scale` px per dp, lets go held still, and counts the frames the
+/// spring-back draws. Also returns the bar's bounds at rest before, and after.
 fn spring_back_frames(scale: f32, dy_dp: f32) -> (usize, accesskit::Rect, accesskit::Rect) {
     let (mut app, _) = snackbar_app(scale);
     app.update(|| show_snackbar("Kept"));
@@ -359,9 +347,7 @@ fn spring_back_frames(scale: f32, dy_dp: f32) -> (usize, accesskit::Rect, access
     (drawn, rest, bar_bounds(&mut app, "Kept"))
 }
 
-/// The spring-back of a dropped bar ends by the half-pixel rule: it springs back to the very
-/// place it was, and the frames it draws follow the density (the old rule, 0.01 dp, drew 31
-/// frames here at both 1 and 2.625 px per dp).
+/// The spring ends within half a pixel, so the frames it draws follow the density.
 #[test]
 fn a_dropped_snackbar_springs_back_by_the_pixel_rule() {
     let (one, rest, back) = spring_back_frames(1.0, 16.0);
@@ -371,7 +357,7 @@ fn a_dropped_snackbar_springs_back_by_the_pixel_rule() {
     assert_eq!((one, dense), (13, 15));
 }
 
-/// A drag of 30 dp (under the dismiss distance) still springs all the way back.
+/// 30 dp is under the dismiss distance.
 #[test]
 fn a_far_dropped_snackbar_still_springs_back_fully() {
     let (drawn, rest, back) = spring_back_frames(2.625, 30.0);
@@ -406,8 +392,8 @@ fn scaled_snackbar_app(transform: Transform) -> App {
     })
 }
 
-/// How far (screen dp) the bar's top moves while a finger drags it down by 4, 8, 12 and 16 dp, in
-/// a host inside a holder bound to `transform`.
+/// How far (screen dp) the bar's top moves while a finger drags it down by 4, 8, 12 and 16 dp, in a
+/// host inside a holder bound to `transform`.
 fn drag_shift(transform: Transform) -> f64 {
     let mut app = scaled_snackbar_app(transform);
     app.update(|| show_snackbar("Kept"));
@@ -442,8 +428,7 @@ fn an_unscaled_snackbar_follows_as_it_did() {
     );
 }
 
-/// The bounds of the showing snackbar whose message is `message` (its label, not its
-/// announcement).
+/// The bounds of the showing snackbar whose message is `message` (its label, not its announcement).
 fn bar_bounds(app: &mut App, message: &str) -> accesskit::Rect {
     let u = tree(app);
     let (id, _) = u
@@ -493,8 +478,6 @@ fn snackbar_follows_the_theme_and_font_scale() {
     assert!(height(&mut app) > before * 1.5, "its text grows");
 }
 
-/// Hosts built and dropped without showing anything leave no pile of
-/// dead entries behind.
 #[test]
 fn snackbar_hosts_that_come_and_go_stay_bounded() {
     let (mut app, alive) = snackbar_app(1.0);
@@ -506,9 +489,6 @@ fn snackbar_hosts_that_come_and_go_stay_bounded() {
     assert!(entries <= 2, "{entries} entries");
 }
 
-/// On a window wider than the bar, the room beside a showing
-/// snackbar, and the strip a dragged bar uncovers, pass touches to what is behind; the bar's
-/// action is still hit.
 #[test]
 fn touches_beside_a_snackbar_reach_what_is_behind() {
     let behind = Rc::new(Cell::new(0));
@@ -532,8 +512,8 @@ fn touches_beside_a_snackbar_reach_what_is_behind() {
     the_strip_a_dragged_bar_uncovers(&mut app, &behind);
 }
 
-/// [`touches_beside_a_snackbar_reach_what_is_behind`]: a bar with an action; a tap beside it
-/// reaches what is behind (counted in `behind`), a tap on its action runs the action.
+/// A tap beside the bar reaches what is behind (counted in `behind`), a tap on its action runs the
+/// action.
 fn beside_and_on_an_action_bar(app: &mut App, behind: &Rc<Cell<u32>>) {
     let undone = Rc::new(Cell::new(0));
     let u2 = undone.clone();
@@ -552,7 +532,7 @@ fn beside_and_on_an_action_bar(app: &mut App, behind: &Rc<Cell<u32>>) {
     let message = bounds(&u, *id);
     let undo = bounds(&u, labelled(&u, Role::Button, "Undo").0);
     let y = ((message.y0 + message.y1) / 2.0) as f32;
-    // Beside the bar (it is 560 dp wide and centred in 868 dp).
+    // The bar is 560 dp wide and centred in 868 dp.
     assert!(message.x0 > 100.0, "{message:?}");
     tap(app, 50.0, y);
     assert_eq!(
@@ -560,7 +540,6 @@ fn beside_and_on_an_action_bar(app: &mut App, behind: &Rc<Cell<u32>>) {
         1,
         "a tap beside the bar reaches what is behind"
     );
-    // On the bar: its action.
     let (x, uy) = middle(undo);
     tap(app, x, uy);
     assert_eq!(
@@ -570,10 +549,9 @@ fn beside_and_on_an_action_bar(app: &mut App, behind: &Rc<Cell<u32>>) {
     );
 }
 
-/// [`touches_beside_a_snackbar_reach_what_is_behind`]: a bar dragged down and released short
-/// springs back; the room beside it and the strip it uncovered pass touches through.
+/// The room beside a dragged bar and the strip it uncovers pass touches through, held or springing
+/// back.
 fn the_strip_a_dragged_bar_uncovers(app: &mut App, behind: &Rc<Cell<u32>>) {
-    // Dragged down and held: the strip it uncovered passes touches through.
     app.update(|| show_snackbar("Kept"));
     app.frame(100 * MS);
     let bar = bar_bounds(app, "Kept");
@@ -599,7 +577,7 @@ fn the_strip_a_dragged_bar_uncovers(app: &mut App, behind: &Rc<Cell<u32>>) {
         by + 24.0,
         t0 + 500 * MS,
     ));
-    // Released short: it springs back from 24 dp down; the next frame still shows it low.
+    // Released short: it springs back from 24 dp down, and the next frame still shows it low.
     app.frame(t0 + 500 * MS + FRAME);
     let before = behind.get();
     press_at(app, (50.0, top + 2.0), t0 + 520 * MS, t0 + 530 * MS);
@@ -637,7 +615,6 @@ fn snackbar_bottom(bar_dp: f32) -> f64 {
     node.bounds().expect("placed").y1
 }
 
-/// A snackbar rests above a bar that floats over the screen's bottom, not under it.
 #[test]
 fn a_snackbar_rests_above_a_floating_bar() {
     let (free, under_bar) = (snackbar_bottom(0.0), snackbar_bottom(100.0));

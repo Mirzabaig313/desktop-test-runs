@@ -1,4 +1,4 @@
-//! A host with its window, view and layer, the exports, and an element asked as AppKit asks it.
+//! A gallery with its window, and an element asked as AppKit asks it.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -14,16 +14,14 @@ use objc2_quartz_core::CAMetalLayer;
 
 use crate::notices;
 
-/// The system font, in a folder the host maps fonts from.
 pub const SYSTEM_FONT: &str = "/System/Library/Fonts/SFNS.ttf";
 
-/// One 60 Hz frame, in ns.
 const FRAME_NS: i64 = 16_666_667;
 
-/// Where the window's content starts on the screen, away from its corner.
+/// Where the window is on the screen, away from the corner.
 const ORIGIN: CGPoint = CGPoint::new(230.0, 170.0);
 
-/// `FramebindFontEntry`, as `framebind_host.h` declares it.
+/// `FramebindFontEntry` in `framebind_host.h`.
 #[repr(C)]
 struct FontEntry {
     path: *const u8,
@@ -36,10 +34,8 @@ struct FontEntry {
 type LogFn = extern "C" fn(level: i32, utf8: *const u8, len: usize);
 type HookFn = extern "C" fn(context: *mut c_void);
 
-// SAFETY: each declaration is copied from `framebind_host.h`, with the Rust types the crate's
-// exports take; the definitions are the `#[unsafe(no_mangle)]` exports of `framebind-apple`, linked
-// into this binary. The `safe` ones take plain values only, and each runs in its export's guard,
-// which refuses a handle that names no host on this thread.
+// SAFETY: each declaration is the header's, with the Rust types of the exports it links to. The
+// `safe` ones take plain values, and their exports refuse a handle that names no host.
 unsafe extern "C" {
     fn framebind_host_create(
         fonts: *const FontEntry,
@@ -85,13 +81,12 @@ unsafe extern "C" {
 thread_local! {
     static LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static HOOKS: Cell<u32> = const { Cell::new(0) };
-    /// The host of the running check, for what runs inside a notification.
     static HOST: Cell<i64> = const { Cell::new(0) };
     static ANSWERED: Cell<u32> = const { Cell::new(0) };
 }
 
 extern "C" fn record(_level: i32, utf8: *const u8, len: usize) {
-    // SAFETY: the host passes the pointer and the length of a live string.
+    // SAFETY: the host passes a live string.
     let bytes = unsafe { std::slice::from_raw_parts(utf8, len) };
     LINES.with_borrow_mut(|lines| lines.push(String::from_utf8_lossy(bytes).into_owned()));
 }
@@ -100,28 +95,24 @@ extern "C" fn hook(_context: *mut c_void) {
     HOOKS.set(HOOKS.get() + 1);
 }
 
-/// The lines the host logged so far, and forgets them.
 pub fn take_lines() -> Vec<String> {
     LINES.take()
 }
 
-/// The hook's calls so far, and forgets them.
 pub fn take_hooks() -> u32 {
     HOOKS.replace(0)
 }
 
-/// Asks the view for its elements from inside a notification, and counts an answer.
+/// Asks for the view's elements from inside a notification.
 pub fn ask_inside() {
     let answer = framebind_host_accessibility_elements(HOST.get());
     ANSWERED.set(ANSWERED.get() + u32::from(!answer.is_null()));
 }
 
-/// The answers [`ask_inside`] got.
 pub fn take_answered() -> u32 {
     ANSWERED.replace(0)
 }
 
-/// Whether this machine has a Metal device: `CAMetalLayer`'s preferred one.
 pub fn has_metal() -> bool {
     let layer = CAMetalLayer::new();
     // SAFETY: `CAMetalLayer.h`: `@property (nullable, readonly) id<MTLDevice> preferredDevice`.
@@ -129,23 +120,21 @@ pub fn has_metal() -> bool {
     device.is_some()
 }
 
-/// The object of `class` that `init` gives.
 pub fn made(class: &std::ffi::CStr) -> Retained<AnyObject> {
     let class = AnyClass::get(class).expect("AppKit is linked");
     // SAFETY: `new` of an AppKit or Foundation class on the main thread.
     unsafe { msg_send![class, new] }
 }
 
-/// A borderless window that is never shown, with a plain `NSView` of `width` by `height` points as
-/// its content.
+/// A borderless window that is never shown, with a plain `NSView` as its content.
 fn window_with_view(width: f64, height: f64) -> (Retained<AnyObject>, Retained<AnyObject>) {
     let application = AnyClass::get(c"NSApplication").expect("AppKit is linked");
     let window = AnyClass::get(c"NSWindow").expect("AppKit is linked");
     let content = CGRect::new(ORIGIN, CGSize::new(width, height));
     let view = made(c"NSView");
-    // SAFETY: `sharedApplication`, `NSWindow`'s designated initialiser with a borderless style (0)
-    // and a buffered backing (2), and `setContentView:`, each with the types of AppKit's headers,
-    // on the main thread. The window is retained here, so closing it must not release it.
+    // SAFETY: `sharedApplication`, `NSWindow`'s designated initialiser with no border (0) and a
+    // buffered backing (2), and `setContentView:`, with the types of AppKit's headers, on the main
+    // thread. Closing the window must not release it, since it is retained here.
     unsafe {
         let _: Retained<AnyObject> = msg_send![application, sharedApplication];
         let window: objc2::rc::Allocated<AnyObject> = msg_send![window, alloc];
@@ -162,7 +151,6 @@ fn window_with_view(width: f64, height: f64) -> (Retained<AnyObject>, Retained<A
     }
 }
 
-/// A started gallery: the host, what it hangs under, and its clock.
 pub struct Rig {
     pub host: i64,
     pub view: Retained<AnyObject>,
@@ -173,13 +161,11 @@ pub struct Rig {
 }
 
 impl Rig {
-    /// The gallery at rest on Home in a window of 1,000 by 900 points at scale 2, attached and not
-    /// asked.
+    /// At rest on Home, 1,000 by 900 points at scale 2, attached and not asked.
     pub fn new() -> Rig {
         Rig::sized(1000.0, 900.0, 2.0)
     }
 
-    /// [`Rig::new`] at another size and scale.
     pub fn sized(width: f64, height: f64, scale: f32) -> Rig {
         let mut rig = Rig::unattached(width, height, scale);
         assert!(rig.attach(&rig.view), "the first attach");
@@ -187,7 +173,7 @@ impl Rig {
         rig
     }
 
-    /// A host whose elements hang under nothing.
+    /// Not attached to a view.
     pub fn bare() -> Rig {
         Rig::unattached(400.0, 300.0, 2.0)
     }
@@ -205,21 +191,21 @@ impl Rig {
             kind: FONT_PRIMARY,
         };
         let locale = "en";
-        // SAFETY: `font`, its path and `locale` are live for the call; `record` may be called from
-        // any thread for the rest of the process; this is the main thread.
+        // SAFETY: `font`, its path and `locale` are live for the call. Any thread may call
+        // `record`. This is the main thread.
         let host =
             unsafe { framebind_host_create(&font, 1, locale.as_ptr(), locale.len(), Some(record)) };
         assert_ne!(host, 0, "the host starts");
-        // The host's own panic hook logs no message: a failed check says which line it is.
+        // The host's own hook would hide the message of a failed check.
         std::panic::set_hook(Box::new(|info| eprintln!("{info}")));
         HOST.set(host);
         framebind_host_set_density(host, DENSITY_COMPACT);
-        // False for the scale a host starts with.
+        // False when the scale does not change.
         framebind_host_config(host, scale, 1.0, 0, false);
         let layer = CAMetalLayer::new();
         let pointer = Retained::as_ptr(&layer).cast_mut().cast();
         let px = |points: f64| (points * f64::from(scale)) as u32;
-        // SAFETY: a live `CAMetalLayer`, which the rig keeps past the host's destroy.
+        // SAFETY: a live layer, which the rig keeps past the host's end.
         assert!(unsafe { framebind_host_attach_layer(host, pointer, px(width), px(height)) });
         let (window, view) = window_with_view(width, height);
         Rig {
@@ -232,17 +218,16 @@ impl Rig {
         }
     }
 
-    /// [`Rig::new`], asked once.
+    /// With the tree built.
     pub fn asked() -> Rig {
         let rig = Rig::new();
         assert!(!rig.elements().is_empty());
         rig
     }
 
-    /// The attach export with `object` as the view.
     pub fn attach(&self, object: &Retained<AnyObject>) -> bool {
         let address = Retained::as_ptr(object).cast_mut().cast();
-        // SAFETY: a live object, which each check keeps past the host; the hook reads nothing.
+        // SAFETY: a live object, which each check keeps past the host. The hook reads nothing.
         unsafe {
             framebind_host_accessibility_attach(
                 self.host,
@@ -253,15 +238,14 @@ impl Rig {
         }
     }
 
-    /// One frame with the flush of the shell's after-call step; whether another is wanted.
+    /// Draws a frame and flushes. True when another is wanted.
     pub fn frame(&mut self) -> bool {
         self.now_ns += FRAME_NS;
         let wanted = framebind_host_frame(self.host, self.now_ns);
         self.flush() || wanted
     }
 
-    /// Frames until none was wanted for longer than a routine change waits. A focused field's
-    /// caret keeps a deadline, so "no deadline" is no end.
+    /// Draws until no frame was wanted for a while. A focused field's caret always has a deadline.
     pub fn settle(&mut self) {
         const STILL_FRAMES: u32 = 12;
         let mut still = 0;
@@ -274,7 +258,6 @@ impl Rig {
         panic!("the app settles within 900 frames");
     }
 
-    /// The shared application object.
     pub fn application(&self) -> Retained<AnyObject> {
         let application = AnyClass::get(c"NSApplication").expect("AppKit is linked");
         // SAFETY: `sharedApplication`, with the types of `NSApplication.h`, on the main thread.
@@ -293,27 +276,24 @@ impl Rig {
         framebind_host_foreground(self.host, shown);
     }
 
-    /// The trees built so far, from the report's line.
     pub fn trees(&self) -> String {
         take_lines();
         framebind_host_accessibility_report(self.host, false);
         take_lines().pop().expect("a line")
     }
 
-    /// Types `text` into the focused field.
     pub fn type_text(&mut self, text: &str) {
         let units: Vec<u16> = text.encode_utf16().collect();
         let op = framebind_apple::codes::EDIT_COMMIT;
-        // SAFETY: `units` is live for the call, with its length.
+        // SAFETY: `units` is live for the call.
         unsafe { framebind_host_ime_edit(self.host, op, units.as_ptr(), units.len(), 1, 0) };
         self.settle();
     }
 
-    /// The view's elements, as the shell's `accessibilityChildren` hands them on; none for null.
     pub fn elements(&self) -> Vec<Element> {
         let array: *mut NSArray<AnyObject> =
             framebind_host_accessibility_elements(self.host).cast();
-        // SAFETY: null or an autoreleased array of objects, inside the check's pool.
+        // SAFETY: null or an autoreleased array, inside the check's pool.
         let array = unsafe { Retained::retain(array) };
         array.map_or_else(Vec::new, |array| array.iter().map(Element).collect())
     }
@@ -326,7 +306,6 @@ impl Rig {
         object_at(framebind_host_accessibility_focused(self.host)).map(Element)
     }
 
-    /// Every element, depth first, each with its depth.
     pub fn walk(&self) -> Vec<(usize, Element)> {
         let mut found = Vec::new();
         let mut waiting: Vec<_> = self.elements().into_iter().rev().map(|e| (0, e)).collect();
@@ -337,7 +316,6 @@ impl Rig {
         found
     }
 
-    /// The first element of `role` that says `name`, as its label or as a text's value.
     pub fn find(&self, role: &str, name: &str) -> Option<Element> {
         self.walk()
             .into_iter()
@@ -345,13 +323,11 @@ impl Rig {
             .find(|e| e.role() == role && e.says().as_deref() == Some(name))
     }
 
-    /// [`Rig::find`], for an element the check needs.
     pub fn the(&self, role: &str, name: &str) -> Element {
         self.find(role, name)
             .unwrap_or_else(|| panic!("no {role} {name:?} among {:#?}", self.names()))
     }
 
-    /// Every element as `depth role name`.
     pub fn names(&self) -> Vec<String> {
         self.walk()
             .iter()
@@ -359,13 +335,11 @@ impl Rig {
             .collect()
     }
 
-    /// Presses the element and settles.
     pub fn press(&mut self, role: &str, name: &str) {
         assert!(self.the(role, name).press(), "{name:?} takes a press");
         self.settle();
     }
 
-    /// Opens the page of the sidebar's row `title`.
     pub fn open(&mut self, title: &str) {
         let row = self
             .walk()
@@ -381,7 +355,7 @@ impl Rig {
         self.settle();
     }
 
-    /// A rectangle of the screen as `[x, y, width, height]` in the view's points from its top left.
+    /// From the screen's coordinates to the view's points, from its top left.
     pub fn in_view(&self, frame: CGRect) -> [f64; 4] {
         let top = ORIGIN.y + self.size.height;
         [
@@ -404,18 +378,15 @@ impl Drop for Rig {
     }
 }
 
-/// The object at `address`, retained; `None` for null.
 fn object_at(address: *mut c_void) -> Option<Retained<AnyObject>> {
     let object = NonNull::new(address)?.cast::<AnyObject>();
-    // SAFETY: the exports answer null or a live object at +0, inside the check's pool.
+    // SAFETY: null or a live object at +0, inside the check's pool.
     unsafe { Retained::retain(object.as_ptr()) }
 }
 
-/// An element, or any object AppKit could hold, asked by messages.
 #[derive(Clone, Debug)]
 pub struct Element(pub Retained<AnyObject>);
 
-/// The same object.
 impl PartialEq for Element {
     fn eq(&self, other: &Element) -> bool {
         Retained::as_ptr(&self.0) == Retained::as_ptr(&other.0)
@@ -426,7 +397,7 @@ macro_rules! asks {
     ($($name:ident: $selector:ident -> $answer:ty),* $(,)?) => {
         $(
             pub fn $name(&self) -> $answer {
-                // SAFETY: an `NSAccessibility` getter with the result type its header declares.
+                // SAFETY: an `NSAccessibility` getter with the result type of its header.
                 unsafe { msg_send![&*self.0, $selector] }
             }
         )*
@@ -479,14 +450,12 @@ impl Element {
         self.raw_label().map(|s| s.to_string())
     }
 
-    /// The value, when it is a text.
     pub fn text(&self) -> Option<String> {
         self.raw_value()?
             .downcast_ref::<NSString>()
             .map(ToString::to_string)
     }
 
-    /// The value, when it is a number.
     pub fn number(&self) -> Option<f64> {
         number(self.raw_value())
     }
@@ -503,7 +472,7 @@ impl Element {
         self.raw_top_level().map(Element)
     }
 
-    /// What names the element: its label, or a text's words.
+    /// The label, or the words of a text.
     pub fn says(&self) -> Option<String> {
         self.label().or_else(|| self.text())
     }
@@ -528,7 +497,7 @@ impl Element {
         unsafe { msg_send![&*self.0, setAccessibilityFocused: focused] }
     }
 
-    /// Writes a value, as a program with the Accessibility permission can ask.
+    /// As a program with the Accessibility permission can ask.
     pub fn write(&self, text: &str) {
         let text = NSString::from_str(text);
         // SAFETY: the setter of `accessibilityValue`, which takes an object.
@@ -544,7 +513,6 @@ impl Element {
         self.allows(objc2::sel!(accessibilityPerformPress))
     }
 
-    /// The custom actions' names.
     pub fn actions(&self) -> Vec<String> {
         self.raw_actions().map_or_else(Vec::new, |actions| {
             actions
@@ -558,15 +526,13 @@ impl Element {
         })
     }
 
-    /// Performs `action` as AppKit does: its selector on its target, with the action.
     pub fn perform_custom(&self, action: &AnyObject) -> bool {
-        // SAFETY: the selector every custom action of an element has, in the second form
-        // `NSAccessibilityCustomAction.h` allows: the action in, a `BOOL` out.
+        // SAFETY: one of the two forms `NSAccessibilityCustomAction.h` allows: the action in, a
+        // `BOOL` out.
         unsafe { msg_send![&*self.0, performCustomAction: action] }
     }
 }
 
-/// `object` as a number.
 pub fn number(object: Option<Retained<AnyObject>>) -> Option<f64> {
     object?.downcast_ref::<NSNumber>().map(NSNumber::as_f64)
 }

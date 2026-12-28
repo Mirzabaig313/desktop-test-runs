@@ -1,14 +1,14 @@
-//! Core of Framebind, a GPU UI framework: the fine-grained reactive runtime (signals, memos, effects
-//! and the scopes that own them), and the element tree built on it, with layout, paint, hit
-//! testing and pointer input. A component function runs once; later changes reach only the
-//! effects that read the changed signal.
+//! Core of Framebind, a GPU UI framework: the reactive runtime (signals, memos, effects and the
+//! scopes that own them), and the element tree built on it, with layout, paint, hit testing and
+//! input. A component function runs once. Later changes reach only the effects that read the
+//! changed signal.
 //!
-//! Units: layout and styles are logical pixels (dp); paint multiplies by the viewport scale
-//! into the physical pixels of the [`Scene`], and pointer events arrive in physical pixels.
-//! Text sizes are dp too, also scaled by the user's font scale ([`App::set_font_scale`]).
+//! Layout, styles and text sizes are in logical pixels (dp). Paint multiplies them by the viewport
+//! scale, and text also by the user's font scale ([`App::set_font_scale`]). The [`Scene`] and
+//! pointer events are in physical pixels.
 //!
-//! A view is a closure that builds elements and binds them to signals. Most screens need none of
-//! their own: `framebind-widgets` has the widgets, and `framebind-test` drives a view in a test.
+//! A view is a closure that builds elements and binds them to signals. Most screens use the widgets
+//! of `framebind-widgets` instead. `framebind-test` drives a view in a test.
 //!
 //! ```
 //! use framebind_core::{BuildCx, ElementId, Rgba, TextStyle, View, signal};
@@ -33,26 +33,24 @@
 //! breaks no app. A minor version (0.2.0) may, and the changelog says how an app moves to it. The
 //! promise covers every public name but these:
 //!
-//! - **What only Framebind's own crates use.** The item's doc says "outside the version promise" and
-//!   links to the statement, or its crate's doc says so for the crate. It may change in any release.
-//!   In this crate it is what a host does to the app, most of [`App`]'s methods among it: an app never
-//!   holds its `App`, and the methods without that line are the ones a test of an app calls. A host
-//!   written by others is not supported.
-//! - **New variants of ten enums:** [`PlatformRequest`], [`ImeEdit`], [`InputKind`], [`EnterAction`],
-//!   [`Capitalize`], [`MenuAction`], [`AccessibilityChange`], [`FlingAxis`], [`Haptic`] and
-//!   [`AutofillHint`]. They are exhaustive, as Framebind's hosts must handle each variant. A new one may
-//!   come in any release and is not counted as a break: an app makes these values and has no need to
-//!   match on them all. One that matches on some leaves a `_` arm for the rest.
-//! - **What is behind the Cargo feature `lab`** of any crate: Framebind's own galleries measure with
-//!   it, and an app leaves it off.
+//! - **What only Framebind's own crates use.** The item's doc says "outside the version promise"
+//!   and links here, or its crate's doc says so for the whole crate. It may change in any release.
+//!   In this crate it is what a host does to the app, which includes most of [`App`]'s methods. An
+//!   app never holds its `App`, and the methods without that line are for tests of an app. Hosts
+//!   written by others are not supported.
+//! - **New variants of ten enums:** [`PlatformRequest`], [`ImeEdit`], [`InputKind`],
+//!   [`EnterAction`], [`Capitalize`], [`MenuAction`], [`AccessibilityChange`], [`FlingAxis`],
+//!   [`Haptic`] and [`AutofillHint`]. They are exhaustive because Framebind's hosts must handle
+//!   each variant. A new one may come in any release and does not count as a break. An app that
+//!   matches on one needs a `_` arm.
+//! - **What is behind the Cargo feature `lab`** of any crate. Framebind's own galleries measure
+//!   with it, and an app leaves it off.
 //! - **Hidden names,** which start with `__` or are left out of these docs.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]
-// Clippy flags every `thread_local!` on Android as "can be made `const`", even one already
-// `const { .. }`: the macro expands to the OS-key implementation there and the lint misreads
-// it. The host's clippy still runs the lint on the same code.
+// On Android `thread_local!` expands to the OS-key implementation, and the lint misreads it.
 #![cfg_attr(
     target_os = "android",
     allow(
@@ -86,7 +84,6 @@ mod input;
 mod lifecycle;
 mod locale;
 mod paint;
-mod path;
 pub mod plugin;
 pub mod reactive;
 mod scroll_input;
@@ -143,7 +140,6 @@ pub use host_values::{
 pub use input::{BackEdge, BackEvent, PointerButton, PointerEvent, PointerKind, PointerPhase};
 pub use lifecycle::Lifecycle;
 pub use locale::{Locale, MAX_LOCALE_TAG_BYTES};
-pub use path::{FillRule, MAX_PATH_POINTS, MAX_PATH_VERBS, Path};
 pub use reactive::{
     FlushReport, Memo, Runtime, Scope, Signal, app_local, create_root_scope, create_scope, effect,
     inherited, memo, on_cleanup, signal, untrack,
@@ -180,9 +176,7 @@ pub use window_size::{
     WidthClass, WindowSize,
 };
 
-/// The layout box of a node.
 pub use framebind_layout::LayoutFrame;
-/// What a widget crate needs to fill a [`LayoutStyle`].
 pub use framebind_layout::{
     Align, Dimension, Direction, Edges, FlexWrap, Justify, LayoutStyle, MAX_DP, Offsets, Position,
 };
@@ -192,15 +186,13 @@ pub use framebind_render::renderer_config::{
     BackendPreference, RendererConfig, RendererStage, StageChoice,
 };
 pub use framebind_render::report::FrameReport;
-/// What a frame draws. An app only passes it on; its methods are
-/// [outside the version promise](crate#what-is-promised).
+/// What a frame draws. Its methods are [outside the version promise](crate#what-is-promised).
 pub use framebind_render::scene::Scene;
-/// The painter an [`App`] is made with, by a host or a test; it is
-/// [outside the version promise](crate#what-is-promised).
+/// The text painter an [`App`] is made with.
+/// It is [outside the version promise](crate#what-is-promised).
 pub use framebind_text::TextPainter;
-/// The editing model an [`Editable`] shows, for widget crates that only depend on this one.
+/// The editing model an [`Editable`] shows.
 pub use framebind_text::{CaretMotion, DEFAULT_MAX_LEN_BYTES, EditBuffer};
 pub use framebind_text::{IconData, IconProblem, TextStyle};
-/// Whether secret buffers are kept in RAM, for apps that show it (`framebind-text` holds the
-/// port a host installs).
+/// Whether secret buffers are kept in RAM.
 pub use framebind_text::{LockedMemory, locked_memory};

@@ -1,15 +1,10 @@
-//! What a steady frame's shape is held to: the last frame's counts, and the room of the frame two
-//! back, drawn in the same scene buffer, since steady frames take turns in the test app's scene
-//! and the app's spare.
-
 use super::same_scene;
 
-/// A shape: the counts of each kind, then the room of each kind.
+/// The counts of each kind, then the capacity of each kind.
 fn shape(counts: [usize; 2], room: [usize; 2]) -> Vec<usize> {
     counts.into_iter().chain(room).collect()
 }
 
-/// Whether steady frames `shapes` (frame 1 first) each match the reference of their buffer.
 fn all_match(references: &[Vec<usize>; 2], shapes: &[Vec<usize>]) -> bool {
     (1..).zip(shapes).all(|(n, s)| same_scene(references, n, s))
 }

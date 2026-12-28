@@ -1,12 +1,11 @@
-//! The installed port, end to end: `install_page_lock` sets the process's lock and a secret
-//! buffer reaches it. A binary of its own, since the lock is process-global and the unit tests
-//! of `framebind-text` use a seam per thread instead of reading it.
+//! Tests the process-wide page lock end to end. This is a binary of its own because the unit tests
+//! replace the lock with one per thread.
 
 use std::sync::Mutex;
 
 use framebind_text::{EditBuffer, LockedMemory, PageLock, install_page_lock, locked_memory};
 
-/// Writes each call down: `(locked, start, len)`.
+/// Records each call as `(locked, start, len)`.
 struct Recorder {
     calls: Mutex<Vec<(bool, usize, usize)>>,
 }

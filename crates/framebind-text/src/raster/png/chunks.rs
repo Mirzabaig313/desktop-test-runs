@@ -1,20 +1,17 @@
-//! A PNG file's chunks (PNG specification, 5.3 and 5.6): each one's length checked against the
-//! file and its CRC-32 checked before its data is used, and the order of the chunks the
-//! decoder reads.
+//! A PNG file's chunks (PNG specification, 5.3 and 5.6). Each length and CRC-32 is checked before
+//! the data is used.
 
 use super::{Checksums, PngError};
 
-/// The eight bytes every PNG file starts with.
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
-/// One chunk: its type and its data.
 #[derive(Clone, Copy)]
 pub(super) struct Chunk<'a> {
     pub kind: [u8; 4],
     pub data: &'a [u8],
 }
 
-/// The chunks of a file from a byte offset on, each checked as it is read.
+/// The chunks of a file from a byte offset on.
 pub(super) struct Chunks<'a> {
     png: &'a [u8],
     at: usize,
@@ -26,13 +23,12 @@ impl<'a> Chunks<'a> {
         Self { png, at, checksums }
     }
 
-    /// Where the next chunk starts.
     pub(super) fn at(&self) -> usize {
         self.at
     }
 
-    /// The next chunk: [`PngError::Chunk`] when it runs past the file, [`PngError::Crc`] when
-    /// its CRC differs (unless checksums are skipped).
+    /// [`PngError::Chunk`] when the chunk runs past the file, [`PngError::Crc`] when its CRC
+    /// differs.
     pub(super) fn next_chunk(&mut self) -> Result<Chunk<'a>, PngError> {
         let head = self
             .png
@@ -43,7 +39,7 @@ impl<'a> Chunks<'a> {
         };
         let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
         let start = self.at + 8;
-        // A length over the specification's 2^31 - 1 always runs past a file of at most
+        // This also refuses a length over the specification's 2^31 - 1, since the file is at most
         // `MAX_STRIKE_PNG_BYTES`.
         let fits = |end: &usize| {
             self.png
@@ -68,22 +64,17 @@ impl<'a> Chunks<'a> {
     }
 }
 
-/// What the decoder reads of a file's chunks, all of them checked.
 pub(super) struct Layout<'a> {
-    /// The header's 13 bytes.
     pub header: &'a [u8],
     pub palette: Option<&'a [u8]>,
     pub transparency: Option<&'a [u8]>,
-    /// Where the first image data chunk starts; the others follow it with no other chunk
-    /// between.
+    /// Where the first image data chunk starts. The others follow it directly.
     pub data_at: usize,
 }
 
-/// Reads every chunk of `png` up to the end chunk, in the order the decoder needs: the header
-/// first, at most one palette and one transparency chunk, both before the image data, the image
-/// data in chunks that follow one another, and the end. An unknown chunk whose type's first
-/// letter is upper case is critical and refused; other unknown chunks (colour space, text, an
-/// animated PNG's frames) are skipped. Bytes after the end chunk are not read.
+/// Checks every chunk up to the end chunk: the header first, at most one palette and one
+/// transparency chunk before the image data, and the image data in one sequence. Unknown critical
+/// chunks are refused and ancillary ones skipped. Bytes after the end chunk are not read.
 pub(super) fn layout(png: &[u8], checksums: Checksums) -> Result<Layout<'_>, PngError> {
     if png.get(..8) != Some(&SIGNATURE[..]) {
         return Err(PngError::NotPng);
@@ -99,7 +90,7 @@ pub(super) fn layout(png: &[u8], checksums: Checksums) -> Result<Layout<'_>, Png
         transparency: None,
         data_at: 0,
     };
-    // 0: before the image data, 1: in it, 2: after it.
+    // 0 before the image data, 1 in it, 2 after it.
     let mut data = 0;
     loop {
         let at = chunks.at();
@@ -124,20 +115,19 @@ pub(super) fn layout(png: &[u8], checksums: Checksums) -> Result<Layout<'_>, Png
     }
 }
 
-/// Whether a chunk type names an ancillary chunk: its first letter is lower case.
+/// The first letter of an ancillary chunk's type is lower case.
 fn is_ancillary(kind: &[u8; 4]) -> bool {
     kind[0].is_ascii_lowercase()
 }
 
-/// The image data: the data of each `IDAT` chunk from a chunk on, in order, until the first
-/// chunk of another type. [`layout`] has checked them, so a chunk that does not read ends them.
+/// The data of consecutive `IDAT` chunks. [`layout`] has checked them, so a chunk that does not
+/// read ends them.
 pub(super) struct ImageData<'a> {
     chunks: Chunks<'a>,
     done: bool,
 }
 
 impl<'a> ImageData<'a> {
-    /// The image data of `png` from the chunk at `at` on.
     pub(super) fn new(png: &'a [u8], at: usize) -> Self {
         Self {
             chunks: Chunks::new(png, at, Checksums::Skip),
@@ -145,7 +135,6 @@ impl<'a> ImageData<'a> {
         }
     }
 
-    /// The next image data chunk's data, `None` once they end.
     pub(super) fn next_part(&mut self) -> Option<&'a [u8]> {
         if self.done {
             return None;
@@ -160,9 +149,8 @@ impl<'a> ImageData<'a> {
     }
 }
 
-/// The CRC-32 tables of the PNG polynomial (reflected 0xEDB88320), for 16 bytes a step: table
-/// 0 is the classic one entry per byte value, and table `k` the CRC of a byte followed by `k`
-/// zero bytes (the "slicing by 16" method).
+/// CRC-32 tables for 16 bytes a step ("slicing by 16"). Table `k` holds the CRC of a byte followed
+/// by `k` zero bytes. The polynomial is 0xEDB88320, reflected.
 const CRC_TABLES: [[u32; 256]; 16] = crc_tables();
 
 const fn crc_tables() -> [[u32; 256]; 16] {
@@ -195,7 +183,7 @@ const fn crc_tables() -> [[u32; 256]; 16] {
     tables
 }
 
-/// The CRC-32 of `bytes` (PNG specification, annex D), 16 bytes a step.
+/// The CRC-32 of the PNG specification, annex D.
 fn crc32(bytes: &[u8]) -> u32 {
     let t = &CRC_TABLES;
     let mut c = !0u32;

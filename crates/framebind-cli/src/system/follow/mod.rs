@@ -1,19 +1,19 @@
-//! [`super::System::follow`] and [`super::System::supervise`] on the real machine: the log and
-//! the app run side by side on the tool's terminal until one ends, or one tool runs alone, and
-//! none outlives the run.
+//! [`super::System::follow`] and [`super::System::supervise`] on the real machine.
 //!
-//! Each tool runs in a process group of its own, so the terminal's Ctrl-C does not reach it and
-//! the guard (`guard`) can signal the group by an id that no other process can hold. With
-//! `follow`, each tool is waited for on a thread of its own, which reports its end over a
-//! channel; the first report ends the wait, the guard stops the other tool, and its report
-//! follows. The guard also stops the tools when the tool itself ends first, by a signal or any
-//! other way, since the tool installs no signal handler. A tool that ignores SIGTERM keeps the
-//! run waiting; a lone signal to the tool then leaves it running, and what the guard does and
-//! does not do is in its module. Off Unix there is no guard and both calls are `Unsupported`.
+//! Each tool leads a process group of its own. A thread waits for each, and the first that ends
+//! makes the `guard` stop the other. The guard also stops them when `framebind` itself ends. A tool
+//! that ignores SIGTERM keeps the run waiting. On Windows both calls are `Unsupported`.
 
 #[cfg(unix)]
 mod guard;
 #[cfg(unix)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only tests parse an id or signal a single process"
+    )
+)]
 pub(super) mod process_id;
 #[cfg(all(test, unix))]
 mod tests;
@@ -27,13 +27,14 @@ pub(super) fn follow(app: &Invocation, log: &Invocation) -> io::Result<Followed>
     follow_with(app, log, &unix::start)
 }
 
-/// [`follow`] with the way a tool is started given, so a test can make one start fail.
+/// [`follow`] with its way to start a tool, which a test can make fail.
 #[cfg(unix)]
 fn follow_with(
     app: &Invocation,
     log: &Invocation,
     start: &dyn Fn(&Invocation) -> io::Result<std::process::Child>,
 ) -> io::Result<Followed> {
+    use super::real::stop;
     use super::refuse_unsafe_batch;
 
     refuse_unsafe_batch(app)?;
@@ -42,15 +43,15 @@ fn follow_with(
     let mut app_child = match start(app) {
         Ok(child) => child,
         Err(error) => {
-            unix::end(&mut log_child);
+            stop(&mut log_child);
             return Err(error);
         }
     };
     let guard = match guard::Guard::arm(app_child.id(), log_child.id()) {
         Ok(guard) => guard,
         Err(error) => {
-            unix::end(&mut app_child);
-            unix::end(&mut log_child);
+            stop(&mut app_child);
+            stop(&mut log_child);
             return Err(error);
         }
     };
@@ -59,6 +60,7 @@ fn follow_with(
 
 #[cfg(unix)]
 pub(super) fn supervise(tool: &Invocation) -> io::Result<Status> {
+    use super::real::stop;
     use super::refuse_unsafe_batch;
 
     refuse_unsafe_batch(tool)?;
@@ -66,7 +68,7 @@ pub(super) fn supervise(tool: &Invocation) -> io::Result<Status> {
     let guard = match guard::Guard::arm(child.id(), child.id()) {
         Ok(guard) => guard,
         Err(error) => {
-            unix::end(&mut child);
+            stop(&mut child);
             return Err(error);
         }
     };
@@ -99,11 +101,10 @@ mod unix {
     use crate::system::real::command;
     use crate::system::{FirstEnd, Followed, Invocation, Status};
 
-    /// A tool's end as its waiting thread reports it.
+    /// How a tool ended, from the thread that waited for it.
     type End = (FirstEnd, io::Result<Status>);
 
-    /// Starts one tool with no standard input, as the leader of a process group of its own; its
-    /// output goes to the tool's terminal.
+    /// Starts a tool without standard input, as the leader of a process group.
     pub(super) fn start(invocation: &Invocation) -> io::Result<Child> {
         command(invocation)
             .stdin(Stdio::null())
@@ -111,14 +112,7 @@ mod unix {
             .spawn()
     }
 
-    /// Stops a tool that started and waits for it. A tool that already ended makes `kill` fail
-    /// and the wait only reaps it, so the errors are dropped, as in the port's other runs.
-    pub(super) fn end(child: &mut Child) {
-        drop(child.kill());
-        drop(child.wait());
-    }
-
-    /// Waits for both tools: the first to end, then, after the guard stops the other, the second.
+    /// Waits for one tool to end, stops the other and waits for that too.
     pub(super) fn await_ends(app: Child, log: Child, mut guard: Guard) -> io::Result<Followed> {
         let (sender, receiver) = mpsc::channel();
         let ends = std::thread::scope(|scope| {
@@ -130,8 +124,7 @@ mod unix {
                 FirstEnd::Log => (Stop::Log, Stop::App),
             };
             drop(guard.forget(ended));
-            // A stop that cannot be written leaves the other tool running, and the wait below
-            // with it; the guard's own end, when the tool ends, then stops it.
+            // When this fails, the wait below lasts until the other tool ends by itself.
             drop(guard.send(running));
             let second = next_end(&receiver)?;
             Ok::<_, io::Error>((first, second))
@@ -151,7 +144,7 @@ mod unix {
         })
     }
 
-    /// Waits for `child` on a thread of the scope and reports how it ended.
+    /// Waits for `child` on a thread and reports how it ended.
     fn wait_on<'scope>(
         scope: &'scope Scope<'scope, '_>,
         which: FirstEnd,
@@ -162,7 +155,7 @@ mod unix {
             let status = child.wait().map(|status| Status {
                 code: status.code(),
             });
-            // The receiver is gone only when the run already failed.
+            // The receiver is gone when the run has failed.
             drop(sender.send((which, status)));
         });
     }

@@ -1,6 +1,3 @@
-//! The shell's codes against the host's: each phase and kind maps to the one action and tool
-//! type the host takes, and nothing else is let through.
-
 use framebind_host::host::{
     ACTION_DOWN, ACTION_MOVE, ACTION_POINTER_DOWN, ACTION_UP, TOOL_TYPE_FINGER, TOOL_TYPE_MOUSE,
     TOOL_TYPE_STYLUS,

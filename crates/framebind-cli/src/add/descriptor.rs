@@ -1,21 +1,16 @@
-//! The plugin package's descriptor, `framebind-plugin.properties`: the crate, the folders of its
-//! two halves and its Kotlin class. It is outside input, so every key is checked before any of
-//! it is used, and a refusal (exit 2) names the key or the line, never a value.
+//! A plugin package's descriptor, `framebind-plugin.properties`.
 //!
-//! The crate and class rules are the Gradle plugin's (`ManifestValidator`'s `CARGO_PACKAGE`
-//! and `CLASS_NAME`), so a descriptor `add` takes writes manifest entries the plugin takes. A
-//! folder is names joined by `/`, each of ASCII letters, digits, `.`, `-` or `_` and none `.` or
-//! `..`: no absolute path, drive, backslash or parent folder, so both halves sit inside the
-//! plugin's folder on every system, as far as their names say (a link inside the folder is
-//! followed like any folder).
+//! Every key is checked before any is used, and a refusal names the key or the line, never the
+//! value. The crate and class rules match those of the Gradle plugin (`ManifestValidator`). Both
+//! folders are relative names without `..`, so they stay inside the package. Links are not looked
+//! at here.
 
 use std::path::Path;
 
 use crate::exit::Failure;
-use crate::project::read_properties;
+use crate::project::{is_cargo_package, is_class_name, read_properties};
 use crate::system::System;
 
-/// The descriptor's file name in the plugin's folder.
 const DESCRIPTOR_FILE: &str = "framebind-plugin.properties";
 
 const CRATE_KEY: &str = "plugin.crate";
@@ -23,23 +18,20 @@ const RUST_KEY: &str = "plugin.rust";
 const ANDROID_KEY: &str = "plugin.android";
 const CLASS_KEY: &str = "plugin.class";
 
-/// The four keys a descriptor holds, each once, and no other.
 const KEYS: [&str; 4] = [CRATE_KEY, RUST_KEY, ANDROID_KEY, CLASS_KEY];
 
-/// A checked descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Descriptor {
-    /// `plugin.crate`: the Rust half's package name, a Cargo package name.
+    /// The Rust half's Cargo package name.
     pub(super) crate_name: String,
-    /// `plugin.rust`: the Rust half's folder inside the plugin's folder.
+    /// The Rust half's folder, relative to the plugin's.
     pub(super) rust: String,
-    /// `plugin.android`: the Kotlin half's Gradle module folder inside the plugin's folder.
+    /// The Gradle module of the Kotlin half, relative to the plugin's folder.
     pub(super) android: String,
-    /// `plugin.class`: the plugin's top-level Kotlin class.
+    /// The plugin's top-level Kotlin class, with its package.
     pub(super) class: String,
 }
 
-/// Reads and checks the descriptor in `folder`. A missing or unreadable file is exit 2.
 pub(super) fn read(system: &dyn System, folder: &Path) -> Result<Descriptor, Failure> {
     let path = folder.join(DESCRIPTOR_FILE);
     if !system.is_file(&path) {
@@ -51,7 +43,6 @@ pub(super) fn read(system: &dyn System, folder: &Path) -> Result<Descriptor, Fai
     check(&properties)
 }
 
-/// Checks a descriptor's text, as [`read`] does after reading it.
 #[cfg(test)]
 pub(super) fn parse(text: &str) -> Result<Descriptor, Failure> {
     let properties = crate::project::properties::parse(text)
@@ -123,36 +114,13 @@ fn check(properties: &crate::project::properties::Properties) -> Result<Descript
     Ok(descriptor)
 }
 
-/// `ManifestValidator`'s `CARGO_PACKAGE`, `[A-Za-z][A-Za-z0-9_-]*`.
-pub(super) fn is_cargo_package(name: &str) -> bool {
-    let mut characters = name.chars();
-    characters
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic())
-        && characters.all(|rest| rest.is_ascii_alphanumeric() || matches!(rest, '_' | '-'))
-}
-
-/// `ManifestValidator`'s `CLASS_NAME`, `[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*`: a
-/// top-level class, so no `$`.
-pub(super) fn is_class_name(name: &str) -> bool {
-    name.split('.').all(|part| {
-        let mut characters = part.chars();
-        characters
-            .next()
-            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-            && characters.all(|rest| rest.is_ascii_alphanumeric() || rest == '_')
-    })
-}
-
-/// Whether a part of dotted name `name` is made only of underscores (`_`, `__`): Kotlin
-/// reserves those names, so such a class cannot be written into `FramebindPlugins.kt`, though
-/// `CLASS_NAME` takes it.
+/// Whether a part of `name` is only underscores. Kotlin reserves such names, though
+/// [`is_class_name`] takes them.
 pub(super) fn has_reserved_kotlin_name(name: &str) -> bool {
     name.split('.')
         .any(|part| !part.is_empty() && part.chars().all(|character| character == '_'))
 }
 
-/// Names joined by `/`, each of ASCII letters, digits, `.`, `-` or `_`, and none `.` or `..`.
 fn is_inside_folder(path: &str) -> bool {
     path.split('/').all(|name| {
         !name.is_empty()

@@ -1,14 +1,12 @@
-//! System Back on a page pushed at the start, through the calls `HostActivity` makes: the back
-//! callback is registered while [`Host::can_go_back`] is true, so a false one while a page can be
-//! popped makes Android leave the app.
+//! System Back on a page pushed at the start. Android leaves the app when [`Host::can_go_back`] is
+//! false.
 
 use super::*;
 use framebind_gallery::LabStart;
 
-/// `KeyEvent.KEYCODE_BACK`: its Down goes on to the activity after the callback got its start.
+/// Its Down goes on to the activity after the callback got its start.
 const KEYCODE_BACK: i32 = 4;
 
-/// The gallery started on its List page, with its surface, not drawn yet.
 fn on_the_list() -> (Host, Probe, Arc<Mutex<Vec<String>>>) {
     attached_with(AppConfig::new(|| LabStart::List.root()))
 }
@@ -26,7 +24,6 @@ fn press_back(host: &mut Host, at: &str) {
     assert!(host.back(BACK_INVOKED, 0.0, EDGE_NONE), "{at}: the back");
 }
 
-/// The List page went, and the two Backs after it: to Home, then out of the app.
 fn assert_popped_to_the_root(host: &mut Host, at: &str) {
     assert!(host.can_go_back(), "{at}: the Pages tab goes back to Home");
     assert!(host.back(BACK_INVOKED, 0.0, EDGE_NONE), "{at}: to Home");

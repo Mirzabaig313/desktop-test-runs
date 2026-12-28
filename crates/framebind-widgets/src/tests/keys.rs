@@ -5,7 +5,7 @@ use std::rc::Rc;
 use accesskit::{Action, NodeId, Role};
 use framebind_core::testing::AppCounts;
 use framebind_core::{
-    Adjust, App, BackEvent, BuildCx, Dimension, EditBuffer, Key, KeyEvent, LayoutStyle, Modifiers,
+    Adjust, App, BackEvent, BuildCx, Dimension, EditBuffer, Key, KeyEvent, LayoutStyle,
     PlatformRequest, PointerButton, PointerEvent, PointerPhase, RangeValue, Role as CoreRole,
     Semantics, Signal, View, signal,
 };
@@ -13,70 +13,33 @@ use framebind_render::color::to_linear_premul;
 use framebind_render::instances::QuadInstance;
 use framebind_test::heap;
 
-use super::accessibility::{act, all, only, summary, tree};
-use super::{Slot, button_node, painter, probe};
+use super::accessibility::{act, all, block, only, summary, tree};
+use super::{MS, NONE, SHIFT, Slot, app_at, button_node, probe};
 use crate::{
     SwipeEdge, button, column, default_theme, scroll_view, swipe_row, text, text_field,
     virtual_list,
 };
 
-const MS: i64 = 1_000_000;
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
-const SHIFT: Modifiers = Modifiers {
-    shift: true,
-    ..NONE
-};
-
-/// An app 400 × 800 dp at scale 1 over `root`, painted once.
-fn app<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> App {
-    let mut app = App::new(painter(), root);
-    app.set_viewport(400, 800, 1.0);
-    app.frame(0).expect("first frame");
-    app
-}
-
-/// A box `h` dp tall.
-fn block(h: f32) -> impl View {
-    move |cx: &mut BuildCx| {
-        let e = cx.element();
-        cx.bind_layout(e, move || LayoutStyle {
-            height: Dimension::Dp(h),
-            shrink: 0.0,
-            ..LayoutStyle::default()
-        });
-        e
-    }
-}
-
-/// The tree's focus: the focused element's node.
 fn focus(app: &mut App) -> NodeId {
     tree(app).focus
 }
 
-/// The one text input's node, of `role`.
 fn field_node(app: &mut App, role: Role) -> NodeId {
     only(&tree(app), role).0
 }
 
-/// Whether the keyboard was started since the last call.
 fn started(app: &mut App) -> bool {
     app.take_requests()
         .iter()
         .any(|r| matches!(r, PlatformRequest::StartInput { .. }))
 }
 
-/// The buffer's selection, as (anchor, focus).
 fn selection(app: &mut App, b: Signal<EditBuffer>) -> (usize, usize) {
     app.update(move || b.with(|b| (b.anchor(), b.focus())))
 }
 
-/// The focus-ring quads of a frame drawn at `ms`: no fill, a border 2 dp wide, in the
-/// look's focus colour.
+/// The focus-ring quads of a frame drawn at `ms`: no fill, a border 2 dp wide, in the look's focus
+/// colour.
 fn rings(app: &mut App, ms: i64) -> Vec<QuadInstance> {
     let Some(frame) = app.frame(ms * MS) else {
         return Vec::new();
@@ -96,7 +59,7 @@ fn tap(app: &mut App, x: f32, y: f32) {
 
 #[test]
 fn tab_cycles_through_buttons_and_fields() {
-    let mut app = app(|| {
+    let mut app = app_at(400, 1.0, || {
         column((
             button(|| "A".to_string()).on_tap(|| {}),
             // No handler: disabled, so it is passed over.
@@ -132,7 +95,7 @@ fn between<V: View + 'static>(
 ) -> (App, Signal<EditBuffer>) {
     let out: Rc<Cell<Option<Signal<EditBuffer>>>> = Rc::default();
     let o = out.clone();
-    let app = app(move || {
+    let app = app_at(400, 1.0, move || {
         let buffer = signal(EditBuffer::new(initial));
         o.set(Some(buffer));
         column((
@@ -166,7 +129,6 @@ fn dpad_leaves_a_one_line_field() {
     assert_eq!(selection(&mut app, buffer), (0, 0));
     assert!(app.key_event(KeyEvent::new(Key::Up, NONE)));
     assert_eq!(focus(&mut app), above);
-    // With Shift they still select, as before.
     assert!(app.key_event(KeyEvent::new(Key::Down, NONE)));
     assert_eq!(focus(&mut app), field);
     assert!(app.key_event(KeyEvent::new(Key::Down, SHIFT)));
@@ -200,7 +162,7 @@ fn dpad_moves_caret_inside_multiline_until_edge() {
         "leaving moves no caret"
     );
 
-    // Back in, Up climbs to the first line, then leaves; a selection collapses first.
+    // Back in, Up climbs to the first line, then leaves. A selection collapses first.
     assert!(app.key_event(KeyEvent::new(Key::Up, NONE)));
     assert_eq!(focus(&mut app), field);
     assert!(app.key_event(KeyEvent::new(Key::Up, NONE)));
@@ -220,7 +182,7 @@ fn dpad_moves_caret_inside_multiline_until_edge() {
 fn enter_and_space_activate_a_focused_button() {
     let taps = Rc::new(Cell::new(0));
     let t = taps.clone();
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         column((
             text(|| "Title".to_string()),
             button(|| "Save".to_string()).on_tap(move || t.set(t.get() + 1)),
@@ -235,7 +197,6 @@ fn enter_and_space_activate_a_focused_button() {
     assert_eq!(taps.get(), 1);
     assert!(app.key_event(KeyEvent::new(Key::Char(' '), NONE)));
     assert_eq!(taps.get(), 2);
-    // Other keys on a button are the system's.
     assert!(!app.key_event(KeyEvent::new(Key::Char('x'), NONE)));
     assert!(!app.key_event(KeyEvent::new(Key::Escape, NONE)));
     assert_eq!(taps.get(), 2);
@@ -243,7 +204,7 @@ fn enter_and_space_activate_a_focused_button() {
 
 #[test]
 fn focus_ring_only_after_key_input() {
-    let mut app = app(|| {
+    let mut app = app_at(400, 1.0, || {
         column((
             button(|| "Go".to_string()).on_tap(|| {}),
             text_field(signal(EditBuffer::new("x"))).placeholder("Name"),
@@ -259,8 +220,8 @@ fn focus_ring_only_after_key_input() {
     let b = b.bounds().expect("bounds");
     let (x, y) = (b.x0 as f32, b.y0 as f32);
     let (w, h) = ((b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32);
-    // Full width, at the window's edge: 2 dp out would be cut, so it lies over the box's
-    // own outer 2 dp.
+    // Full width, at the window's edge: 2 dp out would be cut, so it lies over the box's own outer
+    // 2 dp.
     assert_eq!(x, 0.0);
     assert_eq!(ring[0].bounds, [x, y, w, h], "inside the box");
 
@@ -277,7 +238,7 @@ fn focus_ring_only_after_key_input() {
 
 #[test]
 fn focus_ring_shows_on_a_swipe_rows_content() {
-    let mut app = app(|| {
+    let mut app = app_at(400, 1.0, || {
         column((swipe_row(button(|| "Mail".to_string()).on_tap(|| {}))
             .on_swipe(crate::SwipeEdge::Start, || {}),))
     });
@@ -300,7 +261,7 @@ fn focus_ring_shows_on_a_swipe_rows_content() {
 fn tab_reveals_focused_child_of_scroll_view() {
     let out: Rc<Cell<Option<Signal<f32>>>> = Rc::default();
     let o = out.clone();
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         let offset = signal(0.0_f32);
         o.set(Some(offset));
         // "Far" is cut by the bottom edge: 780..828 in an 800 dp viewport.
@@ -333,7 +294,7 @@ fn tab_reveals_focused_child_of_scroll_view() {
 fn tab_pages_a_scroll_view_to_reach_what_is_below() {
     let out: Rc<Cell<Option<Signal<f32>>>> = Rc::default();
     let o = out.clone();
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         let offset = signal(0.0_f32);
         o.set(Some(offset));
         // "Far" starts at the bottom edge: not painted, so not reached until a page.
@@ -351,12 +312,10 @@ fn tab_pages_a_scroll_view_to_reach_what_is_below() {
     // The scroller has more below: a page instead of wrapping to "Top" again.
     assert!(app.key_event(KeyEvent::new(Key::Tab, NONE)));
     assert_eq!(app.update(move || offset.get_untracked()), 752.0);
-    // Once it is painted, the focus goes on to what the page brought in.
     assert_eq!(focus(&mut app), button_node(&mut app, "Top"), "not before");
     app.frame(16 * MS);
     let far = button_node(&mut app, "Far");
     assert_eq!(focus(&mut app), far);
-    // And back up the same way.
     assert!(app.key_event(KeyEvent::new(Key::Tab, SHIFT)));
     assert_eq!(app.update(move || offset.get_untracked()), 0.0);
     app.frame(32 * MS);
@@ -371,8 +330,8 @@ fn tab_pages_a_scroll_view_to_reach_what_is_below() {
     assert!(tree(&mut app).nodes.iter().any(|(n, _)| *n == far));
 }
 
-/// The node of `role` labelled `label` that the keyboard can focus (an action button a
-/// row offers a service has the same label, and only a click).
+/// The node of `role` labelled `label` that the keyboard can focus. An action button a row offers a
+/// service has the same label, and only a click.
 fn focusable_button(app: &mut App, label: &str) -> Option<NodeId> {
     let u = tree(app);
     all(&u, Role::Button)
@@ -385,13 +344,11 @@ fn offset_of(app: &mut App, s: Signal<f32>) -> f32 {
     app.update(move || s.get_untracked())
 }
 
-// ---- scrollers as focus stops ----
-
 #[test]
 fn text_only_scroll_view_takes_the_focus_and_pages() {
     let out: Rc<Cell<Option<Signal<f32>>>> = Rc::default();
     let o = out.clone();
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         let offset = signal(0.0_f32);
         o.set(Some(offset));
         column((scroll_view((text(|| "Terms".to_string()), block(2_000.0))).offset(offset),))
@@ -412,7 +369,6 @@ fn text_only_scroll_view_takes_the_focus_and_pages() {
     assert_eq!(offset_of(&mut app, offset), 752.0);
     app.frame(16 * MS);
     assert_eq!(focus(&mut app), scroller);
-    // Down too, to the end; Up goes back.
     assert!(app.key_event(KeyEvent::new(Key::Down, NONE)));
     let end = offset_of(&mut app, offset);
     assert!(end > 752.0);
@@ -426,13 +382,12 @@ fn text_only_scroll_view_takes_the_focus_and_pages() {
     // At the top, nothing else to go to: Up is the system's.
     assert!(!app.key_event(KeyEvent::new(Key::Up, NONE)));
     assert_eq!(focus(&mut app), scroller);
-    // A service may focus it too.
     assert!(act(&mut app, scroller, Action::Focus));
 }
 
 #[test]
 fn button_below_a_first_screen_of_text_is_reached() {
-    let mut app = app(|| {
+    let mut app = app_at(400, 1.0, || {
         column((scroll_view((
             text(|| "A long read".to_string()),
             block(900.0),
@@ -455,7 +410,7 @@ fn button_below_a_first_screen_of_text_is_reached() {
 
 #[test]
 fn tab_through_virtual_list_builds_and_drops_rows() {
-    let mut app = app(|| {
+    let mut app = app_at(400, 1.0, || {
         column((virtual_list(
             || 200,
             48.0,
@@ -489,17 +444,14 @@ fn tab_through_virtual_list_builds_and_drops_rows() {
     assert!(tree(&mut app).nodes.iter().all(|(id, _)| *id != row0));
     let live = AppCounts::of(&app).live_elements;
     assert!(live <= start + 8, "bounded: {start} then {live}");
-    // And back.
     assert!(app.key_event(KeyEvent::new(Key::Tab, SHIFT)));
     app.frame(64 * MS);
     assert_eq!(focus(&mut app), button_node(&mut app, "Row 40"));
 }
 
-// ---- the ring over its neighbours ----
-
 #[test]
 fn full_width_row_ring_shows_inside_its_clip() {
-    let mut app = app(|| {
+    let mut app = app_at(400, 1.0, || {
         column((scroll_view((
             button(|| "One".to_string()).on_tap(|| {}),
             button(|| "Two".to_string()).on_tap(|| {}),
@@ -550,13 +502,11 @@ fn full_width_row_ring_shows_inside_its_clip() {
     );
 }
 
-// ---- repeats and soft keys ----
-
 #[test]
 fn held_enter_on_a_button_clicks_once() {
     let taps = Rc::new(Cell::new(0));
     let t = taps.clone();
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         column((
             button(|| "Save".to_string()).on_tap(move || t.set(t.get() + 1)),
             button(|| "Next".to_string()).on_tap(|| {}),
@@ -577,7 +527,7 @@ fn held_enter_on_a_button_clicks_once() {
 
 #[test]
 fn soft_keys_stay_in_fields_and_tab_between_them() {
-    let mut app = app(|| {
+    let mut app = app_at(400, 1.0, || {
         column((
             text_field(signal(EditBuffer::new("a"))).placeholder("A"),
             button(|| "Go".to_string()).on_tap(|| {}),
@@ -592,7 +542,7 @@ fn soft_keys_stay_in_fields_and_tab_between_them() {
     let (a, b) = (fields[0], fields[1]);
     assert!(app.key_event(KeyEvent::new(Key::Tab, NONE)));
     assert_eq!(focus(&mut app), a);
-    // A soft keyboard's Tab skips the button; its Up and Down keep to the caret.
+    // A soft keyboard's Tab skips the button. Its Up and Down keep to the caret.
     assert!(app.key_event(soft(Key::Tab, NONE)));
     assert_eq!(focus(&mut app), b);
     assert!(app.key_event(soft(Key::Tab, SHIFT)));
@@ -600,7 +550,6 @@ fn soft_keys_stay_in_fields_and_tab_between_them() {
     assert!(app.key_event(soft(Key::Down, NONE)));
     assert!(app.key_event(soft(Key::Up, NONE)));
     assert_eq!(focus(&mut app), a);
-    // A hardware Down leaves.
     assert!(app.key_event(KeyEvent::new(Key::Down, NONE)));
     assert_eq!(focus(&mut app), button_node(&mut app, "Go"));
 }
@@ -611,7 +560,7 @@ fn edits_leave_touch_mode_alone() {
     let g = go.clone();
     let out: Rc<Cell<Option<Signal<Option<framebind_core::ElementId>>>>> = Rc::default();
     let o = out.clone();
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         move |cx: &mut BuildCx| {
             o.set(Some(cx.env().focus));
             column((
@@ -622,28 +571,25 @@ fn edits_leave_touch_mode_alone() {
         }
     });
     let focus_signal = out.get().expect("built");
-    // A tap focuses the field, in touch mode; typing and caret keys keep it so.
+    // A tap focuses the field, in touch mode. Typing and caret keys keep it so.
     tap(&mut app, 100.0, 24.0);
     assert!(app.key_event(KeyEvent::new(Key::Char('x'), NONE)));
     assert!(app.key_event(KeyEvent::new(Key::Left, NONE)));
     let go = go.get().expect("built");
     app.update(move || focus_signal.set(Some(go)));
     assert!(rings(&mut app, 16).is_empty(), "no key mode from edits");
-    // A move from the keyboard is key mode.
     assert!(app.key_event(KeyEvent::new(Key::Tab, SHIFT)));
     assert!(app.key_event(KeyEvent::new(Key::Tab, NONE)));
     assert_eq!(focus(&mut app), button_node(&mut app, "Go"));
     assert_eq!(rings(&mut app, 32).len(), 1);
 }
 
-// ---- a swipe row's context sheet ----
-
 type Log = Rc<std::cell::RefCell<Vec<&'static str>>>;
 
 /// A row "Mail" with Archive (start) and an unnamed end action, then a plain row.
 fn mail(log: &Log) -> App {
     let (a, b) = (log.clone(), log.clone());
-    app(move || {
+    app_at(400, 1.0, move || {
         column((
             swipe_row(button(|| "Mail".to_string()).on_tap(|| {}))
                 .on_swipe(SwipeEdge::Start, move || a.borrow_mut().push("archive"))
@@ -668,7 +614,6 @@ fn context_key_opens_a_rows_actions_and_enter_runs_one() {
     let archive = focusable_button(&mut app, "Archive").expect("the sheet's button");
     assert_eq!(focus(&mut app), archive, "on its first action");
     assert!(focusable_button(&mut app, "Swipe end").is_some());
-    // Enter runs it once, closes the sheet and gives the focus back.
     assert!(app.key_event(KeyEvent::new(Key::Enter, NONE)));
     assert_eq!(*log.borrow(), ["archive"]);
     app.frame(32 * MS);
@@ -700,7 +645,6 @@ fn back_or_focus_elsewhere_closes_a_rows_sheet() {
     assert_eq!(focusable_button(&mut app, "Archive"), None);
     assert_eq!(focus(&mut app), button_node(&mut app, "Plain"));
     assert!(log.borrow().is_empty(), "nothing ran");
-    // A row with no actions takes no context-menu key.
     assert!(!app.key_event(KeyEvent::new(Key::ContextMenu, NONE)));
 }
 
@@ -721,11 +665,11 @@ fn a_right_press_elsewhere_closes_a_rows_sheet() {
 
 #[test]
 fn a_page_that_leaves_the_focus_showing_keeps_it_there() {
-    let mut app = app(|| {
+    let mut app = app_at(400, 1.0, || {
         column((
             button(|| "Header".to_string()).on_tap(|| {}),
-            // The viewport is 752 dp: "First" ends in its last 48 dp, so a page leaves it
-            // partly in view, and nothing new comes with the first page.
+            // The viewport is 752 dp: "First" ends in its last 48 dp, so a page leaves it partly in
+            // view, and nothing new comes with the first page.
             scroll_view((
                 block(680.0),
                 button(|| "First".to_string()).on_tap(|| {}),
@@ -742,9 +686,8 @@ fn a_page_that_leaves_the_focus_showing_keeps_it_there() {
     assert_eq!(focus(&mut app), first);
     assert!(app.key_event(KeyEvent::new(Key::Tab, NONE)), "pages");
     app.frame(16 * MS);
-    // The scroller is no stop (First still shows in it): the focus stays on First.
+    // The scroller is no stop, as First still shows in it.
     assert_eq!(focus(&mut app), first, "{:?}", summary(&tree(&mut app)));
-    // The next Tab goes on, never back to the header.
     assert!(app.key_event(KeyEvent::new(Key::Tab, NONE)));
     app.frame(32 * MS);
     let now = focus(&mut app);
@@ -808,15 +751,14 @@ fn enter_right_after_the_context_key_runs_the_first_action() {
     assert_eq!(focus(&mut app), row);
 }
 
-/// The heap operations of one key a focused element claims (`BuildCx::on_key`), the key event
-/// alone, once key mode is on. Found by running the test once.
+/// One key a focused element claims (`BuildCx::on_key`), once key mode is on.
 const CLAIMED_KEY_OPS: u64 = 0;
 
 #[test]
 fn a_claimed_key_costs_its_pinned_count() {
     let steps = Rc::new(Cell::new(0_u32));
     let s = steps.clone();
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         move |cx: &mut BuildCx| {
             let root = cx.element();
             let stepper = cx.element();
@@ -847,22 +789,19 @@ fn a_claimed_key_costs_its_pinned_count() {
     assert_eq!(ops, CLAIMED_KEY_OPS, "one claimed key");
 }
 
-/// The heap operations of an arrow on a focused adjustable element whose handler writes a
-/// signal in place (see `adjust_key` in `framebind-core`).
+/// An arrow on a focused adjustable element whose handler writes a signal in place.
 const ADJUST_KEY_OPS: u64 = 0;
-/// The heap operations of a service's `Increment` on an adjustable element.
+/// A service's `Increment` on an adjustable element.
 const INCREMENT_ACTION_OPS: u64 = 0;
-/// The heap operations of an arrow that moves the focus off a plain tappable element: the
-/// same before and after the adjustable step joined the key routing (25 before effect and memo
-/// reruns kept their lists' room, 2026-12-17).
+/// An arrow that moves the focus off a plain tappable element.
 const FOCUS_ARROW_OPS: u64 = 15;
 
-/// An app over one 48 dp tall adjustable element, 50 in 0 to 100, whose handler adds one to
-/// the returned signal in place for an `Increment`.
+/// An app over one 48 dp tall adjustable element, 50 in 0 to 100, whose handler adds one to the
+/// returned signal in place for an `Increment`.
 fn adjustable_app() -> (App, Signal<u32>) {
     let made: Rc<Cell<Option<Signal<u32>>>> = Rc::default();
     let m = made.clone();
-    let app = app(move || {
+    let app = app_at(400, 1.0, move || {
         move |cx: &mut BuildCx| {
             let level = signal(0_u32);
             m.set(Some(level));
@@ -922,7 +861,7 @@ fn an_increment_action_costs_its_pinned_count() {
 
 #[test]
 fn a_focus_arrow_costs_its_pinned_count() {
-    let mut app = app(|| {
+    let mut app = app_at(400, 1.0, || {
         |cx: &mut BuildCx| {
             let root = cx.element();
             let boxes = [cx.element(), cx.element()];

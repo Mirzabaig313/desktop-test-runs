@@ -1,4 +1,4 @@
-//! Partial redraw on a device: a frame loads what its image holds and draws the changed region alone.
+//! Glass with partial redraw on a device.
 
 use super::*;
 use crate::color::Rgba;
@@ -16,13 +16,12 @@ fn partial_gpu(side: u32) -> Option<Headless> {
     Some(gpu)
 }
 
-/// The pixels the last frame redrew.
 fn redrawn(gpu: &Headless) -> u64 {
     let partial = gpu.backend().partial.as_ref();
     partial.expect("partial redraw is on").redrawn_pixels()
 }
 
-/// Draws `scene` twice: the second frame changes nothing.
+/// The second frame changes nothing.
 fn settle(gpu: &mut Headless, scene: &dyn Fn() -> Scene) {
     for _ in 0..2 {
         draw_checked(gpu, "settling", scene());
@@ -30,7 +29,7 @@ fn settle(gpu: &mut Headless, scene: &dyn Fn() -> Scene) {
     assert_eq!((redrawn(gpu), blurred(gpu)), (0, false), "nothing changed");
 }
 
-/// Draws one frame into the image that the frames after it do not get.
+/// Draws a frame into an image that the next frames do not get.
 fn draw_on_other(gpu: &mut Headless, what: &str, scene: Scene) {
     let held = gpu.hold_image();
     draw_checked(gpu, what, scene);
@@ -45,12 +44,10 @@ fn partial_frames_match_the_reference() {
     let whole = u64::from(SIDE * SIDE);
     let mut page = Page::new();
     settle(&mut gpu, &|| page.scene());
-    // Far from both bars: the square alone, and no backdrop.
     page.far = BLUE;
     draw_checked(&mut gpu, "far", page.scene());
     assert_eq!((redrawn(&gpu), blurred(&gpu)), (100, false));
     settle(&mut gpu, &|| page.scene());
-    // Under the upper bar: it and the bar, once for each image, though one frame blurred alone.
     draw_on_other(&mut gpu, "another image", page.scene());
     page.card = BLUE;
     let bar = 300 * 44;
@@ -61,7 +58,6 @@ fn partial_frames_match_the_reference() {
     assert!(!blurred(&gpu), "from the backdrop kept");
     assert!(redrawn(&gpu) >= bar && redrawn(&gpu) < whole / 2);
     settle(&mut gpu, &|| page.scene());
-    // The tone of a bar alone: its pixels, from the backdrop kept.
     page.lower = page.lower.map(|g| Glass {
         tone: [0.3, 0.6, 0.1, 0.8],
         ..g
@@ -69,7 +65,6 @@ fn partial_frames_match_the_reference() {
     draw_checked(&mut gpu, "another tone", page.scene());
     assert!(!blurred(&gpu) && redrawn(&gpu) >= 250 * 40 && redrawn(&gpu) < whole / 2);
     settle(&mut gpu, &|| page.scene());
-    // A bar that moves, then stands over a secret, and comes back.
     for (what, y, secret) in [
         ("moved", 330.0, false),
         ("a secret", 330.0, true),
@@ -88,7 +83,7 @@ fn partial_frames_match_the_reference() {
 
 #[test]
 fn a_change_under_a_sheet_is_drawn_whole() {
-    // The mark is a few pixels, but the glass over it is most of the surface.
+    // The mark is small, but the glass over it covers most of the surface.
     let side = crate::glass_scenes::CUT_SIDE;
     let Some(mut gpu) = partial_gpu(side) else {
         return;
@@ -106,6 +101,5 @@ fn a_change_under_a_sheet_is_drawn_whole() {
     settle(&mut gpu, &|| marked(Rgba(0, 0, 0, 255)));
     draw_checked(&mut gpu, "a mark under a sheet", marked(BLUE));
     assert_eq!(redrawn(&gpu), u64::from(side * side));
-    // The toolbar and the sidebar meet no mark of the window's other half.
     settle(&mut gpu, &|| cut_scene(&TOOLBAR_AND_SIDEBAR));
 }

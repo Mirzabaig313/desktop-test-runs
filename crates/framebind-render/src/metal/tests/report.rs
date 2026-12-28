@@ -1,6 +1,4 @@
-//! The frame report on Metal: the report switch, the render time, the GPU time of a command buffer
-//! once its status is `Completed` (a buffer the slot wait took before that is kept and read
-//! later), and the scene's cost, on the off-screen renderer (this machine's GPU).
+//! The frame report on Metal, with the times of this machine's GPU.
 
 use super::super::Renderer;
 use super::super::report::{gpu_span_ns, keep_earlier};
@@ -23,7 +21,6 @@ fn gpu_span_refuses_a_time_that_means_nothing() {
     assert_eq!(gpu_span_ns(0.0, 1.0), None);
     assert_eq!(gpu_span_ns(1.0, 0.0), None);
     assert_eq!(gpu_span_ns(0.0, 0.0), None);
-    // Ends before it starts, or takes no time.
     assert_eq!(gpu_span_ns(2.0, 1.0), None);
     assert_eq!(gpu_span_ns(1.0, 1.0), None);
     for odd in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
@@ -69,16 +66,14 @@ fn metal_report_holds_render_and_gpu_time() {
     let report = renderer.frame_report(Some(&scene)).expect("asked for");
     assert!(report.render_ns > 0);
     assert_eq!(report.gpu_ns, None, "before any buffer was waited for");
-    // Each slot's buffer is taken when the slot is used again, so the third draw takes the
-    // first one, completed or not.
+    // A slot's buffer is taken at the slot's next use, so the third draw takes the first one.
     for _ in 0..2 {
         renderer
             .draw(&scene, Vec::new(), CLEAR)
             .expect("later frame");
     }
-    // A buffer the third draw took before its completion arrived is kept: let the GPU finish it. A
-    // virtual machine's GPU gives some buffers no time that means anything (`gpu_span_ns`), so a
-    // few more frames may be drawn for one that has it.
+    // The buffer may have been kept because it had not completed. A virtual machine's GPU gives
+    // some buffers no usable time, so a few more frames may be needed.
     let mut report = renderer.frame_report(Some(&scene)).expect("asked for");
     for _ in 0..20 {
         renderer.core.timing.finish_kept_buffer();
@@ -91,8 +86,7 @@ fn metal_report_holds_render_and_gpu_time() {
             .expect("one more frame");
     }
     let gpu_ns = report.gpu_ns.expect("a completed buffer gives a GPU time");
-    // One small scene takes well under a second. A time read from the start alone would be the
-    // host clock itself, hours of uptime.
+    // A time read from the start alone would be the host clock, hours of uptime.
     assert!(gpu_ns > 0 && gpu_ns < 1_000_000_000, "gpu_ns {gpu_ns}");
     assert!(report.render_ns > 0);
     assert_eq!(report.ui_ns, 0, "the host sets the UI time");
@@ -105,8 +99,7 @@ fn metal_report_cost_matches_vulkans() {
     };
     renderer.core.set_report(true);
     let mut scene = every_kind_scene();
-    // A quad half outside its clip: the clamped pipelines of Vulkan's stage 1 price its area
-    // cut to the clip, the fragment-test pricing does not.
+    // Half outside its clip. Clamped pipelines would price only the part inside.
     scene.push_clip(Rect {
         x: 8.0,
         y: 8.0,
@@ -119,9 +112,8 @@ fn metal_report_cost_matches_vulkans() {
         .draw(&scene, atlas_uploads(), CLEAR)
         .expect("frame");
     let report = renderer.frame_report(Some(&scene)).expect("asked for");
-    // Metal draws the position-coordinate set, which tests each pixel against the clip in the
-    // fragment shader: the pricing Vulkan's report gives for that set (`Scene::cost`), but for the
-    // glass surface, which Metal draws as glass.
+    // Metal tests each pixel against the clip in the fragment shader, and draws the glass surface
+    // as glass.
     assert_eq!(report.cost, cost_with_glass(&scene, surface(64)));
     renderer.core.glass.set_on(false);
     renderer.draw(&scene, Vec::new(), CLEAR).expect("frame");

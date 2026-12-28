@@ -1,6 +1,3 @@
-//! The marked blocks: only the text between the markers changes, a missing or doubled marker is
-//! refused naming the file, and a path reaches a Gradle file with `/` and its specials escaped.
-
 use std::path::Path;
 
 use crate::add::markers::{gradle_string, insert};
@@ -116,7 +113,6 @@ fn crlf_files_keep_their_markers_found() {
     );
 }
 
-/// The new lines take the begin line's own ending, so a file keeps one kind of line ending.
 #[test]
 fn new_lines_end_as_the_begin_line_does() {
     let begin_crlf = SETTINGS.replace("plugins begin\n", "plugins begin\r\n");
@@ -170,8 +166,7 @@ fn a_path_with_a_line_break_is_refused() {
     }
 }
 
-/// A path that is not UTF-8 exists only on Unix (`OsStr::from_bytes`), so this test is Unix only:
-/// on Windows every path the tool reads is UTF-16.
+/// On Windows every path is UTF-16, so none can be built from other bytes.
 #[cfg(unix)]
 #[test]
 fn a_path_that_is_not_utf8_is_refused() {

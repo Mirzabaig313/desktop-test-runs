@@ -9,24 +9,22 @@ repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "linux", "portal", "dbus"]
 categories = ["os::linux-apis"]
-# Left out of the package: the tests, which read files outside this crate, and the private bus that
-# the plugin halves' tests share with them. They run in the repository.
+# The tests read files outside this crate, so they only run in the repository.
 exclude = ["tests/"]
 
-# Linux only; on any other target the crate is empty, so an app that names a plugin's desktop half
-# builds everywhere.
+# On any other target the crate is empty.
 [target.'cfg(target_os = "linux")'.dependencies]
 async-executor.workspace = true
 async-io.workspace = true
 futures-lite.workspace = true
 zbus.workspace = true
-# Wipes a text that was changed before it is posted.
+# Wipes changed copies of a notification's text.
 zeroize.workspace = true
 
 [dev-dependencies]
 framebind-test = { path = "../framebind-test" }
 
-# A message with a file descriptor, and a bus whose queue of new connections is full.
+# Sends a file descriptor, and fills a socket's queue of new connections.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 rustix = { workspace = true, features = ["net"] }
 

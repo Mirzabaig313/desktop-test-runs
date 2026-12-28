@@ -1,11 +1,8 @@
-//! One window's state: its client, its size, and what its messages do. One for each `HWND`; the
-//! loop's own state (the event, the timer, the wake latch) is not in it.
+//! The state of one window: its client and what its messages do.
 //!
-//! Windows is behind [`WindowCalls`], so the order of the calls, what a message sent back from
-//! inside one does, and the close path are tested on any machine.
-//!
-//! Everything is behind a `&self`, because a window procedure can run again inside a call it
-//! made. The client is the one thing borrowed, and only while it runs ([`WindowState::deliver`]).
+//! Windows is behind [`WindowCalls`], so the order of the calls and the close are tested on any
+//! machine. Everything takes `&self`, because the window procedure can run again inside a call it
+//! made. The client is borrowed only while it runs.
 
 use std::cell::{Cell, RefCell};
 
@@ -50,81 +47,71 @@ use crate::tsf::store::TextStore;
 use crate::tsf::{E_FAIL, NoTextServices, STORE_ENTRY, TextServicesPort, TsfFocus, WM_MOVE, keys};
 use crate::vsync::VsyncNews;
 
-/// The entry name of a panic in the client's close: `panic=window_close`.
 const CLOSE_ENTRY: &str = "window_close";
 
-/// What the state asks of Windows, for its one window, beside what it reads of the input. Those
-/// marked so can send the window a message before they return.
+/// What the state needs from Windows for its window. The methods marked so can send the window a
+/// message before they return.
 pub(crate) trait WindowCalls: InputReads {
     /// The frame clock.
     fn now_ns(&self) -> i64;
-    /// Sets, cancels or keeps the deadline timer; false when Windows refuses.
+    /// False when Windows refuses.
     fn set_timer(&self, setting: TimerSetting) -> bool;
-    /// Sets the check run's timer (`SetTimer`, [`CHECK_TIMER_ID`]) to fire in `delay_ms`; false
-    /// when Windows refuses. It posts, so it sends nothing.
+    /// Sets the check run's timer. False when Windows refuses.
     fn set_check_timer(&self, delay_ms: u32) -> bool;
-    /// Paints the drawing area through the drawing context `wparam` names with `color`. A context
-    /// that is not one is refused by Windows, and nothing is painted.
+    /// Paints the drawing area with `color`. `context` comes from a message, and Windows refuses
+    /// one that is not a drawing context.
     fn erase(&self, context: usize, color: Rgba);
-    /// Asks the vsync thread for one tick.
+    /// Asks the vsync thread for a tick.
     fn ask_tick(&self);
-    /// What the vsync thread has to say, taken.
+    /// Takes the vsync thread's news.
     fn vsync_news(&self) -> VsyncNews;
-    /// Ends the vsync thread.
     fn end_vsync(&self);
-    /// The left, top, right and bottom at the address a DPI message carries, or four zeros, which
-    /// are no rectangle, for an address that cannot be read.
+    /// The rectangle a DPI message points to, as left, top, right and bottom. Four zeros, which are
+    /// no valid rectangle, when the address cannot be read.
     fn suggested_rect(&self, lparam: isize) -> [i32; 4];
-    /// The `POWERBROADCAST_SETTING` at the address a `PBT_POWERSETTINGCHANGE` carries, copied
-    /// by Windows, or `None` for an address that cannot be read. None by default.
+    /// Copies the `POWERBROADCAST_SETTING` a `PBT_POWERSETTINGCHANGE` points to. `None` when the
+    /// address cannot be read.
     fn power_setting(&self, lparam: isize) -> Option<[u8; POWER_SETTING_BYTES]> {
         let _ = lparam;
         None
     }
-    /// Puts the window there. **Sends messages.**
+    /// Moves the window. **Sends messages.**
     fn place(&self, rect: WindowRect);
     /// Shows or hides the window. **Sends messages.**
     fn show(&self, how: ShowAs);
     /// Destroys the window. **Sends messages.**
     fn destroy(&self);
-    /// Shows the system cursor of that number (`messages::cursor::system_cursor`). It sends
-    /// nothing.
+    /// `system_cursor` is one of `messages::cursor::system_cursor`'s numbers.
     fn set_cursor(&self, system_cursor: u16);
 
-    /// The window's clipboard; with none, nothing is copied, cleared or read.
     fn clipboard(&self) -> &dyn ClipboardPort {
         &NoClipboard
     }
 
-    /// The window's text services; with none, no key is offered and nothing is told.
     fn text_services(&self) -> &dyn TextServicesPort {
         &NoTextServices
     }
 
-    /// Puts `WM_CLOSE` in the window's queue, which sends nothing: the message that carries out
-    /// a close held inside a call of the text services.
+    /// Posts `WM_CLOSE`, whose turn carries out a held close.
     fn post_close(&self) {}
 
-    /// The window's accessibility adapter (`crate::accessibility`); with none, every
-    /// `WM_GETOBJECT` goes to Windows.
+    /// Without one every `WM_GETOBJECT` goes to Windows.
     fn accessibility(&self) -> &dyn AccessibilityPort {
         &NoAccessibilityPort
     }
 
-    /// The window's DirectManipulation viewport; with none, a touchpad scrolls as wheel steps.
+    /// Without one a touchpad scrolls with wheel messages.
     fn manipulation(&self) -> &dyn ManipulationPort {
         &NoManipulation
     }
 
-    /// Makes the title bar dark or light, where this Windows can. It sends the window nothing
-    /// that reaches the client (unchecked). Nothing by default.
+    /// Does nothing where Windows cannot change the title bar.
     fn set_title_dark(&self, dark: bool) {
         let _ = dark;
     }
 }
 
-/// Events that came while the client ran: the newest of each kind, so their number is bounded.
-/// And a close that came then, which waits for the client to return.
+/// Events that came while the client ran, the newest of each kind.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Held {
     moved: Option<AppMove>,
@@ -141,17 +128,17 @@ pub(crate) struct Held {
     close: Option<HeldClose>,
 }
 
-/// A close the window could not carry out while its client ran.
+/// A close that has to wait until the client returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HeldClose {
-    /// The exit code in place of the client's.
+    /// Replaces the client's exit code.
     code: Option<i32>,
-    /// Whether the window is destroyed after: not when Windows destroys it already.
+    /// False when Windows is destroying the window already.
     destroy: bool,
 }
 
 impl Held {
-    /// Keeps `event`, in place of an older one of its kind.
+    /// Replaces an older event of the same kind.
     pub(crate) fn hold(&mut self, event: WindowEvent) {
         match event {
             WindowEvent::Moved(to) => self.moved = Some(to),
@@ -168,10 +155,8 @@ impl Held {
         }
     }
 
-    /// The next event, the order being: the move and the size, so what follows sees them, then
-    /// the end of the input, then what can change the app (the settings first), then the tick
-    /// that draws it, then the check, then the close, then the session's end, whose answer is
-    /// left for the loop.
+    /// The next event. The move and the size come first, so the others see them. What changes the
+    /// app comes before the tick that draws it, and the closes come last.
     pub(crate) fn take(&mut self) -> Option<WindowEvent> {
         let flag = |flag: &mut bool, event| std::mem::take(flag).then_some(event);
         self.moved
@@ -189,7 +174,7 @@ impl Held {
             .or_else(|| flag(&mut self.session_ended, WindowEvent::SessionEnded))
     }
 
-    /// Keeps a close: the first code given wins, and the window is destroyed when either asked.
+    /// Keeps the first exit code. The window is destroyed if any of the closes asked for it.
     fn hold_close(&mut self, close: HeldClose) {
         self.close = Some(match self.close {
             Some(held) => HeldClose {
@@ -201,40 +186,37 @@ impl Held {
     }
 }
 
-/// One window's state (module docs).
+/// The state of one window.
 pub(crate) struct WindowState<C> {
-    /// Borrowed while the client runs, and only then. `None` once it closed.
+    /// Borrowed only while the client runs. `None` once it is closed.
     client: RefCell<Option<Box<dyn WindowClient>>>,
     held: Cell<Held>,
     sizing: Cell<Sizing>,
     background: RefCell<Background>,
-    /// What the client last said to paint the background with ([`WindowClient::background`]).
+    /// The background the client asked for last.
     page: Cell<Option<Rgba>>,
     /// The process's exit code, once the window is closed.
     exit: Cell<Option<i32>>,
-    /// The mouse's place and the cursor set last (`super::cursor`).
     cursor: Cell<CursorPlace>,
-    /// The title bar the client asks for, and the one set last.
+    /// The dark title bar the client asks for, and the one set last.
     title: Cell<(Option<bool>, Option<bool>)>,
-    /// The energy saver's last notice (`crate::settings::EnergySaver`).
     energy_saver: Cell<EnergySaver>,
     clipboard: ClipboardService,
-    /// Where the text services were last told the focus is (`crate::tsf`).
+    /// What the text services were told last.
     told: Cell<TsfFocus>,
-    /// The window moved on the screen since the text services' work was last taken.
+    /// The window has moved since the text services' work was last taken.
     moved: Cell<bool>,
-    /// The touchpad's manipulation, and whether its pump runs (`crate::manipulation`).
     manipulation: Cell<Manipulation>,
-    /// A client asked for the tree while the client ran: it is handed over once it returned.
+    /// UI Automation asked for the tree while the client ran, so it is still owed.
     a11y_owed: Cell<bool>,
-    /// Actions came while the client ran: they run once it returned.
+    /// Actions came while the client ran and are still owed.
     a11y_actions_owed: Cell<bool>,
     pub(super) calls: C,
     errors: Log,
 }
 
 impl<C: WindowCalls> WindowState<C> {
-    /// The state of a window of `client`'s on a display of `dpi`, with no size told so far.
+    /// `dpi` is that of the window's display.
     pub(crate) fn new(
         client: Box<dyn WindowClient>,
         calls: C,
@@ -262,9 +244,8 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// One message of the window's: the procedure's answer, or `None` when it is Windows' to
-    /// handle (`DefWindowProcW`). A message that ends the input is told and still goes to
-    /// Windows, which has its own steps for it (the focus, a modal loop's end).
+    /// Handles a message. `None` leaves it to `DefWindowProcW`. A message that ends the input also
+    /// goes to Windows, which has work of its own for it.
     pub(crate) fn message(&self, msg: u32, wparam: usize, lparam: isize) -> Option<isize> {
         #[cfg(test)]
         super::seen::note(msg, lparam);
@@ -292,7 +273,7 @@ impl<C: WindowCalls> WindowState<C> {
         let decoded = decode((msg, wparam, lparam), &self.calls, told, now_ns)
             .map(|input| self.offer_key((msg, wparam, lparam), input));
         let answer = decoded.and_then(|input| self.input(input));
-        // Windows leaves an app that takes only some pointer messages undefined: all are answered.
+        // Windows does not define what happens when an app handles only some pointer messages.
         if is_pointer_message(msg) {
             return Some(0);
         }
@@ -306,12 +287,12 @@ impl<C: WindowCalls> WindowState<C> {
             WM_ERASEBKGND => return self.erase_message(wparam),
             WM_TIMER if wparam == CHECK_TIMER_ID => self.deliver(WindowEvent::Check),
             WM_TIMER => return None,
-            // Not passed on: Windows would destroy the window, and the client has its say first.
+            // Windows would destroy the window, but the client decides.
             WM_CLOSE => self.deliver(WindowEvent::CloseAsked),
             WM_QUERYENDSESSION | WM_ENDSESSION => return self.session_message(msg, wparam),
-            // Somebody else destroys the window, or the close path below does.
+            // Sent by our own close too, which has then taken the client already.
             WM_DESTROY => self.close_path(None, false),
-            // Windows has its own steps for a move: the text services hear of it.
+            // Windows has work of its own for a move.
             WM_MOVE => {
                 self.moved.set(true);
                 self.serve_text();
@@ -327,46 +308,34 @@ impl<C: WindowCalls> WindowState<C> {
         self.exit.get()
     }
 
-    /// Makes the window's deactivation a move to the background too, for an app that asked
-    /// (`AppConfig::mask_on_focus_loss`). Set before the window is shown.
+    /// Makes a lost focus a move to the background. Set before the window is shown.
     pub(crate) fn mask_on_focus_loss(&self, on: bool) {
         self.background.borrow_mut().set_focus_rule(on);
     }
 
-    /// Starts the check run's timer, `delay_ms` from now; a refusal closes the window as a
-    /// refused deadline timer does.
+    /// Starts the check run's timer. Closes the window if Windows refuses it.
     pub(crate) fn check_in(&self, delay_ms: u32) {
         if !self.calls.set_check_timer(delay_ms) {
             self.fail();
         }
     }
 
-    /// The drawing area's size as Windows gives it, for a window whose messages had no state to
-    /// go to; the client is told when it is new.
+    /// Sets the drawing area's size.
     pub(crate) fn resized(&self, width_px: i32, height_px: i32) {
         self.resize(|sizing| sizing.resized(width_px, height_px));
     }
 
-    /// Tells the client `event`, then does what it answers. When the client is running already,
-    /// the event is held, and the call that runs it tells it next. A close held meanwhile is
-    /// carried out before the next event. Nothing after the close.
-    ///
-    /// No heap operation of its own.
+    /// Tells the client `event` and does what it answers. While the client runs, the event is held
+    /// and delivered by the call that runs it.
     pub(crate) fn deliver(&self, event: WindowEvent) {
-        let mut held = self.held.get();
-        held.hold(event);
-        self.held.set(held);
+        self.update_held(|held| held.hold(event));
         self.run_held();
     }
 
-    /// Tells the client one input message, and answers it: `Some(0)` when the client took it,
-    /// `None` when it is Windows' to handle (a pointer message is answered by [`Self::message`]
-    /// all the same). One that comes while the client runs is not told: it cannot wait, and the
-    /// client cannot be asked. A pointer's lift or cancel among them holds the end of the input
-    /// (`WindowEvent::InputLost`), so no press stays open. The events held meanwhile run after it.
-    /// A mouse's pointer message first tells the cursor where the mouse is.
+    /// Tells the client an input message. `None` leaves it to Windows.
     ///
-    /// No heap operation of its own.
+    /// While the client runs it is not told at all. If a pointer's lift or cancel is lost that way,
+    /// the end of the input is held, so no press stays open.
     pub(crate) fn input(&self, message: InputMessage) -> Option<isize> {
         if let InputMessage::Pointer { message, samples } = &message {
             self.update_cursor(|place| place.pointer(message, samples.as_slice().last()));
@@ -382,7 +351,7 @@ impl<C: WindowCalls> WindowState<C> {
             answer
         };
         self.carry_out(answer.answer);
-        // A shortcut (Ctrl+C, Ctrl+V) is served in the same message turn.
+        // Before this message returns, so a copy or paste shortcut has worked by then.
         self.serve_clipboard();
         self.serve_text();
         self.serve_accessibility();
@@ -390,11 +359,10 @@ impl<C: WindowCalls> WindowState<C> {
         answer.taken.then_some(0)
     }
 
-    /// The events held, each told and its answer carried out, and a held close.
+    /// Delivers the held events, and carries out a held close.
     fn run_held(&self) {
         loop {
-            // The client is free from here on in each turn: a call that sends a message back
-            // finds it so.
+            // The client is free here, so a call that sends a message back finds it so.
             if let Some(close) = self.take_held_close() {
                 self.close_path(close.code, close.destroy);
                 return;
@@ -409,9 +377,8 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// Runs `body`, the work of one message or one wait, inside the boundary guard: a panic logs
-    /// `panic=<entry>`, closes the window with [`DISPATCH_PANIC_EXIT_CODE`], since the client's
-    /// state is not trusted after it, and gives `None`.
+    /// Runs `body` inside the boundary guard. After a panic the client's state is not trusted, so
+    /// the window closes with [`DISPATCH_PANIC_EXIT_CODE`].
     pub(crate) fn guarded<T>(
         &self,
         entry: &'static str,
@@ -426,7 +393,7 @@ impl<C: WindowCalls> WindowState<C> {
         done
     }
 
-    /// The close path (module docs of `window`), once.
+    /// Closes the window, once.
     pub(crate) fn close(&self) {
         self.close_with(None);
     }
@@ -437,38 +404,32 @@ impl<C: WindowCalls> WindowState<C> {
         self.close_with(Some(LOOP_FAILED_EXIT_CODE));
     }
 
-    /// Whether the client can be told something now: what every call that sends a message needs.
+    /// Whether the client can be called now.
     #[cfg(test)]
     pub(super) fn is_client_free(&self) -> bool {
         self.client.try_borrow_mut().is_ok()
     }
 
-    /// The close held while the client ran, taken; `None` while it still runs.
+    /// Takes the held close, unless the client still runs.
     fn take_held_close(&self) -> Option<HeldClose> {
         if self.client.try_borrow_mut().is_err() {
             return None;
         }
-        let mut held = self.held.get();
-        let close = held.close.take();
-        self.held.set(held);
-        close
+        self.update_held(|held| held.close.take())
     }
 
-    /// The client's answer to the next event held, or `None` with none left, with the client
-    /// running already, or with no client. The background it asks for is kept after each event.
+    /// Tells the client the next held event. `None` when there is none, or the client runs or is
+    /// gone.
     fn ask_client(&self) -> Option<Answer> {
         let mut client = self.client.try_borrow_mut().ok()?;
         let client = client.as_mut()?;
-        let mut held = self.held.get();
-        let event = held.take();
-        self.held.set(held);
+        let event = self.update_held(Held::take);
         let answer = client.event(event?, self.calls.now_ns());
         self.after_client(&**client);
         Some(answer)
     }
 
-    /// What is read of the client after each call: the background and the cursor. A new cursor
-    /// shows at once while the pointer is over the client area.
+    /// Reads the background, the title bar and the cursor after each call of the client.
     fn after_client(&self, client: &dyn WindowClient) {
         self.page.set(client.background());
         let (_, set) = self.title.get();
@@ -479,6 +440,13 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
+    fn update_held<T>(&self, change: impl FnOnce(&mut Held) -> T) -> T {
+        let mut held = self.held.get();
+        let done = change(&mut held);
+        self.held.set(held);
+        done
+    }
+
     fn update_cursor<T>(&self, change: impl FnOnce(&mut CursorPlace) -> T) -> T {
         let mut place = self.cursor.get();
         let done = change(&mut place);
@@ -486,20 +454,17 @@ impl<C: WindowCalls> WindowState<C> {
         done
     }
 
-    /// A pointer's lift or cancel that came while the client ran, which it cannot be told: the
-    /// input ends once it returns, so no press stays open.
+    /// Holds the end of the input for a lift or cancel the client cannot be told.
     fn hold_lost_lift(&self, message: &InputMessage) {
         let InputMessage::Pointer { message, .. } = message else {
             return;
         };
         if matches!(message.step, PointerStep::Up | PointerStep::Cancel) {
-            let mut held = self.held.get();
-            held.hold(WindowEvent::InputLost);
-            self.held.set(held);
+            self.update_held(|held| held.hold(WindowEvent::InputLost));
         }
     }
 
-    /// Windows asks which cursor shows: the app's over the client area; its own elsewhere.
+    /// Sets the app's cursor over the client area. `None` elsewhere, where Windows sets its own.
     fn cursor_message(&self, inside: bool) -> Option<isize> {
         let set = self.update_cursor(|place| place.set_cursor_message(inside))?;
         self.calls.set_cursor(system_cursor(set));
@@ -520,8 +485,7 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// Arranges what wakes the client next: a tick asked for, the deadline timer set. False when
-    /// Windows refused the timer.
+    /// Asks for a tick or sets the deadline timer. False when Windows refused the timer.
     fn arrange(&self, next: NextWake) -> bool {
         if next == NextWake::Vsync {
             self.calls.ask_tick();
@@ -530,9 +494,7 @@ impl<C: WindowCalls> WindowState<C> {
         timer == TimerSetting::Keep || self.calls.set_timer(timer)
     }
 
-    /// Paints the background the client asks for, and answers that it is painted; with none,
-    /// Windows paints what its class has, which is nothing. A client that runs is not asked: what
-    /// it said after its last event is painted.
+    /// Paints the client's background. While the client runs, the last one it asked for is used.
     fn erase_message(&self, context: usize) -> Option<isize> {
         let color = match self.client.try_borrow() {
             Ok(client) => client.as_ref()?.background(),
@@ -542,11 +504,11 @@ impl<C: WindowCalls> WindowState<C> {
         Some(1)
     }
 
-    /// The session's end. The question is answered yes at once, as Microsoft's page asks, and
-    /// nothing is closed for it, since another app can refuse. When the session does end, the
-    /// client has closed what outlives the process before this answers: Windows can end the process
-    /// right after. A client that is running (a message sent from inside its work) is told as soon
-    /// as it returns, which can be too late.
+    /// The end of the user's session. The question is answered with yes at once, as Microsoft asks,
+    /// and nothing closes for it, since another app can still refuse. See
+    /// <https://learn.microsoft.com/windows/win32/shutdown/wm-queryendsession>.
+    ///
+    /// If the client runs when the session ends, it is told once it returns, which can be too late.
     fn session_message(&self, msg: u32, wparam: usize) -> Option<isize> {
         match session_end(msg, wparam)? {
             SessionEnd::Asked => Some(1),
@@ -558,9 +520,8 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// The session's and the system's messages: a lock, the window's activation, a setting
-    /// changed, the text size's own message and the energy saver's broadcast. The procedure's answer, or `None` for another message.
-    /// The activation still goes on to end the input.
+    /// The messages about the session, the settings and the energy saver. The outer `None` passes
+    /// the message on to the other handlers.
     fn system_message(&self, msg: u32, wparam: usize, lparam: isize) -> Option<Option<isize>> {
         match msg {
             WM_WTSSESSION_CHANGE => {
@@ -579,7 +540,7 @@ impl<C: WindowCalls> WindowState<C> {
                 self.deliver(WindowEvent::SettingsChanged);
                 Some(Some(0))
             }
-            // The energy saver; the clipboard keeps the other power broadcasts (the resume).
+            // The clipboard handles the other power broadcasts.
             WM_POWERBROADCAST if wparam == PBT_POWERSETTINGCHANGE => {
                 self.energy_saver_notice(lparam);
                 Some(Some(1))
@@ -588,9 +549,7 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// A power setting's notice: the settings are read again only when the energy saver's
-    /// state changed since the notice before. A payload that is not the energy saver's `DWORD`
-    /// of 0 or 1 is refused.
+    /// Has the settings read again when the energy saver's state changed.
     fn energy_saver_notice(&self, lparam: isize) {
         let Some(on) = self
             .calls
@@ -608,8 +567,7 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// The title bar the client asked for, set when it is not the one set last. The client is
-    /// free here.
+    /// Sets the title bar when the client asks for another one.
     fn update_title(&self) {
         let (asked, set) = self.title.get();
         if let Some(dark) = asked
@@ -620,8 +578,8 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// A message that can move the app to the background or back: the move is told, and the
-    /// return asks the clip policy too.
+    /// Tells the client a move to the background or back. After the return, the clipboard checks a
+    /// clear that is due.
     fn move_message(&self, msg: u32, wparam: usize, lparam: isize) {
         let moved = self.background.borrow_mut().message(msg, wparam, lparam);
         if let Some(moved) = moved {
@@ -646,9 +604,9 @@ impl<C: WindowCalls> WindowState<C> {
         Some(0)
     }
 
-    /// The window moved to a display of another scale: it takes the scale and goes where Windows
-    /// suggests. `place` sends the new size back, which is told with the scale, so the client
-    /// lays out once; the last line tells a scale whose window kept its size.
+    /// The window is on a display with another scale. `place` sends the new size back, so the size
+    /// and the scale reach the client in one event. The last line covers a window that kept its
+    /// size.
     fn dpi_message(&self, wparam: usize, lparam: isize) {
         let suggested = self.calls.suggested_rect(lparam);
         let Some(change) = dpi_change(WM_DPICHANGED, wparam, suggested) else {
@@ -673,13 +631,13 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// The clipboard's messages, its timer and the wake from sleep: the procedure's answer, or
-    /// `None` for a message that is not the clipboard's. The client is not told.
+    /// The clipboard's messages, its timer and the wake from sleep. The outer `None` passes the
+    /// message on.
     fn clipboard_message(&self, msg: u32, wparam: usize) -> Option<Option<isize>> {
         let port = self.calls.clipboard();
         match msg {
             WM_TIMER if wparam == CLIP_TIMER_ID => self.clipboard.expired(port),
-            // Windows' timers may not count the sleep: the deadline is read again on the wake.
+            // Windows' timers may not count the time asleep, so the deadline is checked again.
             WM_POWERBROADCAST => {
                 if wparam == PBT_APMRESUMEAUTOMATIC {
                     self.clipboard.expired(port);
@@ -692,8 +650,7 @@ impl<C: WindowCalls> WindowState<C> {
         Some(Some(0))
     }
 
-    /// Carries out the clipboard's requests the client made, with the client free, and tells it
-    /// what came of them. Nothing with no request.
+    /// Carries out the client's clipboard requests and tells it the result.
     fn serve_clipboard(&self) {
         let requests = match self.client.try_borrow_mut() {
             Ok(mut client) => match client.as_mut() {
@@ -723,13 +680,10 @@ impl<C: WindowCalls> WindowState<C> {
         self.carry_out(answer);
     }
 
-    /// One method of the text store (`crate::tsf::methods`): `body` runs on the app's core and
-    /// the store's bookkeeping and answers its result and whether a frame is wanted; then what
-    /// wakes the app next is arranged. `None` with no app, and while the client runs: a call of
-    /// the text services that reaches the store from inside the client, which the order of
-    /// calls of `crate::tsf` rules out. Anything else the client asks waits for its next event:
-    /// the method runs inside a call of the text services. A refused timer closes the window
-    /// once that call returned.
+    /// Runs a method of the text store on the app. `None` without an app and while the client runs.
+    ///
+    /// This happens inside a call of the text services. So only the next wake is arranged here, and
+    /// if Windows refuses the timer the window closes later.
     pub(crate) fn text_store<R>(
         &self,
         body: impl FnOnce(&mut HostCore, &mut TextStore) -> (R, bool),
@@ -760,11 +714,8 @@ impl<C: WindowCalls> WindowState<C> {
         result
     }
 
-    /// Runs `body`, the work of one method of the text store, inside the boundary guard
-    /// (desktop spec §14.9): a panic logs `panic=tsf_store` and answers `E_FAIL`, and the window
-    /// closes with [`DISPATCH_PANIC_EXIT_CODE`], since the app's state is not trusted after it,
-    /// at its next message: the method runs inside a call of the text services, which the window
-    /// does not pull from under them.
+    /// Runs a method of the text store inside the boundary guard. After a panic it answers
+    /// `E_FAIL`, and the window closes at its next message, not inside the text services' call.
     pub(crate) fn store_method(&self, body: impl FnOnce() -> i32) -> i32 {
         guard_callback(&*self.errors, STORE_ENTRY, None, || Some(body())).unwrap_or_else(|| {
             self.close_later(DISPATCH_PANIC_EXIT_CODE);
@@ -772,25 +723,22 @@ impl<C: WindowCalls> WindowState<C> {
         })
     }
 
-    /// Holds a close with `code` and posts `WM_CLOSE`, whose turn carries it out.
+    /// Holds a close and posts `WM_CLOSE`, whose turn carries it out.
     fn close_later(&self, code: i32) {
-        let mut held = self.held.get();
-        held.hold_close(HeldClose {
+        let close = HeldClose {
             code: Some(code),
             destroy: true,
-        });
-        self.held.set(held);
+        };
+        self.update_held(|held| held.hold_close(close));
         self.calls.post_close();
     }
 
-    /// A key message the text services may eat first (`crate::tsf::keys`), offered with the
-    /// client free; one they ate reaches the client as eaten. A method of the store can have
-    /// moved the app's focus since the last turn (into a secret field, say), so the framework
-    /// hears of the work owed first, and the key is offered only while both the app's focus and
-    /// the one the framework was told are a field the store serves. While a text service holds a
-    /// lock the framework cannot hear of a new field, so a key for one is not offered: it goes to
-    /// the app and types. A key that comes while the
-    /// client runs is not offered: the store could not answer.
+    /// Offers a key to the text services. If one takes it, the client gets it as
+    /// [`InputMessage::Eaten`].
+    ///
+    /// A method of the store may have moved the app's focus since the last turn, for example into a
+    /// secret field. The text services hear of that first, and get the key only if the app's focus
+    /// and the one they were told are both a field of the store.
     fn offer_key(
         &self,
         (msg, wparam, lparam): (u32, usize, isize),
@@ -815,10 +763,8 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// Carries out the text services' work the client's calls left (`crate::tsf::TextWork`),
-    /// with the client free: the old field's context goes while the store still serves nothing,
-    /// then the focus, then the end of a composition, then the app's changes. Nothing while the
-    /// client runs, and nothing with no work. No heap operation of its own.
+    /// Carries out the work for the text services. The old field's context goes first, while the
+    /// store serves no field.
     fn serve_text(&self) {
         let leaves = match self.client.try_borrow() {
             Ok(client) => client
@@ -840,8 +786,8 @@ impl<C: WindowCalls> WindowState<C> {
             return;
         }
         let port = self.calls.text_services();
-        // Told only once the framework took it: a refused move keeps no key offered to a field
-        // the framework does not have.
+        // If the change was refused, `told` stays, so no key is offered for a field the text
+        // services do not have.
         if let Some(change) = work.focus
             && port.set_focus(change.focus, change.fresh)
         {
@@ -855,9 +801,8 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// Windows asks whether a pointer's contact is the window's to manipulate: a touchpad's goes
-    /// to the viewport, put at the content's centre first unless a manipulation runs, and the pump
-    /// starts. Any other, and one the viewport refuses, is Windows' (`None`).
+    /// Hands a touchpad's contact to the viewport, which is first put back at the content's centre
+    /// unless a manipulation runs. `None` leaves any other contact to Windows.
     fn hit_test(&self, wparam: usize) -> Option<isize> {
         let (id, at) = touchpad_contact(wparam, &self.calls)?;
         let port = self.calls.manipulation();
@@ -876,9 +821,8 @@ impl<C: WindowCalls> WindowState<C> {
         Some(0)
     }
 
-    /// While a manipulation runs, on each tick: the viewport's `Update`, then the scroll phases of
-    /// its news, told to the client with the viewport's call over, and the next tick asked for.
-    /// When a run ends, the viewport goes back to the content's centre. Nothing at rest.
+    /// Updates the viewport on a tick and tells the client the scroll phases that come of it. Does
+    /// nothing at rest.
     fn pump(&self) {
         let mut manipulation = self.manipulation.get();
         if !manipulation.is_pumping() {
@@ -889,7 +833,7 @@ impl<C: WindowCalls> WindowState<C> {
         let was_running = manipulation.is_running();
         let scrolls = manipulation.step(port.update(), now_ns);
         if was_running && !manipulation.is_running() {
-            // Back to the centre; the next contact reads the centre's transform again.
+            // The next contact reads the centre's transform again.
             let _ = port.reset();
         }
         let again = manipulation.tick_done(now_ns);
@@ -909,13 +853,13 @@ impl<C: WindowCalls> WindowState<C> {
                 self.pump();
                 self.deliver(WindowEvent::Tick);
             }
-            // No tick would come again: a window that cannot draw is no use.
+            // No tick would ever come, so the window could not draw.
             VsyncNews::Ended => self.close_with(Some(DISPATCH_PANIC_EXIT_CODE)),
         }
     }
 
-    /// Accessibility's messages (`crate::accessibility`): the procedure's answer, or `None` for
-    /// another message. The focus messages go on to the rest.
+    /// The accessibility messages. The outer `None` passes the message on, as for the focus
+    /// messages.
     fn accessibility_message(
         &self,
         msg: u32,
@@ -936,9 +880,8 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// `WM_GETOBJECT`: UI Automation's root is the adapter's, made active with the client's tree
-    /// on the first ask; any other object id is Windows'. A client that runs cannot be asked: the
-    /// adapter stands in a placeholder root, and the tree follows once the client returned.
+    /// Answers UI Automation's request for the window's root. If the client runs, the adapter uses
+    /// a placeholder and gets the tree once the client has returned.
     fn root_object(&self, wparam: usize, lparam: isize) -> Option<isize> {
         if !asks_for_root(lparam) {
             return None;
@@ -956,9 +899,8 @@ impl<C: WindowCalls> WindowState<C> {
             .root_object(wparam, lparam, &mut initial)
     }
 
-    /// Hands the adapter what the client's calls left (`crate::accessibility::WindowsSync`),
-    /// with the client free: a fresh adapter first, then the tree, whose events can send the
-    /// window `WM_GETOBJECT`. Nothing while the client runs.
+    /// Carries out the work for the accessibility adapter. The tree's events can send the window
+    /// `WM_GETOBJECT`.
     fn serve_accessibility(&self) {
         let owed = self.a11y_owed.take();
         let work = match self.client.try_borrow_mut() {
@@ -989,9 +931,8 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// The actions the adapter queued, each told to the client and its answer carried out.
-    /// A client that runs cannot be told: the requests not told go back to the front of the
-    /// queue, and are run once it returned.
+    /// Carries out the queued actions. If the client runs, they go back to the front of the queue
+    /// and run once it has returned.
     fn run_actions(&self) {
         let mut waiting = self.calls.accessibility().take_actions().into_iter();
         while let Some(request) = waiting.next() {
@@ -1015,17 +956,15 @@ impl<C: WindowCalls> WindowState<C> {
         self.run_held();
     }
 
-    /// [`WindowState::close`], with `code` in place of the client's.
     fn close_with(&self, code: Option<i32>) {
         self.close_path(code, true);
     }
 
-    /// The close path, with `code` in place of the client's, and the window destroyed after when
-    /// `destroy` says so.
+    /// Closes the client, then everything that needs the window, then the window itself.
     fn close_path(&self, code: Option<i32>, destroy: bool) {
         if self.close_client(HeldClose { code, destroy }) {
             self.calls.text_services().end();
-            // UI Automation's providers hold the adapter's tree, not the window: it goes first.
+            // UI Automation's providers hold the adapter's tree and not the window.
             self.calls.accessibility().end();
             self.clipboard.exiting(self.calls.clipboard());
             if destroy {
@@ -1034,20 +973,17 @@ impl<C: WindowCalls> WindowState<C> {
         }
     }
 
-    /// The close path up to the window itself: the window is hidden, unless Windows destroys it
-    /// already, so none that draws no more stays on the screen while the client closes; the client
-    /// closes and is gone, the timer is cancelled and the vsync thread ends. False when it was done
-    /// before, and while the client runs: the close is held then, and [`WindowState::deliver`]
-    /// carries it out once the client returned. The client is taken out first, so a message or a
-    /// panic from here on finds none.
+    /// Closes the client. False when that has happened before, or when the client runs and the
+    /// close is held.
+    ///
+    /// The client is taken out first, so a message or a panic from here on finds none. The window
+    /// is hidden while the client closes, since it no longer draws.
     fn close_client(&self, close: HeldClose) -> bool {
-        // The borrow ends here: the client's close runs with the slot free.
+        // The borrow ends here, before the client's close runs.
         let taken = match self.client.try_borrow_mut() {
             Ok(mut client) => client.take(),
             Err(_) => {
-                let mut held = self.held.get();
-                held.hold_close(close);
-                self.held.set(held);
+                self.update_held(|held| held.hold_close(close));
                 return false;
             }
         };
@@ -1061,7 +997,7 @@ impl<C: WindowCalls> WindowState<C> {
             client.close()
         });
         self.exit.set(Some(close.code.unwrap_or(closed)));
-        // The viewport goes while the window is still there.
+        // The viewport has to go before the window.
         self.calls.manipulation().end();
         self.calls.set_timer(TimerSetting::Cancel);
         self.calls.end_vsync();

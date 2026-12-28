@@ -1,6 +1,3 @@
-//! The virtual list driven through an `App`: which rows are built, where they are, how many
-//! are alive while scrolling 10 000 of them, and what happens when the count changes.
-
 use framebind_core::testing;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -28,28 +25,27 @@ const FONT: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MP
 const MS: i64 = 1_000_000;
 const ROW: f32 = 100.0;
 const ROW_FILL: Rgba = Rgba(200, 200, 200, 255);
-/// The 800 dp viewport shows at most 9 rows of 100 dp (8, plus one more when misaligned).
+/// The 800 dp viewport shows 8 rows, or parts of 9.
 const MAX_VISIBLE: usize = 9;
-/// Rows built beyond the visible ones: 4 above and 4 below.
+/// 4 above and 4 below.
 const BUFFER: usize = 8;
 
 fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// What the rows report to the test.
 #[derive(Default)]
 struct Probe {
     /// How many times each index was built.
     builds: RefCell<HashMap<usize, usize>>,
-    /// The indices whose row scope is alive.
+    /// The indices of the live rows.
     live: RefCell<BTreeSet<usize>>,
-    /// Each live row's own state (a signal made in its scope; a tap adds 1).
+    /// A signal in each live row's scope. A tap adds 1.
     state: RefCell<HashMap<usize, Signal<u32>>>,
     log: RefCell<Vec<String>>,
 }
 
-/// A row filling its 100 dp slot, with a label; a tap logs `tap {i}` and adds 1 to its state.
+/// Fills its slot. A tap logs `tap {i}`.
 fn list_row(i: usize, probe: &Rc<Probe>) -> impl View + 'static + use<> {
     let probe = probe.clone();
     move |cx: &mut BuildCx| {
@@ -99,8 +95,7 @@ struct Fixture {
     now: i64,
 }
 
-/// A 400 × 800 dp screen filled by a virtual list of `len` rows of 100 dp. The first frame,
-/// at 0, is drawn.
+/// `len` rows of 100 dp in a 400 x 800 dp screen, with the first frame drawn.
 fn fixture(len: usize) -> Fixture {
     let probe: Rc<Probe> = Rc::default();
     let slots: Rc<RefCell<Option<Signals>>> = Rc::default();
@@ -137,14 +132,14 @@ impl Fixture {
             .pointer(PointerEvent::touch(phase, 0, x, y, ms * MS));
     }
 
-    /// Draws the frame at `ms`; whether another one is wanted.
+    /// Returns whether another frame is wanted.
     fn frame(&mut self, ms: i64) -> bool {
         self.now = ms;
         self.app.frame(ms * MS).is_some_and(|f| f.wants_next)
     }
 
-    /// Frames every 16 ms from `ms` while they are wanted, calling `each` after every one.
-    /// Returns the time of the last frame.
+    /// Draws frames while they are wanted, with `each` after every one. Returns the time of the
+    /// last.
     fn run(&mut self, mut ms: i64, mut each: impl FnMut(&mut Fixture)) -> i64 {
         for _ in 0..1_000 {
             ms += 16;
@@ -162,7 +157,6 @@ impl Fixture {
         self.app.update(|| s.get_untracked())
     }
 
-    /// Jumps to `v` and draws a frame.
     fn jump(&mut self, v: f32) {
         let s = self.offset;
         self.app.update(|| s.set(v));
@@ -189,7 +183,7 @@ impl Fixture {
         std::mem::take(&mut *self.probe.log.borrow_mut())
     }
 
-    /// The screen y (dp) of each painted row's top, repainted now, in order.
+    /// The screen top of each painted row, in dp.
     fn row_tops(&mut self) -> Vec<f32> {
         self.app.repaint_all();
         let frame = self.app.frame(self.now * MS).expect("invalidated");
@@ -202,7 +196,7 @@ impl Fixture {
             .collect()
     }
 
-    /// A flick upwards from y 700: five moves of `step` dp 10 ms apart, released at the last.
+    /// Five upward moves of `step` dp, 10 ms apart.
     fn flick(&mut self, step: f32, ms: i64) {
         self.at(PointerPhase::Down, 200.0, 700.0, ms);
         for i in 1..=5 {
@@ -217,7 +211,7 @@ impl Fixture {
     }
 }
 
-/// The rows a viewport at `offset` builds: the visible ones and 4 on each side.
+/// The visible rows and 4 on each side.
 fn expected(offset: f32, len: usize) -> Vec<usize> {
     let first = ((offset.max(0.0) / ROW).floor() as usize).saturating_sub(4);
     let end = (((offset + 800.0) / ROW).ceil() as usize + 4).min(len);
@@ -226,22 +220,19 @@ fn expected(offset: f32, len: usize) -> Vec<usize> {
 
 #[test]
 fn visible_range_edges() {
-    // 100 dp rows, an 800 dp viewport.
     assert_eq!(visible_range(0.0, 800.0, 100.0, 100), (0, 12));
     assert_eq!(visible_range(1_234.0, 800.0, 100.0, 100), (8, 25));
-    // Overscrolled past the start: the first rows.
+    // Overscrolled past the start.
     assert_eq!(visible_range(-150.0, 800.0, 100.0, 100), (0, 11));
-    // Past the end (the list shrank under the offset): nothing until the clamp.
+    // Past the end, as after the list shrank.
     assert_eq!(visible_range(9_000.0, 800.0, 100.0, 50), (50, 50));
     assert_eq!(visible_range(0.0, 800.0, 100.0, 0), (0, 0));
-    // Not laid out yet: the first rows below the fold.
+    // Not laid out yet.
     assert_eq!(visible_range(0.0, 0.0, 100.0, 100), (0, 4));
-    // An offset exactly on a row boundary: rows 10..20 show (row 20 starts at the bottom edge
-    // and is not visible), plus 4 on each side.
+    // On a row boundary. Row 20 starts at the bottom edge and does not show.
     assert_eq!(visible_range(800.0, 800.0, 80.0, 1_000), (6, 24));
     assert_eq!(visible_range(799.5, 800.0, 80.0, 1_000), (5, 24));
     assert_eq!(visible_range(800.5, 800.0, 80.0, 1_000), (6, 25));
-    // Broken input never builds more than the buffer around the viewport.
     assert_eq!(visible_range(f32::NAN, f32::NAN, 100.0, 100), (0, 4));
     assert_eq!(visible_range(f32::INFINITY, 800.0, 100.0, 100), (0, 12));
     let (first, end) = visible_range(f32::MAX, 800.0, 100.0, usize::MAX);
@@ -271,7 +262,7 @@ fn bad_row_height_is_one_dp() {
         });
         app.set_viewport(400, 800, 1.0);
         app.frame(0).expect("frame");
-        // 800 rows of 1 dp fill the viewport, and 4 more below.
+        // 800 rows of 1 dp fill the viewport, and 4 more are built.
         assert_eq!(built.borrow().len(), 804, "row height {rh}");
     }
 }
@@ -288,16 +279,14 @@ fn rows_built_at_correct_positions() {
     assert_eq!(f.offset(), 1_234.0);
     assert_eq!(f.live(), expected(1_234.0, 100));
     assert_eq!(f.live(), (8..25).collect::<Vec<_>>());
-    // Painted only where visible: rows 12 (1200..1300) to 20 (2000..2100), each at its index ×
-    // 100, moved by the offset.
+    // Rows 12 to 20 show.
     let tops = f.row_tops();
     let want: Vec<f32> = (12..=20).map(|i| i as f32 * ROW - 1_234.0).collect();
     assert_eq!(tops, want);
-    // Hit where drawn: y 400 is 1634 in the list, row 16.
+    // y 400 is 1,634 in the list.
     f.at(PointerPhase::Down, 200.0, 400.0, 1_000);
     f.at(PointerPhase::Up, 200.0, 400.0, 1_020);
     assert_eq!(f.take(), ["tap 16"]);
-    // The content is len × row height: a jump past the end stops at 100 × 100 − 800.
     f.jump(1e9);
     assert_eq!(f.offset(), 9_200.0);
     assert_eq!(f.live(), (88..100).collect::<Vec<_>>());
@@ -319,7 +308,6 @@ fn ten_thousand_rows_keep_element_count_bounded() {
     );
     let rows_at_top = f.live().len();
     assert_eq!(rows_at_top, 12);
-    // Elements per row, from two states with different row counts.
     f.jump(1_000.0);
     assert_eq!(f.live().len(), 16);
     let per_row = (AppCounts::of(&f.app).live_elements - elements) / (16 - rows_at_top);
@@ -347,7 +335,7 @@ fn ten_thousand_rows_keep_element_count_bounded() {
             nodes - elements
         );
     };
-    // Through all of them in steps shorter than the buffer: every row is built on the way.
+    // Steps shorter than the buffer, so every row is built on the way.
     let mut o = 0.0;
     while o < 1_000_000.0 {
         o += 350.0;
@@ -359,7 +347,6 @@ fn ten_thousand_rows_keep_element_count_bounded() {
     let missed: Vec<usize> = (0..10_000).filter(|&i| f.builds(i) == 0).collect();
     assert!(missed.is_empty(), "never built: {missed:?}");
 
-    // Flung fast from the top: bounded in every frame too.
     f.jump(0.0);
     let mut ms = f.now + 100;
     for _ in 0..3 {
@@ -369,7 +356,6 @@ fn ten_thousand_rows_keep_element_count_bounded() {
     }
     assert!(f.offset() > 5_000.0, "it flung far: {}", f.offset());
 
-    // Back at the top, the disposed rows freed their elements, layout nodes and reactive nodes.
     f.jump(0.0);
     assert_eq!(f.live(), expected(0.0, 10_000));
     assert_eq!(AppCounts::of(&f.app).live_elements, elements);
@@ -380,7 +366,6 @@ fn ten_thousand_rows_keep_element_count_bounded() {
 #[test]
 fn row_scope_state_survives_small_scroll() {
     let mut f = fixture(100);
-    // Row 2 counts two taps in its own state.
     for t in [100, 200] {
         f.at(PointerPhase::Down, 200.0, 250.0, t);
         f.at(PointerPhase::Up, 200.0, 250.0, t + 20);
@@ -389,14 +374,12 @@ fn row_scope_state_survives_small_scroll() {
     let state = f.probe.state.borrow()[&2];
     assert_eq!(f.app.update(|| state.get_untracked()), 2);
     let built: Vec<usize> = (0..12).map(|i| f.builds(i)).collect();
-    // A small scroll keeps every row still in range: none is built again, row 2 keeps its state.
     f.jump(50.0);
     f.jump(399.0);
     assert_eq!(f.live(), (0..16).collect::<Vec<_>>());
     assert_eq!((0..12).map(|i| f.builds(i)).collect::<Vec<_>>(), built);
     assert!(f.app.update(|| state.is_alive()));
     assert_eq!(f.app.update(|| state.get_untracked()), 2);
-    // A drag that stays within the buffer keeps them too.
     f.at(PointerPhase::Down, 200.0, 600.0, 1_000);
     f.at(PointerPhase::Move, 200.0, 590.0, 1_010);
     f.at(PointerPhase::Move, 200.0, 500.0, 1_020);
@@ -405,7 +388,7 @@ fn row_scope_state_survives_small_scroll() {
     assert_eq!(f.offset(), 489.0);
     assert_eq!(f.builds(2), 1);
     assert_eq!(f.app.update(|| state.get_untracked()), 2);
-    // Far away and back: row 2 was disposed with its state and is built afresh.
+    // Row 2 was disposed with its state.
     f.jump(5_000.0);
     assert!(!f.live().contains(&2));
     assert!(!f.app.update(|| state.is_alive()), "its scope was disposed");
@@ -420,29 +403,24 @@ fn shrinking_list_clamps_offset() {
     let mut f = fixture(10_000);
     f.jump(999_200.0);
     assert_eq!(f.offset(), 999_200.0);
-    // To 50 rows: the content's new height clamps the offset to 5000 − 800, and the rows there
-    // are built where they belong.
+    // 50 rows are 5,000 dp, so the offset is clamped to 4,200.
     f.set_len(50);
     assert_eq!(f.offset(), 4_200.0);
     assert_eq!(f.live(), (38..50).collect::<Vec<_>>());
     let tops = f.row_tops();
     let want: Vec<f32> = (42..50).map(|i| i as f32 * ROW - 4_200.0).collect();
     assert_eq!(tops, want);
-    // Shorter than the viewport: back to the top.
     f.set_len(5);
     assert_eq!(f.offset(), 0.0);
     assert_eq!(f.live(), (0..5).collect::<Vec<_>>());
     assert_eq!(f.row_tops(), [0.0, 100.0, 200.0, 300.0, 400.0]);
-    // To 0: nothing left, and nothing breaks.
     f.set_len(0);
     assert_eq!(f.offset(), 0.0);
     assert!(f.live().is_empty());
     assert!(f.row_tops().is_empty());
-    // And back.
     f.set_len(100);
     assert_eq!(f.live(), expected(0.0, 100));
 
-    // Shrunk mid-fling: clamped, stopped, and idle.
     f.set_len(10_000);
     let ms = f.now + 100;
     f.flick(60.0, ms);
@@ -464,7 +442,6 @@ fn empty_list() {
     assert!(f.row_tops().is_empty());
     f.jump(500.0);
     assert_eq!(f.offset(), 0.0, "nothing to scroll");
-    // A drag overscrolls and springs back to 0.
     f.at(PointerPhase::Down, 200.0, 600.0, 1_000);
     f.at(PointerPhase::Move, 200.0, 590.0, 1_010);
     f.at(PointerPhase::Move, 200.0, 400.0, 1_020);
@@ -474,16 +451,14 @@ fn empty_list() {
     assert_eq!(f.offset(), 0.0);
     assert!(f.live().is_empty());
     assert!(f.app.frame((end + 16) * MS).is_none(), "idle");
-    // Rows that arrive later show.
     f.set_len(3);
     assert_eq!(f.live(), [0, 1, 2]);
     assert_eq!(f.row_tops(), [0.0, 100.0, 200.0]);
 }
 
-/// The per-frame UI cost of scrolling 10 000 rows at phone size: a 1080 × 2400 px screen at
-/// density 2.75 (393 × 873 dp), rows of 72 dp with two lines of text. Drags and flings through
-/// the list; prints the time of each `pointer` + `frame` pair. A measurement, not a check: run
-/// it in release with `cargo test --release -p framebind-widgets scroll_frame_cost -- --nocapture`.
+/// A measurement, not a check: prints the time of each `pointer` and `frame` pair on a 1080 x 2400
+/// px screen. Run it with `cargo test --release -p framebind-widgets scroll_frame_cost --
+/// --nocapture`.
 #[test]
 fn scroll_frame_cost() {
     use std::time::Duration;
@@ -499,7 +474,6 @@ fn scroll_frame_cost() {
     assert!(travelled > 10_000.0, "it scrolled: {travelled}");
 }
 
-/// One row of [`scroll_frame_cost`]'s list: 72 dp, two lines of text, tappable.
 fn note_row(i: usize) -> impl View {
     move |cx: &mut BuildCx| {
         let r = cx.element();
@@ -529,8 +503,6 @@ fn note_row(i: usize) -> impl View {
     }
 }
 
-/// [`scroll_frame_cost`]'s app: 10 000 [`note_row`]s on a 1080 × 2400 px screen at density
-/// 2.75, drawn once; and the list's offset.
 fn phone_list_app() -> (App, Signal<f32>) {
     let offset_slot: Rc<RefCell<Option<Signal<f32>>>> = Rc::default();
     let s = offset_slot.clone();
@@ -552,8 +524,7 @@ fn phone_list_app() -> (App, Signal<f32>) {
     (app, offset)
 }
 
-/// A drag of 25 dp per 16 ms frame for a third of a second, then a flick and its fling, from
-/// `ms`; the time of each `pointer` + `frame` pair goes in `times`.
+/// Adds the time of each `pointer` and `frame` pair to `times`.
 fn drag_then_fling(app: &mut App, ms: &mut i64, times: &mut Vec<std::time::Duration>) {
     use std::time::Instant;
     let px = |dp: f32| dp * 2.75;
@@ -583,7 +554,7 @@ fn drag_then_fling(app: &mut App, ms: &mut i64, times: &mut Vec<std::time::Durat
         app.frame(*ms * MS);
         times.push(start.elapsed());
     }
-    // A flick: 60 dp per 10 ms (6000 dp/s), then the fling.
+    // 6,000 dp/s.
     for _ in 0..4 {
         *ms += 10;
         y -= 60.0;
@@ -613,7 +584,6 @@ fn drag_then_fling(app: &mut App, ms: &mut i64, times: &mut Vec<std::time::Durat
     }
 }
 
-/// Prints the frame times of [`scroll_frame_cost`]: mean, median, 95th percentile and worst.
 fn print_frame_costs(times: &mut [std::time::Duration], travelled: f32) {
     times.sort();
     let us = |d: std::time::Duration| d.as_secs_f64() * 1e6;
@@ -634,13 +604,12 @@ fn print_frame_costs(times: &mut [std::time::Duration], travelled: f32) {
     );
 }
 
-/// An item's fill: a red channel per id, so a painted row tells which item it shows.
+/// The red channel tells which item a painted row shows.
 fn item_fill(id: u32) -> Rgba {
     Rgba(id as u8, 40, 40, 255)
 }
 
-/// A list of items with ids 100.. whose rows each keep a state signal in their scope, keyed
-/// by id when `keyed`. Returns the app, the items, and each live row's state by the id it
+/// Rows with a state signal, keyed by id when `keyed`. The states are keyed by the item each row
 /// was built for.
 type States = Rc<RefCell<HashMap<u32, Signal<u32>>>>;
 
@@ -657,7 +626,7 @@ fn items_app(keyed: bool) -> (App, Signal<Vec<u32>>, States) {
                 move || items.with(Vec::len),
                 ROW,
                 move |i| {
-                    // Read once, at build: the row follows this item from then on (when keyed).
+                    // Read once, at the build.
                     let id = items.with(|v| v[i]);
                     let st = st.clone();
                     move |cx: &mut BuildCx| {
@@ -692,7 +661,7 @@ fn items_app(keyed: bool) -> (App, Signal<Vec<u32>>, States) {
     (app, items, states)
 }
 
-/// The painted rows: (item id by fill, screen y), repainted at `ms`.
+/// As the item's id and the screen top.
 fn painted_items(app: &mut App, ms: i64) -> Vec<(u32, f32)> {
     app.repaint_all();
     let frame = app.frame(ms * MS).expect("invalidated");
@@ -714,10 +683,8 @@ fn painted_items(app: &mut App, ms: i64) -> Vec<(u32, f32)> {
 #[test]
 fn keyed_rows_follow_their_items() {
     let (mut app, items, states) = items_app(true);
-    // Item 105 (row 5) holds state in its row's scope.
     let held = states.borrow()[&105];
     app.update(|| held.set(42));
-    // Item 103 is deleted: the rows below move up one place, keeping their scopes.
     app.update(|| items.update(|v| v.retain(|&id| id != 103)));
     app.frame(16 * MS);
     assert!(app.update(|| held.is_alive()), "item 105's row was kept");
@@ -730,17 +697,14 @@ fn keyed_rows_follow_their_items() {
         !states.borrow().contains_key(&103),
         "item 103's row is gone"
     );
-    // Every painted row shows the item at its current index, at that index × 100.
     let order = app.update(|| items.get_untracked());
     let painted = painted_items(&mut app, 32);
     let want: Vec<(u32, f32)> = (0..8).map(|i| (order[i], i as f32 * ROW)).collect();
     assert_eq!(painted, want);
     assert_eq!(painted[4], (105, 400.0), "item 105 is at index 4 now");
-    // The live rows are exactly the items in range (0..12), each once.
     let mut live: Vec<u32> = states.borrow().keys().copied().collect();
     live.sort_unstable();
     assert_eq!(live, order[..12]);
-    // Inserted at the top: everything moves down, still kept.
     app.update(|| items.update(|v| v.insert(0, 119)));
     app.frame(48 * MS);
     assert_eq!(app.update(|| held.get_untracked()), 42);
@@ -751,8 +715,7 @@ fn keyed_rows_follow_their_items() {
 
 #[test]
 fn index_keys_stay_with_indices() {
-    // Without `.key`, rows belong to indices: the row at 3 survives the delete with its scope
-    // (and the item it was built for), as documented.
+    // Without a key a row belongs to its index and keeps the item it was built for.
     let (mut app, items, states) = items_app(false);
     let at_three = states.borrow()[&103];
     app.update(|| items.update(|v| v.retain(|&id| id != 103)));
@@ -762,8 +725,7 @@ fn index_keys_stay_with_indices() {
     assert_eq!(painted[3], (103, 300.0));
 }
 
-/// A 400 × 800 dp column: a 64 dp header that keeps the default shrink (1), then a list of
-/// `len` rows. Returns the app and the header's and the list's elements.
+/// A 64 dp header that can shrink, over a list of `len` rows.
 fn header_over_list(
     len: usize,
     built: Rc<RefCell<BTreeSet<usize>>>,
@@ -802,11 +764,10 @@ fn header_over_list(
 fn header_above_long_list_keeps_its_height() {
     let built: Rc<RefCell<BTreeSet<usize>>> = Rc::default();
     let (app, header, list) = header_over_list(10_000, built.clone());
-    // The list's viewport starts from 0 (flex: 1 1 0), not from its million-dp content, so
-    // the column has nothing to take from the header.
+    // The list asks for no height, so it takes nothing from the header.
     assert_eq!(app.layout_of(header).map(|f| f.h), Some(64.0));
     assert_eq!(app.layout_of(list).map(|f| (f.y, f.h)), Some((64.0, 736.0)));
-    // 736 dp shows rows 0..8, and 4 more below.
+    // Rows 0 to 8 show in 736 dp, and 4 more are built.
     assert_eq!(built.borrow().len(), 12);
 }
 
@@ -817,7 +778,7 @@ fn list_in_fit_content_parent_builds_few_rows() {
     let mut app = App::new(painter(), move || {
         move |cx: &mut BuildCx| {
             let root = cx.element();
-            // A vertical scroll's content has no definite height: it is fit-content.
+            // A vertical scroll's content has no definite height.
             let outer = scroll_view((virtual_list(
                 || 2_000,
                 ROW,
@@ -869,11 +830,11 @@ fn list_extent_sets_its_height() {
     app.frame(0).expect("frame");
     let list = ids.borrow_mut().take().expect("built");
     assert_eq!(app.layout_of(list).map(|f| f.h), Some(300.0));
-    // 300 dp shows rows 0..3, and 4 more below.
+    // Rows 0 to 3 show in 300 dp, and 4 more are built.
     assert_eq!(built.borrow().len(), 7);
 }
 
-/// An element already built, as a view.
+/// An element that is built already.
 struct Built(ElementId);
 
 impl View for Built {
@@ -886,7 +847,6 @@ impl View for Built {
 fn shrinking_list_mid_drag_keeps_rows_in_view() {
     let mut f = fixture(10_000);
     f.jump(5_000.0);
-    // A finger drags the list up 300 dp, and holds it.
     let ms = f.now + 100;
     f.at(PointerPhase::Down, 200.0, 700.0, ms);
     for i in 1..=10 {
@@ -899,19 +859,16 @@ fn shrinking_list_mid_drag_keeps_rows_in_view() {
     }
     let dragged = f.offset();
     assert!(dragged > 5_200.0, "{dragged}");
-    // Items go: 10 rows (max 200) under the finger. The rows at the new end show at once,
-    // not a blank list 5 000 dp past it.
+    // 10 rows leave a range of 200 dp under the finger.
     f.set_len(10);
     assert_eq!(f.offset(), 200.0);
     assert_eq!(f.live(), (0..10).collect::<Vec<_>>());
     let want: Vec<f32> = (2..10).map(|i| i as f32 * ROW - 200.0).collect();
     assert_eq!(f.row_tops(), want);
-    // The finger moves on: 1:1 back inwards.
     let t = f.now + 16;
     f.at(PointerPhase::Move, 200.0, 450.0, t);
     assert!((f.offset() - 150.0).abs() < 1e-3, "{}", f.offset());
     assert!(!f.row_tops().is_empty());
-    // Released, it rests in range.
     f.at(PointerPhase::Up, 200.0, 450.0, t + 300);
     f.run(t + 300, |_| {});
     assert!((0.0..=200.0).contains(&f.offset()), "{}", f.offset());
@@ -937,7 +894,6 @@ fn disposed_offset_signal_is_harmless() {
     app.frame(0).expect("first frame");
     let (owner, offset) = made.borrow().expect("built");
     app.update(move || owner.dispose());
-    // A drag still scrolls, and builds the rows it brings in.
     app.pointer(PointerEvent::touch(
         PointerPhase::Down,
         0,
@@ -980,7 +936,7 @@ fn disposed_offset_signal_is_harmless() {
 #[cfg(debug_assertions)]
 #[should_panic(expected = "rows past MAX_DP")]
 fn rows_cut_at_max_dp_assert() {
-    // Rows of 1 000 000 dp: the content holds 8 of them.
+    // 8 of these rows fit.
     let mut app = App::new(painter(), move || {
         move |cx: &mut BuildCx| {
             virtual_list(|| 9, 1_000_000.0, |_| |cx: &mut BuildCx| cx.element()).build(cx)
@@ -1003,7 +959,7 @@ fn rows_within_max_dp_do_not_assert() {
 
 #[test]
 fn rows_cut_at_max_dp_are_logged_by_count() {
-    // Rows of 1 000 000 dp: the content holds 8 of them.
+    // 8 of these rows fit.
     let len = Rc::new(std::cell::Cell::new(None::<Signal<usize>>));
     let l = len.clone();
     let mut app = App::new(painter(), move || {
@@ -1022,7 +978,7 @@ fn rows_cut_at_max_dp_are_logged_by_count() {
     app.frame(0).expect("first frame");
     assert_eq!(app.take_warnings(), []);
     let n = len.get().expect("built");
-    // Debug builds also assert; the warning is queued first either way.
+    // Debug builds also assert, after the warning.
     let grew = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.update(|| n.set(11))));
     assert_eq!(grew.is_err(), cfg!(debug_assertions));
     assert_eq!(

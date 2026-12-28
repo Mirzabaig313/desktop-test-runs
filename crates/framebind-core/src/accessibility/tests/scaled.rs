@@ -1,6 +1,4 @@
-//! Accessibility inside a scaled subtree: a node's bounds are the box it is drawn in, an editor's
-//! text runs are too, and a click at a box's centre reaches the drawn centre. A tree with no
-//! scale has the bounds it always had.
+//! Accessibility inside a scaled subtree: bounds, text runs and clicks.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -12,7 +10,6 @@ use framebind_text::EditBuffer;
 use super::{click_on, colors, config, node_of, painted, painter, runs_of, sized, style, tree_of};
 use crate::{App, BuildCx, ElementId, InputKind, Semantics, TextInputConfig, Transform, signal};
 
-/// An absolutely placed box at `(x, y)` dp.
 fn placed(x: f32, y: f32, w: f32, h: f32) -> LayoutStyle {
     LayoutStyle {
         position: Position::Absolute,
@@ -25,8 +22,8 @@ fn placed(x: f32, y: f32, w: f32, h: f32) -> LayoutStyle {
     }
 }
 
-/// A 400 × 600 dp window at `scale` px per dp: a root, and in it a 200 × 200 dp holder at
-/// (0, 0), bound to `transform` when there is one, that holds what `build` makes.
+/// A 400 × 600 dp window whose root holds a 200 × 200 dp holder at (0, 0). `transform` is bound to
+/// the holder, and `build` makes its content.
 fn scaled_app(
     scale: f32,
     transform: Option<Transform>,
@@ -55,7 +52,6 @@ fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Rect {
     Rect { x0, y0, x1, y1 }
 }
 
-/// A button of 100 × 100 dp at (0, 0) with a tap handler.
 fn button(cx: &mut BuildCx) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, || placed(0.0, 0.0, 100.0, 100.0));
@@ -76,14 +72,14 @@ fn a_scaled_buttons_node_has_the_drawn_box() {
     let update = tree_of(&mut app);
     let (_, n) = node_of(&app, &update, b);
     assert_eq!(n.role(), AkRole::Button);
-    // Laid out at (0, 0, 100, 100) in the holder; drawn at half size about its centre.
+    // 100 × 100 dp at (0, 0), drawn at half size about the holder's centre.
     assert_eq!(n.bounds(), Some(rect(50.0, 50.0, 100.0, 100.0)));
     assert_eq!(n.bounds(), Some(painted(&app, b)));
 }
 
 #[test]
 fn an_unscaled_tree_has_the_bounds_it_had() {
-    // Frames that are not exact in `f32`, at a density that is not a whole number.
+    // Values that are not exact in `f32`, at a density that is not a whole number.
     let bounds = |transform: Option<Transform>| {
         let made = Rc::new(Cell::new(None));
         let m = made.clone();
@@ -117,7 +113,7 @@ fn an_unscaled_tree_has_the_bounds_it_had() {
     );
 }
 
-/// A one-line text input of `text` at (20, 30) dp, 150 × 40 dp, that is its own editor.
+/// A text input of 150 × 40 dp at (20, 30) dp that is its own editor.
 fn editor_in_holder(cx: &mut BuildCx, text: &str) -> ElementId {
     let e = cx.text(String::new, style);
     cx.bind_layout(e, || placed(20.0, 30.0, 150.0, 40.0));
@@ -130,7 +126,7 @@ fn editor_in_holder(cx: &mut BuildCx, text: &str) -> ElementId {
     e
 }
 
-/// The bounds of the text runs of an editor of "hello world" in the holder, and of the editor.
+/// The bounds of the text runs of "hello world" and of its editor.
 fn run_bounds(transform: Option<Transform>) -> (Vec<Rect>, Rect) {
     let made = Rc::new(Cell::new(None));
     let m = made.clone();
@@ -149,7 +145,7 @@ fn run_bounds(transform: Option<Transform>) -> (Vec<Rect>, Rect) {
     (runs, n.bounds().expect("the field has bounds"))
 }
 
-/// A point of the holder's content under a scale of 0.5 about its centre (100, 100).
+/// `v` under a scale of 0.5 about the holder's centre, 100.
 fn halved(v: f64) -> f64 {
     100.0 + 0.5 * (v - 100.0)
 }
@@ -205,6 +201,6 @@ fn a_click_lands_on_the_drawn_centre() {
     let e = made.get().expect("built");
     tree_of(&mut app);
     assert!(click_on(&mut app, e));
-    // The middle of the box in its own dp, not of the drawn half-size one.
+    // In the box's own dp and not in those of the half-size drawing.
     assert_eq!(*got.borrow(), [(50.0, 50.0)]);
 }

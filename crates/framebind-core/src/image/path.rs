@@ -1,4 +1,4 @@
-//! `AssetPath` and `FilePath`: the checked names of a bundled asset and of a file.
+//! Checked paths of bundled assets and of files.
 
 use std::fmt;
 
@@ -6,26 +6,24 @@ use zeroize::Zeroizing;
 
 use super::{ImageError, MAX_ASSET_PATH_BYTES, MAX_FILE_PATH_BYTES};
 
-/// The path of an asset inside the app's asset folder, checked when made: relative, UTF-8,
-/// at most [`MAX_ASSET_PATH_BYTES`], with no empty, `.` or `..` component, no leading `/` or
-/// `\`, no control character (U+0000 to U+001F, U+007F) and no `:`. Both `/` and `\` separate
-/// components, so neither can climb out of the folder; a `:` could name a Windows drive
-/// (`C:x`, `C:\x`) or an NTFS alternate data stream (`a.png:stream`).
+/// The path of an asset inside the app's asset folder. It is relative, has at most
+/// [`MAX_ASSET_PATH_BYTES`] and cannot leave the folder. Empty, `.` and `..` components, a leading
+/// separator, control characters and `:` are refused.
 ///
-/// Names compare as written: an APK's assets are case-sensitive, and so is the asset reader of
-/// Linux and Windows, while an Apple bundle on a case-insensitive volume is not, so name assets
-/// in one case. Split folders with `/`: a `\` is a part of a name on Linux, and Windows' reader
-/// refuses it. The path is wiped when it drops; its `Debug` prints the length only.
+/// Split folders with `/`. A `\` is refused by the reader on Windows and is part of a name on
+/// Linux. Use one letter case: Apple volumes can ignore the case, and the other platforms do not.
+///
+/// The path is wiped when it drops, and `Debug` prints only its length.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AssetPath(Zeroizing<String>);
 
 impl AssetPath {
-    /// The checked path `path`.
+    /// Checks `path`.
     ///
     /// # Errors
     ///
-    /// [`ImageError::TooLarge`] past [`MAX_ASSET_PATH_BYTES`], found before any copy;
-    /// [`ImageError::Malformed`] for any other refused form.
+    /// [`ImageError::TooLarge`] past [`MAX_ASSET_PATH_BYTES`]. [`ImageError::Malformed`] for a path
+    /// that is refused.
     pub fn new(path: &str) -> Result<AssetPath, ImageError> {
         if path.len() > MAX_ASSET_PATH_BYTES {
             return Err(ImageError::TooLarge);
@@ -33,12 +31,12 @@ impl AssetPath {
         if path.chars().any(is_control) {
             return Err(ImageError::Malformed);
         }
-        // On Windows a drive prefix (`C:x`, `C:\x`) makes `join` drop the asset folder, and
-        // `a.png:stream` names an NTFS alternate data stream.
+        // On Windows, joining `C:x` drops the asset folder, and `a.png:stream` names an alternate
+        // data stream.
         if path.contains(':') {
             return Err(ImageError::Malformed);
         }
-        // A leading separator makes an empty first component, so it is refused here too.
+        // A leading separator gives an empty first component.
         let climbs = |part: &str| part.is_empty() || part == "." || part == "..";
         if path.split(['/', '\\']).any(climbs) {
             return Err(ImageError::Malformed);
@@ -46,7 +44,7 @@ impl AssetPath {
         Ok(AssetPath(Zeroizing::new(path.to_owned())))
     }
 
-    /// The path, as it was given.
+    /// The path as it was given.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -60,24 +58,25 @@ impl fmt::Debug for AssetPath {
     }
 }
 
-/// The absolute path of a file, checked when made: it starts with `/`, or with a drive (one ASCII
-/// letter, `:`, then `\` or `/`, as in `C:\x`), is UTF-8, holds no NUL and is at most
-/// [`MAX_FILE_PATH_BYTES`]. The two forms are taken on every system, and the host's reader refuses
-/// the one that is not its own ([`ImageError::Io`]): a drive path where `/` is the root, and on
-/// Windows a path that starts with `/`, so `//server/share/x`, which Windows reads as a path to
-/// another machine, is never opened. Which file it names is the app's choice: the host's reader
-/// reads any regular file the process can read. The path is wiped when it drops; its `Debug`
-/// prints the length only.
+/// The absolute path of a file. It starts with `/` or with a drive such as `C:\`, holds no NUL and
+/// has at most [`MAX_FILE_PATH_BYTES`].
+///
+/// Both forms are accepted everywhere, and the host's reader refuses the one that is foreign to its
+/// system with [`ImageError::Io`]. Windows thus never opens `//server/share/x`, a path to another
+/// machine. The reader opens any regular file that the process can read, so the choice of the path
+/// is up to the app.
+///
+/// The path is wiped when it drops, and `Debug` prints only its length.
 #[derive(Clone, PartialEq, Eq)]
 pub struct FilePath(Zeroizing<String>);
 
 impl FilePath {
-    /// The checked path `path`.
+    /// Checks `path`.
     ///
     /// # Errors
     ///
-    /// [`ImageError::TooLarge`] past [`MAX_FILE_PATH_BYTES`], found before any copy;
-    /// [`ImageError::Malformed`] when it starts with neither `/` nor a drive, or holds a NUL.
+    /// [`ImageError::TooLarge`] past [`MAX_FILE_PATH_BYTES`]. [`ImageError::Malformed`] when it
+    /// starts with neither `/` nor a drive, or holds a NUL.
     pub fn new(path: &str) -> Result<FilePath, ImageError> {
         if path.len() > MAX_FILE_PATH_BYTES {
             return Err(ImageError::TooLarge);
@@ -91,7 +90,7 @@ impl FilePath {
         Ok(FilePath(Zeroizing::new(path.to_owned())))
     }
 
-    /// The path, as it was given.
+    /// The path as it was given.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -105,13 +104,11 @@ impl fmt::Debug for FilePath {
     }
 }
 
-/// Whether `path` starts with a drive and its root: `C:\` or `C:/`. `C:x` does not: it is a path
-/// below the drive's working folder.
+/// `C:x` does not count. It is relative to the drive's working folder.
 fn starts_with_a_drive(path: &str) -> bool {
     matches!(path.as_bytes(), [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic())
 }
 
-/// The control characters a path refuses: U+0000 to U+001F and U+007F.
 fn is_control(c: char) -> bool {
     c <= '\u{1f}' || c == '\u{7f}'
 }

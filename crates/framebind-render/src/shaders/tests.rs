@@ -46,7 +46,6 @@ fn spirv_is_embedded() {
         for words in [module.vertex, module.fragment] {
             assert!(words.len() > 5, "{name}: SPIR-V too short");
             assert_eq!(words[0], 0x0723_0203, "{name}: SPIR-V magic");
-            // Vulkan 1.1 accepts SPIR-V up to 1.3.
             assert!(
                 words[1] <= 0x0001_0300,
                 "{name}: SPIR-V version {:#x}",
@@ -56,35 +55,14 @@ fn spirv_is_embedded() {
     }
 }
 
-/// The FNV-1a 64 hash of SPIR-V `words` as little-endian bytes, the form `build.rs` writes.
+/// Hashes the words as the little-endian bytes that `build.rs` writes.
 fn words_hash(words: &[u32]) -> u64 {
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
     crate::hash::fnv1a_64(&bytes)
 }
 
-/// `(name, vertex hash, fragment hash)` of every shader that existed before the clamped set,
-/// recorded from the words the build writes with the 48-byte push constant block of
-/// `common.wgsl`. Growing that block changed every module both times, from 16 to 32 bytes and from
-/// 32 to 48: the struct type gained members and their offset decorations.
-///
-/// With the 48 bytes came `surface_px` in `common.wgsl`, a function naga writes into every module:
-/// the four position modules and `line` call it once and read the position from its result, which
-/// is the position itself, and the others do not call it. The quads' two distance functions moved to
-/// `rounded_rect.wgsl` with their text unchanged.
-///
-/// The words of the three shadow modules (`shadow`, `shadow_position`, `shadow_clamped`, whose
-/// helper functions naga writes into both stages) are those with the straight-edge fast path;
-/// no other module's changed with it.
-///
-/// The words of the four glyph and colour-glyph modules (`glyph`, `color_glyph`,
-/// `glyph_position`, `color_glyph_position`) are those with the linear sampler of scaled glyphs:
-/// a third binding, the flat `scaled` output of the vertex stage and a second sample in the
-/// fragment stage. The five other modules (`shadow`, `quad`, `line`, `shadow_position`,
-/// `quad_position`) have the words they had before it.
-///
-/// The words of `color_glyph` and `color_glyph_position` then moved once more, with the darken
-/// factor: a fifth vertex input, `color_factor` at location 4, a flat output of the vertex stage
-/// and a multiply of the colour in the fragment stage. No other module changed with it.
+/// `(name, vertex hash, fragment hash)`. A change here means that naga or a shader now produces
+/// other SPIR-V. Update the hashes only when that was intended.
 const EXISTING_WORD_HASHES: [(&str, u64, u64); 9] = [
     ("shadow", 937141965969906382, 2206369359114388124),
     ("quad", 14765817582434058790, 592516539047157586),
@@ -143,14 +121,11 @@ fn a_variant_is_not_its_base() {
     }
 }
 
-/// The SPIR-V opcodes that end a fragment's invocation: `OpKill`, `OpTerminateInvocation` and
-/// `OpDemoteToHelperInvocation`.
+/// `OpKill`, `OpTerminateInvocation` and `OpDemoteToHelperInvocation`.
 const KILL_OPCODES: [u32; 3] = [252, 4416, 5380];
 
-/// Whether `words` hold an instruction with one of [`KILL_OPCODES`]. The instructions follow the
-/// five-word header; the first word of each holds its length in words (high 16 bits) and its
-/// opcode (low 16 bits), so the walk skips operands and a literal that looks like an opcode is
-/// not read as one.
+/// An instruction's first word holds its length in the high 16 bits and its opcode in the low 16.
+/// The header has five words.
 fn has_kill(words: &[u32]) -> bool {
     let mut at = 5;
     while at < words.len() {
@@ -175,8 +150,6 @@ fn no_clamped_fragment_word_kills_the_fragment() {
     ] {
         assert!(!has_kill(module.fragment), "{name}: a kill instruction");
     }
-    // Not vacuous: the position variants' and the line's fragment stages discard, in whatever
-    // form naga writes.
     for (name, module) in [
         ("line", LINE),
         ("shadow_position", SHADOW_POSITION),
@@ -224,8 +197,7 @@ fn a_clamped_shader_is_not_its_twin() {
     }
 }
 
-/// Whether `words` hold an `OpDecorate ... BuiltIn <builtin>`. `OpDecorate` is opcode 71 with
-/// operands (target, decoration, value) and the `BuiltIn` decoration is 11.
+/// Looks for `OpDecorate` (71) with the `BuiltIn` decoration (11).
 fn decorates_builtin(words: &[u32], builtin: u32) -> bool {
     let mut at = 5;
     while at < words.len() {
@@ -244,15 +216,12 @@ const FRAG_DEPTH: u32 = 22;
 
 #[test]
 fn the_opaque_fragment_stage_is_flat() {
-    // A fragment stage that kills or writes its own depth cannot take the early depth test, which
-    // the opaque path is built on.
+    // Either would turn off the early depth test, which the opaque path relies on.
     assert!(!has_kill(OPAQUE.fragment), "a kill instruction");
     assert!(
         !decorates_builtin(OPAQUE.fragment, FRAG_DEPTH),
         "the fragment stage writes FragDepth"
     );
-    // Not vacuous: the walker finds the position builtin the vertex stage writes (0) and
-    // FragDepth in no stage, and sees a kill in a shader that has one.
     assert!(decorates_builtin(OPAQUE.vertex, 0));
     assert!(has_kill(QUAD_POSITION.fragment));
 }
@@ -270,16 +239,7 @@ fn the_opaque_shader_is_none_of_the_others() {
     }
 }
 
-/// `(name, vertex hash, fragment hash)` of the shaders added after [`EXISTING_WORD_HASHES`]'s
-/// nine and before the depth variants: the five clamped ones and the opaque one. Taken from the
-/// build that has the depth variants, after a sha256 comparison of all 30 `.spv` files of the
-/// build before them against the same 30 files after: equal byte for byte. The pins hold the
-/// words from then on; `build.rs` composes a variant from the same files without changing how
-/// these are built. The words of `glyph_clamped` and `color_glyph_clamped` are those with the
-/// linear sampler of scaled glyphs (see [`EXISTING_WORD_HASHES`]); the other four did not change
-/// with it. The words of `color_glyph_clamped` moved once more with the darken factor, as those of
-/// `color_glyph` and `color_glyph_position` did (see [`EXISTING_WORD_HASHES`]). All six moved with
-/// the 48-byte block and `surface_px`, which none of them calls.
+/// The clamped shaders and the opaque one, as in [`EXISTING_WORD_HASHES`].
 const LATER_WORD_HASHES: [(&str, u64, u64); 6] = [
     ("shadow_clamped", 15618121749329389238, 9559433484514674261),
     ("quad_clamped", 4929722457207180579, 11939050758731975319),
@@ -315,7 +275,7 @@ fn the_clamped_and_opaque_words_are_unchanged() {
     );
 }
 
-/// Each depth variant with the shader it is built on.
+/// Each depth variant with its base.
 const DEPTH_VARIANT_BASES: [(&str, ShaderModuleWords, ShaderModuleWords); 6] = [
     ("quad_depth", QUAD_DEPTH, QUAD_CLAMPED),
     ("shadow_depth", SHADOW_DEPTH, SHADOW_CLAMPED),
@@ -334,8 +294,6 @@ fn a_depth_variant_is_not_its_base() {
 
 #[test]
 fn a_depth_variant_keeps_its_bases_fragment_kill() {
-    // Only the clip-tested line discards; the clamped variants have no kill, and the variant
-    // does not add one.
     for (name, variant, base) in DEPTH_VARIANT_BASES {
         assert_eq!(
             has_kill(variant.fragment),
@@ -349,8 +307,7 @@ fn a_depth_variant_keeps_its_bases_fragment_kill() {
 
 #[test]
 fn no_depth_variant_writes_its_own_fragment_depth() {
-    // Pass B writes no depth; a variant's depth is the vertex stage's position, which the
-    // depth test reads.
+    // The depth test reads the depth from the vertex stage's position.
     for (name, variant, _) in DEPTH_VARIANT_BASES {
         assert!(
             !decorates_builtin(variant.fragment, FRAG_DEPTH),

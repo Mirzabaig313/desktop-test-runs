@@ -26,17 +26,15 @@ const NO_TRANSFER_SRC: u32 = 0x1e;
 fn look_is_dropped_beside_a_partial_check() {
     let look = Some(RetentionCheck::Look);
     let bytes = Some(RetentionCheck::Bytes);
-    // The partial check makes the swapchain with `TRANSFER_SRC`, which the look check must not
-    // run on: it is dropped (the backend counts one `RetentionUnavailable`).
+    // The partial check adds `TRANSFER_SRC` to the swapchain, which the look check must not have.
     assert_eq!(look_without_partial_check(look, true), None);
-    // Without a live partial check nothing changes, and the byte check does not mind the usage.
     assert_eq!(look_without_partial_check(look, false), look);
     assert_eq!(look_without_partial_check(bytes, true), bytes);
     assert_eq!(look_without_partial_check(bytes, false), bytes);
     assert_eq!(look_without_partial_check(None, true), None);
 }
 
-/// `count` pixels of the marker colour with the given alpha, then `other` pixels of `rest`.
+/// `count` pixels of the marker, then `other` pixels of `rest`.
 fn pixels(count: usize, other: usize, rest: [u8; 3]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for _ in 0..count {
@@ -48,9 +46,8 @@ fn pixels(count: usize, other: usize, rest: [u8; 3]) -> Vec<u8> {
     bytes
 }
 
-/// A swapchain of `images` images that hands them out in turn, or as `order` says, and
-/// records the kind of frame the retention check makes of each. Every acquire must follow a
-/// present: the way a real app holds only `imageCount - minImageCount` images.
+/// Hands out its images in turn, or as `order` says, and records what each frame does. Every
+/// acquire must follow a present.
 struct Simulated {
     retention: Retention,
     images: u32,
@@ -58,13 +55,11 @@ struct Simulated {
     next: usize,
     held: bool,
     frames: Vec<(u32, FrameKind)>,
-    /// The results of the next presents; `Ok(false)` once exhausted.
+    /// `Ok(false)` when there are no more.
     presents: VecDeque<Result<bool, vk::Result>>,
 }
 
 impl FrameOps for Simulated {
-    /// A new swapchain: the images start again in turn, and the check is armed on it, as the
-    /// backend's `recreate_swapchain` does.
     fn recreate_swapchain(&mut self) -> Result<(), RenderError> {
         self.next = 0;
         let transfer_src = self.retention.wants_transfer_src();
@@ -116,7 +111,6 @@ impl FrameOps for Simulated {
         result
     }
 
-    /// A failed submit puts its image back: it is no longer held.
     unsafe fn abandon(&mut self, _frame: usize, _image: u32) {
         self.held = false;
     }
@@ -124,7 +118,6 @@ impl FrameOps for Simulated {
     fn warn(&mut self, _kind: &'static str) {}
 }
 
-/// The frame loop and the simulated swapchain, driven as the backend drives them.
 struct Rig {
     flow: FrameLoop,
     ops: Simulated,
@@ -191,14 +184,12 @@ fn a_changed_image_reads_not_kept() {
         reading_of_bytes(&image, MARKER_RGB),
         Reading::NotKept { differing: 2 }
     );
-    // One channel off by one level is a difference too.
     let mut near = pixels(10, 0, [0, 0, 0]);
     near[4 * 3 + 1] = 1;
     assert_eq!(
         reading_of_bytes(&near, MARKER_RGB),
         Reading::NotKept { differing: 1 }
     );
-    // Nothing to compare reads unknown, never kept.
     assert_eq!(reading_of_bytes(&[], MARKER_RGB), Reading::Unknown);
     assert_eq!(reading_of_bytes(&[1, 2, 3], MARKER_RGB), Reading::Unknown);
 }
@@ -210,7 +201,6 @@ fn no_transfer_usage_reads_unknown() {
     assert_eq!(usage.flags, vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw());
     let mut retention = Retention::bare(RetentionCheck::Bytes);
     retention.arm(3, NO_TRANSFER_SRC, usage.transfer_src);
-    // Nothing is drawn: the check ends at once, with the surface's flags in its line.
     assert!(!retention.is_running());
     assert_eq!(
         retention.outcome(),
@@ -220,7 +210,6 @@ fn no_transfer_usage_reads_unknown() {
         retention.take_line().as_deref(),
         Some("retention images=3 usage=30 kept=unknown differing=0")
     );
-    // With the usage granted, the check runs and nothing is due yet.
     let granted = choose_image_usage(true, SURFACE_USAGE);
     assert!(granted.transfer_src);
     retention.arm(3, SURFACE_USAGE, granted.transfer_src);
@@ -233,8 +222,6 @@ fn the_check_presents_until_the_index_returns() {
     for images in 2..=5_u32 {
         let mut rig = Rig::new(RetentionCheck::Bytes, images, &[]);
         assert!(run_check_draws(&mut rig).is_ok());
-        // The marker, then an ordinary frame for each other image, then the marker's image
-        // again, with its copy.
         let mut expected = vec![FrameKind::Marker];
         expected.extend((1..images).map(|_| FrameKind::Filler));
         expected.push(FrameKind::CopyThenFiller);
@@ -255,7 +242,7 @@ fn the_check_presents_until_the_index_returns() {
 #[test]
 fn the_loop_ends_unknown_past_its_bound() {
     assert_eq!(MAX_RETENTION_FRAMES, 8);
-    // The marker on image 0, then images 1 and 2 for ever: image 0 never comes back.
+    // The marker's image never comes back.
     let order: Vec<u32> = std::iter::once(0)
         .chain((1..40).map(|n| 1 + n % 2))
         .collect();
@@ -269,7 +256,6 @@ fn the_loop_ends_unknown_past_its_bound() {
         Some(Outcome::Unknown(Why::BoundReached))
     );
     assert!(!rig.ops.retention.is_running());
-    // The pump's own guard is looser than the sequence's bound.
     const { assert!(MAX_CHECK_DRAWS > MAX_RETENTION_FRAMES + 1) };
 }
 
@@ -321,12 +307,11 @@ fn the_buffer_is_wiped_after_the_check() {
     let mut memory = pixels(4, 0, [0, 0, 0]);
     let length = memory.len();
     let (reading, wiped) = {
-        // SAFETY: `memory` outlives the buffer, which this block drops before `memory` is
-        // read; nothing else touches it meanwhile.
+        // SAFETY: `memory` outlives the buffer.
         let mut buffer = unsafe { HostBuffer::over(&mut memory) };
         let mut reading = Reading::Unknown;
         let wiped = wiped_by(|| {
-            // SAFETY: no GPU here; the memory stands in for a mapping nothing writes.
+            // SAFETY: no GPU writes the memory.
             reading = unsafe { judge_and_wipe(&mut buffer, MARKER_RGB) };
         });
         (reading, wiped)
@@ -348,21 +333,16 @@ fn the_retain_key_needs_the_lab_override() {
 
 #[test]
 fn the_copy_transitions_from_present_layout() {
-    // The marker's image was presented, so it holds `PRESENT_SRC_KHR`: the copy never starts
-    // from `UNDEFINED`, which would make its contents undefined.
+    // A copy from `UNDEFINED` could lose the content.
     let (first_from, first_to) = BEFORE_COPY;
     assert_eq!(first_from.layout(), vk::ImageLayout::PRESENT_SRC_KHR);
     assert_eq!(first_to.layout(), vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
-    // The way back leaves the copy's layout for the presentable one.
     let (back_from, back_to) = AFTER_COPY;
     assert_eq!(back_from.layout(), vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
     assert_eq!(back_to.layout(), vk::ImageLayout::PRESENT_SRC_KHR);
     for use_ in [first_from, first_to, back_from, back_to] {
         assert_ne!(use_.layout(), vk::ImageLayout::UNDEFINED);
     }
-    // The acquire semaphore is waited at the colour attachment output stage: the barrier that
-    // follows it names that stage, and the one back names it so the render pass's clear waits
-    // for the copy's read.
     assert_eq!(
         ImageUse::Presentable.stage(),
         vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
@@ -375,11 +355,9 @@ fn retain_look_keeps_production_usage() {
     let look = Retention::bare(RetentionCheck::Look);
     assert!(!look.wants_transfer_src());
     assert!(Retention::bare(RetentionCheck::Bytes).wants_transfer_src());
-    // On a surface that supports everything the look check still makes the production usage.
     let usage = choose_image_usage(look.wants_transfer_src(), u32::MAX);
     assert_eq!(usage.flags, vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw());
     assert!(!usage.transfer_src);
-    // And with no key at all the usage is the same.
     assert_eq!(choose_image_usage(false, u32::MAX), usage);
 }
 
@@ -392,7 +370,7 @@ fn the_look_check_holds_frames_without_drawing() {
     assert_eq!(kinds[0], FrameKind::Marker);
     let mut seen = std::collections::HashSet::new();
     for (image, kind) in &rig.ops.frames {
-        // An image that was never drawn holds nothing to load: it gets a marker frame.
+        // An image that was never drawn has nothing to load.
         match kind {
             FrameKind::Hold => assert!(seen.contains(image), "image {image} held before a draw"),
             FrameKind::Marker => {}
@@ -414,8 +392,7 @@ fn the_look_check_holds_frames_without_drawing() {
 fn a_new_swapchain_ends_the_old_check() {
     let mut rig = Rig::new(RetentionCheck::Bytes, 3, &[]);
     rig.ops.retention.drive(true);
-    // The marker is drawn and presented, then the swapchain is replaced: its indices mean
-    // nothing for the new one, so the check starts over on it.
+    // The image indices mean nothing for the new swapchain, so the check starts over.
     rig.present_last().expect("the marker frame");
     assert!(rig.ops.retention.is_running());
     rig.ops.retention.arm(2, SURFACE_USAGE, true);
@@ -436,7 +413,6 @@ fn a_failed_frame_ends_the_check_unknown() {
         Some(Outcome::Unknown(Why::FrameFailed))
     );
     assert!(!rig.ops.retention.is_running());
-    // A later abandon does not replace the first reason, and a frame after the end is ordinary.
     rig.ops.retention.abandon(Why::BoundReached);
     assert_eq!(
         rig.ops.retention.outcome(),
@@ -447,7 +423,6 @@ fn a_failed_frame_ends_the_check_unknown() {
 
 #[test]
 fn frames_outside_the_check_are_ordinary() {
-    // Armed but not driven: the app's own frames, a redraw or a purge, are never the marker.
     let mut retention = Retention::bare(RetentionCheck::Bytes);
     retention.arm(3, SURFACE_USAGE, true);
     assert_eq!(retention.begin_frame(0), FrameKind::Ordinary);
@@ -463,9 +438,6 @@ fn the_look_pass_loads_from_the_barriers_layout() {
     let look = AttachmentPlan::colour_loaded(format);
     assert_eq!(look.load_op, vk::AttachmentLoadOp::LOAD);
     assert_eq!(look.final_layout, vk::ImageLayout::PRESENT_SRC_KHR);
-    // The acquired image holds `PRESENT_SRC_KHR`; the barrier before the pass moves it to the
-    // layout the pass begins in, with the read the load needs, so the pass changes no layout
-    // and its own dependency need not carry the read.
     let (from, to) = BEFORE_HOLD;
     assert_eq!(from.layout(), vk::ImageLayout::PRESENT_SRC_KHR);
     assert_eq!(to.layout(), look.initial_layout);
@@ -477,15 +449,12 @@ fn the_look_pass_loads_from_the_barriers_layout() {
         vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
     );
     assert_eq!(from.access(), vk::AccessFlags::empty());
-    // The production pass clears from `UNDEFINED`.
     let production = AttachmentPlan::colour(format, vk::ImageLayout::PRESENT_SRC_KHR);
     assert_eq!(production.load_op, vk::AttachmentLoadOp::CLEAR);
     assert_eq!(production.initial_layout, vk::ImageLayout::UNDEFINED);
 }
 
-/// Render pass compatibility lets the load and store operations and the attachment layouts
-/// differ, but not the subpass dependencies, and the look pass begins on framebuffers made with
-/// the swapchain's pass: every pass has the one dependency, field by field.
+/// Compatible render passes must have identical dependencies.
 #[test]
 fn the_passes_share_one_dependency() {
     use crate::vulkan::lab::TARGET_FINAL_LAYOUT;
@@ -519,10 +488,9 @@ fn a_stranded_buffer_refuses_further_checks() {
     let mut retention = Retention::bare(RetentionCheck::Bytes);
     retention.arm(3, SURFACE_USAGE, true);
     assert!(retention.is_running());
-    // SAFETY: `memory` outlives the buffer, which the retention drops before `memory`.
+    // SAFETY: `memory` outlives the buffer.
     retention.stranded = Some(unsafe { HostBuffer::over(&mut memory) });
-    // The next swapchain's check ends at once, unknown, instead of making a second buffer that
-    // could be stranded and dropped without a wipe.
+    // There is room for one stranded buffer only.
     retention.arm(3, SURFACE_USAGE, true);
     assert!(!retention.is_running());
     assert_eq!(
@@ -537,9 +505,7 @@ fn a_stranded_buffer_refuses_further_checks() {
 
 #[test]
 fn a_rotation_mid_check_completes_the_check() {
-    // Five images: a check takes six draws. The present of the fifth finds the swapchain out of
-    // date, the next draw makes a new one and arms a new check on it, which takes six more: more
-    // than one budget of `MAX_CHECK_DRAWS`, so it needs the fresh budget the new swapchain gets.
+    // The swapchain is replaced at the fifth of six draws. The rest needs a new budget.
     let mut rig = Rig::new(RetentionCheck::Bytes, 5, &[]);
     rig.ops.presents = VecDeque::from(vec![
         Ok(false),
@@ -551,7 +517,6 @@ fn a_rotation_mid_check_completes_the_check() {
     assert!(run_check_draws(&mut rig).is_ok());
     assert_eq!(rig.ops.retention.outcome(), Some(Outcome::Copied));
     assert_eq!(rig.ops.retention.arm_count(), 2);
-    // The new swapchain's check starts with its own marker and copies on its own turn.
     let kinds = rig.kinds();
     assert_eq!(kinds.len(), 5 + 6);
     assert_eq!(kinds[5], FrameKind::Marker);
@@ -561,8 +526,7 @@ fn a_rotation_mid_check_completes_the_check() {
 
 #[test]
 fn endless_rotations_end_the_check_unknown() {
-    // A present that is always out of date makes a swapchain for every draw: the fresh budgets
-    // are bounded, and the check ends unknown.
+    // Every draw replaces the swapchain. The new budgets must run out.
     let mut rig = Rig::new(RetentionCheck::Bytes, 3, &[]);
     rig.ops.presents = VecDeque::from(vec![Err(vk::Result::ERROR_OUT_OF_DATE_KHR); 100]);
     assert!(run_check_draws(&mut rig).is_ok());
@@ -582,11 +546,9 @@ fn a_failed_setup_ends_the_check_unknown() {
     retention.frame_presented();
     assert_eq!(retention.begin_frame(1), FrameKind::Filler);
     assert_eq!(retention.begin_frame(2), FrameKind::Filler);
-    // The marker's image returns: the copy frame ends the sequence as `Copied`.
     assert_eq!(retention.begin_frame(0), FrameKind::CopyThenFiller);
     assert_eq!(retention.outcome(), Some(Outcome::Copied));
-    // The copy could not be set up: the frame is an ordinary one, and the reason that reaches
-    // the line is the true one, not `Copied`.
+    // The line has to give this reason and not `Copied`.
     retention.setup_failed(Why::CopyFailed);
     assert_eq!(retention.frame_kind(), FrameKind::Ordinary);
     assert_eq!(retention.outcome(), Some(Outcome::Unknown(Why::CopyFailed)));
@@ -594,8 +556,6 @@ fn a_failed_setup_ends_the_check_unknown() {
 
 #[test]
 fn lab_passes_run_for_app_frames_only() {
-    // The app's own frames are `Ordinary`; every frame the check makes, the fillers between the
-    // marker and the copy included, skips the replay and readback passes.
     assert!(FrameKind::Ordinary.runs_lab_passes());
     for kind in [
         FrameKind::Marker,
@@ -612,8 +572,6 @@ fn lab_passes_run_for_app_frames_only() {
     assert!(!FrameKind::Filler.records_before_pass());
 }
 
-/// The first frames of a driven byte check are never the app's scene, and the frames between the
-/// marker and the copy never have the marker's colour, whatever the app clears to.
 #[test]
 fn the_in_between_frames_never_have_the_marker_colour() {
     let clears = [
@@ -644,10 +602,8 @@ fn the_in_between_frames_never_have_the_marker_colour() {
             );
             assert_eq!(filler.3, 255);
         }
-        // The app's own frame draws the app's scene.
         assert_eq!(retention.clear_for(FrameKind::Ordinary, app), None);
     }
-    // The filler rule itself, for the two markers: yellow when the marker is blue.
     assert_ne!(
         filler_clear(marker_clear(Rgba(0, 0, 0, 255))),
         marker_clear(Rgba(0, 0, 0, 255))
@@ -673,7 +629,6 @@ fn a_look_check_ending_unknown_has_its_own_line() {
         retention.take_line().as_deref(),
         Some("retention look images=3 usage=31 frames=unknown reason=frame_failed")
     );
-    // The byte check's unknown keeps its own form.
     let mut bytes = Retention::bare(RetentionCheck::Bytes);
     bytes.arm(3, SURFACE_USAGE, true);
     bytes.drive(true);
@@ -692,14 +647,14 @@ fn a_waiting_copy_is_never_overwritten() {
     let mut retention = Retention::bare(RetentionCheck::Bytes);
     retention.arm(3, SURFACE_USAGE, true);
     assert!(retention.can_start_copy());
-    // SAFETY: `memory` outlives the buffer, which the retention drops before `memory`.
+    // SAFETY: `memory` outlives the buffer.
     let buffer = unsafe { HostBuffer::over(&mut memory) };
     retention.pending = Some(PendingCopy {
         buffer,
         frame: 0,
         submitted: false,
     });
-    // A second copy would replace the first buffer without wiping it: refused.
+    // A second copy would replace the first buffer without a wipe.
     assert!(!retention.can_start_copy());
     retention.drive(true);
     retention.begin_frame(0);
@@ -707,12 +662,10 @@ fn a_waiting_copy_is_never_overwritten() {
     retention.begin_frame(1);
     assert_eq!(retention.begin_frame(0), FrameKind::CopyThenFiller);
     retention.setup_failed(Why::CopyFailed);
-    // The waiting buffer stays for `finish_retention_copy`.
     assert!(retention.pending.is_some());
     assert_eq!(retention.outcome(), Some(Outcome::Unknown(Why::CopyFailed)));
 }
 
-/// The production pass's external dependency, as it was before the retention check existed.
 #[test]
 fn the_production_dependency_is_pinned() {
     use crate::vulkan::pipelines::AttachmentPlan;
@@ -737,7 +690,7 @@ fn the_production_dependency_is_pinned() {
 #[test]
 fn no_kept_scene_means_no_check() {
     assert!(check_is_due(true, true, true));
-    // A purge that kept no scene: nothing to present, and the swapchain's one check is not spent.
+    // After a purge that kept no scene.
     assert!(!check_is_due(true, true, false));
     assert!(!check_is_due(false, true, true));
     assert!(!check_is_due(true, false, true));
@@ -752,7 +705,6 @@ fn a_hold_frame_has_a_one_pixel_area() {
     let hold = PassCommands::held();
     assert_eq!((hold.area.w, hold.area.h), (1, 1));
     assert_eq!((hold.area.x, hold.area.y), (0, 0));
-    // It loads and draws nothing: no clear, and no barrier of its own (the check records it).
     assert!(hold.load && hold.clear.is_none() && hold.barrier.is_none());
 }
 
@@ -761,11 +713,9 @@ fn the_marker_never_equals_the_apps_clear() {
     let [r, g, b] = MARKER_RGB;
     let marker = marker_clear(Rgba(10, 20, 30, 255));
     assert_eq!([marker.0, marker.1, marker.2, marker.3], [r, g, b, 255]);
-    // An app whose background is the marker colour gets the other candidate.
     let other = marker_clear(Rgba(r, g, b, 255));
     assert_ne!([other.0, other.1, other.2], [r, g, b]);
-    // Both candidates are pure channels (0 or 255), which sRGB encodes exactly, and they have
-    // the same value in the red and blue channels, so a BGRA swapchain reads the same bytes.
+    // Red equals blue, so a BGRA swapchain holds the same bytes.
     for colour in [marker, other] {
         for channel in [colour.0, colour.1, colour.2] {
             assert!(channel == 0 || channel == 255);

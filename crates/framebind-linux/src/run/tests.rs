@@ -1,19 +1,16 @@
-//! The Linux host's start: the app's config from its `app!` line, checked before anything runs,
-//! the lab channel's `display` key, and the log sink.
-
 use std::process::Command;
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use std::sync::PoisonError;
 
-use framebind_host::app_config::{CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE};
+use framebind_host::app_config::{CLOSED_EXIT_CODE, START_REFUSED_EXIT_CODE, start_declared_app};
 use framebind_host::host::Log;
 use framebind_host::lab_property::DisplayChoice;
 use framebind_host::testing::{lines, recording_log};
 use framebind_host::{AppConfig, ZeroOnFreeChoice};
 use framebind_render::renderer_config::RendererConfig;
 
-use super::{NO_DISPLAY_EXIT_CODE, X11_UNAVAILABLE_LINE, lab_config, open_display, run, start};
+use super::{NO_DISPLAY_EXIT_CODE, X11_UNAVAILABLE_LINE, lab_config, open_display, run};
 #[cfg(target_os = "linux")]
 use super::{name_app, prepared};
 #[cfg(target_os = "linux")]
@@ -31,19 +28,18 @@ fn panicking() -> AppConfig {
     panic!("the app's config panics")
 }
 
-/// The event loop of these tests: it runs nothing and reports a closed window.
+/// An event loop that runs nothing and reports a closed window.
 fn closed_loop(config: AppConfig, _errors: &Log) -> i32 {
     drop(config);
     CLOSED_EXIT_CODE
 }
 
-/// Starts the host as `run` does, with recording logs and the closed loop: the exit code, the
-/// info lines and the error lines.
+/// Starts the host with this loop. Returns the exit code, the info lines and the error lines.
 fn started(config: fn() -> AppConfig, choice: ZeroOnFreeChoice) -> (i32, Vec<String>, Vec<String>) {
     let (info_lines, info) = recording_log();
     let (error_lines, errors) = recording_log();
     let errors: Log = Arc::new(errors);
-    let code = start(config, choice, &info, &errors, closed_loop);
+    let code = start_declared_app(config, choice, &info, &errors, closed_loop);
     (code, lines(&info_lines), lines(&error_lines))
 }
 
@@ -135,13 +131,13 @@ fn wayland_is_the_display_by_default() {
     assert!(lines(&error_lines).is_empty());
 }
 
-/// The variable that makes this test binary, run again as a child, write the host's lines.
+/// Makes this test binary, run again as a child, write the host's lines.
 const CHILD: &str = "FRAMEBIND_LINUX_STDERR_CHILD";
 
 #[test]
 fn log_lines_reach_stderr_with_kinds_only() {
     if std::env::var_os(CHILD).is_some() {
-        // The child: `run`'s own sinks, so the refusal goes to the process's standard error.
+        // In the child: `run` writes the refusal to standard error.
         assert_eq!(
             run(plain, ZeroOnFreeChoice::NotDeclared),
             START_REFUSED_EXIT_CODE
@@ -160,7 +156,7 @@ fn log_lines_reach_stderr_with_kinds_only() {
         .expect("the test binary runs again");
     assert!(output.status.success(), "{output:?}");
     let stderr = String::from_utf8(output.stderr).expect("the lines are UTF-8");
-    // Before it comes the page lock's line, with the limit of the machine.
+    // The page lock's line comes first and depends on the machine.
     let after_the_lock = stderr
         .lines()
         .filter(|line| !line.starts_with("memlock_kib="));
@@ -190,7 +186,7 @@ fn another_target_runs_no_event_loop() {
     let (info_lines, info) = recording_log();
     let (error_lines, errors) = recording_log();
     let errors: Log = Arc::new(errors);
-    let code = start(
+    let code = start_declared_app(
         plain,
         ZeroOnFreeChoice::On,
         &info,
@@ -215,7 +211,7 @@ fn the_identity_names_the_app_to_the_portal() {
     assert_eq!(framebind_portal::app_id(), Some(APP_ID));
 }
 
-/// The smallest whole PNG: one white pixel.
+/// A PNG of one white pixel.
 #[cfg(target_os = "linux")]
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\0\0\0\0:~\x9bU\0\0\0\nIDATx\x9cc\xf8\x0f\0\x01\x01\x01\0\xb18\xf6\x14\0\0\0\0IEND\xaeB`\x82";
 
@@ -236,7 +232,7 @@ fn the_host_decodes_picture_files() {
     assert_eq!(states, [ImageState::Shown, cut]);
 }
 
-/// The steps of the start in the order they are written, where nothing but a real start runs them.
+/// Reads the source, because only a real start runs these steps.
 #[test]
 fn the_start_prepares_the_app_first() {
     let source = include_str!("mod.rs");
@@ -255,7 +251,7 @@ fn the_start_prepares_the_app_first() {
     assert!(prepare < at("crate::wayland::run(config, errors)"));
 }
 
-/// The settings of an app with an id open in the folder the host found and are saved there.
+/// They are saved there too.
 #[cfg(target_os = "linux")]
 #[test]
 fn settings_open_in_the_hosts_folder() {
@@ -290,7 +286,6 @@ fn settings_open_in_the_hosts_folder() {
     assert!(lines(&recorded).is_empty());
 }
 
-/// The portal's crate takes every id the start lets through.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_longest_app_id_fits_the_portal() {

@@ -158,6 +158,11 @@
 //! case cannot be seen: an open item, and a newer one in a locked database of a service that does
 //! not mention it, as KeePassXC does not.
 //!
+//! **In that case `delete` is `true` and the item in the locked database stays,** also when the
+//! open item is one without a secret. An app that has to be sure that nothing is left, at a
+//! sign-out for example, calls `clear`: it is `Locked` in that state, after it deleted what is
+//! open. The app calls `unlock`, and then `clear` again.
+//!
 //! **Only `unlock` is made to show a window.** It asks for one locked collection after the other,
 //! makes the default one where there is none, and waits for the user. A window that the user closes
 //! is `Refused`, and the rest is not asked for.
@@ -178,7 +183,7 @@
 //! KeePassXC's other placeholders too.
 //!
 //! A new item that KeePassXC ended half way can be left without a secret. The put was `Refused`,
-//! and a `get` takes that item for none.
+//! and a `get` takes that item for none: it is `None`, or `Locked` beside a locked database.
 //!
 //! # The bus
 //!

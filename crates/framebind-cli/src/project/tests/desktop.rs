@@ -1,6 +1,3 @@
-//! `framebind-desktop.properties`: the one file of the desktop settings, read by this tool only.
-//! A refusal is exit 2, names the file and the key or the line, and never quotes a value.
-
 use std::path::{Path, PathBuf};
 
 use super::{MANIFEST, setup_message};
@@ -35,7 +32,6 @@ fn refusal(text: &str) -> String {
     failure.message().expect("a sentence").to_owned()
 }
 
-/// `SETTINGS` with the value of `key` replaced by `value`.
 fn with_value(key: &str, value: &str) -> String {
     SETTINGS
         .lines()
@@ -155,7 +151,7 @@ fn a_backslash_in_desktop_settings_is_refused() {
         "line 2 of framebind-desktop.properties holds a backslash in its key; write the key \
          without escapes"
     );
-    // Each of these values would pass its own check once its escape is decoded.
+    // Each value would be valid once its escape is decoded.
     for value in [r"Hello\u0041", r"Hello\ App", r"Hel\lo"] {
         assert_eq!(
             refusal(&with_value("desktop.title", value)),
@@ -322,7 +318,6 @@ fn find_refuses_a_desktop_only_app() {
         let message = setup_message(find(&fake_with(text.as_bytes())));
         assert!(message.ends_with(end), "{list}: {message}");
     }
-    // A broken file names none.
     assert!(setup_message(find(&fake_with(b"nonsense"))).ends_with("properties only)"));
     fake.file(
         Path::new("/work/hello/framebind-apple.properties"),

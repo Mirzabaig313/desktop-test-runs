@@ -1,5 +1,4 @@
-//! A child that fades in and grows into its place when it is shown, and the other way when it is
-//! hidden.
+//! [`animated_show`].
 
 use std::fmt;
 
@@ -11,7 +10,7 @@ use framebind_core::{
 use crate::progress::{Motion, Timing, progress};
 use crate::size::{SEEN_DP, follow_size, jump, seen_height, set_if_changed, sized};
 
-/// A child shown and hidden with motion: see [`animated_show`].
+/// Shows and hides a child with a motion. Made by [`animated_show`].
 #[must_use]
 pub struct AnimatedShow {
     cond: Box<dyn Fn() -> bool>,
@@ -21,43 +20,37 @@ pub struct AnimatedShow {
     timing: Timing,
 }
 
-/// The name alone: the rest is the app's closures.
 impl fmt::Debug for AnimatedShow {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AnimatedShow").finish_non_exhaustive()
     }
 }
 
-/// A view that builds `make`'s child when `cond` turns true, fades it in and grows its height
-/// from 0, and when `cond` turns false fades it out, shrinks its height to 0 and disposes it. A
-/// child that is there from the start does not move.
+/// Shows the child of `make` while `cond` is true. The child fades in and grows from height 0 when
+/// it appears, and does the reverse when it leaves. A child that is there from the start does not
+/// move.
 ///
-/// The defaults are those of Compose's `AnimatedVisibility` in a `Column`. Both motions are its
-/// spring (`spring(stiffness = Spring.StiffnessMediumLow)`: stiffness 400, no bounce). The fade
-/// ends 0.01 from its target, about 330 ms from rest, and the height 1 px from its own, about
-/// 390 ms for 100 dp on a phone. [`duration_ms`](AnimatedShow::duration_ms) or
-/// [`easing`](AnimatedShow::easing) make both a tween instead. A change that comes during a
-/// motion goes on from where the value is, and a spring keeps its speed.
-/// [`fade`](AnimatedShow::fade) and [`expand`](AnimatedShow::expand) turn each motion off.
+/// The defaults are those of Compose's `AnimatedVisibility` in a `Column`: springs with stiffness
+/// 400 and no bounce. The fade ends 0.01 from its target and the height 1 px from its own.
+/// [`duration_ms`](AnimatedShow::duration_ms) and [`easing`](AnimatedShow::easing) make both a
+/// tween. [`fade`](AnimatedShow::fade) and [`expand`](AnimatedShow::expand) turn each off. A change
+/// during a motion continues from the value on screen, and a spring keeps its speed.
 ///
-/// `cond` runs in a memo: it follows every signal it reads, and only a change of its answer
-/// starts a motion. A signal that `make` reads while it builds does not rebuild the child: read
-/// signals in the child's own bindings. When `cond` turns true during an exit, the same child
-/// comes back from where it is. Once the exit has ended the child is gone with its bindings,
-/// handlers and tickers, and the next one is built anew.
+/// `cond` runs in a memo, so only a change of its answer starts a motion. Signals that `make` reads
+/// while it builds do not rebuild the child: read them in the child's own bindings. If `cond` turns
+/// true during an exit, the same child comes back. After the exit it is disposed, and the next one
+/// is built anew.
 ///
-/// **A child that is leaving is still there.** As in Compose's `AnimatedVisibility`, it takes
-/// taps, keeps the keyboard focus and stays in the accessibility tree until it is disposed at
-/// the end of both motions (the tree leaves it out sooner, once its opacity is 0). A handler that
-/// must not run twice (a "Delete" button that hides its own row) checks its state itself.
+/// **A child that is leaving is still there.** As in Compose, it takes taps and keeps the keyboard
+/// focus until both motions have ended. It stays in the accessibility tree until its opacity is 0.
+/// A handler that must not run twice, such as a "Delete" button that hides its own row, has to
+/// check its own state.
 ///
-/// While nothing is shown the view is an absolutely placed box of no size, which a parent's flow
-/// skips: a column's gap does not count it. While the child is there, leaving included, the view
-/// is a plain column around it, so a `grow` the child asks for stops at that column. It has no
+/// With no child the view is outside its parent's flow, so a column adds no gap for it. With one it
+/// is a plain column around the child, and a `grow` of the child stops there. The view has no
 /// accessibility node of its own.
 ///
-/// It asks for frames only while it moves. With
-/// [`Env::reduce_motion`](framebind_core::Env::reduce_motion) the child is shown and gone at
+/// With [`Env::reduce_motion`](framebind_core::Env::reduce_motion) the child appears and leaves at
 /// once.
 ///
 /// ```
@@ -83,42 +76,37 @@ pub fn animated_show<V: View + 'static>(
 }
 
 impl AnimatedShow {
-    /// Whether the child's opacity moves; true by default. With this and
-    /// [`expand`](AnimatedShow::expand) false nothing moves, and the child is shown and gone at
-    /// once.
+    /// Whether the opacity moves, true by default.
     pub fn fade(mut self, fade: bool) -> Self {
         self.fade = fade;
         self
     }
 
-    /// Whether the height moves; true by default. It goes from 0 to the child's as it is shown
-    /// and back to 0 as it is hidden, so what follows it moves along instead of jumping. The
-    /// child is laid out at its whole height with its bottom edge at the bottom of the part that
-    /// shows, so that edge comes first, and it is clipped to that part; what is clipped takes no
-    /// taps. Each frame of the motion lays out again. The width is the child's from the first
-    /// frame, in a row too. A shown child at rest that changes its height does so at once; see
-    /// [`animated_size`](crate::animated_size) for that motion. A child with no height, an
-    /// absolutely placed one for example, has nothing to grow: it is there whole, and fades.
+    /// Whether the height moves, true by default. With false the child has its whole height from
+    /// its first frame to its last.
     ///
-    /// Where the parent is too low for the child, the child is shrunk to fit only once it is
-    /// whole: it comes in at its own height, and leaves at the one it had.
+    /// The child is laid out at its whole height and clipped, and its bottom edge shows first.
+    /// Clipped parts take no taps. Each frame of the motion lays out again. The width does not
+    /// move, and neither does a child without a height, such as an absolutely placed one.
     ///
-    /// With false the child has its whole place from its first frame to its last.
+    /// In a parent that is too low, the child is shrunk to fit only once it is fully shown.
+    ///
+    /// A shown child that changes its height does so at once. Use
+    /// [`animated_size`](crate::animated_size) to animate that.
     pub fn expand(mut self, expand: bool) -> Self {
         self.expand = expand;
         self
     }
 
-    /// Makes the motion a tween of `duration_ms` ms instead of the spring; 0 changes at once.
-    /// Along [`Easing::FastOutSlowIn`] unless [`easing`](AnimatedShow::easing) says otherwise.
+    /// Makes the motion a tween of `duration_ms` ms. 0 changes at once. The default easing is
+    /// [`Easing::FastOutSlowIn`].
     pub fn duration_ms(mut self, duration_ms: u32) -> Self {
         self.timing.set_duration_ms(duration_ms);
         self
     }
 
-    /// Makes the motion a tween along `easing`, in both directions, instead of the spring.
-    /// [`DEFAULT_MOTION_MS`](crate::DEFAULT_MOTION_MS) long unless
-    /// [`duration_ms`](AnimatedShow::duration_ms) says otherwise.
+    /// Makes the motion a tween along `easing`, in both directions. The default duration is
+    /// [`DEFAULT_MOTION_MS`](crate::DEFAULT_MOTION_MS).
     pub fn easing(mut self, easing: Easing) -> Self {
         self.timing.set_easing(easing);
         self
@@ -161,16 +149,16 @@ impl View for AnimatedShow {
     }
 }
 
-/// The height of an [`AnimatedShow`] that moves.
+/// The animated height of an [`AnimatedShow`].
 #[derive(Clone, Copy)]
 struct Height {
-    /// The one child of the slot: a box that keeps its content's height however low the slot is.
+    /// The only child of the slot. It keeps its content's height in a lower slot.
     whole: ElementId,
     at: Animated,
     goal: Signal<f32>,
-    /// The laid-out box of `whole`.
+    /// The frame of `whole`.
     natural: Signal<LayoutFrame>,
-    /// The child is shown whole: the slot holds no height and is as high as the child.
+    /// The child is fully shown, and the slot is as high as the child.
     rests: Signal<bool>,
 }
 
@@ -190,8 +178,7 @@ impl Height {
             at: follow_size(cx, goal, motion),
             goal,
             natural,
-            // True from the start for a child that is there from the start: its first layout,
-            // which gives `goal` its first value, is no motion.
+            // The first layout of a child that is there from the start is no motion.
             rests: signal(shown.get_untracked()),
         };
         effect(move || height.follow_child(shown));
@@ -199,7 +186,7 @@ impl Height {
             if present.get() {
                 height.whole_layout(shown.get())
             } else {
-                // With no height, which tells the next child's first layout from this one's last.
+                // No height, so that the first layout of the next child is seen as a change.
                 LayoutStyle::default()
             }
         });
@@ -217,21 +204,21 @@ impl Height {
     fn whole_layout(self, shown: bool) -> LayoutStyle {
         let rests = self.rests.get();
         LayoutStyle {
-            // A child that leaves keeps the height it had, also where its parent had shrunk it:
-            // its whole height would move it under the box's edge.
+            // A leaving child keeps the height it had, even if its parent had shrunk it. At its
+            // whole height it would jump up.
             height: if rests || shown {
                 Dimension::Auto
             } else {
                 Dimension::Dp(self.natural.get_untracked().h)
             },
             min_height: Dimension::Dp(if rests { 0.0 } else { SEEN_DP }),
-            // At rest the child shrinks with its parent as it does without this box.
+            // At rest the child shrinks with its parent, as without this box.
             shrink: if rests { 1.0 } else { 0.0 },
             ..LayoutStyle::default()
         }
     }
 
-    /// Takes as the goal what is shown: the child's whole height, or nothing.
+    /// Sets the goal: the child's whole height, or 0 when it leaves.
     fn follow_child(self, shown: Memo<bool>) {
         if !shown.get() {
             self.goal.set(0.0);
@@ -247,9 +234,8 @@ impl Height {
         }
     }
 
-    /// Notes whether the child is shown whole: once it was laid out and the height got to its
-    /// goal, which is 0 for a child with no height. Such a child stays whole while it leaves too:
-    /// it has no height to lose, and a clip would hide it before it faded.
+    /// Updates `rests`: the child was laid out and the height is at its goal. A child with no
+    /// height keeps resting while it leaves, because a clip would hide it before it has faded.
     fn note_rest(self, shown: bool, there: bool) {
         let (at, goal) = (self.at.get(), self.goal.get());
         let rested = self.rests.get_untracked();
@@ -262,11 +248,9 @@ impl Height {
     }
 }
 
-/// Keeps `present`, whether the child exists: while it is shown, and after that until both
-/// motions have ended. It goes by the values on screen, not by a timer: a stalled frame moves a
-/// value by a bounded step, while a timer would end with the child still visible. A signal
-/// written at the two ends, not a memo of the values: a memo would make each frame check
-/// everything that reads it.
+/// Keeps `present` true while the child is shown and until both motions have ended. It checks the
+/// values instead of using a timer, which would end early after a stalled frame. A memo of the
+/// values would check everything that reads it in each frame.
 fn follow_presence(
     present: Signal<bool>,
     shown: Memo<bool>,
@@ -275,7 +259,7 @@ fn follow_presence(
 ) {
     effect(move || {
         let shown = shown.get();
-        // The opacity is read during an exit only, so that a fade in costs no look at it here.
+        // Reads the opacity during an exit only, so that a fade in does not run this effect.
         let there = shown
             || opacity.is_some_and(|opacity| opacity.get() > 0.0)
             || height.is_some_and(|height| height.at.get() > 0.0);
@@ -286,7 +270,7 @@ fn follow_presence(
     });
 }
 
-/// The slot with no child: out of its parent's flow, with no size.
+/// The slot with no child: no size, and outside its parent's flow.
 fn absent_layout() -> LayoutStyle {
     LayoutStyle {
         position: Position::Absolute,

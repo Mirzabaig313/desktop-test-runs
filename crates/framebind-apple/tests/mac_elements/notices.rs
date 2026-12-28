@@ -1,5 +1,5 @@
-//! The notifications the library posts, recorded on the way: this binary defines
-//! `NSAccessibilityPostNotificationWithUserInfo`, so the library's calls reach it and not AppKit's.
+//! Records the library's notifications: this binary defines
+//! `NSAccessibilityPostNotificationWithUserInfo` in place of AppKit.
 
 use std::cell::{Cell, RefCell};
 
@@ -8,13 +8,11 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSDictionary, NSNumber, NSString};
 
-/// One notification.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
     pub name: String,
-    /// The address of the object it is about.
     pub about: usize,
-    /// An announcement's text and priority.
+    /// Text and priority.
     pub spoken: Option<(String, isize)>,
 }
 
@@ -23,30 +21,27 @@ thread_local! {
     static ON_NOTICE: Cell<Option<fn()>> = const { Cell::new(None) };
 }
 
-/// The notifications so far, and forgets them.
 pub fn take() -> Vec<Notice> {
     NOTICES.take()
 }
 
-/// The notifications so far named `name`, and forgets all.
 pub fn take_named(name: &str) -> Vec<Notice> {
     take().into_iter().filter(|n| n.name == name).collect()
 }
 
-/// What runs at each notification, as AppKit may ask an element or the view while one is posted.
+/// Runs at each notification, since AppKit may ask an element from inside one.
 pub fn on_notice(act: Option<fn()>) {
     ON_NOTICE.set(act);
 }
 
 fn value<'a>(info: &'a NSDictionary<NSString, AnyObject>, key: &str) -> Option<&'a AnyObject> {
     let key = NSString::from_str(key);
-    // SAFETY: `objectForKey:` of a live dictionary with a string; the answer lives as long as the
-    // dictionary, which nothing changes here.
+    // SAFETY: `objectForKey:` of a live dictionary, which nothing changes while the answer is used.
     unsafe { msg_send![info, objectForKey: &*key] }
 }
 
-// SAFETY: the one definition of this name in the binary, with the signature `NSAccessibility.h`
-// declares. The library gives it live objects for the call.
+// SAFETY: the only definition of this name in the binary, with the signature of
+// `NSAccessibility.h`. The library passes live objects.
 #[unsafe(no_mangle)]
 extern "C" fn NSAccessibilityPostNotificationWithUserInfo(
     element: &AnyObject,
@@ -70,7 +65,6 @@ extern "C" fn NSAccessibilityPostNotificationWithUserInfo(
     }
 }
 
-/// The address a notice names an element by.
 pub fn address(object: &Retained<AnyObject>) -> usize {
     Retained::as_ptr(object).addr()
 }

@@ -1,7 +1,8 @@
-//! A one-line secret field turns a plain buffer secret before it collapses a line break in the
-//! text: the collapse rewrites the text, and only a secret buffer wipes the text it replaces, so
-//! the other order frees the old text unwiped. The spy allocator is this binary's global
-//! allocator, so it is its own test binary; `watch` counts the blocks freed holding the text.
+//! A one-line secret field makes a plain buffer secret before it replaces a line break. Only a
+//! secret buffer wipes the text it replaces.
+//!
+//! Counts blocks freed with the text in them, through a global allocator, so this is a test binary
+//! of its own.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,13 +15,13 @@ use framebind_widgets::{column, secret_field, text_field};
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// The text after the line break: a `'static` literal, so the heap copies of it are the
-/// buffer's. It is in the text before the collapse and after it.
+/// The part of the text that is the same before and after the line break is replaced. A `'static`
+/// literal, so every heap copy is the buffer's.
 const MARKER: &str = "marker-4242";
 const WITH_BREAK: &str = "hunter2\nmarker-4242";
 
-/// Builds one field over a plain buffer of `WITH_BREAK` (made by `make`) and reports what the
-/// watch counted while the app was built, which is when a one-line field collapses the break.
+/// Builds one field over a plain buffer. Returns the text, whether the buffer is secret, and how
+/// many blocks with the text were freed during the build.
 fn build_watched<V: View + 'static>(
     make: impl FnOnce(Signal<EditBuffer>) -> V + 'static,
 ) -> (String, bool, u32) {

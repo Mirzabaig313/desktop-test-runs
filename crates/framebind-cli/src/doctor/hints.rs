@@ -1,7 +1,7 @@
-//! The fix line printed under each `fail` row, one function per row, for the [`Os`] the tool
-//! runs on. A line names files, keys, tools and versions; it never holds a path the tool found
-//! or a value it read. An `sdkmanager` line takes no `--sdk_root`: the `sdkmanager` in the
-//! SDK's `cmdline-tools/latest/bin` installs into its own SDK.
+//! The fix lines of the report, one function per problem. None holds a path or a value the tool
+//! read.
+//!
+//! `sdkmanager` needs no `--sdk_root`: it installs into the SDK it belongs to.
 
 use crate::pins::{
     CARGO_NDK_VERSION, FRAMEWORK_VERSION, LINUX_TARGETS, RUST_VERSION, WINDOWS_TARGETS,
@@ -9,7 +9,6 @@ use crate::pins::{
 use crate::system::Os;
 use crate::tools::windows::Processor;
 
-/// Rust's installer is missing.
 pub(super) fn rustup(os: Os) -> String {
     match os {
         Os::Windows => {
@@ -20,18 +19,17 @@ pub(super) fn rustup(os: Os) -> String {
     .to_owned()
 }
 
-/// The Rust toolchain `channel` is not installed.
+/// The toolchain `channel` is not installed.
 pub(super) fn toolchain(channel: &str) -> String {
     format!("rustup toolchain install {channel}")
 }
 
-/// The app's `rust-toolchain.toml` names no channel the tool reads as a Rust version.
+/// The app's `rust-toolchain.toml` names no channel the tool can read.
 pub(super) fn toolchain_file() -> String {
     format!("Set channel = \"{RUST_VERSION}\" in the app's rust-toolchain.toml")
 }
 
-/// The toolchain the app's `rust-toolchain.toml` names is not installed; its name is not
-/// printed.
+/// The app's toolchain is not installed.
 pub(super) fn app_toolchain() -> String {
     format!(
         "Install the toolchain the app's rust-toolchain.toml names, or set channel = \
@@ -39,8 +37,7 @@ pub(super) fn app_toolchain() -> String {
     )
 }
 
-/// The Rust `targets` (Android's or Apple's) of the toolchain the app's `rust-toolchain.toml`
-/// names are missing.
+/// The app's toolchain lacks `targets`.
 pub(super) fn app_targets(targets: &[&str]) -> String {
     format!(
         "rustup target add --toolchain <that toolchain> {}, with the toolchain the app's \
@@ -49,7 +46,7 @@ pub(super) fn app_targets(targets: &[&str]) -> String {
     )
 }
 
-/// The Rust `targets` (Android's or Apple's) of toolchain `channel` are missing.
+/// The toolchain `channel` lacks `targets`.
 pub(super) fn targets(channel: &str, targets: &[&str]) -> String {
     format!(
         "rustup target add --toolchain {channel} {}",
@@ -57,7 +54,6 @@ pub(super) fn targets(channel: &str, targets: &[&str]) -> String {
     )
 }
 
-/// `cargo` is not where the Gradle plugin looks.
 pub(super) fn cargo(os: Os) -> String {
     match os {
         Os::Windows => {
@@ -71,12 +67,11 @@ pub(super) fn cargo(os: Os) -> String {
     .to_owned()
 }
 
-/// cargo-ndk is missing beside cargo or of another version.
+/// cargo-ndk is missing, or has another version.
 pub(super) fn cargo_ndk() -> String {
     format!("cargo install cargo-ndk --version {CARGO_NDK_VERSION} --locked")
 }
 
-/// No JDK 17 or later.
 pub(super) fn jdk(os: Os) -> String {
     match os {
         Os::MacOs => {
@@ -96,8 +91,7 @@ pub(super) fn jdk(os: Os) -> String {
     .to_owned()
 }
 
-/// No SDK folder from `ANDROID_HOME`: the default folder of Android Studio on `os`, and the
-/// line that sets the variable.
+/// `ANDROID_HOME` names no SDK.
 pub(super) fn sdk(os: Os) -> String {
     match os {
         Os::MacOs => {
@@ -117,56 +111,53 @@ pub(super) fn sdk(os: Os) -> String {
     .to_owned()
 }
 
-/// `sdk.dir` in the app's `local.properties` is the fault.
+/// `sdk.dir` in the app's `local.properties` is wrong.
 pub(super) const fn sdk_dir() -> &'static str {
     "Set sdk.dir in the local.properties of the folder app.android.project names to the SDK's \
      absolute folder, or remove the line to use ANDROID_HOME"
 }
 
-/// The SDK's command-line tools are missing and a fix line needs `sdkmanager`.
+/// `sdkmanager` is missing.
 pub(super) fn command_line_tools() -> String {
     "Install the Android SDK Command-line Tools (Android Studio's SDK Manager, or the \
      command-line tools zip)"
         .to_owned()
 }
 
-/// The SDK `packages` (`sdkmanager`'s names, such as `ndk;30.0.16248370`) are missing or of
-/// another revision.
+/// SDK packages are missing, or have another revision.
 pub(super) fn packages(packages: &[&str]) -> String {
     let quoted: Vec<String> = packages.iter().map(|name| format!("\"{name}\"")).collect();
     format!("sdkmanager {}", quoted.join(" "))
 }
 
-/// The SDK licences are not accepted; the developer reads and accepts them.
+/// The SDK licences are not accepted.
 pub(super) fn licences() -> String {
     "sdkmanager --licenses".to_owned()
 }
 
-/// A device waits for the developer to allow USB debugging.
 pub(super) fn device_unauthorized() -> String {
     "Allow USB debugging on the device".to_owned()
 }
 
-/// A device's ABI or API level is one the template does not run on.
+/// The template does not run on the device.
 pub(super) fn device() -> String {
     "Connect a phone with USB debugging on, or start an x86_64 emulator image of API 30 or \
      later"
         .to_owned()
 }
 
-/// `cargo pkgid` failed: no lock, crates not fetched, or no `framebind-android` dependency.
+/// `cargo pkgid` failed.
 pub(super) fn cargo_fetch() -> String {
     "cargo fetch, run in the folder app.rust.workspace names; framebind-android must be a \
      dependency there"
         .to_owned()
 }
 
-/// The app is of Framebind `version`, another than this tool's.
 pub(super) fn tool_version(version: &str) -> String {
     format!("cargo install framebind-cli --version {version} --locked")
 }
 
-/// The app's crate and plugin line name different versions.
+/// The crate and the plugin line name different versions.
 pub(super) fn one_version() -> String {
     format!(
         "Give framebind-android and the plugin line in the build.gradle.kts of \
@@ -174,7 +165,7 @@ pub(super) fn one_version() -> String {
     )
 }
 
-/// The Gradle root has no plugin line the tool reads.
+/// The Gradle root has no plugin line.
 pub(super) fn plugin_line() -> String {
     format!(
         "Add id(\"dev.framebind.app\") version \"{FRAMEWORK_VERSION}\" to the plugins block of \
@@ -182,22 +173,19 @@ pub(super) fn plugin_line() -> String {
     )
 }
 
-/// The manifest's four keys cannot be read; the row names the line or the key.
 pub(super) fn manifest() -> String {
     "Edit framebind-app.properties as the line above says".to_owned()
 }
 
-/// The Apple settings cannot be read; the row names the line or the key.
 pub(super) fn apple_settings() -> String {
     "Edit framebind-apple.properties as the line above says".to_owned()
 }
 
-/// The desktop settings cannot be read; the row names the line or the key.
 pub(super) fn desktop_settings() -> &'static str {
     "Edit framebind-desktop.properties as the line above says"
 }
 
-/// The Rust toolchain's own triple is none a Linux app is built for.
+/// The toolchain's own triple is not one a Linux app is built for.
 pub(super) fn linux_target() -> String {
     format!(
         "Use a rustup toolchain whose host is {}",
@@ -205,17 +193,16 @@ pub(super) fn linux_target() -> String {
     )
 }
 
-/// No `cc` on `PATH` (the Fedora and Arch names are not checked).
+/// There is no `cc` on `PATH`. The package names for Fedora and Arch are not checked.
 pub(super) fn c_compiler() -> &'static str {
     "Install a C compiler: sudo apt install gcc, or sudo dnf install gcc, or sudo pacman -S gcc"
 }
 
-/// No Wayland session.
 pub(super) fn wayland_session() -> &'static str {
     "Log in to a Wayland session (GNOME and KDE offer one at the login screen)"
 }
 
-/// Libraries of the system are missing: `packages` that hold them, by their Debian names.
+/// `packages` are Debian's names.
 pub(super) fn linux_packages(packages: &[&str]) -> String {
     format!(
         "sudo apt install {} (the names of Debian and Ubuntu)",
@@ -223,12 +210,10 @@ pub(super) fn linux_packages(packages: &[&str]) -> String {
     )
 }
 
-/// No Vulkan driver for a graphics card.
 pub(super) fn vulkan_driver() -> &'static str {
     "Install your GPU's Vulkan driver (Mesa: mesa-vulkan-drivers)"
 }
 
-/// No font on a Linux machine.
 pub(super) fn linux_fonts() -> &'static str {
     "Install fonts: sudo apt install fonts-noto-core"
 }
@@ -238,7 +223,7 @@ pub(super) fn windows_version() -> String {
     format!("{FRAMEWORK_VERSION} apps need Windows 10 version 1809 or newer")
 }
 
-/// The Rust toolchain is for a processor no Windows app is built for.
+/// The toolchain is for a processor no Windows app is built for.
 pub(super) fn windows_target() -> String {
     format!(
         "Use a rustup toolchain whose host is {}",
@@ -246,8 +231,7 @@ pub(super) fn windows_target() -> String {
     )
 }
 
-/// The C++ build tools for `processor` are missing. The workload brings those for x64; the ones
-/// for ARM64 are a component to select beside it.
+/// The workload brings the tools for x64. Those for ARM64 are a separate component.
 pub(super) fn cpp_build_tools(processor: Processor) -> &'static str {
     match processor {
         Processor::X64 => {
@@ -262,24 +246,22 @@ pub(super) fn cpp_build_tools(processor: Processor) -> &'static str {
     }
 }
 
-/// No Windows SDK an app can be linked with.
+/// There is no Windows SDK an app can be linked with.
 pub(super) fn windows_sdk() -> &'static str {
     "Install Visual Studio Build Tools with Desktop development with C++ and the Windows SDK \
      selected (https://visualstudio.microsoft.com/downloads/), then open a new terminal"
 }
 
-/// The Windows SDK Rust links with lacks the libraries for this processor.
+/// rustc links with an SDK that lacks the libraries for this processor.
 pub(super) fn windows_sdk_libraries() -> &'static str {
     "Add the libraries for this processor to the newest Windows SDK with its installer, or remove \
      that version"
 }
 
-/// `gradlew` is there without the executable bit (macOS and Linux).
 pub(super) fn wrapper_mode() -> String {
     "chmod +x gradlew, run in the folder app.android.project names".to_owned()
 }
 
-/// The Gradle wrapper is missing.
 pub(super) fn wrapper_missing(os: Os) -> String {
     match os {
         Os::Windows => {
@@ -294,24 +276,21 @@ pub(super) fn wrapper_missing(os: Os) -> String {
     .to_owned()
 }
 
-/// No Xcode (or no developer folder, or an Xcode below the version the App Store takes).
 pub(super) fn xcode() -> &'static str {
     "Install Xcode from the App Store, then run Xcode once"
 }
 
-/// `DEVELOPER_DIR` names no usable folder.
 pub(super) fn developer_dir() -> &'static str {
     "Set DEVELOPER_DIR to the Developer folder inside Xcode (Xcode.app/Contents/Developer), or \
      unset it"
 }
 
-/// One of the Xcode tools `xcrun` finds is missing.
+/// `xcrun` does not find one of Xcode's tools.
 pub(super) fn xcode_components() -> &'static str {
     "Run Xcode once to install its components"
 }
 
-/// An SDK name of `xcrun --sdk` (`iphoneos`, `iphonesimulator`, `macosx`) has no SDK: the
-/// platform to add, each named once.
+/// `missing` holds SDK names of `xcrun --sdk`.
 pub(super) fn apple_platforms(missing: &[&str]) -> String {
     let ios = missing
         .iter()
@@ -325,12 +304,10 @@ pub(super) fn apple_platforms(missing: &[&str]) -> String {
     .to_owned()
 }
 
-/// The Mac holds no valid signing identity.
 pub(super) fn signing_identity() -> &'static str {
     "Sign in with your Apple ID in Xcode's Accounts settings"
 }
 
-/// The Mac holds no iOS Simulator runtime.
 pub(super) fn simulator_runtime() -> &'static str {
     "Add an iOS Simulator runtime in Xcode's settings"
 }

@@ -1,6 +1,4 @@
-//! The image cache, through `App`: its draws are the ones each test frame scripts
-//! ([`ImageCache::scripted`]), as the image element will make them, so every frame step,
-//! delivery and release runs as in an app.
+//! The image cache, tested through `App`. Each test frame draws what [`ImageCache::scripted`] says.
 
 mod bounds;
 mod frames;
@@ -23,15 +21,15 @@ use crate::plugin::CancelToken;
 use crate::test_support::painter;
 use crate::{App, BuildCx};
 
-/// A hang guard for waits on the pool: never reached when the code works.
+/// Only reached when a test hangs.
 pub(crate) const WAIT: Duration = Duration::from_secs(10);
 
 const FRAME_NS: i64 = 16_666_667;
 
-/// The ask every test draws with unless it says otherwise: 64 px a side.
+/// The size that the tests draw at by default.
 pub(super) const ASK: DecodeAsk = DecodeAsk::new(64, 64);
 
-/// An app with nothing on screen, its wake hook reporting on a channel.
+/// An app without elements whose wake hook reports on a channel.
 pub(super) struct Harness {
     pub(super) app: App,
     now: i64,
@@ -66,7 +64,7 @@ impl Harness {
         self.cache().scripted = draws.iter().map(|(h, a)| ((*h).clone(), *a)).collect();
     }
 
-    /// A painted frame (the tree repainted), with what its draws found.
+    /// Repaints and returns what the draws found.
     pub(super) fn frame(&mut self) -> Vec<Drawn> {
         self.app.repaint_all();
         self.now += FRAME_NS;
@@ -75,7 +73,7 @@ impl Harness {
         self.cache().seen.clone()
     }
 
-    /// A frame nothing asked for: whether one was drawn.
+    /// False when the app wanted no frame.
     pub(super) fn frame_if_wanted(&mut self) -> bool {
         self.now += FRAME_NS;
         match self.app.frame(self.now) {
@@ -87,7 +85,6 @@ impl Harness {
         }
     }
 
-    /// Waits for a wake, then delivers.
     pub(super) fn deliver_next(&mut self) -> bool {
         self.woke
             .recv_timeout(WAIT)
@@ -95,14 +92,14 @@ impl Harness {
         self.app.deliver_plugin()
     }
 
-    /// Delivers wake by wake until `done` holds.
+    /// Delivers until `done` holds.
     pub(super) fn deliver_until(&mut self, mut done: impl FnMut(&mut ImageCache) -> bool) {
         while !done(self.cache()) {
             self.deliver_next();
         }
     }
 
-    /// Frames and deliveries until no handle drawn is loading: what the last frame found.
+    /// Draws and delivers until no handle is loading.
     pub(super) fn settle(&mut self) -> Vec<Drawn> {
         loop {
             let seen = self.frame();
@@ -115,7 +112,6 @@ impl Harness {
         }
     }
 
-    /// [`Harness::settle`], every handle drawn shown: the pictures.
     pub(super) fn settle_shown(&mut self) -> Vec<OnGpu> {
         self.settle()
             .into_iter()
@@ -126,7 +122,7 @@ impl Harness {
             .collect()
     }
 
-    /// Delivers until `handle`'s job has ended: its entry neither queued nor decoding.
+    /// Delivers until `handle`'s job has ended.
     pub(super) fn finish(&mut self, handle: &ImageHandle) {
         self.deliver_until(|cache| !matches!(cache.state_of(handle), Some("queued" | "decoding")));
     }
@@ -163,7 +159,6 @@ pub(super) fn asset_handle(path: &str) -> ImageHandle {
     ImageHandle::new(Source::Asset(AssetPath::new(path).expect("a valid path")))
 }
 
-/// What a [`TestDecoder`] did, shared with the test.
 #[derive(Default)]
 pub(crate) struct Counts {
     pub(super) headers: AtomicUsize,
@@ -177,7 +172,7 @@ impl Counts {
     }
 }
 
-/// A gate a decode waits at until the test opens it; each decode that reaches it reports.
+/// Decodes wait here until the test opens it, and report their arrival.
 #[derive(Default)]
 pub(crate) struct Gate {
     open: Mutex<bool>,
@@ -201,9 +196,8 @@ impl Gate {
         self.opened.notify_all();
     }
 
-    /// Waits for the test to open the gate. Its own hang guard is twice the test's, so a test
-    /// whose wait fails fails on its own, before a decode it holds here panics and lets go of
-    /// what it holds (the large-decode permit).
+    /// Waits twice as long as the tests do, so that a hanging test fails before the decode it
+    /// holds.
     fn pass(&self) {
         if let Some(tx) = &*self.entered.lock().unwrap_or_else(PoisonError::into_inner) {
             tx.send(()).ok();
@@ -220,17 +214,15 @@ impl Gate {
     }
 }
 
-/// A decoder of any non-empty bytes into a solid picture of its sides, scaled down to the ask
-/// (unless it ignores the ask), with a gate, a panic and counts.
+/// Decodes any non-empty bytes into a solid picture, cut to the ask.
 pub(crate) struct TestDecoder {
     pub(super) width_px: u32,
     pub(super) height_px: u32,
     pub(super) opaque: bool,
     pub(super) ignores_ask: bool,
-    /// Scales down with the aspect kept to fit the ask, as a platform decoder does, instead
-    /// of cutting each side to it.
+    /// Fits the ask with the aspect kept, as a platform's decoder does.
     pub(crate) keeps_aspect: bool,
-    /// Bytes whose first byte is this make the decode panic.
+    /// A first byte that makes the decode panic.
     pub(super) panics_on: Option<u8>,
     pub(crate) gate: Option<Arc<Gate>>,
     pub(super) counts: Arc<Counts>,
@@ -250,7 +242,6 @@ impl TestDecoder {
         }
     }
 
-    /// Installs it on `app` and returns its counts.
     pub(crate) fn install(self, app: &mut App) -> Arc<Counts> {
         let counts = Arc::clone(&self.counts);
         app.set_image_decoder(Some(Arc::new(self)));
@@ -305,8 +296,7 @@ impl ImageDecoder for TestDecoder {
     }
 }
 
-/// A reader of one stored file through both reader ports, counting its reads and the cap each
-/// was given; with `ignores_cap` it hands back its bytes whatever the cap.
+/// One stored file behind both reader ports. It counts its reads and records the limit of each.
 pub(super) struct TestReader {
     pub(super) len: usize,
     pub(super) ignores_cap: bool,
@@ -340,7 +330,7 @@ impl TestReader {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(path.to_owned());
-        // A real reader finds the size before it reads: past the cap it reads nothing.
+        // As a real reader, which finds the size first.
         if self.len > max_bytes && !self.ignores_cap {
             return Err(ImageError::TooLarge);
         }

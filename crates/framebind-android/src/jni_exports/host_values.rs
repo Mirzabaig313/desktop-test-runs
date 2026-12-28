@@ -1,6 +1,4 @@
-//! The JNI half of the host values: the read of `nativeCreate`'s info array, and the exports of
-//! the locale, the lifecycle and the accent on later changes. What is read is decoded and
-//! checked in `crate::host::values`, which the host tests run.
+//! The JNI half of the host values. `crate::host::values` checks what is read here.
 
 use jni::objects::{JClass, JObjectArray, JString};
 use jni::sys::{JNI_FALSE, jboolean, jint, jlong};
@@ -10,10 +8,8 @@ use super::{app, guarded, system_locale, to_jboolean};
 use crate::host::values::{AccentArgb, INFO_LENGTH, Slot};
 use crate::logcat;
 
-/// The slots of `info`, `None` for a null array, one whose length is not [`INFO_LENGTH`] (no
-/// element is read then) or a JNI failure (its Java exception cleared). A null element is
-/// [`Slot::Absent`]; an element whose text JNI cannot read is [`Slot::Unreadable`]. Kotlin
-/// declares the array as `Array<String?>`, a `String[]`, which Java keeps free of other types.
+/// The slots of `info`. `None` for a null array, one of another length, or a JNI failure, whose
+/// exception is cleared.
 pub(super) fn read_info(
     env: &mut Env<'_>,
     info: &JObjectArray<'_, JString<'_>>,
@@ -25,7 +21,7 @@ pub(super) fn read_info(
     slots.ok().flatten()
 }
 
-/// [`read_info`]'s reads, stopping at the first JNI failure.
+/// Stops at the first JNI failure.
 fn read_slots(
     env: &mut Env<'_>,
     info: &JObjectArray<'_, JString<'_>>,
@@ -49,11 +45,8 @@ fn read_slots(
     Ok(Some(slots))
 }
 
-/// Main thread, from `applyConfig` (a configuration change, the language among them): reads
-/// the system locale again (`Locale.getDefault().toLanguageTag()`) and hands it to
-/// `Host::locale`, which checks it with `Locale::parse`. A refused tag logs
-/// `host_values=Refused part=locale` and changes nothing. A handle with no live host changes
-/// nothing. True when the locale changed, so a frame is wanted.
+/// Main thread, on every configuration change: reads the system locale again. True when a frame is
+/// wanted.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeLocale<'caller>(
     mut env: EnvUnowned<'caller>,
@@ -74,9 +67,7 @@ pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeLocale<'caller>(
     })
 }
 
-/// Main thread, from `onResume` (true) and `onPause` (false): whether the app takes input
-/// while shown (`Host::active`). A handle with no live host changes nothing. True when it
-/// changed, so a frame is wanted.
+/// Main thread, from `onResume` (true) and `onPause` (false). True when a frame is wanted.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeActive<'caller>(
     _env: EnvUnowned<'caller>,
@@ -93,10 +84,8 @@ pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeActive<'caller>(
     })
 }
 
-/// Main thread, from `applyConfig`: the platform's accent pair as two ARGB colours, `has`
-/// false when it has none (below Android 12). `Host::system_accent` checks it: a colour that
-/// is not opaque logs `host_values=Refused part=accent` and the accent is written as none. A
-/// handle with no live host changes nothing. True when it changed, so a frame is wanted.
+/// Main thread, on every configuration change: the platform's accent pair in ARGB. `has` is false
+/// below Android 12. True when a frame is wanted.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeSystemAccent<'caller>(
     _env: EnvUnowned<'caller>,

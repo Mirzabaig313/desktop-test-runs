@@ -1,5 +1,4 @@
-//! The depth variants of pass B: the replica of the depth each variant's vertex stage writes,
-//! its source snapshot, and its agreement with the packer's `sequence_depth`.
+//! The depth that each depth variant writes, against its source and the packer's `sequence_depth`.
 
 use bytemuck::Zeroable;
 
@@ -18,10 +17,8 @@ const COLOR_GLYPH_DEPTH_WGSL: &str = include_str!("../../../../shaders/color_gly
 const LINE_CLAMPED_DEPTH_WGSL: &str = include_str!("../../../../shaders/line_clamped_depth.wgsl");
 const LINE_DEPTH_WGSL: &str = include_str!("../../../../shaders/line_depth.wgsl");
 
-/// The shader functions the depth replicas copy, as they were when the replicas were last brought
-/// in line with them: `(file, source, function, text)`. Each wrapper's `vs_main` runs the base's
-/// vertex stage (`vs_base`) and writes the depth of one number, which the replica of that
-/// variant takes from the same place: the instance's `sequence`, or `sequence_base`.
+/// The functions that the depth replicas copy: `(file, source, function, text)`. Each wrapper runs
+/// the base's vertex stage and writes the depth of one number.
 const DEPTH_REPLICATED_WGSL: [(&str, &str, &str, &str); 7] = [
     (
         "depth.wgsl",
@@ -131,7 +128,7 @@ fn the_depth_replica_matches_its_source() {
     }
 }
 
-/// The numbers the packer may give: 0 (the clear value) to the largest.
+/// From 0, the clear value.
 fn numbers() -> impl Iterator<Item = u32> {
     0..=MAX_DEPTH_SEQUENCE
 }
@@ -164,8 +161,7 @@ fn each_variants_depth_equals_the_packers() {
 
 #[test]
 fn a_later_number_is_nearer_in_every_variant() {
-    // LESS against a buffer cleared to 1.0: number 0 is the clear value, never drawn, and every
-    // number after it is strictly nearer than the one before.
+    // The test is LESS, so every number must be strictly nearer than the one before.
     let mut quad = QuadInstance::zeroed();
     let mut shadow = ShadowInstance::zeroed();
     let mut line = LineInstance::zeroed();

@@ -1,7 +1,4 @@
-//! The Apple rows: each `fail` and `warn` row with its fix line, the dependent rows that wait
-//! for Xcode, the identity row's privacy, and the rows' "not applicable on this OS" off a Mac.
-//! The tool outputs the fixtures hold are the forms these tools print, unchecked here: a
-//! run of `framebind doctor` on a Mac is their check.
+//! The outputs of the Mac's tools are written from their documentation, not recorded.
 
 use std::path::Path;
 
@@ -24,10 +21,8 @@ const APPLE_CHECKS: [Check; 7] = [
     Check::SimulatorRuntimes,
 ];
 
-/// The fix line of the Xcode rows.
 const INSTALL_XCODE: &str = "Install Xcode from the App Store, then run Xcode once";
 
-/// Whether the fake ran a program of this name.
 fn ran(machine: &Machine, name: &str) -> bool {
     machine
         .fake
@@ -43,8 +38,6 @@ fn level(report: &Report, check: Check) -> Level {
 fn found(report: &Report, check: Check) -> &str {
     &report.row(check).found
 }
-
-// --- Not applicable off a Mac ---------------------------------------------------------------
 
 #[test]
 fn every_apple_row_is_not_applicable_off_a_mac() {
@@ -98,8 +91,6 @@ fn a_healthy_mac_prints_every_apple_row() {
     }
 }
 
-// --- Xcode ----------------------------------------------------------------------------------
-
 #[test]
 fn no_developer_folder_fails_and_holds_back_the_rows_that_need_xcode() {
     let mut machine = Machine::healthy(Os::MacOs);
@@ -128,7 +119,6 @@ fn no_developer_folder_fails_and_holds_back_the_rows_that_need_xcode() {
         assert_eq!(row.found, "not checked: needs Xcode", "{check:?}");
         assert_eq!(row.fix, None, "{check:?}");
     }
-    // Neither the Rust targets nor the keychain need Xcode.
     assert_eq!(level(&report, Check::AppleTargets), Level::Ok);
     assert_eq!(level(&report, Check::SigningIdentities), Level::Ok);
     assert!(!ran(&machine, "xcrun"), "xcrun ran without Xcode");
@@ -204,7 +194,6 @@ fn developer_dir_replaces_xcode_select() {
         .fake
         .folder(Path::new(beta))
         .variable("DEVELOPER_DIR", beta);
-    // The selected folder is a different one, and xcode-select is never asked.
     let select = machine.apple_tool("xcode-select");
     machine.fake.remove(&select);
     let report = machine.report(true);
@@ -284,8 +273,6 @@ fn the_xcode_rows_print_no_path() {
         assert!(!text.contains("Developer/"), "{text}");
     }
 }
-
-// --- Xcode version ----------------------------------------------------------------------------
 
 #[test]
 fn the_xcode_version_is_printed_and_any_beta_reads() {
@@ -370,8 +357,6 @@ fn a_missing_xcodebuild_fails() {
     assert_fails_with(report.row(Check::XcodeVersion), INSTALL_XCODE);
     assert_eq!(found(&report, Check::XcodeVersion), "xcodebuild not found");
 }
-
-// --- Xcode tools and SDKs ------------------------------------------------------------------
 
 #[test]
 fn each_missing_xcode_tool_fails_and_is_named() {
@@ -466,8 +451,6 @@ fn the_xcrun_rows_print_no_path() {
     assert!(!text.contains("/usr/bin"), "{text}");
 }
 
-// --- Apple targets ------------------------------------------------------------------------------
-
 fn target_add(missing: &[&str]) -> String {
     format!(
         "rustup target add --toolchain 1.101.0 {}",
@@ -493,7 +476,6 @@ fn missing_apple_targets_fail_with_target_add() {
         found(&report, Check::AppleTargets),
         "missing: aarch64-apple-ios, aarch64-apple-ios-sim"
     );
-    // The Android row reads the same listing and passes.
     assert_eq!(level(&report, Check::Targets), Level::Ok);
 }
 
@@ -608,9 +590,6 @@ fn an_apps_own_channel_gets_the_apple_fix_without_its_name() {
     assert!(row.install.is_none(), "{row:?}");
 }
 
-// --- Signing identities ---------------------------------------------------------------------
-
-/// One identity line as `security find-identity` prints it.
 fn identity(number: u32, hash_digit: char, name: &str) -> String {
     format!(
         "  {number}) {} \"{name}\"\n",
@@ -681,13 +660,12 @@ fn the_identity_row_prints_no_name_hash_or_team_id() {
     ] {
         assert!(!text.contains(secret), "{secret} in {text}");
     }
-    // A kind the tool does not list is counted, never named.
     assert!(text.contains("other: 3"), "{text}");
 }
 
 #[test]
 fn the_fixture_identities_never_reach_the_report() {
-    // The healthy Mac's own fixture holds a name, a hash and a team id.
+    // The fixture of a healthy Mac holds a name, a hash and a team id.
     let text = Machine::healthy(Os::MacOs).report(true).render();
     for secret in ["Jane", "Doe", "TEAM123456", "0A1B2C3D", "FEDCBA98"] {
         assert!(!text.contains(secret), "{secret} in {text}");
@@ -761,7 +739,6 @@ fn a_failing_security_leaks_nothing_on_either_stream() {
     );
     let mut machine = Machine::healthy(Os::MacOs);
     let security = machine.apple_tool("security");
-    // The tool fails, with the identity on standard output and on standard error.
     machine.answer(&security, &IDENTITY_ARGUMENTS, 44, &listing, &listing);
     let text = machine.report(true).render();
     assert!(
@@ -801,8 +778,6 @@ fn the_identity_listing_asks_for_valid_code_signing_identities_only() {
         .collect();
     assert_eq!(asked, [IDENTITY_ARGUMENTS.map(str::to_owned).to_vec()]);
 }
-
-// --- Simulator runtimes ---------------------------------------------------------------------
 
 fn with_runtimes(output: &str, code: i32) -> Report {
     let mut machine = Machine::healthy(Os::MacOs);
@@ -868,8 +843,6 @@ fn the_fixture_runtime_is_the_one_the_healthy_mac_holds() {
     assert!(RUNTIMES.contains("iOS 26.1"));
 }
 
-// --- The tools run, and how ------------------------------------------------------------------
-
 #[test]
 fn the_apple_probes_run_captured_and_never_change_the_machine() {
     let machine = Machine::healthy(Os::MacOs);
@@ -883,7 +856,6 @@ fn the_apple_probes_run_captured_and_never_change_the_machine() {
         assert!(!own.is_empty(), "{name} never ran");
         for (mode, run) in own {
             assert_eq!(*mode, RunMode::Captured, "{name}");
-            // Read-only: never `xcode-select -s`, `xcodebuild -license` or an install.
             let words: Vec<String> = run
                 .arguments()
                 .iter()

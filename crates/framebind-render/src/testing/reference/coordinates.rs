@@ -1,21 +1,12 @@
-//! The two routings of the coordinates a fragment shader reads, for stage 0b.
+//! The two ways a fragment shader gets its coordinates (`local` or `uv`).
 //!
-//! [`Coordinates::Position`] is what the position variants (`shaders/*_position.wgsl`) do: the
-//! fragment stage computes `local` or `uv` from the pixel centre. [`Coordinates::Interpolated`]
-//! is what today's shaders do: the vertex stage writes the value at each corner of the quad's
-//! triangle strip and the rasteriser interpolates it to the pixel. This file models that second
-//! routing in `f32`: the corners' positions go through `to_clip` and back through the viewport
-//! transform, are snapped to the sub-pixel grid ([`SUBPIXEL_STEPS_PER_PX`]), and the value is the
-//! barycentric sum over the triangle the pixel lies in, the corners' values staying unsnapped.
+//! The position shaders compute them from the pixel centre. The older shaders write them at the
+//! quad's corners, and the rasteriser interpolates. That is modelled here in `f32`: the corners go
+//! through clip space and back, are snapped to the sub-pixel grid, and the value is the barycentric
+//! sum over the pixel's triangle.
 //!
-//! The snap is an assumption, not a measurement: a rasteriser snaps its vertex positions to a
-//! fixed-point grid (the Vulkan minimum is 4 bits, 8 is common), and whether a GPU then
-//! interpolates from the snapped or the unsnapped positions is not confirmed. The model takes the
-//! snapped ones, which gives the larger difference from the position routing. Without the snap
-//! the two routings differ by `f32` rounding only, which changed no pixel of the bound's scenes.
-//! What the model does not cover, and the device readback measures instead: the GPU's own
-//! order of operations and precision. A scene that passes the bound here is not a claim about
-//! a GPU.
+//! Whether a GPU interpolates from the snapped or the unsnapped corners is not known. The model
+//! takes the snapped ones, which differ more from the position shaders.
 
 use super::pictures::PictureTexture;
 use super::raster::for_each_covered;
@@ -29,12 +20,12 @@ use super::{ReferenceAtlas, rect_of};
 use crate::geometry::Rect;
 use crate::instances::{ColorGlyphInstance, GlyphInstance, QuadInstance, ShadowInstance};
 
-/// How a render gets the coordinates the four kinds with a position variant read.
+/// How a render gets the coordinates of quads, shadows, glyphs and pictures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Coordinates {
-    /// Computed in the fragment stage from the pixel centre: the position variants, stage 0b.
+    /// Computed from the pixel centre.
     Position,
-    /// Written at the quad's corners by the vertex stage and interpolated: today's shaders.
+    /// Interpolated from the quad's corners.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "only tests render the interpolated routing")
@@ -42,21 +33,16 @@ pub(crate) enum Coordinates {
     Interpolated,
 }
 
-/// The rasteriser's sub-pixel grid in steps to a pixel (8 bits). Vertex positions are rounded to
-/// a multiple of 1/256 px; the Vulkan specification's minimum is 16 steps, and many devices use
-/// 256. The device's own value is `subPixelPrecisionBits` of its limits.
+/// The Vulkan minimum is 16 steps, and many devices have 256 (`subPixelPrecisionBits`).
 const SUBPIXEL_STEPS_PER_PX: f32 = 256.0;
 
-/// The corners of a triangle strip's quad, as `unit_corner` gives them for vertices 0 to 3.
+/// As `unit_corner` gives them.
 const STRIP_CORNERS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
 
-/// The strip's two triangles as indices into its four vertices: Vulkan draws vertices
-/// (0, 1, 2) and then (1, 3, 2), which keeps the winding.
+/// The order in which Vulkan draws the strip's two triangles.
 const STRIP_TRIANGLES: [[usize; 3]; 2] = [[0, 1, 2], [1, 3, 2]];
 
-/// The position the rasteriser sees for the vertex at framebuffer pixel `pixel`: `to_clip`
-/// maps it to clip space in the vertex shader, the viewport transform maps it back, each in
-/// `f32`, and the result is snapped to the sub-pixel grid.
+/// `to_clip` and the viewport transform, each in `f32`, then the snap.
 fn rasteriser_position(pixel: [f32; 2], viewport: [f32; 2]) -> [f32; 2] {
     [0, 1].map(|i| {
         let clip = pixel[i] / viewport[i] * 2.0 - 1.0;
@@ -73,7 +59,6 @@ fn minus(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] - b[0], a[1] - b[1]]
 }
 
-/// The barycentric weights of `p` in the triangle `a`, `b`, `c`, in `f32`.
 fn barycentric(a: [f32; 2], b: [f32; 2], c: [f32; 2], p: [f32; 2]) -> [f32; 3] {
     let area = cross(minus(b, a), minus(c, a));
     let l1 = cross(minus(p, a), minus(c, a)) / area;
@@ -81,10 +66,7 @@ fn barycentric(a: [f32; 2], b: [f32; 2], c: [f32; 2], p: [f32; 2]) -> [f32; 3] {
     [1.0 - l1 - l2, l1, l2]
 }
 
-/// The value at the pixel centre `p` of a varying that has `values[i]` at the strip vertex `i`
-/// of the quad whose vertices the rasteriser sees at `positions`: the barycentric sum over the
-/// first triangle that holds `p`, or over the second one when none does (a pixel centre on the
-/// shared edge that rounding puts just outside both).
+/// A centre on the shared edge that rounding puts outside both triangles takes the second.
 pub(crate) fn interpolate_strip(
     positions: &[[f32; 2]; 4],
     values: &[[f32; 2]; 4],
@@ -106,15 +88,12 @@ pub(crate) fn interpolate_strip(
     sum
 }
 
-/// The pixel of strip corner `corner` of the quad `rect`, as `vs_main` computes it
-/// (`origin + corner * size`).
 fn corner_pixel(rect: Rect, corner: [f32; 2]) -> [f32; 2] {
     [rect.x + corner[0] * rect.w, rect.y + corner[1] * rect.h]
 }
 
-/// Draws the quad `rect` the way a rasteriser interpolates: each covered pixel centre gets the
-/// value `values` (one per strip corner) interpolates to, and `shade` turns it into a colour.
-/// `may_hide` is true for a quad (see [`Target::write`]).
+/// Draws `rect` with a value interpolated from `values`, one for each strip corner. `may_hide` is
+/// as in [`Target::write`].
 fn draw_strip(
     target: &mut Target,
     rect: Rect,
@@ -132,8 +111,7 @@ fn draw_strip(
     });
 }
 
-/// A quad with `local` interpolated from `(corner - 0.5) * size`, as quad.wgsl's `vs_main`
-/// writes it.
+/// `local` as `vs_main` of quad.wgsl writes it.
 pub(super) fn draw_quad(target: &mut Target, quad: &QuadInstance) {
     let varying = quad_vs_main(quad);
     let size = [quad.bounds[2], quad.bounds[3]];
@@ -147,8 +125,7 @@ pub(super) fn draw_quad(target: &mut Target, quad: &QuadInstance) {
     );
 }
 
-/// A shadow with `local` interpolated from `pixel - (bounds.xy + half_size)`, as shadow.wgsl's
-/// `vs_main` writes it.
+/// `local` as `vs_main` of shadow.wgsl writes it.
 pub(super) fn draw_shadow(target: &mut Target, shadow: &ShadowInstance) {
     let varying = shadow_flat_outputs(shadow);
     let drawn = shadow_vs_main(shadow);
@@ -160,7 +137,6 @@ pub(super) fn draw_shadow(target: &mut Target, shadow: &ShadowInstance) {
     });
 }
 
-/// A grey glyph with `uv` interpolated from the source rectangle's corners.
 pub(super) fn draw_glyph(target: &mut Target, glyph: &GlyphInstance, atlas: &ReferenceAtlas) {
     let Some(side) = atlas.side() else {
         return;
@@ -176,7 +152,6 @@ pub(super) fn draw_glyph(target: &mut Target, glyph: &GlyphInstance, atlas: &Ref
     );
 }
 
-/// A colour glyph with `uv` interpolated from the source rectangle's corners.
 pub(super) fn draw_color_glyph(
     target: &mut Target,
     glyph: &ColorGlyphInstance,
@@ -196,9 +171,7 @@ pub(super) fn draw_color_glyph(
     );
 }
 
-/// A picture with `local` and its texel position both interpolated from the strip's corners, as
-/// the interpolating `vs_main` of `picture.wgsl` writes them: two varyings, each the barycentric
-/// sum over the same triangle.
+/// A picture has two varyings, `local` and the texel position.
 pub(super) fn draw_picture(
     target: &mut Target,
     varying: &PictureVarying,

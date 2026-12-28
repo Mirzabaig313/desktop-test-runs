@@ -1,8 +1,6 @@
-//! [`Scene::rewind`]: the scene goes on as if what was pushed since the mark had never been.
-
 use super::*;
 
-/// The scene before the mark: a card, its text and a coloured glyph, in a clip.
+/// The scene before the mark.
 fn started() -> Scene {
     let mut s = Scene::default();
     s.push_clip(rect(0.0, 0.0, 100.0, 100.0));
@@ -12,13 +10,13 @@ fn started() -> Scene {
     s
 }
 
-/// What is pushed after it: a quad and a glyph where a line that was taken back would be.
+/// Pushes a quad and a glyph where the content that was taken back lay.
 fn go_on(s: &mut Scene) {
     s.push_quad(quad_at(rect(60.0, 60.0, 9.0, 9.0)));
     s.push_glyph(glyph_at(rect(61.0, 61.0, 5.0, 5.0)));
 }
 
-/// The batches, how many of each kind, and each quad and glyph.
+/// The batches, counts, quads and glyphs.
 fn everything(s: &Scene) -> impl PartialEq + std::fmt::Debug + use<> {
     let all = testing::instances(s);
     let glyphs: Vec<_> = all.glyphs.iter().map(|g| (g.bounds, g.clip)).collect();
@@ -34,7 +32,6 @@ fn rewind_gives_the_scene_of_the_mark() {
     let color: fn(&mut Scene) = |s| s.push_color_glyph(color_glyph_at(rect(60.0, 60.0, 5.0, 5.0)));
     // Over the coloured glyph, so it starts a layer.
     let layer: fn(&mut Scene) = |s| s.push_glyph(glyph_at(rect(11.0, 3.0, 5.0, 5.0)));
-    // Every kind, though a line of text has glyphs only.
     let all: fn(&mut Scene) = |s| {
         s.push_shadow(shadow_at(rect(60.0, 60.0, 5.0, 5.0), 1.0));
         s.push_glass(crate::test_support::glass_at(rect(60.0, 60.0, 9.0, 9.0)));
@@ -60,8 +57,6 @@ fn rewind_gives_the_scene_of_the_mark() {
     }
 }
 
-/// What is taken back counts as never painted, so a background over it is dropped as one over
-/// nothing is.
 #[test]
 fn rewind_forgets_what_was_painted() {
     let page = Rgba(9, 9, 9, 255);
@@ -77,8 +72,6 @@ fn rewind_forgets_what_was_painted() {
     assert!(s.is_empty());
 }
 
-/// The room keeps the glyphs that were taken back until the wipe, as it does those of a cleared
-/// scene.
 #[test]
 fn wipe_overwrites_a_rewound_line() {
     let mut s = Scene::default();
@@ -90,7 +83,7 @@ fn wipe_overwrites_a_rewound_line() {
     let room = s.capacities();
     s.wipe();
     assert_eq!(s.capacities(), room);
-    // SAFETY: the wipe wrote every slot of the room, the four taken back among them.
+    // SAFETY: the wipe wrote every slot of the spare capacity.
     let slots = unsafe { wipe::room(&mut s.glyphs) };
     assert!(slots.len() >= 4);
     assert!(
@@ -100,8 +93,7 @@ fn wipe_overwrites_a_rewound_line() {
     );
 }
 
-/// A scene with three glyphs, and the marks that are not of what it holds: another scene's, one
-/// from before a clear, and one made after a mark that was gone back to.
+/// Marks of another scene, of cleared content and of content that was taken back.
 fn wrong_marks() -> Vec<(&'static str, Scene, SceneMark)> {
     let push = |s: &mut Scene, n: usize| {
         for _ in 0..n {
@@ -140,7 +132,6 @@ fn a_wrong_mark_panics_in_debug() {
     }
 }
 
-/// The scene goes on as it is: nothing is lost, and a background over the glyphs is kept.
 #[test]
 #[cfg(not(debug_assertions))]
 fn a_wrong_mark_takes_nothing_back() {
@@ -157,7 +148,6 @@ fn a_wrong_mark_takes_nothing_back() {
     }
 }
 
-/// A mark within another is gone back to first, and the outer one holds after it.
 #[test]
 fn marks_nest() {
     let mut s = started();

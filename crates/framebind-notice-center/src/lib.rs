@@ -1,21 +1,20 @@
-//! An Apple app's notification center, for the platform halves of Framebind's plugins that post
-//! notifications: the calls of UserNotifications, when a notification is gone for certain, and the
-//! center's one delegate, which every such plugin of an app shares. An app does not use this crate:
-//! it registers the halves, which do.
+//! An Apple app's notification center (`UNUserNotificationCenter`), shared by the platform halves
+//! of Framebind's plugins that post notifications. It owns the center's one delegate. An app
+//! registers the halves and does not use this crate itself.
 //!
 //! # What a half does
 //!
-//! 1. It names its notifications in a constant ([`Names`]): a prefix of the plugin's own and how
-//!    many it has. A notification is a slot below that number, and has one name in every run of the
-//!    app.
-//! 2. It makes its [`Notices`] with an owner ([`NoticeOwner`]), which the delegate asks how one of
-//!    them shows while the app is in front, and tells of a tap.
+//! 1. It names its notifications in a constant ([`Names`]): the plugin's own prefix, and how many
+//!    there are. A notification is a slot below that number and has the same name in every run of
+//!    the app.
+//! 2. It makes its [`Notices`] with a [`NoticeOwner`], which decides how a notification shows while
+//!    the app is in front, and hears of taps.
 //! 3. It calls [`Notices::show`], and [`Notices::begin_removal`] with [`PendingRemoval::finish`].
-//!    A removal answers [`Removal::Done`] only when the notification is gone for certain. A post
-//!    can land after its show gave up on it: what the half gives `show` for that removes it.
-//!    A plugin that schedules ([`Notices::schedule`]) removes with
-//!    [`Notices::begin_scheduled_removal`] and then [`Notices::begin_shown_removal`].
-//! 4. It calls [`Notices::close`] as it closes, before it removes what it shows.
+//!    Only [`Removal::Done`] means that the notification is certainly gone. A post can land after
+//!    its show gave up on it, so `show` takes a function that runs then and can remove it. A plugin
+//!    that also schedules ([`Notices::schedule`]) removes with [`Notices::begin_scheduled_removal`]
+//!    and then [`Notices::begin_shown_removal`].
+//! 4. When it closes, it calls [`Notices::close`] before it removes what it shows.
 //!
 //! ```no_run
 //! # #[cfg(target_vendor = "apple")]
@@ -42,7 +41,7 @@
 //!     fn tapped(&self, _tap: Tap) {}
 //! }
 //!
-//! /// Removes the notification for certain. Never on the main thread.
+//!     /// Removes the notification for certain. Never on the main thread.
 //! fn remove(notices: &Notices) {
 //!     while notices.begin_removal(&[0]).finish() != Ok(Removal::Done) {
 //!         // The second removal, or another try after a failure.
@@ -70,7 +69,7 @@
 //! # fn half() -> Result<(), Box<dyn std::error::Error>> {
 //! let notices = Arc::new(Notices::new(NAMES, Arc::new(Owner))?);
 //! show(&notices)?;
-//! // The half closes: no show posts from here on, and then what is on screen goes.
+//!     // Close first, so that no show posts any more, then remove what is on screen.
 //! notices.close();
 //! remove(&notices);
 //! # Ok(())
@@ -80,31 +79,30 @@
 //!
 //! # The delegate
 //!
-//! The center has one delegate for the app. This crate sets its own only where the app has none, on
-//! the main thread, before a first show and at [`Notices::claim_delegate`]. A delegate of the app's
-//! stays in place, and one that the app sets later takes the place of this crate's. Then the app's
-//! decides about every notification, and no owner hears of a tap.
+//! The center has one delegate for the app. This crate sets its own only if the app has none, on
+//! the main thread, before a first show and at [`Notices::claim_delegate`]. An app's own delegate
+//! stays, and one that the app sets later replaces this crate's. The app's delegate then decides
+//! about every notification, and no owner hears of a tap.
 //!
-//! A notification that no plugin has a name for does not show while the app is in front, and nobody
-//! hears of its tap, as with no delegate. One that its plugin removed does not show either, nor one
-//! whose owner panics, nor one that an earlier run left unless its owner says how
-//! ([`NoticeOwner::present_left`]).
+//! While the app is in front, these do not show: a notification that no plugin has a name for, one
+//! that its plugin removed, one whose owner panics, and one that an earlier run left unless its
+//! owner says otherwise ([`NoticeOwner::present_left`]). Taps on a notification without an owner
+//! are ignored.
 //!
 //! # What leaves the app
 //!
-//! The title, the text and the name of the group ([`Notice::thread`]) go to notification services,
-//! with the numbers of the run, of the post and of the place ([`Notice::place`]). The strings that
-//! Foundation holds of them cannot be wiped; this crate copies no text of its own. Nothing is
-//! logged, and no error holds a message of the system's.
+//! The title, the text and the name of the group ([`Notice::thread`]) go to the system, with the
+//! numbers of the run, the post and the place ([`Notice::place`]), and the due time of a scheduled
+//! notification. Foundation's copies of the strings cannot be wiped. This crate keeps no copy of a
+//! text, logs nothing, and returns no error message of the system's.
 //!
 //! # What is promised
 //!
-//! Nothing here is: the crate is for the halves of Framebind's own plugins, outside the version
-//! promise that `framebind-core`'s crate doc states, and may change in any release. It holds only
-//! what more than one of them needs.
+//! Nothing here is: the crate is for the halves of Framebind's own plugins. It is outside the
+//! version promise that `framebind-core`'s crate doc states and may change in any release.
 //!
-//! On any system but Apple's the crate has no notification center: what knows no system builds and
-//! is tested there, and `Notices` has no constructor.
+//! On systems other than Apple's there is no notification center and `Notices` has no constructor.
+//! The rest builds and is tested there.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]

@@ -1,10 +1,8 @@
-//! The tool's pins as `framebind --version` prints them, for the integration tests that compare
-//! against them or answer with them: one copy, included (`mod version;`) by each test that
-//! needs it.
+//! Shared by the integration tests that need the tool's pins.
 
 use std::process::Command;
 
-/// The value of the `--version` line whose first word is `label`.
+/// The value of a line of `framebind --version`.
 pub fn pin(label: &str) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_framebind"))
         .arg("--version")

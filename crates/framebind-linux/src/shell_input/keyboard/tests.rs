@@ -1,5 +1,4 @@
-//! The keyboard through the driver to an app with fields: what typing, a shortcut, a held key and
-//! a dead key do, and that nothing stays open or shown however it ends.
+//! The keyboard through the driver to an app with fields.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -33,10 +32,9 @@ const BTN_LEFT: u32 = 0x110;
 /// After every settling frame.
 const T: i64 = FRAME_NS * 300;
 
-/// Each field's height, the first at the window's top.
+/// In dp. The first field is at the window's top.
 const FIELD_DP: f32 = 40.0;
 
-/// A seat with a pointer and a keyboard.
 const SEAT: Devices = Devices {
     pointer: true,
     keyboard: true,
@@ -54,15 +52,15 @@ struct Field {
 struct Form {
     first: Field,
     second: Field,
-    /// Below the fields: its click focuses the second field.
+    /// Below the fields. A click on it focuses the second field.
     button: ElementId,
     focus: Signal<Option<ElementId>>,
 }
 
 type Seen = Rc<RefCell<Vec<String>>>;
 
-/// A window with two fields and a button, the first field focused, and the keyboard entered.
-/// The app writes down the menu actions of its fields and its shortcut, Alt+A.
+/// A window with two fields and a button. The first field and the window have the focus. The app
+/// records the menu actions of its fields and its shortcut, Alt+A.
 struct Window {
     fixture: Fixture,
     form: Form,
@@ -195,7 +193,7 @@ impl Window {
         }));
     }
 
-    /// The app's own code, and what the driver does after a call into it.
+    /// Runs code of the app, then what the driver does after a call into it.
     fn app(&mut self, f: impl FnOnce()) {
         self.fixture.driver.core.app_mut().update(f);
         self.fixture.driver.input(false, T);
@@ -212,7 +210,7 @@ impl Window {
         app.update(|| focus.get_untracked())
     }
 
-    /// The text of `field`, and whether some of it composes.
+    /// The text of `field`, and whether some of it is composing.
     fn text(&mut self, field: Field) -> (String, bool) {
         let app = self.fixture.driver.core.app_mut();
         app.update(|| {
@@ -236,7 +234,7 @@ impl Window {
         self.app(|| config.set(config.get_untracked().with_kind(kind)));
     }
 
-    /// The held key's timer fires, and what the driver then does with the timer.
+    /// Fires the held key's timer and returns its new setting.
     fn fire(&mut self) -> Option<TimerSetting> {
         let driver = &mut self.fixture.driver;
         driver.repeat_timer();
@@ -250,7 +248,7 @@ impl Window {
         }
     }
 
-    /// The mouse goes to the first field and its left button down.
+    /// Presses the left button in the first field.
     fn press(&mut self) {
         self.pointer(&[
             PointerSignal::Enter {
@@ -264,7 +262,7 @@ impl Window {
         ]);
     }
 
-    /// What the app wrote down since the last call.
+    /// What the app recorded since the last call.
     fn seen(&self) -> Vec<String> {
         self.seen.borrow_mut().drain(..).collect()
     }
@@ -295,7 +293,7 @@ fn composing(expected: &str) -> (String, bool) {
 
 type WayOut = (&'static str, fn(&mut Window));
 
-/// Every way out that is not a key of the same window: each ends a held key and a dead key.
+/// Each of these ends a held key and a dead key.
 const WAYS_OUT: [WayOut; 6] = [
     ("leave", |window| {
         window.send(KeyboardSignal::Leave);
@@ -490,7 +488,7 @@ fn a_dead_key_shows_until_its_letter() {
     assert_eq!(window.first(), text("xé´x"));
 }
 
-/// `InputKind::holds_secret` decides, so a revealed password shows no accent either.
+/// A revealed password shows no accent either.
 #[test]
 fn a_secret_field_shows_no_dead_key() {
     for revealed in [false, true] {
@@ -504,13 +502,13 @@ fn a_secret_field_shows_no_dead_key() {
         assert!(window.waits(), "a frame ends nothing");
         window.tap(CODE_E);
         assert_eq!(window.first(), text("xé"));
-        // With a selection, a taken back accent leaves it alone.
+        // Removing the accent leaves the selection alone.
         let buffer = window.form.first.buffer;
         window.app(|| buffer.update(EditBuffer::select_all));
         window.tap(CODE_ACUTE);
         window.tap(CODE_BACKSPACE);
         assert_eq!(window.first(), text("xé"));
-        // Left waiting, it is dropped: it never showed.
+        // It never showed, so it is dropped.
         window.tap(CODE_ACUTE);
         window.send(KeyboardSignal::Leave);
         assert!(!window.waits());
@@ -618,8 +616,7 @@ fn a_key_repeat_step_makes_no_heap_operation() {
         state: PRESSED,
     };
     let _serial = heap::exclusive();
-    // A key the app leaves, then one that moves the caret: the driver adds nothing to the app's
-    // own.
+    // A key the app ignores, then one that moves the caret. The driver allocates nothing itself.
     for (code, key, expected) in [(CODE_F5, Key::F(5), 0), (CODE_RIGHT, Key::Right, 2)] {
         driver.keyboard(press(code), T);
         driver.key_repeated(T);
@@ -638,8 +635,7 @@ fn a_key_repeat_step_makes_no_heap_operation() {
     }
 }
 
-/// A letter held in a password, with the focus moved by the app, types nothing in the clear
-/// in the field the focus went to.
+/// The app moves the focus from a password to a plain field while a letter is held.
 #[test]
 fn a_held_letter_stays_in_its_field() {
     let mut window = window();
@@ -653,7 +649,7 @@ fn a_held_letter_stays_in_its_field() {
     assert_eq!(window.first(), text("a"));
 }
 
-/// The click of a held Space or Enter focuses a password field, and the repeats stop there.
+/// The click of a held Space or Enter focuses a password field.
 #[test]
 fn a_held_press_on_a_button_types_nothing() {
     for code in [CODE_SPACE, CODE_ENTER] {
@@ -704,7 +700,6 @@ fn a_dead_key_then_enter_keeps_the_accent() {
     assert_eq!(window.first(), text("´"));
 }
 
-/// The accent stays in the field the Tab left, as typed text.
 #[test]
 fn a_dead_key_then_tab_stays_behind() {
     let mut window = window();

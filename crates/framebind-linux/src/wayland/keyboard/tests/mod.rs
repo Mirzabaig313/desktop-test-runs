@@ -1,5 +1,4 @@
-//! The keyboard over recorded sequences of events: what each key, repeat and dead key becomes,
-//! and that nothing of it stays when it ends.
+//! The keyboard decoder over recorded events.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,7 +13,7 @@ use super::*;
 mod keys;
 mod repeat;
 
-/// A step, owned, with the typed character in the clear: for the tests alone.
+/// An owned step that shows its text, for the tests only.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Step {
     Key(Key),
@@ -29,7 +28,7 @@ const SHOWN: Typing = Typing {
     repeats: true,
 };
 
-/// The keyboard with the fake layout and table, focused, at 40 repeats a second after 400 ms.
+/// A focused keyboard with the fake layout and table, at 40 repeats a second after 400 ms.
 pub(super) struct Keyboard {
     pub(super) state: KeyboardState,
     pub(super) masks: SharedMasks,
@@ -102,7 +101,6 @@ impl Keyboard {
         })
     }
 
-    /// A press and its release.
     pub(super) fn tap(&mut self, code: u32) -> Vec<Step> {
         let steps = self.down(code);
         assert_eq!(self.up(code), [], "a release makes no step");
@@ -117,12 +115,12 @@ impl Keyboard {
         assert_eq!(self.send(KeyboardSignal::Modifiers(masks)), []);
     }
 
-    /// The timer fires.
+    /// Fires the timer.
     pub(super) fn fire(&mut self) -> Vec<Step> {
         self.record(|state, mut emit| state.repeat(false, &mut emit))
     }
 
-    /// The timer fires after the focus moved to another element.
+    /// Fires the timer after the focus moved.
     pub(super) fn fire_moved(&mut self) -> Vec<Step> {
         self.record(|state, mut emit| state.repeat(true, &mut emit))
     }
@@ -132,7 +130,7 @@ impl Keyboard {
         *self.events.last().expect("a key reached the app")
     }
 
-    /// Whether nothing of what waited is left, here or in the table.
+    /// Whether nothing of the waiting text is left, here or in the table.
     fn is_wiped(&self) -> bool {
         self.state.waiting.bytes() == [0; MAX_WAITING_BYTES]
             && self.state.waiting.text().is_empty()
@@ -263,7 +261,7 @@ fn a_dead_key_that_joins_nothing_stays() {
         keyboard.state.is_repeating(),
         "the letter is a key of its own"
     );
-    // A second dead key waits in turn.
+    // The second dead key starts a sequence of its own.
     keyboard.tap(CODE_ACUTE);
     assert_eq!(keyboard.tap(CODE_CIRCUMFLEX), [types("´"), shown("^")]);
     assert_eq!(keyboard.tap(CODE_E), [types("ê")]);
@@ -298,7 +296,7 @@ fn a_shortcut_ends_a_dead_key() {
         keyboard.hold(mask);
         assert_eq!(keyboard.tap(CODE_E), [types("´"), typed('e')]);
         assert!(keyboard.is_wiped());
-        // And starts none.
+        // And it does not start one.
         assert_eq!(keyboard.tap(CODE_ACUTE), []);
         assert!(!keyboard.state.is_waiting());
     }
@@ -311,7 +309,7 @@ fn the_compose_key_waits_for_two_keys() {
     assert!(keyboard.state.is_waiting());
     assert_eq!(keyboard.tap(CODE_A), [shown("a")]);
     assert_eq!(keyboard.tap(CODE_E), [types("æ")]);
-    // Taken back with nothing shown.
+    // Nothing showed, so there is nothing to remove.
     keyboard.tap(CODE_MULTI);
     assert_eq!(keyboard.tap(CODE_BACKSPACE), []);
     assert!(!keyboard.state.is_waiting());
@@ -388,7 +386,7 @@ fn the_library_answers_are_read_as_numbers() {
         (accepted, COMPOSE_COMPOSED, Fed::Composed),
         (accepted, COMPOSE_CANCELLED, Fed::Cancelled),
         (COMPOSE_FEED_IGNORED, COMPOSE_COMPOSED, Fed::Ignored),
-        // Numbers a later header could add.
+        // Numbers that a later header could add.
         (2, COMPOSE_COMPOSED, Fed::Ignored),
         (u32::MAX, COMPOSE_NOTHING, Fed::Ignored),
         (accepted, 4, Fed::Cancelled),
@@ -398,7 +396,6 @@ fn the_library_answers_are_read_as_numbers() {
     }
 }
 
-/// A sequence the library answers with an unknown status ends, and the key is one of its own.
 #[test]
 fn an_unknown_status_leaves_no_wait() {
     struct Unknown;
@@ -452,7 +449,7 @@ fn no_debug_shows_a_key() {
 #[test]
 fn the_decoder_makes_no_heap_operation() {
     let mut state = keyboard().state;
-    // Every kind of event but a dead key: the fake table keeps a list.
+    // Without dead keys, because the fake table allocates.
     state.compose = None;
     let masks = ModifierMasks::default();
     let key = |code, state| KeyboardSignal::Key { code, state };

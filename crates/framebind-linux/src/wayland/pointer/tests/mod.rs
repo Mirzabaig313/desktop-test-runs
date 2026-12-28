@@ -1,5 +1,4 @@
-//! The pointer over event sequences written by hand after the protocol: presses, the hover they
-//! leave, and every way one ends.
+//! The pointer decoder over hand-written events.
 
 use framebind_core::PointerButton;
 use framebind_host::host::viewport::Viewport;
@@ -9,7 +8,7 @@ use super::*;
 
 mod scroll;
 
-/// A window of 800 by 600 at 1.5 px per dp.
+/// 800 by 600 px at 1.5 px per dp.
 const VIEWPORT: Viewport = Viewport {
     width_px: 800,
     height_px: 600,
@@ -46,7 +45,7 @@ const fn at(now_ns: i64) -> Moment {
     }
 }
 
-/// The steps of `signals`, all received at `NOW` in one read.
+/// The steps of `signals`, all received at `NOW`.
 fn steps(pointer: &mut PointerState, signals: &[PointerSignal]) -> Vec<InputStep> {
     steps_at(pointer, &at(NOW), signals)
 }
@@ -64,7 +63,7 @@ fn steps_at(
     steps
 }
 
-/// A pointer that entered at (100, 100) and hovers there.
+/// A pointer that hovers at (100, 100).
 fn inside() -> PointerState {
     let mut pointer = PointerState::default();
     steps(&mut pointer, &[enter(1, 100.0, 100.0), FRAME]);
@@ -109,7 +108,7 @@ fn enters((x_px, y_px): (f32, f32)) -> InputStep {
     }
 }
 
-/// Where (100, 100) is in physical pixels.
+/// (100, 100) in physical pixels.
 const PX: (f32, f32) = (150.0, 150.0);
 
 #[test]

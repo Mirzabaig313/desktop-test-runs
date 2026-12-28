@@ -1,7 +1,3 @@
-//! The purge message: purges and packets run in the order the UI thread handed them over, a
-//! second purge merges into the first, and the scenes freed after `drop_spare_scenes` are
-//! overwritten before they go.
-
 use super::*;
 use crate::testing::{Call, Probe};
 
@@ -14,7 +10,7 @@ fn purge_of(n: u8, presents: u32, keep_last: bool) -> Purge {
     }
 }
 
-/// A render thread over a fake held in its first draw, of packet 1.
+/// Held in its first draw, of packet 1.
 fn held() -> (RenderThread, Probe) {
     let (fake, probe) = FakeBackend::new();
     let (_, log) = recording_log();
@@ -24,8 +20,7 @@ fn held() -> (RenderThread, Probe) {
     (rt, probe)
 }
 
-/// Lets the held draw go, waits for `n` calls in all (a stop drops a packet still waiting),
-/// stops the thread, and returns every call the fake saw.
+/// Releases the held draw, waits for `n` calls in all, stops the thread and returns the calls.
 fn release_and_stop(rt: RenderThread, probe: &Probe, n: usize) -> Vec<Call> {
     probe.go.send(()).expect("release draw 1");
     for i in 0..n {
@@ -53,7 +48,6 @@ fn purged(uploads: Vec<TextureUpload>, presents: u32, keep_last: bool) -> Call {
     }
 }
 
-/// The uploads of the draws the fake reported, in order.
 fn drawn_uploads(probe: &Probe) -> Vec<Vec<TextureUpload>> {
     probe.drawn.try_iter().map(|d| d.uploads).collect()
 }
@@ -80,8 +74,6 @@ fn a_packet_after_a_purge_waits_for_it() {
     );
 }
 
-/// The bound of one pending purge: a second one merges into it, uploads appended, the larger
-/// number of presents, the last scene kept only when both keep it.
 #[test]
 fn two_purges_merge() {
     for (first, second, kept) in [
@@ -101,7 +93,6 @@ fn two_purges_merge() {
     assert_eq!(MAX_PENDING_PURGES, 1);
 }
 
-/// One that must not present is not made to by the other, whichever comes first.
 #[test]
 fn a_merged_purge_stays_off_screen() {
     for first in [true, false] {
@@ -120,9 +111,6 @@ fn a_merged_purge_stays_off_screen() {
     }
 }
 
-/// A packet, a purge, then a packet: the newer packet replaces the first as ever, and the
-/// purge runs after it, so no upload changes its place: the first packet's, the purge's (an
-/// atlas clear), the newer packet's.
 #[test]
 fn a_packet_after_packet_and_purge_keeps_upload_order() {
     let (rt, probe) = held();
@@ -138,8 +126,6 @@ fn a_packet_after_packet_and_purge_keeps_upload_order() {
     assert_eq!(uploads[1], [region(2), region(9), region(3)]);
 }
 
-/// A purge, a packet, then a purge: the second purge merges into the first, which then runs
-/// after the packet; the first purge's uploads go ahead of the packet's, where they were.
 #[test]
 fn a_purge_after_purge_and_packet_runs_last() {
     let (rt, probe) = held();
@@ -155,8 +141,7 @@ fn a_purge_after_purge_and_packet_runs_last() {
     assert_eq!(uploads[1], [region(8), region(2)]);
 }
 
-/// A lock screen drawn to a swapchain of the old size is redrawn before its purge runs: a
-/// waiting purge does not cut the redraws short, as a packet does.
+/// Unlike a packet, a waiting purge does not cut the redraws short.
 #[test]
 fn a_stale_frame_is_redrawn_before_a_purge() {
     let (mut fake, probe) = FakeBackend::new();
@@ -176,10 +161,8 @@ fn a_stale_frame_is_redrawn_before_a_purge() {
     );
 }
 
-/// The sequence of `scenes_drawn_before_the_spares_were_dropped_never_come_back`, counting the
-/// scenes overwritten: the spare waiting when the spares are dropped (on the UI thread),
-/// scenes 2 and 3, drawn before the second drop (on the render thread), and scene 4, freed
-/// when scene 5 replaces it. Scene 5, drawn after, comes back unwiped.
+/// Scene 1 is wiped on the UI thread, scenes 2 to 4 on the render thread. Scene 5 is drawn after
+/// the drop and comes back unwiped.
 #[test]
 fn scenes_freed_after_drop_spare_scenes_are_wiped() {
     let finished = Finished::default();
@@ -216,8 +199,6 @@ fn scenes_freed_after_drop_spare_scenes_are_wiped() {
     rt.stop();
 }
 
-/// A packet handed over before `drop_spare_scenes` and replaced before it was drawn is
-/// overwritten as it goes: it was built before the wipe.
 #[test]
 fn a_replaced_packet_from_before_the_drop_is_wiped() {
     let (rt, probe) = held();
@@ -239,7 +220,7 @@ fn a_wait_for_purges_ends_with_the_purge() {
     assert!(rt.wait_for_purges(Duration::ZERO), "none was handed over");
     rt.purge(purge_of(9, 0, false));
     rt.purge(purge_of(10, 0, false));
-    // Draw 1 holds the thread, so the purges wait: the time limit ends the wait.
+    // Draw 1 holds the thread, so the purges cannot run.
     assert!(!rt.wait_for_purges(Duration::ZERO));
     let calls = std::thread::scope(|scope| {
         let waiter = scope.spawn(|| {
@@ -257,7 +238,6 @@ fn a_wait_for_purges_ends_with_the_purge() {
     rt.stop();
 }
 
-/// How many purges the fake has carried out.
 fn probe_purges(calls: &Mutex<Vec<Call>>) -> usize {
     let calls = calls.lock().expect("calls lock");
     let purges = calls.iter().filter(|c| matches!(c, Call::Purge { .. }));
@@ -274,13 +254,12 @@ fn a_wait_for_purges_ends_with_the_thread() {
     probe.entered.recv_timeout(WAIT).expect("draw 1 started");
     rt.purge(purge_of(9, 0, false));
     probe.go.send(()).expect("release draw 1");
-    // The draw fails and the purge never runs: the backend's drop takes its place.
+    // The draw fails, and the backend's drop does the purge's work.
     assert!(rt.wait_for_purges(WAIT));
     assert!(probe.was_dropped.load(Ordering::SeqCst), "dropped first");
     assert_eq!(probe_purges(&probe.calls), 0);
 }
 
-/// A backend held in each draw, which records what it was asked for.
 struct HeldInDraw {
     draws: u32,
     entered: std::sync::mpsc::Sender<()>,
@@ -331,8 +310,7 @@ impl framebind_render::backend::RenderBackend for HeldInDraw {
     }
 }
 
-/// A purge taken from the inbox together with the packet before it has not started when the stop
-/// comes during that packet's draw: the backend's drop takes its place.
+/// Both were taken from the inbox at once. The backend's drop does the purge's work.
 #[test]
 fn a_stop_during_the_draw_skips_the_purge() {
     let (entered_tx, entered) = std::sync::mpsc::channel();
@@ -347,7 +325,6 @@ fn a_stop_during_the_draw_skips_the_purge() {
     let rt = RenderThread::spawn(Box::new(backend), Box::new(|_: &str| {}));
     rt.submit(packet(1));
     entered.recv_timeout(WAIT).expect("draw 1 started");
-    // Both wait while draw 1 is held, so the thread takes them at once.
     rt.submit(packet(2));
     rt.purge(purge_of(9, 1, false));
     go.send(()).expect("release draw 1");

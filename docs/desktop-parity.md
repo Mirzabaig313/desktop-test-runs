@@ -395,7 +395,7 @@ The accessibility tree is AccessKit's and platform-neutral (`framebind-core/src/
 | Accessible text | 3 | **Partial** | core | all | no | Text runs per line for fields; caret and selection not exposed in full |
 | Keyboard-only operation | 5 | **Partial** | core, widgets | all | no | Tab, arrows, Enter, Space, the context-menu key, and a text field's menu by arrows, Return and Escape; every built-in widget is reachable by keys (component contract) |
 | OS text size | 1 | **Partial** | core, platform host | all | W/L | `Env::font_scale` from both hosts; Windows and Linux must read the OS text-size setting |
-| Reduced motion | 1 | **Partial** | core, platform host | all | W/L | `Env::reduce_motion` from the Android host, read by the dialog; the Apple host does not send it (D-IOS-12, R-CORE-6) |
+| Reduced motion | 1 | **Partial** | core, platform host | all | W/L | `Env::reduce_motion` from the Android and Apple hosts, read by the dialog (D-IOS-12, R-CORE-6) |
 | Accessibility checks in tests | 1 | **Partial** | tooling | all | no | `framebind-test` finders over the accessibility tree; tree checks with `accesskit_consumer`; no rule checker |
 
 ### 3.12 Internationalisation

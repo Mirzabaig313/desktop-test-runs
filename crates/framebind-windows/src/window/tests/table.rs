@@ -1,13 +1,9 @@
-//! The table from a window to its state: what a window procedure that runs again inside a call of
-//! its own finds there.
-
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
 use super::super::table::WindowTable;
 
-/// A state whose drop looks in the table, as a window's procedure can while a state goes: a
-/// table still borrowed then panics.
+/// Looks in the table when it is dropped, which panics if the table is still borrowed.
 struct Probe {
     drops: Rc<Cell<u32>>,
     table: Weak<WindowTable<Probe>>,
@@ -62,8 +58,7 @@ fn a_state_is_found_until_it_is_removed() {
 
 #[test]
 fn a_reused_number_keeps_the_new_state() {
-    // Windows can give a new window the number of one destroyed before: the old state's owner
-    // takes back only its own.
+    // Windows can reuse a window's handle. The old state's owner removes only its own entry.
     let rig = Rig::new();
     let (old, new) = (rig.probe(1), rig.probe(1));
     rig.table.insert(1, Rc::clone(&new));
@@ -74,7 +69,7 @@ fn a_reused_number_keeps_the_new_state() {
 
 #[test]
 fn a_found_state_can_use_the_table() {
-    // A message sent from inside another one: the first is still running.
+    // The second message comes from inside the first.
     let rig = Rig::new();
     let state = rig.probe(1);
     rig.table.insert(1, Rc::clone(&state));
@@ -90,8 +85,7 @@ fn a_found_state_can_use_the_table() {
 
 #[test]
 fn the_last_reference_drops_outside_the_table() {
-    // At the window's last message the table can hold the only reference: the state's drop runs
-    // after the table is let go of, so what it does may look in the table.
+    // The table may hold the last reference.
     let rig = Rig::new();
     let state = rig.probe(1);
     let at = Rc::as_ptr(&state);

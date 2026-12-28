@@ -1,6 +1,3 @@
-//! The cache in an app's frames: uploads and generations, frames at rest and while a decode
-//! runs, a steady frame's cost, and the statistics.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -19,10 +16,9 @@ fn each_upload_takes_the_slots_next_generation() {
     h.show(&images.iter().collect::<Vec<_>>());
     let first = h.settle_shown();
     assert!(first.iter().all(|picture| picture.generation == 1));
-    // Pictures take slots as their decodes arrive: the first handle's is any one.
+    // Slots are given in the order of arrival.
     let slot = first[0].slot.index();
     drop(h.uploads());
-    // The first picture's handle goes; its slot is released, and a new picture takes it.
     let gone = images.remove(0);
     h.show(&images.iter().collect::<Vec<_>>());
     drop(gone);
@@ -74,8 +70,6 @@ fn pictures_at_rest_want_no_frame() {
     }
 }
 
-/// A frame starts the decode, then no frame is wanted until its delivery, which a wake
-/// brings; the picture's upload then wants one.
 #[test]
 fn a_running_decode_asks_for_no_frame() {
     let mut h = harness();
@@ -97,10 +91,8 @@ fn a_running_decode_asks_for_no_frame() {
     assert!(matches!(h.cache().seen[..], [Drawn::Shown(_)]));
 }
 
-/// A steady frame with pictures on the GPU allocates nothing. `framebind-core` forbids
-/// `unsafe`, so it cannot hold a counting allocator: each step of the cache that could touch
-/// the heap is pinned instead. No job starts, no step is queued, no list of the cache grows,
-/// and the app makes no element, layout node or reactive node.
+/// The crate forbids `unsafe` and so cannot count allocations. The test pins each step that could
+/// allocate instead: jobs, uploads, the capacity of the lists, and the app's nodes.
 #[test]
 fn a_steady_frame_with_pictures_allocates_nothing() {
     let mut h = harness();
@@ -109,7 +101,7 @@ fn a_steady_frame_with_pictures_allocates_nothing() {
     h.show(&images.each_ref());
     h.settle_shown();
     drop(h.uploads());
-    // Warm up: the scene and the lists reach their room.
+    // The scene and the lists reach their capacity.
     for _ in 0..3 {
         h.frame();
     }
@@ -141,7 +133,6 @@ fn image_stats_count_decodes_and_evictions() {
         (2, 2 * 64, 0)
     );
     assert!(stats.decode_p50_us <= stats.decode_p95_us);
-    // Memory pressure evicts what the last frame did not draw.
     h.show(&[&a]);
     h.frame();
     h.app.clear_text_caches();
@@ -154,8 +145,7 @@ fn image_stats_count_decodes_and_evictions() {
     );
 }
 
-/// The decode time is the decoder's own: the loader's fetch is left out. The test's clock moves
-/// only when the loader and the decoder move it.
+/// Only the loader and the decoder move the test's clock.
 #[test]
 fn decode_times_count_only_the_decoder() {
     static NOW_US: AtomicU64 = AtomicU64::new(0);
@@ -193,8 +183,6 @@ fn decode_times_count_only_the_decoder() {
     assert_eq!((stats.decode_p50_us, stats.decode_p95_us), (12, 12));
 }
 
-/// One handle drawn by two apps on one thread: each entry keeps one holder for it, however many
-/// frames draw it.
 #[test]
 fn two_apps_drawing_one_handle_keep_one_holder() {
     let (mut one, mut two) = (harness(), harness());

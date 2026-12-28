@@ -1,8 +1,7 @@
 //! The notification center's delegate, for an app that has none.
 //!
-//! The center has one delegate, which it holds weakly (`UNUserNotificationCenter.h:42`), so the
-//! main thread keeps this one for the life of the process. It has no state of its own: it asks the
-//! owners of the process.
+//! The center holds its delegate weakly (`UNUserNotificationCenter.h:42`), so the main thread keeps
+//! this one for the life of the process.
 
 use std::cell::OnceCell;
 
@@ -15,13 +14,13 @@ use super::{OWNERS, Seen};
 use crate::guard::guarded;
 use crate::owners::{DelegateHolder, DelegatePlace, Presentation};
 
-/// `UNNotificationPresentationOptionList` (`UNUserNotificationCenter.h:85`).
+/// `UNUserNotificationCenter.h:85`.
 const PRESENT_IN_LIST: usize = 1 << 3;
-/// `UNNotificationPresentationOptionBanner` (`UNUserNotificationCenter.h:86`).
+/// `UNUserNotificationCenter.h:86`.
 const PRESENT_BANNER: usize = 1 << 4;
 
 thread_local! {
-    /// The main thread's, the one thread that sets a delegate.
+    /// Set on the main thread only.
     static DELEGATE: OnceCell<Retained<Delegate>> = const { OnceCell::new() };
 }
 
@@ -29,13 +28,11 @@ define_class!(
     // SAFETY: `NSObject` asks nothing of a subclass, and `Delegate` does not implement `Drop`.
     #[unsafe(super(NSObject))]
     #[name = "FramebindNoticeDelegate"]
-    /// Asks the owner of each notification, and shows no other while the app is in front.
     pub(super) struct Delegate;
 
-    /// Two of `UNUserNotificationCenterDelegate`'s methods, which are all optional. The center asks
-    /// for each by its selector. They have no state and may run on any thread.
+    /// Methods of `UNUserNotificationCenterDelegate`, all optional. They may run on any thread.
     impl Delegate {
-        /// `UNUserNotificationCenter.h:97`; the block takes an `NSUInteger` of options.
+        /// `UNUserNotificationCenter.h:97`. The block takes an `NSUInteger` of options.
         #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
         fn will_present(
             &self,
@@ -47,8 +44,8 @@ define_class!(
             completion.call((options_of(shown.unwrap_or(Presentation::Nothing)),));
         }
 
-        /// `UNUserNotificationCenter.h:100`. No notification of this crate's has an action of its
-        /// own, so what the user did with one is a tap.
+        /// `UNUserNotificationCenter.h:100`. This crate posts no notification with actions, so
+        /// every response is a tap.
         #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
         fn did_receive(
             &self,
@@ -77,7 +74,7 @@ fn options_of(shown: Presentation) -> usize {
     }
 }
 
-/// The delegate of a center. Main thread.
+/// A center's delegate property. Main thread.
 pub(super) struct Place<'a>(pub(super) &'a AnyObject);
 
 impl DelegatePlace for Place<'_> {
@@ -92,7 +89,7 @@ impl DelegatePlace for Place<'_> {
             let ours = delegate.get().map(|ours| Retained::as_ptr(ours).cast());
             ours == Some(Retained::as_ptr(&current))
         };
-        // An error: the thread is ending.
+        // Fails only while the thread is ending.
         if DELEGATE.try_with(is_current).unwrap_or(false) {
             DelegateHolder::Ours
         } else {
@@ -101,7 +98,7 @@ impl DelegatePlace for Place<'_> {
     }
 
     fn set_ours(&self) {
-        // An error: the thread is ending.
+        // Fails only while the thread is ending.
         let _ = DELEGATE.try_with(|delegate| {
             let delegate = delegate.get_or_init(|| {
                 // SAFETY: `NSObject`'s `new`, which takes nothing; the class has no instance

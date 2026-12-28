@@ -1,5 +1,3 @@
-//! The bundle identifier rule: Apple's characters, and the segment rules of the application id.
-
 use crate::project::is_bundle_id;
 
 #[test]

@@ -1,6 +1,4 @@
-//! `RequestLock` over a sink that calls back: a lock is granted before the request returns, the
-//! one that waited after it, the app's changes after the last, and the bookkeeping is never
-//! borrowed across a call of the sink.
+//! `RequestLock` with a sink that calls back into the store.
 
 use std::cell::{Cell, RefCell};
 
@@ -21,11 +19,10 @@ enum Seen {
     Notified(Notices),
 }
 
-/// What the sink's first grant runs, as a text service's edit session.
+/// What a text service does while it holds the lock.
 type Inside = fn(&Steps) -> i32;
 
-/// The app's bookkeeping through the driver, as the window's state reaches it, and a sink whose
-/// first grant runs `inside`.
+/// The sink's first grant runs `inside`.
 struct Steps {
     typist: RefCell<Typist>,
     reachable: Cell<bool>,
@@ -58,7 +55,7 @@ impl LockSteps for Steps {
     }
 }
 
-/// "abc" in the focused first field, its focus taken.
+/// "abc" in the focused first field, with its work taken.
 fn steps(inside: Option<Inside>) -> Steps {
     let mut typist = typist(config(InputKind::Text), "abc");
     typist.focus_first();

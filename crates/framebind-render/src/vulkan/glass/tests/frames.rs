@@ -1,4 +1,4 @@
-//! The frames of the pass against the CPU reference, and when a backdrop is drawn again and when not.
+//! Glass frames against the CPU reference, and when a backdrop is drawn again.
 
 use std::mem::size_of;
 
@@ -34,7 +34,6 @@ fn surfaces_of_two_blurs_share_a_target() {
     let Some(mut gpu) = page_gpu() else {
         return;
     };
-    // One surface that reads the backdrop as it is, one light blur and one wide one.
     let page = Page {
         upper: Glass {
             blur_px: 0.0,
@@ -60,7 +59,7 @@ fn every_rung_matches_the_reference() {
     let Some(mut gpu) = page_gpu() else {
         return;
     };
-    // Both reads on each rung and between each two, straight and bent by the lens.
+    // On each rung and between each two, straight and bent by the lens.
     for (i, blur_px) in [
         2.0, 4.0, 5.228, 8.0, 10.599, 16.0, 21.268, 30.0, 42.572, 60.0, 85.161, 102.0,
     ]
@@ -84,7 +83,6 @@ fn light_blurs_match_the_reference() {
     draw_checked(&mut gpu, "light blurs", page.scene());
     let plan = gpu.backend().glass.plan().expect("planned");
     assert!(plan.layers()[0].has_light_blur());
-    // The lower bar's reads both leave rung 1 for the backdrop as it is.
     page.lower = page.lower.map(|g| Glass {
         blur_px: 1.0,
         sharp_px: 1.0,
@@ -112,7 +110,7 @@ fn every_kind_lies_under_glass() {
     atlases.apply(&atlas_uploads());
     let scene = every_kind_under_glass();
     let image = draw_uploading(&mut gpu, "every kind", scene, atlas_uploads(), &atlases);
-    // The backdrop read the atlases of its own frame: without them the glyphs are missing.
+    // Without the atlases of its own frame the backdrop would have no glyphs.
     let bare = render_glass(gpu.scene(), PAGE, square(64), &ReferenceAtlases::new());
     let without = compare_rgba(&bare.pixels, &image.pixels, 64).max_channel_delta;
     assert!(without > MAX_VULKAN_CHANNEL_DELTA, "{without}");
@@ -123,7 +121,6 @@ fn surfaces_over_and_under_others_match() {
     let Some(mut gpu) = gpu(96) else {
         return;
     };
-    // Four surfaces, one only a fallback, some under others, one under a clip and a darken.
     draw_checked(&mut gpu, "surfaces over others", glass_page(true));
 }
 
@@ -148,8 +145,7 @@ fn a_page_cut_into_strips_matches() {
 
 #[test]
 fn a_small_surface_on_a_larger_page_matches() {
-    // The pass over the page takes the bar's tiles alone, on a page made for a sheet that still holds the
-    // sheet's backdrop past them.
+    // The page was made for a larger surface, and still holds its backdrop.
     let Some(mut gpu) = gpu(1000) else {
         return;
     };
@@ -244,7 +240,6 @@ fn nothing_drawn_after_reaches_the_backdrop() {
     draw_checked(&mut gpu, "before", Page::new().scene());
     let first = images(&gpu)[0];
     let before = gpu.read(first);
-    // A field drawn on the bar, after it: over it and inside its reach.
     let covered = || {
         let mut scene = Page::new().scene();
         scene.push_quad(plain(rect(0.0, 0.0, 400.0, 80.0), Rgba(255, 0, 255, 255)));
@@ -276,10 +271,8 @@ fn glass_reports_its_gpu_time_and_reuse() {
     assert_eq!(first.cost.glass.surfaces, 2);
     let second = draw(&page);
     assert_eq!((second.glass_gpu_ns, second.cost.glass.reused), (None, 2));
-    // The first frame's slot is waited for again.
     let ns = draw(&page).glass_gpu_ns.expect("the blurred frame's time");
     assert!(ns > 0 && ns < 10_000_000_000, "{ns}");
-    // A frame that keeps its backdrops leaves the number, and a later one that draws them renews it.
     assert_eq!(draw(&page).glass_gpu_ns, Some(ns));
     page.card = BLUE;
     draw(&page);
@@ -294,7 +287,7 @@ fn a_time_is_given_once() {
     };
     gpu.draw(Page::new().scene(), Vec::new(), PAGE);
     let backend = gpu.backend_mut();
-    // SAFETY: `draw` left the device idle, so the slot's submission has finished.
+    // SAFETY: `draw` left the device idle.
     let mut read = || unsafe { backend.glass.read_time(&backend.gpu.device, 0) };
     assert!(read().is_some_and(|time| time.gpu_ns > 0));
     assert_eq!(read(), None);
@@ -306,7 +299,6 @@ fn a_steady_frame_allocates_nothing_with_glass() {
         return;
     };
     off.backend_mut().glass.end();
-    // The bars read a light blur too; the frames take turns at the card's colour, then keep it.
     let pages = [RED, BLUE].map(|card| Page {
         card,
         ..light_page()
@@ -324,7 +316,7 @@ fn a_steady_frame_allocates_nothing_with_glass() {
             })
         })
     };
-    // Two frames that blur, then two that keep. What is left in both is the driver's.
+    // What is left in both comes from the driver.
     let with_glass = count(&mut on);
     assert!(!blurred(&on) && !images(&on).is_empty());
     assert_eq!(with_glass, count(&mut off), "as with the pass off");

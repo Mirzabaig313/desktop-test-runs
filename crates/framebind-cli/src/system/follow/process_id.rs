@@ -1,16 +1,17 @@
-//! The one place that decides which process or group may be signalled. `tests/apple_build.rs`
-//! includes this file by its path, so the tests that signal a process hold the same rule.
+//! Which processes may be signalled. `tests/apple_build.rs` includes this file by its path, so its
+//! tests follow the same rule.
 
 use std::io;
 
-/// The id of a process or of the group it leads, safe to hand to `kill`: 2 or more and no more
-/// than an `i32` holds. To `kill`, 0 is the caller's own group, -1 is every process of the user
-/// (so the group of process 1 is too), and a number over an `i32` may wrap to a negative one.
+/// An id that is safe to pass to `kill`.
+///
+/// `kill` takes 0 as the caller's own group and -1 as every process of the user, and a number over
+/// `i32::MAX` may become negative. The group of process 1 would be -1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProcessId(i32);
 
 impl ProcessId {
-    /// `id` when it may be signalled; any other number is `ErrorKind::InvalidInput`.
+    /// `ErrorKind::InvalidInput` for a number below 2 or over `i32::MAX`.
     pub(crate) fn new(id: u32) -> io::Result<Self> {
         i32::try_from(id)
             .ok()
@@ -19,7 +20,7 @@ impl ProcessId {
             .ok_or_else(|| io::ErrorKind::InvalidInput.into())
     }
 
-    /// The id a process wrote as text, with a line ending or without.
+    /// Reads an id that a process wrote as text.
     pub(crate) fn parse(text: &str) -> io::Result<Self> {
         let id = text
             .trim()
@@ -28,12 +29,12 @@ impl ProcessId {
         Self::new(id)
     }
 
-    /// The process alone, as an argument of `kill`.
+    /// The argument of `kill` for the process.
     pub(crate) fn process(self) -> String {
         self.0.to_string()
     }
 
-    /// The group the process leads, as an argument of `kill` after `--`.
+    /// The argument of `kill` for the group the process leads, after `--`.
     pub(crate) fn group(self) -> String {
         format!("-{}", self.0)
     }

@@ -11,7 +11,6 @@ mod handler;
 
 const MS: i64 = 1_000_000;
 
-/// One `Update`'s news.
 fn news(status: Option<Status>, y_px: Option<f32>) -> ManipulationNews {
     ManipulationNews {
         status,
@@ -31,14 +30,14 @@ fn ready() -> ManipulationNews {
     news(Some(Status::of(5)), None)
 }
 
-/// Every scroll input the news makes, each at its time.
+/// The scroll inputs that come of `all`.
 fn feed(manipulation: &mut Manipulation, all: &[(i64, ManipulationNews)]) -> Vec<ScrollInput> {
     all.iter()
         .flat_map(|&(time_ns, news)| manipulation.step(news, time_ns).iter().collect::<Vec<_>>())
         .collect()
 }
 
-/// A contact at (40, 30) with the viewport at the centre 0.
+/// A contact at (40, 30), with the centre at 0.
 fn started() -> Manipulation {
     let mut manipulation = Manipulation::new();
     manipulation.contact((40.0, 30.0), 0, Some((0.0, 0.0)));
@@ -153,8 +152,7 @@ fn a_reset_never_shows_as_a_move() {
         &mut manipulation,
         &[(0, running(Some(10.0))), (16 * MS, ready())],
     );
-    // The viewport goes back to the centre, whose transform reads 0 again, and a late jump of the
-    // reset comes before the next run.
+    // The reset's jump comes late, before the next scroll.
     manipulation.rebase(Some((0.0, 0.0)));
     manipulation.contact((40.0, 30.0), 100 * MS, Some((0.0, 0.0)));
     scrolls.extend(feed(
@@ -180,7 +178,8 @@ fn a_reset_never_shows_as_a_move() {
 fn the_end_carries_the_measured_velocity() {
     let mut manipulation = started();
     let mut all = vec![(0, running(None))];
-    // 50 px each 10 ms for 100 ms, then 10 px each 10 ms: only the last 100 ms count, 1,000 px/s.
+    // 50 px every 10 ms for 100 ms, then 10 px every 10 ms. Only the last 100 ms count, which is
+    // 1,000 px/s.
     for step in 1..=20_i64 {
         let y = if step <= 10 {
             50.0 * step as f32

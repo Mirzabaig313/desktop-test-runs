@@ -1,5 +1,3 @@
-//! The lab line and the frame gaps, and the two system calls.
-
 use framebind_host::LabScreen;
 
 use super::usage::Usage;
@@ -43,8 +41,7 @@ fn a_reading_that_failed_is_minus_one() {
 #[test]
 fn gaps_count_between_wanted_frames_only() {
     let mut run = LabRun::new(None);
-    // 0 to 8 ms: on time at 120 Hz. To 24 ms: 16 ms, late there only. To 54 ms: 30 ms, late at
-    // both. The last frame wants no other, so the second of rest after it is no gap.
+    // Gaps of 8, 16 and 30 ms. The last frame wants no other, so the second after it is no gap.
     for (at_ms, wanted) in [(0, true), (8, true), (24, true), (54, false), (1_054, true)] {
         run.frame(at_ms * MS, wanted);
     }
@@ -53,7 +50,7 @@ fn gaps_count_between_wanted_frames_only() {
         line.contains("longest_us=30000 over_12500us=2 over_25000us=1 "),
         "{line}"
     );
-    // The longest gap is the one since the last line; the counts go on.
+    // The longest gap starts again with each line.
     run.frame(1_063 * MS, true);
     let line = run.line(0, 6, USAGE);
     assert!(
@@ -89,7 +86,7 @@ fn only_the_flings_screen_flings() {
 fn the_usage_reads_this_process() {
     in_own_process("lab::tests::the_usage_reads_this_process", || {
         let before = Usage::now();
-        // Heap that stays touched, and work until the CPU time moves.
+        // Memory that stays touched, and work until the CPU time moves.
         let held = vec![7_u8; 32 << 20];
         let sum: u64 = std::hint::black_box(&held)
             .iter()

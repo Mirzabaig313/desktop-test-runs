@@ -1,7 +1,4 @@
-//! The values `nativeCreate` hands to the app (the info array, the version code, the OS level,
-//! the locale and the accent), and the locale, the lifecycle and the accent on later changes:
-//! each decoded strictly, a refused part left out with one fixed log line that names its slot
-//! or part, never its value.
+//! The values of `nativeCreate` and their later changes, each decoded strictly.
 
 use super::*;
 use crate::host::values::{
@@ -13,7 +10,7 @@ use framebind_core::{
     Rgba, SystemAccent, app_folders, app_version, device_info,
 };
 
-/// An absolute folder under the temporary folder (absolute on every target).
+/// Absolute on every target.
 fn folder(name: &str) -> String {
     std::env::temp_dir()
         .join(name)
@@ -21,7 +18,7 @@ fn folder(name: &str) -> String {
         .into_owned()
 }
 
-/// A full info array, as `HostActivity` fills it.
+/// As `HostActivity` fills it.
 fn info() -> Vec<Slot> {
     let mut slots: Vec<Slot> = (0..INFO_LENGTH).map(|_| Slot::Absent).collect();
     slots[INFO_FILES] = Slot::Text(folder("files"));
@@ -89,7 +86,6 @@ type Seen = Rc<
     >,
 >;
 
-/// A host whose app was built with `values`, and what its root read.
 fn started(values: HostValues) -> (Host, Seen) {
     let seen: Seen = Rc::default();
     let s = Rc::clone(&seen);
@@ -150,7 +146,6 @@ fn a_short_info_array_gives_no_values() {
     let (values, log) = decode(None, None, AccentArgb::NONE);
     assert_eq!(values, HostValues::new(), "a null array");
     assert_eq!(log, ["host_values=Refused part=info"]);
-    // The app still starts and draws.
     let (mut host, seen) = started(values);
     assert!(seen.borrow().as_ref().is_some_and(|s| s.0.is_none()));
     assert!(host.config(DENSITY, 1.0, 0, false));
@@ -183,7 +178,6 @@ fn a_null_slot_leaves_that_value_out() {
         .with_app_version(AppVersion::new("", 42).expect("a version"));
     assert_eq!(values, expected, "an absent text is empty");
     assert!(log.is_empty(), "absent is not refused: {log:?}");
-    // A folder needs all three paths.
     let mut slots = info();
     slots[INFO_NO_BACKUP] = Slot::Absent;
     let (values, log) = decode(Some(&slots), None, AccentArgb::NONE);
@@ -204,7 +198,6 @@ fn a_device_text_past_its_cap_is_refused() {
         .with_app_version(AppVersion::new("1.2.3", 42).expect("a version"));
     assert_eq!(values, expected, "the device left out");
     assert_eq!(log, ["host_values=Refused slot=5"]);
-    // At the cap it is kept.
     slots[INFO_MAKER] = Slot::Text("m".repeat(MAX_DEVICE_TEXT_BYTES));
     assert!(decode(Some(&slots), None, AccentArgb::NONE).1.is_empty());
 }
@@ -392,8 +385,7 @@ fn refusals_log_the_slot_not_the_value() {
     assert!(log.iter().all(|line| !line.contains(marker)));
 }
 
-/// The Kotlin side of the info array and the exports, read as text: the JNI entries are built
-/// for Android only, so a host test checks each pair by name, as the keyboard's test does.
+/// The JNI entries are built for Android only, so the names are compared as text.
 const HOST_VALUES_KOTLIN: &str =
     include_str!("../../../../../android/host/src/main/java/dev/framebind/host/HostValues.kt");
 const EXPORTS: &str = include_str!("../../jni_exports/host_values.rs");
@@ -401,7 +393,7 @@ const CREATE_EXPORT: &str = include_str!("../../lib.rs");
 const BRIDGE: &str =
     include_str!("../../../../../android/host/src/main/java/dev/framebind/host/RustBridge.kt");
 
-/// The value of `const val <name> = <n>` in `HostValues.kt`.
+/// The value of `const val <name> = <n>`.
 fn kotlin_slot(name: &str) -> usize {
     let head = format!("const val {name} = ");
     let found: Vec<usize> = HOST_VALUES_KOTLIN

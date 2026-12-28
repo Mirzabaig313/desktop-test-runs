@@ -1,4 +1,4 @@
-//! The vsync thread over a clock the test drives: the thread is real, its waits are not.
+//! The thread is real, and the test drives its clock.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -10,9 +10,9 @@ use framebind_host::testing::{WAIT, heap, lines, recording_log};
 
 use super::*;
 
-/// What a wait of the fake clock does.
+/// What the clock's next wait does.
 enum Step {
-    /// Answers this, at this time on the clock.
+    /// The result, and the time at which the wait ends.
     Answer(Waited, i64),
     Panic,
 }
@@ -21,7 +21,7 @@ struct FakeClock {
     steps: Receiver<Step>,
     /// One entry for each wait and each pause.
     calls: Sender<&'static str>,
-    /// The test sets the time a wait starts at, and the step the time it ends at.
+    /// The time at which a wait starts.
     now_ns: Arc<AtomicI64>,
 }
 
@@ -47,7 +47,6 @@ impl CompositorClock for FakeClock {
     }
 }
 
-/// A source over a fake clock, with the test's ends.
 struct Rig {
     source: VsyncSource,
     steps: Sender<Step>,
@@ -58,7 +57,7 @@ struct Rig {
 }
 
 impl Rig {
-    /// `refused` is how many nudges fail before one goes through.
+    /// `refused` nudges fail before one succeeds.
     fn new(refused: usize) -> Rig {
         let (steps, step) = channel();
         let (call, calls) = channel();
@@ -89,12 +88,12 @@ impl Rig {
         }
     }
 
-    /// A tick whose wait ends at `now_ns`, the time it started at too.
+    /// The wait takes no time.
     fn tick(&self, waited: Waited, now_ns: i64) -> VsyncNews {
         self.waited(waited, now_ns, now_ns)
     }
 
-    /// A tick whose wait starts at `from_ns` and ends at `to_ns`.
+    /// The wait goes from `from_ns` to `to_ns`.
     fn waited(&self, waited: Waited, from_ns: i64, to_ns: i64) -> VsyncNews {
         self.now_ns.store(from_ns, Ordering::SeqCst);
         self.source.ask();
@@ -107,7 +106,7 @@ impl Rig {
         self.nudges.recv_timeout(WAIT).expect("the window is told");
     }
 
-    /// Ends the thread, then gives every call it made.
+    /// Ends the thread and returns the calls it made.
     fn calls_to_the_end(self) -> Vec<&'static str> {
         assert!(self.source.end_within(WAIT), "the thread ended");
         self.calls.try_iter().collect()
@@ -152,7 +151,7 @@ fn a_dropped_source_ends_its_thread() {
     let rig = Rig::new(0);
     let Rig { source, calls, .. } = rig;
     drop(source);
-    // The clock, and with it the sender, goes with the thread.
+    // The clock is dropped with the thread, and the sender with it.
     let gone = calls.recv_timeout(WAIT);
     assert_eq!(gone, Err(std::sync::mpsc::RecvTimeoutError::Disconnected));
 }
@@ -166,8 +165,7 @@ fn a_failed_wait_is_paced_and_ticks() {
 
 #[test]
 fn ticks_that_come_at_once_are_paced() {
-    // A wait that begins just before a tick of the compositor is short too: only a second tick
-    // right after the first says that the compositor does not pace.
+    // One short wait is normal, just before a tick. A second tick right after the first is not.
     let rig = Rig::new(0);
     let at_once = 16_000_000 + MIN_TICK_GAP_NS - 1;
     assert_eq!(rig.tick(Waited::Ticked, 16_000_000), VsyncNews::Tick);
@@ -177,8 +175,8 @@ fn ticks_that_come_at_once_are_paced() {
 
 #[test]
 fn waits_that_return_at_once_are_paced() {
-    // A display that is off can answer every wait at once. Frames of 3 ms are more than 1 ms apart,
-    // so only the waits' own length shows that nothing paces them.
+    // While the display is off, every wait may return at once. The frames take 3 ms, so the ticks
+    // alone look paced.
     let rig = Rig::new(0);
     let frame_ns = 3_000_000;
     let mut at_ns = 0;
@@ -217,7 +215,7 @@ fn a_panic_ends_the_thread_and_tells() {
     assert_eq!(rig.calls_to_the_end(), ["wait"]);
 }
 
-/// A clock that always ticks, a frame apart.
+/// Ticks once per frame.
 struct Steady(i64);
 
 impl CompositorClock for Steady {
@@ -235,7 +233,7 @@ impl CompositorClock for Steady {
 
 #[test]
 fn a_vsync_tick_makes_no_heap_operation() {
-    // Both sides of a tick, on this thread.
+    // Runs both sides on this thread.
     let shared = Shared::default();
     let mut ticker = Ticker {
         clock: Steady(0),
@@ -265,14 +263,14 @@ fn the_source_falls_back_without_the_clock() {
 #[test]
 fn only_a_tick_of_the_compositor_counts() {
     assert_eq!(compositor_waited(0), Waited::Ticked);
-    // A timeout, the display off (STATUS_GRAPHICS_PRESENT_OCCLUDED) and a failure.
+    // A timeout, the display off (`STATUS_GRAPHICS_PRESENT_OCCLUDED`) and a failure.
     for other in [0x102, 0xC01E_0006, u32::MAX] {
         assert_eq!(compositor_waited(other), Waited::Failed, "{other:#x}");
     }
 }
 
-/// The machine's own compositor. A machine with no display may answer at once: the ticks then
-/// come paced, so the test holds on each way and prints which one ran.
+/// The machine's own compositor. Without a display it may answer at once, and the ticks are then
+/// paced.
 #[cfg(target_os = "windows")]
 #[test]
 fn the_machines_vsync_ticks_and_ends() {
@@ -285,14 +283,14 @@ fn the_machines_vsync_ticks_and_ends() {
     ten_ticks(clock, "found", limits);
 }
 
-/// `DwmFlush`, the wait of a Windows without the compositor's clock, on this machine.
+/// The fallback for a Windows without the compositor's clock.
 #[cfg(target_os = "windows")]
 #[test]
 fn dwm_flush_ticks_and_ends() {
     ten_ticks(super::clock::SystemClock::dwm_flush(), "dwm_flush", 0);
 }
 
-/// Ten ticks of `clock`, asked one at a time, then the thread's end.
+/// Asks for ten ticks, one at a time, and ends the thread.
 #[cfg(target_os = "windows")]
 fn ten_ticks(clock: impl CompositorClock, wait: &str, limits: usize) {
     use crate::event_loop::waits::now_ns;
@@ -312,6 +310,6 @@ fn ten_ticks(clock: impl CompositorClock, wait: &str, limits: usize) {
     eprintln!("vsync_wait={wait} vsync_ticks=10 took_ms={took_ms} limit_lines={limits}");
     assert!(nudges.try_recv().is_err(), "a tick nobody asked for");
     assert!(source.end_within(WAIT), "the thread ended");
-    // 10 ticks of a 1,000 Hz display, the fastest pace let through, take 9 gaps.
+    // Ten ticks of a 1,000 Hz display, the fastest that is not paced, have 9 gaps.
     assert!(took_ms >= 8, "10 ticks in {took_ms} ms");
 }

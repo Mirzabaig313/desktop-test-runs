@@ -1,5 +1,5 @@
-//! The search field: its shape in both looks' tokens, the clear button and Escape, the names it
-//! gives accessibility services, and rule 11 on typing and clearing.
+//! The search field: its shape, the clear button and Escape, and the names it gives accessibility
+//! services.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -20,8 +20,6 @@ use crate::{
 
 type Texts = Rc<RefCell<Vec<String>>>;
 
-/// The app of one search field named "Search", its buffer, the log of its `on_change` texts,
-/// the enabled flag, and the count of builds.
 struct Fixture {
     app: TestApp,
     buffer: Signal<EditBuffer>,
@@ -76,7 +74,6 @@ fn fixture() -> Fixture {
     fixture_with("")
 }
 
-/// The box, named "Search" by default.
 fn field() -> Finder {
     Finder::label("Search")
 }
@@ -111,8 +108,6 @@ impl Fixture {
         self.app.shows(&Finder::label("Clear search"))
     }
 }
-
-// ---- names and the clear button ----
 
 #[test]
 fn field_is_named_search_with_its_placeholder() {
@@ -232,8 +227,6 @@ fn escape_is_not_taken_without_the_focus() {
     assert_eq!(text_of(&mut f), "kept");
 }
 
-// ---- the shape ----
-
 #[test]
 fn soft_draws_a_surface_field_with_the_field_border() {
     let mut f = fixture();
@@ -331,13 +324,11 @@ fn the_text_starts_after_the_magnifier() {
         .map(|g| g.bounds[0])
         .collect();
     xs.sort_by(f32::total_cmp);
-    // The magnifier is the first glyph, 12 dp in; the text follows an 18 dp icon and an 8 dp gap.
+    // The magnifier is the first glyph, 12 dp in. The text follows an 18 dp icon and an 8 dp gap.
     assert_eq!(xs[0], field.x0 as f32 + 12.0, "the magnifier");
     let text = xs.into_iter().find(|x| *x > field.x0 as f32 + 12.0 + 17.0);
     assert!(text.is_some_and(|x| x >= field.x0 as f32 + 12.0 + 18.0 + 8.0 - 1.0));
 }
-
-// ---- rule 11 and the look ----
 
 #[test]
 fn icon_and_text_follow_font_scale_without_rebuild() {
@@ -373,13 +364,8 @@ fn search_field_at_rest_wants_no_frame() {
     filled.app.assert_steady();
 }
 
-/// The heap operations of the frame after the first key (it builds the clear button) and after
-/// the clear button empties a field that holds three characters. Found by running them once.
-/// 265 and 174 on rustybuzz 0.20.1: 3 layouts and 1 shaped run, then 3 layouts, with the Latin
-/// fixture font 10 operations fewer a layout and 6 a run on harfrust (2026-12-12). 229 before
-/// each font kept its shape plans (2026-12-15): the one run finds its plan, 27 fewer. 202
-/// before a run's glyphs went straight into the paragraph's list (2026-12-15): 2 fewer. 200
-/// and 144 before effect and memo reruns kept their lists' room (2026-12-17).
+/// The frame after the first key, which builds the clear button, and the frame after the clear
+/// button empties a field that holds three characters.
 const FIRST_KEY_OPS: u64 = 126;
 const CLEAR_OPS: u64 = 70;
 

@@ -1,5 +1,4 @@
-//! The push block against the HLSL's constant buffer: the same members in the same order, each at
-//! the offset HLSL's packing gives it, which is its offset in [`PushBlock`].
+//! The push block against the HLSL's constant buffer.
 
 use std::mem::offset_of;
 
@@ -8,8 +7,8 @@ use super::super::shaders::hlsl::HLSL_SHADERS;
 use super::checked_in_hlsl;
 use crate::geometry::Size;
 
-/// The offset HLSL's constant buffer packing gives each of `types` in order: a member starts at the
-/// next offset its size allows without crossing a 16-byte row.
+/// HLSL's packing: a member starts at the next offset its size allows without crossing a 16-byte
+/// row.
 fn packed_offsets(types: &[&str]) -> Vec<usize> {
     let mut offsets = Vec::new();
     let mut next: usize = 0;
@@ -29,7 +28,6 @@ fn packed_offsets(types: &[&str]) -> Vec<usize> {
     offsets
 }
 
-/// The member types of the HLSL struct `name`, in order.
 fn member_types(hlsl: &str, name: &str) -> Vec<String> {
     let start = hlsl
         .find(&format!("struct {name} {{"))

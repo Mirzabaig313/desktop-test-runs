@@ -21,7 +21,6 @@ fn cost(font: Font, text: &str, px: f32) -> u64 {
     p.frame_work.spent()
 }
 
-/// A glyph that is refused costs what was done until then, and no more than one may.
 #[test]
 fn a_refused_glyph_is_counted() {
     let text = kanji(1);
@@ -30,7 +29,6 @@ fn a_refused_glyph_is_counted() {
     let most = Work::of_glyph(32.0).left();
     let range = most * 9 / 10..=most + NEW_GLYPH_WORK;
     assert!(range.contains(&filled), "{filled} of {most}");
-    // Whatever it is refused for.
     for hostile in hostile_outlines() {
         let bytes = (hostile.font)(hostile.most() + 1);
         let font = Font::from_bytes(bytes, 0).expect("the font loads");
@@ -41,7 +39,6 @@ fn a_refused_glyph_is_counted() {
     assert!(cost(font(), &text, 32.0) < MAX_GLYPH_WORK / 20);
 }
 
-/// The bitmap of a colour glyph is counted: its file, its rows and each scaled pixel.
 #[test]
 fn a_bitmap_is_counted() {
     let png = png_rgba(64, 64, &[200; 64 * 64 * 4]);
@@ -51,14 +48,14 @@ fn a_bitmap_is_counted() {
         let font = Font::from_bytes(bytes.clone(), 0).expect("the font loads");
         cost(font, "O", px)
     };
-    // The outline the glyph falls back to, read for its box.
+    // The outline that the glyph falls back to is read for its box.
     let mut scratch = OutlineScratch::default();
     let font = Font::from_bytes(bytes.clone(), 0).expect("the font loads");
     font.call(|model| too_big_for_grey(model, glyph.glyph, 64.0, 0.0, 2_048, &mut scratch));
     let outline = scratch.take_spent();
     assert!(outline > 0);
-    // One strike and its one subtable, at 10; 3 a byte of the file; 1 a byte of the rows, each
-    // with its filter byte.
+    // One strike and its one subtable at 10, 3 a byte of the file, 1 a byte of the rows with their
+    // filter bytes.
     let read = outline + 2 * 10 + 3 * png.len() as u64 + 64 * (64 * 4 + 1);
     // The atlas takes 4 bytes a unit, which is one pixel.
     assert_eq!(cost(64.0), read + 64 * 64 + NEW_GLYPH_WORK);
@@ -67,15 +64,14 @@ fn a_bitmap_is_counted() {
     assert_eq!(cost(32.0), read + scaled + 32 * 32 + NEW_GLYPH_WORK);
 }
 
-/// What the kinds of a bitmap differ in: a PNG's block with codes of its own, a PNG that is not
-/// RGBA, and one that is no PNG.
+/// A PNG block with codes of its own, a PNG that is not RGBA, and one that is no PNG.
 #[test]
 fn each_kind_of_bitmap_is_counted() {
     let rows: Vec<u8> = (0..64 * 64 * 4).map(|i| (i % 251) as u8).collect();
     let counted = |spec: &Spec<'_>| {
         let (file, work) = (png(spec), Work::unbounded());
         assert!(decode_with(&file, 64, 64, Checksums::Verify, &work).is_ok());
-        // 3 a byte of the file, 1 a byte of the rows, each with its filter byte.
+        // Leaves out 3 a byte of the file and 1 a byte of the rows with their filter bytes.
         work.spent() - 3 * file.len() as u64 - 64 * (spec.pitch() as u64 + 1)
     };
     let rgba = spec(64, 64, 6, 8, &rows);
@@ -93,7 +89,6 @@ fn each_kind_of_bitmap_is_counted() {
     assert_eq!(work.spent(), 64 * 64 * 4);
 }
 
-/// An icon is counted as a glyph is: its fill, what is flat, and its pixels put in the atlas.
 #[test]
 fn an_icon_is_counted() {
     const SQUARE: IconData = IconData::new("square", 24.0, &["M4 4h16v16H4z"], None);
@@ -113,7 +108,7 @@ fn an_icon_is_counted() {
     assert_eq!(p.frame_work.spent(), work.spent() + NEW_GLYPH_WORK + pixels);
 }
 
-/// Puts a bitmap of 60 px in `atlas`: what that cost.
+/// Puts a bitmap of 60 px in `atlas` and returns what that cost.
 fn put(atlas: &mut GlyphAtlas, icon: u32) -> u64 {
     let bitmap = Bitmap {
         w: 60,
@@ -126,7 +121,6 @@ fn put(atlas: &mut GlyphAtlas, icon: u32) -> u64 {
     atlas.take_work()
 }
 
-/// A queue of uploads that nobody takes is made one, and that is counted too.
 #[test]
 fn a_queue_made_one_is_counted() {
     let mut atlas = GlyphAtlas::new(64, 64);
@@ -136,7 +130,7 @@ fn a_queue_made_one_is_counted() {
         atlas.begin_frame();
     }
     // One entry looked at and dropped, the atlas packed again, and then more than two atlases of
-    // bytes in the queue: the two bitmaps and the atlas between them.
+    // bytes in the queue.
     let queued = 60 * 60 + 64 * 64 + 60 * 60;
     assert_eq!(
         put(&mut atlas, 1),
@@ -145,7 +139,6 @@ fn a_queue_made_one_is_counted() {
     );
 }
 
-/// An atlas that grows or is packed again is counted to the glyph that needed the room.
 #[test]
 fn making_room_is_counted() {
     let mut atlas = GlyphAtlas::new(64, 128);
@@ -167,7 +160,6 @@ fn making_room_is_counted() {
     assert_eq!(put(&mut atlas, 4), pixels + 4 * 5 + 50 + 128 * 128 / 2);
 }
 
-/// A font that retires while its glyph is read is charged the most the glyph could have cost.
 #[test]
 fn a_retirement_is_counted() {
     let mut p = TextPainter::new(font());

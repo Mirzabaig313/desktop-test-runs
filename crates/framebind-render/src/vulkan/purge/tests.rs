@@ -3,11 +3,10 @@ use crate::backend::wiped_by;
 use crate::upload_plan::CopyRegion;
 use crate::vulkan::device::HostBuffer;
 
-/// A staging slot over `memory` that took an upload of `bytes` bytes of 0xC3.
+/// A slot that took an upload of `bytes` bytes of 0xC3.
 ///
 /// # Safety
-/// As [`HostBuffer::over`]: `memory` outlives the returned slot, and nothing reads or writes it
-/// except through the slot while the slot lives.
+/// As [`HostBuffer::over`].
 unsafe fn staged_slot(memory: &mut [u8], bytes: usize) -> Staging<HostBuffer> {
     let pixels = vec![0xC3; bytes];
     let region = CopyRegion {
@@ -19,10 +18,10 @@ unsafe fn staged_slot(memory: &mut [u8], bytes: usize) -> Staging<HostBuffer> {
         offset: 0,
     };
     let mut slot = Staging::default();
-    // SAFETY: the caller's duty is `over`'s.
+    // SAFETY: this function's contract.
     let buffer = unsafe { HostBuffer::over(memory) };
     let mut buffer = Some(buffer);
-    // SAFETY: no GPU here; the memory stands in for a mapping nothing else reads.
+    // SAFETY: no GPU reads the memory.
     unsafe {
         slot.stage(bytes as u64, [region].iter(), |b, _, _| {
             *b = buffer.take();
@@ -38,8 +37,7 @@ fn the_ring_and_every_slots_last_upload_are_wiped() {
     let mut ring_memory = vec![0xA5_u8; 4096];
     let (mut first, mut second) = (vec![0x5A_u8; 64], vec![0x5A_u8; 64]);
     let wiped = {
-        // SAFETY: each memory outlives its buffer or slot, which this block drops before any
-        // memory is read.
+        // SAFETY: each memory outlives its buffer or slot.
         let (mut ring, mut slots) = unsafe {
             (
                 HostBuffer::over(&mut ring_memory),
@@ -47,7 +45,7 @@ fn the_ring_and_every_slots_last_upload_are_wiped() {
             )
         };
         wiped_by(|| {
-            // SAFETY: no GPU here; the memory stands in for mappings nothing else reads.
+            // SAFETY: no GPU reads the memory.
             unsafe { wipe_ring_and_staging(&mut ring, slots.iter_mut()) };
         })
     };
@@ -74,8 +72,7 @@ mod device {
     use crate::renderer_config::RendererConfig;
     use crate::vulkan::headless::Headless;
 
-    /// The window shows nothing (`Purge::off_screen`), so the atlases' clear cannot go with a
-    /// frame: their glyph pixels leave the GPU all the same, and nothing is presented.
+    /// No frame is drawn (`Purge::off_screen`), so nothing else would clear the atlases.
     #[test]
     fn an_off_screen_purge_zeroes_the_atlases() {
         let Some(mut gpu) = Headless::new(Size { w: 64, h: 64 }, &RendererConfig::new()) else {
@@ -92,7 +89,7 @@ mod device {
         };
         gpu.backend_mut().purge(purge).expect("the purge");
         assert_eq!(gpu.backend().presented_frames(), before);
-        // Without the clears that wait, the next frame samples what the purge left.
+        // Without the queued clears the next frame samples what the purge left.
         assert_eq!(gpu.backend().flow.pending.len(), 2);
         gpu.backend_mut().flow.pending.clear();
         let after = gpu.draw(every_kind_scene(), Vec::new(), PAGE);

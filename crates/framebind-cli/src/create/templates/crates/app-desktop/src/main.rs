@@ -1,12 +1,9 @@
-//! The app as a program for Linux and Windows: `framebind-desktop` hosts it, and its `app!` line
-//! writes `fn main`.
-//!
-//! `app!` names the root view and installs the `ZeroOnFree` allocator, so memory the app frees
-//! is zeroed first and no secret stays in freed memory. The window's title and app id are in
+//! The app as a program for Linux and Windows. The window's title and the app id are in
 //! `framebind-desktop.properties`.
+//!
+//! `app!` names the root view. It also zeroes memory that the app frees, so no secret stays there.
 
-// A release build on Windows opens no console window beside the app; a debug build keeps it for
-// its log lines.
+// A release for Windows opens no console window. A debug build keeps it for its log.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 

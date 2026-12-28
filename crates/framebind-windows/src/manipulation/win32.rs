@@ -1,17 +1,8 @@
-//! The window's DirectManipulation viewport on Windows: made with the window, in manual-update
-//! mode, and released before the window is destroyed.
+//! The window's DirectManipulation viewport:
+//! <https://learn.microsoft.com/windows/win32/directmanipulation/direct-manipulation-portal>
 //!
-//! The steps are Microsoft's ("Quickstart: Direct Manipulation" and the pages of
-//! `IDirectManipulationManager`, `IDirectManipulationUpdateManager`,
-//! `IDirectManipulationViewport` and `DIRECTMANIPULATION_VIEWPORT_OPTIONS` on learn.microsoft.com):
-//! the manager from `CoCreateInstance` in the UI thread's apartment, its update manager, one
-//! viewport for the window with the interaction and both translations and no inertia, manual
-//! update, the event handler, the viewport's and the content's rectangles, `Enable`, then
-//! `Activate` of the window. Its end is the other way round: `Disable`, `RemoveEventHandler`,
-//! `Deactivate`, then the release of each object. Every call is on the window's thread.
-//!
-//! A step Windows refuses logs `limit=direct_manipulation` and leaves the window with no viewport:
-//! the touchpad then scrolls as wheel steps, as before.
+//! If Windows refuses a step, the window has no viewport and the touchpad scrolls with wheel
+//! messages.
 
 use std::cell::RefCell;
 #[cfg(test)]
@@ -32,26 +23,23 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use super::handler::{new_handler, take};
 use super::{CONTENT_SIDE_PX, ManipulationNews, ManipulationPort, Status};
 
-/// The line when Windows refuses a step of the viewport's making.
 const LIMIT_LINE: &str = "limit=direct_manipulation";
 
-/// The viewport's side, in px: its rectangle in the content's space. What a scroll reads is the
-/// content's move, so the window's own size does not matter here.
+/// The viewport's side in the content's space. Only the content's moves are read, so the window's
+/// size does not matter.
 const VIEWPORT_SIDE_PX: i32 = 1_000;
 
-/// The viewports alive, and the `Update`s made, for the machine test.
+/// Counters for the machine test.
 #[cfg(test)]
 pub(crate) static LIVE_VIEWPORTS: AtomicUsize = AtomicUsize::new(0);
 #[cfg(test)]
 pub(crate) static UPDATES: AtomicUsize = AtomicUsize::new(0);
 
-/// One window's viewport, until its end.
 pub(crate) struct Win32Manipulation {
     parts: RefCell<Option<Parts>>,
 }
 
-/// Released in the order of the fields, as Microsoft's teardown does: the viewport and its
-/// content before the manager.
+/// Dropped in field order: the viewport and its content before the manager.
 struct Parts {
     viewport: IDirectManipulationViewport,
     content: IDirectManipulationContent,
@@ -63,8 +51,7 @@ struct Parts {
 }
 
 impl Win32Manipulation {
-    /// The viewport of `window`, which is this thread's and alive, on a thread in a COM apartment.
-    /// With none when Windows refuses a step; its line goes to `errors`.
+    /// `window` is alive and belongs to this thread, which is in a COM apartment.
     pub(crate) fn start(window: HWND, errors: &Log) -> Win32Manipulation {
         let parts = make(window, errors);
         if parts.is_none() {
@@ -75,24 +62,21 @@ impl Win32Manipulation {
         }
     }
 
-    /// The viewport, borrowed for one call that sends the window nothing and calls no handler
-    /// method that borrows it.
+    /// `body` must send the window nothing and call no method that borrows the viewport again.
     fn with<T>(&self, body: impl FnOnce(&Parts) -> T) -> Option<T> {
         let parts = self.parts.try_borrow().ok()?;
         parts.as_ref().map(body)
     }
 }
 
-/// The manager, the update manager, the viewport and its handler, each step as Microsoft's
-/// quickstart orders them; `None` at the first refusal, with what was made released.
+/// `None` at the first step Windows refuses.
 fn make(window: HWND, errors: &Log) -> Option<Parts> {
     // SAFETY: the thread is in an apartment (`start::win32`), and the class id is the manager's.
     let manager: IDirectManipulationManager =
         unsafe { CoCreateInstance(&DirectManipulationManager, None, CLSCTX_INPROC_SERVER) }.ok()?;
-    // SAFETY: a live manager, on its thread.
+    // SAFETY: the manager is live and on its thread.
     let updates = unsafe { manager.GetUpdateManager() }.ok()?;
-    // SAFETY: a live manager, on its thread; `window` is this thread's and alive (the caller's
-    // duty), and no frame information provider is passed.
+    // SAFETY: the manager is live and on its thread. `window` belongs to this thread and is alive.
     let viewport: IDirectManipulationViewport =
         unsafe { manager.CreateViewport(None::<&IDirectManipulationFrameInfoProvider>, window) }
             .ok()?;
@@ -100,7 +84,7 @@ fn make(window: HWND, errors: &Log) -> Option<Parts> {
         | DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_X
         | DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_Y;
     let handler = new_handler(errors);
-    // SAFETY: the viewport was just made on this thread, and the handler is a live one.
+    // SAFETY: the viewport was just made on this thread, and the handler is live.
     let (cookie, content) = unsafe {
         viewport.ActivateConfiguration(configuration).ok()?;
         viewport
@@ -121,10 +105,10 @@ fn make(window: HWND, errors: &Log) -> Option<Parts> {
         window,
         cookie,
     };
-    // SAFETY: made on this thread, for the caller's window, which is alive.
+    // SAFETY: `parts` was made on this thread, for the caller's window, which is alive.
     unsafe {
         if place(&parts).is_none() {
-            // The handler is removed and what was made deactivated; the drop releases it.
+            // Removes the handler, which the drop alone would not do.
             end(&parts);
             return None;
         }
@@ -132,7 +116,7 @@ fn make(window: HWND, errors: &Log) -> Option<Parts> {
     Some(count(parts))
 }
 
-/// Sets the rectangles, enables the viewport at the content's centre and activates the window.
+/// Sets the rectangles, enables the viewport and activates the window.
 ///
 /// # Safety
 /// `parts` was made on this thread, for a window that is alive.
@@ -149,7 +133,7 @@ unsafe fn place(parts: &Parts) -> Option<()> {
         right: CONTENT_SIDE_PX,
         bottom: CONTENT_SIDE_PX,
     };
-    // SAFETY: the caller's duty; each rectangle is a local the call reads.
+    // SAFETY: the caller upholds the contract. Each rectangle outlives its call.
     unsafe {
         parts.viewport.SetViewportRect(&viewport_rect).ok()?;
         parts.content.SetContentRect(&content_rect).ok()?;
@@ -159,14 +143,14 @@ unsafe fn place(parts: &Parts) -> Option<()> {
     }
 }
 
-/// Puts the viewport at the content's centre, at once.
+/// Puts the viewport at the content's centre.
 ///
 /// # Safety
-/// As [`place`]'s.
+/// As for [`place`].
 unsafe fn centre(parts: &Parts) -> Option<()> {
     let half = (CONTENT_SIDE_PX / 2) as f32;
     let side = VIEWPORT_SIDE_PX as f32;
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     unsafe {
         parts
             .viewport
@@ -175,13 +159,12 @@ unsafe fn centre(parts: &Parts) -> Option<()> {
     .ok()
 }
 
-/// The end of a viewport: disabled, its handler removed, the manager deactivated. Refusals are
-/// passed over: the objects are released after all.
+/// Undoes [`place`]. Errors are ignored, since the objects are released anyway.
 ///
 /// # Safety
-/// As [`place`]'s.
+/// As for [`place`].
 unsafe fn end(parts: &Parts) {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     unsafe {
         let _ = parts.viewport.Disable();
         let _ = parts.viewport.RemoveEventHandler(parts.cookie);
@@ -189,14 +172,12 @@ unsafe fn end(parts: &Parts) {
     }
 }
 
-/// The update manager's `Update`, with no frame information.
-///
 /// # Safety
-/// As [`place`]'s.
+/// As for [`place`].
 unsafe fn update(parts: &Parts) {
     #[cfg(test)]
     UPDATES.fetch_add(1, Ordering::Relaxed);
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let _ = unsafe {
         parts
             .updates
@@ -212,17 +193,18 @@ fn count(parts: Parts) -> Parts {
 
 impl ManipulationPort for Win32Manipulation {
     fn contact(&self, pointer_id: u32) -> bool {
-        // SAFETY: made on this thread, for a window alive until `end` (the state's close path).
+        // SAFETY: made on this thread, and the window is alive until `end`.
         self.with(|parts| unsafe { parts.viewport.SetContact(pointer_id) }.is_ok())
             .unwrap_or(false)
     }
 
     fn update(&self) -> ManipulationNews {
         self.with(|parts| {
-            // SAFETY: as in `contact`. The handler's methods note only, and borrow no part.
+            // SAFETY: as in `contact`. The handler's methods borrow no part.
             unsafe { update(parts) };
             let mut news = take(&parts.handler);
-            // SAFETY: as in `contact`. The status read now is the truth, whatever was noted.
+            // Asks for the status as well, which wins over what the handler recorded.
+            // SAFETY: as in `contact`.
             if let Ok(status) = unsafe { parts.viewport.GetStatus() } {
                 news.status = Some(Status::of(status.0));
             }
@@ -238,10 +220,10 @@ impl ManipulationPort for Win32Manipulation {
                 centre(parts)?;
                 update(parts);
             }
-            // The jump to the centre is no move: its news goes.
+            // The jump to the centre is not a move.
             let _ = take(&parts.handler);
             let mut matrix = [0.0_f32; 6];
-            // SAFETY: as in `contact`; a list of the six numbers the call writes.
+            // SAFETY: as in `contact`. `matrix` has room for the six numbers.
             unsafe { parts.content.GetContentTransform(&mut matrix) }.ok()?;
             Some((matrix[4], matrix[5]))
         })
@@ -255,9 +237,8 @@ impl ManipulationPort for Win32Manipulation {
         let Some(parts) = parts.take() else {
             return;
         };
-        // SAFETY: as in `contact`; the window is not destroyed before this returns.
+        // SAFETY: as in `contact`. The window is not destroyed before this returns.
         unsafe { end(&parts) };
-        // The handler's last reference goes with `parts`, after `RemoveEventHandler`.
         drop(parts);
         #[cfg(test)]
         LIVE_VIEWPORTS.fetch_sub(1, Ordering::Relaxed);

@@ -1,7 +1,3 @@
-//! The window bar: shown only where the app draws the frame, its buttons by the layout and what
-//! the window manager offers, the restore name, the backdrop look, the requests it queues, and
-//! the component contract in both densities.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -13,10 +9,10 @@ use framebind_test::{Finder, TestApp, heap};
 
 use crate::{column, default_theme, text, window_bar};
 
-/// The bar's height the Linux host sets, in dp.
+/// The height that the Linux host sets, in dp.
 const BAR_DP: f32 = 47.0;
 
-/// A window frame the app draws, with `layout`.
+/// A frame that the app draws.
 fn own_frame(layout: &str) -> WindowFrame {
     let mut frame = WindowFrame::default();
     frame.app_draws_frame = true;
@@ -24,8 +20,7 @@ fn own_frame(layout: &str) -> WindowFrame {
     frame
 }
 
-/// An app with a body and the bar, with `frame` and the bar's inset, settled; and a count of
-/// the root's builds.
+/// An app with a body and the bar, and how often its root was built.
 fn bar_app(frame: WindowFrame) -> (TestApp, Rc<Cell<u32>>) {
     let builds = Rc::new(Cell::new(0));
     let counted = Rc::clone(&builds);
@@ -101,7 +96,6 @@ fn the_maximise_button_is_named_restore_while_maximised() {
     assert!(!app.shows(&button("Maximize")));
 }
 
-/// The fills of the last frame.
 fn fills(app: &TestApp) -> Vec<[f32; 4]> {
     testing::instances(app.scene())
         .quads
@@ -214,8 +208,7 @@ fn the_app_names_the_buttons() {
     );
 }
 
-/// At font scale 2 in the compact density, in dark mode, the bar keeps the host's inset as its
-/// height (the content below starts there), and every button stays inside it.
+/// The content below the bar starts at the host's inset, and every button stays inside the bar.
 #[test]
 fn large_text_compact_and_dark_keep_the_bar_whole() {
     let (mut app, builds) = bar_app(own_frame(":minimize,maximize,close"));

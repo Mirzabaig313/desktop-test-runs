@@ -1,18 +1,13 @@
-//! Why settings were not opened, changed or saved.
-
 use std::fmt;
 
-/// Why settings were not opened, changed or saved. `Display` gives a fixed sentence and never a
-/// name, a value or a path.
-///
-/// The enum is `#[non_exhaustive]`: match it with a fallback arm.
+/// Why settings were not opened, changed or saved. The `Display` text is fixed and holds no name,
+/// value or path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SettingsError {
-    /// The name of the settings is not 1 to [`MAX_SETTING_KEY_BYTES`](crate::MAX_SETTING_KEY_BYTES)
-    /// characters of `a` to `z`, `0` to `9`, `.`, `_` and `-`, starts with a dot, or is one that
-    /// Windows keeps for a device (`con`, `nul`, `com1` and the like, also with an ending). Such a
-    /// name is refused on every platform.
+    /// The name is not 1 to [`MAX_SETTING_KEY_BYTES`](crate::MAX_SETTING_KEY_BYTES) characters of
+    /// `a` to `z`, `0` to `9`, `.`, `_` and `-`, starts with a dot, or is a Windows device name
+    /// such as `con`, `nul.app` or `com1`. The rule is the same on every platform.
     BadName,
     /// The key is not 1 to [`MAX_SETTING_KEY_BYTES`](crate::MAX_SETTING_KEY_BYTES) characters of
     /// `a` to `z`, `0` to `9`, `.`, `_` and `-`, or starts with a dot.
@@ -21,18 +16,18 @@ pub enum SettingsError {
     NotFinite,
     /// The text is longer than [`MAX_SETTING_TEXT_BYTES`](crate::MAX_SETTING_TEXT_BYTES).
     TooLarge,
-    /// The change would pass [`MAX_SETTINGS`](crate::MAX_SETTINGS) entries, or make a file larger
-    /// than [`MAX_SETTINGS_FILE_BYTES`](crate::MAX_SETTINGS_FILE_BYTES).
+    /// The change would pass [`MAX_SETTINGS`](crate::MAX_SETTINGS) or
+    /// [`MAX_SETTINGS_FILE_BYTES`](crate::MAX_SETTINGS_FILE_BYTES).
     Full,
     /// The file is damaged, or is not a settings file.
     Corrupt,
-    /// The file is a settings file of a later version than this crate reads.
+    /// The file has a later format version than this crate reads.
     UnknownVersion,
     /// The host gave the app no folders.
     NoFolders,
     /// The folder is a symbolic link, not a folder, or another user's.
     FolderRefused,
-    /// The system refused a read, a write or the thread that saves.
+    /// The system refused a read, a write or the saving thread.
     Io,
 }
 

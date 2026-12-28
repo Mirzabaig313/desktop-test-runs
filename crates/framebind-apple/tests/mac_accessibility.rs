@@ -1,7 +1,4 @@
-//! The accessibility wiring of the Apple shell, read as text: the native Mac's flush comes first in
-//! the after-call step and not when the window hides, its view turns a point of the screen into
-//! one of its own, and both shells use one hook. What the calls do is tested through the exports
-//! (`src/ffi/tests/accessibility/`, `tests/mac_elements/`).
+//! The accessibility wiring of the Swift shell, read as text.
 
 mod shell_code;
 
@@ -78,8 +75,7 @@ fn the_view_is_attached_and_asked() {
     );
 }
 
-/// The view's answers: what Rust gives, else AppKit's own. No answer asks whether the window is
-/// key, so an open menu or the About panel leaves the focused field the app's focus.
+/// No answer asks whether the window is key: an open menu leaves the focus where it is.
 #[test]
 fn the_view_answers_with_rusts_elements() {
     let view = code_of("macOS/HostView.swift");

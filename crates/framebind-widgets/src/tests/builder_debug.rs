@@ -1,4 +1,4 @@
-//! `Debug` of the builders: a name, and never the text a builder holds.
+//! `Debug` of the builders gives a name, never the text a builder holds.
 
 use crate::{button, list_row, snackbar, text};
 

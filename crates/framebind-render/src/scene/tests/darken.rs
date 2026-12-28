@@ -1,20 +1,12 @@
-//! [`Scene::set_darken`]: the colours of every primitive the scene stores are multiplied by
-//! `1 - darken` when they become instances, in steps of 1/255, and a scene that is told nothing
-//! darkens nothing.
-
 use super::*;
 
-/// A colour with four different channels and an alpha that is not opaque.
 const PAINT: Rgba = Rgba(200, 120, 40, 180);
-/// The factor of byte 77, which is `round(0.3 * 255)`, by the expression of the blend's
-/// `1 - srcA`.
+/// For 0.3, which is 77 steps of 1/255.
 const FACTOR_77: f32 = 1.0 - 77.0 / 255.0;
-/// The widths of the two lines of [`every_kind`]: one at least a pixel wide, one thinner.
 const WIDE: f32 = 2.0;
 const THIN: f32 = 0.5;
 
-/// One primitive of each kind, apart from each other so they share a layer, and two lines (a
-/// wide one, then a thin one, whose colour the instance scales by its width).
+/// One primitive of each kind, and a second, thin line. They do not overlap.
 fn every_kind(s: &mut Scene) {
     s.push_quad(Quad {
         bounds: rect(0.0, 0.0, 8.0, 8.0),
@@ -47,7 +39,6 @@ fn every_kind(s: &mut Scene) {
     s.push_glass(crate::test_support::glass_at(rect(60.0, 0.0, 8.0, 8.0)));
 }
 
-/// The scene `every_kind` makes under `darken`, set before the first push.
 fn darkened(darken: f32) -> Scene {
     let mut s = Scene::default();
     s.set_darken(darken);
@@ -55,7 +46,6 @@ fn darkened(darken: f32) -> Scene {
     s
 }
 
-/// The instance bytes of every kind, one list per kind.
 fn instance_bytes(s: &Scene) -> Vec<Vec<u8>> {
     let d = testing::instances(s);
     vec![
@@ -69,13 +59,12 @@ fn instance_bytes(s: &Scene) -> Vec<Vec<u8>> {
     ]
 }
 
-/// `colour` premultiplied and linear, its red, green and blue times `k`.
+/// Linear and premultiplied, with red, green and blue times `k`.
 fn expected(colour: Rgba, k: f32) -> [f32; 4] {
     let [r, g, b, a] = to_linear_premul(colour);
     [r * k, g * k, b * k, a]
 }
 
-/// A line's colour as the instance writes it: darkened, then scaled by the thin width.
 fn expected_line(k: f32, scale: f32) -> [f32; 4] {
     expected(PAINT, k).map(|v| v * scale)
 }
@@ -99,7 +88,6 @@ fn a_default_scene_darkens_nothing() {
 fn darken_zero_gives_the_instances_of_no_call() {
     let mut never = Scene::default();
     every_kind(&mut never);
-    // A darken that was set and set back to 0 is the same as one never set.
     let mut set_back = Scene::default();
     set_back.set_darken(0.6);
     set_back.set_darken(0.0);
@@ -117,7 +105,6 @@ fn darken_scales_the_colour_of_every_kind() {
     assert_eq!(d.lines[0].color, expected_line(k, 1.0));
     assert_eq!(d.lines[1].color, expected_line(k, THIN));
     assert_eq!(d.glyphs[0].color, expected(PAINT, k));
-    // The alpha is the colour's own, not darkened.
     assert_eq!(d.quads[0].fill[3], to_linear_premul(PAINT)[3]);
     assert_eq!(d.shadows[0].color[3], to_linear_premul(PAINT)[3]);
 }
@@ -131,7 +118,7 @@ fn a_colour_glyph_carries_the_factor() {
 
 #[test]
 fn set_darken_takes_steps_of_one_255th() {
-    // 0.3 is 76.5000030 steps, which rounds to 77; so do the values around it up to 77.49.
+    // 0.3 is just over 76.5 steps, so it rounds to 77.
     let at = |darken| instance_bytes(&darkened(darken));
     assert_eq!(at(0.3), at(77.0 / 255.0));
     assert_eq!(at(0.3), at(77.4 / 255.0));
@@ -140,8 +127,8 @@ fn set_darken_takes_steps_of_one_255th() {
     assert_eq!(darkened(0.3).quads[0].darken, 77);
 }
 
-/// The first red, green and blue of `kind`'s first instance summed, or for a glass surface, a
-/// colour glyph and a picture its factor: what a darken lowers.
+/// What a darken lowers: the sum of the colour, or the factor for glass, colour glyphs and
+/// pictures.
 fn weight(s: &Scene, kind: Kind) -> f32 {
     let d = testing::instances(s);
     let rgb = |c: [f32; 4]| c[0] + c[1] + c[2];
@@ -158,8 +145,7 @@ fn weight(s: &Scene, kind: Kind) -> f32 {
 
 #[test]
 fn every_kind_takes_the_darken() {
-    // The match in `weight` is exhaustive: a new kind fails to compile until it is added there,
-    // and then this test fails until the kind's conversion applies the darken.
+    // The match in `weight` is exhaustive, so a new kind has to be added there and here.
     let kinds = [
         Kind::Shadow,
         Kind::Glass,
@@ -181,7 +167,6 @@ fn every_kind_takes_the_darken() {
 
 #[test]
 fn each_primitive_keeps_its_own_darken() {
-    // The darken is stored with each primitive: one pushed before the call keeps its own.
     let mut s = Scene::default();
     s.push_quad(quad_at(rect(0.0, 0.0, 4.0, 4.0)));
     s.set_darken(0.3);
@@ -225,7 +210,6 @@ fn clear_resets_the_darken() {
     assert_eq!(instance_bytes(&s), instance_bytes(&fresh));
 }
 
-/// The clear colour of the tests below, and a quad filled with it over a small surface.
 const BASE: Rgba = Rgba(14, 14, 18, 255);
 
 fn base_quad() -> Quad {
@@ -258,7 +242,6 @@ fn clear_coloured_quad_is_dropped_at_darken_zero() {
 
 #[test]
 fn a_kept_darkened_quad_keeps_later_clear_quads() {
-    // Kept, the quad counts as painted: a later clear-coloured quad over it is kept too.
     let mut s = Scene::default();
     s.set_clear_color(BASE);
     s.set_darken(0.3);

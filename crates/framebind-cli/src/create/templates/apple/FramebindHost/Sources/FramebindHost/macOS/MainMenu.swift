@@ -1,26 +1,15 @@
 #if os(macOS)
 import AppKit
 
-/// The menu bar of a native Mac app: the app menu, File, Edit, View, Window and Help. It is made in code,
-/// as the shell has no nib. An app that wants another one sets `NSApplication.mainMenu` after
-/// `HostApp.run` made this one (in `applicationWillFinishLaunching`).
+/// The menu bar. An app that wants another one sets `NSApplication.mainMenu` in
+/// `applicationWillFinishLaunching`, after `HostApp.run` installed this one.
 ///
-/// No item has a target, so AppKit finds it along the responder chain: first the key window's, then
-/// the main window's. So the Edit items, the sidebar's and Back reach the host view
-/// (`MenuActions.swift`) also while another window of the app is key (the About panel), and the view
-/// refuses them then. The rest are `NSWindow`'s and `NSApplication`'s own: Close closes the About
-/// panel while it is the key window, and else the app's window, which ends the app. Each item asks
-/// whoever answers it whether it is enabled, when its menu opens and when its key is pressed.
+/// No item has a target, so the responder chain finds one. The host view answers the Edit items,
+/// the sidebar's and Back, and refuses them while another window has the keys.
 ///
-/// **A key that the menu and the app both know** is the menu's: AppKit offers a Command key to the
-/// menu before the view's `keyDown`, and an item that matches stops it there, enabled or not. So
-/// Command-C reaches a field once, through the item, and a Command-C whose item is disabled reaches
-/// nothing. AppKit matches the keys by the layout in use (an AZERTY Command-A is the key that types
-/// "a", and a layout that is not Latin gives its Latin letters while Command is held).
-///
-/// Undo and Redo are always disabled: a text field keeps no history.
+/// AppKit offers a Command key to the menu before the view's `keyDown`, and a matching item stops
+/// it there, enabled or not. A Command key that the menu knows never reaches the app as a key.
 enum MainMenu {
-    /// Makes the menu bar for the app called `appName` and gives it to `application`.
     @MainActor
     static func install(in application: NSApplication, appName: String) {
         let main = NSMenu()
@@ -30,13 +19,13 @@ enum MainMenu {
         add(viewMenu(), to: main)
         let window = windowMenu()
         add(window, to: main)
-        // AppKit puts its search of the menus' items in the Help menu.
+        // AppKit puts its search field for menu items in the Help menu.
         let help = NSMenu(title: "Help")
         add(help, to: main)
         application.mainMenu = main
         application.windowsMenu = window
         application.helpMenu = help
-        // One window, so no tabs: without this AppKit adds their items to View and Window.
+        // The app has one window. Without this AppKit adds items for tabs.
         NSWindow.allowsAutomaticWindowTabbing = false
     }
 
@@ -46,7 +35,7 @@ enum MainMenu {
         main.addItem(item)
     }
 
-    /// The system shows the bundle's name as this menu's title.
+    /// The system shows the bundle's name in place of this title.
     private static func appMenu(_ name: String) -> NSMenu {
         let menu = NSMenu(title: name)
         menu.addItem(
@@ -72,7 +61,7 @@ enum MainMenu {
 
     private static func editMenu() -> NSMenu {
         let menu = NSMenu(title: "Edit")
-        // An item with no action is disabled.
+        // Always disabled, without an action: a text field keeps no history.
         menu.addItem(withTitle: "Undo", action: nil, keyEquivalent: "z")
         let redo = menu.addItem(withTitle: "Redo", action: nil, keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.shift, .command]
@@ -88,11 +77,11 @@ enum MainMenu {
         let menu = NSMenu(title: "View")
         menu.addItem(withTitle: "Back", action: #selector(HostView.goBack(_:)), keyEquivalent: "[")
         menu.addItem(.separator())
-        // One title for both: the host does not know whether the app's sidebar shows.
+        // One title for both states, since the host does not know whether the sidebar shows.
         let sidebar = menu.addItem(
             withTitle: "Show/Hide Sidebar", action: #selector(HostView.toggleSidebar(_:)), keyEquivalent: "s")
         sidebar.keyEquivalentModifierMask = [.control, .command]
-        // The window turns the title to "Exit Full Screen" while it is in it.
+        // AppKit changes the title to "Exit Full Screen".
         let fullScreen = menu.addItem(
             withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fullScreen.keyEquivalentModifierMask = [.control, .command]

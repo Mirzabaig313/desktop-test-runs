@@ -1,22 +1,18 @@
-//! A PNG writer for the tests, written apart from the decoder (its own CRC-32, Adler-32 and
-//! Huffman codes), so a test of the decoder does not check the decoder against itself. It
-//! writes stored, fixed Huffman and dynamic Huffman blocks, any of the five row filters per row,
-//! and any colour type and bit depth, and can split the data over several `IDAT` chunks.
+//! A PNG writer that shares no code with the decoder (it has its own CRC-32, Adler-32 and Huffman
+//! codes), so that the decoder is not checked against itself.
 
-/// How the image data is compressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Deflate {
-    /// Stored blocks (no compression), split at 65,535 bytes.
+    /// Split at 65,535 bytes.
     Stored,
     /// One block with the fixed Huffman codes, with matches at the pixel and row distances.
     Fixed,
-    /// One block with Huffman codes of its own, sent in the block's header, and the same
-    /// matches.
+    /// One block with Huffman codes of its own and the same matches.
     Dynamic,
 }
 
-/// An image to write. `rows` holds `h` rows of packed samples (`pitch` bytes each, no filter
-/// byte); the writer adds the filter byte of `filters[row % filters.len()]` to each.
+/// An image to write. `rows` holds `h` rows of packed samples without filter bytes. Row `r` gets
+/// the filter `filters[r % filters.len()]`.
 pub(crate) struct Spec<'a> {
     pub w: u32,
     pub h: u32,
@@ -25,7 +21,7 @@ pub(crate) struct Spec<'a> {
     pub rows: &'a [u8],
     pub filters: &'a [u8],
     pub deflate: Deflate,
-    /// How many `IDAT` chunks the zlib stream is split over (at least 1).
+    /// At least 1.
     pub idat_chunks: usize,
     pub palette: &'a [[u8; 3]],
     pub trns: &'a [u8],
@@ -43,7 +39,6 @@ impl Spec<'_> {
     }
 }
 
-/// Samples per pixel of a colour type.
 pub(crate) fn channels(color_type: u8) -> usize {
     match color_type {
         2 => 3,
@@ -53,7 +48,6 @@ pub(crate) fn channels(color_type: u8) -> usize {
     }
 }
 
-/// The PNG file of `spec`.
 pub(crate) fn png(spec: &Spec<'_>) -> Vec<u8> {
     let mut file = SIGNATURE.to_vec();
     file.extend(chunk(
@@ -77,10 +71,9 @@ pub(crate) fn png(spec: &Spec<'_>) -> Vec<u8> {
     file
 }
 
-/// The PNG signature.
 pub(crate) const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
-/// An `IHDR` chunk's 13 bytes: compression 0, filter method 0.
+/// Compression 0 and filter method 0.
 pub(crate) fn ihdr(w: u32, h: u32, depth: u8, color_type: u8, interlace: u8) -> Vec<u8> {
     let mut data = Vec::new();
     data.extend(w.to_be_bytes());
@@ -89,7 +82,6 @@ pub(crate) fn ihdr(w: u32, h: u32, depth: u8, color_type: u8, interlace: u8) -> 
     data
 }
 
-/// One chunk: length, type, data and the CRC-32 of type and data.
 pub(crate) fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut out = (data.len() as u32).to_be_bytes().to_vec();
     let mut typed = kind.to_vec();
@@ -99,7 +91,7 @@ pub(crate) fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// CRC-32 (ISO 3309, the PNG polynomial), bit by bit.
+/// Bit by bit.
 pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
     for &b in bytes {
@@ -115,7 +107,6 @@ pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-/// Adler-32 of `bytes`.
 pub(crate) fn adler32(bytes: &[u8]) -> u32 {
     let (mut a, mut b) = (1u32, 0u32);
     for &byte in bytes {
@@ -125,7 +116,6 @@ pub(crate) fn adler32(bytes: &[u8]) -> u32 {
     (b << 16) | a
 }
 
-/// Each row of `spec` with its filter byte, filtered.
 pub(crate) fn filtered(spec: &Spec<'_>) -> Vec<u8> {
     let pitch = spec.pitch();
     let step = spec.filter_step();
@@ -161,7 +151,7 @@ pub(crate) fn filtered(spec: &Spec<'_>) -> Vec<u8> {
     out
 }
 
-/// The Paeth predictor, as the PNG specification writes it.
+/// As the PNG specification writes it.
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let p = i16::from(a) + i16::from(b) - i16::from(c);
     let (pa, pb, pc) = (
@@ -178,8 +168,6 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
-/// A zlib stream (32 KiB window, no dictionary) of `raw`, compressed as `mode` says, with its
-/// Adler-32.
 pub(crate) fn zlib(raw: &[u8], mode: Deflate) -> Vec<u8> {
     let mut out = vec![0x78, 0x01];
     match mode {
@@ -194,7 +182,7 @@ pub(crate) fn zlib(raw: &[u8], mode: Deflate) -> Vec<u8> {
     out
 }
 
-/// Stored blocks of at most 65,535 bytes; an empty input is one empty final block.
+/// An empty input is one empty final block.
 fn stored(raw: &[u8], out: &mut Vec<u8>) {
     let blocks: Vec<&[u8]> = if raw.is_empty() {
         vec![&[]]
@@ -210,7 +198,7 @@ fn stored(raw: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// Bits written from the least significant bit of each byte up, as DEFLATE packs them.
+/// Writes from the least significant bit of each byte up.
 #[derive(Default)]
 pub(crate) struct BitWriter {
     bytes: Vec<u8>,
@@ -230,7 +218,7 @@ impl BitWriter {
         }
     }
 
-    /// A Huffman code of `len` bits, its first bit the code's most significant.
+    /// A Huffman code, its most significant bit first.
     pub(crate) fn code(&mut self, code: u32, len: u32) {
         for i in (0..len).rev() {
             self.bits((code >> i) & 1, 1);
@@ -242,7 +230,6 @@ impl BitWriter {
     }
 }
 
-/// The first length of each length symbol 257 to 285, and its extra bits.
 pub(super) const LENGTH_BASE: [u16; 29] = [
     3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
     163, 195, 227, 258,
@@ -250,7 +237,6 @@ pub(super) const LENGTH_BASE: [u16; 29] = [
 pub(super) const LENGTH_EXTRA: [u8; 29] = [
     0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
 ];
-/// The first distance of each distance symbol 0 to 29, and its extra bits.
 pub(super) const DIST_BASE: [u16; 30] = [
     1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
     2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
@@ -267,8 +253,7 @@ enum Token {
     Match { len: usize, dist: usize },
 }
 
-/// Greedy matches at distances 1 to 4 and 64 to 1,100 (a pixel back, a row back), at most
-/// 258 bytes, else literals.
+/// Greedy matches at distances 1 to 4 and 64 to 1,100 (a pixel back, a row back), else literals.
 fn tokens(raw: &[u8]) -> Vec<Token> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -326,8 +311,7 @@ pub(crate) fn canonical(lengths: &[u8]) -> Vec<u32> {
         .collect()
 }
 
-/// The fixed literal and length code lengths (RFC 1951, 3.2.6) and the 30 distance codes of 5
-/// bits.
+/// RFC 1951, 3.2.6.
 fn fixed_lengths() -> (Vec<u8>, Vec<u8>) {
     let mut lit = vec![8u8; 288];
     lit[144..256].fill(9);
@@ -335,8 +319,8 @@ fn fixed_lengths() -> (Vec<u8>, Vec<u8>) {
     (lit, vec![5; 30])
 }
 
-/// Complete codes of the dynamic block's own: symbols 0 to 225 of 8 bits and 226 to 285 of 9
-/// (226/256 + 60/512 = 1), and distances 0 and 1 of 4 bits and 2 to 29 of 5 (2/16 + 28/32 = 1).
+/// Complete codes: symbols 0 to 225 of 8 bits and 226 to 285 of 9 (226/256 + 60/512 = 1), and
+/// distances 0 and 1 of 4 bits and 2 to 29 of 5 (2/16 + 28/32 = 1).
 fn dynamic_lengths() -> (Vec<u8>, Vec<u8>) {
     let mut lit = vec![8u8; 286];
     lit[226..].fill(9);
@@ -345,8 +329,7 @@ fn dynamic_lengths() -> (Vec<u8>, Vec<u8>) {
     (lit, dist)
 }
 
-/// One final block of `raw` in Huffman codes: the fixed ones, or with `dynamic` the codes of
-/// [`dynamic_lengths`] sent in the header.
+/// One final block in the fixed codes, or with `dynamic` in those of [`dynamic_lengths`].
 fn huffman_block(raw: &[u8], dynamic: bool, bits: &mut BitWriter) {
     let (lit, dist) = if dynamic {
         dynamic_lengths()
@@ -392,14 +375,13 @@ fn huffman_block(raw: &[u8], dynamic: bool, bits: &mut BitWriter) {
     emit(256, bits);
 }
 
-/// The order the code length code's lengths are sent in (RFC 1951, 3.2.7).
+/// RFC 1951, 3.2.7.
 pub(crate) const CODE_LENGTH_ORDER: [usize; 19] = [
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
 ];
 
-/// A dynamic block's header for `lit` (257 to 286 lengths) and `dist` (1 to 30): the lengths
-/// run-length coded with symbol 16 (repeat the previous 3 to 6 times), in a code length code of
-/// 2 bits for 4, 5 and 8 and 3 bits for 9 and 16.
+/// A dynamic block's header: the lengths run-length coded with symbol 16 (repeat the previous 3 to
+/// 6 times), in a code length code of 2 bits for 4, 5 and 8 and 3 bits for 9 and 16.
 fn dynamic_header(lit: &[u8], dist: &[u8], bits: &mut BitWriter) {
     let mut cl = [0u8; 19];
     for (sym, len) in [(4, 2), (5, 2), (8, 2), (9, 3), (16, 3)] {

@@ -18,7 +18,6 @@ fn set_inside_effect_runs_once_more() {
         effect(move || {
             let v = n.get();
             s.borrow_mut().push(v);
-            // Normalise odd values: a write to a signal this effect reads.
             if v % 2 == 1 {
                 n.set(v + 1);
             }
@@ -49,7 +48,6 @@ fn effect_cycle_is_capped() {
         effect(move || {
             r.set(r.get() + 1);
             if kick.get() {
-                // Reads and writes the same signal: re-schedules itself forever.
                 n.set(n.get() + 1);
             }
         });
@@ -61,10 +59,8 @@ fn effect_cycle_is_capped() {
     assert_eq!(report.effects_run, MAX_FLUSH_ROUNDS);
     assert_eq!(runs.get(), 1 + MAX_FLUSH_ROUNDS);
 
-    // The rest was dropped: the next flush has nothing to do.
     assert_eq!(rt.flush(), FlushReport::default());
 
-    // The effect still works afterwards (and is capped again, as it still cycles).
     rt.enter(|| kick.set(false));
     assert_eq!(
         rt.flush(),
@@ -100,8 +96,6 @@ fn capped_effect_behind_a_memo_runs_again_later() {
     rt.enter(|| n.set(1));
     assert!(rt.flush().capped);
 
-    // The cap left the memo dirty and the effect dropped. The effect only depends on the
-    // memo, so a later change must still travel through the memo to it.
     stop.set(true);
     rt.enter(|| n.set(100));
     assert_eq!(rt.flush().effects_run, 1);
@@ -113,7 +107,7 @@ fn effects_run_in_creation_order() {
     let rt = Runtime::new();
     let log = Rc::new(RefCell::new(Vec::new()));
     let (a, b) = rt.enter(|| {
-        // Free a few low slots, so the later effects get lower arena indices than the first.
+        // Free some low slots, so the later effects get lower arena indices than the first.
         let filler = create_scope(None);
         filler.run(|| {
             signal(0);
@@ -142,7 +136,6 @@ fn effects_run_in_creation_order() {
     });
     log.borrow_mut().clear();
 
-    // Mark in reverse creation order: b's dependants first, then a's.
     rt.enter(|| {
         b.set(1);
         a.set(1);
@@ -168,7 +161,6 @@ fn writes_to_an_earlier_effect_run_it_in_the_next_round() {
         });
         (a, b)
     });
-    // The second effect's first run wrote `a`; settle that before the real test.
     rt.flush();
     log.borrow_mut().clear();
     rt.enter(|| b.set(5));
@@ -205,7 +197,6 @@ fn nested_enter_of_the_same_runtime_is_allowed() {
         rt.enter(|| s.get())
     });
     assert_eq!(v, 3);
-    // Still entered after the inner enter returned.
     rt.enter(|| rt.enter(|| ()));
 }
 
@@ -228,7 +219,6 @@ fn a_second_runtime_nests_inside_the_first() {
     });
     assert_eq!(second.flush().effects_run, 1);
     assert_eq!(runs.get(), 11);
-    // Entered again below another runtime: the innermost one is current.
     first.enter(|| second.enter(|| first.enter(|| a.set(2))));
     assert_eq!(first.enter(|| a.get()), 2);
     assert_eq!(second.enter(|| b.get()), 11);
@@ -240,7 +230,7 @@ fn a_handle_used_in_another_runtime_panics() {
     let first = Runtime::new();
     let second = Runtime::new();
     let a = first.enter(|| signal(1));
-    // Slot 0 of the second runtime is alive too: without the check, `a` would read it.
+    // Slot 0 of the second runtime is alive: without the check, `a` would read it.
     second.enter(|| {
         signal(99);
         a.get()
@@ -265,7 +255,6 @@ fn a_nested_runtime_is_left_after_a_panic() {
 fn disposing_ten_thousand_subscribers_is_linear() {
     const N: usize = 10_000;
     let rt = Runtime::new();
-    // One signal read by N effects, each in its own child scope of `parent` (a list's rows).
     let (s, parent, rows) = rt.enter(|| {
         let s = signal(0);
         let parent = create_scope(None);
@@ -284,14 +273,12 @@ fn disposing_ten_thousand_subscribers_is_linear() {
     });
     let live = rt.live_count();
 
-    // A write re-runs every effect, and each forgets and re-reads `s`.
     let before = rt.edge_visits();
     rt.enter(|| s.set(1));
     assert_eq!(rt.flush().effects_run, N as u32);
     let rerun = rt.edge_visits() - before;
     assert_eq!(rt.live_count(), live);
 
-    // Half the rows go one by one (a keyed list removing rows), the rest with the parent.
     let before = rt.edge_visits();
     rt.enter(|| {
         for row in &rows[..N / 2] {
@@ -301,7 +288,7 @@ fn disposing_ten_thousand_subscribers_is_linear() {
     });
     let disposed = rt.edge_visits() - before;
 
-    // A linear walk touches a few entries per node; a `retain` per removal is about N² / 2.
+    // A search per removal would be about N² / 2.
     assert!(rerun <= 4 * N, "{rerun} edge visits to re-run {N} effects");
     assert!(
         disposed <= 8 * N,
@@ -309,7 +296,6 @@ fn disposing_ten_thousand_subscribers_is_linear() {
     );
     assert!(rt.enter(|| s.is_alive()));
     assert_eq!(rt.live_count(), 1, "only the signal is left");
-    // The signal keeps no stale subscribers: a write runs nothing.
     rt.enter(|| s.set(2));
     assert_eq!(rt.flush().effects_run, 0);
 }
@@ -324,7 +310,6 @@ fn one_effect_reading_ten_thousand_signals_subscribes_linearly() {
         let signals: Vec<_> = (0..N).map(|_| signal(0u32)).collect();
         let (r, s) = (runs.clone(), signals.clone());
         effect(move || {
-            // Each read twice: the second one must find the first.
             for sig in &s {
                 sig.get();
             }
@@ -341,14 +326,12 @@ fn one_effect_reading_ten_thousand_signals_subscribes_linearly() {
         "{first_run} comparisons for {N} reads"
     );
 
-    // A re-run starts from a clean list and pays the same again, not more.
     let before = rt.subscribe_compares();
     rt.enter(|| signals[N / 2].set(1));
     assert_eq!(rt.flush().effects_run, 1);
     let rerun = rt.subscribe_compares() - before;
     assert!(rerun <= 4 * 2 * N, "{rerun} comparisons for {N} reads");
 
-    // Subscribed once each: a write to any of them runs the effect once.
     rt.enter(|| {
         signals[0].set(1);
         signals[N - 1].set(1);
@@ -359,8 +342,7 @@ fn one_effect_reading_ten_thousand_signals_subscribes_linearly() {
 
 #[test]
 fn edges_stay_consistent_through_mixed_removals() {
-    // Effects reading several signals in different orders, disposed in an order that moves
-    // entries around in every list: each write must still reach exactly the live readers.
+    // Different reading orders and disposals move entries around in every list.
     let rt = Runtime::new();
     let runs = Rc::new(RefCell::new(vec![0u32; 6]));
     let (signals, scopes) = rt.enter(|| {
@@ -371,7 +353,6 @@ fn edges_stay_consistent_through_mixed_removals() {
                 let (r, sig) = (runs.clone(), signals.clone());
                 scope.run(|| {
                     effect(move || {
-                        // Effect i reads signal i % 3 first, then the others.
                         for k in 0..3 {
                             sig[(i + k) % 3].get();
                         }
@@ -410,8 +391,6 @@ fn edges_stay_consistent_through_mixed_removals() {
 
 #[test]
 fn many_children_created_and_disposed_keep_the_parent_small() {
-    // A long-lived scope whose children come and go (handler calls, list rows): the
-    // parent's own bookkeeping must not grow with every child it ever had.
     let rt = Runtime::new();
     let parent = rt.enter(|| create_scope(None));
     let before = rt.edge_visits();
@@ -451,7 +430,6 @@ fn enter_is_left_after_a_panic() {
         rt.enter(|| panic!("boom"));
     }));
     assert!(result.is_err());
-    // Another runtime can be entered now, so the first one was left.
     Runtime::new().enter(|| signal(1).get());
 }
 
@@ -491,7 +469,6 @@ fn panicking_effect_does_not_strand_siblings() {
     rt.enter(|| s.set(1));
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.flush()));
     assert!(caught.is_err());
-    // B already ran in the flush that panicked (siblings keep going).
     assert_eq!(b_runs.get(), 2);
     rt.enter(|| s.set(2));
     assert_eq!(rt.flush().effects_run, 2, "A (kept alive) and B both run");
@@ -553,13 +530,12 @@ fn capped_is_false_for_a_32_round_chain_through_a_diamond() {
     let rt = Runtime::new();
     let first = rt.enter(|| {
         let chain: Vec<_> = (0..=MAX_FLUSH_ROUNDS).map(|_| signal(0u32)).collect();
-        // Effect k copies signal k into signal k + 1: one round per link, 32 rounds.
+        // Effect k copies signal k into signal k + 1: one round per link.
         for pair in chain.windows(2) {
             let (from, to) = (pair[0], pair[1]);
             effect(move || to.set(from.get()));
         }
-        // Queued (Check) by the 31st link through a memo, then re-marked Dirty by the 32nd
-        // in the same round: it runs once in round 32 and its second queue entry is clean.
+        // The 31st link queues it through a memo, and the 32nd marks it dirty in the same round.
         let last_but_one = chain[chain.len() - 2];
         let last = chain[chain.len() - 1];
         let via_memo = crate::memo(move || last_but_one.get());
@@ -618,7 +594,6 @@ fn runtime_dropped_inside_another_runtime_uses_its_own_arena() {
     let seen = Rc::new(Cell::new(None));
     let a = Runtime::new();
     a.enter(|| {
-        // Slot 0 of A.
         let other = signal(1u32);
         signal(Probe {
             other,
@@ -655,7 +630,6 @@ fn effect_that_always_panics_does_not_starve_its_siblings() {
         assert!(flushed.is_err(), "the panic still reaches the caller");
         assert_eq!(b_runs.get(), 1 + write, "B runs once per write");
     }
-    // The flush state was restored before the panic was re-raised.
     assert_eq!(rt.flush(), FlushReport::default());
 }
 
@@ -680,7 +654,6 @@ fn a_chain_of_changed_memos_marks_linearly() {
     rt.enter(|| n.set(1));
     assert_eq!(rt.flush().effects_run, 1);
     let visits = rt.mark_visits() - before;
-    // The write walks the chain once (K + 1 nodes); each changed memo then marks only its
-    // one direct subscriber. Re-walking from every memo would be about K * K / 2.
+    // Walking again from every changed memo would be about K² / 2.
     assert!(visits <= 3 * K, "{visits} mark visits for a chain of {K}");
 }

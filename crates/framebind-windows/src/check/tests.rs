@@ -1,5 +1,3 @@
-//! The CPU time's unit.
-
 use super::cpu_ticks_of;
 
 #[test]

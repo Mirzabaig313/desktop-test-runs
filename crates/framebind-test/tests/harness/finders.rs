@@ -1,5 +1,3 @@
-//! Finders, the accessibility tree and clicks.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -11,7 +9,7 @@ use crate::support::{button, filled, item, panic_message, placed, screen};
 
 type Taps = Rc<Cell<u32>>;
 
-/// Save, Cancel and Open buttons at x = 20 dp, 100 dp apart; Save counts its taps.
+/// Save, Cancel and Open buttons, one below the other. Save counts its taps.
 fn three_buttons() -> (TestApp, Taps) {
     let taps = Taps::default();
     let counted = taps.clone();

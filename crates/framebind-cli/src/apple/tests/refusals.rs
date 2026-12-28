@@ -1,6 +1,3 @@
-//! What an Apple build refuses before it runs a tool: the OS, the app, its settings and
-//! platforms, the shell's stamp, the app's path, the tools and the names the plist gives.
-
 use std::path::Path;
 
 use super::steps::{find, ios_steps, mac_steps, with_answer};
@@ -11,7 +8,6 @@ use crate::system::{Os, System};
 
 const PLATFORMS: [Platform; 3] = [Platform::Ios, Platform::IosSim, Platform::Mac];
 
-/// The failure of a build that must be refused, with the exit code and the sentence.
 fn refused(mac: &Mac, platform: Platform) -> (Outcome, String) {
     let (outcome, console) = mac.build(&options(platform), false);
     let failure = outcome.expect_err("the build is refused");

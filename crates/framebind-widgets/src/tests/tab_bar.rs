@@ -1,5 +1,5 @@
-//! The bottom tab bar: its tree, taps and keys, the bottom edge it keeps clear, the shape each
-//! look gives it, the hiding the app asks for, and rule 11 on a choice and on hide and show.
+//! The bottom tab bar: its tree, taps and keys, the bottom edge it keeps clear, the shape each look
+//! gives it, and the hiding the app asks for.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -12,7 +12,7 @@ use framebind_core::{
 };
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
-use super::premul;
+use super::{glyph_colors, key, premul};
 use crate::soft::soft_theme;
 use crate::{
     ColorRole, Look, LookInput, MAX_TABS, TabBarStyle, Theme, button, column, default_theme, icon,
@@ -29,8 +29,8 @@ const ICONS: [framebind_core::IconData; 4] = [
 
 type Opened = Rc<RefCell<Vec<usize>>>;
 
-/// The app of a column that holds a button, a spacer and the bar of four tabs at the bottom of a
-/// 400 x 800 dp phone, and what the tests drive it with.
+/// A column that holds a button, a spacer and the bar of four tabs at the bottom of a 400 x 800 dp
+/// phone.
 struct Fixture {
     app: TestApp,
     selected: Signal<usize>,
@@ -95,11 +95,6 @@ fn tab(name: &str) -> Finder {
     Finder::label(name).and_role(Role::Tab)
 }
 
-fn key(app: &mut TestApp, key: Key) -> bool {
-    app.app_mut()
-        .key_event(KeyEvent::new(key, Modifiers::default()))
-}
-
 fn shift() -> Modifiers {
     Modifiers {
         shift: true,
@@ -115,8 +110,6 @@ fn bounds(app: &mut TestApp, finder: &Finder) -> (f64, f64, f64, f64) {
     let b = app.node(finder).bounds_dp;
     (b.x0, b.y0, b.x1, b.y1)
 }
-
-// ---- the tree, taps and keys ----
 
 #[test]
 fn tabs_carry_selection_position_and_count() {
@@ -153,8 +146,7 @@ fn tabs_carry_selection_position_and_count() {
 
 #[test]
 fn the_tab_list_holds_only_the_tabs() {
-    // The label, the icon and the separator line are drawn parts: a screen reader reads each tab
-    // once, as a tab, and finds no text or image under it.
+    // A screen reader reads each tab once, as a tab, and finds no text or image under it.
     let mut f = fixture();
     let group = f.app.node(&Finder::label("Tabs")).id;
     let tree = f.app.tree().clone();
@@ -174,8 +166,8 @@ fn the_tab_list_holds_only_the_tabs() {
     }
     let tabs = roles.iter().filter(|r| **r == Role::Tab).count();
     assert_eq!(tabs, 4, "four tabs");
-    // The list, then per tab its tab and the container of its pill, and one more container of
-    // the row: no node for the icon, the label or the line.
+    // The list, then per tab its tab and the container of its pill, and one more container of the
+    // row.
     assert_eq!(roles.len(), 10, "{roles:?}");
     let drawn: Vec<_> = roles
         .iter()
@@ -199,7 +191,7 @@ fn tabs_open_by_tap_enter_and_space() {
     assert_eq!(*f.opened.borrow(), [1, 3], "a screen reader's click");
     f.app.tap(&tab("Lab"));
     assert_eq!(*f.opened.borrow(), [1, 3, 3], "the chosen tab reports too");
-    // Tab enters the bar at the chosen tab (Lab); Left moves to Fields; Enter and Space choose.
+    // Tab enters the bar at the chosen tab (Lab), and Left moves to Fields.
     assert!(key(&mut f.app, Key::Tab));
     assert!(key(&mut f.app, Key::Tab));
     assert!(key(&mut f.app, Key::Left));
@@ -263,8 +255,6 @@ fn the_bar_label_names_the_group() {
     assert!(app.shows(&Finder::label("Main tabs")));
     assert!(!app.shows(&Finder::label("Tabs")));
 }
-
-// ---- the shape ----
 
 #[test]
 fn soft_bar_sits_on_the_gesture_inset() {
@@ -339,7 +329,6 @@ fn glass_bar_floats_with_its_insets() {
     assert!((bottom - (800.0 - 40.0)).abs() < 0.01, "{bottom}");
 }
 
-/// In a wide window the floating bar hugs its tabs, centred, instead of spanning the window.
 #[test]
 fn a_floating_bar_hugs_its_tabs_when_wide() {
     for hideable in [false, true] {
@@ -352,8 +341,7 @@ fn a_floating_bar_hugs_its_tabs_when_wide() {
     }
 }
 
-/// A large text size widens each tab so its label has room, within the cap and the window; a
-/// small one keeps the 90 dp a tab.
+/// A small text size keeps the 90 dp a tab.
 #[test]
 fn a_floating_bar_grows_with_the_text_size() {
     let mut f = fixture_with(0.0, true, 4);
@@ -383,8 +371,8 @@ fn a_floating_bar_grows_with_the_text_size() {
 
 #[test]
 fn a_hideable_bar_keeps_its_shape_when_shown() {
-    // The slot that holds the bar must not narrow or shrink it: the app's pages always pass
-    // `hidden`, and every other shape test builds the bar without it.
+    // The slot that holds the bar must not narrow or shrink it. Every other shape test builds the
+    // bar without `hidden`.
     let mut soft = fixture_with(34.0, true, 4);
     let (x0, y0, x1, y1) = bounds(&mut soft.app, &Finder::label("Tabs"));
     assert_eq!((x0, x1, y1), (0.0, 400.0, 800.0), "attached, full width");
@@ -426,15 +414,6 @@ fn tabs_meet_the_touch_target_at_both_densities() {
     }
 }
 
-/// The glyph colours of the icons of the last frame, in tree order, and of a reference icon.
-fn glyph_colors(app: &TestApp) -> Vec<[f32; 4]> {
-    testing::instances(app.scene())
-        .glyphs
-        .iter()
-        .map(|g| g.color)
-        .collect()
-}
-
 fn icon_color(role: ColorRole, dark: bool) -> [f32; 4] {
     let mut reference = TestApp::from_config(config(0.0), move || {
         column((icon(icons::HOUSE).size(22.0).color(role),))
@@ -469,7 +448,6 @@ fn selected_tab_draws_the_pill_and_accent() {
             1,
             "one pill, on the chosen tab"
         );
-        // The chosen icon is `Primary`, the others `OnSurfaceMuted`.
         let colors = glyph_colors(&f.app);
         let (chosen, rest) = (
             icon_color(ColorRole::Primary, dark),
@@ -503,8 +481,6 @@ fn pressed_tab_draws_the_strong_tint() {
     );
 }
 
-// ---- hiding ----
-
 #[test]
 fn hidden_bar_takes_no_room_and_no_touch() {
     let mut f = fixture_with(0.0, true, 4);
@@ -516,7 +492,6 @@ fn hidden_bar_takes_no_room_and_no_touch() {
     assert!(!f.app.shows(&tab("Pages")));
     let (_, _, _, top_bottom) = bounds(&mut f.app, &Finder::label("Top"));
     assert!(top_bottom < 100.0);
-    // A tap where a tab was reaches nothing.
     f.app.tap_at(130.0, 770.0);
     assert!(
         f.opened.borrow().is_empty(),
@@ -582,8 +557,6 @@ fn shown_again_a_bar_keeps_its_choice() {
     );
 }
 
-// ---- rule 11 ----
-
 #[test]
 fn tab_bar_at_rest_wants_no_frame() {
     let mut f = fixture();
@@ -598,16 +571,9 @@ fn tab_bar_at_rest_wants_no_frame() {
     hidden.app.assert_steady();
 }
 
-/// The heap operations of a tap that chooses a tab and the frame after it, of the write that hides
-/// the bar and its frame, and of the write that shows it again and its frame. The event reruns the
-/// bindings that read the choice, so it is counted with the frame. Found by running them once.
-/// `SHOW_OPS` was 715 on rustybuzz 0.20.1: 8 layouts, each 10 operations fewer on harfrust with
-/// the Latin fixture font (2026-12-12); the other two lay out nothing and did not move.
-/// `HIDE_OPS` was 419 and `SHOW_OPS` 635 before each of the 4 tabs held its hover strength and
-/// handler, and `CHOICE_OPS` 158 (2026-12-16): a tab that is not chosen reads its strength. It was
-/// 159 before a tab asked for the app's open dialogs (2026-12-17), whose list the first tap makes.
-/// The three were 160, 430 and 646 before effect and memo reruns kept their lists' room
-/// (2026-12-17).
+/// A tap that chooses a tab and its frame, the write that hides the bar and its frame, and the
+/// write that shows it again and its frame. The event reruns the bindings that read the choice, so
+/// it is counted with the frame.
 const CHOICE_OPS: u64 = 37;
 const HIDE_OPS: u64 = 403;
 const SHOW_OPS: u64 = 619;
@@ -628,8 +594,7 @@ fn choosing_a_tab_costs_its_pinned_count() {
 
 #[test]
 fn choosing_reruns_two_tabs_only() {
-    // Each tab's label is read when its own bindings run; only the tab that loses the choice and
-    // the one that gains it run them again.
+    // Only the tab that loses the choice and the one that gains it read their label again.
     let reads: Rc<Vec<Cell<u32>>> = Rc::new((0..5).map(|_| Cell::new(0)).collect());
     let keep: Rc<Cell<Option<Signal<usize>>>> = Rc::new(Cell::new(None));
     let (counted, slot) = (reads.clone(), keep.clone());
@@ -688,8 +653,6 @@ fn hiding_and_showing_cost_their_pinned_counts() {
     f.app.assert_steady();
 }
 
-// ---- the look ----
-
 #[test]
 fn labels_follow_font_scale_without_rebuild() {
     let mut f = fixture();
@@ -711,8 +674,8 @@ fn labels_follow_font_scale_without_rebuild() {
 
 #[test]
 fn labels_are_not_cut_at_a_large_font_scale() {
-    // A tab is as wide as its label needs, never narrower than the look's item width: at three
-    // times the size every letter is still drawn, where a fixed width left a letter and an ellipsis.
+    // A tab is as wide as its label needs, never narrower than the look's item width. A fixed width
+    // would leave a letter and an ellipsis.
     let letters = |scale: f32| {
         let mut f = fixture();
         f.app.app_mut().set_font_scale(scale);
@@ -757,7 +720,7 @@ fn tabs_wait_while_a_dialog_shows() {
     let (selected, open) = slot.get().expect("built");
     let chosen = |app: &mut TestApp| app.update(|| selected.get_untracked());
     app.update(|| open.set(true));
-    // Before a frame paints the dialog a tap is aimed at the bar; after it, at the scrim.
+    // Before a frame paints the dialog a tap is aimed at the bar, after it at the scrim.
     app.tap_at(x, y);
     app.settle();
     assert_eq!(chosen(&mut app), 0, "the page under the dialog stays");

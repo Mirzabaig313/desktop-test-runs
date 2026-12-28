@@ -1,16 +1,12 @@
-//! One platform half's pool: `framebind-plugin` threads, at most the half's
-//! [`concurrency`](PlatformHalf::concurrency) of them, made only when a call waits and no
-//! thread of the pool is idle, each ended after [`HALF_KEEP_ALIVE_MS`] idle; one FIFO queue of
-//! calls in front of them, bounded as the plugin queue is (`plugin_native::admits`); and the
-//! table of calls a thread took that are not answered yet.
+//! The threads and the queue of one platform half.
 //!
-//! One `Mutex` guards the queue, its bytes, the counts (live, idle, and the claims pushes made
-//! on idle threads), the table and `closed`; one `Condvar` wakes idle threads. Every decision
-//! (take a call, go idle, retire, start a thread) is made under that lock together with the look
-//! at the queue it depends on, so a push racing a thread that retires either finds the thread
-//! still counted (which then takes the call) or finds it gone (and starts a thread): no call is
-//! stranded. No half code, no call's drop and no bridge call runs under it, and it is never
-//! held with the bridge's lock or a token's lock: a push lets go before it answers `Busy`.
+//! A thread starts only when a call waits and none is idle, up to the half's
+//! [`concurrency`](PlatformHalf::concurrency), and ends after [`HALF_KEEP_ALIVE_MS`] idle. The
+//! queue has the plugin queue's limits (`plugin_native::admits`).
+//!
+//! One mutex guards everything. A thread checks the queue and decides to wait or end in one step
+//! under it, so a push either finds the thread still counted or starts a new one, and no call is
+//! left behind. No plugin code, no drop of a call and no call into the bridge runs under the lock.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -24,30 +20,28 @@ use framebind_core::plugin::{Channel, HalfAnswer, HalfCall, HalfReply, PlatformH
 use framebind_text::unwind::drop_panic_payload;
 use zeroize::Zeroize;
 
-use super::Link;
+use super::{Link, lock};
 use crate::plugin_native::admits;
 
-/// How long an idle `framebind-plugin` thread waits for a call before it ends: 30 s. Its
-/// Kotlin twin is `IDLE_THREAD_KEEP_ALIVE_MS` in `PluginExecutors.kt`.
+/// How long an idle thread waits for a call before it ends. `IDLE_THREAD_KEEP_ALIVE_MS` in
+/// `PluginExecutors.kt` must match.
 pub const HALF_KEEP_ALIVE_MS: u32 = 30_000;
 
-/// The name every thread of every half's pool carries.
 const THREAD_NAME: &str = "framebind-plugin";
 
-/// Where a test may hold a pool thread (see `Pool::park_threads`).
+/// Where a test can hold a thread (see `Pool::park_threads`).
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PoolStep {
-    /// Its idle wait timed out; still counted idle; the lock is let go while it is held here.
+    /// Its idle wait timed out, but it still counts as idle.
     TimedOut,
-    /// It retired (no longer counted live), with no lock held, before its thread ends.
+    /// It no longer counts as live, but has not ended yet.
     Retired,
 }
 
 #[cfg(test)]
 type Park = Arc<dyn Fn(PoolStep) + Send + Sync>;
 
-/// One half's pool, held by the host's `Halves`. Its threads hold only `PoolShared`.
 pub(super) struct Pool {
     shared: Arc<PoolShared>,
 }
@@ -55,17 +49,16 @@ pub(super) struct Pool {
 struct PoolShared {
     half: Arc<dyn PlatformHalf>,
     link: Arc<Link>,
-    /// The half's channel limit, which a reply must fit.
+    /// The limit for a reply.
     limit: usize,
-    /// The half's channel flag, which every call it runs carries.
     sensitive: bool,
     max_threads: usize,
     keep_alive: Duration,
     state: Mutex<PoolState>,
-    /// Wakes idle threads: a push that claims one, and the close.
+    /// Signalled when a push claims an idle thread, and at the close.
     work: Condvar,
-    /// The host's end of every reply of this pool. It holds the pool weakly, so a half that
-    /// keeps a `HalfReply` does not keep its own pool alive.
+    /// Receives the replies. It holds the pool weakly, so a half that keeps a `HalfReply` does not
+    /// keep its own pool alive.
     answer: HalfAnswer,
     #[cfg(test)]
     seams: Seams,
@@ -74,21 +67,20 @@ struct PoolShared {
 #[derive(Default)]
 struct PoolState {
     queue: VecDeque<Queued>,
-    /// The payload bytes of the queued calls.
     bytes: usize,
-    /// Threads started that have not retired.
+    /// Threads that were started and have not retired.
     live: usize,
-    /// Threads waiting for a call that no push has claimed.
+    /// Waiting threads that no push has claimed.
     idle: usize,
-    /// Idle threads claimed by pushes that have not woken yet.
+    /// Threads that a push has claimed but that have not woken yet.
     claims: usize,
-    /// The calls a thread took whose reply has not answered or dropped: each one's cancel
-    /// flag. The bridge keeps each pending, so `MAX_PENDING_CALLS` bounds it.
+    /// The cancel flag of each call that a thread took and that has no answer yet. The bridge's
+    /// `MAX_PENDING_CALLS` limits their number.
     running: HashMap<u64, Arc<AtomicBool>>,
     closed: bool,
 }
 
-/// A call waiting for a thread. Its payload is wiped when it drops unrun, whatever its flag.
+/// A call that waits for a thread. Its payload is wiped on drop.
 pub(super) struct Queued {
     id: u64,
     method: u32,
@@ -102,28 +94,26 @@ impl Drop for Queued {
     }
 }
 
-/// What a pool had when it closed.
+/// What a pool still had when it closed.
 pub(super) struct Closed {
-    /// The running calls, in order, whose `cancel` the half is owed.
+    /// Running calls, sorted by id. The half is owed a `cancel` for each.
     pub(super) running: Vec<u64>,
-    /// The calls no thread took, in the order they came, whose `unrun` the half is owed.
+    /// Calls that no thread took, in order. The half is owed an `unrun` for each.
     pub(super) queued: VecDeque<Queued>,
 }
 
-/// What a cancel found.
+/// The result of a cancel.
 pub(super) enum Cancelled {
-    /// The call waited in the queue: it was taken out, and the half never sees it.
+    /// The call was still queued and is removed. The half never sees it.
     Queued,
-    /// A thread took the call: its flag is set and the half's `cancel` is owed.
+    /// The call was running. Its flag is set, and the half is owed a `cancel`.
     Running,
-    /// No such call: answered already, or never this pool's.
+    /// The call was answered already.
     Unknown,
 }
 
 impl Pool {
-    /// An empty pool for `half`, which declared `channel`, whose replies go through `link`: no
-    /// thread until the first call. `max_threads` is the half's concurrency, checked by the
-    /// caller.
+    /// A pool without threads. The caller has checked `max_threads`.
     pub(super) fn new(
         half: Arc<dyn PlatformHalf>,
         channel: Channel,
@@ -151,16 +141,13 @@ impl Pool {
         Pool { shared }
     }
 
-    /// The half this pool runs.
     pub(super) fn half(&self) -> &Arc<dyn PlatformHalf> {
         &self.shared.half
     }
 
-    /// Queues call `id` behind every call queued before it, and starts a thread when none is
-    /// idle and fewer than the half's concurrency live. Answers `Busy` (the payload wiped)
-    /// when the queue is full by count or bytes (`plugin_native::admits`), or when the OS
-    /// refuses a thread and none of the pool lives. After [`close`](Pool::close) the call is
-    /// dropped, wiped: the bridge closed first and ended it `HostGone`.
+    /// Queues a call, and starts a thread if none is idle and there is room. The call is answered
+    /// `Busy` if the queue is full or if there is no thread and the OS refuses one. After
+    /// [`close`](Pool::close) it is dropped, since the bridge has already ended it.
     pub(super) fn push(&self, id: u64, method: u32, payload: Vec<u8>) {
         let queued = Queued {
             id,
@@ -184,14 +171,14 @@ impl Pool {
         state.bytes += len;
         state.queue.push_back(queued);
         if state.idle > 0 {
-            // Claimed here, under the lock: the next push does not count on it again.
+            // Claimed under the lock, so that the next push does not count on the same thread.
             state.idle -= 1;
             state.claims += 1;
             self.shared.work.notify_one();
             return;
         }
         if state.live >= self.shared.max_threads {
-            // Every live thread looks at the queue under the lock before it waits or retires.
+            // Every live thread checks the queue under the lock before it waits or retires.
             return;
         }
         state.live += 1;
@@ -199,11 +186,11 @@ impl Pool {
         self.start_thread();
     }
 
-    /// Starts a thread already counted live. If the OS refuses and no thread of the pool
-    /// lives, every queued call is answered `Busy`: with no thread none would run.
+    /// Starts a thread that is already counted as live. If the OS refuses and no other thread
+    /// lives, all queued calls are answered `Busy`.
     ///
-    /// The thread's whole body runs in `catch_unwind`, the drop of its `PoolShared` included:
-    /// the last reference may be this thread's, and the half's `Drop` is the plugin's code.
+    /// The whole body runs in `catch_unwind`, including the drop of `PoolShared`: it may drop the
+    /// half, whose `Drop` is plugin code.
     fn start_thread(&self) {
         let shared = Arc::clone(&self.shared);
         let body = move || {
@@ -237,8 +224,7 @@ impl Pool {
         }
     }
 
-    /// Asks the OS for a named pool thread running `body`. In tests, a pool told to refuse
-    /// gets the OS's refusal instead.
+    /// Tests can make this fail.
     fn spawn_os_thread(
         &self,
         body: impl FnOnce() + Send + 'static,
@@ -255,15 +241,14 @@ impl Pool {
         lock(&self.shared.seams.handles).push(handle);
     }
 
-    /// Outside tests the thread is detached: it ends by itself when idle or closed.
+    /// Detached: the thread ends by itself.
     #[cfg(not(test))]
     fn keep_handle(&self, handle: thread::JoinHandle<()>) {
         drop(handle);
     }
 
-    /// Cancels call `id`: a queued call is taken out and dropped here (wiped), and the half
-    /// never sees it; a running one has its flag set and leaves the table, so its reply
-    /// answers nothing.
+    /// Cancels a call. A queued one is removed and wiped. A running one gets its flag set, and its
+    /// reply will be ignored.
     pub(super) fn cancel(&self, id: u64) -> Cancelled {
         let mut state = self.shared.lock();
         if let Some(at) = state.queue.iter().position(|q| q.id == id) {
@@ -285,9 +270,8 @@ impl Pool {
         }
     }
 
-    /// Refuses every later call, sets the flag of every running and every queued call and empties
-    /// the table, and wakes every idle thread, which then ends. Returns the calls it had, which the
-    /// bridge ended. It waits for no thread.
+    /// Refuses later calls, sets the flag of every call and ends the idle threads. Returns the
+    /// calls it still had. It waits for no thread.
     pub(super) fn close(&self) -> Closed {
         let (queued, mut running) = {
             let mut state = self.shared.lock();
@@ -311,7 +295,7 @@ impl Pool {
         Closed { running, queued }
     }
 
-    /// Tells the half that `queued`, which its close returned, never runs.
+    /// Tells the half that a queued call never runs.
     pub(super) fn hand_over_unrun(&self, queued: Queued) -> impl FnOnce() + Send + 'static {
         let shared = Arc::clone(&self.shared);
         move || shared.half.unrun(shared.half_call(queued))
@@ -319,14 +303,12 @@ impl Pool {
 }
 
 impl PoolShared {
-    /// A poisoned lock is taken over: no half code runs under it, so its state is whole.
+    /// A poisoned lock is safe to use: no plugin code runs under it.
     fn lock(&self) -> MutexGuard<'_, PoolState> {
         lock(&self.state)
     }
 
-    /// A pool thread's life: take calls from the front of the queue, wait while none waits,
-    /// and end when none waits after the keep-alive (or once the pool is closed). The look at
-    /// the queue and the decision to retire are one step under the lock.
+    /// Runs calls until none has come for the keep-alive time, or the pool is closed.
     fn work_until_retired(&self) {
         let counted = ThreadCounts {
             shared: self,
@@ -358,9 +340,8 @@ impl PoolShared {
         self.park_at(PoolStep::Retired);
     }
 
-    /// Waits as an idle thread, up to the keep-alive, and returns whether the wait timed out.
-    /// Whichever way it ends the thread is no longer idle: a push claimed it (it takes the
-    /// claim) or it uncounts itself.
+    /// Waits as an idle thread and returns whether that timed out. Afterwards the thread no longer
+    /// counts as idle.
     fn wait_idle<'a>(
         &'a self,
         mut state: MutexGuard<'a, PoolState>,
@@ -385,10 +366,8 @@ impl PoolShared {
         (state, waited.timed_out())
     }
 
-    /// Runs one call outside the lock: builds its reply with this pool's answer and hands the
-    /// call to the half. A panic drops the call during the unwind, so its reply answers
-    /// `HALF_FAILED_CODE` ("panicked"); the payload is dropped inside a second
-    /// `catch_unwind`, and the thread goes on to the next call.
+    /// Runs a call. If the half panics, dropping the call answers `HALF_FAILED_CODE`, and the
+    /// thread goes on.
     fn run(&self, queued: Queued) {
         let call = self.half_call(queued);
         let half = &self.half;
@@ -397,7 +376,6 @@ impl PoolShared {
         }
     }
 
-    /// The call as the half gets it, with this pool's answer.
     fn half_call(&self, mut queued: Queued) -> HalfCall {
         let reply = HalfReply::new(
             queued.id,
@@ -409,12 +387,8 @@ impl PoolShared {
         HalfCall::new(queued.id, queued.method, self.sensitive, payload, reply)
     }
 
-    /// The host's end of one reply: the call leaves the table, then the reply goes to the
-    /// bridge through the link. A reply for a call no longer in the table (cancelled, or the
-    /// pool closed) is wiped and dropped here; the bridge, which ended that call, would drop
-    /// it too.
-    fn answer(&self, id: u64, result: Result<Vec<u8>, PluginError>) {
-        let mut result = result;
+    /// Passes a reply to the bridge. It is wiped if the call was cancelled or the pool has closed.
+    fn answer(&self, id: u64, mut result: Result<Vec<u8>, PluginError>) {
         let known = self.lock().running.remove(&id).is_some();
         if !known {
             super::wipe_result(&mut result);
@@ -424,10 +398,8 @@ impl PoolShared {
     }
 }
 
-/// A reply's way to its pool, which may be gone (the host dropped and its threads ended):
-/// then the reply is wiped and dropped.
-fn answer_through(pool: &Weak<PoolShared>, id: u64, result: Result<Vec<u8>, PluginError>) {
-    let mut result = result;
+/// Wipes the reply if the pool is gone.
+fn answer_through(pool: &Weak<PoolShared>, id: u64, mut result: Result<Vec<u8>, PluginError>) {
     match pool.upgrade() {
         Some(pool) => pool.answer(id, result),
         None => super::wipe_result(&mut result),
@@ -435,8 +407,7 @@ fn answer_through(pool: &Weak<PoolShared>, id: u64, result: Result<Vec<u8>, Plug
 }
 
 impl PoolState {
-    /// A thread woken from its idle wait stops counting as idle: it takes a push's claim if one
-    /// is outstanding, or else uncounts itself.
+    /// A woken thread takes a push's claim if there is one, or else stops counting as idle.
     fn leave_idle(&mut self) {
         if self.claims > 0 {
             self.claims -= 1;
@@ -446,23 +417,20 @@ impl PoolState {
     }
 }
 
-/// Where a pool thread stands in the counts.
 #[derive(Clone, Copy)]
 enum Place {
-    /// Counted live only: running a call or looking at the queue.
+    /// Counted as live only.
     Busy,
-    /// Counted idle too, before its wait ends.
+    /// Counted as idle too.
     Idle,
-    /// Its wait ended; still counted idle (or claimed) until `leave_idle`.
+    /// The wait has ended, but `leave_idle` has not run yet.
     Woken,
-    /// Uncounted: it retired.
+    /// Not counted any more.
     Retired,
 }
 
-/// A pool thread's place in the counts, kept right if the thread unwinds. Nothing in the pool
-/// unwinds outside tests (`run` catches every call's panic and its payload's); in tests a seam
-/// may panic. On an unwind it takes the thread out of the counts as its place requires, and if
-/// calls wait and another thread is idle, it claims that one for them.
+/// Corrects the counts if the thread unwinds, which only happens in tests. If calls wait and
+/// another thread is idle, it claims that thread for them.
 struct ThreadCounts<'a> {
     shared: &'a PoolShared,
     place: std::cell::Cell<Place>,
@@ -492,7 +460,7 @@ impl Drop for ThreadCounts<'_> {
     }
 }
 
-/// Counts only: a payload is never printed.
+/// Counts only, never a payload.
 impl fmt::Debug for Pool {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let state = self.shared.lock();
@@ -507,11 +475,6 @@ impl fmt::Debug for Pool {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The test seams of one pool, active only when a test sets them.
 #[cfg(test)]
 #[derive(Default)]
 struct Seams {
@@ -522,32 +485,27 @@ struct Seams {
 
 #[cfg(test)]
 impl Pool {
-    /// Threads live now.
     pub(crate) fn live(&self) -> usize {
         self.shared.lock().live
     }
 
-    /// Calls waiting for a thread now.
     pub(crate) fn waiting(&self) -> usize {
         self.shared.lock().queue.len()
     }
 
-    /// Calls a thread took whose reply has not answered.
     pub(crate) fn running(&self) -> usize {
         self.shared.lock().running.len()
     }
 
-    /// The host's end of a reply for `id`, as a reply whose own flag check passed reaches it.
+    /// Answers `id` as a reply that raced its cancel would.
     pub(crate) fn answer_untracked(&self, id: u64, result: Result<Vec<u8>, PluginError>) {
         self.shared.answer(id, result);
     }
 
-    /// The join handles of the threads started since the last call.
     pub(crate) fn take_handles(&self) -> Vec<thread::JoinHandle<()>> {
         std::mem::take(&mut *lock(&self.shared.seams.handles))
     }
 
-    /// Makes the OS refuse every later thread start.
     pub(crate) fn refuse_thread_starts(&self) {
         self.shared
             .seams
@@ -555,7 +513,6 @@ impl Pool {
             .store(true, Ordering::SeqCst);
     }
 
-    /// Calls `park` at each [`PoolStep`] a thread reaches.
     pub(crate) fn park_threads(&self, park: impl Fn(PoolStep) + Send + Sync + 'static) {
         *lock(&self.shared.seams.park) = Some(Arc::new(park));
     }
@@ -567,7 +524,7 @@ impl PoolShared {
         lock(&self.seams.park).is_some()
     }
 
-    /// Calls the test's hook, if any, with its own lock let go first.
+    /// Calls the test's hook, without its lock.
     fn park_at(&self, step: PoolStep) {
         let park = lock(&self.seams.park).clone();
         if let Some(park) = park {

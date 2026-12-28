@@ -1,18 +1,12 @@
-//! The soft keyboard's inset the platform sends in physical px: it reaches `Env::keyboard_inset`
-//! in dp, wants a frame only on a change, refuses what no screen has, is converted again when
-//! the density changes, and leaves the safe area to the insets.
-
 use super::*;
 use framebind_core::Edges;
 
-/// The `Env` signals the keyboard's inset and the insets write, kept from the app's root.
 #[derive(Clone, Copy)]
 struct Seen {
     keyboard: Signal<f32>,
     safe_area: Signal<Edges>,
 }
 
-/// A host whose root keeps the signals of `Env` that the inset calls write, at `DENSITY`.
 fn keyboard_host() -> (TestHost, Seen) {
     let seen: Rc<Cell<Option<Seen>>> = Rc::default();
     let kept = Rc::clone(&seen);

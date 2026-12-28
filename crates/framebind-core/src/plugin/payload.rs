@@ -1,4 +1,4 @@
-//! A reply's bytes, as the app gets them.
+//! The bytes of a reply.
 
 use std::fmt;
 use std::ops::Deref;
@@ -7,12 +7,9 @@ use zeroize::Zeroizing;
 
 use super::bridge::wipe;
 
-/// The bytes of a plugin reply. On a sensitive channel they are wiped when the `Payload` drops,
-/// wherever that happens: after the callback, in a panicking callback, in a signal that is
-/// disposed or refuses the value, with the runtime, and for every clone. `Debug` never shows
-/// the bytes, and shows the length only of a payload that is not sensitive.
-///
-/// Read it as a `&[u8]` (`Deref`), or take the bytes out with [`Payload::into_vec`].
+/// The bytes of a plugin reply, readable as a `&[u8]`. On a sensitive channel they are wiped when
+/// the `Payload` or a clone of it drops. `Debug` never prints the bytes, and prints the length only
+/// when they are not sensitive.
 pub struct Payload {
     bytes: Vec<u8>,
     sensitive: bool,
@@ -23,8 +20,8 @@ impl Payload {
         Payload { bytes, sensitive }
     }
 
-    /// The bytes, out of the `Payload`, in the same buffer. They are wiped when the returned
-    /// value drops, on every channel; a copy made from them is the caller's to wipe.
+    /// Takes the bytes out without a copy. They are wiped when the returned value drops, on every
+    /// channel. Wipe any copy you make of a secret.
     ///
     /// ```compile_fail,E0308
     /// # use framebind_core::plugin::Payload;
@@ -36,7 +33,7 @@ impl Payload {
         Zeroizing::new(std::mem::take(&mut self.bytes))
     }
 
-    /// Whether it came on a sensitive channel (and is wiped when it drops).
+    /// Whether it came on a sensitive channel.
     pub fn is_sensitive(&self) -> bool {
         self.sensitive
     }
@@ -51,14 +48,12 @@ impl Deref for Payload {
 }
 
 impl Clone for Payload {
-    /// A copy with the same flag, wiped on its own drop when sensitive.
     fn clone(&self) -> Payload {
         Payload::new(self.bytes.clone(), self.sensitive)
     }
 }
 
-/// Compares the bytes only, and not in constant time: it is for tests and plain data. To
-/// check a secret against another, use a constant-time comparison instead.
+/// Not in constant time. Do not check secrets with it.
 impl PartialEq for Payload {
     fn eq(&self, other: &Payload) -> bool {
         self.bytes == other.bytes
@@ -68,7 +63,6 @@ impl PartialEq for Payload {
 impl Eq for Payload {}
 
 impl fmt::Debug for Payload {
-    /// Never the bytes; the length only of a payload that is not sensitive.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut s = f.debug_struct("Payload");
         if self.sensitive {

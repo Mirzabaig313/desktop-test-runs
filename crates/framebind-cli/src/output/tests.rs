@@ -3,7 +3,7 @@ use std::io::{self, ErrorKind, Write};
 use super::write_to;
 use crate::exit::Outcome;
 
-/// A writer that keeps what it is given, or fails its writes or its flush with one error kind.
+/// Fails its writes or its flush with the given error.
 struct Writer {
     written: Vec<u8>,
     write_error: Option<ErrorKind>,

@@ -23,15 +23,14 @@ impl View for Held {
     }
 }
 
-/// The menu's box (dp, as drawn) after a long press on "hello" in a field of "hello world" `top`
-/// dp down a holder bound to `transform`, the press at `map` of its place without the transform.
+/// The menu's box (dp, as drawn) after a long press on "hello" in a field `top` dp down a holder
+/// bound to `transform`, the press at `map` of its place without the transform.
 fn menu_box(transform: Transform, top: f32, map: impl Fn(f32) -> f32) -> [f32; 4] {
     let mut h = harness(400.0, EditBuffer::new("hello world"), move |buffer| Held {
         transform,
         top,
         field: text_field(buffer),
     });
-    // The field is 44 dp tall: the text's line is in its middle.
     let (x, y) = (map(at("hello world", 2)), map(top + 22.0));
     h.hold(x, y, 100);
     h.lift(x, y);
@@ -52,16 +51,14 @@ fn assert_times(a: [f32; 4], k: f32, b: [f32; 4]) {
 #[test]
 fn the_menu_sits_by_the_drawn_selection() {
     let plain = menu_box(Transform::IDENTITY, 300.0, |v| v);
-    // Half size about the holder's top-left: every length and place is half.
     let half = menu_box(Transform::scale_about(0.5, (0.0, 0.0)), 300.0, |v| v / 2.0);
     assert_times(half, 0.5, plain);
 }
 
 #[test]
 fn the_menu_goes_below_without_drawn_room() {
-    // Unscaled there is no room above the selection (the menu goes below it). Twice the size
-    // about the top-left, the menu is drawn twice as tall and the room above is twice as little:
-    // it still goes below, where a menu measured in unscaled dp would find room above.
+    // Unscaled there is no room above the selection. At twice the size the menu is twice as tall
+    // and the room half as much, but a menu measured in unscaled dp would find room above.
     let plain = menu_box(Transform::IDENTITY, 40.0, |v| v);
     let double = menu_box(Transform::scale_about(2.0, (0.0, 0.0)), 40.0, |v| v * 2.0);
     assert_times(double, 2.0, plain);
@@ -73,9 +70,9 @@ fn an_unscaled_holders_menu_is_where_it_was() {
     assert_eq!(menu_box(Transform::scale(1.0), 300.0, |v| v), plain);
 }
 
-/// The selection of "hello brave world" after "hello" is selected by a long press and its end
-/// handle is dragged to the end of "hello br", in a field 300 dp down a holder bound to
-/// `transform`; every point of the touches is `map` of its place without the transform.
+/// The selection of "hello brave world" after a long press on "hello" and a drag of its end handle
+/// to the end of "hello br", in a field 300 dp down a holder bound to `transform`. Every touch is
+/// at `map` of its place without the transform.
 fn dragged_selection(transform: Transform, map: impl Fn(f32) -> f32) -> std::ops::Range<usize> {
     const TEXT: &str = "hello brave world";
     let mut h = harness(400.0, EditBuffer::new(TEXT), move |buffer| Held {
@@ -87,8 +84,8 @@ fn dragged_selection(transform: Transform, map: impl Fn(f32) -> f32) -> std::ops
     h.hold(x, y, 100);
     h.lift(x, y);
     assert_eq!(h.selection(), 0..5);
-    // The end handle hangs from the selection's end; grabbed 11 dp to the right of its tip and
-    // 28 dp below it (the touch box is wider and deeper than the teardrop).
+    // Grabbed 11 dp to the right of its tip and 28 dp below it: the touch box is wider and deeper
+    // than the teardrop.
     let tip = (at(TEXT, 5), 300.0 + LINE_BOTTOM);
     let to = (at(TEXT, 8), tip.1);
     h.drag(

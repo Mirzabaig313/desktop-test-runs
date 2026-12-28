@@ -1,6 +1,5 @@
-//! The D-Bus client's settings, device-free: a fake of the portal's answers runs on the real
-//! `framebind-dbus` thread and reports through the same `Client` as the bus code; the decoder
-//! takes the values the bus code makes; the slot's settings reach `Env` through `HostCore`.
+//! Most tests run a fake of the portal on the real `framebind-dbus` thread. Those with a real bus
+//! start a private `dbus-daemon`.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,7 +19,7 @@ use super::settings::{
 use super::*;
 use crate::test_support::{Fixture, fixture_of};
 
-/// The `Env` signals the settings write, kept from the app's root.
+/// The `Env` signals that the settings write.
 #[derive(Clone, Copy)]
 struct Seen {
     system_dark: Signal<bool>,
@@ -30,7 +29,6 @@ struct Seen {
     power_saving: Signal<bool>,
 }
 
-/// A driver whose app's root keeps the `Env` signals the settings write.
 fn settings_app() -> (Fixture, Seen) {
     let seen: Rc<Cell<Option<Seen>>> = Rc::default();
     let kept = Rc::clone(&seen);
@@ -60,7 +58,7 @@ fn read<T: Clone + 'static>(fixture: &mut Fixture, signal: Signal<T>) -> T {
         .update(|| signal.get_untracked())
 }
 
-/// A slot whose wake hook counts its calls, and the count.
+/// A slot, and how often it woke the loop.
 fn counted_slot() -> (Arc<SettingsSlot>, Arc<AtomicUsize>) {
     let wakes = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&wakes);
@@ -78,7 +76,6 @@ type Fake = (
     Arc<Mutex<Vec<String>>>,
 );
 
-/// A client over a counted slot, with its log.
 fn client() -> Fake {
     let (slot, wakes) = counted_slot();
     let (log_lines, log) = recording_log();
@@ -86,12 +83,11 @@ fn client() -> Fake {
     (client, slot, wakes, log_lines)
 }
 
-/// The longest a test waits for the fake to reach its wait: a hang guard only.
+/// Only guards against a hang.
 const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Runs a fake of the portal on the `framebind-dbus` thread: `before` gives its answers, the
-/// thread then waits for the stop as the bus code does, and `after` runs once the stop fired.
-/// The host's close comes only after `before` is done. Returns the client's log.
+/// Runs a fake of the portal on the `framebind-dbus` thread: `before`, then the wait for the stop,
+/// then `after`. Returns the client's log.
 fn run_fake(
     slot: &Arc<SettingsSlot>,
     before: impl FnOnce(&Client) + Send + 'static,
@@ -103,7 +99,7 @@ fn run_fake(
     let mut thread =
         DbusThread::spawn(Arc::clone(slot), errors, HANG_GUARD, move |client, stop| {
             before(client);
-            // A `before` that panics drops the sender, and the wait below ends at once.
+            // If `before` panics, the sender drops and the wait below ends.
             let _ = ready_tx.send(());
             stop.wait();
             after(client);
@@ -171,8 +167,7 @@ fn a_value_of_the_wrong_type_is_refused() {
     );
 }
 
-/// A value of the type each key the host reads has: the portal's documentation and GNOME's
-/// schema.
+/// A value of the right type for each key.
 fn typed_value(key: &str) -> PortalValue {
     match key {
         "accent-color" => PortalValue::Rgb(0.2, 0.4, 0.6),
@@ -604,8 +599,7 @@ fn the_thread_ends_with_the_host() {
     );
 }
 
-/// Every lock is told, a repeated one too: the user's input ended the first for the app, and
-/// `swaylock` never said that it was over.
+/// A repeated one too: the user's input may have ended the first for the app.
 #[test]
 fn every_lock_reaches_the_ui_thread() {
     let (client, slot, wakes, _) = client();
@@ -670,7 +664,7 @@ fn a_missing_portal_and_a_dead_bus_log_the_defaults_once() {
     let log = run_fake(
         &slot,
         |client| {
-            // No portal on the bus, then the bus gone: both are the same fallback.
+            // No portal on the bus, then the bus gone.
             client.unavailable();
             client.unavailable();
         },
@@ -708,7 +702,7 @@ fn a_thread_that_does_not_end_is_left_after_its_line() {
     let (log_lines, log) = recording_log();
     let (release_tx, release) = std::sync::mpsc::sync_channel::<()>(1);
     let (left_tx, left) = std::sync::mpsc::sync_channel(1);
-    // A body that does not end on the stop: a fault the close must not wait for.
+    // A body that ignores the stop.
     let mut thread = DbusThread::spawn(
         Arc::clone(&slot),
         Arc::new(log),
@@ -739,9 +733,7 @@ fn a_panicking_body_ends_the_thread() {
     assert_eq!(log, vec!["panic=dbus"]);
 }
 
-/// The bus code on Linux, against buses this test makes: a path with no bus, an address of
-/// another transport, and a socket that takes the connection and never answers. No session bus
-/// is needed.
+/// The bus code, against buses this test makes.
 #[cfg(target_os = "linux")]
 #[path = "../../../framebind-portal/tests/fixture/mod.rs"]
 mod fixture;
@@ -755,16 +747,17 @@ mod bus {
     use framebind_portal::Bus;
     use zbus::Address;
     use zbus::OwnedVariant;
+    use zbus::object_server::InterfaceRef;
 
     use crate::test_support::{APP_ID, APP_ID_TURN};
 
     use super::following::Pauses;
     use super::*;
 
-    /// The pauses before a lost bus is looked for, short.
+    /// Short pauses for the tests.
     const SHORT: Pauses = Pauses::new(20, 200, 10_000);
 
-    /// Waits until the log has `expected`, and nothing else.
+    /// Waits until the log is exactly `expected`.
     fn wait_lines(log_lines: &Arc<Mutex<Vec<String>>>, expected: &[&str]) {
         let begun = std::time::Instant::now();
         while lines(log_lines) != expected {
@@ -774,7 +767,7 @@ mod bus {
         }
     }
 
-    /// A path in the temporary folder for this test's socket, gone at the end.
+    /// A socket path in the temporary folder, removed on drop.
     struct SocketPath(PathBuf);
 
     impl SocketPath {
@@ -798,7 +791,7 @@ mod bus {
         }
     }
 
-    /// They are moved about on the thread's stack before they run (`following`).
+    /// They are moved on the thread's stack before they run (`following`).
     #[test]
     fn the_threads_futures_are_small() {
         let (slot, _) = counted_slot();
@@ -808,12 +801,12 @@ mod bus {
         assert!(sizes.iter().all(|bytes| *bytes <= 8_192), "{sizes:?}");
     }
 
-    /// Starts the bus code on `address` on the `framebind-dbus` thread; the thread and the log.
+    /// Runs the bus code on `address`.
     fn serve(address: Address) -> (DbusThread, Arc<Mutex<Vec<String>>>) {
         serve_with(address, HANG_GUARD)
     }
 
-    /// [`serve`] whose close waits at most `close_wait`.
+    /// [`serve`] with another limit for the close.
     fn serve_with(
         address: Address,
         close_wait: std::time::Duration,
@@ -838,7 +831,7 @@ mod bus {
             }
             value
         };
-        // A `Read` answer: the deserialized `v` still holds one variant.
+        // In a `Read` answer the deserialized `v` still holds one variant.
         let read = portal::portal_value(&deep(1), 0);
         assert_eq!(read, PortalValue::Variant(Box::new(PortalValue::U32(1))));
         assert_eq!(
@@ -882,13 +875,13 @@ mod bus {
         );
     }
 
-    /// It is looked for again until the close, which waits for no pause.
+    /// The host tries again until the close, which does not wait for a pause.
     #[test]
     fn a_bus_that_is_not_there_is_logged_once() {
         let missing = SocketPath::new("missing");
         let (mut thread, log_lines) = serve_with(missing.address(), CLOSE_WAIT);
         wait_lines(&log_lines, &[DEFAULTS_LINE, SESSION_BUS_LINE]);
-        // Several tries later.
+        // Enough for several tries.
         std::thread::sleep(std::time::Duration::from_millis(300));
         thread.close();
         assert_eq!(lines(&log_lines), [DEFAULTS_LINE, SESSION_BUS_LINE]);
@@ -897,7 +890,7 @@ mod bus {
     #[test]
     fn an_address_of_another_transport_is_not_used() {
         let tcp = Address::from_str("tcp:host=127.0.0.1,port=9").expect("the address parses");
-        // `zbus` takes this for an address only with its feature `unixexec`.
+        // `zbus` parses this address only with its feature `unixexec`.
         let program = Address::from_str("unixexec:path=/bin/true").ok();
         for address in std::iter::once(tcp).chain(program) {
             let (mut thread, log_lines) = serve(address);
@@ -919,7 +912,7 @@ mod bus {
         assert_eq!(short(&mut pauses), 2_000);
     }
 
-    /// No thread of the process wakes in a pause, the one in the pause included.
+    /// Not even the one that waits.
     #[test]
     #[ignore = "runs in a process of its own: run with --ignored on Linux"]
     fn a_pause_wakes_no_thread() {
@@ -948,7 +941,7 @@ mod bus {
         let socket = SocketPath::new("silent");
         let listener = UnixListener::bind(&socket.0).expect("the test's socket binds");
         let (mut thread, log_lines) = serve_with(socket.address(), CLOSE_WAIT);
-        // The connection is taken and never answered: the thread waits in the handshake.
+        // The connection is accepted and never answered, so the thread waits in the handshake.
         let (taken_tx, taken) = std::sync::mpsc::sync_channel(1);
         std::thread::spawn(move || {
             let _ = taken_tx.send(listener.accept().map(|(stream, _)| stream));
@@ -964,7 +957,7 @@ mod bus {
         drop(stream);
     }
 
-    /// A private `dbus-daemon`, killed when this drops.
+    /// A private `dbus-daemon`, killed on drop.
     struct Daemon(std::process::Child);
 
     impl Drop for Daemon {
@@ -974,7 +967,7 @@ mod bus {
         }
     }
 
-    /// Starts a private session `dbus-daemon` and reads the address it prints.
+    /// Starts a private session bus and reads the address it prints.
     fn private_bus() -> (Daemon, Address) {
         use std::io::BufRead;
 
@@ -993,8 +986,7 @@ mod bus {
         (daemon, address)
     }
 
-    /// The settings portal's `ReadAll` and `SettingChanged`, as the test serves them; each
-    /// `ReadAll` is told on `reads`.
+    /// The settings portal. Each `ReadAll` is reported on `reads`.
     struct FakeSettings {
         reads: std::sync::mpsc::SyncSender<()>,
     }
@@ -1028,7 +1020,7 @@ mod bus {
         ) -> zbus::Result<()>;
     }
 
-    /// The power profile portal's property, as the test serves it.
+    /// The power profile portal.
     struct FakePowerProfiles;
 
     #[zbus::interface(name = "org.freedesktop.portal.PowerProfileMonitor")]
@@ -1039,10 +1031,9 @@ mod bus {
         }
     }
 
-    /// The portal's object.
     const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 
-    /// The portal's registry, as the test serves it: the id it was told goes to `told`.
+    /// The portal's registry. Reports the app id on `told`.
     struct FakeRegistry {
         told: std::sync::mpsc::SyncSender<String>,
     }
@@ -1061,7 +1052,7 @@ mod bus {
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
     fn the_portal_hears_the_apps_id_first() {
-        // Another test of the process may have set it: the same one.
+        // Another test may have set it already, to the same id.
         let turn = APP_ID_TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = framebind_portal::set_app_id(APP_ID);
         drop(turn);
@@ -1076,12 +1067,12 @@ mod bus {
         .expect("the registry is served");
         let (mut thread, _) = serve(address);
         reads.recv_timeout(HANG_GUARD).expect("the client reads");
-        // Told before the read came, so it waits for nothing.
+        // The registration comes before the read.
         assert_eq!(told.try_recv().as_deref(), Ok(APP_ID));
         thread.close();
     }
 
-    /// The fake portal on the bus at `address`, and its reads.
+    /// Serves the portal on the bus at `address`. The receiver gets one message per read.
     fn fake_portal(address: &Address) -> (zbus::Connection, std::sync::mpsc::Receiver<()>) {
         let (reads_tx, reads) = std::sync::mpsc::sync_channel(4);
         let portal = zbus::block_on(async {
@@ -1096,7 +1087,7 @@ mod bus {
         (portal, reads)
     }
 
-    /// How many connections the bus has, asked on `peer`.
+    /// The number of connections on the bus of `peer`.
     fn count_connections(peer: &zbus::Connection) -> usize {
         zbus::block_on(async {
             let bus = zbus::fdo::DBusProxy::new(peer).await?;
@@ -1113,7 +1104,7 @@ mod bus {
         let (portal, reads) = fake_portal(&address);
         let before = count_connections(&portal);
         let (mut thread, log_lines) = serve_with(address, CLOSE_WAIT);
-        // The second read comes after the subscriptions: the signal streams are there.
+        // The second read comes after the subscriptions, so the signal streams exist.
         for _ in 0..2 {
             reads
                 .recv_timeout(HANG_GUARD)
@@ -1122,7 +1113,7 @@ mod bus {
         assert_eq!(count_connections(&portal), before + 1);
         thread.close();
         assert!(lines(&log_lines).is_empty(), "ended within the close wait");
-        // The bus sees the closed socket in its own time.
+        // The bus notices the closed socket with a delay.
         let begun = std::time::Instant::now();
         while count_connections(&portal) > before {
             assert!(begun.elapsed() < HANG_GUARD, "the connection stays");
@@ -1152,7 +1143,7 @@ mod bus {
         wakes
             .recv_timeout(HANG_GUARD)
             .expect("the first read's values woke the UI thread");
-        // The second `ReadAll` comes after the subscriptions: a signal from then on arrives.
+        // The second `ReadAll` comes after the subscriptions, so signals arrive from here on.
         for _ in 0..2 {
             reads
                 .recv_timeout(HANG_GUARD)
@@ -1180,10 +1171,9 @@ mod bus {
         thread.close();
         assert!(lines(&log_lines).is_empty(), "{:?}", lines(&log_lines));
     }
-    /// `systemd-logind`'s session, as the test serves it.
+    /// A session of `systemd-logind`.
     struct FakeSession {
         locked: bool,
-        /// How often the hint was read.
         hint_reads: AtomicUsize,
     }
 
@@ -1207,10 +1197,10 @@ mod bus {
         async fn unlock(emitter: &zbus::object_server::SignalEmitter<'_>) -> zbus::Result<()>;
     }
 
-    /// The path of the session `7`, which its signals come from.
+    /// The path of the session `7`.
     const SESSION_PATH: &str = "/org/freedesktop/login1/session/_37";
 
-    /// `systemd-logind`'s manager, which knows the session `7`.
+    /// The manager of `systemd-logind`, which knows the session `7`.
     struct FakeLogind;
 
     #[zbus::interface(name = "org.freedesktop.login1.Manager")]
@@ -1224,7 +1214,7 @@ mod bus {
         }
     }
 
-    /// A slot whose wakes come on a channel, and `body` on the `framebind-dbus` thread.
+    /// Runs `body` on the `framebind-dbus` thread, with a slot that reports its wakes on a channel.
     fn follow(
         body: impl FnOnce(&Client, &Stop) + Send + 'static,
     ) -> (DbusThread, Arc<SettingsSlot>, std::sync::mpsc::Receiver<()>) {
@@ -1237,8 +1227,8 @@ mod bus {
         (thread, slot, wakes)
     }
 
-    /// Whether the UI thread is told that the session is `locked`: `tell` says it again until then,
-    /// since nothing tells the test when the client has subscribed.
+    /// Whether the UI thread hears `locked`. Repeats `tell`, because the test cannot know when the
+    /// client has subscribed.
     fn hears(
         slot: &SettingsSlot,
         wakes: &std::sync::mpsc::Receiver<()>,
@@ -1249,7 +1239,7 @@ mod bus {
         while begun.elapsed() < HANG_GUARD {
             tell().expect("the signal is sent");
             let woken = wakes.recv_timeout(std::time::Duration::from_millis(50));
-            // As the UI thread does: the take clears the wake owed.
+            // Like the UI thread: the take allows the next wake.
             let _ = slot.take();
             if woken.is_ok() && slot.take_session_lock() == Some(locked) {
                 return true;
@@ -1260,7 +1250,7 @@ mod bus {
 
     const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
 
-    /// The fake `systemd-logind` on the bus at `address`.
+    /// Serves `systemd-logind` on the bus at `address`.
     fn fake_logind(address: &Address) -> zbus::Connection {
         zbus::block_on(async {
             let session = || FakeSession {
@@ -1278,6 +1268,12 @@ mod bus {
         .expect("the fake logind is on the bus")
     }
 
+    /// The session `7` of `logind`, to send its signals.
+    fn served_session(logind: &zbus::Connection) -> InterfaceRef<FakeSession> {
+        let server = logind.object_server();
+        zbus::block_on(server.interface(SESSION_PATH)).expect("the session is served")
+    }
+
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
     fn logind_tells_of_the_sessions_lock() {
@@ -1286,18 +1282,13 @@ mod bus {
         let (mut thread, slot, wakes) = follow(move |client, stop| {
             portal::serve_system_at(&Bus::At(address), client, stop, SHORT);
         });
-        let session = zbus::block_on(
-            logind
-                .object_server()
-                .interface::<_, FakeSession>(SESSION_PATH),
-        )
-        .expect("the session is served");
+        let session = served_session(&logind);
         let emitter = session.signal_emitter();
         let lock = || zbus::block_on(FakeSession::lock(emitter));
         assert!(hears(&slot, &wakes, true, lock));
         let unlock = || zbus::block_on(FakeSession::unlock(emitter));
         assert!(hears(&slot, &wakes, false, unlock));
-        // What GNOME's and KDE's lock screens set.
+        // What the lock screens of GNOME and KDE set.
         let hint = || {
             zbus::block_on(async {
                 session.get_mut().await.locked = true;
@@ -1319,12 +1310,7 @@ mod bus {
         let (mut thread, slot, wakes) = follow(move |client, stop| {
             portal::serve_system_at(&Bus::At(address), client, stop, SHORT);
         });
-        let session = zbus::block_on(
-            logind
-                .object_server()
-                .interface::<_, FakeSession>(SESSION_PATH),
-        )
-        .expect("the session is served");
+        let session = served_session(&logind);
         let emitter = session.signal_emitter();
         let lock = || zbus::block_on(FakeSession::lock(emitter));
         assert!(hears(&slot, &wakes, true, lock), "the host listens");
@@ -1337,7 +1323,7 @@ mod bus {
         thread.close();
     }
 
-    /// `systemd-logind` behind a relay, and the host that follows it there.
+    /// `systemd-logind` behind a relay, and the host connected through it.
     struct Gap {
         relay: super::fixture::Relay,
         logind: zbus::Connection,
@@ -1370,10 +1356,8 @@ mod bus {
             }
         }
 
-        fn session(&self) -> zbus::object_server::InterfaceRef<FakeSession> {
-            let server = self.logind.object_server();
-            zbus::block_on(server.interface::<_, FakeSession>(SESSION_PATH))
-                .expect("the session is served")
+        fn session(&self) -> InterfaceRef<FakeSession> {
+            served_session(&self.logind)
         }
 
         /// Whether the host hears `Lock` or `Unlock`.
@@ -1389,7 +1373,7 @@ mod bus {
             })
         }
 
-        /// Whether the host hears of a change of the hint.
+        /// Whether the host hears a change of the hint.
         fn hears_hint(&self, locked: bool) -> bool {
             let session = self.session();
             hears(&self.slot, &self.wakes, locked, || {
@@ -1401,8 +1385,8 @@ mod bus {
             })
         }
 
-        /// Ends the host's connection, sets the hint with no signal, and waits until the host read
-        /// it over a new one.
+        /// Cuts the host's connection, sets the hint without a signal, and waits until the host has
+        /// read it over a new connection.
         fn come_back_to(&self, locked: bool) {
             let session = self.session();
             self.relay.cut();
@@ -1417,7 +1401,7 @@ mod bus {
             }
         }
 
-        /// What the UI thread is told within `ms` milliseconds.
+        /// What the UI thread hears within `ms` milliseconds.
         fn told_within(&self, ms: u64) -> Option<bool> {
             let begun = std::time::Instant::now();
             while begun.elapsed() < std::time::Duration::from_millis(ms) {
@@ -1445,7 +1429,7 @@ mod bus {
         gap.thread.close();
     }
 
-    /// GNOME's and KDE's lock screens set the hint, so its word ends the lock that it told.
+    /// The hint ends a lock that it reported itself.
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
     fn an_unlock_told_while_the_bus_was_lost_is_heard() {
@@ -1456,7 +1440,7 @@ mod bus {
         gap.thread.close();
     }
 
-    /// `swaylock` sets no hint: "not locked" is no word of its.
+    /// `swaylock` does not set the hint, so "not locked" means nothing here.
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
     fn a_lost_bus_ends_no_lock_that_was_asked_for() {
@@ -1468,10 +1452,9 @@ mod bus {
         gap.thread.close();
     }
 
-    /// Pauses with a grace that ends long before the first try.
+    /// The grace period ends long before the first try.
     const LONG_LOST: Pauses = Pauses::new(600, 600, 50);
 
-    /// A lock could be told in the gap, so the app is masked, once, until the hint was read.
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
     fn a_long_loss_while_unlocked_counts_as_a_lock() {
@@ -1496,7 +1479,6 @@ mod bus {
         gap.thread.close();
     }
 
-    /// The tests above with a loss in the grace say the same of what else is told.
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
     fn a_short_loss_tells_nothing() {
@@ -1541,23 +1523,17 @@ mod bus {
         });
         wait_lines(&log_lines, &[SYSTEM_BUS_LINE]);
         bus.restart();
-        // The host finds a bus with no `logind` first.
+        // The host first finds a bus without `logind`.
         wait_lines(&log_lines, &[SYSTEM_BUS_LINE, NO_LOGIND_LINE]);
         let logind = fake_logind(&address);
-        let session = zbus::block_on(
-            logind
-                .object_server()
-                .interface::<_, FakeSession>(SESSION_PATH),
-        )
-        .expect("the session is served");
+        let session = served_session(&logind);
         let lock = || zbus::block_on(FakeSession::lock(session.signal_emitter()));
         assert!(hears(&slot, &wakes, true, lock));
         thread.close();
         assert_eq!(lines(&log_lines), [SYSTEM_BUS_LINE, NO_LOGIND_LINE]);
     }
 
-    /// Signals of a foreign program that fill `zbus`'s queue of the first stream, while the host
-    /// waits for the second: with the first one unread, the answer behind them was never read.
+    /// The signals fill `zbus`'s queue of the first stream while the host waits for the second.
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
     fn a_flood_between_the_subscriptions_hides_no_lock() {
@@ -1579,12 +1555,7 @@ mod bus {
             HANG_GUARD,
             move |client, stop| portal::serve_system_at(&Bus::At(address), client, stop, SHORT),
         );
-        let session = zbus::block_on(
-            logind
-                .object_server()
-                .interface::<_, FakeSession>(SESSION_PATH),
-        )
-        .expect("the session is served");
+        let session = served_session(&logind);
         let lock = || zbus::block_on(FakeSession::lock(session.signal_emitter()));
         assert!(hears(&slot, &wakes, true, lock));
         thread.close();
@@ -1602,7 +1573,7 @@ mod bus {
             move |client, stop| portal::serve_at(&Bus::At(address), client, stop, SHORT)
         });
         wait_lines(&log_lines, &[DEFAULTS_LINE]);
-        // The host waits for the name's owner by then.
+        // Enough for the host to wait for the name's owner.
         std::thread::sleep(std::time::Duration::from_millis(300));
         let (_portal, reads) = fake_portal(&address);
         for _ in 0..2 {
@@ -1612,7 +1583,7 @@ mod bus {
         assert_eq!(lines(&log_lines), [DEFAULTS_LINE]);
     }
 
-    /// The screen saver of KDE's lock screen, as the test serves it.
+    /// The screen saver of KDE.
     struct FakeScreenSaver;
 
     #[zbus::interface(name = "org.freedesktop.ScreenSaver")]
@@ -1624,7 +1595,7 @@ mod bus {
         ) -> zbus::Result<()>;
     }
 
-    /// On a session bus with no portal, whose end does not end the following of the lock.
+    /// The bus has no portal, which must not end the following of the lock.
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
     fn a_screen_saver_tells_of_the_lock() {
@@ -1717,7 +1688,7 @@ fn a_malformed_button_layout_is_refused() {
     assert_eq!(wakes.load(Ordering::SeqCst), 0, "nothing reached the slot");
     assert!(slot.take().is_none());
     assert_eq!(lines(&log_lines), vec![REFUSED_LINE], "once for the key");
-    // Unknown names count for nothing: a layout with no button, not an error.
+    // Unknown names are ignored, so this is a layout without buttons.
     assert_eq!(
         decode(
             GNOME_WM_PREFERENCES,
@@ -1744,7 +1715,7 @@ fn the_power_saver_and_the_button_layout_log_their_own_refusals() {
 fn the_same_button_layout_makes_no_wake_or_frame() {
     let (mut fixture, _) = settings_app();
     let (client, slot, wakes, _) = client();
-    // GNOME's default, written another way: the layout the settings hold already.
+    // GNOME's default written differently, which changes nothing.
     client.value(
         GNOME_WM_PREFERENCES,
         "button-layout",
@@ -1752,7 +1723,7 @@ fn the_same_button_layout_makes_no_wake_or_frame() {
     );
     assert_eq!(wakes.load(Ordering::SeqCst), 0, "no wake at rest");
     assert!(slot.take().is_none());
-    // The frame the shell sets with the same layout again changes nothing in the app.
+    // Setting the same layout again changes nothing in the app.
     let mut frame = framebind_core::WindowFrame::default();
     frame.buttons = framebind_core::ButtonLayout::parse("close:minimize");
     assert!(fixture.driver.core.window_frame(frame));

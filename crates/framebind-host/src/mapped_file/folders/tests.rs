@@ -1,7 +1,5 @@
 use super::{FolderProbe, FolderStatus, drop_writable_folders};
 
-/// A file system of folders with fixed rights: each folder's status (`None`: it cannot be
-/// read) and whether this process can write it.
 struct FakeFolders<'a>(&'a [(&'static str, Option<FolderStatus>, bool)]);
 
 impl FolderProbe for FakeFolders<'_> {
@@ -20,7 +18,6 @@ impl FolderProbe for FakeFolders<'_> {
     }
 }
 
-/// [`FakeFolders`] on read-only mounts.
 struct ReadOnlyMounts<'a>(FakeFolders<'a>);
 
 impl FolderProbe for ReadOnlyMounts<'_> {
@@ -37,7 +34,6 @@ impl FolderProbe for ReadOnlyMounts<'_> {
     }
 }
 
-/// `drwxr-xr-x root root`, as `/usr/share/fonts` is on a distribution.
 const ROOT_READ_ONLY: Option<FolderStatus> = Some(FolderStatus {
     owner_uid: 0,
     mode: 0o040_755,
@@ -60,8 +56,7 @@ fn a_root_owned_read_only_folder_stays() {
 
 #[test]
 fn a_writable_folder_is_dropped() {
-    // Root-owned and mode 755, yet this process can write it (it runs as root, or an ACL
-    // grants it).
+    // This process can write it, as root or through an ACL.
     let probe = FakeFolders(&[
         (SYSTEM, ROOT_READ_ONLY, false),
         (LOCAL, ROOT_READ_ONLY, true),
@@ -81,7 +76,6 @@ fn a_folder_not_owned_by_root_is_dropped() {
 
 #[test]
 fn a_group_writable_folder_is_dropped() {
-    // `drwxrwsr-x root staff`: a local admin group can write it.
     let group = Some(FolderStatus {
         owner_uid: 0,
         mode: 0o042_775,
@@ -92,7 +86,7 @@ fn a_group_writable_folder_is_dropped() {
 
 #[test]
 fn a_world_writable_folder_is_dropped() {
-    // Sticky as `/tmp` is: the bit does not make a folder anyone may write safe to map.
+    // The sticky bit does not make a folder that everyone can write safe.
     let world = Some(FolderStatus {
         owner_uid: 0,
         mode: 0o041_777,
@@ -124,10 +118,9 @@ fn the_kept_folders_keep_their_order() {
     );
 }
 
-/// The host's fonts in a Flatpak sandbox.
 const FLATPAK_HOST: &str = "/run/host/fonts";
 
-/// `drwxr-xr-x nobody nogroup`: root's folder seen from inside a Flatpak user namespace.
+/// Root's folder as seen inside a Flatpak user namespace.
 const OVERFLOW_OWNER: Option<FolderStatus> = Some(FolderStatus {
     owner_uid: 65534,
     mode: 0o040_755,

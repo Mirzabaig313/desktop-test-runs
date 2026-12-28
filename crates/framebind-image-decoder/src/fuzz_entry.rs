@@ -1,6 +1,5 @@
-//! The entries of the fuzz targets `image_profile` and `image_decode` in `fuzz/`: the bytes go to
-//! the private readers and decoders. The module exists only when cargo-fuzz builds, with
-//! `--cfg fuzzing`, so the public-API list and the stable build never see it.
+//! Entry points of the fuzz targets `image_profile` and `image_decode`. Built only with `--cfg
+//! fuzzing`.
 
 use framebind_core::image::{DecodeAsk, ImageError, ImageHeader};
 use framebind_core::plugin::CancelToken;
@@ -12,22 +11,18 @@ use crate::color::{ColorConversion, StoredColor};
 use crate::decoder::decode_as;
 use crate::orientation::Orientation;
 
-/// The working memory the target allows a decode: enough for every path, and little enough for some
-/// hundred decodes a second.
+/// Enough for every path, and small enough for some hundred decodes a second.
 const FUZZ_WORK_BYTES: u64 = 64 << 20;
 
-/// The most pixels the target draws. A GIF of 100 bytes can name a screen of 108 million, which
-/// takes the instrumented build longer than a run allows an input. Larger pictures are the crate's
-/// tests' part.
+/// A GIF of 100 bytes can name a screen of 108 million pixels, which takes the instrumented build
+/// too long.
 const FUZZ_PIXELS: u64 = 24_000_000;
 
-/// Decodes the bytes after the first as a picture. The first names the format and the ask, so a
-/// file whose container was broken still reaches the decoder of its format. Answers the bytes the
-/// decode may have held at once: what it reserved, and at least the part that every estimate has. A
-/// decode that was refused for its size may have held that part only.
+/// Decodes a picture and checks its sides, its premultiplied colours and its opaque flag. The first
+/// byte picks the format and the size asked for, so a file with a broken container still reaches a
+/// decoder.
 ///
-/// A picture that decodes has the sides its header and the ask lead to, no colour above its alpha,
-/// and is marked opaque only when it is.
+/// Returns the most bytes the decode may have held.
 pub fn image_decode(input: &[u8]) -> u64 {
     let Some((&mode, encoded)) = input.split_first() else {
         return FIXED_WORK_BYTES;
@@ -67,9 +62,8 @@ fn check_sides(header: ImageHeader, ask: DecodeAsk, sides: (u32, u32)) {
     assert!(sides.0 <= header.width_px() && sides.1 <= header.height_px());
 }
 
-/// Reads `bytes` as a colour profile, for a grey and for a coloured picture, and as an EXIF block.
-/// A conversion changes no alpha and no byte past the last whole pixel, and an orientation keeps
-/// each pixel of a small picture in a place of its own inside the turned sides.
+/// Reads `bytes` as a colour profile and as an EXIF block. A conversion must leave alpha and
+/// trailing bytes alone, and an orientation must give every pixel its own place.
 pub fn image_profile(bytes: &[u8]) {
     for stored in [StoredColor::Grey, StoredColor::Rgb] {
         if let Some(conversion) = ColorConversion::from_profile(bytes, stored) {

@@ -1,5 +1,3 @@
-//! The cursor: its shapes, and when one is set.
-
 use super::*;
 
 fn change(serial: u32, shape: u32) -> Option<CursorChange> {

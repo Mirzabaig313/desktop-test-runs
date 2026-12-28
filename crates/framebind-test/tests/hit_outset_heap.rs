@@ -1,8 +1,4 @@
-//! The heap operations of the hit outset (rule 11): a pointer sweeping across two boxes whose
-//! hit outsets overlap makes none, over the boxes, their outsets and the place the outsets meet,
-//! and asks for no frame. The counting allocator is this binary's global allocator, so it is
-//! its own test binary. `framebind-core` forbids `unsafe` and cannot count, so these tests live
-//! here.
+//! A pointer that sweeps across two boxes with overlapping hit outsets allocates nothing.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -18,26 +14,24 @@ static HEAP: CountingAllocator = CountingAllocator;
 
 const FILL: Rgba = Rgba(240, 240, 240, 255);
 
-/// One dp is one px in this window, so a position in dp is the same number in px.
+/// One dp is one px here.
 const SCALE: f32 = 1.0;
 
-/// How far each box's hit area reaches past it, in dp.
 const OUTSET_DP: f32 = 20.0;
 
-/// The boxes are 100 dp square at these x positions, 20 dp apart: their outsets overlap from
-/// x 120 to 140.
+/// The boxes are 100 dp wide and 20 dp apart, so their outsets overlap.
 const LEFT_X: f32 = 20.0;
 const RIGHT_X: f32 = 140.0;
 const BOX_Y: f32 = 20.0;
 
-/// A hover handler's calls into the box.
+/// How often the pointer entered and left a box.
 #[derive(Default)]
 struct Entries {
     entered: Cell<u32>,
     left: Cell<u32>,
 }
 
-/// A 100 dp square at `(x, BOX_Y)` with a hit outset, whose quiet hover handler only counts.
+/// A 100 dp square at `(x, BOX_Y)` with a hit outset, which counts its hovers.
 fn outset_box(cx: &mut BuildCx, x: f32, seen: &Rc<Entries>) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, move || LayoutStyle {
@@ -61,7 +55,6 @@ fn outset_box(cx: &mut BuildCx, x: f32, seen: &Rc<Entries>) -> ElementId {
     e
 }
 
-/// Two boxes with overlapping outsets in a 400 dp window, drawn and at rest.
 fn window() -> (TestApp, Rc<Entries>) {
     let seen = Rc::new(Entries::default());
     let given = Rc::clone(&seen);
@@ -91,15 +84,14 @@ fn a_hover_across_overlapping_outsets_allocates_nothing() {
         let at = app.now_ns();
         app.app_mut().hover(x * SCALE, (BOX_Y + 50.0) * SCALE, at)
     };
-    // A first pass sets up what a hover keeps (the path list, the handler's call).
+    // The first pass sets up what a hover keeps.
     for x in [0.0, 60.0, 130.0, 200.0, 290.0] {
         hover(&mut app, x);
         app.settle();
     }
     seen.entered.set(0);
     seen.left.set(0);
-    // From the left outset, through the left box, the place the outsets meet, the right box
-    // and its outset, to beyond it.
+    // From the left outset to beyond the right one.
     for step in 0..75u16 {
         let x = f32::from(step) * 4.0;
         let (wanted, ops) = count(|| hover(&mut app, x));

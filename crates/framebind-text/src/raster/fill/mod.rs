@@ -17,33 +17,22 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 
-//! Fills a path into a mask of 8-bit coverage: grey glyphs, the paths of colour glyphs and icons.
-//! The time is proportional to the pixels the path's edges cross and the pixels it covers.
+//! Fills a path into a mask of 8-bit coverage, for grey glyphs, colour glyphs and icons.
 //!
-//! The coverage is exact area coverage in 24.8 fixed point, non-zero winding. Each edge adds, to
-//! every pixel it crosses, how far it runs down that pixel (`cover`) and twice the area between
-//! it and the pixel's left side (`area`); [`edges`] walks them. A sweep along each row then sums
-//! the covers from the left, and a pixel's coverage is that sum less the pixel's own area.
+//! The coverage is exact area coverage in 24.8 fixed point with the non-zero winding rule, and
+//! matches zeno byte for byte. Each edge adds to every pixel it crosses how far it runs down that
+//! pixel (`cover`) and twice the area between it and the pixel's left side (`area`). A sweep along
+//! each row sums the covers from the left and subtracts the pixel's own area. zeno keeps a row's
+//! cells in a linked list and walks it on every addition, which makes a dense outline take seconds.
+//! Here each pixel has its own cell.
 //!
-//! The pixels' sums lie in cells, one for each pixel, so adding to one costs the same however many
-//! edges cross the row. The small mask of a grey glyph or an icon, which most of a screen is, has
-//! all of its cells row by row, and its sweep reads and zeroes every one. In any other mask the
-//! cells come in tiles of 8 x 8 pixels, and tiles in blocks of 8 side by side. A block or a tile
-//! is taken only when an edge reaches it, so the empty and the solid parts of a mask, however
-//! large, cost 4 bytes for each block. A block holds a bit for each of its cells that was added
-//! to: the sweep goes from one to the next, fills the run between them, and zeroes each cell as it
-//! reads it. Either way the grid holds no trace of a shape once its mask is made, and the next
-//! fill starts on zeros without clearing anything.
+//! A small grey mask has all its cells row by row. In any other mask, tiles of 8 x 8 cells, in
+//! blocks of 8 tiles side by side, are taken only when an edge reaches them, and a bit per cell
+//! tells the sweep where to go. The sweep zeroes each cell it reads, so the grid keeps no trace of
+//! a shape.
 //!
-//! What a fill takes is counted as it goes, in the units of [`super::work`]: each line and each
-//! pixel it steps into, before it is walked, and each tile. A glyph's fill ends when its budget
-//! does ([`FillGrid::fill_within`]).
-//!
-//! The pixels are zeno's, byte for byte: the fixed-point conversion, the curve flattening, the
-//! walk of an edge and the coverage rule are ported from it. zeno keeps the cells of a row in a
-//! linked list and walks it on every addition, which makes a dense outline take seconds. zeno
-//! itself still reads path data, applies a transform and turns a stroke into an outline
-//! ([`zeno::apply`]).
+//! The work is counted in units of [`super::work`]: each line and pixel step before it is walked,
+//! and each tile.
 
 mod edges;
 mod kept;
@@ -55,24 +44,23 @@ use kept::Kept;
 
 use super::work::Work;
 
-/// The largest side, in px, of a mask that can be filled. Past it, a coordinate no longer fits
-/// the fixed point the edges are walked in (see [`edges`]).
+/// The largest side of a mask, in px. A larger coordinate does not fit the fixed point of
+/// [`edges`].
 pub(crate) const MAX_FILL_SIDE_PX: u32 = 32_767;
 
-/// The tiles kept from one glyph to the next (see [`FillGrid::free_large`]), 32 KB: all those of
-/// a mask of 63 x 64 px, so the text of a phone never allocates here.
+/// Tiles kept between glyphs (32 KB), enough for a mask of 63 x 64 px.
 const MAX_KEPT_TILES: usize = 64;
 
-/// The blocks kept from one glyph to the next, and the places for them: 3.5 KB.
+/// Blocks and places kept between glyphs (3.5 KB).
 const MAX_KEPT_BLOCKS: usize = 32;
 
 /// The pixels along a tile's side, and the tiles in a block.
 const TILE_PX: usize = 8;
 
-/// The pixels a block is wide: a row of it has one bit for each in a `u64`.
+/// The width of a block. A row of it has one bit per pixel in a `u64`.
 const BLOCK_PX: usize = TILE_PX * TILE_PX;
 
-/// What edges added to one pixel: its `cover`, then its `area`.
+/// A pixel's `cover`, then its `area`.
 type Cell = [i32; 2];
 
 const NO_CELL: Cell = [0; 2];
@@ -82,14 +70,13 @@ type Tile = [Cell; TILE_PX * TILE_PX];
 
 const NO_TILE: Tile = [NO_CELL; TILE_PX * TILE_PX];
 
-/// [`BLOCK_PX`] x [`TILE_PX`] pixels: where their cells are.
+/// Says where the cells of [`BLOCK_PX`] x [`TILE_PX`] pixels are.
 #[derive(Clone, Copy, PartialEq)]
 struct Block {
     /// For each row, a bit for each cell that was added to, the leftmost lowest.
     added: [u64; TILE_PX],
-    /// For each tile, one more than its index, or 0 for none.
+    /// For each tile, its index plus one, or 0 for none.
     tiles: [u32; TILE_PX],
-    /// The block's column among the blocks.
     column: u32,
 }
 
@@ -99,20 +86,19 @@ const NO_BLOCK: Block = Block {
     column: 0,
 };
 
-/// What one line costs, in the units of [`crate::raster::work`].
+/// Cost of a line, in units of [`crate::raster::work`].
 const LINE_WORK: u64 = 11;
 
-/// What a curve costs besides the lines it is drawn as.
+/// Cost of a curve besides its lines.
 const CURVE_WORK: u64 = 18;
 
-/// What one step of a line into the next pixel costs, whichever way it goes.
+/// Cost of a line's step into the next pixel.
 const STEP_WORK: u64 = 5;
 
-/// What a tile past the kept ones costs the first time a glyph takes it: its memory is new for each
-/// glyph.
+/// Cost of a tile past the kept ones, whose memory is allocated for each glyph.
 const TILE_WORK: u64 = 90;
 
-/// The pixels inside the shape that cost one unit: they are written in runs.
+/// Pixels inside the shape per unit of work. They are written in runs.
 const PIXELS_A_UNIT: u64 = 16;
 
 /// How a path is laid on its mask.
@@ -121,45 +107,40 @@ pub(crate) struct Placed {
     /// The mask's size in px, each side at most [`MAX_FILL_SIDE_PX`].
     pub width: u32,
     pub height: u32,
-    /// Added to every point of the path, which gives its place on the mask.
+    /// Added to every point of the path.
     pub shift: Vector,
-    /// The row the mask starts with.
     pub first_row: FirstRow,
-    /// Whether a small mask ([`is_small`]) has a cell for each pixel, for a grey glyph or an icon.
-    /// Its sweep reads all of them whatever the edges, 2 microseconds at most, and is not charged.
-    /// A colour glyph can have thousands of fills with few edges, for which its budget pays by the
-    /// edge: not for those.
+    /// Whether a small mask ([`is_small`]) has a cell for each pixel, as grey glyphs and icons use.
+    /// Its sweep reads every cell at no charge, so this is not for colour glyphs, which can have
+    /// thousands of fills with few edges.
     pub is_dense: bool,
 }
 
-/// Which row of the path's space the mask's first row is.
+/// Which row of the path's space the mask starts with.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FirstRow {
-    /// The row at y = 0: for a path whose y points down.
+    /// The row at y = 0, for a path whose y points down.
     Lowest,
-    /// The row at the mask's height less one: for a path whose y points up.
+    /// The row at the mask's height less one, for a path whose y points up.
     Highest,
 }
 
-/// The grid a path is filled in. It is all zeros between fills, whatever was drawn. No `Debug`:
-/// during a fill it holds a glyph's shape.
+/// The grid a path is filled in. It is all zeros between fills. No `Debug`, because during a fill
+/// it holds a glyph's shape.
 pub(crate) struct FillGrid {
-    /// For each place a block can take, row by row: one more than the index of its block, or 0
-    /// for none.
+    /// For each place of a block, row by row, the block's index plus one, or 0 for none.
     places: Kept<u32>,
-    /// The blocks and the tiles, the first `used_blocks` and `used_tiles` of them taken.
+    /// Only the first `used_blocks` and `used_tiles` are taken.
     blocks: Kept<Block>,
     tiles: Kept<Tile>,
     used_blocks: usize,
     used_tiles: usize,
-    /// The cells in a row of a mask that has one for each pixel, which then lie in `tiles` row by
-    /// row; 0 for a mask whose cells lie in blocks.
+    /// The cells in a row of a dense mask, which lie in `tiles` row by row. 0 for a mask in blocks.
     row_cells: usize,
-    /// The places in a row, and in all.
+    /// Places in a row, and in all.
     block_columns: usize,
     place_count: usize,
-    /// Set while a path is filled: still set after one that unwound, which leaves cells that
-    /// are not zero.
+    /// Still set after a fill that unwound, which leaves cells that are not zero.
     filling: bool,
     allowance: Allowance,
 }
@@ -177,8 +158,8 @@ impl Allowance {
         over: false,
     };
 
-    /// Takes `units` from what is left. False when they are more, and from then on, as nothing is
-    /// left then.
+    /// Takes `units` from what is left. Once there is too little it returns false and nothing is
+    /// left.
     #[inline]
     fn pay(&mut self, units: u64) -> bool {
         let Some(left) = self.left.checked_sub(units) else {
@@ -208,9 +189,9 @@ impl Default for FillGrid {
 }
 
 impl FillGrid {
-    /// [`FillGrid::fill_part`] for what is left of `work`, which pays for each line before it is
-    /// walked. False when that is too little: the rest of the path is left out, and `mask` holds
-    /// what was drawn until then, which is the caller's to wipe.
+    /// Fills a part of a larger mask (see [`FillGrid::fill_part`]) for what is left of `work`.
+    /// Returns false when that is too little. `mask` then holds a part of the shape, which the
+    /// caller wipes.
     pub(crate) fn fill_within(
         &mut self,
         work: &Work,
@@ -232,17 +213,16 @@ impl FillGrid {
         !work.is_over()
     }
 
-    /// Fills the path `draw` gives to the edges into `mask`, `width` x `height` bytes that are
-    /// all zero, whatever it costs.
+    /// Fills the path that `draw` draws into `mask`, which must be all zero, with no limit on the
+    /// work.
     #[cfg(test)]
     pub(crate) fn fill(&mut self, placed: Placed, mask: &mut [u8], draw: impl FnOnce(&mut Edges)) {
         self.fill_part(placed, (0, 0), mask, draw);
     }
 
-    /// Fills a part of a larger mask, whose first pixel is the one at column and row `origin` of
-    /// the path's space, each below [`MAX_FILL_SIDE_PX`]: byte for byte what the whole mask holds
-    /// there. An `origin` is taken from a point once it is in fixed point, where a `shift` would
-    /// round points left of it or above it the other way.
+    /// Fills a part of a larger mask whose first pixel is at column and row `origin`, each below
+    /// [`MAX_FILL_SIDE_PX`]. The bytes equal those of the whole mask. `origin` is subtracted in
+    /// fixed point, because a `shift` would round points left of it or above it the other way.
     fn fill_part(
         &mut self,
         placed: Placed,
@@ -279,14 +259,14 @@ impl FillGrid {
         self.end();
     }
 
-    /// Makes the grid ready for a mask of `width` x `height`, dense where it is small or not.
+    /// Makes the grid ready for a mask, dense when `is_dense` and the mask is small.
     fn start(&mut self, width: usize, height: usize, is_dense: bool) {
         if self.filling {
             self.wipe();
         }
         self.filling = true;
-        // One column more than the pixels: the first is for what lies left of the mask, whose
-        // cover reaches every pixel of the row.
+        // The extra first column collects what lies left of the mask, whose cover reaches every
+        // pixel of the row.
         self.row_cells = 0;
         if is_dense && is_small(width, height) {
             self.row_cells = width + 1;
@@ -299,9 +279,8 @@ impl FillGrid {
         self.places.grow(self.place_count, self.place_count);
     }
 
-    /// Ends a fill whose sweep zeroed every cell.
     fn end(&mut self) {
-        // The zeros the sweep wrote are not removed as dead stores before a free.
+        // Keeps the compiler from removing the sweep's zeros as dead stores before a free.
         zeroize::optimization_barrier(&self.places[..]);
         zeroize::optimization_barrier(&self.blocks[..]);
         zeroize::optimization_barrier(&self.tiles[..]);
@@ -310,16 +289,15 @@ impl FillGrid {
         self.filling = false;
     }
 
-    /// Frees what is too large to keep from one glyph to the next. What draws many paths on one
-    /// mask calls it after the last.
+    /// Frees what is too large to keep between glyphs. Call it after the last path of a mask.
     pub(crate) fn free_large(&mut self) {
         self.places.free_large();
         self.blocks.free_large();
         self.tiles.free_large();
     }
 
-    /// Adds to the cell at `column` (one more than the pixel's x) of `row`. The sums wrap, as
-    /// zeno's do: only an outline that winds thousands of times around one pixel gets there.
+    /// Adds to the cell at `column` (the pixel's x plus one) of `row`. The sums wrap, as in zeno.
+    /// Only an outline that winds thousands of times around a pixel gets there.
     #[inline]
     fn add(&mut self, column: usize, row: usize, cover: i32, area: i32) {
         let cell = if self.row_cells > 0 {
@@ -331,8 +309,7 @@ impl FillGrid {
         cell[1] = cell[1].wrapping_add(area);
     }
 
-    /// The cell at `column` of `row` of a mask in blocks, its block and its tile taken if they are
-    /// not yet.
+    /// The cell of a mask in blocks. Takes its block and tile when they are new.
     #[inline]
     fn tile_cell(&mut self, column: usize, row: usize) -> &mut Cell {
         let place = row / TILE_PX * self.block_columns + column / BLOCK_PX;
@@ -345,10 +322,10 @@ impl FillGrid {
         block.added[row] |= 1 << column;
         let tile = &mut block.tiles[column / TILE_PX];
         if *tile == 0 {
-            // At most every tile of every block taken.
+            // Every tile of every block.
             let most = self.place_count * TILE_PX;
             self.used_tiles += 1;
-            // One that an earlier path of the same glyph took is there already.
+            // A tile that an earlier path of the same glyph took is there already.
             if self.used_tiles > self.tiles.len().max(MAX_KEPT_TILES) {
                 self.allowance.pay(TILE_WORK);
             }
@@ -358,7 +335,7 @@ impl FillGrid {
         &mut self.tiles[*tile as usize - 1][row * TILE_PX + column % TILE_PX]
     }
 
-    /// Takes the next block, which is all zeros, for `place`; returns its index.
+    /// Takes the next block for `place` and returns its index.
     #[inline(never)]
     fn take_block(&mut self, place: usize) -> usize {
         let block = self.used_blocks;
@@ -369,8 +346,8 @@ impl FillGrid {
         block
     }
 
-    /// Writes the coverage of each row to `rows`, the grid's first row first, and zeroes the
-    /// places, blocks and cells it reads, which are all that were set.
+    /// Writes the coverage to `rows`, the grid's first row first, and zeroes every place, block and
+    /// cell that was set.
     fn sweep<'a>(&mut self, mut rows: impl Iterator<Item = &'a mut [u8]>) {
         let places = &mut self.places[..self.place_count];
         for places in places.chunks_exact_mut(self.block_columns) {
@@ -397,7 +374,6 @@ impl FillGrid {
         }
     }
 
-    /// Zeroes the whole grid and frees it.
     pub(crate) fn wipe(&mut self) {
         self.places.wipe();
         self.blocks.wipe();
@@ -408,13 +384,12 @@ impl FillGrid {
         self.allowance = Allowance::ANY;
     }
 
-    /// Whether a fill since the last wipe took a block: one of a mask in tiles.
+    /// Whether a fill since the last wipe took a block.
     #[cfg(test)]
     pub(crate) fn has_blocks(&self) -> bool {
         !self.blocks.is_empty()
     }
 
-    /// The bytes the grid holds.
     #[cfg(test)]
     pub(crate) fn held_bytes(&self) -> usize {
         self.places.held_bytes() + self.blocks.held_bytes() + self.tiles.held_bytes()
@@ -430,15 +405,13 @@ impl Drop for FillGrid {
     }
 }
 
-/// Whether a mask of `width` x `height` takes no more than [`MAX_KEPT_TILES`] tiles, so that each
-/// of its pixels can have a cell in them. Its tiles cost nothing in either form.
+/// Whether the mask fits in [`MAX_KEPT_TILES`] tiles.
 fn is_small(width: usize, height: usize) -> bool {
     (width + 1).div_ceil(TILE_PX) * height.div_ceil(TILE_PX) <= MAX_KEPT_TILES
 }
 
-/// [`sweep_row`] for the cells of a whole row, the first of them left of the mask. The covers are
-/// summed in one pass and turned to bytes in a second, which the compiler does for many pixels at
-/// once. A pixel whose edges cancel out counts as one that no edge crosses.
+/// [`sweep_row`] for a dense row, whose first cell is left of the mask. Two passes, because the
+/// second vectorises. A pixel whose edges cancel out counts as not crossed.
 #[inline]
 fn sweep_small_row(row: &mut [u8], cells: &mut [Cell]) -> usize {
     let mut cover = 0i32;
@@ -456,8 +429,8 @@ fn sweep_small_row(row: &mut [u8], cells: &mut [Cell]) -> usize {
     inside
 }
 
-/// Moves the places that have a block to the front of a row of `places`, in order, and leaves the
-/// others zero; returns those with a block.
+/// Moves the places that have a block to the front, in order, zeroes the others and returns those
+/// with a block.
 fn gather(places: &mut [u32]) -> &mut [u32] {
     let mut count = 0;
     for at in 0..places.len() {
@@ -470,9 +443,8 @@ fn gather(places: &mut [u32]) -> &mut [u32] {
     &mut places[..count]
 }
 
-/// Writes one row's coverage to `row`, which is zero, from the cells of row `block_row` of
-/// `blocks`, left to right; zeroes those cells. Returns how many pixels it wrote that no edge
-/// crosses.
+/// Writes one row's coverage to `row`, which is zero, from row `block_row` of `blocks`, and zeroes
+/// those cells. Returns how many pixels it wrote that no edge crosses.
 #[inline]
 fn sweep_row<'a>(
     row: &mut [u8],
@@ -480,7 +452,8 @@ fn sweep_row<'a>(
     blocks: impl Iterator<Item = &'a Block>,
     tiles: &mut [Tile],
 ) -> usize {
-    // Twice the area the edges so far cover of a whole pixel, and the first pixel not written.
+    // `cover` is twice the area the edges so far cover of a whole pixel, and `next` the first pixel
+    // not written.
     let mut cover = 0i32;
     let mut next = 0;
     let mut inside = 0;
@@ -493,7 +466,7 @@ fn sweep_row<'a>(
             let cell = &mut tile[block_row * TILE_PX + at % TILE_PX];
             let [cell_cover, area] = std::mem::replace(cell, NO_CELL);
             let column = block.column as usize * BLOCK_PX + at;
-            // Column 0 is no pixel: it only adds to the cover.
+            // Column 0 lies left of the mask and only adds to the cover.
             if column > 0 {
                 inside += fill_run(&mut row[next..column - 1], cover);
             }
@@ -507,8 +480,8 @@ fn sweep_row<'a>(
     inside + fill_run(&mut row[next..], cover)
 }
 
-/// Writes the coverage of the pixels no edge crosses, which is one value, and returns how many it
-/// wrote: none outside the shape.
+/// Writes the coverage of pixels that no edge crosses and returns how many it wrote, 0 outside the
+/// shape.
 #[inline]
 fn fill_run(run: &mut [u8], cover: i32) -> usize {
     if cover == 0 || run.is_empty() {
@@ -518,7 +491,7 @@ fn fill_run(run: &mut [u8], cover: i32) -> usize {
     run.len()
 }
 
-/// Twice an area in 24.8 fixed point, signed by its winding, as a coverage byte.
+/// Turns twice an area in 24.8 fixed point, signed by its winding, into a coverage byte.
 #[inline]
 fn coverage(area: i32) -> u8 {
     let covered = area >> (edges::PX_BITS * 2 + 1 - 8);
@@ -528,11 +501,9 @@ fn coverage(area: i32) -> u8 {
 
 #[cfg(test)]
 thread_local! {
-    /// How many paths this thread filled.
     static FILLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// The paths this thread filled, for tests that a refused one is never walked.
 #[cfg(test)]
 pub(crate) fn fills() -> u64 {
     FILLS.with(std::cell::Cell::get)

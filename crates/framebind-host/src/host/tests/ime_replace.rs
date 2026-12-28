@@ -1,6 +1,3 @@
-//! A text that replaces a range of the field: one batch, and all of it in the field it began in,
-//! wherever the app moves the focus meanwhile.
-
 use super::*;
 use framebind_core::{
     Capitalize, EditColors, EnterAction, ImeEdit, InputConfig, InputKind, PlatformRequest, Rgba,
@@ -10,10 +7,9 @@ use framebind_text::{EditBuffer, TextStyle};
 
 const INK: Rgba = Rgba(20, 20, 20, 255);
 
-/// When the app moves its focus from the first field to the second, from the first's buffer.
+/// When the first field's buffer moves the focus to the second.
 type Hop = fn(&EditBuffer) -> bool;
 
-/// The two fields' buffers and what moves the focus.
 #[derive(Clone, Copy)]
 struct Parts {
     first: Signal<EditBuffer>,
@@ -30,8 +26,7 @@ fn field(cx: &mut BuildCx, buffer: Signal<EditBuffer>) -> ElementId {
     id
 }
 
-/// A host with a plain field holding "other", which has the focus, and a secret one holding
-/// "hunter2".
+/// A focused plain field with "other", and a secret one with "hunter2".
 fn two_fields() -> (HostCore, Parts) {
     let parts: Rc<Cell<Option<Parts>>> = Rc::default();
     let kept = Rc::clone(&parts);
@@ -61,7 +56,7 @@ fn two_fields() -> (HostCore, Parts) {
     (core, parts.get().expect("the root was built"))
 }
 
-/// A field's text, its selection and its composing range.
+/// Text, selection and composing range.
 type State = (String, (usize, usize), Option<(usize, usize)>);
 
 fn state(core: &mut HostCore, buffer: Signal<EditBuffer>) -> State {
@@ -106,11 +101,9 @@ fn a_composition_keeps_its_text_unless_it_is_the_range() {
     assert!(core.ime_replace(None, compose("ka"), None));
     let field = state(&mut core, parts.first);
     assert_eq!(field, ("otherka".to_owned(), (7, 7), Some((5, 7))));
-    // The range is the composition: it is replaced, with a part of the new one selected.
     assert!(core.ime_replace(Some((5, 7)), compose("kana"), Some((1, 3))));
     let field = state(&mut core, parts.first);
     assert_eq!(field, ("otherkana".to_owned(), (6, 8), Some((5, 9))));
-    // Another range: the composition ends and stays.
     assert!(core.ime_replace(Some((0, 1)), commit("O"), None));
     let field = state(&mut core, parts.first);
     assert_eq!(field, ("Otherkana".to_owned(), (1, 1), None));
@@ -119,7 +112,7 @@ fn a_composition_keeps_its_text_unless_it_is_the_range() {
 #[test]
 fn a_replacement_stops_where_the_app_moves_the_focus() {
     let untouched = ("hunter2".to_owned(), (7, 7), None);
-    // The selection of the range moves the focus, before the text is in.
+    // Selecting the range moves the focus, before the text is in.
     for edit in [commit("k"), compose("k")] {
         let (mut core, parts) = two_fields();
         core.app
@@ -128,7 +121,7 @@ fn a_replacement_stops_where_the_app_moves_the_focus() {
         assert_eq!(state(&mut core, parts.secret), untouched);
         assert_eq!(state(&mut core, parts.first).0, "other", "nothing went in");
     }
-    // The text itself moves it: what follows is not for the secret.
+    // The text itself moves the focus.
     let (mut core, parts) = two_fields();
     core.app
         .update(|| parts.hop.set(Some(|b| b.text().len() > 5)));
@@ -147,7 +140,6 @@ fn a_panic_in_the_middle_leaves_no_batch_open() {
             false
         }));
     });
-    // The selection of the range runs the app's code, which panics.
     let ran = catch_unwind(AssertUnwindSafe(|| {
         core.ime_replace(Some((0, 1)), commit("k"), None)
     }));
@@ -155,7 +147,7 @@ fn a_panic_in_the_middle_leaves_no_batch_open() {
     core.app.update(|| hop.set(None));
     assert_eq!(state(&mut core, parts.first).0, "other", "nothing went in");
     while core.next_request().is_some() {}
-    // The host goes on: an edit is reported at once, which an open batch would hold back.
+    // An open batch would hold the report back.
     assert!(core.ime_edit(commit("!")));
     let told = std::iter::from_fn(|| core.next_request())
         .any(|(request, _)| matches!(request, PlatformRequest::SelectionChanged(_)));

@@ -1,11 +1,9 @@
-//! The recorded public surface of the settings crate, as `framebind-core`'s `public_api` test
-//! records that crate's: a later change to it is a conscious one.
+//! Compares the crate's public API with the recorded list.
 
 #[path = "../../framebind-core/tests/surface/mod.rs"]
 mod surface;
 
-/// Every path the crate root exports. A removed or renamed item fails to compile here;
-/// `surface` records the methods and variants too.
+/// A removed or renamed export fails to compile here. `surface` also covers methods and variants.
 #[expect(
     unused_imports,
     reason = "a compile-time check that each public path still exists"

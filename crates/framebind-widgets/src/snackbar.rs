@@ -1,6 +1,4 @@
-//! Snackbars: a short message at the bottom of the screen, with at most one action, that goes
-//! by itself. A [`snackbar_host`] wraps a screen and shows them; [`show_snackbar`] and
-//! [`Snackbar::show`] send one to the host built last in the app that calls them.
+//! Snackbars: a short message at the bottom of the screen that goes by itself.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -8,7 +6,8 @@ use std::rc::{Rc, Weak};
 use framebind_core::{
     Align, Axis, BuildCx, Dimension, Direction, Edges, ElementId, Justify, LayoutStyle, Offsets,
     PanPhase, Position, Rgba, Role, Scope, Semantics, Signal, SpringConfig, Ticker, Timer,
-    Transform, Urgency, View, Visual, after, announce, app_local, signal, ticker, untrack, warn,
+    Transform, Urgency, View, Visual, after, announce, app_local, memo, on_cleanup, signal, ticker,
+    untrack, warn,
 };
 
 use crate::containers::hidden;
@@ -22,28 +21,23 @@ use crate::settle::{RestFrame, spring_toward, valid_scale};
 use crate::text_value::TextValue;
 use crate::theme::{ColorRole, RADIUS, SPACE, Theme, TypeRole};
 
-/// How long a snackbar without an action shows, in ms.
 const SHOW_MS: u32 = 4_000;
-/// How long one with an action shows, in ms: time to read it and reach the action.
+/// Time to read it and reach the action.
 const SHOW_ACTION_MS: u32 = 10_000;
-/// The widest a snackbar gets, in dp.
 const MAX_WIDTH: f32 = 560.0;
-/// A swipe down this far (dp), or released this fast downwards (dp/s), dismisses it.
+/// A swipe down dismisses the snackbar after this distance (dp) or at this speed (dp/s).
 const DISMISS_DP: f32 = 32.0;
 const DISMISS_VELOCITY: f32 = 300.0;
 
-/// The app's snackbar hosts, oldest first: a snackbar goes to the last live one. Per app
-/// (`app_local`), so every host in it was built in the app that looks: two apps on one thread
-/// never reach each other's hosts.
+/// The app's snackbar hosts, oldest first. A snackbar goes to the last live one.
 #[derive(Default)]
 struct SnackbarHosts(RefCell<Vec<Weak<Host>>>);
 
-/// A snackbar's action, run at most once: taken out when it runs.
+/// Taken out when it runs.
 type ActionOnce = Rc<Cell<Option<Box<dyn FnOnce()>>>>;
 
-/// What a host shows: one snackbar at a time.
 struct Shown {
-    /// Tells this snackbar from the next one, so a late timer leaves the next alone.
+    /// Lets a late timer leave the next snackbar alone.
     id: u64,
     message: Rc<str>,
     action: Option<(Rc<str>, ActionOnce)>,
@@ -62,9 +56,8 @@ impl Clone for Shown {
     }
 }
 
-/// A host's state, reached through [`SnackbarHosts`].
 struct Host {
-    /// The host's scope: its timers belong there, so they go with it.
+    /// The host's timers belong to its scope and go with it.
     scope: Option<Scope>,
     current: Signal<Option<Shown>>,
     timer: Cell<Option<Timer>>,
@@ -72,7 +65,7 @@ struct Host {
 }
 
 impl Host {
-    /// Hides the current snackbar and cancels its timer.
+    /// Hides the snackbar and cancels its timer.
     fn dismiss(&self) {
         if let Some(timer) = self.timer.take() {
             timer.cancel();
@@ -83,9 +76,8 @@ impl Host {
     }
 
     fn show(self: &Rc<Host>, s: Snackbar) {
-        // A backstop: `host` passes over a host whose scope is being freed, so this is not
-        // reached through it. Should it be, the snackbar shows nowhere, as with no host,
-        // rather than `Signal::set` panicking on the dead signal.
+        // `host` skips a host whose scope is being freed. If one gets here anyway, setting its
+        // signal would panic.
         if !self.current.is_alive() {
             warn("SnackbarWithoutHost", 1);
             return;
@@ -101,8 +93,7 @@ impl Host {
         } else {
             SHOW_MS
         };
-        // The one read of the message, and not tracked: an effect that shows a snackbar does
-        // not follow what the closure reads.
+        // Untracked: an effect that shows a snackbar must not follow the message.
         let message: Rc<str> = Rc::from(untrack(|| message.get()));
         announce(message.to_string(), Urgency::Polite);
         self.current.set(Some(Shown {
@@ -129,8 +120,7 @@ impl Host {
     }
 }
 
-/// The entries of the current app's [`SnackbarHosts`], live or not: for the tests, which
-/// check it stays bounded. Call it inside the app's runtime.
+/// How many entries the current app has, live or not.
 #[cfg(test)]
 pub(crate) fn host_entries() -> usize {
     app_local::<SnackbarHosts>().0.borrow().len()
@@ -138,21 +128,18 @@ pub(crate) fn host_entries() -> usize {
 
 #[cfg(test)]
 thread_local! {
-    /// Hosts [`host`] passed over because their scope was being freed, for the tests.
+    /// Counts the hosts that [`host`] skipped.
     static DEAD_HOSTS_SKIPPED: Cell<usize> = const { Cell::new(0) };
 }
 
-/// How many hosts [`host`] has passed over on this thread because their signal was gone
-/// while the host itself was still alive (its scope being freed): for the tests, which check
-/// they reach that state.
+/// How many hosts on this thread were skipped because their scope was being freed.
 #[cfg(test)]
 pub(crate) fn dead_hosts_skipped() -> usize {
     DEAD_HOSTS_SKIPPED.with(Cell::get)
 }
 
-/// The host built last in the current app that is still alive. A host whose scope is being
-/// freed (its `Rc` still held by what the scope is dropping, its signal already gone) is passed
-/// over, so a snackbar shown then goes to the next live host, not nowhere.
+/// The last host in the current app that is still alive. While a scope is freed its host can
+/// outlive its signal, and is skipped.
 fn host() -> Option<Rc<Host>> {
     let hosts = app_local::<SnackbarHosts>();
     let mut hosts = hosts.0.borrow_mut();
@@ -168,20 +155,16 @@ fn host() -> Option<Rc<Host>> {
 }
 
 /// A snackbar to show: see [`snackbar`].
-///
-/// Its texts are [`TextValue`]s like every text option. A closure is read once, when the
-/// snackbar shows, and the bar keeps what it gave: a snackbar is shown once and gone, so
-/// unlike the text of a widget that stays on screen it does not follow the signals the
-/// closure reads.
 #[must_use = "a snackbar is seen only once `show` is called"]
 pub struct Snackbar {
     message: TextValue,
     action: Option<(TextValue, Box<dyn FnOnce()>)>,
 }
 
-/// A snackbar saying `message`; [`show`](Snackbar::show) it. A closure is read once, when it
-/// shows (the announcement reads the same text), and is not followed while the bar is up; a
-/// snackbar that is never shown never reads it.
+/// A short message at the bottom of the screen. Call [`show`](Snackbar::show) on it. It goes by
+/// itself after 4 s, or 10 s with a [button](Snackbar::button).
+///
+/// A closure is read once, when the snackbar shows, and is not followed after that.
 ///
 /// ```
 /// use framebind_core::View;
@@ -202,22 +185,16 @@ pub fn snackbar(message: impl Into<TextValue>) -> Snackbar {
 }
 
 impl Snackbar {
-    /// Adds a button named `label` (one; a later call replaces it). A tap on it runs `f` once
-    /// and dismisses the snackbar, so `f` is an `FnOnce`: a closure that works as a
-    /// [`Dialog::button`](crate::Dialog::button) handler works here too. A closure label is
-    /// read once, when the snackbar shows, as the message is. A snackbar with a button shows
-    /// for 10 s instead of 4.
+    /// Adds a button. A tap dismisses the snackbar and runs `f`. There is one button: a second call
+    /// replaces it.
     pub fn button(mut self, label: impl Into<TextValue>, f: impl FnOnce() + 'static) -> Snackbar {
         self.action = Some((label.into(), Box::new(f)));
         self
     }
 
-    /// Shows it in the [`snackbar_host`] built last in this app (that is still there), in place
-    /// of the one it shows now, and announces the message to accessibility services
-    /// (politely). With no live host (a host whose scope is being freed is passed over) it
-    /// shows nowhere and raises a `SnackbarWithoutHost` warning for the host's log. Call it
-    /// inside the runtime (a handler, an effect,
-    /// [`App::update`](framebind_core::App::update)).
+    /// Shows it in the [`snackbar_host`] of this app that was built last, in place of the one that
+    /// shows, and announces the message to screen readers. Without a host it only logs a
+    /// `SnackbarWithoutHost` warning. Call it inside the runtime, such as in a handler.
     pub fn show(self) {
         overlay_warnings::note_snackbar_shown();
         match host() {
@@ -227,10 +204,7 @@ impl Snackbar {
     }
 }
 
-/// Shows `message` in a snackbar with no action: [`snackbar`] then [`Snackbar::show`]. A
-/// closure is read once, when the snackbar shows, and not followed while it is up; the read
-/// subscribes nothing, so calling this inside an effect does not rerun the effect when the
-/// closure's signals change.
+/// Shows `message` in a snackbar without a button. See [`snackbar`].
 pub fn show_snackbar(message: impl Into<TextValue>) {
     snackbar(message).show();
 }
@@ -241,29 +215,15 @@ pub struct SnackbarHost {
     content: Box<dyn View>,
 }
 
-/// Wraps a screen (`content`, in a column that fills its parent: give `content` `grow` to
-/// fill the height) and provides the place where snackbars show: at its bottom, above the
-/// safe area's bottom edge and above a bar that floats over the screen's bottom (the end of a
-/// [`bars_inset`](crate::bars_inset) around the host), at most 560 dp wide. Touches beside a
-/// snackbar reach the screen.
+/// Wraps a screen and shows its snackbars at the bottom, above the safe area and any bar that
+/// floats there ([`bars_inset`](crate::bars_inset)). `content` is in a column that fills the
+/// parent: let it [`grow`](crate::Flex::grow) to fill the height.
 ///
-/// It shows one snackbar at a time: a new one replaces the one showing. Each goes after 4 s
-/// (10 s with an action), when its action is tapped, or when it is swiped down (a shorter
-/// swipe springs it back); its timer belongs to the host and goes with it. A snackbar is an
-/// `OnSurface` bar with its message in `Surface` (Body type) and its action button, at least
-/// `Controls::control_height` tall (never under `Controls::min_target`: 48 dp at `Touch` in the
-/// default look). To accessibility services its message is a label and its action a button; the
-/// message is also announced when it shows.
+/// It shows one snackbar at a time. A swipe down dismisses it.
 ///
-/// [`show_snackbar`] sends to the host built last in the calling app that is still there, so
-/// give each screen that shows snackbars a host of its own (a covered screen's host is built
-/// before the top one's). Another app on the same thread never gets it.
-///
-/// Do not show a snackbar while a [`dialog`](crate::dialog()) is open: show it once the
-/// dialog has closed. A snackbar shown during a dialog paints above the dialog's scrim and
-/// takes touches there, but it is behind the modal dialog for accessibility services and the
-/// keyboard, which cannot reach it or its action. (The fix is a window-level overlay layer
-/// that orders the two; the framework has none yet.)
+/// Snackbars go to the host built last, so give each screen that shows them its own host. Show one
+/// after a [`dialog`](crate::dialog()) has closed: over an open dialog, screen readers and the
+/// keyboard cannot reach it.
 pub fn snackbar_host(content: impl View + 'static) -> SnackbarHost {
     SnackbarHost {
         content: Box::new(content),
@@ -285,14 +245,13 @@ impl View for SnackbarHost {
         {
             let hosts = app_local::<SnackbarHosts>();
             let mut hosts = hosts.0.borrow_mut();
-            // Hosts that went without showing anything leave dead entries: drop them here too,
-            // so the list stays as long as the live hosts.
+            // Hosts that never showed anything leave dead entries.
             hosts.retain(|h| h.strong_count() > 0);
             hosts.push(Rc::downgrade(&host));
         }
-        // The registry holds it weakly; the host's scope owns it, and its timer goes with it.
+        // The registry holds the host weakly. Its scope owns it.
         let owned = Rc::clone(&host);
-        framebind_core::on_cleanup(move || {
+        on_cleanup(move || {
             if let Some(timer) = owned.timer.take() {
                 timer.cancel();
             }
@@ -300,7 +259,7 @@ impl View for SnackbarHost {
 
         let root = cx.element();
         let content = self.content.build(cx);
-        // Where the snackbar shows: a strip at the bottom that passes touches through.
+        // A strip at the bottom that lets touches through.
         let place = cx.element();
         cx.bind_layout(place, move || LayoutStyle {
             position: Position::Absolute,
@@ -321,7 +280,7 @@ impl View for SnackbarHost {
             grow: 1.0,
             ..LayoutStyle::default()
         });
-        let shown = framebind_core::memo(move || current.with(|c| c.as_ref().map(|s| s.id)));
+        let shown = memo(move || current.with(|c| c.as_ref().map(|s| s.id)));
         cx.bind_children(place, move |cx| {
             if shown.get().is_none() {
                 return Vec::new();
@@ -335,15 +294,13 @@ impl View for SnackbarHost {
     }
 }
 
-/// The colours of what is on a snackbar: on the inverse fill (`Solid(OnSurface)`, the default) they
-/// are the inverse ones; on any other solid fill and on glass, which shows the page, they are the
-/// page's own.
+/// The colours on a snackbar: inverse ones on the inverse fill of the default look, and the page's
+/// own on any other fill and on glass.
 struct Inks {
     words: Rgba,
-    /// The action's fill while it is pressed, and half of it under the pointer.
+    /// The action's fill while it is pressed. Half of it under the pointer.
     pressed: Rgba,
-    /// The action's focus ring. `Focus` is made for a surface, and on the inverse fill of the
-    /// default look's dark theme it is 2.86:1.
+    /// `Focus` has too little contrast on the inverse fill.
     ring: Rgba,
 }
 
@@ -365,7 +322,6 @@ impl Inks {
     }
 }
 
-/// One snackbar.
 fn bar(cx: &mut BuildCx, host: &Rc<Host>, s: Shown, source: ThemeSource) -> ElementId {
     let e = cx.element();
     let message: Rc<str> = Rc::clone(&s.message);
@@ -405,8 +361,7 @@ fn bar(cx: &mut BuildCx, host: &Rc<Host>, s: Shown, source: ThemeSource) -> Elem
         min_height: Dimension::Dp(source.get().controls.tap_height()),
         ..LayoutStyle::default()
     });
-    // A swipe down moves it with the finger (a transform on a wrapper, which moves its child:
-    // the bar) and, far or fast enough, dismisses it; otherwise it springs back.
+    // A transform moves an element's children, so the bar sits in a wrapper that the swipe moves.
     let drop_by = signal(0.0_f32);
     let back = spring_back(cx, drop_by);
     cx.bind_visual(e, move || {
@@ -423,16 +378,13 @@ fn bar(cx: &mut BuildCx, host: &Rc<Host>, s: Shown, source: ThemeSource) -> Elem
         ..LayoutStyle::default()
     });
     cx.bind_transform(wrapper, move || Transform::translate(0.0, drop_by.get()));
-    // As wide as the host: beside the bar (on a wide window), and in the strip a dragged bar
-    // uncovers, touches go to what is behind. The bar, its child, is still hit where it is.
+    // The wrapper is as wide as the host. Beside the bar, touches go to what is behind it.
     cx.set_pass_through(wrapper, true);
     bind_swipe_down(cx, e, host, drop_by, back);
     wrapper
 }
 
-/// The spring that brings a dropped bar back: a ticker that moves `drop_by` (dp) to 0 and ends
-/// by the half-pixel rule at the density the bar is drawn at, as every spring in this crate
-/// does. The bar's own state is `drop_by` and the speed the ticker keeps, which a drag resets.
+/// The spring that brings a dropped bar back to 0.
 #[derive(Clone)]
 struct SpringBack {
     ticker: Ticker,
@@ -463,8 +415,7 @@ fn spring_back(cx: &mut BuildCx, drop_by: Signal<f32>) -> SpringBack {
     SpringBack { ticker, speed }
 }
 
-/// A swipe down on the bar `e` moves it with the finger (through `drop_by`) and, far or fast
-/// enough, dismisses it from `host`; otherwise it springs back (`back`).
+/// Moves the bar with the finger, and dismisses it or lets it spring back.
 fn bind_swipe_down(
     cx: &mut BuildCx,
     e: ElementId,
@@ -475,16 +426,15 @@ fn bind_swipe_down(
     let h = Rc::downgrade(host);
     cx.on_pan(e, Axis::Vertical, move |p| match p.phase {
         PanPhase::Start | PanPhase::Update => {
-            // The bar moves by a translation of its own dp, which is drawn `zoom` times as long
-            // (the host may be in a scaled subtree): the finger's screen distance is divided.
+            // The host may be in a scaled subtree. The bar moves in its own dp and the finger in
+            // screen dp.
             let dy = p.dy.max(0.0) / p.zoom;
             back.ticker.stop();
             back.speed.set(0.0);
             drop_by.set(dy);
         }
-        // `End`, `Cancel`, and a phase added later: only an `End` may dismiss. The dismiss
-        // distance and speed stay in screen dp on purpose: a swipe is far or fast enough by how
-        // the finger moves on the screen, whatever scale the bar is drawn at.
+        // Only an `End` may dismiss. The distance and the speed are in screen dp on purpose: they
+        // measure the finger.
         _ => {
             let gone = p.phase == PanPhase::End && (p.dy >= DISMISS_DP || p.vy >= DISMISS_VELOCITY);
             back.ticker.start();
@@ -495,8 +445,6 @@ fn bind_swipe_down(
     });
 }
 
-/// The action's button, in the snackbar's [`Inks`]. Its focus ring has the look's width, offset and
-/// gap, the gap in the snackbar's own fill.
 fn action(
     cx: &mut BuildCx,
     host: &Rc<Host>,
@@ -555,11 +503,11 @@ fn action(
     hover.follow(cx, e);
     let h = Rc::downgrade(host);
     cx.on_tap(e, move || {
-        // Dismissed first, so a snackbar the action shows stays.
+        // First, so that a snackbar which the action shows stays.
         if let Some(h) = h.upgrade() {
             h.dismiss();
         }
-        // Once: a second tap before the snackbar goes runs nothing.
+        // A second tap runs nothing.
         if let Some(f) = f.take() {
             f();
         }

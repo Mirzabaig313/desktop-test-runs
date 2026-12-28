@@ -1,6 +1,5 @@
-//! `TextField::enabled`: a disabled field (and secret field) takes no focus and no edit by
-//! touch, keyboard, IME, paste, its menu, its handles or an accessibility action; it gives up
-//! the focus when it becomes disabled, stays masked, is dimmed, and changes with no rebuild.
+//! `TextField::enabled`: a disabled field takes no focus and no edit on any path, gives up the
+//! focus it has, stays masked and is dimmed.
 
 use framebind_core::testing;
 use std::cell::Cell;
@@ -18,35 +17,24 @@ use framebind_core::{
 use framebind_render::color::to_linear_premul;
 use framebind_render::instances::GlyphInstance;
 
-use super::{assert_steady, eye_middle};
-use crate::button::DISABLED_OPACITY;
+use super::{MS, NONE, assert_steady, dimmed, eye_middle};
 use crate::tests::accessibility::{act, all, labelled, only, summary, tree};
 use crate::tests::painter;
 use crate::{button, column, default_theme, secret_field, text_field};
 
 const SCALE: f32 = 2.0;
-const MS: i64 = 1_000_000;
 const TEXT: &str = "hello world";
 const SECRET: &str = "hunter2";
 const MESSAGE: &str = "Enter an email address";
-/// The field's left padding, in dp.
 const PAD_X: f32 = 16.0;
 /// One body line: 16 dp on a 24 dp line.
 const LINE: f32 = 24.0;
 /// The bottom of the text's one line in a 48 dp box, from the box's top: where handles hang.
 const LINE_BOTTOM: f32 = (48.0 - LINE) / 2.0 + LINE;
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
 
-/// What the form is built with.
 #[derive(Clone, Copy, Default)]
 struct Setup {
     secret: bool,
-    /// The enabled value at the start.
     enabled: bool,
     /// The field follows a memo over the switch rather than the switch itself.
     memo: bool,
@@ -54,11 +42,10 @@ struct Setup {
     error: bool,
 }
 
-/// Handles made inside the root's build, handed out to the test.
 type Made = Rc<Cell<Option<(Signal<bool>, Signal<EditBuffer>, Env, FocusHandle)>>>;
 
-/// A column of a "Before" button, the field (placeholder "Email", enabled while `on` reads
-/// true, with a focus handle bound to its box) and an "After" button, at a scale of 2.
+/// A column of a "Before" button, the field (placeholder "Email", enabled while `on` reads true)
+/// and an "After" button.
 struct Form {
     app: App,
     on: Signal<bool>,
@@ -66,15 +53,13 @@ struct Form {
     env: Env,
     handle: FocusHandle,
     builds: Rc<Cell<u32>>,
-    /// How many times the keyboard's Enter action ran.
     actions: Rc<Cell<u32>>,
     field: ElementId,
     /// The time of the last event or frame, in ms.
     now: i64,
 }
 
-/// The field `s` asks for, over `buffer`, enabled while `on` (or a memo of it) reads true,
-/// whose Enter action counts in `actions`.
+/// The field `s` asks for, whose Enter action counts in `actions`.
 fn make_field(
     s: Setup,
     buffer: Signal<EditBuffer>,
@@ -95,7 +80,6 @@ fn make_field(
         field
     };
     if s.memo {
-        // Two inputs, as a sign-in form's "no request running" and another condition.
         let other = signal(true);
         field.enabled(memo(move || on.get() && other.get()))
     } else {
@@ -167,14 +151,12 @@ impl Form {
         })
     }
 
-    /// Sets the enabled value, then draws a frame.
     fn set(&mut self, enabled: bool) {
         let on = self.on;
         self.app.update(move || on.set(enabled));
         self.frames(1);
     }
 
-    /// `n` frames, 16 ms apart.
     fn frames(&mut self, n: usize) {
         for _ in 0..n {
             self.now += 16;
@@ -206,7 +188,7 @@ impl Form {
         self.frames(1);
     }
 
-    /// A finger down at `at`, held until its long press fires (500 ms, in a frame).
+    /// A finger down at `at`, held until its long press fires.
     fn hold(&mut self, at: (f32, f32)) {
         self.now += 400;
         self.pointer(PointerPhase::Down, at);
@@ -214,14 +196,12 @@ impl Form {
         self.app.frame(self.now * MS);
     }
 
-    /// The finger moves to `at` 16 ms later, then a frame.
     fn drag_to(&mut self, at: (f32, f32)) {
         self.now += 16;
         self.pointer(PointerPhase::Move, at);
         self.frames(1);
     }
 
-    /// The finger lifts at `at` 16 ms later, then two frames.
     fn lift(&mut self, at: (f32, f32)) {
         self.now += 16;
         self.pointer(PointerPhase::Up, at);
@@ -269,7 +249,6 @@ impl Form {
         self.app.key_event(KeyEvent::new(k, NONE))
     }
 
-    /// The menu buttons in the accessibility tree.
     fn menu_buttons(&mut self) -> Vec<String> {
         let u = tree(&mut self.app);
         all(&u, Role::Button)
@@ -279,7 +258,6 @@ impl Form {
             .collect()
     }
 
-    /// The middle of the button labelled `name`, in dp.
     fn button_middle(&mut self, name: &str) -> (f32, f32) {
         let u = tree(&mut self.app);
         let b = labelled(&u, Role::Button, name).1.bounds().expect("bounds");
@@ -295,7 +273,7 @@ fn starts(requests: &[PlatformRequest]) -> usize {
         .count()
 }
 
-/// The field's text input node: masked or not.
+/// The field's text input node, masked or not.
 fn input(u: &TreeUpdate) -> (NodeId, &accesskit::Node) {
     let inputs: Vec<_> = [Role::TextInput, Role::PasswordInput]
         .into_iter()
@@ -324,7 +302,6 @@ fn select_request(u: &TreeUpdate, start: usize, end: usize) -> ActionRequest {
     }
 }
 
-/// The serial of the copy in `requests`.
 fn copy_serial(requests: &[PlatformRequest]) -> u64 {
     requests
         .iter()
@@ -348,20 +325,12 @@ fn inked(s: &str) -> usize {
     s.chars().filter(|c| !c.is_whitespace()).count()
 }
 
-/// `c` with its alpha scaled as the paint walk scales it for [`DISABLED_OPACITY`].
-fn dimmed(c: Rgba) -> Rgba {
-    let alpha = (f32::from(c.3) * DISABLED_OPACITY).round() as u8;
-    Rgba(c.0, c.1, c.2, alpha)
-}
-
-/// The glyphs of a frame drawn now.
 fn glyphs(app: &mut App) -> Vec<GlyphInstance> {
     app.repaint_all();
     let drawn = app.frame(0).expect("drawn");
     testing::instances(&drawn.scene).glyphs.clone()
 }
 
-/// How many of `glyphs` are in colour `c`.
 fn in_colour(glyphs: &[GlyphInstance], c: Rgba) -> usize {
     let ink = to_linear_premul(c);
     glyphs.iter().filter(|g| g.color == ink).count()
@@ -516,8 +485,8 @@ fn the_apps_own_edit_and_selection_stay_when_a_disabled_field_is_set_disabled_ag
     let value = input(&u).1.value().map(str::to_owned);
     assert_eq!(value, Some(f.text()), "and shows");
     assert_eq!(f.builds.get(), 1, "no rebuild");
-    // The app selects while the field is disabled, then writes the same enabled value again:
-    // only the change from enabled to disabled collapses a selection, so the app's stays.
+    // Only the change from enabled to disabled collapses a selection, so writing the same value
+    // again keeps the app's.
     f.app.update(move || b.update(EditBuffer::select_all));
     f.set(false);
     assert_eq!(
@@ -556,7 +525,6 @@ fn a_cut_confirmed_after_disabling_deletes_nothing() {
 #[test]
 fn the_menu_and_the_handles_run_nothing_once_disabled() {
     let mut f = Form::plain(true);
-    // A long press on "hello" selects it and shows the menu.
     let on_hello = f.on_text(10.0);
     f.hold(on_hello);
     f.lift(on_hello);
@@ -571,7 +539,7 @@ fn the_menu_and_the_handles_run_nothing_once_disabled() {
     f.tap(cut);
     assert_eq!(f.state(), before, "a tap where Cut was cuts nothing");
     assert!(f.app.take_requests().is_empty(), "nothing copied");
-    // Where the end handle hung: a tap there reaches the disabled box, which takes nothing.
+    // A tap where the end handle hung reaches the disabled box.
     let field = f.app.layout_of(f.field).expect("alive");
     f.tap((
         f.on_text(caret_x(TEXT, 5)).0 + 11.0,
@@ -589,8 +557,8 @@ fn a_handle_drag_under_way_when_disabled_changes_nothing() {
     f.hold(on_hello);
     f.lift(on_hello);
     assert_eq!(f.selection(), 0..5);
-    // The end handle hangs from the bottom of the line at the end of "hello": grab its
-    // teardrop and drag it right.
+    // The end handle hangs from the bottom of the line at the end of "hello": grab its teardrop and
+    // drag it right.
     let field = f.app.layout_of(f.field).expect("alive");
     let tip = (f.on_text(caret_x(TEXT, 5)).0, field.y + LINE_BOTTOM);
     let grab = (tip.0 + 11.0, tip.1 + 11.0);
@@ -702,8 +670,6 @@ fn the_handle_of_a_disabled_field_does_nothing() {
     assert_eq!(starts(&f.app.take_requests()), 1);
 }
 
-/// Every path works again once `f` is enabled: touch, the keyboard, the IME, paste and the
-/// accessibility actions, with no rebuild.
 fn assert_works_again(f: &mut Form) {
     let u = tree(&mut f.app);
     let (field, node) = input(&u);
@@ -836,7 +802,6 @@ fn a_disabled_field_is_dimmed_in_both_themes_and_follows_font_scale_and_bold() {
 fn a_disabled_field_at_rest_allocates_nothing() {
     let mut f = Form::plain(false);
     assert_steady(&mut f.app);
-    // A refused touch leaves nothing behind.
     f.tap(f.on_text(10.0));
     assert_steady(&mut f.app);
     f.set(true);

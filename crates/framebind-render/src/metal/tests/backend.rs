@@ -1,5 +1,4 @@
-//! `MetalBackend` without a window: the BGRA pipelines, the byte order of a layer frame, `Send`,
-//! the objects `new` refuses, the stage choices, and the device error text.
+//! `MetalBackend` without a window.
 
 use std::ffi::c_void;
 
@@ -76,9 +75,8 @@ fn metal_backend_is_send() {
 }
 
 fn open(layer: *mut c_void) -> Result<MetalBackend, RenderError> {
-    // SAFETY: `layer` is null or a live object for the call, and the tests that make an object
-    // keep it alive until `open` returns; no test needs the main thread, since the object is
-    // refused before any layer property is touched.
+    // SAFETY: `layer` is null or an object the caller keeps alive for the call. It is refused
+    // before any property is touched, so no test needs the main thread.
     unsafe { MetalBackend::open(layer, surface(64), &RendererConfig::new()) }
 }
 
@@ -90,9 +88,7 @@ fn a_null_layer_is_surface_lost() {
     ));
 }
 
-/// Makes an object, offers it to `open` (it must be refused), drops the error and the object's
-/// own reference, and checks a weak reference to it is gone after the pool: `open` kept no
-/// reference.
+/// Checks that `open` refuses the object and keeps no reference to it.
 fn refused_and_not_kept<T: objc2::Message + 'static>(make: impl FnOnce() -> Retained<T>) {
     let weak = autoreleasepool(|_| {
         let object = make();

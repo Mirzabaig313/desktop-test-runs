@@ -11,8 +11,10 @@
 #              Linux machine with binutils: the container of scripts/desktop/run-container.sh. It
 #              looks readelf up before cargo runs (READELF names another one).
 #              Beside the binary it then writes the folder share/: the app's .desktop file, without
-#              which GNOME Shell drops the app's notifications (applications/<app id>.desktop), and
-#              its icon (icons/hicolor/scalable/apps/<app id>.svg). It installs nothing. For the
+#              which GNOME Shell drops the app's notifications (applications/<app id>.desktop), the
+#              file by which the session bus starts the app for a tap on one
+#              (dbus-1/services/<app id>.service), and its icon
+#              (icons/hicolor/scalable/apps/<app id>.svg). It installs nothing. For the
 #              current user: cp -R <the folder>/. ~/.local/share/. The title and the app id are
 #              read from the gallery's main.rs. Where desktop-file-validate is installed, it reads
 #              the entry.
@@ -73,7 +75,8 @@ windows_crates=(-p framebind-render -p framebind-text -p framebind-core -p frame
   -p framebind-widgets -p framebind-host -p framebind-desktop -p framebind-windows
   -p framebind-gallery-desktop -p framebind-plugin-https-desktop
   -p framebind-plugin-connectivity-desktop -p framebind-plugin-file-picker-desktop
-  -p framebind-plugin-demo-desktop -p framebind-plugin-live-update-desktop)
+  -p framebind-plugin-demo-desktop -p framebind-plugin-live-update-desktop
+  -p framebind-plugin-notifications-desktop -p framebind-plugin-secure-store-desktop)
 
 # The Direct3D 11 shaders' folder, and the test that writes, lists and checks it.
 shader_dir=crates/framebind-render/shaders/d3d
@@ -400,10 +403,24 @@ desktop_entry() {
     "Icon=$app_id" "StartupWMClass=$app_id" "Terminal=false" "Categories=Development;"
 }
 
-# Writes the share folder $1 with the entry of the program at $2, readable by every user.
+# The session bus's file for the program at $1, on standard output. dbus-daemon and dbus-broker read an
+# escape differently, so there is none for a path that needs one: status 1.
+bus_service() {
+  case "$1" in *[\"\\\`\$]*) return 1 ;; esac
+  printf '%s\n' "[D-BUS Service]" "Name=$app_id" "Exec=$(exec_value "$1")"
+}
+
+# Writes the share folder $1 with the entry and the bus's file of the program at $2, readable by every
+# user.
 write_share() {
   local entry="$1/applications/$app_id.desktop" icons="$1/icons/hicolor/scalable/apps"
+  local services="$1/dbus-1/services" service
+  if ! service="$(bus_service "$2")"; then
+    service=
+    echo "no .service file: the session bus cannot be told a path with a \", \\, \` or \$, so no tap starts the app"
+  fi
   if ! { rm -rf "$1" && mkdir -p "$1/applications" "$icons" && desktop_entry "$2" >"$entry" &&
+    { [ -z "$service" ] || { mkdir -p "$services" && printf '%s\n' "$service" >"$services/$app_id.service"; }; } &&
     cp crates/framebind-gallery-desktop/icon.svg "$icons/$app_id.svg" && chmod -R u=rwX,go=rX "$1"; } 2>/dev/null; then
     echo "error: cannot write the share folder $1" >&2
     exit 2

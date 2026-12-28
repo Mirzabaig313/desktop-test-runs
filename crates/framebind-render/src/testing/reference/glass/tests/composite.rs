@@ -1,7 +1,6 @@
-//! The glass shader's replica: the shader's source it copies, and what its parts promise: a bend
-//! within the lens and on its own half, a normal that is the distance's gradient, the tone curve on
-//! the encoded luma, and a rim brightest at the top and the bottom.
+//! The replica of the glass shader: the shader's source, and what its parts promise.
 
+use super::NO_RIM;
 use crate::scene::{Glass, GlassRim, Scene};
 use crate::test_support::{glass_at, lens_of, rect};
 use crate::test_support::{normalise, wgsl_function};
@@ -14,8 +13,7 @@ use crate::testing::reference::shaders::rounded_rect_distance;
 
 const GLASS_WGSL: &str = include_str!("../../../../../shaders/glass.wgsl");
 
-/// The functions of `glass.wgsl` that `composite.rs` copies, as they were when it was last brought
-/// in line with them.
+/// The functions that `composite.rs` copies.
 const GLASS_REPLICATED_WGSL: [(&str, &str); 13] = [
     (
         "inside_place",
@@ -255,14 +253,13 @@ fn bend_stays_within_two_lenses() {
             last = bend;
         }
     }
-    // No lens: a number, not 0 over 0.
+    // No lens gives a number, not 0 over 0.
     assert_eq!(lens_bend(0.0, 0.0, 0.0, f32::INFINITY), 0.0);
 }
 
 #[test]
 fn guard_holds_the_bend_to_the_middle() {
-    // A band of half the side whose curve is longer than the side: unguarded, the read near the
-    // edge would pass the middle into the other half. The guard holds every read on its own half.
+    // The curve is longer than the side, so an unguarded read near the edge would pass the middle.
     let half = 10.0;
     for curve in [10.0, 40.0, 256.0] {
         for step in 0..=100 {
@@ -273,10 +270,8 @@ fn guard_holds_the_bend_to_the_middle() {
     }
 }
 
-/// Rows of macOS's own glass at 2x (Liquid Glass at its clearest end, dark; 2026-12-17), each
-/// matched with the row further in that it repeats (correlation 0.98 to 1.00): how far from the edge
-/// a row is, and how far from it the row lies that it repeats. A band of 27 px and a curve of 13.5
-/// px follow them.
+/// Rows of macOS's own glass at 2x: how far a row lies from the edge, and how far the row lies that
+/// it repeats. They fit a band of 27 px and a curve of 13.5 px.
 const MEASURED_ROWS: [(f32, f32); 8] = [
     (1.5, 23.5),
     (2.5, 20.5),
@@ -290,7 +285,7 @@ const MEASURED_ROWS: [(f32, f32); 8] = [
 
 #[test]
 fn lens_follows_the_measured_rows() {
-    // The rows are whole ones, so half a row is the measure's own step; two of them round worse.
+    // The rows are whole ones, so half a row is the measure's own step.
     let mut squares = 0.0;
     for (depth, repeats) in MEASURED_ROWS {
         let reads = depth + lens_bend(depth, 27.0, 13.5, f32::INFINITY);
@@ -336,8 +331,8 @@ fn normal_is_the_distance_gradient() {
 
 #[test]
 fn the_fringe_reads_within_the_lens() {
-    // A pixel of the antialiased fringe lies outside the edge. It is bent as the edge is: more
-    // would read past what the reach counts.
+    // A pixel of the antialiased fringe lies outside the edge. Bent more than the edge is, it would
+    // read past the reach.
     let bounds = rect(40.0, 40.0, 40.0, 40.0);
     let mut scene = Scene::default();
     scene.push_glass(Glass {
@@ -352,8 +347,7 @@ fn the_fringe_reads_within_the_lens() {
     });
     let mut glass = instances(&scene).glass[0];
     glass.backdrop = [0.0, 0.0, 64.0, 64.0];
-    // Each column's red is its own number over 64, so the red read, encoded again, is the position
-    // read.
+    // Each column's red is its own number over 64, so the red shows the position read.
     let mut level = Texels::zeroed(64, 64);
     for y in 0..64 {
         for x in 0..64 {
@@ -374,7 +368,7 @@ fn the_fringe_reads_within_the_lens() {
 
 #[test]
 fn lens_bend_is_b_band_l_curve() {
-    // B at the edge, B / 4 half way along the curve, nothing from the curve in.
+    // The band at the edge, a quarter of it half way along the curve, nothing past the curve.
     let (band, curve) = (27.0, 13.5);
     let at = |depth| lens_bend(depth, band, curve, f32::INFINITY);
     assert_eq!(at(0.0), band);
@@ -385,8 +379,7 @@ fn lens_bend_is_b_band_l_curve() {
 
 #[test]
 fn lens_never_reads_past_the_middle() {
-    // A 24 dp capsule at 2x under Clear's lens (B 0.46 and L 0.32 of the shorter side): every read
-    // lies on its own half, so the two edges' mirrored copies never meet in a seam.
+    // A 24 dp capsule at 2x: the reads of the two edges never cross the middle.
     let half = [100.0, 24.0];
     let (band, curve) = (0.46 * 48.0, 0.32 * 48.0);
     for x in 0..200 {
@@ -407,7 +400,6 @@ fn lens_never_reads_past_the_middle() {
     }
 }
 
-/// `linear` sRGB-encoded, as the tests' own copy.
 fn encoded(linear: f32) -> f32 {
     if linear <= 0.0031308 {
         linear * 12.92
@@ -416,7 +408,6 @@ fn encoded(linear: f32) -> f32 {
     }
 }
 
-/// `encoded` back in linear light.
 fn decoded(encoded: f32) -> f32 {
     if encoded <= 0.04045 {
         encoded / 12.92
@@ -425,7 +416,7 @@ fn decoded(encoded: f32) -> f32 {
     }
 }
 
-/// A 96 by 48 px glass with square corners, no lens and no border, over a level of one colour.
+/// Square corners, no lens and no border, over a level of one colour.
 fn model_glass(tone: [f32; 4], rim: GlassRim) -> (crate::instances::GlassInstance, Texels) {
     let mut scene = Scene::default();
     scene.push_glass(Glass {
@@ -449,16 +440,7 @@ fn model_glass(tone: [f32; 4], rim: GlassRim) -> (crate::instances::GlassInstanc
     (glass, level)
 }
 
-const NO_RIM: GlassRim = GlassRim {
-    line: [0.0; 2],
-    glow: [0.0; 2],
-    line_px: 0.0,
-    glow_px: 0.0,
-    side_power: 0.0,
-    floor: 0.0,
-};
-
-/// The tone curve on the encoded `[0.2, 0.4, 0.6]`, with q0 times `factor`: encoded values.
+/// The tone curve on the encoded `[0.2, 0.4, 0.6]`, with q0 times `factor`.
 fn toned(tone: [f32; 4], factor: f32) -> [f32; 3] {
     let c = [0.2f32, 0.4, 0.6];
     let y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -487,7 +469,7 @@ fn tone_curve_reads_the_luma_in_srgb() {
         }
         assert_eq!(a, 1.0);
     }
-    // The identity curve gives the backdrop back, in the linear light the pass blends in.
+    // The identity curve gives the backdrop back.
     let (glass, level) = model_glass([0.0, 1.0, 0.0, 1.0], NO_RIM);
     let out = glass_fs_main(
         &glass_vs_main(&glass),
@@ -512,7 +494,7 @@ fn rim_is_brightest_top_and_bottom() {
         floor: 0.25,
     };
     let (mut glass, level) = model_glass(tone, rim);
-    // The pixel at (x, y) is `depth` px in on a side whose normal's vertical part is `side`.
+    // `depth` px in, on a side whose normal's vertical part is `side`.
     let expect = |depth: f32, side: f32, factor: f32| {
         let out = toned(tone, factor);
         let dark = 1.0 - (out[0] + out[1] + out[2]) / 3.0;
@@ -544,7 +526,6 @@ fn rim_is_brightest_top_and_bottom() {
             }
         }
     }
-    // The sides are darker than the top by the floor.
     let v = glass_vs_main(&glass);
     let top = glass_fs_main(&v, [48.5, 0.5], &LayerRungs::of_level(level.clone())).expect("inside");
     let side =
@@ -554,7 +535,7 @@ fn rim_is_brightest_top_and_bottom() {
 
 #[test]
 fn sampler_weighs_in_steps_of_1_256() {
-    // Black then white: the read is the weight of the second texel, 0.3 rounded to 77 / 256.
+    // The weight of the second texel, 0.3, is rounded to 77 / 256.
     let mut level = Texels::zeroed(2, 1);
     level.set(1, 0, [1.0; 4]);
     assert_eq!(level.sampled(0.8, 0.5)[0], 77.0 / 256.0);

@@ -1,24 +1,22 @@
-//! What a hardware key does in the focused field, as Android's text views map it.
+//! What a hardware key does in the focused field.
 
 use std::fmt;
 
 use framebind_text::CaretMotion;
 
-// Named only by the doc links.
 #[cfg(doc)]
 use framebind_text::EditBuffer;
 
 use super::{FieldKeyRules, Key, MenuAction, Modifiers};
 
-/// What a key does in the focused field. `None`: not handled. `Debug` hides the character of
-/// an `Insert` (rule 7: it is typed text).
+/// What a key does in the focused field. `Debug` hides the character of an `Insert`.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum KeyCommand {
-    /// An [`EditBuffer::move_caret`], extending when the flag is set.
+    /// An [`EditBuffer::move_caret`]. The flag extends the selection, as in the next two.
     Move(CaretMotion, bool),
-    /// Lines down (up when negative), extending when the flag is set.
+    /// Down by this many lines, or up when negative.
     Line(i32, bool),
-    /// To the line's start (`false`) or end (`true`), extending when the second flag is set.
+    /// To the end of the line, or to its start when the first flag is false.
     Edge(bool, bool),
     Backspace,
     Delete,
@@ -48,10 +46,8 @@ impl fmt::Debug for KeyCommand {
     }
 }
 
-/// Maps a key to its command, as Android's `ArrowKeyMovementMethod` and `TextView` shortcuts
-/// do: Ctrl with the arrows moves by word, with Home/End to the text's ends; Ctrl+A/C/X/V are
-/// menu actions; Enter is the action in a one-line field and a newline in a multiline one.
-/// `rules` adds what only some platforms have.
+/// Maps a key as Android's `ArrowKeyMovementMethod` and `TextView` do. `rules` adds the keys that
+/// only some platforms have. `None` for a key the field leaves alone.
 pub(crate) fn key_command(
     key: Key,
     mods: Modifiers,
@@ -87,7 +83,7 @@ pub(crate) fn key_command(
         | Key::PageDown
         | Key::Insert
         | Key::F(_) => return None,
-        // Before Ctrl's: Ctrl and Alt with a character is a shortcut of the app's, not Copy.
+        // Checked before Ctrl, because Ctrl+Alt with a character is a shortcut of the app.
         Key::Char(_) if mods.alt && rules.alt_shortcuts => return None,
         Key::Char(c) if mods.ctrl => match c.to_ascii_lowercase() {
             'a' => KeyCommand::Menu(MenuAction::SelectAll),
@@ -96,15 +92,15 @@ pub(crate) fn key_command(
             'v' => KeyCommand::Menu(MenuAction::Paste),
             _ => return None,
         },
-        // Meta shortcuts are the system's; control characters come as their own keys.
+        // Meta shortcuts belong to the system.
         Key::Char(_) if mods.meta => return None,
         Key::Char(c) if c.is_control() => return None,
         Key::Char(c) => KeyCommand::Insert(c),
     })
 }
 
-/// The menu action of a clipboard key older than Ctrl+C, Ctrl+X and Ctrl+V, pressed with exactly
-/// its modifier ([`FieldKeyRules::clipboard_keys`]).
+/// The clipboard keys with Insert and Delete ([`FieldKeyRules::clipboard_keys`]). They count only
+/// with exactly their own modifier.
 fn clipboard_key(key: Key, mods: Modifiers) -> Option<MenuAction> {
     let only_shift = Modifiers {
         shift: true,

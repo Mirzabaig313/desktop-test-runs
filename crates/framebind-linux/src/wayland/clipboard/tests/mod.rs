@@ -1,6 +1,4 @@
-//! The clipboard's decisions over a fake port: what a copy offers, when our clip is cleared and
-//! wiped, what a send gets, the paste's one read at a time, and a cut's confirmation through the
-//! driver to an app with a field.
+//! The clipboard's decisions over a fake port.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -27,17 +25,17 @@ mod writer;
 #[cfg(target_os = "linux")]
 mod machine;
 
-/// The hang guard of a wait on another thread.
+/// Only guards against a hang.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
-/// The clock of the tests, in ns: a copy at `T0`.
+/// The time of a copy, in ns.
 const T0: i64 = 1_000_000_000;
-/// The serial of the seat's last press.
+/// The serial of the last press.
 const PRESS: Option<u32> = Some(41);
 /// `SENSITIVE_CLIP_MS` in ns.
 const SIXTY_S: i64 = 60_000_000_000;
 
-/// What the fake port was asked, in order.
+/// The calls on the fake port.
 #[derive(Debug, PartialEq, Eq)]
 enum Asked {
     Offer(u64, Vec<&'static str>),
@@ -45,8 +43,7 @@ enum Asked {
     Read,
 }
 
-/// A port that writes down what it is asked; a copy needs `can_offer` (a data device), a read
-/// `can_read`.
+/// A port that records its calls. `can_offer` stands for a data device.
 struct FakePort {
     asked: Vec<Asked>,
     can_offer: bool,
@@ -94,7 +91,7 @@ fn copy(text: &str, sensitive: bool, serial: u64) -> PlatformRequest {
     }
 }
 
-/// `clipboard` after the copy `serial` of `text`, carried out at `T0`.
+/// Copies `text` with the serial `serial` at `T0`.
 fn copied(
     clipboard: &mut Clipboard,
     port: &mut FakePort,
@@ -110,7 +107,7 @@ fn copied(
     clipboard.carry_out(port, PRESS, T0);
 }
 
-/// A weak handle on the text our source `source` serves, which dies once the text is wiped.
+/// A weak handle to the text that `source` serves. It dies when the text is wiped.
 fn served_text(clipboard: &Clipboard, source: u64) -> Weak<Zeroizing<Vec<u8>>> {
     match clipboard.payload(source, Kinds::of(TEXT_TYPES[0])) {
         Some(Payload::Text(text)) => Arc::downgrade(&text),
@@ -175,7 +172,7 @@ fn a_send_of_another_type_is_refused() {
             "{mime_type}"
         );
     }
-    // A source that is not our clip's sends nothing.
+    // Not our clip's source.
     assert!(clipboard.payload(2, Kinds::of(TEXT_TYPES[0])).is_none());
 }
 
@@ -200,7 +197,7 @@ fn a_copy_before_any_press_is_refused() {
     port.take();
     assert!(clipboard.take(copy("after", false, 2), None).is_none());
     clipboard.carry_out(&mut port, None, T0);
-    // Nothing offered: the clip before stays, with its clear.
+    // The clip before stays, with its clear.
     assert!(port.take().is_empty());
     let payload = clipboard.payload(1, Kinds::of(TEXT_TYPES[0]));
     assert_eq!(payload.as_ref().map(Payload::bytes), Some(&b"before"[..]));
@@ -222,7 +219,7 @@ fn a_second_copy_withdraws_the_first() {
         ]
     );
     assert!(first.upgrade().is_none(), "the first clip's text is wiped");
-    // The plain copy ended the first's clear.
+    // The plain copy ended the first one's clear.
     assert_eq!(clipboard.timer_change(T0), None);
 }
 
@@ -236,7 +233,7 @@ fn the_sensitive_clip_is_cleared_after_sixty_seconds() {
         Some(TimerSetting::after_ns(SIXTY_S))
     );
     let text = served_text(&clipboard, 1);
-    // A timer that fires early leaves it.
+    // A timer that fires early changes nothing.
     clipboard.expired(&mut port, T0 + SIXTY_S - 1);
     assert!(port.take().is_empty());
     clipboard.expired(&mut port, T0 + SIXTY_S);
@@ -279,7 +276,7 @@ fn a_cancelled_source_wipes_our_copy() {
     let (mut clipboard, mut port) = (Clipboard::default(), FakePort::new());
     copied(&mut clipboard, &mut port, "hunter2", true, 1);
     let text = served_text(&clipboard, 1);
-    // A source of an older copy changes nothing.
+    // The source of an older copy.
     clipboard.cancelled(7);
     assert!(text.upgrade().is_some());
     clipboard.cancelled(1);
@@ -304,7 +301,7 @@ fn core_s_clear_request_clears_the_clip() {
     copied(&mut clipboard, &mut port, "hunter2", true, 4);
     port.take();
     assert!(clipboard.timer_change(T0).is_some());
-    // Another copy's serial leaves it.
+    // The serial of another copy.
     assert!(
         clipboard
             .take(PlatformRequest::ClearClipboard { serial: 3 }, None)
@@ -319,7 +316,6 @@ fn core_s_clear_request_clears_the_clip() {
     );
     clipboard.carry_out(&mut port, PRESS, T0);
     assert_eq!(port.take(), [Asked::Withdraw(1)]);
-    // The timer finds nothing pending after it.
     assert_eq!(clipboard.timer_change(T0), Some(TimerSetting::Cancel));
 }
 
@@ -332,18 +328,18 @@ fn exit_clears_a_sensitive_clip_still_ours() {
     assert_eq!(port.take(), [Asked::Withdraw(1)]);
 }
 
-/// The serial of a later event of the seat.
+/// The serial of a later event.
 const NEWER: Option<u32> = Some(57);
 const BLANK: [&str; 1] = ["x-kde-passwordManagerHint"];
 
-/// The clipboard over a compositor that keeps a copy of each clip, which the app accepts or not.
+/// A clipboard on a compositor that keeps clips, which the app accepts or not.
 fn over_a_keeper(accepts: bool) -> Clipboard {
     let mut clipboard = Clipboard::default();
     clipboard.set_keeping(ClipKeeping::of(true, accepts));
     clipboard
 }
 
-/// Mutter's globals as its versions 42.0 to 49.0 name them, in part, and those of others.
+/// Some of the globals of Mutter 42 to 49, and of other compositors.
 #[test]
 fn globals_tell_who_keeps_clips() {
     let common = ["wl_compositor", "wl_data_device_manager", "xdg_wm_base"];
@@ -374,7 +370,7 @@ fn globals_tell_who_keeps_clips() {
     }
 }
 
-/// The default on GNOME, as on the Mac: nothing reaches the clipboard, and the text is wiped.
+/// The default on GNOME.
 #[test]
 fn a_kept_sensitive_copy_is_refused() {
     let (mut clipboard, mut port) = (over_a_keeper(false), FakePort::new());
@@ -395,7 +391,7 @@ fn a_kept_sensitive_copy_is_refused() {
     );
 }
 
-/// Our source stays the selection, so that no paste reaches the compositor's copy.
+/// Our source stays the selection, so no paste reaches the compositor's copy.
 #[test]
 fn a_kept_clip_gives_nothing_after_sixty_seconds() {
     let (mut clipboard, mut port) = (over_a_keeper(true), FakePort::new());
@@ -410,8 +406,8 @@ fn a_kept_clip_gives_nothing_after_sixty_seconds() {
     assert!(port.take().is_empty(), "the source is not destroyed");
 }
 
-/// The compositor says nothing when it refuses, so the clear is tried at each return of the
-/// keyboard until our source is cancelled.
+/// The compositor does not report a refusal, so the clear is tried at each focus until our source
+/// is cancelled.
 #[test]
 fn an_owed_clear_is_tried_until_taken() {
     let (mut clipboard, mut port) = (over_a_keeper(true), FakePort::new());
@@ -422,14 +418,14 @@ fn an_owed_clear_is_tried_until_taken() {
     clipboard.expired(&mut port, T0 + SIXTY_S);
     clipboard.clear_owed(&mut port, NEWER);
     assert_eq!(port.take(), [Asked::Offer(2, BLANK.to_vec())]);
-    // Without the focus the compositor cancels the one that was to take its place.
+    // Without the focus, the compositor cancels the new source instead.
     clipboard.cancelled(2);
     clipboard.clear_owed(&mut port, NEWER);
     assert!(port.take().is_empty(), "not again and again");
     clipboard.focus_came();
     clipboard.clear_owed(&mut port, NEWER);
     assert_eq!(port.take(), [Asked::Offer(3, BLANK.to_vec())]);
-    // Ignored for its serial: the source stays unused until the next try.
+    // Ignored because of its serial. The source stays until the next try.
     clipboard.focus_came();
     clipboard.clear_owed(&mut port, NEWER);
     assert_eq!(
@@ -442,7 +438,7 @@ fn an_owed_clear_is_tried_until_taken() {
     assert!(port.take().is_empty(), "taken: nothing is owed");
 }
 
-/// Another client's copy cancels our source, so its clip is not cleared for ours.
+/// Another client's copy cancels our source, and that client's clip must stay.
 #[test]
 fn an_owed_clear_leaves_another_clients_clip() {
     let (mut clipboard, mut port) = (over_a_keeper(true), FakePort::new());
@@ -458,7 +454,7 @@ fn an_owed_clear_leaves_another_clients_clip() {
 
 #[test]
 fn exit_asks_the_desktop_to_drop_its_copy() {
-    // Before the 60 s and after them, with the focus never back.
+    // Before and after the 60 s, without ever getting the focus back.
     for expires in [false, true] {
         let (mut clipboard, mut port) = (over_a_keeper(true), FakePort::new());
         copied(&mut clipboard, &mut port, "hunter2", true, 1);
@@ -577,14 +573,14 @@ fn only_our_own_types_confirm_a_copy() {
 fn the_first_selection_after_a_copy_decides() {
     let (mut clipboard, mut port) = (Clipboard::default(), FakePort::new());
     copied(&mut clipboard, &mut port, "cut", false, 9);
-    // Another client's selection, then one of our types: the second is not ours to trust.
+    // Another client's selection, then one with our types. Only the first event counts.
     assert_eq!(clipboard.selection(Some(Kinds::of("text/html"))), None);
     assert_eq!(clipboard.selection(Some(Kinds::offered(false))), None);
 }
 
 const INK: Rgba = Rgba(20, 20, 20, 255);
 
-/// A window with one field holding "cut me", focused.
+/// A window with one focused field that holds "cut me".
 struct FieldApp {
     fixture: crate::test_support::Fixture,
     buffer: Signal<EditBuffer>,
@@ -616,7 +612,7 @@ impl FieldApp {
         }
     }
 
-    /// Runs `f` in the app, then takes its requests as the driver does after a call.
+    /// Runs `f` in the app, then takes its requests as the driver does.
     fn app(&mut self, f: impl FnOnce()) {
         self.fixture.driver.core.app_mut().update(f);
         self.fixture.driver.input(false, T0);
@@ -684,7 +680,7 @@ fn a_paste_goes_only_to_its_field() {
     let focused = window.fixture.driver.core.focused_element();
     assert!(focused.is_some());
     assert!(window.clipboard().read_ended(focused));
-    // A paste whose field lost the focus during the read goes nowhere.
+    // The field lost the focus during the read, so the paste is dropped.
     window.app(clipboard_paste);
     window.clipboard().carry_out(&mut port, PRESS, T0);
     let focus = window.focus;
@@ -702,7 +698,6 @@ fn an_idle_clipboard_step_makes_no_heap_operation() {
     let _serial = heap::exclusive();
     let (input, core) = (&mut driver.shell_input, &mut driver.core);
     let ops = heap::ops_here(|| {
-        // The shell's one pass over the app's requests, the clipboard's take in it.
         input.after_app_call(core);
         input.clipboard.carry_out(&mut port, PRESS, T0);
         assert_eq!(input.clipboard.timer_change(T0), None);

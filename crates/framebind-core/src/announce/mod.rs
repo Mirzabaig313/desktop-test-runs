@@ -1,29 +1,12 @@
-//! Spoken announcements: [`announce`] asks screen readers to speak a message ("Copied", an
-//! error, a dialog that opened) without the user moving to anything.
+//! Messages that a screen reader speaks without the user moving to anything ([`announce`]).
 //!
-//! An announcement travels in the accessibility tree the platform adapter already carries.
-//! The next tree build ([`App::accessibility_tree`](crate::App::accessibility_tree)) hands it
-//! over as a node of its own under the window root: a [`Live`](accesskit::Live) label with the
-//! text as its value, no size and no action, on a node id never used before, so a service hears
-//! every one, the same text twice in a row too. An adapter speaks a live node when it is added
-//! (or its text changes), so that build raises the announcement once.
+//! An announcement is a node of its own in the accessibility tree: a [`Live`](accesskit::Live)
+//! label under the window root. The next tree build
+//! ([`App::accessibility_tree`](crate::App::accessibility_tree)) adds it with an id never used
+//! before, so the same text is spoken again when it is announced twice. The node then stays for
+//! [`ANNOUNCE_KEEP_MS`], because a screen reader fetches it only after the event reaches it.
 //!
-//! The node then stays, unchanged (same id, text and politeness: no second event), in every
-//! build for [`ANNOUNCE_KEEP_MS`]: a screen reader fetches the node after the event reaches
-//! it, and a node already gone by then says nothing. That time counts from the first frame
-//! after the hand-over (a timer that asks for no frame before it is due, never early). When it
-//! is over, the timer marks the tree changed (a [routine](crate::AccessibilityChange::Routine)
-//! change), and the next build leaves the node out, which raises nothing.
-//!
-//! An announcement made is an [urgent](crate::AccessibilityChange::Urgent) change: a platform
-//! sends it on the frame it happens, with anything it was holding back.
-//!
-//! The text is never logged (`Debug` shows its urgency and length). The copy kept here is
-//! wiped when its node leaves the tree handed to the adapter: at most about
-//! [`ANNOUNCE_KEEP_MS`] plus one of the platform's intervals after its first hand-over, or at
-//! once when it is dropped (a burst past [`MAX_ANNOUNCEMENTS`], accessibility turned off, the
-//! lock path, the app going to the background, the app gone). The adapter's own copy goes with
-//! the node.
+//! Each text is wiped when its node leaves the tree or when it is dropped before that.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -40,38 +23,31 @@ use crate::reactive::{Scope, extension};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Urgency {
-    /// Spoken once the reader finishes what it is saying ("Copied", "Saved").
+    /// Spoken when the reader has finished what it is saying. For "Copied" or "Saved".
     Polite,
-    /// Spoken at once, cutting off what the reader is saying (an error that blocks the user).
+    /// Spoken at once, interrupting the reader. For an error that blocks the user.
     Assertive,
 }
 
-/// Announcements kept at most, those waiting for a build and those still shown together; past
-/// this, the oldest shown one goes first, then the oldest waiting one (each wiped).
+/// The most announcements kept, waiting and shown together. Past it the oldest shown one goes
+/// first, then the oldest waiting one.
 pub(crate) const MAX_ANNOUNCEMENTS: usize = 4;
 
-/// The longest text kept, in `char`s; the rest is cut off (and wiped). A message, not a page.
+/// The longest text kept, in `char`s.
 pub(crate) const MAX_ANNOUNCE_CHARS: usize = 1_000;
 
-/// How long a handed-over announcement stays in the tree, counted from the first frame after
-/// its hand-over.
-///
-/// The timer is armed by the build, which runs outside a frame, so it counts from the next
-/// frame's time: never early, even when the last frame was long ago, at the cost of one extra
-/// (empty) frame per build that hands announcements over. Then nothing ticks until it fires.
-/// The build after it fires leaves the node out: that build itself is the "later build" that
-/// carried the node past its first one, so no second update is needed to remove it.
+/// How long an announcement stays in the tree, counted from the first frame after the build that
+/// added it.
 pub(crate) const ANNOUNCE_KEEP_MS: u16 = 1_000;
 
-/// One announcement. Its text is wiped when it drops.
+/// Wipes its text when dropped.
 pub(crate) struct Announcement {
     text: String,
     urgency: Urgency,
 }
 
 impl Announcement {
-    /// `text` cut to [`MAX_ANNOUNCE_CHARS`] at a `char` boundary. A longer text is copied
-    /// shorter and wiped whole.
+    /// Cuts `text` to [`MAX_ANNOUNCE_CHARS`] and wipes a text that was too long.
     fn new(mut text: String, urgency: Urgency) -> Announcement {
         if let Some((cut, _)) = text.char_indices().nth(MAX_ANNOUNCE_CHARS) {
             let kept = text[..cut].to_owned();
@@ -89,7 +65,7 @@ impl Drop for Announcement {
 }
 
 impl fmt::Debug for Announcement {
-    /// The urgency and the length, never the text.
+    /// Prints the length and not the text.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Announcement")
             .field("urgency", &self.urgency)
@@ -98,44 +74,32 @@ impl fmt::Debug for Announcement {
     }
 }
 
-/// A handed-over announcement, kept in the tree until its timer says it may go.
+/// An announcement that is in the tree.
 #[derive(Debug)]
 pub(crate) struct Shown {
     announcement: Announcement,
     id: NodeId,
-    /// Fires [`ANNOUNCE_KEEP_MS`] after the first frame after the hand-over.
     timer: Timer,
-    /// The timer fired: the next build leaves the node out.
+    /// The timer fired, and the next build leaves the node out.
     expired: bool,
 }
 
-/// The runtime's announcements (a runtime extension, as the plugin side is, so widget code
-/// reaches it with no `App`). UI thread only.
-///
-/// Each text is wiped when its node leaves the tree handed to the adapter (at most about
-/// [`ANNOUNCE_KEEP_MS`] plus one interval after its first hand-over), or at once when it is
-/// dropped unshown or early.
+/// The runtime's announcements, for the UI thread.
 #[derive(Default, Debug)]
 pub(crate) struct Announcer {
-    /// Whether an accessibility service is active (see
-    /// [`App::set_accessibility_active`](crate::App::set_accessibility_active)). While it is
-    /// not, nothing is kept.
+    /// Whether an accessibility service is active. Nothing is kept while none is.
     active: Cell<bool>,
-    /// The app is in the background (see
-    /// [`App::set_foreground`](crate::App::set_foreground)): nothing is kept, as no timer would
-    /// fire to take a shown one out again.
+    /// Nothing is kept in the background, where no timer would remove it.
     background: Cell<bool>,
-    /// Made since the last build, oldest first.
+    /// Announced since the last build, oldest first.
     pending: RefCell<VecDeque<Announcement>>,
-    /// Handed over and still in the tree, oldest first. With `pending`, at most
-    /// [`MAX_ANNOUNCEMENTS`].
+    /// In the tree, oldest first.
     shown: RefCell<VecDeque<Shown>>,
 }
 
 impl Announcer {
-    /// Keeps `announcement` for the next build, when a service is active, the app is in the
-    /// foreground and it says something; else it drops (wiped). Past [`MAX_ANNOUNCEMENTS`],
-    /// the oldest shown one goes, else the oldest waiting one. Inside the runtime.
+    /// Keeps `announcement` for the next build, or drops it when nobody would hear it. Must run
+    /// inside the runtime.
     fn push(&self, announcement: Announcement) {
         if !self.active.get() || self.background.get() || announcement.text.is_empty() {
             return;
@@ -150,8 +114,7 @@ impl Announcer {
         self.pending.borrow_mut().push_back(announcement);
     }
 
-    /// See [`App::set_accessibility_active`](crate::App::set_accessibility_active). Inside the
-    /// runtime.
+    /// Must run inside the runtime.
     pub(crate) fn set_active(&self, active: bool) {
         self.active.set(active);
         if !active {
@@ -159,16 +122,15 @@ impl Announcer {
         }
     }
 
-    /// Whether the app is in the foreground. Nothing is kept while it is not (the caller drops
-    /// what was kept).
+    /// In the background nothing new is kept. The caller clears what is.
     pub(crate) fn set_foreground(&self, foreground: bool) {
         self.background.set(!foreground);
     }
 
-    /// Drops (wipes) every announcement, waiting or shown, and cancels their timers. True
-    /// when one was shown: the tree changes. Inside the runtime.
+    /// Drops every announcement and its timer. True when the tree changes. Must run inside the
+    /// runtime.
     pub(crate) fn clear(&self) -> bool {
-        // Taken out first: the cancels and drops run with no borrow held.
+        // Taken out first, so that nothing is borrowed during the cancels and drops.
         drop(std::mem::take(&mut *self.pending.borrow_mut()));
         let shown = std::mem::take(&mut *self.shown.borrow_mut());
         let any = !shown.is_empty();
@@ -178,25 +140,22 @@ impl Announcer {
         any
     }
 
-    /// Whether an announcement waits for the next build.
     pub(crate) fn has_pending(&self) -> bool {
         !self.pending.borrow().is_empty()
     }
 
-    /// How many wait for the next build.
     pub(crate) fn pending_len(&self) -> usize {
         self.pending.borrow().len()
     }
 
-    /// Whether a shown announcement's time is over: the next build leaves it out.
+    /// Whether the next build leaves a shown announcement out.
     pub(crate) fn has_expired(&self) -> bool {
         self.shown.borrow().iter().any(|s| s.expired)
     }
 
-    /// Readies the announcements for a build: takes out the shown ones whose time is over
-    /// (returned, for the caller to drop once the build is made, which wipes them), and moves
-    /// the waiting ones to the shown, each with a node id from `fresh` and a timer owned by
-    /// `scope`. Inside the runtime.
+    /// Moves the waiting announcements into the tree, with ids from `fresh` and timers owned by
+    /// `scope`, and returns the expired ones. The caller drops those after the build. Must run
+    /// inside the runtime.
     pub(crate) fn hand_over(
         &self,
         scope: Scope,
@@ -209,9 +168,8 @@ impl Announcer {
         let pending = std::mem::take(&mut *self.pending.borrow_mut());
         for announcement in pending {
             let id = fresh();
-            // Outside a frame, so it counts from the next frame's time: never early. Owned by
-            // the app's scope, not by the handler that announced. Its only effect is the change
-            // at its deadline, so it gets no frame lead: a frame before it would draw nothing.
+            // The build runs outside a frame, so the timer counts from the next one. It asks for no
+            // frame ahead of its deadline, because that frame would draw nothing.
             let timer = scope.run(|| {
                 after_without_lead(u32::from(ANNOUNCE_KEEP_MS), move || announcer().expire(id))
             });
@@ -225,7 +183,7 @@ impl Announcer {
         gone
     }
 
-    /// The shown announcements' nodes, oldest first, as `(id, text, urgency)`.
+    /// Calls `f` with the shown announcements, oldest first.
     pub(crate) fn with_shown<R>(
         &self,
         f: impl FnOnce(&mut dyn Iterator<Item = (NodeId, &str, Urgency)>) -> R,
@@ -237,7 +195,6 @@ impl Announcer {
         f(&mut items)
     }
 
-    /// `id`'s time is over (its timer fired).
     fn expire(&self, id: NodeId) {
         if let Some(s) = self.shown.borrow_mut().iter_mut().find(|s| s.id == id) {
             s.expired = true;
@@ -245,42 +202,26 @@ impl Announcer {
     }
 }
 
-/// Asks screen readers to speak `text`. Does nothing while no accessibility service is active.
+/// Asks screen readers to speak `text`. Does nothing while no accessibility service is active or
+/// the app is in the background.
 ///
-/// Nothing is kept while the app is in the background either
-/// ([`App::set_foreground`](crate::App::set_foreground)): nothing can be spoken from there, so
-/// a message announced then (by a plugin reply, an effect reacting to the app leaving) is
-/// dropped and wiped at once, and nothing stale is spoken on return.
+/// The message goes out with the next accessibility update, which the platform sends at once (see
+/// [`AccessibilityChange::Urgent`](crate::AccessibilityChange::Urgent)). At most 4 messages are
+/// kept, and the oldest goes first. A text is cut at 1,000 characters.
 ///
-/// Callable wherever the runtime is current: a handler, an effect, a timer, a plugin reply
-/// callback. The message goes out with the next accessibility update, which the platform sends
-/// at once (see [`AccessibilityChange::Urgent`](crate::AccessibilityChange::Urgent)), and its
-/// node stays in the tree for about a second so the screen reader can read it. At most 4 are
-/// kept, waiting or shown; past that the oldest goes. A text longer than 1,000 characters is
-/// cut there. An empty text says nothing and is dropped.
-///
-/// The text is never logged. The copy kept here is wiped when its node leaves the tree handed
-/// to the platform (about a second plus one of the platform's intervals after it went out), or
-/// at once when it is dropped: a burst past 4, accessibility turned off, the lock path
-/// ([`App::wipe_sensitive`](crate::App::wipe_sensitive)) or memory pressure
-/// ([`App::clear_text_caches`](crate::App::clear_text_caches)), the app going to the
-/// background, the app gone. Announce nothing secret all the same: the screen reader speaks it
-/// aloud.
-///
-/// # Panics
-///
-/// Outside [`Runtime::enter`](crate::Runtime::enter), like the other runtime functions.
-pub fn announce(text: impl Into<String>, urgency: Urgency) {
-    // Made first, so a text dropped unkept is wiped too.
-    let announcement = Announcement::new(text.into(), urgency);
-    announcer().push(announcement);
-}
-
-/// The runtime's announcer.
+/// The text is never logged, and the copy kept here is wiped after about a second. Still, announce
+/// nothing secret: the screen reader speaks it aloud.
 ///
 /// # Panics
 ///
 /// Outside [`Runtime::enter`](crate::Runtime::enter).
+pub fn announce(text: impl Into<String>, urgency: Urgency) {
+    // Made first, so that a text that is not kept is wiped too.
+    let announcement = Announcement::new(text.into(), urgency);
+    announcer().push(announcement);
+}
+
+/// The runtime's announcer. Panics outside [`Runtime::enter`](crate::Runtime::enter).
 pub(crate) fn announcer() -> Rc<Announcer> {
     extension::<Announcer>()
 }

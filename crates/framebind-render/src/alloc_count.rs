@@ -1,10 +1,4 @@
-//! Counts the heap operations of the calling thread, for tests that pin "allocates nothing".
-//! Tests run on several threads at once; counting per thread keeps them apart.
-//!
-//! `framebind-android`'s `test_support::heap` is a near twin that counts threads a test marks
-//! (a UI and a render thread at once). Each is its own test binary's global allocator;
-//! sharing one would mean exporting test code from here behind a dev-only feature, which
-//! some 40 lines do not warrant.
+//! Counts the heap operations of the calling thread, for tests that check a path allocates nothing.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -12,13 +6,12 @@ use std::cell::Cell;
 struct Counting;
 
 thread_local! {
-    /// `Some(n)` while this thread counts. Const-initialised and without a destructor, so
-    /// reading it from inside the allocator never allocates.
+    /// `Some(n)` while this thread counts. Has no destructor, so the allocator may read it.
     static COUNT: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 fn bump() {
-    // `try_with`: the allocator also runs while a thread's locals are being torn down.
+    // The allocator also runs while a thread's locals are being torn down.
     let _ = COUNT.try_with(|c| {
         if let Some(n) = c.get() {
             c.set(Some(n + 1));
@@ -26,7 +19,7 @@ fn bump() {
     });
 }
 
-// SAFETY: every call goes straight to the system allocator with the caller's arguments.
+// SAFETY: every call goes to the system allocator with the caller's arguments.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         bump();
@@ -56,7 +49,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static GLOBAL: Counting = Counting;
 
-/// The allocations, reallocations and frees this thread makes while `f` runs.
+/// The number of allocations, reallocations and frees this thread makes while `f` runs.
 pub(crate) fn heap_ops(f: impl FnOnce()) -> u64 {
     COUNT.with(|c| c.set(Some(0)));
     f();

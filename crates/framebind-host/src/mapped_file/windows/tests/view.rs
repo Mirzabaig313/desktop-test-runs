@@ -1,5 +1,3 @@
-//! The mapping on a real Windows. Every panic message holds numbers and fixed words only.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -9,13 +7,11 @@ use super::super::view::{
 
 const MAX: u64 = 64 << 20;
 
-/// The fonts folder, as the machine names it.
 fn fonts() -> PathBuf {
     let windows = std::env::var_os("SystemRoot").expect("Windows sets it");
     Path::new(&windows).join("Fonts")
 }
 
-/// A folder of this test's own, deleted on drop.
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -33,7 +29,6 @@ impl Drop for TempDir {
     }
 }
 
-/// Runs `icacls` on `path`, and says whether it went through.
 fn icacls(path: &Path, rights: &[&str]) -> bool {
     Command::new("icacls")
         .arg(path)
@@ -82,9 +77,8 @@ fn a_file_others_can_write_is_refused() {
     let dir = TempDir::new("writable");
     let path = dir.0.join("font.ttf");
     std::fs::write(&path, b"font").expect("temp file");
-    // Only administrators first: an elevated run could own such a file itself. A new file can hold
-    // entries of its own beside those it inherits (its maker's, from the default access list),
-    // which `/inheritance:r` keeps: `/reset` puts inherited ones in their place first.
+    // Only administrators at first. `/inheritance:r` keeps a new file's own entries, so `/reset`
+    // replaces them by inherited ones before.
     assert!(icacls(&path, &["/reset"]), "icacls, reset");
     let closed = [
         "/inheritance:r",
@@ -132,8 +126,8 @@ fn a_size_past_the_bound_is_refused() {
 
 #[test]
 fn a_link_at_a_resolved_path_is_refused() {
-    // A link put in the file's place after its path was resolved. Making one needs an elevated
-    // run or the developer mode, which the test machine has.
+    // A link put at the path after it was resolved. Making one needs an elevated run or the
+    // developer mode.
     let dir = TempDir::new("link");
     let target = std::fs::canonicalize(fonts().join("segoeui.ttf")).expect("there");
     let link = dir.0.join("font.ttf");

@@ -360,7 +360,7 @@ One row per common control. For GPUI, P means gpui-kit (`longbridge/gpui-kit`, A
 | Accessible text | Caret and selection exposed to screen readers | B | ? | ? | OS (web) | B | ? | B | partial: text runs per line for fields | Qt `QAccessibleTextInterface`; WPF, WinUI `TextPattern` |
 | Keyboard-only operation | Every built-in control works without a pointer | B | ? | B | OS (web) | B | B | B | partial: Tab, arrows, Enter, Space |  |
 | OS text size | Follow the OS text-size setting | ? | ? | ? | ? | ? | ? | B | yes: `Env::font_scale` (Android) | WinUI follows the Windows text-size setting |
-| Reduced motion | Follow the OS reduce-motion setting | ? | P | B | OS (web) | ? | ? | OS | partial: `Env::reduce_motion` on Android, read by the dialog (D-IOS-12 for iOS) | gpui-kit `reduce_motion`; Flutter `MediaQuery.disableAnimations`; Electron `prefers-reduced-motion`; WinUI through `UISettings.AnimationsEnabled` |
+| Reduced motion | Follow the OS reduce-motion setting | ? | P | B | OS (web) | ? | ? | OS | partial: `Env::reduce_motion` on Android, iOS and macOS, read by the dialog | gpui-kit `reduce_motion`; Flutter `MediaQuery.disableAnimations`; Electron `prefers-reduced-motion`; WinUI through `UISettings.AnimationsEnabled` |
 | Accessibility checks in tests | Automated accessibility rules | N | N | B | OS (web) | OS | ? | OS | partial: tree checked with `accesskit_consumer` | Flutter `meetsGuideline`; Electron Chrome DevTools; Windows Accessibility Insights |
 
 ### 3.12 Internationalisation

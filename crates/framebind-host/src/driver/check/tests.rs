@@ -1,5 +1,3 @@
-//! The check run's steps: its two lines, its waits and its end.
-
 use std::ffi::OsString;
 
 use crate::testing::{lines, recording_log};

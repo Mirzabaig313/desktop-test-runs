@@ -1,18 +1,11 @@
-//! `framebind build`: builds the app's APK as `scripts/build-android.sh` does for an app root,
-//! and prints `APK: <path>`.
+//! `framebind build` for Android: runs the app's Gradle wrapper, checks the APK and prints its
+//! path.
 //!
-//! [`prepare`] finds the app, the SDK and the tools and refuses what it can before any tool
-//! runs; [`assemble`] then makes the lock when there is none, fetches the crates, checks the
-//! app's Framebind version, runs the app's own Gradle wrapper and checks the APK with the SDK's
-//! `zipalign`. `run` calls the same two steps with its device's ABI.
+//! [`prepare`] refuses what it can before any tool runs, [`assemble`] does the build. `framebind
+//! run` uses both.
 //!
-//! The wrapper runs with the Gradle root as its working folder, never with `-p <root>`: on
-//! Windows it is a batch file, and a path in its arguments would reach `cmd.exe`'s own decoding.
-//! For the same reason every argument after `--` is checked before a batch wrapper runs
-//! (exit 64), and so is the wrapper's own path (exit 2). There is no lock folder, unlike the
-//! script's: an app on the published plugin compiles no included `build-logic`. The paths the
-//! manifest names are tidied of `.` and `..` as the script's `cd` reads them, so the printed
-//! APK path is the script's.
+//! The wrapper runs in the Gradle root, not with `-p <root>`. On Windows it is a batch file, and a
+//! path in its arguments would be parsed again by `cmd.exe`.
 
 mod debug_key;
 #[cfg(test)]
@@ -25,34 +18,32 @@ use crate::arguments::{Abi, BuildOptions, Profile};
 use crate::device::{self, ABI_PROPERTY, NotOne};
 use crate::exit::Failure;
 use crate::output;
+use crate::pins::BUILD_TOOLS_VERSION;
 use crate::project::workspace::{Workspace, lock_and_fetch};
 use crate::project::{self, App, Sdk, version};
 use crate::system::{Captured, Invocation, Os, System, announce};
 use crate::tools::{self, BatchRefusal, check_batch_argument};
 
-/// The settings file the script requires in the Gradle root.
 const SETTINGS_FILE: &str = "settings.gradle.kts";
 
-/// The file that makes a folder a Cargo workspace.
 const CARGO_MANIFEST: &str = "Cargo.toml";
 
-/// `zipalign`'s check of 16 KB alignment, before the APK's path.
+/// Checks 16 KB alignment. The APK's path follows.
 const ZIPALIGN_CHECK: [&str; 5] = ["-c", "-P", "16", "-v", "4"];
 
-/// What `build` found before running any tool.
+/// What [`prepare`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Prepared {
-    /// The app, its Gradle root and workspace tidied of `.` and `..`.
+    /// With its paths tidied.
     pub(crate) app: App,
     pub(crate) sdk: Sdk,
     pub(crate) cargo: PathBuf,
     pub(crate) zipalign: PathBuf,
-    /// `gradlew`, or `gradlew.bat` on Windows, in the Gradle root.
+    /// `gradlew`, or `gradlew.bat` on Windows.
     pub(crate) gradlew: PathBuf,
 }
 
-/// Builds the APK and prints its path on standard output, after a warning when a release is signed with
-/// the debug key.
+/// Builds the APK and prints its path. Warns when a release is signed with the debug key.
 pub(crate) fn run(
     options: &BuildOptions,
     verbose: bool,
@@ -68,7 +59,6 @@ pub(crate) fn run(
     output::write_out(&format!("APK: {}\n", apk.display()))
 }
 
-/// Builds the APK and returns its path.
 pub(crate) fn build(
     options: &BuildOptions,
     verbose: bool,
@@ -79,9 +69,7 @@ pub(crate) fn build(
     assemble(system, verbose, &prepared, options, &abis)
 }
 
-/// Every check that runs no tool: the arguments after `--` on Windows (exit 64), then the app,
-/// its Gradle root's settings file, its workspace's `Cargo.toml`, the SDK, `zipalign`, `cargo`
-/// and the wrapper (exit 2).
+/// Finds the app and the tools, and checks the arguments after `--` on Windows. Runs no tool.
 pub(crate) fn prepare(
     system: &dyn System,
     gradle_arguments: &[String],
@@ -99,10 +87,10 @@ pub(crate) fn prepare(
         )
     })?;
     let zipalign = tools::zipalign(system, &sdk.folder).ok_or_else(|| {
-        Failure::setup(
-            "the SDK has no zipalign of build-tools 36.0.0; framebind doctor shows how to \
-             install it",
-        )
+        Failure::setup(format!(
+            "the SDK has no zipalign of build-tools {BUILD_TOOLS_VERSION}; framebind doctor shows \
+             how to install it"
+        ))
     })?;
     let cargo = require_cargo(system)?;
     let gradlew = wrapper(system, &app.android_project)?;
@@ -115,9 +103,7 @@ pub(crate) fn prepare(
     })
 }
 
-/// The app, its Gradle root and workspace tidied of `.` and `..`; a Gradle root with no
-/// `settings.gradle.kts` or a workspace with no `Cargo.toml` is exit 2. `add` finds the app
-/// the same way.
+/// The app with its paths tidied. Its Gradle root and its workspace must exist.
 pub(crate) fn find_app(system: &dyn System) -> Result<App, Failure> {
     let found = project::find(system)?;
     let app = App {
@@ -138,7 +124,6 @@ pub(crate) fn find_app(system: &dyn System) -> Result<App, Failure> {
     Ok(app)
 }
 
-/// cargo, found as the Gradle plugin finds it; none is exit 2.
 pub(crate) fn require_cargo(system: &dyn System) -> Result<PathBuf, Failure> {
     tools::cargo(system).ok_or_else(|| {
         Failure::setup(
@@ -147,7 +132,7 @@ pub(crate) fn require_cargo(system: &dyn System) -> Result<PathBuf, Failure> {
     })
 }
 
-/// The app's wrapper in `root`; on Windows its path must pass the batch-file check.
+/// The app's wrapper. On Windows its path must be safe for a batch file.
 fn wrapper(system: &dyn System, root: &Path) -> Result<PathBuf, Failure> {
     let windows = system.os() == Os::Windows;
     let Some(gradlew) = tools::gradlew(system, root) else {
@@ -164,7 +149,6 @@ fn wrapper(system: &dyn System, root: &Path) -> Result<PathBuf, Failure> {
     Ok(gradlew)
 }
 
-/// The ABIs `--abi` names; `device` asks the one attached device.
 fn abis(
     system: &dyn System,
     verbose: bool,
@@ -179,9 +163,7 @@ fn abis(
     })
 }
 
-/// The ABI of the one device in state `device`. No adb, not exactly one ready device, or an
-/// ABI no build makes: exit 2; `adb devices` or `getprop` failing: exit 1. Neither the serial
-/// nor an unknown ABI is printed.
+/// The ABI of the attached device. Neither the serial nor an unknown ABI is printed.
 fn device_abi(
     system: &dyn System,
     verbose: bool,
@@ -211,8 +193,7 @@ fn device_abi(
     abi_of_device(system, verbose, &adb, folder, &one.serial)
 }
 
-/// The ABI of device `serial`, from `getprop`: no answer is exit 1, an ABI no build makes is
-/// exit 2. `run` asks it for the device it chose.
+/// Asks device `serial` for its ABI, which must be one a build makes.
 pub(crate) fn abi_of_device(
     system: &dyn System,
     verbose: bool,
@@ -227,8 +208,8 @@ pub(crate) fn abi_of_device(
     })
 }
 
-/// The steps that run tools: the lock when there is none, `cargo fetch --locked`, the version
-/// check, Gradle, then the APK's alignment. Returns the APK's path.
+/// Runs the tools: cargo's lock and fetch, the version check, Gradle, `zipalign`. Returns the APK's
+/// path.
 pub(crate) fn assemble(
     system: &dyn System,
     verbose: bool,
@@ -259,16 +240,15 @@ pub(crate) fn assemble(
     Ok(apk)
 }
 
-/// The lock when there is none, `cargo fetch --locked`, then the version check: what `build`
-/// and `add` run before their own step.
+/// Prepares the Cargo workspace and checks the app's Framebind version.
 pub(crate) fn ready_workspace(
     system: &dyn System,
     verbose: bool,
     app: &App,
     cargo: &Path,
 ) -> Result<(), Failure> {
-    // The build's cargo runs are --locked --offline, so the crates the lock names are fetched
-    // here, and `cargo pkgid` in the version check needs them too.
+    // The build runs cargo with `--locked --offline`, and so does the version check, so the crates
+    // have to be fetched first.
     let workspace = Workspace {
         cargo,
         folder: &app.rust_workspace,
@@ -278,8 +258,7 @@ pub(crate) fn ready_workspace(
     version::check(system, verbose, app, cargo)
 }
 
-/// The wrapper's arguments in the script's order: the screenshots property when asked, the
-/// ABIs, the arguments after `--` unchanged, then the task.
+/// The developer's own arguments come before the task.
 fn gradle_arguments(options: &BuildOptions, abis: &[&str]) -> Vec<String> {
     let mut line = Vec::with_capacity(options.gradle_arguments.len() + 3);
     if options.allow_screenshots {
@@ -297,8 +276,7 @@ fn gradle_arguments(options: &BuildOptions, abis: &[&str]) -> Vec<String> {
     line
 }
 
-/// `<root>/<module folders>/build/outputs/apk/<profile>/<module name>-<profile>.apk`, as the
-/// script computes it: module `:apps:shell` is folder `apps/shell`, name `shell`.
+/// `<module folder>/build/outputs/apk/<profile>/<module name>-<profile>.apk`.
 fn apk_path(app: &App, profile: Profile) -> PathBuf {
     let profile = match profile {
         Profile::Debug => "debug",
@@ -313,8 +291,7 @@ fn apk_path(app: &App, profile: Profile) -> PathBuf {
         .join(format!("{name}-{profile}.apk"))
 }
 
-/// The folder of the app's module in the Gradle root, as the script computes it: module
-/// `:apps:shell` is folder `apps/shell`.
+/// The folder of the app's module: `apps/shell` for `:apps:shell`.
 pub(crate) fn module_folder(app: &App) -> PathBuf {
     let mut path = app.android_project.clone();
     path.extend(
@@ -325,8 +302,7 @@ pub(crate) fn module_folder(app: &App) -> PathBuf {
     path
 }
 
-/// `zipalign -c -P 16 -v 4 <apk>`: every uncompressed library starts on a 16 KB boundary. On
-/// failure its `BAD` lines go to standard error and the step fails (exit 1).
+/// Checks that every uncompressed library starts on a 16 KB boundary.
 fn check_alignment(
     system: &dyn System,
     verbose: bool,
@@ -350,8 +326,7 @@ fn check_alignment(
     )))
 }
 
-/// The lines of `zipalign`'s output and error that hold `BAD`, each with a line feed: the
-/// libraries that are not aligned, as the script's `grep 'BAD'` keeps them.
+/// The lines of `zipalign` that name what is not aligned.
 pub(crate) fn bad_lines(captured: &Captured) -> String {
     captured
         .output_lines()
@@ -362,8 +337,8 @@ pub(crate) fn bad_lines(captured: &Captured) -> String {
         .collect()
 }
 
-/// `path` without `.` parts, and with each `..` taking away the name before it, as a shell's
-/// `cd` reads a path (`app/../android` is `android`). A `..` with no name before it stays.
+/// `path` without `.`, and without `..` where a name comes before it. Does not look at the disk, so
+/// links are not followed.
 pub(crate) fn tidy(path: &Path) -> PathBuf {
     let mut tidied = PathBuf::new();
     for component in path.components() {

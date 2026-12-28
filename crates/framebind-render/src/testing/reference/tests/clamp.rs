@@ -1,5 +1,4 @@
-//! Stage 1's clamped routing: each quad, shadow and glyph is cut to its snapped clip before it
-//! is drawn and no pixel is tested against the clip, and the image is the clip test's.
+//! The clamped routing gives the image of the clip test per pixel.
 
 use super::*;
 use crate::clip::snap_clip;
@@ -20,7 +19,7 @@ const GLYPH_POSITION_WGSL: &str = include_str!("../../../../shaders/glyph_positi
 const COLOR_GLYPH_POSITION_WGSL: &str =
     include_str!("../../../../shaders/color_glyph_position.wgsl");
 
-/// Both atlases 8 texels wide, with a different byte in every texel.
+/// A different byte in every texel.
 fn atlases() -> ReferenceAtlases {
     let grey: Vec<u8> = (0..64).map(|i| 4 * i + 3).collect();
     let color: Vec<u8> = (0..256).map(|i| 255 - i as u8).collect();
@@ -33,8 +32,7 @@ fn atlases() -> ReferenceAtlases {
     atlases
 }
 
-/// `scene` drawn over black through the clip test and through the clamp, with position
-/// coordinates in both.
+/// Over black, with position coordinates in both.
 fn both_routings(scene: &Scene, surface: Size) -> (Image, Image) {
     let draw_with = |routing| render_routed(scene, BLACK, surface, &atlases(), routing).image;
     (
@@ -47,7 +45,7 @@ fn differing_pixels(a: &Image, b: &Image) -> u64 {
     compare_rgba(&a.pixels, &b.pixels, a.width).differing_pixels
 }
 
-/// One of each kind, over a 16 by 16 px surface and across the clip's edges.
+/// Across the clip's edges on a 16 by 16 px surface.
 fn one_of_each_kind(s: &mut Scene) {
     s.push_quad(Quad {
         bounds: rect(0.5, 1.25, 15.0, 13.0),
@@ -88,12 +86,12 @@ fn clamped_and_clip_test_images_are_equal() {
     one_of_each_kind(&mut clipped);
     let (tested, clamped) = both_routings(&clipped, surface);
     assert_eq!(differing_pixels(&tested, &clamped), 0);
-    // The clip cuts something, or equal images prove nothing.
+    // The clip cuts something.
     let mut unclipped = Scene::default();
     one_of_each_kind(&mut unclipped);
     let (whole, _) = both_routings(&unclipped, surface);
     assert!(differing_pixels(&tested, &whole) > 100);
-    // Every kind drew into the clip: a quad, a shadow, a line, two glyph kinds.
+    // Every kind drew into the clip.
     assert_eq!(clipped.instance_counts(), [1, 0, 1, 0, 1, 1, 1]);
 }
 
@@ -115,9 +113,8 @@ fn a_quad_clamped_to_nothing_draws_nothing() {
 #[test]
 fn a_rounded_clip_width_matches_the_test() {
     let surface = Size { w: 16_384, h: 1 };
-    // Pushed through the scene, a clip stores its width as `fl(x1 - x)`. For these edges the
-    // `f32` sum `x + w` is the half pixel `edge` while the exact sum is past it, so the clip
-    // test drops the centre `edge` and a right edge taken from the exact sum would keep it.
+    // For these edges the `f32` sum `x + w` is the half pixel `edge`, but the exact sum is past it,
+    // so a right edge taken from the exact sum would keep one centre too many.
     for (x, edge) in [(0.010_009_767_f32, 1_267.5_f32), (0.01, 8_192.5)] {
         let mut s = Scene::default();
         s.push_clip(rect(x, 0.0, edge - x, 1.0));
@@ -140,8 +137,7 @@ fn a_rounded_clip_width_matches_the_test() {
 fn nested_clips_clamp_to_their_intersection() {
     let surface = Size { w: 12, h: 1 };
     let mut s = Scene::default();
-    // The inner clip reaches past the outer one: alone it keeps pixels 3 to 11, the outer
-    // alone keeps 1 to 6, and the intersection, 3.25 to 7.5, keeps 3 to 6.
+    // The inner clip reaches past the outer one: 3.25 to 7.5 keeps the pixels 3 to 6.
     s.push_clip(rect(1.5, 0.0, 6.0, 1.0));
     s.push_clip(rect(3.25, 0.0, 8.75, 1.0));
     s.push_quad(quad(rect(0.0, 0.0, 12.0, 1.0), WHITE));
@@ -153,10 +149,7 @@ fn nested_clips_clamp_to_their_intersection() {
     assert_eq!(differing_pixels(&tested, &clamped), 0);
 }
 
-// ---- The clamped shaders and their replicas -------------------------------------------------
-
-/// The text of `snap_clip` in `clamp.wgsl`, which `build.rs` prepends to the clamped shaders
-/// only; `snap_clip_wgsl` copies it.
+/// `clamp.wgsl`'s, which `snap_clip_wgsl` copies.
 const SNAP_CLIP_WGSL: &str = "fn snap_clip(clip: vec4<f32>) -> vec4<f32> {
         let first = clamp(ceil(clip.xy - vec2<f32>(0.5)), vec2<f32>(0.0), pc.viewport);
         let past = clamp(ceil(clip.xy + clip.zw - vec2<f32>(0.5)), vec2<f32>(0.0), pc.viewport);
@@ -167,11 +160,7 @@ const SNAP_CLIP_WGSL: &str = "fn snap_clip(clip: vec4<f32>) -> vec4<f32> {
         return vec4<f32>(first, size);
     }";
 
-/// The two stages of each clamped shader that the reference copies: `(shader, function, text)`.
-/// The fragment stages are the lines of the position variants' after the clip test, which the
-/// `*_shade` functions of `shaders.rs` copy; the vertex stages differ from the position
-/// variants' by the clamp of the corner and the missing `clip` output, which `clamped.rs`
-/// models with `clip::snap_clip`.
+/// The stages of the clamped shaders that the reference copies: `(shader, function, text)`.
 const CLAMPED_REPLICATED_WGSL: [(&str, &str, &str); 8] = [
     (
         "quad_clamped",
@@ -322,7 +311,7 @@ fn the_clamped_replicas_match_the_sources() {
              this snapshot (fn {name} in shaders/{shader}.wgsl)"
         );
     }
-    // The one `snap_clip` is `clamp.wgsl`'s, and no clamped shader defines a second.
+    // No clamped shader defines a second `snap_clip`.
     assert_eq!(
         wgsl_function(CLAMP_WGSL, "snap_clip"),
         normalise(SNAP_CLIP_WGSL),
@@ -339,14 +328,14 @@ fn the_clamped_replicas_match_the_sources() {
             "{shader}.wgsl defines its own snap_clip"
         );
     }
-    // The quad keeps no helper: build.rs prepends the one `rounded_rect.wgsl`.
+    // `build.rs` prepends the one `rounded_rect.wgsl`.
     for helper in ["corner_radius", "rounded_rect_distance"] {
         assert!(
             !QUAD_CLAMPED_WGSL.contains(&format!("fn {helper}")),
             "a second {helper}"
         );
     }
-    // The helpers the shadow keeps are its position twin's, which the replicas copy once.
+    // The replicas copy the helpers once, from the position shader.
     for (clamped, twin, helpers) in [(
         SHADOW_CLAMPED_WGSL,
         SHADOW_POSITION_WGSL,
@@ -368,7 +357,6 @@ fn the_clamped_replicas_match_the_sources() {
             );
         }
     }
-    // The bindings of the glyph kinds are their twins' text, line for line.
     for (clamped, twin) in [
         (GLYPH_CLAMPED_WGSL, GLYPH_POSITION_WGSL),
         (COLOR_GLYPH_CLAMPED_WGSL, COLOR_GLYPH_POSITION_WGSL),
@@ -385,8 +373,7 @@ fn the_clamped_replicas_match_the_sources() {
     }
 }
 
-/// Fails unless the WGSL `snap_clip` gives the rectangle `snap_clip` gives, for `clip` on
-/// `surface`: the same whole numbers, and all zeros for an empty rectangle.
+/// Fails unless the WGSL `snap_clip` gives the rectangle of the Rust one.
 fn assert_same_snap(clip: [f32; 4], surface: Size) {
     let rust = snap_clip(clip, surface);
     let wgsl = snap_clip_wgsl(clip, [surface.w as f32, surface.h as f32]);
@@ -394,7 +381,7 @@ fn assert_same_snap(clip: [f32; 4], surface: Size) {
     assert_eq!(wgsl, want, "clip {clip:?} on {surface:?}");
 }
 
-/// Steps of 1/64 px, which an `f32` holds exactly up to 2^18.
+/// An `f32` holds multiples of 1/64 exactly up to 2^18.
 const STEP_PX: f32 = 1.0 / 64.0;
 
 #[test]
@@ -404,11 +391,8 @@ fn the_wgsl_snap_matches_the_rust_snap() {
         w: 16_384,
         h: 16_384,
     };
-    // The cases of the Rust snap's own tests: whole and half pixel clips, clips narrower than
-    // a centre, NaN and negative clips, clips past the surface. The NaN and infinity cases check
-    // the replica, whose `max` and `min` drop a NaN as Rust's do; SPIR-V leaves `FClamp` and
-    // `FMax` undefined for NaN, so they are no promise about a GPU. A real clip is finite
-    // (`Scene::push_clip` intersects with `NO_CLIP` through `f32::max` and `f32::min`).
+    // NaN and infinity check only the replica: WGSL's `max` and `min` promise nothing for them, and
+    // a real clip is finite.
     let small = Size { w: 12, h: 12 };
     for clip in [
         [0.0, 0.0, 12.0, 12.0],
@@ -431,8 +415,7 @@ fn the_wgsl_snap_matches_the_rust_snap() {
     ] {
         assert_same_snap(clip, small);
     }
-    // Every half pixel and its two `f32` neighbours, as a left and as a right edge, on both
-    // axes.
+    // Every half pixel and its two `f32` neighbours, as a left and as a right edge.
     let neighbours = |k: u32, surface: Size| {
         let half = k as f32 + 0.5;
         for edge in [half, half.next_up(), half.next_down()] {
@@ -452,7 +435,7 @@ fn the_wgsl_snap_matches_the_rust_snap() {
     for k in (8_190..=8_194).chain(16_318..=16_383) {
         neighbours(k, widest);
     }
-    // The sum rounded to `f32` first: the exact sum is past the half pixel, the `f32` sum is on it.
+    // The exact sum is past the half pixel, the `f32` sum is on it.
     assert_same_snap([8_190.25, 0.0, 2.25 + 2.0_f32.powi(-12), 1.0], widest);
     assert_same_snap([0.010_009_767, 0.0, 1_267.5 - 0.010_009_767, 1.0], widest);
     // Every edge at 1/64 px steps over a 64 px row and the last 64 px of the widest one.
@@ -471,11 +454,7 @@ fn the_wgsl_snap_matches_the_rust_snap() {
     }
 }
 
-// ---- Lines ----------------------------------------------------------------------------------
-
-/// The two stages of `line_clamped.wgsl` that the reference copies: `(function, text)`. The
-/// vertex stage is `line.wgsl`'s without the `clip` output, so `line_vertex` copies both; the
-/// fragment stage is `line.wgsl`'s after its clip test, which `line_shade` copies.
+/// The stages of `line_clamped.wgsl` that the reference copies: `(function, text)`.
 const LINE_CLAMPED_REPLICATED_WGSL: [(&str, &str); 2] = [
     (
         "vs_main",
@@ -522,8 +501,7 @@ fn the_clamped_line_replica_matches_its_source() {
              this snapshot (fn {name} in shaders/line_clamped.wgsl)"
         );
     }
-    // The helper is line.wgsl's, which the replica copies once, and the vertex stage keeps
-    // every line of line.wgsl's but the `clip` output.
+    // The replica copies the helper once, and the vertex stage differs only by the `clip` output.
     assert_eq!(
         wgsl_function(LINE_CLAMPED_WGSL, "segment_distance"),
         wgsl_function(LINE_WGSL, "segment_distance")
@@ -532,17 +510,15 @@ fn the_clamped_line_replica_matches_its_source() {
         wgsl_function(LINE_CLAMPED_WGSL, "vs_main"),
         wgsl_function(LINE_WGSL, "vs_main").replace(" out.clip = line.clip;", "")
     );
-    // No stage of the clamped shader tests the clip, in the function bodies the replica reads
-    // or anywhere else in the file's code.
+    // No stage tests the clip.
     let code = normalise(LINE_CLAMPED_WGSL);
     for token in ["outside_clip", "discard"] {
         assert!(!code.contains(token), "line_clamped.wgsl has {token}");
     }
 }
 
-/// One line in each of its two routes, over a 24 by 20 px surface and a clip of
-/// `x 4.5 to 19.5, y 3.25 to 17.75`: a diagonal, a thin horizontal and a dot inside it, a line
-/// across it, and a dot that reaches over its top edge.
+/// A diagonal, a thin horizontal and a dot inside the clip, a line across it, and a dot over its
+/// top edge.
 fn lines_in_a_clip(s: &mut Scene) {
     let line = |from: [f32; 2], to: [f32; 2], width: f32, color: Rgba| Line {
         from,
@@ -578,14 +554,14 @@ fn routed_lines_draw_like_the_clip_test() {
         .iter()
         .map(|c| line_inside_clip(&c.item, c.clip, surface))
         .collect();
-    // Both routes are in the scene, or equal images prove nothing about the router.
+    // Both routes are in the scene.
     assert_eq!(routes, [true, true, true, false, false]);
     let (tested, clamped) = both_routings(&clipped, surface);
     assert_eq!(differing_pixels(&tested, &clamped), 0);
-    // The clip cuts something: the same lines drawn with no clip at all differ.
+    // The clip cuts something.
     let (no_clip, _) = both_routings(&without_clip(&clipped), surface);
     assert!(differing_pixels(&tested, &no_clip) > 10);
-    // The routes decide: a line that crosses its clip, drawn with no test, is another image.
+    // A line that crosses its clip, drawn with no test, is another image.
     let crossing = instances(&clipped).lines[3];
     let [with_test, without_test] =
         [draw_line, clamped::draw_line_without_test].map(|draw: fn(&mut Target, &LineInstance)| {
@@ -597,9 +573,8 @@ fn routed_lines_draw_like_the_clip_test() {
     dividers_past_the_edge_draw_like_the_clip_test(surface);
 }
 
-/// Two dividers drawn from past the left edge to past the right edge of a 24 px wide surface:
-/// the first under a clip that ends at the surface's right edge, the second under a clip that
-/// ends 5 px short of it.
+/// Both reach past both sides of a 24 px wide surface. The first one's clip ends at the surface's
+/// right edge, the second one's 5 px short of it.
 fn dividers_past_the_edge(s: &mut Scene) {
     let divider = |y| Line {
         from: [-6.0, y],
@@ -615,8 +590,7 @@ fn dividers_past_the_edge(s: &mut Scene) {
     s.pop_clip();
 }
 
-/// A divider under a clip on the surface's edge needs no test and a divider under a clip short of
-/// it does, and both routings give the same image.
+/// Only the second divider needs the clip test.
 fn dividers_past_the_edge_draw_like_the_clip_test(surface: Size) {
     let mut s = Scene::default();
     dividers_past_the_edge(&mut s);
@@ -628,7 +602,7 @@ fn dividers_past_the_edge_draw_like_the_clip_test(surface: Size) {
     assert_eq!(routes, [true, false]);
     let (tested, clamped) = both_routings(&s, surface);
     assert_eq!(differing_pixels(&tested, &clamped), 0);
-    // Both dividers draw something, and the second, drawn with no test, would cross its clip.
+    // Both draw something, and the second one crosses its clip.
     assert!(differing_pixels(&tested, &draw(surface, BLACK, |_| {})) > 40);
     let past = instances(&s).lines[1];
     let mut target = Target::new(Image::filled(surface, clear_pixel(BLACK)));
@@ -638,7 +612,6 @@ fn dividers_past_the_edge_draw_like_the_clip_test(surface: Size) {
     assert!(differing_pixels(&target.finish().image, &with_test.finish().image) > 5);
 }
 
-/// `scene`'s lines pushed again with no clip.
 fn without_clip(scene: &Scene) -> Scene {
     let mut out = Scene::default();
     for c in &scene.lines {

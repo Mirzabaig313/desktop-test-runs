@@ -1,6 +1,3 @@
-//! The Linux rows of `doctor`: each answer that warns or fails with its fix line, on a healthy
-//! Linux machine with one part changed, and the machines and apps where no row applies.
-
 use std::path::{Path, PathBuf};
 
 use super::{Machine, assert_fails_with};
@@ -34,7 +31,6 @@ fn row(machine: &Machine, check: Check) -> Row {
     machine.report(true).row(check).clone()
 }
 
-/// Asserts `row` warns with `found`, and with `fix` under it when there is one.
 fn assert_warns(row: &Row, found: &str, fix: Option<&str>) {
     assert_eq!(row.level, Level::Warn, "{row:?}");
     assert_eq!(row.found, found);
@@ -49,14 +45,12 @@ fn ran(machine: &Machine, name: &str) -> bool {
         .any(|run| run.program().file_name().is_some_and(|file| file == name))
 }
 
-/// The answer of `rustc -vV` for a toolchain of `host`.
 fn rustc_of(machine: &mut Machine, host: &str) {
     let rustc = machine.rustc();
     let output = format!("rustc 1.101.0 (stub)\nbinary: rustc\nhost: {host}\nrelease: 1.101.0\n");
     machine.answer(&rustc, &["-vV"], 0, &output, "");
 }
 
-/// `ldconfig -p` with one 64-bit line for each of `names`.
 fn libraries(machine: &mut Machine, names: &[&str]) {
     let lines: String = names
         .iter()
@@ -69,7 +63,6 @@ fn libraries(machine: &mut Machine, names: &[&str]) {
     machine.answer(Path::new("/sbin/ldconfig"), &["-p"], 0, &output, "");
 }
 
-/// Leaves only the driver files `names` on the machine.
 fn drivers(machine: &mut Machine, names: &[&str]) {
     machine.fake.remove(Path::new(DRIVERS));
     for name in names {
@@ -116,7 +109,7 @@ fn every_linux_row_is_na_without_linux() {
     let mut machine = linux();
     machine.enter_app();
     machine.add_desktop_file("windows");
-    // Each of these would warn or fail in an app with Linux.
+    // Each of these would fail or warn in an app for Linux.
     machine.fake.remove(&PathBuf::from("/usr/bin/cc"));
     machine.fake.variable("WAYLAND_DISPLAY", "");
     machine.fake.variable("LD_PRELOAD", "/tmp/a.so");
@@ -158,7 +151,6 @@ fn a_malformed_desktop_file_fails_its_own_row() {
         row.found,
         "desktop.platforms in framebind-desktop.properties is not linux, windows or linux,windows"
     );
-    // The Linux rows still run, since the file says a desktop half is there.
     assert_eq!(self::row(&machine, Check::CLinker).level, Level::Ok);
 }
 
@@ -375,7 +367,6 @@ fn an_unread_library_list_warns() {
     let failed = "not checked: ldconfig -p failed";
     assert_warns(&row(&machine, Check::RuntimeLibraries), failed, None);
     machine.fake.remove(Path::new("/sbin/ldconfig"));
-    // One on `PATH` is not looked at.
     machine.fake.executable(Path::new("/usr/bin/ldconfig"));
     let missing = "not checked: no ldconfig in /sbin or /usr/sbin";
     assert_warns(&row(&machine, Check::RuntimeLibraries), missing, None);
@@ -403,7 +394,7 @@ fn lavapipe_alone_warns() {
     );
 }
 
-/// Mesa's package installs the files of all its drivers, on a machine with no graphics card too.
+/// Mesa's package holds the files of all its drivers.
 #[test]
 fn no_render_node_warns() {
     for (names, found) in [
@@ -426,7 +417,7 @@ fn no_render_node_warns() {
         let mut machine = linux();
         drivers(&mut machine, names);
         machine.fake.remove(Path::new("/dev/dri/renderD128"));
-        // A card node alone is a display, which draws nothing.
+        // A card node may be a display alone.
         machine.fake.file(Path::new("/dev/dri/card0"), b"");
         assert_warns(&row(&machine, Check::VulkanDriver), found, None);
         machine.fake.remove(Path::new("/dev/dri"));
@@ -532,7 +523,6 @@ fn fix_offers_nothing_for_linux_rows() {
         printed.contains("nothing doctor --fix can install"),
         "{printed}"
     );
-    // Only the probes ran: no package manager and no `sudo`.
     for tool in ["sudo", "apt", "apt-get", "dnf", "pacman"] {
         assert!(!ran(&machine, tool), "{tool} ran");
     }

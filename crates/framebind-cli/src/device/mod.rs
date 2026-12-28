@@ -1,9 +1,7 @@
-//! The devices `adb devices` lists, the rule that picks the device to use, and a device's
-//! properties through `adb -s <serial> shell getprop`. `doctor`'s device row, `build --abi
-//! device` and `run` read devices through this module. A serial is used to ask its device and
-//! is never printed (`-v` shows each command line), and only a serial of [`is_serial`]'s
-//! characters is ever passed on to `adb`; of a property, only a value from a fixed set
-//! ([`ABIS`]) or a number reaches a sentence.
+//! The devices of `adb devices`, the choice of one of them, and its properties.
+//!
+//! A serial is passed to `adb` only after [`is_serial`], and is printed only as part of a `-v`
+//! command line.
 
 #[cfg(test)]
 mod tests;
@@ -12,65 +10,59 @@ use std::path::Path;
 
 use crate::system::{Invocation, Os, System, announce};
 
-/// The ABIs a build makes (`-Pframebind.abis`), so the ones a device must have.
+/// The ABIs the Gradle build makes (`-Pframebind.abis`).
 pub(crate) const ABIS: [&str; 2] = ["arm64-v8a", "x86_64"];
 
-/// The property that names a device's ABI.
 pub(crate) const ABI_PROPERTY: &str = "ro.product.cpu.abi";
 
-/// The most characters of a serial the tool passes to `adb -s`; USB serials are 8 to 20 and an
-/// mDNS name is under 60.
+/// USB serials have 8 to 20 characters, mDNS names under 60.
 pub(crate) const MAX_SERIAL_CHARS: usize = 64;
 
-/// A device's state as `adb devices` prints it.
+/// The state `adb devices` prints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State {
     /// `device`: ready for commands.
     Ready,
-    /// `unauthorized`: USB debugging is not allowed for this computer yet.
+    /// `unauthorized`: USB debugging is not allowed for this computer.
     Unauthorized,
-    /// Any other state (`offline`, `no permissions`).
+    /// Any other, such as `offline` or `no permissions`.
     Other,
 }
 
-/// One device line of `adb devices`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Listed {
     pub(crate) serial: String,
     pub(crate) state: State,
 }
 
-/// Why no single device is the one to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotOne {
-    /// No device is ready, and none is unauthorized.
+    /// None is ready, and none is unauthorized.
     None,
-    /// No device is ready, and one or more ask for USB debugging to be allowed.
+    /// None is ready, and at least one is unauthorized.
     Unauthorized,
-    /// More than one device is ready.
+    /// More than one is ready.
     Several,
 }
 
-/// Why the device to use is not clear (`run`'s choice, [`pick`]).
+/// Why [`pick`] found no device to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refusal {
-    /// No device is ready, and none is unauthorized.
+    /// None is ready, and none is unauthorized.
     NoneReady,
-    /// No ready device, or the named one, waits for USB debugging to be allowed.
+    /// The named one, or one of several that are not ready, is unauthorized.
     Unauthorized,
-    /// More than one device is ready and none was named.
+    /// More than one is ready, and none was named.
     Several,
-    /// The named serial is not in the list.
+    /// The named one is not listed.
     NotAttached,
-    /// The named device is listed in a state other than `device` and `unauthorized`.
+    /// The named one is in another state.
     NotReady,
-    /// The device to use has a serial [`is_serial`] refuses, so the tool cannot pass it on.
+    /// The serial fails [`is_serial`].
     OddSerial,
 }
 
-/// The device lines of `adb devices`' output: each `<serial>\t<state>` line; the header, the
-/// daemon's start lines and blank lines hold no tab and are skipped. `lines` come without their
-/// `\r` ([`crate::system::Captured::output_lines`]).
+/// Reads the `<serial>\t<state>` lines. The header and the daemon's own lines hold no tab.
 pub(crate) fn parse(lines: &[String]) -> Vec<Listed> {
     lines
         .iter()
@@ -86,10 +78,10 @@ pub(crate) fn parse(lines: &[String]) -> Vec<Listed> {
         .collect()
 }
 
-/// Runs `adb devices` in `folder` and parses what it lists; none when adb cannot start or
-/// exits with an error. `adb devices` starts an adb server when none runs, and that server
-/// keeps running after the tool exits. On Windows the server is started by a step of its own,
-/// [`System::start_server`], so that it does not hold the tool's output open.
+/// Runs `adb devices`. `None` when that fails.
+///
+/// `adb` starts a server that outlives the tool. On Windows a step of its own starts it, so that it
+/// does not hold the tool's output open ([`System::start_server`]).
 pub(crate) fn list(
     system: &dyn System,
     verbose: bool,
@@ -112,8 +104,7 @@ pub(crate) fn list(
         .then(|| parse(&captured.output_lines()))
 }
 
-/// The one ready device of `listed`. A device in another state is skipped, so an offline
-/// device beside a ready one is no error.
+/// The one ready device. Devices in another state are skipped.
 pub(crate) fn the_one(listed: &[Listed]) -> Result<&Listed, NotOne> {
     let mut ready = listed.iter().filter(|device| device.state == State::Ready);
     match (ready.next(), ready.next()) {
@@ -130,9 +121,7 @@ pub(crate) fn the_one(listed: &[Listed]) -> Result<&Listed, NotOne> {
     }
 }
 
-/// The device to use: the one in `listed` with serial `named` when a serial is named (it must be
-/// ready, and its serial must be exactly equal), else [`the_one`]. A serial that is not
-/// [`is_serial`] is refused whoever chose it, since it would become an argument of `adb`.
+/// The device with serial `named`, or [`the_one`] when none is named.
 pub(crate) fn pick<'a>(listed: &'a [Listed], named: Option<&str>) -> Result<&'a Listed, Refusal> {
     let chosen = match named {
         Some(serial) => {
@@ -159,11 +148,8 @@ pub(crate) fn pick<'a>(listed: &'a [Listed], named: Option<&str>) -> Result<&'a 
     }
 }
 
-/// Whether `text` is a serial the tool passes to `adb -s`: 1 to [`MAX_SERIAL_CHARS`] ASCII
-/// letters, digits, `.`, `_`, `:` and `-`, not starting with `-`. That covers USB serials,
-/// `emulator-5554`, `<host>:<port>` and mDNS names, and holds nothing that is an option or that
-/// a shell reads. An IPv6 serial
-/// (`[fe80::1]:5555`) is refused, as is any other form.
+/// Whether `text` may become an argument of `adb -s`. Takes USB serials, `emulator-5554`,
+/// `<host>:<port>` and mDNS names, but no IPv6 address, no option and nothing a shell reads.
 pub(crate) fn is_serial(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= MAX_SERIAL_CHARS
@@ -173,9 +159,7 @@ pub(crate) fn is_serial(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
 }
 
-/// Property `name` of device `serial`, from `adb -s <serial> shell getprop <name>` in
-/// `folder`: the first line that is not blank, trimmed; none when adb cannot start, exits with
-/// an error, or prints only blank lines.
+/// The first line `getprop` prints for `name` that is not blank. `None` when `adb` fails.
 pub(crate) fn property(
     system: &dyn System,
     verbose: bool,
@@ -198,7 +182,6 @@ pub(crate) fn property(
         .map(str::to_owned)
 }
 
-/// `text` as one of [`ABIS`], exactly; none for any other ABI.
 pub(crate) fn abi_of(text: &str) -> Option<&'static str> {
     ABIS.into_iter().find(|known| *known == text)
 }

@@ -1,4 +1,4 @@
-//! The Unix half: a link that stays in the folder is followed.
+//! Links that stay in the folder are followed.
 
 use std::path::Path;
 
@@ -10,28 +10,27 @@ use super::{joined, resolved};
 use crate::files::HostFiles;
 use crate::mapped_file::under_folders;
 
-/// Whether a program's assets `folder` may be followed to where it leads: always, as no link
-/// here can sign in to another machine.
+/// Always true: no link here can sign in to another machine.
 pub(super) fn may_follow(_folder: &Path) -> bool {
     true
 }
 
-/// The asset at `path` below `root` with its links resolved, when it lies there.
+/// Resolves the asset at `path`. Refused if it is not below `root`.
 pub(super) fn resolve_in(root: &str, path: &str) -> Result<Zeroizing<String>, ImageError> {
     let joined = joined(root, '/', path);
-    // The path as written: no link is followed yet.
+    // As written, before any link is followed.
     if !under_folders(Path::new(joined.as_str()), &[root]) {
         return Err(ImageError::Malformed);
     }
     let resolved = resolved(&joined)?;
-    // The path with its links resolved: a link out of the folder is refused here.
+    // Again with links resolved, to refuse a link out of the folder.
     if !under_folders(Path::new(resolved.as_str()), &[root]) {
         return Err(ImageError::Io);
     }
     Ok(resolved)
 }
 
-/// The bytes of the file at `resolved`, which [`resolve_in`] gave.
+/// Reads the file at `resolved`, a result of [`resolve_in`].
 pub(super) fn read_resolved(
     files: &HostFiles,
     resolved: &str,

@@ -1,6 +1,4 @@
-//! The reference blur: flat stays flat, the mean holds, and each level is rounded as the target
-//! stores it. The glass shader's replica, the backdrop
-//! variants and the whole pass are tested in the folder's other files.
+//! The reference blur.
 
 mod backdrop_shader;
 mod composite;
@@ -14,12 +12,33 @@ mod reads;
 mod strips;
 
 use super::{Rounding, Texels, blur, rung_of};
-use crate::geometry::Size;
+use crate::color::Rgba;
+use crate::geometry::{Rect, Size};
 use crate::glass::DEEPEST_LEVEL;
+use crate::scene::{GlassRim, Quad};
 use crate::test_support::painted;
 use crate::testing::reference::Image;
 
-/// A smooth ramp in every channel with no mirror or transpose symmetry.
+const NO_RIM: GlassRim = GlassRim {
+    line: [0.0; 2],
+    glow: [0.0; 2],
+    line_px: 0.0,
+    glow_px: 0.0,
+    side_power: 0.0,
+    floor: 0.0,
+};
+
+fn quad(bounds: Rect, fill: Rgba) -> Quad {
+    Quad {
+        bounds,
+        radii: [0.0; 4],
+        fill,
+        border_width: 0.0,
+        border: fill,
+    }
+}
+
+/// No mirror or transpose symmetry.
 fn gradient(width: u32, height: u32) -> Image {
     painted(
         Size {
@@ -52,7 +71,7 @@ fn blur_of_a_flat_image_is_flat() {
     }
 }
 
-/// The mean of each channel of `image` as the blur averages it: of the encoded bytes.
+/// The mean of the encoded bytes, which is what the blur averages.
 fn stored_mean(image: &Image) -> [f64; 4] {
     let texels = Texels::of_image(image);
     let mut sum = [0.0f64; 4];
@@ -70,8 +89,7 @@ fn stored_mean(image: &Image) -> [f64; 4] {
 
 #[test]
 fn blur_averages_encoded_values() {
-    // Apple's glass blurs encoded values, and the model was fitted so: a fine black and white checker
-    // blurs to the middle byte. In linear light it would blur to 188.
+    // In linear light the checker would blur to 188.
     let checker = painted(Size { w: 64, h: 64 }, |x, y| {
         let v = if (x + y) % 2 == 0 { 255 } else { 0 };
         [v, v, v, 255]
@@ -83,8 +101,8 @@ fn blur_averages_encoded_values() {
 
 #[test]
 fn blur_keeps_mean_within_one_level() {
-    // A patch of content on a flat ground, its edges farther than the support from the image's
-    // edges: the clamp at the edge then repeats only the ground, which a blur keeps as it is.
+    // The patch is farther than the blur's support from the image's edges, so the clamp repeats
+    // only the flat ground.
     let image = painted(Size { w: 128, h: 96 }, |x, y| {
         let inside = (44..84).contains(&x) && (36..60).contains(&y);
         match (inside, (x / 2 + y / 2) % 2) {
@@ -116,6 +134,6 @@ fn levels_round_like_the_target() {
         assert_ne!(rounded, unrounded, "rung {rung}: rounding changed nothing");
         assert_eq!(blur(&image, rung), rounded, "rung {rung}: 8-bit levels");
     }
-    // Rung 0 has no pass: the backdrop as it is.
+    // Rung 0 has no pass.
     assert_eq!(blur(&image, 0), image);
 }

@@ -1,7 +1,5 @@
-//! The UTF-8 copy the host makes of an autofill service's text leaves no freed block holding it:
-//! when the field takes it, when it is refused at any step, and when the field's own filter panics.
-//! The same for a paste whose filter panics.
-//! It runs on the build machine only, as `tests/half_secrets.rs` does.
+//! Text from an autofill service or a paste must not stay in freed memory: not when a field takes
+//! it, refuses it, or panics in its own filter.
 
 #![cfg(not(target_os = "android"))]
 
@@ -26,8 +24,8 @@ const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-
 const MARKER: &str = "hunter-marker-word";
 const SIZE: Size = Size { w: 800, h: 1600 };
 
-/// A host with one password field on the screen, and the field's id. The field's `accept` panics on
-/// its first character while `panics` says so.
+/// A host with one password field, and the field's id. While `panics` is set, the field's `accept`
+/// panics.
 fn host(panics: Rc<Cell<bool>>) -> (HostCore, i32) {
     let config = AppConfig::new(move || {
         let buffer = signal(EditBuffer::new_secret());
@@ -53,7 +51,7 @@ fn host(panics: Rc<Cell<bool>>) -> (HostCore, i32) {
     (core, fields[0].id.get())
 }
 
-/// What the shell hands over; the shell's own array is not UTF-8, so the watch does not see it.
+/// UTF-16, so the search for the UTF-8 marker does not find the shell's own copy.
 fn units() -> Vec<u16> {
     MARKER.encode_utf16().collect()
 }
@@ -70,13 +68,12 @@ fn a_taken_text_is_wiped() {
 fn a_refused_text_is_wiped() {
     let (mut core, id) = host(Rc::default());
     let units = units();
-    // An id no field has, then the field in the background.
     let (filled, freed) = watch(MARKER, || core.autofill(id + 1_000, &units));
     assert_eq!((filled, freed), (false, 0));
     core.app_mut().set_foreground(false);
     let (filled, freed) = watch(MARKER, || core.autofill(id, &units));
     assert_eq!((filled, freed), (false, 0));
-    // A text whose end is broken is refused before any copy is made.
+    // Broken at its end, so it is refused before any copy is made.
     let mut broken = units;
     broken.push(0xD800);
     core.app_mut().set_foreground(true);

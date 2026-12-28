@@ -1,6 +1,5 @@
-//! The font chain through the exports: what `framebind_host_create` logs, and which slot draws a
-//! kana and an emoji from this Mac's real system fonts. Each test that needs a system file prints
-//! one fixed line and returns when the file is absent.
+//! The font chain through the exports, with this Mac's system fonts. A test prints a line and
+//! returns when a font it needs is missing.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -42,15 +41,13 @@ fn primary() -> FontEntry {
     named(SYSTEM_FONT, PRIMARY_NAME, FONT_PRIMARY)
 }
 
-/// What the backend saw of the last frame it drew.
 #[derive(Clone, Copy, Default)]
 struct Seen {
     greys: usize,
     colors: usize,
 }
 
-/// A backend that counts the grey and the colour glyphs of each frame it draws and sends the
-/// count, with the number of the frame, to the test.
+/// Sends the number and the glyph counts of each frame it draws.
 struct CountBackend {
     scenes: Sender<(u64, Seen)>,
     drawn: u64,
@@ -95,29 +92,25 @@ impl RenderBackend for CountBackend {
     }
 }
 
-/// The files the chain's loader opened, in order, with the name of the thread that opened each.
+/// The files the loader opened, each with its thread.
 type Reads = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
-/// A host whose chain was built over the real system loader, which also records each file it
-/// opens, and whose font worker signals each answer.
+/// Uses the real loader and records each file it opens.
 struct ChainHost {
     handle: i64,
     reads: Reads,
     answers: Receiver<()>,
 }
 
-/// The system's font folders, as the shell's process has them.
 fn system_folders() -> Vec<String> {
     ALLOWED_FONT_DIRS.iter().map(|d| (*d).to_owned()).collect()
 }
 
-/// A host whose chain is `entries` (the first the primary), ordered for `locale`; its root shows
-/// `line`.
+/// `entries` start with the primary. The root shows `line`.
 fn chain_host(entries: &[FontEntry], locale: &str, line: &'static str) -> ChainHost {
     chain_host_in(entries, &system_folders(), locale, line)
 }
 
-/// [`chain_host`] with `folders` as the allowed folders.
 fn chain_host_in(
     entries: &[FontEntry],
     folders: &[String],
@@ -125,7 +118,7 @@ fn chain_host_in(
     line: &'static str,
 ) -> ChainHost {
     let read: Vec<Entry> =
-        // SAFETY: the array is live and its pointers are those of live buffers.
+        // SAFETY: the array and the buffers it points to are live.
         unsafe { read_entries(entries.as_ptr(), entries.len()) }.expect("decodes");
     let reads = Reads::default();
     let log = Arc::clone(&reads);
@@ -160,8 +153,7 @@ fn chain_host_in(
 }
 
 impl ChainHost {
-    /// The files the chain opened, in order. The primary opens at create, on the calling thread;
-    /// every later file opens on the font worker.
+    /// Checks that only the primary opened on the calling thread.
     fn files_read(&self) -> Vec<String> {
         let reads = self.reads.lock().expect("reads lock");
         assert_ne!(reads[0].1.as_deref(), Some("font-reader"), "the primary");
@@ -176,9 +168,8 @@ impl ChainHost {
         host.core_mut().app_mut().text_painter_mut().fonts_pending()
     }
 
-    /// Draws a frame, then one more after each answer of the font worker until no font is owed
-    /// (each wait is bounded as a hang guard), and returns what the last frame held. Each
-    /// submitted frame is waited for before the next, so the render thread never merges two.
+    /// Draws a frame, then one after each answer of the font worker until no font is owed. Each
+    /// frame is waited for, so that the render thread merges none.
     fn draw_until_fonts_arrive(&self) -> Seen {
         assert!(framebind_host_config(self.handle, SCALE, 1.0, 0, false));
         let (scenes, drawn) = channel();
@@ -202,7 +193,6 @@ impl ChainHost {
         }
     }
 
-    /// The slot and the glyph id the painter gives the first glyph of `text`.
     fn first_glyph(&self, text: &str) -> (u32, u16) {
         let mut host = host_of(self.handle).expect("a live host");
         let painter = host.core_mut().app_mut().text_painter_mut();
@@ -234,8 +224,7 @@ fn kana_draws_from_hiragino() {
     host.destroy();
 }
 
-/// PingFang lives in the framework folder, behind two links, and its faces are named by variation
-/// instances: the folder check, the resolved check and the name lookup all have to pass.
+/// PingFang is behind two links, and its faces are named by variation instances.
 #[test]
 fn chinese_draws_from_pingfang() {
     if !files_present(&[SYSTEM_FONT, PINGFANG]) {
@@ -261,7 +250,6 @@ fn emoji_draws_in_colour_from_the_chain() {
     if !files_present(&[SYSTEM_FONT, HIRAGINO, EMOJI]) {
         return;
     }
-    // The cascade lists Hiragino, then the emoji file; the probes repeat both under their codes.
     let entries = [
         primary(),
         named(HIRAGINO, HIRAGINO_NAME, FONT_FALLBACK),
@@ -274,13 +262,12 @@ fn emoji_draws_in_colour_from_the_chain() {
     assert_eq!((seen.greys, seen.colors), (0, 1), "one colour glyph");
     let (slot, _) = host.first_glyph("😀");
     assert_eq!(slot, 2, "the emoji file is one slot after Hiragino");
-    // The tag sends the emoji straight to its file: Hiragino, before it, is never read.
+    // The emoji's tag leads to its file, past Hiragino.
     assert_eq!(host.files_read(), [SYSTEM_FONT, EMOJI]);
     host.destroy();
 }
 
-/// The file the chain reads first, after the primary, for the Han character 人, which both
-/// Hiragino and PingFang have, when the user's language is `locale`.
+/// The fallback that is read first for 人, which Hiragino and PingFang both have.
 fn first_han_file(locale: &str) -> String {
     let entries = [
         primary(),
@@ -323,7 +310,7 @@ fn the_chain_line_is_logged() {
         named(EMOJI, EMOJI_NAME, FONT_PROBE_EMOJI),
     ];
     let locale = b"ja-JP";
-    // SAFETY: the entries and the locale are live buffers of the stated lengths.
+    // SAFETY: the entries and the locale are live buffers of the lengths given.
     let host = unsafe {
         framebind_host_create(
             entries.as_ptr(),
@@ -395,7 +382,7 @@ fn an_unknown_face_name_is_a_missing_slot() {
         named(HIRAGINO, ".NoSuchFace-Regular", FONT_PROBE_JAPANESE),
     ];
     let host = chain_host(&entries, "ja", "あ");
-    // The file is opened, so the slot was tried; no face of it has the name.
+    // The file has no face of that name.
     assert_eq!(host.draw_until_fonts_arrive().greys, 1);
     assert_eq!(host.files_read(), [SYSTEM_FONT, HIRAGINO]);
     assert_eq!(host.first_glyph("あ"), (0, 0), "the primary's box");
@@ -407,7 +394,7 @@ fn a_junk_file_is_a_missing_slot() {
     if !files_present(&[SYSTEM_FONT]) {
         return;
     }
-    // The system folders are read-only, so the test gives the chain a folder of its own.
+    // The system's folders are read-only.
     let dir = TempDir::new();
     let junk = dir.0.join("junk.ttf");
     std::fs::write(&junk, b"not a font, only bytes".repeat(64)).expect("file");
@@ -416,7 +403,6 @@ fn a_junk_file_is_a_missing_slot() {
     let mut folders = system_folders();
     folders.push(dir.0.to_str().expect("utf-8").to_owned());
     folders.push(resolved.to_str().expect("utf-8").to_owned());
-    // No name, so the file's first face is meant and its parse is what fails.
     let entries = [primary(), entry(junk.as_bytes(), FONT_PROBE_JAPANESE)];
     let host = chain_host_in(&entries, &folders, "ja", "あ");
     assert_eq!(host.draw_until_fonts_arrive().greys, 1);

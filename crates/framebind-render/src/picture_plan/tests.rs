@@ -1,7 +1,6 @@
 use super::*;
 use crate::backend::{MAX_PICTURE_TEXTURES, wiped_by};
 
-/// A create of `slot` with `width × height` texels of value 9.
 fn create(slot: u32, width: u32, height: u32) -> TextureUpload {
     TextureUpload::Picture(PictureUpload::Create {
         slot: TextureSlot::new(slot),
@@ -18,7 +17,7 @@ fn release(slot: u32) -> TextureUpload {
     })
 }
 
-/// Each picture step left in `pending` as (slot, create or not), in order.
+/// `(slot, is a create)` for each picture step.
 fn steps(pending: &[TextureUpload]) -> Vec<(u32, bool)> {
     pending
         .iter()
@@ -32,7 +31,6 @@ fn steps(pending: &[TextureUpload]) -> Vec<(u32, bool)> {
         .collect()
 }
 
-/// Queues `new` into `pending` and returns the warnings.
 fn queue(
     plan: &mut PicturePlan,
     pending: &mut Vec<TextureUpload>,
@@ -43,7 +41,7 @@ fn queue(
     warnings
 }
 
-/// A plan whose slots 0 to `n - 1` hold a picture already drawn.
+/// Slots `0..n` hold a picture that was already drawn.
 fn plan_with_used(n: u32) -> PicturePlan {
     let mut plan = PicturePlan::default();
     let mut pending = Vec::new();
@@ -87,22 +85,18 @@ fn a_release_then_create_replaces_the_slot() {
     let mut pending = Vec::new();
     queue(&mut plan, &mut pending, vec![release(0), create(0, 2, 1)]);
     assert_eq!(steps(&pending), [(0, false), (0, true)]);
-    // The slot holds the new picture, so a second create into it is refused.
     let warnings = queue(&mut plan, &mut pending, vec![create(0, 1, 1)]);
     assert_eq!(warnings, [WARN_PICTURE_UPLOAD_INVALID]);
 }
 
 #[test]
 fn a_forgotten_slot_takes_a_create_again() {
-    // The backend failed the slot's create on the GPU: the cache takes the slot back with no
-    // release and may create into it again.
     let mut plan = plan_with_used(1);
     plan.forget(TextureSlot::new(0));
     let mut pending = Vec::new();
     let warnings = queue(&mut plan, &mut pending, vec![create(0, 1, 1)]);
     assert_eq!(warnings, [] as [&str; 0]);
     assert_eq!(steps(&pending), [(0, true)]);
-    // A release of it, with nothing queued since, is refused as of a free slot.
     let mut plan = plan_with_used(1);
     plan.forget(TextureSlot::new(0));
     let warnings = queue(&mut plan, &mut Vec::new(), vec![release(0)]);
@@ -211,7 +205,6 @@ fn a_create_then_release_cancels_and_wipes() {
     assert_eq!(warnings, [] as [&str; 0], "a cancel warns of nothing");
     assert_eq!(steps(&pending), [(3, true)], "nothing of slot 2 is left");
     assert_eq!(wiped, 8, "the cancelled pixels are wiped");
-    // Slot 2 is free again, and a create waiting from an earlier list cancels too.
     queue(&mut plan, &mut pending, vec![create(2, 1, 1)]);
     let warnings = queue(&mut plan, &mut pending, vec![release(2), release(3)]);
     assert_eq!(warnings, [] as [&str; 0]);
@@ -234,7 +227,7 @@ fn a_cancel_undoes_only_the_last_create_of_a_replace() {
     );
 }
 
-/// A create of `bytes` pixel bytes: 4,096 texels wide.
+/// A create of `bytes` bytes, 4,096 texels wide.
 fn create_of(slot: u32, bytes: usize) -> TextureUpload {
     let rows = u32::try_from(bytes / (4 * MAX_PICTURE_SIDE_PX as usize)).expect("small");
     create(slot, MAX_PICTURE_SIDE_PX, rows)
@@ -242,7 +235,7 @@ fn create_of(slot: u32, bytes: usize) -> TextureUpload {
 
 #[test]
 fn the_pending_bound_counts_a_buffers_whole_block() {
-    // A decoder's buffer, packed in place and truncated, holds its whole block until it is drawn.
+    // A truncated buffer counts with its whole allocation.
     let half = MAX_PENDING_PICTURE_BYTES / 2;
     let mut plan = PicturePlan::default();
     let mut pending = Vec::new();
@@ -263,7 +256,6 @@ fn the_pending_bound_counts_a_buffers_whole_block() {
 #[test]
 fn pending_bytes_past_the_bound_drop_the_create() {
     let half = MAX_PENDING_PICTURE_BYTES / 2;
-    // In one list: two halves fill the bound exactly, and one more texel is past it.
     let mut plan = PicturePlan::default();
     let mut pending = Vec::new();
     let mut warnings = Vec::new();
@@ -274,7 +266,6 @@ fn pending_bytes_past_the_bound_drop_the_create() {
     assert_eq!(warnings, [WARN_PICTURE_PENDING_FULL]);
     assert_eq!(steps(&pending), [(0, true), (1, true)]);
     assert_eq!(wiped, 4, "the refused texel is wiped");
-    // Across lists (a skipped frame): the waiting creates still count.
     let mut plan = PicturePlan::default();
     let mut pending = Vec::new();
     queue(
@@ -284,7 +275,6 @@ fn pending_bytes_past_the_bound_drop_the_create() {
     );
     let warnings = queue(&mut plan, &mut pending, vec![create(2, 1, 1)]);
     assert_eq!(warnings, [WARN_PICTURE_PENDING_FULL]);
-    // Once they are drawn (the queue emptied), the bound has room again.
     pending.clear();
     let warnings = queue(&mut plan, &mut pending, vec![create(2, 1, 1)]);
     assert_eq!(warnings, [] as [&str; 0]);
@@ -308,7 +298,6 @@ fn a_dropped_create_marks_its_slot_failed() {
     let failed: Vec<u32> = plan.take_failed().iter().map(TextureSlot::index).collect();
     assert_eq!(failed, [0, 7, 10, 11]);
     assert!(plan.take_failed().is_empty(), "taken once");
-    // A refused create leaves its slot free: a valid create into it later is kept.
     pending.clear();
     queue(&mut plan, &mut pending, vec![create(7, 1, 1)]);
     assert_eq!(steps(&pending), [(7, true)]);

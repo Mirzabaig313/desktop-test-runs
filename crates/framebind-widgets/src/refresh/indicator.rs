@@ -1,54 +1,47 @@
-//! The refresh indicator: a circle that comes down from the top of the view over its content,
-//! with an arrow that closes into a ring while it is pulled and a spinner while the refresh
-//! runs.
+//! The refresh indicator: a circle over the content, with an arrow while it is pulled and a spinner
+//! while the refresh runs.
 //!
-//! It is a strip beside the content, the viewport's last child: the view paints its children
-//! moved back by the offset, and the strip moves the indicator forward by as much. The strip is always there and holds nothing until the indicator shows; then it
-//! holds a window, which cuts the circle off at the top inset, and the circle in it. All of it
-//! lets touches through. A pull and the spring change one transform and the arrow's paint, never
-//! the layout.
+//! It hangs in a strip beside the content, which moves forward by the offset to stay at the
+//! viewport's top. A window in the strip cuts the circle off at the top inset. A pull changes one
+//! transform and the arrow's paint, and never the layout.
 
 use std::rc::Rc;
 
 use framebind_core::{
     Align, BuildCx, Dimension, Direction, ElementId, Justify, LayoutStyle, Offsets, Painter,
-    Position, Rgba, Semantics, Signal, Transform, View, Visual,
+    Position, Rgba, Signal, Transform, View, Visual,
 };
 
 use super::{MAX_PULL_DP, Pull, REFRESH_TRIGGER_DP};
-use crate::containers::raised_sheet;
+use crate::containers::{hidden, raised_sheet};
+use crate::icon::square;
 use crate::look::{ThemeSource, theme_source};
 use crate::progress::spinner;
 use crate::scroll::Inset;
 
-/// The circle's diameter in dp: Material 3's `SpinnerContainerSize`.
+/// Material 3's `SpinnerContainerSize`.
 pub(super) const CIRCLE_DP: f32 = 40.0;
-/// The spinner's side in dp: Material 3's `SpinnerSize`.
+/// Material 3's `SpinnerSize`.
 const SPINNER_DP: f32 = 16.0;
-/// The arrow's line in dp, and the radius of the arc its middle follows: Material 3's
-/// `StrokeWidth`, and `ArcRadius` (5.5) with half the line.
+/// Material 3's `StrokeWidth`, and its `ArcRadius` (5.5) with half the line.
 const STROKE_DP: f32 = 2.5;
 const ARC_RADIUS_DP: f32 = 5.5 + STROKE_DP / 2.0;
-/// The arrow's head in dp, across and along the arc: Material 3's `ArrowWidth` and `ArrowHeight`.
+/// Across and along the arc. Material 3's `ArrowWidth` and `ArrowHeight`.
 const HEAD_DP: (f32, f32) = (10.0, 5.0);
-/// The arc of a full pull, as a share of the ring: Material 3's `MaxProgressArc`.
+/// The arc of a full pull as a share of the ring. Material 3's `MaxProgressArc`.
 const MAX_ARC: f32 = 0.8;
-/// The first part of the pull in which the arrow does not grow yet, as a share of the trigger
-/// (Material 3's `ArrowValues`).
+/// The share of the pull before the arrow starts to grow, as in Material 3.
 const ARROW_FROM: f32 = 0.4;
-/// The arrow's canvas in dp: room for the arc with its head outside.
+/// The side of the arrow's canvas.
 const ARROW_DP: f32 = 28.0;
-/// The straight pieces the arc is drawn in: at its longest each turns 12 degrees, which at this
-/// radius lies within 0.04 dp of the curve.
+/// Straight pieces of the arc, each within 0.04 dp of the curve.
 const ARC_PIECES: usize = 24;
-/// The strip is as long as the content, and at least this many viewports: so part of it lies in
-/// view, without which nothing in it paints, however far the view is scrolled. Content shorter
-/// than the view is dragged at most a quarter viewport past its end.
+/// The least length of the strip, in viewports. Nothing in it is painted unless part of it is in
+/// view, however far the view is scrolled.
 const STRIP_VIEWPORTS: f32 = 1.25;
 
 impl Pull {
-    /// Builds the indicator's strip for the view `viewport`, whose `content` shows at the offset
-    /// `shown` under `inset`.
+    /// Builds the strip for the view `viewport`, which shows `content` at the offset `shown`.
     pub(crate) fn build_indicator(
         self: &Rc<Self>,
         cx: &mut BuildCx,
@@ -78,8 +71,7 @@ impl Pull {
                 ..LayoutStyle::default()
             }
         });
-        // The offset is read only while the indicator shows: a scroll without one moves nothing
-        // here.
+        // Reads the offset only while the indicator shows, so other scrolls do nothing here.
         cx.bind_transform(strip, move || {
             Transform::translate(0.0, if showing.get() { shown.get() } else { 0.0 })
         });
@@ -95,8 +87,7 @@ impl Pull {
     }
 }
 
-/// The part of the view the circle shows in: from the top inset down, across the whole view, as
-/// long as the circle and its shadow come at most.
+/// The part of the view in which the circle shows, from the top inset down.
 fn window(cx: &mut BuildCx, pull: &Rc<Pull>, inset: Inset) -> ElementId {
     let window = cx.element();
     let source = theme_source(cx);
@@ -124,13 +115,12 @@ fn window(cx: &mut BuildCx, pull: &Rc<Pull>, inset: Inset) -> ElementId {
     window
 }
 
-/// How far below a raised surface its shadow shows, in dp (it fades out within three blurs).
+/// How far below a raised surface its shadow shows, in dp. It fades out within three blurs.
 fn shadow_reach(source: ThemeSource) -> f32 {
     let shadow = source.get().levels.raised.shadow;
     shadow.map_or(0.0, |s| s.dy.max(0.0) + 3.0 * s.blur.max(0.0))
 }
 
-/// The circle: the look's raised sheet, with the arrow or, while the refresh runs, the spinner.
 fn circle(cx: &mut BuildCx, pull: &Rc<Pull>, source: ThemeSource) -> ElementId {
     let circle = cx.element();
     cx.set_pass_through(circle, true);
@@ -159,17 +149,11 @@ fn circle(cx: &mut BuildCx, pull: &Rc<Pull>, source: ThemeSource) -> ElementId {
     circle
 }
 
-/// The arrow: muted until a release would refresh, then in `Primary`.
+/// Muted until a release would refresh.
 fn arrow(cx: &mut BuildCx, place: Signal<f32>, source: ThemeSource) -> ElementId {
-    let style = LayoutStyle {
-        width: Dimension::Dp(ARROW_DP),
-        height: Dimension::Dp(ARROW_DP),
-        shrink: 0.0,
-        ..LayoutStyle::default()
-    };
-    let arrow = cx.canvas(style, move |p| {
-        // Untracked, which spares each frame of a pull the heap: the window moves with the place
-        // too, so a frame that changes it is drawn whole and reads it here.
+    let arrow = cx.canvas(square(ARROW_DP), move |p| {
+        // Untracked, to keep each frame of a pull off the heap. The window moves in the same frame,
+        // so this is painted again anyway.
         let place = place.get_untracked();
         let (colors, share) = (source.get().colors, place / REFRESH_TRIGGER_DP);
         let ink = if share >= 1.0 {
@@ -179,26 +163,22 @@ fn arrow(cx: &mut BuildCx, place: Signal<f32>, source: ThemeSource) -> ElementId
         };
         draw_arrow(p, share, ink);
     });
-    cx.bind_semantics(arrow, || Semantics {
-        hidden: true,
-        ..Semantics::default()
-    });
+    cx.bind_semantics(arrow, hidden);
     arrow
 }
 
-/// Draws the arrow of a pull `share` of the way to the trigger, as Material 3's
-/// `CircularArrowProgressIndicator`: an arc that grows clockwise with a head at its end, both
-/// from [`ARROW_FROM`] on, turning as it goes and on past the trigger.
+/// Draws the arrow of a pull that is `share` of the way to the trigger, as Material 3's
+/// `CircularArrowProgressIndicator`: an arc that grows and turns, with a head at its end.
 fn draw_arrow(p: &mut Painter<'_>, share: f32, ink: Rgba) {
     let grown = ((share.min(1.0) - ARROW_FROM) / (1.0 - ARROW_FROM)).max(0.0);
     if grown <= 0.0 {
         return;
     }
-    // Past the trigger `share` goes on by the overshoot, already slowed down (`place_of`).
+    // Past the trigger `share` goes on, slowed down by `place_of`.
     let turned = (-0.25 + 0.4 * grown + (share - 1.0).max(0.0)) * 0.5;
     let (start, end) = (turned, turned + grown * MAX_ARC);
     let (w, h) = p.size();
-    // A point `out` dp from the middle and `on` dp clockwise of it, at `turn` of the ring.
+    // A point `out` dp from the middle and `on` dp clockwise from there, at `turn` of the ring.
     let at = |turn: f32, out: f32, on: f32| {
         let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
         (

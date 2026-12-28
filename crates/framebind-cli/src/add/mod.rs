@@ -1,26 +1,14 @@
 //! `framebind add <crate> [cargo add options]` and `framebind add --plugin <folder>`.
 //!
-//! A Rust package goes to the app's views crate (`crates/<name>` of the workspace, where
-//! `app.rust.crate` is `<name>-android`) through `cargo add`, streamed, after the lock, the
-//! fetch and the version check `build` runs first. A plugin's Apple or desktop half, a package
-//! whose name ends in `-apple` or `-desktop`, goes to the app's crate of that platform, and an app
-//! with no Android half takes any Rust package (`halves`). For Framebind's own plugins (`plugins`)
-//! `add` prints what else the app needs, and writes none of it. A plugin package (a folder with
-//! `framebind-plugin.properties`, its Rust half and its Kotlin half) goes to the views crate
-//! through `cargo add --path`, and `add` then writes the four files that name it: the marked blocks
-//! of `settings.gradle.kts` and of the app module's `build.gradle.kts`, the two plugin entries of
-//! `framebind-app.properties`, and `FramebindPlugins.kt`, the tool's own file.
+//! A package goes to the app's views crate through `cargo add`. With `--plugin`, `add` also writes
+//! the plugin into two Gradle files, `framebind-app.properties` and `FramebindPlugins.kt`.
 //!
-//! Every check comes before any tool runs or any file is written: the app, cargo, the views
-//! crate, the descriptor, the plugin's two halves and that their real paths (links followed)
-//! stay inside the plugin's folder, a plugin added before (exit 2), the markers,
-//! the Kotlin file's first line and the plugin entries already in the manifest. Then `cargo add`
-//! runs; a failure there leaves every file of `add`'s as it was. Then each file is replaced
-//! whole (`System::replace`), the manifest last, so a failed write leaves that file as it was,
-//! and the same command run again finishes the job.
-//! `add` writes no `permission.*` key: the build's `checkPermissions` task is where a plugin's
-//! permissions are reviewed. Every line `add` prints is fixed; none quotes a value of the
-//! descriptor, the manifest or a Gradle file.
+//! Every check comes before the first tool runs or the first file is written. The manifest is
+//! written last: its plugin entries are what refuses a second `add`, so a run that failed halfway
+//! can be repeated.
+//!
+//! `add` never writes a `permission.*` key. Accepting a plugin's permissions is the developer's
+//! decision.
 
 mod descriptor;
 mod halves;
@@ -38,35 +26,32 @@ use crate::arguments::AddOptions;
 use crate::exit::Failure;
 use crate::output;
 use crate::project::properties::Properties;
-use crate::project::{self, App, MANIFEST_FILE};
+use crate::project::{self, App, MANIFEST_FILE, is_cargo_package, is_class_name, read_text};
 use crate::system::{System, announce};
 use crate::tools::rust_probe;
-use descriptor::{Descriptor, has_reserved_kotlin_name, is_cargo_package, is_class_name};
+use descriptor::{Descriptor, has_reserved_kotlin_name};
 
-/// Printed after a plugin package is added.
 const PLUGIN_ADDED: &str = "Added the plugin package: its crate to the app's views crate, its \
     Gradle module to settings.gradle.kts and to the app module's build.gradle.kts, its entries to \
     framebind-app.properties and its class to FramebindPlugins.kt.\n";
 
-/// Printed after a plugin package is added: the permissions stay the developer's review.
 const PERMISSIONS_NOTE: &str = "framebind add writes no permission key. The build's \
     checkPermissions task of each variant names each permission the plugin's manifest requests: \
     review each one, and for each you accept add permission.<full name> = true to \
     framebind-app.properties.\n";
 
-/// Printed after a Rust package that is none of Framebind's own plugins is added.
 const PLUGIN_HINT: &str = "Added the package to the app's views crate. A Framebind plugin \
     package (a Rust crate with a Kotlin half) is added with framebind add --plugin <folder> \
     instead: the build's checkPluginList names a plugin crate that has no entry in \
     framebind-app.properties.\n";
 
-/// The first line of `FramebindPlugins.kt`, which marks it as the tool's.
+/// The first line of `FramebindPlugins.kt`. `add` rewrites only a file that starts with it.
 const KOTLIN_HEADER: &str = "// Written by framebind add; edit with framebind add.";
 
-/// The Kotlin file `add` rewrites, in the folder of the app's package.
+/// In the source folder of the app's package.
 const KOTLIN_FILE: &str = "FramebindPlugins.kt";
 
-/// Kotlin's hard keywords: a package or class name part that is one is written in backticks.
+/// Kotlin's hard keywords, which a dotted name has to write in backticks.
 const KOTLIN_KEYWORDS: [&str; 28] = [
     "as",
     "break",
@@ -98,7 +83,7 @@ const KOTLIN_KEYWORDS: [&str; 28] = [
     "while",
 ];
 
-/// The name a failed `cargo add` gives the crate it was run for.
+/// How messages name the views crate.
 const VIEWS_CRATE: &str = "views crate";
 
 const RUST_CRATE_KEY: &str = "app.rust.crate";
@@ -106,11 +91,10 @@ const ANDROID_SUFFIX: &str = "-android";
 const SETTINGS_FILE: &str = "settings.gradle.kts";
 const MODULE_BUILD_FILE: &str = "build.gradle.kts";
 
-/// The names the refusals give each file `add` rewrites.
 const SETTINGS_NAME: &str = "settings.gradle.kts in the folder app.android.project names";
 const MODULE_NAME: &str = "the build.gradle.kts of the module app.android.module names";
 
-/// One file `add` replaces, with its new text and the name its refusal gives it.
+/// A file to replace. `name` is how a refusal calls it.
 #[derive(Debug)]
 struct Planned {
     path: PathBuf,
@@ -118,20 +102,17 @@ struct Planned {
     text: String,
 }
 
-/// What `add --plugin` does once its checks pass: the Rust half's folder for `cargo add`, and
-/// the files in the order they are written.
+/// What `add --plugin` does once its checks have passed. The files are in writing order.
 #[derive(Debug)]
 struct Plan {
     rust: PathBuf,
     files: Vec<Planned>,
 }
 
-/// Runs `add`, printing its lines on standard output.
 pub(crate) fn run(options: &AddOptions, verbose: bool, system: &dyn System) -> Result<(), Failure> {
     add(options, verbose, system, &mut output::write_out)
 }
 
-/// The steps of `add`, each line it prints passed to `print`.
 fn add(
     options: &AddOptions,
     verbose: bool,
@@ -145,24 +126,21 @@ fn add(
         name,
         cargo_arguments,
     } = options
-        && let Some(platform) = halves::Platform::of(name)
     {
-        return print(&halves::add(
-            system,
-            verbose,
-            platform,
-            name,
-            cargo_arguments,
-        )?);
-    }
-    if let AddOptions::Crate {
-        name,
-        cargo_arguments,
-    } = options
-        && let Some(added) =
+        if let Some(platform) = halves::Platform::of(name) {
+            return print(&halves::add(
+                system,
+                verbose,
+                platform,
+                name,
+                cargo_arguments,
+            )?);
+        }
+        if let Some(added) =
             halves::add_with_no_android_half(system, verbose, name, cargo_arguments)?
-    {
-        return print(&added);
+        {
+            return print(&added);
+        }
     }
     let app = find_app(system)?;
     let cargo = require_cargo(system)?;
@@ -193,8 +171,7 @@ fn add(
     }
 }
 
-/// The views crate's folder: `crates/<name>` of the workspace, where `app.rust.crate` is
-/// `<name>-android`, as `framebind create` writes it. Anything else is exit 2.
+/// The folder of the views crate, `crates/<name>` where `app.rust.crate` is `<name>-android`.
 fn views_crate(system: &dyn System, app: &App, manifest: &Properties) -> Result<PathBuf, Failure> {
     let library = manifest
         .get(RUST_CRATE_KEY)
@@ -222,8 +199,6 @@ fn views_crate(system: &dyn System, app: &App, manifest: &Properties) -> Result<
     Ok(folder)
 }
 
-/// Every check of `add --plugin` on the plugin package in folder `plugin` (absolute, tidied),
-/// and the new text of each file it writes; nothing is run or written here.
 fn plan_plugin(
     system: &dyn System,
     app: &App,
@@ -278,9 +253,7 @@ fn plan_plugin(
     Ok(Plan { rust, files })
 }
 
-/// Refuses (exit 2, naming the key) a half whose real path, every link followed, is not inside
-/// the plugin folder's real path: the descriptor's names stay inside, and this catches a link
-/// (or a Windows junction) among them that points out.
+/// Refuses a half that a link or a Windows junction leads out of the plugin's folder.
 fn halves_inside(
     system: &dyn System,
     plugin: &Path,
@@ -306,17 +279,15 @@ fn halves_inside(
     Ok(())
 }
 
-/// `folder` joined with the `/`-separated names of a descriptor path, so each system's
-/// separator is used.
+/// Joins a `/`-separated path with the system's own separator.
 fn inside(folder: &Path, names: &str) -> PathBuf {
     let mut path = folder.to_path_buf();
     path.extend(names.split('/'));
     path
 }
 
-/// The path from folder `from` to `to`, both absolute and tidied: `..` for each name of `from`
-/// past their shared start, then the rest of `to`. With no shared start (two Windows drives),
-/// `to` itself. The names are joined by `/` on every system, as the Gradle file holds them.
+/// The path from `from` to `to`, both absolute and tidied, with `/` between the names. Returns `to`
+/// when they share no root, as on two Windows drives.
 fn relative(from: &Path, to: &Path) -> PathBuf {
     let from: Vec<_> = from.components().collect();
     let to_parts: Vec<_> = to.components().collect();
@@ -337,16 +308,6 @@ fn relative(from: &Path, to: &Path) -> PathBuf {
     PathBuf::from(names.join(OsStr::new("/")))
 }
 
-/// Reads the text file at `path`, named `name` in a refusal (exit 2).
-fn read_text(system: &dyn System, path: &Path, name: &str) -> Result<String, Failure> {
-    let bytes = system
-        .read(path)
-        .map_err(|_| Failure::setup(format!("{name} cannot be read")))?;
-    String::from_utf8(bytes)
-        .map_err(|_| Failure::setup(format!("{name} is not UTF-8 text; save it as UTF-8")))
-}
-
-/// The file at `path` with `lines` added to its marked block.
 fn edit_block(
     system: &dyn System,
     path: PathBuf,
@@ -358,10 +319,8 @@ fn edit_block(
     Ok(Planned { path, name, text })
 }
 
-/// `FramebindPlugins.kt` in the folder of the app's package, rewritten whole from the
-/// manifest's plugin class entries and the new plugin's, sorted by crate. The file must start
-/// with the tool's header line, and each entry must pass the plugin's crate and class rules,
-/// since it is written into Kotlin code.
+/// The new `FramebindPlugins.kt`, with one entry per plugin class of the manifest, sorted by crate.
+/// Each name is checked, since it becomes Kotlin code.
 fn kotlin_list(
     system: &dyn System,
     app: &App,
@@ -420,7 +379,7 @@ fn kotlin_list(
     })
 }
 
-/// A dotted name as Kotlin code writes it: each part that is a hard keyword in backticks.
+/// A dotted name with its keyword parts in backticks.
 fn kotlin_name(name: &str) -> String {
     name.split('.')
         .map(|part| {
@@ -434,9 +393,7 @@ fn kotlin_name(name: &str) -> String {
         .join(".")
 }
 
-/// The manifest with the plugin's two entries appended, after a line ending when its last line
-/// has none; every byte already there is kept. The entries end in CRLF in a file that holds
-/// one, else in a line feed, so the file keeps one kind of line ending.
+/// The manifest with the plugin's two entries at its end, in the file's own line ending.
 fn manifest_entries(
     system: &dyn System,
     app: &App,
@@ -461,8 +418,7 @@ fn manifest_entries(
     })
 }
 
-/// `cargo add <arguments>` in the folder of one of the app's crates, given with the crate's name in
-/// a message, streamed; a failure is exit 1, cargo's own error being on the terminal.
+/// Runs `cargo add` in a crate's folder. `what` names the crate in the error message.
 fn cargo_add(
     system: &dyn System,
     verbose: bool,
@@ -483,9 +439,7 @@ fn cargo_add(
     )))
 }
 
-/// Replaces each planned file in order; the first that fails stops the run (exit 1) and is left
-/// as it was, and the message says that running `add` again finishes the job (the lines and
-/// entries already written are not added twice).
+/// Replaces the files in order and stops at the first that fails.
 fn write_files(system: &dyn System, files: &[Planned]) -> Result<(), Failure> {
     for file in files {
         system

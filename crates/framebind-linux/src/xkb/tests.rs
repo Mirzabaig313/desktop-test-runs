@@ -1,6 +1,5 @@
-//! The layout and the compose table against the installed `libxkbcommon`: a small keymap of the
-//! test's own, with its own types (the context follows no `include`), and the compose table of a
-//! UTF-8 locale, which needs X11's Compose files (Debian's `libx11-data`).
+//! Tests against the installed `libxkbcommon`, with a small keymap of their own. The compose tests
+//! need X11's Compose files (Debian's `libx11-data`).
 
 use framebind_core::Modifiers;
 
@@ -8,8 +7,8 @@ use super::Xkb;
 use crate::wayland::keyboard::keys::{DEAD_ACUTE, KP_0, KP_INSERT, SHIFT_L};
 use crate::wayland::keyboard::{ComposeKeys, Fed, KeyLayout, ModifierMasks, PressedKey};
 
-/// Two layouts: a Latin one with `€` on AltGr and E, and a Greek one. Evdev codes: 2 the digit 1,
-/// 16 `q`, 17 `w`, 18 `e`, 30 `a`, 42 Shift, 46 `c`, 82 keypad 0.
+/// A Latin layout with `€` on AltGr and E, and a Greek one. Evdev codes: 2 the digit 1, 16 `q`, 17
+/// `w`, 18 `e`, 30 `a`, 42 Shift, 46 `c`, 82 keypad 0.
 const KEYMAP: &str = r#"xkb_keymap {
 xkb_keycodes "test" {
     minimum = 8;
@@ -81,7 +80,7 @@ xkb_symbols "test" {
 };
 "#;
 
-/// The real masks of `xkbcommon/xkbcommon-names.h`'s modifiers, in this keymap.
+/// The modifier masks in this keymap.
 const SHIFT: u32 = 1;
 const LOCK: u32 = 1 << 1;
 const CONTROL: u32 = 1 << 2;
@@ -101,7 +100,7 @@ fn xkb() -> Xkb {
     Xkb::open().expect("libxkbcommon is installed")
 }
 
-/// The test keymap's layout, with `depressed` held, `locked` locked and the layout `group`.
+/// The test keymap with these modifiers and this layout.
 fn layout_with(depressed: u32, locked: u32, group: u32) -> impl KeyLayout {
     let mut layout = xkb()
         .layout(KEYMAP.as_bytes())
@@ -119,7 +118,7 @@ fn key(layout: &impl KeyLayout, code: u32) -> PressedKey {
     layout.key(code).expect("the keymap has the key")
 }
 
-/// What a key is: its character, the character with nothing held, and whether Shift chose it.
+/// A key's character, its character without modifiers, and whether Shift changed it.
 fn read(layout: &impl KeyLayout, code: u32) -> (Option<char>, Option<char>, bool) {
     let pressed = key(layout, code);
     (pressed.character, pressed.base, pressed.shift_used)
@@ -181,7 +180,7 @@ fn the_second_layout_is_not_latin() {
     let q = key(&greek, CODE_Q);
     assert_eq!((q.character, q.latin), (Some(';'), false));
     assert_eq!(key(&greek, CODE_A).character, Some('α'));
-    // Back to the first layout, decided again.
+    // Back to the first layout.
     greek.set_modifiers(ModifierMasks::default());
     assert!(key(&greek, CODE_Q).latin);
 }
@@ -210,8 +209,7 @@ fn a_bad_keymap_is_refused() {
     }
 }
 
-/// The keymap of a program that types: its characters on the keys from the evdev code 1 on, as a
-/// compositor writes it out.
+/// The keymap of a virtual keyboard, with its characters on the keys from evdev code 1 on.
 fn typed_keymap(symbols: &[&str]) -> String {
     let keys = |line: fn(usize, &str) -> String| -> String {
         let numbered = symbols.iter().enumerate();

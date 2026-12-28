@@ -1,13 +1,10 @@
-//! Which element an accessibility request reaches, and whether a service may focus it.
-
 use super::App;
 use crate::accessibility::{self, Part};
 use crate::element::ElementId;
 
 impl App {
-    /// The element and part `req` aims at, or `None` when it is refused before its kind is
-    /// looked at (see [`App::accessibility_action`]): another tree, a node not in the last
-    /// tree, an element no longer shown, or a disabled one.
+    /// The element and part `req` aims at, or `None` for another tree, a node not in the last tree,
+    /// or an element that is hidden or disabled.
     pub(super) fn a11y_target(&self, req: &accesskit::ActionRequest) -> Option<(ElementId, Part)> {
         if req.target_tree != accesskit::TreeId::ROOT {
             return None;
@@ -16,7 +13,6 @@ impl App {
         if !accessibility::shown(&self.tree.borrow(), &self.hits, e) {
             return None;
         }
-        // A disabled element offers nothing: neither its own node nor its extra actions'.
         if self
             .tree
             .borrow()
@@ -29,7 +25,7 @@ impl App {
         Some((e, part))
     }
 
-    /// Whether a service may click and focus `e` (see `accessibility::focusable`).
+    /// Whether a service may click and focus `e`.
     pub(super) fn a11y_focusable(&self, e: ElementId) -> bool {
         let input_alive = self.input_of(e).is_some();
         let tree = self.tree.borrow();
@@ -38,9 +34,8 @@ impl App {
             .is_some_and(|el| accessibility::focusable(el, input_alive))
     }
 
-    /// Whether a service may focus `e`: it is [focusable](accessibility::focusable) or
-    /// [adjustable](accessibility::adjustable), or a scroller that is a focus stop of its own
-    /// (see `accessibility::scroll_stops`).
+    /// Whether a service may focus `e`: it is [focusable](accessibility::focusable),
+    /// [adjustable](accessibility::adjustable) or a scroller that is a focus stop of its own.
     pub(super) fn a11y_takes_focus(&self, e: ElementId) -> bool {
         let adjustable = self
             .tree

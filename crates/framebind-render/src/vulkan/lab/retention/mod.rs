@@ -1,51 +1,18 @@
-//! The lab's retention check: does a swapchain image keep its content from its present to its next
-//! acquire on this device? Stage 3 (partial redraw) draws into an image that holds an earlier
-//! frame, so it needs the answer first. The check is for the lab only: the app
-//! allowed the lab override and the lab property set `retain=` (`BackendChoices`). With it off
-//! there is no `Retention` and no object, the swapchain has the usage it always had, a frame
-//! records the commands it did before, and the heap does not change. The cost that remains is a
-//! few `Option` tests for each frame: `retention_begin_frame`, `retention_clear_for`,
-//! `retention_submitted`, `retention_presented`, `retention_frame_kind` (twice, in `record`), the
-//! kind and `hold_pass` lookups in `begin_frame_commands`, and the one in `run_retention_check`
-//! after a draw or a redraw.
+//! The retention check: does a swapchain image keep its content from its present to its next
+//! acquire? Partial redraw relies on it.
 //!
-//! One check runs on each swapchain, after the app's first frame on it, driven from the backend's
-//! `draw` and `redraw` ([`VulkanBackend::run_retention_check`], only when a scene is kept): a few
-//! frames in a row on the kept scene, the way a purge presents it ([`run_check_draws`]). The order
-//! of the frames and what ends the check are in [`sequence`], pure and tested without a device.
-//! A skipped frame is drawn again within [`MAX_CHECK_DRAWS`]. A swapchain made inside the loop (a
-//! rotation) starts a new check, which gets a fresh budget, at most [`MAX_CHECK_REARMS`] times:
-//! ending the loop and leaving the new check for a later draw would let the app's own frames,
-//! which the check does not count, draw into the images the new marker is waiting for.
+//! The check runs once on each swapchain, after the app's first frame, as a few frames in a row
+//! ([`run_check_draws`]). [`sequence`] decides what each frame does. It has two forms:
 //!
-//! - `retain=1` ([`RetentionCheck::Bytes`]): the swapchain is made with `TRANSFER_SRC` usage where
-//!   the surface's `supportedUsageFlags` has it. The first frame is the marker, an empty scene
-//!   cleared to one colour, in place of the app's frame. Filler frames follow, each an empty scene
-//!   cleared to another colour that is never the marker's, until the marker's image index is
-//!   acquired again. The frame that acquires it copies the image to a host buffer before it draws
-//!   into it (the filler), in its own command buffer: the first barrier waits at the colour
-//!   attachment output stage, where the frame's submit waits for the acquire semaphore, and moves
-//!   the image from `PRESENT_SRC_KHR` to `TRANSFER_SRC_OPTIMAL`; the copy follows; the second
-//!   barrier moves it back to `PRESENT_SRC_KHR` and orders the frame's clearing render pass after
-//!   the copy's read. After the frame's fence the buffer is read, compared with the marker colour,
-//!   wiped and freed, and one line is logged ([`sequence::retention_line`]). The buffer holds
-//!   what was on screen, so it never outlives the check. The app's scene is drawn once more when
-//!   the check ends.
-//! - `retain=look` ([`RetentionCheck::Look`]): on the swapchain the app has, without the extra
-//!   usage. The marker, then frames that load the image and draw nothing: a barrier moves the
-//!   acquired image from `PRESENT_SRC_KHR` to `COLOR_ATTACHMENT_OPTIMAL` with the read access the
-//!   load needs, then a pass that loads (`LOAD`) with a render area of one pixel. The pass is
-//!   compatible with the framebuffers of the swapchain's own pass: it has the same dependency,
-//!   and differs only in the load operation and the layouts. Nothing is captured: the person at
-//!   the phone looks once. The images the marker never reached are cleared to the marker colour
-//!   first, because an image never drawn has no content to load.
+//! - [`RetentionCheck::Bytes`] clears an image to a marker colour and presents other frames until
+//!   that image comes back. Then it copies the image to a buffer and compares it. The swapchain
+//!   needs `TRANSFER_SRC`. The app's scene is drawn again at the end.
+//! - [`RetentionCheck::Look`] presents the marker, and then frames that load their image and draw
+//!   nothing. A person looks at the screen. The swapchain is the app's own.
 //!
-//! A copy or a barrier that cannot be set up never fails the app's frame: the frame is drawn as an
-//! ordinary one and the check ends with `kept=unknown`. Any error from a frame of the check is
-//! returned from `draw` or `redraw` in place of the app frame's `Ok`, so the host sees it: a
-//! poisoned frame loop, an acquire that is still out of date after a new swapchain
-//! (`RenderError::OutOfDate`), or a swapchain that could not be made again. Numbers only, never a
-//! pixel (rule 7).
+//! A copy or barrier that cannot be set up ends the check without a result, and the frame is drawn
+//! as usual. An error from a frame of the check is returned in place of the app frame's result. The
+//! buffer holds what was on screen, so it is wiped as soon as it was read.
 
 mod sequence;
 #[cfg(test)]
@@ -72,33 +39,24 @@ use crate::vulkan::pipelines::{AttachmentPlan, create_pass};
 use crate::vulkan::swapchain::Swapchain;
 use crate::vulkan::{VulkanBackend, WAIT_TIMEOUT_NS};
 
-/// Reported once when the retention check was asked for and could not start: the look check's
-/// render pass could not be made, or the swapchain could not be made with the usage the byte
-/// check needs. The backend draws without the check.
+/// The check's render pass or its swapchain could not be made, so there is no check.
 pub(in crate::vulkan) const WARN_RETENTION_UNAVAILABLE: &str = "RetentionUnavailable";
 
-/// The most frames [`run_check_draws`] draws for one check: the marker, its present, and
-/// [`MAX_RETENTION_FRAMES`] after it, with room for one skipped frame. A check that is not over
-/// by then ends unknown.
+/// The marker and the frames after it, with room for one that is skipped.
 const MAX_CHECK_DRAWS: u32 = MAX_RETENTION_FRAMES + 2;
 
-/// How many times a swapchain made inside [`run_check_draws`] (a rotation) starts the budget of
-/// [`MAX_CHECK_DRAWS`] again. At the bound the loop ends and the check ends unknown. The most
-/// draws one call makes is `(MAX_CHECK_REARMS + 1) * MAX_CHECK_DRAWS`.
+/// How often a swapchain that is replaced during the check gives it a new budget.
 const MAX_CHECK_REARMS: u32 = 2;
 
-/// The two barriers around the copy, as the uses they move the image between. The image was
-/// presented, so it holds `PRESENT_SRC_KHR` when it is acquired again: the copy never starts
-/// from `UNDEFINED`, which would make the contents undefined. The way back names the colour
-/// attachment output stage, so the frame's own render pass (which clears from `UNDEFINED`)
-/// starts after the copy's read.
+/// The image is in `PRESENT_SRC_KHR` when it is acquired again. A copy from `UNDEFINED` could lose
+/// the content. The way back ends at the colour attachment output stage, so the frame's render pass
+/// waits for the copy.
 const BEFORE_COPY: (ImageUse, ImageUse) = (ImageUse::Presentable, ImageUse::TransferRead);
 const AFTER_COPY: (ImageUse, ImageUse) = (ImageUse::TransferRead, ImageUse::Presentable);
 
-/// The barrier before a held frame's pass, which loads: the one every loading pass starts with.
 const BEFORE_HOLD: (ImageUse, ImageUse) = BEFORE_LOAD_PASS;
 
-/// The retention check the lab runs: `check` when the config allows the lab override, else none.
+/// The check counts only with the lab override.
 pub(in crate::vulkan) fn allowed_retention_check(
     lab_override: bool,
     check: Option<RetentionCheck>,
@@ -106,9 +64,7 @@ pub(in crate::vulkan) fn allowed_retention_check(
     check.filter(|_| lab_override)
 }
 
-/// `check`, except that `retain=look` is dropped while a partial check is live: that check makes
-/// the swapchain with `TRANSFER_SRC` usage, and the look check is for the production swapchain, so
-/// a look reading taken on it would not count. The byte check does not mind the extra usage.
+/// The look check needs the app's own swapchain, but a partial check adds `TRANSFER_SRC` to it.
 fn look_without_partial_check(
     check: Option<RetentionCheck>,
     partial_check_live: bool,
@@ -116,49 +72,43 @@ fn look_without_partial_check(
     check.filter(|check| !(partial_check_live && *check == RetentionCheck::Look))
 }
 
-/// The host buffer one copy goes to, and the frame whose fence ends the copy.
+/// A copy that was recorded, with the buffer it writes.
 struct PendingCopy {
     buffer: HostBuffer,
-    /// The frame in flight whose command buffer holds the copy.
+    /// The slot of the frame that holds the copy.
     frame: usize,
-    /// Whether that frame was submitted. A copy recorded in a frame that was never submitted
-    /// (its record or submit failed) has no fence to wait for and was never written.
+    /// A copy whose frame was not submitted was never written, and no fence covers it.
     submitted: bool,
 }
 
-/// What the backend keeps of the check: its order, the frame being recorded, and the buffer.
+/// The state of the check.
 pub(in crate::vulkan) struct Retention {
     mode: RetentionCheck,
     sequence: Sequence,
-    /// The swapchain's image count and the surface's `supportedUsageFlags`, for the line.
+    /// For the line: the number of images and the surface's `supportedUsageFlags`.
     images: u32,
     usage: u32,
-    /// Whether the frames now being drawn belong to the check (see [`run_check_draws`]); the
-    /// app's other frames, a redraw or a purge, are ordinary.
+    /// Whether the current frames belong to the check and not to the app.
     driving: bool,
-    /// The kind of the frame being recorded.
+    /// What the current frame does.
     kind: FrameKind,
-    /// The colour of this check's marker, straight sRGB.
+    /// The marker's colour, straight sRGB.
     marker: [u8; 3],
-    /// The look check's render pass; null for the byte check.
+    /// Null for the byte check.
     load_pass: vk::RenderPass,
     pending: Option<PendingCopy>,
-    /// A copy buffer whose frame's wait failed with the device not idle: the GPU may still
-    /// write it, so [`Retention::destroy`] wipes and frees it after the backend's idle wait.
+    /// A buffer the GPU may still write after a failed wait. [`Retention::destroy`] wipes and frees
+    /// it.
     stranded: Option<HostBuffer>,
-    /// The line of the last finished check, until it is taken.
+    /// The line of the last check.
     due: Option<String>,
-    /// How many times a check was armed: [`run_check_draws`] sees a swapchain replaced inside its
-    /// loop by this number changing.
+    /// Changes when the swapchain is replaced during a check.
     arms: u32,
 }
 
 impl Retention {
-    /// The check `mode`, for a swapchain that has not been armed yet ([`Retention::arm`]). The
-    /// look check makes its render pass here.
-    ///
     /// # Safety
-    /// `d` is valid and `format` is the swapchain's.
+    /// `d` is valid, and `format` is the swapchain's.
     pub(in crate::vulkan) unsafe fn new(
         d: &ash::Device,
         format: vk::Format,
@@ -166,8 +116,7 @@ impl Retention {
     ) -> Result<Self, RenderError> {
         let mut retention = Self::bare_state(mode);
         if mode == RetentionCheck::Look {
-            // SAFETY: the device is valid (caller); the plan is the swapchain's attachment
-            // that loads instead of clearing.
+            // SAFETY: valid device (caller).
             retention.load_pass = unsafe { create_pass(d, AttachmentPlan::colour_loaded(format)) }?;
         }
         Ok(retention)
@@ -190,24 +139,19 @@ impl Retention {
         }
     }
 
-    /// A check with no GPU objects, for tests of what is pure in it.
+    /// A check without GPU objects.
     #[cfg(test)]
     fn bare(mode: RetentionCheck) -> Self {
         Self::bare_state(mode)
     }
 
-    /// Whether the swapchain must be made with `TRANSFER_SRC` usage: the byte check copies an
-    /// image. The look check keeps the swapchain as the app has it.
     pub(in crate::vulkan) fn wants_transfer_src(&self) -> bool {
         self.mode == RetentionCheck::Bytes
     }
 
-    /// Starts a check on a new swapchain of `images` images whose surface supports `usage`;
-    /// `transfer_src` says whether the images have `TRANSFER_SRC`. A check still running on the
-    /// swapchain it replaces is dropped: its image indices mean nothing for the new one. A byte
-    /// check without `TRANSFER_SRC` ends at once, unknown, with its line due. So does any check
-    /// while an earlier copy buffer is still stranded: the GPU may write it, and a second
-    /// stranded buffer would have nowhere to wait for the drop's wipe.
+    /// Starts a check on a new swapchain. It ends at once without a result when the byte check has
+    /// no `TRANSFER_SRC`, or when an earlier buffer is still stranded, since there is room for one
+    /// only.
     pub(in crate::vulkan) fn arm(&mut self, images: u32, usage: u32, transfer_src: bool) {
         self.images = images;
         self.usage = usage;
@@ -223,18 +167,17 @@ impl Retention {
         }
     }
 
-    /// There is no swapchain: nothing to check.
+    /// There is no swapchain to check.
     pub(in crate::vulkan) fn disarm(&mut self) {
         self.sequence = Sequence::refused(self.mode, Why::FrameFailed);
     }
 
-    /// How many times a check was armed.
     fn arm_count(&self) -> u32 {
         self.arms
     }
 
-    /// The commands the frame being recorded needs before its render pass could not be set up:
-    /// the frame is drawn as an ordinary one, and the check ends unknown for `why`.
+    /// The frame's commands could not be set up. It is drawn as usual, and the check ends without a
+    /// result.
     fn setup_failed(&mut self, why: Why) {
         self.sequence.fail_setup(why);
         self.kind = FrameKind::Ordinary;
@@ -249,7 +192,7 @@ impl Retention {
         self.sequence.outcome()
     }
 
-    /// Frames from now on belong to the check (or, with `false`, do not).
+    /// Whether the frames from now on belong to the check.
     fn drive(&mut self, on: bool) {
         self.driving = on;
     }
@@ -258,8 +201,7 @@ impl Retention {
         self.sequence.abandon(why);
     }
 
-    /// `image` was acquired for the frame about to be recorded: its kind. A frame the check is
-    /// not driving is ordinary.
+    /// Returns what the frame in `image` does.
     pub(in crate::vulkan) fn begin_frame(&mut self, image: u32) -> FrameKind {
         self.kind = if self.driving {
             self.sequence.begin_frame(image)
@@ -269,29 +211,25 @@ impl Retention {
         self.kind
     }
 
-    /// The kind of the frame being recorded.
     pub(in crate::vulkan) fn frame_kind(&self) -> FrameKind {
         self.kind
     }
 
-    /// The frame just submitted was presented.
     pub(in crate::vulkan) fn frame_presented(&mut self) {
         if self.driving {
             self.sequence.frame_presented();
         }
     }
 
-    /// The marker's clear colour for an app that clears to `app_clear`, remembered for the
-    /// comparison.
+    /// The marker's colour for an app that clears to `app_clear`, kept for the comparison.
     fn marker_for(&mut self, app_clear: Rgba) -> Rgba {
         let marker = marker_clear(app_clear);
         self.marker = [marker.0, marker.1, marker.2];
         marker
     }
 
-    /// The clear colour of a frame that replaces the app's scene with an empty one, by its kind:
-    /// the marker's (remembered for the comparison), or the filler's, which is never the marker's
-    /// ([`filler_clear`]). `None` for a frame that draws the app's scene.
+    /// The colour of a frame that replaces the app's. `None` for a frame that draws the app's
+    /// scene.
     fn clear_for(&mut self, kind: FrameKind, app_clear: Rgba) -> Option<Rgba> {
         match kind {
             FrameKind::Marker => Some(self.marker_for(app_clear)),
@@ -303,27 +241,24 @@ impl Retention {
         }
     }
 
-    /// Whether the byte check draws the app's scene once more when it ends: its frames replaced
-    /// the app's, so the screen would stay on the filler colour. The look check leaves the marker
-    /// on the screen to be looked at.
+    /// The look check leaves the marker on the screen.
     fn restores_app_frame(&self) -> bool {
         self.mode == RetentionCheck::Bytes
     }
 
-    /// Whether a copy may start: no earlier copy buffer waits to be read. A second buffer would
-    /// overwrite the first without a wipe.
+    /// A second copy would replace a buffer that was not wiped.
     fn can_start_copy(&self) -> bool {
         self.pending.is_none()
     }
 
-    /// The frame being recorded was submitted; its copy, if any, now has a fence to wait for.
+    /// The fence of the submitted frame covers its copy now.
     pub(in crate::vulkan) fn frame_submitted(&mut self) {
         if let Some(pending) = self.pending.as_mut() {
             pending.submitted = true;
         }
     }
 
-    /// Ends the check with its line: `copy` is how the copied image read, when one was made.
+    /// Ends the check and makes its line. `copy` is the result of the copied image.
     fn settle(&mut self, copy: Option<Reading>) {
         let reading = match (self.sequence.outcome(), self.mode) {
             (Some(Outcome::Copied), _) => copy.unwrap_or(Reading::Unknown),
@@ -335,19 +270,15 @@ impl Retention {
         self.due = Some(retention_line(self.images, self.usage, reading));
     }
 
-    /// The line of the last finished check, once.
+    /// The line of the last check, once.
     pub(in crate::vulkan) fn take_line(&mut self) -> Option<String> {
         self.due.take()
     }
 
-    /// Destroys the check's objects: the look pass, and a stranded or pending copy buffer
-    /// (wiped first).
-    ///
     /// # Safety
-    /// `d` is the device they were made on, and no submission that uses them is pending (the
-    /// backend's idle wait returned).
+    /// `d` is the device of the objects, and no submission that uses them is pending.
     pub(in crate::vulkan) unsafe fn destroy(&mut self, d: &ash::Device) {
-        // SAFETY: nothing is pending (caller); null handles are ignored.
+        // SAFETY: this function's contract. Null handles are ignored.
         unsafe {
             for mut buffer in self
                 .pending
@@ -363,50 +294,40 @@ impl Retention {
         self.load_pass = vk::RenderPass::null();
     }
 
-    /// The look check's render pass when the frame being recorded is a [`FrameKind::Hold`]
-    /// frame, else `None`: the frame uses the swapchain's own pass.
+    /// The render pass for a [`FrameKind::Hold`] frame, else `None`.
     pub(in crate::vulkan) fn hold_pass(&self) -> Option<vk::RenderPass> {
         (self.kind == FrameKind::Hold).then_some(self.load_pass)
     }
 }
 
-/// How a copied image reads, then wipes the whole buffer: the buffer holds what was on screen, so
-/// it is zeroed as soon as it has been read, before anything else can fail. The buffer is
-/// destroyed after this, which wipes it again.
+/// Compares the copied image and wipes the buffer.
 ///
 /// # Safety
-/// As [`HostBuffer::read`]: the fence of the submission that wrote the buffer was waited on, the
-/// writes were made available to the host and, for memory that is not coherent, invalidated;
-/// and nothing writes the buffer afterwards (the wipe's duty).
+/// As [`HostBuffer::read`], and nothing writes the buffer afterwards.
 unsafe fn judge_and_wipe(buffer: &mut HostBuffer, marker: [u8; 3]) -> Reading {
-    // SAFETY: the caller's duties are `read`'s.
+    // SAFETY: this function's contract.
     let reading = reading_of_bytes(unsafe { buffer.read() }, marker);
-    // SAFETY: no submission writes the buffer any more (this function's contract).
+    // SAFETY: no submission writes the buffer any more (caller).
     unsafe { buffer.wipe_front(buffer.size) };
     reading
 }
 
-/// The backend's side of the check's frames, which [`run_check_draws`] drives.
+/// What [`run_check_draws`] needs of the backend.
 trait CheckOps {
-    /// Draws the kept scene as a full frame and presents it; whether it reached the
-    /// presentation engine. The purge's primitive.
+    /// Draws the kept scene. Returns whether it was presented.
     fn present_last(&mut self) -> Result<bool, RenderError>;
-    /// Whether the check still has frames to draw.
     fn is_running(&self) -> bool;
-    /// Ends the check without an answer.
+    /// Ends the check without a result.
     fn abandon(&mut self, why: Why);
-    /// Frames from now on belong to the check, or do not.
+    /// Whether the frames from now on belong to the check.
     fn drive(&mut self, on: bool);
-    /// How many times a check was armed: it changes when a swapchain is made.
+    /// Changes when the swapchain is replaced.
     fn arm_count(&self) -> u32;
 }
 
-/// Draws frames of the kept scene until the check is over, one present after another (an image
-/// is never acquired without its present), at most [`MAX_CHECK_DRAWS`] times. A frame that did
-/// not reach the screen (skipped, or its swapchain was out of date) is drawn again within that
-/// bound. A swapchain made inside the loop starts a new check, and the new check gets the whole
-/// bound again, at most [`MAX_CHECK_REARMS`] times. The first error ends the check and is
-/// returned; a check not over when the bound is spent ends unknown.
+/// Draws the frames of the check. A frame that did not reach the screen is drawn again. A swapchain
+/// that is replaced meanwhile starts a new check with a new budget, at most [`MAX_CHECK_REARMS`]
+/// times. The first error ends the check.
 fn run_check_draws(ops: &mut impl CheckOps) -> Result<(), RenderError> {
     ops.drive(true);
     let (mut budget, mut rearms, mut armed) = (MAX_CHECK_DRAWS, 0, ops.arm_count());
@@ -457,21 +378,17 @@ impl CheckOps for VulkanBackend {
     }
 }
 
-/// Whether a check runs after a draw or a redraw: the frame went well, a check is running on the
-/// swapchain, and a scene is kept to draw (after a purge that kept none, there is nothing to
-/// present, and the check, which gets one try for each swapchain, would be spent for nothing).
+/// Without a kept scene there is nothing to draw, and the swapchain's one check would be wasted.
 fn check_is_due(frame_went_well: bool, running: bool, has_kept_scene: bool) -> bool {
     frame_went_well && running && has_kept_scene
 }
 
 impl VulkanBackend {
-    /// Makes the check for `check` and starts it on the swapchain; counts one
-    /// `RetentionUnavailable` warning when it cannot be made. The byte check needs a swapchain
-    /// with `TRANSFER_SRC` usage, and `init` made one without: it is made again, so the check
-    /// starts on a swapchain of its own.
+    /// Makes the check and starts it on the swapchain. The byte check needs `TRANSFER_SRC`, so it
+    /// makes the swapchain again.
     ///
     /// # Safety
-    /// `init` has run, and no command buffer recorded before this call is still being recorded.
+    /// `init` has run, and no command buffer is recording.
     pub(in crate::vulkan) unsafe fn start_retention(&mut self, check: Option<RetentionCheck>) {
         let live = self.lab.as_ref().is_some_and(|lab| lab.partial.is_some());
         let Some(check) = look_without_partial_check(check, live) else {
@@ -480,7 +397,7 @@ impl VulkanBackend {
             }
             return;
         };
-        // SAFETY: `init` made the device and the swapchain's format (caller).
+        // SAFETY: `init` made the device (caller).
         let made = unsafe { Retention::new(&self.gpu.device, self.format.format, check) };
         let Ok(retention) = made else {
             self.warn(WARN_RETENTION_UNAVAILABLE);
@@ -491,14 +408,12 @@ impl VulkanBackend {
         if !remake {
             self.arm_retention();
         } else if self.recreate_swapchain().is_err() {
-            // The swapchain is gone, and the next draw makes one (with the usage the check
-            // wants, and the check armed on it); the check just did not start.
+            // The next draw makes a swapchain and starts the check on it.
             self.warn(WARN_RETENTION_UNAVAILABLE);
         }
     }
 
-    /// Arms the check on the current swapchain, or disarms it without one. Called whenever a
-    /// swapchain is made.
+    /// Starts the check on a new swapchain, or stops it when there is none.
     pub(in crate::vulkan) fn arm_retention(&mut self) {
         let Some(retention) = self.retention.as_mut() else {
             return;
@@ -509,31 +424,27 @@ impl VulkanBackend {
         }
     }
 
-    /// Whether the swapchain being made should have `TRANSFER_SRC` usage.
     pub(in crate::vulkan) fn retention_wants_transfer_src(&self) -> bool {
         self.retention
             .as_ref()
             .is_some_and(Retention::wants_transfer_src)
     }
 
-    /// The kind of frame the check makes of `image`, just acquired; ordinary without a check.
+    /// What the frame in `image` does.
     pub(in crate::vulkan) fn retention_begin_frame(&mut self, image: u32) -> FrameKind {
         self.retention
             .as_mut()
             .map_or(FrameKind::Ordinary, |r| r.begin_frame(image))
     }
 
-    /// The kind of the frame being recorded; ordinary without a check.
+    /// What the current frame does.
     pub(in crate::vulkan) fn retention_frame_kind(&self) -> FrameKind {
         self.retention
             .as_ref()
             .map_or(FrameKind::Ordinary, Retention::frame_kind)
     }
 
-    /// Runs the check after a draw or a redraw that went well: when a check is running on the
-    /// swapchain and a scene is kept, draws its frames now, reads the copy and keeps the line.
-    /// An error from a frame of the check replaces `result`, so a poisoned frame loop reaches the
-    /// host; otherwise `result` is the app's own frame's.
+    /// Runs the check after a frame that went well. An error of the check replaces `result`.
     pub(in crate::vulkan) fn run_retention_check<T>(
         &mut self,
         result: Result<T, RenderError>,
@@ -543,9 +454,7 @@ impl VulkanBackend {
             return result;
         }
         let drawn = run_check_draws(self);
-        // SAFETY: every frame of the check was submitted and presented, or ended with an error,
-        // so no command buffer is being recorded; `finish_retention_copy` waits for the
-        // frame's fence itself.
+        // SAFETY: no command buffer is recording. The call waits for the frame's fence itself.
         let copy = unsafe { self.finish_retention_copy() };
         let restores = match self.retention.as_mut() {
             Some(retention) => {
@@ -554,8 +463,7 @@ impl VulkanBackend {
             }
             None => false,
         };
-        // The check's frames replaced the app's, so the byte check draws the app's scene once
-        // more (the loop is no longer driving, so this frame is an ordinary one).
+        // The check's frames replaced the app's, so draw the app's scene once more.
         let restored = if restores && drawn.is_ok() {
             PurgeOps::present_last(self).map(|_| ())
         } else {
@@ -564,8 +472,7 @@ impl VulkanBackend {
         drawn.and(restored).and(result)
     }
 
-    /// The clear colour of an empty scene that replaces the app's, when `kind` is a marker or a
-    /// filler frame; `None` when the frame draws the app's scene.
+    /// The colour of a frame that replaces the app's. `None` for the app's own.
     pub(in crate::vulkan) fn retention_clear_for(
         &mut self,
         kind: FrameKind,
@@ -574,26 +481,23 @@ impl VulkanBackend {
         self.retention.as_mut()?.clear_for(kind, app_clear)
     }
 
-    /// The frame being recorded was submitted.
     pub(in crate::vulkan) fn retention_submitted(&mut self) {
         if let Some(retention) = self.retention.as_mut() {
             retention.frame_submitted();
         }
     }
 
-    /// The frame just submitted was presented.
     pub(in crate::vulkan) fn retention_presented(&mut self) {
         if let Some(retention) = self.retention.as_mut() {
             retention.frame_presented();
         }
     }
 
-    /// Reads the copy once its frame has finished: waits for the frame's fence, reads and compares
-    /// the buffer, wipes it and frees it. `None` when there was no copy, it was never submitted,
-    /// or the wait or the read failed.
+    /// Reads the copy after its frame's fence and frees the buffer. `None` without a copy or when
+    /// it could not be read.
     ///
     /// # Safety
-    /// No command buffer is being recorded, and the backend is used from one thread.
+    /// No command buffer is recording.
     unsafe fn finish_retention_copy(&mut self) -> Option<Reading> {
         let retention = self.retention.as_mut()?;
         let PendingCopy {
@@ -604,60 +508,50 @@ impl VulkanBackend {
         let marker = retention.marker;
         let d = &self.gpu.device;
         if !submitted {
-            // SAFETY: no submission ever used the buffer.
+            // SAFETY: no submission used the buffer.
             unsafe { buffer.destroy(d) };
             return None;
         }
         let fence = self.frames[frame].in_flight;
-        // SAFETY: `fence` is the in-flight fence of the frame that holds the copy, of this
-        // device, and it is not destroyed while waited on.
+        // SAFETY: the fence belongs to this device and outlives the wait.
         let failure = unsafe { wait_for_copy(d, fence) };
         if buffer_fate(failure.as_ref()) == BufferFate::Keep {
             retention.stranded = Some(buffer);
             return None;
         }
         let reading = match failure {
-            // SAFETY: the wait returned `Ok`, so the frame's submission, which ended the copy
-            // with a `TRANSFER_WRITE` to `HOST_READ` barrier, has finished (`read_copy`'s duty).
+            // SAFETY: the submission has finished, and it ended with a barrier to the host.
             None => unsafe { read_copy(d, &mut buffer, marker) },
             Some(_) => None,
         };
-        // SAFETY: the fence was waited on (the copy finished), or the device is idle or lost
-        // (`LabFailure::Clean`), so the GPU is done with the buffer: its wipe is sound and its
-        // memory can go back.
+        // SAFETY: the copy has finished, or the device is idle or lost.
         unsafe { buffer.destroy(d) };
         reading
     }
 }
 
-/// Waits for `fence`, at most `WAIT_TIMEOUT_NS`; `None` when it signalled. When the wait fails,
-/// waits for the device to go idle instead and says whether the GPU may still use what the fence
-/// covered ([`after_failed_wait`]). The partial check's frames wait the same way.
+/// Waits for `fence`, and when that fails, until the device is idle. `None` when the fence
+/// signalled.
 ///
 /// # Safety
-/// `fence` belongs to `d` and is not destroyed during the call; only this thread uses the
-/// device's queue.
+/// `fence` belongs to `d` and outlives the call, and only this thread uses the queue.
 pub(super) unsafe fn wait_for_copy(d: &ash::Device, fence: vk::Fence) -> Option<LabFailure> {
-    // SAFETY: the fence belongs to `d` and is alive (caller).
+    // SAFETY: this function's contract.
     if unsafe { d.wait_for_fences(&[fence], true, WAIT_TIMEOUT_NS) }.is_ok() {
         return None;
     }
-    // SAFETY: the device is valid, and this thread is the only one using its queue (caller).
+    // SAFETY: this function's contract.
     Some(after_failed_wait(unsafe { d.device_wait_idle() }))
 }
 
-/// Records what the frame being recorded needs before its render pass, by its kind: the copy of
-/// the acquired image `image_index` for a copy frame, the barrier to the load pass's layout for a
-/// held frame, nothing for the others. When it cannot be set up (the image handle, the buffer, a
-/// size bound) nothing is recorded, the frame is drawn as an ordinary one, and the check ends
-/// unknown ([`Retention::setup_failed`]).
+/// Records what the frame needs before its render pass. When that fails, the frame is drawn as
+/// usual and the check ends.
 ///
 /// # Safety
-/// Frame `fi`'s fence was waited on and `image_index` was acquired with frame `fi`'s semaphore,
-/// which the frame's submit waits for at the colour attachment output stage; the image was
-/// presented before, so it holds `PRESENT_SRC_KHR` (for a copy frame the swapchain `sc` has
-/// `TRANSFER_SRC` usage; a held frame follows a frame that drew into the image in this check);
-/// `cmd` is frame `fi`'s command buffer, recording outside a render pass.
+/// `cmd` is frame `fi`'s and is recording outside a render pass. The frame's fence was waited on,
+/// and the image was acquired with the semaphore that its submit waits for at
+/// `COLOR_ATTACHMENT_OUTPUT`. The image was presented before, so it is in `PRESENT_SRC_KHR`. For a
+/// copy the swapchain has `TRANSFER_SRC`.
 pub(in crate::vulkan) unsafe fn record_retention_commands(
     gpu: &Gpu,
     sc: &Swapchain,
@@ -666,43 +560,35 @@ pub(in crate::vulkan) unsafe fn record_retention_commands(
     fi: usize,
     image_index: u32,
 ) {
-    // SAFETY: the swapchain is valid and is not destroyed while this frame records.
+    // SAFETY: the swapchain is valid and outlives this frame's recording.
     let Ok(Some(image)) = (unsafe { sc.image(gpu, image_index) }) else {
         return retention.setup_failed(Why::ImageUnavailable);
     };
     match retention.frame_kind() {
-        // SAFETY: the caller's duties, which `record_copy_frame` states.
+        // SAFETY: this function's contract.
         FrameKind::CopyThenFiller => unsafe {
             record_copy_frame(gpu, sc.extent, retention, cmd, fi, image);
         },
-        // SAFETY: the caller's duties, which `record_hold_barrier` states.
+        // SAFETY: this function's contract.
         FrameKind::Hold => unsafe { record_hold_barrier(&gpu.device, cmd, image) },
         FrameKind::Ordinary | FrameKind::Marker | FrameKind::Filler => {}
     }
 }
 
-/// Records the barrier that moves the acquired `image` from `PRESENT_SRC_KHR` to the layout the
-/// look pass begins in, with the read access its load needs ([`BEFORE_HOLD`]).
-///
 /// # Safety
-/// `cmd` is recording outside a render pass; `image` holds `PRESENT_SRC_KHR` and was acquired with
-/// the semaphore the frame's submit waits for at `COLOR_ATTACHMENT_OUTPUT`.
+/// `cmd` is recording outside a render pass. `image` is in `PRESENT_SRC_KHR` and was acquired with
+/// the semaphore that the frame's submit waits for at `COLOR_ATTACHMENT_OUTPUT`.
 unsafe fn record_hold_barrier(d: &ash::Device, cmd: vk::CommandBuffer, image: vk::Image) {
-    // SAFETY: the caller's duties. The barrier's source stage is `COLOR_ATTACHMENT_OUTPUT` with
-    // no source access, the stage the submit waits at for the acquire semaphore, so it runs after
-    // the acquire. It moves the image from `PRESENT_SRC_KHR`, the layout it holds, to
-    // `COLOR_ATTACHMENT_OPTIMAL`, the look pass's initial layout, so beginning the pass changes no
-    // layout; the destination access is the load's read and the writes. The pass's own external
-    // dependency (the production one) then chains from the same stage.
+    // SAFETY: this function's contract. The barrier starts at the stage where the submit waits for
+    // the acquire, so it runs after it.
     unsafe { record_image_barrier(d, cmd, image, BEFORE_HOLD.0, BEFORE_HOLD.1) };
 }
 
-/// Records the copy of `image` to a new host buffer in `cmd`, and keeps the buffer in `retention`
-/// for [`VulkanBackend::finish_retention_copy`].
+/// Records the copy of `image` to a new buffer, which [`VulkanBackend::finish_retention_copy`]
+/// reads.
 ///
 /// # Safety
-/// As [`record_retention_commands`] for a copy frame, with `image` the acquired image of the
-/// swapchain whose extent is `extent`.
+/// As [`record_retention_commands`] for a copy frame. The image has `extent`.
 unsafe fn record_copy_frame(
     gpu: &Gpu,
     extent: vk::Extent2D,
@@ -713,8 +599,7 @@ unsafe fn record_copy_frame(
 ) {
     let size = (extent.width, extent.height);
     let usage = vk::BufferUsageFlags::TRANSFER_DST;
-    // An earlier copy buffer still waits to be read: keep it for `finish_retention_copy`, and do
-    // not overwrite (and so leak, unwiped) it with a second one.
+    // An earlier buffer that was not read yet must not be replaced without a wipe.
     if !retention.can_start_copy() || !fits_target(size) {
         return retention.setup_failed(Why::CopyFailed);
     }
@@ -722,15 +607,8 @@ unsafe fn record_copy_frame(
     else {
         return retention.setup_failed(Why::CopyFailed);
     };
-    // SAFETY: the caller's duties: `cmd` records outside a render pass, the image holds
-    // `PRESENT_SRC_KHR`, and `buffer` has `TRANSFER_DST` usage and the image's size in bytes.
-    // The acquire semaphore of frame `fi` is waited on by this frame's submit at
-    // `COLOR_ATTACHMENT_OUTPUT`, and the first barrier's source stage is that stage with no
-    // source access, so the copy starts after the acquire. The second barrier moves the image
-    // from `TRANSFER_SRC_OPTIMAL` back to `PRESENT_SRC_KHR` and names the colour attachment
-    // output stage as its destination, where the frame's render pass begins (its clear starts
-    // from `UNDEFINED`), so that pass waits for the copy's read. The buffer's `TRANSFER_WRITE`
-    // is made available to the host before the fence signals.
+    // SAFETY: this function's contract. The buffer has `TRANSFER_DST` usage and the size of the
+    // image.
     unsafe { record_copy(&gpu.device, cmd, image, buffer.buffer, extent) };
     retention.pending = Some(PendingCopy {
         buffer,
@@ -739,32 +617,27 @@ unsafe fn record_copy_frame(
     });
 }
 
-/// Makes the copy's writes visible to the host, then [`judge_and_wipe`]s the buffer; `None` when
-/// the invalidate fails (the buffer is wiped all the same).
+/// Makes the copy visible to the host, compares it and wipes the buffer. `None` when it cannot be
+/// read.
 ///
 /// # Safety
 /// As [`judge_and_wipe`], and `d` is the buffer's device.
 unsafe fn read_copy(d: &ash::Device, buffer: &mut HostBuffer, marker: [u8; 3]) -> Option<Reading> {
-    // SAFETY: the caller's duty: the fence of the submission that wrote the buffer was waited on.
+    // SAFETY: the submission that wrote the buffer has finished (caller).
     let visible = unsafe { buffer.invalidate(d) };
     if visible.is_err() {
-        // SAFETY: as above; the zeroes are written whether or not the invalidate worked.
+        // SAFETY: as above.
         unsafe { buffer.wipe_front(buffer.size) };
         return None;
     }
-    // SAFETY: the writes are visible (just invalidated, or the memory is coherent), and the
-    // caller's duties are `judge_and_wipe`'s.
+    // SAFETY: this function's contract, and the writes are visible now.
     Some(unsafe { judge_and_wipe(buffer, marker) })
 }
 
-/// Records the copy of `image` to `buffer`, between its two barriers and with the buffer's
-/// barrier to the host.
-///
 /// # Safety
-/// `cmd` is recording outside a render pass; `image` holds `PRESENT_SRC_KHR`, was acquired with
-/// the semaphore the frame's submit waits for at `COLOR_ATTACHMENT_OUTPUT`, and has
-/// `TRANSFER_SRC` usage with `extent` as its size; `buffer` has `TRANSFER_DST` usage and holds at
-/// least `extent.width * extent.height * TEXEL_BYTES` bytes.
+/// `cmd` is recording outside a render pass. `image` has `extent` and `TRANSFER_SRC` usage, is in
+/// `PRESENT_SRC_KHR`, and was acquired with the semaphore that the frame's submit waits for at
+/// `COLOR_ATTACHMENT_OUTPUT`. `buffer` has `TRANSFER_DST` usage and holds the image.
 unsafe fn record_copy(
     d: &ash::Device,
     cmd: vk::CommandBuffer,
@@ -772,9 +645,8 @@ unsafe fn record_copy(
     buffer: vk::Buffer,
     extent: vk::Extent2D,
 ) {
-    // SAFETY: the caller's duties; `BEFORE_COPY` goes from `PRESENT_SRC_KHR` (the layout the
-    // image holds) to `TRANSFER_SRC_OPTIMAL`, which the copy reads in, and `AFTER_COPY` goes
-    // back to `PRESENT_SRC_KHR`.
+    // SAFETY: this function's contract. The first barrier starts at the stage where the submit
+    // waits for the acquire, so the copy runs after it.
     unsafe {
         record_image_barrier(d, cmd, image, BEFORE_COPY.0, BEFORE_COPY.1);
         record_copy_to_buffer(d, cmd, image, buffer, extent);

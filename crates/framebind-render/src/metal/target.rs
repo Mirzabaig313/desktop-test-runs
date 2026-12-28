@@ -1,5 +1,4 @@
-//! The off-screen output: the target a frame is drawn into, and the shared buffer its pixels are
-//! copied to.
+//! The off-screen output: a private texture, and a shared buffer its pixels are copied to.
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -16,41 +15,34 @@ use crate::backend::RenderError;
 use crate::geometry::Size;
 use crate::testing::reference::Image;
 
-/// The bytes of one pixel: 8 bits each of four channels.
 const BYTES_PER_PIXEL: u64 = 4;
 
-/// A private four-channel sRGB texture (`RGBA8Unorm_sRGB`, from `Offscreen::new`) frames are drawn
-/// into, and the shared buffer holding the last frame's rows of `4 * width` bytes, top row first.
+/// The readback buffer holds the last frame, top row first, with no padding.
 pub(crate) struct Offscreen {
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
     readback: SharedBuffer,
     size: Size,
-    /// How many committed frames `Renderer::read_image` has returned the last of: a read finds a
-    /// frame only while this is below the committed count.
+    /// The committed count at the last `Renderer::read_image`. There is an unread frame only while
+    /// it is lower than the renderer's count.
     pub(super) frames_read: u64,
 }
 
 impl Offscreen {
-    /// An off-screen output of `size`. `Renderer::new` refuses an unusable surface first. Here,
-    /// a texture Metal does not make is `Device(METAL_ALLOCATION_FAILED)`, and so is a readback
-    /// buffer of 0 bytes, which `SharedBuffer::new` refuses: that is what refuses a side of 0.
     pub(crate) fn new(device: &Device, size: Size) -> Result<Offscreen, RenderError> {
         Offscreen::with_format(device, size, MTLPixelFormat::RGBA8Unorm_sRGB)
     }
 
-    /// An off-screen output of `size` with a target of pixel format `format`: a 4-byte one (the
-    /// readback copies 4 bytes a pixel). `new` is this with `RGBA8Unorm_sRGB`; the tests of the
-    /// layer's `BGRA8Unorm_sRGB` draw into the other order.
+    /// `format` has 4 bytes a pixel.
     pub(crate) fn with_format(
         device: &Device,
         size: Size,
         format: MTLPixelFormat,
     ) -> Result<Offscreen, RenderError> {
-        // First, so a side of 0 is refused before Metal is asked for a texture.
+        // First, since it refuses a side of 0, which Metal must not be asked for.
         let bytes = BYTES_PER_PIXEL * u64::from(size.w) * u64::from(size.h);
         let readback = SharedBuffer::new(device, bytes)?;
-        // SAFETY: the descriptor is a plain value object; Metal reads the size when the texture
-        // is made and checks it there.
+        // SAFETY: the descriptor holds the size as a value, and Metal checks it when the texture is
+        // made.
         let descriptor = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
                 format,
@@ -72,17 +64,16 @@ impl Offscreen {
         })
     }
 
-    /// The texture, for tests that read it back.
     #[cfg(test)]
     pub(crate) fn texture_handle(&self) -> Retained<ProtocolObject<dyn MTLTexture>> {
         self.texture.clone()
     }
 
-    /// The last frame's pixels as an image, then zeroes the readback buffer.
+    /// The last frame's pixels. Zeroes the readback buffer.
     ///
     /// # Safety
-    /// The command buffer that carried the last [`Output::finish`] has completed, and
-    /// no later frame's copy is committed: the caller waited on that frame's event.
+    /// The command buffer of the last [`Output::finish`] has completed, and no later one is
+    /// committed.
     pub(crate) unsafe fn read(&mut self) -> Image {
         // SAFETY: no command buffer writes the readback buffer (this function's contract).
         let pixels = unsafe { self.readback.bytes() }.to_vec();
@@ -104,8 +95,6 @@ impl Output for Offscreen {
         }))
     }
 
-    /// Encodes the copy of the texture to the readback buffer into `command_buffer`, after the
-    /// render pass. An encoder Metal does not make is `Device(METAL_ALLOCATION_FAILED)`.
     fn finish(
         &mut self,
         command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
@@ -115,11 +104,8 @@ impl Output for Offscreen {
             .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))?;
         let (width, height) = (self.size.w as usize, self.size.h as usize);
         let row_bytes = BYTES_PER_PIXEL as usize * width;
-        // SAFETY: the source is this target's texture and the region is the whole of it (level 0,
-        // slice 0); the buffer holds `4 * width * height` bytes (made in `new`), the offset is 0
-        // and the row and image strides are exactly the texture's, so no byte past the buffer is
-        // written. Both objects outlive the command buffer: the renderer keeps them until the
-        // last frame's wait.
+        // SAFETY: the region is the whole texture, and the buffer holds `4 * width * height` bytes
+        // with these strides. The command buffer retains both.
         unsafe {
             blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
                 &self.texture,
@@ -145,7 +131,6 @@ impl Output for Offscreen {
         self.size
     }
 
-    /// The texture holds the last frame, which can show what was drawn.
     fn add_textures(&self, into: &mut Vec<Texture>) {
         into.push(self.texture.clone());
     }

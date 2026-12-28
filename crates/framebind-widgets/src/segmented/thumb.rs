@@ -1,26 +1,25 @@
-//! The segmented control's thumb: a canvas under the segments that draws the thumb at an
-//! animated position.
+//! The segmented control's thumb: a canvas behind the segments.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{
-    Animated, BuildCx, Easing, ElementId, LayoutStyle, Offsets, PaintRect, Position, SpringConfig,
-    Tween, effect, spring, tween,
+    Animated, BuildCx, Easing, ElementId, PaintRect, Painter, SpringConfig, Tween, effect, spring,
+    tween,
 };
 
 use super::Shared;
+use crate::containers::fill_parent;
 use crate::theme::Theme;
 
-/// The spring that slides the thumb: damping 0.85, and a stiffness that brings it to rest in
-/// about 220 ms by the animation clock's own measure of rest.
+/// Comes to rest in about 220 ms.
 const SLIDE: SpringConfig = SpringConfig::new(2000.0, 0.85);
 
-/// The slide while the user asked for less motion: 120 ms, no overshoot.
+/// For reduce motion.
 const REDUCED_SLIDE: Tween = Tween::new(120, Easing::EaseOut);
 
-/// The track's and the thumb's corner radius in dp: the look's button radius limited to half
-/// the height, and the thumb's the track's less the inset, so the two stay concentric.
+/// The corner radii of the track and of the thumb. The thumb's is smaller by the inset, so the two
+/// are concentric.
 pub(super) fn radii(theme: &Theme) -> (f32, f32) {
     let style = theme.controls.segmented;
     let track = theme
@@ -32,7 +31,7 @@ pub(super) fn radii(theme: &Theme) -> (f32, f32) {
     (track, thumb)
 }
 
-/// The index the thumb rests under: the chosen segment, or where it was last while none is.
+/// The chosen index, or the last one while none is chosen.
 fn target_of(shared: &Shared) -> impl Fn() -> f32 + 'static + use<> {
     let (selected, count) = (Rc::clone(&shared.selected), shared.count);
     let last = Rc::new(Cell::new(0.0_f32));
@@ -45,18 +44,14 @@ fn target_of(shared: &Shared) -> impl Fn() -> f32 + 'static + use<> {
     }
 }
 
-/// The canvas behind the segments, filling the track (a canvas draws inside its own box, so the
-/// thumb's shadow is cut at the track's edge). It draws the thumb under the chosen segment with the look's
-/// lift, and nothing while no segment is chosen. The position is a spring, or a 120 ms tween
-/// while reduce motion is on; the paint reads whichever applies, so neither a change of the
-/// setting nor of the choice rebuilds anything, and a settled thumb asks for no frame.
+/// The canvas fills the track, which cuts the thumb's shadow at its edge. It draws nothing while no
+/// segment is chosen. The paint reads the position, so a new choice rebuilds nothing.
 pub(super) fn canvas(cx: &mut BuildCx, shared: &Shared) -> ElementId {
     let target = Rc::new(target_of(shared));
     let slide = spring(shared_target(&target), SLIDE);
     let reduced = tween(shared_target(&target), REDUCED_SLIDE);
     let reduce_motion = cx.env().reduce_motion;
-    // Only the slide in use moves: the other one follows its target at once, so it asks for no
-    // frames.
+    // The slide that is not in use follows its target at once and asks for no frames.
     let follow = Rc::clone(&target);
     effect(move || {
         follow();
@@ -67,25 +62,15 @@ pub(super) fn canvas(cx: &mut BuildCx, shared: &Shared) -> ElementId {
         }
     });
     let (source, selected, count) = (shared.source, Rc::clone(&shared.selected), shared.count);
-    let edge = Some(0.0);
-    let style = LayoutStyle {
-        position: Position::Absolute,
-        inset: Offsets {
-            top: edge,
-            end: edge,
-            bottom: edge,
-            start: edge,
-        },
-        ..LayoutStyle::default()
-    };
-    let thumb = cx.canvas(style, move |p| {
+    let thumb = cx.canvas(fill_parent(), move |p| {
         if selected() >= count {
             return;
         }
         let at = position(reduce_motion.get(), slide, reduced);
         let theme = source.get();
         let style = theme.controls.segmented;
-        let (width, _) = p.size();
+        // The track grows with large text.
+        let (width, height) = p.size();
         let inner = width - 2.0 * style.padding();
         let gaps = style.gap * (count - 1) as f32;
         let each = (inner - gaps) / count as f32;
@@ -93,11 +78,11 @@ pub(super) fn canvas(cx: &mut BuildCx, shared: &Shared) -> ElementId {
             style.padding() + at * (each + style.gap),
             style.padding(),
             each,
-            style.thumb_height(),
+            (height - 2.0 * style.padding()).max(0.0),
         );
         draw_thumb(p, &theme, rect);
     });
-    // The canvas only draws: its box must not take the touches the segments' hit areas reach.
+    // The touches belong to the segments.
     cx.set_pass_through(thumb, true);
     thumb
 }
@@ -115,8 +100,8 @@ fn position(reduce_motion: bool, slide: Animated, reduced: Animated) -> f32 {
     }
 }
 
-/// The lift's shadow first, then the thumb's fill, then its line.
-fn draw_thumb(p: &mut framebind_core::Painter<'_>, theme: &Theme, rect: PaintRect) {
+/// The shadow, the fill, then the line.
+fn draw_thumb(p: &mut Painter<'_>, theme: &Theme, rect: PaintRect) {
     let radius = radii(theme).1;
     let lift = theme.levels.lift;
     if let Some(shadow) = lift.shadow {

@@ -1,8 +1,7 @@
-//! What a key is for the app: the table from keysyms to [`Key`], the character of a shortcut,
-//! and the accent a dead key shows while it waits.
+//! Maps keysyms to the app's keys.
 //!
-//! The numbers are those of `xkbcommon/xkbcommon-keysyms.h`; on Linux the build compares them
-//! with the bindings' own (`xkb::layout`).
+//! The numbers are from `xkbcommon/xkbcommon-keysyms.h`. `xkb::layout` checks them against the
+//! bindings.
 
 use framebind_core::{Key, KeyCode, KeyEvent, Modifiers};
 use framebind_host::key_codes::{evdev_key_code, function_key};
@@ -55,13 +54,11 @@ pub(crate) const CONTROL_L: u32 = 0xffe3;
 pub(crate) const ALT_L: u32 = 0xffe9;
 pub(crate) const DELETE: u32 = 0xffff;
 
-/// The event of `pressed`, the key with the evdev code `code`, with `mods` held, or `None` for a
-/// key the app has no use for: a lone modifier, a dead key, a media key.
+/// The app's event for a key, or `None` for a lone modifier, a dead key or a media key.
 ///
-/// With Ctrl, Alt or the logo key held the character is the one a shortcut is named by, not the
-/// one the key types ([`shortcut_character`]). AltGr is none of the three: what it makes is
-/// text. A keypad key whose keysym Shift chose carries no Shift: with Num Lock on, Shift and
-/// keypad 0 is Insert, not Shift+Insert, which pastes.
+/// With Ctrl, Alt or the logo key the character is the one shortcuts use ([`shortcut_character`]).
+/// AltGr does not count, because it types text. A keypad key that Shift changed carries no Shift.
+/// With Num Lock on, Shift and keypad 0 is Insert, and Shift+Insert would paste.
 pub(super) fn event_of(pressed: &PressedKey, code: u32, mods: Modifiers) -> Option<KeyEvent> {
     let place = evdev_key_code(code);
     let key = match named_key(pressed.symbol, mods) {
@@ -73,17 +70,15 @@ pub(super) fn event_of(pressed: &PressedKey, code: u32, mods: Modifiers) -> Opti
     };
     let shift_used = pressed.shift_used && (KP_SPACE..=KP_EQUAL).contains(&pressed.symbol);
     let mods = Modifiers {
-        // A layout gives Shift+Tab a keysym of its own, whatever made it.
+        // Layouts have a keysym of its own for Shift+Tab.
         shift: (mods.shift && !shift_used) || pressed.symbol == ISO_LEFT_TAB,
         ..mods
     };
     Some(KeyEvent::new(key, mods).with_code(place))
 }
 
-/// Whether a held `key` goes on repeating after the focus moved: Tab and the keys that move the
-/// focus or the caret, which move it themselves. Any other, a character, Enter, Space,
-/// Backspace, Delete and Insert among them, would act on an element the user did not press it
-/// in, which may be a password field.
+/// Whether a held `key` keeps repeating after the focus moved. Only keys that move the focus or the
+/// caret do. Any other would act on an element it was not pressed in, perhaps a password field.
 pub(super) fn moves_the_focus(key: Key) -> bool {
     matches!(
         key,
@@ -99,7 +94,7 @@ pub(super) fn moves_the_focus(key: Key) -> bool {
     )
 }
 
-/// The key of a keysym that is no character. Shift+F10 is the context-menu key.
+/// The key of a keysym that is not a character. Shift+F10 opens the context menu.
 fn named_key(symbol: u32, mods: Modifiers) -> Option<Key> {
     Some(match symbol {
         BACKSPACE => Key::Backspace,
@@ -123,16 +118,16 @@ fn named_key(symbol: u32, mods: Modifiers) -> Option<Key> {
     })
 }
 
-/// The character `pressed` types now. A control character types nothing: its key has a name.
+/// `None` for a control character, whose key has a name.
 fn typed_character(pressed: &PressedKey) -> Option<char> {
     pressed.character.filter(|c| !c.is_control())
 }
 
-/// The character a shortcut names a key by, in lower case: a digit for a key of the digit row
-/// on every layout; on a Latin layout ([`PressedKey::latin`]) what the key types with nothing
-/// held, and never the place, so Ctrl+Ö on a Turkish F layout is `ö` and not the `x` at its
-/// place; on any other the US letter at a letter place, so Ctrl+C copies on a Cyrillic layout,
-/// and what the key types with nothing held elsewhere.
+/// The lower-case character that names a key in a shortcut.
+///
+/// A key of the digit row is its digit on every layout. On a Latin layout it is the character
+/// without modifiers, so Ctrl+Ö is `ö`. On any other layout it is the US letter at that place, so
+/// Ctrl+C copies on a Cyrillic layout.
 fn shortcut_character(pressed: &PressedKey, place: KeyCode) -> Option<char> {
     if let Some(digit) = digit_at(place) {
         return Some(digit);
@@ -148,9 +143,8 @@ fn shortcut_character(pressed: &PressedKey, place: KeyCode) -> Option<char> {
         .map(lower_case)
 }
 
-/// Whether a layout is Latin: the keys at the US layout's letter places hold more ASCII letters
-/// than letters of other scripts with nothing held. `base` gives the character the key with an
-/// evdev code has with nothing held. A layout with no letter there is not Latin. 26 calls.
+/// Whether most of the keys at the US letter places type ASCII letters. `base` gives a key's
+/// character without modifiers for its evdev code.
 pub(crate) fn holds_latin_letters(base: impl Fn(u32) -> Option<char>) -> bool {
     let (mut ascii, mut other) = (0_u32, 0_u32);
     for code in letter_places() {
@@ -163,15 +157,14 @@ pub(crate) fn holds_latin_letters(base: impl Fn(u32) -> Option<char>) -> bool {
     ascii > other
 }
 
-/// The evdev codes of the US layout's letter places, `q` to `m`.
+/// The evdev codes of the letter keys on a US layout.
 fn letter_places() -> impl Iterator<Item = u32> {
-    /// `KEY_Q` and `KEY_M` in `linux/input-event-codes.h`: the letter places lie between them.
+    /// `KEY_Q` and `KEY_M` in `linux/input-event-codes.h`. All letter keys are between them.
     const FIRST: u32 = 16;
     const LAST: u32 = 50;
     (FIRST..=LAST).filter(|code| letter_at(evdev_key_code(*code)).is_some())
 }
 
-/// The digit of a key of the digit row.
 fn digit_at(place: KeyCode) -> Option<char> {
     if place == KeyCode::DIGIT_0 {
         return Some('0');
@@ -180,18 +173,18 @@ fn digit_at(place: KeyCode) -> Option<char> {
     nth_after(b'1', place.usage().checked_sub(first)?, 9)
 }
 
-/// The letter a US layout has at `place`.
+/// The letter at `place` on a US layout.
 fn letter_at(place: KeyCode) -> Option<char> {
     nth_after(b'a', place.usage().checked_sub(KeyCode::A.usage())?, 26)
 }
 
-/// The character `offset` places after `first`, of `count` from it on.
+/// The character `offset` places after `first`, if `offset` is below `count`.
 fn nth_after(first: u8, offset: u16, count: u8) -> Option<char> {
     let offset = u8::try_from(offset).ok().filter(|offset| *offset < count)?;
     Some(char::from(first + offset))
 }
 
-/// `character` in lower case, or itself where its lower case is more than one character.
+/// `character` itself if its lower case has more than one character.
 fn lower_case(character: char) -> char {
     let mut lower = character.to_lowercase();
     match (lower.next(), lower.next()) {
@@ -200,21 +193,18 @@ fn lower_case(character: char) -> char {
     }
 }
 
-/// The characters of the dead keys from [`DEAD_GRAVE`] to [`DEAD_CURRENCY`], which libxkbcommon
-/// gives none for: the spacing form of each accent, and a NUL where Unicode has none that reads
-/// as one.
+/// The spacing form of each dead key from [`DEAD_GRAVE`] to [`DEAD_CURRENCY`], which libxkbcommon
+/// does not give. NUL where Unicode has no fitting one.
 const ACCENTS: [char; (DEAD_CURRENCY - DEAD_GRAVE + 1) as usize] = [
     '`', '´', '^', '~', '¯', '˘', '˙', '¨', '˚', '˝', 'ˇ', '¸', '˛', 'ͺ', '゛', '゜', '.', 'ˀ',
     'ʼ', '-', '᾽', '῾', '˵', '˳', 'ˍ', 'ꞈ', '˷', '\0', '\0', '\0', ',', '¤',
 ];
 
-/// What `pressed` shows while the sequence it is in waits for its next key: the accent of a dead
-/// key, or the character of any other. `None` for one that shows nothing, such as the Compose
-/// key.
+/// What a key shows while its sequence waits: the accent of a dead key, or its character. `None`
+/// for a key such as Compose.
 pub(super) fn waiting_character(pressed: &PressedKey) -> Option<char> {
     match pressed.symbol {
         DEAD_GRAVE..=DEAD_CURRENCY => {
-            // In range, so the place is too.
             let accent = ACCENTS.get((pressed.symbol - DEAD_GRAVE) as usize).copied();
             accent.filter(|accent| *accent != '\0')
         }

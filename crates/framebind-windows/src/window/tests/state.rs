@@ -1,4 +1,4 @@
-//! One window's state: what its client is told, when Windows is called, and the close path.
+//! One window's state, over a scripted client and fake calls of Windows.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -23,7 +23,7 @@ use crate::messages::window::{
 };
 use crate::vsync::VsyncNews;
 
-/// One thing that happened, in order: a call of the client, or a call of Windows.
+/// A call of the client or of Windows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     Event(WindowEvent),
@@ -41,15 +41,14 @@ enum Step {
     Title(bool),
 }
 
-/// What happened in a test, shared by the client and the calls.
 struct Record {
     steps: RefCell<Vec<Step>>,
     window: RefCell<Weak<WindowState<FakeCalls>>>,
-    /// The client's answers, the first given first; then nothing changes.
+    /// The client's answers in order. After the last one it changes nothing.
     answers: RefCell<Vec<Answer>>,
-    /// A message Windows sends back from inside `place`, `show` or `destroy`.
+    /// A message that comes back from inside `place`, `show` or `destroy`.
     sent_back: Cell<Option<(u32, usize, isize)>>,
-    /// A message that arrives while the client runs.
+    /// A message that comes while the client runs.
     inside: Cell<Option<(u32, usize, isize)>>,
     panics: Cell<bool>,
     close_panics: Cell<bool>,
@@ -57,14 +56,12 @@ struct Record {
     timer_works: Cell<bool>,
     check_timer_works: Cell<bool>,
     rect: Cell<[i32; 4]>,
-    /// What the client says to paint the background with.
+    /// The background the client asks for.
     page: Cell<Option<Rgba>>,
-    /// The cursor the client asks for, and whether it takes an input message.
     cursor: Cell<framebind_core::Cursor>,
     takes_input: Cell<bool>,
-    /// The title bar the client asks for.
     title: Cell<Option<bool>>,
-    /// The energy saver's notice the fake reads at a power broadcast's address.
+    /// What a power broadcast points to.
     power: Cell<Option<[u8; crate::settings::POWER_SETTING_BYTES]>>,
 }
 
@@ -73,7 +70,7 @@ impl Record {
         self.steps.borrow_mut().push(step);
     }
 
-    /// A call that sends messages back: the window's client is free, and takes one at once.
+    /// Checks that the client is free, then sends the message back.
     fn send_back(&self, step: Step) {
         self.push(step);
         let window = self.window.borrow().upgrade();
@@ -160,7 +157,7 @@ impl WindowCalls for FakeCalls {
     }
 }
 
-/// Windows' answers about the input: a mouse at (40, 30) on a client area at (10, 10).
+/// A mouse at (40, 30), and the client area's corner at (10, 10).
 impl InputReads for FakeCalls {
     fn pointer_readings(&self, id: u16, _history: bool, into: &mut Readings) {
         if id == 1 {
@@ -250,7 +247,7 @@ impl WindowClient for FakeClient {
 
 type Window = Rc<WindowState<FakeCalls>>;
 
-/// A window at scale 1 whose client was told nothing so far.
+/// The scale is 1, and the client has been told nothing.
 fn window() -> (Window, Rc<Record>, Arc<Mutex<Vec<String>>>) {
     let record = Rc::new(Record {
         steps: RefCell::new(Vec::with_capacity(1_024)),
@@ -294,7 +291,7 @@ const fn sides(width: isize, height: isize) -> isize {
 
 const RESTORED: usize = 0;
 const MINIMIZED: usize = 1;
-/// The close path. [`DESTROYED`] is the part of it for a window that Windows destroys already.
+/// The steps of a close. [`DESTROYED`] has those for a window that Windows destroys already.
 const CLOSED: [Step; 5] = [
     Step::Show(ShowAs::Hidden),
     Step::ClientClosed,
@@ -341,7 +338,7 @@ fn a_suggested_rect_resizes_once() {
     window.message(WM_SIZE, RESTORED, sides(800, 600));
     record.take();
     record.rect.set([10, 20, 1_210, 920]);
-    // `SetWindowPos` sends the new size back before it returns.
+    // `SetWindowPos` sends the new size before it returns.
     record
         .sent_back
         .set(Some((WM_SIZE, RESTORED, sides(1_184, 861))));
@@ -360,7 +357,7 @@ fn a_scale_with_no_new_size_is_told() {
     let (window, record, _) = window();
     window.message(WM_SIZE, RESTORED, sides(800, 600));
     record.take();
-    // An address that cannot be read gives no rectangle: the window stays where it is.
+    // Without a readable rectangle the window stays where it is.
     window.message(WM_DPICHANGED, 192 << 16 | 192, 1);
     assert_eq!(record.take(), [sized(800, 600, 2.0)]);
 }
@@ -381,7 +378,7 @@ fn windows_is_called_after_the_client_returned() {
     let (window, record, _) = window();
     let show = Answer::new(NextWake::Vsync, WindowAsk::Show(ShowAs::Shown));
     record.answers.borrow_mut().push(show);
-    // `ShowWindow` sends a size back; `Record::send_back` sees that the client is free.
+    // `ShowWindow` sends a size back.
     record
         .sent_back
         .set(Some((WM_SIZE, RESTORED, sides(640, 480))));
@@ -494,7 +491,7 @@ fn a_window_destroyed_from_outside_stops_rendering() {
 
 #[test]
 fn an_end_while_the_client_runs_is_kept() {
-    // The thread's news is taken when its message comes, so a close that waits must not be lost.
+    // The news is read once, so the held close must not be lost.
     let (window, record, _) = window();
     record.news.set(VsyncNews::Ended);
     record.inside.set(Some((WM_VSYNC, 0, 0)));
@@ -516,7 +513,7 @@ fn a_destroy_while_the_client_runs_is_kept() {
         Step::Event(WindowEvent::Wake),
         Step::Timer(TimerSetting::Fire { due_100ns: -50_000 }),
     ];
-    // Windows destroys the window already.
+    // Windows is destroying the window already.
     expected.extend(DESTROYED);
     assert_eq!(record.take(), expected);
     assert_eq!(window.exit_code(), Some(3), "the client's code");
@@ -634,11 +631,11 @@ fn a_refused_timer_closes_the_window() {
 #[test]
 fn other_messages_go_to_windows() {
     let (window, record, _) = window();
-    // WM_NULL, WM_PAINT, WM_GETTEXT, WM_NCCREATE and the messages beside the window's own.
+    // `WM_NULL`, `WM_PAINT`, `WM_GETTEXT`, `WM_NCCREATE` and the messages beside the window's own.
     for msg in [0, 0x000F, 0x000D, 0x0081, WM_VSYNC + 1, u32::MAX] {
         assert_eq!(window.message(msg, 0, 1), None, "{msg:#x}");
     }
-    // A size that is about another window (SIZE_MAXHIDE).
+    // `SIZE_MAXHIDE` is about another window.
     assert_eq!(window.message(WM_SIZE, 4, 0), None);
     assert_eq!(record.take(), []);
 }
@@ -718,7 +715,7 @@ fn losing_the_focus_tells_the_client_and_windows() {
 fn only_the_check_timer_reaches_the_client() {
     let (window, record, _) = window();
     assert_eq!(window.message(WM_TIMER, CHECK_TIMER_ID, 0), Some(0));
-    // The clipboard's timer is the window's own, and no other timer is the window's.
+    // Of these two timers only the clipboard's is the window's.
     assert_eq!(window.message(WM_TIMER, CLIP_TIMER_ID, 0), Some(0));
     assert_eq!(window.message(WM_TIMER, CLIP_TIMER_ID + 1, 0), None);
     assert_eq!(record.take(), [Step::Event(WindowEvent::Check)]);
@@ -758,7 +755,6 @@ fn held_input_ends_before_the_wake() {
     assert_eq!(held.take(), None);
 }
 
-/// A key message, as the window decodes it.
 fn key_message() -> InputMessage {
     let message = crate::messages::key::key(0x0100, 0x09, 1).expect("a key");
     InputMessage::Key {
@@ -769,7 +765,7 @@ fn key_message() -> InputMessage {
 }
 
 const WM_SETCURSOR: u32 = 0x0020;
-/// `WM_SETCURSOR`'s `lparam` over the client area, and over the caption.
+/// `WM_SETCURSOR`'s `lparam`.
 const OVER_CLIENT: isize = 1;
 const OVER_CAPTION: isize = 2;
 const ARROW: u16 = 32512;
@@ -827,7 +823,7 @@ fn a_new_cursor_shows_at_once_while_the_pointer_is_inside() {
     assert_eq!(record.take(), [Step::Input, Step::Cursor(BEAM)]);
     let _ = window.input(key_message());
     assert_eq!(record.take(), [Step::Input], "unchanged");
-    // The mouse leaves the window: a later change waits until it is back.
+    // The mouse leaves the window, so the change waits until it is back.
     window.message(WM_SIZE, RESTORED, sides(800, 600));
     window.message(WM_POINTERUPDATE, MOUSE_HOVER, 0);
     window.message(WM_POINTERLEAVE, MOUSE_HOVER, 0);
@@ -840,8 +836,7 @@ fn a_new_cursor_shows_at_once_while_the_pointer_is_inside() {
 const WM_POINTERUPDATE: u32 = 0x0245;
 const WM_POINTERUP: u32 = 0x0247;
 const WM_POINTERLEAVE: u32 = 0x024A;
-/// The `wparam` of the mouse's message (pointer 1, in range), and of a pointer Windows does not
-/// know (pointer 9).
+/// Pointer 1 is the mouse, in range. Windows does not know pointer 9.
 const MOUSE_HOVER: usize = 1 | 0x0002 << 16;
 const UNKNOWN_HOVER: usize = 9 | 0x0002 << 16;
 
@@ -895,7 +890,7 @@ fn a_pointer_message_reaches_the_client_once_it_has_a_size() {
     record.take();
     assert_eq!(window.message(WM_POINTERUPDATE, MOUSE_HOVER, 0), Some(0));
     assert_eq!(record.take(), [Step::Input, Step::Cursor(ARROW)]);
-    // A pointer Windows does not know of: a message another process made up.
+    // Another process made the message up.
     assert_eq!(window.message(WM_POINTERUPDATE, UNKNOWN_HOVER, 0), Some(0));
     assert!(record.take().is_empty());
 }
@@ -903,7 +898,7 @@ fn a_pointer_message_reaches_the_client_once_it_has_a_size() {
 #[test]
 fn input_while_the_client_runs_goes_to_windows() {
     let (window, record, _) = window();
-    // A key message sent while the client takes the size.
+    // A key message comes while the client takes the size.
     record.inside.set(Some((0x0100, 0x09, 1)));
     window.message(WM_SIZE, RESTORED, sides(800, 600));
     assert_eq!(
@@ -919,7 +914,7 @@ fn an_input_message_makes_no_heap_operation() {
     let (window, _record, _) = window();
     window.message(WM_SIZE, RESTORED, sides(800, 600));
     let _ = window.input(key_message());
-    // The record keeps its room: nothing is taken from it here.
+    // Not taken from here, so the record does not allocate again.
     let _serial = heap::exclusive();
     let ops = heap::ops_here(|| {
         window.message(WM_POINTERUPDATE, MOUSE_HOVER, 0);
@@ -972,7 +967,7 @@ fn the_text_size_message_is_a_setting_change_answered_here() {
     assert_eq!(record.take(), [Step::Event(WindowEvent::SettingsChanged)]);
 }
 
-/// A `POWERBROADCAST_SETTING` of the energy saver with `value`.
+/// A `POWERBROADCAST_SETTING` of the energy saver.
 fn saver_notice(value: u32) -> [u8; crate::settings::POWER_SETTING_BYTES] {
     let mut bytes = [0u8; crate::settings::POWER_SETTING_BYTES];
     bytes[..16].copy_from_slice(&crate::settings::POWER_SAVING_STATUS_BYTES);

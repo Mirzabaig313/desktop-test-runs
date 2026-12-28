@@ -1,6 +1,5 @@
 //! What a surface is drawn with: a solid fill, glass at the app's level, or an opaque glass's plain
-//! fill, and what a change of the level reruns. The boxes are read with [`boxes`], so a test holds
-//! with core's `glass` feature off (a quad of the fallback) and on (a glass surface).
+//! fill. The boxes are read with [`boxes`], so a test holds with core's `glass` feature on and off.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -34,7 +33,7 @@ fn style(tint: u8, blur_dp: f32, fallback: Rgba) -> GlassStyle {
         .with_model(model, model)
 }
 
-/// The five anchors of a glass: they share no tint and no blur.
+/// The five anchors share no tint and no blur.
 fn tokens(fallback: Rgba) -> GlassTokens {
     GlassTokens::from_anchors([
         style(0, 2.0, fallback),
@@ -45,8 +44,8 @@ fn tokens(fallback: Rgba) -> GlassTokens {
     ])
 }
 
-/// A look whose bar, floating control, sheet, sidebar and snackbar are glass: of one fallback for
-/// the regular material and of another for the clear one.
+/// A look whose bar, floating control, sheet, sidebar and snackbar are glass, with one fallback for
+/// the regular material and another for the clear one.
 fn glassy(input: LookInput) -> Theme {
     let fallback = match input.glass_material {
         GlassMaterial::Clear => OTHER_FALLBACK,
@@ -226,7 +225,6 @@ fn still_glass_page_wants_no_frame() {
     app.assert_at_rest();
 }
 
-/// A floating button and a floating icon button in `look`.
 fn floating_app(look: Look) -> TestApp {
     let mut app = TestApp::new(move || {
         set_look(look);
@@ -281,7 +279,7 @@ fn toned(model: GlassModel, under: Rgba) -> [f32; 3] {
 
 #[test]
 fn a_colour_over_glass_steps_as_over_its_fallback() {
-    // A tone that gives every backdrop the fallback's grey: with a colour laid over it, both sizes
+    // A tone that gives every backdrop the fallback's grey. With a colour laid over it, both sizes
     // draw what the fallback does, to a level for a grey, and as near as its luma for a colour.
     for (fallback, top, near) in [
         (246, Rgba(120, 120, 120, 80), 1.0),
@@ -323,8 +321,8 @@ fn a_colour_over_glass_steps_as_over_its_fallback() {
 
 #[test]
 fn touched_glass_stays_see_through() {
-    // Pressed or hovered, glass keeps a part of what it shows, less under a press, whether a look's
-    // colours are see-through or opaque. A solid takes the look's pressed fill as it is.
+    // Pressed or hovered, glass keeps a part of what it shows, less under a press. A solid takes
+    // the look's pressed fill as it is.
     let mut c = default_theme(false).colors;
     c.fill_pressed = Rgba(209, 209, 214, 255);
     let glass = Surface::Glass(style(0, 2.0, Rgba(246, 246, 246, 255)));
@@ -347,9 +345,8 @@ fn touched_glass_stays_see_through() {
 
 #[test]
 fn a_hover_shows_where_glass_draws_white() {
-    // A curve that gives white 1.076, drawn as 1: the overlay steps from what is drawn, as it does on a
-    // white fill, not from the part past white, which nobody sees. That part goes as the overlay comes,
-    // so half way in the step is behind the fill's and there is no jump.
+    // A curve that gives white 1.076, drawn as 1. The overlay steps from what is drawn, not from
+    // the part past white, so half way in the step is behind the fill's and there is no jump.
     let mut model = GlassModel::IDENTITY;
     model.tone = [0.124, 0.962, -0.01, 0.938];
     let white = Rgba(255, 255, 255, 255);
@@ -367,7 +364,6 @@ fn a_hover_shows_where_glass_draws_white() {
     }
 }
 
-/// A host with one snackbar shown in `look`.
 fn snackbar_app(look: Look) -> TestApp {
     let mut app = TestApp::new(move || {
         set_look(look);

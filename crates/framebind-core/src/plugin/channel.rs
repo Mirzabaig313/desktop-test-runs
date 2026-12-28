@@ -1,10 +1,8 @@
-//! A plugin's channel and its two front ends: callbacks and signals on the UI thread, and a
-//! blocking handle for other threads.
+//! A plugin's channel and its front ends: callbacks and signals on the UI thread, and a blocking
+//! handle for other threads.
 //!
-//! The UI thread's callbacks and listeners live in [`PluginUi`], a runtime extension (as the
-//! outbox of platform requests is), so widget code reaches them through the runtime and no
-//! `App` is needed. They never enter the bridge: the bridge holds only data, behind its lock,
-//! and user code runs on the UI thread with no lock and no `RefCell` borrow held.
+//! The callbacks live in [`PluginUi`], a runtime extension, and not in the bridge. They run with no
+//! lock and no `RefCell` borrow held.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -21,17 +19,17 @@ use crate::reactive::{
 use crate::unwind::{PanicPayload, keep_first_panic};
 use crate::warnings::{PLUGIN_EVENTS_DROPPED, warn};
 
-/// A plugin's channel. `Copy`; declare it as a `const` in the plugin crate.
+/// A plugin's channel. Declare it as a `const` in the plugin crate.
 ///
-/// Its author says whether it carries secrets: [`Channel::secret`] or [`Channel::plain`]. There is
-/// no third way to make one, so the choice cannot be forgotten:
+/// Make it with [`Channel::secret`] or [`Channel::plain`]. There is no other way, so an author
+/// cannot forget the choice:
 ///
 /// ```compile_fail,E0599
 /// use framebind_core::plugin::Channel;
 /// const VAULT: Channel = Channel::new("com.example.vault");
 /// ```
 ///
-/// The native half says the same (`Plugin.sensitive` in Kotlin, which has no default).
+/// The native half has to say the same (`Plugin.sensitive` in Kotlin).
 #[derive(Clone, Copy, Debug)]
 pub struct Channel {
     name: &'static str,
@@ -40,21 +38,19 @@ pub struct Channel {
 }
 
 impl Channel {
-    /// A channel named `name` (reverse-DNS style, `com.example.battery`) that carries no secret,
-    /// with a 1 MiB message limit. Its payloads are **not wiped** after their use. For a password, a key, a token, or a user's own text or files, use
-    /// [`Channel::secret`].
+    /// A channel that carries no secret, named in reverse-DNS style such as `com.example.battery`,
+    /// with a message limit of 1 MiB. Its payloads are **not wiped**. Use [`Channel::secret`] for a
+    /// password, a key, a token, or the user's own text or files.
     pub const fn plain(name: &'static str) -> Channel {
         Channel::with_flag(name, false)
     }
 
-    /// A channel named `name` (reverse-DNS style, `com.example.vault`) that carries secrets, with
-    /// a 1 MiB message limit. It is sensitive: every Rust buffer that held one of its payloads is
-    /// wiped once delivered or dropped. A reply comes as a [`Payload`], which wipes itself when it
-    /// drops.
+    /// A channel that carries secrets, named in reverse-DNS style such as `com.example.vault`, with
+    /// a message limit of 1 MiB. Each Rust buffer that held a payload is wiped after the delivery
+    /// or when it drops.
     ///
-    /// A channel name has one declaration (one `const`): calls use the flag and limit of the
-    /// `Channel` value they are made with, and listeners on one name share the bridge's queue,
-    /// which is sensitive if any of them is.
+    /// Declare a name only once. A call uses the flag and the limit of the `Channel` it is made
+    /// with, and listeners on one name share a queue.
     pub const fn secret(name: &'static str) -> Channel {
         Channel::with_flag(name, true)
     }
@@ -67,9 +63,8 @@ impl Channel {
         }
     }
 
-    /// Sets the largest message, in bytes, either way. A call over it is refused with
-    /// [`PluginError::TooLarge`] and not sent; a reply over it becomes `TooLarge`; an event
-    /// over it is dropped.
+    /// Sets the largest message in bytes, in both directions. A call or a reply over it fails with
+    /// [`PluginError::TooLarge`], and an event over it is dropped.
     #[must_use]
     pub const fn max_message(self, bytes: usize) -> Channel {
         Channel {
@@ -78,44 +73,33 @@ impl Channel {
         }
     }
 
-    /// The channel's name, which the native side is registered under.
+    /// The name that the native side is registered under.
     pub const fn name(&self) -> &'static str {
         self.name
     }
 
-    /// Whether the channel is sensitive ([`Channel::secret`]). A host checks a message
-    /// against it, and a plugin's test ties its platform half's channel to its Rust half's.
+    /// Whether the channel carries secrets ([`Channel::secret`]).
     pub const fn is_sensitive(&self) -> bool {
         self.sensitive
     }
 
-    /// The largest message, in bytes, either way ([`Channel::max_message`]; 1 MiB unless
-    /// set). A host checks a message against it, and a plugin's test ties its platform half's
-    /// channel to its Rust half's.
+    /// The largest message in bytes ([`Channel::max_message`]).
     pub const fn message_limit(&self) -> usize {
         self.max_message
     }
 
-    /// UI thread, inside the runtime. `on_reply` runs once on the UI thread, in
-    /// `App::deliver_plugin`, unless the calling scope ends first: then the native side
-    /// gets `Outgoing::Cancel` and `on_reply` never runs.
+    /// Calls `method` on the native side. `on_reply` runs once on the UI thread, in
+    /// `App::deliver_plugin` and never inside `call`, also for a call that fails at once.
     ///
-    /// Every failure, even one known at once (a payload over the limit), is delivered the same
-    /// way, never from inside `call`. A call made before the host ever set a native side (in
-    /// the root view's build, say) is held, not failed: the first
-    /// [`set_native`](super::PluginBridge::set_native) sends it, in call order. A delivery
-    /// while there is still none answers it `Missing`, as it does a call made when more than
-    /// [`MAX_HELD_CALLS`](super::MAX_HELD_CALLS) are held. Cancelling a held call sends
-    /// nothing. Once a native side was set, nothing is held. Made by a handler, the call belongs to
-    /// the scope the handler was made in, as an [`after`](crate::after) timer does, so the
-    /// next tap does not cancel it.
+    /// The call belongs to the current scope. A call made in a handler belongs to the scope the
+    /// handler was made in, so the next tap does not cancel it. When the scope ends first, the
+    /// native side gets `Outgoing::Cancel` and `on_reply` never runs. `on_reply` runs inside the
+    /// scope too, so the signals and effects it creates live as long as the scope does.
     ///
-    /// `on_reply` runs inside the scope the call belongs to: a signal or effect it creates
-    /// lives as long as that scope (an element's, say), not just until the next reply. Keep
-    /// what should go sooner in a scope of its own.
-    ///
-    /// On a sensitive channel the reply's [`Payload`] wipes itself when it drops (after the
-    /// callback, or if the callback panics).
+    /// A call made before the host set a native side, for example in the root view's build, is held
+    /// and sent by the first [`set_native`](super::PluginBridge::set_native). It fails with
+    /// `Missing` if a delivery comes first or more than [`MAX_HELD_CALLS`](super::MAX_HELD_CALLS)
+    /// are held.
     ///
     /// # Panics
     ///
@@ -132,8 +116,7 @@ impl Channel {
         self.start(lasting_owner(), method, payload, Box::new(on_reply))
     }
 
-    /// A call whose scope was already disposed: `on_cleanup` would never run, so it could
-    /// never be cancelled. None is made.
+    /// For a scope that is already disposed. The call could never be cancelled, so none is made.
     fn never_made(&self, payload: Vec<u8>) -> CallHandle {
         let mut payload = payload;
         if self.sensitive {
@@ -142,7 +125,7 @@ impl Channel {
         CallHandle { id: None }
     }
 
-    /// Sends a call that belongs to `owner`, whose end cancels it.
+    /// Sends a call that is cancelled when `owner` ends.
     fn start(
         &self,
         owner: Option<Scope>,
@@ -151,8 +134,8 @@ impl Channel {
         on_reply: Box<dyn FnOnce(Result<Payload, PluginError>)>,
     ) -> CallHandle {
         let ui = plugin_ui();
-        // Its own scope, freed at delivery, so a long-lived owner does not collect one cleanup
-        // per call it ever made.
+        // The call has a scope of its own, which is freed at the delivery. Otherwise a long-lived
+        // owner would collect a cleanup for every call.
         let scope = scope_below(owner);
         let (id, sent) = ui.bridge.call_ui(self, method, payload);
         ui.calls.borrow_mut().insert(
@@ -164,20 +147,18 @@ impl Channel {
             },
         );
         scope.run(|| on_cleanup(move || cancel(id, false)));
-        // A native side's panic in `send` goes on now that the callback waits for the
-        // `HostGone` the bridge queued for it.
+        // The callback is registered by now and will get the queued `HostGone`.
         if let Err(panic) = sent {
             std::panic::resume_unwind(panic);
         }
         CallHandle { id: Some(id) }
     }
 
-    /// [`Channel::call`] into a signal: `None` while pending, then the result.
+    /// [`Channel::call`] into a signal, which is `None` until the result arrives.
     ///
-    /// The signal and the call belong to the same scope, the current one (inside a handler,
-    /// that call's scope, like anything else the handler makes): when it ends, a pending call is
-    /// cancelled and the stored [`Payload`] drops, wiped if sensitive. Reading with `get`
-    /// clones the payload; each clone wipes itself too.
+    /// The signal and the call belong to the current scope. In a handler that is the scope of the
+    /// handler's run. When it ends, a pending call is cancelled and the [`Payload`] is dropped.
+    /// Reading with `get` clones the payload, and each clone of a secret is wiped too.
     ///
     /// # Panics
     ///
@@ -193,26 +174,23 @@ impl Channel {
             return result;
         }
         let on_reply = move |r| {
-            // The call ends with the signal's scope, so this is a guard: a refused value is a
-            // `Payload`, wiped as it drops.
+            // The call ends with the signal's scope, so this should not fail.
             result.try_set(Some(r));
         };
         self.start(Scope::current(), method, payload, Box::new(on_reply));
         result
     }
 
-    /// UI thread. `on_event` runs for each event while the calling scope lives, or until
-    /// [`ListenHandle::stop`]; dropping the handle changes nothing. The first listener on a
-    /// channel sends `Outgoing::Listen`; the last one leaving sends `Unlisten`.
+    /// Runs `on_event` on the UI thread for each event, until the scope ends or
+    /// [`ListenHandle::stop`] is called. The first listener on a channel sends the native side
+    /// `Outgoing::Listen`, and the last one that leaves sends `Unlisten`.
     ///
-    /// Made by a handler, the listener belongs to the scope the handler was made in, so a
-    /// handler that listens on every tap adds one more listener per tap, each living until that
-    /// scope (the element) goes. Each run of `on_event` gets a fresh scope, as a handler call
-    /// does. The payload is wiped once every listener has seen it, on a plain channel too.
+    /// A listener made in a handler belongs to the scope the handler was made in. A handler that
+    /// listens on every tap therefore adds one listener per tap. Each run of `on_event` gets a
+    /// scope of its own, as a handler does.
     ///
-    /// A listener hears only events that arrived after it started listening (one made during a
-    /// delivery does not hear the rest of that delivery's events), and only those within its
-    /// own channel's limit.
+    /// A listener hears only events that arrive after it was made and that are within its own
+    /// channel's limit. The payload is wiped after the last listener, on a plain channel too.
     ///
     /// # Panics
     ///
@@ -226,11 +204,10 @@ impl Channel {
         let scope = scope_below(owner);
         let key = ui.next_listener.get();
         ui.next_listener.set(key + 1);
-        // The runs belong to `owner`, not to `scope`: a listener that stops itself frees `scope`,
-        // and what that run makes after the stop (a call, another listener) still lives.
+        // Runs belong to `owner` and not to `scope`. What a listener makes after it stopped itself
+        // still lives.
         let run: Listener = Rc::new(RefCell::new((CallScopes::under(owner), Box::new(on_event))));
-        // For every listener (the largest limit is the channel's); only the first tells the
-        // native side.
+        // Each listener can raise the channel's limit, so the bridge is told about all of them.
         let from = ui.bridge.listen(self);
         ui.listeners
             .borrow_mut()
@@ -247,7 +224,7 @@ impl Channel {
         ListenHandle { scope: Some(scope) }
     }
 
-    /// UI thread, inside the runtime: a handle other threads may use.
+    /// A handle for calls from other threads. Make it on the UI thread.
     ///
     /// # Panics
     ///
@@ -257,16 +234,16 @@ impl Channel {
     }
 }
 
-/// A call made with [`Channel::call`], to cancel it before its scope ends.
+/// A call made with [`Channel::call`]. Dropping the handle does not cancel it.
 #[derive(Debug)]
 pub struct CallHandle {
-    /// `None` for a call never made (its scope was already disposed).
+    /// `None` for a call that was never made.
     id: Option<u64>,
 }
 
 impl CallHandle {
-    /// Cancels the call as the end of its scope would: the native side gets
-    /// `Outgoing::Cancel` and the callback never runs. Nothing happens once it ran.
+    /// Cancels the call. The native side gets `Outgoing::Cancel`, and the callback never runs. Does
+    /// nothing after the callback ran.
     ///
     /// # Panics
     ///
@@ -278,21 +255,18 @@ impl CallHandle {
     }
 }
 
-/// A listener made with [`Channel::listen`], to stop it before its scope ends. Dropping the
-/// handle does not stop it.
+/// A listener made with [`Channel::listen`]. Dropping the handle does not stop it.
 #[derive(Debug)]
 pub struct ListenHandle {
-    /// The listener's own scope, whose cleanup stops it. `None` for a listener never made (its
-    /// scope was already disposed).
+    /// The listener's own scope, whose cleanup stops it. `None` for a listener that was never made.
     scope: Option<Scope>,
 }
 
 impl ListenHandle {
-    /// Stops the listener as the end of its scope would: it hears no more events, not even those
-    /// already waiting for the next delivery, and the last one leaving sends the native side
-    /// `Outgoing::Unlisten`. Nothing happens once its scope ended.
+    /// Stops the listener. It hears no more events, not even those that already wait for a
+    /// delivery. Does nothing after its scope ended.
     ///
-    /// It may be called from inside the listener: that run finishes, and what it made with
+    /// It may be called inside the listener. That run then finishes, and what it made with
     /// [`Channel::call`] or [`Channel::listen`] lives on.
     ///
     /// # Panics
@@ -306,16 +280,15 @@ impl ListenHandle {
     }
 }
 
-/// A UI call waiting for its reply.
 struct PendingCall {
-    /// Where `on_reply` runs: the scope the call belongs to.
+    /// The scope that the call belongs to and that `on_reply` runs in.
     owner: Option<Scope>,
-    /// The call's own scope, below `owner`, whose cleanup cancels the call.
+    /// The call's own scope below `owner`. Its cleanup cancels the call.
     scope: Scope,
     on_reply: Box<dyn FnOnce(Result<Payload, PluginError>)>,
 }
 
-/// A listener's runs: the scopes they get, and the function.
+/// The scopes of a listener's runs, and its function.
 type Listener = Rc<RefCell<(CallScopes, Box<dyn FnMut(u32, &[u8])>)>>;
 
 #[derive(Clone)]
@@ -323,17 +296,17 @@ struct ListenerEntry {
     key: u64,
     /// The stamp of the first event it may hear.
     from: u64,
-    /// Its own channel's message limit.
+    /// Its own channel's limit.
     limit: usize,
     run: Listener,
 }
 
-/// The UI thread's side of the plugin channel, one per runtime. The `App` makes it first thing,
-/// on the UI thread, which the bridge records.
+/// The UI thread's side of the plugin channels, one per runtime. The `App` makes it first, because
+/// the bridge takes the current thread for the UI thread.
 pub(crate) struct PluginUi {
     pub(crate) bridge: PluginBridge,
     calls: RefCell<HashMap<u64, PendingCall>>,
-    /// Each channel's listeners, in the order they were made, by key.
+    /// In the order they were made.
     listeners: RefCell<HashMap<&'static str, Vec<ListenerEntry>>>,
     next_listener: Cell<u64>,
 }
@@ -353,23 +326,22 @@ pub(crate) fn plugin_ui() -> Rc<PluginUi> {
     extension::<PluginUi>()
 }
 
-/// What one delivery did: whether a callback or listener ran, and the first panic one raised.
+/// Whether a delivery ran any callback, and the first panic of one.
 pub(crate) struct Delivered {
     pub(crate) ran: bool,
     pub(crate) panic: Option<PanicPayload>,
 }
 
 impl Delivered {
-    /// Keeps `panic` when it is this delivery's first; drops a later one's payload safely.
     pub(crate) fn keep_panic(&mut self, panic: PanicPayload) {
         keep_first_panic(&mut self.panic, panic);
     }
 }
 
 impl PluginUi {
-    /// Runs the waiting reply callbacks, then the event listeners, in arrival order. A
-    /// panicking one does not stop the rest; the first panic is handed back for the caller to
-    /// re-raise once it has flushed. Inside the runtime.
+    /// Runs the waiting reply callbacks and then the event listeners, in arrival order. The rest
+    /// still run after a panic, and the caller re-raises the first one after its flush. Must run
+    /// inside the runtime.
     pub(crate) fn deliver(&self) -> Delivered {
         let inbox = self.bridge.take_inbox();
         if inbox.dropped_events > 0 {
@@ -381,16 +353,14 @@ impl PluginUi {
         };
         for reply in inbox.replies {
             let call = self.calls.borrow_mut().remove(&reply.id);
-            // Cancelled before delivery (also by an earlier callback of this delivery): the
-            // reply drops here, its payload wiped if sensitive.
+            // Cancelled before the delivery, possibly by an earlier callback of it.
             let Some(call) = call else { continue };
-            // Its cleanup finds the call gone and does nothing.
+            // The call is removed, so its cleanup does nothing.
             call.scope.dispose();
-            // The owner goes before its call's scope, which cancels the call: not reached.
+            // Not reached: an owner's end cancels its calls.
             if call.owner.is_some_and(|owner| !owner.is_alive()) {
                 continue;
             }
-            // Moved into the callback; dropped there or on its unwind, wiped if sensitive.
             let result = reply.result;
             let on_reply = call.on_reply;
             done.ran = true;
@@ -411,27 +381,26 @@ impl PluginUi {
                 .unwrap_or_default();
             for entry in listeners {
                 self.hear(&entry, &event, &mut done);
-                // The last owner of a listener stopped meanwhile: dropping it runs the cleanups of
-                // its last run, user code whose panic must not end the delivery.
+                // The listener was stopped meanwhile. Dropping it runs the cleanups of its last
+                // run, which can panic.
                 if let Err(panic) = catch_unwind(AssertUnwindSafe(|| drop(entry))) {
                     done.keep_panic(panic);
                 }
             }
-            // `event` drops here, after every listener, and is wiped.
         }
         done
     }
 
-    /// Runs `entry`'s listener for `event`, unless the event is not for it.
+    /// Runs `entry`'s listener if the event is for it.
     fn hear(&self, entry: &ListenerEntry, event: &Event, done: &mut Delivered) {
         if event.stamp < entry.from || event.payload.len() > entry.limit {
             return;
         }
-        // One an earlier listener removed (by its handle or by ending its scope) hears no more.
+        // An earlier listener can have removed this one.
         if !self.is_listening(event.channel, entry.key) {
             return;
         }
-        // Busy only if a listener runs a delivery itself: it is not called again.
+        // Busy only when a listener itself runs a delivery.
         let Ok(mut listener) = entry.run.try_borrow_mut() else {
             return;
         };
@@ -445,7 +414,7 @@ impl PluginUi {
         }
     }
 
-    /// The listeners kept, on every channel.
+    /// On every channel.
     #[cfg(test)]
     pub(crate) fn listener_count(&self) -> usize {
         self.listeners.borrow().values().map(Vec::len).sum()
@@ -459,8 +428,8 @@ impl PluginUi {
     }
 }
 
-/// Cancels UI call `id` if its callback has not run. `dispose` frees the call's scope too
-/// (not from its own cleanup, which runs while it is being freed).
+/// Cancels the UI call `id` if its callback has not run. `dispose` is false when called from the
+/// cleanup of the call's scope.
 fn cancel(id: u64, dispose: bool) {
     let ui = plugin_ui();
     let call = ui.calls.borrow_mut().remove(&id);
@@ -469,7 +438,7 @@ fn cancel(id: u64, dispose: bool) {
     if dispose {
         call.scope.dispose();
     }
-    // The callback (user code) drops here, with no borrow held.
+    // Drops user code, so nothing may be borrowed here.
     drop(call);
 }
 
@@ -493,6 +462,6 @@ fn stop_listening(channel: &'static str, key: u64) {
     if last && removed.is_some() {
         ui.bridge.unlisten(channel);
     }
-    // The listener (user code, and its last call's scope) drops here, with no borrow held.
+    // Drops user code, so nothing may be borrowed here.
     drop(removed);
 }

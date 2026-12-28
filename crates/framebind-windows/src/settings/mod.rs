@@ -1,14 +1,9 @@
-//! The system's settings into the app's `Env` on Windows: which values are
-//! read, how each is checked, and the settings they make, written through the driver and
-//! `HostCore`'s setters.
+//! The system's settings for the app's `Env`: theme, transparency, contrast, animations, text size
+//! and energy saver.
 //!
-//! Every value comes from the registry or a system call another process can change, so it is
-//! hostile input (rule 38): a registry number other than the two it documents keeps the default,
-//! and the text scale is held to the range Windows' own setting has. No value is logged.
-//!
-//! They are read at start and again on each `WM_SETTINGCHANGE`, whose text names what changed
-//! (`ImmersiveColorSet` for the theme): the host reads everything again in place of reading the
-//! text, which is an address another process gave.
+//! Other processes can change what is read here, so every value is checked and a wrong one keeps
+//! the default. On `WM_SETTINGCHANGE` everything is read again: the text that names the change is
+//! behind a pointer any process may have sent.
 
 use framebind_host::driver::{Driver, ShellInput};
 use framebind_host::host::AccessibilitySync;
@@ -21,30 +16,27 @@ pub(crate) mod win32;
 #[cfg(test)]
 mod tests;
 
-/// A system setting changed; `lparam` names which, as text (not read).
+/// `lparam` points to the name of the setting, which is not read.
 pub(crate) const WM_SETTINGCHANGE: u32 = 0x001A;
 
-/// The window's own message (`WM_APP + 0x30`): the text size changed. It carries nothing, and
-/// any process of the session can post it: it only has the settings read again.
+/// `WM_APP + 0x30`: the text size changed. It carries nothing, since any process of the session can
+/// post it.
 pub(crate) const WM_TEXT_SCALE: u32 = 0x8030;
 
-/// `WM_POWERBROADCAST`'s `wparam` (`crate::clipboard::WM_POWERBROADCAST`) for a power setting
-/// the window registered for: here the energy saver (`GUID_POWER_SAVING_STATUS`). Its `lparam`
-/// points to the new value, which is not read: every setting is read again.
+/// `WM_POWERBROADCAST`'s `wparam` for a power setting the window registered for.
 pub(crate) const PBT_POWERSETTINGCHANGE: usize = 0x8013;
 
-/// The bytes of a `POWERBROADCAST_SETTING` for a `DWORD` value: the setting's GUID (16), the
-/// data's length (4) and the data (4).
+/// A `POWERBROADCAST_SETTING` with a `DWORD`: the GUID (16 bytes), the data's length (4) and the
+/// data (4).
 pub(crate) const POWER_SETTING_BYTES: usize = 24;
 
-/// `GUID_POWER_SAVING_STATUS` (`winnt.h`) as the bytes a `GUID` has in memory (little-endian
-/// `Data1`, `Data2`, `Data3`, then `Data4` as it is).
+/// `GUID_POWER_SAVING_STATUS` (`winnt.h`) as it is in memory: the first three parts little-endian,
+/// the last as written.
 pub(crate) const POWER_SAVING_STATUS_BYTES: [u8; 16] = [
     0xc0, 0x58, 0x09, 0xe0, 0x13, 0xc2, 0xce, 0x4a, 0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5,
 ];
 
-/// The energy saver's state in a `POWERBROADCAST_SETTING`'s bytes: its GUID must be
-/// `GUID_POWER_SAVING_STATUS`, its length 4 and its `DWORD` 0 or 1; anything else is refused.
+/// The energy saver's state, or `None` for any other setting and a value that is not 0 or 1.
 pub(crate) fn energy_saver_of(bytes: &[u8; POWER_SETTING_BYTES]) -> Option<bool> {
     if bytes[..16] != POWER_SAVING_STATUS_BYTES {
         return None;
@@ -57,16 +49,15 @@ pub(crate) fn energy_saver_of(bytes: &[u8; POWER_SETTING_BYTES]) -> Option<bool>
     registry_flag(word(20))
 }
 
-/// The energy saver's last state the window was told, so a notice that changes nothing is
-/// silent: Windows sends one with the current value right after the registration.
+/// The last state of the energy saver. Windows sends the current one right after the registration,
+/// which is no change.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EnergySaver {
     last: Option<bool>,
 }
 
 impl EnergySaver {
-    /// Takes one notice's state; true when the app must read the settings again: the state
-    /// changed since a notice before. The first notice only records.
+    /// True when the state has changed. The first notice only records it.
     pub(crate) fn notice(&mut self, on: bool) -> bool {
         let changed = self.last.is_some_and(|last| last != on);
         self.last = Some(on);
@@ -74,34 +65,35 @@ impl EnergySaver {
     }
 }
 
-/// The line when the energy saver's notification is refused: it is read at start and on
+/// Windows refused the energy saver's notification, so it is read at start and on
 /// `WM_SETTINGCHANGE` only.
 pub(crate) const POWER_LIMIT_LINE: &str = "limit=energy_saver";
 
-/// Ends the watches that post to a window (the text size's, the energy saver's), then runs
-/// `destroy`: a watch must never post to a window number Windows may give another window.
+/// Drops the watches that post to a window before `destroy` runs. Windows may give the window's
+/// handle to another window afterwards.
 pub(crate) fn end_watches_then<W>(watches: &std::cell::RefCell<Option<W>>, destroy: impl FnOnce()) {
     drop(watches.take());
     destroy();
 }
 
-/// The line when `UISettings` or its event is refused: the text size stays at what was read.
+/// `UISettings` or its event was refused, so the text size is read at start and on
+/// `WM_SETTINGCHANGE` only.
 pub(crate) const TEXT_SCALE_LIMIT_LINE: &str = "limit=text_scale";
 
-/// The smallest text scale: Windows' "Text size" setting starts at 100 %.
+/// Windows' "Text size" setting goes from 100 % to 225 %.
 pub(crate) const MIN_TEXT_SCALE: f32 = 1.0;
-/// The largest text scale: the setting ends at 225 %.
+/// The upper end of [`MIN_TEXT_SCALE`]'s setting.
 pub(crate) const MAX_TEXT_SCALE: f32 = 2.25;
 
-/// `HIGHCONTRASTW`'s flag that says high contrast is on (`winuser.h`).
+/// Set in `HIGHCONTRASTW`'s flags while high contrast is on.
 pub(crate) const HCF_HIGHCONTRASTON: u32 = 0x0000_0001;
 
-/// What was read, each `None` when it could not be: the raw values, before any check.
+/// The values as read, not checked. `None` when a read failed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Readings {
     /// `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`.
     pub(crate) apps_use_light_theme: Option<u32>,
-    /// `...\Themes\Personalize\EnableTransparency`.
+    /// `EnableTransparency` in the same key.
     pub(crate) enable_transparency: Option<u32>,
     /// `SPI_GETHIGHCONTRAST`'s flags.
     pub(crate) high_contrast_flags: Option<u32>,
@@ -113,8 +105,7 @@ pub(crate) struct Readings {
     pub(crate) system_status_flag: Option<u8>,
 }
 
-/// The settings the app is told, each at its default until a value passes its check: light,
-/// transparency on, normal contrast, animations on, a text scale of 1, no energy saver.
+/// The checked settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct WindowsSettings {
     pub(crate) dark: bool,
@@ -139,11 +130,10 @@ impl Default for WindowsSettings {
 }
 
 impl WindowsSettings {
-    /// The settings `readings` make: each checked, an unread or refused one at its default.
+    /// Uses the default for a value that is missing or wrong.
     pub(crate) fn of(readings: Readings) -> WindowsSettings {
         let default = WindowsSettings::default();
         WindowsSettings {
-            // 0 is dark, 1 light (the value's name).
             dark: readings
                 .apps_use_light_theme
                 .and_then(registry_flag)
@@ -166,14 +156,13 @@ impl WindowsSettings {
                 .unwrap_or(default.text_scale),
             power_saving: readings
                 .system_status_flag
-                .and_then(status_flag)
+                .and_then(|flag| registry_flag(u32::from(flag)))
                 .unwrap_or(default.power_saving),
         }
     }
 
-    /// Writes these settings into the app: the text scale and the dark setting through the
-    /// driver, which repeats them at a new display scale, the rest through `HostCore`'s setters.
-    /// True when one changed, so the caller asks for a frame.
+    /// Writes the settings into the app. The text scale and the theme go through the driver, which
+    /// needs them again at a new display scale. True when one changed.
     pub(crate) fn apply<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync>(
         &self,
         driver: &mut Driver<W, I, A>,
@@ -188,7 +177,7 @@ impl WindowsSettings {
     }
 }
 
-/// A registry `DWORD` that is a switch: 0 or 1; any other number is refused.
+/// Refuses any number but 0 and 1.
 fn registry_flag(value: u32) -> Option<bool> {
     match value {
         0 => Some(false),
@@ -197,13 +186,7 @@ fn registry_flag(value: u32) -> Option<bool> {
     }
 }
 
-/// The energy saver's flag: 0 or 1; any other number is refused.
-fn status_flag(value: u8) -> Option<bool> {
-    registry_flag(u32::from(value))
-}
-
-/// A text scale held to [`MIN_TEXT_SCALE`]..=[`MAX_TEXT_SCALE`]; one that is not a number is
-/// refused.
+/// Clamps the scale to its range. `None` when it is not finite.
 fn text_scale(value: f64) -> Option<f32> {
     value
         .is_finite()

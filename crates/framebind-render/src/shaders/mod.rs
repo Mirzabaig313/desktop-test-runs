@@ -1,18 +1,14 @@
-//! SPIR-V for the five pipelines, the four position variants, the five clamped variants, the
-//! flat opaque rectangle, pass B's six depth-writing variants and the glass pass's shaders
-//! (`glass.rs`), compiled from `shaders/*.wgsl` by `build.rs` (SPIR-V 1.3, Vulkan 1.1 core only).
-//! The picture shaders' words, in both colour forms, are in `pictures/`.
+//! The SPIR-V that `build.rs` compiles from `shaders/*.wgsl`.
 
-/// SPIR-V words of one pipeline's shader stages. Both stages use the entry
-/// point name `vs_main` / `fs_main`.
+/// The SPIR-V of a pipeline. The entry points are `vs_main` and `fs_main`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ShaderModuleWords {
     pub(crate) vertex: &'static [u32],
     pub(crate) fragment: &'static [u32],
 }
 
-/// Decodes little-endian SPIR-V bytes into words at compile time, which also
-/// sidesteps the 4-byte alignment `include_bytes!` doesn't guarantee.
+/// Decodes SPIR-V at compile time, since `include_bytes!` does not guarantee the alignment of a
+/// word.
 const fn to_words<const N: usize>(bytes: &[u8]) -> [u32; N] {
     assert!(
         bytes.len() == N * 4,
@@ -65,9 +61,8 @@ pub(crate) const COLOR_GLYPH: ShaderModuleWords = ShaderModuleWords {
     fragment: spirv!("color_glyph.frag.spv"),
 };
 
-/// The position variants (`*_position.wgsl`): the same maths as the shader of the same name,
-/// with the coordinates computed from the fragment's position instead of interpolated. Same
-/// instance inputs, same push constants, same descriptor sets as their bases.
+/// The position variants compute their coordinates from the pixel's position and not by
+/// interpolation. Their inputs are those of the base shaders.
 pub(crate) const SHADOW_POSITION: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("shadow_position.vert.spv"),
     fragment: spirv!("shadow_position.frag.spv"),
@@ -88,10 +83,7 @@ pub(crate) const COLOR_GLYPH_POSITION: ShaderModuleWords = ShaderModuleWords {
     fragment: spirv!("color_glyph_position.frag.spv"),
 };
 
-/// The clamped variants (`*_clamped.wgsl`): the position variants' maths with the clip applied in
-/// the vertex stage (each corner clamped to the clip snapped to whole pixels) and no clip test in
-/// the fragment stage. Same instance inputs, push constants and descriptor sets as the position
-/// variants.
+/// The clamped variants also apply the clip in the vertex shader. Same inputs.
 pub(crate) const SHADOW_CLAMPED: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("shadow_clamped.vert.spv"),
     fragment: spirv!("shadow_clamped.frag.spv"),
@@ -112,62 +104,48 @@ pub(crate) const COLOR_GLYPH_CLAMPED: ShaderModuleWords = ShaderModuleWords {
     fragment: spirv!("color_glyph_clamped.frag.spv"),
 };
 
-/// The clamped line (`line_clamped.wgsl`): `line.wgsl`'s maths with no clip test and no `clip`
-/// output, for a line whose drawn extent lies inside its clip. Same instance inputs and push
-/// constants as `LINE`.
+/// For a line that lies inside its clip, so it has no clip test.
 pub(crate) const LINE_CLAMPED: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("line_clamped.vert.spv"),
     fragment: spirv!("line_clamped.frag.spv"),
 };
 
-/// The flat opaque rectangle (`opaque.wgsl`, stage 2): the interior of an opaque quad, drawn
-/// from an `OpaqueInstance` with its paint-order number as depth and the fill as the colour. Same
-/// push constants as the others and no descriptor set.
+/// The interior of an opaque quad. Writes its paint-order number as depth.
 pub(crate) const OPAQUE: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("opaque.vert.spv"),
     fragment: spirv!("opaque.frag.spv"),
 };
 
-// Pass B's six depth-writing variants (`*_depth.wgsl`, stage 2): the shader named in each doc
-// with a vertex stage that also writes the depth of the primitive's paint-order number, `1 - 2 *
-// number / 65,535` (`sequence_depth` in `src/pack/opaque/mod.rs`). Pass B tests depth with LESS and
-// writes none, so a primitive is drawn only where it is later than every interior drawn before
-// it. The fragment stage is the base's. The quad, shadow, colour glyph and the two lines read
-// the number from a vertex attribute after the base's, at the instance's `sequence` offset;
-// the grey glyph reads `sequence_base` of the push constants. Same push constants and
-// descriptor sets as the base.
+// The depth variants write the depth of the primitive's paint-order number
+// (`pack::opaque::sequence_depth`). Quads, shadows, colour glyphs and lines read it from the
+// instance, and grey glyphs from the push constants.
 
-/// `quad_clamped.wgsl` with a depth.
 pub(crate) const QUAD_DEPTH: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("quad_depth.vert.spv"),
     fragment: spirv!("quad_depth.frag.spv"),
 };
 
-/// `shadow_clamped.wgsl` with a depth.
 pub(crate) const SHADOW_DEPTH: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("shadow_depth.vert.spv"),
     fragment: spirv!("shadow_depth.frag.spv"),
 };
 
-/// `glyph_clamped.wgsl` with a depth from the push constants.
 pub(crate) const GLYPH_DEPTH: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("glyph_depth.vert.spv"),
     fragment: spirv!("glyph_depth.frag.spv"),
 };
 
-/// `color_glyph_clamped.wgsl` with a depth.
 pub(crate) const COLOR_GLYPH_DEPTH: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("color_glyph_depth.vert.spv"),
     fragment: spirv!("color_glyph_depth.frag.spv"),
 };
 
-/// `line_clamped.wgsl` with a depth: a line that lies inside its clip, no clip test.
 pub(crate) const LINE_CLAMPED_DEPTH: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("line_clamped_depth.vert.spv"),
     fragment: spirv!("line_clamped_depth.frag.spv"),
 };
 
-/// `line.wgsl` with a depth: a line that crosses its clip keeps the clip test and its `discard`.
+/// With the clip test, for a line that crosses its clip.
 pub(crate) const LINE_DEPTH: ShaderModuleWords = ShaderModuleWords {
     vertex: spirv!("line_depth.vert.spv"),
     fragment: spirv!("line_depth.frag.spv"),

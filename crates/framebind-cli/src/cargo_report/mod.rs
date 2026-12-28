@@ -1,15 +1,10 @@
-//! What `cargo build` made, read from cargo's own report instead of guessed from a target folder:
-//! with `--message-format=json-render-diagnostics` cargo prints one JSON line for each artifact,
-//! which names the file wherever the workspace's target folder is (`CARGO_TARGET_DIR`, a
-//! `build.target-dir` setting, or the default). The Apple build reads its static library and the
-//! crates of the build from it, a desktop build its program.
+//! Reads what `cargo build` and `cargo metadata` print.
 //!
-//! Before a build, `cargo metadata --no-deps` names the programs of the app's crates
-//! ([`package_in`]), for what the Windows build has to link in.
+//! With `--message-format=json-render-diagnostics` cargo prints a JSON line for each artifact with
+//! the path of its file, so the target folder need not be guessed.
 //!
-//! Only a few fields of these lines are read, by their text: no JSON parser is part of the tool. A
-//! path is read when it is absolute, as macOS and Linux (`/work`) or as Windows (`C:\\work`) has it,
-//! and holds no JSON escape but the doubled backslash of a Windows path.
+//! The few fields needed are found by their text, without a JSON parser. Only absolute paths are
+//! read, with no JSON escape other than the doubled backslash of a Windows path.
 
 use std::path::PathBuf;
 
@@ -30,41 +25,38 @@ const EXECUTABLE: &str = "\"executable\":\"";
 const MANIFEST: &str = "\"manifest_path\":\"";
 const VERSION: &str = "\"version\":\"";
 const TARGETS: &str = "\"targets\":[";
-/// What follows the targets of a package.
+/// Ends the list of a package's targets.
 const FEATURES: &str = "],\"features\":";
 const PACKAGE_ID: &str = "\"package_id\":\"";
 
 /// A program cargo built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Program {
-    /// The program's file.
     pub(crate) path: PathBuf,
-    /// The `Cargo.toml` of its crate.
+    /// Its crate's `Cargo.toml`.
     pub(crate) manifest: PathBuf,
-    /// The crate's version, of a version's shape.
     pub(crate) version: String,
 }
 
-/// The text that starts after `key` and ends before the next `"`.
+/// The text between `key` and the next `"`.
 fn text_after<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let (_, after) = text.split_once(key)?;
     after.split_once('"').map(|(value, _)| value)
 }
 
-/// The absolute path that follows `key`; none for one with a JSON escape other than `\\\\` in a
-/// Windows path.
+/// The absolute path after `key`, or `None` when it holds an escape other than a Windows `\\\\`.
 fn path_after(text: &str, key: &str) -> Option<PathBuf> {
     let path = text_after(text, key)?;
     if !path.contains('\\') && path.starts_with('/') {
         return Some(path.into());
     }
-    // Pairs of backslashes, and none left over once each pair is one.
+    // A backslash left after the pairs are gone belongs to another escape.
     let plain = path.replace("\\\\", "/");
     let is_windows = !plain.contains('\\') && is_absolute_entry(Os::Windows, &plain);
     is_windows.then(|| path.replace("\\\\", "\\").into())
 }
 
-/// The `Cargo.toml` a `compiler-artifact` line names; none for any other line.
+/// The `Cargo.toml` a `compiler-artifact` line names.
 pub(crate) fn manifest_in(line: &str) -> Option<PathBuf> {
     if !line.contains(ARTIFACT) {
         return None;
@@ -72,15 +64,26 @@ pub(crate) fn manifest_in(line: &str) -> Option<PathBuf> {
     path_after(line, MANIFEST)
 }
 
-/// The program of a `compiler-artifact` line; none for any other line, and none for the program of
-/// a build script, whose kind is `custom-build`.
-pub(crate) fn program_in(line: &str) -> Option<Program> {
+/// The `target` object of a `compiler-artifact` line.
+fn target_in(line: &str) -> Option<&str> {
     if !line.contains(ARTIFACT) {
         return None;
     }
     let (_, after_target) = line.split_once(TARGET)?;
-    let (target, _) = after_target.split_once('}')?;
-    if !quoted(list_after(target, KIND)?).any(|kind| kind == "bin") {
+    after_target.split_once('}').map(|(target, _)| target)
+}
+
+/// Whether a `compiler-artifact` line names the library `name`, with `_` for each `-`.
+pub(crate) fn is_library(line: &str, name: &str) -> bool {
+    target_in(line).is_some_and(|target| {
+        text_after(target, NAME) == Some(name)
+            && list_after(target, KIND).is_some_and(|kinds| quoted(kinds).any(|kind| kind == "lib"))
+    })
+}
+
+/// The program a `compiler-artifact` line names. A build script's program has another kind.
+pub(crate) fn program_in(line: &str) -> Option<Program> {
+    if !quoted(list_after(target_in(line)?, KIND)?).any(|kind| kind == "bin") {
         return None;
     }
     Some(Program {
@@ -93,18 +96,15 @@ pub(crate) fn program_in(line: &str) -> Option<Program> {
 /// A crate of the app's workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Package {
-    /// Its version, of a version's shape.
     pub(crate) version: String,
-    /// The names of its programs.
     pub(crate) programs: Vec<String>,
-    /// Its `Cargo.toml`.
     pub(crate) manifest: PathBuf,
 }
 
-/// The package `name` in the line `cargo metadata --no-deps` prints; none when it is not there whole.
+/// The package `name` in the output of `cargo metadata --no-deps`.
 ///
-/// The key and the name are looked for with the version behind them, which a dependency has not, and
-/// with their quotes, which are escaped inside every text of the line.
+/// A dependency has no version right behind its name, and quotes inside a JSON string are escaped,
+/// so neither can match.
 pub(crate) fn package_in(metadata: &str, name: &str) -> Option<Package> {
     let start = format!("{NAME}{name}\",{VERSION}");
     let (_, after) = metadata.split_once(&start)?;
@@ -123,25 +123,20 @@ pub(crate) fn package_in(metadata: &str, name: &str) -> Option<Package> {
     })
 }
 
-/// The text between the `[` that ends `key` and the next `]` in `text`.
+/// The text of the JSON list that `key` opens.
 fn list_after<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let (_, after) = text.split_once(key)?;
     after.split_once(']').map(|(list, _)| list)
 }
 
-/// The quoted strings of a JSON list written on one line: the odd pieces of a split on `"`.
+/// The strings of a JSON list: the odd pieces of a split on `"`.
 fn quoted(list: &str) -> impl Iterator<Item = &str> {
     list.split('"').skip(1).step_by(2)
 }
 
-/// The `.a` path of the `compiler-artifact` line of the static library of `crate_name`; none for
-/// any other line.
+/// The static library of `crate_name` in a `compiler-artifact` line.
 pub(crate) fn staticlib_in(line: &str, crate_name: &str) -> Option<PathBuf> {
-    if !line.contains(ARTIFACT) {
-        return None;
-    }
-    let (_, after_target) = line.split_once(TARGET)?;
-    let (target, _) = after_target.split_once('}')?;
+    let target = target_in(line)?;
     if !quoted(list_after(target, CRATE_TYPES)?).any(|kind| kind == "staticlib") {
         return None;
     }

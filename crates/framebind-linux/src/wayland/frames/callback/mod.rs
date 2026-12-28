@@ -1,13 +1,6 @@
-//! The frame source over Wayland: `wl_surface.frame` callbacks, asked for on the render thread
-//! and answered on the UI thread.
+//! Frame callbacks: requested on the render thread, answered on the UI thread.
 //!
-//! Every callback shares one [`ObjectData`] ([`Ticks`], or [`Shown`] for a commit that brings no
-//! tick), and its `done` is a flag the event loop takes and a count the render thread reads: no
-//! event is queued for `Dispatch`. What is left on Rust's heap is `wayland-backend`'s
-//! own, two blocks for each object it manages (the flag that says the object is alive, and the
-//! box `libwayland-client` keeps as the proxy's user data): allocated on the render thread with
-//! the request, freed on the UI thread when `done` destroys the callback. `libwayland-client`
-//! allocates its proxy and the event in C beside them.
+//! A `done` sets a flag for the event loop and counts for the render thread. No event is queued.
 
 use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
@@ -27,12 +20,11 @@ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use super::FrameSurface;
 use crate::event_loop::boot_ms;
 
-/// The ticks that came: the object data of every frame callback that is one. At most one is owed at
-/// a time, so one flag holds them.
+/// At most one tick is requested at a time, so a flag is enough.
 #[derive(Debug, Default)]
 pub(crate) struct Ticks {
     came: AtomicBool,
-    /// The callbacks asked for with a present that have not come, ticks or not.
+    /// Callbacks requested with a present that have not come yet, whether ticks or not.
     owed: AtomicU32,
 }
 
@@ -42,27 +34,25 @@ impl Ticks {
         self.came.swap(false, Ordering::Relaxed)
     }
 
-    /// One more callback is asked for.
     fn ask(&self) {
         self.owed.fetch_add(1, Ordering::AcqRel);
     }
 
-    /// One of them came, or none is to come for it.
+    /// A counted callback came or will never come.
     fn settle(&self) {
         self.owed.fetch_sub(1, Ordering::AcqRel);
     }
 
-    /// Whether every callback asked for with a present has come.
+    /// Whether every counted callback has come.
     fn is_settled(&self) -> bool {
         self.owed.load(Ordering::Acquire) == 0
     }
 }
 
 impl ObjectData for Ticks {
-    /// `done`, the callback's one event. It runs inside `libwayland-client`'s C dispatcher, on
-    /// the UI thread, so it only sets the flag: the tick itself runs in the event loop, inside
-    /// the dispatch guard. Its time, ms on an undefined base, is not read: the frame clock is
-    /// the host's own.
+    /// Handles `done`. Runs inside libwayland's C dispatcher, so it only sets the flag, and the
+    /// loop runs the tick inside the panic guard. The event's time is ignored: its base is
+    /// undefined.
     fn event(
         self: Arc<Self>,
         _: &Backend,
@@ -76,11 +66,10 @@ impl ObjectData for Ticks {
     fn destroyed(&self, _: ObjectId) {}
 }
 
-/// The object data of a callback that is no tick: it says only that its commit was shown.
+/// For a callback that only tells that its commit was shown.
 struct Shown(Arc<Ticks>);
 
 impl ObjectData for Shown {
-    /// `done`, as [`Ticks`]' own.
     fn event(
         self: Arc<Self>,
         _: &Backend,
@@ -93,11 +82,10 @@ impl ObjectData for Shown {
     fn destroyed(&self, _: ObjectId) {}
 }
 
-/// The object data of a tick asked with no present: it says nothing of what was shown.
+/// For a tick without a present, which tells nothing about what was shown.
 struct TickAlone(Arc<Ticks>);
 
 impl ObjectData for TickAlone {
-    /// `done`, as [`Ticks`]' own.
     fn event(
         self: Arc<Self>,
         _: &Backend,
@@ -110,9 +98,8 @@ impl ObjectData for TickAlone {
     fn destroyed(&self, _: ObjectId) {}
 }
 
-/// Waits until the compositor has read every request made on `conn`, at most `bound_ms`
-/// milliseconds, or until the connection is lost: a server destroys what a client that hung up had
-/// left to read (`wl_client_connection_data`). True when it has. The UI thread, at the close.
+/// Waits at most `bound_ms` until the compositor has read every request on `conn`. Returns whether
+/// it has. Without this, a server may drop what a closed connection left unread.
 pub(crate) fn wait_for_compositor(conn: &Connection, bound_ms: u32) -> bool {
     let answered = Arc::new(Ticks::default());
     let data = Arc::clone(&answered) as Arc<dyn ObjectData>;
@@ -129,10 +116,10 @@ pub(crate) fn wait_for_compositor(conn: &Connection, bound_ms: u32) -> bool {
         if left_ms <= 0 {
             return false;
         }
-        // A full socket has room once the compositor reads, which the wait below also ends on.
+        // If the socket was full, the wait below also ends when there is room.
         let flushed = conn.flush().is_ok();
         let Some(guard) = conn.prepare_read() else {
-            // The render thread's driver read the answer into our queue.
+            // The Vulkan driver, which reads the same connection, put events into our queue.
             if conn.backend().dispatch_inner_queue().is_err() {
                 return false;
             }
@@ -153,7 +140,7 @@ pub(crate) fn wait_for_compositor(conn: &Connection, bound_ms: u32) -> bool {
             let polled = poll(&mut fds, Some(&timeout));
             polled.is_ok() && !fds[0].revents().difference(PollFlags::OUT).is_empty()
         };
-        // An error or a hang-up is readable, and its read says so.
+        // An error or hang-up counts as readable, and the read reports it.
         if readable && guard.read().is_err_and(|error| !would_block(&error)) {
             return false;
         }
@@ -161,27 +148,25 @@ pub(crate) fn wait_for_compositor(conn: &Connection, bound_ms: u32) -> bool {
     true
 }
 
-/// Whether another reader of the connection took what there was.
+/// Another reader of the connection may have taken the data.
 fn would_block(error: &WaylandError) -> bool {
     matches!(error, WaylandError::Io(error) if error.kind() == ErrorKind::WouldBlock)
 }
 
-/// The window's `wl_surface` as the frame source's surface.
 pub(crate) struct WaylandFrames {
     conn: Connection,
     surface: WlSurface,
     ticks: Arc<Ticks>,
     shown: Arc<Shown>,
     alone: Arc<TickAlone>,
-    /// The surface's viewport, without `wp_viewporter`: none.
+    /// `None` without `wp_viewporter`.
     viewport: Option<WpViewport>,
-    /// Wakes the event loop, which flushes what a flush here left and waits for room.
+    /// Wakes the event loop to send what a flush here could not.
     unsent: Box<dyn Fn() + Send + Sync>,
 }
 
 impl WaylandFrames {
-    /// The frames of `surface` and its `viewport` on `conn`: each tick sets `ticks`, and
-    /// `unsent` runs, on the render thread, when a flush did not send everything.
+    /// `unsent` runs on the render thread when a flush did not send everything.
     pub(crate) fn new(
         conn: Connection,
         surface: WlSurface,
@@ -202,8 +187,7 @@ impl WaylandFrames {
 }
 
 impl WaylandFrames {
-    /// Asks for one callback with `data`. False when it was refused, only for a destroyed surface or
-    /// a closed connection: the window is gone then, and no tick is of use.
+    /// Requests a callback. False if the surface or the connection is gone.
     fn request(&self, data: Arc<dyn ObjectData>) -> bool {
         let made: Result<WlCallback, _> = self
             .surface
@@ -211,9 +195,9 @@ impl WaylandFrames {
         made.is_ok()
     }
 
-    /// [`WaylandFrames::request`] for a present, counted until it comes.
+    /// Like [`WaylandFrames::request`], but counted until the callback comes.
     fn request_counted(&self, data: Arc<dyn ObjectData>) {
-        // Before the request, so its answer finds it counted.
+        // Counted first, because the answer can come at once.
         self.ticks.ask();
         if !self.request(data) {
             self.ticks.settle();
@@ -250,8 +234,7 @@ impl FrameSurface for WaylandFrames {
     }
 
     fn flush(&self) {
-        // A full socket and a lost connection are both the event loop's: its next flush waits
-        // for room, or ends the window.
+        // The event loop handles both a full socket and a lost connection.
         if self.conn.flush().is_err() {
             (self.unsent)();
         }

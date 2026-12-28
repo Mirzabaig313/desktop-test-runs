@@ -1,6 +1,5 @@
-//! `PlatformRequest::StartInput::focus_moved`: true only when the focus came to the field, so a
-//! host shows the keyboard then and not for a restart on the field that already had it (a
-//! keyboard the user closed stays closed).
+//! `PlatformRequest::StartInput::focus_moved` is false for a restart on the field that already had
+//! the focus, so that a keyboard the user closed stays closed.
 
 use super::{TOP_A, TOP_B, fields};
 use crate::{EditBuffer, InputKind, PlatformRequest};
@@ -28,10 +27,8 @@ fn a_start_after_the_focus_moved_says_so() {
 fn a_restart_on_the_same_field_says_the_focus_did_not_move() {
     let mut f = fields(EditBuffer::new("abc"), InputKind::Text);
     f.focus_a();
-    // Text changed behind the keyboard's back: the field restarts input.
     f.edit(f.a, |b| b.insert("!"));
     assert_eq!(moved(&f.app.take_requests()), [false], "text changed");
-    // Its config changed: it restarts again.
     let kind = f.a.kind;
     f.app.update(move || kind.set(InputKind::Email));
     assert_eq!(moved(&f.app.take_requests()), [false], "config changed");

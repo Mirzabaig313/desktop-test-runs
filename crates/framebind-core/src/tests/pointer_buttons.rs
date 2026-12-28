@@ -1,5 +1,4 @@
-//! Mouse buttons: what a press of each one does to an element and to the app, and what two
-//! buttons down at once do to each other, checked through `App` and its handlers.
+//! Mouse buttons: what each does to an element and to the app, and two of them down at once.
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -18,7 +17,7 @@ use crate::{
 /// The middle of [`target`]'s element, in dp.
 const MIDDLE: (f32, f32) = (150.0, 125.0);
 
-/// A press of `button` at (`x`, `y`) px with the mouse, whose pointer is 0 whatever the button.
+/// The mouse is pointer 0 whatever the button.
 fn press(app: &mut App, button: PointerButton, (x, y): (f32, f32)) -> bool {
     app.pointer(
         down(0, x, y)
@@ -27,7 +26,6 @@ fn press(app: &mut App, button: PointerButton, (x, y): (f32, f32)) -> bool {
     )
 }
 
-/// The release of `button` at (`x`, `y`) px.
 fn release(app: &mut App, button: PointerButton, (x, y): (f32, f32)) -> bool {
     app.pointer(
         up(0, x, y)
@@ -36,13 +34,11 @@ fn release(app: &mut App, button: PointerButton, (x, y): (f32, f32)) -> bool {
     )
 }
 
-/// A press and release of `button` at one point.
 fn click(app: &mut App, button: PointerButton, at: (f32, f32)) {
     press(app, button, at);
     release(app, button, at);
 }
 
-/// A box at (`x`, `y`) dp below its parent, `w` by `h` dp.
 fn boxed(cx: &mut BuildCx, (x, y, w, h): (f32, f32, f32, f32)) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, move || placed(x, y, w, h));
@@ -50,14 +46,13 @@ fn boxed(cx: &mut BuildCx, (x, y, w, h): (f32, f32, f32, f32)) -> ElementId {
     e
 }
 
-/// `e` writes "`name` secondary" to the log for each secondary click.
+/// Logs "`name` secondary" for each secondary click.
 fn answer(cx: &mut BuildCx, e: ElementId, name: &'static str, log: &Log) {
     let log = Rc::clone(log);
     cx.on_secondary_click_at(e, move |_, _| note(&log, &format!("{name} secondary")));
 }
 
-/// A 400 by 800 dp window at `scale` px per dp, whose root holds what `build` returns, drawn
-/// once.
+/// A 400 × 800 dp window at `scale`, drawn once.
 fn window_at(
     scale: f32,
     build: impl FnOnce(&mut BuildCx, &Log) -> Vec<ElementId> + 'static,
@@ -81,8 +76,7 @@ fn window(build: impl FnOnce(&mut BuildCx, &Log) -> Vec<ElementId> + 'static) ->
     window_at(1.0, build)
 }
 
-/// One element at (100, 100) dp, 100 by 50 dp, that logs its presses, taps and secondary
-/// clicks as "a".
+/// One 100 × 50 dp element at (100, 100) that logs as "a".
 fn target() -> (App, Log) {
     window(|cx, log| {
         let a = boxed(cx, (100.0, 100.0, 100.0, 50.0));
@@ -91,8 +85,6 @@ fn target() -> (App, Log) {
         vec![a]
     })
 }
-
-// ---- the secondary click -------------------------------------------------------------------
 
 #[test]
 fn a_secondary_click_runs_its_handler() {
@@ -188,7 +180,7 @@ fn a_secondary_press_never_taps() {
         vec![a]
     });
     press(&mut app, PointerButton::Secondary, MIDDLE);
-    // Long past a long press, then a drag: a secondary press starts neither.
+    // Past a long press, then a drag: a secondary press starts neither.
     for frame in 1..60 {
         app.frame(frame * FRAME_NS);
     }
@@ -242,7 +234,7 @@ fn a_secondary_press_keeps_the_focus() {
     assert_eq!(held, (Some(b), Some(b)), "a primary one moves both");
 }
 
-/// What a press of `button` at `at` leaves in `Env::press`, `None` when it wrote nothing.
+/// What the press leaves in `Env::press`, or `None` when it wrote nothing.
 fn pressed_by(
     app: &mut App,
     env: Env,
@@ -295,7 +287,6 @@ fn a_secondary_press_is_told_as_a_touchs() {
             let touched = pressed_by(&mut app, env, PointerButton::Primary, at);
             let clicked = pressed_by(&mut app, env, PointerButton::Secondary, at);
             assert_eq!(clicked, touched, "kind {kind} at {at:?}");
-            // And what the touch pressed is what the gesture pressed.
             let on_row = entries(&log).contains(&"row tap".to_owned());
             assert_eq!(on_row, touched == Some(Some(row)), "kind {kind} at {at:?}");
             assert!(kind == 4 || at.0 > 25.0 || touched == Some(Some(child)));
@@ -375,7 +366,7 @@ fn a_removed_element_takes_no_secondary_click() {
     let build = take(&made);
     press(&mut app, PointerButton::Secondary, MIDDLE);
     app.update(|| build.set(1));
-    // Once before a frame paints the new element, once after.
+    // Once before a frame paints the new element, and once after.
     release(&mut app, PointerButton::Secondary, MIDDLE);
     assert!(entries(&log).is_empty(), "the old one is gone");
     press(&mut app, PointerButton::Secondary, MIDDLE);
@@ -387,8 +378,7 @@ fn a_removed_element_takes_no_secondary_click() {
     assert_eq!(entries(&log), ["a secondary"]);
 }
 
-/// Two rows of 100 dp that log where they are clicked, in a list scrolled by the returned
-/// signal (dp), whose viewport is 400 by 100 dp.
+/// Two rows of 100 dp in a list of 400 × 100 dp, scrolled by the returned signal.
 fn list() -> (App, Log, Signal<f32>) {
     let made = slot::<Signal<f32>>();
     let out = Rc::clone(&made);
@@ -493,9 +483,8 @@ fn a_disabled_element_takes_no_secondary_click() {
     }
 }
 
-/// A row that answers at the top, and a box over the lower half that is modal while the
-/// returned signal is true and holds an element that answers. Both are inside a page that
-/// answers too.
+/// A row at the top and a box over the lower half that is modal while the signal is true. Both hold
+/// what answers a click, and so does the page around them.
 fn modal_window() -> (App, Log, Signal<bool>) {
     let made = slot::<Signal<bool>>();
     let out = Rc::clone(&made);
@@ -546,9 +535,9 @@ fn a_secondary_click_behind_a_modal_runs_nothing() {
     );
 }
 
-/// Two screens of 400 by 800 dp, the first covered by the second, whose own box passes input
-/// through while the first signal is true. The second signal hides the first screen from
-/// accessibility services, as a stack of screens does with a covered one.
+/// Two screens, the first covered by the second.
+/// The first signal lets input through the second one. The second signal hides the first one from
+/// accessibility services, as a stack of screens does.
 fn stacked_screens() -> (App, Log, Signal<bool>, Signal<bool>) {
     let made = slot::<(Signal<bool>, Signal<bool>)>();
     let out = Rc::clone(&made);
@@ -652,8 +641,6 @@ fn a_panicking_secondary_click_is_kept() {
     click(&mut app, PointerButton::Secondary, MIDDLE);
     assert_eq!(entries(&log).last().map(String::as_str), Some("saw 2"));
 }
-
-// ---- two buttons at once -------------------------------------------------------------------
 
 #[test]
 fn a_second_button_leaves_a_tap_alone() {
@@ -839,7 +826,7 @@ fn three_buttons_at_once_do_one_thing() {
 fn a_cancel_ends_a_lost_primary_press() {
     let (mut app, log) = target();
     press(&mut app, PointerButton::Primary, MIDDLE);
-    // Its release is lost: the app still follows the gesture.
+    // The release is lost.
     click(&mut app, PointerButton::Secondary, MIDDLE);
     assert_eq!(entries(&log), ["a press true"]);
     app.pointer(PointerEvent::cancel(0));
@@ -879,9 +866,7 @@ fn another_button_leaves_hover_as_it_is() {
     assert_eq!(entries(&log), ["a true", "a false"], "a secondary does not");
 }
 
-// ---- the other buttons ---------------------------------------------------------------------
-
-/// A window whose root goes back while the returned signal is true, over [`target`]'s element.
+/// The root goes back while the returned signal is true.
 fn back_window() -> (App, Log, BackLog, Signal<bool>) {
     let made = slot::<Signal<bool>>();
     let out = Rc::clone(&made);
@@ -918,7 +903,7 @@ fn the_back_button_at_the_root_does_nothing() {
     click(&mut app, PointerButton::Back, MIDDLE);
     assert!(backs.borrow().is_empty(), "the handler is not asked");
     assert!(entries(&log).is_empty());
-    // The release decides, for a screen that went or came while the button was down.
+    // The release decides, for a screen that came or went while the button was down.
     for (at_press, backs_run) in [(true, 0), (false, 1)] {
         app.update(|| enabled.set(at_press));
         press(&mut app, PointerButton::Back, MIDDLE);
@@ -937,7 +922,7 @@ fn the_back_button_waits_for_no_touch() {
     release(&mut app, PointerButton::Primary, MIDDLE);
     assert!(backs.borrow().is_empty(), "a press keeps its screen");
     assert_eq!(entries(&log), tapped);
-    // A finger that goes down while the mouse's Back is held, on a screen with both.
+    // A finger goes down while the mouse's Back is held.
     press(&mut app, PointerButton::Back, MIDDLE);
     app.pointer(down(1, 150.0, 125.0));
     release(&mut app, PointerButton::Back, MIDDLE);
@@ -963,7 +948,7 @@ fn a_middle_press_does_nothing_by_default() {
 }
 
 #[test]
-fn a_primary_press_is_a_touch_as_before() {
+fn a_primary_press_acts_as_a_touch() {
     assert_eq!(down(0, 1.0, 2.0).button, PointerButton::Primary);
     assert_eq!(PointerEvent::cancel(0).button, PointerButton::Primary);
     assert_eq!(PointerButton::default(), PointerButton::Primary);

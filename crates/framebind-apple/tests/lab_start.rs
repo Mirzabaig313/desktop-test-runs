@@ -1,6 +1,4 @@
-//! The lab start of the two Swift shells, read as text: every line of it is in the compilation condition
-//! `FRAMEBIND_LAB`, `--lab` is read in one place, its value goes to `framebind_host_create_lab` only,
-//! and both shells start the lab timer, which ends when the host has no lab run.
+//! The lab start of both Swift shells, read as text.
 
 mod shell_code;
 
@@ -16,7 +14,7 @@ fn the_argument_is_the_value_after_lab() {
     assert!(code.contains("static let name = \"--lab\""), "{code}");
     assert!(code.contains("firstIndex(of: name)"), "{code}");
     assert!(code.contains("Array(arguments[index + 1].utf8)"), "{code}");
-    // A measure needs a release build, so a debug build is not what decides.
+    // Measurements need a release build.
     for file in [ARGUMENT, SESSION] {
         assert!(!code_of(file).contains("#if DEBUG"), "{file}");
     }
@@ -29,7 +27,6 @@ fn the_value_goes_to_the_create_export_only() {
     assert!(create.contains("LabArgument.value"), "{create}");
     assert!(create.contains("framebind_host_create_lab("), "{create}");
     assert!(create.contains("framebind_host_create("), "{create}");
-    // The other two uses ask only whether there is one.
     let uses = |file: &str| code_of(file).matches("LabArgument.").count();
     assert_eq!(uses(SESSION), 2, "the create and the timer");
     assert_eq!(uses("Common/HostLog.swift"), 1);
@@ -40,7 +37,6 @@ fn the_value_goes_to_the_create_export_only() {
     }
 }
 
-/// `code` without the lines between `#if FRAMEBIND_LAB` and its `#endif`: what an app compiles.
 fn without_the_lab(code: &str) -> String {
     let mut kept = String::new();
     let mut in_lab = false;
@@ -67,7 +63,7 @@ fn an_app_compiles_no_lab_code() {
         let code = code_of(file);
         assert!(code.contains("#if FRAMEBIND_LAB"), "{file}");
         let app = without_the_lab(&code).to_lowercase();
-        // `label` and `available` hold the three letters and are no lab words.
+        // These two hold the letters of "lab".
         let words = app.replace("label", "").replace("availab", "");
         assert!(!words.contains("lab"), "{file}: {words}");
     }

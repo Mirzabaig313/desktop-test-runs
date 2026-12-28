@@ -1,6 +1,4 @@
-//! Pictures through the reference: the texels a slot's create carries, drawn in both colour
-//! forms, cropped by the source rectangle, cut by the rounded corners, the same from an emulated
-//! atlas as from a texture per slot, the same in every routing, and wiped when they go.
+//! Pictures through the reference, in both colour forms and every routing.
 
 use std::num::NonZero;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,6 +10,7 @@ use crate::backend::{PictureUpload, TextureSlot};
 use crate::identity::MAX_REFERENCE_CHANNEL_DELTA;
 use crate::pack::opaque::FrameOrdering;
 use crate::scene::Picture;
+use crate::test_support::release_picture;
 use crate::testing::reference::coordinates::Coordinates;
 use crate::testing::reference::fuzz::{SplitMix64, generate_pictured, run_seeds};
 use crate::testing::reference::ordered::render_ordered;
@@ -21,7 +20,6 @@ const SURFACE: Size = Size { w: 32, h: 32 };
 const FORMS: [PictureForm; 2] = [PictureForm::Unorm, PictureForm::Srgb];
 const GREY: Rgba = Rgba(90, 96, 104, 255);
 
-/// A create of `slot`, `width` by `height` texels.
 fn create(slot: u32, width: u32, height: u32, pixels: Vec<u8>) -> TextureUpload {
     TextureUpload::Picture(PictureUpload::Create {
         slot: TextureSlot::new(slot),
@@ -32,13 +30,6 @@ fn create(slot: u32, width: u32, height: u32, pixels: Vec<u8>) -> TextureUpload 
     })
 }
 
-fn release(slot: u32) -> TextureUpload {
-    TextureUpload::Picture(PictureUpload::Release {
-        slot: TextureSlot::new(slot),
-    })
-}
-
-/// Atlases with `steps` applied, drawing pictures in `form`.
 fn atlases_with(steps: &[TextureUpload], form: PictureForm) -> ReferenceAtlases {
     let mut atlases = ReferenceAtlases::new();
     atlases.pictures.set_form(form);
@@ -46,7 +37,7 @@ fn atlases_with(steps: &[TextureUpload], form: PictureForm) -> ReferenceAtlases 
     atlases
 }
 
-/// A picture of `slot` with square corners, at full opacity.
+/// Square corners, at full opacity.
 fn picture(bounds: Rect, uv: Rect, slot: u32) -> Picture {
     Picture {
         bounds,
@@ -60,14 +51,12 @@ fn picture(bounds: Rect, uv: Rect, slot: u32) -> Picture {
     }
 }
 
-/// The scene `push` builds, drawn over `clear` from `atlases`.
 fn drawn(atlases: &ReferenceAtlases, clear: Rgba, push: impl FnOnce(&mut Scene)) -> Image {
     let mut s = Scene::default();
     push(&mut s);
     render(&s, clear, SURFACE, atlases).image
 }
 
-/// `width` by `height` texels, row by row, each `texel(x, y)`.
 fn texels(width: u32, height: u32, texel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for y in 0..height {
@@ -78,13 +67,12 @@ fn texels(width: u32, height: u32, texel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u
     bytes
 }
 
-/// A premultiplied encoded texel of the straight colour `rgb` at `alpha`.
+/// The straight colour `rgb` at `alpha`, premultiplied after encoding.
 fn premultiplied(rgb: [u8; 3], alpha: u8) -> [u8; 4] {
     let c = |v: u8| ((u16::from(v) * u16::from(alpha) + 127) / 255) as u8;
     [c(rgb[0]), c(rgb[1]), c(rgb[2]), alpha]
 }
 
-/// Texels of random colour at `alpha(x, y)`, premultiplied, from `seed`.
 fn random_texels(width: u32, height: u32, seed: u64, alpha: impl Fn(u32, u32) -> u8) -> Vec<u8> {
     let mut rng = SplitMix64::new(seed);
     let mut byte = move || (rng.next_u64() >> 56) as u8;
@@ -97,7 +85,7 @@ fn random_texels(width: u32, height: u32, seed: u64, alpha: impl Fn(u32, u32) ->
     bytes
 }
 
-/// The four bytes of texel `(x, y)` of tight rows `width` texels wide.
+/// `bytes` are rows of `width` texels.
 fn texel_of(bytes: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
     let at = 4 * (y * width + x) as usize;
     [0, 1, 2, 3].map(|c| bytes[at + c])
@@ -144,8 +132,7 @@ fn an_opaque_picture_draws_its_texels_exactly() {
 
 #[test]
 fn form_u_keeps_colour_at_a_transparent_edge() {
-    // An opaque colour beside a transparent texel, stretched 8 times: the filtered texels
-    // between them fade, and in form U keep the colour, as the texel was premultiplied.
+    // The filtered texels between the two fade, and in form U keep the colour.
     let colour = [200, 120, 40];
     let bytes = [premultiplied(colour, 255), [0; 4]].concat();
     let atlases = atlases_with(&[create(0, 2, 1, bytes)], PictureForm::Unorm);
@@ -175,7 +162,7 @@ fn form_u_keeps_colour_at_a_transparent_edge() {
     assert!(partial >= 4, "only {partial} pixels fade");
 }
 
-/// The pixels where `a` and `b` differ, and the largest channel difference.
+/// The number of pixels that differ, and the largest channel difference.
 fn differing(a: &Image, b: &Image, at: impl Fn(u32, u32) -> bool) -> (u32, u8) {
     let (mut count, mut largest) = (0, 0);
     for y in 0..a.height {
@@ -196,7 +183,7 @@ fn differing(a: &Image, b: &Image, at: impl Fn(u32, u32) -> bool) -> (u32, u8) {
 
 #[test]
 fn form_s_differs_only_at_partial_alpha() {
-    // Rows of opaque, transparent and partial texels, then a mixed row, drawn 1:1 at (4, 4).
+    // Rows of opaque, transparent and partial texels, then a mixed row.
     let alpha = |x: u32, y: u32| match y {
         0 => 255,
         1 => 0,
@@ -245,7 +232,6 @@ fn form_s_differs_only_at_partial_alpha() {
     );
 }
 
-/// Three pictures' texels: their sizes and premultiplied bytes, some of partial alpha.
 fn three_images() -> [([u32; 2], Vec<u8>); 3] {
     let partial = |x: u32, y: u32| [255, 255, 160, 0, 255, 40][((x + 2 * y) % 6) as usize];
     [
@@ -255,12 +241,11 @@ fn three_images() -> [([u32; 2], Vec<u8>); 3] {
     ]
 }
 
-/// One picture of the atlas test: its image, bounds, source rectangle, radius and opacity.
+/// Its image, bounds, source rectangle, radius and opacity.
 type AtlasTestPicture = (usize, Rect, Rect, f32, u8);
 
-/// The pictures of the atlas test: 1:1, scaled up and down, cropped on whole and on fractional
-/// texels, rounded and faded. Every source rectangle lies inside its picture and has sides of at
-/// least one texel, the condition of the atlas's bound.
+/// Every source rectangle lies inside its picture and has sides of at least one texel, as the bound
+/// needs.
 fn atlas_test_pictures() -> [AtlasTestPicture; 6] {
     [
         (
@@ -308,8 +293,7 @@ fn atlas_test_pictures() -> [AtlasTestPicture; 6] {
     ]
 }
 
-/// The atlas of the test: side 32, each image at the place of `places` with a gutter of one
-/// texel round it of `gutter`, every other texel transparent.
+/// Each image at its place with a gutter of one texel around it, every other texel transparent.
 fn emulated_atlas(
     images: &[([u32; 2], Vec<u8>); 3],
     places: [[u32; 2]; 3],
@@ -333,10 +317,9 @@ fn emulated_atlas(
     bytes
 }
 
-/// How far a pixel drawn from the emulated atlas may be from the same pixel drawn from a texture
-/// per slot, in levels: the texel position is normalised by another side (the atlas's, a power of
-/// two, against the picture's own) and offset by the region's place, and the `f32` rounding of the
-/// two differs by a few units in the last place, which moves a bilinear blend by up to one level.
+/// How far a picture from an atlas may be from the same picture from its own texture: the texel
+/// position is normalised by another side and offset, whose `f32` rounding moves a blend by up to a
+/// level.
 const MAX_ATLAS_CHANNEL_DELTA: u8 = 1;
 
 #[test]
@@ -364,10 +347,8 @@ fn the_atlas_draws_what_textures_draw() {
         }
         s
     };
-    // A side under one texel, drawn scaled: the sample point is the side's middle (here texel
-    // x 4.8 of a picture 5 texels wide), and the bilinear read takes the texel past it too, with a
-    // weight above zero. From the picture's own texture that is the edge texel again (clamp to
-    // edge); in the atlas it is the gutter. The bound does not hold there, as on a GPU.
+    // A side under one texel is read at its middle, and the bilinear read takes the texel past it
+    // too: the edge texel again from the picture's own texture, the gutter from an atlas.
     let sub_texel = [(
         0,
         rect(2.0, 2.0, 8.0, 8.0),
@@ -418,8 +399,7 @@ fn the_atlas_draws_what_textures_draw() {
             SURFACE.w * SURFACE.h,
             diff.max_channel_delta
         );
-        // An opaque red gutter draws the same bytes: the inset keeps it out of every sample, or
-        // reads it with a weight of zero.
+        // The inset keeps the gutter out of every sample.
         assert_eq!(atlased([255, 0, 0, 255]), transparent, "{form:?}");
     }
 }
@@ -445,15 +425,14 @@ fn rounded_corners_cover_as_a_quad_does() {
         });
         let diff = compare_rgba(&quad.pixels, &pictured.pixels, SURFACE.w);
         assert_eq!(diff.differing_pixels, 0, "{form:?}: {diff:?}");
-        // The corners are cut: the top-left pixel is not white.
         assert_ne!(pictured.pixel(2, 3), [255; 4], "{form:?}");
     }
 }
 
 #[test]
 fn the_source_rectangle_crops_without_bleeding() {
-    // A 2 by 2 block of one colour in a frame of another, cropped to the block and stretched ten
-    // times: no pixel takes any of the frame's red.
+    // A block of one colour in a frame of another, cropped to the block and stretched: none of the
+    // frame shows.
     let inner = [30, 160, 90, 255];
     let bytes = texels(6, 6, |x, y| {
         match (2..4).contains(&x) && (2..4).contains(&y) {
@@ -481,18 +460,17 @@ fn the_source_rectangle_crops_without_bleeding() {
 #[test]
 fn textures_are_wiped_on_release_and_drop() {
     let mut atlases = ReferenceAtlases::new();
-    // A create copies the lent pixels into the slot and wipes nothing: the caller's step wipes
-    // its own when it drops.
+    // The caller's steps wipe their own pixels.
     let steps = [create(3, 4, 2, vec![7; 32]), create(5, 3, 3, vec![9; 36])];
     assert_eq!(wiped_by(|| atlases.apply(&steps)), 0);
     assert_eq!(atlases.pictures.count(), 2);
-    // A release wipes the slot's 32 bytes.
-    assert_eq!(wiped_by(|| atlases.apply(&[release(3)])), 32);
+    // The slot's 32 bytes.
+    assert_eq!(wiped_by(|| atlases.apply(&[release_picture(3)])), 32);
     assert!(atlases.pictures.texture(TextureSlot::new(3)).is_none());
-    // A replace in one list (a release, then a create of the same slot) wipes the old texture.
-    let replace = [release(5), create(5, 1, 1, vec![1; 4])];
+    // A release and a create of one slot wipe the old texture.
+    let replace = [release_picture(5), create(5, 1, 1, vec![1; 4])];
     assert_eq!(wiped_by(|| atlases.apply(&replace)), 36);
-    // A refused create (its slot holds a picture) wipes its copy and leaves the slot as it was.
+    // A create into a filled slot is refused, and its copy wiped.
     let refused = [create(5, 2, 2, vec![2; 16])];
     assert_eq!(wiped_by(|| atlases.apply(&refused)), 16);
     let kept = atlases
@@ -500,18 +478,17 @@ fn textures_are_wiped_on_release_and_drop() {
         .texture(TextureSlot::new(5))
         .map(|t| t.size());
     assert_eq!(kept, Some([1.0, 1.0]));
-    // A create and a release of one slot in one list cancel: the copy is wiped, the slot empty.
-    let cancel = [create(6, 2, 1, vec![3; 8]), release(6)];
+    // A create and a release of one slot cancel.
+    let cancel = [create(6, 2, 1, vec![3; 8]), release_picture(6)];
     assert_eq!(wiped_by(|| atlases.apply(&cancel)), 8);
     assert!(atlases.pictures.texture(TextureSlot::new(6)).is_none());
-    // The drop wipes every texture left: slot 5's 4 bytes.
+    // Slot 5's 4 bytes.
     assert_eq!(wiped_by(|| drop(atlases)), 4);
 }
 
 #[test]
 fn a_refused_create_leaves_its_slot_empty() {
-    // Pixels of the wrong length, a side of 0, a slot past the bound: refused by the plan, so a
-    // picture of the slot draws nothing.
+    // Pixels of the wrong length, a side of 0, a slot past the bound.
     let refused = [
         create(0, 2, 2, vec![255; 12]),
         create(1, 0, 2, Vec::new()),
@@ -529,8 +506,7 @@ fn a_refused_create_leaves_its_slot_empty() {
     assert!(image.pixels.chunks(4).all(|p| p == [90, 96, 104, 255]));
 }
 
-/// The grey and colour atlases of 8 texels, and picture slots 0 (a photo-like opaque one) and 1
-/// (one with partial alpha), in `form`.
+/// Atlases of 8 texels, and picture slots 0 (opaque) and 1 (partial alpha).
 fn routing_atlases(form: PictureForm) -> ReferenceAtlases {
     let mut atlases = atlases_with(
         &[
@@ -553,9 +529,8 @@ fn routing_atlases(form: PictureForm) -> ReferenceAtlases {
     atlases
 }
 
-/// A page, a picture straight over it, a card with a shadow and a border, pictures on the card
-/// and under its text, a picture of a slot with no texture, a scrim, a clipped picture, and a
-/// panel with an interior over part of a picture, a line between them.
+/// Pictures over a page, on a card, under text, with no texture, under a clip and partly under a
+/// panel.
 fn pictured_scene() -> Scene {
     let mut s = Scene::default();
     s.push_quad(quad(rect(0.0, 0.0, 64.0, 64.0), Rgba(238, 238, 242, 255)));
@@ -608,8 +583,7 @@ fn pictured_scene() -> Scene {
         rect(1.0, 1.0, 4.0, 3.0),
         0,
     ));
-    // A line between the picture and the panel: the scrim's run ends at the picture and the line
-    // both, so the scene keeps its order whichever of the two the packer ends a run at.
+    // The run ends at the line too, so the scene keeps its order wherever the packer ends it.
     s.push_line(Line {
         from: [36.0, 52.0],
         to: [56.0, 50.0],
@@ -626,9 +600,7 @@ fn pictured_scene() -> Scene {
     s
 }
 
-/// The most pixels of the 4,096 of `routings_agree_on_pictures` that may differ between the
-/// interpolated and the position routing with the pictures alone: twice the 6 a run gives in form
-/// U (0 in form S), 0.3% against stage 0b's 0.1% for the other kinds.
+/// Of the 4,096 pixels: twice the 6 that differ in form U. Form S has 0.
 const MAX_INTERPOLATED_PICTURE_PIXELS: u64 = 12;
 
 #[test]
@@ -655,10 +627,9 @@ fn routings_agree_on_pictures() {
                 );
             }
         }
-        // Today's interpolating shaders against the position variants: at most one level, as
-        // stage 0b's bound has it. The share of pixels that differ is not held to that bound's
-        // 0.1%: the snapped vertices move a scaled, filtered picture's texel position, and more
-        // of its pixels sit near a rounding edge than a flat quad's do. The counts are printed.
+        // At most one level, but not as few pixels as the other kinds: the snapped vertices move
+        // the texel position of a filtered picture, and more of its pixels lie near a rounding
+        // edge.
         let interpolated = |scene: &Scene| {
             let a = render(scene, GREY, surface, &atlases).image;
             let b = render_with(scene, GREY, surface, &atlases, Coordinates::Interpolated).image;
@@ -687,22 +658,21 @@ fn routings_agree_on_pictures() {
     }
 }
 
-/// The pictures of `scene` alone, each under its clip.
+/// Each under its clip.
 fn pictures_alone(scene: &Scene) -> Scene {
     let mut alone = Scene::default();
     for c in &scene.pictures {
         alone.push_clip(c.clip);
-        // `Picture` is neither `Clone` nor `Copy`; a struct update copies its fields, which are.
+        // `Picture` is not `Clone`, but its fields are `Copy`.
         alone.push_picture(Picture { ..c.item });
         alone.pop_clip();
     }
     alone
 }
 
-/// [`routing_atlases`] without the picture slots: the same scene draws no picture.
 fn routing_atlases_without(form: PictureForm) -> ReferenceAtlases {
     let mut atlases = routing_atlases(form);
-    atlases.apply(&[release(0), release(1)]);
+    atlases.apply(&[release_picture(0), release_picture(1)]);
     atlases
 }
 
@@ -713,7 +683,6 @@ fn drawing_a_picture_allocates_nothing() {
     }
 }
 
-/// One picture drawn in each routing in `form`, with no heap operation.
 fn drawing_allocates_nothing_in(form: PictureForm) {
     let atlases = routing_atlases(form);
     let mut scene = Scene::default();
@@ -740,28 +709,24 @@ fn drawing_allocates_nothing_in(form: PictureForm) {
 fn applying_a_create_allocates_its_copy_once() {
     let mut atlases = ReferenceAtlases::new();
     let steps = [create(0, 4, 4, vec![255; 64])];
-    // Three allocations (the list of copied steps, the copy of the pixels, the list of kept
-    // steps) and the frees of the two lists; the pixels move into the slot.
+    // Three allocations (the copied steps, the copy of the pixels, the kept steps) and two frees.
+    // The pixels move into the slot.
     assert_eq!(heap_ops(|| atlases.apply(&steps)), 5);
 }
 
-/// The fuzz scenes with pictures each routing draws.
 const PICTURED_SCENES: u64 = 4_000;
 
-/// The fewest of them that draw a picture from a slot with a texture, below what the generator
-/// gives (a run gives about two thirds of the scenes), so a change that stops drawing pictures
-/// fails.
+/// Below what the generator gives, about two thirds of the scenes.
 const MIN_SCENES_WITH_PICTURE: u64 = 2_000;
 
-/// What the run of pictured scenes held.
 #[derive(Default)]
 struct PicturedSeen {
     /// Scenes that kept a picture of a slot with a texture.
     drew: AtomicU64,
 }
 
-/// Draws the pictured scene of `seed` in every routing and with and without the clear-colour
-/// rule; whether a picture of a slot with a texture survived in it, or the failure.
+/// Draws the scene of `seed` in every routing, with and without the clear-colour rule. Returns
+/// whether it kept a picture with a texture, or how the images differ.
 fn pictured_routings_agree(seed: u64, seen: &PicturedSeen) -> Result<bool, String> {
     let fuzz = crate::testing::reference::fuzz::SURFACE;
     let case = generate_pictured(seed, false);
@@ -810,8 +775,7 @@ fn fuzzed_pictures_agree_in_every_routing() {
 
 #[test]
 fn pictures_between_quad_batches_draw_in_order() {
-    // A picture alone between two quad batches: the packer ends the run at the picture, so the
-    // panel after it draws after it, not joined to the page's run before it.
+    // The packer must end the run at the picture, so that the panel is not drawn before it.
     let surface = Size { w: 64, h: 64 };
     let mut scene = Scene::default();
     scene.push_quad(quad(rect(0.0, 0.0, 64.0, 64.0), Rgba(238, 238, 242, 255)));

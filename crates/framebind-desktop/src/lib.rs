@@ -1,26 +1,17 @@
-//! The desktop facade: one [`app!`] line makes an app for Windows and Linux.
+//! Makes a Framebind app for Windows and Linux.
 //!
-//! On a desktop an app is a binary crate. Its `src/main.rs` holds one `framebind_desktop::app!`
-//! line, which installs the global allocator and writes `fn main`, and `fn main` calls [`run`]:
-//! the Windows host's (`framebind-windows`) on Windows, the Linux host's (`framebind-linux`) on
-//! Linux. This crate holds no platform code: its manifest names the host crate of the target
-//! being built. On any other target [`run`] is this crate's own, which starts nothing and
-//! returns [`UNSUPPORTED_PLATFORM_EXIT_CODE`], so an app still builds there.
+//! The app is a binary crate with one [`app!`] line in its `src/main.rs`. The line installs the
+//! global allocator and writes `fn main`, which calls [`run`] of the host crate for the target:
+//! `framebind-windows` or `framebind-linux`. An app also builds for any other target, but there
+//! [`run`] only returns [`UNSUPPORTED_PLATFORM_EXIT_CODE`].
 //!
-//! The checks here run at compile time in `app!`'s expansion: [`require_zero_on_free_reason`],
-//! which its `zero_on_free = off` form runs on the app's `framebind-app.toml`, and the check of
-//! the window title and app id it reads from `FRAMEBIND_DESKTOP_TITLE` and
-//! `FRAMEBIND_DESKTOP_APP_ID`.
-//!
-//! The default feature `pictures` brings the decoder of picture files: PNG, JPEG, WebP and the
-//! first frame of a GIF. An app that shows none leaves it out with `default-features = false`; a
-//! picture file is then `ImageError::Unavailable`.
+//! The default feature `pictures` decodes picture files: PNG, JPEG, WebP and the first frame of a
+//! GIF. Without it a picture file is `ImageError::Unavailable`.
 
 #![forbid(unsafe_code)]
 
-/// The screens Framebind's own lab opens an app on,
-/// [outside the version promise](framebind_host#what-is-promised), and part of a build with the crate's
-/// `lab` feature only.
+/// The screens that Framebind's own lab opens an app on,
+/// [outside the version promise](framebind_host#what-is-promised). Needs the `lab` feature.
 #[cfg(feature = "lab")]
 pub use framebind_host::LabScreen;
 pub use framebind_host::app_config::{
@@ -40,10 +31,8 @@ pub use framebind_windows::run;
 #[cfg(test)]
 mod tests;
 
-/// A target with no desktop host: starts nothing, writes the fixed line
-/// `start_error=UnsupportedPlatform` to standard error, and returns
-/// [`UNSUPPORTED_PLATFORM_EXIT_CODE`]. The Windows and Linux hosts' `run` take the same arguments:
-/// the function an `app!` line wrote and the line's choice.
+/// Starts nothing on a target without a desktop host. Writes `start_error=UnsupportedPlatform` to
+/// standard error and returns [`UNSUPPORTED_PLATFORM_EXIT_CODE`].
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn run(_config: fn() -> AppConfig, _choice: ZeroOnFreeChoice) -> i32 {
     framebind_host::app_config::write_stderr_line(
@@ -52,35 +41,34 @@ pub fn run(_config: fn() -> AppConfig, _choice: ZeroOnFreeChoice) -> i32 {
     UNSUPPORTED_PLATFORM_EXIT_CODE
 }
 
-/// The key of `framebind-app.toml` that acknowledges `app!(.., zero_on_free = off)`.
+/// The key that acknowledges `zero_on_free = off`.
 const ZERO_ON_FREE_KEY: &[u8] = b"security.off.zero-on-free";
 
-/// The UTF-8 byte order mark a file may start with, which TOML allows and skips.
+/// TOML allows a byte order mark at the start of a file.
 const BYTE_ORDER_MARK: &[u8] = "\u{FEFF}".as_bytes();
 
-/// The longest reason the `security.off.zero-on-free` line gives, in characters: the same limit
-/// as the Android manifest's `security.off.*` reasons (`MAX_SECURITY_REASON` in the Gradle
-/// plugin's `ManifestValidator`).
+/// The longest reason that `security.off.zero-on-free` may give, in characters. The Android
+/// manifest's `security.off.*` reasons have the same limit.
 ///
 /// For [`app!`] only, [outside the version promise](framebind_host#what-is-promised).
 pub const MAX_ZERO_ON_FREE_REASON_CHARS: usize = 512;
 
-/// The compile-time check of `app!(.., zero_on_free = off)`: `text` is the app's
-/// `framebind-app.toml`, and it must hold the acknowledgement line
+/// Checks that `text`, an app's `framebind-app.toml`, gives a reason for
+/// `app!(.., zero_on_free = off)`. In a `const` item, as in [`app!`], a missing reason is a compile
+/// error.
+///
+/// The file must hold this line once, before any `[table]` header:
 ///
 /// ```toml
 /// security.off.zero-on-free = "<reason>"
 /// ```
 ///
-/// once, before any `[table]` header, the key at the line's start (spaces and tabs may come
-/// first), the reason a TOML basic string of 1 to [`MAX_ZERO_ON_FREE_REASON_CHARS`] characters
-/// with a character other than a space, no `\`, no `"` and no control character, and nothing
-/// after it on the line but spaces, tabs and a `#` comment. The file may start with a byte order
-/// mark. The lines before it are blank lines, comments and one-line `key = value` lines, none of
-/// them opening a multi-line string (`"""` or `'''`), array or inline table (more `[` or `{`
-/// than `]` or `}`): the check reads lines, not TOML, so it refuses what it cannot read for
-/// certain; on the file's first line the acknowledgement meets these rules. Any other file panics with a fixed message that names the file and the key,
-/// never the file's text: in `app!`'s `const` item that panic is a compile error.
+/// The reason is 1 to [`MAX_ZERO_ON_FREE_REASON_CHARS`] characters in double quotes, not only
+/// spaces, without `\`, `"` or control characters. A `#` comment may follow it.
+///
+/// The check reads lines, not TOML, and refuses what it cannot be sure of. Only blank lines,
+/// comments and one-line `key = value` lines may come before the reason. A string, an array or an
+/// inline table that goes on past its line is refused there.
 ///
 /// ```
 /// const _: () = framebind_desktop::require_zero_on_free_reason(
@@ -94,7 +82,9 @@ pub const MAX_ZERO_ON_FREE_REASON_CHARS: usize = 512;
 /// ```
 ///
 /// # Panics
-/// When `text` holds no such line.
+///
+/// When `text` holds no such line. The message names the file and the key, and never shows the
+/// file's text.
 ///
 /// For [`app!`] only, [outside the version promise](framebind_host#what-is-promised).
 pub const fn require_zero_on_free_reason(text: &str) {
@@ -107,7 +97,6 @@ pub const fn require_zero_on_free_reason(text: &str) {
     }
 }
 
-/// Whether `text` holds the line [`require_zero_on_free_reason`] asks for.
 const fn holds_zero_on_free_reason(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut start = match after_prefix(bytes, 0, bytes.len(), BYTE_ORDER_MARK) {
@@ -119,12 +108,11 @@ const fn holds_zero_on_free_reason(text: &str) -> bool {
         let end = line_end(bytes, start);
         let first = skip_blanks(bytes, start, end);
         if first < end && bytes[first] == b'[' {
-            // A table header: every key after it belongs to that table.
+            // Every key after a table header belongs to that table.
             return found;
         }
         if names_the_key(bytes, first, end) {
-            // The key once, with a reason: a second definition, or one of another form, would
-            // be a different file in TOML's reading than in this one.
+            // A second definition is refused, as is one in another form.
             if found || !is_reason_line(bytes, first, end) {
                 return false;
             }
@@ -137,9 +125,8 @@ const fn holds_zero_on_free_reason(text: &str) -> bool {
     found
 }
 
-/// Whether the line `bytes[first..end]` (its leading blanks skipped) defines the key: it starts
-/// with it, and no bare-key character follows (`security.off.zero-on-free-x` is another key,
-/// `security.off.zero-on-free.x` makes it a table).
+/// Whether the line, without its leading blanks, defines the key or a key below it.
+/// `security.off.zero-on-free-x` is another key.
 const fn names_the_key(bytes: &[u8], first: usize, end: usize) -> bool {
     match after_prefix(bytes, first, end, ZERO_ON_FREE_KEY) {
         Some(after) => after == end || !is_bare_key_byte(bytes[after]),
@@ -152,9 +139,8 @@ const fn is_bare_key_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
 }
 
-/// Whether the line `bytes[first..end]` (its leading blanks skipped) is blank, a comment, or a
-/// `key = value` line that opens no multi-line string, array or inline table, so the next line
-/// is a line of its own.
+/// Whether the line, without its leading blanks, is blank, a comment, or a `key = value` that ends
+/// on this line.
 const fn is_plain_line(bytes: &[u8], first: usize, end: usize) -> bool {
     if first == end || (bytes[first] == b'\r' && first + 1 == end) || bytes[first] == b'#' {
         return true;
@@ -167,9 +153,8 @@ const fn is_plain_line(bytes: &[u8], first: usize, end: usize) -> bool {
         && !leaves_a_bracket_open(bytes, first, end)
 }
 
-/// Whether `bytes[at..end]` opens more `[` or `{` than it closes, so its value (an array, or an
-/// inline table in TOML 1.1) goes on past the line. A bracket inside a string counts too, which
-/// refuses a few one-line values TOML reads: the check fails closed.
+/// Whether an array or an inline table goes on past `end`. Brackets inside strings count too, so a
+/// few valid lines are refused.
 const fn leaves_a_bracket_open(bytes: &[u8], mut at: usize, end: usize) -> bool {
     let mut depth: i64 = 0;
     while at < end {
@@ -183,7 +168,6 @@ const fn leaves_a_bracket_open(bytes: &[u8], mut at: usize, end: usize) -> bool 
     depth > 0
 }
 
-/// Whether `bytes[at..end]` holds `byte`.
 const fn holds_byte(bytes: &[u8], mut at: usize, end: usize, byte: u8) -> bool {
     while at < end {
         if bytes[at] == byte {
@@ -194,7 +178,7 @@ const fn holds_byte(bytes: &[u8], mut at: usize, end: usize, byte: u8) -> bool {
     false
 }
 
-/// Whether `bytes[at..end]` holds `"""` or `'''`, which open or close a multi-line string.
+/// Whether `bytes[at..end]` holds `"""` or `'''`, which open a multi-line string.
 const fn holds_triple_quote(bytes: &[u8], mut at: usize, end: usize) -> bool {
     while at + 2 < end {
         let byte = bytes[at];
@@ -206,7 +190,7 @@ const fn holds_triple_quote(bytes: &[u8], mut at: usize, end: usize) -> bool {
     false
 }
 
-/// The index of the `\n` that ends the line starting at `start`, or the text's length.
+/// The index of the `\n` that ends the line, or the text's length.
 const fn line_end(bytes: &[u8], start: usize) -> usize {
     let mut at = start;
     while at < bytes.len() && bytes[at] != b'\n' {
@@ -215,7 +199,6 @@ const fn line_end(bytes: &[u8], start: usize) -> usize {
     at
 }
 
-/// The first index from `at` that is not a space or a tab, at most `end`.
 const fn skip_blanks(bytes: &[u8], mut at: usize, end: usize) -> usize {
     while at < end && (bytes[at] == b' ' || bytes[at] == b'\t') {
         at += 1;
@@ -223,15 +206,14 @@ const fn skip_blanks(bytes: &[u8], mut at: usize, end: usize) -> usize {
     at
 }
 
-/// Whether the line `bytes[first..end]` (its leading blanks skipped) is the key, `=` and a
-/// reason, with nothing after the reason but blanks, a `\r` and a comment.
+/// Whether the line, without its leading blanks, is the key, `=` and a reason, followed only by
+/// blanks, a comment or a `\r`.
 const fn is_reason_line(bytes: &[u8], first: usize, end: usize) -> bool {
     let Some(after_key) = after_prefix(bytes, first, end, ZERO_ON_FREE_KEY) else {
         return false;
     };
     let equals = skip_blanks(bytes, after_key, end);
     if equals >= end || bytes[equals] != b'=' {
-        // A longer key (`security.off.zero-on-free-x`) or no value.
         return false;
     }
     let open = skip_blanks(bytes, equals + 1, end);
@@ -245,7 +227,7 @@ const fn is_reason_line(bytes: &[u8], first: usize, end: usize) -> bool {
     rest == end || bytes[rest] == b'#' || (bytes[rest] == b'\r' && rest + 1 == end)
 }
 
-/// The index after `key` when `bytes[at..end]` starts with it.
+/// The index after `key`, if `bytes[at..end]` starts with it.
 const fn after_prefix(bytes: &[u8], at: usize, end: usize, key: &[u8]) -> Option<usize> {
     if end - at < key.len() {
         return None;
@@ -260,9 +242,8 @@ const fn after_prefix(bytes: &[u8], at: usize, end: usize, key: &[u8]) -> Option
     Some(at + key.len())
 }
 
-/// The index of the `"` that closes a reason starting at `start`, when the reason is 1 to
-/// [`MAX_ZERO_ON_FREE_REASON_CHARS`] characters with one that is not a space, and holds no `\`
-/// and no control character (C0, DEL or C1).
+/// The index of the `"` that closes the reason starting at `start`, if the reason is valid (see
+/// [`require_zero_on_free_reason`]).
 const fn reason_end(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
     let (mut at, mut chars, mut visible) = (start, 0, false);
     while at < end {
@@ -274,7 +255,7 @@ const fn reason_end(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
         if byte < 0x20 || byte == 0x7F || byte == b'\\' || c1 {
             return None;
         }
-        // UTF-8 continuation bytes are part of the character before them.
+        // Count characters, not UTF-8 continuation bytes.
         if byte & 0xC0 != 0x80 {
             chars += 1;
         }
@@ -287,15 +268,12 @@ const fn reason_end(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
     None
 }
 
-/// The window identity an `app!` line read at compile time from `FRAMEBIND_DESKTOP_TITLE`
-/// (`title`) and `FRAMEBIND_DESKTOP_APP_ID` (`app_id`), which `framebind build` and
-/// `framebind run` set from `framebind-desktop.properties`: `None` when neither is set, the
-/// identity when both are and pass [`WindowIdentity`]'s checks. In `app!`'s `const` item a
-/// panic is a compile error with a fixed message that names the variable, never its value.
-/// `app!` calls it; an app writes [`app!`], never this.
+/// Checks the window's title and app id that [`app!`] read from the build's variables. Returns
+/// `None` when neither is set. An app calls [`app!`], not this.
 ///
 /// # Panics
-/// When only one is set, or a set value fails its check.
+///
+/// When only one is set, or a value is not valid. The message names the variable, never its value.
 #[doc(hidden)]
 pub const fn __declared_identity(
     title: Option<&'static str>,
@@ -330,34 +308,39 @@ pub const fn __declared_identity(
     }
 }
 
-/// Declares the app the desktop host runs, writes its `fn main`, and by default installs
-/// [`ZeroOnFree`] as its global allocator. Use it once, in the app's `src/main.rs`, which holds
-/// no `fn main` of its own. It has three forms, the same as `framebind_android::app!` and
-/// `framebind_apple::app!`.
-///
-/// **Default: freed memory is zeroed.** `app!(config)` installs `ZeroOnFree::system()`, so every
-/// block Rust frees through the global allocator is zeroed before the system allocator gets it
-/// back (what that does not cover is listed on [`ZeroOnFree`]):
+/// Declares the app: writes `fn main` and installs the global allocator. Use it once, in a
+/// `src/main.rs` that has no `fn main` of its own.
 ///
 /// ```no_run
 /// framebind_desktop::app!(|| framebind_desktop::AppConfig::new(framebind_gallery::gallery));
 /// ```
 ///
-/// **The app's own allocator, still zeroed.** `app!(config, allocator: Type = value)` names an
-/// allocator (its type and a constant expression that makes it), and `app!` installs
-/// `ZeroOnFree::new(value)` over it.
+/// The argument is a function or a closure that returns the [`AppConfig`]. The three forms are the
+/// same as in `framebind_android::app!` and `framebind_apple::app!`:
 ///
-/// **Opt-out: freed memory is not zeroed.** `app!(config, zero_on_free = off)` installs no
-/// allocator. The app then runs on the system allocator, or on one it declares itself with
-/// `#[global_allocator]`. What the app gives up: every heap block keeps its bytes after it is
-/// freed, until something else writes over them, so a password or a key that passed through
-/// any heap buffer can still be read from the process's memory by a memory dump or a bug that
-/// reads freed memory. The host logs `zero_on_free=off` at start. The form needs the line
-/// `security.off.zero-on-free = "<reason>"` in `framebind-app.toml` beside the app's
-/// `Cargo.toml` ([`require_zero_on_free_reason`] gives the form): the expansion reads that file
-/// with `include_str!`, so the build fails without the file, and the check fails it without the
-/// line, with error E0080 (a panic in const evaluation) and the check's fixed message. This
-/// crate's own `framebind-app.toml`, a test fixture, holds the line, so the form builds here:
+/// - `app!(config)` zeroes every heap block when it is freed, before the system allocator gets it
+///   back. [`ZeroOnFree`] lists what that does not cover.
+/// - `app!(config, allocator: Type = value)` does the same over the app's own allocator. `value` is
+///   a constant expression.
+/// - `app!(config, zero_on_free = off)` installs no allocator and zeroes nothing.
+///
+/// An app that declares a `#[global_allocator]` itself needs the third form. The other two install
+/// one, and a program can have only one.
+///
+/// # Turning the zeroing off
+///
+/// With `zero_on_free = off` a freed block keeps its bytes until something overwrites them. A
+/// password or a key that was in a heap buffer can then be read from a memory dump, or through a
+/// bug that reads freed memory. The host logs `zero_on_free=off` at start.
+///
+/// This form needs a reason in the `framebind-app.toml` beside the app's `Cargo.toml`, or the build
+/// fails:
+///
+/// ```toml
+/// security.off.zero-on-free = "<reason>"
+/// ```
+///
+/// [`require_zero_on_free_reason`] describes the line.
 ///
 /// ```no_run
 /// framebind_desktop::app!(
@@ -366,32 +349,19 @@ pub const fn __declared_identity(
 /// );
 /// ```
 ///
-/// The default form beside an allocator of the app's own fails to build, with rustc's error
-/// that a binary cannot define more than one global allocator.
+/// # The window's title and app id
 ///
-/// What it expands to: the constant `FRAMEBIND_ZERO_ON_FREE` (the line's choice), the constant
-/// `FRAMEBIND_WINDOW_IDENTITY` (the checked variables) and a `const` item that evaluates it,
-/// the function `__framebind_desktop_app` that calls `config` and gives the config that
-/// identity when it has none, `fn main`, which exits the process with [`run`]'s code, and, in
-/// the first two forms, the `#[global_allocator]` static `__FRAMEBIND_ALLOCATOR`; in the third,
-/// a `const` item that runs [`require_zero_on_free_reason`]. None of it is `unsafe`.
+/// `framebind build` and `framebind run` take both from `framebind-desktop.properties` and pass
+/// them to the compiler as `FRAMEBIND_DESKTOP_TITLE` and `FRAMEBIND_DESKTOP_APP_ID`. A bad value,
+/// or one without the other, fails the build. [`AppConfig::with_window_identity`] wins over them.
 ///
-/// **The window's title and app id.** Every form reads the compile-time variables
-/// `FRAMEBIND_DESKTOP_TITLE` and `FRAMEBIND_DESKTOP_APP_ID` with `option_env!`, where the line
-/// is written. `framebind build` and `framebind run` set both from `framebind-desktop.properties`,
-/// and the config the line hands the host gets them as its [`WindowIdentity`], unless the app
-/// set one itself with [`AppConfig::with_window_identity`]. A `const` item checks them with the
-/// host's rules, so a bad value, or one variable set without the other, fails the build (error
-/// E0080) with a fixed message that names the variable, never its value. With neither set (a
-/// plain `cargo build`), the config has no identity: the host names the window after the
-/// program's file, and the app has no folders of its own (`framebind_core::app_folders`) and posts
-/// no notification on Windows.
-///
-/// A crate with no `app!` line has no `fn main`, and rustc's own error says so.
+/// A plain `cargo build` sets neither. The window is then named after the program's file, and the
+/// app has no folders of its own (`framebind_core::app_folders`) and posts no notifications on
+/// Windows.
 #[macro_export]
 macro_rules! app {
     (@main $config:expr, $choice:expr) => {
-        // Read here, in the app's crate, so the app's build sees the variables.
+        // Read in the app's crate, so its build tracks the variables.
         $crate::__app_main!(
             $config,
             $choice,
@@ -400,23 +370,17 @@ macro_rules! app {
         );
     };
     ($config:expr $(,)?) => {
-        // The default is the `allocator:` form over the system allocator, so one expansion
-        // installs every `ZeroOnFree`.
         $crate::app!($config, allocator: ::std::alloc::System = ::std::alloc::System);
     };
     ($config:expr, allocator: $inner:ty = $value:expr $(,)?) => {
-        // The app's allocator (or the system's) under `ZeroOnFree`: it allocates and frees
-        // every block, and `ZeroOnFree` zeroes each block before passing its free on. A library
-        // must not choose the process's allocator, so the static is emitted here, in the app's
-        // own crate, which is the binary; a second global allocator in it is a build error.
+        // A library must not choose the allocator of a process, so the static is in the app's
+        // crate.
         #[global_allocator]
         static __FRAMEBIND_ALLOCATOR: $crate::ZeroOnFree<$inner> = $crate::ZeroOnFree::new($value);
         $crate::app!(@main $config, $crate::ZeroOnFreeChoice::On);
     };
     ($config:expr, zero_on_free = off $(,)?) => {
-        // No allocator: the app opted out of zeroing on free, and its manifest says why. The
-        // file is read where the line is written (`CARGO_MANIFEST_DIR` is the app's folder), on
-        // every build, check, run and test.
+        // `CARGO_MANIFEST_DIR` is the folder of the app, where this expands.
         $crate::__app_zero_on_free_off!(
             $config,
             ::core::include_str!(::core::concat!(
@@ -435,9 +399,8 @@ macro_rules! app {
     };
 }
 
-/// The expansion of `app!(config, zero_on_free = off)` with the text of `framebind-app.toml`
-/// given, so a test compiles the whole form, the `$crate` paths included, against a manifest
-/// text of its own. An app writes [`app!`], never this.
+/// The `zero_on_free = off` form of [`app!`] with the manifest's text as an argument, for tests. An
+/// app calls [`app!`], not this.
 ///
 /// ```compile_fail,E0080
 /// framebind_desktop::__app_zero_on_free_off!(
@@ -462,9 +425,8 @@ macro_rules! __app_zero_on_free_off {
     };
 }
 
-/// The name of the compile-time variable that holds the window's title, which `framebind build`
-/// and `framebind run` set: the one place it is written, so `app!`'s read and its check's
-/// messages cannot differ. An app writes [`app!`], never this.
+/// The variable with the window's title. A macro, so [`app!`] and its error messages share one
+/// name. An app calls [`app!`], not this.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __title_variable {
@@ -473,8 +435,7 @@ macro_rules! __title_variable {
     };
 }
 
-/// The name of the compile-time variable that holds the app id, as [`__title_variable!`] is
-/// the title's.
+/// The variable with the app id, as [`__title_variable!`].
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __app_id_variable {
@@ -483,8 +444,8 @@ macro_rules! __app_id_variable {
     };
 }
 
-/// The items every form of [`app!`] writes, with the two identity variables' values given, so a
-/// test compiles the expansion with values of its own. An app writes [`app!`], never this.
+/// What every form of [`app!`] writes, with the title and the app id as arguments, for tests. An
+/// app calls [`app!`], not this.
 ///
 /// ```compile_fail,E0080
 /// framebind_desktop::__app_main!(
@@ -509,17 +470,17 @@ macro_rules! __app_id_variable {
 #[macro_export]
 macro_rules! __app_main {
     ($config:expr, $choice:expr, $title:expr, $app_id:expr $(,)?) => {
-        /// Which allocator this crate's `framebind_desktop::app!` line installed. It reports
-        /// what the line wrote, not which allocator the process runs.
+        /// What this crate's `framebind_desktop::app!` line chose. It does not tell which allocator
+        /// the process runs.
         pub const FRAMEBIND_ZERO_ON_FREE: $crate::ZeroOnFreeChoice = $choice;
 
-        /// The window's title and app id this crate's `app!` line read when it was built.
+        /// The window's title and app id from the build's variables.
         const FRAMEBIND_WINDOW_IDENTITY: ::core::option::Option<$crate::WindowIdentity> =
             $crate::__declared_identity($title, $app_id);
-        // Evaluated on every build, used or not, so a bad value always fails it.
+        // Evaluated even when unused, so a bad value always fails the build.
         const _: ::core::option::Option<$crate::WindowIdentity> = FRAMEBIND_WINDOW_IDENTITY;
 
-        /// The app's config, for the host (see `framebind_desktop::app!`).
+        /// The app's config, for the host.
         fn __framebind_desktop_app() -> $crate::AppConfig {
             ($config)().__with_declared_identity(FRAMEBIND_WINDOW_IDENTITY)
         }

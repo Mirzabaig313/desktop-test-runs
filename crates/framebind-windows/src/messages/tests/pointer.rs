@@ -1,5 +1,3 @@
-//! Pointer messages, the table of pressed pointers, and where each sample goes.
-
 use framebind_host::host::{
     ACTION_DOWN, ACTION_MOVE, ACTION_POINTER_DOWN, ACTION_UP, PointerSample, TOOL_TYPE_FINGER,
     TOOL_TYPE_MOUSE, TOOL_TYPE_STYLUS,
@@ -16,15 +14,14 @@ const FIRST_BUTTON: u16 = 0x0010;
 const SECOND_BUTTON: u16 = 0x0020;
 const PRIMARY: u16 = 0x2000;
 const CANCELED: u16 = 0x8000;
-/// The flags of a pressed pointer: in range, in contact, its first button down.
+/// A press with the first button.
 const PRESSED: u16 = IN_RANGE | IN_CONTACT | FIRST_BUTTON;
 
-/// The decoded message `msg` of pointer `id` with `flags`.
 fn message(msg: u32, id: u16, flags: u16) -> PointerMessage {
     pointer(msg, words(id, flags), position(10, 20)).expect("a pointer message")
 }
 
-/// A sample of `pointer_type` at (3, 4) in a client area of 100 by 80.
+/// At (3, 4) in a client area of 100 by 80.
 fn input(pointer_type: i32) -> PointerInput {
     PointerInput {
         pointer_type,
@@ -35,7 +32,6 @@ fn input(pointer_type: i32) -> PointerInput {
     }
 }
 
-/// The same sample at (`x_px`, `y_px`).
 fn input_at(pointer_type: i32, (x_px, y_px): (f32, f32)) -> PointerInput {
     PointerInput {
         x_px,
@@ -48,18 +44,16 @@ fn down(table: &mut PointerTable, id: u16, pointer_type: i32) -> PointerRoute {
     table.route(message(WM_POINTERDOWN, id, PRESSED), input(pointer_type))
 }
 
-/// A press whose route the test does not look at.
 fn press(table: &mut PointerTable, id: u16, pointer_type: i32) {
     let _ = down(table, id, pointer_type);
 }
 
-/// The first touch of a session: the primary one.
 fn primary_down(table: &mut PointerTable, id: u16) -> PointerRoute {
     let first = message(WM_POINTERDOWN, id, PRESSED | PRIMARY);
     table.route(first, input(PT_TOUCH))
 }
 
-/// The sample a route hands to the app's touch path.
+/// The sample for `HostCore::touch`.
 fn touch(route: PointerRoute) -> PointerSample {
     match route.press {
         PressCall::Touch(sample) => sample,
@@ -67,7 +61,7 @@ fn touch(route: PointerRoute) -> PointerSample {
     }
 }
 
-/// The pointer whose press alone a route cancels, and when.
+/// The only call is the cancel of a pointer.
 fn cancelled(route: PointerRoute) -> (i32, i64) {
     match route.press {
         PressCall::Cancel { pointer, time_ns } => (pointer, time_ns),
@@ -75,7 +69,6 @@ fn cancelled(route: PointerRoute) -> (i32, i64) {
     }
 }
 
-/// Where and when a route hovers.
 fn hovered(route: PointerRoute) -> (f32, f32, i64) {
     match route.hover {
         HoverCall::At {
@@ -91,7 +84,6 @@ fn ends_hover(route: PointerRoute) -> bool {
     matches!(route.hover, HoverCall::End)
 }
 
-/// Whether a route makes no call at all.
 fn is_nothing(route: PointerRoute) -> bool {
     matches!(route.press, PressCall::Nothing) && matches!(route.hover, HoverCall::Nothing)
 }
@@ -145,7 +137,7 @@ fn a_cancelled_pointer_is_a_cancel() {
 
 #[test]
 fn a_capture_change_has_no_position() {
-    // Its lparam is a window handle, not a position.
+    // `lparam` is a window handle here.
     let decoded = message(WM_POINTERCAPTURECHANGED, 1, 0);
     assert_eq!((decoded.step, decoded.at), (PointerStep::Cancel, None));
 }
@@ -164,7 +156,7 @@ fn a_pointer_id_above_31_is_dropped() {
         let sample = touch(down(&mut table, id, PT_TOUCH));
         assert_eq!(sample.pointer, i32::from(id));
     }
-    // The next pointer's id would be 32.
+    // The next id would be 32.
     assert!(is_nothing(down(&mut table, 32, PT_TOUCH)));
     let moved = table.route(message(WM_POINTERUPDATE, 32, PRESSED), input(PT_TOUCH));
     assert!(is_nothing(moved));
@@ -195,7 +187,7 @@ fn only_the_first_press_starts_a_gesture() {
         touch(down(&mut table, 6, PT_TOUCH)).action,
         ACTION_POINTER_DOWN
     );
-    // Its Up was lost: the same pointer presses again, under the id it has.
+    // Its lift was lost, so it keeps its id.
     let again = touch(down(&mut table, 6, PT_TOUCH));
     assert_eq!((again.action, again.pointer), (ACTION_POINTER_DOWN, 1));
 }
@@ -214,7 +206,7 @@ fn a_press_carries_its_kind_to_the_end() {
         assert_eq!((pressed.x, pressed.y, pressed.time_ns), (3.0, 4.0, 50));
         let moved = table.route(message(WM_POINTERUPDATE, 1, PRESSED), input(pointer_type));
         assert_eq!(touch(moved).action, ACTION_MOVE);
-        // The pointer may be gone when the Up is read, so its type is unknown.
+        // The pointer may be gone at its lift, and its type unknown.
         let up = touch(table.route(message(WM_POINTERUP, 1, 0), input(0)));
         assert_eq!((up.action, up.tool_type), (ACTION_UP, tool_type));
     }
@@ -285,7 +277,7 @@ fn a_leave_ends_the_hover_unless_pressed() {
     let mut table = PointerTable::new();
     let leave = message(WM_POINTERLEAVE, 1, 0);
     assert!(ends_hover(table.route(leave, input(PT_MOUSE))));
-    // A pressed mouse is dragged out of the window, and its Up comes from there.
+    // A drag goes on outside the window.
     press(&mut table, 1, PT_MOUSE);
     assert!(is_nothing(table.route(leave, input(PT_MOUSE))));
     let up = table.route(message(WM_POINTERUP, 1, 0), input(PT_MOUSE));
@@ -297,7 +289,7 @@ fn a_leave_cancels_a_pressed_touch_or_pen() {
     for (pointer_type, hover_ends) in [(PT_TOUCH, false), (PT_PEN, true)] {
         let mut table = PointerTable::new();
         press(&mut table, 1, pointer_type);
-        // The pointer is gone, and its type with it.
+        // The pointer is gone, so its type is unknown.
         let left = table.route(message(WM_POINTERLEAVE, 1, 0), input(0));
         assert_eq!(cancelled(left), (0, 50));
         assert_eq!(ends_hover(left), hover_ends);
@@ -311,7 +303,7 @@ fn a_primary_touch_ends_lost_ones() {
     let mut table = PointerTable::new();
     press(&mut table, 1, PT_TOUCH);
     press(&mut table, 2, PT_TOUCH);
-    // Both lifts were lost: a primary touch is the first one down.
+    // Both lifts were lost, since a primary touch is the first one down.
     let first = touch(primary_down(&mut table, 3));
     assert_eq!((first.action, first.pointer), (ACTION_DOWN, 0));
     for id in [1, 2] {
@@ -328,7 +320,7 @@ fn a_primary_touch_leaves_a_held_mouse() {
     press(&mut table, 1, PT_MOUSE);
     let first = touch(primary_down(&mut table, 2));
     assert_eq!((first.action, first.pointer), (ACTION_POINTER_DOWN, 1));
-    // A mouse is always the primary pointer of its kind: it ends no touch.
+    // A mouse is always primary, and must not end a touch.
     let up = table.route(message(WM_POINTERUP, 1, 0), input(PT_MOUSE));
     assert_eq!(touch(up).action, ACTION_UP);
     let again = message(WM_POINTERDOWN, 1, PRESSED | PRIMARY);
@@ -354,7 +346,7 @@ fn a_cancel_ends_one_press_once() {
 
 #[test]
 fn a_cancelled_mouse_hovers_nothing() {
-    // It may be outside the window, where no further leave comes.
+    // The mouse may be outside the window, where no leave follows.
     let mut table = PointerTable::new();
     press(&mut table, 1, PT_MOUSE);
     let lost = table.route(message(WM_POINTERCAPTURECHANGED, 1, 0), input(0));
@@ -371,7 +363,7 @@ fn a_released_mouse_hovers_where_it_is() {
         assert_eq!(touch(route).action, ACTION_UP);
         route
     };
-    // The Up, a move with the first button up, and a move with none down.
+    // The lift, a move without the first button, and a move without any.
     let releases = [
         (WM_POINTERUP, IN_RANGE),
         (WM_POINTERUPDATE, IN_RANGE | IN_CONTACT | SECOND_BUTTON),
@@ -397,7 +389,7 @@ fn a_touch_ends_the_hover() {
         matches!(up.hover, HoverCall::Nothing),
         "a finger hovers nothing"
     );
-    // A pressed mouse keeps what it hovers.
+    // A pressed mouse keeps its hover.
     let mouse = down(&mut table, 3, PT_MOUSE);
     assert!(matches!(mouse.hover, HoverCall::Nothing));
 }
@@ -414,7 +406,7 @@ fn clearing_the_table_forgets_every_press() {
 #[test]
 fn the_performance_counter_becomes_nanoseconds() {
     assert_eq!(counter_ns(30_000_000, 10_000_000), 3_000_000_000);
-    // A count whose product with 10^9 does not fit in 64 bits.
+    // The product with 10^9 does not fit in 64 bits.
     assert_eq!(counter_ns(1 << 40, 10_000_000), 109_951_162_777_600);
     assert_eq!(counter_ns(5, 0), 0, "no clock is no time");
     assert_eq!(counter_ns(u64::MAX, 1), 0, "past an i64 is no time");

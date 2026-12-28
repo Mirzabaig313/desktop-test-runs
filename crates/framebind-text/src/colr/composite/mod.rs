@@ -1,18 +1,17 @@
-//! The 28 `COLR` composite modes (§"Format 32: PaintComposite"), as defined by W3C
-//! Compositing and Blending Level 1: Porter-Duff operators (§9.1) and the separable (§10.1)
-//! and non-separable (§10.2) blend modes, the latter composed source-over (§5.1).
+//! The 28 `COLR` composite modes, as defined by W3C Compositing and Blending Level 1, whose
+//! sections the § references name: Porter-Duff (§9.1), separable (§10.1) and non-separable (§10.2)
+//! blend modes.
 //!
-//! Pixels are premultiplied sRGB. The spec asks for linear-light compositing; like browsers
-//! and Skia for COLRv1, we composite the sRGB values as they are (see `gradient`).
+//! They work on premultiplied sRGB values, as in browsers and Skia, although the `COLR` spec asks
+//! for linear light.
 
 use read_fonts::model::glyph::color::CompositeMode;
 
 use super::area::Area;
 use super::canvas::{CLEAR, Canvas, Pixel};
 
-/// The box in which compositing `src` onto `dst` with `mode` can change a pixel of `dst`, when
-/// `src` is [`CLEAR`] outside its canvas. Past the inked boxes of both, every mode leaves clear
-/// pixels clear.
+/// The box in which compositing `src` onto `dst` can change a pixel. Outside the inked boxes of
+/// both, every mode leaves clear pixels clear.
 pub(super) fn changed(mode: CompositeMode, src: &Canvas, dst: &Canvas) -> Area {
     let area = if keeps_backdrop(mode) {
         src.inked()
@@ -22,9 +21,9 @@ pub(super) fn changed(mode: CompositeMode, src: &Canvas, dst: &Canvas) -> Area {
     area.within(dst.area())
 }
 
-/// Whether a clear source pixel leaves the backdrop as it is, to the bit. `Plus` holds a channel
-/// that rounding left above 1 to 1, and the non-separable modes divide by differences that can be
-/// zero, so those two are worked out wherever either canvas has ink.
+/// Whether a clear source pixel leaves the backdrop exactly as it is. Not so for `Plus`, which
+/// clamps channels that rounding left above 1, and for the non-separable modes, which divide by
+/// differences that can be zero.
 fn keeps_backdrop(mode: CompositeMode) -> bool {
     use CompositeMode as M;
     !matches!(
@@ -44,8 +43,7 @@ fn keeps_backdrop(mode: CompositeMode) -> bool {
     )
 }
 
-/// What compositing costs for each pixel, in the measure of [`super::px_work`]: a blend mode divides
-/// by both alphas, and two of the non-separable ones order the channels.
+/// Cost per pixel, in units of [`super::px_work`].
 pub(super) fn px_work(mode: CompositeMode) -> u64 {
     use CompositeMode as M;
     match mode {
@@ -68,8 +66,7 @@ pub(super) fn px_work(mode: CompositeMode) -> u64 {
     }
 }
 
-/// Composites `src` onto `dst` with `mode`, pixel by pixel, in the box [`changed`] gives. `src` is
-/// clear outside its canvas.
+/// Composites `src` onto `dst` within the box of [`changed`]. `src` is clear outside its canvas.
 pub(super) fn composite_canvas(mode: CompositeMode, src: &Canvas, dst: &mut Canvas) {
     let area = changed(mode, src, dst);
     dst.ink(area);
@@ -88,11 +85,10 @@ pub(super) fn composite_canvas(mode: CompositeMode, src: &Canvas, dst: &mut Canv
     }
 }
 
-/// Composites the pixels of `src` onto those of `dst`, which are as many, with `mode`.
 fn composite_row(mode: CompositeMode, src: &[Pixel], dst: &mut [Pixel]) {
     let pixels = dst.iter_mut().zip(src);
     if mode == CompositeMode::SrcOver {
-        // Most layers. A loop of its own, which does not look at the mode for each pixel.
+        // The most common mode, in a loop that does not match the mode for each pixel.
         for (d, s) in pixels {
             *d = porter_duff(*s, 1.0, *d, 1.0 - s[3]);
         }
@@ -107,14 +103,12 @@ fn composite_row(mode: CompositeMode, src: &[Pixel], dst: &mut [Pixel]) {
     }
 }
 
-/// Composites clear pixels onto `row` with `mode`.
 fn composite_clear(mode: CompositeMode, row: &mut [Pixel]) {
     for d in row {
         *d = composite(mode, CLEAR, *d);
     }
 }
 
-/// `src` composited onto `dst` (both premultiplied).
 pub(super) fn composite(mode: CompositeMode, src: Pixel, dst: Pixel) -> Pixel {
     use CompositeMode as M;
     let (sa, da) = (src[3], dst[3]);
@@ -166,13 +160,12 @@ pub(super) fn composite(mode: CompositeMode, src: Pixel, dst: Pixel) -> Pixel {
         M::HslSaturation => non_separable(|cb, cs| set_lum(set_sat(cb, sat(cs)), lum(cb))),
         M::HslColor => non_separable(|cb, cs| set_lum(cs, lum(cb))),
         M::HslLuminosity => non_separable(|cb, cs| set_lum(cb, lum(cs))),
-        // A mode the format does not define is Clear: "If an unrecognized value is
-        // encountered, COMPOSITE_CLEAR must be used" (the `COLR` chapter).
+        // The `COLR` spec: "If an unrecognized value is encountered, COMPOSITE_CLEAR must be used".
         M::Unknown => [0.0; 4],
     }
 }
 
-/// Porter-Duff: co = Fa·cs + Fb·cb, αo = Fa·αs + Fb·αb (§9.1).
+/// co = Fa·cs + Fb·cb, αo = Fa·αs + Fb·αb (§9.1).
 #[inline]
 fn porter_duff(src: Pixel, fa: f32, dst: Pixel, fb: f32) -> Pixel {
     let mut out = CLEAR;
@@ -182,8 +175,8 @@ fn porter_duff(src: Pixel, fa: f32, dst: Pixel, fb: f32) -> Pixel {
     out
 }
 
-/// A blend result `mixed` = B(Cb, Cs) (straight color) composed source-over (§5.1, premultiplied):
-/// co = cs·(1 - αb) + cb·(1 - αs) + αs·αb·B, αo = αs + αb·(1 - αs).
+/// Composes the straight colour `mixed` = B(Cb, Cs) source-over (§5.1): co = cs·(1 - αb) + cb·(1 -
+/// αs) + αs·αb·B, αo = αs + αb·(1 - αs).
 fn blend(src: Pixel, dst: Pixel, mixed: [f32; 3]) -> Pixel {
     let (sa, da) = (src[3], dst[3]);
     let mut out = [0.0; 4];
@@ -194,7 +187,7 @@ fn blend(src: Pixel, dst: Pixel, mixed: [f32; 3]) -> Pixel {
     out
 }
 
-/// The straight color of a premultiplied pixel (black where it is transparent).
+/// Black for a transparent pixel.
 fn unpremultiply(p: Pixel) -> [f32; 3] {
     if p[3] > 0.0 {
         [p[0] / p[3], p[1] / p[3], p[2] / p[3]]
@@ -280,7 +273,6 @@ fn sat(c: [f32; 3]) -> f32 {
 }
 
 fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
-    // Indices of the smallest, middle and largest component.
     let mut order = [0, 1, 2];
     order.sort_by(|&a, &b| c[a].total_cmp(&c[b]));
     let [min, mid, max] = order;

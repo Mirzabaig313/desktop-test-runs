@@ -1,5 +1,4 @@
-//! [`Env::window_size`]: the window in dp, written by [`App::set_viewport`] only when it
-//! changes, and its [`WidthClass`].
+//! [`Env::window_size`] in dp, written by [`App::set_viewport`], and its [`WidthClass`].
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -10,8 +9,8 @@ use crate::{
     MIN_MEDIUM_WIDTH_DP, WidthClass, WindowSize, effect,
 };
 
-/// An app whose root counts how often an effect that reads the window size runs, and what
-/// the first build read.
+/// The count is of the runs of an effect that reads the size; the last value is what the first
+/// build read.
 fn app() -> (App, Env, Rc<Cell<u32>>, WindowSize) {
     let made = slot::<Env>();
     let first = slot::<WindowSize>();
@@ -43,7 +42,7 @@ fn window_size_follows_set_viewport() {
     assert_eq!(first, WindowSize::new(0.0, 0.0), "the first build reads 0");
     app.set_viewport(800, 400, 2.0);
     assert_eq!(size(&mut app, env), WindowSize::new(400.0, 200.0));
-    // Only the scale changes: the window in dp does too.
+    // Only the scale changes, and so the size in dp.
     app.set_viewport(800, 400, 4.0);
     assert_eq!(size(&mut app, env), WindowSize::new(200.0, 100.0));
     app.set_viewport(1000, 400, 4.0);
@@ -64,7 +63,6 @@ fn equal_viewport_writes_no_window_size() {
     assert_eq!(size(&mut app, env).height, 200.5);
 }
 
-/// The class of a window `width` dp wide.
 fn class(width: f32) -> WidthClass {
     WindowSize::new(width, 800.0).width_class()
 }

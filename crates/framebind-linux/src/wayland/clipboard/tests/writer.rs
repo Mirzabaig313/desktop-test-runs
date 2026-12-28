@@ -1,4 +1,4 @@
-//! A send over scripted descriptors and a fake clock, and the bound on the writer threads.
+//! A send over scripted descriptors and a fake clock.
 
 use std::io::{self, ErrorKind};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -43,7 +43,7 @@ impl ClipSink for Sink {
     }
 }
 
-/// `data` sent into `sink`, which never stalls, so the clock stands still.
+/// The sink never stalls, so the clock stands still.
 fn send(sink: &mut Sink, data: &[u8]) -> bool {
     write_clip(sink, data, MAX_CLIP_SEND_MS, || 0)
 }
@@ -89,7 +89,7 @@ fn a_closed_reader_ends_the_send() {
     assert!(!send(&mut full, b"hello"), "a write of nothing ends it");
 }
 
-/// A descriptor that waits for its gate, then fails or panics, and says when it is dropped.
+/// A descriptor that waits for its gate, then fails or panics, and reports when it is dropped.
 struct Gated {
     gate: Arc<Mutex<Receiver<()>>>,
     dropped: Sender<()>,

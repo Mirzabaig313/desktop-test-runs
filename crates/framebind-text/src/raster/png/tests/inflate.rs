@@ -1,8 +1,8 @@
-//! The zlib stream and its DEFLATE blocks: vectors made by zlib, and streams written by hand
-//! that break one rule each.
+//! Vectors made by zlib, and streams written by hand that break one rule each.
 
 use super::encode::{
-    BitWriter, DIST_BASE, DIST_EXTRA, LENGTH_BASE, LENGTH_EXTRA, adler32, canonical,
+    BitWriter, CODE_LENGTH_ORDER, DIST_BASE, DIST_EXTRA, LENGTH_BASE, LENGTH_EXTRA, adler32,
+    canonical,
 };
 use super::{chunks_of, decoded, grey_raw, grey_rgba, grey_with_stream, png_of};
 use crate::raster::png::chunks::ImageData;
@@ -10,8 +10,7 @@ use crate::raster::png::inflate::{Output, inflate};
 use crate::raster::png::{Checksums, MAX_STRIKE_DEFLATE_BLOCKS, PngError};
 use crate::raster::work::Work;
 
-/// The 64 x 32 grey image of the zlib vectors, as the rows zlib compressed: each row's filter
-/// byte (0) and its pixels.
+/// The 64 x 32 grey image of the zlib vectors, each row with its filter byte (0).
 fn vector_raw() -> Vec<u8> {
     let mut out = Vec::new();
     for y in 0..32u32 {
@@ -27,14 +26,14 @@ fn vector_raw() -> Vec<u8> {
     out
 }
 
-/// RGBA of an 8-bit grey image whose rows (each with its filter byte 0) are `raw`.
+/// RGBA of an 8-bit grey image whose rows, with filter byte 0, are `raw`.
 fn rgba_of_grey_rows(raw: &[u8], w: usize) -> Vec<u8> {
     raw.chunks(w + 1)
         .flat_map(|row| row[1..].iter().flat_map(|&g| [g, g, g, 255]))
         .collect()
 }
 
-/// The zlib vectors, by name, as bytes (the `strike_png` fuzz target's seeds use them too).
+/// Also seeds for the `strike_png` fuzz target.
 pub(super) fn vectors() -> [(&'static str, Vec<u8>); 3] {
     [
         ("dynamic", hex(ZLIB_DYNAMIC)),
@@ -120,7 +119,7 @@ const ZLIB_FIXED: &str = concat!(
     "11f0",
 );
 
-/// the first 1,000 bytes, a `Z_FULL_FLUSH` (an empty stored block), then the rest: several blocks of two kinds.
+/// The first 1,000 bytes, a `Z_FULL_FLUSH` (an empty stored block), then the rest.
 const ZLIB_MULTI: &str = concat!(
     "78da34d3494c136118c6f1af0b852e4c690111a48b60112882d02a6054682955014321a00736237850502378",
     "11f0227860d103625a16891c94c5036a5ca8123d482b60821804050cc644b0948b4644bcf94ee77b9fe33f99",
@@ -195,7 +194,6 @@ fn zlib_of(deflate: &[u8], raw: &[u8]) -> Vec<u8> {
     out
 }
 
-/// One final stored block of `raw`.
 fn stored(raw: &[u8]) -> Vec<u8> {
     let mut out = vec![1];
     let len = raw.len() as u16;
@@ -218,7 +216,6 @@ fn a_stream_longer_than_the_image_is_refused() {
     raw.push(0);
     let png = grey_with_stream(2, 2, &zlib_of(&stored(&raw), &raw));
     assert_eq!(decoded(&png, 2, 2), Err(PngError::Long));
-    // The same bytes as literals of a fixed block.
     let mut bits = BitWriter::default();
     bits.bits(1, 1);
     bits.bits(1, 2);
@@ -230,9 +227,8 @@ fn a_stream_longer_than_the_image_is_refused() {
     assert_eq!(decoded(&png, 2, 2), Err(PngError::Long));
 }
 
-/// Literals past the image's end are refused where the inflater reads them two to a lookup and
-/// up to three lookups at a time: 400 literals of one bit, enough that the stream holds more
-/// than its fast loop's margin when the image is full.
+/// 400 literals of one bit, so that the stream holds more than the fast loop's margin when the
+/// image is full.
 #[test]
 fn literals_past_the_image_are_refused() {
     let lit = three_literals();
@@ -244,17 +240,16 @@ fn literals_past_the_image_are_refused() {
         bits.code(codes[0], u32::from(lit[0]));
     }
     bits.code(codes[256], u32::from(lit[256]));
-    // 7 x 8 grey is 64 bytes of rows: not a whole number of the fast loop's 6 bytes a turn.
+    // 64 bytes of rows, not a multiple of the fast loop's 6 bytes a turn.
     let png = grey_with_stream(7, 8, &zlib_of(&bits.finish(), &[0; 64]));
     assert_eq!(decoded(&png, 7, 8), Err(PngError::Long));
 }
 
-/// Literals read two to a lookup decode the same when the image data is split into chunks of
-/// one byte, so that pairs of codes cross a chunk's end.
+/// In chunks of one byte, pairs of codes cross a chunk's end.
 #[test]
 fn paired_literals_cross_chunk_ends() {
     let lit = three_literals();
-    // 7 x 8 grey: each row's filter byte 0, then pixels 0 and 1 in turn.
+    // Each row's filter byte 0, then pixels 0 and 1 in turn.
     let row = [0, 0, 1, 0, 1, 0, 1, 0];
     let raw: Vec<u8> = row.iter().copied().cycle().take(64).collect();
     let mut bits = BitWriter::default();
@@ -279,12 +274,10 @@ fn paired_literals_cross_chunk_ends() {
     assert_eq!(decoded(&png_of(&split), 7, 8).as_deref(), Ok(&expected[..]));
 }
 
-/// Short matches whose distance is under 8 but over 4 repeat bytes they write themselves, so
-/// they are copied 4 bytes at a time: rows that repeat every 5, 6 and 7 bytes, written as
-/// literals for the first period and then matches of 10 bytes that far back (fixed codes).
+/// Matches of 10 bytes at distances 5, 6 and 7 repeat bytes that they write themselves.
 #[test]
 fn short_matches_close_behind_decode() {
-    // 4 rows of 209 pixels: 210 bytes a row, a whole number of each period.
+    // 4 rows of 210 bytes, a whole number of each period.
     for distance in [5u32, 6, 7] {
         let raw: Vec<u8> = (0..840u32).map(|i| (i % distance * 40) as u8).collect();
         let mut bits = BitWriter::default();
@@ -297,7 +290,7 @@ fn short_matches_close_behind_decode() {
                 at += 1;
                 continue;
             }
-            // Length 10 is symbol 264; distances 5 and 6 are code 4 (one extra bit), 7 code 5.
+            // Length 10 is symbol 264. Distances 5 and 6 are code 4 (one extra bit), 7 is code 5.
             fixed_symbol(&mut bits, 264);
             let (code, extra) = if distance == 7 {
                 (5, 0)
@@ -319,9 +312,8 @@ fn short_matches_close_behind_decode() {
     }
 }
 
-/// A match of every length at every distance up to 40 gives the bytes a copy of one byte at a
-/// time gives, and so do those after it, which the wide pieces of the copy write over: also at the
-/// image's end, where they do not fit.
+/// Compared with a copy of one byte at a time, also at the image's end, where the wide pieces do
+/// not fit.
 #[test]
 fn matches_of_every_length_and_distance_decode() {
     let lengths = [3..=12u32, 19..=34, 67..=82, 258..=258];
@@ -343,8 +335,7 @@ fn matches_of_every_length_and_distance_decode() {
     }
 }
 
-/// A match that ends at each of the last places before the image's end: the wide copy may write
-/// past the match, not past the image.
+/// The wide copy may write past the match, but not past the image.
 #[test]
 fn matches_near_the_end_stay_inside() {
     for (d, len) in (1..=40u32).flat_map(|d| (3..=34).map(move |len| (d, len))) {
@@ -368,9 +359,8 @@ fn matches_near_the_end_stay_inside() {
     }
 }
 
-/// A stored block with bytes between two of codes, as an encoder writes where part of an image
-/// does not compress: the bits the fast loop holds past those it counts are of the stored block,
-/// and are not read as the block's after it.
+/// The bits the fast loop holds past its count belong to the stored block and must not reach the
+/// block after it.
 #[test]
 fn a_stored_block_between_codes_decodes() {
     for (first, stored) in (1..=24usize).flat_map(|f| [1, 7, 8, 30, 300].map(|s| (f, s))) {
@@ -404,7 +394,7 @@ fn a_stored_block_between_codes_decodes() {
     }
 }
 
-/// Whether the DEFLATE bits `deflate` give `raw`, in a buffer of its size.
+/// Whether the DEFLATE bits `deflate` give `raw`.
 fn inflated(deflate: &[u8], raw: &[u8]) -> Result<bool, PngError> {
     let png = grey_with_stream(1, 1, &zlib_of(deflate, raw));
     let mut rows = vec![0; raw.len()];
@@ -419,7 +409,7 @@ fn inflated(deflate: &[u8], raw: &[u8]) -> Result<bool, PngError> {
     Ok(rows == raw)
 }
 
-/// A match of `len` bytes from `distance` back in the fixed codes, and its bytes added to `raw`.
+/// A match in the fixed codes, whose bytes are added to `raw` too.
 fn fixed_match(bits: &mut BitWriter, raw: &mut Vec<u8>, len: u32, distance: u32) {
     let at = |firsts: &[u16], value: u32| {
         let at = firsts.iter().rposition(|&first| u32::from(first) <= value);
@@ -438,11 +428,9 @@ fn fixed_match(bits: &mut BitWriter, raw: &mut Vec<u8>, len: u32, distance: u32)
     }
 }
 
-/// Codes of 1 to 13 bits and of DEFLATE's most, 15: those of more bits than one lookup
-/// reads decode too, in every place of a turn of the inflater's loop.
 #[test]
 fn codes_longer_than_a_lookup_decode() {
-    // One literal for each length from 1 to 13; three, and the end of block, of 15 bits.
+    // One literal for each length from 1 to 13. Three more, and the end of block, have 15 bits.
     let mut lit = vec![0u8; 257];
     for (symbol, len) in (1..=13).enumerate() {
         lit[symbol] = len;
@@ -471,7 +459,6 @@ fn codes_longer_than_a_lookup_decode() {
     assert!(rows == raw);
 }
 
-/// The fixed code of a literal or length symbol.
 fn fixed_symbol(bits: &mut BitWriter, sym: u32) {
     match sym {
         0..=143 => bits.code(0x30 + sym, 8),
@@ -482,7 +469,6 @@ fn fixed_symbol(bits: &mut BitWriter, sym: u32) {
 }
 
 /// A fixed block that inflates to 10 MB: a zero, then 40,000 matches of 258 bytes one back.
-/// The inflater stops at the image's size, so the stream's work is cut there.
 #[test]
 fn a_deflate_bomb_stops_at_the_image_size() {
     let mut bits = BitWriter::default();
@@ -511,8 +497,8 @@ fn a_corrupt_adler_is_refused() {
     assert_eq!(decoded(&png, 3, 1), Err(PngError::Adler));
 }
 
-/// The two header bytes with `cmf` and `flg`, `flg`'s check bits set so the pair is a multiple
-/// of 31 unless `bad_check`.
+/// The two header bytes. `flg`'s check bits are set so that the pair is a multiple of 31, unless
+/// `bad_check`.
 fn header(cmf: u8, flg: u8, bad_check: bool) -> [u8; 2] {
     let flg = flg & 0xE0;
     let rest = (u16::from(cmf) * 256 + u16::from(flg)) % 31;
@@ -550,8 +536,8 @@ fn bad_zlib_headers_are_refused() {
     }
 }
 
-/// The bits `write` makes, as the DEFLATE data of a 1 x 1 grey image of 0 (its rows are two
-/// zero bytes).
+/// The bits `write` makes, as the DEFLATE data of a 1 x 1 grey image of 0, whose rows are two zero
+/// bytes.
 fn block_of(write: impl FnOnce(&mut BitWriter)) -> Vec<u8> {
     let mut bits = BitWriter::default();
     write(&mut bits);
@@ -569,7 +555,7 @@ fn bad_blocks_are_refused() {
     stream.extend(&lengths);
     stream.extend(adler32(&[0, 0]).to_be_bytes());
     let stored_mismatch = grey_with_stream(1, 1, &stream);
-    // Fixed blocks: the length symbol 286, the distance symbol 30, a distance before the start.
+    // The length symbol 286, the distance symbol 30, a distance before the start.
     let fixed = |tail: &dyn Fn(&mut BitWriter)| {
         block_of(|b| {
             b.bits(1, 1);
@@ -599,18 +585,11 @@ fn bad_blocks_are_refused() {
     }
 }
 
-/// A code length code of 4 bits for each of the lengths 0 to 15 (complete: 16 / 16), and none
-/// for the repeat symbols.
+/// Codes of 4 bits for the lengths 0 to 15, and none for the repeat symbols.
 const FLAT_CL: [u8; 19] = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 0, 0, 0];
 
-/// The order the code length code's lengths are sent in.
-const CL_ORDER: [usize; 19] = [
-    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
-];
-
-/// The header of a final dynamic block: `hlit` and `hdist` counts as sent (257 + 5 bits, 1 + 5
-/// bits), the code length code `cl`, then `symbols`, each a code length symbol and its extra
-/// bits (value, count).
+/// The header of a final dynamic block. `hlit` and `hdist` are as sent, and `symbols` are code
+/// length symbols with their extra bits (value, count).
 fn dynamic_header(
     bits: &mut BitWriter,
     hlit: u32,
@@ -622,7 +601,7 @@ fn dynamic_header(
     dynamic_header_body(bits, hlit, hdist, cl, symbols);
 }
 
-/// [`dynamic_header`] after its first bit (the last-block flag).
+/// [`dynamic_header`] after the last-block flag.
 fn dynamic_header_body(
     bits: &mut BitWriter,
     hlit: u32,
@@ -634,7 +613,7 @@ fn dynamic_header_body(
     bits.bits(hlit - 257, 5);
     bits.bits(hdist - 1, 5);
     bits.bits(15, 4);
-    for &sym in &CL_ORDER {
+    for &sym in &CODE_LENGTH_ORDER {
         bits.bits(u32::from(cl[sym]), 3);
     }
     let codes = canonical(cl);
@@ -644,8 +623,7 @@ fn dynamic_header_body(
     }
 }
 
-/// Literal and length code lengths of 257 symbols: 0 and 1 of 1 and 2 bits, the end of block of
-/// 2 bits, the rest none.
+/// Lengths for 257 symbols: 1 bit for 0, 2 bits for 1 and the end of block.
 fn three_literals() -> Vec<u8> {
     let mut lit = vec![0u8; 257];
     lit[0] = 1;
@@ -667,7 +645,7 @@ fn flat_dynamic(
     })
 }
 
-/// Two zero pixels and the end of block, in the codes of [`three_literals`].
+/// Two zero pixels and the end of block.
 fn two_zeros(b: &mut BitWriter, lit: &[u32], lengths: &[u8]) {
     b.code(lit[0], u32::from(lengths[0]));
     b.code(lit[0], u32::from(lengths[0]));
@@ -677,7 +655,7 @@ fn two_zeros(b: &mut BitWriter, lit: &[u32], lengths: &[u8]) {
 #[test]
 fn dynamic_blocks_with_small_codes_decode() {
     let lit = three_literals();
-    // No distance code at all, and one distance code of one bit (an incomplete code zlib takes).
+    // No distance code at all, and one of one bit, an incomplete code that zlib takes.
     for dist in [vec![0u8], vec![1]] {
         let png = flat_dynamic(&lit, &dist, |b, codes, _| two_zeros(b, codes, &lit));
         assert_eq!(decoded(&png, 1, 1), Ok(grey_rgba(1, 1, 0)), "{dist:?}");
@@ -724,7 +702,7 @@ fn bad_dynamic_codes_are_refused() {
         "hdist",
         block_of(|b| dynamic_header(b, 257, 31, &FLAT_CL, &[])),
     ));
-    // The repeat symbol first, and zeros past the counts: a code length code of 4 bits for 0 to
+    // The repeat symbol first, and zeros past the counts. The code length code has 4 bits for 0 to
     // 14 and 5 bits for 16 and 18.
     let mut rle = [4u8; 19];
     rle[15] = 0;
@@ -735,8 +713,8 @@ fn bad_dynamic_codes_are_refused() {
         "repeat first",
         block_of(|b| dynamic_header(b, 257, 1, &rle, &[(16, 0, 2)])),
     ));
-    // Literal 0 and the end of block of 1 bit, zeros between (138 and 117), then a run of 11
-    // zeros from the one distance code on: 10 past the 258 counts.
+    // Literal 0 and the end of block of 1 bit, zeros between (138 and 117), then a run of 11 zeros
+    // from the one distance code on: 10 past the 258 counts.
     let past: Vec<(u8, u32, u32)> =
         vec![(1, 0, 0), (18, 127, 7), (18, 106, 7), (1, 0, 0), (18, 0, 7)];
     cases.push((
@@ -755,7 +733,7 @@ fn bad_dynamic_codes_are_refused() {
     }
 }
 
-/// A stream of `empty` stored blocks of no bytes, then one final stored block of `raw`.
+/// `empty` stored blocks of no bytes, then one final stored block of `raw`.
 fn after_empty_blocks(empty: usize, raw: &[u8]) -> Vec<u8> {
     let mut deflate = Vec::new();
     for _ in 0..empty {
@@ -765,8 +743,8 @@ fn after_empty_blocks(empty: usize, raw: &[u8]) -> Vec<u8> {
     zlib_of(&deflate, raw)
 }
 
-/// 64 blocks, and one more per KiB of rows: a 2 x 2 image (6 bytes of rows) may have 64, a
-/// 64 x 64 one (4,160 bytes) 68.
+/// 64 blocks, and one more per KiB of rows: a 2 x 2 image (6 bytes of rows) may have 64, a 64 x 64
+/// one (4,160 bytes) 68.
 #[test]
 fn the_block_bound_holds() {
     use crate::raster::png::EXTRA_BLOCK_EVERY_BYTES;
@@ -791,12 +769,9 @@ fn the_block_bound_holds() {
     }
 }
 
-/// Prints the time of the most work the bounds let one PNG ask for, in an image of the most
-/// pixels the decode bound allows (grey, 512 by 409, so 268 blocks): a megabyte of empty fixed
-/// blocks and dynamic blocks that each make their codes (both refused at the block bound), and
-/// the image all in literals of fixed codes, filtered with Paeth. Run it with
-/// `cargo test -p framebind-text --release --lib decode_time_at_the_bounds -- --ignored
-/// --nocapture`.
+/// Prints the time of the most work that one PNG can ask for within the bounds: a megabyte of empty
+/// fixed blocks, of dynamic blocks that each make their codes, and an image all in literals of
+/// fixed codes with Paeth.
 #[test]
 #[ignore = "a benchmark: run in release with --nocapture"]
 fn decode_time_at_the_bounds() {
@@ -843,11 +818,9 @@ fn decode_time_at_the_bounds() {
     }
 }
 
-/// A match may reach no further back than the window the zlib header names (2^(CINFO + 8)
-/// bytes), as zlib rules: 257 bytes back is refused in a window of 256 and read in one of 512.
+/// 257 bytes back is refused in a window of 256 and read in one of 512.
 #[test]
 fn matches_stay_inside_the_window() {
-    // Three rows of 100 pixels, each after its filter byte 0.
     let mut raw: Vec<u8> = (0..300u32).map(|i| (i * 7 % 251) as u8).collect();
     for row in [0, 101, 202] {
         raw[row] = 0;
@@ -878,8 +851,8 @@ fn matches_stay_inside_the_window() {
     assert_eq!(decoded(&with(0), 100, 3), Err(PngError::Deflate));
 }
 
-/// The Adler-32 of 16 lanes equals the byte-by-byte sums of the test writer, across the
-/// 5,552-byte blocks, with every byte 255 (the largest sums) and with any length's tail.
+/// Across the 5,552-byte blocks, with every byte 255 (the largest sums) and with tails of any
+/// length.
 #[test]
 fn adler32_matches_the_byte_by_byte_sums() {
     use crate::raster::png::inflate;

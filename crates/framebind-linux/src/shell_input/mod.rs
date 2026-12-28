@@ -1,10 +1,5 @@
-//! The Linux shell's input over the window, beside the driver ([`ShellInput`]): the seat's
-//! pointer and touches (`seat`), the keyboard (`keyboard`) and the input method's text input
-//! (`text_input`), with the calls their steps make on the app's core, and the app's requests,
-//! taken after every call into it: the text input and the clipboard keep their own, and every
-//! other one is let go of. The shell hands their events to the driver through
-//! [`seat::SeatEvents`], [`keyboard::KeyboardEvents`] and [`text_input::TextInputEvents`], and
-//! carries out the clipboard's decisions itself.
+//! The input state that the Linux shell keeps beside the driver: pointer and touches (`seat`), the
+//! keyboard and the input method's text input.
 
 use framebind_core::{FieldKeyRules, PlatformRequest};
 use framebind_host::host::HostCore;
@@ -22,25 +17,24 @@ pub(crate) mod text_input;
 #[cfg(test)]
 mod tests;
 
-/// What keys do in a field on Linux: Shift+Insert, Ctrl+Insert and Shift+Delete are clipboard
-/// keys, and a character with Alt held is a shortcut.
+/// Shift+Insert, Ctrl+Insert and Shift+Delete are clipboard keys, and a character with Alt is a
+/// shortcut.
 pub(crate) const FIELD_KEYS: FieldKeyRules = FieldKeyRules::new()
     .with_clipboard_keys(true)
     .with_alt_shortcuts(true);
 
-/// What the Linux shell keeps of the window's input.
+/// The input state of one window.
 #[derive(Default)]
 pub(crate) struct LinuxInput {
     seat: SeatInput,
     keyboard: KeyboardInput,
     text_input: TextInput,
-    /// The app's clipboard requests and our clip (`crate::wayland::clipboard`).
+    /// The app's clipboard requests and the clip it offers.
     pub(crate) clipboard: Clipboard,
 }
 
 impl ShellInput for LinuxInput {
-    /// Ends the held key and the dead key, then the presses and the scroll, then does what
-    /// follows a call into the app.
+    /// The keyboard goes first: a dead key must end before the presses do.
     fn end(&mut self, core: &mut HostCore) -> bool {
         let mut wanted = None;
         self.keyboard.end(core, &mut wanted);
@@ -48,10 +42,11 @@ impl ShellInput for LinuxInput {
         self.after_app_call(core) | wanted.unwrap_or(false)
     }
 
-    /// The keyboard's step, then the app's requests, each in one pass: the text input takes its
-    /// own, then the clipboard (a paste is for the element that has the focus as the app asks for
-    /// it), and every other one is let go of, so none piles up; then the text input's step after
-    /// a frame. No heap operation when none is queued and no caret waits to be measured.
+    /// Handles what the app asked for during the call: the text input and the clipboard take their
+    /// requests, and the rest is dropped so the queue does not grow.
+    ///
+    /// A paste goes to the element that has the focus at that moment. Does not allocate when
+    /// nothing is queued and no caret has to be measured.
     fn after_app_call(&mut self, core: &mut HostCore) -> bool {
         let mut wanted = self.keyboard.after_app_call(core);
         while let Some((request, _)) = core.next_request() {

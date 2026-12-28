@@ -1,26 +1,14 @@
-//! Animation: the frame clock, springs, tweens and one-shot timers.
+//! Animation: the frame clock, springs, tweens, timers and tickers.
 //!
-//! An animated value is a signal. [`spring`] and [`tween`] return an [`Animated`] handle that
-//! reads like one; the value moves only when [`App::frame`](crate::App::frame) steps it, and
-//! it asks for frames only while it moves. (The plan had them return a `Memo<f32>`, but a memo
-//! must be a pure function of what it reads, and an animated value changes with time. So each
-//! animation is runtime-owned state with its own signal that the frame writes.)
+//! An animated value is a signal that [`App::frame`](crate::App::frame) writes. Time comes only
+//! from the frame times: each frame steps the running animations by the time since the previous
+//! one, at most 64 ms. Something started in an event or a frame counts from that time, anything
+//! else from the next frame.
 //!
-//! Time comes only from the frame times given to `App::frame`: each frame steps the running
-//! animations by the time since the previous frame, and at most 64 ms (a stalled frame does not
-//! throw a spring across the screen). An animation that starts while the clock is idle counts
-//! from the time of what is being handled, as a [`Ticker`] does: the event's inside
-//! [`App::pointer`](crate::App::pointer), the frame's inside `App::frame`; so its first frame
-//! already moves. Started anywhere else (in [`App::update`](crate::App::update)), its first
-//! frame steps by 0. Springs integrate in 4 ms substeps (the last one shorter).
+//! A frame time that went back or jumped more than 10 s ahead steps by 0. When the clock went back
+//! more than 10 s, pending timers move back with it and keep their remaining delay.
 //!
-//! A broken host clock must not freeze or spin anything. A frame time that went back, or
-//! jumped more than 10 s ahead, is taken as the new base: that frame steps by 0. A frame or
-//! event time more than 10 s before the previous one moves pending timers back by the same
-//! amount, so they keep their remaining delay. The values shown are clamped to ±`f32::MAX`.
-//!
-//! Everything here belongs to the current scope: disposing it stops the animation or drops the
-//! timer. Made with no current scope, it lives as long as the runtime (a timer until it fires).
+//! Everything here belongs to the current scope and ends with it.
 
 mod cubic_bezier;
 
@@ -36,59 +24,50 @@ use crate::reactive::{
 };
 use cubic_bezier::cubic_bezier;
 
-/// The longest spring substep.
 const SUBSTEP_NS: i64 = 4_000_000;
-/// The most one frame advances an animation, whatever the time since the previous frame.
+/// The most one frame advances an animation.
 const MAX_STEP_NS: i64 = 64_000_000;
-/// A spring this close to its target, and this slow (units per second), has settled.
+/// A spring this close to its target and this slow, in units per second, has settled.
 const SETTLE_DISTANCE: f64 = 0.01;
 const SETTLE_SPEED: f64 = 0.01;
-/// A timer due within this long keeps frames coming (one 60 Hz frame), except one set by
-/// [`after_without_lead`]; a later one is the host's to schedule from
-/// [`App::next_deadline_ns`](crate::App::next_deadline_ns).
+/// A timer due within one 60 Hz frame keeps frames coming, except one set by
+/// [`after_without_lead`].
 const TIMER_LEAD_NS: i64 = 16_666_667;
 
-/// A time step beyond this (or backwards) is a broken clock, not elapsed time.
+/// A step beyond this, or backwards, is a broken clock and not elapsed time.
 const TIME_JUMP_NS: i64 = 10_000_000_000;
-/// The longest idle gap an event's time may jump ahead by and still anchor timers: a day.
+/// How far ahead of the latest known time an event may be and still anchor timers.
 const MAX_IDLE_NS: i64 = 86_400_000_000_000;
 
-/// Stiffness and damping ratios are clamped to these, so every spring is stable and settles in
-/// bounded time: ω = √k ≥ 5 rad/s and 0.05 ≤ ζ ≤ 10 keep the slowest decay rate (ζω when
-/// underdamped, ω/(ζ + √(ζ² − 1)) when overdamped) at 0.25/s or more, so a spring 100 away
-/// settles within about 45 s, and the presets within about a second.
+/// With these limits every spring settles in bounded time: the decay rate is at least 0.25/s.
 const STIFFNESS_RANGE: (f32, f32) = (25.0, 1.0e6);
 const DAMPING_RATIO_RANGE: (f32, f32) = (0.05, 10.0);
-/// Damping ratios this close to 1 use the critically damped solution (the over- and
-/// underdamped ones divide by a value that goes to 0 there).
+/// Damping ratios this close to 1 use the critically damped solution. The others divide by a value
+/// that goes to 0 there.
 const CRITICAL_BAND: f64 = 1e-4;
 
-/// A spring with unit mass: `x'' = −stiffness·(x − target) − c·x'`, where
-/// `c = 2·damping_ratio·√stiffness`. A ratio of 1 is critically damped (the fastest approach
-/// that never overshoots); below 1 it bounces.
+/// A damped spring with unit mass. A damping ratio of 1 is critically damped, the fastest approach
+/// without overshoot. Below 1 it bounces.
 ///
-/// A stiffness that is not finite or not positive becomes [`SpringConfig::SNAPPY`]'s, a ratio
-/// that is not finite or negative becomes 1; then the stiffness is clamped to 25..=1e6 (so
-/// ω = √k is at least 5 rad/s) and the ratio to 0.05..=10. That bounds the time to settle.
-///
-/// Build one with [`SpringConfig::new`] or take a preset ([`SpringConfig::SNAPPY`],
-/// [`SpringConfig::GENTLE`], [`SpringConfig::BOUNCY`]); more fields may come.
+/// When the spring runs, a stiffness that is not finite or not positive becomes
+/// [`SpringConfig::SNAPPY`]'s and a ratio that is not finite or is negative becomes 1. Then the
+/// stiffness is clamped to 25..=1e6 and the ratio to 0.05..=10.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SpringConfig {
-    /// The spring constant `k` (unit mass): higher is faster.
+    /// The spring constant. Higher is faster.
     pub stiffness: f32,
-    /// 1 is critically damped; below 1 it bounces.
+    /// 1 is critically damped. Below 1 it bounces.
     pub damping_ratio: f32,
 }
 
 impl SpringConfig {
-    /// Fast, no overshoot: presses, toggles, scroll edges.
+    /// Fast with no overshoot, for presses, toggles and scroll edges.
     pub const SNAPPY: SpringConfig = SpringConfig {
         stiffness: 700.0,
         damping_ratio: 1.0,
     };
-    /// Slower, a hint of overshoot: larger movements.
+    /// Slower with a hint of overshoot, for larger movements.
     pub const GENTLE: SpringConfig = SpringConfig {
         stiffness: 300.0,
         damping_ratio: 0.85,
@@ -99,9 +78,8 @@ impl SpringConfig {
         damping_ratio: 0.6,
     };
 
-    /// A spring of `stiffness` (the spring constant, unit mass) and `damping_ratio` (1 is
-    /// critically damped). The values are kept as given; when the spring runs, they are
-    /// sanitised and clamped as [`SpringConfig`] describes.
+    /// A spring with the values as given. They are clamped when the spring runs, as
+    /// [`SpringConfig`] describes.
     #[must_use]
     pub const fn new(stiffness: f32, damping_ratio: f32) -> SpringConfig {
         SpringConfig {
@@ -110,7 +88,7 @@ impl SpringConfig {
         }
     }
 
-    /// The natural frequency ω = √k (rad/s) and the damping ratio ζ, sanitised.
+    /// The natural frequency in rad/s and the damping ratio, clamped.
     fn physics(self) -> (f64, f64) {
         let k = if self.stiffness.is_finite() && self.stiffness > 0.0 {
             self.stiffness
@@ -127,12 +105,12 @@ impl SpringConfig {
         (f64::from(k).sqrt(), f64::from(zeta))
     }
 
-    /// Moves a spring of this config `dt_ms` on, exactly (the closed-form solution [`spring`]
-    /// uses), from `displacement` (from its target) and `velocity` (units per second). Returns
-    /// the new displacement and velocity. For widgets that drive their own motion in a
-    /// [`ticker`]: a scroll view hands a fling's velocity to a spring at its edge. Inputs that
-    /// are not finite count as 0, a negative `dt_ms` as 0, and the results are clamped to
-    /// ±`f32::MAX`.
+    /// Advances a spring by `dt_ms` from `displacement` (its distance from the target) and
+    /// `velocity` (units per second). Returns the new displacement and velocity.
+    ///
+    /// For widgets that run their own motion in a [`ticker`], such as a scroll view that hands a
+    /// fling to a spring at its edge. Inputs that are not finite and a negative `dt_ms` count as 0,
+    /// and the results are clamped to ±`f32::MAX`.
     pub fn step(self, displacement: f32, velocity: f32, dt_ms: f32) -> (f32, f32) {
         let finite = |v: f32| if v.is_finite() { f64::from(v) } else { 0.0 };
         let (omega, zeta) = self.physics();
@@ -141,22 +119,19 @@ impl SpringConfig {
         (finite_f32(x), finite_f32(v))
     }
 
-    /// The natural frequency ω = √stiffness in rad/s, after the clamping [`SpringConfig`]
-    /// describes: what the spring actually uses (a critically damped spring leaving its target
-    /// at v₀ peaks v₀ / (ω·e) away from it).
+    /// The natural frequency √stiffness in rad/s, after clamping.
     pub fn angular_frequency(self) -> f32 {
         self.physics().0 as f32
     }
 
-    /// Whether the spring, `displacement` from its target and moving at `velocity`, has settled, by
-    /// the rule [`spring`] stops by: within 0.01 of it, slower than 0.01 per second. The rule is
-    /// the same for every spring.
+    /// Whether a spring at this displacement and velocity has settled: within 0.01 of the target
+    /// and slower than 0.01 per second.
     pub fn is_settled(self, displacement: f32, velocity: f32) -> bool {
         f64::from(displacement).abs() < SETTLE_DISTANCE && f64::from(velocity).abs() < SETTLE_SPEED
     }
 }
 
-/// A tween's curve: progress in 0..=1 to eased progress. More curves may come.
+/// A tween's curve, from progress in 0..=1 to eased progress.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Easing {
@@ -168,15 +143,14 @@ pub enum Easing {
     EaseInOut,
     /// Material's standard curve, cubic-bezier(0.2, 0, 0, 1).
     Standard,
-    /// Material's standard accelerate curve, cubic-bezier(0.3, 0, 1, 1): slow, then speeding up.
+    /// Material's standard accelerate curve, cubic-bezier(0.3, 0, 1, 1).
     StandardAccelerate,
-    /// Compose's default curve for a `tween` (`FastOutSlowInEasing`), cubic-bezier(0.4, 0, 0.2,
-    /// 1): slow at the start, fast in the middle, slow at the end.
+    /// Compose's `FastOutSlowInEasing`, cubic-bezier(0.4, 0, 0.2, 1).
     FastOutSlowIn,
 }
 
 impl Easing {
-    /// The eased progress at `t`. `t` is clamped to 0..=1, and NaN is 0, so the ends are exact.
+    /// The eased progress at `t`, which is clamped to 0..=1. NaN counts as 0.
     pub fn ease(self, t: f32) -> f32 {
         let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
         if t == 0.0 || t == 1.0 {
@@ -201,19 +175,18 @@ impl Easing {
     }
 }
 
-/// A timed animation: over `duration_ms`, along `easing`. A duration of 0 jumps straight to
-/// the target. Build one with [`Tween::new`]; more fields may come.
+/// A timed animation. A duration of 0 jumps straight to the target.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Tween {
-    /// How long the animation runs, in ms.
+    /// The duration in ms.
     pub duration_ms: u32,
-    /// The curve progress follows.
+    /// The curve the progress follows.
     pub easing: Easing,
 }
 
 impl Tween {
-    /// A tween that runs `duration_ms` ms along `easing`.
+    /// A tween of `duration_ms` along `easing`.
     #[must_use]
     pub const fn new(duration_ms: u32, easing: Easing) -> Tween {
         Tween {
@@ -223,13 +196,11 @@ impl Tween {
     }
 }
 
-/// An animated value: read it like a signal (it is one), and it follows its target over the
-/// frames. `Copy`; it dies with the scope that made it. Like every handle, it panics when used
-/// inside another runtime than the one that made it.
+/// An animated value, read like a signal. Made by [`spring`] and [`tween`].
 ///
-/// The hand-off methods move it directly, for gestures: [`Animated::set_position`] and
-/// [`Animated::set_velocity`] (a fling's velocity handed to an overscroll spring), and
-/// [`Animated::snap_to_target`]. On a dead animation they do nothing.
+/// `Copy`. It dies with the scope that made it, and panics when used inside another runtime than
+/// its own. The methods that move it are for gestures, for example to hand a fling's velocity to a
+/// spring. They do nothing on a dead animation.
 #[derive(Clone, Copy, Debug)]
 pub struct Animated {
     key: Key,
@@ -237,7 +208,7 @@ pub struct Animated {
 }
 
 impl Animated {
-    /// The current value; subscribes the running effect or memo.
+    /// The current value. Subscribes the running effect or memo.
     ///
     /// # Panics
     ///
@@ -247,7 +218,7 @@ impl Animated {
         self.value.get()
     }
 
-    /// The current value without subscribing anyone.
+    /// The current value without subscribing.
     ///
     /// # Panics
     ///
@@ -256,17 +227,16 @@ impl Animated {
         self.value.get_untracked()
     }
 
-    /// Whether the animation still exists (its scope has not been disposed).
+    /// Whether the animation still exists.
     ///
     /// # Panics
     ///
-    /// Outside [`Runtime::enter`](crate::Runtime::enter), or inside another runtime than the
-    /// one that made it.
+    /// Outside [`Runtime::enter`](crate::Runtime::enter), or inside another runtime than its own.
     pub fn is_alive(&self) -> bool {
         self.value.is_alive() && clock().state.borrow().anims.get(self.key).is_some()
     }
 
-    /// Whether it is moving (it then asks for frames), untracked. False once dead.
+    /// Whether it is moving, without subscribing. False once dead.
     ///
     /// # Panics
     ///
@@ -280,8 +250,7 @@ impl Animated {
             .is_some_and(|a| a.active)
     }
 
-    /// Units per second, untracked: a spring's velocity, a running tween's slope, 0 at rest or
-    /// once dead.
+    /// The velocity in units per second, without subscribing. 0 at rest and once dead.
     ///
     /// # Panics
     ///
@@ -295,9 +264,8 @@ impl Animated {
             .map_or(0.0, Anim::velocity)
     }
 
-    /// Jumps to `x` now (readers see it at once), keeping a spring's velocity, and animates to
-    /// the target from there; a tween starts its full duration again from `x`. Not finite:
-    /// ignored.
+    /// Jumps to `x` and animates to the target from there. A spring keeps its velocity, and a tween
+    /// starts its full duration again. Ignored when `x` is not finite.
     pub fn set_position(&self, x: f32) {
         if !x.is_finite() {
             return;
@@ -306,8 +274,7 @@ impl Animated {
         self.write(write.flatten());
     }
 
-    /// Sets a spring's velocity (units per second), so it moves on from where it is. Ignored
-    /// by tweens, and when not finite.
+    /// Sets a spring's velocity in units per second. Ignored by tweens and when `v` is not finite.
     pub fn set_velocity(&self, v: f32) {
         if !v.is_finite() {
             return;
@@ -315,7 +282,7 @@ impl Animated {
         clock().with_anim(self.key, |a| a.set_velocity(f64::from(v)));
     }
 
-    /// Ends the motion at the target now.
+    /// Ends the motion at the target.
     pub fn snap_to_target(&self) {
         let write = clock().with_anim(self.key, Anim::snap);
         self.write(write.flatten());
@@ -330,14 +297,12 @@ impl Animated {
     }
 }
 
-/// A spring that follows `target()`: it starts at the first target, and when a signal the
-/// target reads changes, it moves to the new target, keeping its velocity (a retarget mid-
-/// flight does not stop it first). A target that is not finite is ignored.
+/// A spring that follows `target()`. It starts at the first target. When a signal the target reads
+/// changes, it moves to the new target and keeps its velocity. A target that is not finite is
+/// ignored.
 ///
-/// It integrates the damped spring's exact solution (closed form, per substep), so it is
-/// stable at any stiffness, and a critically damped spring released from rest never
-/// overshoots. It has settled when it is within 0.01 of the target and slower than 0.01 per
-/// second; it then snaps to the target and stops asking for frames.
+/// It settles within 0.01 of the target at less than 0.01 per second, then stops asking for frames.
+/// It is stable at any stiffness.
 ///
 /// ```
 /// use framebind_core::{
@@ -375,9 +340,8 @@ pub fn spring(target: impl Fn() -> f32 + 'static, config: SpringConfig) -> Anima
     )
 }
 
-/// A tween that follows `target()`: it starts at the first target, and when the target
-/// changes it runs from where it is to the new target over the duration, along the easing.
-/// A target that is not finite is ignored.
+/// A tween that follows `target()`. It starts at the first target. When the target changes, it runs
+/// from where it is to the new one over the full duration. A target that is not finite is ignored.
 ///
 /// # Panics
 ///
@@ -399,7 +363,7 @@ pub fn tween(target: impl Fn() -> f32 + 'static, t: Tween) -> Animated {
 fn animate(target: impl Fn() -> f32 + 'static, motion: Motion) -> Animated {
     let value = signal(0.0_f32);
     if owner_disposed() {
-        // `on_cleanup` would never run: register nothing (the signal is already dead).
+        // `on_cleanup` would never run, so register nothing.
         return Animated {
             key: Key::DEAD,
             value,
@@ -417,7 +381,6 @@ fn animate(target: impl Fn() -> f32 + 'static, motion: Motion) -> Animated {
         clock().state.borrow_mut().anims.remove(key);
     });
     let handle = Animated { key, value };
-    // The effect is the only reader of `target`, so the animation follows exactly what it reads.
     effect(move || {
         let t = target();
         if !t.is_finite() {
@@ -429,10 +392,10 @@ fn animate(target: impl Fn() -> f32 + 'static, motion: Motion) -> Animated {
     handle
 }
 
-/// The current frame time in ns on the host's monotonic clock: the latest time given to
-/// [`App::frame`](crate::App::frame), written once per frame before effects run (0 before the
-/// first frame). Reading it tracked re-runs the reader every frame that is drawn, but asks for
-/// no frames by itself.
+/// The time of the latest frame in ns on the host's monotonic clock, 0 before the first one.
+/// Written once per frame before effects run.
+///
+/// Reading it tracked runs the reader again in every frame that is drawn, but asks for no frames.
 ///
 /// # Panics
 ///
@@ -444,41 +407,30 @@ pub fn frame_time() -> Signal<i64> {
         return s;
     }
     let now = clock.state.borrow().frame_ns;
-    // A root scope nobody disposes: the signal lives as long as the runtime.
+    // A root scope that nobody disposes: the signal lives as long as the runtime.
     let s = create_root_scope().run(|| signal(now));
     clock.state.borrow_mut().frame_time = Some(s);
     s
 }
 
-/// Calls `f` once, at the first frame at least `delay_ms` after now, and returns a handle to
-/// cancel it. "Now" is the time of what is being handled: the frame's time inside
-/// [`App::frame`](crate::App::frame), the event's time inside
-/// [`App::pointer`](crate::App::pointer). Anywhere else (in
-/// [`App::update`](crate::App::update), say) the app does not know the time, so the timer
-/// waits for the next frame and counts from that frame's time: it fires at most a frame late,
-/// never early, and asks for that frame (`next_deadline_ns` reports it as due).
+/// Calls `f` once, at the first frame at least `delay_ms` from now. The returned handle can cancel
+/// it.
 ///
-/// Timers fire only inside `App::frame`, before the layout (not in `update` or `pointer`); a
-/// timer due within a frame keeps frames coming, and the host schedules a frame for a later one
-/// from [`App::next_deadline_ns`](crate::App::next_deadline_ns). A host that draws no frame does
-/// not run them: the Android host draws none while the app is in the background (unless the app
-/// keeps its text there) or has no surface, so a timer does not fire until the first frame
-/// after the return. Work that must go on in the background steps from a thread of its own and
-/// sends through a [`UiSender`](crate::UiSender), whose values are delivered without a frame.
+/// "Now" is the time of the event or frame being handled. Anywhere else, for example in
+/// [`App::update`](crate::App::update), the delay counts from the next frame.
 ///
-/// The timer belongs to the current scope: disposing it first drops `f` unrun. Set by a handler
-/// or a [`ticker`] call, it belongs to the scope the handler or ticker was made in instead of
-/// that one call's scope, so the next call does not cancel it. What that call created goes at
-/// the next call, so the timer may outlive it: reach such handles with [`Signal::try_set`] and
-/// [`Signal::try_get`], which do nothing on a dead one, instead of `set` and `get`, which
-/// panic.
+/// Timers fire only inside [`App::frame`](crate::App::frame), before the layout. A host schedules a
+/// frame for them from [`App::next_deadline_ns`](crate::App::next_deadline_ns). A host that draws
+/// no frames, such as Android's in the background, does not run them until the app returns. For
+/// work that must go on, use a thread and a [`UiSender`](crate::UiSender), whose values arrive
+/// without a frame.
 ///
-/// `f` runs as a handler call does: in a fresh scope below the one the timer belongs to. What
-/// it creates (a signal, an effect, a ticker) lives until the next timer of that scope fires,
-/// or until that scope goes, so a timer set again and again (a blink, a timer per tap) does not
-/// pile up what each run makes. A timer `f` sets belongs to the timer's own scope, as one set
-/// by a handler does, so a timer that sets itself again keeps going. Keep what must last
-/// longer in a scope of its own.
+/// The timer belongs to the current scope and is dropped with it. Set in a handler or a [`ticker`]
+/// call, it belongs to the scope that one was made in, so the next call does not cancel it. The
+/// signals that call made may be gone when the timer fires. Use [`Signal::try_set`] and
+/// [`Signal::try_get`] on them.
+///
+/// Signals, effects and tickers that `f` creates live until the next timer of the same scope fires.
 ///
 /// ```
 /// use framebind_core::{Signal, after};
@@ -500,11 +452,8 @@ pub fn after(delay_ms: u32, f: impl FnOnce() + 'static) -> Timer {
     after_with_lead(delay_ms, true, f)
 }
 
-/// [`after`] with no frame lead: as a [sleeping](Ticker::sleep) ticker, the timer asks for no
-/// frame until it is due, and the host wakes for it from
-/// [`App::next_deadline_ns`](crate::App::next_deadline_ns). For a timer whose only effect is
-/// a change at its deadline (the delayed press), where a frame before it would draw nothing
-/// new.
+/// [`after`] that asks for no frame before it is due. For a timer that changes nothing on screen
+/// before its deadline.
 pub(crate) fn after_without_lead(delay_ms: u32, f: impl FnOnce() + 'static) -> Timer {
     after_with_lead(delay_ms, false, f)
 }
@@ -513,10 +462,10 @@ fn after_with_lead(delay_ms: u32, lead: bool, f: impl FnOnce() + 'static) -> Tim
     if owner_disposed() {
         return Timer::new(Key::DEAD);
     }
-    // Not a handler call's scope: that goes at the next call, and the timer must outlive it.
+    // Not the scope of a handler's call: the timer must outlive it.
     let owner = lasting_owner();
-    // Its own scope, disposed when it fires, so a long-lived owner does not collect one cleanup
-    // per timer it ever set.
+    // A scope of its own, disposed when it fires. A long-lived owner would otherwise collect one
+    // cleanup per timer.
     let scope = scope_below(owner);
     let delay_ns = i64::from(delay_ms) * 1_000_000;
     let key = {
@@ -545,8 +494,8 @@ fn after_with_lead(delay_ms: u32, lead: bool, f: impl FnOnce() + 'static) -> Tim
     Timer::new(key)
 }
 
-/// A handle to an [`after`] timer: `Copy`, and dropping it does not cancel the timer. It panics
-/// when used inside another runtime than the one that made it.
+/// A handle to an [`after`] timer. Dropping it does not cancel the timer. Panics when used inside
+/// another runtime than its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Timer {
     key: Key,
@@ -561,7 +510,7 @@ impl Timer {
         }
     }
 
-    /// Drops the callback unrun. Does nothing once it fired or was cancelled.
+    /// Drops the callback without calling it. Does nothing once the timer fired or was cancelled.
     ///
     /// # Panics
     ///
@@ -569,13 +518,12 @@ impl Timer {
     pub fn cancel(self) {
         let removed = clock().state.borrow_mut().timers.remove(self.key);
         if let Some(timer) = removed {
-            // Frees its scope (whose cleanup finds nothing left), then drops `f` with no
-            // borrow held.
+            // Frees its scope, then drops `f` with no borrow held.
             timer.scope.dispose();
         }
     }
 
-    /// Whether it has neither fired nor been cancelled (nor lost its scope).
+    /// Whether it has neither fired nor been cancelled.
     ///
     /// # Panics
     ///
@@ -585,46 +533,38 @@ impl Timer {
     }
 }
 
-/// A per-frame callback for motion that is not a spring or a tween (a fling's decay): once
-/// [started](Ticker::start), `f(dt_ms)` is called in every frame, with the milliseconds since
-/// the previous call, and keeps frames coming until it returns false or the ticker is
-/// [stopped](Ticker::stop). It starts stopped. Motion that changes in steps lets the ticker
-/// [sleep](Ticker::sleep) between them, so it asks for frames only at its step rate.
+/// A callback for every frame, for motion that is not a spring or a tween. It begins stopped. After
+/// [`Ticker::start`], `f(dt_ms)` is called in every frame and keeps frames coming until it returns
+/// false or [`Ticker::stop`] is called.
 ///
-/// The first call after a start gets the time since the start: since the event's time when
-/// started in a [`App::pointer`](crate::App::pointer) handler (a fling released by an `Up`
-/// counts from the `Up`), since the frame's time inside a frame, and 0 elsewhere. `dt_ms` is
-/// never negative and at most 64 (a stalled frame does not throw the motion far). Tickers run
-/// in [`App::frame`](crate::App::frame) after the animations step and before effects; one
-/// started there is first called in the next frame. A ticker, asleep or not, runs only in a
-/// frame: while a host draws none (the Android host in the background, unless the app keeps
-/// its text there, or with no surface) it does not run, and its next call comes with the first
-/// frame after. For steps that must go on then, send from a thread through a
-/// [`UiSender`](crate::UiSender): its values are delivered without a frame.
+/// `dt_ms` is the time since the previous call, in 0..=64 ms. For the first call it is the time
+/// since the start if that was in an event or a frame, and else 0. Motion in steps can
+/// [sleep](Ticker::sleep) between them.
 ///
-/// Each call of `f` runs in a fresh scope below the scope that made the ticker, disposed before
-/// the next call, so what a call creates does not pile up (an [`after`] timer it sets belongs
-/// to the ticker's scope instead). `f` is dropped when that scope is disposed. A call that
-/// panics stops the ticker; the panic propagates from `App::frame` after the other tickers ran.
+/// Tickers run in [`App::frame`](crate::App::frame) after the animations and before effects. One
+/// started there is first called in the next frame. They do not run while a host draws no frames,
+/// such as Android's in the background. For work that must go on, use a thread and a
+/// [`UiSender`](crate::UiSender).
+///
+/// What a call creates lives until the next call, except an [`after`] timer. `f` is dropped with
+/// the scope that made the ticker. A call that panics stops the ticker, and `App::frame` raises the
+/// panic after the other tickers ran.
 ///
 /// # Panics
 ///
 /// Outside [`Runtime::enter`](crate::Runtime::enter).
-pub fn ticker(f: impl FnMut(f32) -> bool + 'static) -> Ticker {
+pub fn ticker(mut f: impl FnMut(f32) -> bool + 'static) -> Ticker {
     if owner_disposed() {
         return Ticker::new(Key::DEAD);
     }
-    let mut f = f;
     let mut calls = CallScopes::new();
-    // Owned by a disposed scope: false, which stops it.
     let f: Rc<RefCell<dyn FnMut(f32) -> bool>> = Rc::new(RefCell::new(move |dt: f32| {
         calls.run(|| f(dt)).unwrap_or(false)
     }));
     add_ticker(f)
 }
 
-/// Makes the ticker's slot, freed with the current scope. Apart from [`ticker`], which is compiled
-/// for every closure, so that an app holds it once.
+/// Makes the ticker's slot, freed with the current scope. Not generic, so it is compiled once.
 #[inline(never)]
 fn add_ticker(f: Rc<RefCell<dyn FnMut(f32) -> bool>>) -> Ticker {
     let key = clock().state.borrow_mut().tickers.insert(TickerSlot {
@@ -642,8 +582,8 @@ fn add_ticker(f: Rc<RefCell<dyn FnMut(f32) -> bool>>) -> Ticker {
     Ticker::new(key)
 }
 
-/// A handle to a [`ticker`]: `Copy`; it dies with the scope that made it. It panics when used
-/// inside another runtime than the one that made it.
+/// A handle to a [`ticker`]. `Copy`. It dies with the scope that made it and panics when used
+/// inside another runtime than its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Ticker {
     key: Key,
@@ -658,8 +598,7 @@ impl Ticker {
         }
     }
 
-    /// Starts calling it every frame (see [`ticker`] for the first `dt_ms`). Does nothing
-    /// while it runs (asleep too: see [`Ticker::sleep`]), or once it is dead.
+    /// Starts the calls. Does nothing while it runs, asleep included, or once it is dead.
     ///
     /// # Panics
     ///
@@ -678,8 +617,7 @@ impl Ticker {
         }
     }
 
-    /// Stops the calls (and the frames they asked for), and drops a [sleep](Ticker::sleep).
-    /// Does nothing once stopped or dead.
+    /// Stops the calls and drops a [sleep](Ticker::sleep).
     ///
     /// # Panics
     ///
@@ -692,20 +630,16 @@ impl Ticker {
         }
     }
 
-    /// Skips its calls until the first frame at least `delay_ms` after now, for motion that
-    /// changes in steps (a spinner whose dot moves 8 times a second): call it from the
-    /// ticker's own callback with the time to its next step, and return true. "Now" is as for
-    /// [`after`]: the time of what is being handled (the frame's, inside a ticker call or a
-    /// paint); anywhere else the app does not know the time, so the sleep counts from the next
-    /// frame, which it asks for. While it sleeps the ticker still [runs](Ticker::is_running)
-    /// but asks for no frame: [`App::next_deadline_ns`](crate::App::next_deadline_ns) reports
-    /// its wake time for the host to schedule a frame then, and no frame comes before unless
-    /// something else asks. Its next call's `dt_ms` is the time since its last call, capped at
-    /// 64 ms as always: read [`frame_time`] for the time itself.
+    /// Skips the calls until the first frame at least `delay_ms` from now, for motion that changes
+    /// in steps. Call it from the ticker's own callback and return true.
     ///
-    /// A later call replaces the wake time; [`Ticker::start`] (while it runs) leaves it, and
-    /// [`Ticker::stop`] drops it. After a delay of 0 the next frame calls it. Does nothing
-    /// while it is stopped, or once it is dead. Touches no heap.
+    /// "Now" is as for [`after`]. While it sleeps, the ticker still [runs](Ticker::is_running) but
+    /// asks for no frame. [`App::next_deadline_ns`](crate::App::next_deadline_ns) reports its wake
+    /// time. The next call's `dt_ms` is still capped at 64 ms, so read [`frame_time`] for longer
+    /// steps.
+    ///
+    /// A later call replaces the wake time, and [`Ticker::stop`] drops it. Does nothing while the
+    /// ticker is stopped or dead.
     ///
     /// # Panics
     ///
@@ -723,7 +657,6 @@ impl Ticker {
                     t.wake_ns = Some(now.saturating_add(delay_ns));
                     t.sleep_from_next_ns = None;
                 }
-                // As `after`: counted from the next frame, when it starts.
                 None => {
                     t.wake_ns = None;
                     t.sleep_from_next_ns = Some(delay_ns);
@@ -732,16 +665,9 @@ impl Ticker {
         }
     }
 
-    /// [`Ticker::sleep`] with an absolute wake time: skips its calls until the first frame at
-    /// or after `wake_ns`, on the clock of [`frame_time`] (the times passed to
-    /// [`App::frame`](crate::App::frame)). For motion that steps on a fixed grid: the next
-    /// step's time is exact, which a delay in whole ms cannot be. A time already past
-    /// wakes it at the next frame. Unlike `sleep`, a call outside a frame does not wait for a
-    /// frame to count from.
-    ///
-    /// A later call (or `sleep`) replaces the wake time; [`Ticker::start`] (while it runs)
-    /// leaves it, [`Ticker::stop`] drops it, and a clock reset moves it back with the clock, as
-    /// it does a `sleep`. Does nothing while it is stopped, or once it is dead. Touches no heap.
+    /// [`Ticker::sleep`] until the first frame at or after `wake_ns`, on the clock of
+    /// [`frame_time`]. For steps on an exact grid, which a delay in whole ms cannot give. A time in
+    /// the past wakes it at the next frame.
     ///
     /// # Panics
     ///
@@ -755,7 +681,7 @@ impl Ticker {
         }
     }
 
-    /// Whether it is started (and alive).
+    /// Whether it is started and alive.
     ///
     /// # Panics
     ///
@@ -770,21 +696,18 @@ impl Ticker {
     }
 }
 
-/// A [`ticker`]'s state in the clock.
 struct TickerSlot {
-    /// Runs the user's function in its call scope (see [`ticker`]).
     f: Rc<RefCell<dyn FnMut(f32) -> bool>>,
     running: bool,
-    /// The time it was last called (or started at); `None`: its next call gets 0.
+    /// When it was last called or started. With `None` its next call gets 0.
     last_ns: Option<i64>,
-    /// While it runs: no call before this time (see [`Ticker::sleep`]).
+    /// No call before this time while it runs.
     wake_ns: Option<i64>,
-    /// A sleep set outside a frame or event: this long from the next frame's start, when it
-    /// becomes `wake_ns` (as an [`after`] timer waits for a frame to count from).
+    /// A sleep set outside a frame or an event. The next frame turns it into `wake_ns`.
     sleep_from_next_ns: Option<i64>,
 }
 
-/// One ticker call due in a frame, taken out of the clock so it runs with no borrow held.
+/// One ticker call due in a frame, taken out of the clock so that it runs with no borrow held.
 pub(crate) struct TickerCall {
     key: Key,
     f: Rc<RefCell<dyn FnMut(f32) -> bool>>,
@@ -792,29 +715,27 @@ pub(crate) struct TickerCall {
 }
 
 impl TickerCall {
-    /// Calls it; returns whether it wants to go on. Owned by a disposed scope: false.
+    /// Calls the ticker. Returns whether it wants to go on.
     pub(crate) fn call(&self) -> bool {
         let Ok(mut f) = self.f.try_borrow_mut() else {
-            // Already running (a ticker cannot call itself): skip this frame.
+            // Already running. Skip this frame.
             return true;
         };
         f(self.dt_ms)
     }
 }
 
-/// The current runtime's clock.
 pub(crate) fn clock() -> Rc<Clock> {
     extension::<Clock>()
 }
 
-/// The animations and timers of one runtime, stepped by the app's frames. Borrowed only
-/// briefly: no user code runs (and no signal is written) while it is borrowed.
+/// The animations and timers of one runtime. No user code runs and no signal is written while it is
+/// borrowed.
 pub(crate) struct Clock {
     state: RefCell<ClockState>,
 }
 
 impl Default for Clock {
-    /// The current runtime's clock: its handles carry that runtime's id.
     fn default() -> Self {
         let runtime = current_runtime_id();
         Clock {
@@ -830,23 +751,20 @@ impl Default for Clock {
 
 #[derive(Default)]
 struct ClockState {
-    /// The last frame's time.
     frame_ns: i64,
     /// The time of the last frame or event seen.
     latest_ns: i64,
-    /// The time timers set now count from: the frame's or event's being handled, if any.
+    /// The time of the frame or event being handled, which new timers count from.
     dispatch_ns: Option<i64>,
-    /// The frame time animations were last stepped to; `None` while none runs.
+    /// The frame time animations were last stepped to, `None` while none runs.
     last_step_ns: Option<i64>,
     anims: Slots<Anim>,
     timers: Slots<PendingTimer>,
     tickers: Slots<TickerSlot>,
     next_timer_seq: u64,
     frame_time: Option<Signal<i64>>,
-    /// The scopes timer callbacks run in, one set per scope the timers belong to (`None`: no
-    /// scope): each callback's scope goes when the next timer of the same owner fires (see
-    /// [`PendingTimer::fire`]). Entries of owners that went are dropped once they are as many as
-    /// those kept, so this follows the owners alive.
+    /// The scopes timer callbacks run in, one entry per owner of timers. Entries whose owner is
+    /// gone are pruned now and then.
     fired: HashMap<Option<Scope>, CallScopes>,
     /// The size at which `fired` is pruned next.
     prune_fired_at: usize,
@@ -856,9 +774,8 @@ struct ClockState {
 const PRUNE_FIRED_MIN: usize = 16;
 
 impl Clock {
-    /// Starts a frame at `now_ns`: the new frame time, whichever way it moved. A step back or
-    /// of more than 10 s makes this frame step animations by 0. Timers set since the last frame
-    /// or event start counting now.
+    /// Starts a frame at `now_ns`. A step back or of more than 10 s makes this frame step
+    /// animations by 0. Timers and sleeps set since the last frame or event start counting now.
     pub(crate) fn begin_frame(&self, now_ns: i64) {
         let mut s = self.state.borrow_mut();
         let step = now_ns.saturating_sub(s.frame_ns);
@@ -879,21 +796,18 @@ impl Clock {
         }
     }
 
-    /// Notes an event's time.
     pub(crate) fn note_event_time(&self, time_ns: i64) {
         self.state.borrow_mut().observe(time_ns);
     }
 
-    /// Whether timers may count from an event at `time_ns`: any time from 10 s before the
-    /// latest known time to a day after it (an idle app sees no frames, so a real event can be
-    /// far ahead of the last one). Further back is a clock reset; further ahead, or within a
-    /// day of `i64::MAX` (where deadlines saturate), a broken clock.
+    /// Whether timers may count from an event at `time_ns`. Up to a day ahead is plausible, since
+    /// an idle app sees no frames. Further ahead or more than 10 s back is a broken or reset clock.
     pub(crate) fn trusts_event_time(&self, time_ns: i64) -> bool {
         let ahead = time_ns.saturating_sub(self.state.borrow().latest_ns);
         (-TIME_JUMP_NS..=MAX_IDLE_NS).contains(&ahead) && time_ns <= i64::MAX - MAX_IDLE_NS
     }
 
-    /// Makes timers set until the guard drops count from `time_ns`.
+    /// Makes timers count from `time_ns` until the guard drops.
     pub(crate) fn dispatch_at(self: &Rc<Self>, time_ns: i64) -> DispatchGuard {
         let previous = self.state.borrow_mut().dispatch_ns.replace(time_ns);
         DispatchGuard {
@@ -902,18 +816,15 @@ impl Clock {
         }
     }
 
-    /// The time of what is being handled: the event's inside a trusted
-    /// [`App::pointer`](crate::App::pointer), the frame's inside `App::frame`; `None` elsewhere.
+    /// The time of the event or frame being handled.
     pub(crate) fn dispatch_ns(&self) -> Option<i64> {
         self.state.borrow().dispatch_ns
     }
 
-    /// The last frame's time.
     pub(crate) fn frame_ns(&self) -> i64 {
         self.state.borrow().frame_ns
     }
 
-    /// The owners whose timer callbacks' scopes are kept (see `ClockState::fired`).
     #[cfg(test)]
     pub(crate) fn timer_owners(&self) -> usize {
         self.state.borrow().fired.len()
@@ -923,10 +834,8 @@ impl Clock {
         self.state.borrow().frame_time
     }
 
-    /// Whether an animation runs, a ticker runs awake or a sleeping one is due (its wake time
-    /// gets no lead: a frame before it draws nothing, and the host asks for the deadline again),
-    /// or a timer is due within a frame (or waits for one to count from). A timer set by
-    /// [`after_without_lead`] gets no lead either, as a sleeping ticker.
+    /// Whether a frame is wanted: an animation runs, a ticker is awake or due, or a timer is due
+    /// within a frame.
     pub(crate) fn wants_frame(&self) -> bool {
         let s = self.state.borrow();
         let soon = s.latest_ns.saturating_add(TIMER_LEAD_NS);
@@ -935,18 +844,15 @@ impl Clock {
             t.deadline.unwrap_or(s.latest_ns) <= due_by
         };
         s.anims.iter().any(|a| a.active)
-            // A sleeping ticker only once it is due: its wake time is the host's to schedule
-            // (unlike a timer's, no lead: a step a frame late is no matter, a frame early is
-            // a wasted one).
+            // A sleeping ticker gets no lead: a step a frame late does not matter, and a frame
+            // early is wasted.
             || s.tickers
                 .iter()
                 .any(|t| t.running && t.wake_ns.is_none_or(|w| w <= s.latest_ns))
             || s.timers.iter().any(timer_due)
     }
 
-    /// Puts the running tickers' calls for a frame at `now` in `calls` (emptied first), each
-    /// with its time since its last call (which becomes `now`). The caller keeps `calls` from
-    /// frame to frame, so a steady frame's calls touch no heap.
+    /// Fills `calls` with the ticker calls due in a frame at `now`. The caller reuses the list.
     pub(crate) fn ticker_calls(&self, now: i64, calls: &mut Vec<TickerCall>) {
         let mut s = self.state.borrow_mut();
         calls.clear();
@@ -955,7 +861,7 @@ impl Clock {
             let Some(t) = slot.value.as_mut().filter(|t| t.running) else {
                 continue;
             };
-            // Asleep until later (see `Ticker::sleep`); due now, it wakes for this call.
+            // Asleep until later.
             if t.wake_ns.is_some_and(|w| w > now) {
                 continue;
             }
@@ -976,7 +882,7 @@ impl Clock {
         }
     }
 
-    /// Stops the ticker of `call` (it returned false or panicked).
+    /// Stops a ticker that returned false or panicked.
     pub(crate) fn stop_ticker(&self, call: &TickerCall) {
         if let Some(t) = self.state.borrow_mut().tickers.get_mut(call.key) {
             t.running = false;
@@ -989,12 +895,12 @@ impl Clock {
         self.state.borrow().next_deadline()
     }
 
-    /// The earliest wake time of a running ticker that is asleep.
+    /// The earliest wake time of a sleeping ticker.
     pub(crate) fn next_ticker_wake_ns(&self) -> Option<i64> {
         self.state.borrow().next_ticker_wake()
     }
 
-    /// Timers set from now on fire at a later frame than the ones before this mark.
+    /// Timers set after this mark wait for a later frame.
     pub(crate) fn timer_mark(&self) -> u64 {
         self.state.borrow().next_timer_seq
     }
@@ -1011,7 +917,7 @@ impl Clock {
         s.timers.remove(key)
     }
 
-    /// Steps the running animations to `now`; returns the values to write into their signals.
+    /// Steps the running animations to `now` and returns the values to write into their signals.
     pub(crate) fn step(&self, now: i64) -> Vec<(Signal<f32>, f32)> {
         let mut s = self.state.borrow_mut();
         if !s.anims.iter().any(|a| a.active) {
@@ -1036,12 +942,11 @@ impl Clock {
         writes
     }
 
-    /// Runs `f` on the animation `key`, if it exists. `f` must not call user code.
+    /// Runs `f`, which must not call user code, on the animation `key` if it exists.
     ///
-    /// An animation that `f` sets moving while none was being stepped counts from the time of
-    /// what is being handled (an event, a frame), as [`Ticker::start`] does, so its first frame
-    /// moves. With nothing being handled it counts from its first frame (which steps by 0). A
-    /// base already set by a running animation is kept: moving it would cut that one's step.
+    /// An animation that `f` starts counts from the event or frame being handled, or else from its
+    /// first frame. While another animation runs, the shared step base stays, since moving it would
+    /// cut that one's step.
     fn with_anim<R>(&self, key: Key, f: impl FnOnce(&mut Anim) -> R) -> Option<R> {
         let mut state = self.state.borrow_mut();
         let s = &mut *state;
@@ -1049,8 +954,8 @@ impl Clock {
         let was_active = anim.active;
         let r = f(anim);
         if !was_active && anim.active {
-            // With no other one moving, a base is left over from motion that was ended between
-            // frames (a snap, a disposed scope) and is as old as that motion.
+            // With no other one moving, the base is left over from motion that ended between
+            // frames.
             let alone = s.anims.iter().filter(|a| a.active).nth(1).is_none();
             if alone || s.last_step_ns.is_none() {
                 s.last_step_ns = s.dispatch_ns;
@@ -1061,8 +966,7 @@ impl Clock {
 }
 
 impl ClockState {
-    /// The earliest deadline: of the timers (one still waiting for a frame to count from is
-    /// due now) and of the running tickers asleep (see [`Ticker::sleep`]).
+    /// The earliest timer deadline or ticker wake time.
     fn next_deadline(&self) -> Option<i64> {
         self.timer_deadline()
             .into_iter()
@@ -1070,7 +974,6 @@ impl ClockState {
             .min()
     }
 
-    /// The wake time of the earliest running ticker that is asleep (see [`Ticker::sleep`]).
     fn next_ticker_wake(&self) -> Option<i64> {
         self.ticker_wakes().min()
     }
@@ -1080,12 +983,11 @@ impl ClockState {
         self.tickers
             .iter()
             .filter(|t| t.running)
-            // A sleep waiting for a frame to count from is due now, as such a timer is.
+            // A sleep that waits for a frame to count from is due now, like such a timer.
             .filter_map(|t| t.wake_ns.or(t.sleep_from_next_ns.map(|_| self.latest_ns)))
     }
 
-    /// The earliest timer deadline; a timer still waiting for a frame to count from is due
-    /// now.
+    /// The earliest timer deadline. A timer that waits for a frame to count from is due now.
     fn timer_deadline(&self) -> Option<i64> {
         self.timers
             .iter()
@@ -1093,8 +995,8 @@ impl ClockState {
             .min()
     }
 
-    /// Takes `t` as the latest time. More than 10 s back is a clock reset: pending timers move
-    /// back with it, keeping their remaining delay.
+    /// Takes `t` as the latest time. More than 10 s back is a clock reset: pending timers and
+    /// sleeps move back with it.
     fn observe(&mut self, t: i64) {
         let back = self.latest_ns.saturating_sub(t);
         if back > TIME_JUMP_NS {
@@ -1103,7 +1005,6 @@ impl ClockState {
                     *d = d.saturating_sub(back);
                 }
             }
-            // A sleeping ticker keeps its remaining sleep too.
             for ticker in self.tickers.iter_mut() {
                 if let Some(w) = &mut ticker.wake_ns {
                     *w = w.saturating_sub(back);
@@ -1114,7 +1015,7 @@ impl ClockState {
     }
 }
 
-/// Restores the previous dispatch time on drop (on unwind too).
+/// Restores the previous dispatch time on drop.
 pub(crate) struct DispatchGuard {
     clock: Rc<Clock>,
     previous: Option<i64>,
@@ -1128,7 +1029,7 @@ impl Drop for DispatchGuard {
     }
 }
 
-/// `x` as an `f32`, clamped to ±`f32::MAX` so a huge value does not become infinite.
+/// `x` clamped to ±`f32::MAX`.
 fn finite_f32(x: f64) -> f32 {
     x.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32
 }
@@ -1138,7 +1039,7 @@ pub(crate) struct PendingTimer {
     /// `None` until a frame gives it a time to count from.
     deadline: Option<i64>,
     delay_ns: i64,
-    /// Due within [`TIMER_LEAD_NS`], it asks for frames; without a lead, only once due.
+    /// Whether it asks for frames from [`TIMER_LEAD_NS`] before it is due.
     lead: bool,
     seq: u64,
     f: Box<dyn FnOnce()>,
@@ -1147,13 +1048,13 @@ pub(crate) struct PendingTimer {
 }
 
 impl PendingTimer {
-    /// Calls the callback in a fresh call scope below the scope that owns the timer, after the
-    /// one its previous timer ran in goes (see [`after`]).
+    /// Calls the callback in a fresh call scope of the timer's owner, once the scope of that
+    /// owner's previous timer is disposed.
     pub(crate) fn fire(self) {
         let PendingTimer {
             f, owner, scope, ..
         } = self;
-        // Its cleanup finds the timer already taken out.
+        // The scope's cleanup finds the timer already taken out.
         scope.dispose();
         if owner.is_some_and(|o| !o.is_alive()) {
             // Unreachable: the timer's scope died with its owner and took the timer out.
@@ -1163,12 +1064,10 @@ impl PendingTimer {
         let kept = clock.state.borrow_mut().fired.remove(&owner);
         let mut calls = kept.unwrap_or_else(|| match owner {
             Some(o) => o.run(CallScopes::new),
-            // Called with no current scope (in `App::frame`): each call gets a root scope.
             None => CallScopes::new(),
         });
-        // Disposes the previous callback's scope first, which may dispose the owner too. A
-        // panic is caught so `calls` goes back as after any call: dropped in the unwind, it
-        // would dispose this call's scope (and run its cleanups) there and then.
+        // A panic is caught so that `calls` is kept. Dropped in the unwind, it would run this
+        // call's cleanups there.
         let ran = catch_unwind(AssertUnwindSafe(|| calls.run(f)));
         if owner.is_none_or(Scope::is_alive) {
             let dead = {
@@ -1176,7 +1075,7 @@ impl PendingTimer {
                 s.fired.insert(owner, calls);
                 s.prune_fired()
             };
-            // Their scopes went with their owners: nothing runs as they drop.
+            // Their scopes went with their owners, so nothing runs as they drop.
             drop(dead);
         }
         if let Err(panic) = ran {
@@ -1186,8 +1085,8 @@ impl PendingTimer {
 }
 
 impl ClockState {
-    /// Takes out the [`ClockState::fired`] entries of owners that went, once there are as many
-    /// entries as there were after the last prune.
+    /// Takes out the [`ClockState::fired`] entries whose owner is gone, once there are enough
+    /// entries.
     fn prune_fired(&mut self) -> Vec<CallScopes> {
         if self.fired.len() < self.prune_fired_at {
             return Vec::new();
@@ -1211,7 +1110,6 @@ struct Anim {
     motion: Motion,
     /// Set by the first target, which it starts at.
     started: bool,
-    /// Moving: stepped each frame, and wants frames.
     active: bool,
     /// The value last written to the signal.
     shown: f32,
@@ -1280,7 +1178,8 @@ impl Anim {
         }
     }
 
-    /// A new target. The first one is where it starts: returns the value to show.
+    /// Sets a new target. The first one is where the animation starts. Returns the value to show,
+    /// if it changed.
     fn retarget(&mut self, t: f64) -> Option<f32> {
         if !self.started {
             self.started = true;
@@ -1330,7 +1229,6 @@ impl Anim {
             } => {
                 (*from, *elapsed_ns) = (p, 0.0);
                 if *duration_ns <= 0.0 {
-                    // No duration: it stays at the target.
                     self.active = false;
                     return self.show();
                 }
@@ -1362,7 +1260,7 @@ impl Anim {
         self.show()
     }
 
-    /// The value to write when it differs from the one shown.
+    /// The current value if it differs from the one shown.
     fn show(&mut self) -> Option<f32> {
         let p = finite_f32(self.position());
         (p != self.shown).then(|| {
@@ -1371,7 +1269,7 @@ impl Anim {
         })
     }
 
-    /// Advances by `dt_ns` (0 included: a spring already at rest settles).
+    /// Advances by `dt_ns`. With 0, a spring already at rest settles.
     fn advance(&mut self, dt_ns: i64) {
         match &mut self.motion {
             Motion::Spring {
@@ -1412,8 +1310,8 @@ impl Anim {
     }
 }
 
-/// The exact solution of `x'' = −ω²x − 2ζωx'` after `t` seconds from displacement `x0` and
-/// velocity `v0`: the new displacement and velocity.
+/// The exact solution of `x'' = −ω²x − 2ζωx'` after `t` seconds, from displacement `x0` and
+/// velocity `v0`.
 fn spring_step(x0: f64, v0: f64, omega: f64, zeta: f64, t: f64) -> (f64, f64) {
     if (zeta - 1.0).abs() < CRITICAL_BAND {
         let e = (-omega * t).exp();
@@ -1439,8 +1337,7 @@ fn spring_step(x0: f64, v0: f64, omega: f64, zeta: f64, t: f64) -> (f64, f64) {
     }
 }
 
-/// A generational slot key. A removed slot's generation moves on, so old keys are dead.
-/// `runtime` names the runtime whose clock issued it.
+/// A generational slot key. Removing a slot's value makes its old keys dead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Key {
     index: u32,
@@ -1449,7 +1346,7 @@ pub(crate) struct Key {
 }
 
 impl Key {
-    /// Never issued: generations start at 1. It is dead in every runtime.
+    /// Dead in every runtime: generations start at 1.
     pub(crate) const DEAD: Key = Key {
         index: u32::MAX,
         generation: 0,
@@ -1462,8 +1359,7 @@ struct Slot<T> {
     value: Option<T>,
 }
 
-/// A small generational arena, of one runtime's clock (and of its host-fling handles,
-/// `crate::fling`).
+/// A small generational arena for one runtime's animations, timers and host-fling handles.
 pub(crate) struct Slots<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,
@@ -1485,8 +1381,7 @@ impl<T> Slots<T> {
         }
     }
 
-    /// Panics for a key another runtime's clock issued: a handle used in the wrong runtime
-    /// would otherwise name one of this runtime's animations or timers.
+    /// Panics for a key of another runtime, which would otherwise name one of this runtime's slots.
     fn check(&self, key: Key) {
         if key != Key::DEAD && key.runtime != self.runtime {
             panic!("{FOREIGN_HANDLE}");

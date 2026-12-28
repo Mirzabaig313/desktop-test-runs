@@ -1,6 +1,4 @@
-//! An element's way to its node through `Weak<Shared>`, and the decisions made there: what holds
-//! it, an action, a custom action, a panic. The elements are the tests' stand-ins, so this runs on
-//! the Mac host and on the Catalyst target.
+//! An element's way to its node, with the tests' stand-in elements.
 
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -17,11 +15,8 @@ use crate::test_support::{
     FakeElement, FakePort, gallery_app, labelled, record, take_lines, test_hook, with_process_sink,
 };
 
-/// The gallery's scale: points to pixels.
 const SCALE: f32 = 2.0;
 
-/// The gallery on Home with the glue attached to a stand-in view and asked once, so its tree is
-/// built, and the id of the "Add one" button.
 fn asked() -> (framebind_core::App, AppleAccessibility<FakePort>, NodeId) {
     let (mut app, _) = gallery_app(SCALE, 1600.0);
     let mut accessibility = AppleAccessibility::new(FakePort::default());
@@ -35,7 +30,6 @@ fn asked() -> (framebind_core::App, AppleAccessibility<FakePort>, NodeId) {
     (app, accessibility, add)
 }
 
-/// Ids of the hand-built tree of [`hand_built`].
 const GROUP: NodeId = NodeId(1);
 const INNER: NodeId = NodeId(2);
 const TOP: NodeId = NodeId(4);
@@ -52,9 +46,8 @@ fn button(label: &str, y: f64) -> Node {
     node
 }
 
-/// Shared state attached to a stand-in view, holding a window with a group of two buttons
-/// (a container), a top-level button, a field with a "Show" button inside (its extra action)
-/// and a label.
+/// A window with a group of two buttons, a button, a field with a "Show" button inside, and a
+/// label.
 fn hand_built() -> Rc<Shared<FakeElement>> {
     let mut window = Node::new(Role::Window);
     window.set_bounds(Rect::new(0.0, 0.0, 200.0, 400.0));
@@ -105,15 +98,13 @@ fn a_retained_element_answers_nothing_after_forget() {
     };
     assert_eq!(read(&lookup).as_deref(), Some("Add one"), "a live node");
 
-    // The move to the background: the tree goes, the element VoiceOver keeps stays.
+    // VoiceOver still keeps the element.
     accessibility.forget_tree();
     assert_eq!(read(&lookup), None, "no tree, no answer");
 
-    // The next question builds the tree again, and the node is the same node.
     assert!(!accessibility.elements(&mut app, SCALE).is_null());
     assert_eq!(read(&lookup).as_deref(), Some("Add one"));
 
-    // The host's destroy drops the glue: the element answers nothing and keeps no state alive.
     let state = Rc::downgrade(accessibility.shared());
     drop(accessibility);
     assert!(lookup.shared().is_none(), "the element holds no Shared");

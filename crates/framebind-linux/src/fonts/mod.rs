@@ -1,18 +1,10 @@
-//! The system's fonts on Linux: fontconfig's sorted list for `sans-serif` and the user's
-//! language, as a font chain.
+//! The system's font chain: fontconfig's sorted list for `sans-serif` and the user's language.
 //!
-//! The list is the one GTK and Qt apps get, so the app's text falls back as theirs does, and its
-//! order is kept: fontconfig has ranked the user's language already. What fontconfig returns
-//! is outside input ([`font_list`] checks every path, index and format), and it comes through
-//! [`SortedFonts`], so everything here but [`system_fonts`] runs on any machine:
+//! GTK and Qt use the same list, so text falls back as in their apps. The paths, indexes and
+//! formats fontconfig returns are checked.
 //!
-//! - `fontconfig` calls `libfontconfig` and holds its answer.
-//! - `files` opens a font file: mapped when it is root's, below a folder only root can change,
-//!   else read.
-//!
-//! The host's log lines hold counts only, never a path or a family name. fontconfig writes lines of
-//! its own to standard error, past the host's log: for a configuration file it cannot read or
-//! parse, with that file's path.
+//! Log lines hold counts only. fontconfig itself may still print the path of a broken configuration
+//! file to standard error.
 
 use std::ffi::CStr;
 
@@ -29,35 +21,25 @@ mod files;
 )]
 mod fontconfig;
 
-/// The most fonts the chain takes from fontconfig's list, the primary font included; the rest
-/// are left out and counted (`fonts_skipped=<n>`), never the first font of a language of
-/// [`LANGUAGES`] ([`within_bound`]).
-///
-/// It is larger than the Apple host's `framebind_apple::MAX_FONT_ENTRIES` (64), because the lists
-/// differ. CoreText answers with a short cascade chosen for the user's languages; fontconfig gives
-/// every installed font that adds a character, and Noto has a font for each script: Ubuntu 24.04
-/// with Noto's core, CJK and emoji packages gives 164. A font of the chain that no text has needed
-/// costs its path and tags, as its file is not opened.
+/// The most fonts in the chain. fontconfig lists every font that adds a character, 164 of them on
+/// Ubuntu 24.04 with the Noto packages. A font costs only its path and tags until text needs it.
 pub(crate) const MAX_FONT_ENTRIES: usize = 256;
 
-/// The most entries of fontconfig's list read to choose the chain from, so a broken count does not
-/// keep the start busy; the rest are left out and counted (`fonts_skipped=<n>`).
+/// The most entries read from fontconfig's list.
 const MAX_SORTED_FONTS: usize = 4096;
 
-/// The longest font file path taken, in bytes: Linux's `PATH_MAX`, which counts the NUL, less
-/// that NUL.
+/// Linux's `PATH_MAX` without the NUL.
 const MAX_FONT_PATH_BYTES: usize = 4095;
 
-/// The font formats the text crate reads, as fontconfig names them (`FC_FONTFORMAT`).
+/// The formats the text crate reads, by their `FC_FONTFORMAT` names.
 const FORMATS: [&[u8]; 2] = [b"TrueType", b"CFF"];
 
-/// The bits of fontconfig's `index` that hold the face of the file; the bits above hold a
-/// variable font's named instance, which the chain does not tell apart (the text crate sets the
-/// weight itself).
+/// The face within the file. The bits above hold a named instance of a variable font, which is
+/// ignored because the text crate sets the weight itself.
 const FACE_MASK: u32 = 0xffff;
 
-/// The languages looked for in each font, as fontconfig names them, and the tag the chain takes
-/// for each: the CJK languages, and one language for each script the text crate steers by.
+/// The languages checked for each font, by fontconfig's name and the chain's tag: the CJK
+/// languages, and one for each script the text crate tells apart.
 const LANGUAGES: [(&CStr, &str); 14] = [
     (c"ja", "ja"),
     (c"ko", "ko"),
@@ -75,37 +57,35 @@ const LANGUAGES: [(&CStr, &str); 14] = [
     (c"und-zsye", "und-Zsye"),
 ];
 
-/// No font source, or none that gives a font: the host has no fonts to build the app with.
 const NO_FONTS_LINE: &str = "start_error=NoFonts";
 
-/// One font of the sorted list, copied out as fontconfig gives it and not checked.
+/// A font as fontconfig gives it, unchecked.
 #[derive(Clone)]
 pub(crate) struct SortedFont {
-    /// The path's bytes, without the NUL.
+    /// Without the NUL.
     file: Vec<u8>,
     index: i32,
-    /// `FC_FONTFORMAT`'s bytes; empty when it has none.
+    /// `FC_FONTFORMAT`, or empty.
     format: Vec<u8>,
-    /// The tags of [`LANGUAGES`] the font covers ([`tags_of`]).
+    /// The tags of [`LANGUAGES`] that the font covers.
     tags: Vec<&'static str>,
 }
 
-/// An answer of `FcFontSort`: the fonts in order.
+/// The answer of `FcFontSort`. A trait so tests can do without the library.
 pub(crate) trait SortedFonts {
     fn len(&self) -> usize;
-    /// The font at `at` (below [`SortedFonts::len`]), or `None` when it has no file or index.
+    /// `None` if the font has no file or index.
     fn font(&self, at: usize) -> Option<SortedFont>;
 }
 
-/// The fonts of the chain in fontconfig's order, the first the primary.
+/// The primary font comes first.
 struct FontList {
     fonts: Vec<ChainFont>,
-    /// The entries left out: malformed, in a format the text crate does not read, or past
-    /// [`MAX_FONT_ENTRIES`] or [`MAX_SORTED_FONTS`].
+    /// How many entries were left out: malformed, in another format, or past a limit.
     skipped: usize,
 }
 
-/// The tags of [`LANGUAGES`] for a font, given whether it covers each language.
+/// The tags of the languages for which `covers` is true.
 fn tags_of(covers: impl Fn(&CStr) -> bool) -> Vec<&'static str> {
     LANGUAGES
         .iter()
@@ -114,8 +94,7 @@ fn tags_of(covers: impl Fn(&CStr) -> bool) -> Vec<&'static str> {
         .collect()
 }
 
-/// The usable fonts of `sorted`'s first [`MAX_SORTED_FONTS`], at most [`MAX_FONT_ENTRIES`], each
-/// file and face once.
+/// The usable fonts, each file and face once.
 fn font_list(sorted: &impl SortedFonts) -> FontList {
     let mut fonts: Vec<ChainFont> = Vec::new();
     let read = sorted.len().min(MAX_SORTED_FONTS);
@@ -136,9 +115,8 @@ fn font_list(sorted: &impl SortedFonts) -> FontList {
     FontList { fonts, skipped }
 }
 
-/// `fonts` cut to [`MAX_FONT_ENTRIES`], in their order: the primary and the first font of each
-/// tag stay wherever they are, and the other places go to the fonts that come first. A machine
-/// with more fonts than the bound can have them all sorted before the only emoji font.
+/// Cuts `fonts` to [`MAX_FONT_ENTRIES`] in their order. The primary and the first font of each tag
+/// always stay, or the only emoji font could be cut because it sorts last.
 fn within_bound(fonts: Vec<ChainFont>) -> Vec<ChainFont> {
     const { assert!(LANGUAGES.len() < MAX_FONT_ENTRIES) };
     if fonts.len() <= MAX_FONT_ENTRIES {
@@ -164,8 +142,7 @@ fn within_bound(fonts: Vec<ChainFont>) -> Vec<ChainFont> {
     kept
 }
 
-/// `font` checked: an absolute UTF-8 path of at most [`MAX_FONT_PATH_BYTES`] with no NUL, a face
-/// index a collection can hold, and a format the text crate reads.
+/// Checks the path, the face index and the format.
 fn chain_font(font: SortedFont) -> Option<ChainFont> {
     if font.file.len() > MAX_FONT_PATH_BYTES || font.file.contains(&0) {
         return None;
@@ -181,22 +158,20 @@ fn chain_font(font: SortedFont) -> Option<ChainFont> {
     Some(ChainFont::new(file, FaceName::Index(face), tags))
 }
 
-/// The host's fonts: the chain built, and what its log lines say of it.
 struct Collected {
     fonts: FontCollection,
-    /// The fallback fonts of the chain.
+    /// The number of fallback fonts.
     chain: usize,
-    /// The fonts passed over for the primary: their file could not be opened or read as a font.
+    /// Fonts that came before the primary but could not be opened.
     passed_over: usize,
-    /// Whether the fallbacks are read on a worker: without it the host has the primary font only.
+    /// Whether the font worker runs. Without it there is only the primary font.
     worker: bool,
 }
 
-/// The chain of `fonts`: the first that opens is the primary, the ones after it the fallbacks,
-/// which the font worker opens when text needs them. `notify` runs on the worker after each
-/// answer. `None` when no font opens.
+/// Builds the chain. The first font that opens is the primary. The font worker opens the others
+/// when text needs them, and calls `notify` after each.
 ///
-/// No language is given to the chain: fontconfig's order has it already.
+/// No language is passed on, because fontconfig's order reflects it already.
 fn collect<D: Into<FontData>>(
     fonts: Vec<ChainFont>,
     open: impl FnMut(&str) -> Option<D> + Clone + Send + 'static,
@@ -223,12 +198,9 @@ fn collect<D: Into<FontData>>(
     None
 }
 
-/// The host's fonts from fontconfig's answer (`None`: the library is missing or gave none), with
-/// each file opened by `open`; logs `fonts=1` (the primary, loaded now), `fonts_chain=<n>` and,
-/// when an entry was left out, `fonts_skipped=<n>`.
+/// Builds the host's fonts and logs their counts.
 ///
-/// # Errors
-/// The start-up error's exit code, after its line, when no font opens.
+/// # Errors The process's exit code when no font opens.
 fn host_fonts<S: SortedFonts, D: Into<FontData>>(
     sorted: Option<S>,
     open: impl FnMut(&str) -> Option<D> + Clone + Send + 'static,
@@ -236,7 +208,7 @@ fn host_fonts<S: SortedFonts, D: Into<FontData>>(
     notify: impl Fn() + Send + 'static,
 ) -> Result<FontCollection, i32> {
     let list = sorted.as_ref().map(font_list);
-    // fontconfig's memory goes before any font file is opened.
+    // Frees fontconfig's memory before any font is opened.
     drop(sorted);
     let found = list.and_then(|list| {
         let skipped = list.skipped;
@@ -258,11 +230,9 @@ fn host_fonts<S: SortedFonts, D: Into<FontData>>(
     Ok(collected.fonts)
 }
 
-/// The system's fonts, through `libfontconfig`. The frames poll for the worker's answers while
-/// one is owed, so nothing is notified.
+/// The system's fonts. Frames poll for the worker's answers, so `notify` does nothing.
 ///
-/// # Errors
-/// The start-up error's exit code, after its line, when the system gives no font.
+/// # Errors The process's exit code when no font opens.
 #[cfg(target_os = "linux")]
 pub(crate) fn system_fonts(log: &Log) -> Result<FontCollection, i32> {
     let folders = files::mappable_folders(&files::FOLDERS, &files::SystemFolders, log);

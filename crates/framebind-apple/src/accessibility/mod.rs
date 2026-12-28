@@ -1,14 +1,9 @@
 //! The app's accessibility tree in the system's terms: UIKit's on the iPhone and Mac Catalyst
-//! (`uikit`), AppKit's on the native Mac (`appkit`).
+//! (`uikit`), AppKit's on the native Mac (`appkit`). `mapping` turns AccessKit nodes into what
+//! either asks for. [`AppleAccessibility`] builds the tree when the system first asks, keeps it up
+//! to date and brings the elements' actions to the app.
 //!
-//! `mapping` turns AccessKit nodes into what either asks for, with no UIKit or AppKit type, and
-//! runs in the Mac host's tests. The glue here, [`AppleAccessibility`], keeps the consumer tree in
-//! [`Shared`], builds it when the system first asks, carries an element's action to the app
-//! through a bounded queue that the next flush empties, and paces the updates as Android's wrapper
-//! does. It names no UIKit or AppKit type either: the elements are an [`ElementPort`]'s, which an
-//! element reaches its node from through a [`Lookup`].
-//!
-//! Main thread only. No `Shared` borrow is held while the app, the port or the shell's hook
+//! Main thread only. No borrow of [`Shared`] is held while the app, the port or the shell's hook
 //! runs.
 
 #[cfg(target_os = "macos")]
@@ -47,8 +42,8 @@ pub(crate) use mapping::{ElementRule, element_children, label};
 use mapping::{LayoutChange, NotificationPlan, PlanBuilder, focus_reader, node_at};
 pub(crate) use shared::{Hook, Shared};
 
-/// The element port of this build's hosts. The Mac host's tests run off the main thread, where no
-/// element is made, so they have a stand-in; the AppKit port's own are the `mac_elements` test's.
+/// The elements of this build. The Mac host's tests run off the main thread, where AppKit makes
+/// none, and use a stand-in. The test `mac_elements` covers the real ones.
 #[cfg(target_os = "ios")]
 pub(crate) type PlatformPort = uikit::UikitPort;
 #[cfg(all(target_os = "macos", not(test)))]
@@ -56,13 +51,12 @@ pub(crate) type PlatformPort = appkit::AppKitPort;
 #[cfg(all(target_os = "macos", test))]
 pub(crate) type PlatformPort = crate::test_support::FakePort;
 
-/// How long a tree is kept with no question while the shell reports no assistive technology
-/// running ([`AppleAccessibility::appear`]): a program that asked once (a tool with the
-/// Accessibility permission, not VoiceOver or Switch Control) does not keep the app building
-/// trees for ever. Checked on the frames that come anyway, with no timer of its own.
+/// How long a tree is kept without a question while no assistive technology runs. Without the limit
+/// a tool with the Accessibility permission that asked once would keep the app building trees.
+/// Checked on the frames that come anyway.
 pub(crate) const UNASKED_TREE_LIMIT_NS: i64 = 30_000_000_000;
 
-/// What an answer or a notification points the system at.
+/// What an answer or a notification points at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     /// The host view, which stands for the root.
@@ -71,13 +65,13 @@ pub(crate) enum Target {
     Element(NodeId),
 }
 
-/// The layout notification of a [`Posting`], with the app's focus resolved to an element.
+/// The layout notification of a [`Posting`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Layout {
     None,
-    /// The layout changed, with no element to move to.
+    /// With no element to move to.
     Changed,
-    /// The layout changed and the app's focus is on this target.
+    /// The app's focus is on this target.
     Focus(Target),
 }
 
@@ -88,12 +82,10 @@ pub(crate) struct Posting {
 }
 
 impl Posting {
-    /// The mapping's plan: its announcements and the ids that left.
     pub(crate) fn plan(&self) -> &NotificationPlan {
         &self.plan
     }
 
-    /// The plan's layout change, its focus resolved to an element.
     pub(crate) fn layout(&self) -> Layout {
         self.layout
     }
@@ -108,21 +100,18 @@ impl fmt::Debug for Posting {
     }
 }
 
-/// What a port of the platform's elements provides: UIKit's and AppKit's make and keep the elements
-/// the system asks for, and the tests' port records the calls. The glue calls no method under a
-/// [`Shared`] borrow.
+/// What a platform's elements provide. No method is called under a [`Shared`] borrow.
 pub(crate) trait ElementPort {
-    /// An element, as the element map keeps it.
     type Element;
 
-    /// What becomes of the controls inside a leaf.
+    /// Where the controls inside a leaf go.
     const NESTED: NestedControls;
 
     /// Whether the platform is told that a control has a new value.
     const TELLS_VALUES: bool;
 
-    /// Whether a focus move after a dropped tree is posted about the view. Only AppKit asks
-    /// `accessibilityFocusedUIElement`, so UIKit's port answers false and is told nothing.
+    /// Whether a focus move after a dropped tree is posted about the view. Only AppKit asks for the
+    /// focused element.
     const TELLS_FOCUS_AFTER_DROP: bool;
 
     /// Whether the object at `address` is a view the elements can hang under.
@@ -131,33 +120,28 @@ pub(crate) trait ElementPort {
     /// `address` points to a live Objective-C object for the call.
     unsafe fn is_view(address: NonNull<c_void>) -> bool;
 
-    /// Hands the port the state its elements read.
     fn install(&mut self, shared: Weak<Shared<Self::Element>>);
 
-    /// The view's top-level elements, for UIKit's `accessibilityElements` and AppKit's
-    /// `accessibilityChildren`.
+    /// The view's top-level elements.
     fn elements(&mut self) -> *mut c_void;
 
-    /// The element for `target`, for a hit test or the focus.
     fn element(&mut self, target: Target) -> *mut c_void;
 
-    /// Drops whatever the port keeps besides the map (the map is dropped by the glue).
+    /// Drops what the port keeps besides the element map.
     fn forget(&mut self);
 
-    /// Takes the elements that left the map, after its borrow, and drops them; a platform that is
-    /// told of an element's end is told here. It runs inside the caller's guard of the host, so a
-    /// question asked from it answers null.
+    /// Drops the elements that left the map, after its borrow. A platform that is told of an
+    /// element's end is told here. The host is still held, so a question asked from here answers
+    /// null.
     fn retire(gone: impl Iterator<Item = Self::Element>) {
         gone.for_each(drop);
     }
 
-    /// Posts one update's notifications. [`Flushed::post`] calls it, so the caller of the flush
-    /// must post only after its guard of the host is gone.
+    /// Posts one update's notifications, with no guard of the host held.
     fn post(shared: &Rc<Shared<Self::Element>>, posting: &Posting);
 }
 
-/// What a flush did, and the notifications it took for the caller to post once its guard is
-/// gone.
+/// What a flush did. The caller posts the notifications once its guard of the host is gone.
 pub(crate) struct Flushed<P: ElementPort> {
     busy: bool,
     shared: Rc<Shared<P::Element>>,
@@ -173,20 +157,16 @@ impl<P: ElementPort> Flushed<P> {
     }
 }
 
-/// What the tests read.
 #[cfg(test)]
 impl<P: ElementPort> Flushed<P> {
-    /// An action ran: a frame shows what it did.
     pub(crate) fn frame_wanted(&self) -> bool {
         self.shared.frame_wanted()
     }
 
-    /// A question was running: nothing ran, and the flush is retried when it ends.
     pub(crate) fn busy(&self) -> bool {
         self.busy
     }
 
-    /// How many updates' notifications wait to be posted.
     pub(crate) fn postings(&self) -> usize {
         self.postings.len()
     }
@@ -201,38 +181,34 @@ impl<P: ElementPort> fmt::Debug for Flushed<P> {
     }
 }
 
-/// The Apple host's accessibility adapter, over an element port.
+/// The Apple host's accessibility adapter.
 ///
-/// No tree is built until the system asks ([`AppleAccessibility::elements`],
-/// [`AppleAccessibility::hit_test`]) or the shell reports an assistive technology
-/// ([`AppleAccessibility::appear`]). From then on each change of the app's tree is paced by
-/// [`Pacing`] and diffed by the consumer, whose plan waits in [`PendingEvents`] until a flush
-/// hands it to the caller.
+/// No tree is built until the system asks for elements or the shell reports an assistive
+/// technology. From then on [`Pacing`] paces the updates, and their notifications wait in
+/// [`PendingEvents`] for a flush.
 pub(crate) struct AppleAccessibility<P: ElementPort> {
     port: P,
     shared: Rc<Shared<P::Element>>,
     pacing: Pacing,
     pending: PendingEvents<Posting>,
-    /// The time of the last frame's sync, which the flush's sync paces by.
+    /// The time of the last frame's sync.
     last_now_ns: Option<i64>,
-    /// The app keeps announcements: a tree was built and accessibility is not turned off.
+    /// The app keeps announcements: a tree was built and accessibility was not turned off since.
     active: bool,
-    /// The shell's last report: an assistive technology runs ([`Self::appear`]).
+    /// The shell reports an assistive technology ([`Self::appear`]).
     assistive: bool,
-    /// The system asked a question since the last frame's sync, which stamps it.
+    /// The system asked a question since the last frame's sync.
     asked: bool,
-    /// The frame time of the last question, while a tree is held.
     last_asked_ns: Option<i64>,
-    /// A tree was dropped while accessibility was on and none is held since: a focus move is
-    /// told about the view, and the focus question builds. A program that follows the keyboard
-    /// focus (Zoom, Full Keyboard Access) is not among the ones the shell reports, so with no
-    /// tree it would ask nothing and the focus would stop being followed.
+    /// A tree was dropped while accessibility was on, and none is held since. A program that
+    /// follows the keyboard focus, such as Zoom or Full Keyboard Access, is not reported by the
+    /// shell and would ask nothing more. So focus moves are told about the view, and the focus
+    /// question builds a tree.
     dropped: bool,
-    /// The app's focus when the tree was dropped, or when a move was last told.
+    /// The app's focus when the tree was dropped or when a move was last told.
     told_focus: Option<ElementId>,
-    /// The app's focus at the last sync, kept where focus moves are told (AppKit) so a tree
-    /// forgotten ([`AccessibilitySync::forget_tree`], which has no app to read) starts from the
-    /// focus the screen showed, and the first move after it is told even with no frame between.
+    /// The app's focus at the last sync, for [`AccessibilitySync::forget_tree`], which has no app
+    /// to ask.
     synced_focus: Option<ElementId>,
 }
 
@@ -256,14 +232,12 @@ impl<P: ElementPort> AppleAccessibility<P> {
         }
     }
 
-    /// Keeps the host view's address and the shell's hook, and takes the action queue's room.
-    /// A second attach is refused.
+    /// Keeps the view's address and the shell's hook. False for a second attach.
     pub(crate) fn attach(&mut self, view: NonNull<c_void>, hook: Hook) -> bool {
         self.shared.attach(view, hook)
     }
 
-    /// The view's elements, for the system's question of its children: builds the whole tree
-    /// first when none is held. Null before attach.
+    /// The view's elements. Builds the tree when none is held. Null before attach.
     pub(crate) fn elements(&mut self, app: &mut App, density: f32) -> *mut c_void {
         if !self.shared.is_attached() {
             return null_mut();
@@ -275,9 +249,8 @@ impl<P: ElementPort> AppleAccessibility<P> {
         self.port.elements()
     }
 
-    /// The system's hit test at a point in the view's points, from its top left: the element
-    /// there, the view for a root that is itself an element, or null for nothing, a point that is
-    /// not a number, or no attach.
+    /// The element at a point in the view's points, from its top left, or the view for a root that
+    /// is itself an element. Null for no element, a point that is not finite, and before attach.
     pub(crate) fn hit_test(
         &mut self,
         app: &mut App,
@@ -292,7 +265,7 @@ impl<P: ElementPort> AppleAccessibility<P> {
         let _question = shared.question();
         self.asked = true;
         self.build_if_absent(app, density);
-        // The scale the held tree was built with: a density changed since moves no frame of it.
+        // The held tree's own scale: a density that changed since moves no frame of it.
         let scale = shared.scale();
         let point = Point::new(x_pt * scale, y_pt * scale);
         match shared
@@ -304,9 +277,8 @@ impl<P: ElementPort> AppleAccessibility<P> {
         }
     }
 
-    /// The element the app's focus is on, for AppKit's `accessibilityFocusedUIElement`: the view
-    /// for a focus on nothing. It builds a tree only after one was dropped: null before the first
-    /// question for the view's elements, before attach and for a focused node that is no element.
+    /// The element with the app's focus, or the view when nothing has it. Builds a tree only after
+    /// one was dropped. Null without a tree and for a focused node that is no element.
     pub(crate) fn focused(&mut self, app: &mut App, density: f32) -> *mut c_void {
         self.asked = true;
         let shared = Rc::clone(&self.shared);
@@ -326,9 +298,8 @@ impl<P: ElementPort> AppleAccessibility<P> {
         }
     }
 
-    /// The shell's reading of the assistive technologies: one started (`running`) while no
-    /// tree is held asks the flush to build it; all stopped while accessibility is on asks it
-    /// to turn off. Before attach it does nothing.
+    /// Whether an assistive technology runs. Asks for the flush that builds the tree or drops it.
+    /// Does nothing before attach.
     pub(crate) fn appear(&mut self, running: bool) {
         if !self.shared.is_attached() {
             return;
@@ -340,26 +311,23 @@ impl<P: ElementPort> AppleAccessibility<P> {
         } else if !running && (self.active || held) {
             self.shared.ask_activation(false);
         } else {
-            // Running with the tree held, or nothing on: a turn-off or an activation asked
-            // for earlier and not flushed is dropped.
+            // Nothing to change. Drops an earlier request that was not flushed.
             self.shared.take_activation();
         }
     }
 
-    /// Whether an action of the last flush wants a frame; false once asked. The caller asks after
-    /// a flush, outside the guard that catches a panic of it: an action that panics wants a
-    /// frame, and so do the ones that ran before it.
+    /// Whether an action of the last flush wants a frame. Asked outside the guard that catches a
+    /// panic of the flush, since an action that panicked wants one too.
     pub(crate) fn take_frame_wanted(&self) -> bool {
         self.shared.take_frame_wanted()
     }
 
-    /// Runs what the elements queued. While a question runs it answers busy and runs nothing.
-    /// Otherwise it takes the activation asked for, runs the queued actions in order, syncs,
-    /// and hands over the notifications waiting. Before attach it does nothing and hands over
-    /// nothing.
+    /// Builds or drops the tree as asked, runs the queued actions in order, syncs and hands over
+    /// the notifications. While a question runs it does nothing and is retried when the question
+    /// ends.
     pub(crate) fn flush(&mut self, app: &mut App, density: f32) -> Flushed<P> {
         let shared = Rc::clone(&self.shared);
-        // The answer is about this flush: one nobody asked for after the last is not its own.
+        // Left by an earlier flush whose caller did not ask.
         shared.take_frame_wanted();
         if !shared.is_attached() {
             return Flushed {
@@ -383,10 +351,8 @@ impl<P: ElementPort> AppleAccessibility<P> {
             None => {}
         }
         self.run_actions(app);
-        // The flush runs after every call and frame, so it paces by the last frame's time:
-        // `None` would send every routine change at once. Two costs: `Pacing::sent` notes that
-        // stale time, so the next interval starts early; and an action's result goes with it,
-        // where Android's action path syncs with `None`.
+        // The flush runs after every call and frame. With `None` for the time it would send every
+        // routine change at once, so it paces by the last frame.
         self.send_if_due(app, density, self.last_now_ns);
         Flushed {
             busy: false,
@@ -395,14 +361,13 @@ impl<P: ElementPort> AppleAccessibility<P> {
         }
     }
 
-    /// The state the elements share.
     #[cfg(test)]
     pub(crate) fn shared(&self) -> &Rc<Shared<P::Element>> {
         &self.shared
     }
 
-    /// Runs the actions queued when the flush began, one at a time, with no borrow held while
-    /// the app runs one. A panic of one leaves the rest queued, for the flush it asks for.
+    /// Runs the actions that are queued now, with no borrow held. After a panic the rest stays
+    /// queued for the flush it asks for.
     fn run_actions(&mut self, app: &mut App) {
         let _running = self.shared.running();
         for _ in 0..self.shared.queued() {
@@ -414,23 +379,22 @@ impl<P: ElementPort> AppleAccessibility<P> {
         }
     }
 
-    /// Builds the whole tree when none is held, and turns accessibility on in the app first, so
-    /// announcements are kept for it.
+    /// Builds the tree when none is held. Accessibility is turned on in the app first, so that it
+    /// keeps announcements.
     fn build_if_absent(&mut self, app: &mut App, density: f32) {
-        // A borrowed tree is left alone, and the app is not touched: the next question builds.
+        // While the tree is borrowed, leave it to the next question.
         if self.shared.is_tree_borrowed() || self.shared.has_tree() {
             return;
         }
         app.set_accessibility_active(true);
         self.active = true;
-        // The whole tree is the change waiting, when the last paint is current: taken, so the
-        // next sync does not hand the consumer the same tree again.
+        // The whole tree holds the waiting change, so the next sync must not send it again.
         app.take_accessibility_change();
         let update = app.accessibility_tree();
         let Some(mut slot) = self.shared.tree_mut() else {
             return;
         };
-        // Focused: with an unfocused host the consumer reports no focus and no focus move.
+        // Focused: for an unfocused host the consumer reports no focus moves.
         *slot = Some(Tree::new(update, true));
         drop(slot);
         self.dropped = false;
@@ -438,9 +402,9 @@ impl<P: ElementPort> AppleAccessibility<P> {
         self.pacing.tree_built();
     }
 
-    /// Hands the consumer the app's tree when the pacing lets a change go and one is there.
+    /// Hands the consumer the app's tree when there is a change and the pacing allows it.
     fn send_if_due(&mut self, app: &mut App, density: f32, now_ns: Option<i64>) {
-        // A borrowed tree takes no update: the change is left for the next sync.
+        // A borrowed tree takes no update. The next sync sends the change.
         if self.shared.is_tree_borrowed() {
             return;
         }
@@ -451,8 +415,7 @@ impl<P: ElementPort> AppleAccessibility<P> {
         }
     }
 
-    /// Diffs `update` into the tree, drops the elements of the nodes that left, and keeps the
-    /// plan when it holds anything.
+    /// Diffs `update` into the tree, drops the elements of the nodes that left, and keeps the plan.
     fn apply(&mut self, update: TreeUpdate, density: f32) {
         let mut builder = PlanBuilder::new(self.shared.platform_focus(), P::TELLS_VALUES);
         {
@@ -478,16 +441,14 @@ impl<P: ElementPort> AppleAccessibility<P> {
         self.pending.push(Posting { plan, layout });
     }
 
-    /// Drops the tree, the elements and the queued actions.
     fn drop_tree(&mut self) {
         self.port.forget();
         P::retire(self.shared.drop_tree().into_values());
         self.shared.clear_actions();
     }
 
-    /// Drops a tree no assistive technology keeps and nothing asked about for
-    /// [`UNASKED_TREE_LIMIT_NS`]. A question has no time of its own, so the frame after it
-    /// stamps it: an app with no frames is never dropped early.
+    /// Drops a tree that nothing asked about for [`UNASKED_TREE_LIMIT_NS`]. A question has no time
+    /// of its own, so the next frame stamps it.
     fn drop_if_unasked(&mut self, app: &mut App, now_ns: i64) {
         let asked = std::mem::take(&mut self.asked);
         if self.assistive || self.shared.is_tree_borrowed() || !self.shared.has_tree() {
@@ -505,8 +466,7 @@ impl<P: ElementPort> AppleAccessibility<P> {
         }
     }
 
-    /// Accessibility turned off: everything is dropped, the notifications waiting too, and the
-    /// app keeps no announcement. The interval stays.
+    /// Accessibility was turned off. Drops everything, waiting notifications too.
     fn deactivate(&mut self, app: &mut App) {
         self.drop_tree();
         self.pacing.forget_tree();
@@ -517,8 +477,8 @@ impl<P: ElementPort> AppleAccessibility<P> {
         self.told_focus = app.focused_element();
     }
 
-    /// After a drop, a move of the app's focus is posted as a focus change about the view, so a
-    /// program that follows the focus asks the focus question, which builds the tree again.
+    /// After a drop, posts a move of the app's focus about the view. A program that follows the
+    /// focus then asks for it, which builds the tree again.
     fn tell_focus_move(&mut self, app: &App) {
         if !P::TELLS_FOCUS_AFTER_DROP {
             return;
@@ -562,11 +522,8 @@ impl<P: ElementPort> AccessibilitySync for AppleAccessibility<P> {
         self.pacing.deadline_ns(app.accessibility_urgency())
     }
 
-    /// The move to the background or a lock: the tree, the elements and the queued actions go;
-    /// the notifications waiting stay, and accessibility stays on, so the next question builds
-    /// the tree again. While accessibility is on this is a drop as after 30 s: a focus move is
-    /// told and the focus question builds, so Zoom and Full Keyboard Access follow the focus
-    /// after a hide and show or a lock.
+    /// The move to the background or a lock. The waiting notifications stay and accessibility stays
+    /// on, so the next question builds the tree again.
     fn forget_tree(&mut self) {
         self.drop_tree();
         self.pacing.forget_tree();
@@ -597,7 +554,6 @@ impl<P: ElementPort> fmt::Debug for AppleAccessibility<P> {
     }
 }
 
-/// An assistive technology's request for `action` on `node`.
 fn request(node: NodeId, action: Action) -> ActionRequest {
     ActionRequest {
         action,
@@ -607,8 +563,7 @@ fn request(node: NodeId, action: Action) -> ActionRequest {
     }
 }
 
-/// The element at `point_px`, in the root's pixels, as the platform's answer: the root is the
-/// view.
+/// The element at `point_px`, in the root's pixels.
 fn target_at(tree: &Tree, point_px: Point, nested: NestedControls) -> Option<Target> {
     node_at(tree.state().root(), point_px, nested).map(|node| target_of(&node))
 }
@@ -621,8 +576,8 @@ fn target_of(node: &NodeRef) -> Target {
     }
 }
 
-/// `change` with its focus resolved to an element ([`focus_reader`]). A node that nothing reads
-/// out and is no element itself, or one the tree lacks, gives a layout change with no element.
+/// `change` with its focus resolved to an element. A node that is in no element gives a layout
+/// change alone.
 fn layout_of(tree: &Tree, change: LayoutChange, nested: NestedControls) -> Layout {
     let id = match change {
         LayoutChange::None => return Layout::None,

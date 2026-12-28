@@ -1,8 +1,3 @@
-//! The values kept on the owner scopes: which scope one is found from, when it drops, and what
-//! is refused. These call the crate-private `provide_here`, which keeps a value on the current
-//! scope. The public `provide`, a view, is tested in `src/tests/inherited.rs`; the heap counts
-//! are in `framebind-widgets/src/tests/inherited.rs`, where the counting allocator is.
-
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -108,11 +103,10 @@ fn the_value_drops_with_its_runtime() {
     assert!(weak.upgrade().is_none());
 }
 
-/// What a value saw when it dropped: whether the signal made beside it was alive, and the
-/// nearest value of its own type.
+/// Per drop: whether the signal made beside the value was alive, and the nearest value of its type.
 type Seen = Rc<RefCell<Vec<(bool, Option<u32>)>>>;
 
-/// A value whose `Drop` calls the reactive API, which panics while the graph is borrowed.
+/// Its `Drop` calls the reactive API, which would panic while the graph is borrowed.
 struct AsksOnDrop {
     number: u32,
     beside: Signal<u32>,
@@ -147,10 +141,8 @@ fn provide_twice_replaces_and_drops() {
             let found = inherited::<AsksOnDrop>().map(|found| found.number);
             assert_eq!(found, Some(2));
         });
-        // The first one dropped at the second `provide`, with the second already in place.
         assert_eq!(*seen.borrow(), [(true, Some(2))]);
         scope.dispose();
-        // The second one dropped once everything its scope held was freed.
         assert_eq!(*seen.borrow(), [(true, Some(2)), (false, None)]);
     });
 }
@@ -236,7 +228,6 @@ fn an_effect_runs_value_goes_before_the_next() {
     assert_eq!(*found.borrow(), [Some(1), Some(1)]);
 }
 
-/// An app-local value whose `Default` looks for a [`Level`].
 struct LooksInDefault(Option<u32>);
 
 impl Default for LooksInDefault {
@@ -388,12 +379,10 @@ fn a_memo_finds_the_value_where_made() {
             provide_here(Level(1));
             memo(level)
         });
-        // Read for the first time from outside, where nothing is provided.
         assert_eq!(found.get(), Some(1));
     });
 }
 
-/// A value whose `Drop` disposes a scope and reads a signal of it.
 struct DisposesOnDrop {
     scope: Scope,
     signal: Signal<u32>,
@@ -435,11 +424,10 @@ fn a_drop_may_dispose_a_scope() {
         create_scope(None).run(|| provide_here(value()));
     });
     drop(rt);
-    // The graph is gone by then: the signal is dead, and disposing again does nothing.
     assert_eq!(*seen.borrow(), [Some(7), Some(7), None], "the app's drop");
 }
 
-/// Every signal, memo, effect and scope holds a `Kind`, so a field that grows it costs each one.
+// Every reactive node holds a `Kind`, so growing it costs each of them.
 #[test]
 #[cfg(target_pointer_width = "64")]
 fn a_node_kind_is_48_bytes() {

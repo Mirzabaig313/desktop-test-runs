@@ -1,10 +1,9 @@
-//! The Unix socket of a connection, in the place of `zbus`'s own.
+//! The Unix socket of a connection, in place of `zbus`'s own.
 //!
-//! `zbus`'s own reads ahead, into a buffer that it keeps as long as the connection: a secret that
-//! came over it stays there, in a block that is in use, until another message is written over it.
-//! With this one `zbus` reads each message into a block of its own and nothing past it
-//! (`ReadHalf::receive_message`), so the block that is freed with the message is the only one. It
-//! passes no file descriptors either: the bus gives this program none.
+//! `zbus`'s own socket reads ahead into a buffer that lives as long as the connection, so a secret
+//! that came over it stays there until it is overwritten. With this one `zbus` reads each message
+//! into its own block, which is freed with the message (`ReadHalf::receive_message`). File
+//! descriptors are not passed.
 
 use std::ffi::OsString;
 use std::io;
@@ -25,37 +24,33 @@ use zbus::export::async_trait::async_trait;
 #[cfg(test)]
 mod tests;
 
-/// How long a connect waits before it asks a bus again whose queue of new connections is full.
+/// How long to wait before connecting again to a bus whose queue of new connections is full.
 const FULL_QUEUE_WAIT: Duration = Duration::from_millis(10);
 
-/// A socket that is connected to a bus, or the half of one that reads.
 #[derive(Debug)]
 pub(crate) struct BusSocket(Arc<Async<UnixStream>>);
 
-/// The half that writes.
 #[derive(Debug)]
 pub(crate) struct Writer {
     socket: Arc<Async<UnixStream>>,
     greeting: Greeting,
 }
 
-/// How far the greeting is.
+/// How far the D-Bus greeting is.
 ///
-/// `zbus` hands over all of it at once: who the user is, that the greeting is over, and the first
-/// call. D-Bus has the client wait for the bus's answer to the first line, and `xdg-dbus-proxy`
-/// before 0.1.6, the filter in front of a Flatpak app's bus, closes the connection of one that does
-/// not. So the rest goes out once the bus has said something.
+/// `zbus` hands over the whole greeting and the first call at once. The client has to wait for the
+/// bus's answer to the first line, and `xdg-dbus-proxy` before 0.1.6, the filter of a Flatpak
+/// sandbox, closes the connection of one that does not. So the rest is held back until the bus has
+/// answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Greeting {
-    /// The first line is not out, or not all of it.
     FirstLine,
-    /// The bus has not answered it.
+    /// The bus has not answered the first line.
     Unanswered,
     Over,
 }
 
 impl BusSocket {
-    /// Connects to `socket`. It has no bound of its own.
     pub(crate) async fn connect(socket: &UnixSocket) -> io::Result<BusSocket> {
         let path = match socket {
             UnixSocket::File(path) => path.clone(),
@@ -65,13 +60,13 @@ impl BusSocket {
                 path.extend(name.as_bytes());
                 PathBuf::from(OsString::from_vec(path))
             }
-            // A folder is where a bus makes its socket, and no socket.
+            // The other kinds name a folder where a bus makes its socket.
             _ => return Err(io::ErrorKind::NotFound.into()),
         };
         loop {
             match Async::<UnixStream>::connect(&path).await {
-                // The bus's queue of new connections is full: the kernel said "try again", and
-                // `async-io` found the socket with no peer. Every other failure has its own error.
+                // The queue of new connections is full: the kernel said "try again", and `async-io`
+                // then found no peer. Every other failure has another error.
                 Err(error) if error.kind() == io::ErrorKind::NotConnected => {
                     Timer::after(FULL_QUEUE_WAIT).await;
                 }
@@ -113,11 +108,11 @@ impl WriteHalf for Writer {
                 part = &buffer[..at + LINE_END.len()];
             }
         } else if self.greeting == Greeting::Unanswered {
-            // The answer is left for the half that reads.
+            // Only waits for the answer. The reading half reads it.
             self.socket.readable().await?;
             self.greeting = Greeting::Over;
         }
-        // `std` asks for no `SIGPIPE`.
+        // `std` sets `MSG_NOSIGNAL`, so a closed peer raises no `SIGPIPE`.
         let len = (&*self.socket).write(part).await?;
         if self.greeting == Greeting::FirstLine && len == part.len() {
             self.greeting = Greeting::Unanswered;

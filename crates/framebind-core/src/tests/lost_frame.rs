@@ -1,5 +1,5 @@
-//! A frame that a panic in the app's code takes after its paint: the screen goes on showing the one before
-//! it, so `App::shows_secret`, the dirt and the wipe's note are of that one, and the next frame draws again.
+//! A panic in the app's code after the paint loses the frame. The screen still shows the one before
+//! it, so `App::shows_secret` is of that one, and the next frame draws again.
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -19,7 +19,6 @@ enum Late {
     Reveal,
 }
 
-/// What the page's handlers do when they run.
 #[derive(Clone, Default)]
 struct Does {
     panics: Rc<Cell<Option<Late>>>,
@@ -35,8 +34,7 @@ impl Does {
     }
 }
 
-/// A sensitive text for as long as `secret`, and below it a field at `top` dp in a box that is asked to
-/// reveal it.
+/// A sensitive text while `secret`, and below it a field at `top` dp that is asked to be revealed.
 struct Page {
     app: App,
     does: Does,
@@ -64,7 +62,6 @@ fn text_field(cx: &mut BuildCx, top: Signal<f32>, does: &Does) -> ElementId {
     field
 }
 
-/// The page after its first frame, with the pointer over the field.
 fn page() -> Page {
     let does = Does::default();
     let handlers = does.clone();
@@ -103,8 +100,8 @@ fn page() -> Page {
 }
 
 impl Page {
-    /// Takes the secret away, moves the field from under the pointer and gives it the focus: each step
-    /// after the next paint has something to do.
+    /// Takes the secret away, moves the field from under the pointer and focuses it, so that each
+    /// step after the next paint has something to do.
     fn hide(&mut self) {
         let (secret, top, focus, field) = (self.secret, self.top, self.focus, self.field);
         self.app.update(move || {
@@ -120,8 +117,7 @@ impl Page {
     }
 }
 
-/// The user hides the secret and the frame that does so is lost: the glass shows the secret until the
-/// next one.
+/// The screen shows the secret until the next frame.
 #[test]
 fn a_frame_lost_after_its_paint_is_drawn_again() {
     for step in [Late::Hover, Late::Geometry, Late::Reveal] {
@@ -137,8 +133,7 @@ fn a_frame_lost_after_its_paint_is_drawn_again() {
     }
 }
 
-/// A hover handler locks the app right after the paint: the wipe empties the walk's lists, and the frame,
-/// with its secret, goes to the screen.
+/// The frame with its secret goes to the screen although the wipe empties the walk's lists.
 #[test]
 fn a_wipe_after_the_paint_keeps_the_answer() {
     let mut page = page();
@@ -151,7 +146,7 @@ fn a_wipe_after_the_paint_keeps_the_answer() {
     assert!(page.app.shows_secret());
 }
 
-/// The scenes the renderer still holds are from before the wipe for as long as no frame came after it.
+/// With no frame after the wipe, the renderer still holds scenes from before it.
 #[test]
 fn a_lost_frame_leaves_older_scenes_to_be_wiped() {
     let mut page = page();

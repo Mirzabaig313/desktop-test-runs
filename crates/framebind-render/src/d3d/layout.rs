@@ -1,6 +1,5 @@
-//! How an instance struct feeds a Direct3D 11 pipeline: the input elements of each instance layout,
-//! as plain numbers, which `pipelines.rs` turns into `D3D11_INPUT_ELEMENT_DESC`s. Pure, so a test on
-//! any machine holds them to the shared layout tables and to the HLSL's input signature.
+//! The input elements of each instance layout as plain numbers, which `pipelines.rs` turns into
+//! `D3D11_INPUT_ELEMENT_DESC`s. Without Windows types, so the tests run on every system.
 
 use std::ffi::CStr;
 
@@ -11,12 +10,10 @@ use crate::pipelines::{
 use crate::scene::Kind;
 use crate::vertex_format::VertexFormat;
 
-/// The semantic naga gives a vertex input at `@location(n)`: `LOC` with index `n`. A C string, as an
-/// input element names it.
+/// The semantic naga gives a vertex input at `@location(n)` is `LOC` with index `n`.
 pub(crate) const SEMANTIC: &CStr = c"LOC";
 
-/// The most input elements a layout may have: the 16 vertex inputs of feature level 10_0
-/// (`D3D10_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT`), which every level the device takes has.
+/// The vertex inputs of feature level 10_0 (`D3D10_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT`).
 pub(crate) const MAX_INPUT_ELEMENTS: usize = 16;
 
 /// `DXGI_FORMAT_R32G32B32A32_FLOAT`.
@@ -28,8 +25,7 @@ pub(crate) const FORMAT_U16X4: u32 = 12;
 /// `DXGI_FORMAT_R32_UINT`.
 pub(crate) const FORMAT_U32: u32 = 42;
 
-/// One per-instance input element: semantic [`SEMANTIC`] with index `index`, read in the DXGI format
-/// `format` from byte `offset` of an instance, from input slot 0, one step per instance.
+/// One input element, read from byte `offset` of an instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct InputElement {
     pub(crate) index: u32,
@@ -37,7 +33,6 @@ pub(crate) struct InputElement {
     pub(crate) offset: u32,
 }
 
-/// The DXGI format of an instance-layout attribute format.
 pub(crate) fn dxgi_format(format: VertexFormat) -> u32 {
     match format {
         VertexFormat::F32x4 => FORMAT_F32X4,
@@ -47,8 +42,8 @@ pub(crate) fn dxgi_format(format: VertexFormat) -> u32 {
     }
 }
 
-/// The input elements of `layout`: element `i` is the layout's attribute `i`, at `@location(i)`.
-/// `None` for a layout with more attributes than [`MAX_INPUT_ELEMENTS`], or an offset past `u32`.
+/// Element `i` is attribute `i` at `@location(i)`. `None` for a layout with more than
+/// [`MAX_INPUT_ELEMENTS`] attributes.
 pub(crate) fn input_elements(
     layout: &InstanceLayout,
 ) -> Option<[Option<InputElement>; MAX_INPUT_ELEMENTS]> {
@@ -66,8 +61,7 @@ pub(crate) fn input_elements(
     Some(elements)
 }
 
-/// How `kind`'s instance struct feeds its pipeline: the table the other backends read. `None` for
-/// glass, which this backend draws as its fallback quads with the quad pipeline.
+/// `None` for glass, which is drawn as its fallback quads.
 pub(crate) fn layout_of(kind: Kind) -> Option<&'static InstanceLayout> {
     match kind {
         Kind::Shadow => Some(&SHADOW_LAYOUT),

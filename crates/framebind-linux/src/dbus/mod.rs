@@ -1,29 +1,12 @@
-//! The Linux host's D-Bus client: the settings portal's values reach
-//! `Env`, and the session's lock the app's place (`crate::background`), from one thread,
-//! `framebind-dbus`, which the host starts before its window and ends with its close.
+//! The D-Bus client: reads the desktop's settings from the settings portal and follows the
+//! session's lock.
 //!
-//! The thread (Linux only, `portal`) connects to the session bus, reads the portal's keys
-//! ([`settings::PORTAL_KEYS`]) and the power-saver property, then follows `SettingChanged` and
-//! the property's changes. Beside that it follows who says that the session is locked ([`locks`]),
-//! on the session bus and on a connection to the system bus (Linux only, `session`). It runs its connections
-//! itself, inside `framebind_portal::block_on`, with no thread of `zbus`'s, and every wait but the end of its connection races the host's
-//! [`Stop`], so the close ends it wherever it waits, a bus that never answers included. The end of
-//! the connection takes at most 250 ms. A start that has no answer within its
-//! bound, or no bus or portal at all, logs [`DEFAULTS_LINE`] once: the app
-//! keeps the defaults. A bus that is lost or not there is looked for again and again until the close
-//! (Linux only, `following`), so the thread lives as long as the host.
+//! All of it runs on one thread, `framebind-dbus`. Its connections are made again when they are
+//! lost. Values reach the UI thread through a [`SettingsSlot`], which keeps only the latest of each
+//! and wakes the loop once. Without a bus or a portal the app keeps the defaults.
 //!
-//! What the thread hands the UI thread is one [`SettingsSlot`]: the latest value of each setting,
-//! the last word on the session's lock and a wake owed, under one lock. A value replaces the one before it, so the slot is bounded
-//! by the number of settings; the first value since the UI thread last took the slot calls the
-//! wake hook once (rule 52). The UI thread takes the slot after a wake and writes it into
-//! `HostCore` ([`SystemSettings::apply`]), and the button layout into the window's frame. The
-//! close closes the slot first, so a value that comes after it reaches nothing.
-//!
-//! Each value is decoded inside the boundary guard (`guard_callback`, `panic=dbus`): a panic
-//! there loses that value only. The thread's body runs inside the same guard, and the payload is
-//! dropped with `drop_panic_payload` (guideline 53). The lines are fixed words (rule 7), never a
-//! value, a key or an error's text.
+//! Values are decoded inside a panic guard, so a panic loses only that value. Log lines are fixed
+//! words and never contain a value, a key or an error's text.
 
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -51,55 +34,44 @@ mod portal;
 #[cfg(target_os = "linux")]
 mod session;
 
-/// The thread's name.
 pub(crate) const THREAD_NAME: &str = "framebind-dbus";
-/// The line of a start with no settings from the bus: no bus, no portal, no answer in time, or
-/// no thread.
+/// Logged when the bus gave no settings.
 pub(crate) const DEFAULTS_LINE: &str = "settings=defaults";
-/// The line of a system bus that is not there, did not answer in time or ended: until it is back the
-/// host hears no lock from `systemd-logind`. Once for a thread, as the two below.
+/// Logged once when the system bus is missing, silent or lost. No lock is heard from
+/// `systemd-logind` until it is back.
 #[cfg(target_os = "linux")]
 pub(crate) const SYSTEM_BUS_LINE: &str = "dbus_error=SystemBusLost";
-/// The same of the session bus: no change of the settings, and no lock from a screen saver.
+/// Logged once when the session bus is lost: no settings changes, and no lock from a screen saver.
 #[cfg(target_os = "linux")]
 pub(crate) const SESSION_BUS_LINE: &str = "dbus_error=SessionBusLost";
-/// The line of a system bus with no `systemd-logind`, or with none that knows this process's session.
-/// It is asked again once a minute.
+/// Logged once when there is no `systemd-logind`, or none that knows this process's session.
 #[cfg(target_os = "linux")]
 pub(crate) const NO_LOGIND_LINE: &str = "dbus_error=NoLogind";
-/// The line of a value of the wrong type: once per key and thread.
+/// Logged once per key for a value of the wrong type.
 pub(crate) const REFUSED_LINE: &str = "warning=DbusValueRefused";
-/// The line of a close that did not see the thread end in time: the thread is left to end on its
-/// own.
+/// Logged when the thread did not end within the close's wait.
 pub(crate) const CLOSE_LATE_LINE: &str = "dbus_error=CloseLate";
-/// The entry name of the boundary guard's `panic=` line.
+/// The entry name in the guard's `panic=` line.
 const GUARD_ENTRY: &str = "dbus";
-/// How long the host's close waits for the thread to end. The thread's every wait races the
-/// stop but the end of its connection, which is bounded within this wait
-/// (`following::END_BOUND_MS`); the bound keeps a fault in `zbus` from holding the UI thread.
+/// How long the close waits for the thread. Longer than `following::END_BOUND_MS`, the thread's
+/// only wait that the stop does not end.
 #[cfg(target_os = "linux")]
 const CLOSE_WAIT: Duration = Duration::from_millis(500);
-/// How long the UI thread waits at start, before the first configure draws, for the first read
-/// of the settings: long enough for the session bus's connection and one `ReadAll` on a running
-/// portal, which started together with the font scan, so that the first frame is in the user's
-/// colours; short enough that a slow portal (one the bus starts on this read) delays the first
-/// frame by no more than a frame or two of a cold start would. A missing bus or portal ends the
-/// wait at once.
+/// How long the start waits for the first settings, so the first frame has the user's colours.
+/// Enough for a running portal, and short enough that one the bus has to start does not delay the
+/// window noticeably.
 #[cfg_attr(
     not(target_os = "linux"),
     expect(dead_code, reason = "the Linux start waits with it")
 )]
 pub(crate) const FIRST_SETTINGS_WAIT: Duration = Duration::from_millis(150);
 
-/// Locks `mutex`, taking it back from a panic: only plain values sit under the module's locks,
-/// and no code but this module's own runs under them.
+/// Ignores poison: only plain values are behind these locks.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// What the thread hands the UI thread: the latest settings and whether a wake is owed. The
-/// thread holds a reference, so the slot, and with it a reference to the wake hook, can drop on
-/// the D-Bus thread when that thread ends after the host's close; both are `Send + Sync`.
+/// Passes the latest settings to the UI thread. The D-Bus thread may be the last to drop it.
 pub(crate) struct SettingsSlot {
     state: Mutex<SlotState>,
     /// Signalled when the first read is done.
@@ -110,20 +82,18 @@ pub(crate) struct SettingsSlot {
 #[derive(Default)]
 struct SlotState {
     settings: SystemSettings,
-    /// A value came since the UI thread last took the slot.
+    /// A value changed since the last [`SettingsSlot::take`].
     fresh: bool,
-    /// The session was locked or unlocked since the UI thread last asked
-    /// ([`SettingsSlot::take_session_lock`]): the last word on it.
+    /// The last lock or unlock that was not taken yet.
     session_lock: Option<bool>,
-    /// The wake hook was called since the UI thread last took the slot.
+    /// The wake hook was called since the last take.
     wake_owed: bool,
-    /// The thread's first read is done, or there is none to wait for.
+    /// Also set when there will be no first read.
     first_read_done: bool,
     closed: bool,
 }
 
 impl SettingsSlot {
-    /// An open slot at the defaults whose first value calls `wake`.
     pub(crate) fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Arc<SettingsSlot> {
         Arc::new(SettingsSlot {
             state: Mutex::new(SlotState::default()),
@@ -132,73 +102,64 @@ impl SettingsSlot {
         })
     }
 
-    /// Makes `change`, and calls the wake hook when none is owed. A value the settings already
-    /// hold, and any value after the close, does nothing. Any thread; no heap operation.
+    /// Runs `update`, and wakes the UI thread if it returns true and no wake is owed. Does nothing
+    /// after the close.
+    fn update(&self, update: impl FnOnce(&mut SlotState) -> bool) {
+        let mut state = lock(&self.state);
+        if state.closed || !update(&mut state) {
+            return;
+        }
+        let was_owed = std::mem::replace(&mut state.wake_owed, true);
+        drop(state);
+        if !was_owed {
+            (self.wake)();
+        }
+    }
+
     fn send(&self, change: settings::Change) {
-        let wake = {
-            let mut state = lock(&self.state);
-            if state.closed {
-                return;
-            }
+        self.update(|state| {
             let before = state.settings;
             state.settings.take(change);
-            if state.settings == before {
-                return;
-            }
-            state.fresh = true;
-            !std::mem::replace(&mut state.wake_owed, true)
-        };
-        if wake {
-            (self.wake)();
-        }
+            let changed = state.settings != before;
+            state.fresh |= changed;
+            changed
+        });
     }
 
-    /// The session was locked or unlocked: calls the wake hook when none is owed. A repeated lock
-    /// counts, as the user may have ended the last one for the app; nothing after the close. Any
-    /// thread; no heap operation.
+    /// A repeated lock counts too, because the user's input may have ended the last one.
     fn send_session_lock(&self, locked: bool) {
-        let wake = {
-            let mut state = lock(&self.state);
-            if state.closed {
-                return;
-            }
+        self.update(|state| {
             state.session_lock = Some(locked);
-            !std::mem::replace(&mut state.wake_owed, true)
-        };
-        if wake {
-            (self.wake)();
-        }
+            true
+        });
     }
 
-    /// Whether the session was locked or unlocked since the last call, the last word on it. The UI
-    /// thread, after [`SettingsSlot::take`] at the same wake, which clears the wake owed.
+    /// The last lock or unlock since the previous call. Call [`SettingsSlot::take`] first, which
+    /// allows the next wake.
     pub(crate) fn take_session_lock(&self) -> Option<bool> {
         lock(&self.state).session_lock.take()
     }
 
-    /// The settings when a value came since the last take. The UI thread; no heap operation.
+    /// The settings, if one changed since the last take.
     pub(crate) fn take(&self) -> Option<SystemSettings> {
         let mut state = lock(&self.state);
         state.wake_owed = false;
         std::mem::take(&mut state.fresh).then_some(state.settings)
     }
 
-    /// Writes the settings that came since the last take into the app through `driver`; true
-    /// when one changed. The shell takes the slot itself (`WindowState::settings_arrived`), so
-    /// the button layout reaches its frame too.
+    /// Takes the settings and applies them. True if one changed.
     #[cfg(test)]
     pub(crate) fn apply<W: SurfaceWindow, I: ShellInput>(&self, driver: &mut Driver<W, I>) -> bool {
         self.take().is_some_and(|settings| settings.apply(driver))
     }
 
-    /// The first read is done, or there is none: a wait for it ends. Any thread.
+    /// Ends the wait for the first read.
     fn first_read_done(&self) {
         lock(&self.state).first_read_done = true;
         self.first_read.notify_all();
     }
 
-    /// Waits at most `bound` for the first read; true when it is done. The UI thread, once at
-    /// start ([`FIRST_SETTINGS_WAIT`]).
+    /// Waits at most `bound` and returns whether the first read is done.
     pub(crate) fn wait_first_read(&self, bound: Duration) -> bool {
         let state = lock(&self.state);
         let (state, _) = self
@@ -208,7 +169,7 @@ impl SettingsSlot {
         state.first_read_done
     }
 
-    /// Closes the slot: a value after it reaches nothing, and no wait waits for it.
+    /// Drops later values and ends the wait for the first read.
     fn close(&self) {
         let mut state = lock(&self.state);
         state.closed = true;
@@ -218,8 +179,7 @@ impl SettingsSlot {
     }
 }
 
-/// The host's close, as the thread sees it: a flag, a waker for the executor that waits on it,
-/// and a condition for a plain thread.
+/// Tells the thread that the host closes. Can be awaited or waited for.
 #[derive(Default)]
 pub(crate) struct Stop {
     state: Mutex<StopState>,
@@ -233,7 +193,7 @@ struct StopState {
 }
 
 impl Stop {
-    /// Fires the stop and wakes what waits on it. The waker runs after the lock is let go.
+    /// Wakes after the lock is released.
     fn fire(&self) {
         let waker = {
             let mut state = lock(&self.state);
@@ -266,7 +226,6 @@ impl Stop {
         .await;
     }
 
-    /// Blocks the calling thread until the stop fires.
     #[cfg(test)]
     pub(crate) fn wait(&self) {
         let mut state = lock(&self.state);
@@ -279,15 +238,15 @@ impl Stop {
     }
 }
 
-/// What the thread's body reports to: each value it reads or is told, and a start with nothing.
+/// What the thread reports to.
 pub(crate) struct Client {
     slot: Arc<SettingsSlot>,
     errors: Log,
     defaults_logged: AtomicBool,
-    /// The keys whose refused value was logged, one bit each (`settings::key_bit`).
+    /// The keys whose refused value was logged, by [`settings::key_bit`].
     refused_keys: AtomicU16,
     session_locks: Mutex<SessionLocks>,
-    /// The lines of a lost bus that were logged (`following`).
+    /// The lines already logged by `log_once`.
     #[cfg(target_os = "linux")]
     lost_lines: Mutex<Vec<&'static str>>,
 }
@@ -305,9 +264,8 @@ impl Client {
         }
     }
 
-    /// One value from the bus: decoded inside the boundary guard and handed to the slot. A value
-    /// of the wrong type logs [`REFUSED_LINE`] the first time for its key, so a peer that sends
-    /// bad values again and again grows no log; an unknown key is ignored.
+    /// Decodes a value and passes it on. A value of the wrong type is logged once per key, so a
+    /// hostile peer cannot flood the log.
     pub(crate) fn value(&self, namespace: &str, key: &str, value: &PortalValue) {
         self.guarded(|| match decode(namespace, key, value) {
             Decoded::Change(change) => self.slot.send(change),
@@ -316,8 +274,7 @@ impl Client {
         });
     }
 
-    /// `source` says that the session is `locked` or not. The bus code calls it inside
-    /// [`Client::guarded`].
+    /// Must be called inside [`Client::guarded`].
     pub(crate) fn session_locked(&self, source: LockSource, locked: bool) {
         let told = lock(&self.session_locks).says(source, locked);
         if let Some(locked) = told {
@@ -325,9 +282,8 @@ impl Client {
         }
     }
 
-    /// Logs [`REFUSED_LINE`] for a key the first time only.
     fn refused(&self, namespace: &str, key: &str) {
-        // `decode` refuses only the keys the host reads, and each has a bit.
+        // `decode` refuses only known keys, and each of those has a bit.
         let Some(bit) = settings::key_bit(namespace, key).map(|bit| 1u16 << bit) else {
             return;
         };
@@ -336,13 +292,12 @@ impl Client {
         }
     }
 
-    /// The first read is done: the UI thread's wait for it ends.
     pub(crate) fn first_read_done(&self) {
         self.slot.first_read_done();
     }
 
-    /// The bus or the portal is not there, or did not answer in time: [`DEFAULTS_LINE`], once,
-    /// and the UI thread's wait for the first read ends.
+    /// There are no settings for now: logs [`DEFAULTS_LINE`] once and ends the wait for the first
+    /// read.
     pub(crate) fn unavailable(&self) {
         if !self.defaults_logged.swap(true, Ordering::AcqRel) {
             (self.errors)(DEFAULTS_LINE);
@@ -350,28 +305,25 @@ impl Client {
         self.first_read_done();
     }
 
-    /// Runs `body` inside the boundary guard: a panic is one `panic=dbus` line, and is not
-    /// carried further.
+    /// Runs `body`. A panic is logged and goes no further.
     pub(crate) fn guarded(&self, body: impl FnOnce()) {
         guard_callback(&*self.errors, GUARD_ENTRY, (), body);
     }
 }
 
-/// The `framebind-dbus` thread: one per host, ended by the host's close and by its drop.
+/// The `framebind-dbus` thread. Dropping it closes it.
 pub(crate) struct DbusThread {
     slot: Arc<SettingsSlot>,
     stop: Arc<Stop>,
     ended: std::sync::mpsc::Receiver<()>,
     handle: Option<JoinHandle<()>>,
     errors: Log,
-    /// How long the close waits for the thread's end: `CLOSE_WAIT` for the host's thread.
     close_wait: Duration,
 }
 
 impl DbusThread {
-    /// Starts the thread on `body`, which reports to a [`Client`] over `slot` and returns once
-    /// the [`Stop`] fires; the close waits at most `close_wait` for its end. A thread the system
-    /// refuses logs [`DEFAULTS_LINE`]: the app keeps the defaults.
+    /// Runs `body` on the thread. It must return once the [`Stop`] fires. If the thread cannot
+    /// start, the app keeps the defaults.
     pub(crate) fn spawn(
         slot: Arc<SettingsSlot>,
         errors: Log,
@@ -385,7 +337,7 @@ impl DbusThread {
         let handle = std::thread::Builder::new()
             .name(THREAD_NAME.to_owned())
             .spawn(move || {
-                // Sent when the body returns or unwinds out of the guard's reach.
+                // Signals the end also when `body` unwinds past the guard.
                 let _ended = Ended(ended_tx, Arc::clone(&client.slot));
                 client.guarded(|| body(&client, &thread_stop));
             });
@@ -405,9 +357,8 @@ impl DbusThread {
         }
     }
 
-    /// The host's close: the slot first, so nothing more reaches the app, then the stop, then a
-    /// wait of at most its close wait for the thread's end. A thread that has not ended by then
-    /// is left to end on its own, after [`CLOSE_LATE_LINE`]. A second call does nothing.
+    /// Closes the slot, fires the stop and waits at most `close_wait`. A thread that takes longer
+    /// is left to end on its own.
     pub(crate) fn close(&mut self) {
         let Some(handle) = self.handle.take() else {
             return;
@@ -416,7 +367,7 @@ impl DbusThread {
         self.stop.fire();
         match self.ended.recv_timeout(self.close_wait) {
             Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                // The thread has left its body; the join only collects it.
+                // Does not wait: the thread has left its body.
                 let _ = handle.join();
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (self.errors)(CLOSE_LATE_LINE),
@@ -430,19 +381,17 @@ impl Drop for DbusThread {
     }
 }
 
-/// Tells the close that the thread left its body, on a return and on an unwind alike, and ends
-/// the UI thread's wait for a first read that now never comes.
+/// Signals on drop that the thread has left its body, and ends the wait for the first read.
 struct Ended(std::sync::mpsc::SyncSender<()>, Arc<SettingsSlot>);
 
 impl Drop for Ended {
     fn drop(&mut self) {
         self.1.first_read_done();
-        // One word in a channel of one never waits; a close that stopped waiting reads none.
+        // The channel has room for this one message. The receiver may be gone.
         let _ = self.0.try_send(());
     }
 }
 
-/// Starts the host's D-Bus thread on the session bus's settings portal; its values reach `slot`.
 #[cfg(target_os = "linux")]
 pub(crate) fn start(slot: Arc<SettingsSlot>, errors: Log) -> DbusThread {
     DbusThread::spawn(slot, errors, CLOSE_WAIT, portal::serve)

@@ -1,7 +1,3 @@
-//! Scroll input through `App`: routing to the view under the pointer, the axis choice, scroll
-//! chaining, the element a trackpad scroll holds, refused input, and what scroll input leaves
-//! alone (taps, the focus mode, frames at rest).
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -16,11 +12,10 @@ const SCALE: f32 = 2.0;
 const FRAME_NS: i64 = 16_000_000;
 const RING: Rgba = Rgba(250, 10, 250, 255);
 
-/// What the handlers of one test were called with, by name.
+/// The calls to the handlers of a test, by handler name.
 type Log = Rc<RefCell<Vec<(&'static str, AxisScroll)>>>;
 
-/// Makes a box of `frame` (x, y, w, h in dp) with a scroll handler named `name`
-/// along `axis` that logs what it gets and answers `takes`.
+/// A box of `frame` (x, y, w, h in dp) whose handler logs what it gets and answers `takes`.
 fn scroller(
     cx: &mut BuildCx,
     frame: (f32, f32, f32, f32),
@@ -39,12 +34,11 @@ fn scroller(
     e
 }
 
-/// An app of 400 x 800 dp at 2 px per dp, drawn once, whose root holds what `build` returns.
+/// An app of 400 x 800 dp at 2 px per dp, painted once.
 fn app_of(build: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static) -> App {
     app_at(SCALE, build)
 }
 
-/// [`app_of`] with a viewport of 400 x 800 dp at `scale` px per dp.
 fn app_at(scale: f32, build: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static) -> App {
     let mut app = App::new(painter(), move || {
         move |cx: &mut BuildCx| {
@@ -67,7 +61,7 @@ fn yes() -> Rc<Cell<bool>> {
     Rc::new(Cell::new(true))
 }
 
-/// A scroll input at (`x`, `y`) dp, moving by (`dx`, `dy`) dp, in px.
+/// A scroll input with position and deltas in dp.
 fn input(x: f32, y: f32, dx: f32, dy: f32, phase: ScrollInputPhase) -> ScrollInput {
     ScrollInput::new(
         x * SCALE,
@@ -83,7 +77,7 @@ fn step(x: f32, y: f32, dx: f32, dy: f32) -> ScrollInput {
     input(x, y, dx, dy, ScrollInputPhase::Step)
 }
 
-/// A boxes-in-a-box app: an outer box (0, 0, 200, 200) with an inner box (0, 0, 100, 100).
+/// An outer box (0, 0, 200, 200) with an inner box (0, 0, 100, 100).
 fn nested(outer: Axis, inner: Axis, takes: (bool, bool)) -> (App, Log) {
     let log: Log = Rc::default();
     let l = Rc::clone(&log);
@@ -133,7 +127,6 @@ fn scroll_input_reaches_the_view_under_it() {
             &l,
             &yes(),
         );
-        // Both sit in a view that would take the input too, if it got it first.
         let both = scroller(
             cx,
             (0.0, 0.0, 200.0, 100.0),
@@ -151,7 +144,6 @@ fn scroll_input_reaches_the_view_under_it() {
         [("right", AxisScroll::Step { delta_dp: 30.0 })],
         "only the right one, in dp"
     );
-    // Nothing is under this point.
     log.borrow_mut().clear();
     app.scroll_input(step(300.0, 300.0, 0.0, 30.0));
     assert!(log_of(&log).is_empty());
@@ -227,7 +219,7 @@ fn an_edge_passes_scroll_outwards() {
 fn a_trackpad_scroll_keeps_its_target() {
     let (mut app, log) = nested(Axis::Vertical, Axis::Vertical, (true, true));
     app.scroll_input(input(50.0, 50.0, 0.0, 1.0, ScrollInputPhase::Begin));
-    // The pointer moved over the outer box only.
+    // The pointer is now over the outer box only.
     app.scroll_input(input(150.0, 150.0, 0.0, 8.0, ScrollInputPhase::Update));
     let end = ScrollInputPhase::End {
         velocity: [0.0, 400.0],
@@ -241,7 +233,6 @@ fn a_trackpad_scroll_keeps_its_target() {
             ("inner", AxisScroll::End { velocity_dp: 200.0 }),
         ]
     );
-    // After the end, an update goes nowhere, and the next begin routes afresh.
     log.borrow_mut().clear();
     app.scroll_input(input(150.0, 150.0, 0.0, 8.0, ScrollInputPhase::Update));
     assert!(log_of(&log).is_empty(), "nothing is held after the end");
@@ -385,7 +376,7 @@ fn non_finite_scroll_input_is_refused() {
     assert!(log_of(&log).is_empty(), "no handler ran");
 }
 
-/// A button 100 x 100 dp with a tap, a press and a focus ring, and the calls it got.
+/// A button of 100 x 100 dp with a tap, a press and a focus ring, and its number of taps.
 fn button_app() -> (App, Rc<Cell<u32>>) {
     let taps = Rc::new(Cell::new(0));
     let t = Rc::clone(&taps);
@@ -405,7 +396,7 @@ fn button_app() -> (App, Rc<Cell<u32>>) {
     (app, taps)
 }
 
-/// The focus rings in the next frame, `None` when no frame is wanted: nothing changed.
+/// The focus rings in the next frame. `None` when no frame is wanted.
 fn rings(app: &mut App, now_ns: i64) -> Option<usize> {
     let scene = app.frame(now_ns)?.scene;
     let drawn = testing::instances(&scene);
@@ -418,13 +409,12 @@ fn scroll_input_never_taps_or_focuses() {
     app.scroll_input(step(50.0, 50.0, 0.0, 20.0));
     assert_eq!(taps.get(), 0, "no press and no tap");
     assert_eq!(rings(&mut app, FRAME_NS), None, "touch mode: no change");
-    // A key puts the app in key mode; scrolling leaves it there.
     assert!(app.key_event(KeyEvent::new(Key::Tab, NO_KEYS)));
     assert_eq!(rings(&mut app, 2 * FRAME_NS), Some(1), "a ring");
     app.scroll_input(step(50.0, 50.0, 0.0, 20.0));
     assert_eq!(rings(&mut app, 3 * FRAME_NS), None, "the ring stays");
     assert_eq!(taps.get(), 0);
-    // A pointer event does end key mode, so the check can fail.
+    // A pointer event does end key mode.
     let down = PointerEvent::touch(PointerPhase::Down, 0, 100.0, 100.0, 4 * FRAME_NS);
     app.pointer(down);
     assert_eq!(rings(&mut app, 4 * FRAME_NS), Some(0), "the ring is gone");
@@ -453,7 +443,6 @@ fn scroll_input_wants_no_frame_at_rest() {
         !app.scroll_input(step(300.0, 300.0, 0.0, 5.0)),
         "nothing there"
     );
-    // A taken scroll that changes nothing on screen wants none either.
     moves.set(true);
     app.scroll_input(input(50.0, 50.0, 0.0, 1.0, ScrollInputPhase::Begin));
     let end = ScrollInputPhase::End {
@@ -507,7 +496,7 @@ fn a_steady_update_makes_nothing_new() {
     });
     app.scroll_input(input(50.0, 50.0, 0.0, 1.0, ScrollInputPhase::Begin));
     let update = input(50.0, 50.0, 0.0, 2.0, ScrollInputPhase::Update);
-    // Two warm-up updates give the kept lists their room.
+    // The first updates give the kept lists their capacity.
     app.scroll_input(update);
     app.scroll_input(update);
     let counts = AppCounts::of(&app);
@@ -524,7 +513,6 @@ fn a_steady_update_makes_nothing_new() {
 #[test]
 fn a_begin_delta_picks_the_axis_and_the_handler() {
     let (mut app, log) = nested(Axis::Vertical, Axis::Horizontal, (true, true));
-    // A horizontal first move reaches the horizontal view inside the vertical one.
     app.scroll_input(input(50.0, 50.0, 6.0, 0.0, ScrollInputPhase::Begin));
     app.scroll_input(input(50.0, 50.0, 6.0, 1.0, ScrollInputPhase::Update));
     assert_eq!(
@@ -534,7 +522,6 @@ fn a_begin_delta_picks_the_axis_and_the_handler() {
             ("inner", AxisScroll::Update { delta_dp: 6.0 }),
         ]
     );
-    // A delta of (0, 0) picks the vertical axis: the vertical view around it.
     let end = ScrollInputPhase::End { velocity: [0.0; 2] };
     app.scroll_input(input(50.0, 50.0, 0.0, 0.0, end));
     log.borrow_mut().clear();
@@ -570,7 +557,7 @@ fn a_value_that_overflows_in_dp_is_refused() {
         )]
     });
     let at = |dy, phase| ScrollInput::new(10.0, 10.0, 0.0, dy, FRAME_NS, phase);
-    // The values are finite in px; at 0.5 px per dp they are 2 x f32::MAX in dp.
+    // Finite in px, but twice `f32::MAX` in dp at 0.5 px per dp.
     assert!(!app.scroll_input(at(f32::MAX, ScrollInputPhase::Step)));
     assert!(!app.scroll_input(at(f32::MAX, ScrollInputPhase::Update)));
     let end = ScrollInputPhase::End {
@@ -580,7 +567,6 @@ fn a_value_that_overflows_in_dp_is_refused() {
     let far = ScrollInput::new(f32::MAX, 10.0, 0.0, 4.0, FRAME_NS, ScrollInputPhase::Step);
     assert!(!app.scroll_input(far));
     assert!(log_of(&log).is_empty(), "no handler ran");
-    // A large value that stays finite in dp goes through.
     app.scroll_input(at(1.0e30, ScrollInputPhase::Step));
     assert_eq!(
         log_of(&log),
@@ -591,7 +577,7 @@ fn a_value_that_overflows_in_dp_is_refused() {
 #[test]
 fn steps_keep_the_hit_path_list() {
     let (mut app, log) = nested(Axis::Vertical, Axis::Vertical, (false, false));
-    // Warm-up: the kept list gets its room.
+    // The first steps give the kept list its capacity.
     app.scroll_input(step(50.0, 50.0, 0.0, 4.0));
     app.scroll_input(step(50.0, 50.0, 0.0, 4.0));
     let before = app.kept_path_growths();
@@ -604,8 +590,6 @@ fn steps_keep_the_hit_path_list() {
 
 #[test]
 fn a_begin_at_an_edge_passes_outwards() {
-    // The inner view refuses the move (it is at its edge); the outer one takes the begin with
-    // the same delta and holds the scroll.
     let (mut app, log) = nested(Axis::Vertical, Axis::Vertical, (true, false));
     app.scroll_input(input(50.0, 50.0, 0.0, 20.0, ScrollInputPhase::Begin));
     app.scroll_input(input(50.0, 50.0, 0.0, 20.0, ScrollInputPhase::Update));
@@ -620,9 +604,9 @@ fn a_begin_at_an_edge_passes_outwards() {
     );
 }
 
-/// An outer box (0, 0, 200, 200) holding an inner one (0, 0, 100, 100), both vertical. Each takes
-/// a begin only when it has no direction (a delta of 0, as a view does at its edge) and `takes`
-/// says it does: (outer, inner).
+/// An outer box (0, 0, 200, 200) with an inner one (0, 0, 100, 100), both vertical. Each refuses a
+/// begin with a direction, as a view at its edge does. `takes` is its answer to one without:
+/// (outer, inner).
 fn nested_pickers(takes: (bool, bool)) -> (App, Log) {
     let log: Log = Rc::default();
     let l = Rc::clone(&log);
@@ -656,7 +640,7 @@ fn an_unclaimed_begin_goes_to_the_outermost() {
         [
             ("inner", moving),
             ("outer", moving),
-            // The second pass: the outermost view, with no direction.
+            // The second offer, from the outermost view inward.
             ("outer", AxisScroll::Begin { delta_dp: 0.0 }),
             ("outer", AxisScroll::Update { delta_dp: 20.0 }),
         ],
@@ -666,8 +650,6 @@ fn an_unclaimed_begin_goes_to_the_outermost() {
 
 #[test]
 fn the_second_pass_walks_inwards() {
-    // The outer view has nothing to scroll and refuses even a begin with no direction; the
-    // inner one takes it.
     let (mut app, log) = nested_pickers((false, true));
     app.scroll_input(input(50.0, 50.0, 0.0, 20.0, ScrollInputPhase::Begin));
     app.scroll_input(input(50.0, 50.0, 0.0, 20.0, ScrollInputPhase::Update));
@@ -708,8 +690,6 @@ fn a_begin_with_no_direction_is_offered_once() {
 
 #[test]
 fn the_second_pass_skips_views_of_another_axis() {
-    // The outermost view is horizontal: the second pass goes to the outermost view along the
-    // axis the begin picked, which is the vertical one inside it.
     let log: Log = Rc::default();
     let l = Rc::clone(&log);
     let mut app = app_of(move |cx| {
@@ -763,11 +743,8 @@ fn a_both_handler_gets_the_larger_begin_delta() {
     );
 }
 
-// ---- `App::offer_scroll_begin`: the first pass only.
-
-/// One vertical view (0, 0, 100, 100) that takes a begin with a direction when `with_move` is
-/// set, a begin with no direction (a `delta_dp` of 0, the second pass's offer) when `with_none`
-/// is set, and logs every event it gets.
+/// A vertical view (0, 0, 100, 100) that takes a begin with a direction if `with_move` is set, and
+/// one without if `with_none` is set.
 fn one_view(with_move: bool, with_none: bool) -> (App, Log) {
     let log: Log = Rc::default();
     let l = Rc::clone(&log);
@@ -797,7 +774,6 @@ const NO_DIRECTION: AxisScroll = AxisScroll::Begin { delta_dp: 0.0 };
 
 #[test]
 fn an_offered_begin_skips_the_second_pass() {
-    // A view at its start refuses a begin with a direction and takes one with none.
     let (mut app, log) = one_view(false, true);
     assert!(!app.offer_scroll_begin(begin(20.0)), "nothing took it");
     assert_eq!(log_of(&log), [("view", MOVING)], "one begin, no offer of 0");
@@ -827,7 +803,6 @@ fn a_taken_offer_holds_the_scroll() {
 
 #[test]
 fn scroll_input_still_offers_twice() {
-    // The same view through `scroll_input`: refused with its direction, taken with none.
     let (mut app, log) = one_view(false, true);
     app.scroll_input(begin(20.0));
     app.scroll_input(input(50.0, 50.0, 0.0, 20.0, ScrollInputPhase::Update));
@@ -867,7 +842,6 @@ fn offer_refuses_a_non_finite_begin() {
     assert!(!app.offer_scroll_begin(far));
     assert!(log_of(&log).is_empty(), "no handler ran");
 
-    // Finite in px, not in dp at half a pixel per dp.
     let log: Log = Rc::default();
     let l = Rc::clone(&log);
     let mut app = app_at(0.5, move |cx| {
@@ -915,8 +889,7 @@ fn offer_ends_a_held_scroll_first() {
     );
 }
 
-/// What one taken begin leaves behind: the app's counts and the hit path's growths, before and
-/// after it.
+/// The app's counts and the hit path's capacity, before and after a taken begin.
 fn after_a_taken_begin(offer: bool) -> (AppCounts, AppCounts, usize, usize) {
     let (mut app, _log) = one_view(true, false);
     let take = |app: &mut App| {
@@ -926,7 +899,7 @@ fn after_a_taken_begin(offer: bool) -> (AppCounts, AppCounts, usize, usize) {
             app.scroll_input(begin(20.0));
         }
     };
-    take(&mut app); // warm-up: the kept list gets its room
+    take(&mut app); // gives the kept list its capacity
     let (before, growths) = (AppCounts::of(&app), app.kept_path_growths());
     take(&mut app);
     (
@@ -937,9 +910,7 @@ fn after_a_taken_begin(offer: bool) -> (AppCounts, AppCounts, usize, usize) {
     )
 }
 
-/// `framebind-core` forbids `unsafe`, so it cannot count heap operations; the heap count of the
-/// offer is in `framebind-apple`'s `ffi/tests/swipe.rs`. Here the counts the app keeps stand in:
-/// a taken begin makes no element, no node and no growth, offered or through `scroll_input`.
+/// The crate forbids `unsafe` and so cannot count allocations. The app's own counters stand in.
 #[test]
 fn offer_counts_like_scroll_input() {
     for offer in [true, false] {

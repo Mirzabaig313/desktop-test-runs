@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// Apple's own tab bar, toolbar button and glass capsules over a page whose colour a UI test steps
-/// through (`GlassTurnsLab.swift`); lab only, no Framebind code. The arguments: `light` or `dark`, the theme,
-/// and `swaps`, which steps between white and black alone, for the time a turn takes. Each
-/// glass label's accessibility value is the colour scheme SwiftUI gives it.
+/// Apple's own tab bar, toolbar button and glass over a page whose colour a UI test steps through
+/// (`GlassTurnsLab.swift`). It has no Framebind code. The arguments `light` and `dark` pick the
+/// theme, and `swaps` steps between white and black only.
 @main
 struct GlassTurnsApp: App {
     var body: some Scene {
@@ -88,7 +87,7 @@ struct PageView: View {
         switch page {
         case .flat(let color): color
         case .beside(let left, let right): HStack(spacing: 0) { left; right }
-        // Tall stripes would hide which half lies under the bar, so the halves meet every 50 points.
+        // The stripes are low, so that both colours are always under the bar.
         case .stacked(let first, let second): stripes(first, second, height: 50)
         case .bands: stripes(.white, .black, height: 400)
         }

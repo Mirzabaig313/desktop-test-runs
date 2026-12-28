@@ -1,4 +1,4 @@
-//! The fill against zeno's own, byte for byte, and what the grid keeps.
+//! Compares the fill with zeno's own, byte for byte, and checks what the grid keeps.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -11,12 +11,11 @@ use crate::font::Font;
 use crate::raster::outline::{self, Drawn, OutlineScratch, OutlineSettings};
 use crate::test_support::{full_bytes, latin_font};
 
-/// A path to fill, and how: on a mask of its own size, y up or down.
 struct Case {
     commands: Vec<Command>,
     width: u32,
     height: u32,
-    /// Flips the path as the painter of colour glyphs does for a version 0 layer.
+    /// As for a version 0 layer.
     flipped: bool,
     stroke: Option<f32>,
 }
@@ -56,7 +55,6 @@ impl Case {
         mask
     }
 
-    /// The mask, which is the same whether a small one is dense or not.
     fn by_grid(&self, grid: &mut FillGrid) -> Vec<u8> {
         let [in_blocks, dense] = [false, true].map(|is_dense| self.by_grid_as(grid, is_dense));
         assert!(dense == in_blocks);
@@ -82,8 +80,8 @@ impl Case {
         mask
     }
 
-    /// Whether every point zeno walks lies where its 32-bit products hold. A stroke of a
-    /// degenerate curve can throw a point far out, or make it NaN.
+    /// Whether every point zeno walks lies where its 32-bit products hold. A stroke of a degenerate
+    /// curve can throw a point far out, or make it NaN.
     fn is_near(&self) -> bool {
         let mut walked: Vec<Command> = Vec::new();
         zeno::apply(&self.commands, self.style(), self.flip(), &mut walked);
@@ -174,7 +172,7 @@ fn random_paths_fill_as_zeno_fills() {
     assert!(compared > 3500, "only {compared} were compared");
 }
 
-/// zeno's mask of an outline as the grey path once asked for it, by its own bounds.
+/// zeno's mask of an outline, by zeno's own bounds.
 fn glyph_by_zeno(path: &[Command], offset_px: f32) -> (Vec<u8>, zeno::Placement) {
     let offset = Vector::new(offset_px, 0.0);
     Mask::new(path)
@@ -185,7 +183,6 @@ fn glyph_by_zeno(path: &[Command], offset_px: f32) -> (Vec<u8>, zeno::Placement)
         .render()
 }
 
-/// Takes read-fonts' outline as commands.
 struct Commands(Vec<Command>);
 
 impl font_outline::PathSink for Commands {
@@ -210,7 +207,7 @@ impl font_outline::PathSink for Commands {
     }
 }
 
-/// Compares every `step`th glyph of `font` at `px` with zeno's; returns how many had pixels.
+/// Compares every `step`th glyph of `font` with zeno's. Returns how many had pixels.
 fn compare_glyphs(font: &Font, px: f32, step: usize) -> usize {
     let mut scratch = OutlineScratch::default();
     let mut drawn = 0;
@@ -280,8 +277,6 @@ fn a_dense_outline_fills_as_zeno_fills() {
     assert!(case.by_grid(&mut FillGrid::default()) == case.by_zeno());
 }
 
-/// No point is too far or not a number for the fill: it is held to the largest coordinate.
-/// The tests run with overflow checks.
 #[test]
 fn extreme_points_neither_panic_nor_overflow() {
     let extremes = [
@@ -319,12 +314,11 @@ fn extreme_points_neither_panic_nor_overflow() {
     }
 }
 
-/// The sums of a pixel that an outline winds around thousands of times wrap.
 #[test]
 fn a_pixel_wound_around_often_does_not_overflow() {
     let mut commands = Vec::new();
     commands.move_to((0.0, 0.0));
-    // Each round adds 2 x 253 x 253 to the pixel's area: the sum ends 91,414 short of 2^32.
+    // Each round adds 2 x 253 x 253 to the pixel's area. The sum ends 91,414 short of 2^32.
     for _ in 0..33_549 {
         for corner in [(0.99, 0.0), (0.99, 0.99), (0.0, 0.99), (0.0, 0.0)] {
             commands.line_to(corner);
@@ -338,11 +332,10 @@ fn a_pixel_wound_around_often_does_not_overflow() {
         stroke: None,
     };
     let mask = case.by_grid(&mut FillGrid::default());
-    // 91,414 / 512: a sum that did not wrap gives 255.
+    // 91,414 / 512. A sum that did not wrap gives 255.
     assert_eq!(mask, [178, 0, 0, 0]);
 }
 
-/// Whether nothing of a shape is in the grid.
 fn is_zero(grid: &FillGrid) -> bool {
     grid.places.iter().all(|place| *place == 0)
         && grid.blocks.iter().all(|block| *block == NO_BLOCK)
@@ -373,9 +366,7 @@ fn a_large_grid_is_not_kept() {
     assert_eq!(grid.held_bytes(), small, "the small grid is kept");
 }
 
-/// A dense mask whose tiles are all kept has a cell for each pixel and takes no block.
-/// It holds what a mask in blocks holds, and its fill takes the same work, or more where edges
-/// cancel out: at most one for 16 of its pixels.
+/// The work may differ where edges cancel out, by at most one for 16 of its pixels.
 #[test]
 fn small_masks_fill_alike_in_both_forms() {
     let mut random = Random(11);
@@ -400,8 +391,8 @@ fn small_masks_fill_alike_in_both_forms() {
     }
 }
 
-/// The units a fill of `commands` in `width` x `height` px takes within `most`, `None` when they
-/// are too few, and the mask it leaves.
+/// The units a fill of `commands` takes within `most`, or `None` when they are too few, and the
+/// mask it leaves.
 fn fill_for(
     grid: &mut FillGrid,
     most: u64,
@@ -411,7 +402,6 @@ fn fill_for(
     fill_as(grid, false, most, commands, size)
 }
 
-/// [`fill_for`] in a mask that is dense where it is small, or not.
 fn fill_as(
     grid: &mut FillGrid,
     is_dense: bool,
@@ -435,8 +425,8 @@ fn fill_as(
     (filled.then(|| most - work.left()), mask)
 }
 
-/// What a fill takes, worked out by hand: 11 units a line, 5 for each pixel it steps into, 18 for
-/// a curve, 90 for each tile past the 64 kept, and one for 16 pixels of a row that lie inside.
+/// 11 units a line, 5 for each pixel it steps into, 18 for a curve, 90 for each tile past the 64
+/// kept, and one for 16 pixels of a row that lie inside.
 #[test]
 fn a_fill_takes_what_is_counted_by_hand() {
     let mut grid = FillGrid::default();
@@ -454,25 +444,23 @@ fn a_fill_takes_what_is_counted_by_hand() {
         commands.close();
         commands
     };
-    // Up 12 px and across 9, then back along both sides: a level line is one step.
+    // Up 12 px and across 9, then back along both sides. A level line is one step.
     let triangle = path(&[(0.5, 0.5), (9.5, 12.5), (0.5, 12.5)]);
     assert_eq!(units(&triangle, (16, 16)), 3 * 11 + 5 * ((9 + 12) + 1 + 12));
     // A line inside one pixel steps nowhere.
     let speck = path(&[(3.1, 3.1), (3.5, 3.9)]);
     assert_eq!(units(&speck, (16, 16)), 2 * 11);
-    // A quadratic whose control point is 8 px from its chord's middle, so 16 units of bend: three
-    // halvings leave a quarter of a pixel, so 8 lines. They go 4 px down and up again.
+    // A quadratic with 16 units of bend: three halvings leave a quarter of a pixel, so 8 lines.
+    // They go 4 px down and up again.
     let mut arc = Vec::new();
     arc.move_to((0.5, 0.5))
         .quad_to((8.5, 8.5), (16.5, 0.5))
         .close();
     assert_eq!(units(&arc, (32, 16)), 18 + 9 * 11 + 5 * (16 + 4 + 4 + 1));
-    // An upright line and its way back at the left of 80 rows of 8 tiles, one for each 8 px: 80
-    // of them, 64 kept.
+    // A vertical line and its way back at the left of 80 rows of 8 px tiles, of which 64 are kept.
     let upright = path(&[(4.5, 0.0), (4.5, 639.9)]);
     assert_eq!(units(&upright, (8, 640)), 2 * 11 + 2 * 5 * 639 + 16 * 90);
-    // Between the upright sides of a square, 39 pixels of each of its 40 rows: 2 units a row. The
-    // box around it is free.
+    // 39 pixels of each of 40 rows lie between the vertical sides: 2 units a row.
     let square = path(&[(4.0, 4.0), (44.0, 4.0), (44.0, 44.0), (4.0, 44.0)]);
     assert_eq!(
         units(&square, (2_000, 48)),
@@ -480,7 +468,6 @@ fn a_fill_takes_what_is_counted_by_hand() {
     );
 }
 
-/// A tile that a path took is there for the next path of the glyph: its memory is paid for once.
 #[test]
 fn a_tile_is_paid_for_once_a_glyph() {
     let mut grid = FillGrid::default();
@@ -495,12 +482,10 @@ fn a_tile_is_paid_for_once_a_glyph() {
     assert_eq!(units(&mut grid), Some(lines + 16 * 90), "the next glyph");
 }
 
-/// A fill that runs out of work stops there, says so and leaves nothing in the grid, in both forms
-/// of a mask.
 #[test]
 fn a_fill_stops_when_its_work_is_spent() {
     stops_when_its_work_is_spent(false, &zigzag(500, 300.0));
-    // Of the widest dense mask that is about as high.
+    // The widest dense mask that is about as high.
     stops_when_its_work_is_spent(true, &zigzag(100, 62.0));
 }
 
@@ -524,9 +509,8 @@ fn stops_when_its_work_is_spent(is_dense: bool, case: &Case) {
         assert_eq!(filled, None, "{most} of {took}");
         assert!(most > took / 2 || mask != whole, "a part of it is left out");
     }
-    // The next path has all the work it needs.
     assert!(fill(u64::MAX, &case.commands).1 == whole);
-    // Curves after the end of the work are passed over whole.
+    // Curves after the end of the work are skipped whole.
     let far = case.width as f32 - 10.0;
     let mut curves = Vec::new();
     curves.move_to((0.0, 0.0));
@@ -536,15 +520,12 @@ fn stops_when_its_work_is_spent(is_dense: bool, case: &Case) {
     }
     let whole = fill(u64::MAX, &curves).0.expect("there is no end of units");
     assert_eq!(fill(whole / 3, &curves).0, None);
-    // Without a budget, the grid fills as if nothing had been cut short.
     assert!(case.by_grid(&mut grid) == case.by_zeno());
 }
 
-/// A list's room goes up in the same steps whatever masks came before: 4 times the last one, or all
-/// that the mask can need.
 #[test]
 fn a_small_mask_leaves_the_steps_alone() {
-    // Lists of bytes, 64 of them kept beside a larger one.
+    // 64 bytes are kept beside a larger list.
     let mut list = Kept::new(64, 0u8);
     let mut held = |len, most| {
         list.grow(len, most);
@@ -556,8 +537,6 @@ fn a_small_mask_leaves_the_steps_alone() {
     assert_eq!(held(257, 1_088), 64 + 1_024);
 }
 
-/// An outline of three points in a box of 2,044 px a side: the grid holds the tiles its two long
-/// edges cross and not those of the box.
 #[test]
 fn an_empty_box_takes_few_tiles() {
     let side = 2044.0;
@@ -597,7 +576,7 @@ fn unwinds_and_leaves_no_shape(is_dense: bool) {
             first_row: FirstRow::Lowest,
             is_dense,
         };
-        // Within a budget of its own, which the fill after it does not take on.
+        // The next fill must not take on this budget.
         let work = Work::new(300);
         let unwound = catch_unwind(AssertUnwindSafe(|| {
             grid.fill_within(&work, placed, (0, 0), &mut [0; 400], |edges| {
@@ -616,8 +595,6 @@ fn unwinds_and_leaves_no_shape(is_dense: bool) {
     assert_eq!(crate::atlas::wiped_by(|| drop(grid)), held);
 }
 
-/// Any part of a mask is filled as the whole one is, byte for byte, with points left of it and
-/// above it, whichever way its rows run.
 #[test]
 fn a_part_is_what_the_whole_mask_holds_there() {
     let mut random = Random(41);

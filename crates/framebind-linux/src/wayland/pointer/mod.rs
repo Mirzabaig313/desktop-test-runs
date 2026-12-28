@@ -1,20 +1,14 @@
-//! The pointer of a seat over the window (`wl_pointer`): what its events become for the app.
+//! Decodes `wl_pointer`.
 //!
-//! The events between two `wl_pointer.frame`s belong together: they are collected
-//! ([`PointerFrame`]) and applied at the frame in one order, the position, the buttons in the
-//! order they came, then the scrolling. An enter and a leave first apply what came before them.
+//! The events before a `wl_pointer.frame` are collected and applied together: the position, the
+//! buttons in their order, then the scroll. Only the newest hover matters, so it waits until
+//! another step has to follow it or [`PointerState::settle`] is called.
 //!
-//! The primary button presses, and a pointer without it hovers; another button down changes
-//! neither (`docs/host-contract.md` §5). A press keeps every move. Of the hovers only the newest
-//! counts, so one waits ([`WaitingHover`]) until something else of the pointer has to come after
-//! it, or until everything read at once is handled ([`PointerState::settle`]).
+//! The secondary button clicks on press, when Linux desktops open a menu. The app gets press and
+//! release together.
 //!
-//! The secondary button clicks at its press, as Linux desktops open a menu then: the app gets
-//! its press and its release together, and the release of the finger goes nowhere. What is open ends in one place, [`PointerState::end`]: a leave,
-//! an enter, the window suspended or closed, and the pointer or its seat gone all go through it.
-//! A leave ends a press although its button may be down: the compositor keeps the pointer on the
-//! surface while a button is down, so a leave then says that it took the button away, and its
-//! release never comes here. A press left open would keep every later one from the app.
+//! A leave ends an open press. The compositor keeps the pointer on the surface while a button is
+//! down, so a leave then means that it took the pointer over and the release will not come.
 
 use framebind_core::PointerButton;
 use framebind_host::host::{
@@ -27,8 +21,8 @@ use scroll::{AxisFrame, AxisTime, FingerScroll};
 
 pub(crate) mod scroll;
 
-/// The evdev codes of a mouse's buttons (`linux/input-event-codes.h`). A mouse's two thumb
-/// buttons are `BTN_SIDE` and `BTN_EXTRA` on most, and `BTN_BACK` and `BTN_FORWARD` on some.
+/// From `linux/input-event-codes.h`. Mice send either `BTN_SIDE` and `BTN_EXTRA` or `BTN_BACK` and
+/// `BTN_FORWARD` for their thumb buttons.
 pub(crate) const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
@@ -37,24 +31,23 @@ const BTN_EXTRA: u32 = 0x114;
 const BTN_FORWARD: u32 = 0x115;
 const BTN_BACK: u32 = 0x116;
 
-/// `wl_pointer.button_state`.
+/// Values of `wl_pointer.button_state`.
 const BUTTON_RELEASED: u32 = 0;
 const BUTTON_PRESSED: u32 = 1;
 
-/// The button changes one frame holds. A further one first applies what the frame has so far.
+/// When a frame has more changes, the ones so far are applied early.
 pub(crate) const MAX_FRAME_BUTTONS: usize = 8;
 
-/// One `wl_pointer` event, as plain numbers. `axis_relative_direction` is not here: the content
-/// follows the axis, which has the user's natural scrolling in it, not the fingers.
+/// A `wl_pointer` event. `axis_relative_direction` is left out, because content follows the axis
+/// and not the fingers.
 #[derive(Clone, Copy)]
 pub(crate) enum PointerSignal {
-    /// The pointer is over the window; its position is in the surface's units.
+    /// The position is in surface units.
     Enter {
         serial: u32,
         x: f64,
         y: f64,
     },
-    /// The pointer is over the window no longer.
     Leave,
     Motion {
         time_ms: u32,
@@ -78,7 +71,7 @@ pub(crate) enum PointerSignal {
         axis: u32,
         value120: i32,
     },
-    /// A wheel's whole steps, which a seat under version 8 sends in place of `AxisValue120`.
+    /// Sent instead of `AxisValue120` by a seat below version 8.
     AxisDiscrete {
         axis: u32,
         steps: i32,
@@ -90,8 +83,8 @@ pub(crate) enum PointerSignal {
     Frame,
 }
 
-/// The button with the evdev code `code`, or `None` for one the app has no use for. The
-/// compositor has already swapped the first two for a left-handed user.
+/// `None` for a button the app has no use for. The compositor has already swapped the buttons for
+/// left-handed users.
 pub(crate) fn button_of(code: u32) -> Option<PointerButton> {
     match code {
         BTN_LEFT => Some(PointerButton::Primary),
@@ -103,7 +96,6 @@ pub(crate) fn button_of(code: u32) -> Option<PointerButton> {
     }
 }
 
-/// A button that changed.
 #[derive(Clone, Copy)]
 struct ButtonChange {
     button: PointerButton,
@@ -111,29 +103,29 @@ struct ButtonChange {
     time_ns: i64,
 }
 
-/// Where the pointer hovers, when the app has not been told yet.
+/// A hover the app has not been told about.
 #[derive(Clone, Copy)]
 struct WaitingHover {
     at: (f32, f32),
     time_ns: i64,
-    /// Inside the window. A button held keeps the pointer on the surface outside it too.
+    /// False when a held button keeps the pointer on the surface outside the window.
     inside: bool,
 }
 
-/// What came since the last `wl_pointer.frame`.
+/// The events since the last `wl_pointer.frame`.
 #[derive(Default)]
 struct PointerFrame {
-    /// The last position, in physical pixels, and its time.
+    /// The last position in physical pixels, and its time.
     moved: Option<((f32, f32), i64)>,
     buttons: Batch<ButtonChange, MAX_FRAME_BUTTONS>,
     axes: AxisFrame,
 }
 
-/// The buttons the app holds a press of, at most one of each.
+/// The buttons the app has a press of.
 #[derive(Default)]
 struct HeldButtons(Batch<PointerButton, BUTTON_KINDS>);
 
-/// The kinds of button [`button_of`] gives.
+/// The number of buttons [`button_of`] tells apart.
 const BUTTON_KINDS: usize = 5;
 
 impl HeldButtons {
@@ -151,19 +143,19 @@ impl HeldButtons {
         }
     }
 
-    /// Lets `button` go; false when it was not held.
+    /// False if `button` was not held.
     fn release(&mut self, button: PointerButton) -> bool {
         self.0.remove(&button)
     }
 }
 
-/// The pointer of the seat, as far as this window knows it.
+/// The state of the seat's pointer.
 #[derive(Default)]
 pub(crate) struct PointerState {
     clock: EventClock,
-    /// Whether the pointer is over the window. Events that come while it is not are dropped.
+    /// Events that come while the pointer is not over the window are dropped.
     inside: bool,
-    /// The last position, in physical pixels.
+    /// In physical pixels.
     at: Option<(f32, f32)>,
     held: HeldButtons,
     scroll: FingerScroll,
@@ -173,14 +165,12 @@ pub(crate) struct PointerState {
 }
 
 impl PointerState {
-    /// Whether the mouse presses in the app: its primary button is down. A pointer with only
-    /// another button down goes on to hover (`docs/host-contract.md` §5).
+    /// Whether the primary button is down. With only another button down the pointer still hovers.
     pub(crate) fn is_pressed(&self) -> bool {
         self.held.contains(PointerButton::Primary)
     }
 
-    /// Takes one event and makes its steps. A position, code or value the protocol does not
-    /// allow is dropped. No heap operation.
+    /// Handles one event. Drops values the protocol does not allow.
     pub(crate) fn event(
         &mut self,
         signal: PointerSignal,
@@ -250,8 +240,7 @@ impl PointerState {
         }
     }
 
-    /// Tells the app where the pointer hovers, when that waits. The host calls it when everything
-    /// read at once is handled, and before a touch.
+    /// Emits a waiting hover. Called when everything read at once is handled, and before a touch.
     pub(crate) fn settle(&mut self, emit: &mut impl FnMut(InputStep)) {
         let Some(hover) = self.waiting.take() else {
             return;
@@ -268,7 +257,7 @@ impl PointerState {
         });
     }
 
-    /// The pointer is over the window no longer, or is gone: nothing of it stays.
+    /// The pointer left the window or is gone.
     pub(crate) fn leave(&mut self, emit: &mut impl FnMut(InputStep)) {
         self.end(emit);
         self.inside = false;
@@ -276,9 +265,8 @@ impl PointerState {
         self.cursor.left();
     }
 
-    /// Ends what is open, with no tap and no fling: the press, a finger's scroll and the hover.
-    /// What the frame has so far is dropped, and the release of a button that is down goes
-    /// nowhere. A pointer still over the window hovers again with its next move.
+    /// Ends the press, the scroll and the hover without a tap or a fling. The release of a button
+    /// that is still down is then ignored.
     pub(crate) fn end(&mut self, emit: &mut impl FnMut(InputStep)) {
         self.frame = PointerFrame::default();
         self.waiting = None;
@@ -302,7 +290,6 @@ impl PointerState {
         }
     }
 
-    /// Applies what came since the last frame.
     fn apply_frame(&mut self, moment: &Moment, emit: &mut impl FnMut(InputStep)) {
         let frame = std::mem::take(&mut self.frame);
         if let Some((position, time_ns)) = frame.moved {
@@ -328,7 +315,7 @@ impl PointerState {
         }
     }
 
-    /// The pointer hovers at `at`, in place of a hover that waits.
+    /// Replaces a waiting hover.
     fn hover(&mut self, at: (f32, f32), time_ns: i64, moment: &Moment) {
         self.waiting = Some(WaitingHover {
             at,
@@ -337,9 +324,8 @@ impl PointerState {
         });
     }
 
-    /// A button went down or up at the pointer's last position. A press before any position,
-    /// and a release of a button the app holds no press of, do nothing. Once the primary button is
-    /// up the pointer hovers where it is, or hovers nothing outside the window.
+    /// Handles a button at the pointer's last position. After the primary button is released the
+    /// pointer hovers there.
     fn button(&mut self, change: ButtonChange, moment: &Moment, emit: &mut impl FnMut(InputStep)) {
         let ButtonChange {
             button,
@@ -357,8 +343,7 @@ impl PointerState {
             return;
         }
         if pressed {
-            // The first press of a gesture ends whatever the app was left with, so it can never
-            // block this one.
+            // `ACTION_DOWN` resets whatever the app had left open.
             let action = if moment.others_pressed {
                 ACTION_POINTER_DOWN
             } else {
@@ -374,7 +359,6 @@ impl PointerState {
         }
     }
 
-    /// Ends the press of every button.
     fn cancel_press(&mut self, emit: &mut impl FnMut(InputStep)) {
         if !std::mem::take(&mut self.held).is_empty() {
             emit(InputStep::Cancel {

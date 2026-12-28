@@ -1,40 +1,25 @@
-//! `shaders/d3d/manifest.txt`: one line for each checked-in file of the folder, `<sha256>  <name>`
-//! in name order (the lines `sha256sum` prints), and the checks of the folder against it and against
-//! naga's HLSL. Pure: the folder comes in as a map from name to bytes, so a test changes one in memory.
+//! `shaders/d3d/manifest.txt`: a line `<sha256>  <name>` for each checked-in file, in name order,
+//! as `sha256sum` prints it.
 //!
-//! What the manifest holds, and who writes it:
-//!
-//! - each `<shader>.hlsl`, naga's output of the shader's WGSL. `UPDATE_D3D_SHADERS=1` writes the files
-//!   and their lines, and drops the bytecode lines of a shader whose HLSL changed, so its old bytecode
-//!   is no longer listed;
-//! - each `<shader>.vs.cso` and `<shader>.ps.cso`, FXC's bytecode of that HLSL, which only the
-//!   `shaders` route of `scripts/build-desktop.sh` makes, on Windows, and lists with
-//!   `UPDATE_D3D_BYTECODE=1` right after FXC ran.
-//!
-//! The check fails for a missing or differing HLSL, a file the manifest does not list, a listed file
-//! that is missing or whose bytes have another hash, and bytecode of no shader. A shader with no
-//! bytecode lines is allowed: the build then holds no bytecode for it, and the backend refuses to
-//! start.
+//! An update of the HLSL drops the bytecode lines of a shader that changed, so its old bytecode is
+//! no longer listed. A shader may have no bytecode lines: the build then has no bytecode for it,
+//! and the backend refuses to start.
 
 use std::collections::BTreeMap;
 
 use crate::sha256::sha256_hex;
 
-/// The manifest's file name, in the folder it lists.
 pub(super) const MANIFEST: &str = "manifest.txt";
 
-/// The two separators a manifest line may have between hash and name: `sha256sum`'s text and binary
-/// marks.
+/// `sha256sum`'s text and binary marks.
 const SEPARATORS: [&str; 2] = ["  ", " *"];
 
-/// The files of the folder by name, and their bytes.
 pub(super) type Folder = BTreeMap<String, Vec<u8>>;
 
-/// The manifest's lines as a map from file name to hash.
+/// From file name to hash.
 type Entries = BTreeMap<String, String>;
 
-/// The shader a file of the folder belongs to: `quad_position` for `quad_position.hlsl`,
-/// `quad_position.vs.cso` and `quad_position.ps.cso`; `None` for any other name.
+/// `quad_position` for `quad_position.hlsl`, `quad_position.vs.cso` and `quad_position.ps.cso`.
 fn shader_of(file: &str) -> Option<&str> {
     [".hlsl", ".vs.cso", ".ps.cso"]
         .iter()
@@ -42,8 +27,8 @@ fn shader_of(file: &str) -> Option<&str> {
         .filter(|shader| !shader.is_empty())
 }
 
-/// The manifest's entries. A line that is not 64 lowercase hex digits, a separator and a plain name
-/// of a shader file, or a name listed twice, is refused.
+/// Refuses a line that is not 64 lowercase hex digits, a separator and the name of a shader file,
+/// and a name listed twice.
 fn parse(text: &str) -> Result<Entries, String> {
     let mut entries = Entries::new();
     for line in text.lines().map(|line| line.trim_end_matches('\r')) {
@@ -69,7 +54,6 @@ fn parse(text: &str) -> Result<Entries, String> {
     Ok(entries)
 }
 
-/// The manifest's text for `entries`, in name order.
 fn render(entries: &Entries) -> String {
     entries
         .iter()
@@ -77,8 +61,8 @@ fn render(entries: &Entries) -> String {
         .collect()
 }
 
-/// Every problem of `folder` against its manifest and against `written`, naga's HLSL of each shader
-/// as `(file name, text)`; empty when there is none.
+/// Every problem of `folder` against its manifest and against `written`, naga's HLSL as `(file
+/// name, text)`.
 pub(super) fn problems(folder: &Folder, written: &[(String, String)]) -> Vec<String> {
     let mut problems = Vec::new();
     let manifest = folder
@@ -126,8 +110,8 @@ pub(super) fn problems(folder: &Folder, written: &[(String, String)]) -> Vec<Str
     problems
 }
 
-/// The manifest after `UPDATE_D3D_SHADERS=1` wrote the HLSL into `folder`: a line for each `.hlsl`
-/// of the folder, and the bytecode lines of `old` whose shader's HLSL hash is the one `old` held.
+/// A line for each `.hlsl` of the folder, and the bytecode lines of `old` whose HLSL did not
+/// change.
 pub(super) fn for_sources(old: &str, folder: &Folder) -> String {
     let old = parse(old).unwrap_or_default();
     let mut entries = Entries::new();
@@ -146,8 +130,8 @@ pub(super) fn for_sources(old: &str, folder: &Folder) -> String {
     render(&entries)
 }
 
-/// The manifest after FXC compiled the HLSL of `folder`: the `.hlsl` lines of `old`, and a line for
-/// each `.cso` of the folder whose shader's HLSL is listed with its present hash.
+/// The `.hlsl` lines of `old`, and a line for each `.cso` whose HLSL is listed with its present
+/// hash.
 pub(super) fn for_bytecode(old: &str, folder: &Folder) -> String {
     let old = parse(old).unwrap_or_default();
     let mut entries: Entries = old

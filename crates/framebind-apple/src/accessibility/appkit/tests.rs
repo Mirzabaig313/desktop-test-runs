@@ -1,9 +1,5 @@
-//! What of the AppKit side runs off the main thread, on the Mac host: what a node is to AppKit (its
-//! role, its value, its actions) on hand-built trees, the names against AppKit's own constants, and
-//! the classes' registration against AppKit's own method signatures.
-//!
-//! A harness test runs on a thread of its own, so no element is made here. What a made element
-//! answers is the `mac_elements` test's, on the main thread and on the gallery's real trees.
+//! What of the AppKit side runs off the main thread. No element is made here: the test
+//! `mac_elements` does that on the main thread.
 
 use accesskit::{Action, Node, NodeId, Rect, Role, Toggled, TreeId, TreeInfo, TreeUpdate};
 use accesskit_consumer::{NodeRef, Tree};
@@ -23,12 +19,10 @@ use super::system::{NSAccessibilityCustomAction, NSAccessibilityElement};
 const A: NodeId = NodeId(1);
 const INNER: NodeId = NodeId(2);
 
-/// Runs `read` on a node of `role` that `set` fills, alone in a window.
 fn on<T>(role: Role, set: impl FnOnce(&mut Node), read: impl FnOnce(&NodeRef) -> T) -> T {
     holding(role, set, None, read)
 }
 
-/// [`on`], with `inner` as the node's one child.
 fn holding<T>(
     role: Role,
     set: impl FnOnce(&mut Node),
@@ -162,7 +156,7 @@ fn a_text_is_its_value_and_has_no_label() {
         on(Role::Label, words, value),
         Some(Value::Text("Words".to_owned()))
     );
-    // A merged text and a row to read have a label in the tree, and are texts here.
+    // Texts here, though the tree has a label for them.
     assert_eq!(on(Role::ListItem, |_| {}, label), None);
     assert_eq!(
         on(Role::ListItem, |_| {}, value),
@@ -252,7 +246,6 @@ fn an_extra_action_is_no_kind_of_its_own() {
     assert_eq!(on(Role::Button, extra, kind).role, "AXButton");
 }
 
-/// AppKit's own constants, for the names the code writes out.
 fn appkit_names() -> Vec<(&'static NSString, &'static str)> {
     macro_rules! names {
         ($($constant:ident => $name:expr),* $(,)?) => {{
@@ -260,8 +253,8 @@ fn appkit_names() -> Vec<(&'static NSString, &'static str)> {
             unsafe extern "C" {
                 $(static $constant: &'static NSString;)*
             }
-            // SAFETY: each is an `NSString * const` global of AppKit (`NSAccessibilityConstants.h`)
-            // that macOS 14 defines, never changed and alive for the process.
+            // SAFETY: `NSString * const` globals of AppKit that macOS 14 has. They live as long as
+            // the process.
             unsafe { vec![$(($constant, $name)),*] }
         }};
     }
@@ -307,8 +300,7 @@ fn every_name_is_appkits_constant() {
     }
 }
 
-/// Registration checks each overridden method against the superclass's signature in a debug
-/// build, and panics on a mismatch.
+/// A debug build checks each overridden method against the superclass's signature at registration.
 #[test]
 fn the_classes_register_with_appkits_signatures() {
     let element: &AnyClass = Element::class();

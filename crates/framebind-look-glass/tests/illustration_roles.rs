@@ -1,24 +1,21 @@
-//! The roles the gallery's Illustrations card draws its layers in (`Icon`, `OnSurfaceMuted` and
-//! `Primary`, in `framebind-gallery/src/images/cards.rs`) read on a card in the Glass look: each
-//! reaches 3:1 against the card's surface, light and dark, at both densities. The gallery's own
-//! test of that card runs in the default look, as the gallery cannot install this one.
+//! The roles of the gallery's Illustrations card keep 3:1 on a card of the Glass look. The
+//! gallery's own test runs in the default look.
 
 use framebind_core::Density;
 use framebind_look_glass::GLASS;
 use framebind_render::color::to_linear_premul;
 use framebind_widgets::{ColorRole, LookInput, Material, MaterialRole, contrast_ratio_linear};
 
-/// The roles the gallery's Illustrations card uses for its layers.
 const ROLES: [ColorRole; 3] = [
     ColorRole::Icon,
     ColorRole::OnSurfaceMuted,
     ColorRole::Primary,
 ];
 
-/// The least contrast of a layer on its card (WCAG 1.4.11, non-text contrast).
+/// WCAG 1.4.11, non-text contrast.
 const MIN_LAYER_CONTRAST: f32 = 3.0;
 
-/// `top`, linear and premultiplied, laid over the opaque `base`, as the renderer blends it.
+/// Lays `top`, linear and premultiplied, over the opaque `base`.
 fn over(top: [f32; 4], base: [f32; 4]) -> [f32; 4] {
     let keep = 1.0 - top[3];
     [
@@ -35,7 +32,6 @@ fn illustration_roles_read_on_a_glass_card() {
     for dark in [false, true] {
         for density in [Density::Touch, Density::Compact] {
             let theme = GLASS.theme(LookInput::new(dark, density));
-            // The card is drawn in the surface colour: what the layers are measured against.
             assert_eq!(
                 theme.materials.get(MaterialRole::Card),
                 Material::Solid(ColorRole::Surface),

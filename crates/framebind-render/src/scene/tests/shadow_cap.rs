@@ -1,14 +1,9 @@
-//! A shadow draws no farther than its tail can change an 8-bit pixel: the reach is capped where
-//! the colour's alpha times the Gaussian's tail is under 1/512.
-
 use super::*;
 use crate::geometry::Size;
 use crate::identity::compare_rgba;
 use crate::testing::reference::{ReferenceAtlases, render};
 
-/// The overlay level's shadow (E3) at the Poco's scale of 3.25: sigma 24 dp, the card's box
-/// moved down 20 dp, in the light theme's colour (zinc 950 at 0.20) and the dark theme's (black
-/// at 0.60).
+/// A card's shadow at a scale of 3.25, in a light and a dark theme.
 const SIGMA: f32 = 78.0;
 const E3_LIGHT: Rgba = Rgba(9, 9, 11, 51);
 const E3_DARK: Rgba = Rgba(0, 0, 0, 153);
@@ -23,14 +18,13 @@ fn e3(color: Rgba) -> Shadow {
     }
 }
 
-/// How far past `bounds` the one shadow of `s` is clipped, in sigmas less the pixel of margin.
+/// How far the shadow is drawn past `bounds`, in sigmas and without the margin.
 fn reach_in_sigmas(s: Shadow) -> f32 {
     let bounds = s.bounds;
     let mut scene = Scene::default();
     scene.push_shadow(s);
     let clip = testing::instances(&scene).shadows[0].clip;
     let reach = bounds.x - clip[0];
-    // Every side reaches the same distance.
     assert!((bounds.y - clip[1] - reach).abs() < 0.01, "top");
     assert!(
         (clip[0] + clip[2] - bounds.x - bounds.w - reach).abs() < 0.01,
@@ -45,27 +39,23 @@ fn reach_in_sigmas(s: Shadow) -> f32 {
 
 #[test]
 fn a_light_e3_shadow_is_cut_at_2_34_sigma() {
-    // alpha 0.2 times the tail under 1/512: the tail is 0.0098, 2.335 sigma by the true
-    // Gaussian and 2.336 by the shader's erf.
+    // Where the tail falls to 0.0098.
     let k = reach_in_sigmas(e3(E3_LIGHT));
     assert!((k - 2.335).abs() < 0.03, "{k} sigma");
 }
 
 #[test]
 fn a_dark_e3_shadow_is_cut_at_2_74_sigma() {
-    // alpha 0.6: the tail is 0.0033, 2.721 sigma by the true Gaussian and 2.743 by the
-    // shader's erf, which the cap follows.
+    // Where the tail falls to 0.0033.
     let k = reach_in_sigmas(e3(E3_DARK));
     assert!((k - 2.721).abs() < 0.03, "{k} sigma");
 }
 
 #[test]
 fn a_shadow_is_never_cut_past_three_sigma() {
-    // An opaque shadow of sigma 78 is cut near 2.9 sigma, under 3.
     let opaque = reach_in_sigmas(e3(Rgba(0, 0, 0, 255)));
     assert!(opaque > 2.8 && opaque < 3.0, "{opaque} sigma");
-    // A sigma of 1 px: 2.9 sigma and the pixel of margin pass 3 sigma, so nothing is cut and
-    // the clip stays the one pushed.
+    // The cap lies past 3 sigma, so nothing is cut.
     let mut scene = Scene::default();
     scene.push_shadow(Shadow {
         blur: 1.0,
@@ -79,10 +69,9 @@ fn a_shadow_is_never_cut_past_three_sigma() {
 
 #[test]
 fn a_faint_shadow_reaches_a_pixel_past_its_bounds() {
-    // alpha 1/255: under 1/512 even at the edge, so only the margin is drawn.
+    // Below the threshold everywhere, so only the margin is left.
     let k = reach_in_sigmas(e3(Rgba(0, 0, 0, 1)));
     assert!(k < 0.05, "{k} sigma");
-    // No alpha draws nothing visible either.
     let k = reach_in_sigmas(e3(Rgba(0, 0, 0, 0)));
     assert!(k < 0.05, "{k} sigma");
 }
@@ -101,10 +90,9 @@ fn the_cap_lowers_the_shaded_shadow_area() {
     let mut scene = Scene::default();
     scene.push_shadow(e3(E3_LIGHT));
     let shaded = scene.cost(SURFACE).shadow.area_px;
-    // The 3 sigma extent (234 px) on the surface: 1,268 wide, 1,033.5 high.
+    // 1,268 px wide and 1,033.5 px high.
     let uncapped = 1268.0 * (565.5 + 2.0 * 234.0);
     assert_eq!(uncapped, 1_310_478.0);
-    // The cap's extent: sigma 78 times 2.335, plus the margin, each side.
     let capped = 1268.0 * (565.5 + 2.0 * (2.335 * f64::from(SIGMA) + 1.0));
     assert!(
         (shaded - capped).abs() < 8_000.0,
@@ -113,7 +101,6 @@ fn the_cap_lowers_the_shaded_shadow_area() {
     assert!(shaded < 0.92 * uncapped, "{shaded} px² against {uncapped}");
 }
 
-/// The reference's pixels of `scene` over `clear`.
 fn pixels(scene: &Scene, clear: Rgba, size: Size) -> Vec<u8> {
     render(scene, clear, size, &ReferenceAtlases::new())
         .image

@@ -1,5 +1,5 @@
-//! Encoding one frame's draws: the states every draw shares, and the walk over the shared draw plan
-//! that turns each step into Direct3D 11 calls, as `metal/encode.rs` turns them into Metal's.
+//! Turns the steps of the draw plan, which all backends share, into Direct3D 11 calls. The twin of
+//! `metal/encode.rs`.
 
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 use windows::Win32::Graphics::Direct3D11::{
@@ -23,7 +23,6 @@ use crate::pack::ARRAYS;
 use crate::pipelines::PipelineSet;
 use crate::scene::{Batch, Clipped, Picture};
 
-/// What a frame's draws read.
 pub(crate) struct EncodeFrame<'a> {
     pub(crate) gpu: &'a Gpu,
     pub(crate) pipelines: &'a Pipelines,
@@ -32,22 +31,20 @@ pub(crate) struct EncodeFrame<'a> {
     pub(crate) arrays: [(u64, u32); ARRAYS],
     pub(crate) batches: &'a [Batch],
     pub(crate) viewport: Size,
-    /// The atlases (index 0 grey, 1 colour; `None` for one with no texture) and their sides.
+    /// Grey, then colour, each with its side.
     pub(crate) atlases: [Option<(&'a ID3D11ShaderResourceView, u32)>; 2],
     /// The scene's pictures, whose slots the plan reads.
     pub(crate) pictures: &'a [Clipped<Picture>],
     pub(crate) picture_slots: &'a Pictures,
 }
 
-/// The push block the draws were last bound with, so a bind that changes nothing writes nothing.
+/// Remembers the push block of the last bind, so that an equal one is not written again.
 struct Encoder<'a, 'f> {
     frame: &'a EncodeFrame<'f>,
     pushed: Option<PushBlock>,
 }
 
-/// Sets the states every draw of the frame shares, on `target` of `size`: the target cleared to
-/// `clear` (linear, premultiplied), the viewport, the strip topology, the blend and rasterizer states
-/// and the push buffer at `b0` of the vertex stage.
+/// Clears `target` and sets the states every draw of the frame shares.
 pub(crate) fn begin_pass(
     gpu: &Gpu,
     pipelines: &Pipelines,
@@ -63,8 +60,8 @@ pub(crate) fn begin_pass(
         MinDepth: 0.0,
         MaxDepth: 1.0,
     };
-    // SAFETY: live views, states and buffers on the context the renderer alone uses; each slice
-    // outlives its call. The context keeps its own references to what it binds.
+    // SAFETY: the objects are live, and the slices outlive their calls. Only the renderer uses the
+    // context, which keeps references to what it binds.
     unsafe {
         let context = &gpu.context;
         context.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
@@ -77,9 +74,8 @@ pub(crate) fn begin_pass(
     }
 }
 
-/// Encodes every draw of the frame, in the order the shared plan gives for a plain frame drawn with
-/// the position shaders. A step that frame never has is refused. Returns what the plan found of the
-/// pictures: the slots it drew nothing for.
+/// Encodes every draw of the frame. Returns what the plan found of the pictures: the slots it drew
+/// nothing for.
 pub(crate) fn encode_draws(frame: &EncodeFrame<'_>) -> Result<PlannedFrame, RenderError> {
     let routes = LineRoutes::new();
     let plan = DrawPlan {
@@ -111,7 +107,7 @@ pub(crate) fn encode_draws(frame: &EncodeFrame<'_>) -> Result<PlannedFrame, Rend
     result.map(|()| planned)
 }
 
-/// The refusal of a step the plain position frame never has.
+/// The plan of a plain frame has no such step.
 fn refuse_step() -> Result<(), RenderError> {
     debug_assert!(false, "the plain position plan has no such step");
     Err(RenderError::Unsupported("d3d step"))
@@ -122,10 +118,9 @@ impl Encoder<'_, '_> {
         match step {
             Step::Bind { pipeline, array } => self.bind(pipeline, array),
             Step::Draw { first, count } => {
-                // SAFETY: the pipeline, its input layout and the instance buffer of this draw were
-                // bound by the `Bind` before it (`plan_draws` keeps that order); the plan draws only
-                // instances the ring kept (`first + count` is at most the array's count); the strip
-                // has 4 vertices, the count the vertex stage's `SV_VertexID` reads.
+                // SAFETY: `plan_draws` gives the `Bind` for the pipeline and the instances before
+                // the draw, and `first + count` is at most the number of instances the ring kept.
+                // The vertex stage makes the strip's 4 vertices from `SV_VertexID`.
                 unsafe { self.frame.gpu.context.DrawInstanced(4, count, 0, first) };
                 Ok(())
             }
@@ -134,8 +129,8 @@ impl Encoder<'_, '_> {
         }
     }
 
-    /// Binds the pipeline of a kind, its ring array, the push block and, for a glyph kind, its atlas.
-    /// A picture's texture and its own push block come with the [`Step::Texture`] after the bind.
+    /// Binds what a kind draws with. A picture's texture and its push block come with the
+    /// [`Step::Texture`] that follows.
     fn bind(&mut self, pipeline: PipelineRef, array: usize) -> Result<(), RenderError> {
         let PipelineRef::Kind(PipelineSet::Position, kind) = pipeline else {
             return refuse_step();
@@ -151,9 +146,9 @@ impl Encoder<'_, '_> {
         };
         let binding = pipeline.binding();
         let side = frame.atlases[atlas::index(binding.push)].map(|(_, side)| side);
-        // SAFETY: live shaders, layout and buffer on the context the renderer alone uses; the offset
-        // starts the array the packer wrote in the ring (`frame.arrays`), and the stride is the
-        // kind's instance size, the one its layout reads; the slices outlive the calls.
+        // SAFETY: `offset` is where the packer put the array inside the ring, and the stride is the
+        // instance size the layout reads. The slices outlive the calls, and only the renderer uses
+        // the context.
         unsafe {
             let context = &frame.gpu.context;
             context.VSSetShader(&state.vertex, None);
@@ -180,10 +175,9 @@ impl Encoder<'_, '_> {
         }
     }
 
-    /// Binds the texture of picture slot `slot` and pushes its width and height as the atlas size,
-    /// for the picture pipeline bound before it.
+    /// Binds the texture of `slot` and pushes its size, for the picture pipeline bound before it.
     fn bind_picture(&mut self, slot: TextureSlot) -> Result<(), RenderError> {
-        // The plan gives the step only for a slot in `PictureTextures::held`, which has a texture.
+        // The plan gives the step only for a slot that has a texture.
         let Some((view, [width, height])) = self.frame.picture_slots.view(slot) else {
             return refuse_step();
         };
@@ -195,7 +189,6 @@ impl Encoder<'_, '_> {
         Ok(())
     }
 
-    /// Writes `block` into the push buffer unless the draws are bound with it already.
     fn push(&mut self, block: &PushBlock) -> Result<(), RenderError> {
         if self.pushed.as_ref() == Some(block) {
             return Ok(());
@@ -205,10 +198,9 @@ impl Encoder<'_, '_> {
         Ok(())
     }
 
-    /// Binds `view`, an atlas or a picture, at `t0` of the pixel stage.
     fn set_texture(&self, view: &ID3D11ShaderResourceView) {
-        // SAFETY: a live view on the context the renderer alone uses, which keeps its own reference;
-        // the slice outlives the call.
+        // SAFETY: the view is live, and the context keeps its own reference. Only the renderer uses
+        // the context.
         unsafe {
             self.frame
                 .gpu

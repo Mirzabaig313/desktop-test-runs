@@ -1,5 +1,5 @@
-//! Where the field's text is: the scroll that follows the caret, and the mapping between the
-//! field's box and its text.
+//! Where the field's text is: the scroll that follows the caret, and the mapping between the box
+//! and the text.
 
 use framebind_core::{
     BuildCx, Dimension, Direction, EditGeometry, LayoutFrame, LayoutStyle, Signal, effect, memo,
@@ -7,8 +7,8 @@ use framebind_core::{
 
 use super::{CARET_INSET, CARET_WIDTH, Parts};
 
-/// The scroll that shows `start..start + len` with `margin` to spare inside a `view` long
-/// window, moving as little as possible from `old`, within `0..=end - view`.
+/// The scroll that shows `start..start + len` with `margin` to spare, moving as little as possible
+/// from `old`.
 fn follow(old: f32, start: f32, len: f32, view: f32, end: f32, margin: f32) -> f32 {
     let margin = margin.min(((view - len) / 2.0).max(0.0));
     let mut s = old;
@@ -22,8 +22,7 @@ fn follow(old: f32, start: f32, len: f32, view: f32, end: f32, margin: f32) -> f
     if s.is_finite() { s } else { 0.0 }
 }
 
-/// Maps points between the field's box and its text (both local dp), through the viewport's
-/// frame, the text's frame and the scroll.
+/// Maps points between the field's box and its text, both in local dp.
 #[derive(Clone, Copy)]
 pub(crate) struct TextPlace {
     pub(super) viewport: Signal<LayoutFrame>,
@@ -33,27 +32,26 @@ pub(crate) struct TextPlace {
 }
 
 impl TextPlace {
-    /// The scroll as a translation of the text, x and y.
+    /// As x and y.
     fn scrolled(self, s: f32) -> (f32, f32) {
         if self.multiline { (0.0, s) } else { (s, 0.0) }
     }
 
-    /// Where a point in the box is in the text's local dp. Reads nothing reactively.
+    /// From the box to the text. Untracked.
     pub(crate) fn to_text(self, x: f32, y: f32) -> (f32, f32) {
         let (v, t) = (self.viewport.get_untracked(), self.text.get_untracked());
         let (sx, sy) = self.scrolled(self.scroll.get_untracked());
         (x - v.x - t.x + sx, y - v.y - t.y + sy)
     }
 
-    /// Where a point of the text shows in the box's local dp (tracked).
+    /// From the text to the box. Tracked.
     pub(crate) fn to_field(self, x: f32, y: f32) -> (f32, f32) {
         let (v, t) = (self.viewport.get(), self.text.get());
         let (sx, sy) = self.scrolled(self.scroll.get());
         (x + v.x + t.x - sx, y + v.y + t.y - sy)
     }
 
-    /// Whether a point of the text shows inside the viewport, within 1 dp for rounding
-    /// (tracked).
+    /// Whether a point of the text is inside the viewport, within 1 dp for rounding. Tracked.
     pub(crate) fn shows(self, x: f32, y: f32) -> bool {
         let v = self.viewport.get();
         let (x, y) = self.to_field(x, y);
@@ -61,8 +59,7 @@ impl TextPlace {
     }
 }
 
-/// The viewport's layout: it fills the box, and a multiline field's is `lines` (`(min, max)`
-/// lines) of the text tall.
+/// `lines` is the least and the greatest height of a multiline field, in lines.
 pub(super) fn size_viewport(
     cx: &mut BuildCx,
     p: Parts,
@@ -76,11 +73,9 @@ pub(super) fn size_viewport(
         font_scale,
         ..
     } = p;
-    // One line of the text in dp, as the last paint laid it out, with the font scale it
-    // was laid out at (a geometry is published right after its paint, so the scale then
-    // is the paint's). Before the first paint, and in the frame after the font scale
-    // changes, the body type's line at the scale now, which is what the next paint
-    // measures.
+    // The height of a line in the last paint, with the font scale of that paint. Before the first
+    // paint, and in the frame after the font scale changes, the height comes from the type scale
+    // instead.
     let painted_line = memo(move || (geometry.get().line_height, font_scale.get_untracked()));
     cx.bind_layout(viewport, move || {
         let scale = font_scale.get();
@@ -99,14 +94,14 @@ pub(super) fn size_viewport(
             None => (Dimension::Auto, Dimension::Auto),
         };
         LayoutStyle {
-            // A row never limits its child's width, so one line never wraps.
+            // A row does not limit its child's width, so a single line never wraps.
             direction: if multiline {
                 Direction::Column
             } else {
                 Direction::Row
             },
-            // Fills the box. Its basis is its content, not 0: a box measured before its
-            // width is known (in a column) would otherwise wrap the text at width 0.
+            // The basis is the content and not 0. A box that is measured before its width is known
+            // would otherwise wrap the text at width 0.
             grow: 1.0,
             shrink: 1.0,
             min_width: Dimension::Dp(0.0),
@@ -117,7 +112,7 @@ pub(super) fn size_viewport(
     });
 }
 
-/// Scrolls the text to follow the caret, and returns the viewport's and the text's frames.
+/// Scrolls the text after the caret, and returns the frames of the viewport and the text.
 pub(super) fn follow_caret(
     cx: &mut BuildCx,
     p: Parts,
@@ -130,7 +125,6 @@ pub(super) fn follow_caret(
         multiline,
         ..
     } = p;
-    // Follow the caret: sideways in one line (8 dp inside), down in several.
     let (viewport_frame, text_frame) = (cx.frame_signal(viewport), cx.frame_signal(text));
     effect(move || {
         let g = geometry.get();

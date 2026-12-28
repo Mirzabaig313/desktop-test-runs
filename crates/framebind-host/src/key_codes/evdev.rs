@@ -1,17 +1,14 @@
-//! Linux's key codes (evdev) as [`KeyCode`]s. The numbers are the `KEY_*` values of Linux's
-//! `input-event-codes.h`; each comes with the key Chromium's table gives it.
+//! Linux's key codes, the `KEY_*` values of `input-event-codes.h`, mapped as in Chromium's table.
 //!
-//! Android's scan codes are the same numbers. A Wayland `wl_keyboard.key` event carries one as it
-//! is, and an XKB or X11 keycode is one plus 8.
+//! Android's scan codes and Wayland's `wl_keyboard.key` use the same numbers. An XKB or X11 keycode
+//! is 8 higher.
 
 use framebind_core::KeyCode;
 
 use super::{look_up, table};
 
-/// How many codes the table covers, from 0 to F24's.
 pub(super) const EVDEV_KEY_CODES: usize = 195;
 
-/// The key of each code; [`KeyCode::UNKNOWN`] in the gaps.
 pub(super) static KEYS: [KeyCode; EVDEV_KEY_CODES] = table(&[
     (1, KeyCode::ESCAPE),
     (2, KeyCode::DIGIT_1),
@@ -161,8 +158,8 @@ pub(super) static KEYS: [KeyCode; EVDEV_KEY_CODES] = table(&[
     (194, KeyCode::F24),
 ]);
 
-/// The place of the key with evdev code `code`, or [`KeyCode::UNKNOWN`] for a code
-/// with no key on the keyboard page, media keys among them. Take 8 from an XKB keycode first.
+/// The physical key of evdev code `code`. [`KeyCode::UNKNOWN`] for one with no key on the USB
+/// keyboard page, such as a media key. Subtract 8 from an XKB keycode first.
 #[must_use]
 pub fn evdev_key_code(code: u32) -> KeyCode {
     look_up(&KEYS, code)

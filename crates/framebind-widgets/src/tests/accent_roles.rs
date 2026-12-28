@@ -1,6 +1,5 @@
-//! The two roles a look may take from the accent: `Controls::tinted_ink` (a tonal button's label, a
-//! selected row's check) and `Controls::accent_fill` (a progress bar; a text selection's test is in
-//! `fields`).
+//! The two roles a look may take from the accent: `Controls::tinted_ink` and
+//! `Controls::accent_fill`.
 
 use framebind_core::testing;
 use framebind_test::TestApp;

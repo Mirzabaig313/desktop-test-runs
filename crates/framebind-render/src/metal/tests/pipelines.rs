@@ -1,5 +1,3 @@
-//! The layout mapping and the pipelines, built on a real Metal device.
-
 use objc2_metal::{MTLCompileOptions, MTLMathMode, MTLPixelFormat, MTLVertexFormat};
 
 use super::super::METAL_ALLOCATION_FAILED;
@@ -101,7 +99,7 @@ fn too_many_attributes_are_unsupported() {
     assert!(vertex_descriptor(&layout).is_ok());
 }
 
-/// MSL with one entry point of the two a pipeline needs.
+/// Lacks `fs_main`.
 const VERTEX_ONLY: &str = "#include <metal_stdlib>\n\
     vertex metal::float4 vs_main(uint id [[vertex_id]]) { return metal::float4(0.0); }\n";
 const FRAGMENT_ONLY: &str = "#include <metal_stdlib>\n\

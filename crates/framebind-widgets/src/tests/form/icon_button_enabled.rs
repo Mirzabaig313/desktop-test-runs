@@ -1,28 +1,19 @@
-//! `IconButton::enabled`: the same gate as `Button::enabled` (`BuildCx::bind_enabled`), so a
-//! disabled icon button runs nothing on any path and its Enter and Space go to the system.
+//! `IconButton::enabled`: a disabled icon button runs nothing on any path, and its Enter and Space
+//! go to the system.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use accesskit::{Action, Role};
-use framebind_core::{
-    App, BuildCx, ElementId, Env, Key, KeyEvent, Modifiers, Signal, View, memo, signal,
-};
+use framebind_core::{App, BuildCx, ElementId, Env, Key, KeyEvent, Signal, View, memo, signal};
 
-use super::{app_at, bounds, middle, tap};
+use super::{NONE, app_at, bounds, middle, tap};
 use crate::tests::accessibility::{act, labelled, tree};
 use crate::tests::{Slot, probe};
 use crate::{column, icon_button, icons};
 
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
-
-/// An app at scale 2 with one icon button "Close" that counts its taps and is enabled while
-/// both inputs are true (through a memo).
+/// An app with one icon button "Close" that counts its taps and is enabled while both inputs are
+/// true.
 struct Close {
     app: App,
     b: Signal<bool>,
@@ -31,7 +22,6 @@ struct Close {
     taps: Rc<Cell<u32>>,
 }
 
-/// The switch and the env, made inside the root's build.
 type Made = Rc<Cell<Option<(Signal<bool>, Env)>>>;
 
 fn close_button() -> Close {
@@ -92,7 +82,6 @@ fn a_disabled_icon_button_leaves_enter_and_space_to_the_system() {
     let (x, y) = middle(bounds(&u, labelled(&u, Role::Button, "Close").0));
     tap(&mut app, x * 2.0, y * 2.0);
     assert_eq!(taps.get(), 0, "no tap");
-    // The keyboard focus put on it by hand, as an app does through `Env::focus`.
     let focus = env.focus;
     app.update(move || focus.set(Some(button)));
     app.frame(0);

@@ -1,9 +1,9 @@
-//! The editable text element: a text element that shows an [`EditBuffer`] and answers
-//! position queries from its own layout (see [`BuildCx::editable`]).
+//! The editable text element: shows an [`EditBuffer`] and answers questions about positions from
+//! its last paint ([`BuildCx::editable`]).
 //!
-//! Units: the layout is in physical px, the element's frame in dp. Everything this module
-//! hands out ([`Editable`] answers, [`EditGeometry`]) is in the element's local dp, from its
-//! border box's top-left; byte offsets are always the real text's, masked or not.
+//! The layout is in physical px. [`Editable`] and [`EditGeometry`] speak the element's own dp, from
+//! the top-left of its border box, and byte offsets are always those of the real text, masked or
+//! not.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -20,36 +20,28 @@ use crate::reactive::{Signal, effect, signal, untrack};
 use crate::style::fade;
 use crate::view::BuildCx;
 
-/// The caret's width (Android's text cursor is 2 dp). Paint gives an editor at least this
-/// much room, so an empty one still shows its caret.
+/// As wide as Android's. An empty editor gets at least this width.
 pub(crate) const CARET_WIDTH_DP: f32 = 2.0;
-/// The composition underline's thickness.
+/// The thickness of the underline under composing text.
 const UNDERLINE_DP: f32 = 1.0;
 
 const TRANSPARENT: Rgba = Rgba(0, 0, 0, 0);
 
-/// The colours an editable paints with. The widget picks them (the theme's primary colour,
-/// the selection at alpha 0x55); the element paints whatever it gets.
-///
-/// More colours may come, so outside this crate it is built with [`EditColors::new`] and
-/// changed with its `with_*` setters; the fields stay readable and assignable.
+/// The colours an editable paints with. Build them with [`EditColors::new`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct EditColors {
-    /// The caret. With alpha 0 it is still pushed while `caret_visible()` is true, and paints
-    /// no pixel: a blinking caret uses that for its off half.
+    /// The caret. To blink, make it transparent instead of hiding the caret: the draw order then
+    /// stays the same.
     pub caret: Rgba,
-    /// The selection's highlight, painted behind the text.
+    /// The highlight behind selected text.
     pub selection: Rgba,
     /// The underline under the keyboard's composing text.
     pub composing: Rgba,
 }
 
 impl EditColors {
-    /// The colours of an editable text, in this order: `caret`, the caret's colour;
-    /// `selection`, the highlight painted behind selected text; `composing`, the underline
-    /// under the keyboard's composing text. All three are final colours (resolve theme roles
-    /// first).
+    /// The three colours. Resolve theme colours before you pass them.
     pub const fn new(caret: Rgba, selection: Rgba, composing: Rgba) -> Self {
         EditColors {
             caret,
@@ -58,74 +50,66 @@ impl EditColors {
         }
     }
 
-    /// With [`EditColors::caret`] set.
+    /// Sets [`EditColors::caret`].
     #[must_use]
     pub const fn with_caret(self, caret: Rgba) -> EditColors {
         EditColors { caret, ..self }
     }
 
-    /// With [`EditColors::selection`] set.
+    /// Sets [`EditColors::selection`].
     #[must_use]
     pub const fn with_selection(self, selection: Rgba) -> EditColors {
         EditColors { selection, ..self }
     }
 
-    /// With [`EditColors::composing`] set.
+    /// Sets [`EditColors::composing`].
     #[must_use]
     pub const fn with_composing(self, composing: Rgba) -> EditColors {
         EditColors { composing, ..self }
     }
 }
 
-/// Geometry of an editable in its own local dp (as laid out, whatever scale it is drawn at),
-/// published after each paint. [`window_origin`](EditGeometry::window_origin) and
-/// [`zoom`](EditGeometry::zoom) say where that dp is drawn.
+/// Where an editable's caret and selection are, written after each paint. Lengths are in the
+/// element's own dp as laid out, unless a field says window dp.
+/// [`window_origin`](EditGeometry::window_origin) and [`zoom`](EditGeometry::zoom) convert to the
+/// window.
 ///
-/// Its `Debug` prints the line height, the window's width and the revision only: the caret's
-/// and the selection's places, the text's width and the selection's offsets measure the text.
+/// `Debug` leaves out everything that measures the text.
 #[derive(Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct EditGeometry {
-    /// The caret's box at the selection's moving end: x, y, w, h. Set whether or not the caret
-    /// is showing, so a handle or the keyboard's cursor anchor can follow it.
+    /// The caret's box (x, y, w, h) at the moving end of the selection, whether or not the caret
+    /// shows.
     pub caret: [f32; 4],
-    /// The bottom of the selection's start end (x, y), for its handle.
+    /// The bottom of the selection's start (x, y), for its handle.
     pub selection_start: (f32, f32),
-    /// The bottom of the selection's end end (x, y), for its handle.
+    /// The bottom of the selection's end (x, y), for its handle.
     pub selection_end: (f32, f32),
-    /// The union of the selection's boxes; `None` when the selection is a caret.
+    /// The box around the whole selection. `None` when nothing is selected.
     pub selection_bounds: Option<[f32; 4]>,
-    /// The text's own width, trailing spaces included, for horizontal scrolling.
+    /// The width of the text with its trailing spaces, for horizontal scrolling.
     pub content_width: f32,
-    /// Where the element's local origin (its border box's top-left) was painted, in window
-    /// dp as drawn, with every ancestor's transform. A local point shows at this plus
-    /// [`zoom`](EditGeometry::zoom) times the point. A selection menu uses it to see whether
-    /// it fits above the text.
+    /// Where the top-left of the element's border box was painted, in window dp. A local point is
+    /// drawn at this plus [`zoom`](EditGeometry::zoom) times the point.
     pub window_origin: (f32, f32),
-    /// The factor the element's local dp is drawn larger or smaller by (a
-    /// [scale](crate::Transform::scale) on it or on an ancestor); 1 when there is none. The
-    /// distances in this struct that are in local dp (the caret, the selection's ends and
-    /// bounds, the content width, the line height) are `zoom` times as long on the screen. The
-    /// window's width and the scroller are in window dp and do not change with it.
+    /// How much larger the element is drawn than it is laid out, from the
+    /// [scales](crate::Transform::scale) of its ancestors.
     pub zoom: f32,
-    /// The window's width in dp, so a selection menu can keep inside it on the right.
+    /// The window's width in window dp.
     pub window_width: f32,
-    /// What shows of the element's nearest clipping scroller (x, y, w, h in window dp), or
-    /// `None` outside one. On-top tools (handles, a selection menu) are cut at that box's
-    /// edges (see [`BuildCx::set_on_top`]), so a menu keeps inside it: below the text when
-    /// there is no room above, and within its sides.
+    /// The visible box (x, y, w, h in window dp) of the nearest clipping scroller. Handles and
+    /// menus that are [on top](BuildCx::set_on_top) are cut off at its edges.
     pub scroller: Option<[f32; 4]>,
-    /// The height of one line of the text as it was laid out (its size, line height and the
-    /// font scale), so a widget sizes by lines without restating how text is measured.
+    /// The height of one line, font scale included.
     pub line_height: f32,
-    /// The buffer revision this paint showed (0 before the first paint: no revision is 0).
+    /// The buffer's revision at this paint. 0 before the first paint, which no buffer has.
     pub revision: u64,
-    /// The selection this paint showed, as real-text bytes: (anchor, focus).
+    /// The selection at this paint in bytes of the real text: (anchor, focus).
     pub selection: (usize, usize),
 }
 
 impl Default for EditGeometry {
-    /// Geometry before any paint: nothing placed, drawn at a zoom of 1.
+    /// The geometry before the first paint.
     fn default() -> EditGeometry {
         EditGeometry {
             caret: [0.0; 4],
@@ -155,29 +139,24 @@ impl fmt::Debug for EditGeometry {
 }
 
 impl EditGeometry {
-    /// Whether this is the geometry of `b`'s text and selection as they are now. It is not
-    /// for a frame after an edit or a selection change, until the next paint: what a widget
-    /// places by it (a handle, a menu) is hidden until then rather than shown a frame at the
-    /// old place.
+    /// Whether this is the geometry of `b`'s current text and selection. After an edit it is not,
+    /// until the next paint. A widget hides its handles and menu until then.
     pub fn is_for(&self, b: &EditBuffer) -> bool {
         self.revision == b.revision() && self.selection == (b.anchor(), b.focus())
     }
 }
 
-/// What the editable paints, in bytes of the painted content (the bullets while masked).
-///
-/// Its `Debug` prints whether the caret shows, the colours and the revision only, never an
-/// offset.
+/// What the editable paints, in bytes of the painted content, which is bullets while masked.
+/// `Debug` leaves out every offset.
 #[derive(Clone, PartialEq)]
 pub(crate) struct EditMarks {
     pub selection: Range<usize>,
-    /// The selection's moving end, where the caret is drawn.
+    /// The moving end of the selection.
     pub caret: usize,
     pub composing: Option<Range<usize>>,
     pub caret_visible: bool,
     pub colors: EditColors,
-    /// The buffer revision and real-text (anchor, focus) these marks were made from, which
-    /// the geometry is stamped with.
+    /// The buffer's revision and its (anchor, focus) in the real text, passed on to the geometry.
     pub revision: u64,
     pub real: (usize, usize),
 }
@@ -192,32 +171,30 @@ impl fmt::Debug for EditMarks {
     }
 }
 
-/// What the last paint of an editable used, so queries answer for what the user saw.
+/// What the last paint used, so that queries answer for what the user saw.
 pub(crate) struct Painted {
-    /// Shared with the text's layout cache: kept here it costs a count, not a copy.
     pub layout: Rc<TextLayout>,
-    /// The content box's top-left in the element's local dp (its padding).
+    /// The top-left of the content box in the element's own dp.
     pub content_origin: (f32, f32),
-    /// Physical px per dp at that paint.
+    /// Physical px per dp.
     pub scale: f32,
-    /// The layout is of the bullets, not of the text.
+    /// The layout is that of the bullets.
     pub masked: bool,
-    /// The buffer revision the layout's text is from (`None`: unknown).
+    /// The revision of the text laid out, if known.
     pub revision: Option<u64>,
     pub geometry: EditGeometry,
 }
 
-/// The edit decoration a text element carries once it is an editor.
+/// What a text element has once it is an editor.
 pub(crate) struct EditDecor {
-    /// The content holds the buffer's bullets rather than its text.
+    /// The content is the buffer's bullets.
     pub masked: bool,
-    /// The content came from a secret buffer, so it is wiped when it goes.
+    /// The content came from a secret buffer and has to be wiped.
     pub secret: bool,
-    /// The buffer revision and masking the content was last made for; `None` before that.
+    /// The revision and masking the content was made for.
     pub content_key: Option<(u64, bool)>,
     pub marks: EditMarks,
     pub geometry: Signal<EditGeometry>,
-    /// `None` before the first paint.
     pub painted: Option<Painted>,
 }
 
@@ -227,7 +204,7 @@ impl EditDecor {
             masked: false,
             secret: false,
             content_key: None,
-            // Replaced by the editor's first marks before anything paints.
+            // Replaced before the first paint.
             marks: EditMarks {
                 selection: 0..0,
                 caret: 0,
@@ -247,18 +224,16 @@ impl EditDecor {
     }
 }
 
-/// The tree as a value a signal can hold, so [`Editable`] stays `Copy`.
+/// A signal needs a sized value, and this keeps [`Editable`] `Copy`.
 struct TreeRef(Weak<RefCell<Tree>>);
 
-/// A Copy handle the widget keeps to ask its element about positions. Every query answers
-/// from the layout of the element's last paint, so it agrees with what the user saw (and may
-/// be a frame behind an edit that has not been painted yet). It is `None` before the first
-/// paint and after the element is removed.
+/// A handle that answers questions about positions in an editable's text.
 ///
-/// Call it inside the app's runtime (event handlers, effects, [`App::update`](crate::App::update)).
-/// Queries read nothing reactively: an effect that asks is not re-run by later paints (read
-/// [`Editable::geometry`] for that). They borrow the tree only while they read it, so they
-/// work from inside event handlers.
+/// The answers come from the last paint, so they match what the user saw and can be one frame
+/// behind an edit. They are `None` before the first paint and after the element is removed.
+///
+/// Use it inside the app's runtime: in handlers, effects and [`App::update`](crate::App::update).
+/// The queries are untracked. To react to paints, read [`Editable::geometry`].
 #[derive(Clone, Copy)]
 pub struct Editable {
     id: ElementId,
@@ -267,7 +242,7 @@ pub struct Editable {
     geometry: Signal<EditGeometry>,
 }
 
-/// The element and no text: the buffer may hold a secret.
+/// Leaves out the text, which can be a secret.
 impl fmt::Debug for Editable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Editable")
@@ -276,9 +251,7 @@ impl fmt::Debug for Editable {
     }
 }
 
-/// A copy of a buffer's text that is wiped when it goes, if it is a secret's (the buffer's or
-/// the editor's, see [`Editable::with_text`]): on the way out of [`Editable::with_text`],
-/// whether its `f` returned or panicked.
+/// A copy of a buffer's text. A secret is wiped when it drops, also during a panic.
 struct TextCopy {
     text: String,
     secret: bool,
@@ -292,7 +265,7 @@ impl Drop for TextCopy {
     }
 }
 
-/// A copy of what [`Painted`] holds, taken under a short borrow.
+/// A copy of [`Painted`], so that the tree is not borrowed during a query.
 struct Snapshot {
     layout: Rc<TextLayout>,
     origin: (f32, f32),
@@ -302,7 +275,7 @@ struct Snapshot {
 }
 
 impl Editable {
-    /// A handle whose queries are all `None` and whose geometry never changes.
+    /// A handle that answers `None` to everything.
     fn dead(id: ElementId, buffer: Signal<EditBuffer>) -> Editable {
         Editable {
             id,
@@ -312,9 +285,9 @@ impl Editable {
         }
     }
 
-    /// The real-text byte nearest to the point (`x`, `y`) in local dp. `y` picks the line
-    /// (clamped to the first and last), `x` the nearest caret stop on it; a point past the end
-    /// of a soft-wrapped line stays on that line.
+    /// The byte of the real text nearest to the point (`x`, `y`) in local dp. A point above or
+    /// below the text counts as on the first or last line. A point past the end of a wrapped line
+    /// stays on that line.
     pub fn offset_at(&self, x: f32, y: f32) -> Option<usize> {
         untrack(|| {
             let p = self.snapshot()?;
@@ -323,11 +296,9 @@ impl Editable {
         })
     }
 
-    /// The box of the real-text byte `range` on its first line, as the last paint drew it:
-    /// `[x, y, width, height]` in local dp. A range that runs on to a later line ends where
-    /// the first line's last stop is; an empty range is the caret's box. `None` before the
-    /// first paint and once the element or buffer is gone. It allocates nothing: two caret
-    /// lookups, not the selection's rectangles.
+    /// The box `[x, y, width, height]` of `range` on its first line, in local dp. An empty range
+    /// gives the caret's box. `None` before the first paint and once the element or the buffer is
+    /// gone.
     pub(crate) fn range_box(&self, range: Range<usize>) -> Option<[f32; 4]> {
         untrack(|| {
             let p = self.snapshot()?;
@@ -355,10 +326,11 @@ impl Editable {
         })
     }
 
-    /// The byte `lines` lines below `byte` (above when negative), nearest to `goal_x` (local
-    /// dp; the caret's own x when `None`), and the goal to pass to the next motion, so a run of
-    /// Up/Down through a short line comes back to the same column. Moving past the first line
-    /// goes to the start of the text and past the last to its end, as Android does.
+    /// The byte `lines` lines below `byte`, or above when negative, nearest to `goal_x` in local
+    /// dp. Also returns the goal for the next call, so that moving through a short line comes back
+    /// to the same column. Without a goal the caret's own x is used.
+    ///
+    /// Past the first line it goes to the start of the text, and past the last to the end.
     pub fn line_motion(
         &self,
         byte: usize,
@@ -370,7 +342,6 @@ impl Editable {
             let caret = p.layout.caret(self.content_byte(byte, p.masked)?);
             let goal = goal_x.unwrap_or(p.origin.0 + caret.x / p.scale);
             let last = p.layout.lines.len().saturating_sub(1) as i64;
-            // i64 holds any line index plus any i32.
             let target = caret.line as i64 + i64::from(lines);
             let to = if target < 0 {
                 0
@@ -384,8 +355,7 @@ impl Editable {
         })
     }
 
-    /// Whether the caret at `byte` is on the last line of the last paint (the first one when
-    /// `!down`): the line Down (Up) has no line past.
+    /// Whether the caret at `byte` is on the last line, or on the first when `down` is false.
     pub(crate) fn on_edge_line(&self, byte: usize, down: bool) -> Option<bool> {
         untrack(|| {
             let p = self.snapshot()?;
@@ -398,9 +368,8 @@ impl Editable {
         })
     }
 
-    /// The start (Home) or end (End) of the line the caret at `byte` is on. The end of a
-    /// soft-wrapped line is the stop before the wrap (before its trailing space), so the caret
-    /// stays on that line, as Android's `Selection.moveToRightEdge` does.
+    /// The start of the line that holds `byte`, or its end. The end of a wrapped line is before its
+    /// trailing space, so that the caret stays on the line.
     pub fn line_edge(&self, byte: usize, end: bool) -> Option<usize> {
         untrack(|| {
             let p = self.snapshot()?;
@@ -423,11 +392,8 @@ impl Editable {
         })
     }
 
-    /// Whether the point (`x`, `y`) in local dp is on the text itself: on one of its lines,
-    /// between the start of the line and the end of its last glyph (trailing spaces left
-    /// out). An empty line, a point past a line's end, and points above the first or below
-    /// the last line are off the text. Android's `Editor.isPositionOnText` makes the same
-    /// test, there to choose between selecting a word and placing the caret.
+    /// Whether the point (`x`, `y`) in local dp is on the text: on a line, between its start and
+    /// the end of its last glyph. Trailing spaces and empty lines are not.
     pub fn on_text(&self, x: f32, y: f32) -> Option<bool> {
         untrack(|| {
             let p = self.snapshot()?;
@@ -436,7 +402,7 @@ impl Editable {
             if !(ly >= 0.0 && layout.line_px > 0.0) {
                 return Some(false);
             }
-            // `ly` is at least 0 here (not NaN), so the cast floors it, saturating.
+            // Not negative here, so the cast rounds down.
             let row = (ly / layout.line_px) as usize;
             Some(
                 layout
@@ -447,10 +413,9 @@ impl Editable {
         })
     }
 
-    /// The element's geometry, written after each paint that changes it. It belongs to the
-    /// editor, inside the element's scope, and is disposed with the element or when a later
-    /// editor replaces this one, so read it only from the element's scope or one below it (as
-    /// [`BuildCx::frame_signal`]).
+    /// The geometry of the last paint. The signal belongs to the editor. Read it from the element's
+    /// scope or a scope below it, because it is disposed with the element or when a later editor
+    /// replaces this one.
     pub fn geometry(&self) -> Signal<EditGeometry> {
         self.geometry
     }
@@ -460,11 +425,8 @@ impl Editable {
         self.id
     }
 
-    /// Calls `f` with a copy of the buffer's text, taken under a short read of the buffer, so
-    /// `f` runs with no borrow of it held and may read or change it. The copy is wiped after
-    /// the call when it is a secret's: a secret buffer's, or the text of an editor whose
-    /// content is a secret (a secret field over a plain buffer, a sensitive style). `None` once
-    /// the buffer is gone. Reads nothing reactively.
+    /// Calls `f` with a copy of the buffer's text. `f` may read or change the buffer. The copy of a
+    /// secret is wiped after the call. `None` once the buffer is gone. The read is untracked.
     pub fn with_text<R>(&self, f: impl FnOnce(&str) -> R) -> Option<R> {
         if !self.buffer.is_alive() {
             return None;
@@ -472,7 +434,7 @@ impl Editable {
         let editor_secret = self.holds_secret();
         let copy = untrack(|| {
             self.buffer.with(|b| {
-                // Exactly its size, so nothing is reallocated (and freed unwiped) on the way.
+                // The exact capacity, because growing would free a block without wiping it.
                 let mut text = String::with_capacity(b.text().len());
                 text.push_str(b.text());
                 TextCopy {
@@ -484,9 +446,8 @@ impl Editable {
         Some(f(&copy.text))
     }
 
-    /// Whether the element's content is a secret ([`TextContent::holds_secret`]). True when
-    /// that cannot be read now (the tree is borrowed): a copy is then wiped to be safe. False
-    /// once the element or its tree is gone.
+    /// Whether the element's content is a secret. Also true while the tree is borrowed and cannot
+    /// be read, so that a copy is wiped to be safe.
     fn holds_secret(&self) -> bool {
         if !self.tree.is_alive() {
             return false;
@@ -503,14 +464,11 @@ impl Editable {
             .is_some_and(TextContent::holds_secret)
     }
 
-    /// The buffer revision the last paint's layout is of, for tests.
     #[cfg(test)]
     pub(crate) fn painted_revision(&self) -> Option<u64> {
         untrack(|| self.snapshot()?.revision)
     }
 
-    /// What the last paint used, or `None` (not painted yet, or removed). The tree is
-    /// borrowed only while it is read.
     fn snapshot(&self) -> Option<Snapshot> {
         if !self.tree.is_alive() {
             return None;
@@ -535,7 +493,7 @@ impl Editable {
         })
     }
 
-    /// A real-text byte as a byte of the painted content.
+    /// From a byte of the real text to one of the painted content.
     fn content_byte(&self, byte: usize, masked: bool) -> Option<usize> {
         if !self.buffer.is_alive() {
             return None;
@@ -547,23 +505,19 @@ impl Editable {
         })
     }
 
-    /// A byte of the painted content `p` as a real-text byte on a grapheme boundary of the
-    /// buffer's text. When `p` is a frame older than the buffer (an edit not painted yet), a
-    /// byte of the old text is snapped down to a boundary of the new one.
+    /// From a byte of the painted content to a grapheme boundary of the real text.
     fn real_byte(&self, content: usize, p: &Snapshot) -> Option<usize> {
         if !self.buffer.is_alive() {
             return None;
         }
         Some(self.buffer.with(|b| {
             if p.masked {
-                // Always a boundary: it is the start of a grapheme (or the end).
                 b.byte_of_masked(content)
             } else if p.revision == Some(b.revision()) {
-                // A caret stop of this very text.
                 content
             } else {
-                // `masked_of_byte` counts the whole graphemes before the byte and `byte_of_masked`
-                // gives back where the next one starts: the boundary at or before it.
+                // The paint is older than the buffer. Counting the graphemes before the byte rounds
+                // it down to a boundary of the new text.
                 b.byte_of_masked(b.masked_of_byte(content))
             }
         }))
@@ -571,7 +525,6 @@ impl Editable {
 }
 
 impl Snapshot {
-    /// Local dp to layout px.
     fn to_layout(&self, x: f32, y: f32) -> (f32, f32) {
         (
             (x - self.origin.0) * self.scale,
@@ -581,31 +534,21 @@ impl Snapshot {
 }
 
 impl BuildCx<'_> {
-    /// Turns a text element into an editor over `buffer`: its content follows the buffer
-    /// (masked when `masked()` is true), and it paints selection, composition underline
-    /// and, while `caret_visible()` is true, the caret. A caret colour with alpha 0 is pushed
-    /// all the same and paints nothing, so a blink can switch the colour and keep the caret's
-    /// place in the draw order.
+    /// Turns a text element into an editor over `buffer`. It paints the selection, the glyphs, the
+    /// underline of composing text and, while `caret_visible()` is true, the caret, in that order.
+    /// The colours come from `colors()` and follow the element's opacity.
     ///
-    /// - **Paint order** inside the element: the selection boxes, the glyphs, the composition
-    ///   underline (1 dp at the bottom of its line), then the caret (2 dp wide, at the
-    ///   selection's moving end). Colours come from `colors()` and fade with the element's
-    ///   opacity. The caret is drawn whenever `caret_visible()` says so, selection or not: the
-    ///   widget hides it during a selection and blinks it through the caret's colour.
-    /// - **Masking:** while `masked()` is true the element lays out and paints
-    ///   [`EditBuffer::masked`]. Offsets cross [`EditBuffer::masked_of_byte`] on the way into the
-    ///   layout and [`EditBuffer::byte_of_masked`] on the way out, so [`Editable`] callers only
-    ///   ever see real-text offsets.
-    /// - **Layout:** the element's text style gets `editable: true`. A change of the text
-    ///   relayouts; a change of the selection, the composition, the caret's visibility or the
-    ///   colours only repaints. The content given to [`BuildCx::text`] is ignored from now on.
-    /// - **Geometry:** [`Editable::geometry`] is written after each paint that changes it.
+    /// While `masked()` is true the element shows [`EditBuffer::masked`]. [`Editable`] still takes
+    /// and gives offsets of the real text. A change of the text causes a layout. A change of the
+    /// selection, the caret or the colours only repaints. The content given to [`BuildCx::text`] is
+    /// ignored from now on.
     ///
-    /// One editor per element: a later call on `e` replaces the earlier editor, whose bindings
-    /// never run again and whose handle answers `None` from then on. `buffer` must outlive the
-    /// element (an editor whose buffer was disposed stops following it and answers `None`).
-    /// For an `e` that is removed or not a text element, the handle answers `None` and its
-    /// geometry never changes.
+    /// The caret is also drawn over a selection. A widget that does not want this makes
+    /// `caret_visible()` false meanwhile.
+    ///
+    /// A later call on `e` replaces the earlier editor, whose handle then answers `None`. `buffer`
+    /// must outlive the element. For an `e` that is removed or not a text element, the handle
+    /// answers `None`.
     pub fn editable(
         &mut self,
         e: ElementId,
@@ -642,8 +585,7 @@ impl BuildCx<'_> {
                     return;
                 }
                 let Some(tree) = t.upgrade() else { return };
-                // Read in place, never cloned: the content copies the text only while it is
-                // not masked.
+                // Borrowed and not cloned, because it can be a secret.
                 buffer.with(|b| tree.borrow_mut().set_edit_content(e, b, masked));
             });
             effect(move || {
@@ -656,7 +598,7 @@ impl BuildCx<'_> {
                 let marks = buffer.with(|b| edit_marks(b, masked, caret_visible, colors));
                 let Some(tree) = weak.upgrade() else { return };
                 let restamped = tree.borrow_mut().set_edit_marks(e, marks);
-                // Published here, with no tree borrow held: no paint publishes it.
+                // No paint follows that would publish it.
                 if let Some(g) = restamped
                     && geometry.is_alive()
                     && geometry.with(|old| *old != g)
@@ -666,9 +608,7 @@ impl BuildCx<'_> {
             });
             handle
         };
-        // The editor's bindings run in a scope of their own inside the element's, kept on the
-        // element: a later editor disposes it, so the two never race (as `BuildCx::bind_semantics`
-        // does with its binding).
+        // The editor has a scope of its own inside the element's, which a later editor disposes.
         let mut made = None;
         self.rebind(
             e,
@@ -676,20 +616,20 @@ impl BuildCx<'_> {
             || made = Some(build()),
         );
         match made {
-            // Its scope lives on unless the element went in the editor's own first run.
+            // The editor's first run can remove the element.
             Some(handle) if handle.tree.is_alive() => handle,
             _ => Editable::dead(e, buffer),
         }
     }
 }
 
-/// The marks an editable paints over `b`, in shown-text offsets (masked ones while `masked`).
+/// The marks for `b`, in bytes of the text that is shown.
 fn edit_marks(b: &EditBuffer, masked: bool, caret_visible: bool, colors: EditColors) -> EditMarks {
     let s = b.selection();
     let composing = b.composing();
     let c = composing.clone().unwrap_or(0..0);
     let real = [s.start, s.end, b.focus(), c.start, c.end];
-    // One pass over the text for all five, not one each.
+    // Masked together, to go through the text once.
     let [start, end, caret, c_start, c_end] = if masked {
         b.masked_of_bytes(real)
     } else {
@@ -706,30 +646,27 @@ fn edit_marks(b: &EditBuffer, masked: bool, caret_visible: bool, colors: EditCol
     }
 }
 
-/// Where and how an editor is painted: the values of the paint that are not its text.
+/// Where and how an editor is painted.
 pub(crate) struct EditPlace {
-    /// The content box's top-left in physical px, as drawn.
+    /// The top-left of the content box in physical px, as drawn.
     pub origin: (f32, f32),
-    /// The same point in the element's local dp.
+    /// The same point in the element's own dp.
     pub content_origin: (f32, f32),
-    /// Physical px per dp that the layout was made at.
+    /// The physical px per dp of the layout.
     pub scale: f32,
-    /// The factor the whole paint is drawn larger or smaller by (an ancestor's
-    /// [transform](crate::BuildCx::bind_transform)); 1 when none. The layout is not made again
-    /// for it: its glyphs and marks are drawn `zoom` times as large about `origin`.
+    /// The scale of the ancestors' transforms. It enlarges the finished layout about `origin`.
     pub zoom: f32,
-    /// The window's width in dp.
+    /// In dp.
     pub window_width: f32,
-    /// What shows of the nearest clipping scroller (window dp), if the editor is in one.
+    /// The visible box of the nearest clipping scroller, in window dp.
     pub scroller: Option<[f32; 4]>,
-    /// The text colour, already faded by `opacity`.
+    /// Already faded by `opacity`.
     pub color: Rgba,
-    /// The opacity the marks' colours fade with.
+    /// For the colours of the marks.
     pub opacity: f32,
 }
 
-/// Paints an editable's text with its marks (see [`BuildCx::editable`] for the order) and
-/// records what it used. `turn` is the text's, for the painter.
+/// Paints an editable's text and marks, and records what queries need.
 pub(crate) fn paint(
     scene: &mut Scene,
     painter: &mut TextPainter,
@@ -742,14 +679,13 @@ pub(crate) fn paint(
     record_geometry(edit, layout, place, pushed);
 }
 
-/// What `push_marks` found out that the geometry needs too: the selection's boxes in layout px
-/// and the caret's box.
+/// What the geometry reuses from [`push_marks`]: the selection's boxes in layout px and the caret's
+/// box.
 struct PushedMarks {
     selected: Vec<[f32; 4]>,
     caret: CaretBox,
 }
 
-/// Pushes the selection, the glyphs, the composition underline and the caret, in that order.
 fn push_marks(
     scene: &mut Scene,
     painter: &mut TextPainter,
@@ -766,14 +702,13 @@ fn push_marks(
         opacity,
         ..
     } = *place;
-    // A box in layout px from the content origin, as drawn.
+    // From layout px at the content origin to the window.
     let rect = |r: [f32; 4]| Rect {
         x: origin.0 + zoom * r[0],
         y: origin.1 + zoom * r[1],
         w: zoom * r[2],
         h: zoom * r[3],
     };
-    // Laid out once, for the fill and for the geometry's bounds.
     let selected = if m.selection.is_empty() {
         Vec::new()
     } else {
@@ -804,10 +739,8 @@ fn push_marks(
         }
     }
     let caret = layout.caret(m.caret);
-    // Pushed even when its colour is transparent (the off half of a blink): a quad that
-    // comes and goes changes the draw position of everything after it, so the renderer's
-    // damage tracking would see the whole screen change on every blink. Pushed every frame
-    // it changes only its own colour bytes, at one place. A transparent quad paints no pixel.
+    // Pushed even when it is transparent in a blink. A quad that comes and goes would move
+    // everything drawn after it, and the renderer would redraw the whole screen.
     if m.caret_visible {
         let caret_color = fade(m.colors.caret, opacity);
         let r = [
@@ -821,8 +754,6 @@ fn push_marks(
     PushedMarks { selected, caret }
 }
 
-/// Records what the paint used: the layout and the geometry a widget reads (the caret, the
-/// selection's ends and bounds, in the element's local dp).
 fn record_geometry(
     edit: &mut EditDecor,
     layout: Rc<TextLayout>,
@@ -861,7 +792,7 @@ fn record_geometry(
                 r[3] / scale,
             ]
         });
-    // A line's last stop counts trailing spaces, which `width` leaves out.
+    // `width` leaves out trailing spaces, and a line's last stop does not.
     let widest_stop = layout
         .lines
         .iter()
@@ -898,11 +829,11 @@ fn record_geometry(
 
 #[cfg(test)]
 thread_local! {
-    /// How many times a paint laid out an editor's selection, for the test that it is once.
+    /// Counts how often a paint asks for the selection's boxes.
     pub(crate) static SELECTION_RECTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The selection's boxes in layout px.
+/// In layout px.
 fn selection_rects(layout: &TextLayout, selection: Range<usize>) -> Vec<[f32; 4]> {
     #[cfg(test)]
     SELECTION_RECTS.with(|n| n.set(n.get() + 1));
@@ -919,46 +850,42 @@ fn push_fill(scene: &mut Scene, bounds: Rect, fill: Rgba) {
     });
 }
 
-/// The most characters in one accessibility text run. Word starts are `u8` character
-/// indices, and a consumer casts a position's index to `u8` to look one up, so every index
-/// in a run, its end included, must fit.
+/// The most characters in one accessibility text run. AccessKit's word starts are `u8` character
+/// indices.
 const RUN_CHARS: usize = u8::MAX as usize;
 
-/// A bullet's length in the masked content and in a masked run's value.
+/// In the masked content and in the value of a masked run.
 const BULLET_LEN: usize = '\u{2022}'.len_utf8();
 
-/// An editor's text as accessibility text runs: one per line of its last paint, a line of
-/// more than [`RUN_CHARS`] characters cut into several that go on the same line.
+/// An editor's text as accessibility text runs, one per line of its last paint. A line of more than
+/// [`RUN_CHARS`] characters is cut into several.
 ///
-/// A character is one of the buffer's graphemes, the unit the caret steps by and the bullets
-/// count, so a run position and a bullet are the same thing. Only a grapheme too long for a
-/// `u8` length (over 255 bytes) is one character per char, and only while the text shows:
-/// masked, it is one bullet like any other.
+/// A character is a grapheme of the buffer, the unit of the caret and of the bullets. A grapheme
+/// over 255 bytes does not fit AccessKit's lengths and counts as one character per `char`, unless
+/// it is masked.
 pub(crate) struct TextRuns {
     pub runs: Vec<TextRun>,
 }
 
 pub(crate) struct TextRun {
-    /// Its bytes of the buffer's text: a line's own bytes, with the hard break that ends it.
+    /// Its bytes of the buffer's text, with the hard break that ends the line.
     pub bytes: Range<usize>,
-    /// Where each of its characters starts in the buffer's text.
+    /// The byte at which each character starts.
     starts: Vec<usize>,
-    /// Each character's length in the run's value: its UTF-8 length, or a bullet's.
+    /// Each character's length in the run's value, in UTF-8 bytes.
     pub lengths: Vec<u8>,
-    /// The characters that start a word (as the word motions see words); none while masked.
+    /// The indices of the characters that start a word. Empty while masked.
     pub word_starts: Vec<u8>,
-    /// Its line's box in the editor's local dp, `[x, y, w, h]`, as wide as its characters.
-    /// `None` when the editor's last paint is not of this text.
+    /// The box `[x, y, w, h]` in the editor's own dp. `None` when the last paint is not of this
+    /// text.
     pub rect: Option<[f32; 4]>,
-    /// It goes on with the line of the run before it.
+    /// It is on the same line as the run before it.
     pub continues: bool,
 }
 
 impl TextRuns {
-    /// The run and the character index in it of `byte`, a byte of the text (clamped to it). A
-    /// byte where a run starts is that run's first character: a soft-wrapped line's start, or
-    /// the line after a hard break (a caret before the break is on the break). A byte inside
-    /// a character rounds down to it.
+    /// The run and the character index of `byte`. A byte at which a run starts belongs to that run,
+    /// and a byte inside a character rounds down.
     pub(crate) fn a11y_text_position(&self, byte: usize) -> (u32, usize) {
         let i = self
             .runs
@@ -975,16 +902,15 @@ impl TextRuns {
         (u32::try_from(i).unwrap_or(u32::MAX), index)
     }
 
-    /// The byte of the text at character `index` of run `run`: the inverse of
-    /// [`TextRuns::a11y_text_position`]. An index past the run's end is its end; `None` for a
-    /// run that does not exist.
+    /// The byte of character `index` in run `run`, the inverse of [`TextRuns::a11y_text_position`].
+    /// An index past the end gives the run's end. `None` for a run that does not exist.
     pub(crate) fn a11y_text_byte(&self, run: u32, index: usize) -> Option<usize> {
         let run = self.runs.get(usize::try_from(run).ok()?)?;
         Some(run.starts.get(index).copied().unwrap_or(run.bytes.end))
     }
 }
 
-/// What the runs of one line are placed by: the paint's layout line and where it was drawn.
+/// The painted line that the runs lie on.
 struct LinePlace<'a> {
     line: &'a TextLine,
     index: usize,
@@ -994,14 +920,14 @@ struct LinePlace<'a> {
 }
 
 impl LinePlace<'_> {
-    /// The box, in local dp, of the line's characters from grapheme `from` (at byte `from_byte`
-    /// of the text) to grapheme `to` (at `to_byte`).
+    /// The box in local dp of the characters between two positions, each a grapheme index with its
+    /// byte in the text.
     fn rect(&self, (from, from_byte): (usize, usize), (to, to_byte): (usize, usize)) -> [f32; 4] {
         let content = |g: usize, byte: usize| if self.bullets { g * BULLET_LEN } else { byte };
         let (lo, hi) = (content(from, from_byte), content(to, to_byte));
         let carets = &self.line.carets;
         let first = carets.partition_point(|&(b, _)| b < lo);
-        // Right-to-left text runs its stops the other way, so take the span of all of them.
+        // The stops of right-to-left text run the other way, so take the span of all of them.
         let span = carets[first..]
             .iter()
             .take_while(|&&(b, _)| b <= hi)
@@ -1036,12 +962,12 @@ struct Cutter<'a, W: Iterator<Item = usize>> {
 }
 
 impl<W: Iterator<Item = usize>> Cutter<'_, W> {
-    /// The text's byte where grapheme `g` starts (its end past the last).
+    /// The byte at which grapheme `g` starts, or the end of the text.
     fn byte(&self, g: usize) -> usize {
         self.graphemes.get(g).map_or(self.len, |&(i, _)| i)
     }
 
-    /// Adds the runs of the line that holds graphemes `from..to`.
+    /// Adds the runs of the line with graphemes `from..to`.
     fn line(&mut self, from: usize, to: usize, place: Option<&LinePlace<'_>>) {
         let start = (from, self.byte(from));
         let mut run = (TextRun::at(start.1, false), start);
@@ -1061,9 +987,8 @@ impl<W: Iterator<Item = usize>> Cutter<'_, W> {
         self.finish(run.0, run.1, end, place);
     }
 
-    /// Adds a character of grapheme `g`, at byte `at` and `len` long in the run's value, to
-    /// `run` (which started at the grapheme and byte it holds), or to a new run on the same
-    /// line when `run` is full.
+    /// Adds the character at byte `at` to `run`, which carries the grapheme and byte it starts at.
+    /// A full run is finished first.
     fn push(
         &mut self,
         run: &mut (TextRun, (usize, usize)),
@@ -1080,12 +1005,12 @@ impl<W: Iterator<Item = usize>> Cutter<'_, W> {
         if !self.masked {
             while self.words.next_if(|&w| w < at).is_some() {}
             if self.words.next_if_eq(&at).is_some() {
-                // Below `RUN_CHARS`, so it fits.
+                // Below [`RUN_CHARS`], so it fits.
                 run.word_starts.push(run.starts.len() as u8);
             }
         }
         run.starts.push(at);
-        // At most 255: a longer grapheme comes a char (at most 4 bytes) at a time.
+        // A longer grapheme comes in as single `char`s.
         run.lengths.push(len as u8);
     }
 
@@ -1115,27 +1040,24 @@ impl TextRun {
     }
 }
 
-/// What [`Tree::a11y_text_runs`] reads besides the text: the buffer's revision, the masking,
-/// and the editor's last paint while it is of that text (its layout, by identity, and where
-/// and at what scale it placed it). Equal keys give equal runs.
+/// What the result of [`Tree::a11y_text_runs`] depends on. Equal keys give equal runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RunsKey {
     revision: u64,
     masked: bool,
-    /// The layout's address, its content origin's bits and its scale's bits, and whether it
-    /// is of the bullets; `None` when the runs do not come from a paint.
+    /// The layout's address, the bits of its content origin and scale, and whether it is of the
+    /// bullets.
     paint: Option<(usize, u32, u32, u32, bool)>,
 }
 
 #[cfg(test)]
 thread_local! {
-    /// How many times [`Tree::a11y_text_runs`] read a text, for tests of the cache.
+    /// Counts the calls of [`Tree::a11y_text_runs`].
     pub(crate) static RUNS_CUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Tree {
-    /// The editor's last paint while it lays out `b`'s text as it is now, and whether that
-    /// paint is of the bullets.
+    /// The editor's last paint if it shows `b`'s current text, and whether it is of the bullets.
     fn current_paint(&self, editor: ElementId, b: &EditBuffer) -> Option<(&Painted, bool)> {
         self.elements
             .get(editor)
@@ -1143,15 +1065,12 @@ impl Tree {
             .and_then(|t| {
                 let edit = t.edit.as_ref()?;
                 let p = edit.painted.as_ref()?;
-                // The content is this text (masked or not), and the paint laid out the
-                // content as it is now.
                 let current =
                     edit.content_key.map(|(r, _)| r) == Some(b.revision()) && t.lays_out(&p.layout);
                 current.then_some((p, edit.masked))
             })
     }
 
-    /// The key of the runs [`Tree::a11y_text_runs`] would cut now.
     pub(crate) fn a11y_runs_key(&self, editor: ElementId, b: &EditBuffer, masked: bool) -> RunsKey {
         RunsKey {
             revision: b.revision(),
@@ -1168,13 +1087,11 @@ impl Tree {
         }
     }
 
-    /// The text runs of `b`, the buffer `editor` shows, `masked` or not: what the tree shows
-    /// may differ from what the editor paints (a secret config masks a plain buffer).
+    /// The text runs of `b`, the buffer that `editor` shows. `masked` can differ from what is
+    /// painted, because a secret config masks a plain buffer in the tree.
     ///
-    /// The lines and their boxes come from the editor's last paint while that paint is of
-    /// `b`'s text as it is now. Otherwise (an edit not painted yet, an editor never painted, a
-    /// relayout pending, or no editor) the whole text is one line with no box, so the runs
-    /// still hold the right text until the next paint places them.
+    /// When the last paint is not of the current text, the whole text is one line without a box
+    /// until the next paint.
     pub(crate) fn a11y_text_runs(
         &self,
         editor: ElementId,
@@ -1196,7 +1113,7 @@ impl Tree {
             return TextRuns { runs: cut.runs };
         };
         let lines = &painted.layout.lines;
-        // The grapheme each line starts at; the first line holds anything before it.
+        // The grapheme that a line starts at.
         let first = |l: &TextLine| {
             if bullets {
                 (l.range.start / BULLET_LEN).min(graphemes.len())
@@ -1226,8 +1143,7 @@ impl Tree {
     }
 }
 
-/// Appends every live editable's geometry from its last paint, with its signal, to `out`.
-/// Forgets elements that are gone.
+/// Appends the geometry of every painted editor to `out` and forgets the editors that are gone.
 pub(crate) fn painted_geometry(
     tree: &mut Tree,
     out: &mut Vec<(Signal<EditGeometry>, EditGeometry)>,

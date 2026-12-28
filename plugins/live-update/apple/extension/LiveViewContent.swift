@@ -1,18 +1,17 @@
 import Foundation
 
-/// Where the system draws a Live Activity.
 enum LivePlace: Sendable {
-    /// The Lock Screen's view, which Notification Center and the banner show too.
+    /// Also in Notification Center and in the banner.
     case lockScreen
     /// The Dynamic Island, held open.
     case expanded
-    /// The end of the closed Dynamic Island. Its start holds the app's icon.
+    /// The end of the closed Dynamic Island.
     case compact
-    /// The smallest view, beside another app's. StandBy draws it on the Lock Screen.
+    /// The small view beside another app's. StandBy shows it on the Lock Screen.
     case minimal
 }
 
-/// What one view draws. A view with nothing to draw shows the app's icon.
+/// What one view draws. An empty one shows the app's icon.
 struct LiveViewContent: Equatable, Sendable {
     var title: String?
     var text: String?
@@ -22,10 +21,9 @@ struct LiveViewContent: Equatable, Sendable {
 }
 
 extension LiveViewContent {
-    /// - **The public form** (`lockScreenTitle`) binds the two views that a locked phone shows: the
-    ///   Lock Screen's has that title alone, and the minimal one nothing.
-    /// - **Stale content** is not shown. Android removes such a live update. ActivityKit keeps it, for
-    ///   hours when the app no longer runs, so it says no more than which app it is from.
+    /// With a public form (`lockScreenTitle`) the Lock Screen's view has that title alone and the
+    /// minimal view nothing, since a locked phone shows both. Stale content is not shown:
+    /// ActivityKit can keep it for hours after the app has stopped.
     init(_ place: LivePlace, _ state: FramebindLiveUpdateAttributesV1.ContentState, appName: String, isStale: Bool) {
         self.init()
         switch place {
@@ -52,8 +50,7 @@ extension LiveViewContent {
         }
     }
 
-    /// What a screen reader calls a view that draws no title: never more than a view in this place
-    /// may show.
+    /// What VoiceOver calls a view without a title. It says no more than the view may show.
     static func name(
         of place: LivePlace, _ state: FramebindLiveUpdateAttributesV1.ContentState, appName: String, isStale: Bool
     ) -> String {
@@ -62,12 +59,12 @@ extension LiveViewContent {
     }
 }
 
-/// A progress bar, as parts of its whole length.
+/// A progress bar. Positions are parts of its length, 0 to 1.
 struct LiveBar: Equatable, Sendable {
     struct Part: Equatable, Sendable {
         var start: Double
         var end: Double
-        /// 0xRRGGBBAA, or `nil` for the system's.
+        /// 0xRRGGBBAA, or nil for the tint colour.
         var color: UInt32?
     }
 
@@ -76,12 +73,12 @@ struct LiveBar: Equatable, Sendable {
         var color: UInt32
     }
 
-    /// How much is done, 0 to 1; `nil` when the end is not known.
+    /// Nil when the end is not known.
     var fraction: Double?
     var parts = [Part(start: 0, end: 1, color: nil)]
     var points: [Point] = []
 
-    /// `nil` when there is nothing to draw. The numbers are doubles, so that no sum overflows.
+    /// Nil when there is nothing to draw. Doubles, since sums of the numbers could overflow.
     init?(_ progress: LiveProgress?) {
         guard let progress else { return nil }
         if progress.kind == .indeterminate { return }

@@ -1,55 +1,43 @@
-//! What the app asks of its window on a desktop where it draws its own frame: the
-//! [`WindowRequest`]s its header bar queues ([`BuildCx::window_drag_area`],
-//! [`BuildCx::window_button`]) and the host pulls ([`App::take_window_requests`]), and the
-//! window's state the host tells the app ([`WindowFrame`], [`Env::window_frame`]).
-//!
-//! [`BuildCx::window_drag_area`]: crate::BuildCx::window_drag_area
-//! [`BuildCx::window_button`]: crate::BuildCx::window_button
-//! [`App::take_window_requests`]: crate::App::take_window_requests
-//! [`Env::window_frame`]: crate::Env::window_frame
+//! The window of an app that draws its own frame on a desktop: the [`WindowRequest`]s its header
+//! bar queues for the host, and the [`WindowFrame`] the host reports.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::reactive::extension;
 
-/// The most window requests kept between two pulls of the host. At the bound the oldest is
-/// dropped: a host that pulls after every call into the app holds at most a few.
+/// The most window requests kept until the host takes them. Past it, the oldest is dropped.
 pub const MAX_WINDOW_REQUESTS: usize = 16;
 
-/// A request of the app to its window, which a desktop host carries out: on Linux without
-/// server-side decorations through the `xdg_toplevel`. A request that needs the user's press (a
-/// move, a resize, the window menu) is carried out only while that press is held, and one the
-/// window manager does not offer is dropped.
+/// What the app asks of its window. A move, a resize and the window menu work only while the user's
+/// press is held. A request that the window manager does not support is dropped.
 ///
-/// Exhaustive on purpose, as the other host-facing enums are: a new request fails to compile in
-/// each host that pulls them until it handles it.
+/// Exhaustive, because a host must handle every request.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WindowRequest {
-    /// The window manager moves the window with the pointer: a drag of the header bar.
+    /// Move the window with the pointer.
     Move,
-    /// The window manager resizes the window from `edge` with the pointer.
+    /// Resize the window with the pointer.
     Resize {
         /// The edge or corner that moves.
         edge: ResizeEdge,
     },
     /// Minimise the window.
     Minimize,
-    /// Maximise the window, or restore it when it is maximised.
+    /// Maximise the window, or restore a maximised one.
     ToggleMaximize,
-    /// The window manager's window menu, at a point of the window in dp.
+    /// Show the window manager's menu at a point of the window.
     ShowWindowMenu {
-        /// From the window's left edge.
+        /// Distance from the window's left edge in dp.
         x_dp: f32,
-        /// From the window's top edge.
+        /// Distance from the window's top edge in dp.
         y_dp: f32,
     },
-    /// Close the window, as the window manager's close does.
+    /// Close the window.
     Close,
 }
 
-/// An edge or corner of a window that a resize drags. Exhaustive, since a host matches it inside
-/// [`WindowRequest::Resize`].
+/// The edge or corner that a resize drags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ResizeEdge {
     /// The top edge.
@@ -70,7 +58,7 @@ pub enum ResizeEdge {
     BottomRight,
 }
 
-/// The requests queued since the host's last pull, oldest first, in a ring that never grows.
+/// A ring of the requests the host has not taken.
 #[derive(Default)]
 pub(crate) struct WindowQueue {
     slots: RefCell<[Option<WindowRequest>; MAX_WINDOW_REQUESTS]>,
@@ -79,7 +67,6 @@ pub(crate) struct WindowQueue {
 }
 
 impl WindowQueue {
-    /// Queues `request`, the oldest dropped at the bound.
     pub(crate) fn push(&self, request: WindowRequest) {
         let (mut start, mut len) = (self.start.get(), self.len.get());
         if len == MAX_WINDOW_REQUESTS {
@@ -91,8 +78,7 @@ impl WindowQueue {
         self.len.set(len + 1);
     }
 
-    /// The requests queued, oldest first, and an empty queue. An empty queue gives an empty
-    /// `Vec`, which touches no heap.
+    /// Empties the queue, oldest first. An empty queue does not allocate.
     pub(crate) fn take(&self) -> Vec<WindowRequest> {
         let (start, len) = (self.start.get(), self.len.get());
         if len == 0 {
@@ -108,7 +94,7 @@ impl WindowQueue {
     }
 }
 
-/// The current app's queue. Inside the runtime.
+/// Must run inside the runtime.
 pub(crate) fn window_queue() -> Rc<WindowQueue> {
     extension::<WindowQueue>()
 }
@@ -116,7 +102,7 @@ pub(crate) fn window_queue() -> Rc<WindowQueue> {
 /// The most buttons on each side of a [`ButtonLayout`].
 pub const MAX_SIDE_BUTTONS: usize = 3;
 
-/// A button of a window's own frame.
+/// A button of a window's frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WindowButton {
@@ -128,29 +114,26 @@ pub enum WindowButton {
     Close,
 }
 
-/// Which buttons a window's own frame shows at its start and at its end, in order, as the
-/// desktop sets them: GNOME's `button-layout` ([`ButtonLayout::parse`]). [`ButtonLayout::CLOSE_ONLY`]
-/// at start, GNOME's default (`appmenu:close`).
+/// The buttons at the start and the end of a window's frame, as the desktop's settings order them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct ButtonLayout {
-    /// The buttons at the bar's start, in order.
+    /// The buttons at the start, in order.
     pub start: [Option<WindowButton>; MAX_SIDE_BUTTONS],
-    /// The buttons at the bar's end, in order.
+    /// The buttons at the end, in order.
     pub end: [Option<WindowButton>; MAX_SIDE_BUTTONS],
 }
 
 impl ButtonLayout {
-    /// A close button at the end, nothing else.
+    /// A close button at the end, GNOME's default.
     pub const CLOSE_ONLY: ButtonLayout = ButtonLayout {
         start: [None; MAX_SIDE_BUTTONS],
         end: [Some(WindowButton::Close), None, None],
     };
 
-    /// The layout of a GNOME `button-layout` value such as `appmenu:minimize,maximize,close`:
-    /// the names before the colon at the start, those after it at the end (with no colon, all at
-    /// the start). Names other than `minimize`, `maximize` and `close`, a button named twice, and
-    /// a fourth button of a side count for nothing.
+    /// Parses a GNOME `button-layout` value such as `appmenu:minimize,maximize,close`. The names
+    /// before the colon go to the start, the others to the end. Without a colon all go to the
+    /// start. Unknown names, repeated buttons and a fourth button on a side are ignored.
     pub fn parse(value: &str) -> ButtonLayout {
         let (start, end) = value.split_once(':').unwrap_or((value, ""));
         let mut layout = ButtonLayout {
@@ -185,31 +168,28 @@ impl Default for ButtonLayout {
     }
 }
 
-/// The app's window as a desktop host tells it, for a header bar the app draws
-/// ([`Env::window_frame`](crate::Env::window_frame)). [`WindowFrame::default`] at start, which no
-/// phone host changes: the app draws no frame. A host changes the fields of a default value and
-/// sets it with `HostCore::window_frame`, which writes it only when it changed.
+/// The state of the app's window on a desktop, for a header bar the app draws
+/// ([`Env::window_frame`](crate::Env::window_frame)). A phone's host leaves it at the default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct WindowFrame {
-    /// The app draws the window's frame (its header bar), false at start: the window manager
-    /// draws none.
+    /// The window manager draws no frame, so the app draws its header bar. False at start.
     pub app_draws_frame: bool,
-    /// The window is maximised: its maximise button restores it.
+    /// The window is maximised.
     pub maximized: bool,
-    /// The window fills the screen: no header bar shows.
+    /// The window fills the screen and shows no header bar.
     pub fullscreen: bool,
-    /// The window has the keyboard, true at start: a header bar shows its backdrop look otherwise.
+    /// The window has the keyboard. True at start.
     pub activated: bool,
-    /// The window is tiled on a side of the screen.
+    /// The window is tiled to a side of the screen.
     pub tiled: bool,
-    /// The window manager offers its window menu, true at start.
+    /// The window manager has a window menu. True at start.
     pub can_show_menu: bool,
-    /// The window manager maximises the window, true at start.
+    /// The window manager can maximise the window. True at start.
     pub can_maximize: bool,
-    /// The window manager minimises the window, true at start.
+    /// The window manager can minimise the window. True at start.
     pub can_minimize: bool,
-    /// The buttons of the frame and their places.
+    /// The buttons and their places.
     pub buttons: ButtonLayout,
 }
 
@@ -230,7 +210,7 @@ impl Default for WindowFrame {
 }
 
 impl WindowFrame {
-    /// Whether the frame shows `button`: the window manager offers what it does (close always).
+    /// Whether the window manager supports `button`. Always true for close.
     pub fn offers(&self, button: WindowButton) -> bool {
         match button {
             WindowButton::Minimize => self.can_minimize,

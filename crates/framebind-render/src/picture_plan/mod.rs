@@ -1,18 +1,8 @@
-//! The picture plan: checks every picture step of an upload stream before a backend sees it,
-//! the same plan for each backend. A refused step goes at once, its pixels wiped as it drops;
-//! what is left in the queue is valid, in the order it came, for a backend to apply as it is.
+//! Checks the picture steps of an upload stream before a backend sees them. What stays in the queue
+//! is valid, and what is refused is dropped, which wipes its pixels.
 //!
-//! The checks run when steps are queued, not when they are drawn, so the bound on the pixel
-//! bytes waiting covers the creates of skipped frames and of replaced packets alike: both reach
-//! the backend's queue of the steps that wait to be drawn. A replaced packet's creates count
-//! once the render thread takes the packet; before that, a create the host took whose picture
-//! the image cache then released stays in the render thread's inbox with no byte bound. A
-//! backend calls
-//! [`PicturePlan::queue`] with the new steps, then `upload_plan::queue_uploads` with none to
-//! trim the atlases' steps, which [`PictureRecord::queue_with_atlases`] does in one call.
-//!
-//! `record.rs` keeps what a backend knows of its slots, `stamps/` the number of the picture in each, and
-//! `copies.rs` places the creates' pixels in the frame's staging buffer.
+//! Steps are checked when they are queued, not when they are drawn, so the limit on waiting bytes
+//! also covers skipped frames.
 
 use std::mem;
 
@@ -29,42 +19,35 @@ use crate::backend::{
     TextureUpload,
 };
 
-/// Reported for a refused picture step: a slot that does not exist, a create into a slot that
-/// holds a picture, a side of 0 or past `MAX_PICTURE_SIDE_PX`, pixels of the wrong length, or a
-/// release of a slot that holds none.
+/// A step names no valid slot, does not fit the slot's state, or has wrong sizes.
 pub(crate) const WARN_PICTURE_UPLOAD_INVALID: &str = "PictureUploadInvalid";
-/// Reported for a create refused because the waiting pixel bytes would pass
-/// `MAX_PENDING_PICTURE_BYTES`.
+/// A create would exceed [`MAX_PENDING_PICTURE_BYTES`].
 pub(crate) const WARN_PICTURE_PENDING_FULL: &str = "PicturePendingFull";
-/// Counted for a picture create whose texture the device could not give: the slot holds no
-/// texture and is marked failed.
+/// The device could not make the texture of a create. The slot is marked failed.
 pub(crate) const WARN_PICTURE_CREATE_FAILED: &str = "PictureCreateFailed";
 
-/// What the plan knows of the slots between frames.
+/// The state of the slots once every queued step is applied.
 #[derive(Debug, Default)]
 pub(crate) struct PicturePlan {
-    /// The slots that hold a picture once every step queued so far applies.
+    /// The slots that hold a picture.
     used: SlotSet,
     /// The slots whose create was refused since the last [`PicturePlan::take_failed`].
     failed: SlotSet,
 }
 
-/// What becomes of one picture step.
+/// What happens to a picture step.
 enum Verdict {
-    /// It stays in the queue; a create adds its pixel bytes to the waiting ones.
+    /// Stays. `bytes` is the size of a create's buffer.
     Keep { bytes: usize },
-    /// It goes, with this warning.
+    /// Is dropped, with this warning.
     Refuse(&'static str),
-    /// It goes, and so does the create at this index of the queue, which it undoes.
+    /// Is dropped together with the create at this index, which it undoes.
     Cancel(usize),
 }
 
 impl PicturePlan {
-    /// Appends `new` to `pending`, the steps that wait to be drawn, checking each picture step in
-    /// order against the slots as the steps before it leave them. A refused step is dropped (a
-    /// create's pixels are wiped), `warn` is called with its warning, and a refused create's slot
-    /// is marked failed when the slot exists. A release of a slot whose last step in `pending` is a
-    /// create cancels both. The atlases' steps pass unchecked.
+    /// Appends `new` to `pending` and checks its picture steps. Calls `warn` for each refused one.
+    /// Atlas steps pass unchecked.
     pub(crate) fn queue(
         &mut self,
         pending: &mut Vec<TextureUpload>,
@@ -98,20 +81,18 @@ impl PicturePlan {
         }
     }
 
-    /// The slots whose create was refused since the last call, for the frame's statistics.
+    /// Takes the slots whose create was refused since the last call.
     pub(crate) fn take_failed(&mut self) -> SlotSet {
         mem::take(&mut self.failed)
     }
 
-    /// Counts `slot` as holding no picture from now on: the backend holds no texture for it (its
-    /// create failed on the GPU, or a picture of it drew nothing) and reports it failed, and the
-    /// image cache takes a failed slot back with no release. A later create into it is accepted.
+    /// Counts `slot` as empty, because its texture is missing. The app reuses a failed slot without
+    /// releasing it first.
     pub(crate) fn forget(&mut self, slot: TextureSlot) {
         self.used.remove(slot);
     }
 
-    /// Decides `step`, which follows `earlier` in the queue, with `waiting` pixel bytes of
-    /// creates queued, and records what it does to the slots.
+    /// `earlier` are the steps queued before `step`, and `waiting` the bytes of their creates.
     fn check(
         &mut self,
         step: &PictureUpload,
@@ -150,9 +131,7 @@ impl PicturePlan {
         }
     }
 
-    /// Decides a create of `len` pixel bytes, in a buffer that holds `held` bytes, into `slot`,
-    /// with `waiting` bytes queued: the length must match the sides, and the whole buffer counts
-    /// against the pending bound.
+    /// `len` is the length of the pixels and `held` the size of their buffer.
     fn check_create(
         &mut self,
         slot: TextureSlot,
@@ -180,8 +159,7 @@ impl PicturePlan {
     }
 }
 
-/// The bytes `upload`'s buffer holds when it is a picture create (its capacity: the whole block
-/// stays allocated until the create is drawn or dropped), else 0.
+/// The size of a create's buffer, 0 for any other step.
 fn create_bytes(upload: &TextureUpload) -> usize {
     match upload {
         TextureUpload::Picture(PictureUpload::Create { pixels, .. }) => pixels.capacity(),
@@ -189,7 +167,7 @@ fn create_bytes(upload: &TextureUpload) -> usize {
     }
 }
 
-/// The last picture step of `slot` in `steps`, with its index.
+/// The last step for `slot` in `steps`, with its index.
 fn last_step_of(slot: TextureSlot, steps: &[TextureUpload]) -> Option<(usize, &PictureUpload)> {
     steps
         .iter()

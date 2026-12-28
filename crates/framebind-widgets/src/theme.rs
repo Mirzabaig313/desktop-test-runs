@@ -1,7 +1,5 @@
-//! The theme types: the colour roles, the type scale, the spacing steps, the corner radii and the
-//! [`Theme`] that holds them with the controls, materials and levels. The default look
-//! ([`DEFAULT_LOOK`](crate::DEFAULT_LOOK), Soft) makes the values; [`default_theme`] gives its Touch
-//! theme.
+//! The theme types: colour roles, type scale, spacing, corner radii and the [`Theme`] that holds
+//! them.
 
 use framebind_core::{Density, Rgba, TextStyle};
 
@@ -11,9 +9,8 @@ use crate::look::LookInput;
 use crate::material::Materials;
 use crate::soft::soft_theme;
 
-/// A named color of the theme. Widgets take a role and resolve it with [`Colors::get`] on a theme
-/// they read through a [`ThemeSource`](crate::ThemeSource) inside a binding, so a theme or look
-/// switch repaints them. More roles may come.
+/// A named colour of the theme. Resolve it with [`Colors::get`] on a theme read inside a binding,
+/// so that a new theme repaints the widget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ColorRole {
@@ -29,74 +26,68 @@ pub enum ColorRole {
     OnSurfaceMuted,
     /// The accent: filled buttons, focus rings, the caret.
     Primary,
-    /// Text and icons on the primary color. Under an app's accent the built-in looks set it to
-    /// [`on_accent`](crate::on_accent) of the accent, so it reaches 4.5:1 on it.
+    /// Text and icons on the primary colour.
     OnPrimary,
-    /// The primary color while pressed.
+    /// The primary colour while pressed.
     PrimaryPressed,
     /// Borders and dividers.
     Outline,
     /// Errors and destructive actions.
     Danger,
-    /// The translucent shade over the screen behind a modal surface (a dialog).
+    /// The shade over the screen behind a dialog.
     Scrim,
-    /// Lines between rows and sections. A look may draw them lighter than [`ColorRole::Outline`],
-    /// which frames controls.
+    /// Lines between rows and sections. [`ColorRole::Outline`] frames controls.
     Separator,
-    /// The fill of a quiet control: a bordered button, a segmented track, an off switch.
+    /// The fill of a quiet surface, such as a notice or an avatar.
     Fill,
-    /// A control while the pointer is over it: a control with no fill of its own, and an empty box
-    /// or a quiet button over its fill. It may be see-through.
+    /// Drawn over a control while the pointer is over it. It may be see-through.
     Hover,
-    /// The focus ring. A look sets it wholly see-through for no ring, as Glass does in a window
-    /// that is not the active one.
+    /// The focus ring. A fully transparent colour draws none.
     Focus,
-    /// The container of a filled button, which a look may make darker than [`ColorRole::Primary`]
-    /// so that its label reads.
+    /// The container of a filled button. A look may make it darker than [`ColorRole::Primary`] for
+    /// the label's contrast.
     PrimaryFill,
-    /// The border of a text field, and later the off track of a switch and a checkbox's border.
-    /// A look may draw it stronger than [`ColorRole::Outline`] so that a control's edge reads
-    /// at 3:1.
+    /// The border of a text field, a checkbox and a radio. It should reach 3:1 against the surface.
     FieldBorder,
-    /// The container of a [`ButtonVariant::Danger`](crate::ButtonVariant::Danger) button. It is
-    /// a fill, so a look may draw it darker than [`ColorRole::Danger`], which colours text.
+    /// The container of a [`ButtonVariant::Danger`](crate::ButtonVariant::Danger) button.
+    /// [`ColorRole::Danger`] colours text.
     DangerFill,
     /// The danger button's container while the pointer is over it.
     DangerHover,
-    /// The danger button's container while it is pressed, and the colour of its line.
+    /// The danger button's container while it is pressed, and its line.
     DangerPressed,
-    /// Text and icons on the danger fill. It is a role of its own, as an app accent whose
-    /// [`ColorRole::OnPrimary`] is dark would otherwise put a dark label on red.
+    /// Text and icons on the danger fill.
     OnDanger,
     /// The sunken track of a [`segmented`](crate::segmented) control.
     SegmentTrack,
     /// The raised thumb under the chosen segment.
     SegmentThumb,
-    /// The label of an unchosen segment. The chosen one reads in [`ColorRole::OnSurface`].
+    /// The label of an unchosen segment.
     OnSegmentTrack,
-    /// The accent on controls: an on switch's track, a checked box. A look may draw it stronger than [`ColorRole::Primary`], which colours text, so that the control's edge reads at 3:1 on the surface.
+    /// The accent on controls, such as a checked box. It should reach 3:1 against the surface.
     ControlAccent,
-    /// The track of an on switch. It follows the accent in the default look and is a colour of its own in a look whose switches are not the accent.
+    /// The track of a switch that is on.
     SwitchOn,
-    /// The fill of a list row's icon tile, in blue. A look that does not colour its tiles draws every tile role as the same quiet fill.
+    /// The blue fill of a list row's icon tile. Some looks draw all tile roles alike.
     TileBlue,
-    /// The fill of an icon tile, in orange.
+    /// The orange fill of an icon tile.
     TileOrange,
-    /// The fill of an icon tile, in purple.
+    /// The purple fill of an icon tile.
     TilePurple,
-    /// The fill of an icon tile, in indigo.
+    /// The indigo fill of an icon tile.
     TileIndigo,
-    /// The fill of an icon tile, in green.
+    /// The green fill of an icon tile.
     TileGreen,
     /// The symbol on an icon tile.
     OnTile,
     /// The border of a text or search field while the pointer is over it.
     FieldBorderHover,
-    /// The accent at a low strength: a selected row, a selected tab's pill.
+    /// A light tint of the accent, such as behind a selected row.
     AccentTint,
-    /// The accent at a higher strength: a pressed selected row, a field's focus halo.
+    /// A stronger tint of the accent, such as behind a selected row that is pressed.
     AccentTintStrong,
-    /// Placeholders, chevrons, the count beside a chevron and disabled text. It is under 3:1 on the surface, so nothing that carries information uses it, and Increase Contrast does not change it.
+    /// Placeholders of little weight, chevrons and disabled text. Its contrast is below 3:1, so do
+    /// not use it for information.
     OnSurfaceFaint,
     /// An icon beside text, on a surface.
     Icon,
@@ -104,21 +95,20 @@ pub enum ColorRole {
     ChipOn,
     /// The label of a chosen chip.
     OnChipOn,
-    /// A row, a chip or a tab pill while it is pressed. A step stronger than [`ColorRole::Fill`], which hover uses.
+    /// A row, a chip or a tab pill while it is pressed.
     FillPressed,
-    /// The knob of a switch. It is a role of its own because an accent whose [`ColorRole::OnPrimary`] is dark would otherwise give a dark knob.
+    /// The knob of a switch.
     SwitchKnob,
-    /// The track of an off switch. A look may draw it stronger than a field's border so that the track reads at 3:1.
+    /// The track of a switch that is off. It should reach 3:1 against the surface.
     SwitchOff,
-    /// The track of an off switch while the pointer is over it.
+    /// The track of a switch that is off while the pointer is over it.
     SwitchOffHover,
-    /// The container of a message about an error: a [`notice`](crate::notice) in the danger
-    /// tone. A quiet tint of the look's red, so the box reads as a message, not as a button.
+    /// The container of an error message ([`notice`](crate::notice)).
     DangerContainer,
-    /// Text and buttons' labels on [`ColorRole::DangerContainer`], at least 4.5:1 on it.
+    /// Text on [`ColorRole::DangerContainer`].
     OnDangerContainer,
-    /// The window's own surface around its content: what a [`sidebar`](fn@crate::sidebar)'s pane is
-    /// filled with, and the box an app paints behind the sidebar.
+    /// The window's own surface around its content, such as a [`sidebar`](fn@crate::sidebar)'s
+    /// pane.
     Chrome,
     /// Text on [`ColorRole::Chrome`]: the labels of a sidebar's rows.
     OnChrome,
@@ -128,19 +118,16 @@ pub enum ColorRole {
     SidebarSelected,
     /// Text and icons on [`ColorRole::SidebarSelected`].
     OnSidebarSelected,
-    /// The icon of a sidebar's row that is not selected. A look may draw it in its accent.
+    /// The icon of a sidebar row that is not selected.
     SidebarIcon,
 }
 
-/// One color per [`ColorRole`], for the light or the dark theme. Get one from [`default_theme`]; more
-/// fields come with more roles.
+/// One colour per [`ColorRole`]. Start from [`default_theme`]'s and change it with
+/// [`Colors::with_role`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Colors {
-    /// [`ColorRole::Background`]. The Apple shell's `HostView` repeats the light and the dark
-    /// value as its layer's colour until the first frame is presented (`pageColor` in
-    /// `apple/FramebindHost/Sources/FramebindHost/iOS/HostView.swift`); a `framebind-apple` test
-    /// reads both files, so a change here fails it until the Swift side follows.
+    /// [`ColorRole::Background`].
     pub background: Rgba,
     /// [`ColorRole::Surface`].
     pub surface: Rgba,
@@ -245,7 +232,7 @@ pub struct Colors {
 }
 
 impl Colors {
-    /// The color for `role`.
+    /// The colour for `role`.
     pub fn get(&self, role: ColorRole) -> Rgba {
         match role {
             ColorRole::Background => self.background,
@@ -302,8 +289,7 @@ impl Colors {
         }
     }
 
-    /// This set with `role`'s color replaced by `color`: build a set of your own from
-    /// [`default_theme`]'s, one role at a time.
+    /// These colours with the one for `role` replaced.
     pub const fn with_role(mut self, role: ColorRole, color: Rgba) -> Self {
         match role {
             ColorRole::Background => self.background = color,
@@ -362,10 +348,7 @@ impl Colors {
     }
 }
 
-/// A text style: size in dp, line height as a multiple of the size, and the font weight. Turn it
-/// into the text engine's style with [`TypeStyle::text_style`]. Get one from
-/// [`TypeScale::get`]; more fields may come. The default look's weights are 400, 500 and 600,
-/// plus the user's bold-text adjustment.
+/// A text style of the theme. [`TypeStyle::text_style`] turns it into the text engine's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TypeStyle {
@@ -373,16 +356,14 @@ pub struct TypeStyle {
     pub size: f32,
     /// Line height as a multiple of `size`.
     pub line_height: f32,
-    /// The font weight, as [`TextStyle::weight`] numbers it: 400 regular, 700 bold.
+    /// The font weight: 400 is regular, 700 bold. The user's bold text setting adds to it.
     pub weight: u16,
 }
 
-/// The regular font weight, as CSS and OpenType number it.
 const REGULAR_WEIGHT: u16 = 400;
 
 impl TypeStyle {
-    /// A style of `size` dp with a line height of `line_height` times the size, at the regular
-    /// weight (400).
+    /// A style of `size` dp with lines `line_height` times as tall, at weight 400.
     pub const fn new(size: f32, line_height: f32) -> Self {
         Self {
             size,
@@ -398,31 +379,29 @@ impl TypeStyle {
         self
     }
 
-    /// This size, line height and weight as the text engine's style, with every other text
-    /// setting at its default: what a custom widget passes to
-    /// [`BuildCx::text`](framebind_core::BuildCx::text) or the canvas painter for a
-    /// [`TypeRole`].
+    /// The same as a [`TextStyle`], for [`BuildCx::text`](framebind_core::BuildCx::text) or a
+    /// canvas.
     pub fn text_style(self) -> TextStyle {
         TextStyle::new(self.size)
             .with_line_height(self.line_height)
             .with_weight(self.weight)
     }
 
-    /// The height of one line before the user's font scale, in dp.
+    /// In dp, before the user's font scale.
     pub(crate) fn line_dp(self) -> f32 {
         self.size * self.line_height
     }
 }
 
-/// A named text style of the theme. More roles may come.
+/// A named text style of the theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TypeRole {
-    /// A page's large title, above [`TypeRole::Title`]. Text in it is a heading.
+    /// A page's large title. A heading for screen readers.
     Display,
-    /// A screen's title.
+    /// A screen's title. A heading for screen readers.
     Title,
-    /// A section heading.
+    /// A section's heading. A heading for screen readers.
     Headline,
     /// Running text.
     Body,
@@ -430,11 +409,11 @@ pub enum TypeRole {
     Label,
     /// Small supporting text.
     Caption,
-    /// A large figure: a counter, a statistic. It is a plain figure, not a heading.
+    /// A large figure, such as a counter.
     Number,
 }
 
-/// One [`TypeStyle`] per [`TypeRole`]. Get it from [`default_theme`]; more fields come with more roles.
+/// One [`TypeStyle`] per [`TypeRole`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TypeScale {
@@ -455,9 +434,8 @@ pub struct TypeScale {
 }
 
 impl TypeScale {
-    /// A scale from the style of each of five roles, largest first. [`TypeRole::Display`] and
-    /// [`TypeRole::Number`] take the `title` style until [`TypeScale::with_display`] and
-    /// [`TypeScale::with_number`] set them.
+    /// A scale from five styles. [`TypeRole::Display`] and [`TypeRole::Number`] take the `title`
+    /// style.
     pub const fn new(
         title: TypeStyle,
         headline: TypeStyle,
@@ -504,8 +482,7 @@ impl TypeScale {
     }
 }
 
-/// Spacing steps in dp, smallest to largest: the only gaps and paddings a widget uses
-/// ([`SPACE`]). More steps may come.
+/// Spacing steps in dp ([`SPACE`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Space {
@@ -513,11 +490,11 @@ pub struct Space {
     pub xs: f32,
     /// The second step.
     pub s: f32,
-    /// The middle step: a field's top and bottom padding.
+    /// The middle step, such as a field's top and bottom padding.
     pub m: f32,
-    /// The fourth step: a card's padding.
+    /// The fourth step, such as a card's padding.
     pub l: f32,
-    /// The largest step: a dialog's padding.
+    /// The largest step, such as a dialog's padding.
     pub xl: f32,
 }
 
@@ -528,16 +505,15 @@ impl Space {
     }
 }
 
-/// Corner radii in dp, smallest to largest: the only radii a widget uses ([`RADIUS`]). More
-/// steps may come.
+/// Corner radii in dp ([`RADIUS`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Radius {
-    /// Small corners (a snackbar).
+    /// Small corners.
     pub s: f32,
-    /// Medium corners: fields and menus.
+    /// Medium corners, such as a field's.
     pub m: f32,
-    /// Large corners: cards.
+    /// Large corners, such as a card's.
     pub l: f32,
     /// Large enough to round any box into a pill.
     pub full: f32,
@@ -550,8 +526,7 @@ impl Radius {
     }
 }
 
-/// The spacing steps: `xs` 4, `s` 8, `m` 12, `l` 16 and `xl` 24 dp, the 4 dp base of the default
-/// look.
+/// The spacing steps of the widgets: 4, 8, 12, 16 and 24 dp.
 pub const SPACE: Space = Space {
     xs: 4.0,
     s: 8.0,
@@ -560,8 +535,7 @@ pub const SPACE: Space = Space {
     xl: 24.0,
 };
 
-/// The corner radii of the default look at `Density::Touch`: `s` 8, `m` 12, `l` 16 dp, and
-/// `full` 999 (a pill). Its `Compact` radii are 6, 8 and 12.
+/// The default look's corner radii at `Density::Touch`: 8, 12 and 16 dp.
 pub const RADIUS: Radius = Radius {
     s: 8.0,
     m: 12.0,
@@ -569,17 +543,14 @@ pub const RADIUS: Radius = Radius {
     full: 999.0,
 };
 
-/// Every token of a theme: get the default look's with [`default_theme`], or the installed look's
-/// through a [`ThemeSource`](crate::ThemeSource). More tokens may come.
+/// Every token of a theme. Read the current one through a [`ThemeSource`](crate::ThemeSource).
 ///
-/// The widgets read the theme of the installed look ([`set_look`](crate::set_look)), so a `Theme`
-/// value an app changes changes nothing on screen unless a [`Look`](crate::Look) returns it. An
-/// app builds one outside the crate from [`Theme::new`] and the `with_` copies, or changes the
-/// public fields of one it was given.
+/// Changing a `Theme` value changes nothing on the screen unless a [`Look`](crate::Look) returns
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Theme {
-    /// One color per [`ColorRole`].
+    /// One colour per [`ColorRole`].
     pub colors: Colors,
     /// One text style per [`TypeRole`].
     pub type_scale: TypeScale,
@@ -587,24 +558,17 @@ pub struct Theme {
     pub space: Space,
     /// The corner radii ([`RADIUS`]).
     pub radius: Radius,
-    /// The sizes and shapes of controls ([`TOUCH_CONTROLS`] in the default look).
+    /// The sizes and shapes of the controls.
     pub controls: Controls,
-    /// What each [`MaterialRole`](crate::MaterialRole) is made of (solid `Surface` in the default
-    /// look).
+    /// What each [`MaterialRole`](crate::MaterialRole) is made of.
     pub materials: Materials,
-    /// The radius, line and shadow of a card, a menu, a snackbar and a dialog
-    /// ([`Levels::standard`] in the default look).
+    /// The corners, line and shadow of the raised surfaces.
     pub levels: Levels,
 }
 
 impl Theme {
-    /// A theme from its parts, with [`TOUCH_CONTROLS`], solid [`Materials`] and the light
-    /// theme's [`Levels::standard`]; change those with [`Theme::with_controls`],
-    /// [`Theme::with_materials`] and [`Theme::with_levels`]. The levels do not follow the dark
-    /// theme here, because the constructor does not know which theme it builds: a look that
-    /// makes a dark theme from this constructor sets `with_levels(Levels::standard(true))` for
-    /// the deeper shadow. The widgets use the theme of the installed look, not this value,
-    /// unless a [`Look`](crate::Look) returns it.
+    /// A theme from its parts, with [`TOUCH_CONTROLS`], solid [`Materials`] and the light theme's
+    /// [`Levels::standard`]. For a dark theme also set `with_levels(Levels::standard(true))`.
     pub const fn new(colors: Colors, type_scale: TypeScale, space: Space, radius: Radius) -> Self {
         Self {
             colors,
@@ -639,8 +603,7 @@ impl Theme {
     }
 }
 
-/// `color` with its alpha multiplied by `alpha` (0..=1), rounded to the nearest step. At 1 it is
-/// `color` exactly.
+/// `color` with its alpha multiplied by `alpha` (0 to 1).
 pub(crate) fn faded(color: Rgba, alpha: f32) -> Rgba {
     let Rgba(r, g, b, a) = color;
     Rgba(
@@ -651,11 +614,9 @@ pub(crate) fn faded(color: Rgba, alpha: f32) -> Rgba {
     )
 }
 
-/// The default look's theme for the light or the `dark` theme at `Density::Touch`, with no
-/// accent of the app's and no display setting asked for. It leaves out the installed look
-/// ([`set_look`](crate::set_look)), the density, a [`theme_override`](crate::theme_override)
-/// and the stronger-contrast setting, so it is for a test or a painter with no element tree. A
-/// widget takes [`theme_source`](crate::theme_source) while it is built and calls its `get`.
+/// The default look's theme at `Density::Touch`, for tests and for painters without an element
+/// tree. A widget uses [`theme_source`](crate::theme_source), which follows the installed look and
+/// the user's settings.
 pub fn default_theme(dark: bool) -> Theme {
     soft_theme(LookInput::new(dark, Density::Touch))
 }

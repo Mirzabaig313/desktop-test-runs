@@ -1,6 +1,3 @@
-//! Pull to refresh through a real view: when a release asks for a refresh, what the indicator
-//! shows, and what it costs.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -20,19 +17,18 @@ use crate::{
     show_snackbar, snackbar_host, text, theme_source, virtual_list,
 };
 
-/// Physical pixels per dp of a `TestApp` made with the defaults.
+/// Physical pixels per dp in a `TestApp`.
 const SCALE: f32 = 2.75;
-/// The viewport of a `TestApp` made with the defaults: 1,080 by 2,400 px, in dp.
+/// The viewport of a `TestApp`.
 const VIEWPORT_DP: (f32, f32) = (1_080.0 / SCALE, 2_400.0 / SCALE);
-/// Where a pull's finger goes down, in dp.
+/// Where a pull starts, in dp.
 const FROM: (f32, f32) = (200.0, 200.0);
-/// The finger's first move, which claims the drag and moves nothing.
+/// The first move claims the drag and moves nothing.
 const CLAIM_DP: f32 = 20.0;
 
 type Slot<T> = Rc<Cell<Option<T>>>;
 
-/// A screen with a refresh: how often it was asked for, whether one runs, the offset, the phases
-/// heard and the taps on its rows.
+/// A screen with a refresh, and what it reported.
 struct Rig {
     app: TestApp,
     asked: Rc<Cell<u32>>,
@@ -42,7 +38,6 @@ struct Rig {
     taps: Rc<Cell<u32>>,
 }
 
-/// What a [`Rig`]'s view is built from.
 #[derive(Clone)]
 struct Parts {
     asked: Rc<Cell<u32>>,
@@ -63,7 +58,6 @@ impl Parts {
         move |phase| heard.borrow_mut().push(phase)
     }
 
-    /// A scroll view over 40 rows of 100 dp that count their taps.
     fn rows(&self) -> crate::ScrollView {
         let rows: Vec<_> = (0..40).map(|_| row(self.taps.clone())).collect();
         scroll_view(rows)
@@ -80,7 +74,6 @@ impl Parts {
     }
 }
 
-/// A row 100 dp tall, with no paint, that counts its taps.
 fn row(taps: Rc<Cell<u32>>) -> impl View + 'static {
     move |cx: &mut BuildCx| {
         let e = cx.element();
@@ -124,7 +117,6 @@ impl Rig {
         }
     }
 
-    /// The rows with their refresh.
     fn rows() -> Rig {
         Rig::of(false, |p| p.rows().refresh(p.refresh()))
     }
@@ -137,13 +129,13 @@ impl Rig {
             .pointer(PointerEvent::touch(phase, 0, x, y, at));
     }
 
-    /// The finger, held since a [`Rig::pull`], pulls `dp` dp in all now, and a frame.
+    /// The finger that [`Rig::pull`] put down now pulls `dp` dp in all.
     fn pull_on(&mut self, dp: f32) {
         self.touch(PointerPhase::Move, FROM.1 + CLAIM_DP + dp);
         self.app.frame();
     }
 
-    /// A finger goes down at the top and pulls `dp` dp, and holds.
+    /// Pulls `dp` dp from the top and holds.
     fn pull(&mut self, dp: f32) {
         self.touch(PointerPhase::Down, FROM.1);
         self.pull_on(0.0);
@@ -151,7 +143,7 @@ impl Rig {
         self.pull_on(dp);
     }
 
-    /// The finger rests (so the release has no speed) and lifts, `dp` dp down.
+    /// The finger rests, so the release has no speed, and lifts `dp` dp down.
     fn lift(&mut self, dp: f32) {
         self.app.frames(10);
         self.pull_on(dp);
@@ -173,8 +165,7 @@ impl Rig {
         circles(&self.app).pop()
     }
 
-    /// How far down the circle's lower edge is, in dp from the top of the view; `None` when no
-    /// circle is drawn.
+    /// The circle's lower edge in dp from the top of the view, or `None` without a circle.
     fn hangs(&self) -> Option<f32> {
         self.circle().map(|q| q.bounds[1] / SCALE + CIRCLE_DP)
     }
@@ -184,7 +175,7 @@ impl Rig {
     }
 }
 
-/// The indicator's circles in the last frame: a filled quad of its size and radius.
+/// The indicator's circles in the last frame.
 fn circles(app: &TestApp) -> Vec<QuadInstance> {
     let size = CIRCLE_DP * SCALE;
     let quads = testing::instances(app.scene()).quads;
@@ -206,8 +197,8 @@ fn turning() -> Finder {
 
 use ScrollPhase::{Dragging, Idle};
 
-/// Material 3's own arithmetic (`calculateVerticalOffset`): half the finger's move up to 80 dp,
-/// then 80 · (t − t²/4) more, for the overshoot t up to 2.
+/// Material 3's `calculateVerticalOffset`: half the finger's move up to 80 dp, then 80 · (t - t²/4)
+/// more for an overshoot t of up to 2.
 #[test]
 fn pull_follows_finger_with_resistance() {
     for (finger, place) in [
@@ -240,7 +231,6 @@ fn release_past_trigger_calls_refresh_once() {
     r.app.settle();
     assert_eq!(r.asked.get(), 1);
     assert_eq!(*r.heard.borrow(), [Dragging, Idle]);
-    // And once more for the next pull.
     r.pull(170.0);
     r.lift(170.0);
     assert_eq!(r.asked.get(), 2);
@@ -354,7 +344,7 @@ fn an_empty_list_can_be_pulled() {
     assert!(r.hangs().is_some(), "the circle shows");
     r.lift(170.0);
     assert_eq!(r.asked.get(), 1);
-    // It shows still when content shorter than the view is held dragged past its end.
+    // The content is shorter than the view and is held past its end.
     let mut r = Rig::of(true, |p| p.list(1));
     r.app.frame();
     r.touch(PointerPhase::Down, 800.0);
@@ -375,7 +365,6 @@ fn a_sideways_view_ignores_its_refresh() {
     assert_eq!(r.asked.get(), 0);
 }
 
-/// What `on_refresh` creates outlives the touches after it: the timer it sets fires.
 #[test]
 fn a_timer_of_on_refresh_survives_touches() {
     let fired = Rc::new(Cell::new(false));
@@ -445,12 +434,10 @@ fn the_label_names_action_and_spinner() {
     assert!(r.app.shows(&spinner));
 }
 
-// The indicator.
-
 #[test]
 fn indicator_follows_pull_and_grows() {
     let mut r = Rig::rows();
-    // The longest reach of the arrow's lines from the circle's middle, and their ink.
+    // The longest reach of the arrow's lines from the circle's middle, and their colour.
     let arrow = |r: &Rig| {
         let lines = testing::instances(r.app.scene()).lines;
         (lines.len(), lines.last().map(|l| l.color))
@@ -479,7 +466,6 @@ fn refreshing_shows_the_spinner_at_rest_spot() {
     r.app.settle();
     assert!(r.hangs_at(REFRESH_TRIGGER_DP), "{:?}", r.hangs());
     assert!(r.app.shows(&turning()));
-    // It stays under the top of the view while the content scrolls.
     let offset = r.offset;
     r.app.update(|| offset.set(1_500.0));
     r.app.frame();
@@ -495,11 +481,11 @@ fn a_running_refresh_shows_from_the_start() {
 #[test]
 fn spinner_steps_touch_no_heap() {
     let mut r = Rig::of(true, |p| p.list(100));
-    // The first steps warm the scene's room.
+    // The first steps grow the scene's buffers.
     r.app.frames(30);
     let mut drawn = 0;
     let mut ops = Vec::new();
-    // Two seconds of a 60 Hz display: the spinner steps 8 times a second.
+    // Two seconds at 60 Hz. The spinner steps 8 times a second.
     for _ in 0..120 {
         let app = &mut r.app;
         let (drew, count) = heap::count(|| app.frame());
@@ -536,7 +522,6 @@ fn reduce_motion_hides_it_at_once() {
     r.run(false);
     r.app.frame();
     assert_eq!(r.hangs(), None);
-    // The finger still moves it; the release and a refresh put it in place at once.
     r.pull(100.0);
     assert!(r.hangs_at(50.0), "{:?}", r.hangs());
     r.lift(100.0);
@@ -561,7 +546,7 @@ fn hidden_indicator_builds_nothing() {
         r.app.counts().live_reactive_nodes,
         before.live_reactive_nodes
     );
-    // What the refresh adds to a view at rest: its strip, with nothing in it.
+    // A refresh adds an empty strip to a view at rest.
     let plain = Rig::of(false, |p| p.rows()).app.counts();
     assert_eq!(before.live_elements, plain.live_elements + 1);
 }
@@ -612,7 +597,7 @@ fn indicator_starts_under_the_top_inset() {
     );
 }
 
-/// The quads painted after the circle, at the end of the last frame.
+/// The quads painted after the circle in the last frame.
 fn after_circle(app: &TestApp) -> Vec<QuadInstance> {
     let circle = circles(app).pop().expect("the circle is drawn");
     let quads = testing::instances(app.scene()).quads;
@@ -684,7 +669,7 @@ fn dialog_snackbar_and_pushed_page_cover_indicator() {
         if r.circle().is_none() {
             break;
         }
-        // The page's own background, as soon as part of it is in view.
+        // The page's own background, once part of it is in view.
         over += usize::from(!after_circle(&r.app).is_empty());
     }
     assert!(over > 0, "the page slides in over it");
@@ -692,7 +677,6 @@ fn dialog_snackbar_and_pushed_page_cover_indicator() {
     assert_eq!(r.hangs(), None, "a covered page draws nothing");
 }
 
-/// The role of the snackbar's fill in the default look.
 fn snackbar_role() -> crate::ColorRole {
     match default_theme(false).materials.snackbar {
         Material::Solid(role) => role,
@@ -700,17 +684,15 @@ fn snackbar_role() -> crate::ColorRole {
     }
 }
 
-// What it costs.
-
 /// The heap operations of a pull's move and its frame.
 const PULL_FRAME_OPS: u64 = 0;
-/// The release that asks for a refresh the app starts, and the frame after it: the action's
-/// name goes, and the spinner is built in the arrow's place.
+/// The release that starts a refresh, and the frame after it, in which the spinner replaces the
+/// arrow.
 const TRIGGER_OPS: u64 = 91;
-/// The frame in which the indicator is gone: its window, circle and arrow are dropped.
+/// The frame in which the indicator goes.
 const GONE_FRAME_OPS: u64 = 75;
 
-/// The heap operations of a move of 2 dp and its frame, after ten such moves from `dp` dp on.
+/// The heap operations of a move of 2 dp, after ten such moves from `dp` dp on.
 fn move_ops(r: &mut Rig, dp: f32) -> u64 {
     r.pull(dp);
     for n in 1..=10_u8 {
@@ -730,7 +712,6 @@ fn pull_frames_cost_a_plain_drags() {
     assert_eq!((pulled, stretched), (PULL_FRAME_OPS, PULL_FRAME_OPS));
 }
 
-/// A drag of a view with a refresh, away from its top, costs what one without costs.
 #[test]
 fn a_hidden_refresh_adds_nothing_to_scrolls() {
     let scrolled = |mut r: Rig| {
@@ -777,7 +758,7 @@ fn refresh_end_frames_cost_their_pinned_count() {
         moving.push(ops);
     }
     assert!(moving.len() > 5, "{moving:?}");
-    // The first frames grow the scene's room for the arrow's lines.
+    // The first frames grow the scene's buffers for the arrow's lines.
     assert_eq!(moving[3..].iter().sum::<u64>(), 0, "{moving:?}");
 }
 
@@ -790,7 +771,6 @@ fn pull_return_ends_at_rest() {
     assert_eq!(r.hangs(), None);
     r.app.assert_at_rest();
     r.app.assert_steady();
-    // A finger held still asks for no frame either.
     r.pull(100.0);
     r.app.settle();
     assert!(r.hangs_at(50.0));

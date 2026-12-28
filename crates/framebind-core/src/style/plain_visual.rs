@@ -1,11 +1,11 @@
-//! What an element keeps of its [`Visual`]: everything but the glass.
+//! What an element keeps of its [`Visual`].
 
 use framebind_render::color::Rgba;
 
 use super::{GlassStyle, ShadowStyle, Visual};
 
-/// A [`Visual`] without its [`GlassStyle`], which is larger than all the rest together and which
-/// few elements have: an element keeps this inline and its glass in a box.
+/// A [`Visual`] without its [`GlassStyle`]. Few elements have glass, and it is larger than the rest
+/// together, so an element keeps it in a box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PlainVisual {
     pub background: Option<Rgba>,
@@ -22,9 +22,7 @@ pub(crate) struct PlainVisual {
 }
 
 impl Visual {
-    /// The visual as an element keeps it: its glass apart from the rest.
-    ///
-    /// Exhaustive on purpose: a field added to [`Visual`] stops this compiling until it is kept.
+    /// Destructures the visual, so that a new field cannot be forgotten here.
     pub(crate) fn split(self) -> (PlainVisual, Option<GlassStyle>) {
         let Visual {
             background,

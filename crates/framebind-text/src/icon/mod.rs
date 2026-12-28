@@ -1,28 +1,13 @@
-//! Icons: vector outlines rasterised once per size into the grey glyph atlas as an 8-bit
-//! coverage mask, then drawn as a glyph is, tinted with a colour
-//! ([`TextPainter::draw_icon`](crate::TextPainter::draw_icon)). They share the atlas's packing,
-//! least-recently-used eviction, wiping and uploads, and the glyph instance kind: an icon is a
-//! glyph the painter drew from path data instead of a font.
+//! Icons: path data rasterised once per size into the grey glyph atlas as a coverage mask, then
+//! drawn like a glyph ([`TextPainter::draw_icon`](crate::TextPainter::draw_icon)).
 //!
-//! # Identity
+//! The painter gives each icon a `u32` id for its atlas key. An icon is identified by its view box,
+//! stroke and path data, not by its name, since two crates may each have a "check". Comparing the
+//! path text on every draw would be slow, so ids are looked up by the address of the `'static`
+//! `paths` slice first. A new address has its content compared once.
 //!
-//! An atlas key is two small words ([`IconKey`](crate::atlas::IconKey)), so the painter gives
-//! each icon a `u32` id. What identifies an icon is its content: the view box, the stroke width
-//! and the path data, compared in full. Its `name` does not: two crates may each define a
-//! "check" with different outlines, and they must not share pixels.
-//!
-//! Comparing the content on every draw would hash the path text each frame, so ids are reached
-//! through the address of the icon's `paths` slice first. That slice is `'static` and never
-//! changes, so within a process an address only ever holds one content (no two different icons
-//! share one); an address seen before gives its id with one hash of four words. A new address
-//! (the first draw of an icon, or another copy of the same constant, which the compiler may
-//! make per crate) has its content compared once, and a copy of known content shares its id
-//! and its atlas entries. Addresses differ between builds, but the ids live in one painter in
-//! one process, so that does not matter.
-//!
-//! Path data is compiled in, so it is trusted, but it may come from an outside crate: a
-//! malformed path (a parse error, a coordinate far outside the view box, a bad view box or
-//! stroke width) draws nothing and is reported once, and nothing in here panics on it.
+//! Path data is compiled in, but it may come from another crate. A malformed path draws nothing, is
+//! reported once and never panics.
 
 use zeno::{
     Angle, ArcSize, ArcSweep, Cap, Command, Fill, Join, PathBuilder, Stroke, Style, Vector,
@@ -30,34 +15,30 @@ use zeno::{
 
 use crate::atlas::{Bitmap, wipe};
 use crate::hash::FxHashMap;
+use crate::raster::blank_bitmap;
 use crate::raster::fill::{FillGrid, FirstRow, MAX_FILL_SIDE_PX, Placed};
 use crate::raster::work::Work;
 
 /// A vector icon: outlines in a square view box, stroked or filled.
 ///
-/// The icons a build uses are compiled in as constants (see `framebind_widgets::icons` for the
-/// bundled set); one that is never used is not in the binary. More fields may come, so outside
-/// this crate it is built with [`IconData::new`], a `const fn` (fine for a `const`); the fields
-/// stay readable.
+/// Icons are compiled in as constants (see `framebind_widgets::icons` for the bundled set).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct IconData {
-    /// For tests and debugging: never shown, and not what tells icons apart. Two icons are
-    /// the same when their view box, stroke and path data are (two crates' "check" with
-    /// different outlines are two icons).
+    /// For tests and debugging. It does not tell icons apart.
     pub name: &'static str,
-    /// The side of the square view box the paths are drawn in, from (0, 0): 24 for Lucide.
+    /// The side of the square view box the paths are drawn in, from (0, 0). 24 for Lucide.
     pub view_box: f32,
     /// SVG path data (`d` attributes), each path starting with a move.
     pub paths: &'static [&'static str],
-    /// `Some(width)`: the paths are stroked `width` view-box units wide, with round caps and
-    /// joins. `None`: they are filled (non-zero winding), each over the ones before.
+    /// `Some(width)`: the paths are stroked `width` view-box units wide, with round caps and joins.
+    /// `None`: they are filled (non-zero winding), each over the ones before.
     pub stroke: Option<f32>,
 }
 
 impl IconData {
-    /// An icon called `name` (for tests and debugging), drawn from `paths` in a `view_box`
-    /// square, stroked `Some(width)` view-box units wide or filled (`None`).
+    /// An icon drawn from `paths` in a `view_box` square, stroked `Some(width)` view-box units wide
+    /// or filled (`None`).
     pub const fn new(
         name: &'static str,
         view_box: f32,
@@ -73,21 +54,20 @@ impl IconData {
     }
 }
 
-/// Why an icon was not drawn. The painter returns each problem once per icon, whatever the
-/// size, until its glyphs are cleared (see
-/// [`TextPainter::draw_icon`](crate::TextPainter::draw_icon)).
+/// Why an icon was not drawn. Returned once per icon by
+/// [`TextPainter::draw_icon`](crate::TextPainter::draw_icon).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum IconProblem {
     /// Its mask would be larger than a quarter of the atlas's largest side.
     TooBig,
-    /// Its path data does not parse, a coordinate lies far outside its view box, or its view
-    /// box or stroke width is not a positive, finite size.
+    /// Its path data does not parse, a coordinate lies far outside its view box, or its view box or
+    /// stroke width is not a positive, finite size.
     Malformed,
 }
 
 impl IconProblem {
-    /// The warning kind to report it under: a fixed name, never the icon's data.
+    /// The warning kind to report it under.
     #[must_use]
     pub fn kind(self) -> &'static str {
         match self {
@@ -97,32 +77,28 @@ impl IconProblem {
     }
 }
 
-/// At most this many icons (and as many addresses of them) keep an id; past it the tables
-/// start over. Ids are never handed out twice, so the atlas entries of forgotten ids are never
-/// hit again and age out. Compiled-in icons number far fewer.
+/// Most icons that keep an id. Past it the tables start over. Ids are never reused, so the atlas
+/// entries of forgotten ones age out.
 const MAX_ICONS: usize = 1024;
 
-/// The most path commands one icon may hold (arcs count as the curves they become), across its
-/// paths; past it the icon is malformed.
+/// Most path commands of one icon. Arcs count as the curves they become.
 pub(crate) const MAX_ICON_COMMANDS: usize = 4_096;
 
-/// The most bytes of path data one icon may hold, across its paths; past it the icon is
-/// malformed, before any of it is read.
 pub(crate) const MAX_ICON_PATH_BYTES: usize = 64 * 1024;
 
-/// The side, in whole pixels, of the mask an icon `side` px wide is drawn with: rounded, then up
-/// to the next even number, so an animated size makes at most one atlas entry per 2 px. `None`
-/// when that is no pixel at all (or `side` is not a finite size).
+/// The side of the mask for an icon `side` px wide: rounded, then up to an even number, so an
+/// animated size makes at most one atlas entry per 2 px. `None` when that is no pixel, or `side` is
+/// not finite.
 pub(crate) fn icon_px(side: f32) -> Option<u32> {
     if !side.is_finite() || side <= 0.0 {
         return None;
     }
-    // Far past any atlas; such an icon is refused as too big.
+    // Far past any atlas. Such an icon is refused as too big.
     let n = side.min(65_536.0).round() as u32;
     (n > 0).then_some(n + n % 2)
 }
 
-/// Where an icon's `paths` slice lies, with its view box and stroke: the fast way to its id.
+/// Where an icon's `paths` slice lies, with its view box and stroke. The fast way to its id.
 #[derive(Hash, PartialEq, Eq, Clone, Copy)]
 struct Address {
     paths: usize,
@@ -131,7 +107,6 @@ struct Address {
     stroke: Option<u32>,
 }
 
-/// What an icon draws: the identity of an id.
 #[derive(Hash, PartialEq, Eq, Clone, Copy)]
 struct Content {
     view_box: u32,
@@ -139,19 +114,15 @@ struct Content {
     paths: &'static [&'static str],
 }
 
-/// The painter's ids for icons (see the [module](self) docs). Hashed with the framework's
-/// [`FxHashMap`]: the keys are compiled-in data, at most [`MAX_ICONS`] of them.
 #[derive(Default)]
 pub(crate) struct IconIds {
     by_address: FxHashMap<Address, u32>,
     by_content: FxHashMap<Content, u32>,
-    /// The problems reported for each id, so an icon is reported (and a malformed one parsed)
-    /// once, whatever sizes it is drawn at.
+    /// So that an icon is reported, and a malformed one parsed, only once.
     problems: FxHashMap<u32, Problems>,
     next: u32,
 }
 
-/// What [`IconIds::report`] has said of one icon.
 #[derive(Default, Clone, Copy)]
 struct Problems {
     too_big: bool,
@@ -159,8 +130,7 @@ struct Problems {
 }
 
 impl IconIds {
-    /// `icon`'s id, made on first sight of its content. `None` once every `u32` has been
-    /// handed out (four billion distinct icons).
+    /// `icon`'s id, made on first sight of its content. `None` once every `u32` has been used.
     pub(crate) fn id(&mut self, icon: &IconData) -> Option<u32> {
         let view_box = icon.view_box.to_bits();
         let stroke = icon.stroke.map(f32::to_bits);
@@ -199,7 +169,7 @@ impl IconIds {
         Some(id)
     }
 
-    /// `problem` for icon `id`, the first time it is reported for that icon; `None` after.
+    /// Returns `problem` the first time it is reported for icon `id`, then `None`.
     pub(crate) fn report(&mut self, id: u32, problem: IconProblem) -> Option<IconProblem> {
         let p = self.problems.entry(id).or_default();
         let seen = match problem {
@@ -209,27 +179,24 @@ impl IconIds {
         (!seen).then_some(problem)
     }
 
-    /// Whether icon `id` was found malformed: at no size can it be drawn.
     pub(crate) fn is_malformed(&self, id: u32) -> bool {
         self.problems.get(&id).is_some_and(|p| p.malformed)
     }
 
-    /// Forgets every id and starts again from 0: only while the atlas holds no icon.
+    /// Starts again from 0. Only while the atlas holds no icon.
     pub(crate) fn clear(&mut self) {
         *self = IconIds::default();
     }
 }
 
-/// What a command costs besides its fill, in the units of [`crate::raster::work`]: read from the
-/// path data, and turned into the outline of its stroke.
+/// Cost of a command besides its fill, in units of [`crate::raster::work`].
 const COMMAND_WORK: u64 = 200;
 
-/// The bytes of its masks that cost one unit: made, laid over each other and looked through.
+/// Bytes of an icon's masks per unit of work.
 const MASK_BYTES_A_UNIT: u64 = 8;
 
-/// `icon` as a `px` × `px` coverage mask, or why it cannot be drawn. A mask with no coverage
-/// comes back empty (0 × 0), for the atlas to remember as blank. Its paths are filled in `grid`,
-/// and what they cost is counted in `work`, which refuses nothing: an icon comes with the app.
+/// Rasterises `icon` as a `px` × `px` coverage mask. A mask with no coverage comes back empty (0 ×
+/// 0). The cost is counted in `work`, which refuses nothing, because icons come with the app.
 pub(crate) fn rasterise(
     icon: &IconData,
     px: u32,
@@ -253,7 +220,7 @@ pub(crate) fn rasterise(
         return Err(IconProblem::TooBig);
     }
     let scale = px as f32 / view_box;
-    // Every path is read (and checked) before anything is drawn.
+    // Every path is checked before anything is drawn.
     let (mut commands, mut scratch) = (Vec::new(), Vec::new());
     let mut ends = Vec::with_capacity(icon.paths.len());
     for path in icon.paths {
@@ -267,13 +234,13 @@ pub(crate) fn rasterise(
     work.spend(commands.len() as u64 * COMMAND_WORK + masks * len as u64 / MASK_BYTES_A_UNIT);
     let mut data = vec![0u8; len];
     match width {
-        // One stroke of every path: where outlines overlap they cover once, not twice.
+        // One stroke for all paths, so overlapping outlines cover once.
         Some(w) => {
             let mut stroke = Stroke::new(w * scale);
             stroke.cap(Cap::Round).join(Join::Round);
             render(&commands, stroke.into(), px, (grid, work), &mut data);
         }
-        // Each path filled on its own and laid over the ones before, as SVG paints them.
+        // Each path is filled on its own and laid over the ones before, as in SVG.
         None => {
             let mut layer = vec![0u8; len];
             let mut start = 0;
@@ -291,13 +258,7 @@ pub(crate) fn rasterise(
     }
     grid.free_large();
     if data.iter().all(|&c| c == 0) {
-        return Ok(Bitmap {
-            w: 0,
-            h: 0,
-            left: 0,
-            top: 0,
-            data: Vec::new(),
-        });
+        return Ok(blank_bitmap());
     }
     Ok(Bitmap {
         w: px,
@@ -308,11 +269,9 @@ pub(crate) fn rasterise(
     })
 }
 
-/// Appends `path`'s commands, in pixels (`scale` px per view-box unit), to `out`, using
-/// `scratch` for the view-box ones; more than `room` commands is malformed. Malformed when it
-/// does not parse (see [`parse_path`]) or has a point that is not finite or lies more than a
-/// mask's side outside the `px` × `px` mask: the fill takes points in fixed point and
-/// steps long edges inexactly, so they stay near the mask.
+/// Appends `path`'s commands, in pixels, to `out`. `scratch` is for the view-box ones. Malformed
+/// when it does not parse, has more than `room` commands, or has a point more than a mask's side
+/// outside the mask, where the fill gets inexact.
 fn outline(
     path: &str,
     scale: f32,
@@ -345,19 +304,14 @@ fn outline(
     Ok(())
 }
 
-/// Reads SVG path data into `out`, in view-box units: every command of SVG 1.1 (absolute and
-/// relative, with implicitly repeated argument groups, an arc's flags written `0` or `1` and
-/// numbers with or without exponents), the first one a move. `None` when it is not well formed:
-/// an unknown command, a command without whole groups of arguments, anything left over, or
-/// more than `limit` commands.
+/// Reads SVG path data into `out`, in view-box units: every command of SVG 1.1, starting with a
+/// move. `None` when it is not well formed or has more than `limit` commands.
 ///
-/// A command after a close starts a new subpath at the closed one's start, as SVG says; the
-/// move is written out, so zeno never gets a line without a move before it (and finding the
-/// current point never walks back over a close).
+/// A command after a close starts a new subpath at the closed one's start. That move is written
+/// out, because zeno needs one.
 ///
-/// zeno has a parser for path data, but it stops quietly at a command cut short ("M4 4 L"),
-/// and fails on repeated arc groups, which Lucide uses; so the commands are read here and
-/// zeno builds the curves (arcs as cubics).
+/// zeno's own parser stops quietly at a command cut short ("M4 4 L") and fails on repeated arc
+/// groups, which Lucide uses.
 fn parse_path(path: &str, limit: usize, out: &mut Vec<Command>) -> Option<()> {
     let mut r = Reader {
         b: path.as_bytes(),
@@ -365,13 +319,13 @@ fn parse_path(path: &str, limit: usize, out: &mut Vec<Command>) -> Option<()> {
     };
     let mut current = Vector::ZERO;
     let mut start = Vector::ZERO;
-    // The second control point of the last command, when it was a cubic (`cubic`) or a
-    // quadratic (`quad`): an `S` or a `T` reflects it.
+    // The second control point of the last command, when it was a cubic or a quadratic. An `S` or a
+    // `T` reflects it.
     let mut cubic: Option<Vector> = None;
     let mut quad: Option<Vector> = None;
     r.space();
     let mut first = true;
-    // The last command was a close: the next one that is not a move starts at `start`.
+    // The last command was a close.
     let mut closed = false;
     while let Some(&command) = r.b.get(r.at) {
         r.at += 1;
@@ -382,8 +336,8 @@ fn parse_path(path: &str, limit: usize, out: &mut Vec<Command>) -> Option<()> {
         let upper = command.to_ascii_uppercase();
         if upper == b'Z' {
             out.close();
-            // A close is a command like any other: a path of nothing but closes is few bytes
-            // and many commands.
+            // Checked here too, because a path of nothing but closes is few bytes and many
+            // commands.
             if out.len() > limit {
                 return None;
             }
@@ -462,16 +416,14 @@ fn parse_path(path: &str, limit: usize, out: &mut Vec<Command>) -> Option<()> {
     Some(())
 }
 
-/// The control point `c` reflected about `current`, the first control point of an `S` or a
-/// `T`; `current` itself when the last command left no control point of its kind.
+/// `c` reflected about `current`, or `current` itself when the last command left no control point
+/// of its kind.
 fn reflect(c: Option<Vector>, current: Vector) -> Vector {
     c.map_or(current, |c| current * 2.0 - c)
 }
 
-/// Reads one argument group of a cubic command (`upper` is `C` or `S`), its points offset by
-/// `base`, and appends the curve to `out`; returns its second control point and its end point.
-/// An `S` takes as its first control point the reflection of `cubic` (the last command's second
-/// control point, when it was a cubic) about `current`. `None` when the group does not parse.
+/// Reads one argument group of a `C` or `S`, appends the curve to `out`, and returns its second
+/// control point and its end point. For an `S`, `cubic` is the last command's second control point.
 fn read_cubic(
     r: &mut Reader<'_>,
     upper: u8,
@@ -494,8 +446,7 @@ fn read_cubic(
     Some((c2, p))
 }
 
-/// Reads one argument group of an arc command, its end point offset by `base`, and appends
-/// the arc to `out`; returns the end point. `None` when the group does not parse.
+/// Reads one argument group of an arc, appends the arc to `out` and returns its end point.
 fn read_arc(r: &mut Reader<'_>, base: Vector, out: &mut Vec<Command>) -> Option<Vector> {
     let rx = r.number()?;
     r.separator();
@@ -527,7 +478,6 @@ fn read_arc(r: &mut Reader<'_>, base: Vector, out: &mut Vec<Command>) -> Option<
     Some(p)
 }
 
-/// A cursor over path data.
 struct Reader<'a> {
     b: &'a [u8],
     at: usize,
@@ -567,7 +517,7 @@ impl Reader<'_> {
         self.at - from
     }
 
-    /// A number: a sign, digits with a decimal point somewhere among them, an exponent.
+    /// A sign, digits with a decimal point somewhere among them, an exponent.
     fn number(&mut self) -> Option<f32> {
         let from = self.at;
         if matches!(self.b.get(self.at), Some(b'+' | b'-')) {
@@ -590,8 +540,8 @@ impl Reader<'_> {
                 return None;
             }
         }
-        // ASCII only, so a valid `str`; a number too large for `f32` is infinite, and refused
-        // with the point.
+        // ASCII only, so a valid `str`. A number too large for `f32` becomes infinite and is
+        // refused with the point.
         std::str::from_utf8(&self.b[from..self.at])
             .ok()?
             .parse()
@@ -615,8 +565,7 @@ impl Reader<'_> {
     }
 }
 
-/// Fills `commands` (pixels), or their stroke, as `style` says, into the `px` × `px` mask
-/// `into`, which is all zero, and counts the work.
+/// Fills `commands`, or their stroke, into the `px` × `px` mask `into`, which must be all zero.
 fn render(
     commands: &[Command],
     style: Style<'_>,

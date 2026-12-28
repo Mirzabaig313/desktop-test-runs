@@ -1,20 +1,15 @@
-//! The field's focus handle ([`TextField::focus_handle`]).
+//! [`TextField::focus_handle`].
 
 use framebind_core::FocusHandle;
 
 use super::TextField;
 
 impl TextField {
-    /// Binds `handle` to the field's box, the element that takes the field's focus (the one
-    /// [`View::build`](framebind_core::View::build) returns), so that
-    /// [`handle.focus()`](FocusHandle::focus) moves the focus to the field as a tap does: the
-    /// keyboard starts for it, through the same request, and nothing else opens. On a
-    /// [`secret_field`](crate::secret_field) it focuses the box, never the eye, and the secret
-    /// stays masked; a shown secret on another field masks again as the focus leaves it. It
-    /// does nothing while the field is [disabled](TextField::enabled), gone, hidden, or behind
-    /// a modal element (see [`FocusHandle`]). Binding rebuilds nothing.
+    /// Binds `handle` to the field, so that [`handle.focus()`](FocusHandle::focus) gives it the
+    /// focus and brings up the keyboard. A secret stays masked. It does nothing while the field is
+    /// [disabled](TextField::enabled), gone, hidden or behind a dialog.
     ///
-    /// The sign-in pattern: the keyboard's Next on one field focuses the next one.
+    /// For example, Next on the keyboard moves from one field to the other:
     ///
     /// ```
     /// use framebind_core::{EditBuffer, EnterAction, FocusHandle, InputKind, Signal, View};

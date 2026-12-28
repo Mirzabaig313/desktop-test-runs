@@ -1,6 +1,5 @@
-//! Makes a missing `framebind_android::app!` (or any other undefined symbol) a link error.
-//! Rust links Android cdylibs without `--no-undefined`, so without this the library would link
-//! and then fail at `System.loadLibrary` with `UnsatisfiedLinkError`.
+//! Makes a missing symbol an error of the build. Without this the app would build and then fail to
+//! start with an `UnsatisfiedLinkError`.
 
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {

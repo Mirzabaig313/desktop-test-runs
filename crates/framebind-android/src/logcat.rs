@@ -1,5 +1,4 @@
-//! Writes to logcat under the `Framebind` tag. Only frame statistics and error
-//! kinds are logged; never user data.
+//! Writes to logcat under the `Framebind` tag. Never pass user data.
 
 use std::ffi::{CStr, CString, c_int};
 
@@ -17,14 +16,13 @@ pub fn error(line: &str) {
     write(ndk_sys::android_LogPriority::ANDROID_LOG_ERROR, line);
 }
 
-/// Writes an error line that is already a C string, so nothing is copied or allocated; the panic
-/// hook uses it from inside a panic.
+/// Writes an error line without copying or allocating, for the panic hook.
 pub fn error_c(line: &CStr) {
     write_c(ndk_sys::android_LogPriority::ANDROID_LOG_ERROR, line);
 }
 
 fn write(priority: ndk_sys::android_LogPriority, line: &str) {
-    // Our lines never contain NUL; drop any rather than lose the line.
+    // A NUL would cut or lose the line.
     let Ok(text) = CString::new(line.replace('\0', "")) else {
         return;
     };
@@ -33,8 +31,8 @@ fn write(priority: ndk_sys::android_LogPriority, line: &str) {
 
 fn write_c(priority: ndk_sys::android_LogPriority, line: &CStr) {
     let priority = c_int::try_from(priority.0).unwrap_or(c_int::MAX);
-    // SAFETY: both pointers come from `CStr`s, so they are NUL-terminated, and both strings outlive
-    // the call; `__android_log_write` copies what it needs and keeps neither pointer.
+    // SAFETY: both pointers come from `CStr`s that outlive the call, and `__android_log_write`
+    // keeps neither.
     unsafe {
         ndk_sys::__android_log_write(priority, TAG.as_ptr(), line.as_ptr());
     }

@@ -1,5 +1,4 @@
-//! Keyboard (IME) tests: edits and text queries, secrets, paste, cut, bad JNI values and the
-//! platform requests.
+//! The keyboard: edits, text queries, secrets, paste, cut, bad JNI values and the requests.
 
 use super::*;
 use crate::test_support::heap;
@@ -26,7 +25,6 @@ fn host_ime_round_trip() {
         "the caret after the emoji's two units"
     );
 
-    // A hardware Backspace takes the emoji whole.
     assert!(host.key(ime::KEYCODE_DEL, 0, 0, false, false).handled);
     assert_eq!(text_of(&mut host, buffer), "hé");
     const KEYCODE_BACK: i32 = 4;
@@ -56,7 +54,7 @@ fn secret_round_trip_never_hands_its_text_back() {
     assert_ne!(options & ime::IME_FLAG_NO_PERSONALIZED_LEARNING, 0);
     assert_eq!((start, end), (0, 3));
 
-    // A masked secret never copies or cuts, from the keyboard's menu either.
+    // From the keyboard's menu either.
     drain(&mut host);
     host.ime_edit(ime::OP_MENU, None, ime::MENU_COPY, 0);
     host.ime_edit(ime::OP_MENU, None, ime::MENU_CUT, 0);
@@ -65,10 +63,8 @@ fn secret_round_trip_never_hands_its_text_back() {
     assert_eq!(text_of(&mut host, buffer), "p👍");
 }
 
-/// Kotlin gives haptic feedback when a paste returns false, so with a field focused
-/// false must mean the clip was refused: over the JNI limit, or not valid UTF-16. A
-/// refused clip pastes nothing, not even the part that would fit. An empty clip, or one
-/// exactly at the limit, is taken.
+/// Kotlin gives haptic feedback for a false, so with a field focused it has to mean that the clip
+/// was refused.
 #[test]
 fn paste_returns_false_only_for_a_refused_clip() {
     let (mut host, _probe, buffer) = focused_field(false);
@@ -102,8 +98,8 @@ fn cut_deletes_once_the_platform_confirms_the_copy() {
     let numbers = copy.numbers();
     let serial = numbers[ime::SLOT_COPY_SERIAL];
     assert_eq!(numbers[ime::SLOT_COPY_SENSITIVE], 0, "not sensitive");
-    // Until Kotlin says the clip is set, the text stays: a copy that failed (a clip too
-    // large for the system) loses nothing.
+    // Until Kotlin says that the clip is set the text stays, as a clip can be too large for the
+    // system.
     assert_eq!(text_of(&mut host, buffer), "abc");
     assert!(!host.copied(-1));
     assert!(!host.copied(serial + 1));
@@ -163,10 +159,9 @@ fn jni_rejects_bad_values() {
     assert_eq!(host.editor_info().map(|i| [i[2], i[3]]), Some([0, 0]));
 }
 
-/// A request, its kind, its arguments and its text, as `ime::encode` gives them.
+/// A request, its kind, its arguments and its text.
 type EncodedRequest = (PlatformRequest, i32, [i64; 4], Option<String>);
 
-/// The keyboard's requests for a field with `config`, each with its encoding.
 fn keyboard_requests(config: InputConfig) -> Vec<EncodedRequest> {
     let selection = |start, end, composing| ImeSelection::new(start, end, composing);
     vec![
@@ -181,8 +176,7 @@ fn keyboard_requests(config: InputConfig) -> Vec<EncodedRequest> {
             [1, 3, 0, 2],
             None,
         ),
-        // A restart on the field that had the focus: Kotlin restarts input and leaves the
-        // keyboard as the user left it.
+        // On the field that already had the focus. The keyboard stays as the user left it.
         (
             PlatformRequest::StartInput {
                 config,
@@ -216,7 +210,6 @@ fn keyboard_requests(config: InputConfig) -> Vec<EncodedRequest> {
     ]
 }
 
-/// The clipboard's requests, each with its encoding.
 fn clipboard_requests() -> Vec<EncodedRequest> {
     let some = |s: &str| Some(s.to_owned());
     vec![
@@ -262,7 +255,7 @@ fn requests_encode_and_drain_in_order() {
 
     let (mut host, _probe, _) = focused_field(false);
     assert!(host.ime_edit(ime::OP_COMMIT, Some(&utf16("hi")), 1, 0));
-    // Taken one at a time, later requests queue behind the ones still waiting.
+    // Taken one at a time, later requests queue behind the waiting ones.
     assert_eq!(
         drain_one(&mut host),
         Some(request_of(ime::REQUEST_START_INPUT, [0, 0, -1, -1], None))
@@ -286,12 +279,8 @@ fn drain_one(host: &mut Host) -> Option<ime::Request> {
     host.take_request()
 }
 
-/// A hardware keyboard's dead key and the character it becomes are typed into a password
-/// field. The host makes no `String` of its own for either: the text the keyboard call needs
-/// is the only heap copy, and the core wipes it. Counted exactly (rule 11): the held accent's
-/// call, and the commit that follows it, which had made a second copy of the character
-/// (one `String`, two heap operations) before the host encoded it into a stack buffer. 97 and
-/// 96 before effect and memo reruns kept their lists' room (2026-12-17).
+/// The character may belong to a password. The keyboard call's text is the only heap copy, and the
+/// core wipes it.
 #[test]
 fn a_dead_key_composes_without_a_heap_copy() {
     let (mut host, _probe, buffer) = focused_field(true);

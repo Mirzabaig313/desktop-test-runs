@@ -18,16 +18,13 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 
-//! Synthetic bold: FreeType's rule (`FT_Outline_EmboldenXY`) as swash ports it, so bold
-//! glyphs keep the pixels they had when swash drew them. Each contour's points move outward
-//! by the strength, along the bisector of the edges that meet at them, as far as the shorter
-//! edge allows.
+//! Synthetic bold by FreeType's rule (`FT_Outline_EmboldenXY`): each point moves outward along the
+//! bisector of its two edges, as far as the shorter edge allows.
 
 use zeno::{Point, Verb};
 
-/// Moves every contour of the outline `points` and `verbs` (one point per line, two per
-/// quadratic, three per cubic, one per move) outward by `x` and `y` px. The direction is the
-/// winding of all the points together, as swash reads it.
+/// Moves every contour outward by `x` and `y` px. `points` holds one point per move and line, two
+/// per quadratic and three per cubic. The direction is the winding of all the points together.
 pub(super) fn embolden(points: &mut [Point], verbs: &[Verb], x: f32, y: f32) {
     let winding = winding(points);
     let mut start = 0;
@@ -58,9 +55,8 @@ pub(super) fn embolden(points: &mut [Point], verbs: &[Verb], x: f32, y: f32) {
     }
 }
 
-/// Moves one closed contour's points outward (FreeType's walk, as swash writes it: `i` is the
-/// point being moved, `j` the end of the edge leaving it, `k` the first point that was moved,
-/// where the walk stops).
+/// Moves one closed contour. `i` is the point being moved, `j` the end of the edge leaving it and
+/// `k` the first point that was moved, where the walk stops.
 fn embolden_contour(points: &mut [Point], winding: Winding, x: f32, y: f32) {
     if points.is_empty() {
         return;
@@ -108,9 +104,9 @@ fn embolden_contour(points: &mut [Point], winding: Winding, x: f32, y: f32) {
     }
 }
 
-/// How far a corner between the unit edges `in_dir` and `out` moves beyond the strength,
-/// along their bisector: none for a corner sharper than about 160 degrees, and at most the
-/// length `l` of the shorter edge.
+/// How far a corner between the unit edges `in_dir` and `out` moves beyond the strength, along
+/// their bisector. A corner sharper than about 160 degrees stays, and `l`, the length of the
+/// shorter edge, is the most.
 fn corner_shift(in_dir: Point, out: Point, l: f32, winding: Winding, (x, y): (f32, f32)) -> Point {
     let mut d = in_dir.x * out.x + in_dir.y * out.y;
     if d <= -0.9396 {
@@ -142,9 +138,8 @@ fn corner_shift(in_dir: Point, out: Point, l: f32, winding: Winding, (x, y): (f3
 /// The direction of an outline's points, from the sign of their shoelace area.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Winding {
-    /// A positive area.
     CounterClockwise,
-    /// Zero or a negative area.
+    /// Also for an area of zero.
     Clockwise,
 }
 

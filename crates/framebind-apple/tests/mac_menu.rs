@@ -1,49 +1,14 @@
-//! The menu bar and the right click of the native Mac shell, read as text: a menu item asks Rust
-//! before it acts and takes one route, a right click is one call, and the resting fingers of a
-//! trackpad are told before the momentum events are dropped. What the calls do is tested through
-//! the exports (`src/ffi/tests/menu.rs`, `secondary_click.rs` and `touch_down.rs`).
+//! The menu bar and the right click of the Mac's Swift shell, read as text.
 
-use std::fs;
-use std::path::Path;
+mod shell_code;
 
-const SHELL: &str = "../../apple/FramebindHost/Sources/FramebindHost/macOS";
+use shell_code::{body_of, comes_before, squeezed};
 
-/// The code of one file of the Mac shell, with every `//` comment cut.
 fn code_of(file: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SHELL).join(file);
-    let source =
-        fs::read_to_string(path).unwrap_or_else(|_| panic!("a shell file is readable: {file}"));
-    source
-        .lines()
-        .map(|line| line.split("//").next().unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n")
+    shell_code::code_of(&format!("macOS/{file}"))
 }
 
-/// The body of the first function whose code holds `head`, from its `{` to the matching `}`.
-fn body_of<'a>(code: &'a str, head: &str) -> &'a str {
-    let at = code
-        .find(head)
-        .unwrap_or_else(|| panic!("the code has {head}"));
-    let open = at + code[at..].find('{').expect("the function has a body");
-    let mut depth = 0usize;
-    for (offset, c) in code[open..].char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' if depth == 1 => return &code[open..=open + offset],
-            '}' => depth -= 1,
-            _ => {}
-        }
-    }
-    panic!("the braces of {head} close");
-}
-
-fn comes_before(body: &str, first: &str, then: &str) -> bool {
-    matches!((body.find(first), body.find(then)), (Some(a), Some(b)) if a < b)
-}
-
-/// What the action of an Edit item lacks: it asks Rust first, and then takes the field's route or
-/// the key's, never both.
+/// What the action of an Edit item lacks. It asks Rust, then takes the field's route or the key's.
 fn action_gaps(code: &str) -> Vec<&'static str> {
     let body = body_of(code, "func perform(");
     let mut gaps = Vec::new();
@@ -95,19 +60,6 @@ fn a_lost_gate_of_an_item_is_found() {
     assert!(action_gaps(&both).contains(&"one route"));
 }
 
-/// `code` with every run of white space as one space, and none just inside a bracket, so a call
-/// reads the same on one line and wrapped. What a reformat can still trip: a comma after the last
-/// argument, an argument moved, and a `switch` case written on two lines.
-fn squeezed(code: &str) -> String {
-    let words: Vec<&str> = code.split_whitespace().collect();
-    words
-        .join(" ")
-        .replace("( ", "(")
-        .replace(" )", ")")
-        .replace("[ ", "[")
-        .replace(" ]", "]")
-}
-
 #[test]
 fn a_wrapped_call_reads_as_one_line() {
     let wrapped = "menu.addItem(\n    withTitle: \"A\", action: nil,\n    keyEquivalent: \"a\"\n)";
@@ -116,7 +68,6 @@ fn a_wrapped_call_reads_as_one_line() {
     assert_eq!(squeezed("[\n    .shift, .command\n]"), "[.shift, .command]");
 }
 
-/// The text between `open` and the next `close` after each `start` of `code`, in order.
 fn each_between<'a>(code: &'a str, start: &str, close: &str) -> Vec<&'a str> {
     code.split(start)
         .skip(1)
@@ -185,14 +136,14 @@ fn each_selector_validates_its_own_item() {
             "Self.showWritingTools: return takesWritingTools",
         ]
     );
-    // What AppKit asks of an item that is not the view's stays AppKit's.
+    // The rest is AppKit's.
     assert!(validate.contains("default: return true }"));
     assert!(validate.ends_with("return isEnabled(bit) }"));
 }
 
 #[test]
 fn an_item_acts_only_in_the_key_window() {
-    // Another window of the app (the About panel) can be in front, with the menu still there.
+    // The About panel can be in front.
     let code = code_of("MenuActions.swift");
     let key = squeezed(body_of(&code, "var holdsTheKeys"));
     assert_eq!(
@@ -240,8 +191,7 @@ fn a_held_key_is_sent_as_a_repeat() {
     assert!(send.contains("if taken != true, !held { NSSound.beep() }"));
 }
 
-/// The rows `head` of `MainMenu.swift` adds, each as its title, action and key, with the modifiers
-/// set on it after. A separator is "---".
+/// The rows that `head` adds, as title, action, key and modifiers. A separator is "---".
 fn menu_rows(code: &str, head: &str) -> Vec<String> {
     let body = squeezed(body_of(code, head));
     let mut rows = Vec::new();
@@ -370,7 +320,7 @@ fn the_context_menu_key_goes_to_rust_first() {
 
 #[test]
 fn a_secret_is_offered_no_writing_tools() {
-    // AppKit adds Writing Tools to the Edit menu, and every responder answers its action.
+    // AppKit adds Writing Tools to the Edit menu.
     let code = code_of("MenuActions.swift");
     let validate = body_of(&code, "func validateMenuItem(");
     assert!(comes_before(
@@ -443,7 +393,7 @@ fn resting_fingers_are_told_before_momentum_is_dropped() {
 
 #[test]
 fn a_command_key_is_read_as_the_layout_gives_it() {
-    // With Command a layout that is not Latin gives the Latin letter; without it, its own.
+    // With Command, a layout that is not Latin gives the Latin letter.
     let code = code_of("KeyPresses.swift");
     let body = body_of(&code, "static func character(");
     assert!(comes_before(

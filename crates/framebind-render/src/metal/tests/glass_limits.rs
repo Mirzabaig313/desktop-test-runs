@@ -1,5 +1,5 @@
-//! The session's limits on the glass pass (`glass/session/mod.rs`) on Metal: a weak GPU, a pass over its
-//! budget, what the switch leaves behind, and where the times come from.
+//! The session's limits on the glass pass (`glass/session/mod.rs`): a weak GPU, a pass over its
+//! budget, and where the times come from.
 
 use std::time::{Duration, Instant};
 
@@ -37,7 +37,6 @@ const WEAK: MetalFamilies = MetalFamilies {
     apple: 5,
     mac2: false,
 };
-/// A time within the budget.
 const BUDGET_KEPT: u64 = GLASS_BUDGET_NS as u64;
 const OVER: u64 = GLASS_BUDGET_NS as u64 + 1;
 
@@ -53,7 +52,7 @@ fn limit(renderer: &mut Renderer, families: MetalFamilies) {
     core.glass.limit(families, &mut core.warnings);
 }
 
-/// Draws `scene` and checks that every surface is the opaque fallback, with no target kept.
+/// Every surface must be the opaque fallback, with no target kept.
 fn draw_fallbacks(renderer: &mut Renderer, what: &str, scene: &Scene) {
     let image = draw_image(renderer, scene, Vec::new(), PAGE);
     let fallbacks = render(scene, PAGE, surface(SIDE), &ReferenceAtlases::new()).image;
@@ -68,13 +67,13 @@ fn warned(renderer: &mut Renderer) -> Vec<(&'static str, u32)> {
     warnings.iter().map(|w| (w.kind, w.count)).collect()
 }
 
-/// The frames whose time is known once `drawn` frames are: a slot's buffer is read when the slot is
-/// used again.
+/// A slot's buffer is read when the slot is used again.
 fn read_after(drawn: u32) -> u32 {
     drawn.saturating_sub(FRAMES_IN_FLIGHT)
 }
 
-/// Draws the frames after which the next one reads the thirtieth time over the budget; that frame's number.
+/// Draws until the next frame reads the thirtieth time over the budget. Returns that frame's
+/// number.
 fn draw_up_to_the_switch(renderer: &mut Renderer, pages: &[Scene; 2]) -> u32 {
     renderer.core.timing.told_glass = Some(ToldTimes::steady(OVER));
     let glass_frames = GLASS_BUDGET_FRAMES + FRAMES_IN_FLIGHT - 1;
@@ -86,7 +85,7 @@ fn draw_up_to_the_switch(renderer: &mut Renderer, pages: &[Scene; 2]) -> u32 {
     glass_frames
 }
 
-/// An output with no texture for the frame, as a layer with no drawable free is.
+/// An output with no texture, as a layer with no free drawable.
 struct Late(Size);
 
 impl Output for Late {
@@ -128,11 +127,9 @@ fn a_spent_budget_zeroes_and_draws_fallbacks() {
     let page = |frame: u32| &pages[frame as usize % 2];
     let glass_frames = draw_up_to_the_switch(&mut renderer, &pages);
     let shown = textures(&renderer);
-    // The frame that reads the thirtieth time is itself drawn with fallbacks.
     draw_fallbacks(&mut renderer, "the switch", page(glass_frames));
     assert_zeroed(&mut renderer, &shown);
     assert_eq!(warned(&mut renderer), [(WARN_GLASS_BUDGET, 1)]);
-    // Nothing brings the glass back: not fast frames, not the switch the tests use.
     renderer.core.timing.told_glass = Some(ToldTimes::steady(BUDGET_KEPT));
     for frame in 0..4 {
         draw_fallbacks(&mut renderer, "after it", page(frame));
@@ -144,8 +141,8 @@ fn a_spent_budget_zeroes_and_draws_fallbacks() {
     assert_eq!(warned(&mut renderer), []);
 }
 
-/// A page with one more bar: glass with a lens, as in an active window, or with none, as in an
-/// inactive one, or the solid surface of a platform that blurs nothing.
+/// A page with one more bar: glass with a lens as in an active window, without one as in an
+/// inactive window, or solid.
 fn page_with_bar(lens: bool, solid: bool) -> Scene {
     let mut scene = Page::new().scene();
     let curve = if lens { 12.0 } else { 0.0 };
@@ -183,9 +180,7 @@ fn page_with_bar(lens: bool, solid: bool) -> Scene {
     scene
 }
 
-/// `Env::window_active` and `Env::backdrop_blur_available` change the scene and nothing else
-/// (`framebind-host`: `window_active_reaches_the_backend_only_as_a_scene`), so no change of them
-/// brings the session's glass back.
+/// `Env::window_active` and `Env::backdrop_blur_available` change the scene only.
 #[test]
 fn no_window_or_blur_state_brings_the_glass_back() {
     let Some(mut renderer) = renderer() else {
@@ -273,7 +268,8 @@ fn a_second_window_ends_its_glass_too() {
     limit(&mut first, FLOOR);
     limit(&mut second, FLOOR);
     let pages = pages();
-    // The second window keeps its backdrop from here on, so it reads no time that could end its glass.
+    // The second window keeps its backdrop from here on, so it reads no time that could end its
+    // glass.
     for _ in 0..=FRAMES_IN_FLIGHT {
         draw_checked(&mut second, "before", &pages[0]);
     }
@@ -294,7 +290,6 @@ fn only_timed_glass_frames_count() {
     limit(&mut renderer, FLOOR);
     renderer.core.timing.told_glass = Some(ToldTimes::steady(OVER));
     let pages = pages();
-    // Kept backdrops: one frame of these did glass work.
     for _ in 0..2 * GLASS_BUDGET_FRAMES {
         draw_image(&mut renderer, &pages[0], Vec::new(), PAGE);
     }
@@ -342,7 +337,7 @@ fn a_time_a_report_read_still_counts() {
         late.commit();
         late.waitUntilCompleted();
         let reported = timing.glass_gpu_ns();
-        // A GPU that reports no time leaves both sides at `None`.
+        // The GPU may report no time, which leaves both sides at `None`.
         let [earlier, this] = timing.take_glass_buffer(ended(), second, true);
         let of_first = |gpu_ns| GlassTime {
             drawn: first,
@@ -352,7 +347,7 @@ fn a_time_a_report_read_still_counts() {
         assert!(this.is_none_or(|time| time.drawn == second));
         let once = timing.take_glass_buffer(ended(), second, true)[0];
         assert_eq!(once, None, "once");
-        // Kept, and read by the next take: the time is of the kept buffer's frame.
+        // Read by the next take, with the time of its own frame.
         let late = new_buffer();
         let [earlier, _] = timing.take_glass_buffer(late.clone(), first, true);
         assert_eq!(earlier, None);
@@ -360,13 +355,11 @@ fn a_time_a_report_read_still_counts() {
         late.waitUntilCompleted();
         let [earlier, _] = timing.take_glass_buffer(ended(), second, true);
         assert!(earlier.is_none_or(|time| time.drawn == first));
-        // With no report and no limit nothing is read.
         let off = Timing::default();
         assert_eq!(off.take_glass_buffer(ended(), first, false), [None; 2]);
     });
 }
 
-/// Rule 11 with the report off: the time read for the budget touches no heap, as the report's does not.
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -447,8 +440,8 @@ fn glass_session_of_this_gpu() {
     );
 }
 
-/// The glass time of a full-screen sheet, the heaviest page, by the pause between two frames: a GPU with
-/// little to do lowers its clock.
+/// The glass time of a full-screen sheet by the pause between two frames: an idle GPU lowers its
+/// clock.
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn glass_time_by_gap() {
@@ -471,7 +464,7 @@ fn glass_time_by_gap() {
             renderer.draw(scene, Vec::new(), PAGE).expect("the frame");
             std::thread::sleep(Duration::from_millis(gap_ms));
             renderer.core.timing.finish_kept_buffer();
-            // The first frames follow the making of the pipelines.
+            // The first frames include the making of the pipelines.
             if frame >= 10 {
                 times.extend(renderer.core.timing.glass_gpu_ns());
             }

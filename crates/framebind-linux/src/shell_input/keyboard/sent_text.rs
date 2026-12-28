@@ -1,13 +1,12 @@
-//! Text a program types for the user, as a password manager does on Wayland: a keyboard of its own
-//! that brings a keymap holding just the characters it needs, changes it in the middle, and types
-//! faster than frames come. The text reaches a password field whole and in order, and is wiped.
+//! Text typed by a program, such as a password manager with a virtual keyboard. It sends its own
+//! keymaps, changes them in the middle of the text, and types faster than frames are drawn.
 
 use framebind_test::free_spy::watch;
 
 use super::*;
 use crate::wayland::keyboard::PressedKey;
 
-/// A keymap with one character on each key, from the evdev code 1 on, and no modifier.
+/// A keymap with one character on each key, from evdev code 1 on.
 struct TypedKeymap(&'static str);
 
 impl KeyLayout for TypedKeymap {
@@ -31,12 +30,12 @@ impl KeyLayout for TypedKeymap {
     }
 }
 
-/// The password in the pieces its keymaps hold: the same keys mean other characters in each.
+/// The password, split by keymap. The same keys mean other characters in each.
 const PIECES: [&str; 3] = ["sentpas", "\u{e4}wordLX", "-\u{1f600}7"];
 const PASSWORD: &str = "sentpas\u{e4}wordLX-\u{1f600}7";
 
-/// Types the pieces, each after its keymap, with no frame between. Each key goes down before the
-/// last one is up, so a keymap comes while a key is held.
+/// Types all pieces without a frame between. Each key goes down before the last one is up, so a
+/// keymap arrives while a key is held.
 fn send(window: &mut Window) {
     let mut held = None;
     for piece in PIECES {

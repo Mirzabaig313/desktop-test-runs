@@ -1,4 +1,4 @@
-//! The scenes the backends' tests of the glass pass draw and compare with the CPU reference.
+//! Scenes that the backends' tests of the glass pass compare with the CPU reference.
 
 use crate::backend::{PictureUpload, TextureSlot, TextureUpload};
 use crate::color::Rgba;
@@ -6,13 +6,12 @@ use crate::geometry::Rect;
 use crate::scene::{ColorGlyph, Glass, GlassRim, Glyph, Line, Quad, Scene, Shadow};
 use crate::test_support::{glass_at, lens_of, picture_at, rect};
 
-/// The side of the surface [`Page`] fills.
+/// The surface of a [`Page`].
 pub(crate) const SIDE: u32 = 400;
 pub(crate) const PAGE: Rgba = Rgba(236, 238, 244, 255);
 pub(crate) const RED: Rgba = Rgba(210, 40, 30, 255);
 pub(crate) const BLUE: Rgba = Rgba(30, 60, 210, 255);
 
-/// A rim that draws nothing.
 pub(crate) const NO_RIM: GlassRim = GlassRim {
     line: [0.0; 2],
     glow: [0.0; 2],
@@ -22,7 +21,6 @@ pub(crate) const NO_RIM: GlassRim = GlassRim {
     floor: 0.0,
 };
 
-/// A quad with no radius and no border.
 pub(crate) fn plain(bounds: Rect, fill: Rgba) -> Quad {
     Quad {
         bounds,
@@ -33,8 +31,8 @@ pub(crate) fn plain(bounds: Rect, fill: Rgba) -> Quad {
     }
 }
 
-/// Two bars of glass over a striped page, a card of `card` under the upper one, a label of `label` on
-/// it, and a square of `far` outside both reaches.
+/// Two bars of glass over a striped page. A card in the colour `card` and a label lie under the
+/// upper bar, and a square in the colour `far` lies under neither.
 #[derive(Clone, Copy)]
 pub(crate) struct Page {
     pub(crate) card: Rgba,
@@ -72,8 +70,7 @@ impl Page {
     }
 }
 
-/// [`Page`] with bars that read the light blur and no wide one: the upper one mixes the half-size
-/// backdrop with a blur between rungs 1 and 2, the lower one reads both of its lengths under rung 1.
+/// A [`Page`] whose bars use the light blur and none of the wide ones.
 pub(crate) fn light_page() -> Page {
     let upper = Glass {
         sharp_px: 1.0,
@@ -94,7 +91,7 @@ pub(crate) fn light_page() -> Page {
     }
 }
 
-/// [`Page`] with bars that read rungs 0, 3 and 4: no light blur.
+/// A [`Page`] whose bars use rungs 0, 3 and 4.
 pub(crate) fn wide_page() -> Page {
     let wide = |glass: Glass| Glass {
         sharp_px: 1.0,
@@ -108,7 +105,7 @@ pub(crate) fn wide_page() -> Page {
     }
 }
 
-/// [`Page`] with each upper bar that has a case of its own in the shader, by name.
+/// A [`Page`] for each case the shader handles separately.
 pub(crate) fn upper_bars() -> Vec<(&'static str, Page)> {
     let bar = Page::new().upper;
     [
@@ -176,9 +173,8 @@ pub(crate) fn upper_bars() -> Vec<(&'static str, Page)> {
     .into()
 }
 
-/// A card under the upper bar, then a wide one that only the lower bar's blur reaches. In the target the
-/// lower bar's place is to the right of the upper one's, and the wide card begins far to the left of what
-/// that bar shows: drawn past its place, it would cover the first card.
+/// A wide card reaches the lower bar's region from far to its left. Drawn outside that region it
+/// would cover the card of the upper bar, which lies there in the target.
 pub(crate) fn two_places() -> Scene {
     let mut scene = Scene::default();
     scene.push_quad(plain(rect(0.0, 0.0, 300.0, 60.0), RED));
@@ -192,7 +188,7 @@ pub(crate) fn two_places() -> Scene {
     scene
 }
 
-/// The glass of [`crossing_reach`]: it shows its half-size backdrop, blurred by 4 px, as it is.
+/// Glass that shows its half-size backdrop almost unchanged.
 pub(crate) fn bare_glass() -> Glass {
     Glass {
         radii: [0.0; 4],
@@ -206,9 +202,8 @@ pub(crate) fn bare_glass() -> Glass {
     }
 }
 
-/// [`bare_glass`] over a black quad that covers its reach, with content of `outside` past it. The reach
-/// ends on an odd pixel, so the page holds one more on each axis, which the first quad draws: were the
-/// shrink to read it, the glass would show a white one (by 4 levels, on the reference).
+/// [`bare_glass`] over black, with `outside` past its reach. The reach ends on an odd pixel, so its
+/// page holds a pixel more, which the shrink must not read.
 pub(crate) fn crossing_reach(outside: Rgba) -> Scene {
     let glass = bare_glass();
     let reach = Scene::default().glass_reach(&glass).expect("it shows");
@@ -220,11 +215,9 @@ pub(crate) fn crossing_reach(outside: Rgba) -> Scene {
     scene
 }
 
-/// The side of the surface of [`cut_scene`].
 pub(crate) const CUT_SIDE: u32 = 1200;
 
-/// Rows of many colours over a surface of [`CUT_SIDE`] px a side, a card across the cuts of its pages, and
-/// glass over each of `glasses`.
+/// Rows of many colours, a card across the cuts between strips, and glass over each of `glasses`.
 pub(crate) fn cut_scene(glasses: &[Rect]) -> Scene {
     let mut scene = Scene::default();
     for i in 0..60u8 {
@@ -238,17 +231,16 @@ pub(crate) fn cut_scene(glasses: &[Rect]) -> Scene {
     scene
 }
 
-/// A toolbar with a sidebar of 1,060 rows with its reach, in three strips beside each other on the page of
-/// the toolbar.
+/// The sidebar is cut into three strips that lie side by side.
 pub(crate) const TOOLBAR_AND_SIDEBAR: [Rect; 2] = [
     rect(0.0, 0.0, 1200.0, 60.0),
     rect(0.0, 200.0, 200.0, 1000.0),
 ];
 
-/// A sheet as large as the surface, in two passes over the page.
+/// Two strips that are drawn one after the other.
 pub(crate) const FULL_SHEET: [Rect; 1] = [rect(0.0, 0.0, 1200.0, 1200.0)];
 
-/// A scene of one glass surface of `w` by `h` over a red column, on a 1,000-pixel surface.
+/// One glass surface over a red column.
 pub(crate) fn column_scene(w: f32, h: f32) -> Scene {
     let mut scene = Scene::default();
     scene.push_quad(plain(rect(0.0, 0.0, 90.0, 900.0), RED));
@@ -256,9 +248,8 @@ pub(crate) fn column_scene(w: f32, h: f32) -> Scene {
     scene
 }
 
-/// A scene with every kind the position shaders draw on a 64 by 64 surface: a quad, a shadow, a
-/// line, a nearest glyph (bounds and source the same size), a scaled glyph (bounds twice the
-/// source) and a colour glyph; and a glass surface, drawn as its fallback quad.
+/// Every kind the position shaders draw, on a 64 by 64 surface, with a glyph at its own size and a
+/// scaled one. The glass draws its fallback.
 pub(crate) fn every_kind_scene() -> Scene {
     let source = rect(0.0, 0.0, 8.0, 8.0);
     let mut scene = Scene::default();
@@ -300,7 +291,7 @@ pub(crate) fn every_kind_scene() -> Scene {
     scene
 }
 
-/// [`every_kind_scene`] under a glass surface that shows it as it is.
+/// [`every_kind_scene`] under a glass surface that shows it almost unchanged.
 pub(crate) fn every_kind_under_glass() -> Scene {
     let mut scene = every_kind_scene();
     scene.push_glass(Glass {
@@ -311,7 +302,6 @@ pub(crate) fn every_kind_under_glass() -> Scene {
     scene
 }
 
-/// The one colour of the photo in slot 0.
 pub(crate) const PHOTO: [u8; 4] = [0, 200, 0, 255];
 
 pub(crate) fn photo_upload() -> TextureUpload {
@@ -324,7 +314,7 @@ pub(crate) fn photo_upload() -> TextureUpload {
     })
 }
 
-/// `under` over the page, a photo at `photo`, and a glass surface in the middle.
+/// Glass in the middle of a page of `under`, with a photo when `photo` is set.
 pub(crate) fn glass_over(under: Rgba, photo: Option<Rect>) -> Scene {
     let mut scene = Scene::default();
     scene.push_quad(plain(rect(0.0, 0.0, 400.0, 400.0), under));
@@ -335,7 +325,7 @@ pub(crate) fn glass_over(under: Rgba, photo: Option<Rect>) -> Scene {
     scene
 }
 
-/// Both atlases a texture of 8 texels a side and a full region of known bytes.
+/// Both atlases, 8 texels a side and full.
 pub(crate) fn atlas_uploads() -> Vec<TextureUpload> {
     let grey = (0..64u8).map(|i| i * 4 + 3).collect();
     let color = (0..=255u8).map(|i| i ^ 0x5A).collect();

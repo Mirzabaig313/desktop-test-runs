@@ -1,31 +1,15 @@
-//! The guard of a followed run: a small `/bin/sh` that stops the tools of the run when the tool
-//! ends in any way.
+//! Stops the tools of a followed run when `framebind` itself ends in any way.
 //!
-//! The tool installs no signal handler (it has no dependency and forbids `unsafe`), so a SIGINT
-//! or SIGTERM sent to the tool alone, as an editor's stop button does, ends it at once. The
-//! guard is the tool's answer: it blocks reading a pipe whose only writer is the tool, and the
-//! operating system closes that pipe when the tool ends, whatever ended it. At the end of its
-//! input the guard sends SIGTERM to the process group of each tool.
+//! `framebind` has no signal handler, since that needs `unsafe`. The guard is a small shell that
+//! reads a pipe only `framebind` writes to. The system closes the pipe when `framebind` ends, and
+//! the guard then sends SIGTERM to the process group of each tool.
 //!
-//! What holds, exactly:
-//!
-//! - Each tool runs in a process group of its own (the caller starts it so), and the guard
-//!   signals the group, `kill -s TERM -- -<id>`, not the process. Each tool's own children are in
-//!   its group and get the signal too. The ids pass [`ProcessId`], so a signal never goes to the
-//!   caller's own group or to every process.
-//! - The system does not give a group's id to another process while the group has a member. Once
-//!   a tool was waited for and its group is empty, the id is free, so the tool tells the guard
-//!   at once that it ended (`app-ended`, `log-ended`) and the guard never signals that group again.
-//!   One gap stays: if the tool itself is killed between that wait and the word, and the system
-//!   has given the id to a new group by then, the guard signals the wrong one. A child that the ended
-//!   tool left in its group is not signalled either.
-//! - A terminal's Ctrl-C reaches the tool's foreground group only, so it ends the tool, and
-//!   then the guard (in a group of its own, which the Ctrl-C does not reach) ends the tools.
-//! - The tool also uses the guard to stop the tool that did not end first: it writes `app` or
-//!   `log`, and the guard stops that group and keeps reading, so a later end of the tool still
-//!   ends the other group. The tool writes `done` before it closes the pipe on a normal end,
-//!   and the guard then sends nothing.
-//! - A tool that ignores SIGTERM is not ended by the guard, which sends nothing stronger.
+//! - Each tool leads its own process group, so its children get the signal too, and a Ctrl-C in the
+//!   terminal does not reach it directly.
+//! - A group's id can be used again once the group is empty. `framebind` tells the guard as soon
+//!   as it has waited for a tool, and the guard forgets that group. If `framebind` is killed
+//!   between the two and the id was reused, the guard signals the wrong group.
+//! - A tool that ignores SIGTERM keeps running.
 
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
@@ -33,14 +17,12 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 
 use super::process_id::ProcessId;
 
-/// The shell that reads the guard's pipe. Only this module names it, as `real.rs` names the
-/// host's rules for the port.
+/// The guard's program runs in it.
 const SHELL: &str = "/bin/sh";
 
-/// The guard's whole program: words from the pipe until it ends. `$1` is the app's process group
-/// and `$2` the log's, both as [`ProcessId::group`] writes them. `app-ended` and `log-ended`
-/// forget a group; `done` leaves without a signal; the end of input, which is the tool ending,
-/// stops the groups not forgotten.
+/// Reads words from the pipe. `$1` is the app's process group and `$2` the log's. `app` and `log`
+/// stop a group, `app-ended` and `log-ended` forget one, and `done` ends the guard without a
+/// signal. At the end of the input both groups are stopped.
 const SCRIPT: &str = "app=$1 log=$2\n\
                       stop() { if [ -n \"$1\" ]; then kill -s TERM -- \"$1\"; fi; }\n\
                       while IFS= read -r word; do\n\
@@ -55,7 +37,7 @@ const SCRIPT: &str = "app=$1 log=$2\n\
                       stop \"$app\"\n\
                       stop \"$log\"\n";
 
-/// The tool a word to the guard is about.
+/// The tool a word is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stop {
     App,
@@ -71,17 +53,14 @@ impl Stop {
     }
 }
 
-/// The running guard. Dropping it without [`Guard::finish`] closes its pipe, which is what the
-/// tool's end does: both groups are stopped.
+/// The running guard. Dropping it without [`Guard::finish`] stops both groups.
 pub(super) struct Guard {
     shell: Child,
     input: Option<ChildStdin>,
 }
 
 impl Guard {
-    /// Starts the guard for the tools whose process group ids are `app` and `log` (each tool's
-    /// own id, as each was started as the leader of a group of its own). A run of one tool
-    /// gives the same id twice. An id that [`ProcessId`] refuses starts no guard.
+    /// Starts the guard for two process groups. With one tool, both ids are the same.
     pub(super) fn arm(app: u32, log: u32) -> io::Result<Self> {
         let app = ProcessId::new(app)?;
         let log = ProcessId::new(log)?;
@@ -99,26 +78,25 @@ impl Guard {
         Ok(Self { shell, input })
     }
 
-    /// Tells the guard to stop the group `stop` names; it goes on reading.
+    /// Stops one group.
     pub(super) fn send(&mut self, stop: Stop) -> io::Result<()> {
         self.write(stop.word())
     }
 
-    /// Tells the guard that the tool `ended` names has ended and was waited for: its group is
-    /// never signalled again.
+    /// Forgets the group of a tool that was waited for.
     pub(super) fn forget(&mut self, ended: Stop) -> io::Result<()> {
         self.write(&format!("{}-ended", ended.word()))
     }
 
-    /// Tells the guard the run ended well, so it stops nothing, and waits for it to end.
+    /// Ends the guard without a signal.
     pub(super) fn finish(mut self) {
         drop(self.write("done"));
         drop(self.input.take());
         drop(self.shell.wait());
     }
 
-    /// What the tool's end does to the guard: its pipe closes with no word, and the guard stops
-    /// both groups. A test waits for the guard, so the signals are posted when this returns.
+    /// Closes the pipe as the end of `framebind` does, and waits until the guard has sent its
+    /// signals.
     #[cfg(test)]
     pub(super) fn end_like_the_tool(mut self) {
         drop(self.input.take());

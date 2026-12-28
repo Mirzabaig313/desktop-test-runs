@@ -1,5 +1,3 @@
-//! The version check: `cargo pkgid`'s three forms, the plugin line, and each mismatch.
-
 use std::path::{Path, PathBuf};
 
 use super::super::version::{check, plugin_version_in, version_from_pkgid};
@@ -31,7 +29,6 @@ fn plugin_file(version: &str) -> String {
     )
 }
 
-/// A fake whose `cargo pkgid` prints `pkgid` and whose plugin line names `plugin`.
 fn fake(pkgid: &str, plugin: &str) -> FakeSystem {
     let mut fake = FakeSystem::new(Os::Linux);
     fake.answer(
@@ -300,16 +297,12 @@ fn an_unreadable_pkgid_is_a_failed_step() {
     }
 }
 
-/// The framework's own settings file: the plugin from the included `build-logic`.
 const INCLUDED_SETTINGS: &str =
     "pluginManagement {\n    includeBuild(\"build-logic\")\n}\ninclude(\":app\")\n";
 
-/// The included build's file, which declares the plugin.
 const PLUGIN_BUILD: &str = "gradlePlugin {\n    plugins {\n        register(\"framebindApp\") {\n            \
                             id = \"dev.framebind.app\"\n        }\n    }\n}\n";
 
-/// A fake whose Gradle root applies the plugin with no version and holds `settings`, with a
-/// `build-logic` that declares the plugin, and whose `cargo pkgid` names `crate_version`.
 fn fake_with_settings(crate_version: &str, settings: &str) -> FakeSystem {
     let mut fake = fake(
         &format!("path+file:///work/x#framebind-android@{crate_version}"),

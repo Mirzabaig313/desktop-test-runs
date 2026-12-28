@@ -1,8 +1,5 @@
-//! The picture pipelines: one for each pipeline set of the colour-only pass and one for pass B,
-//! in the colour form the backend chose at start. `Pipelines` makes each one with its set (the
-//! interpolated one with today's pipelines, the position and clamped ones with their sets, pass
-//! B's with the depth groups), with the glyph pipeline layout, so a set that exists always has its
-//! picture pipeline.
+//! The picture pipelines, one for each pipeline set and one for pass B. `Pipelines` makes each
+//! together with its set.
 
 use std::mem::{offset_of, size_of};
 
@@ -12,8 +9,7 @@ use crate::instances::PictureInstance;
 use crate::pipelines::{F1, F4, InstanceLayout, PICTURE_LAYOUT, PipelineSet, U1};
 use crate::shaders::{PictureForm, ShaderModuleWords};
 
-/// The picture's attributes and its paint-order number at byte 68, as location 6, for pass B's
-/// depth variant (`picture_depth.wgsl`).
+/// [`PICTURE_LAYOUT`] with the paint-order number, for `picture_depth.wgsl`.
 pub(crate) const PICTURE_DEPTH_LAYOUT: InstanceLayout = InstanceLayout {
     stride: size_of::<PictureInstance>(),
     attrs: &[
@@ -27,21 +23,19 @@ pub(crate) const PICTURE_DEPTH_LAYOUT: InstanceLayout = InstanceLayout {
     ],
 };
 
-/// One picture pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::vulkan) enum PictureVariant {
-    /// The interpolated set's.
+    /// [`PipelineSet::Interpolated`].
     Interpolated,
-    /// The position set's.
+    /// [`PipelineSet::Position`].
     Position,
-    /// The clamped set's.
+    /// [`PipelineSet::Clamped`].
     Clamped,
-    /// Pass B's depth-testing pipeline.
+    /// Pass B, which tests depth.
     Depth,
 }
 
 impl PictureVariant {
-    /// The variants in the order of [`PicturePipelines`]' slots.
     const ALL: [PictureVariant; 4] = [
         PictureVariant::Interpolated,
         PictureVariant::Position,
@@ -59,14 +53,13 @@ impl PictureVariant {
     }
 }
 
-/// The four picture pipelines of one colour form; a null handle for one not made yet.
+/// The picture pipelines in one colour form. Null until made.
 pub(in crate::vulkan) struct PicturePipelines {
     form: PictureForm,
     pipelines: [vk::Pipeline; 4],
 }
 
 impl PicturePipelines {
-    /// No pipeline made, in `form`.
     pub(in crate::vulkan) fn null(form: PictureForm) -> Self {
         Self {
             form,
@@ -74,7 +67,6 @@ impl PicturePipelines {
         }
     }
 
-    /// The shaders of `variant` in this form.
     pub(in crate::vulkan) fn words(&self, variant: PictureVariant) -> ShaderModuleWords {
         let shaders = self.form.shaders();
         match variant {
@@ -85,7 +77,6 @@ impl PicturePipelines {
         }
     }
 
-    /// The instance layout of `variant`: pass B's reads the paint-order number too.
     pub(in crate::vulkan) fn layout(variant: PictureVariant) -> &'static InstanceLayout {
         match variant {
             PictureVariant::Depth => &PICTURE_DEPTH_LAYOUT,
@@ -93,17 +84,15 @@ impl PicturePipelines {
         }
     }
 
-    /// The pipeline of `variant`, null before it is made.
     pub(in crate::vulkan) fn get(&self, variant: PictureVariant) -> vk::Pipeline {
         self.pipelines[variant.slot()]
     }
 
-    /// Keeps `pipeline` as `variant`'s.
     pub(in crate::vulkan) fn put(&mut self, variant: PictureVariant, pipeline: vk::Pipeline) {
         self.pipelines[variant.slot()] = pipeline;
     }
 
-    /// The picture pipeline of the colour-only pass's `set`.
+    /// The pipeline that goes with `set`.
     pub(in crate::vulkan) fn for_set(&self, set: PipelineSet) -> vk::Pipeline {
         self.get(match set {
             PipelineSet::Interpolated => PictureVariant::Interpolated,
@@ -112,13 +101,11 @@ impl PicturePipelines {
         })
     }
 
-    /// Destroys every pipeline made; null handles are ignored.
-    ///
     /// # Safety
-    /// No submission that is pending or not finished uses them, and `d` made them.
+    /// `d` made the pipelines, and no submission uses them.
     pub(in crate::vulkan) unsafe fn destroy(&mut self, d: &ash::Device) {
         for variant in PictureVariant::ALL {
-            // SAFETY: the caller's duty; a null handle is ignored.
+            // SAFETY: this function's contract. Null handles are ignored.
             unsafe { d.destroy_pipeline(self.get(variant), None) };
             self.put(variant, vk::Pipeline::null());
         }

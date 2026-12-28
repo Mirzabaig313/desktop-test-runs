@@ -1,7 +1,4 @@
-//! The edit filter of a text input ([`BuildCx::set_edit_filter`](crate::BuildCx)): every path
-//! that puts text into the buffer runs it (the keyboard's commit and composition, a typed key,
-//! a paste), the limit counts what a person sees as one character, the keyboard hears the
-//! field's real state, and the app's own writes pass as they are.
+//! The edit filter of a text input ([`BuildCx::set_edit_filter`](crate::BuildCx)).
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -15,16 +12,16 @@ use crate::{
     EditFilter, ImeEdit, InputKind, Key, KeyEvent, PlatformRequest, TextInputConfig, effect, signal,
 };
 
-/// A family of three (man, woman, girl): one character on screen, 18 bytes.
+/// Man, woman and girl: one character of 18 bytes.
 const FAMILY: &str = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
-/// "é" as "e" and a combining acute accent: one character, two code points.
+/// "é" as "e" and a combining accent.
 const E_ACUTE: &str = "e\u{301}";
 
 fn digits() -> EditFilter {
     EditFilter::new().with_accept(|c| c.is_ascii_digit())
 }
 
-/// Field a of `fields`, focused, over `text` of `kind`, with `filter`; the outbox empty.
+/// Field a, focused, with an empty outbox.
 fn filtered(text: &str, kind: InputKind, filter: EditFilter) -> super::Fields {
     let mut f = fields(EditBuffer::new(text), kind);
     let id = f.a.id;
@@ -51,7 +48,7 @@ fn typed(f: &mut super::Fields, c: char) -> bool {
     f.app.key_event(KeyEvent::new(Key::Char(c), NONE))
 }
 
-/// The restart a filtered keyboard edit asks for: the field's own text, selection and length.
+/// The restart after a filtered keyboard edit, with the field's own text, selection and length.
 fn restart(kind: InputKind, at: usize, len: usize) -> PlatformRequest {
     PlatformRequest::StartInput {
         config: config(kind),
@@ -77,7 +74,6 @@ fn a_commit_is_cut_at_the_limit() {
     let mut f = filtered("abc", InputKind::Text, EditFilter::new().with_max_chars(5));
     assert!(commit(&mut f, "defgh"));
     assert_eq!(f.text(f.a), "abcde", "the first characters that fit");
-    // The selection it replaces makes room: one character out, one in.
     f.edit(f.a, |b| b.select(0, 1));
     assert!(commit(&mut f, "xyz"));
     assert_eq!(f.text(f.a), "xbcde");
@@ -90,14 +86,12 @@ fn a_composition_is_filtered_too() {
     assert!(compose(&mut f, "1a2"));
     assert_eq!(f.text(f.a), "12");
     assert_eq!(f.app.ime_selection(), Some((sel(2, 2, Some((0, 2))), 2)));
-    // The composition it replaces counts as room, so a composition at the limit can change.
     let mut f = filtered("", InputKind::Text, EditFilter::new().with_max_chars(3));
     assert!(compose(&mut f, "ab"));
     assert!(compose(&mut f, "abcd"));
     assert_eq!(f.text(f.a), "abc");
     assert!(compose(&mut f, "xy"));
     assert_eq!(f.text(f.a), "xy", "the whole composition was replaced");
-    // An empty composition deletes the composing text: no insertion to filter.
     assert!(compose(&mut f, ""));
     assert_eq!(f.text(f.a), "");
 }
@@ -111,7 +105,6 @@ fn a_typed_key_is_filtered() {
     assert!(typed(&mut f, '2'));
     assert!(typed(&mut f, '3'), "over the limit, still the field's");
     assert_eq!(f.text(f.a), "12");
-    // A shortcut is no character, and still goes to the field's menu.
     assert!(f.app.key_event(KeyEvent::new(Key::Char('a'), CTRL)));
     assert_eq!(f.log(), ["a SelectAll"]);
 }
@@ -121,11 +114,9 @@ fn a_paste_is_filtered_and_cut() {
     let mut f = filtered("1", InputKind::Text, digits().with_max_chars(4));
     assert!(f.app.paste("a2b3c4d5"));
     assert_eq!(f.text(f.a), "1234");
-    // A paste of accepted characters only is cut to the room.
     let mut f = filtered("12", InputKind::Text, digits().with_max_chars(4));
     assert!(f.app.paste("56789"));
     assert_eq!(f.text(f.a), "1256");
-    // The keyboard did not make a paste: it hears of it as a selection change.
     assert_eq!(
         f.app.take_requests(),
         [PlatformRequest::SelectionChanged(sel(4, 4, None))]
@@ -142,14 +133,12 @@ fn the_limit_counts_characters_not_bytes() {
         format!("{FAMILY}{E_ACUTE}"),
         "two characters, 21 bytes"
     );
-    // A character that does not fit is left out whole, never cut inside.
     let mut f = filtered("a", InputKind::Text, EditFilter::new().with_max_chars(2));
     assert!(commit(&mut f, &format!("b{FAMILY}")));
     assert_eq!(f.text(f.a), "ab");
-    // An accent typed on its own joins the letter before it: a full field takes it.
+    // The accent joins the letter before it.
     assert!(commit(&mut f, "\u{301}"));
     assert_eq!(f.text(f.a), "ab\u{301}");
-    // The limit holds after every path.
     assert!(typed(&mut f, 'c'));
     assert!(f.app.paste("d"));
     assert!(compose(&mut f, "e"));
@@ -158,8 +147,8 @@ fn the_limit_counts_characters_not_bytes() {
 
 #[test]
 fn flags_pair_across_the_seam() {
-    // Two regional indicators are one flag: a lone one before the caret pairs with the first
-    // of the insertion, which then counts as no new character.
+    // Two regional indicators are one flag, so the first of the insertion completes the one before
+    // the caret.
     let mut f = filtered(
         "\u{1F1FA}",
         InputKind::Text,
@@ -173,8 +162,7 @@ fn flags_pair_across_the_seam() {
     );
 }
 
-/// What a secret field wipes for an insertion the filter left alone: the copy of the text its
-/// editor drops when the text changes.
+/// The editor's copy of the text, dropped when the text changes.
 const EDITOR_WIPES: usize = 1;
 
 #[test]
@@ -204,7 +192,6 @@ fn a_secret_insertion_is_wiped_after_filtering() {
         1,
         "a composition the filter emptied: its text only"
     );
-    // A plain field's text is not a secret: nothing is wiped for it.
     let mut f = filtered("", InputKind::Text, digits());
     let before = wipes();
     assert!(commit(&mut f, "1a"));
@@ -213,8 +200,7 @@ fn a_secret_insertion_is_wiped_after_filtering() {
 
 #[test]
 fn a_buffer_the_filter_made_secret_is_wiped() {
-    // The filter is user code: it may swap in a secret buffer before the edit lands. What is
-    // secret is read when the edit is made, so the commit's text is wiped all the same.
+    // The filter can replace the buffer with a secret one before the edit lands.
     let swapped = Rc::new(Cell::new(false));
     let mut f = fields(EditBuffer::new(""), InputKind::Text);
     let (id, buffer, done) = (f.a.id, f.a.buffer, swapped.clone());
@@ -247,7 +233,7 @@ fn a_secret_paste_copy_is_wiped() {
         EDITOR_WIPES + 1,
         "the editor's copy and the filtered copy"
     );
-    // A paste the filter only cuts, or leaves as it is, is inserted from the caller's text.
+    // Inserted from the caller's text, without a copy.
     let before = wipes();
     assert!(f.app.paste("34"));
     assert_eq!(f.text(f.a), "123");
@@ -257,22 +243,17 @@ fn a_secret_paste_copy_is_wiped() {
 #[test]
 fn the_keyboard_hears_the_filtered_state() {
     let mut f = filtered("", InputKind::Text, digits());
-    // A commit the filter changed: the keyboard's idea of the text is wrong, so input
-    // restarts on the field, with its own text.
+    // The keyboard's idea of the text is wrong.
     assert!(commit(&mut f, "a1"));
     assert_eq!(f.app.take_requests(), [restart(InputKind::Text, 1, 1)]);
-    // One it left alone is a selection report, as before.
     assert!(commit(&mut f, "2"));
     assert_eq!(
         f.app.take_requests(),
         [PlatformRequest::SelectionChanged(sel(2, 2, None))]
     );
-    // A filtered composition restarts too, even when the buffer did not change.
     assert!(compose(&mut f, "b"));
     assert_eq!(f.text(f.a), "12");
     assert_eq!(f.app.take_requests(), [restart(InputKind::Text, 2, 2)]);
-    // Inside the keyboard's batch (one edit to it) the restart waits for the outermost end,
-    // as a selection report does.
     assert!(f.app.ime_edit(ImeEdit::BeginBatch));
     assert!(f.app.ime_edit(ImeEdit::BeginBatch));
     assert!(commit(&mut f, "3c"));
@@ -281,7 +262,6 @@ fn the_keyboard_hears_the_filtered_state() {
     assert_eq!(f.app.take_requests(), [], "an inner end");
     assert!(f.app.ime_edit(ImeEdit::EndBatch));
     assert_eq!(f.app.take_requests(), [restart(InputKind::Text, 3, 3)]);
-    // A typed key or a paste the filter left nothing of changes nothing: nothing to tell.
     assert!(typed(&mut f, 'x'));
     assert!(f.app.paste("yz"));
     assert_eq!(f.app.take_requests(), []);
@@ -289,7 +269,7 @@ fn the_keyboard_hears_the_filtered_state() {
 
 #[test]
 fn a_reset_drops_the_waiting_restart() {
-    // A new connection reads the field's state itself: the restart a batch held is not sent.
+    // The new connection reads the state itself, so the restart is not sent.
     let mut f = filtered("", InputKind::Text, digits());
     assert!(f.app.ime_edit(ImeEdit::BeginBatch));
     assert!(commit(&mut f, "1x"));
@@ -320,8 +300,7 @@ fn a_panic_while_copying_a_paste_wipes_the_copy() {
 
 #[test]
 fn a_filter_that_drops_its_buffer_drops_the_edit() {
-    // A filter is user code: it may dispose the field's buffer. The edit is dropped, with no
-    // panic, and a secret's text is wiped as it is after any edit.
+    // The filter can dispose the buffer of its field.
     let hidden = InputKind::Secret { revealed: false };
     let paths: [(Path, InputKind, usize); 4] = [
         (|f| commit(f, "1"), hidden, 1),
@@ -358,7 +337,6 @@ fn app_writes_are_not_filtered() {
     let mut f = filtered("", InputKind::Text, digits().with_max_chars(2));
     f.edit(f.a, |b| b.set_text("abcd"));
     assert_eq!(f.text(f.a), "abcd", "the app's own text");
-    // Over the limit already: an insertion finds no room, a delete works.
     assert!(commit(&mut f, "1"));
     assert_eq!(f.text(f.a), "abcd");
     assert!(f.app.key_event(KeyEvent::new(Key::Backspace, NONE)));
@@ -367,7 +345,6 @@ fn app_writes_are_not_filtered() {
 
 #[test]
 fn an_emptied_insertion_still_replaces_the_selection() {
-    // The insertion is what the filter leaves, and an empty one deletes what it replaces.
     let mut f = filtered("123", InputKind::Text, digits());
     f.edit(f.a, |b| b.select(0, 3));
     assert!(commit(&mut f, "x"));
@@ -416,7 +393,6 @@ fn a_new_filter_applies_to_the_next_edit() {
     });
     assert!(commit(&mut f, "b2"));
     assert_eq!(f.text(f.a), "1b");
-    // A filter that takes everything with no limit lets everything through.
     f.app
         .with_cx(move |cx| cx.set_edit_filter(id, EditFilter::new()));
     assert!(commit(&mut f, "c3"));
@@ -434,7 +410,7 @@ fn max_chars_zero_refuses_every_insertion() {
     assert_eq!(f.app.ime_selection(), Some((sel(0, 0, None), 0)));
 }
 
-/// One path text takes into field a.
+/// A way for text to get into field a.
 type Path = fn(&mut super::Fields) -> bool;
 
 #[test]
@@ -447,8 +423,8 @@ fn a_panicking_filter_leaves_the_buffer() {
         panic!("filter");
     });
     let mut f = filtered("ab", hidden, bomb);
-    // The keyboard's text is wiped on the way out; a typed key's character sits in a stack slot
-    // wiped on its own, and a paste's text is the caller's, not copied before the panic.
+    // A typed character has a buffer of its own that is wiped, and a paste's text is still the
+    // caller's.
     let paths: [(Path, usize); 4] = [
         (|f| commit(f, "c"), 1),
         (|f| compose(f, "c"), 1),
@@ -463,7 +439,6 @@ fn a_panicking_filter_leaves_the_buffer() {
         assert_eq!(wipes() - before, wiped);
     }
     assert_eq!(calls.get(), 4, "the filter was kept");
-    // The field still works once the filter is replaced.
     let id = f.a.id;
     f.app
         .with_cx(move |cx| cx.set_edit_filter(id, EditFilter::new()));
@@ -509,13 +484,11 @@ fn a_filter_panic_goes_on_after_the_flush() {
     }
 }
 
-/// Letters no `Debug` or warning may hold: the text of a filtered secret commit.
+/// The text of a filtered secret commit, which no `Debug` or warning may hold.
 const SECRET_CHARS: [char; 5] = ['\u{24DC}', '\u{24D0}', '\u{24E1}', '\u{24DA}', '\u{24E7}'];
 
 #[test]
 fn a_filtered_secret_reaches_no_log() {
-    // What a host or a test can print after the call: the edit, the requests, the warnings
-    // and the filter. None holds a character of the secret, kept or left out.
     let hidden = InputKind::Secret { revealed: false };
     let filter = EditFilter::new().with_accept(|c| c != '\u{24E7}');
     let mut f = filtered("", hidden, filter);

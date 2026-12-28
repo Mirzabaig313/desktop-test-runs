@@ -1,34 +1,11 @@
-//! The template-builds test: `framebind create` writes an app, and its Rust half builds and
-//! tests against this repository's crates, for the development machine (`cargo test`), for
-//! Android (`cargo ndk`, arm64-v8a) and, on a Mac, for the Mac (`cargo build` of the Apple crate
-//! for `aarch64-apple-darwin`). The Gradle half is proved by the exit test on the tool; the
-//! Swift shell and the Apple bundle are not built here. A test of its own builds and starts the
-//! desktop program for the machine it runs on, and needs no NDK; another compiles the Windows
-//! build script alone and runs it with cargo's variables, on any machine; and one asks cargo to
-//! plan the release build of an app for each platform, for the crates its profile names. On Linux one
-//! more runs the tool's own `build linux` and `run linux --check`, and on Windows one runs their twins
-//! and puts false DLLs beside the program.
+//! Builds the apps `framebind create` writes, against the crates of this repository.
 //!
-//! The ones that build and the one that plans are ignored by default: a cold build compiles the
-//! framework and takes minutes, and the plan needs the crates of every platform in the local
-//! registry. Run them with
-//! `cargo test -p framebind-cli --test template -- --ignored` after a change to the template.
-//! It builds what the repository holds now, so while another change to a crate it names is
-//! unfinished, a failure from that crate's state is that change's.
+//! Most tests are ignored, since a cold build takes minutes. Run them after a change to the
+//! template: `cargo test -p framebind-cli --test template -- --ignored`.
 //!
-//! Offline throughout: every third-party crate is read from the local registry cache, which the
-//! framework's own builds fill, and a cache miss fails the test. The released framework crates
-//! have no registry release to resolve, so `--config 'patch.crates-io.<crate>.path=...'` lines
-//! (checked: they work for a crate absent from the registry) point each at this repository, for
-//! each framework crate the template names. The crates those take by path, among them the Android
-//! accessibility adapter in `vendor/`, need no line of their own. A `[patch]` applies only in the
-//! workspace that declares it, so the lines are arguments of each command, never part of the
-//! generated app. Nothing is downloaded and no
-//! tool is installed: `RUSTUP_AUTO_INSTALL=0`.
-//!
-//! The target folders are `<framework>/target/sdk-template`, `target/sdk-template-desktop`,
-//! `target/sdk-template-linux` and `target/sdk-template-windows`: two runs at once share them, and one run's cleanup would delete the other's build, so run it
-//! once at a time.
+//! They work offline. Crates come from the local registry cache, and the framework's own are
+//! patched in with `--config` arguments, since a `[patch]` in the app would change what is tested.
+//! Runs share the folders `target/sdk-template*`, so start only one at a time.
 
 mod support;
 
@@ -38,21 +15,19 @@ use std::process::{Command, Output};
 
 use support::TempFolder;
 
-/// How many lines of a failed step's standard error the failure message keeps.
+/// How much of a failed step's output is shown.
 const ERROR_TAIL_LINES: usize = 40;
 
-/// The framework's root folder, two folders above this crate.
 fn framework_root() -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .expect("the framework's folder exists");
-    // Windows gives the long form (`\\?\C:\...`), which some tools do not take.
+    // Some tools do not take the long form, `\\?\C:\...`.
     let plain = root.to_str().and_then(|text| text.strip_prefix(r"\\?\"));
     plain.map_or(root.clone(), PathBuf::from)
 }
 
-/// A folder removed with what it holds when this drops, so a failed run frees the disk too.
 struct RemovedOnDrop(PathBuf);
 
 impl Drop for RemovedOnDrop {
@@ -61,13 +36,11 @@ impl Drop for RemovedOnDrop {
     }
 }
 
-/// `path` as a TOML basic string, for a `--config` value.
 fn toml_string(path: &Path) -> String {
     let text = path.to_str().expect("the path is UTF-8");
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// The value of the `framebind --version` line that starts with `label`.
 fn pin(label: &str) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_framebind"))
         .arg("--version")
@@ -81,7 +54,7 @@ fn pin(label: &str) -> String {
         .to_owned()
 }
 
-/// The framework crates the generated workspace pins, from its `[workspace.dependencies]`.
+/// The framework crates in `[workspace.dependencies]`.
 fn named_framework_crates(workspace_manifest: &str) -> Vec<String> {
     let mut names: Vec<String> = workspace_manifest
         .lines()
@@ -93,8 +66,6 @@ fn named_framework_crates(workspace_manifest: &str) -> Vec<String> {
     names
 }
 
-/// One `--config` argument pair per patched crate: each framework crate the template names, at
-/// `crates/<name>`.
 fn patch_arguments(workspace_manifest: &str) -> Vec<String> {
     let root = framework_root();
     let mut arguments = Vec::new();
@@ -110,8 +81,7 @@ fn patch_arguments(workspace_manifest: &str) -> Vec<String> {
     arguments
 }
 
-/// The NDK the Gradle plugin builds with: `ANDROID_NDK_HOME`, else the pinned version under the
-/// SDK that `ANDROID_HOME` or the default folder holds.
+/// `ANDROID_NDK_HOME`, else the pinned version in the SDK.
 fn ndk_home() -> PathBuf {
     if let Some(home) = std::env::var_os("ANDROID_NDK_HOME") {
         return PathBuf::from(home);
@@ -134,20 +104,18 @@ fn ndk_home() -> PathBuf {
     panic!("the NDK {version} is not installed: set ANDROID_HOME or ANDROID_NDK_HOME");
 }
 
-/// The standard error's last lines, for a failure message.
 fn error_tail(output: &Output) -> String {
     let error = String::from_utf8_lossy(&output.stderr);
     let lines: Vec<&str> = error.lines().collect();
     lines[lines.len().saturating_sub(ERROR_TAIL_LINES)..].join("\n")
 }
 
-/// The cargo the test runs under (`CARGO` is set for a test run), else the one on `PATH`.
+/// `CARGO` is set in a test run.
 fn cargo() -> PathBuf {
     std::env::var_os("CARGO").map_or_else(|| PathBuf::from("cargo"), PathBuf::from)
 }
 
-/// A cargo command for the generated app: its folder, the target folder of this test, and no
-/// download, tool installation or inherited compiler flag.
+/// No download, no toolchain installation and no compiler flags from the environment.
 fn cargo_in(app: &Path, target: &Path) -> Command {
     let mut command = Command::new(cargo());
     command
@@ -161,7 +129,6 @@ fn cargo_in(app: &Path, target: &Path) -> Command {
     command
 }
 
-/// Runs `command` and fails naming `step`, with the tail of its standard error.
 fn succeed(step: &str, command: &mut Command) {
     let output = command
         .output()
@@ -212,8 +179,7 @@ fn the_generated_app_builds_and_tests() {
     }
 }
 
-/// The app `framebind create hello` writes into `folder` with `extra` arguments, and the
-/// arguments that point its framework crates at this repository.
+/// Returns the app and the arguments that patch the framework crates in.
 fn created_app(folder: &TempFolder, extra: &[&str]) -> (PathBuf, Vec<String>) {
     let mut create = Command::new(env!("CARGO_BIN_EXE_framebind"));
     create
@@ -228,14 +194,14 @@ fn created_app(folder: &TempFolder, extra: &[&str]) -> (PathBuf, Vec<String>) {
     (app, patches)
 }
 
-/// The packages of cargo's unit graph `graph` that are built with `opt-level = "s"`, by name.
+/// The packages of a unit graph with `opt-level = "s"`.
 fn built_for_size(graph: &str) -> BTreeSet<&str> {
     graph
         .split("\"pkg_id\":\"")
         .skip(1)
         .filter(|unit| unit.contains("\"opt_level\":\"s\""))
         .filter_map(|unit| {
-            // `<source>#<name>@<version>`, or `<folder>#<version>` for a folder of that name.
+            // `<source>#<name>@<version>`, or `<folder>#<version>`.
             let (folder, name) = unit.split('"').next()?.rsplit_once('#')?;
             name.split_once('@')
                 .map(|(name, _)| name)
@@ -244,10 +210,8 @@ fn built_for_size(graph: &str) -> BTreeSet<&str> {
         .collect()
 }
 
-/// Cargo checks the crates a profile names against the whole dependency graph as it plans a build,
-/// and warns about one that is not there. This plans the release build of a new app for each
-/// platform alone and for all five and compiles nothing: `--unit-graph` prints the plan. It is an
-/// unstable option, which `RUSTC_BOOTSTRAP` opens on the pinned toolchain.
+/// cargo warns about a profile for a crate that is not in the graph. `--unit-graph` plans the build
+/// without compiling. It is unstable, so `RUSTC_BOOTSTRAP` turns it on.
 #[test]
 #[ignore = "resolves the third-party crates of every platform from the local registry"]
 fn the_release_profile_names_only_the_apps_crates() {
@@ -288,7 +252,7 @@ fn the_release_profile_names_only_the_apps_crates() {
             assert!(!sized.contains(name), "{platforms}: {name} in {sized:?}");
         }
 
-        // The warning this test looks for does come for a crate the app has not.
+        // The warning does appear for a crate the app lacks.
         let manifest = app.join("Cargo.toml");
         let mut text = std::fs::read_to_string(&manifest).expect("the workspace file");
         text.push_str("\n[profile.release.package.framebind-motion]\nopt-level = \"s\"\n");
@@ -301,7 +265,6 @@ fn the_release_profile_names_only_the_apps_crates() {
     }
 }
 
-/// The value of `key` in the app's desktop settings.
 fn desktop_setting(app: &Path, key: &str) -> String {
     std::fs::read_to_string(app.join("framebind-desktop.properties"))
         .expect("the desktop settings")
@@ -311,10 +274,8 @@ fn desktop_setting(app: &Path, key: &str) -> String {
         .to_owned()
 }
 
-/// The desktop program of an app made with no `--platforms`, built with the title and the app id
-/// its settings hold, which `app!` checks as it compiles. On Linux with a Wayland display its
-/// check run presents a frame and ends by itself with exit 0; with no display it exits 4. On a
-/// Mac it has no host and exits 5.
+/// With a Wayland display the check run succeeds. Without one the app exits with 4, and on a Mac,
+/// which has no desktop host, with 5.
 #[test]
 #[ignore = "builds the framework: run with --ignored after a template change"]
 fn the_desktop_program_builds_and_starts() {
@@ -347,8 +308,7 @@ fn the_desktop_program_builds_and_starts() {
         .args(&patches);
     succeed("cargo build of the desktop crate", &mut build);
 
-    // The program and the views library have one name, so their documentation would too: the
-    // manifest's `doc = false` leaves the program's out, and cargo warns of no collision.
+    // The program and the views library have the same name. `doc = false` avoids a collision.
     let mut doc = cargo_in(&app, &target);
     doc.args([
         "doc",
@@ -369,7 +329,6 @@ fn the_desktop_program_builds_and_starts() {
         .join("debug")
         .join(format!("hello{}", std::env::consts::EXE_SUFFIX));
     assert!(program.is_file(), "the build wrote no program named hello");
-    // The workspace has one program to run.
     let run = until_at_rest(|| {
         with_identity()
             .args(["run", "--offline"])
@@ -392,12 +351,10 @@ fn the_desktop_program_builds_and_starts() {
     }
 }
 
-/// The check run's line for an app that drew nothing and took no CPU time while it rested.
 const AT_REST: &str = "rest_frames=0 rest_cpu_ticks=0";
 
-/// The check run `run` makes, up to three times while it says that a frame-free rest took CPU
-/// time. A machine that others share books a tick to a program that did nothing now and then; the
-/// noise only adds, so a program that does not rest fails each time. Frames at rest are no noise.
+/// Tries up to three times while only CPU ticks at rest fail. On a shared machine a tick can be
+/// charged to a program that did nothing.
 fn until_at_rest(mut run: impl FnMut() -> std::process::Output) -> std::process::Output {
     let mut last = run();
     for _ in 0..2 {
@@ -411,7 +368,15 @@ fn until_at_rest(mut run: impl FnMut() -> std::process::Output) -> std::process:
     last
 }
 
-/// Whether the file at `path` holds `text`.
+#[cfg(any(target_os = "linux", windows))]
+const ASSET: &[u8] = b"a beach";
+
+#[cfg(any(target_os = "linux", windows))]
+fn add_asset(path: &Path) {
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("the assets folder");
+    std::fs::write(path, ASSET).expect("the asset");
+}
+
 #[cfg(target_os = "linux")]
 fn holds(path: &Path, text: &str) -> bool {
     let bytes = std::fs::read(path).expect("the program");
@@ -420,7 +385,6 @@ fn holds(path: &Path, text: &str) -> bool {
         .any(|window| window == text.as_bytes())
 }
 
-/// The check run of the program at `path`, started by hand.
 #[cfg(target_os = "linux")]
 fn assert_check_passes(path: &Path) {
     let run = until_at_rest(|| Command::new(path).arg("--check").output().expect("starts"));
@@ -429,8 +393,7 @@ fn assert_check_passes(path: &Path) {
     assert!(log.contains(AT_REST), "{log}");
 }
 
-/// Points cargo at this repository's crates through a `.cargo/config.toml` above the app, so the tool
-/// runs as a developer runs it.
+/// A `.cargo/config.toml` above the app, so the tool itself runs without extra arguments.
 #[cfg(any(target_os = "linux", windows))]
 fn take_crates_from_here(folder: &TempFolder, patches: &[String]) {
     let settings: String = patches
@@ -443,7 +406,6 @@ fn take_crates_from_here(folder: &TempFolder, patches: &[String]) {
     std::fs::write(folder.path.join(".cargo/config.toml"), config).expect("the file");
 }
 
-/// `framebind` with `words` in `app`, which must succeed: its two outputs.
 #[cfg(any(target_os = "linux", windows))]
 fn framebind(app: &Path, target: &Path, words: &[&str]) -> (String, String) {
     let output = until_at_rest(|| {
@@ -468,8 +430,6 @@ fn framebind(app: &Path, target: &Path, words: &[&str]) -> (String, String) {
     )
 }
 
-/// `framebind build linux`, `build linux release` and `run linux --check` of an app from `framebind
-/// create`, on a Wayland display.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "builds the framework twice and needs a Wayland display"]
@@ -478,6 +438,8 @@ fn the_linux_build_ships_and_runs() {
     let target = framework_root().join("target/sdk-template-linux");
     let _target_removed = RemovedOnDrop(target.clone());
     let (app, patches) = created_app(&folder, &["--name", "Hello App"]);
+    let asset = "assets/images/beach.jpg";
+    add_asset(&app.join(asset));
     take_crates_from_here(&folder, &patches);
     let framebind = |words: &[&str]| framebind(&app, &target, words);
     framebind(&["build", "linux"]);
@@ -485,8 +447,7 @@ fn the_linux_build_ships_and_runs() {
     assert!(!messages.contains("holds a path"), "{messages}");
     let out = app.join("target/desktop/linux");
 
-    // A debug program names the folders it was built from, so the search finds what it looks for; a
-    // release program names none of them.
+    // A debug program holds paths, which shows that the search works.
     let framework = framework_root();
     let framework = framework.to_str().expect("UTF-8");
     assert!(holds(&out.join("debug/hello"), framework));
@@ -533,11 +494,11 @@ fn the_linux_build_ships_and_runs() {
     assert!(entry.contains("\nExec=hello\n"), "{entry}");
     assert!(!entry.contains('/'), "a path of this machine: {entry}");
     assert!(printed.contains("\nglibc: 2."), "{printed}");
+    assert_eq!(std::fs::read(unpacked.join(asset)).ok(), Some(ASSET.into()));
     assert_check_passes(&unpacked.join("hello"));
 }
 
-/// How the program at `path` ends when it is started with `--check`: its exit code; none when Windows
-/// shows a box about it instead of starting it, and nobody closes the box for 30 s.
+/// `None` when Windows shows an error box instead of starting the program.
 #[cfg(windows)]
 fn check_code(path: &Path) -> Option<i32> {
     use std::time::{Duration, Instant};
@@ -555,13 +516,11 @@ fn check_code(path: &Path) -> Option<i32> {
     None
 }
 
-/// `framebind build windows`, `build windows release`, `--allow-screenshots` and `run windows --check`
-/// of an app from `framebind create`. Then a file that is no DLL is put beside the program under the
-/// names of DLLs it imports and Windows does not hold ready for every process: the program starts all
-/// the same. The same program linked without the load flag does not start, which shows that the file is
-/// one Windows would take.
+/// Builds, starts and checks an app on Windows.
 ///
-/// On a machine with no Vulkan driver the program ends with 3, and the check run is left out.
+/// A file that is no DLL is then put beside the program under the names of its imports. The program
+/// must still start. Linked without the load flag it must not, which shows that Windows would have
+/// taken the file. Without a Vulkan driver the check run is left out.
 #[cfg(windows)]
 #[test]
 #[ignore = "builds the framework twice, and needs Microsoft's C++ build tools"]
@@ -571,6 +530,7 @@ fn the_windows_build_ships_and_runs() {
     let target = framework_root().join("target/sdk-template-windows");
     let _target_removed = RemovedOnDrop(target.clone());
     let (app, patches) = created_app(&folder, &["--name", "Hello App"]);
+    add_asset(&app.join("assets/images/beach.jpg"));
     take_crates_from_here(&folder, &patches);
     framebind(&app, &target, &["build", "windows", "--allow-screenshots"]);
     framebind(&app, &target, &["build", "windows"]);
@@ -584,7 +544,12 @@ fn the_windows_build_ships_and_runs() {
     let listed = Command::new(tar).args(["-tf", archive]).output();
     let listed = String::from_utf8(listed.expect("tar.exe starts").stdout).expect("UTF-8");
     println!("{listed}");
-    assert_eq!(listed.lines().count(), 2, "the folder and the program");
+    assert!(listed.contains("/assets/images/beach.jpg"));
+    assert_eq!(
+        listed.lines().count(),
+        5,
+        "the program, the asset and three folders"
+    );
 
     let release = app.join(r"target\desktop\windows\release\hello.exe");
     let code = check_code(&release);
@@ -608,7 +573,7 @@ fn the_windows_build_ships_and_runs() {
     std::fs::copy(&release, &program).expect("the program is copied");
     assert_eq!(check_code(&program), code, "a planted DLL was looked at");
 
-    // The recorded break: no flag, and the planted file stops the program.
+    // Without the flag the planted file stops the program.
     let script = app.join(r"crates\hello-desktop\build.rs");
     let text = std::fs::read_to_string(&script).expect("the build script");
     let without = text.replace("/DEPENDENTLOADFLAG:0x800", "/DEPENDENTLOADFLAG:0");
@@ -623,8 +588,7 @@ fn the_windows_build_ships_and_runs() {
     assert!(!matches!(code, Some(0..=101)), "it started: {code:?}");
 }
 
-/// Runs the compiled build script `program` as cargo runs it for `target_os` and `target_env`,
-/// with `resources` as the tool's variable.
+/// Runs the build script as cargo does. `resources` is the tool's variable.
 fn run_build_script(
     program: &Path,
     (target_os, target_env): (&str, &str),
@@ -647,7 +611,6 @@ fn run_build_script(
     command.output().expect("the build script starts")
 }
 
-/// The build script of the Windows half, compiled alone (it uses the standard library only).
 #[test]
 fn the_build_script_checks_the_resource_file() {
     let folder = TempFolder::new("template-build-script");
@@ -675,7 +638,7 @@ fn the_build_script_checks_the_resource_file() {
             .replace('\r', "")
     };
     assert_eq!(printed(("linux", "gnu"), None), always);
-    // The GNU toolchain takes neither protection: the build says so, and goes on.
+    // The GNU toolchain has neither protection. The script says so and goes on.
     let gnu = printed(("windows", "gnu"), None);
     let warning = gnu
         .strip_prefix(always)
@@ -700,7 +663,7 @@ fn the_build_script_checks_the_resource_file() {
         format!("{always}{flag}cargo:rerun-if-changed={file}\ncargo:rustc-link-arg-bins={file}\n")
     );
 
-    // Each of these stops the build, and no line of the script holds the path given.
+    // Each of these stops the build without printing the path.
     let outside = folder.path.join("secret.res");
     std::fs::write(&outside, b"resources").expect("the file");
     let climbing = app.join("target/../../secret.res");
@@ -711,7 +674,7 @@ fn the_build_script_checks_the_resource_file() {
     let refused = {
         let link = app.join("target/secret-link.res");
         std::os::unix::fs::symlink(folder.path.join("secret.res"), &link).expect("a link");
-        // A line break would start a line of the script's own for cargo to read.
+        // cargo would read what follows the line break as a line of its own.
         let broken = app.join("target/secret\ncargo:rustc-link-arg=x.res");
         std::fs::write(&broken, b"resources").expect("the file");
         [refused, vec![link, broken]].concat()

@@ -1,5 +1,3 @@
-//! Back tests: the JNI values, a back with nothing to pop, and a back gesture over a press.
-
 use super::*;
 
 #[test]
@@ -77,7 +75,7 @@ fn back_gesture_cancels_a_held_press() {
     let (mut host, probe, _) = attached();
     let (_, d) = draw(&mut host, &probe, 0);
     let (x, y) = center(filled(&d, default_theme(false).colors.primary)[0]);
-    // The press waits for its timer inside the scroll view: the Down wants no frame.
+    // Inside a scroll view a press waits for a timer, which asks for no frame.
     assert!(!touch(&mut host, ACTION_DOWN, 0, x, y));
     assert!(host.next_deadline_ns().is_some(), "the press's timer");
     host.back(BACK_STARTED, 0.0, EDGE_LEFT);
@@ -86,7 +84,6 @@ fn back_gesture_cancels_a_held_press() {
         Some(PointerPhase::Cancel),
         "the system took the touch"
     );
-    // The press never showed, so nothing is left to draw.
     assert!(!host.frame(FRAME_NS), "no press is left open");
     assert!(probe.drawn.try_recv().is_err(), "nothing drawn");
     assert_eq!(
@@ -94,7 +91,6 @@ fn back_gesture_cancels_a_held_press() {
         None,
         "the cancel removed the press's timer"
     );
-    // A progress does not touch the pointer.
     let sent = host.core.sent.len();
     host.back(BACK_PROGRESS, 0.5, EDGE_LEFT);
     assert_eq!(host.core.sent.len(), sent);

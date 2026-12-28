@@ -1,36 +1,28 @@
-//! The frame report between the render thread and the app: when the host writes it, what it
-//! logs beside the `frames=` line, and what it costs.
-
 use super::*;
 use crate::testing::{heap, sample_report};
 use framebind_core::{Dimension, Env, LayoutStyle};
 use framebind_render::report::FrameReport;
 
-/// A host over a fake backend. Its root is one element, which reads `Env::frame_report` in a
-/// binding when `reading` (so a write to it changes the layout and wants a frame, as a footer
-/// that shows the report would) and reads nothing otherwise; the test reads the signal itself.
+/// With `reading`, the root reads `Env::frame_report` in a binding, so that a write changes the
+/// layout.
 struct Watched {
     host: TestHost,
     probe: Probe,
     log_lines: Arc<Mutex<Vec<String>>>,
     env: Env,
-    /// The time of the last frame [`Watched::step`] drew.
     now_ns: i64,
 }
 
 impl Watched {
-    /// The app shows statistics when `show`; the backend gives a report when `report`. The
-    /// backend hands each `Drawn` over after it published the frame's report, so a test that
-    /// has received frame `n`'s draw knows that report is there.
+    /// The backend sends each `Drawn` after it published the report, so a test that has it can read
+    /// that report.
     fn new(show: bool, report: bool, reading: bool) -> Watched {
         Watched::with_report(show, report.then(sample_report), reading)
     }
 
-    /// As [`Watched::new`], with the report the backend gives (`None`: it gives none).
     fn with_report(show: bool, report: Option<FrameReport>, reading: bool) -> Watched {
         let (mut host, log_lines) = host_with(gallery());
-        // The `frames=` lines are on by default only in a debug build; these tests read them in
-        // every profile.
+        // Off by default in a release build.
         host.set_frame_stats_logged(true);
         assert!(host.config(DENSITY, 1.0, 0, false));
         let (mut fake, probe) = FakeBackend::new();
@@ -46,7 +38,6 @@ impl Watched {
                 m.set(Some(env));
                 let root = cx.element();
                 if reading {
-                    // The width follows the report, so a write changes the layout.
                     cx.bind_layout(root, move || LayoutStyle {
                         width: Dimension::Dp(
                             env.frame_report
@@ -71,8 +62,7 @@ impl Watched {
         }
     }
 
-    /// The next frame at the deadline the host reports (one frame on when it reports none),
-    /// drawn, as the Choreographer would wake it. Returns its time.
+    /// Draws at the host's deadline, or one frame later if there is none. Returns the time.
     fn step(&mut self) -> i64 {
         let wanted = self.host.next_deadline_ns();
         self.now_ns = wanted
@@ -83,7 +73,6 @@ impl Watched {
         self.now_ns
     }
 
-    /// What the app holds as the report now.
     fn shown(&mut self) -> Option<FrameReport> {
         let env = self.env;
         self.host
@@ -92,7 +81,6 @@ impl Watched {
             .update(|| env.frame_report.get_untracked())
     }
 
-    /// The on-screen statistics line the app holds now.
     fn line(&mut self) -> String {
         let env = self.env;
         self.host
@@ -101,13 +89,11 @@ impl Watched {
             .update(|| env.frame_stats.get_untracked())
     }
 
-    /// Frame `n`, drawn.
     fn draw(&mut self, n: i64) -> bool {
         draw(&mut self.host, &self.probe, n).0
     }
 
-    /// Frames `1..=last` of a running animation; the frame numbers after which the app held a
-    /// report it did not hold before.
+    /// Draws up to frame `last`, and returns the frames after which the app had a new report.
     fn frames_that_wrote(&mut self, last: i64) -> Vec<i64> {
         let mut written = Vec::new();
         let mut known = self.shown();
@@ -123,7 +109,6 @@ impl Watched {
     }
 }
 
-/// A watched host that has drawn frame 0 and runs an animation, so every frame wants the next.
 fn running(show: bool, report: bool, reading: bool) -> (Watched, framebind_core::Ticker) {
     let mut w = Watched::new(show, report, reading);
     w.draw(0);
@@ -135,8 +120,7 @@ fn running(show: bool, report: bool, reading: bool) -> (Watched, framebind_core:
 fn reports_reach_the_app_once_a_second() {
     let (mut w, _ticker) = running(true, true, false);
     let written = w.frames_that_wrote(130);
-    // Frame 1 follows a frame that wanted none (the animation started after it), so the first
-    // report shows with frame 2, the first frame that is due.
+    // Frame 1 follows a frame that wanted none, so frame 2 is the first that is due.
     assert_eq!(written.first(), Some(&2), "{written:?}");
     assert!(written.len() >= 2, "a report every second: {written:?}");
     for pair in written.windows(2) {
@@ -147,13 +131,11 @@ fn reports_reach_the_app_once_a_second() {
     }
 }
 
-/// The footer's third number is the report's GPU time, the second the render thread's CPU time
-/// (7 µs in the fake's draw, whatever the report says).
+/// The fake's draws always take 7 µs of render time, whatever the report says.
 #[test]
 fn the_footer_line_shows_the_reported_gpu_time() {
     let mut report = sample_report();
     report.gpu_ns = Some(2_340_000);
-    // A footer that took its render time from the report would read 5.67 ms.
     report.render_ns = 5_670_000;
     let mut w = Watched::with_report(true, Some(report), false);
     w.draw(0);
@@ -167,8 +149,6 @@ fn the_footer_line_shows_the_reported_gpu_time() {
     );
 }
 
-/// An app whose backend makes no report still gets a footer: the render time, and `--` for
-/// the GPU.
 #[test]
 fn without_a_report_the_footer_has_no_gpu_time() {
     let (mut w, _ticker) = running(true, false, false);
@@ -177,9 +157,8 @@ fn without_a_report_the_footer_has_no_gpu_time() {
     assert!(line.ends_with(" ms · render 0.01 ms · gpu -- ms"), "{line}");
 }
 
-/// A statistics step reads the published report once (one lock): the line's GPU time and the
-/// report the app holds are the same publish. The `frames=` log is off, so its own read of the
-/// report is not in the count.
+/// So the line's GPU time and the app's report agree. The `frames=` log is off, since it reads the
+/// report too.
 #[test]
 fn a_statistics_step_reads_the_report_once() {
     use crate::render_thread::REPORT_READS;
@@ -198,13 +177,11 @@ fn a_statistics_step_reads_the_report_once() {
 
 #[test]
 fn a_report_alone_wants_no_frame() {
-    // The frame of the second write, found in a run of its own.
     let write_frame = {
         let (mut w, _ticker) = running(true, true, true);
         w.frames_that_wrote(130)[1]
     };
-    // The animation stops just before it, so that frame is the last one anything else wants:
-    // its write changes what the app reads, and must ask for nothing more.
+    // The animation stops just before, so that nothing but the write could ask for another frame.
     let (mut w, ticker) = running(true, true, true);
     for n in 1..write_frame {
         w.draw(n);
@@ -253,7 +230,6 @@ fn no_report_is_written_while_stats_hidden() {
     );
 }
 
-/// The keys of a `key=value` line, in order.
 fn keys_of(line: &str) -> Vec<&str> {
     line.split(' ')
         .map(|t| t.split_once('=').expect("key=value").0)
@@ -278,9 +254,7 @@ fn the_report_line_follows_the_frames_line() {
 fn the_ui_time_is_the_previous_frames() {
     const HOUR_NS: u64 = 3_600_000_000_000;
     let (mut w, _ticker) = running(true, true, false);
-    // Before each frame the previous frame's UI time is set to an hour, a value no real frame
-    // has, so neither the written report nor the logged one can pick up the current frame's
-    // time (which the host sets only at the end of the frame) by chance.
+    // An hour is no real frame's time, so the current frame's own time cannot be mistaken for it.
     let mut written = None;
     for n in 1..=70 {
         w.host.core.last_ui = Some(Duration::from_secs(3600));
@@ -328,19 +302,14 @@ fn the_frames_line_is_unchanged() {
     }
 }
 
-/// What one counted frame did.
 struct CountedFrame {
-    /// The UI thread's heap operations in `HostCore::frame`.
     ops: u64,
-    /// The app held a report it did not hold before.
     report_written: bool,
-    /// The statistics line's text changed (it shows the real clock's microseconds, so whether
-    /// it changed from one second to the next is not the test's to choose).
+    /// Not predictable, since the line shows real times.
     line_changed: bool,
 }
 
-/// Frames `71..=200` of a running animation with the statistics shown and the `frames=` log
-/// off, counted. The first 70 frames warm the statistics window and the first writes.
+/// The first 70 frames fill the statistics window and make the first writes.
 fn counted_frames(report: bool) -> Vec<CountedFrame> {
     let (mut w, _ticker) = running(true, report, false);
     w.host.set_frame_stats_logged(false);
@@ -368,22 +337,15 @@ fn counted_frames(report: bool) -> Vec<CountedFrame> {
     frames
 }
 
-/// The report step of a statistics step: the read of the latest report and its write to the
-/// app (`HostCore::latest_report`, `HostCore::write_report_to_app`).
 fn report_step(host: &mut TestHost) {
     let report = host.core.latest_report();
     host.core.write_report_to_app(report);
 }
 
-/// What the report step of a frame (`HostCore::write_report_to_app`) costs on the UI thread when
-/// the report differs from the one the app holds: none, as the signal's write reuses its box
-/// (2 before 2026-12-18).
+/// The signal's write reuses its box.
 const REPORT_WRITE_HEAP_OPS: u64 = 0;
 
-/// What the statistics line costs in the frame that writes it, when its text is the same as
-/// before (the string is made and dropped; see `the_stats_line_is_one_allocation`) and when
-/// it changed (the string is made and kept, and the old one's text freed: the signal's write
-/// reuses its box; 4 before 2026-12-18).
+/// The line is allocated once, and it or the one it replaces is freed.
 const STATS_LINE_SAME_HEAP_OPS: u64 = 2;
 const STATS_LINE_CHANGED_HEAP_OPS: u64 = 2;
 
@@ -397,21 +359,16 @@ fn line_heap_ops(frame: &CountedFrame) -> u64 {
 
 #[test]
 fn the_report_write_costs_exact_heap_operations() {
-    // The step on its own.
     let (mut w, _ticker) = running(true, true, false);
     for n in 1..=5 {
-        // Another frame, so the render thread's report differs from the one written before.
+        // Another frame, so that the report differs.
         w.draw(n);
         let host = &mut w.host;
         let ops = heap::ops_here(|| report_step(host));
         assert_eq!(ops, REPORT_WRITE_HEAP_OPS, "write {n}");
     }
-    // The same step with nothing new to write only compares.
     let host = &mut w.host;
     assert_eq!(heap::ops_here(|| report_step(host)), 0);
-    // Whole frames, with the report on and off. A frame between the writes touches no heap.
-    // The frame that writes costs the statistics line's operations, and with the report on
-    // the step's two more.
     let off = counted_frames(false);
     let on = counted_frames(true);
     let mut between = 0;
@@ -439,16 +396,11 @@ fn the_report_write_costs_exact_heap_operations() {
     assert!(between >= 120, "{between} frames between writes compared");
 }
 
-// ---- an app paced by its own deadline (a spinner, a caret blink) ----
-
-/// Starts a ticker that sleeps 125 ms after each call, as a spinner's does, so every frame it
-/// draws wants no next frame and the host wakes it at the app's deadline. It stops itself after
-/// `calls` calls.
+/// Sleeps 125 ms after each call, as a spinner does, and stops after `calls` calls.
 fn pace(host: &mut TestHost, calls: u32) -> framebind_core::Ticker {
     pace_every(host, calls, 125)
 }
 
-/// As [`pace`], with a sleep of `sleep_ms` after each call.
 fn pace_every(host: &mut TestHost, calls: u32, sleep_ms: u32) -> framebind_core::Ticker {
     host.core.app.update(|| {
         let slot: Rc<Cell<Option<framebind_core::Ticker>>> = Rc::default();
@@ -467,7 +419,6 @@ fn pace_every(host: &mut TestHost, calls: u32, sleep_ms: u32) -> framebind_core:
     })
 }
 
-/// The `frames=` lines in `log`.
 fn frames_lines(log: &Mutex<Vec<String>>) -> Vec<String> {
     let all = lines(log);
     all.into_iter()
@@ -482,7 +433,6 @@ fn a_paced_app_gets_a_report_a_second() {
     let _ticker = pace(&mut w.host, u32::MAX);
     let mut known = w.shown();
     let mut written = Vec::new();
-    // Five seconds of 125 ms steps.
     for _ in 0..40 {
         let at = w.step();
         let now = w.shown();
@@ -512,7 +462,6 @@ fn a_paced_app_logs_a_line_a_second() {
     }
     let frames = frames_lines(&w.log_lines);
     assert!((4..=5).contains(&frames.len()), "{frames:?}");
-    // The first window counts the frame that opened it too.
     for (i, line) in frames.iter().enumerate() {
         let steps = if i == 0 { "frames=9 " } else { "frames=8 " };
         assert!(line.starts_with(steps), "a window of a second: {line}");
@@ -524,17 +473,13 @@ fn a_paced_app_logs_a_line_a_second() {
     assert_eq!(reports, frames.len(), "a report line with each");
 }
 
-/// A frame that comes before the deadline draws nothing, so the statistics, due or not, do
-/// not give it something to draw.
 #[test]
 fn an_early_frame_writes_no_statistics() {
     let mut w = Watched::new(true, true, false);
     w.draw(0);
-    // Steps of 300 ms do not line up with the second: the step after a write is due a
-    // second on only at the one after.
+    // Steps of 300 ms do not line up with the second.
     let _ticker = pace_every(&mut w.host, u32::MAX, 300);
     let mut written_at = None;
-    // The first call, which puts the ticker to sleep.
     w.step();
     let mut known = w.shown();
     let deadline = loop {
@@ -550,7 +495,6 @@ fn an_early_frame_writes_no_statistics() {
         known = now;
         assert!(at < 20_000_000_000, "a statistics step was never due");
     };
-    // A statistics step is due a millisecond before the deadline, a second after the last.
     let (line, report) = (w.line(), w.shown());
     assert!(!w.host.frame(deadline - 1_000_000), "no frame is wanted");
     assert!(w.probe.drawn.try_recv().is_err(), "nothing was drawn");
@@ -562,8 +506,6 @@ fn an_early_frame_writes_no_statistics() {
     );
 }
 
-/// An app that ends its own animation is at rest: its statistics window ends with it, so the
-/// next animation, long after, logs its own first second and not a line over the gap.
 #[test]
 fn a_resting_app_starts_a_new_statistics_window() {
     let mut w = Watched::new(false, false, false);
@@ -572,13 +514,12 @@ fn a_resting_app_starts_a_new_statistics_window() {
     for _ in 0..3 {
         w.step();
     }
-    // The fourth call ends the ticker: its frame draws nothing.
     let last = w.host.next_deadline_ns().expect("the ticker sleeps");
     assert!(!w.host.frame(last));
     assert_eq!(w.host.next_deadline_ns(), None, "the ticker ended");
     w.now_ns = last;
     assert!(frames_lines(&w.log_lines).is_empty(), "under a second");
-    // Five seconds on: a jump of over 10 s would reset the app's clock.
+    // A jump of more than 10 s would reset the app's clock.
     w.now_ns += 5_000_000_000;
     let _second = pace(&mut w.host, u32::MAX);
     // Eight frames reach 875 ms past the first one.
@@ -593,27 +534,23 @@ fn a_resting_app_starts_a_new_statistics_window() {
     assert_eq!(frames_lines(&w.log_lines).len(), 1, "the second second");
 }
 
-/// A timer that changes nothing draws no frame on its own, so a statistics line that is due
-/// at its wake does not give it something to draw.
 #[test]
 fn a_timer_wake_draws_nothing_for_the_line() {
-    // The root reads the report, so a write to it would change the layout and cause a draw.
+    // The root reads the report, so a write to it would cause a draw.
     let mut w = Watched::new(false, true, true);
     w.draw(0);
     w.host.core.app.update(|| {
         framebind_core::after(1_000, || {});
     });
-    // The first frame after the timer counts its delay from.
     w.host.frame(FRAME_NS);
     while w.probe.drawn.try_recv().is_ok() {}
     let wake = w.host.next_deadline_ns().expect("the timer is pending");
-    // Shown from here on, with nothing written before, so the line is due at the wake.
+    // Shown from here on, so the line is due at the wake.
     let env = w.env;
     w.host.core.app.update(|| env.show_frame_stats.set(true));
     assert!(!w.host.frame(wake), "the timer changed nothing");
     assert_eq!(w.shown(), None, "nothing was written");
-    // The render thread answers in order: when a frame forced after the wake is in, the
-    // wake's own draw, had there been one, is in too.
+    // Draws come in order, so a draw at the wake would arrive before this one.
     w.host.core.app.repaint_all();
     w.host.frame(wake + FRAME_NS);
     w.probe.drawn.recv_timeout(WAIT).expect("the forced frame");
@@ -621,8 +558,6 @@ fn a_timer_wake_draws_nothing_for_the_line() {
     assert_eq!(w.host.next_deadline_ns(), None, "the timer fired");
 }
 
-/// An app whose next deadline is a second or more away is at rest: the frame after the gap
-/// starts a new window and does not log a line over it.
 #[test]
 fn a_far_deadline_ends_the_statistics_window() {
     let mut w = Watched::new(false, false, false);

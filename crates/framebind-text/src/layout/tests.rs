@@ -1,6 +1,6 @@
 use super::room::UNPACKABLE_RETRY_FRAMES;
 use super::*;
-use crate::test_support::font;
+use crate::test_support::{TEXT_PAGE, font};
 use framebind_render::color::Rgba;
 use framebind_render::scene::{Kind, Scene};
 use framebind_render::testing;
@@ -33,8 +33,7 @@ fn with_atlas_sets_the_atlas_size() {
 fn missing_glyph_renders_notdef() {
     let mut p = TextPainter::new(font());
     let mut scene = Scene::default();
-    // The fixture font's `.notdef` (glyph 0) is empty: its `glyf` entry
-    // has no bytes. The missing character shapes to it and draws nothing.
+    // The fixture font's `.notdef` is empty: its `glyf` entry has no bytes.
     assert_eq!(crate::shape(p.fonts.primary(), "\u{1F600}", 32.0)[0].id, 0);
     p.draw(&mut scene, "\u{1F600}", (0.0, 40.0), 32.0, WHITE);
     assert_eq!(testing::instances(&scene).glyphs.len(), 0);
@@ -97,11 +96,10 @@ fn color_glyph_goes_to_rgba_atlas() {
     let g = inst.color_glyphs[0];
     assert_eq!((g.bounds[2], g.bounds[3]), (8.0, 6.0));
     assert_eq!((g.uv[2], g.uv[3]), (8.0, 6.0));
-    // The text color does not tint it.
     assert_eq!(g.opacity, 1.0);
     let atlas = p.color_atlas().expect("color atlas");
     assert_eq!(atlas.bytes_per_pixel(), 4);
-    // The atlas holds the bitmap's straight RGBA texels where the uv says.
+    // Straight RGBA texels where the uv says.
     let ups = p.take_uploads();
     let region = ups
         .iter()
@@ -117,7 +115,6 @@ fn color_glyph_goes_to_rgba_atlas() {
         })
         .expect("the emoji's color region");
     assert_eq!(region, emoji_pixels());
-    // Its stream starts with a color resize; the grey stream is untouched by it.
     let first_color = ups.iter().find(|u| u.atlas() == Some(Atlas::Color));
     assert!(matches!(first_color, Some(TextureUpload::ColorResize(_))));
     assert!(
@@ -125,7 +122,6 @@ fn color_glyph_goes_to_rgba_atlas() {
             .filter(|u| u.atlas() == Some(Atlas::Grey))
             .all(|u| !matches!(u, TextureUpload::Region { w: 8, h: 6, .. }))
     );
-    // Drawn again, it comes from the cache.
     p.draw(&mut scene, "\u{1F600}", (10.0, 40.0), EMOJI_PX, WHITE);
     assert!(p.take_uploads().is_empty());
 }
@@ -143,10 +139,8 @@ fn rgba_atlas_created_lazily() {
     );
     p.draw(&mut scene, "ok \u{1F44D}", (0.0, 80.0), EMOJI_PX, WHITE);
     let atlas = p.color_atlas().expect("made by the first emoji");
-    // 1 MiB to start (512 px of RGBA), growing to at most 4 MiB.
     assert_eq!(atlas.size(), 512);
     assert_eq!(atlas.max_size(), 1024);
-    // A new GPU texture gets both atlases again, each from a resize.
     p.take_uploads();
     p.reupload_all();
     let ups = p.take_uploads();
@@ -169,18 +163,16 @@ fn mixed_text_emits_both_glyph_kinds() {
     );
     p.draw_layout(&mut scene, &layout, (5.0, 5.0), Rgba(10, 20, 30, 128));
     let inst = testing::instances(&scene);
-    // "H", "i", "!" are grey; 😀, the three people and the two regional indicators are
-    // color (this test font has no ligatures).
+    // "H", "i", "!" are grey. 😀, the three people and the two regional indicators are colour, since
+    // this test font has no ligatures.
     assert_eq!(inst.glyphs.len(), 3);
     assert_eq!(inst.color_glyphs.len(), 6);
-    // Opacity follows the text color's alpha; grey glyphs keep their color.
     for g in &inst.color_glyphs {
         assert!((g.opacity - 128.0 / 255.0).abs() < 1e-6);
     }
-    // Grey glyphs first, then the color glyphs, all in one layer.
     let kinds: Vec<Kind> = scene.batches().iter().map(|b| b.kind).collect();
     assert_eq!(kinds, [Kind::Glyph, Kind::ColorGlyph]);
-    // Color glyphs are not placed by sub-pixel buckets: one atlas entry for all six.
+    // Colour glyphs have no sub-pixel buckets.
     assert_eq!(p.color_atlas().expect("atlas").len(), 1);
 }
 
@@ -196,8 +188,7 @@ fn unpaintable_colr_font_draws_monochrome_outlines() {
         WHITE,
     );
     let inst = testing::instances(&scene);
-    // Its COLR table has no palette and cannot be painted: the outlines draw in the
-    // text color instead, and never as .notdef or an empty box.
+    // Its COLR table cannot be painted, so the outlines draw in the text colour.
     assert_eq!(inst.color_glyphs.len(), 0);
     assert_eq!(inst.glyphs.len(), 2);
     assert!(p.color_atlas().is_none());
@@ -216,7 +207,6 @@ fn atlas_generation_covers_both_atlases() {
         start,
         "making the color atlas moves nothing"
     );
-    // Fill the color atlas with stale entries at many sizes, then force a repack.
     let mut px = 40.0;
     let mut repacked = false;
     for frame in 0..400 {
@@ -240,8 +230,7 @@ fn glyph_ids(p: &mut TextPainter, text: &str) -> Vec<(u32, u16)> {
         .collect()
 }
 
-/// The real system emoji font, when there is one: macOS's Apple Color Emoji (sbix), or the
-/// file `UI_TEXT_EMOJI_FONT` names (e.g. a CBDT Noto Color Emoji). Never checked in.
+/// Reads macOS's Apple Color Emoji, or the file that `UI_TEXT_EMOJI_FONT` names.
 #[test]
 #[ignore = "reads a large system font file"]
 fn system_emoji_font_draws_in_color() {
@@ -273,7 +262,7 @@ fn system_emoji_font_draws_in_color() {
     assert!(colorful, "the emoji pixels are not grey");
 }
 
-/// The straight RGBA texels of the color region uploaded for `g` (a color glyph instance).
+/// The straight RGBA texels of the region uploaded for the colour glyph `g`.
 fn color_texels(
     ups: &[TextureUpload],
     g: &framebind_render::instances::ColorGlyphInstance,
@@ -319,7 +308,7 @@ fn downscaled_bitmaps_have_no_dark_fringes() {
         if t[3] < 255 {
             edge += 1;
         }
-        // Straight color stays the disc's red; only alpha falls off at the edge.
+        // Straight colour stays the disc's red. Only alpha falls off at the edge.
         assert!(t[0] >= 253 && t[1] <= 2 && t[2] <= 2, "fringe texel {t:?}");
     }
     assert!(edge > 0, "the edge is anti-aliased");
@@ -348,9 +337,7 @@ fn cbdt_glyphs_decode_with_their_bearings() {
     }
 }
 
-/// A font with `COLR` versions 0 and 1: 😀 is "O" with a version 1 paint (red at half alpha) and
-/// a version 0 layer (the foreground), 👍 is "I" with a red version 0 layer, and 🎉 is "H" with a
-/// version 0 layer in the foreground.
+/// A font with `COLR` versions 0 and 1. See [`crate::test_support::both_versions_font_bytes`].
 fn both_versions_font() -> Font {
     Font::from_bytes(crate::test_support::both_versions_font_bytes(), 0).expect("font")
 }
@@ -361,7 +348,7 @@ fn colr_glyphs_paint_from_version_1_else_0() {
     assert_eq!(font.color_format(), ColorFormat::Layers);
     let mut p = TextPainter::new(font);
     let mut scene = Scene::default();
-    // Text color green: it must not show through a foreground layer.
+    // The green text colour must not show through a layer in the text colour.
     p.draw(
         &mut scene,
         "\u{1F600}\u{1F44D}\u{1F389}",
@@ -375,7 +362,7 @@ fn colr_glyphs_paint_from_version_1_else_0() {
     let inside = |g, alpha: std::ops::RangeInclusive<u8>| -> Vec<[u8; 3]> {
         color_texels(&ups, g)
             .chunks(4)
-            // Only the inside, not the antialiased edge.
+            // Without the antialiased edge.
             .filter(|t| alpha.contains(&t[3]))
             .map(|t| [t[0], t[1], t[2]])
             .collect()
@@ -383,11 +370,10 @@ fn colr_glyphs_paint_from_version_1_else_0() {
     let only = |colors: &[[u8; 3]], color: [u8; 3]| {
         !colors.is_empty() && colors.iter().all(|&c| c == color)
     };
-    // 😀 has a version 1 paint, so it is red at half alpha, not the version 0 foreground.
+    // The version 1 paint: red at half alpha.
     let face = inside(&inst.color_glyphs[0], 120..=136);
     assert!(only(&face, [255, 0, 0]), "{face:?}");
     assert!(inside(&inst.color_glyphs[0], 250..=255).is_empty());
-    // 👍 has version 0 layers only.
     let thumbs = inside(&inst.color_glyphs[1], 250..=255);
     assert!(only(&thumbs, [255, 0, 0]), "{thumbs:?}");
     let party = inside(&inst.color_glyphs[2], 250..=255);
@@ -397,15 +383,14 @@ fn colr_glyphs_paint_from_version_1_else_0() {
 
 #[test]
 fn unpaintable_colr_outlines_are_not_reported() {
-    // Only an emoji that draws nothing at all is reported (see
-    // `bad_colr_falls_back_to_outline_then_diagnostic`); these outlines draw.
+    // These outlines draw. Only an emoji that draws nothing is reported (see
+    // `bad_colr_falls_back_to_outline_then_diagnostic`).
     let mut p = TextPainter::with_collection(emoji_collection(&["colrv1.ttf"]));
     let mut scene = Scene::default();
     p.draw(&mut scene, "plain", (0.0, 40.0), EMOJI_PX, WHITE);
     assert!(!p.emoji_without_color());
     p.draw(&mut scene, "\u{1F600}", (0.0, 40.0), EMOJI_PX, WHITE);
     assert!(!p.emoji_without_color());
-    // A color emoji font never reports it.
     let mut p = emoji_painter();
     p.draw(&mut scene, "\u{1F600}", (0.0, 40.0), EMOJI_PX, WHITE);
     assert!(!p.emoji_without_color());
@@ -413,17 +398,16 @@ fn unpaintable_colr_outlines_are_not_reported() {
 
 use crate::test_support::{NOTO_COLRV1, NOTO_EMOJI, noto_colrv1_bytes, with_colr_patched};
 
-/// The size the COLRv1 tests draw at, with the baseline at y = [`BASELINE`].
+/// The size of the COLRv1 tests, with the baseline at y = [`BASELINE`].
 const NOTO_PX: f32 = 48.0;
 const BASELINE: f32 = 60.0;
 
-/// A painter whose only emoji family is the Noto COLRv1 subset.
 fn noto_painter() -> TextPainter {
     TextPainter::with_collection(emoji_collection(&[NOTO_COLRV1]))
 }
 
-/// Draws `text` at [`NOTO_PX`] and returns the color glyphs it pushed with their straight
-/// RGBA texels, and how many grey glyphs it pushed.
+/// Draws `text` at [`NOTO_PX`]. Returns the colour glyphs with their straight RGBA texels, and the
+/// number of grey glyphs.
 fn draw_colored(
     p: &mut TextPainter,
     text: &str,
@@ -443,7 +427,7 @@ fn draw_colored(
     (color, inst.glyphs.len())
 }
 
-/// Hue in degrees of a straight RGB texel, or `None` when it is nearly grey.
+/// Hue in degrees, or `None` for a nearly grey texel.
 fn hue(t: &[u8]) -> Option<f32> {
     let [r, g, b] = [t[0], t[1], t[2]].map(f32::from);
     let (max, min) = (r.max(g).max(b), r.min(g).min(b));
@@ -461,7 +445,7 @@ fn hue(t: &[u8]) -> Option<f32> {
     Some(h.rem_euclid(360.0))
 }
 
-/// The centre of the most common 10° hue bin among the opaque, colorful texels.
+/// The centre of the most common 10° hue bin among the opaque, colourful texels.
 fn dominant_hue(texels: &[u8]) -> f32 {
     let mut bins = [0usize; 36];
     for t in texels.chunks(4).filter(|t| t[3] == 255) {
@@ -489,7 +473,6 @@ fn colrv1_emoji_draw_in_color() {
         assert!(w > 0.0 && h > 0.0, "{emoji}: not empty");
         let atlas = p.color_atlas().expect("color atlas").size() as f32;
         assert!(g.uv[0] + w <= atlas && g.uv[1] + h <= atlas, "{emoji}");
-        // About one em, standing on the baseline with its descender below it.
         assert!(
             (NOTO_PX * 0.8..=NOTO_PX * 1.4).contains(&h),
             "{emoji}: {:?}",
@@ -507,7 +490,7 @@ fn colrv1_emoji_draw_in_color() {
         );
         let (w, h) = (w as usize, h as usize);
         assert_eq!(texels.len(), w * h * 4);
-        // The 1 px padding: nothing is cut off at the edges.
+        // With 1 px of padding nothing is cut off at the edges.
         for (i, t) in texels.chunks(4).enumerate() {
             let (tx, ty) = (i % w, i / w);
             if tx == 0 || ty == 0 || tx == w - 1 || ty == h - 1 {
@@ -529,7 +512,6 @@ fn colrv1_emoji_draw_in_color() {
         distinct.sort_unstable();
         distinct.dedup();
         assert!(distinct.len() >= 2, "{emoji}: {distinct:?}");
-        // Straight alpha: a transparent texel carries no color.
         assert!(
             texels.chunks(4).all(|t| t[3] > 0 || t[..3] == [0, 0, 0]),
             "{emoji}"
@@ -604,7 +586,7 @@ fn keycap_draws() {
     assert_eq!(ids.len(), 1, "{ids:?}");
     let (color, grey) = draw_colored(&mut p, keycap);
     assert_eq!((color.len(), grey), (1, 0));
-    // Not the plain digit: the keycap has its square around it.
+    // The keycap, not the plain digit.
     let digit = char_glyph(
         &Font::from_bytes(noto_colrv1_bytes(), 0).expect("font"),
         '1',
@@ -633,7 +615,6 @@ fn colrv1_drawn_once_per_size() {
     assert_eq!(p.color_atlas().expect("color atlas").len(), 2);
 }
 
-/// The COLR header field at `at` (an Offset32) set to `value`.
 fn set_u32(colr: &mut [u8], at: usize, value: u32) {
     colr[at..at + 4].copy_from_slice(&value.to_be_bytes());
 }
@@ -642,15 +623,14 @@ fn get_u32(colr: &[u8], at: usize) -> usize {
     u32::from_be_bytes([colr[at], colr[at + 1], colr[at + 2], colr[at + 3]]) as usize
 }
 
-/// The COLRv1 header's baseGlyphListOffset and clipListOffset.
+/// The header's baseGlyphListOffset and clipListOffset.
 const BASE_GLYPH_LIST: usize = 14;
 const CLIP_LIST: usize = 22;
 
 #[test]
 fn bad_colr_falls_back_to_outline_then_diagnostic() {
     let noto = noto_colrv1_bytes();
-    // A header ttf-parser cannot read, and paint offsets that lead nowhere (the table
-    // reads, but nothing paints).
+    // An unreadable header, and paint offsets that lead nowhere.
     let unreadable = with_colr_patched(&noto, |colr| {
         set_u32(colr, BASE_GLYPH_LIST, 0xFFFF_FF00);
     });
@@ -664,14 +644,13 @@ fn bad_colr_falls_back_to_outline_then_diagnostic() {
     for bytes in [unreadable, unpainted] {
         let mut p = TextPainter::new(Font::from_bytes(bytes, 0).expect("font"));
         let (color, grey) = draw_colored(&mut p, "\u{1F600}");
-        // Noto's base glyphs have empty outlines: nothing to draw, so it is reported.
+        // Noto's base glyphs have empty outlines, so nothing is drawn.
         assert_eq!((color.len(), grey), (0, 0));
         assert!(p.color_atlas().is_none());
         assert!(p.emoji_without_color(), "reported");
         assert!(!p.emoji_without_color(), "once");
     }
-    // A COLRv1 glyph that paints nothing but has an outline: the outline draws, in the
-    // text color, and nothing is reported.
+    // A COLRv1 glyph that paints nothing but has an outline.
     let (base, _) = crate::test_support::emoji_base(&[]);
     let o = crate::test_support::latin_glyph('O');
     let colr = crate::test_support::colr_v1_list_table(&[(o, 0x00FF_FFFF)]);
@@ -706,7 +685,6 @@ fn colrv1_without_a_clip_list_uses_the_painted_bounds() {
             assert_eq!(t[3], 0, "edge texel ({tx}, {ty}) is painted");
         }
     }
-    // The outlines' boxes are at least as big as the font's clip box, and not much bigger.
     let c = clipped[0].0.bounds;
     assert!(
         g.bounds[2] >= c[2] - 2.0 && g.bounds[2] <= c[2] * 1.5,
@@ -733,8 +711,7 @@ fn emoji_without_color_stays_false_for_colrv1() {
     assert!(!p.emoji_without_color());
 }
 
-/// Prints how long one 48 px COLRv1 emoji takes to rasterise (run in release with
-/// `--nocapture`; there is no timed assertion).
+/// Prints how long one 48 px COLRv1 emoji takes to rasterise.
 #[test]
 fn colrv1_rasterise_time() {
     let font = Font::from_bytes(noto_colrv1_bytes(), 0).expect("font");
@@ -769,8 +746,7 @@ fn colrv1_rasterise_time() {
 
 #[test]
 fn oversized_grey_glyph_is_never_rasterised() {
-    // A 64 px atlas and a 200 px "M": it can never fit, so it is not rasterised into a
-    // bitmap at all, and is remembered so the check is not redone every frame.
+    // A 200 px "M" can never fit a 64 px atlas. It is never rasterised, and it is remembered.
     let mut p = TextPainter::with_atlas(font(), 64, 64);
     let mut scene = Scene::default();
     let mut frame = |p: &mut TextPainter| {
@@ -784,10 +760,8 @@ fn oversized_grey_glyph_is_never_rasterised() {
         frame(&mut p);
     }
     assert_eq!(p.rasterised, 0);
-    // Small text still draws.
     p.draw(&mut scene, "M", (0.0, 40.0), 20.0, WHITE);
     assert_eq!(testing::instances(&scene).glyphs.len(), 1);
-    // The size is judged from the outline before any bitmap is made.
     let m = crate::shape(&font(), "M", 200.0)[0].id;
     let fixture = font();
     let mut scratch = OutlineScratch::default();
@@ -814,8 +788,7 @@ fn wipe_frees_the_kept_outline_scratch() {
 
 #[test]
 fn grey_glyphs_that_do_not_fit_a_full_atlas_are_not_rasterised_every_frame() {
-    // A 32 px atlas fits only a few 14 px glyphs; the rest are rasterised once, then
-    // skipped until the atlas changes or a while has passed.
+    // A 32 px atlas fits only a few 14 px glyphs.
     let mut p = TextPainter::with_atlas(font(), 32, 32);
     let mut scene = Scene::default();
     let text = "ABCDEFGHIJKLMNOP";
@@ -831,13 +804,12 @@ fn grey_glyphs_that_do_not_fit_a_full_atlas_are_not_rasterised_every_frame() {
     for _ in 0..5 {
         frame(&mut p);
     }
-    // Tried again every other frame (frames 3 and 5), not every frame.
+    // Tried again every other frame (frames 3 and 5).
     assert_eq!(
         p.rasterised,
         first + 2 * misses,
         "the misses are remembered"
     );
-    // A new texture is a fresh chance for them.
     p.reupload_all();
     frame(&mut p);
     assert!(p.rasterised > first);
@@ -845,8 +817,7 @@ fn grey_glyphs_that_do_not_fit_a_full_atlas_are_not_rasterised_every_frame() {
 
 #[test]
 fn color_font_glyph_too_big_for_its_outline_is_never_rasterised() {
-    // A COLRv1 "O" whose paint graph the budget refuses, so only its outline could be
-    // drawn, at a size whose outline no 64 px atlas holds.
+    // The budget refuses the paint graph, and no 64 px atlas holds the outline.
     let o = crate::test_support::latin_glyph('O');
     let paints = crate::test_support::composite_bomb(14);
     let bytes = crate::test_support::colr_font_with(&[(o, 0)], &paints, &[], &[], &[]);
@@ -864,10 +835,10 @@ fn color_font_glyph_too_big_for_its_outline_is_never_rasterised() {
 
 #[test]
 fn grey_misses_get_another_try_after_two_frames() {
-    // A full 32 px atlas: the letters that missed it are drawn alone from then on, so the
-    // first letters go stale and make room, and the misses appear within three frames.
+    // The letters that missed the full atlas are drawn alone from then on, so the first letters go
+    // stale and make room.
     let mut p = TextPainter::with_atlas(font(), 32, 32);
-    // About seven of these 14 px letters fit at once.
+    // About seven of these letters fit at once.
     let letters: Vec<char> = "ABCDEFGHIJ".chars().collect();
     let key = |c: char| GlyphKey {
         font_id: 0,
@@ -901,7 +872,7 @@ fn grey_misses_get_another_try_after_two_frames() {
 
 #[test]
 fn unpackable_color_glyph_is_not_rasterised_every_frame() {
-    // A 64 px wide emoji and a color atlas of at most 64 px: it never fits.
+    // A 64 px wide emoji never fits a colour atlas of at most 64 px.
     let pixels = vec![200; 64 * 6 * 4];
     let font = crate::test_support::sbix_font_bytes(EMOJI_PPEM, 64, 6, &pixels);
     let mut p = TextPainter::new(Font::from_bytes(font, 0).expect("font"));
@@ -917,19 +888,16 @@ fn unpackable_color_glyph_is_not_rasterised_every_frame() {
         frame(&mut p);
     }
     assert_eq!(p.rasterised, 1, "remembered as unpackable");
-    // A new texture (or a repack) may have room: try again, once.
     p.reupload_all();
     frame(&mut p);
     frame(&mut p);
     assert_eq!(p.rasterised, 2);
-    // And now and then, in case stale entries can be evicted by now.
     for _ in 0..UNPACKABLE_RETRY_FRAMES {
         frame(&mut p);
     }
     assert_eq!(p.rasterised, 3);
 }
 
-/// Lays `text` out at `px` and `weight` with `p` and draws it at (10, 60): its scene.
 fn draw_at(p: &mut TextPainter, text: &str, px: f32, weight: u16) -> Scene {
     let style = TextStyle {
         size: px,
@@ -946,7 +914,7 @@ fn draw_at(p: &mut TextPainter, text: &str, px: f32, weight: u16) -> Scene {
 #[test]
 fn each_weight_has_its_own_glyphs() {
     use crate::weight::{BOLD, REGULAR};
-    // A static face: drawn emboldened from 600, as it is below.
+    // A static face is emboldened from 600.
     let mut p = TextPainter::new(font());
     let glyph =
         |p: &mut TextPainter, w: u16| testing::instances(&draw_at(p, "M", 48.0, w)).glyphs[0];
@@ -977,11 +945,9 @@ fn each_weight_has_its_own_glyphs() {
         };
         assert!(p.atlas().contains(key), "{w}");
     }
-    // Each comes from the atlas from now on.
     glyph(&mut p, BOLD);
     glyph(&mut p, REGULAR);
     assert_eq!(p.rasterised, 3);
-    // Plain `draw` is at the regular weight.
     p.draw(&mut Scene::default(), "M", (10.0, 60.0), 48.0, WHITE);
     assert_eq!(p.rasterised, 3);
 }
@@ -993,8 +959,8 @@ fn variable_glyphs_are_drawn_on_their_axis() {
     let mut p = TextPainter::new(font);
     let glyph =
         |p: &mut TextPainter, w: u16| testing::instances(&draw_at(p, "M", 50.0, w)).glyphs[0];
-    // At 900 every point of "M" moves right by 120 units: 6 px at 50 px. The 400 glyph is
-    // drawn after it, so it shows that the scaler does not keep 900's coordinates.
+    // At 900 every point of "M" moves right by 120 units, 6 px at 50 px. The 400 glyph comes after
+    // it to show that 900's coordinates are not kept.
     let heavy = glyph(&mut p, 900);
     let regular = glyph(&mut p, 400);
     let shift = f32::from(M_SHIFT_AT_900) * 50.0 / 1000.0;
@@ -1029,8 +995,8 @@ fn clear_glyphs_empties_atlas_and_draw_rasterises_again() {
     let generation = p.atlas_generation();
     p.clear_glyphs();
     assert!(p.atlas().is_empty(), "no glyph of what was shown is kept");
-    // The texture is blanked by a clear, not by a full region of zeros. The new atlas's
-    // resize, not taken yet, stays ahead of it.
+    // The texture is blanked by a clear, not by a region of zeros. The new atlas's resize stays
+    // ahead of it.
     let ups = p.take_uploads();
     assert_eq!(
         ups,
@@ -1051,14 +1017,12 @@ fn clear_glyphs_empties_atlas_and_draw_rasterises_again() {
     assert!(!p.atlas().is_empty());
 }
 
-/// Every field of each quad, to compare two scenes exactly.
 fn fields(g: &[framebind_render::instances::GlyphInstance]) -> Vec<[[f32; 4]; 4]> {
     g.iter()
         .map(|g| [g.bounds, g.uv, g.color, g.clip])
         .collect()
 }
 
-/// The glyph quads of `text` at 32 px, drawn by `draw` into a fresh scene.
 fn quads(
     p: &mut TextPainter,
     text: &str,
@@ -1082,7 +1046,7 @@ fn scale_one_is_draw_layout_exactly() {
     let scaled = quads(&mut p, "Network", |p, s, l| {
         p.draw_layout_scaled(s, l, at, 1.0, WHITE);
     });
-    // `draw` is another path to the same glyphs: it never goes through the scaled form.
+    // `draw` never goes through the scaled form.
     let baseline = p
         .layout(
             "Network",
@@ -1100,7 +1064,6 @@ fn scale_one_is_draw_layout_exactly() {
     assert_eq!(plain.len(), 7);
     assert_eq!(fields(&plain), fields(&scaled));
     assert_eq!(fields(&plain), fields(&reference));
-    // Placed on whole pixels from the origin's own fraction, as the unscaled draw does.
     assert!(
         plain
             .iter()
@@ -1144,8 +1107,8 @@ fn a_moving_scale_makes_no_new_raster() {
     p.draw_layout_scaled(&mut scene, &layout, (0.0, 0.0), 0.9, WHITE);
     let made = p.rasterised;
     assert!(made > 0);
-    // Up to, not including, 1: a scale of exactly 1 is `draw_layout`, which places glyphs at
-    // the origin's own sub-pixel offsets and so may make a raster of its own.
+    // A scale of exactly 1 is `draw_layout`, which places glyphs at the origin's own sub-pixel
+    // offsets.
     for step in 0..10 {
         let scale = 0.9 + 0.01 * step as f32;
         let origin = (3.17 * step as f32, 5.61 * step as f32);
@@ -1171,9 +1134,6 @@ fn a_bad_scale_or_origin_draws_no_layout() {
     }
 }
 
-/// `wipe` is the one call for what a lock or a move to the background drops of the text: the
-/// paragraphs (`clear_text_caches`) and both atlases, each with a clear queued for its GPU
-/// texture (`clear_glyphs`).
 #[test]
 fn wipe_is_clear_text_caches_and_clear_glyphs() {
     let grey = TextPainter::new(font());
@@ -1207,9 +1167,8 @@ fn wipe_is_clear_text_caches_and_clear_glyphs() {
     }
 }
 
-/// Whether the font's model has no shaping data yet: harfrust keeps its caches of code points
-/// and glyphs in a slot of the model that no call clears. Asking fills an empty slot with a
-/// value harfrust cannot read, so this ends a test that shapes with the font again.
+/// Whether the font's model has no shaping data yet. Asking fills an empty slot with a value
+/// harfrust cannot read, so the font must not shape afterwards.
 fn shaping_data_is_empty(font: &Font) -> bool {
     use std::cell::Cell;
     let built = Cell::new(false);
@@ -1224,8 +1183,6 @@ fn shaping_data_is_empty(font: &Font) -> bool {
     built.get()
 }
 
-/// The wipe builds each font's model again: the caches harfrust keeps inside it (the last code
-/// points and glyphs it shaped) go with the old model, and the next layout makes them anew.
 #[test]
 fn the_wipe_builds_the_fonts_model_again() {
     let mut p = TextPainter::new(font());
@@ -1242,9 +1199,7 @@ fn the_wipe_builds_the_fonts_model_again() {
     );
 }
 
-/// The wipe frees the tables keyed by what was shown (each glyph and icon drawn, a hash of
-/// each paragraph laid out, the glyphs that did not fit), so their memory goes back to the
-/// allocator, which wipes it: a cleared table keeps its old keys in place.
+/// A cleared table would keep its old keys in memory.
 #[test]
 fn the_wipe_frees_every_keyed_table() {
     const SQUARE: IconData = IconData::new("square", 24.0, &["M4 4h16v16H4z"], None);
@@ -1269,12 +1224,10 @@ fn the_wipe_frees_every_keyed_table() {
     assert_eq!(p.unpackable.capacity(), 0, "glyphs that did not fit");
 }
 
-// The rasteriser corpus: the glyph pixels of each class, pinned by hash. A class's pin moves
-// only with a change that moves its pixels, and the doc of the pins says which test accepted
-// each one.
+// The rasteriser corpus: the pixels of each class of glyph, pinned by hash. A pin may change only
+// with a change that is meant to move pixels.
 
-/// One rasterised glyph as the painter keeps it: its size, its bearings and its bytes
-/// (coverage, or straight RGBA for a color glyph). No `Debug`: it holds pixels.
+/// One rasterised glyph as the painter keeps it. No `Debug`, because it holds pixels.
 struct GlyphRecord {
     w: u32,
     h: u32,
@@ -1283,7 +1236,6 @@ struct GlyphRecord {
     bytes: Vec<u8>,
 }
 
-/// One glyph of a corpus font: its id, size in px, sub-pixel bucket and weight.
 #[derive(Clone, Copy)]
 struct CorpusCase {
     glyph: u16,
@@ -1292,14 +1244,13 @@ struct CorpusCase {
     weight: u16,
 }
 
-/// A font and the glyphs of it a class records.
 struct CorpusSet {
     font: Font,
     cases: Vec<CorpusCase>,
 }
 
-/// The classes of glyph the corpus records, each with its own pin. CFF outlines are recorded
-/// by the Mac-only `cff_outlines_are_pinned` (no CFF font is checked in).
+/// The classes of glyph the corpus records. CFF outlines are in the Mac-only
+/// `cff_outlines_are_pinned`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RasterClass {
     Outline,
@@ -1319,13 +1270,9 @@ const RASTER_CLASSES: [RasterClass; 6] = [
     RasterClass::Strike,
 ];
 
-/// The sizes, in px, of the grey outline classes.
 const CORPUS_PX: [f32; 6] = [11.0, 14.5, 17.0, 24.0, 48.0, 96.0];
-/// The sizes of the Japanese glyphs and of the CFF classes.
 const CORPUS_CJK_PX: [f32; 2] = [17.0, 48.0];
-/// The Latin glyphs of the outline classes, besides the "ffi" ligature and `.notdef`.
 const CORPUS_LATIN: [char; 7] = ['H', 'a', 'g', '@', 'e', 'i', 'W'];
-/// The Japanese glyphs, from the scene set's `MPLUS1p-Regular.ttf`.
 const CORPUS_JAPANESE: [char; 5] = ['あ', 'ア', '漢', '字', '。'];
 
 fn char_glyph(font: &Font, c: char) -> u16 {
@@ -1333,8 +1280,7 @@ fn char_glyph(font: &Font, c: char) -> u16 {
         .unwrap_or_else(|| panic!("U+{:04X} is in the font", u32::from(c)))
 }
 
-/// The Latin fixture's corpus glyphs: [`CORPUS_LATIN`], the "ffi" ligature (one glyph in
-/// `MPLUS1p-Latin`) and `.notdef`.
+/// [`CORPUS_LATIN`], the "ffi" ligature and `.notdef`.
 fn latin_corpus_glyphs(font: &Font) -> Vec<u16> {
     let mut ids: Vec<u16> = CORPUS_LATIN.iter().map(|&c| char_glyph(font, c)).collect();
     let ffi = crate::shape(font, "ffi", 17.0);
@@ -1344,7 +1290,7 @@ fn latin_corpus_glyphs(font: &Font) -> Vec<u16> {
     ids
 }
 
-/// Every glyph of `glyphs` at each of `sizes`, in each sub-pixel bucket, at `weight`.
+/// Every glyph at each size, in each sub-pixel bucket.
 fn grey_cases(glyphs: &[u16], sizes: &[f32], weight: u16) -> Vec<CorpusCase> {
     let mut cases = Vec::new();
     for &px in sizes {
@@ -1362,7 +1308,7 @@ fn grey_cases(glyphs: &[u16], sizes: &[f32], weight: u16) -> Vec<CorpusCase> {
     cases
 }
 
-/// Color glyphs are drawn in bucket 0 only (`push_glyphs`).
+/// Colour glyphs are drawn in bucket 0 only.
 fn color_cases(glyphs: &[u16], sizes: &[f32]) -> Vec<CorpusCase> {
     grey_cases(glyphs, sizes, weight::REGULAR)
         .into_iter()
@@ -1370,8 +1316,7 @@ fn color_cases(glyphs: &[u16], sizes: &[f32]) -> Vec<CorpusCase> {
         .collect()
 }
 
-/// The Latin fixture and the gallery's full font (the scene set's) at `weight`: on these
-/// static faces 700 is synthetic bold.
+/// On these static faces 700 is synthetic bold.
 fn static_outline_sets(weight: u16) -> Vec<CorpusSet> {
     let latin = crate::test_support::latin_font();
     let cases = grey_cases(&latin_corpus_glyphs(&latin), &CORPUS_PX, weight);
@@ -1390,8 +1335,7 @@ fn static_outline_sets(weight: u16) -> Vec<CorpusSet> {
     ]
 }
 
-/// The variable fixture off its default, at 700 and 250, with "M" (the glyph its `gvar`
-/// moves) added to the Latin glyphs.
+/// The variable fixture off its default, with "M", which its `gvar` moves.
 fn variable_sets() -> Vec<CorpusSet> {
     use crate::test_support::variable_latin_bytes;
     let font = Font::from_bytes(variable_latin_bytes(), 0).expect("font");
@@ -1402,7 +1346,7 @@ fn variable_sets() -> Vec<CorpusSet> {
     vec![CorpusSet { font, cases }]
 }
 
-/// Three glyphs of the Noto COLRv1 subset (a face, a gradient-filled rocket and the rainbow).
+/// A face, a gradient-filled rocket and the rainbow.
 fn colr_v1_sets() -> Vec<CorpusSet> {
     let font = Font::from_bytes(noto_colrv1_bytes(), 0).expect("font");
     let glyphs: Vec<u16> = [NOTO_EMOJI[0], NOTO_EMOJI[5], NOTO_EMOJI[8]]
@@ -1413,8 +1357,7 @@ fn colr_v1_sets() -> Vec<CorpusSet> {
     vec![CorpusSet { font, cases }]
 }
 
-/// `COLR` version 0 records in a version 0 and a version 1 table: "O" (one layer in the
-/// foreground) and "I" (one red layer).
+/// "O" (one layer in the text colour) and "I" (one red layer) in a version 0 and a version 1 table.
 fn colr_v0_sets() -> Vec<CorpusSet> {
     use crate::test_support::{colr_font_bytes, latin_glyph};
     let glyphs = [latin_glyph('O'), latin_glyph('I')];
@@ -1426,8 +1369,7 @@ fn colr_v0_sets() -> Vec<CorpusSet> {
         .into()
 }
 
-/// An opaque red disc on transparent black, `side` px square, straight RGBA (the strike of
-/// `downscaled_bitmaps_have_no_dark_fringes` and of the strike class).
+/// An opaque red disc on transparent black, straight RGBA.
 fn red_disc(side: u32) -> Vec<u8> {
     (0..side * side)
         .flat_map(|i| {
@@ -1442,8 +1384,8 @@ fn red_disc(side: u32) -> Vec<u8> {
         .collect()
 }
 
-/// Color strikes: `CBDT` formats 17 and 18 and the `sbix` emoji at their strike's size, the
-/// `sbix` emoji at a third of it, and the disc of 30 px at 96 ppem drawn at 32 px.
+/// `CBDT` formats 17 and 18 and an `sbix` emoji at their strike's size, the `sbix` emoji at a third
+/// of it, and the disc of 30 px at 96 ppem drawn at 32 px.
 fn strike_sets() -> Vec<CorpusSet> {
     use crate::test_support::{cbdt_font_bytes, latin_glyph, sbix_font_bytes};
     let o = latin_glyph('O');
@@ -1470,8 +1412,7 @@ fn corpus_sets(class: RasterClass) -> Vec<CorpusSet> {
     }
 }
 
-/// The bytes of `uv` in the last uploaded region of its atlas that holds it (a glyph's own
-/// region, or a larger one that holds it: the old atlas after a grow, or the whole atlas).
+/// The bytes of `uv` in the last uploaded region that holds it.
 fn region_texels(ups: &[TextureUpload], color: bool, uv: Rect) -> Vec<u8> {
     let (ux, uy, uw, uh) = (uv.x as u32, uv.y as u32, uv.w as u32, uv.h as u32);
     let bpp = if color { 4 } else { 1 };
@@ -1494,7 +1435,7 @@ fn region_texels(ups: &[TextureUpload], color: bool, uv: Rect) -> Vec<u8> {
     out
 }
 
-/// The atlas key of `case` in a painter's only font (id 0), as `push_glyphs` makes it.
+/// As `push_glyphs` makes it, for font id 0.
 fn corpus_key(case: CorpusCase) -> GlyphKey {
     GlyphKey {
         font_id: 0,
@@ -1505,8 +1446,7 @@ fn corpus_key(case: CorpusCase) -> GlyphKey {
     }
 }
 
-/// Rasterises `case` of the painter's only font (id 0) as a draw would on an atlas miss, and
-/// reads its bytes back from the atlas uploads.
+/// Rasterises `case` as a draw would on an atlas miss, and reads its bytes back from the uploads.
 fn record_glyph(p: &mut TextPainter, case: CorpusCase) -> GlyphRecord {
     let format = p.color_format(0);
     let Found::Entry(entry, color) = p.entry(corpus_key(case), format, case.px, false) else {
@@ -1528,7 +1468,6 @@ fn record_glyph(p: &mut TextPainter, case: CorpusCase) -> GlyphRecord {
     }
 }
 
-/// Each set's glyphs rasterised through a fresh painter of its font, in order.
 fn record_sets(sets: Vec<CorpusSet>) -> Vec<GlyphRecord> {
     let mut out = Vec::new();
     for set in sets {
@@ -1562,11 +1501,8 @@ fn corpus_hash(records: &[GlyphRecord]) -> u64 {
     hash
 }
 
-/// The target triple this build runs on, as `rustc -vV` prints its host for the targets the
-/// framework's tests run on (the tests cannot read Cargo's `TARGET`): this crate's twin of the
-/// gallery's `host_triple` (`tests/scene_set/golden/lines.rs`), which it cannot import. On a
-/// target it does not name exactly, the name matches no row, so the pins fail with the message
-/// to record them and never pass silently.
+/// The target triple this build runs on, because tests cannot read Cargo's `TARGET`. An unknown
+/// target matches no row of the pins and fails.
 fn host_triple() -> String {
     let vendor = if cfg!(target_vendor = "apple") {
         "apple"
@@ -1591,13 +1527,10 @@ fn host_triple() -> String {
     format!("{}-{vendor}-{os}{env}", std::env::consts::ARCH)
 }
 
-/// The classes whose pixels go through the platform's libm, so whose hash can differ between
-/// targets: COLR v1 (`f64::hypot` for a curve's segment count in `colr/path`, `atan2` for sweep
-/// gradients in `colr/gradient.rs`). The others use basic float operations only.
+/// Classes that go through the platform's libm, whose hashes could differ between targets.
 const LIBM_CLASSES: &str = "ColrV1 (hypot, atan2)";
 
-/// Fails naming the target, each class and its hash (never a pixel) when `got` is not
-/// `pinned`, or when this target has no pins (`pinned` is `None`).
+/// Fails with each class and its hash when `got` is not `pinned`, or when this target has no pins.
 fn assert_hashes(got: &[(String, u64)], pinned: Option<&[(String, u64)]>) {
     if pinned == Some(got) {
         return;
@@ -1619,22 +1552,12 @@ fn assert_hashes(got: &[(String, u64)], pinned: Option<&[(String, u64)]>) {
     }
 }
 
-/// One hash per class, by the target triple they were recorded on (macOS 27.3 for the Apple
-/// row, Debian 13 for the Linux row and Windows Server 2025 for the Windows row, 2026-12-26). A
-/// pin is re-recorded only by a change that moves the class's pixels, in every row. A target with
-/// no row fails with the message to record one. The three rows are equal, so every byte of the
-/// corpus is, the classes that call libm included.
+/// One hash per class, by target triple (recorded on macOS 27.3, Debian 13 and Windows Server
+/// 2025). Change a pin only together with a change that is meant to move the class's pixels, in
+/// every row.
 ///
-/// The pixels were swash's, and each class was accepted against swash's live output by a test
-/// that left the tree with swash:
-/// - Outline, Bold and Variable: the grey outline path drew every glyph (256, 256 and 480) with
-///   no byte different from swash's and every size and bearing equal, so the hashes are swash's.
-/// - ColrV0: the crate's own painter, every byte within 2 of swash's (swash blends each layer in
-///   8 bits and truncates twice), size and place equal; re-recorded from 0xe996_a490_a72b_bfc9.
-/// - Strike: the crate's own PNG decoder, every byte equal to swash's at a strike's size and
-///   within 2 scaled (the largest difference found was 0), size and place equal; the hash is
-///   swash's.
-/// - ColrV1: the crate's own painter (the paint graph's pixels never were swash's).
+/// The outline, bold, variable and strike pixels equal those of swash 0.2.10. Those of `ColrV0` are
+/// within 2 per byte.
 const RASTER_CORPUS_PINS: [(&str, [(RasterClass, u64); 6]); 3] = [
     (
         "aarch64-apple-darwin",
@@ -1699,10 +1622,8 @@ fn a_target_without_raster_pins_fails() {
     assert!(message.contains(LIBM_CLASSES), "{message}");
 }
 
-/// The corpus records what it claims: every glyph but `.notdef` draws, color classes in RGBA,
-/// bold differs from the regular outlines, and the variable face's "M" at 700 from its default.
-/// (At 250 the fixture's `gvar`, one tuple peaking at 900, moves nothing: those records pin the
-/// varied-coordinates path drawing the default outline.)
+/// Every glyph but `.notdef` draws, colour classes in RGBA, bold differs from regular, and "M" at
+/// 700 from its default. At 250 the fixture's `gvar` moves nothing.
 #[test]
 fn raster_corpus_draws_what_each_class_claims() {
     let mut hashes = Vec::new();
@@ -1729,7 +1650,6 @@ fn raster_corpus_draws_what_each_class_claims() {
     }
     let hash_of = |c: RasterClass| hashes.iter().find(|h| h.0 == c).expect("class").1;
     assert_ne!(hash_of(RasterClass::Bold), hash_of(RasterClass::Outline));
-    // "M" at 700 is moved by the `gvar`: not the default outline.
     let font = Font::from_bytes(crate::test_support::variable_latin_bytes(), 0).expect("font");
     let m = char_glyph(&font, 'M');
     let mut p = TextPainter::new(font);
@@ -1746,8 +1666,7 @@ fn raster_corpus_draws_what_each_class_claims() {
     assert_ne!(at(&mut p, 700), at(&mut p, weight::REGULAR));
 }
 
-/// The bytes of a system font file, or `None`, with the reason printed, where it does not exist
-/// (a machine that is not a Mac). Any other read error fails.
+/// The bytes of a system font file, or `None` with the reason printed where it does not exist.
 fn system_font(path: &str) -> Option<Vec<u8>> {
     match std::fs::read(path) {
         Ok(bytes) => Some(bytes),
@@ -1759,24 +1678,19 @@ fn system_font(path: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// A `CFF ` font (Android's CJK fallback, Noto Sans CJK, is one too).
+/// A `CFF ` font.
 const HIRAGINO_GB: &str = "/System/Library/Fonts/Hiragino Sans GB.ttc";
-/// A `CFF2` font with an `fvar`; face [`SF_DEVANAGARI`] is ".SF Devanagari".
+/// A `CFF2` font with an `fvar`. Face [`SF_DEVANAGARI`] is ".SF Devanagari".
 const SF_INDIA: &str = "/System/Library/Fonts/SFIndia.ttc";
 const SF_DEVANAGARI: u32 = 1;
 const CFF_GLYPHS: [char; 5] = ['漢', '字', 'あ', 'A', 'g'];
 const CFF2_GLYPHS: [char; 4] = ['क', 'ष', 'अ', 'ह'];
-/// [`corpus_hash`] of the `CFF ` class: face 0 of [`HIRAGINO_GB`], [`CFF_GLYPHS`] at
-/// [`CORPUS_CJK_PX`] in each bucket. The pixels were swash's, and the outline path drew all 40
-/// glyphs with no byte different from swash's, so the hash is swash's.
+/// [`corpus_hash`] of [`CFF_GLYPHS`] in face 0 of [`HIRAGINO_GB`]. The pixels equal swash's.
 const CFF_OUTLINES_HASH: u64 = 0x28f4_757f_4bb1_ef22;
-/// The same for face [`SF_DEVANAGARI`] of [`SF_INDIA`] and [`CFF2_GLYPHS`]. The pixels were
-/// swash's, drawn directly while the pre-pass refused a `CFF2` face with an `fvar`; the outline
-/// path draws all 32 glyphs with no byte different from swash's, so the hash is swash's.
+/// [`corpus_hash`] of [`CFF2_GLYPHS`] in face [`SF_DEVANAGARI`] of [`SF_INDIA`]. The pixels equal
+/// swash's.
 const CFF2_OUTLINES_HASH: u64 = 0x613f_f7f1_99c7_3aa3;
 
-/// Face 0 of [`HIRAGINO_GB`] with [`CFF_GLYPHS`] at [`CORPUS_CJK_PX`] in each bucket, or `None`
-/// where the font does not exist.
 fn cff_sets() -> Option<Vec<CorpusSet>> {
     let bytes = system_font(HIRAGINO_GB)?;
     let font = Font::from_bytes(bytes, 0).expect("Hiragino Sans GB loads");
@@ -1797,15 +1711,11 @@ fn cff_outlines_are_pinned() {
     assert_hashes(&got, Some(&[("Cff".to_string(), CFF_OUTLINES_HASH)]));
 }
 
-/// Face [`SF_DEVANAGARI`] of [`SF_INDIA`], a variable `CFF2` face, or `None` where the font does
-/// not exist.
 fn cff2_font() -> Option<Font> {
     let bytes = system_font(SF_INDIA)?;
     Some(Font::from_bytes(bytes, SF_DEVANAGARI).expect("a variable CFF2 face loads"))
 }
 
-/// Face [`SF_DEVANAGARI`] of [`SF_INDIA`] with [`CFF2_GLYPHS`] at [`CORPUS_CJK_PX`] in each
-/// bucket, or `None` where the font does not exist.
 fn cff2_sets() -> Option<Vec<CorpusSet>> {
     let font = cff2_font()?;
     let glyphs = CFF2_GLYPHS.map(|c| char_glyph(&font, c));
@@ -1849,10 +1759,9 @@ fn a_variable_cff2_face_draws_at_two_weights() {
     assert_ne!(corpus_hash(&regular), corpus_hash(&heavy));
 }
 
-/// The committed `COLR` version 0 fixture (`tests/fixtures/MPLUS1p-Latin-COLRv0.ttf`): the
-/// Latin fixture with "O" as four overlapping layers ("O" in blue at alpha 128, "g" in opaque
-/// green, "@" in red at alpha 160 and "W" in the foreground, so edges and overlaps blend) and "I"
-/// as one layer in opaque green.
+/// The fixture `MPLUS1p-Latin-COLRv0.ttf`: "O" as four overlapping layers ("O" in blue at alpha
+/// 128, "g" in opaque green, "@" in red at alpha 160 and "W" in the text colour) and "I" as one
+/// layer in opaque green.
 fn colr_v0_fixture_bytes() -> Vec<u8> {
     use crate::test_support::{colr_table, cpal_table, latin_bytes, latin_glyph, with_table};
     let (o, i) = (latin_glyph('O'), latin_glyph('I'));
@@ -1868,11 +1777,8 @@ fn colr_v0_fixture_bytes() -> Vec<u8> {
     with_table(&with_colr, b"CPAL", &cpal_table(&palette))
 }
 
-/// [`corpus_hash`] of the painter's records for [`colr_v0_fixture_bytes`]: "O" as four
-/// overlapping see-through layers and "I" as one layer, at 17, 32 and 48 px. The corpus class
-/// `ColrV0` has single layers only, so this pins the blend of layers over each other. Its "O" is
-/// the four-layer glyph of [`LAYER_COUNTS_HASH`], which was accepted against swash's live
-/// output; its "I" is one opaque layer, as the `ColrV0` class has.
+/// [`corpus_hash`] of "O" and "I" of [`colr_v0_fixture_bytes`] at 17, 32 and 48 px. The corpus
+/// class `ColrV0` has single layers only.
 const OVERLAPPING_LAYERS_HASH: u64 = 0x2ba8_7c1e_76f4_54af;
 
 #[test]
@@ -1886,9 +1792,8 @@ fn overlapping_layers_are_pinned() {
     assert_eq!(corpus_hash(&records), OVERLAPPING_LAYERS_HASH);
 }
 
-/// The Latin fixture with "O" as the first `layers` (1 to 4) of four overlapping version 0
-/// layers: "O" in blue at alpha 128, "g" in opaque green, "@" in red at alpha 160 and "W" in
-/// the foreground, so edges and overlaps blend.
+/// The Latin fixture with "O" as the first `layers` (1 to 4) of the four layers of
+/// [`colr_v0_fixture_bytes`].
 fn overlapping_layers_bytes(layers: usize) -> Vec<u8> {
     use crate::test_support::{colr_table, cpal_table, latin_bytes, latin_glyph, with_table};
     let o = latin_glyph('O');
@@ -1904,12 +1809,9 @@ fn overlapping_layers_bytes(layers: usize) -> Vec<u8> {
     with_table(&with_colr, b"CPAL", &cpal_table(&palette))
 }
 
-/// [`corpus_hash`] of the painter's records of "O" in [`overlapping_layers_bytes`] with 1, 2, 3
-/// and 4 layers, each at 11, 17, 24, 32, 48 and 96 px (24 glyphs). Recorded from the painter in
-/// the same run as a test against swash's live output (which left the tree with swash) that
-/// showed each alpha of the same glyphs within 2 per layer of swash's, swash's never higher
-/// (swash truncates its blend twice in each layer), and each premultiplied color channel within
-/// the same bound, with size and place equal.
+/// [`corpus_hash`] of "O" in [`overlapping_layers_bytes`] with 1 to 4 layers, each at 11, 17, 24,
+/// 32, 48 and 96 px. The pixels are within 2 per layer of swash's, which truncates its blend twice
+/// in each layer.
 const LAYER_COUNTS_HASH: u64 = 0xc003_bfab_8a8d_faa2;
 
 #[test]
@@ -1927,9 +1829,8 @@ fn layer_counts_are_pinned() {
     assert_eq!(corpus_hash(&records), LAYER_COUNTS_HASH);
 }
 
-/// Two see-through layers of the same stem blend as source-over: red at alpha 128 under blue at
-/// alpha 128 gives alpha 191.25 and, straight, (85, 0, 170) where both cover. A pin recorded
-/// from the painter's own output would pass a wrong blend that was recorded; this does not.
+/// Red at alpha 128 under blue at alpha 128 gives alpha 191.25 and, straight, (85, 0, 170) where
+/// both cover. Worked out by hand, because a pin would accept a wrong blend that was recorded.
 #[test]
 fn two_layers_blend_as_source_over() {
     use crate::test_support::{colr_table, cpal_table, latin_bytes, latin_glyph, with_table};
@@ -1946,8 +1847,7 @@ fn two_layers_blend_as_source_over() {
         cases: color_cases(&[i], &[96.0]),
     };
     let records = record_sets(vec![set]);
-    // The stem's inside, where both layers cover every pixel fully: the pixels of the highest
-    // alpha (an edge pixel is covered only in part).
+    // The pixels of the highest alpha are inside the stem, where both layers cover fully.
     let top = records[0]
         .bytes
         .chunks(4)
@@ -1965,11 +1865,8 @@ fn two_layers_blend_as_source_over() {
     }
 }
 
-/// The strike fixture's "O" at 11, 16, 17, 20.5, 24, 40 and 64 px and the `CBDT` font's at 17
-/// and 48 px (9 glyphs): the scaled sizes the strike class does not have. [`corpus_hash`] of
-/// the strike path's records, recorded in the same run as a test against swash's live output
-/// (which left the tree with swash) that found every byte within 2 of swash's, size and place
-/// equal.
+/// [`corpus_hash`] of scaled strikes: the `sbix` "O" at 11, 16, 17, 20.5, 24, 40 and 64 px and the
+/// `CBDT` one at 17 and 48 px. Every byte is within 2 of swash's.
 const SCALED_STRIKES_HASH: u64 = 0xc214_966d_ef17_265a;
 
 #[test]
@@ -1992,8 +1889,7 @@ fn scaled_strike_sizes_are_pinned() {
     assert_eq!(corpus_hash(&records), SCALED_STRIKES_HASH);
 }
 
-/// The committed fixture is what [`colr_v0_fixture_bytes`] makes; `UPDATE_COLR_V0_FIXTURE=1`
-/// writes it again.
+/// `UPDATE_COLR_V0_FIXTURE=1` writes the fixture again.
 #[test]
 fn colr_v0_fixture_is_its_builders_output() {
     let path = concat!(
@@ -2013,9 +1909,8 @@ fn colr_v0_fixture_is_its_builders_output() {
     assert_eq!(font.color_format(), ColorFormat::Layers);
 }
 
-/// The committed strike fixture (`tests/fixtures/MPLUS1p-Latin-CBDT.ttf`): the Latin fixture
-/// with "I" and "O" as a red disc of 32 px in one `CBDT` strike at 32 ppem, placed 28 px above
-/// the baseline. The PNG is filtered with Paeth and compressed with Huffman codes of its own.
+/// The fixture `MPLUS1p-Latin-CBDT.ttf`: "I" and "O" as a red disc of 32 px in one `CBDT` strike at
+/// 32 ppem, placed 28 px above the baseline. The PNG uses Paeth and Huffman codes of its own.
 fn strike_fixture_bytes() -> Vec<u8> {
     use crate::raster::png::tests::encode::{Deflate, Spec, png};
     use crate::raster::png::tests::fonts::{CbdtGlyph, with_cbdt};
@@ -2038,11 +1933,9 @@ fn strike_fixture_bytes() -> Vec<u8> {
     with_cbdt(&latin_bytes(), 32, &glyphs)
 }
 
-/// The committed `sbix` strike fixture (`tests/fixtures/MPLUS1p-Latin-sbix.ttf`): the Latin
-/// fixture with "I" and "O" as the disc of [`strike_fixture_bytes`] in one `sbix` strike at 32
-/// ppem with an origin offset of 0, and a `name` table whose one record names the family
-/// "Apple Color Emoji", so the `sbix` placement rule of that font applies (the font is the
-/// Latin fixture, not Apple's).
+/// The fixture `MPLUS1p-Latin-sbix.ttf`: the disc of [`strike_fixture_bytes`] in one `sbix` strike
+/// at 32 ppem with an origin offset of 0. Its family name is "Apple Color Emoji", so that font's
+/// placement rule applies.
 fn sbix_fixture_bytes() -> Vec<u8> {
     use crate::raster::png::tests::encode::{Deflate, Spec, png};
     use crate::raster::png::tests::fonts::{SbixEntry, font_of, name_table, sbix_strikes, tables};
@@ -2071,8 +1964,8 @@ fn sbix_fixture_bytes() -> Vec<u8> {
     font_of(tables)
 }
 
-/// A committed strike fixture is what its builder makes (`UPDATE_STRIKE_FIXTURE=1` writes it
-/// again), and draws "I" and "O" in colour from its disc.
+/// Checks a fixture against its builder (`UPDATE_STRIKE_FIXTURE=1` writes it again), and that it
+/// draws "I" and "O" in colour.
 fn assert_strike_fixture(file: &str, built: Vec<u8>) {
     let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
     if std::env::var_os("UPDATE_STRIKE_FIXTURE").is_some() {
@@ -2100,8 +1993,6 @@ fn strike_fixtures_are_their_builders_output() {
     assert_strike_fixture("MPLUS1p-Latin-sbix.ttf", sbix_fixture_bytes());
 }
 
-/// The version 0 glyphs that draw nothing: a record of no layers and layers whose outline has no
-/// point draw blank, and a layer in a color of alpha 0 draws a transparent box.
 #[test]
 fn empty_layers_draw_blank_or_transparent() {
     use crate::test_support::{colr_table, cpal_table, latin_bytes, latin_glyph, with_table};
@@ -2138,25 +2029,20 @@ fn empty_layers_draw_blank_or_transparent() {
 }
 
 const APPLE_EMOJI_FILE: &str = "/System/Library/Fonts/Apple Color Emoji.ttc";
-/// The SHA-256 of [`APPLE_EMOJI_FILE`] the pins below were recorded from (macOS 27.3).
+/// The SHA-256 of the [`APPLE_EMOJI_FILE`] that the pins below were recorded from (macOS 27.3).
 const APPLE_EMOJI_SHA256: &str = "12bc8221a908c5bcf05f0fce940d3c3f6e9d09d8d806ffe31a969b4ac9be8f9e";
-/// Per face of that file, the hash of every glyph's strike bitmap at the sizes of
-/// [`apple_emoji_sizes`]: each drawn glyph's size, place and bytes, in glyph then size order, as
-/// [`apple_emoji_hash`] folds them. 46,800 bitmaps a face (3,172 more draw nothing). Recorded
-/// in the same run as a test against swash's live output (which left the tree with swash)
-/// that found each bitmap equal in size and place, and equal in every byte at a strike's own
-/// size and within 2 scaled (the largest difference found was 0).
+/// [`apple_emoji_hash`] of each face at [`apple_emoji_sizes`]. Unscaled bitmaps equal swash's,
+/// scaled ones are within 2 per byte.
 const APPLE_EMOJI_HASHES: [u64; 2] = [0x9096_2baf_f883_1c8f, 0x3e28_e69e_fd1a_ef4a];
 
-/// Apple Color Emoji's strike sizes and, besides them, 17, 20.5, 33 and 200 px.
+/// The font's strike sizes, and 17, 20.5, 33 and 200 px.
 fn apple_emoji_sizes() -> Vec<f32> {
     let mut sizes = vec![20.0, 26.0, 32.0, 40.0, 48.0, 52.0, 64.0, 96.0, 160.0];
     sizes.extend([17.0, 20.5, 33.0, 200.0]);
     sizes
 }
 
-/// The hash of every drawn colour bitmap of `font` at `sizes`: the records' own hashes, folded
-/// in order with xor then FNV's prime.
+/// The hash of every drawn colour bitmap of `font` at `sizes`, and their number.
 fn apple_emoji_hash(font: &Font, sizes: &[f32]) -> (u64, usize) {
     use crate::raster::{Raster, RasterScratch, rasterise};
     let glyphs = font
@@ -2192,10 +2078,7 @@ fn apple_emoji_hash(font: &Font, sizes: &[f32]) -> (u64, usize) {
     (hash, drawn)
 }
 
-/// Apple Color Emoji's two faces at every glyph and size of [`apple_emoji_sizes`], pinned. The
-/// pins are of one version of the file, so they are checked only against the file whose SHA-256
-/// is [`APPLE_EMOJI_SHA256`]: another file (a macOS update) is skipped, with the reason printed.
-/// Run it in release.
+/// Skipped, with the reason printed, for a file with another SHA-256 than [`APPLE_EMOJI_SHA256`].
 #[test]
 #[ignore = "reads a large system font file; run in release"]
 fn apple_emoji_strikes_are_pinned() {
@@ -2218,8 +2101,7 @@ fn apple_emoji_strikes_are_pinned() {
 
 const SYSTEM_EMOJI: [&str; 4] = ["\u{1F600}", "\u{1F44D}", "\u{1F389}", "\u{1F680}"];
 const SYSTEM_EMOJI_PX: [f32; 3] = [20.0, 32.0, 48.0];
-/// Apple Color Emoji's `(w, h, left, top)` of [`SYSTEM_EMOJI`] at each of [`SYSTEM_EMOJI_PX`]
-/// (its `sbix` strikes, placed by swash's rule).
+/// Apple Color Emoji's `(w, h, left, top)` of [`SYSTEM_EMOJI`] at each of [`SYSTEM_EMOJI_PX`].
 const APPLE_EMOJI_BOUNDS: [[(u32, u32, i32, i32); 4]; 3] = [
     [(20, 20, 0, 17); 4],
     [(32, 32, 0, 28); 4],
@@ -2265,20 +2147,7 @@ fn system_emoji_bounds_are_pinned() {
     assert_eq!(bounds, APPLE_EMOJI_BOUNDS);
 }
 
-/// The Text page's paragraphs (`framebind-gallery`'s `scene_set/text_page.rs`, copied: this
-/// crate cannot depend on the gallery).
-const TEXT_PAGE: [&str; 3] = [
-    "The first paragraph of the fixture page holds plain sentences of ordinary length. They \
-     wrap at the edge of the column and break only between words, as body text does.",
-    "A second paragraph follows with different words, so the atlas holds more than one set of \
-     shapes: numbers such as 1234567890, punctuation, and a few longer words like \
-     configuration and measurement.",
-    "The third paragraph is short.",
-];
-
-/// The mean time of one atlas miss over `cases` of `font`: each round clears the atlas, then
-/// asks the painter for every case, as a draw does on a miss (the face read, the weight, the
-/// size check, the rasterising and the atlas insert; not the shaping or the upload).
+/// The mean time of one atlas miss over `cases`, without the shaping and the upload.
 fn miss_time(font: Font, cases: &[CorpusCase], rounds: u32) -> std::time::Duration {
     let mut p = TextPainter::new(font);
     let format = p.color_format(0);
@@ -2299,10 +2168,8 @@ fn miss_time(font: Font, cases: &[CorpusCase], rounds: u32) -> std::time::Durati
     total / (rounds * cases.len() as u32)
 }
 
-/// Runs `misses` strike misses with each stage timed (a pass apart from the timing of the whole,
-/// so that one has no clock reads in it), and prints the time per miss of each stage: the chunk
-/// walk and CRC-32, the inflater (its Adler-32 included, and printed apart), the filters, the
-/// conversion to RGBA, the scaling and the wipes of the buffers when they are dropped.
+/// Prints the time per miss of each stage. This is a separate pass, so that the timing of the whole
+/// has no clock reads in it.
 fn print_stages<T>(run: impl FnOnce() -> T, misses: u32) {
     crate::raster::png::stage_times();
     crate::raster::png::time_stages(true);
@@ -2326,7 +2193,7 @@ fn print_stages<T>(run: impl FnOnce() -> T, misses: u32) {
     println!("    per miss: {}", line.join(", "));
 }
 
-/// A `side` x `side` strike of smooth color, so its PNG is not trivially small.
+/// Smooth colour, so that the PNG is not trivially small.
 fn gradient(side: u32) -> Vec<u8> {
     (0..side * side)
         .flat_map(|i| {
@@ -2336,9 +2203,7 @@ fn gradient(side: u32) -> Vec<u8> {
         .collect()
 }
 
-/// Prints the time of one glyph miss for outline glyphs (the Text page's glyphs at 17 and
-/// 48 px), strike glyphs (PNG decode, and decode plus scale) and COLRv1 glyphs. Run it with
-/// `cargo test -p framebind-text --release glyph_miss_time -- --ignored --nocapture`.
+/// Prints the time of one glyph miss for outlines, strikes and COLRv1 glyphs.
 #[test]
 #[ignore = "a benchmark: run in release with --nocapture"]
 fn glyph_miss_time() {
@@ -2396,11 +2261,8 @@ fn glyph_miss_time() {
     );
 }
 
-/// Prints what `TextPainter::wipe` costs a painter over each font, and what the first layout
-/// after it costs, against the same without the model's renewal (`clear_text_caches` and
-/// `clear_glyphs`, which `wipe` is made of): the renewal parses the font's model again, and the
-/// layout after it builds harfrust's caches and the weight instances anew. Run it with
-/// `cargo test -p framebind-text --release wipe_and_first_layout_time -- --ignored --nocapture`.
+/// Prints what `TextPainter::wipe` and the first layout after it cost, and the same without parsing
+/// the font's model again.
 #[test]
 #[ignore = "a benchmark: run in release with --nocapture"]
 fn wipe_and_first_layout_time() {
@@ -2432,7 +2294,7 @@ fn wipe_and_first_layout_time() {
         let font = Font::from_bytes(bytes, 0).expect("font");
         let mut painter = TextPainter::new(font);
         let style = TextStyle::new(17.0);
-        // [wipe, layout after it] for the full wipe, then for the same without the renewal.
+        // [wipe, layout after it] for the full wipe, then for the one without the renewal.
         let mut totals = [[std::time::Duration::ZERO; 2]; 2];
         for _ in 0..rounds {
             for (which, full) in [true, false].into_iter().enumerate() {
@@ -2527,14 +2389,13 @@ fn sha256_hex(data: &[u8]) -> String {
     h.iter().map(|x| format!("{x:08x}")).collect()
 }
 
-/// Eight lines of different letters, far enough apart (160 px at 16 px, the skip's margin being
-/// 64) that only the lines a clip reaches are near it.
+/// Eight lines of different letters, 160 px apart at 16 px. The margin of the clip is 64 px.
 fn spread_lines(p: &mut TextPainter) -> TextLayout {
     let style = TextStyle::new(16.0).with_line_height(10.0);
     p.layout("A\nB\nC\nD\nE\nF\nG\nH", &style, None)
 }
 
-/// The grey glyphs `layout` draws at `at` under `clip`.
+/// The number of grey glyphs `layout` draws at `at` under `clip`.
 fn drawn_under(p: &mut TextPainter, layout: &TextLayout, clip: Rect, at: (f32, f32)) -> usize {
     let mut scene = Scene::default();
     scene.push_clip(clip);
@@ -2562,7 +2423,6 @@ fn lines_outside_the_clip_rasterise_nothing() {
         assert_eq!(p.rasterised(), 0, "{at:?}");
         assert!(p.atlas_mut().take_uploads().is_empty(), "{at:?}");
     }
-    // The clip moves over the text placed right of it, and it is drawn.
     let moved = Rect { x: 450.0, ..clip };
     assert_eq!(drawn_under(&mut p, &layout, moved, right), 7);
     assert!(p.rasterised() > 0);
@@ -2599,14 +2459,13 @@ fn a_scaled_layout_outside_the_clip_rasterises_nothing() {
     });
     p.draw_layout_scaled(&mut scene, &layout, (0.0, 400.0), 2.0, WHITE);
     p.draw_layout_scaled(&mut scene, &layout, (400.0, 0.0), 0.5, WHITE);
-    // At this scale the line's margin ends above the clip; scaled more, it reaches into it.
+    // At this scale the line's margin ends above the clip. Scaled more, it reaches into it.
     p.draw_layout_scaled(&mut scene, &layout, (0.0, -200.0), 2.0, WHITE);
     assert_eq!(p.rasterised(), 0);
     p.draw_layout_scaled(&mut scene, &layout, (0.0, -40.0), 4.0, WHITE);
     assert!(p.rasterised() > 0);
 }
 
-/// The primitives of the scene and their order.
 fn everything(scene: &Scene) -> impl PartialEq + std::fmt::Debug + use<> {
     let inst = testing::instances(scene);
     let color: Vec<_> = inst
@@ -2622,7 +2481,7 @@ fn the_skip_changes_no_primitive() {
     let mut p = TextPainter::new(font());
     let text = "Alpha beta\ngamma delta\nepsilon\nzeta eta\ntheta iota\nkappa";
     let layout = p.layout(text, &TextStyle::new(16.0).with_line_height(2.0), None);
-    // Partly inside: a band through the middle lines that cuts their glyphs.
+    // A band through the middle lines that cuts their glyphs.
     let clip = Rect {
         x: 20.0,
         y: 100.0,

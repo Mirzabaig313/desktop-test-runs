@@ -1,17 +1,12 @@
-//! `build windows`: the program alone in `target/desktop/windows/<debug|release>/` of the app, and for
-//! a release a `.zip` of that folder beside it.
+//! `build windows`: the program and the app's assets in `target/desktop/windows/<debug|release>/`,
+//! and a `.zip` of that folder for a release.
 //!
-//! Before cargo builds, the tool looks for what the build needs of Microsoft's (`tools::windows`, the
-//! lookups of `doctor`) and writes the resource file the desktop crate's `build.rs` links in: the icon,
-//! the version information and the manifest ([`resources`]).
+//! The desktop crate's `build.rs` links the resource file written here ([`resources`]).
 //!
-//! The program is checked where it ships, by the tool's own PE reader. It loads the DLLs it names from
-//! Windows' own folder only (the load flag), needs none of Microsoft's C runtime and none by a path. One
-//! that is not of [`WINDOWS_SYSTEM_DLLS`] warns, and fails when this PC's `System32` lacks it. A
-//! delay-loaded DLL fails: the flag is documented for ordinary imports only. A library the app loads as
-//! it runs is out of a check's reach; the host names Windows' folder for its own.
-//!
-//! The tool installs nothing and signs nothing.
+//! The program must load its DLLs from `System32` only, and must not need Microsoft's C runtime. A
+//! DLL outside [`WINDOWS_SYSTEM_DLLS`] is a warning, or an error when this PC lacks it.
+//! Delay-loaded DLLs are refused: the load flag is documented for ordinary imports only. Libraries
+//! the app opens at run time are not seen here.
 
 use std::path::Path;
 
@@ -32,30 +27,29 @@ use crate::project::targets::check_installed;
 use crate::system::{Invocation, Os, System, announce};
 use crate::tools::windows::{self, Lookup, MIN_WINDOWS_BUILD, Processor, Registry};
 
-/// The sentence of a Windows route on another system.
+/// The refusal on another system.
 const NEEDS_WINDOWS: &str =
     "Windows apps build on a Windows machine; the guide's desktop section says why";
 
-/// The variable the desktop crate's `build.rs` reads the resource file's path from.
+/// The desktop crate's `build.rs` reads the path of the resource file from it.
 const RESOURCES_VARIABLE: &str = "FRAMEBIND_WINDOWS_RESOURCES";
 
-/// The feature that leaves the window in screen captures (`framebind-windows`, passed on by
-/// `framebind-desktop`).
+/// Leaves the window in screen captures.
 const SCREENSHOTS_FEATURE: &str = "framebind-desktop/allow-screenshots";
 
-/// The icon's name beside the desktop crate's `Cargo.toml`.
+/// Beside the desktop crate's `Cargo.toml`.
 const ICON_FILE: &str = "icon.ico";
 
-/// The DLL every Windows program needs, so a list without it was not read whole.
+/// Every Windows program needs it, so a list without it is incomplete.
 const KERNEL: &str = "kernel32.dll";
 
-/// What `link.exe` reads beside its command line.
+/// `link.exe` reads options from these variables.
 const LINKER_VARIABLES: [&str; 2] = ["LINK", "_LINK_"];
 
-/// The DLLs of Microsoft's C and C++ runtime that are named without a version, by their start.
+/// Microsoft's C runtime DLLs without a version in the name.
 const UNIVERSAL_RUNTIMES: [&str; 2] = ["ucrtbase", "api-ms-win-crt-"];
 
-/// Those with a version behind this start, such as `vcruntime140_1.dll`.
+/// Those with a version, such as `vcruntime140_1.dll`.
 const VERSIONED_RUNTIMES: [&str; 9] = [
     "vcruntime",
     "msvcp",
@@ -68,11 +62,10 @@ const VERSIONED_RUNTIMES: [&str; 9] = [
     "atl",
 ];
 
-/// The oldest version Visual Studio's Redistributable brings: `mfc42.dll` and `msvcp60.dll` are a part
-/// of Windows itself.
+/// Older versions, such as `mfc42.dll` and `msvcp60.dll`, are part of Windows.
 const MIN_REDISTRIBUTABLE_VERSION: u32 = 70;
 
-/// How the names of Windows' API sets start, which the loader maps to DLLs and which are no files.
+/// API sets are names the loader maps to DLLs. There is no such file.
 const API_SETS: [&str; 2] = ["api-ms-win-", "ext-ms-"];
 
 /// Builds the app and prints where it is.
@@ -103,7 +96,7 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
              it",
         )?;
     }
-    let built = app.cargo_program(
+    let compiled = app.cargo_program(
         request,
         &CargoBuild {
             triple: target,
@@ -115,6 +108,7 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
                 .then_some(SCREENSHOTS_FEATURE),
         },
     )?;
+    let built = compiled.program;
     let name = program_name(&built.path)?;
     if name.strip_suffix(".exe") != Some(stem) {
         return Err(Failure::step_failed(
@@ -152,8 +146,7 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
     })
 }
 
-/// The processor of the app's Rust toolchain, which is the one the app is built for, with the MSVC
-/// target for it installed. A toolchain whose own triple is that target has it.
+/// The processor of the app's Rust toolchain. Its MSVC target must be installed.
 fn processor(app: &DesktopApp, request: &Request<'_>) -> Result<Processor, Failure> {
     let host = app.host_triple(request)?;
     let processor = Processor::of_host(&host).ok_or_else(|| {
@@ -174,8 +167,8 @@ fn processor(app: &DesktopApp, request: &Request<'_>) -> Result<Processor, Failu
     Ok(processor)
 }
 
-/// Refuses a machine that has not Microsoft's linker or libraries, so the reason comes before
-/// minutes of compiling. An answer that was not read refuses nothing: the linker's own error follows.
+/// Refuses a machine without Microsoft's linker or libraries before the long build starts. What
+/// could not be read is not an error here, since the linker reports it.
 fn check_tools(
     app: &DesktopApp,
     request: &Request<'_>,
@@ -212,7 +205,7 @@ fn check_tools(
     }
 }
 
-/// The name of the package's one program, one a Windows file can have.
+/// The name of the package's one program, which must be a possible file name on Windows.
 fn one_program(package: &Package) -> Result<&str, Failure> {
     let name = match package.programs.as_slice() {
         [name] => program_name(Path::new(name))?,
@@ -236,9 +229,10 @@ fn one_program(package: &Package) -> Result<&str, Failure> {
     Ok(name)
 }
 
-/// Writes the resource file of the program `stem` and returns its path, one place for every build of
-/// the app: cargo links again when the path or the file's time changes. So a file that would hold the
-/// same bytes is left alone, and a new one is put in place whole, as another build may read it.
+/// Writes the resource file and returns its path.
+///
+/// cargo links again when the file's time changes, so a file with the same content is left alone. A
+/// new one is renamed into place, as another build may be reading it.
 fn write_resources(
     app: &DesktopApp,
     request: &Request<'_>,
@@ -272,7 +266,7 @@ fn write_resources(
     Ok(place)
 }
 
-/// Whether the file at `place` holds exactly `bytes`, which can be more than one read of the port.
+/// Compares in pieces, since one read of the port has a limit.
 fn holds(system: &dyn System, place: &Path, bytes: &[u8]) -> bool {
     let length = u64::try_from(bytes.len()).ok();
     if system.file_size(place).ok() != length {
@@ -290,7 +284,7 @@ fn refused(error: ResourceError) -> Failure {
     Failure::setup(error.to_string())
 }
 
-/// The bytes of the desktop crate's `icon.ico`. A link is not followed, as for the Linux icon.
+/// A link is not followed, as with the Linux icon.
 fn read_icon(request: &Request<'_>, package: &Package) -> Result<Vec<u8>, Failure> {
     let system = request.system;
     let icon = package.manifest.with_file_name(ICON_FILE);
@@ -329,9 +323,8 @@ impl Parts for WindowsParts<'_> {
         Ok(None)
     }
 
-    /// Windows' own `tar.exe` (libarchive) writes a zip for a name that ends in `.zip` when it is given
-    /// `-a`, and cannot rename what it packs: the folder has the archive's name meanwhile. The user
-    /// and group are written as 0, and `TAR_WRITER_OPTIONS` of the developer's shell does not reach it.
+    /// Windows' `tar.exe` is libarchive. `-a` picks zip by the file's name. It cannot rename what
+    /// it packs, so the folder takes the archive's name for a moment.
     fn pack(&self, tar: &Path, out: &OutFolder<'_>, name: &str, file: &str) -> Result<(), Failure> {
         let system = self.request.system;
         let packed = out.work.join(name);
@@ -349,7 +342,7 @@ impl Parts for WindowsParts<'_> {
     }
 }
 
-/// Whether `name` is a DLL of Microsoft's C or C++ runtime, or one that comes with it.
+/// Whether `name` is a DLL of Microsoft's C or C++ runtime.
 fn is_c_runtime(name: &str) -> bool {
     let is_versioned = |start: &&str| {
         let Some(rest) = name.strip_prefix(*start) else {
@@ -360,14 +353,14 @@ fn is_c_runtime(name: &str) -> bool {
         version.is_ok_and(|version| version >= MIN_REDISTRIBUTABLE_VERSION)
     };
     UNIVERSAL_RUNTIMES.iter().any(|start| name.starts_with(start))
-        // `msvcp110_win.dll` is Windows' own.
+        // `msvcp110_win.dll` is part of Windows.
         || !name.ends_with("_win.dll") && VERSIONED_RUNTIMES.iter().any(is_versioned)
 }
 
-/// Whether the DLLs the program names are there on another PC and come from Windows' own folder: a
-/// warning for each this tool does not know, or the sentence of the first thing that is wrong.
-/// `is_here` is whether this PC's `System32` has a file. A name read from the program is printable ASCII
-/// (`binary`), so it is printed.
+/// Checks the DLLs the program names. Returns a warning for each one this tool does not know.
+///
+/// `is_here` says whether `System32` of this PC has a file. Names read from the program are
+/// printable ASCII ([`crate::binary`]).
 fn check_dlls(image: &PeImage, is_here: &dyn Fn(&str) -> bool) -> Result<Vec<String>, String> {
     if let Some(late) = image.delay_imports.first() {
         return Err(format!(
@@ -413,10 +406,9 @@ fn check_dlls(image: &PeImage, is_here: &dyn Fn(&str) -> bool) -> Result<Vec<Str
     Ok(warnings)
 }
 
-/// Whether the program was linked as `framebind create` sets it up; the sentence of the first thing that
-/// is wrong otherwise.
+/// Checks that the program was linked as the template sets it up.
 fn check_link(image: &PeImage, is_release: bool) -> Result<(), String> {
-    // This flag alone: another one beside it adds a folder to the search.
+    // No other flag may be set, since each of them adds a folder to the search.
     if image.dependent_load_flags != Some(LOAD_LIBRARY_SEARCH_SYSTEM32) {
         return Err(
             "a DLL beside the program could load in place of Windows' own; the desktop crate's \

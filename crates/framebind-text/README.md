@@ -9,17 +9,11 @@ and the glyph atlas.
 - Shaping with `harfrust`, line breaking with `unicode-linebreak` and wrapping.
 - Rasterising of glyph outlines, of colour fonts (COLR, and the CBDT and sbix PNG strikes) and of
   icons.
-- The glyph atlas, which wipes glyph pixels when they are evicted.
+- The glyph atlas. It wipes the pixels of evicted glyphs.
 - The editing model for text fields.
 
 The crate depends on `framebind-render` for the atlas and instance types. `framebind-core` uses
 it, and an app reaches it through `framebind-core`.
-
-## Repository-only tests
-
-The test fonts (`tests/fixtures/`, under the SIL Open Font License 1.1) and the public-API test
-stay in the Framebind repository and are not in the package. The crate's unit tests read them
-there.
 
 ## Licence
 

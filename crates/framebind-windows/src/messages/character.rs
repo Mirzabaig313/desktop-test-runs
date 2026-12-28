@@ -1,6 +1,6 @@
-//! The character messages (`WM_CHAR`, and `WM_SYSCHAR` for one typed with Alt): UTF-16 units,
-//! where a character past U+FFFF comes as two messages, joined strictly. A character may belong
-//! to a password, so no type here prints one and the kept half of a pair is wiped.
+//! The character messages, `WM_CHAR` and `WM_SYSCHAR`. They carry UTF-16 units, so a character past
+//! U+FFFF comes in two. It may belong to a password: no type here prints one, and a kept first half
+//! is wiped.
 
 use std::fmt;
 
@@ -13,24 +13,20 @@ pub(crate) const WM_DEADCHAR: u32 = 0x0103;
 pub(crate) const WM_SYSCHAR: u32 = 0x0106;
 pub(crate) const WM_SYSDEADCHAR: u32 = 0x0107;
 
-/// What a character message did.
-///
-/// Its `Debug` prints no character.
+/// `Debug` prints no character.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CharacterStep {
-    /// A whole character.
     Typed {
         character: char,
-        /// The keyboard repeats a held key.
+        /// The key is held and repeats.
         repeat: bool,
-        /// A system character: Alt is held, so it is a shortcut or the window menu's key and no
-        /// text.
+        /// Typed with Alt: a shortcut or the window menu's key, not text.
         system: bool,
     },
     /// The first half of a pair, kept until the second comes.
     Waiting,
-    /// No character: a half with no partner, a control character (its key comes as a key
-    /// message), or a number that is no UTF-16 unit.
+    /// A half without its partner, a control character, whose key comes in a key message, or no
+    /// UTF-16 unit.
     Refused,
 }
 
@@ -44,10 +40,8 @@ impl fmt::Debug for CharacterStep {
     }
 }
 
-/// Joins the units of the character messages. It keeps at most one unit, the first half of a
-/// pair, which is wiped when it is used, replaced or dropped.
-///
-/// Its `Debug` prints nothing it keeps, not even whether it keeps something.
+/// Joins surrogate pairs. Keeps at most the first half of one, and wipes it when it is used,
+/// replaced or dropped. `Debug` does not say whether there is one.
 pub(crate) struct Characters {
     high: Zeroizing<Option<u16>>,
 }
@@ -65,12 +59,10 @@ impl Characters {
         }
     }
 
-    /// Takes one message; `None` for any other than the two that carry a character, which leaves
-    /// a kept half where it is: a program that types for the user (`SendInput`) sends a key
-    /// message between the two halves.
+    /// `None` for a message that carries no character. It leaves a kept half alone, since
+    /// `SendInput` puts a key message between the two halves.
     ///
-    /// A first half followed by anything but a second half types nothing: it is dropped, and
-    /// the unit after it stands for itself.
+    /// A first half without a second half is dropped.
     pub(crate) fn take(&mut self, msg: u32, wparam: usize, lparam: isize) -> Option<CharacterStep> {
         let system = match msg {
             WM_CHAR => false,
@@ -99,18 +91,16 @@ impl Characters {
         })
     }
 
-    /// Drops a kept half, whose partner is not coming or is not to join it. `KeyRoute` calls it
-    /// whenever the focused field changes, since the pair would split over two fields, when the
-    /// window loses the focus, and when a character is dropped with no [`Characters::take`].
+    /// Drops a kept half whose partner will not come or must not join it.
     pub(crate) fn forget(&mut self) {
         self.take_high();
     }
 
-    /// The kept half, if any, wiped here.
+    /// Takes the kept half and wipes it here.
     fn take_high(&mut self) -> Option<u16> {
         let high = *self.high;
         if high.is_some() {
-            // The old value wipes itself as it drops.
+            // `Zeroizing` wipes the old value as it drops.
             self.high = Zeroizing::new(None);
             #[cfg(test)]
             HALF_WIPES.set(HALF_WIPES.get() + 1);
@@ -126,7 +116,7 @@ impl Characters {
 
 #[cfg(test)]
 thread_local! {
-    /// How many kept halves [`Characters`] wiped on this thread.
+    /// How many kept halves were wiped on this thread.
     static HALF_WIPES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 

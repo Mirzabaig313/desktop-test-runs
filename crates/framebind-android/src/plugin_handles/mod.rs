@@ -1,35 +1,26 @@
-//! The plugin bridges Kotlin holds, by handle: what `nativePluginBridge` hands out as a `Long`
-//! and the other plugin entries pass back.
+//! The plugin bridges Kotlin holds, by handle.
 //!
-//! A handle is a number, never an address: a stale, wrong or released `Long` from Kotlin finds
-//! nothing and is refused, and a second release frees nothing. The plugin entries run on the
-//! pump thread, the plugin threads and the main thread, so the table is one process-wide
-//! `Mutex`, not the UI thread's host table (`handles`). Each entry clones its value under the
-//! lock and uses the clone after the guard is gone, so a release during a running call (the
-//! pump's wait) leaves that call its value. Handles are never reused, and 0 is never issued.
-//!
-//! No heap: the table is a fixed array, a lookup clones an `Arc`, and a value leaves the table
-//! (a release, or a refused register) to be dropped after the guard (guideline 49).
+//! A handle is a number, never an address, and is never reused, so a stale or wrong `Long` from
+//! Kotlin finds nothing. Plugin entries run on several threads, so the table is process-wide behind
+//! a `Mutex`. A lookup clones the `Arc`, so a release leaves a running call its value. Values are
+//! always dropped after the lock is released.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// The most plugin bridges held at once ([`BridgeHandles::register`] refuses another). Kotlin
-/// takes one per host, and a process holds at most `handles::MAX_LIVE_HOSTS` (8) hosts.
+/// Kotlin takes one per host, and a process holds at most `handles::MAX_LIVE_HOSTS` (8) hosts.
 pub const MAX_PLUGIN_BRIDGES: usize = 8;
 
-/// The table: each live handle with its value.
+/// Each live handle with its value.
 pub struct BridgeHandles<T> {
     table: Mutex<Table<T>>,
 }
 
 struct Table<T> {
     slots: [Option<(i64, Arc<T>)>; MAX_PLUGIN_BRIDGES],
-    /// The handle the next register gets.
     next: i64,
 }
 
 impl<T> BridgeHandles<T> {
-    /// An empty table, for a `static`.
     pub const fn new() -> Self {
         BridgeHandles {
             table: Mutex::new(Table {
@@ -39,23 +30,18 @@ impl<T> BridgeHandles<T> {
         }
     }
 
-    /// The table, a poisoned lock recovered: no user code runs under it (only slot moves and
-    /// `Arc` clones), so a panic cannot leave it half changed.
+    /// Recovers a poisoned lock: only slot moves and `Arc` clones run under it, so a panic cannot
+    /// leave the table half changed.
     fn lock(&self) -> MutexGuard<'_, Table<T>> {
         self.table.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Records `value` and returns its new handle, never 0; `None` when the table holds
-    /// [`MAX_PLUGIN_BRIDGES`] values or every handle was issued. A refused `value` is dropped
-    /// after the guard.
+    /// Returns the new handle, never 0. `None` when the table is full or every handle was issued.
     pub fn register(&self, value: Arc<T>) -> Option<i64> {
         let mut table = self.lock();
-        let Some(free) = table.slots.iter().position(Option::is_none) else {
-            drop(table);
-            drop(value);
-            return None;
-        };
-        let Some(after) = table.next.checked_add(1) else {
+        let free = table.slots.iter().position(Option::is_none);
+        let after = table.next.checked_add(1);
+        let (Some(free), Some(after)) = (free, after) else {
             drop(table);
             drop(value);
             return None;
@@ -66,7 +52,7 @@ impl<T> BridgeHandles<T> {
         Some(handle)
     }
 
-    /// A clone of the value `handle` names; `None` for 0, an unknown handle or a released one.
+    /// `None` for 0, an unknown handle or a released one.
     pub fn lookup(&self, handle: i64) -> Option<Arc<T>> {
         let table = self.lock();
         table
@@ -77,8 +63,7 @@ impl<T> BridgeHandles<T> {
             .map(|(_, v)| Arc::clone(v))
     }
 
-    /// Forgets `handle`; false when [`BridgeHandles::lookup`] finds nothing, so a second release
-    /// frees nothing. The table's reference is dropped after the guard.
+    /// False when `handle` is unknown or already released.
     pub fn release(&self, handle: i64) -> bool {
         let taken = {
             let mut table = self.lock();
@@ -91,7 +76,6 @@ impl<T> BridgeHandles<T> {
         taken.is_some()
     }
 
-    /// Whether the lock is free now, for the tests of where values drop.
     #[cfg(test)]
     fn lock_is_free(&self) -> bool {
         self.table.try_lock().is_ok()

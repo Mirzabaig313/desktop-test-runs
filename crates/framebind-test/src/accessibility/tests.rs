@@ -1,5 +1,3 @@
-//! The well-formed check, on trees the framework never builds.
-
 use accesskit::{Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 
 use super::assert_well_formed;

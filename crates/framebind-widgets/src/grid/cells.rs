@@ -1,27 +1,11 @@
-//! Where the cells of a lazy grid sit, which of them are built, and what a change of its width
+//! Where the cells of a virtual grid sit, which of them are built, and what a change of its width
 //! keeps in view.
 //!
-//! The columns, a cell's size and the gap are one memo of the content box's width
-//! ([`Geometry`]), so everything that places a cell reads one value, and a layout that leaves the
-//! width as it was runs nothing.
-//!
-//! # A new width
-//!
-//! A desktop window that is resized gives an adaptive grid other columns, and a square grid
-//! other heights, so the same offset shows other cells. The grid keeps the cell at the
-//! viewport's top there:
-//!
-//! - It notes that cell, and how far the top is into its row, whenever the scroll moves
-//!   ([`Cells::note`], in the memo of the built range, which runs then anyway).
-//! - When the geometry changes, the built range is worked out for where that cell goes, not for
-//!   the old offset, so the cells around it stay built, with their state.
-//! - One effect then moves the view there ([`Cells::keep_top_cell`]), one round of the flush
-//!   after the sizes that came with the new width: those still hold the old content's length,
-//!   and would clamp the new offset to it.
-//!
-//! The cell stays noted until something scrolls, so a window dragged through many widths ends on
-//! the cell it began with, and back at the first width the grid is where it was. At the start of
-//! the grid (an offset of 0 or less) nothing is moved.
+//! A new width can change the columns and the cells' height, so the same offset would show other
+//! cells. The grid therefore notes the cell at the viewport's top whenever it scrolls
+//! ([`Cells::note`]). When the geometry changes, it builds the cells around the place where that
+//! cell goes, and an effect moves the view there ([`Cells::keep_top_cell`]). The cell stays noted
+//! until the grid is scrolled, so a window that is dragged wider and back shows what it did before.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -36,21 +20,16 @@ use crate::ContentInset;
 use crate::list::{MIN_ROW_HEIGHT, visible_range};
 use crate::scroll::{Inset, LastMove, RowCall, ScrollHook, finite};
 
-/// How many times an arrow key scrolls on past cells with nothing to focus before it leaves the
-/// grid. Each time builds about a view of rows, all in the one flush of the key, so a grid of
-/// thousands of blank cells does not hold up the frame.
+/// How many views of rows an arrow key searches for a cell to focus. All of them are built in one
+/// flush, so a grid of blank cells must not hold up the frame.
 const MAX_LOOK_SCROLLS: usize = 8;
 
-/// How tall a cell is.
 #[derive(Clone, Copy)]
 pub(super) enum CellHeight {
-    /// This many dp.
     Dp(f32),
-    /// As tall as it is wide.
     Square,
 }
 
-/// What the app asked of the grid's cells.
 #[derive(Clone, Copy)]
 pub(super) struct CellSpec {
     pub(super) columns: GridColumns,
@@ -86,10 +65,8 @@ impl CellSpec {
     }
 }
 
-/// The columns and the cells' size at one width, in dp.
 #[derive(Clone, Copy, PartialEq)]
 struct Geometry {
-    /// At least 1.
     columns: usize,
     cell_width: f32,
     cell_height: f32,
@@ -97,35 +74,30 @@ struct Geometry {
 }
 
 impl Geometry {
-    /// From one row's top to the next one's.
+    /// From the top of one row to the top of the next.
     fn stride(self) -> f32 {
         self.cell_height + self.gap
     }
 
-    /// The top of the row that holds `cell`.
     fn top(self, cell: usize) -> f32 {
         (cell / self.columns) as f32 * self.stride()
     }
 
-    /// The length of the content that holds `cells`.
     fn length(self, cells: usize) -> f32 {
         let rows = cells.div_ceil(self.columns);
         (rows as f32 * self.stride() - self.gap).max(0.0)
     }
 
-    /// [`Geometry::length`] with the `room` for bars at its ends, as the view's content is laid
-    /// out: at most [`MAX_DP`].
+    /// With the bars' `room` at both ends, as the view lays its content out.
     fn length_with(self, cells: usize, room: ContentInset) -> f32 {
         (self.length(cells) + room.start() + room.end()).min(MAX_DP)
     }
 
-    /// The most cells whose rows fit in [`MAX_DP`].
     fn max_cells(self) -> usize {
         let rows = ((MAX_DP + self.gap) / self.stride()).floor() as usize;
         rows.saturating_mul(self.columns)
     }
 
-    /// The box of `cell` in the content.
     fn slot(self, cell: usize) -> LayoutStyle {
         let column = (cell % self.columns) as f32;
         LayoutStyle {
@@ -142,41 +114,36 @@ impl Geometry {
     }
 }
 
-/// The cell at the viewport's top.
 #[derive(Clone, Copy)]
 struct TopCell {
-    /// The first cell of the row there.
     cell: usize,
-    /// How far the viewport's top is into that row and the gap below it, 0 to 1.
+    /// How far the viewport's top is into that row and its gap, 0 to 1.
     into: f64,
-    /// The scroll offset it was noted at.
     offset: f32,
 }
 
-/// A built cell's slot, by the signal of its index.
 type BuiltCell = (Signal<usize>, ElementId);
 
-/// The cells of one lazy grid: see the module doc.
 pub(crate) struct Cells {
     len: Rc<dyn Fn() -> usize>,
-    /// The content box's frame, which gives the width.
+    /// Gives the width.
     body: Signal<LayoutFrame>,
     geometry: Memo<Geometry>,
     hook: ScrollHook,
-    /// The geometry the scroll offset counts in; another one is an offset still to move.
+    /// The geometry that the scroll offset belongs to. When it differs from the current one, the
+    /// view has still to be moved.
     placed: Cell<Option<Geometry>>,
     top_cell: Cell<Option<TopCell>>,
-    /// The cell the last row call named; it counts while nothing else scrolled since.
+    /// The cell of the last row call. It counts until something else scrolls.
     called: Cell<Option<usize>>,
     warned: Cell<bool>,
-    /// The view's offset, which an arrow key writes to bring in a cell that is not built.
+    /// An arrow key writes it to bring in a cell that is not built.
     offset: Signal<f32>,
     built: RefCell<Vec<BuiltCell>>,
 }
 
 impl Cells {
-    /// The cells `0..len()` in the content box `body`. Before its first layout, and while it has
-    /// no width, they are laid out for the window's width.
+    /// Until the content box `body` has a width, the cells are laid out for the window's.
     pub(super) fn new(
         cx: &mut BuildCx,
         body: ElementId,
@@ -208,19 +175,18 @@ impl Cells {
         }
     }
 
-    /// The hook through which a new width moves the view: the view binds it.
+    /// The view binds it, and a new width moves the view through it.
     pub(super) fn hook(&self) -> ScrollHook {
         self.hook.clone()
     }
 
-    /// Whether the geometry is the laid-out box's, not the window's.
+    /// Whether the geometry comes from the laid-out box and not from the window.
     fn laid_out(&self) -> bool {
         self.body.get_untracked().w > 0.0
     }
 
-    /// How many cells the grid holds, tracked: `len()`, less those whose rows lie past
-    /// [`MAX_DP`]. The first cut is told to the host's log, with the count of cells cut. A wider
-    /// window can bring them back, so nothing asserts.
+    /// How many cells the grid holds (tracked), without those past [`MAX_DP`]. The first cut is a
+    /// warning and no assert, since a wider window can bring the cells back.
     pub(super) fn count(&self) -> usize {
         let len = (self.len)();
         let held = len.min(self.geometry.get().max_cells());
@@ -230,9 +196,8 @@ impl Cells {
         held
     }
 
-    /// Binds the content box `body`, whose frame these cells follow, as tall as their rows, and
-    /// keeps the cell at the top of `viewport` there when the width changes. Returns the range of
-    /// cells to build at the offset `shown`.
+    /// Lays out the content box and keeps the cell at the top of `viewport` when the width changes.
+    /// Returns the range of cells to build at the offset `shown`.
     pub(super) fn bind_body(
         self: &Rc<Self>,
         cx: &mut BuildCx,
@@ -252,7 +217,8 @@ impl Cells {
             let geometry = cells.geometry.get();
             again.get();
             match seen.replace(Some(geometry)) {
-                // The round after a change.
+                // One round after the change. In the round of the change the view's sizes still
+                // hold the old content's length and would clamp the new offset to it.
                 Some(before) if before == geometry => cells.keep_top_cell(geometry, inset),
                 Some(_) => again.update(|n| *n = n.wrapping_add(1)),
                 None => {}
@@ -269,10 +235,8 @@ impl Cells {
         memo(move || cells.range(shown.get(), viewport.get().h, inset))
     }
 
-    /// The cells to build, tracked: every cell of the rows [`visible_range`] gives.
-    ///
-    /// It notes the cell at the top first. That writes no signal, and noting twice is noting
-    /// once, so the range stays a function of what it reads.
+    /// The cells to build (tracked). It also notes the cell at the top, which writes no signal and
+    /// gives the same result when done twice.
     fn range(&self, shown: f32, viewport: f32, inset: Inset) -> (usize, usize) {
         let (geometry, count) = (self.geometry.get(), self.count());
         let room = inset.get();
@@ -291,8 +255,7 @@ impl Cells {
         ((first * geometry.columns).min(end), end)
     }
 
-    /// Notes the cell at the top for the scroll `offset`, unless it was noted there already: it
-    /// then stays the one kept, whatever the width did since.
+    /// Notes the cell at the top, unless it was noted at this offset before.
     fn note(&self, geometry: Geometry, offset: f32, count: usize) {
         let same = |top: TopCell| top.offset.to_bits() == offset.to_bits();
         if !self.laid_out() || self.top_cell.get().is_some_and(same) {
@@ -311,14 +274,13 @@ impl Cells {
         }));
     }
 
-    /// The cell a row call named, while the view is still where that call sent it.
+    /// The cell of the last row call, while the view is still where that call sent it.
     fn called_cell(&self) -> Option<usize> {
         let called = self.called.get()?;
         (self.hook.last_move() == LastMove::RowCall).then_some(called)
     }
 
-    /// The offset that shows in `geometry` what the offset `now` showed before: the cell a row
-    /// call brought to the top, or the one noted. `now` at the start, and with no cell noted.
+    /// The offset that shows in `geometry` what the offset `now` showed before.
     fn kept_offset(&self, geometry: Geometry, now: f32) -> f32 {
         if let Some(called) = self.called_cell().filter(|_| !self.hook.moves_by_itself()) {
             return geometry.top(called);
@@ -332,8 +294,8 @@ impl Cells {
         }
     }
 
-    /// Moves the view so that the cell at its top is there in `geometry` too. A drag, a fling and
-    /// an animated scroll go on from there, one to a cell to where that cell lies now.
+    /// Moves the view so that its top cell stays there in `geometry`. A running drag, fling or
+    /// animated scroll goes on from there.
     fn keep_top_cell(&self, geometry: Geometry, inset: Inset) {
         if self.placed.replace(Some(geometry)) == Some(geometry) {
             return;
@@ -355,8 +317,7 @@ impl Cells {
         }
     }
 
-    /// What a handle's row calls ask: the top of the row that holds a cell, the index clamped to
-    /// the last cell; `None` with no cells.
+    /// The top of the row that holds a cell. The index is clamped to the last cell.
     pub(super) fn row_calls(self: &Rc<Self>) -> RowCall {
         let cells = Rc::clone(self);
         Box::new(move |index| {
@@ -366,7 +327,7 @@ impl Cells {
         })
     }
 
-    /// Places `slot`, the slot of the cell whose index is `at`, at its column and row.
+    /// `at` is the signal of the cell's index.
     pub(crate) fn bind_slot(self: &Rc<Self>, cx: &mut BuildCx, slot: ElementId, at: Signal<usize>) {
         let cells = Rc::clone(self);
         cx.bind_layout(slot, move || cells.geometry.get().slot(at.get()));
@@ -375,16 +336,14 @@ impl Cells {
         on_cleanup(move || cells.built.borrow_mut().retain(|&(_, built)| built != slot));
     }
 
-    /// The slot of the cell at `index`, if it is built.
     fn slot_of(&self, index: usize) -> Option<ElementId> {
         let built = self.built.borrow();
         let found = built.iter().find(|(at, _)| at.get_untracked() == index);
         found.map(|&(_, slot)| slot)
     }
 
-    /// An arrow `key` with the focus in the cell of `slot`, in the content box `body`; the bars
-    /// leave `view` dp of the viewport free. Whether the grid takes it: Right at the last cell and
-    /// Left at the first are the focus order's own, in the cell and out of the grid.
+    /// Handles an arrow key while the focus is in the cell of `slot`, and returns whether the grid
+    /// takes it. `view` is the part of the viewport that the bars leave free, in dp.
     fn arrow(self: &Rc<Self>, key: Key, (body, slot): (ElementId, ElementId), view: f32) -> bool {
         let index = {
             let built = self.built.borrow();
@@ -412,14 +371,14 @@ impl Cells {
             }
             _ => return false,
         };
-        // Any built cell that way is found at once, the focused one's other controls first.
+        // This finds a built cell at once, and before it the other controls of the focused cell.
         let cells = Rc::clone(self);
         move_focus_or_else(within, move || cells.look(look));
         true
     }
 
-    /// The cell an arrow goes to from `cell`. Down goes to the last cell from the row above it when
-    /// the column has none there. `None` out of the grid.
+    /// The cell an arrow goes to from `cell`, or `None` out of the grid. Down from the row above
+    /// the last goes to the last cell when the column has none there.
     fn step(&self, key: Key, cell: usize) -> Option<usize> {
         let last = self.count().checked_sub(1)?;
         let columns = self.geometry.get().columns;
@@ -432,9 +391,9 @@ impl Cells {
         }
     }
 
-    /// Asks for the focus on the first control in the built cells from `look.next` on. With none
-    /// there it brings in the cells after them and looks again, and past the last cell, or after
-    /// [`MAX_LOOK_SCROLLS`], the key leaves the grid.
+    /// Focuses the first control in the built cells from `look.next` on. Without one it scrolls the
+    /// next cells in and looks again. After the last cell, or [`MAX_LOOK_SCROLLS`] tries, the key
+    /// leaves the grid.
     fn look(self: &Rc<Self>, mut look: Look) {
         // The grid may be gone since the key.
         if !self.body.is_alive() {
@@ -450,7 +409,7 @@ impl Cells {
             Some(cell) if look.scrolls < MAX_LOOK_SCROLLS => {
                 cells.bring_in(cell, &look);
                 look.scrolls += 1;
-                // Nothing is in no cells: this looks again once the cells are built.
+                // No cell matches an empty list, so this runs again once the new cells are built.
                 let again = Rc::clone(&cells);
                 move_focus_or_else(FocusTo::FirstIn(Vec::new()), move || again.look(look));
             }
@@ -458,22 +417,21 @@ impl Cells {
         });
     }
 
-    /// Scrolls to `cell`, which is not built. The first time its row comes to the near end of the
-    /// view, as a step of one row looks; a longer search takes a view of rows at a time.
+    /// Scrolls to a `cell` that is not built. The first try brings its row to the near end of the
+    /// view, as a step of one row would. Later ones take a view of rows at a time.
     fn bring_in(&self, cell: usize, look: &Look) {
         let geometry = self.geometry.get_untracked();
         let top = geometry.top(cell);
         let spare = (look.view - geometry.cell_height).max(0.0);
         let below = matches!(look.key, Key::Down | Key::Right);
-        // Near the end the cell comes in at, and past it on a search.
         let at_end = below == (look.scrolls == 0);
         let offset = if at_end { top - spare } else { top };
-        // `None` when the app disposed of its offset signal: the search ends at its bound.
+        // `None` when the app disposed of its offset signal. The search then ends at its bound.
         self.offset.try_set(offset.max(0.0));
     }
 
-    /// The key leaves the grid, which goes back to where it was if a search scrolled it: to the
-    /// stop after it or before it, or, in a window with no other, round to the grid's far end.
+    /// Moves the focus out of the grid, and scrolls back if the search had scrolled. In a window
+    /// with no other stop the focus goes round to the grid's far end.
     fn leave(self: &Rc<Self>, look: Look) {
         if look.scrolls > 0
             && let Some(offset) = look.offset
@@ -485,7 +443,7 @@ impl Cells {
             _ => FocusTo::Before(look.body),
         };
         let cells = Rc::clone(self);
-        // Nothing painted takes the focus: it stays with the cell it came from.
+        // Nothing painted takes the focus, so it goes back to the cell it came from.
         move_focus_or_else(out, move || {
             let from = cells.slot_of(look.from).into_iter().collect();
             move_focus(FocusTo::FirstIn(from));
@@ -493,18 +451,15 @@ impl Cells {
     }
 }
 
-/// An arrow key's search for the next cell that takes the focus.
 #[derive(Clone, Copy)]
 struct Look {
     key: Key,
     body: ElementId,
-    /// How much of the viewport the bars leave free, in dp.
+    /// The part of the viewport that the bars leave free, in dp.
     view: f32,
-    /// The cell the focus was in, and the scroll offset then.
+    /// The cell that had the focus, and the scroll offset then.
     from: usize,
     offset: Option<f32>,
-    /// The next cell to look at.
     next: Option<usize>,
-    /// How often it scrolled to cells that were not built.
     scrolls: usize,
 }

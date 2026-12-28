@@ -1,12 +1,11 @@
-//! The reference's public image and atlases: reading a pixel that is not there is refused, and
-//! `Debug` prints sizes, never what was drawn (rule 7 of `AGENTS.md`).
+//! The public image and atlases. `Debug` never prints what was drawn.
 
 use super::*;
 
 #[test]
 #[should_panic(expected = "outside the image")]
 fn a_pixel_past_the_right_edge_is_refused() {
-    // Without the check, x = width reads the first pixel of the next row.
+    // Unchecked, x = width would read the next row.
     let image = Image::filled(Size { w: 3, h: 2 }, [1, 2, 3, 4]);
     image.pixel(3, 0);
 }

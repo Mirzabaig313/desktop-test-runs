@@ -1,14 +1,14 @@
-//! The content inset: room at the start and the end of a scroll view's content for bars that
-//! float over it, so the content draws under the bars to the
-//! window's edge and its first and last rows come to rest clear of them.
+//! The content inset: room at the ends of a scroll view's content for bars that float over it.
 
 use framebind_core::{Signal, View, inherited, provide};
 
-/// The room a scroll view keeps at each end of its content for bars that lie over it, in dp
-/// along its axis: `start` is the top (the left of a horizontal view), `end` the bottom (its
-/// right). See [`ScrollView::content_inset`](crate::ScrollView::content_inset).
+use super::finite;
+
+/// The room a scroll view keeps at each end of its content for bars that lie over it
+/// ([`ScrollView::content_inset`](crate::ScrollView::content_inset)). `start` is the top, or the
+/// left of a horizontal view.
 ///
-/// UIKit calls it `contentInset`, Compose `contentPadding`. Not finite or negative: 0.
+/// UIKit calls it `contentInset`, Compose `contentPadding`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ContentInset {
     start: f32,
@@ -16,19 +16,18 @@ pub struct ContentInset {
 }
 
 impl ContentInset {
-    /// No room: the content's ends rest at the viewport's ends.
+    /// No room.
     pub const ZERO: ContentInset = ContentInset {
         start: 0.0,
         end: 0.0,
     };
 
-    /// `start` dp at the start (a top bar's height) and `end` dp at the end (a bottom bar's).
-    /// Not finite or negative: 0.
+    /// In dp. Values that are not finite or negative count as 0.
     #[must_use]
     pub fn new(start: f32, end: f32) -> ContentInset {
         ContentInset {
-            start: valid(start),
-            end: valid(end),
+            start: finite(start).max(0.0),
+            end: finite(end).max(0.0),
         }
     }
 
@@ -45,40 +44,31 @@ impl ContentInset {
     }
 }
 
-fn valid(dp: f32) -> f32 {
-    if dp.is_finite() { dp.max(0.0) } else { 0.0 }
-}
-
-/// The inset [`bars_inset`] gives the views inside it. The type is the key `inherited` finds.
+/// The type is the key that `inherited` finds.
 struct BarsInset(Signal<ContentInset>);
 
-/// The view `make` returns, in which every [`ScrollView::under_bars`](crate::ScrollView::under_bars)
-/// and [`VirtualList::under_bars`](crate::VirtualList::under_bars) takes `inset` as its content
-/// inset: the place that lays the bars over the pages says once how much room they take, and
-/// the pages' scroll views follow it, however deep. A `bars_inset` inside another hides the
-/// outer one from its own view.
+/// Gives `inset` to every scroll view, list and grid with `under_bars`
+/// ([`ScrollView::under_bars`](crate::ScrollView::under_bars)) inside the view that `make` returns.
+/// Use it where the bars are laid over the pages.
 ///
-/// `inset` is read where it is used, so a write (the keyboard came up and the bar went, the bar
-/// got taller) moves every such view. Make the view inside `make`, as with
-/// [`provide`].
+/// The views follow `inset` as it changes. An inner `bars_inset` replaces an outer one. Make the
+/// view inside `make`, as with [`provide`].
 pub fn bars_inset<V: View>(inset: Signal<ContentInset>, make: impl FnOnce() -> V) -> impl View {
     provide(BarsInset(inset), make)
 }
 
-/// Where a view's inset comes from, as its builder says.
+/// Where a view's inset comes from.
 #[derive(Clone, Copy, Default)]
 pub(crate) enum InsetSource {
-    /// None: [`ContentInset::ZERO`].
     #[default]
     None,
-    /// The view's own.
     Own(Signal<ContentInset>),
-    /// The nearest [`bars_inset`]'s, found when the view is built; none outside one.
+    /// From the nearest [`bars_inset`] when the view is built.
     Bars,
 }
 
 impl InsetSource {
-    /// The inset to follow, read where the view is built.
+    /// Call it where the view is built.
     pub(crate) fn resolve(self) -> Inset {
         match self {
             InsetSource::None => Inset(None),
@@ -88,25 +78,23 @@ impl InsetSource {
     }
 }
 
-/// A view's inset once built: a signal to follow, or none (no signal is made for a view with
-/// no inset, so it costs nothing).
+/// A view's inset once it is built. A view without one has no signal for it.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Inset(Option<Signal<ContentInset>>);
 
 impl Inset {
-    /// The inset now, tracked; [`ContentInset::ZERO`] with none, or once its signal is gone.
+    /// Tracked. [`ContentInset::ZERO`] without an inset or once its signal is gone.
     pub(crate) fn get(self) -> ContentInset {
         self.0
             .and_then(|s| s.try_get())
             .unwrap_or(ContentInset::ZERO)
     }
 
-    /// Whether the view follows an inset at all.
     pub(crate) fn is_set(self) -> bool {
         self.0.is_some()
     }
 
-    /// The source that gives this inset again, for a view built inside another (a list's).
+    /// The same inset for a view built inside this one.
     pub(crate) fn source(self) -> InsetSource {
         self.0.map_or(InsetSource::None, InsetSource::Own)
     }

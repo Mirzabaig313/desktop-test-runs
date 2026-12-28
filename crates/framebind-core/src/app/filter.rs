@@ -1,14 +1,11 @@
-//! A text input's [edit filter](crate::EditFilter) on the paths that put the user's text into
-//! the focused field: the keyboard's commit and composition, a typed character and a paste.
-//! Each path has refused a read-only field before it comes here.
+//! A text input's [edit filter](crate::EditFilter), applied to what the user types, composes and
+//! pastes.
 //!
-//! The filter's `accept` is user code, so it runs with no tree, runtime or buffer borrow held
-//! (the filter is shared out of the tree, the buffer read after), and before the buffer is
-//! written: a filter that panics leaves the buffer as it was. The keyboard's own text is
-//! filtered in place (`retain`, then `truncate`); a paste, which the app only borrows, is
-//! copied only when a character is refused, into a `String` with room for all of it, so it
-//! never grows, and the copy is wiped. A secret's text from the keyboard is wiped after use,
-//! an unwind included, over its whole capacity.
+//! The filter is user code. It runs with no borrow held and before the buffer is written, so a
+//! filter that panics leaves the buffer unchanged.
+//!
+//! Copies of the text never reallocate, which would free a block without wiping it, and are wiped
+//! after use, on unwind too.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -21,7 +18,7 @@ use crate::element::{ElementId, wipe};
 use crate::reactive::untrack;
 use crate::text_input::{EditFilter, TextInputSlot};
 
-/// The text of an insertion, wiped when it drops (an unwind included) if `wiped`.
+/// The text of an insertion. Wiped on drop if `wiped`.
 struct Insertion {
     text: String,
     wiped: bool,
@@ -36,18 +33,15 @@ impl Drop for Insertion {
 }
 
 impl App {
-    /// `id`'s edit filter, shared out of the tree.
     fn edit_filter(&self, id: ElementId) -> Option<Rc<EditFilter>> {
         self.tree.borrow().elements.get(id)?.edit_filter.clone()
     }
 
-    /// The keyboard's commit of `text` into `input` (`compose`: its composition), through
-    /// `id`'s filter. The text is wiped after when the field is a secret before the edit or
-    /// its buffer is one after it, as before the filter. When the filter changed the
-    /// text, the keyboard's idea of the field is wrong, so the next report restarts input
-    /// rather than moving its selection: a selection report tells a keyboard nothing of the
-    /// text, so the composition it keeps stays as it was, and a host may skip one sent during
-    /// the keyboard's own call.
+    /// Commits `text` into `input`, or sets its composition with `compose`, through `id`'s filter.
+    /// A secret's text is wiped afterwards.
+    ///
+    /// If the filter changed the text, the keyboard's idea of the field is wrong, and a selection
+    /// report would not correct it. The next report then restarts the input.
     pub(super) fn keyboard_insert(
         &self,
         id: ElementId,
@@ -75,8 +69,7 @@ impl App {
             } else {
                 b.commit_text(&text.text, cursor);
             }
-            // Read again here: the filter, the field's config or `secure_buffer` may have made
-            // the buffer secret since.
+            // Read again: the filter or the config may have made the buffer secret since.
             text.wiped |= b.is_secret();
         });
         if changed {
@@ -84,8 +77,8 @@ impl App {
         }
     }
 
-    /// A typed character `c` into `input`, through `id`'s filter. A refused one, or one that
-    /// does not fit, is an empty insertion, which replaces a selection all the same.
+    /// Types `c` into `input` through `id`'s filter. A refused character still replaces the
+    /// selection.
     pub(super) fn typed_insert(&self, id: ElementId, input: &TextInputSlot, c: char) {
         let filter = self.edit_filter(id);
         let accepted = filter
@@ -104,22 +97,19 @@ impl App {
         });
     }
 
-    /// Pastes `text` into `input` over its selection, through `id`'s filter
-    /// ([`App::filter_outside_text`]).
+    /// Pastes `text` over `input`'s selection through `id`'s filter.
     pub(super) fn paste_insert(&self, id: ElementId, input: &TextInputSlot, text: &str) {
         self.filter_outside_text(id, input, text, EditBuffer::selection, |kept| {
             self.insert_unless_nothing(input, kept);
         });
     }
 
-    /// Text from outside the keyboard for `id`'s field `input`, through its filter, handed to
-    /// `insert`: what a paste inserts over the selection, and the path for any other text that
-    /// arrives for a field (a fill by field id, which replaces all of it). `replaced` gives the
-    /// range of the buffer's text, in bytes, that the text replaces, which makes room within
-    /// the limit. The caller's text goes as it is, or cut, unless the filter refuses one of its
-    /// characters; then a copy without them goes, made with room for all of `text` so it never
-    /// grows, and wiped once `insert` returns or unwinds. Nothing goes when the filter disposed
-    /// the field's buffer.
+    /// Passes `text` from outside the keyboard (a paste or an autofill) through the filter of
+    /// `id`'s field to `insert`. `replaced` gives the byte range of the buffer that the text
+    /// replaces, which makes room within the limit.
+    ///
+    /// `insert` gets the caller's text, possibly cut, or a wiped copy when the filter refuses a
+    /// character. It is not called when the filter disposed the field's buffer.
     pub(super) fn filter_outside_text(
         &self,
         id: ElementId,
@@ -144,8 +134,7 @@ impl App {
             insert(&text[..keep]);
             return;
         };
-        // Room for all of `text`, which the filtered copy never passes: it never reallocates,
-        // which would free a block holding part of it unwiped.
+        // With room for all of `text`, so it never reallocates and frees an unwiped block.
         let mut copy = Insertion {
             text: String::with_capacity(text.len()),
             wiped: true,
@@ -166,17 +155,14 @@ impl App {
         insert(&copy.text);
     }
 
-    /// Whether `input`'s buffer is alive: the filter, which is user code, may have disposed
-    /// it, and an edit of a dead buffer is dropped.
+    /// Whether `input`'s buffer is alive. The filter may have disposed it.
     fn is_alive(&self, input: &TextInputSlot) -> bool {
         let buffer = input.buffer;
         self.rt.enter(|| buffer.is_alive())
     }
 
-    /// Inserts `text` over `input`'s selection, as a key or a paste does, unless it changes
-    /// nothing: an empty insertion over an empty selection with nothing composing. A key or a
-    /// paste the filter left nothing of then writes nothing, reports nothing to the keyboard
-    /// and asks for no frame.
+    /// Inserts `text` over `input`'s selection. Does nothing when that would change nothing, so a
+    /// refused key asks for no frame.
     fn insert_unless_nothing(&self, input: &TextInputSlot, text: &str) {
         let buffer = input.buffer;
         let untouched =
@@ -187,8 +173,7 @@ impl App {
         self.keyboard_edit(input, |b| b.insert(text));
     }
 
-    /// Filters `text`, the keyboard's insertion into `input`, in place: the characters the
-    /// filter refuses out, then the end that does not fit. True when it changed `text`.
+    /// Filters the keyboard's insertion into `input` in place. Returns whether `text` changed.
     fn filter_in_place(
         &self,
         filter: &EditFilter,
@@ -205,8 +190,8 @@ impl App {
         text.len() != len
     }
 
-    /// How much of `text` fits `input`'s field within `filter`'s limit, in place of the range
-    /// `replaced` gives. Nothing for a buffer that is gone.
+    /// How many bytes of `text` fit within `filter`'s limit in place of the range `replaced` gives.
+    /// 0 for a buffer that is gone.
     fn fitting_len(
         &self,
         filter: &EditFilter,
@@ -226,7 +211,7 @@ impl App {
     }
 }
 
-/// What the keyboard's commit and composition replace: the composition, else the selection.
+/// What the keyboard's commit and composition replace.
 fn composition_or_selection(b: &EditBuffer) -> Range<usize> {
     b.composing().unwrap_or_else(|| b.selection())
 }

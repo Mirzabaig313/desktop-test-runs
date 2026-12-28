@@ -1,5 +1,4 @@
-# Cargo's settings for this app. On Windows, with Rust's MSVC toolchain, the program carries
-# Microsoft's C runtime inside, so it starts on a machine where the Visual C++ Redistributable is not installed. A RUSTFLAGS variable
-# replaces this line: a build with one must pass the same flag.
+# Puts Microsoft's C runtime into the program, so it starts on a PC without the Visual C++
+# Redistributable. A RUSTFLAGS variable replaces this line.
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]

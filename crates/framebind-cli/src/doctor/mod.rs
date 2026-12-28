@@ -1,33 +1,12 @@
-//! `framebind doctor`: checks the machine and, inside an app's folder, the app,
-//! and prints one line per check (`ok`, `warn`, `fail` or `n/a`,
-//! with what it found) and the fix for this OS under each `fail` and under a `warn` that has one.
-//! Exit 0 when no check fails, 2 otherwise. `--fix` then offers the commands that install what a
-//! failed row found missing (`fix`).
+//! `framebind doctor`: checks the machine and the app around the current folder, and prints a row
+//! for each check with a fix below it.
 //!
-//! The Apple rows (`apple`) hold on a Mac; on Linux and Windows each is `n/a` with "not
-//! applicable on this OS". The signing identity row prints counts by kind and never a name, a
-//! hash or a team id.
+//! Inside an app, rows for platforms it is not for are `n/a`. Outside an app every row runs.
 //!
-//! The Linux rows (`linux`) hold on Linux in the same way: they fail only for what a build needs
-//! and warn for what only running the app needs. The Windows rows (`windows`) hold on Windows, by
-//! the same rule.
+//! A row holds fixed sentences, versions and counts. No path, serial or name from a file or a tool
+//! is printed.
 //!
-//! Inside an app, the platforms its files name decide which rows
-//! apply. An app that builds for neither `ios` nor `mac` reads the Apple rows as `n/a` ("not
-//! applicable: the app's platforms do not include ios or mac"), runs none of their tools, and
-//! `--fix` adds no Apple target; an app that has no `android` reads the Android rows and the
-//! app's Gradle rows so; an app that has no `linux` reads the Linux rows so,
-//! and one that has no `windows` the Windows rows. An app that builds for only one of `ios` and `mac` has the Apple
-//! targets of that one checked and installed; the other Apple rows (Xcode, its tools and SDKs,
-//! the identities, the simulator runtimes) run for any Apple app. The registry rows do not
-//! depend on the platforms. Outside an app, and in an app whose manifest cannot be read, every
-//! row runs.
-//!
-//! Every check runs before the report prints, since a row early in the report (the SDK) reads
-//! what a later one finds (the app's `sdk.dir`). A row prints fixed sentences, the versions and
-//! counts it found, and nothing else: no path, serial, name or other value read from a file or
-//! a tool is in the report (`-v` shows each command line). No probe has a time-out of its own
-//! except the registries' `curl --max-time`: a tool that hangs (`adb devices`, `xcrun simctl`)
+//! Only the registry checks have a time limit. Any other tool that hangs, such as `adb devices`,
 //! holds the run.
 
 mod apple;
@@ -46,22 +25,18 @@ use crate::output;
 use crate::system::System;
 use fix::{Install, Printer};
 
-/// What a check found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Level {
     Ok,
-    /// Worth knowing, and no reason to fail: no device, a registry not reachable, a check that
-    /// needs a part another row reports missing.
+    /// Worth knowing, but no reason to fail.
     Warn,
     Fail,
-    /// The check holds on another OS only (the Apple rows off a Mac, the Linux rows off Linux,
-    /// the Windows rows off Windows), or for a platform the app
-    /// does not build for (the Apple rows of an Android app); it never fails the run.
+    /// For another system, or for a platform the app is not for.
     NotApplicable,
 }
 
 impl Level {
-    /// The word that starts the row, padded to one width.
+    /// Padded to one width.
     const fn word(self) -> &'static str {
         match self {
             Self::Ok => "ok  ",
@@ -72,7 +47,7 @@ impl Level {
     }
 }
 
-/// The checks, in the order the report prints them.
+/// In the report's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Check {
     Rustup,
@@ -86,7 +61,7 @@ enum Check {
     Packages,
     Licences,
     Device,
-    /// The registries as one row, when they are not checked (`--offline`, no `curl`).
+    /// One row for all three when they are not checked.
     Registries,
     CratesIo,
     MavenCentral,
@@ -124,7 +99,7 @@ enum Check {
 }
 
 impl Check {
-    /// The name the row prints.
+    /// The name in the report.
     const fn name(self) -> &'static str {
         match self {
             Self::Rustup => "rustup",
@@ -175,7 +150,6 @@ impl Check {
         }
     }
 
-    /// Whether this is one of the Apple rows, which hold on a Mac only.
     #[cfg(test)]
     const fn is_apple(self) -> bool {
         matches!(
@@ -190,7 +164,6 @@ impl Check {
         )
     }
 
-    /// Whether this is one of the Linux rows, which hold on Linux only.
     #[cfg(test)]
     const fn is_linux(self) -> bool {
         matches!(
@@ -206,7 +179,6 @@ impl Check {
         )
     }
 
-    /// Whether this is one of the Windows rows, which hold on Windows only.
     #[cfg(test)]
     const fn is_windows(self) -> bool {
         matches!(
@@ -225,17 +197,16 @@ impl Check {
     }
 }
 
-/// One line of the report, and its fix line under a `fail`.
+/// One line of the report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Row {
     check: Check,
     level: Level,
-    /// What the check found: a fixed sentence, with found versions only.
+    /// A fixed sentence, with versions or counts.
     found: String,
-    /// The fix for this OS; set on a `fail` row, and on a `warn` row that has one.
+    /// Always there on a failure, sometimes on a warning.
     fix: Option<String>,
-    /// What `--fix` installs for this row: set by the checks on a `fail` row it can install
-    /// (see `fix::Install` for when), none on every other row.
+    /// What `--fix` can install for this row.
     install: Option<Install>,
 }
 
@@ -260,7 +231,6 @@ impl Row {
         }
     }
 
-    /// A warning with the line that clears it.
     fn warn_with_fix(check: Check, found: impl Into<String>, fix: impl Into<String>) -> Self {
         Self {
             fix: Some(fix.into()),
@@ -268,7 +238,7 @@ impl Row {
         }
     }
 
-    /// A row of a check that holds on another OS.
+    /// The check is for another system.
     fn not_applicable(check: Check) -> Self {
         Self {
             level: Level::NotApplicable,
@@ -276,7 +246,7 @@ impl Row {
         }
     }
 
-    /// A row of a check for a platform the app does not build for, as its files say.
+    /// The check is for a platform the app is not for.
     fn not_in_platforms(check: Check, platforms: &str) -> Self {
         Self {
             level: Level::NotApplicable,
@@ -297,7 +267,6 @@ impl Row {
         }
     }
 
-    /// This row with what `--fix` installs for it.
     fn with_install(self, install: Install) -> Self {
         Self {
             install: Some(install),
@@ -306,14 +275,14 @@ impl Row {
     }
 }
 
-/// Every row of one run, in order.
+/// The rows in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Report {
     rows: Vec<Row>,
 }
 
 impl Report {
-    /// The report's text: `<level> <check>: <found>`, and `     fix: <fix>` under a row with one.
+    /// One line per row, with its fix below it.
     fn render(&self) -> String {
         let mut text = String::new();
         for row in &self.rows {
@@ -330,7 +299,7 @@ impl Report {
         text
     }
 
-    /// Exit 0 when no row fails (warnings allowed), 2 otherwise.
+    /// Exit 2 when a row failed. Warnings are fine.
     fn verdict(&self) -> Result<(), Failure> {
         let failed = self
             .rows
@@ -349,8 +318,7 @@ impl Report {
     }
 }
 
-/// Runs every check, prints the report on standard output, and ends with its verdict; with
-/// `--fix`, first offers the commands that install what failed (`fix::run`).
+/// Runs the checks and prints the report. `--fix` then offers to install what is missing.
 pub(crate) fn run(
     options: &DoctorOptions,
     verbose: bool,
@@ -359,7 +327,7 @@ pub(crate) fn run(
     doctor(options, verbose, system, &mut output::write_out)
 }
 
-/// The steps of [`run`], each text it prints passed to `print`.
+/// [`run`] with the writer of its text, for tests.
 fn doctor(
     options: &DoctorOptions,
     verbose: bool,

@@ -1,5 +1,4 @@
-//! The list of back handlers stays as long as the live handlers, however often a screen that
-//! registers some is built again.
+//! The list of back handlers stays as long as the live handlers.
 
 use std::rc::Rc;
 
@@ -7,8 +6,7 @@ use crate::{App, BackEvent, BuildCx, signal};
 
 use super::{BackLog, back_target, painter, slot};
 
-/// A root with a handler of its own and a child list rebuilt on every change of a signal, each
-/// build registering two handlers on new elements, as a navigator and a dialog do.
+/// Each build registers two handlers on new elements, as a navigator and a dialog do.
 #[test]
 fn rebuilding_handlers_keeps_the_list_bounded() {
     let log: BackLog = Rc::default();
@@ -47,7 +45,7 @@ fn rebuilding_handlers_keeps_the_list_bounded() {
             app.back_target_count()
         );
     }
-    // The order of the live ones did not change: the latest registered gets the event.
+    // The latest registered gets the event.
     log.borrow_mut().clear();
     assert!(app.back(BackEvent::Invoked));
     assert_eq!(*log.borrow(), [("dialog", BackEvent::Invoked)]);

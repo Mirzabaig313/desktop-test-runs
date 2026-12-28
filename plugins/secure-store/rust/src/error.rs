@@ -56,11 +56,10 @@ pub enum SecureStoreError {
     /// does not overwrite a secret that has no other copy: a restored password or profile can make
     /// it readable again.
     ///
-    /// From a **put**, on Windows with the security chip only: the chip's key cannot be used on
-    /// this PC, and older secrets still hang on it. Back in its old PC the disk's secrets can be
-    /// read again. So the app deletes only the names whose value it can get again, and stores again
-    /// when none is left; a secret with no other copy stays until the user decides. It does not
-    /// call `clear`, which takes everything.
+    /// No **put** of this version answers it. It is for a key in a PC's security chip, which this
+    /// version does not use. An app that gets it from a put deletes only the names whose value it
+    /// can get again, and stores again when none is left; a secret with no other copy stays until
+    /// the user decides. It does not call `clear`, which takes everything.
     KeyLost,
     /// A secret is stored, and was changed or damaged. As [`KeyLost`](SecureStoreError::KeyLost)
     /// from a get.

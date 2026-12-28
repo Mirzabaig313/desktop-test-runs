@@ -1,10 +1,8 @@
-//! Partial redraw with the glass pass on: a swapchain of a few images, each frame drawn into the next one as
-//! the Vulkan backend draws it, against a full redraw.
+//! Partial redraw with the glass pass on: each frame redraws its damage in the next image of a
+//! swapchain, as the Vulkan backend does.
 //!
-//! The damage of a frame is hashed with what each surface is drawn as, grown by the pixels of each surface
-//! whose reach it meets, and joined for the image since it was last drawn. A pass over a region redraws every
-//! pixel in it as a full frame would and keeps the others, so the model of one is the full frame's pixels
-//! inside the region over the image's own. The two are equal when the damage held every pixel that changed.
+//! A pass over a region is modelled as the full frame's pixels inside the region over the image's
+//! own. The image equals the full frame when the damage held every pixel that changed.
 
 use bytemuck::bytes_of;
 
@@ -24,7 +22,7 @@ use crate::testing::reference::{Image, ReferenceAtlases};
 const SIZE: Size = Size { w: 200, h: 160 };
 const CLEAR: Rgba = Rgba(236, 238, 244, 255);
 
-/// How many images take turns: what a phone's swapchain has.
+/// What a phone's swapchain has.
 const IMAGES: usize = 3;
 
 /// The bytes of an image no frame was drawn into.
@@ -40,8 +38,8 @@ struct Swapchain {
     next: usize,
 }
 
-/// One frame drawn: what its image redrew (`None` for everything), whether a backdrop was drawn, and how many
-/// pixels of the image are not a full frame's.
+/// What the image redrew (`None` for everything), whether a backdrop was drawn, and how many pixels
+/// are not a full frame's.
 #[derive(Debug)]
 struct Drawn {
     region: Option<Vec<PixelRect>>,
@@ -109,7 +107,7 @@ impl Swapchain {
         }
     }
 
-    /// Draws `scene` into every image, so that each holds it, and then a frame of `scene` changes nothing.
+    /// Draws `scene` into every image, so another frame of it changes nothing.
     fn settle(&mut self, scene: &Scene) {
         for _ in 0..IMAGES {
             assert_eq!(self.draw(scene).wrong, 0);
@@ -132,7 +130,7 @@ fn plain(bounds: Rect, fill: Rgba) -> Quad {
 
 const BAR: Rect = rect(10.0, 100.0, 60.0, 20.0);
 
-/// Glass over `bounds` with a reach of 10 px.
+/// With a reach of 10 px.
 fn small_glass(bounds: Rect) -> Glass {
     Glass {
         blur_px: 4.0,
@@ -155,7 +153,6 @@ fn page(mark: [f32; 2], glass: Glass) -> Scene {
     scene
 }
 
-/// Whether `region` holds every pixel of `bounds`, whole pixels.
 fn covers(region: &[PixelRect], bounds: Rect) -> bool {
     let [x, y, w, h] = bounds.to_array().map(|v| v as u32);
     (y..y + h).all(|y| {
@@ -170,7 +167,7 @@ fn covers(region: &[PixelRect], bounds: Rect) -> bool {
 fn a_partial_frame_away_from_glass_skips_it() {
     let mut swapchain = Swapchain::new();
     swapchain.settle(&page([150.0, 20.0], small_glass(BAR)));
-    // Far from the bar, then beside it, one pixel past the last its reach holds.
+    // Far from the bar, then one pixel past its reach.
     for mark in [[160.0, 20.0], [80.0, 105.0]] {
         let drawn = swapchain.draw(&page(mark, small_glass(BAR)));
         assert_eq!(drawn.wrong, 0);
@@ -182,12 +179,12 @@ fn a_partial_frame_away_from_glass_skips_it() {
 
 #[test]
 fn a_partial_frame_under_a_reach_redraws_the_glass() {
-    // Beside the bar, inside its reach: not one pixel of the bar is the mark's own damage.
+    // Inside the reach, the mark does not touch the bar itself.
     for (x, inside) in [(76.0, true), (80.0, false)] {
         let mut swapchain = Swapchain::new();
         swapchain.settle(&page([150.0, 105.0], small_glass(BAR)));
         for frame in 0..IMAGES {
-            // Each image takes the change once, the later ones with no new damage of their own.
+            // Each image takes the change once, the later ones with no new damage.
             let drawn = swapchain.draw(&page([x, 105.0], small_glass(BAR)));
             assert_eq!(drawn.wrong, 0, "x {x}, frame {frame}");
             assert_eq!(drawn.blurred, inside && frame == 0, "x {x}, frame {frame}");
@@ -201,7 +198,7 @@ fn a_partial_frame_under_a_reach_redraws_the_glass() {
     }
 }
 
-/// The bar with each value of its model changed alone.
+/// The bar with each value changed alone.
 fn changed_bars() -> [(&'static str, Glass); 8] {
     let bar = small_glass(BAR);
     let mut rim = bar.rim;
@@ -271,12 +268,11 @@ fn a_change_of_the_model_is_damage() {
             let region = drawn.region.expect("a region");
             assert!(covers(&region, BAR), "{what}, frame {frame}: {region:?}");
         }
-        // And back.
         assert_eq!(
             swapchain.draw(&page([150.0, 20.0], small_glass(BAR))).wrong,
             0
         );
-        // The same change on a surface drawn as its fallback is none, but for what the fallback shows.
+        // A fallback does not use the changed value, except for the opacity and the secret mark.
         if !["the opacity", "a secret"].contains(&what) {
             let fallback = |glass| {
                 page(
@@ -297,7 +293,7 @@ fn a_change_of_the_model_is_damage() {
 
 #[test]
 fn a_picture_under_glass_is_damage_of_the_glass() {
-    // Under the reach and not under the glass itself: what changes there is no pixel of the glass.
+    // Under the reach but not under the glass itself.
     let bounds = rect(40.0, 30.0, 60.0, 40.0);
     let glass = small_glass(bounds);
     let near = rect(bounds.x + bounds.w + 2.0, 40.0, 8.0, 8.0);
@@ -350,9 +346,8 @@ fn a_picture_under_glass_is_damage_of_the_glass() {
 
 #[test]
 fn a_reach_that_grows_alone_is_damage() {
-    // Past the ladder's last rung a longer blur reads no other rung, and here its reach grows by one pixel,
-    // from the second pixel of a half-size texel to its first: the place in the target is the same, and so is
-    // the instance, but a row of pixels more shows in the backdrop.
+    // Past the ladder's last rung a longer blur changes neither the rung nor the place in the
+    // target. The reach grows by one pixel, which shows a row more in the backdrop.
     let bar = |blur_px| Glass {
         blur_px,
         ..small_glass(BAR)
@@ -398,8 +393,8 @@ fn a_reach_that_grows_alone_is_damage() {
 
 #[test]
 fn a_grown_region_past_the_bound_is_full() {
-    // A sheet over most of the window: a mark of 16 px under it grows to the sheet, past half of the
-    // surface, so the image is drawn whole.
+    // A mark under a sheet grows to the whole sheet, more than half of the surface, so the image is
+    // drawn whole.
     let sheet = small_glass(rect(10.0, 10.0, 180.0, 140.0));
     let mut swapchain = Swapchain::new();
     swapchain.settle(&page([50.0, 50.0], sheet));
@@ -407,7 +402,7 @@ fn a_grown_region_past_the_bound_is_full() {
     assert_eq!((drawn.region, drawn.wrong), (None, 0));
 }
 
-/// How many sequences of frames the random check draws, and how many frames each has.
+/// For the random check.
 const SEQUENCES: u64 = 60;
 const FRAMES: usize = 9;
 
@@ -468,7 +463,7 @@ impl Part {
         }
     }
 
-    /// It a little changed: moved, or of another colour or length.
+    /// A little moved, or of another colour or length.
     fn changed(self, numbers: &mut Numbers) -> Part {
         let step = numbers.below(9) as f32 - 4.0;
         let along = |bounds: Rect| rect(bounds.x + step, bounds.y, bounds.w, bounds.h);

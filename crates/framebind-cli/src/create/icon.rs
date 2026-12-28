@@ -1,25 +1,22 @@
-//! The placeholder app icons `create` writes: a plain square PNG of one colour for each place of
-//! the Apple asset catalog, and one ICO of such PNGs for the Windows program, made here so the template folder holds no binary file (Git's text rules for the
-//! folder would change a PNG's header bytes).
+//! The placeholder icons of a new app: PNGs of one colour, and an ICO of such PNGs for Windows.
+//! They are made here, so the template folder holds no binary images.
 //!
-//! An Apple picture is 8-bit RGB with no alpha channel, which the App Store requires of an icon, as
-//! the gallery's icons are. A picture of the ICO is 8-bit RGBA and opaque, the form Windows
-//! documents for a PNG inside an icon (from memory, not read from a page). The first row uses the PNG filter Sub and every later row the filter
-//! Up, so after the first pixel every byte is 0; the compressed stream is one fixed-Huffman
-//! deflate block of literals and matches at distance 1 over those zeros. Fixed codes cost at
-//! least 13 bits for 258 bytes, so the 1024 px icon is about 22 KB (a dynamic code could reach
-//! about 3 KB, and is not worth its code here).
+//! Apple icons are RGB, since the App Store refuses an alpha channel. The pictures in the ICO are
+//! RGBA.
+//!
+//! The PNG filters turn every byte after the first pixel into 0. One deflate block with fixed codes
+//! is enough to compress that.
 
-/// The icon's colour, a muted blue.
+/// A muted blue.
 const COLOUR: [u8; 3] = [0x3d, 0x5a, 0x80];
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
-/// The longest match deflate holds, and the shortest.
+/// The limits of a deflate match.
 const MAX_MATCH: usize = 258;
 const MIN_MATCH: usize = 3;
 
-/// The length codes of deflate: the smallest length of symbols 257 to 285 and their extra bits.
+/// The smallest length of deflate's symbols 257 to 285, and their extra bits (RFC 1951, 3.2.5).
 const LENGTH_BASE: [usize; 29] = [
     3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
     163, 195, 227, 258,
@@ -28,7 +25,7 @@ const LENGTH_EXTRA: [u32; 29] = [
     0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
 ];
 
-/// The deflate block of `count` zero bytes, for the tests of the run coder.
+/// For the tests.
 #[cfg(test)]
 pub(super) fn zeros_block(count: usize) -> Vec<u8> {
     let mut deflate = Deflate::new();
@@ -36,25 +33,23 @@ pub(super) fn zeros_block(count: usize) -> Vec<u8> {
     deflate.finish()
 }
 
-/// The width and height in pixels of each picture of the ICO: the sizes the taskbar, the title bar
-/// and Explorer show at the usual scales. The format holds none over 256.
+/// The sizes of the taskbar, the title bar and Explorer. An ICO holds none over 256.
 const ICO_SIZES: [u16; 7] = [16, 24, 32, 48, 64, 128, 256];
 
-/// The bytes of an ICO's header, and of one entry of its directory.
 const ICO_HEADER_BYTES: usize = 6;
 const ICO_ENTRY_BYTES: usize = 16;
 
-/// An ICO with one PNG of each of [`ICO_SIZES`] in the placeholder colour.
+/// An ICO with a picture of each of [`ICO_SIZES`].
 pub(crate) fn placeholder_ico() -> Vec<u8> {
     let pictures = ICO_SIZES.map(|size| png(u32::from(size), PNG_RGBA, &rgba(COLOUR)));
-    // Reserved, the type (1 is an icon) and the count, each 16 bits.
+    // Reserved, type 1 (icon), then the count.
     let mut ico = vec![0, 0, 1, 0];
     ico.extend_from_slice(&little_u16(ICO_SIZES.len()));
     let mut offset = ICO_HEADER_BYTES + ICO_ENTRY_BYTES * ICO_SIZES.len();
     for (size, picture) in ICO_SIZES.iter().zip(&pictures) {
-        // The width and the height in a byte each: the low byte of 256 is 0, which stands for it.
+        // A side has one byte. The low byte of 256 is 0, which stands for 256.
         let side = size.to_le_bytes()[0];
-        // No palette, a reserved byte, one plane, 32 bits a pixel.
+        // No palette, reserved, one plane, 32 bits per pixel.
         ico.extend_from_slice(&[side, side, 0, 0, 1, 0, 32, 0]);
         ico.extend_from_slice(&little_u32(picture.len()));
         ico.extend_from_slice(&little_u32(offset));
@@ -66,7 +61,6 @@ pub(crate) fn placeholder_ico() -> Vec<u8> {
     ico
 }
 
-/// `colour` as an opaque RGBA pixel.
 const fn rgba([red, green, blue]: [u8; 3]) -> [u8; 4] {
     [red, green, blue, u8::MAX]
 }
@@ -83,21 +77,21 @@ fn little_u32(number: usize) -> [u8; 4] {
         .to_le_bytes()
 }
 
-/// A PNG's colour types: RGB, and RGB with an alpha channel.
+/// The colour types of a PNG.
 const PNG_RGB: u8 = 2;
 const PNG_RGBA: u8 = 6;
 
-/// A PNG of `size` by `size` pixels in the placeholder colour, with no alpha channel.
+/// A square PNG of `size` pixels, without an alpha channel.
 pub(super) fn placeholder_png(size: u32) -> Vec<u8> {
     png(size, PNG_RGB, &COLOUR)
 }
 
-/// A PNG of `size` by `size` pixels, each `pixel`, whose bytes are the channels of `colour_type`.
+/// A square PNG in which every pixel is `pixel`.
 fn png(size: u32, colour_type: u8, pixel: &[u8]) -> Vec<u8> {
     let mut header = Vec::with_capacity(13);
     header.extend_from_slice(&size.to_be_bytes());
     header.extend_from_slice(&size.to_be_bytes());
-    // 8 bits a channel, the colours, the one compression and filter method, no interlacing.
+    // 8 bits per channel, the colour type, then the default compression, filter and interlacing.
     header.extend_from_slice(&[8, colour_type, 0, 0, 0]);
     let mut png = SIGNATURE.to_vec();
     push_chunk(&mut png, b"IHDR", &header);
@@ -116,8 +110,8 @@ fn push_chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     png.extend_from_slice(&crc.to_be_bytes());
 }
 
-/// The zlib stream of the `size` rows: row 0 is `01`, `pixel` and zeros, every other row `02` and
-/// zeros, each row one byte and `size` pixels long.
+/// The zlib stream of all rows. The first row has the filter Sub (1), every other row the filter Up
+/// (2).
 fn compressed_rows(size: usize, pixel: &[u8]) -> Vec<u8> {
     let mut deflate = Deflate::new();
     let mut adler = Adler::new();
@@ -142,16 +136,16 @@ fn compressed_rows(size: usize, pixel: &[u8]) -> Vec<u8> {
     stream
 }
 
-/// One deflate block with the fixed Huffman codes, written bit by bit.
+/// One deflate block with fixed Huffman codes.
 struct Deflate {
     bytes: Vec<u8>,
-    /// Bits not yet in `bytes`, the first written the lowest.
+    /// The bits of the next byte, lowest first.
     pending: u32,
     count: u32,
 }
 
 impl Deflate {
-    /// A stream that starts with the header of its one, final, fixed-Huffman block.
+    /// Starts with the block header: the last block, fixed codes.
     fn new() -> Self {
         let mut deflate = Self {
             bytes: Vec::new(),
@@ -163,7 +157,7 @@ impl Deflate {
         deflate
     }
 
-    /// `count` bits of `value`, the lowest first (a header or extra bits).
+    /// Writes a number, lowest bit first.
     fn number(&mut self, value: u32, count: u32) {
         for shift in 0..count {
             self.pending |= ((value >> shift) & 1) << self.count;
@@ -177,14 +171,14 @@ impl Deflate {
         }
     }
 
-    /// `count` bits of a Huffman code, the highest first.
+    /// Writes a Huffman code, highest bit first.
     fn code(&mut self, code: u32, count: u32) {
         for shift in (0..count).rev() {
             self.number((code >> shift) & 1, 1);
         }
     }
 
-    /// The fixed code of literal or length symbol `symbol` (RFC 1951, 3.2.6).
+    /// The fixed codes of RFC 1951, 3.2.6.
     fn symbol(&mut self, symbol: u32) {
         match symbol {
             0..=143 => self.code(0x30 + symbol, 8),
@@ -198,7 +192,7 @@ impl Deflate {
         self.symbol(u32::from(byte));
     }
 
-    /// A copy of `length` bytes (3 to 258) from one byte back.
+    /// Repeats the last byte `length` times, 3 to 258.
     fn repeat_previous(&mut self, length: usize) {
         let at = LENGTH_BASE
             .iter()
@@ -207,11 +201,11 @@ impl Deflate {
         self.symbol(257 + u32::try_from(at).expect("a code index"));
         let extra = u32::try_from(length - LENGTH_BASE[at]).expect("a small number");
         self.number(extra, LENGTH_EXTRA[at]);
-        // Distance 1 is distance code 0, five bits and no extra bits.
+        // The code for distance 1.
         self.code(0, 5);
     }
 
-    /// `count` zero bytes: one literal, then copies of it.
+    /// Writes `count` zero bytes.
     fn zeros(&mut self, count: usize) {
         if count == 0 {
             return;
@@ -219,7 +213,7 @@ impl Deflate {
         self.literal(0);
         let mut left = count - 1;
         while left > 0 {
-            // A copy is 3 bytes at least; one or two left over are literals.
+            // Too short for a match.
             if left < MIN_MATCH {
                 self.literal(0);
                 left -= 1;
@@ -231,7 +225,7 @@ impl Deflate {
         }
     }
 
-    /// The end of the block, padded to a byte.
+    /// Ends the block and pads the last byte.
     fn finish(mut self) -> Vec<u8> {
         self.symbol(256);
         if self.count > 0 {
@@ -242,7 +236,7 @@ impl Deflate {
     }
 }
 
-/// The Adler-32 of a stream fed in parts.
+/// An Adler-32 checksum.
 struct Adler {
     low: u32,
     high: u32,
@@ -262,7 +256,7 @@ impl Adler {
         }
     }
 
-    /// `count` zero bytes: the first sum stays, the second gains it once for each.
+    /// A zero byte leaves the low sum and adds it to the high sum once.
     fn zeros(&mut self, count: usize) {
         let count = u64::try_from(count).expect("a count fits 64 bits");
         let modulus = u64::from(ADLER_MODULUS);
@@ -275,7 +269,7 @@ impl Adler {
     }
 }
 
-/// The CRC-32 of PNG chunks (the reflected polynomial `0xEDB88320`).
+/// The CRC-32 of a PNG chunk.
 pub(super) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = u32::MAX;
     for byte in bytes {
@@ -291,7 +285,6 @@ pub(super) fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-/// The Adler-32 of `bytes`.
 #[cfg(test)]
 pub(super) fn adler32(bytes: &[u8]) -> u32 {
     let mut adler = Adler::new();

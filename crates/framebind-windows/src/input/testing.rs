@@ -1,5 +1,5 @@
-//! The window of the input's tests: an app with a target box and a text field over the driver
-//! with the Windows input, and the messages a test sends it as Windows would.
+//! The window for the input tests: an app with a target box and a text field, and the messages a
+//! test sends it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -23,18 +23,18 @@ use crate::messages::pointer::{PointerInput, pointer};
 use crate::messages::wheel::{WheelSettings, wheel};
 use crate::test_support::fonts;
 
-/// After every settling frame.
+/// Late enough that the window is at rest.
 pub(super) const T: i64 = FRAME_NS * 300;
 
-/// The target's side, at the window's top left; the field is below it.
+/// The target is at the window's top left and the field below it.
 const TARGET_DP: f32 = 100.0;
 const FIELD_DP: f32 = 40.0;
 
-/// On the target, and beside it and the field.
+/// A place on the target, and one beside both.
 pub(super) const ON: (f32, f32) = (50.0, 50.0);
 pub(super) const BESIDE: (f32, f32) = (500.0, 500.0);
 
-/// The flags of a pointer message (the high word of its `wparam`).
+/// Flags in the high word of a pointer message's `wparam`.
 pub(super) const IN_RANGE: u16 = 0x0002;
 pub(super) const IN_CONTACT: u16 = 0x0004;
 pub(super) const FIRST: u16 = 0x0010;
@@ -55,7 +55,6 @@ pub(super) const ALT: Modifiers = Modifiers {
 
 type Seen = Rc<RefCell<Vec<String>>>;
 
-/// The app's field.
 #[derive(Clone, Copy)]
 pub(super) struct Field {
     pub(super) id: ElementId,
@@ -63,7 +62,6 @@ pub(super) struct Field {
     focus: Signal<Option<ElementId>>,
 }
 
-/// The driver with the app of the module docs, at rest.
 pub(super) struct Window {
     pub(super) fixture: Fixture<WindowsInput>,
     target: ElementId,
@@ -77,7 +75,7 @@ fn note(seen: &Seen) -> impl Fn(String) + 'static {
     move |line| seen.borrow_mut().push(line)
 }
 
-/// A box that writes down what it gets, with the text cursor and a claim of F5.
+/// A box that records its events and claims F5.
 fn target(cx: &mut BuildCx, seen: &Seen) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, || LayoutStyle {
@@ -125,7 +123,7 @@ fn target(cx: &mut BuildCx, seen: &Seen) -> ElementId {
     e
 }
 
-/// A text field below the target, a masked secret one when `secret`.
+/// A text field below the target.
 fn field(cx: &mut BuildCx, secret: bool) -> Field {
     const INK: Rgba = Rgba(20, 20, 20, 255);
     let (buffer, kind) = if secret {
@@ -165,12 +163,12 @@ fn field(cx: &mut BuildCx, secret: bool) -> Field {
     }
 }
 
-/// The window, with no focus.
+/// No element has the focus.
 pub(super) fn window() -> Window {
     window_with(false)
 }
 
-/// The window with a password field, which has the focus.
+/// A window whose field is a password with the focus.
 pub(super) fn password_window() -> Window {
     let mut window = window_with(true);
     window.focus_field();
@@ -221,18 +219,17 @@ fn window_with(secret: bool) -> Window {
 }
 
 impl Window {
-    /// What the app wrote down since the last call, taken.
+    /// Takes what the app recorded since the last call.
     pub(super) fn seen(&self) -> Vec<String> {
         self.seen.take()
     }
 
-    /// The next time, 10 ms after the last.
+    /// Moves the time on by 10 ms.
     fn step_time(&mut self) -> i64 {
         self.now_ns += 10_000_000;
         self.now_ns
     }
 
-    /// A sample of `pointer_type` at `at`, now.
     pub(super) fn sample(&mut self, pointer_type: i32, (x_px, y_px): (f32, f32)) -> PointerInput {
         PointerInput {
             pointer_type,
@@ -243,7 +240,6 @@ impl Window {
         }
     }
 
-    /// The pointer message `msg` of Windows' pointer `id` with `flags`, and its samples.
     pub(super) fn pointer_samples(
         &mut self,
         msg: u32,
@@ -256,7 +252,6 @@ impl Window {
         self.fixture.driver.pointer(message, samples, now_ns)
     }
 
-    /// The pointer message `msg` with one sample of `pointer_type` at `at`.
     pub(super) fn pointer(
         &mut self,
         msg: u32,
@@ -268,7 +263,7 @@ impl Window {
         self.pointer_samples(msg, (id, flags), &[sample])
     }
 
-    /// One wheel notch away from the user at `at`, three lines of 16 dp.
+    /// One notch away from the user, three lines of 16 dp.
     pub(super) fn wheel_notch(&mut self, (x, y): (i16, i16)) -> Option<NextWake> {
         const WM_MOUSEWHEEL: u32 = 0x020A;
         let words = |low: i16, high: i16| {
@@ -286,7 +281,6 @@ impl Window {
         self.fixture.driver.wheel(message, settings, origin, now_ns)
     }
 
-    /// The key message `msg` of the virtual key `virtual_key` at `scan_code`, with `mods`.
     pub(super) fn key(
         &mut self,
         msg: u32,
@@ -300,26 +294,23 @@ impl Window {
         self.fixture.driver.key(message, mods, base, now_ns)
     }
 
-    /// The character message `msg` of `unit`, with `mods`.
     pub(super) fn character(&mut self, msg: u32, unit: u16, mods: Modifiers) -> Option<KeyAnswer> {
         let now_ns = self.step_time();
         let wparam = usize::from(unit);
         self.fixture.driver.character(msg, wparam, 1, mods, now_ns)
     }
 
-    /// The app's own code, and what the driver does after a call into it.
+    /// Runs `f` as the app's own code.
     fn app(&mut self, f: impl FnOnce()) {
         self.fixture.driver.core.app_mut().update(f);
         let now_ns = self.now_ns;
         let _ = self.fixture.driver.input(false, now_ns);
     }
 
-    /// Gives the field the focus.
     pub(super) fn focus_field(&mut self) {
         self.focus(self.field.id);
     }
 
-    /// Gives the target the focus: its key claim hears the keys.
     pub(super) fn focus_target(&mut self) {
         self.focus(self.target);
     }
@@ -329,7 +320,6 @@ impl Window {
         self.app(|| focus.set(Some(id)));
     }
 
-    /// The field's text.
     pub(super) fn text(&mut self) -> String {
         let buffer = self.field.buffer;
         let app = self.fixture.driver.core.app_mut();

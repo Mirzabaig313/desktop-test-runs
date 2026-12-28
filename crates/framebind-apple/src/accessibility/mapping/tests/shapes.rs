@@ -1,10 +1,7 @@
 // Portions derived from accesskit_ios 0.3.0. Copyright 2026 The AccessKit Authors. Used under the MIT licence; see THIRD-PARTY.md.
 // Derived from the Flutter engine. Copyright 2013 The Flutter Authors. All rights reserved. BSD-style licence; see THIRD-PARTY.md.
 
-//! The mapping on hand-built trees: a scroll stop with text, an announcement, a modal dialog, a
-//! swipe row in the shape the probe used (P6: a clickable item with a button over its box, which
-//! the gallery's own rows do not have), and the roles, labels, values and frames of the other
-//! nodes. The hit tests start from shapes of the reference crate's tests.
+//! The mapping on hand-built trees.
 
 use accesskit::{Action, Live, Node, NodeId, Point, Rect, Role, Toggled};
 use accesskit_consumer::Tree;
@@ -40,7 +37,7 @@ fn traits_of(role: Role, set: impl FnOnce(&mut Node)) -> TraitSet {
     with(&tree, A, traits)
 }
 
-/// A scroll stop as the core builds one: a focus stop with text in a generic container.
+/// As the core builds one: a focus stop with text in a generic container.
 fn text_scroll_stop() -> Tree {
     let mut stop = node_with(Role::ScrollView, |n| {
         n.add_action(Action::Focus);
@@ -77,8 +74,7 @@ fn a_focus_stop_without_children_is_a_leaf() {
     assert_eq!(rule_of(&tree, A), ElementRule::Leaf);
 }
 
-/// A swipe row in the shape the probe used (P6): a list item with a click, its text, and a button
-/// over its box for each extra action, the buttons last. `nested` holds nodes under the extras.
+/// A list item with a click and its text, and a button over its box for each extra action.
 fn swipe_row(extras: Vec<(NodeId, Node)>, nested: Vec<(NodeId, Node)>) -> Tree {
     let mut row = node_with(Role::ListItem, |n| {
         n.add_action(Action::Click);
@@ -123,15 +119,14 @@ fn extra_action_buttons_become_custom_actions() {
     assert_eq!(actions_of(&tree), [(C, "Delete".to_owned())]);
 }
 
-/// The button the core makes for an extra action, over the owner's box.
+/// As the core makes one, over the owner's box.
 fn extra_action(label: &str) -> Node {
     let mut node = button(label, BOX);
     node.set_class_name(EXTRA_ACTION_CLASS);
     node
 }
 
-/// An element of role `owner` with the extra actions [`D`] "Delete" and [`E`] "Archive", whose
-/// other children are `others`, with `nested` somewhere below those, all over the same box.
+/// An element with the actions [`D`] "Delete" and [`E`] "Archive". All nodes have the same box.
 fn owner_of_extras(owner: Role, others: Vec<(NodeId, Node)>, nested: Vec<(NodeId, Node)>) -> Tree {
     let mut kids: Vec<NodeId> = others.iter().map(|(id, _)| *id).collect();
     kids.extend([D, E]);
@@ -146,7 +141,6 @@ fn owner_of_extras(owner: Role, others: Vec<(NodeId, Node)>, nested: Vec<(NodeId
     build(nodes)
 }
 
-/// The middle of [`BOX`], where every node of [`owner_of_extras`] is.
 fn middle() -> Point {
     Point::new((BOX.x0 + BOX.x1) / 2.0, (BOX.y0 + BOX.y1) / 2.0)
 }
@@ -159,7 +153,7 @@ fn children_of(tree: &Tree, id: NodeId) -> Vec<NodeId> {
 
 #[test]
 fn a_lone_leaf_takes_its_owners_extra_actions() {
-    // The owner is a group, or a generic container, which is no node of UIKit's tree.
+    // A generic container is no node of UIKit's tree.
     for owner in [Role::Group, Role::GenericContainer] {
         let tree = owner_of_extras(owner, vec![(B, button("Row", BOX))], vec![]);
         assert_eq!(rule_of(&tree, D), ElementRule::Hidden, "{owner:?}");
@@ -178,7 +172,6 @@ fn a_lone_leaf_takes_its_owners_extra_actions() {
 
 #[test]
 fn an_extra_action_with_no_lone_leaf_stays() {
-    // Two other elements: neither can speak for the owner.
     let tree = owner_of_extras(
         Role::Group,
         vec![(B, button("One", BOX)), (C, button("Two", BOX))],
@@ -190,14 +183,12 @@ fn an_extra_action_with_no_lone_leaf_stays() {
         assert_eq!(with(&tree, leaf, |n| custom_actions(n).count()), 0);
     }
     assert_eq!(hit(&tree, middle()), Some(C), "the element, not the action");
-    // One other child, a container: its own elements are more than one thing.
     let list = node_with(Role::List, |n| n.set_children(vec![C]));
     let inside = vec![(C, button("In", BOX))];
     let tree = owner_of_extras(Role::Group, vec![(B, list)], inside);
     assert_eq!(rule_of(&tree, B), ElementRule::Container);
     assert_eq!(children_of(&tree, A), [B, D, E]);
     assert_eq!(with(&tree, C, |n| custom_actions(n).count()), 0);
-    // No other child.
     let tree = owner_of_extras(Role::Group, vec![], vec![]);
     assert_eq!(children_of(&tree, A), [D, E]);
 }
@@ -210,7 +201,7 @@ fn a_container_has_no_custom_actions() {
 
 #[test]
 fn custom_actions_keep_tree_order() {
-    // Ids out of order, and two buttons inside a group.
+    // Ids out of order.
     let wrapper = node_with(Role::Group, |n| n.set_children(vec![NodeId(9), NodeId(10)]));
     let tree = swipe_row(
         vec![
@@ -375,10 +366,8 @@ fn state_flags_map_to_traits() {
 
 #[test]
 fn a_clickable_list_item_is_a_button() {
-    // A row that opens a page or picks an item answers a click, so VoiceOver says "button".
     let row = traits_of(Role::ListItem, |n| n.add_action(Action::Click));
     assert_eq!(row, TraitSet::BUTTON);
-    // The state traits add to it, as they do on a button.
     let chosen = traits_of(Role::ListItem, |n| {
         n.add_action(Action::Click);
         n.set_selected(true);
@@ -394,7 +383,6 @@ fn a_clickable_list_item_is_a_button() {
 #[test]
 fn a_plain_list_item_has_no_button_trait() {
     assert_eq!(traits_of(Role::ListItem, |_| {}), TraitSet::NONE);
-    // The focus and a scroll are not an activation.
     for action in [Action::Focus, Action::ScrollDown, Action::Increment] {
         let plain = traits_of(Role::ListItem, |n| n.add_action(action));
         assert_eq!(plain, TraitSet::NONE, "{action:?}");
@@ -403,7 +391,7 @@ fn a_plain_list_item_has_no_button_trait() {
 
 #[test]
 fn a_click_adds_the_button_to_a_list_item_only() {
-    // The role's own traits stay: the rule is for list items, which have none of their own.
+    // Only a list item has no trait of its own.
     let group = traits_of(Role::Group, |n| n.add_action(Action::Click));
     assert_eq!(group, TraitSet::NONE);
     let text = traits_of(Role::Label, |n| n.add_action(Action::Click));
@@ -486,7 +474,6 @@ fn a_value_makes_a_leaf() {
 
 #[test]
 fn a_text_value_makes_a_leaf() {
-    // No action, but a value: read as one thing, its child only adds to it.
     let total = node_with(Role::Label, |n| {
         n.set_value("Total");
         n.set_children(vec![B]);
@@ -563,8 +550,7 @@ fn label_value_and_hint_read_their_fields() {
 
 #[test]
 fn a_raw_secret_value_is_masked() {
-    // A tree the core never builds: a password input that holds the raw text, with distinct
-    // characters and with one repeated character, which the consumer leaves as it is.
+    // The core never builds such an input. The consumer does not mask one repeated character.
     for raw in ["tr0ub4dor", "aaaaaaaa"] {
         let field = node_with(Role::PasswordInput, |n| {
             n.set_label("Password");
@@ -607,7 +593,7 @@ fn a_bad_scale_or_rect_is_zero() {
     ] {
         assert_eq!(screen_rect(bad, 2.0), [0.0; 4]);
     }
-    // Numbers that are finite but whose result is not: an overflowing width, a tiny scale.
+    // The result overflows.
     let wide = Rect::new(-1.5e308, 0.0, 1.5e308, 10.0);
     assert_eq!(screen_rect(wide, 1.0), [0.0; 4], "the width overflows");
     assert_eq!(
@@ -634,7 +620,6 @@ fn a_frame_is_bounds_root_or_nothing() {
     assert_eq!(with(&tree, B, |n| frame(n, 2.0)), Frame::Zero);
 }
 
-/// A list row with a delete button over its whole box, in a list.
 fn row_with_delete() -> Tree {
     let mut list = node_with(Role::List, |n| n.set_children(vec![B]));
     list.set_bounds(Rect::new(0.0, 0.0, 200.0, 100.0));
@@ -657,7 +642,6 @@ fn row_with_delete() -> Tree {
 
 #[test]
 fn a_child_of_a_leaf_finds_the_leaf() {
-    // The delete button is hit first and the row's box holds it: the answer is the row.
     let tree = row_with_delete();
     assert_eq!(hit(&tree, Point::new(100.0, 25.0)), Some(B));
     assert_eq!(
@@ -679,8 +663,7 @@ fn a_hit_on_a_container_finds_nothing() {
 
 #[test]
 fn a_non_finite_point_finds_nothing() {
-    // An empty window is itself a leaf, so a point that misses everything finds it: the
-    // consumer's answer for a point it cannot place must not do the same.
+    // An empty window is a leaf, so the consumer finds it for a point outside everything.
     let tree = build(vec![window(&[])]);
     assert_eq!(hit(&tree, Point::new(500.0, 500.0)), Some(ROOT));
     for (x, y) in [
@@ -717,8 +700,7 @@ fn a_leaf_read_allocates_nothing() {
 
 #[test]
 fn a_container_read_counts_its_heap() {
-    // The rule asks the consumer for filtered children, and the consumer's iterator allocates;
-    // the other reads do not.
+    // The consumer's iterator over filtered children allocates. The other reads do not.
     let tree = row_with_delete();
     let (mut rule, mut rest) = (None, None);
     let rule_ops = heap::ops_here(|| rule = Some(with(&tree, A, ElementRule::of)));
@@ -761,8 +743,7 @@ fn extra_actions_and_a_hit_count_their_heap() {
 const EXTRA_ACTIONS_OPS: u64 = 16;
 const HIT_OPS: u64 = 7;
 
-/// A password input whose text is in a run, as the core builds one, with `value` on the input
-/// when there is one.
+/// The text is in a run, as the core builds it.
 fn password_with_run(value: Option<&str>, run_text: &str) -> Tree {
     let mut field = node_with(Role::PasswordInput, |n| {
         n.set_label("Password");
@@ -783,7 +764,6 @@ fn is_bullets(shown: &str, count: usize) -> bool {
 
 #[test]
 fn a_password_with_runs_and_no_value_is_masked() {
-    // The consumer reads such a value from the runs.
     let tree = password_with_run(None, "tr0ub4dor");
     let shown = with(&tree, A, value).expect("the runs give a value");
     assert!(is_bullets(&shown, 9), "every character is a bullet");
@@ -791,7 +771,7 @@ fn a_password_with_runs_and_no_value_is_masked() {
 
 #[test]
 fn a_password_whose_runs_need_no_masking_is_masked() {
-    // One repeated character: the consumer takes the text for bullets already and returns it.
+    // The consumer takes one repeated character for bullets and returns it.
     let tree = password_with_run(Some("aaaaaaaa"), "aaaaaaaa");
     let shown = with(&tree, A, value).expect("the field has a value");
     assert!(is_bullets(&shown, 8), "every character is a bullet");

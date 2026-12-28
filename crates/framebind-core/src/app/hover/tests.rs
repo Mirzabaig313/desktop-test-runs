@@ -1,6 +1,3 @@
-//! Hover and the cursor: what the host's pointer position that is not pressed does to an
-//! element's hover handler and to `App::cursor`, checked through `App` and its handlers.
-
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
@@ -15,10 +12,9 @@ use crate::{
 const FILL: Rgba = Rgba(200, 120, 40, 255);
 const LIT: Rgba = Rgba(40, 120, 200, 255);
 
-/// A time the app trusts: just after its first frame.
+/// Just after the first frame, so the app trusts it.
 const T: i64 = 2 * FRAME_NS;
 
-/// A painted box at (`x`, `y`) dp below its parent, `w` by `h` dp.
 fn filled_box(cx: &mut BuildCx, (x, y, w, h): (f32, f32, f32, f32)) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, move || placed(x, y, w, h));
@@ -26,7 +22,7 @@ fn filled_box(cx: &mut BuildCx, (x, y, w, h): (f32, f32, f32, f32)) -> ElementId
     e
 }
 
-/// `e` writes "`name` in" and "`name` out" to the log as the pointer enters and leaves it.
+/// Logs "`name` in" and "`name` out" as the pointer enters and leaves `e`.
 fn watch(cx: &mut BuildCx, e: ElementId, log: &Log, name: &'static str) {
     let log = Rc::clone(log);
     cx.on_hover_change(e, move |inside| {
@@ -35,8 +31,7 @@ fn watch(cx: &mut BuildCx, e: ElementId, log: &Log, name: &'static str) {
     });
 }
 
-/// A 400 by 400 dp window at `scale` px per dp, whose root (no handler) holds what `build`
-/// returns, drawn once. The log is what the watched elements wrote.
+/// A 400 by 400 dp window at `scale` px per dp, whose root holds what `build` returns, drawn once.
 fn window_at(
     scale: f32,
     build: impl FnOnce(&mut BuildCx, &Log) -> Vec<ElementId> + 'static,
@@ -61,7 +56,6 @@ fn window(build: impl FnOnce(&mut BuildCx, &Log) -> Vec<ElementId> + 'static) ->
     window_at(1.0, build)
 }
 
-/// Two watched boxes: `a` at (0, 0) and `b` at (200, 0), each 100 dp square.
 fn two_boxes() -> (App, Log) {
     window(|cx, log| {
         let a = filled_box(cx, (0.0, 0.0, 100.0, 100.0));
@@ -116,7 +110,6 @@ fn nested_hover_targets_choose_the_nearest() {
     app.hover(5.0, 5.0, T);
     app.hover(75.0, 75.0, T);
     app.hover(5.0, 5.0, T);
-    // `quiet` has no handler: the pointer over it stays on the outer element.
     app.hover(15.0, 15.0, T);
     assert_eq!(
         entries(&log),
@@ -124,8 +117,7 @@ fn nested_hover_targets_choose_the_nearest() {
     );
 }
 
-/// An element that taps, presses, pans and swallows touches, inside a scroller, and a second
-/// element that holds the focus.
+/// An element with every pointer handler inside a scroller, and a second one that holds the focus.
 struct Pressable {
     focus: Signal<Option<ElementId>>,
     other: ElementId,
@@ -304,7 +296,7 @@ fn hover_huge_in_dp_is_refused() {
         vec![a]
     });
     app.hover(25.0, 25.0, T);
-    // Finite in px, but 2 px per dp turned the other way is infinite in dp.
+    // Finite in px, but infinite in dp at a scale below 1.
     assert!(!app.hover(f32::MAX, 25.0, T));
     assert_eq!(entries(&log), ["a in"], "the position is refused whole");
 }
@@ -336,9 +328,8 @@ fn mouse_press_keeps_the_hovered_element() {
     assert_eq!(entries(&log), ["a in"], "nor did the frame after it");
 }
 
-/// A scroller over two watched boxes, `a` at the top (it asks for the text beam: `b` does not)
-/// and `b` below it, 100 dp square each. One wheel step of -100 dp puts `b` under (50, 50). `a`'s
-/// handler panics when the pointer leaves it if `a_panics_on_exit`.
+/// A scroller over two watched boxes of 100 dp, `a` above `b`. Only `a` sets a cursor. One wheel
+/// step of -100 dp puts `b` under (50, 50).
 fn scrolling_window(a_panics_on_exit: bool) -> (App, Log) {
     window(move |cx, log| {
         let scroller = filled_box(cx, (0.0, 0.0, 400.0, 400.0));
@@ -415,7 +406,6 @@ fn a_mouse_drag_keeps_its_hovered_element() {
         "the frame keeps the hover while the button is down"
     );
     app.pointer(mouse(PointerPhase::Up));
-    // The host sends hover at the release position, as its contract says.
     app.hover(50.0, 50.0, T);
     assert_eq!(
         entries(&log),
@@ -440,9 +430,8 @@ fn hover_position_is_in_physical_px() {
     assert_eq!(entries(&log), ["a in"], "190 px is 95 dp, inside it");
 }
 
-/// Boxes for the cursor tests: an outer box asking for the pointer, an inner one with no
-/// cursor, a leaf asking for the text beam, and a box that asks for the default over its
-/// parent's pointer.
+/// An outer box with the pointer cursor, holding a box with none, a leaf with the text beam and a
+/// box with the default.
 fn cursor_window() -> App {
     let (app, _) = window(|cx, _| {
         let outer = filled_box(cx, (0.0, 0.0, 200.0, 200.0));
@@ -500,7 +489,7 @@ fn a_panicking_hover_handler_strands_nothing() {
             assert!(inside, "a's exit panics");
             seen.borrow_mut().push("a in".to_owned());
         });
-        // What b's handler writes repaints b: the effect must run before the panic goes on.
+        // The effect must run and repaint `b` before the panic goes on.
         let lit = signal(false);
         cx.bind_visual(b, move || {
             counted.set(counted.get() + 1);

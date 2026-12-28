@@ -1,22 +1,13 @@
-//! A child that exists only while a condition holds.
-
 use framebind_core::{BuildCx, Dimension, ElementId, LayoutStyle, Position, View, memo, untrack};
 
-/// A view that builds `make`'s child while `cond` is true, and holds nothing while it is false.
+/// A view that builds `make`'s child while `cond` is true, and nothing while it is false.
 ///
-/// `cond` runs in a memo: it follows every signal it reads, but `make` runs again, and the child
-/// is built or disposed, only when its answer changes. A signal that `make` reads while it
-/// builds does not rebuild the child: read signals in the child's own bindings. Hiding disposes
-/// the child's scope, with its bindings, handlers and tickers, so showing it again starts from
-/// a fresh child.
+/// `cond` follows the signals it reads. Hiding drops the child with its state, and showing it again
+/// builds a new one. Signals that `make` reads do not rebuild the child: read them in the child's
+/// own bindings.
 ///
-/// While the answer is false the view is an absolutely placed box of no size, which a parent's
-/// flow skips: a column's [`gap`](crate::Flex::gap) does not count the empty slot. While it is
-/// true the view is a plain column around the child, so a [`grow`](crate::Flex::grow) the child
-/// asks for stops at that column and fills nothing beyond the child's own content.
-///
-/// It has no accessibility node: the child's nodes stand alone. The wrapper is built once, so
-/// nothing is allocated while the answer stays the same.
+/// A hidden child takes no room in its parent, and no [`gap`](crate::Flex::gap). A visible one sits
+/// in a plain column, so its [`grow`](crate::Flex::grow) does not reach the parent.
 ///
 /// ```
 /// use framebind_core::{View, signal};

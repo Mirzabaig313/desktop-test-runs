@@ -1,43 +1,30 @@
-//! The blur ladder: the blurs a glass surface can read its backdrop at, how each is made from the
-//! half-size backdrop, and how far each reaches.
+//! The blur ladder: how the blurs of a glass backdrop are made, and how far each one reaches.
 //!
-//! The backdrop is drawn once, at the surface's size, and shrunk to half of it: level 0. Each pass down
-//! writes the next level, half the size of the one above it ([`DOWN_TAPS`]), and one pass up from a
-//! level writes a smooth blur a level above it ([`UP_TAPS`]). That is the dual Kawase blur, cut short: a blur is read from the
-//! small level it is smooth on, through the sampler's filter, and never brought back up to half size.
+//! Level 0 is the backdrop at half size. Each pass down writes a level half the size of the last,
+//! and one pass up from level `r` writes rung `r`, one level higher. This is the dual Kawase blur,
+//! except that a rung is not brought back to half size: the sampler's filter scales it. Rung 0 is
+//! level 0 itself. Rung 1 has a texture of its own, since level 0 is also read.
 //!
-//! **The rungs.** Rung 0 is level 0 as it is. Rung `r` is written up from level `r` as its
-//! pass down left it: into level `r - 1`, or for rung 1 into a texture of its own, since level 0 is
-//! read too. The passes up run from rung 1 on, so each reads its level before the next one
-//! overwrites it, and only the rungs a surface reads are written ([`rungs_read`]). Each rung blurs
-//! twice as wide as the one under it ([`RUNG_SIGMA_PX`]).
+//! A read of any other sigma mixes two neighbouring rungs ([`ladder_place`]), so glass changes
+//! without a step.
 //!
-//! **A read of any sigma** ([`ladder_place`]) lies between two rungs and mixes them, by the share that
-//! gives the asked variance. So the glass changes with no step when a slider or a surface's size moves
-//! a sigma. A sigma of up to [`COPY_SIGMA_PX`] is rung 0 alone, whose own pixel and filter blur by
-//! about 1 px: Apple's sharp read of 0.5 dp is nearer to it than to a full-size copy blurred by 1 px.
-//!
-//! Every tap sits a whole number of texels from the output pixel's centre mapped into the source, so
-//! each bilinear weight is a multiple of 1/4 on each axis and the GPU's filter computes it exactly
-//! (`taps_weigh_in_quarters` tests it).
+//! Every tap lies at a multiple of a quarter texel, where the GPU's bilinear filter is exact.
 
 #[cfg(any(test, feature = "glass"))]
 use crate::clip::PixelRect;
 #[cfg(any(test, feature = "glass"))]
 use crate::geometry::Size;
 
-/// The deepest level the passes go down to: a sixty-fourth of the half-size backdrop. The widest read
-/// of the Glass look, 34 dp, is 102 px on a screen of 3 px a dp.
+/// The widest read, 34 dp, is 102 px at 3 px per dp, between rungs 5 and 6.
 pub(crate) const DEEPEST_LEVEL: u8 = 6;
 
-/// The rungs of the ladder, rung 0 (level 0 as it is) among them.
+/// The number of rungs, rung 0 included.
 pub(crate) const RUNGS: usize = DEEPEST_LEVEL as usize + 1;
 
-/// The largest sigma, in surface px, that rung 0 alone is read for.
+/// Up to this sigma, in surface px, only rung 0 is read.
 pub(crate) const COPY_SIGMA_PX: f32 = 2.0;
 
-/// The sigma of each rung in surface px: the passes' own (`rungs_blur_by_their_sigma` tests it).
-/// Rung 0's place holds [`COPY_SIGMA_PX`], from which the first mix starts.
+/// The sigma of each rung, in surface px. Follows from the taps (`rungs_blur_by_their_sigma`).
 pub(crate) const RUNG_SIGMA_PX: [f32; RUNGS] = [
     COPY_SIGMA_PX,
     5.228,
@@ -48,19 +35,14 @@ pub(crate) const RUNG_SIGMA_PX: [f32; RUNGS] = [
     170.330,
 ];
 
-/// How many sigmas of a read its reach holds, where the passes' own taps reach farther. Every tap
-/// is held inside the surface's place, which is its reach, so what lies past it changes no pixel; the
-/// texels at the place's edge stand in for it. They stand for a hundredth or two of the weight, at the
-/// glass's own edge: at most 4 levels of 255, where white begins at the reach's end over black. A longer
-/// reach draws more under every surface, and turns glass solid for a secret farther away.
+/// A read reaches at most this many sigmas. The taps are clamped there, which changes the glass by
+/// at most 4 levels of 255. A longer reach would draw more under every surface.
 pub(crate) const REACH_SIGMAS: f32 = 2.5;
 
-/// How far, in surface px, a half-size texel's own footprint reaches from its centre: it is the mean of
-/// the two by two surface pixels it covers.
+/// Half the side of a half-size texel, in surface px.
 pub(crate) const HALF_TEXEL_FOOTPRINT_PX: f32 = 1.0;
 
-/// One tap of a pass: where it sits, in source texels from the output pixel's centre, and its
-/// weight, out of the pass's [`Pass::weight_sum`].
+/// One tap: its place in source texels from the output pixel's centre, and its weight.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(
     not(any(test, feature = "glass")),
@@ -79,8 +61,7 @@ const fn tap(x: i8, y: i8, weight: u8) -> Tap {
     Tap { x, y, weight }
 }
 
-/// The down pass's taps: the centre at 4/8 and the four diagonal corners at 1/8 each.
-/// `shaders/blur_down.wgsl` holds the same five.
+/// Also in `shaders/blur_down.wgsl`.
 pub(crate) const DOWN_TAPS: [Tap; 5] = [
     tap(0, 0, 4),
     tap(-1, -1, 1),
@@ -89,8 +70,7 @@ pub(crate) const DOWN_TAPS: [Tap; 5] = [
     tap(1, 1, 1),
 ];
 
-/// The up pass's taps: four on the axes two texels away, 1/12 each, and four on the diagonals one
-/// texel away, 2/12 each. `shaders/blur_up.wgsl` holds the same eight.
+/// Also in `shaders/blur_up.wgsl`.
 pub(crate) const UP_TAPS: [Tap; 8] = [
     tap(-2, 0, 1),
     tap(2, 0, 1),
@@ -102,7 +82,6 @@ pub(crate) const UP_TAPS: [Tap; 8] = [
     tap(1, 1, 2),
 ];
 
-/// A pass of the blur: down to the next smaller level, or up to a rung of the next larger size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pass {
     Down,
@@ -110,7 +89,6 @@ pub(crate) enum Pass {
 }
 
 impl Pass {
-    /// The taps of the pass.
     pub(crate) fn taps(self) -> &'static [Tap] {
         match self {
             Pass::Down => &DOWN_TAPS,
@@ -118,16 +96,13 @@ impl Pass {
         }
     }
 
-    /// The sum of the pass's tap weights: the divisor of the weighted sum (8 going down, 12
-    /// going up, the divisors the shaders write).
+    /// The divisor of the weighted sum.
     #[cfg(any(test, feature = "glass"))]
     pub(crate) fn weight_sum(self) -> f32 {
         self.taps().iter().map(|tap| f32::from(tap.weight)).sum()
     }
 
-    /// The position in source texels, along one axis, of the centre of the output pixel at
-    /// `out` (a pixel centre of the output, `i + 0.5`): the output is half the source going down
-    /// and twice it going up. The shaders compute the same from the fragment position.
+    /// Where the output position `out` lies in source texels, on one axis. The shaders do the same.
     #[cfg(any(test, feature = "glass"))]
     pub(crate) fn source_centre(self, out: f32) -> f32 {
         match self {
@@ -136,8 +111,7 @@ impl Pass {
         }
     }
 
-    /// Where an output pixel's centre falls between the source texel edges, as fractions of a
-    /// texel: every one going down, and two in turn going up.
+    /// Where output centres fall between two source texel edges, in fractions of a texel.
     pub(crate) fn phases(self) -> &'static [f32] {
         match self {
             Pass::Down => &[0.0],
@@ -146,9 +120,8 @@ impl Pass {
     }
 }
 
-/// How far one pass reaches along one axis, in source texels: from the output pixel's centre to
-/// the farthest source texel centre with a weight that is not zero, over every tap and phase.
-/// A bilinear read at `p` weighs the centres less than one texel from `p`.
+/// How far one pass reaches on one axis, in source texels, to the farthest centre with a weight. A
+/// bilinear read at `p` weighs the centres less than one texel from `p`.
 fn pass_reach_texels(pass: Pass) -> f32 {
     let mut reach: f32 = 0.0;
     for &phase in pass.phases() {
@@ -161,18 +134,18 @@ fn pass_reach_texels(pass: Pass) -> f32 {
     reach
 }
 
-/// The side of a texel of `level` in surface px.
+/// The side of a texel of `level`, in surface px.
 fn texel_px(level: u8) -> f32 {
     f32::from(2u16 << level)
 }
 
-/// The level whose size rung `rung` has: rung 1 is half size, as rung 0 is.
+/// The level whose size `rung` has. Rung 1 is half size, like rung 0.
 pub(crate) fn rung_level(rung: u8) -> u8 {
     rung.saturating_sub(1)
 }
 
-/// How far, in surface px, anything drawn can reach a pixel that reads rung `rung`: the half-size
-/// texel's footprint, the passes' taps, and the composite's bilinear read, one texel of the rung.
+/// How far a change can reach a pixel that reads `rung`, in surface px: through the half-size
+/// texel, the passes and the final bilinear read.
 pub(crate) fn rung_reach_px(rung: u8) -> f32 {
     let down: f32 = (0..rung).map(texel_px).sum();
     let up = if rung > 0 { texel_px(rung) } else { 0.0 };
@@ -182,10 +155,9 @@ pub(crate) fn rung_reach_px(rung: u8) -> f32 {
         + texel_px(rung_level(rung))
 }
 
-/// Where a read of `sigma_px` lies on the ladder: a rung, or between two, the fraction the upper
-/// one's share. The share gives the asked variance: the two rungs' variances mix as the rungs do.
-/// Negative, NaN and at most [`COPY_SIGMA_PX`] is rung 0; past the last rung's sigma, the last: a
-/// lighter blur than asked.
+/// Where a read of `sigma_px` lies on the ladder. The whole part is the lower rung and the fraction
+/// is the share of the upper one, chosen so that the variances mix to the one asked for. NaN gives
+/// rung 0, and anything past the last rung gives the last.
 pub(crate) fn ladder_place(sigma_px: f32) -> f32 {
     let variance = |rung: usize| RUNG_SIGMA_PX[rung] * RUNG_SIGMA_PX[rung];
     if sigma_px.is_nan() || sigma_px <= COPY_SIGMA_PX {
@@ -199,8 +171,7 @@ pub(crate) fn ladder_place(sigma_px: f32) -> f32 {
     lower as f32 + share
 }
 
-/// The rungs a read at `place` mixes, as bits: the one at or under it and, between two, the one over
-/// it.
+/// The one or two rungs that a read at `place` mixes, as bits.
 pub(crate) fn rungs_read(place: f32) -> u8 {
     let lower = 1u8 << place as u8;
     if place.fract() > 0.0 {
@@ -210,12 +181,10 @@ pub(crate) fn rungs_read(place: f32) -> u8 {
     }
 }
 
-/// How far, in whole surface px, anything drawn can reach a pixel that reads the backdrop at
-/// `sigma_px`: as far as the taps of its highest rung do, and at most [`REACH_SIGMAS`] of the
-/// sigma, to which the surface's place holds them. Never under rung 0's.
+/// How far a change can reach a pixel that reads at `sigma_px`, in surface px.
 pub(crate) fn read_reach_px(sigma_px: f32) -> f32 {
     let rungs = rungs_read(ladder_place(sigma_px));
-    let taps = rung_reach_px(7 - rungs.leading_zeros() as u8);
+    let taps = rung_reach_px(deepest_level(rungs));
     let held = (REACH_SIGMAS * sigma_px).ceil();
     if held < taps {
         held.max(rung_reach_px(0))
@@ -224,24 +193,21 @@ pub(crate) fn read_reach_px(sigma_px: f32) -> f32 {
     }
 }
 
-/// The deepest level the passes go down to for a surface that reads `rungs`: rung `r` is written up
-/// from level `r`.
+/// The deepest level needed for `rungs`, since rung `r` is written from level `r`.
 pub(crate) fn deepest_level(rungs: u8) -> u8 {
     debug_assert!(rungs != 0, "a surface reads a rung");
     7 - rungs.leading_zeros() as u8
 }
 
-/// The least side, in half-size texels, of a place on which reads of `rungs` show the surface's own texels
-/// alone: more than half a texel of the smallest level read. A read between two rungs is held half a texel
-/// of the smaller level inside the place (`inside_place` of glass.wgsl), and on a shorter side that lies
-/// past the finer level's one texel. 1 where only rungs of half size are read.
+/// The smallest region, in half-size texels per side, on which `rungs` can be read. `glass.wgsl`
+/// keeps a mixed read half a texel of the smaller level inside the region (`inside_place`). On a
+/// smaller region that point would lie outside the finer level's only texel.
 #[cfg(any(test, feature = "glass"))]
 pub(crate) fn least_place_side(rungs: u8) -> u32 {
     (1 << rung_level(deepest_level(rungs))) / 2 + 1
 }
 
-/// The size of `level` of a blur whose half-size target is `half`: each level halves the one
-/// above it, sides rounded up.
+/// The size of `level`, rounded up, when level 0 has the size `half`.
 #[cfg(any(test, feature = "glass"))]
 pub(crate) fn level_size(half: Size, level: u8) -> Size {
     let shrink = |side: u32| side.div_ceil(1 << level);
@@ -251,10 +217,8 @@ pub(crate) fn level_size(half: Size, level: u8) -> Size {
     }
 }
 
-/// A region of the half-size target on `level`: its corner and its size halved as the level's are,
-/// the size rounded up. The glass plan places a region at a multiple of the deepest level's texel
-/// (`ALIGN_PX`), so the corner is whole on every level and no two regions share a texel. A pass
-/// writes it and clamps its taps to the source level's.
+/// A region of level 0 on `level`. The corner stays whole, because regions start at multiples of
+/// the deepest level's texel.
 #[cfg(any(test, feature = "glass"))]
 pub(crate) fn level_region(region: PixelRect, level: u8) -> PixelRect {
     let size = level_size(

@@ -1,0 +1,25 @@
+name: rest
+on:
+  push:
+    branches: [ci-trial]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+defaults:
+  run:
+    shell: bash
+jobs:
+  rest:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --profile minimal
+      - run: cargo build --locked -p framebind-gallery-desktop
+      - shell: pwsh
+        run: .github/rest.ps1

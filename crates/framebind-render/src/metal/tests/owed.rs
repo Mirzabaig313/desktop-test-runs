@@ -1,5 +1,5 @@
-//! What a renderer leaves when it cannot clear: it is kept, the next renderer clears it, and only then
-//! is it freed. A refused or late clear is told (`with_told_state`), as a healthy GPU gives none.
+//! What a renderer leaves when it cannot clear. The next renderer clears it, and only then is it
+//! freed.
 
 use objc2_metal::{MTLCommandQueue, MTLPixelFormat};
 
@@ -47,7 +47,6 @@ fn a_refused_drop_clear_keeps_every_texture() {
             return;
         };
         let wiped = wiped_by(|| with_told_state(state, || drop(renderer)));
-        // The GPU is done with its frames, so the CPU wipes the buffers whatever the clear did.
         assert_eq!(wiped as u64, RING_BYTES + KEEP_STAGING_BYTES + 4 * 8 * 8);
         assert_eq!(
             owed::waiting(),
@@ -160,8 +159,8 @@ fn a_replaced_atlas_waits_for_its_frame() {
         1,
         "held after the commit"
     );
-    // Its frame is read as refused at the slot's next use: the frame loop ends, and the old texture is
-    // still there for the drop.
+    // The slot's next use reads the frame as refused, which ends the loop and leaves the old
+    // texture to the drop.
     draw_image(&mut renderer, &Scene::default(), Vec::new(), CLEAR);
     let refused = BufferState::Failed(NOT_PERMITTED);
     let drawn = with_told_state(refused, || {

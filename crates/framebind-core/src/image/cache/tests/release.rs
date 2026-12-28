@@ -1,6 +1,3 @@
-//! How pictures go: the background's release, the lock, a lost surface, a failed upload, the
-//! last handle's drop, memory pressure, and the keep switch through each.
-
 use std::sync::Arc;
 
 use framebind_render::backend::SlotSet;
@@ -8,8 +5,7 @@ use framebind_render::backend::SlotSet;
 use super::*;
 use crate::image::{MAX_IMAGES, MAX_KEPT_ENCODED_BYTES};
 
-/// An app showing one asset of `len` encoded bytes, with the keep switch `keep`: the harness,
-/// the reader, the decoder's counts and the handle.
+/// An app that shows one asset of `len` encoded bytes.
 fn shown_asset(keep: bool, len: usize) -> (Harness, Arc<TestReader>, Arc<Counts>, ImageHandle) {
     let mut h = harness();
     h.app.set_keep_pictures_in_background(keep);
@@ -59,7 +55,6 @@ fn release_pictures_keeps_only_shown_encoded_bytes() {
     h.show(&[&a, &b]);
     h.settle_shown();
     assert_eq!(h.cache().kept_bytes(), 20);
-    // Two frames without `b`: it is not shown.
     h.show(&[&a]);
     h.frame();
     h.frame();
@@ -78,7 +73,7 @@ fn kept_bytes_stop_at_their_bound() {
     h.settle_shown();
     h.show(&[&a, &b, &c]);
     h.settle_shown();
-    // Three would pass the bound: the least recently drawn one's bytes went.
+    // Three would pass the bound.
     assert_eq!(h.cache().kept_bytes(), 2 * third);
     assert!(h.cache().kept_bytes() <= MAX_KEPT_ENCODED_BYTES);
 }
@@ -135,14 +130,12 @@ fn release_pictures_asks_for_a_purge() {
     assert!(h.app.take_purge_request());
 }
 
-/// A picture decoded before the release and not yet delivered: its result drops, wiped, and
-/// nothing reaches the GPU, even for an entry the keep switch keeps.
 #[test]
 fn a_late_delivery_after_release_is_wiped() {
     let (mut h, _, counts, image) = shown_asset(true, 10);
     h.app.images_lost();
     h.frame();
-    // The decode from the kept bytes has ended; its result waits.
+    // The decode from the kept bytes has ended, and its result waits.
     h.woke
         .recv_timeout(WAIT)
         .expect("the result wakes the host");
@@ -156,8 +149,6 @@ fn a_late_delivery_after_release_is_wiped() {
     assert_eq!(h.app.image_stats().bytes_held, 0);
 }
 
-/// The release cancels the running job: it ends `Cancelled`, and every buffer and clone it
-/// held drops with it, so only the app's handle holds the source.
 #[test]
 fn a_job_cancelled_at_release_drops_its_buffers() {
     let mut h = harness();
@@ -199,11 +190,9 @@ fn the_last_handle_drop_releases_its_entry() {
     h.settle_shown();
     drop(h.uploads());
     h.show(&[]);
-    // One of the two handles of `a` drops: its entry stays.
     drop(a);
     h.frame();
     assert_eq!(h.cache().state_of(&a_too), Some("on_gpu"));
-    // The last drops: no frame is asked for, and the next frame releases it.
     drop(a_too);
     assert!(!h.frame_if_wanted());
     h.frame();
@@ -259,7 +248,7 @@ fn images_lost_drops_the_old_surfaces_steps() {
     let image = bytes_handle(1);
     h.show(&[&image]);
     h.settle_shown();
-    // The create was never taken: it was for the old surface.
+    // The create was for the old surface.
     h.app.images_lost();
     assert!(h.uploads().is_empty());
     let [picture] = h.settle_shown()[..] else {
@@ -297,8 +286,7 @@ fn a_failed_slot_retries_once_then_fails() {
     assert_eq!(h.app.image_stats().bytes_held, 0);
 }
 
-/// A report about a slot whose new create the host has not taken is about the slot's earlier
-/// picture: the new one stays, and its create is sent once.
+/// The report is about the slot's earlier picture.
 #[test]
 fn a_stale_failure_report_is_skipped() {
     let mut h = harness();
@@ -307,7 +295,6 @@ fn a_stale_failure_report_is_skipped() {
     h.show(&images.iter().collect::<Vec<_>>());
     let slot = h.settle_shown()[0].slot;
     drop(h.uploads());
-    // The first picture goes; a new one takes its slot, and its create waits for the host.
     let gone = images.remove(0);
     h.show(&images.iter().collect::<Vec<_>>());
     drop(gone);
@@ -324,7 +311,6 @@ fn a_stale_failure_report_is_skipped() {
     assert_eq!(steps(&h.uploads()), (vec![slot.index()], vec![]));
 }
 
-/// A picture whose retry reached the GPU and then left it with a surface gets a retry again.
 #[test]
 fn a_new_surface_gives_another_retry() {
     let mut h = harness();
@@ -356,8 +342,6 @@ fn a_new_surface_gives_another_retry() {
     assert_eq!(counts.decodes(), 4);
 }
 
-/// A picture whose create the host has not taken leaves with no step at all: the create is
-/// taken back, wiped, and no release or purge is asked for.
 #[test]
 fn a_release_takes_back_an_untaken_create() {
     let mut h = harness();

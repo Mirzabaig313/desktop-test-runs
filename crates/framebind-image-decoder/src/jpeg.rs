@@ -1,18 +1,8 @@
 //! JPEG, through `zune-jpeg`: baseline, extended sequential and progressive files with Huffman
-//! codes and 8 bits a sample. Every other kind (lossless, arithmetic codes, 12 bits) is
-//! unsupported.
+//! codes and 8 bits a sample.
 //!
-//! The package decodes at an eighth of the size to the whole of it, in steps of an eighth, and the
-//! smallest step that is no smaller than the target is taken; the canvas scales the rest. It runs
-//! in its strict mode, which refuses a file whose data ends early, and polls the budget itself,
-//! about every 1,024 blocks and at each marker.
-//!
-//! **What it holds** (read in the source of 0.5.19, [`JpegFile::package_bytes`]): a file whose
-//! first scan has every component goes row by row. A progressive one keeps every coefficient of the
-//! picture in 2 bytes, with a mask of 8 bytes for each 64. A sequential one whose components come
-//! in scans of their own keeps every coefficient in 4 bytes. A reduced decode also keeps each
-//! component's reduced plane, 2 bytes a sample. The notes in the file (profile, EXIF, XMP) are held
-//! to 64 KiB each.
+//! The package can decode at any number of eighths of the size. The smallest step that covers the
+//! target is used, and the canvas scales the rest.
 
 use ::zune_jpeg::errors::DecodeErrors;
 use ::zune_jpeg::zune_core::bytestream::ZCursor;
@@ -26,32 +16,30 @@ use crate::canvas::{Canvas, Samples, canvas_bytes};
 use crate::color::{ColorConversion, MAX_PROFILE_BYTES, StoredColor};
 use crate::orientation::Orientation;
 
-/// The most scans of one file. Each scan walks the whole picture again, so a small file with
-/// thousands of them would decode for hours. A file with more is refused as malformed.
+/// Each scan walks the whole picture again, so a small file with thousands of them would decode for
+/// hours. A file with more is refused as malformed.
 pub(crate) const MAX_JPEG_SCANS: usize = 100;
 
-/// The bytes of one pixel the package writes. It has no way from a file that stores red, green and
-/// blue to RGBA, so it writes RGB for every file.
+/// RGB: the package cannot write RGBA for files that store red, green and blue.
 const PIXEL_BYTES: usize = 3;
 
-/// A block's side, in samples.
+/// In samples.
 const BLOCK_PX: u64 = 8;
 
-/// How the package keeps the coefficients of a file.
+/// How much the package buffers, read in the source of `zune-jpeg` 0.5.19.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Coefficients {
     /// One row of blocks at a time.
     ByRow,
-    /// All of them until the last scan: 16 bits each, and 64 bits for each block.
+    /// The whole picture, 16 bits a coefficient and 64 bits a block.
     Progressive,
-    /// All of them until the last scan, 32 bits each.
+    /// The whole picture, 32 bits a coefficient.
     InScansOfTheirOwn,
 }
 
-/// One component's sampling factors, across and down.
+/// Horizontal and vertical sampling factor.
 type Sampling = (u64, u64);
 
-/// A JPEG whose header was read.
 pub(crate) struct JpegFile<'a> {
     decoder: JpegDecoder<ZCursor<&'a [u8]>>,
     sides: (u32, u32),
@@ -64,8 +52,8 @@ impl<'a> JpegFile<'a> {
     ///
     /// # Errors
     ///
-    /// [`ImageError::Unsupported`] for a kind of JPEG the decoder does not read,
-    /// [`ImageError::Malformed`] for a header that cannot be read, and the budget's.
+    /// [`ImageError::Unsupported`] for a kind of JPEG that is not read, [`ImageError::Malformed`]
+    /// for a broken header, and those of [`Budget::check`].
     pub(crate) fn open(encoded: &'a [u8], budget: &Budget) -> Result<JpegFile<'a>, ImageError> {
         let mut decoder = JpegDecoder::new_with_options(ZCursor::new(encoded), options());
         let stop = budget.stop().clone();
@@ -120,11 +108,12 @@ impl<'a> JpegFile<'a> {
             .map_or(Orientation::UPRIGHT, |block| Orientation::from_exif(block))
     }
 
-    /// The picture scaled to `scaled`, the stored sides of the target.
+    /// Decodes the picture scaled to `scaled`, the target before the turn.
     ///
     /// # Errors
     ///
-    /// [`ImageError::Malformed`] for a scan that cannot be read or ends early, and the budget's.
+    /// [`ImageError::Malformed`] for a scan that is broken or ends early, and those of
+    /// [`Budget::reserve`].
     pub(crate) fn decode(
         mut self,
         scaled: (u32, u32),
@@ -139,14 +128,14 @@ impl<'a> JpegFile<'a> {
         budget.reserve(FIXED_WORK_BYTES + pixel_bytes + work)?;
         let orientation = self.orientation();
         let colors = self.color_conversion();
-        // Within the budget, so it fits.
+        // Fits a `usize`: it is within the budget.
         let mut pixels = zeroed(pixel_bytes as usize)?;
         let decoded = match reduced_scale(eighths) {
             Some(scale) => self.decoder.decode_scaled_into(scale, &mut pixels),
             None => self.decoder.decode_into(&mut pixels),
         };
         decoded.map_err(|error| refusal(&error, budget))?;
-        // The package's buffers go before the canvas makes its own.
+        // Frees the package's buffers before the canvas makes its own.
         drop(self);
         let mut canvas = Canvas::new(reduced, scaled, orientation, colors, budget)?;
         for row in pixels.chunks_exact(reduced.0 as usize * PIXEL_BYTES) {
@@ -164,17 +153,16 @@ impl<'a> JpegFile<'a> {
         ColorConversion::from_profile(&self.decoder.icc_profile()?, stored)
     }
 
-    /// An upper bound of what the package holds for a decode at `eighths` of the size, the picture
-    /// it writes to left out.
+    /// An upper bound of what the package holds at `eighths` of the size, beside the output.
     fn package_bytes(&self, eighths: u32) -> u64 {
         let across_max = self.sampling.iter().map(|&(across, _)| across).max();
         let down_max = self.sampling.iter().map(|&(_, down)| down).max();
         let (across_max, down_max) = (across_max.unwrap_or(1), down_max.unwrap_or(1));
-        // The picture in the largest units its scans are made of.
+        // The sides in the largest units a scan is made of.
         let wide = u64::from(self.sides.0).div_ceil(BLOCK_PX * across_max);
         let high = u64::from(self.sides.1).div_ceil(BLOCK_PX * down_max);
         let widest = wide * across_max * BLOCK_PX;
-        // Two scratch rows of blocks for the upsampling, and four rows of reduced samples.
+        // Two scratch rows of blocks for upsampling, and four rows of reduced samples.
         let mut bytes = widest * BLOCK_PX * 2 * 2 + widest * 4 * 2;
         for &(across, down) in &self.sampling {
             let stride = wide * across * BLOCK_PX;
@@ -185,7 +173,7 @@ impl<'a> JpegFile<'a> {
                 Coefficients::InScansOfTheirOwn => samples * 4,
             };
             // A row of blocks, the two rows kept for the next one, and the rows they are upsampled
-            // into, of which one is made anew when its size changes.
+            // into, one of which is reallocated when its size changes.
             let copies = (across_max / across) * (down_max / down);
             bytes += stride * (down * BLOCK_PX * 2 + down * 4 + down * copies * 2);
             bytes += stride * copies.max(down) * BLOCK_PX * 2 * 2 * 2;
@@ -201,7 +189,7 @@ impl<'a> JpegFile<'a> {
 
 fn options() -> DecoderOptions {
     DecoderOptions::default()
-        // The caller checks the sides, with the error a side past the cap has.
+        // The caller checks the sides, for the right error.
         .set_max_width(u16::MAX.into())
         .set_max_height(u16::MAX.into())
         .set_strict_mode(true)
@@ -211,14 +199,14 @@ fn options() -> DecoderOptions {
         .jpeg_set_out_colorspace(ColorSpace::RGB)
 }
 
-/// The package's error as the port's. Its message is dropped here.
+/// The package's error without its message.
 fn refusal(error: &DecodeErrors, budget: &Budget) -> ImageError {
     if let Err(stopped) = budget.check() {
         return stopped;
     }
     match error {
         DecodeErrors::Unsupported(_) => ImageError::Unsupported,
-        // The package has no error of its own for memory it was refused.
+        // The package has no separate error for a failed allocation.
         DecodeErrors::FormatStatic(message) if message.starts_with("Could not allocate") => {
             ImageError::Platform
         }
@@ -226,13 +214,13 @@ fn refusal(error: &DecodeErrors, budget: &Budget) -> ImageError {
     }
 }
 
-/// The sides at `eighths` of the size, as the package rounds them: up.
+/// The package rounds up.
 fn reduced_sides((width, height): (u32, u32), eighths: u32) -> (u32, u32) {
     let reduced = |side: u32| (side * eighths).div_ceil(8);
     (reduced(width), reduced(height))
 }
 
-/// The fewest eighths of the size that are no smaller than `scaled` on either side.
+/// The fewest eighths that cover `scaled` on both sides.
 fn smallest_step(sides: (u32, u32), scaled: (u32, u32)) -> u32 {
     (1..8)
         .find(|&eighths| {
@@ -242,7 +230,7 @@ fn smallest_step(sides: (u32, u32), scaled: (u32, u32)) -> u32 {
         .unwrap_or(8)
 }
 
-/// The package's name for a step; `None` for the whole size, which it decodes on another path.
+/// `None` for the full size, which has its own call in the package.
 fn reduced_scale(eighths: u32) -> Option<JpegScale> {
     Some(match eighths {
         1 => JpegScale::Eighth,

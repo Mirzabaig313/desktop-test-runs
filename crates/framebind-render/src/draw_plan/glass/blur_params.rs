@@ -1,5 +1,4 @@
-//! The parameters of the glass pass's blur shaders (`shaders/blur_common.wgsl`), and what each pass of the
-//! plan gives them: the same numbers for every backend.
+//! The parameters of the blur shaders, the same for every backend.
 
 use std::mem::size_of;
 
@@ -10,8 +9,8 @@ use crate::clip::PixelRect;
 use crate::geometry::Size;
 use crate::glass::{level_region, level_size};
 
-/// The block of `blur_common.wgsl`, in its layout: the source level's size, the page's origin and the
-/// region the taps stay in, as left, top, right and bottom.
+/// Laid out like the block in `shaders/blur_common.wgsl`. `region` is left, top, right and bottom
+/// of what the taps may read.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct BlurParams {
@@ -23,8 +22,7 @@ pub(crate) struct BlurParams {
 const _: () = assert!(size_of::<BlurParams>() == 32);
 
 impl BlurParams {
-    /// The shrink of `strip` from a page target of `page` px, a texture that can be larger than the plan's:
-    /// the read is held to the part of the surface's reach the strip holds.
+    /// Shrinks `strip` from a page target of `page` px.
     pub(crate) fn of_strip(strip: &PageStrip, page: Size) -> BlurParams {
         BlurParams {
             source_size: [page.w as f32, page.h as f32],
@@ -33,8 +31,8 @@ impl BlurParams {
         }
     }
 
-    /// A blur pass from level `source` over a surface's `region` (of level 0) in a target whose level 0 is
-    /// of `half` texels: every tap is held inside the region on that level.
+    /// Blurs `region` (in level 0 texels) from level `source`, in a target whose level 0 has `half`
+    /// texels.
     pub(crate) fn of_region(region: PixelRect, source: u8, half: Size) -> BlurParams {
         let size = level_size(half, source);
         let from = level_region(region, source);

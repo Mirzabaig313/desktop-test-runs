@@ -1,9 +1,7 @@
-//! The Rust targets a build needs are installed, checked before cargo runs, so a missing one is named
-//! with its fix and not left to cargo's own error.
+//! Checks before cargo runs that the Rust targets of a build are installed, for a message that
+//! names the fix.
 //!
-//! The list is `rustup target list --installed --toolchain <the pinned version>`, as `doctor`
-//! reads it. A machine without `rustup`, or a list that fails, is not refused here: cargo's error
-//! follows and its sentence names `framebind doctor --fix`.
+//! Without `rustup`, or when it fails, nothing is refused here and cargo reports what is missing.
 
 use super::workspace::Workspace;
 use crate::exit::Failure;
@@ -11,8 +9,7 @@ use crate::pins::RUST_VERSION;
 use crate::system::{Invocation, System};
 use crate::tools::{self, rust_probe};
 
-/// Refuses the first of `wanted` that rustup does not list as installed: exit 2. `announce` prints the
-/// command line as the caller prints its own.
+/// Refuses the first of `wanted` that is not installed for the pinned toolchain.
 pub(crate) fn check_installed(
     system: &dyn System,
     announce: &dyn Fn(&Invocation),

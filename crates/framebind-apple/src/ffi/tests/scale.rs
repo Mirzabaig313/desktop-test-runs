@@ -1,9 +1,7 @@
-//! `framebind_host_config` after the first call: a change of the display scale (a window moved to
-//! another screen) converts the insets already held, and the next ones, with the new density.
+//! A change of the display scale converts the insets, as when a window moves to another screen.
 
 use super::*;
 
-/// A host whose root keeps `Env::safe_area`, at scale 2, and that signal.
 fn safe_area_host() -> (i64, Signal<Edges>) {
     APP_MODE.set(AppMode::SafeArea);
     let (fake, _probe) = FakeBackend::new();
@@ -13,7 +11,6 @@ fn safe_area_host() -> (i64, Signal<Edges>) {
     (host, area)
 }
 
-/// The app's safe area, in dp.
 fn safe_area(host: i64, area: Signal<Edges>) -> Edges {
     host_of(host)
         .expect("a live host")
@@ -36,10 +33,10 @@ fn a_second_config_converts_the_insets_with_the_new_density() {
     let (host, area) = safe_area_host();
     assert!(framebind_host_insets(host, 0, 64, 0, 0));
     assert_eq!(safe_area(host, area), top_only(32.0), "64 px at scale 2");
-    // The window moves to a screen at scale 4: the held 64 px are 16 dp now.
+    // The held 64 px are 16 dp now.
     assert!(framebind_host_config(host, 4.0, 1.0, 0, false));
     assert_eq!(safe_area(host, area), top_only(16.0), "the held insets");
-    // The shell reports the next insets in px at the new scale: 128 px are 32 dp again.
+    // The shell sends the next insets at the new scale.
     assert!(framebind_host_insets(host, 0, 128, 0, 0));
     assert_eq!(safe_area(host, area), top_only(32.0), "the next insets");
     framebind_host_destroy(host);

@@ -2,7 +2,7 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-/// The app's widget extension: the views of its live updates' Live Activity, and nothing else.
+/// The widget extension of the app, with the views of its live updates.
 @main
 struct LiveActivityWidgets: WidgetBundle {
     var body: some Widget {

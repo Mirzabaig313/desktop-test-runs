@@ -1,15 +1,11 @@
-//! A pointer that is not pressed, through the exports: hover reaches the app, the cursor it asks
-//! for comes back as a code, and a bad position or handle changes nothing.
+//! Hover and the cursor, through the exports.
 
 use super::*;
 use crate::codes::{CURSOR_DEFAULT, CURSOR_TEXT};
 
-/// Over the hover box of `AppMode::Hover`, and beside it, in px at `SCALE`.
 const INSIDE: (f32, f32) = (100.0, 100.0);
 const OUTSIDE: (f32, f32) = (500.0, 500.0);
 
-/// A host whose root holds a box at the top left that records its hover and asks for the text
-/// cursor, drawing into a fake backend.
 fn hover_host() -> (i64, Clock) {
     APP_MODE.set(AppMode::Hover);
     HOVER_LOG.with(|log| log.borrow_mut().clear());
@@ -23,7 +19,7 @@ fn hovered(host: i64, (x, y): (f32, f32), clock: &mut Clock) -> bool {
     framebind_host_hover(host, x, y, clock.next())
 }
 
-/// The host's last pointer time, in ns: the one a touch, a scroll and a hover share.
+/// A touch, a scroll and a hover share it.
 fn last_touch(host: i64) -> i64 {
     host_of(host)
         .expect("a live host")
@@ -31,7 +27,6 @@ fn last_touch(host: i64) -> i64 {
         .last_touch_ns()
 }
 
-/// What the box's hover handler has seen so far.
 fn seen() -> Vec<bool> {
     HOVER_LOG.with(|log| log.borrow().clone())
 }
@@ -135,7 +130,7 @@ fn hover_on_a_destroyed_handle_is_refused() {
 #[test]
 fn a_hover_inside_one_element_allocates_nothing() {
     let (host, mut clock) = hover_host();
-    // The first hovers enter the box and size the core's path buffers.
+    // The first hovers size the core's buffers.
     for step in 0..4 {
         hovered(host, (INSIDE.0 + step as f32, INSIDE.1), &mut clock);
         framebind_host_frame(host, clock.next());

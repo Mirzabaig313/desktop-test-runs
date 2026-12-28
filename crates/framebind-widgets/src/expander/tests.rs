@@ -1,6 +1,3 @@
-//! The expander: its node and expanded state, the keys and the accessibility actions that open
-//! and close it, the body built only while open, and the chevron's turn coming to rest.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -16,8 +13,7 @@ use crate::{
     ColorRole, Look, LookInput, button, column, default_theme, expander, set_look, show_when, text,
 };
 
-/// The app: an expander "Details" over a body of a text and a button, and a button after it;
-/// the expander's state and the count of the body's builds.
+/// An expander over a text and a button, with a button after it, and how often the body was built.
 struct Fixture {
     app: TestApp,
     open: Signal<bool>,
@@ -48,13 +44,11 @@ fn fixture() -> Fixture {
     Fixture { app, open, builds }
 }
 
-/// Whether the expander is open now.
 fn is_open(f: &mut Fixture) -> bool {
     let open = f.open;
     f.app.update(|| open.get_untracked())
 }
 
-/// The body both the fixture and the probe below build.
 fn probe_body() -> impl View {
     column((text("Inside"), button("Body button").on_tap(|| {})))
 }
@@ -67,7 +61,6 @@ fn body() -> Finder {
     Finder::label("Body button").and_role(Role::Button)
 }
 
-/// The row's expanded state in the tree now.
 fn expanded(app: &mut TestApp) -> Option<bool> {
     let id = app.node(&row()).id;
     let tree = app.tree().clone();
@@ -84,7 +77,7 @@ fn key(app: &mut TestApp, key: Key) -> bool {
         .key_event(KeyEvent::new(key, Modifiers::default()))
 }
 
-/// Sends `action` to the row's node, as a platform adapter does.
+/// As a platform adapter does.
 fn act(app: &mut TestApp, action: Action) -> bool {
     let id = app.node(&row()).id;
     app.app_mut().accessibility_action(ActionRequest {
@@ -155,7 +148,7 @@ fn right_opens_and_left_closes() {
     assert!(key(&mut f.app, Key::Left));
     f.app.settle();
     assert_eq!(expanded(&mut f.app), Some(false));
-    // An arrow toward the state it is in is not the expander's: it goes on, as a focus move.
+    // An arrow toward the state it is in moves the focus instead.
     key(&mut f.app, Key::Left);
     assert!(!is_open(&mut f));
     let shifted = Modifiers {
@@ -168,9 +161,7 @@ fn right_opens_and_left_closes() {
     assert!(!is_open(&mut f), "a modifier leaves it closed");
 }
 
-/// The counts of what is alive: elements, layout nodes, reactive nodes and waiting
-/// announcements. `measure_calls` and `layout_passes` count work done since the app was made, so
-/// they only grow.
+/// What is alive: elements, layout nodes, reactive nodes and waiting announcements.
 fn alive(c: AppCounts) -> [usize; 4] {
     [
         c.live_elements,
@@ -180,8 +171,7 @@ fn alive(c: AppCounts) -> [usize; 4] {
     ]
 }
 
-/// The reactive node the chevron's canvas keeps from its first repaint on, for its life: the
-/// tracker of its paint's reads (`framebind_core`'s canvas). It is the row's, made once.
+/// The tracker of the chevron's paint, made at its first repaint and kept.
 const CHEVRON_TRACKER_NODES: usize = 1;
 
 #[test]
@@ -211,8 +201,7 @@ fn a_closed_body_holds_no_elements() {
     );
 }
 
-/// The heap operations of the first open of an app of `part` (built over the state) and a
-/// button, from the write to the settled frame, and the elements it adds.
+/// The heap operations of the first open and the elements it adds.
 fn first_open(part: fn(&mut BuildCx, Signal<bool>) -> ElementId) -> (u64, usize) {
     let slot = Rc::new(Cell::new(None));
     let keep = slot.clone();
@@ -237,20 +226,17 @@ fn first_open(part: fn(&mut BuildCx, Signal<bool>) -> ElementId) -> (u64, usize)
     (ops, probe.counts().live_elements - closed)
 }
 
-/// The body alone in a [`show_when`] over the state, with no expander.
 fn body_part(cx: &mut BuildCx, open: Signal<bool>) -> ElementId {
     show_when(move || open.get(), probe_body).build(cx)
 }
 
-/// The expander's row alone: its chevron turns and its node says the state.
 fn row_part(cx: &mut BuildCx, open: Signal<bool>) -> ElementId {
     let source = crate::look::theme_source(cx);
     let title: Rc<dyn Fn() -> String> = Rc::new(|| "Details".to_owned());
     super::build_row(cx, source, open, &title)
 }
 
-/// What an open may cost beyond its body's build and its row's change, each measured alone: 3
-/// operations on the first open (2026-12-20: 268 against 235 and 30).
+/// What an open may cost beyond its body and its row, each measured alone.
 const OPEN_MARGIN_OPS: u64 = 8;
 
 #[test]
@@ -284,7 +270,6 @@ fn toggling_allocates_only_the_body() {
         want,
         "a close leaves the closed counts"
     );
-    // Once open, a close and an open cost the same every time: nothing is kept between them.
     let cycle = |f: &mut Fixture| {
         heap::count(|| {
             f.app.update(|| f.open.set(true));
@@ -328,7 +313,6 @@ fn hover_look(input: LookInput) -> crate::Theme {
         .with_levels(base.levels)
 }
 
-/// The quads of the last frame filled with `color`.
 fn filled(app: &TestApp, color: Rgba) -> usize {
     let want = to_linear_premul(color);
     testing::instances(app.scene())

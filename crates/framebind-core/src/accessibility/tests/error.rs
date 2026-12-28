@@ -1,5 +1,4 @@
-//! [`Semantics::error`] in the tree: the node's description and its invalid state, read the
-//! way an adapter reads them, through a consumer tree.
+//! [`Semantics::error`] in the tree, read through a consumer tree as an adapter does.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,15 +15,14 @@ use crate::{App, BuildCx, ElementId, InputKind, Role, Semantics, Signal, TextInp
 const LABEL: &str = "Email";
 const MESSAGE: &str = "Enter an email address";
 
-/// One element with a label and an error: a button, or a text input when `input` is given.
+/// An element with a label and an error: a button, or a text input when `input` is given.
 struct Errored {
     app: App,
     e: ElementId,
     error: Signal<Option<&'static str>>,
 }
 
-/// The text input's buffer and kind; masked while the kind is a hidden secret, as the field
-/// widget masks it.
+/// A hidden secret is masked, as the field widget does.
 type Input = (EditBuffer, InputKind);
 
 fn errored(input: Option<Input>, error: Option<&'static str>) -> Errored {
@@ -82,7 +80,6 @@ struct Read {
     value: Option<String>,
 }
 
-/// `e`'s node in `update`, as a consumer tree built from it reads it.
 fn read(app: &App, update: &TreeUpdate, e: ElementId) -> Read {
     let id = node_of(app, update, e).0;
     let tree = accesskit_consumer::Tree::new(update.clone(), false);
@@ -97,7 +94,6 @@ fn read(app: &App, update: &TreeUpdate, e: ElementId) -> Read {
     }
 }
 
-/// `f`'s element read now.
 fn read_now(f: &mut Errored) -> Read {
     let update = tree_of(&mut f.app);
     read(&f.app, &update, f.e)
@@ -117,7 +113,6 @@ fn an_error_is_the_description_and_marks_the_node_invalid() {
         }
     );
 
-    // On a text input the error replaces neither its name, nor its placeholder, nor its value.
     let typed = || Some((EditBuffer::new("ana@"), InputKind::Email));
     let mut input = errored(typed(), Some(MESSAGE));
     let mut plain = errored(typed(), None);
@@ -151,7 +146,6 @@ fn clearing_the_error_clears_both() {
     consumer.take(&mut f.app);
     assert!(f.app.take_accessibility_change(), "the first tree");
 
-    // Setting the error is a change, reported once.
     f.app.update(|| f.error.set(Some(MESSAGE)));
     assert!(f.app.take_accessibility_change());
     assert!(!f.app.take_accessibility_change());
@@ -160,7 +154,6 @@ fn clearing_the_error_clears_both() {
     assert_eq!(set.description.as_deref(), Some(MESSAGE));
     assert_eq!(set.invalid, Some(Invalid::True));
 
-    // Clearing it is one too, and takes both away.
     f.app.update(|| f.error.set(None));
     assert!(f.app.take_accessibility_change());
     assert!(!f.app.take_accessibility_change());
@@ -181,13 +174,11 @@ fn an_unchanged_error_does_no_work() {
     assert!(f.app.frame(now).is_none(), "no frame at rest");
     assert!(!f.app.take_accessibility_change());
 
-    // The same message written again: no change, and no frame.
     f.app.update(|| f.error.set(Some(MESSAGE)));
     assert!(!f.app.take_accessibility_change(), "the same message");
     now += SECOND_NS;
     assert!(f.app.frame(now).is_none());
 
-    // Steady frames with the error shown make nothing and change nothing for services.
     let nodes = f.app.live_reactive_nodes();
     let (measures, layouts) = (f.app.measure_calls(), f.app.layout_passes());
     for _ in 0..10 {

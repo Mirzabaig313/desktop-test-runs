@@ -1,14 +1,9 @@
-//! What the platform tells the core about how the app is used and shown: the control density,
-//! Reduce Transparency, Increase Contrast and the active window reach `Env` and want a frame only on a
-//! change, and the page colour the platform shows before the first frame.
-
 use super::*;
 use crate::app_config::CaptureHiding;
 use crate::testing::Call;
 use framebind_core::{Density, Rgba};
 use framebind_widgets::{DEFAULT_LOOK, Look, LookInput, Theme, set_look};
 
-/// The `Env` signals the settings write, kept from the app's root.
 #[derive(Clone, Copy)]
 struct Seen {
     density: Signal<Density>,
@@ -18,7 +13,6 @@ struct Seen {
     window_focused: Signal<bool>,
 }
 
-/// A host whose root keeps the signals of `Env` that the settings write.
 fn settings_host() -> (TestHost, Seen) {
     let seen: Rc<Cell<Option<Seen>>> = Rc::default();
     let kept = Rc::clone(&seen);
@@ -118,7 +112,7 @@ fn window_focused_reaches_env_once_and_alone() {
 const ACTIVE_PAGE: Rgba = Rgba(10, 200, 10, 255);
 const INACTIVE_PAGE: Rgba = Rgba(200, 10, 10, 255);
 
-/// A root whose background, the frame's clear colour, names `Env::window_active`.
+/// Its background, the frame's clear colour, shows `Env::window_active`.
 fn window_page() -> AppConfig {
     AppConfig::new(|| {
         |cx: &mut BuildCx| {
@@ -160,8 +154,6 @@ fn window_active_is_kept_over_a_lost_surface() {
     assert!(!host.core.window_active(false), "still what was sent");
 }
 
-/// The end of a session's glass is the backend's (`framebind-render`, `glass/session`). All that a
-/// backend hears of the signal is the next scene.
 #[test]
 fn window_active_reaches_the_backend_only_as_a_scene() {
     let (mut host, probe, _) = attached_with(window_page());
@@ -178,8 +170,7 @@ fn window_active_reaches_the_backend_only_as_a_scene() {
     }
 }
 
-/// The page colours of this test's `AppConfig::with_page_colors`: unequal channels, so a swapped
-/// byte or a swapped theme shows.
+/// Unequal channels, so that swapped bytes or themes show.
 fn recorded_page(dark: bool, _density: Density) -> Rgba {
     if dark {
         Rgba(9, 18, 27, 255)
@@ -237,8 +228,7 @@ fn page_color_follows_the_installed_look() {
     assert_eq!(host.core.page_color(false), other, "the look that was set");
 }
 
-/// A look whose page differs between `Touch` and `Compact`, as Glass's does: the colours of the
-/// two densities are unequal in both themes.
+/// Every colour differs, so that a swapped density or theme shows.
 fn density_page(input: LookInput, mut theme: Theme) -> Theme {
     theme.colors.background = match (input.density, input.dark) {
         (Density::Compact, false) => Rgba(236, 236, 236, 255),
@@ -287,8 +277,6 @@ fn page_color_before_a_frame_matches_the_first_frame() {
     );
 }
 
-/// A host of an app that chose `hiding`, or nothing, told of a capture: what `Env` then says of the
-/// capture and of the secrets, and what a shell is told that the app hides.
 fn told_of_a_capture(hiding: Option<CaptureHiding>) -> (bool, bool, CaptureHiding) {
     let seen: Rc<Cell<Option<[Signal<bool>; 2]>>> = Rc::default();
     let kept = Rc::clone(&seen);
@@ -334,7 +322,6 @@ fn a_capture_hides_what_the_app_chose() {
     }
 }
 
-/// The glyphs of each frame handed over since `seen` frames were.
 fn glyphs_since(host: &TestHost, probe: &Probe, seen: &mut u64) -> Vec<usize> {
     let handed = host.submitted_frames();
     let new = handed - std::mem::replace(seen, handed);
@@ -342,8 +329,6 @@ fn glyphs_since(host: &TestHost, probe: &Probe, seen: &mut u64) -> Vec<usize> {
     (0..new).map(drawn).collect()
 }
 
-/// The frame that was to hide the secret is lost to a panic: an empty page is drawn in its place at once,
-/// and the app's own page once it can be. An app that hides nothing keeps the page it had.
 #[test]
 fn a_lost_frame_as_a_capture_starts_leaves_no_secret() {
     for (hiding, blank) in [

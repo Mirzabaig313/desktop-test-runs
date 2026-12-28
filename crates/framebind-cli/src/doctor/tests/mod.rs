@@ -1,5 +1,4 @@
-//! `doctor`'s checks through the fake system: a healthy machine per OS, built once here, with
-//! one part broken per test.
+//! A healthy machine for each system. Every test breaks one part of it.
 
 mod apple;
 mod apple_fix;
@@ -19,39 +18,29 @@ use crate::system::fake::FakeSystem;
 use crate::system::{Captured, Os};
 use crate::tools::{batch_name, exe_name};
 
-/// The serial of the fake device; it never reaches the report.
+/// Must never appear in the report.
 const SERIAL: &str = "emulator-5554";
 
-/// The Xcode tools `doctor` finds with `xcrun --find`, in the row's order.
 pub(super) const XCODE_TOOLS: [&str; 4] = ["swiftc", "actool", "codesign", "lipo"];
 
-/// The SDK names `doctor` asks `xcrun --sdk` for, in the row's order.
 pub(super) const APPLE_SDKS: [&str; 3] = ["iphoneos", "iphonesimulator", "macosx"];
 
-/// The arguments of the identity listing.
 pub(super) const IDENTITY_ARGUMENTS: [&str; 4] = ["find-identity", "-v", "-p", "codesigning"];
 
-/// The arguments of the installed-targets listing for the pinned toolchain.
 pub(super) const TARGET_LIST: [&str; 5] =
     ["target", "list", "--installed", "--toolchain", "1.101.0"];
 
-/// The folder `xcode-select -p` prints on a healthy Mac, and the one the fake holds.
 pub(super) const XCODE_DEVELOPER: &str = "/Applications/Xcode.app/Contents/Developer";
 
-/// The Android targets of the healthy machine, as `rustup target list --installed` prints them.
 const ANDROID_TARGETS_LINES: &str = "aarch64-linux-android\nx86_64-linux-android";
 
-/// `security find-identity -v -p codesigning` on a healthy Mac: a development and a Developer ID
-/// identity, each with its hash and the name that holds the developer's own name and team id.
 pub(super) const IDENTITIES: &str = "  1) 0A1B2C3D4E5F60718293A4B5C6D7E8F901234567 \
 \"Apple Development: Jane Doe (TEAM123456)\"\n  2) FEDCBA9876543210FEDCBA9876543210FEDCBA98 \
 \"Developer ID Application: Doe Software Ltd (TEAM123456)\"\n     2 valid identities found\n";
 
-/// `xcrun simctl list runtimes` on a healthy Mac.
 pub(super) const RUNTIMES: &str = "== Runtimes ==\niOS 26.1 (26.1 - 23B80) - \
 com.apple.CoreSimulator.SimRuntime.iOS-26-1\n";
 
-/// The libraries a Linux app loads as it starts, in the row's order.
 pub(super) const LINUX_SONAMES: [&str; 4] = [
     "libwayland-client.so.0",
     "libxkbcommon.so.0",
@@ -59,7 +48,6 @@ pub(super) const LINUX_SONAMES: [&str; 4] = [
     "libvulkan.so.1",
 ];
 
-/// The three registry URLs, at the tool's version.
 fn registry_urls() -> [String; 3] {
     let v = FRAMEWORK_VERSION;
     [
@@ -72,19 +60,16 @@ fn registry_urls() -> [String; 3] {
     ]
 }
 
-/// The places of a healthy machine on one OS, in that OS's own form.
 pub(super) struct Machine {
     pub(super) os: Os,
     pub(super) fake: FakeSystem,
-    /// `<home>/.cargo/bin`, where cargo, cargo-ndk and rustup sit.
     pub(super) cargo_bin: PathBuf,
-    /// The one absolute `PATH` folder, with java and curl.
     pub(super) tools_bin: PathBuf,
     pub(super) sdk: PathBuf,
 }
 
 impl Machine {
-    /// A machine on `os` where every row passes, outside an app.
+    /// Every row passes. Outside an app.
     pub(super) fn healthy(os: Os) -> Self {
         let (home, tools, sdk) = match os {
             Os::MacOs => (
@@ -126,7 +111,6 @@ impl Machine {
         machine
     }
 
-    /// The path of tool `name` in `folder`, with the OS's executable name.
     pub(super) fn tool(&self, folder: &Path, name: &str) -> PathBuf {
         folder.join(exe_name(self.os, name))
     }
@@ -147,8 +131,6 @@ impl Machine {
         self.tool(&self.sdk.join("platform-tools"), "adb")
     }
 
-    /// Queues `output` (and `error`) with exit `code` for a run of `program` with `arguments`,
-    /// replacing the healthy answer.
     pub(super) fn answer(
         &mut self,
         program: &Path,
@@ -215,8 +197,7 @@ impl Machine {
         }
     }
 
-    /// The SDK of this Mac on 2026-12-11: the NDK's file has spaces around `=`, the
-    /// build-tools' has none and a commented second revision, the platform's revision is 2.
+    /// The three files write their revision in different ways, as the real packages do.
     fn install_sdk(&mut self) {
         let sdk = self.sdk.clone();
         let adb = self.adb();
@@ -251,12 +232,7 @@ impl Machine {
             );
     }
 
-    /// The Mac's Xcode, Apple SDKs, signing identities and simulator runtime, and the Apple Rust
-    /// targets, on a Mac only (the Apple rows are not applicable elsewhere). The tool outputs
-    /// are the forms these tools print, written from their documentation and unchecked here:
-    /// `xcode-select -p` prints the folder, `xcodebuild -version` two lines, `xcrun --find` and
-    /// `--show-sdk-path` a path, `security find-identity -v` one numbered line per identity and
-    /// a count, `xcrun simctl list runtimes` a header and one line per runtime.
+    /// The outputs are written from the tools' documentation, not recorded.
     fn install_apple(&mut self) {
         if self.os != Os::MacOs {
             return;
@@ -289,10 +265,7 @@ impl Machine {
         self.answer(&rustup, &TARGET_LIST, 0, &installed, "");
     }
 
-    /// A Linux desktop with a Wayland session, on Linux only (the Linux rows are not applicable
-    /// elsewhere): the C compiler, the session's socket, the libraries, two Vulkan drivers
-    /// beside lavapipe and three fonts. `ldconfig -p` prints one line for each library, a 32-bit
-    /// one of the same name among them, and `fc-list` one line for each font.
+    /// `ldconfig -p` also lists a 32-bit library of the same name.
     fn install_linux(&mut self) {
         if self.os != Os::Linux {
             return;
@@ -338,10 +311,7 @@ impl Machine {
         );
     }
 
-    /// A Windows machine that builds and runs a desktop app, on Windows only: the toolchain's host
-    /// and its MSVC target, the C++ build tools, two Windows SDKs, the system's own libraries and
-    /// `tar.exe`, two Vulkan drivers and long paths on. The lines of `reg.exe` and `vswhere.exe`
-    /// are in the form these tools are believed to print; no Windows machine was read for them.
+    /// The lines of `reg.exe` and `vswhere.exe` were not recorded on a Windows machine.
     fn install_windows(&mut self) {
         if self.os != Os::Windows {
             return;
@@ -376,14 +346,12 @@ impl Machine {
         windows::healthy_registry(self);
     }
 
-    /// Puts the Mac tool `name` in the `PATH` folder and returns its path.
     pub(super) fn apple_tool(&mut self, name: &str) -> PathBuf {
         let program = self.tool(&self.tools_bin.clone(), name);
         self.fake.executable(&program);
         program
     }
 
-    /// One device in state `device` with `abi` and API level `api`.
     pub(super) fn attach_device(&mut self, abi: &str, api: &str) {
         let adb = self.adb();
         self.answer(
@@ -409,8 +377,7 @@ impl Machine {
         );
     }
 
-    /// Makes `/work/hello` an app of this tool's version, run from `crates/hello` in it. The
-    /// paths are in Unix form on every OS, as the fake's parents are (`fake.rs`).
+    /// The paths have Unix form on every system, since the fake looks for parent folders.
     pub(super) fn enter_app(&mut self) -> PathBuf {
         let app = PathBuf::from("/work/hello");
         let cargo = self.cargo();
@@ -447,8 +414,6 @@ impl Machine {
         app
     }
 
-    /// Gives the app at `/work/hello` an Apple half: `framebind-apple.properties` for `apple`
-    /// (`ios`, `mac` or `ios,mac`), with every other key valid.
     pub(super) fn add_apple_file(&mut self, apple: &str) {
         let settings = format!(
             "apple.platforms = {apple}\napple.id = com.example.hello\napple.name = Hello\n\
@@ -460,8 +425,6 @@ impl Machine {
         );
     }
 
-    /// Gives the app at `/work/hello` a desktop half: `framebind-desktop.properties` with
-    /// `platforms` as its list and every other key valid.
     pub(super) fn add_desktop_file(&mut self, platforms: &str) {
         let settings = format!(
             "desktop.platforms = {platforms}\ndesktop.crate = hello-desktop\n\
@@ -473,14 +436,12 @@ impl Machine {
         );
     }
 
-    /// The report of this machine, with or without the registries.
     pub(super) fn report(&self, offline: bool) -> Report {
         report(&self.fake, false, offline).expect("the report is made")
     }
 }
 
 impl Report {
-    /// The row of `check`; the test fails when there is none.
     pub(super) fn row(&self, check: Check) -> &Row {
         self.rows
             .iter()
@@ -489,7 +450,6 @@ impl Report {
     }
 }
 
-/// Asserts `row` fails with `fix` under it.
 pub(super) fn assert_fails_with(row: &Row, fix: &str) {
     assert_eq!(row.level, Level::Fail, "{row:?}");
     assert_eq!(row.fix.as_deref(), Some(fix), "{row:?}");
@@ -500,7 +460,6 @@ fn a_healthy_machine_passes_every_row() {
     for os in Os::ALL {
         let report = Machine::healthy(os).report(false);
         for row in &report.rows {
-            // The rows of one system hold on that system only.
             let elsewhere = (row.check.is_apple() && os != Os::MacOs)
                 || (row.check.is_linux() && os != Os::Linux)
                 || (row.check.is_windows() && os != Os::Windows);

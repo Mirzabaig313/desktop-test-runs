@@ -1,11 +1,8 @@
-//! The shell's seat input: the pointer and the touches of the seat over the window, what is open of
-//! them, and the calls their steps make on the app's core.
+//! Turns pointer and touch steps into calls on the app.
 //!
-//! Whatever opens a press, a scroll or a hover ends it too, on every way out: the compositor's
-//! own end (`wayland::pointer`, `wayland::touch`), a device or the whole seat gone
-//! ([`SeatEvents::devices`]), the window suspended ([`Driver::configure`]) and its close
-//! ([`Driver::finish`]). A panic is the exception: the app's state is not trusted after it, so
-//! the window closes with no further call into the app.
+//! An open press, scroll or hover ends on every way out: the compositor's own end, a lost device, a
+//! suspended window and the close. After a panic the app's state is not trusted, so the window
+//! closes without another call into it.
 
 use framebind_host::host::{AccentHold, HostCore, PointerSample};
 use framebind_host::surface::SurfaceWindow;
@@ -19,18 +16,16 @@ use crate::wayland::seat::Devices;
 use crate::wayland::touch::{TouchSignal, TouchState};
 use framebind_host::driver::Driver;
 
-/// What the shell keeps of the seat's pointer and touches.
 #[derive(Default)]
 pub(super) struct SeatInput {
     pointer: PointerState,
     touches: TouchState,
-    /// The devices the shell holds.
+    /// The devices the seat has.
     devices: Devices,
 }
 
 impl SeatInput {
-    /// Ends the presses and the scroll that are open, with no tap and no fling, with the
-    /// keyboard's held `accent`; `wanted` as [`carry_out`]'s.
+    /// Ends open presses and scrolls, without a tap or a fling. `wanted` as in [`carry_out`].
     pub(super) fn end(
         &mut self,
         core: &mut HostCore,
@@ -43,33 +38,28 @@ impl SeatInput {
     }
 }
 
-/// The seat's events, as the shell hands them to the driver.
+/// The driver's entry points for the seat's events.
 pub(crate) trait SeatEvents {
-    /// Takes one event of the pointer, received at `now_ns`. `None` when nothing reached the
-    /// app: the event waits for its frame, its hover waits for [`SeatEvents::settle_hover`], or
-    /// it is dropped. No heap operation of its own.
+    /// Handles one pointer event. `None` if nothing reached the app: the event waits for its frame,
+    /// its hover waits for [`SeatEvents::settle_hover`], or it was dropped.
     fn pointer(&mut self, signal: PointerSignal, now_ns: i64) -> Option<NextWake>;
 
-    /// Everything the connection had is handled: the app is told where the pointer hovers, once
-    /// for all its moves. `None` when no hover waits.
+    /// Tells the app where the pointer hovers, once for all moves that were read together.
     fn settle_hover(&mut self, now_ns: i64) -> Option<NextWake>;
 
-    /// Takes one event of the touch screen, as [`SeatEvents::pointer`] does one of the pointer. A
-    /// hover that waits comes first: a touch ends the hover.
+    /// Handles one touch event, as [`SeatEvents::pointer`]. A waiting hover is delivered first,
+    /// because a touch ends it.
     fn touch(&mut self, signal: TouchSignal, now_ns: i64) -> Option<NextWake>;
 
-    /// The devices the seat has now; none when the seat is gone. What a lost device left open
-    /// ends. The shell holds exactly `offered` after this.
+    /// Sets the devices the seat has now, and ends what a lost device left open.
     fn devices(&mut self, offered: Devices, now_ns: i64) -> NextWake;
 
-    /// What to set so that the cursor the app asks for shows; `None` when it shows already or
-    /// the pointer is not over the window. The shell asks after every call that reached the app
-    /// and after every frame, since a layout change moves what is under a pointer that did not.
+    /// The change needed to show the app's cursor, if any. Call it after every call into the app
+    /// and after every frame, because the content under a resting pointer can move.
     fn cursor_change(&mut self) -> Option<CursorChange>;
 
-    /// Holds `shape` over the app's cursor while the pointer is over a resize edge of the
-    /// window's own frame, or lets go with `None`; then what to set, as
-    /// [`SeatEvents::cursor_change`] answers.
+    /// Shows `shape` instead of the app's cursor, or the app's again with `None`. Used over the
+    /// resize edges of the window's own frame.
     fn hold_cursor(&mut self, shape: Option<u32>) -> Option<CursorChange>;
 }
 
@@ -140,8 +130,7 @@ impl<W: SurfaceWindow> SeatEvents for Driver<W, LinuxInput> {
     }
 }
 
-/// What the decoders know of `driver`'s window at `now_ns`, or `None` when it takes no input: it
-/// has no size yet, or is closed.
+/// `None` if the window takes no input, because it has no size yet or is closed.
 fn moment<W: SurfaceWindow>(
     driver: &Driver<W, LinuxInput>,
     others_pressed: bool,
@@ -155,8 +144,8 @@ fn moment<W: SurfaceWindow>(
     })
 }
 
-/// Makes each step's call on `core`, with the keyboard's held `accent`. `wanted` is `Some` once a
-/// step came, and true when one of them wants a frame.
+/// Applies each step to `core`. `wanted` becomes `Some` with the first step, and true once one
+/// needs a frame.
 fn carry_out<'a, A: AccentHold>(
     core: &'a mut HostCore,
     accent: &'a mut A,

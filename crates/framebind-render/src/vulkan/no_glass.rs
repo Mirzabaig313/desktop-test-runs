@@ -1,6 +1,5 @@
-//! The glass pass of a build without the `glass` feature: it holds nothing and does nothing, so every
-//! surface is drawn as its fallback quad. The methods are the ones of the real pass (`glass/mod.rs`)
-//! that the backend calls.
+//! The glass pass of a build without the `glass` feature. It does nothing, and every surface is
+//! drawn as its fallback quad.
 
 use std::time::Instant;
 
@@ -19,7 +18,6 @@ use crate::scene::Scene;
 use crate::shaders::PictureForm;
 use crate::warnings::WarningLog;
 
-/// What the main pass draws one layer's surfaces with: nothing makes one in this build.
 pub(super) struct SurfaceDraw {
     pub(super) pipeline: vk::Pipeline,
     pub(super) layout: vk::PipelineLayout,
@@ -27,7 +25,6 @@ pub(super) struct SurfaceDraw {
     pub(super) size: Size,
 }
 
-/// The passes of the frame, which nothing here is drawn in.
 #[expect(dead_code, reason = "the pass that reads it is not in this build")]
 pub(super) struct MainPass {
     pub(super) colour_only: vk::RenderPass,
@@ -36,7 +33,6 @@ pub(super) struct MainPass {
     pub(super) pictures: PictureForm,
 }
 
-/// What a backdrop would be drawn from.
 #[expect(dead_code, reason = "the pass that reads it is not in this build")]
 pub(super) struct BackdropSource<'a> {
     pub(super) ring: vk::Buffer,
@@ -45,7 +41,6 @@ pub(super) struct BackdropSource<'a> {
     pub(super) clear: Rgba,
 }
 
-/// No glass pass.
 pub(super) struct GlassPass;
 
 impl GlassPass {

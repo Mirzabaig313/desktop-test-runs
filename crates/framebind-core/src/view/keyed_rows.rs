@@ -8,9 +8,9 @@ use super::dispose_on_unwind::DisposeOnUnwind;
 use crate::element::ElementId;
 use crate::reactive::{Scope, create_scope};
 
-/// The rows built for the keys of one binding, each in a scope of its own.
+/// The rows built for the keys of one binding, each in its own scope.
 pub(super) struct KeyedRows<K> {
-    /// The binding's scope, which owns the rows' scopes.
+    /// Owns the rows' scopes.
     scope: Scope,
     parent: ElementId,
     built: HashMap<K, (Scope, ElementId)>,
@@ -28,11 +28,9 @@ impl<K: Eq + Hash + Clone> KeyedRows<K> {
         }
     }
 
-    /// Makes `parent`'s children the rows of `keys`, in their order: builds the new ones and
-    /// disposes those whose key is gone.
-    ///
-    /// Compiled once for each key type: `build` comes behind a pointer so that an app does not
-    /// hold this function again for every list.
+    /// Makes `parent`'s children the rows of `keys`, in their order. Builds the new ones and
+    /// disposes those whose key is gone. `build` is a trait object so that this is compiled once
+    /// per key type and not per list.
     #[inline(never)]
     pub(super) fn follow(
         &mut self,
@@ -57,7 +55,7 @@ impl<K: Eq + Hash + Clone> KeyedRows<K> {
             }
             keep
         });
-        // The same rows in the same order: leave `parent` (and its layout) alone.
+        // The same rows in the same order: leave `parent` and its layout alone.
         if order != self.shown || !gone.is_empty() {
             // Detached before their scopes go, so removing them does not search `parent`.
             cx.set_children(self.parent, &order);
@@ -80,7 +78,7 @@ impl<K: Eq + Hash + Clone> KeyedRows<K> {
         {
             return row;
         }
-        // A panicking `build` takes its half-built row with it; the key is built again next run.
+        // If `build` panics, its half-built row goes, and the key is built again in the next run.
         let guard = DisposeOnUnwind(Some(create_scope(Some(self.scope))));
         let row = guard.scope().run(|| build(cx, key));
         self.built.insert(key.clone(), (guard.defuse(), row));

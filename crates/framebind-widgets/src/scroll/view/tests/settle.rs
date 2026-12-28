@@ -1,14 +1,10 @@
-//! A host fling that ends at an edge: the bounce it hands over to rests by the half-pixel rule
-//! (`settle/mod.rs`), judged over the display's frame interval, at the scale the view is drawn at.
-
 use framebind_core::{FlingSample, FlingState};
 
 use crate::scroll::tests::{DENSITY, FRAME_MS, frames_until_rest};
 
 use super::{MS, Motion, Scroll, rig};
 
-/// A scroll with an 800 dp viewport over 2,000 dp, at 100 dp, drawn at [`DENSITY`], gliding
-/// towards the start on a host fling at 3,000 dp/s.
+/// 100 dp before the start, gliding towards it at 3,000 dp/s at [`DENSITY`].
 fn gliding_to_the_start() -> Scroll {
     let mut s = Scroll::new(100.0);
     s.set_sizes(800.0, 2_000.0);
@@ -21,9 +17,7 @@ fn report(travelled: f32, speed: f32, ms: i64, state: FlingState) -> Option<Flin
     Some(FlingSample::new(travelled, speed, ms * MS, state))
 }
 
-/// A host fling that ends 0.37 px past the start, as a feed fling can end at the top, hands the
-/// edge spring about 10 dp/s: it ends in the frame of the `Finished` report, at the edge
-/// exactly. The old rule (0.01 dp) ran 22 more frames.
+/// The fling ends 0.37 px past the start and hands over about 10 dp/s.
 #[test]
 fn a_fling_ending_just_past_the_edge_settles() {
     let mut s = gliding_to_the_start();
@@ -40,10 +34,8 @@ fn a_fling_ending_just_past_the_edge_settles() {
     assert_eq!(s.motion, Motion::Idle);
 }
 
-/// A fast fling reaching the edge a moment before its frame ends still bounces: the speed
-/// counts through the frame (4 px at 100 dp/s over 16 ms), not through the 0.2 ms left after
-/// the crossing, which would look slow and snap the content to the edge with no bounce. The
-/// bounce peaks about 1.4 dp past the edge and returns to it exactly.
+/// The fling moves 4 px in the frame but reaches the edge 0.2 ms before its end. Judged by those
+/// 0.2 ms it would snap to the edge.
 #[test]
 fn a_fast_late_edge_crossing_still_bounces() {
     let mut s = gliding_to_the_start();
@@ -64,8 +56,7 @@ fn a_fast_late_edge_crossing_still_bounces() {
     assert_eq!(s.motion, Motion::Idle);
 }
 
-/// A glide that crosses the start in a first call of 1 ms, as the call after a release can be,
-/// hands the spring its speed and bounces: the spring is judged by a display frame.
+/// The first call after a release can come 1 ms later.
 #[test]
 fn a_short_first_tick_at_an_edge_still_bounces() {
     let mut s = gliding_to_the_start();
@@ -80,9 +71,7 @@ fn a_short_first_tick_at_an_edge_still_bounces() {
     assert_eq!(offsets.last().copied(), Some(0.0), "exactly the edge");
 }
 
-/// The view tells the physics the scale it is drawn at. A fling that hands over 20 dp/s is
-/// 0.3 px a frame at density 1, so it would end at once; at density 2.625 it is 0.84 px a
-/// frame and the content bounces.
+/// 20 dp/s is 0.3 px a frame at density 1, and 0.84 px at density 2.625.
 #[test]
 fn the_view_gives_the_bounce_its_pixel_scale() {
     let mut r = rig(200, false);
@@ -111,15 +100,13 @@ fn the_view_gives_the_bounce_its_pixel_scale() {
     r.assert_at_rest();
 }
 
-/// A drag 100 dp past the start, held, then let go springs all the way back to the edge and
-/// asks for no frame after it.
 #[test]
 fn a_released_overscroll_returns_to_the_edge_exactly() {
     use framebind_core::PointerPhase;
     let mut r = rig(200, false);
     r.app.set_viewport(1_050, 2_100, DENSITY);
     r.frame(16);
-    // The rig's touches are in pixels.
+    // In pixels.
     r.touch(PointerPhase::Down, 300.0, 100);
     r.touch(PointerPhase::Move, 330.0, 110);
     r.touch(PointerPhase::Move, 1_030.0, 150);

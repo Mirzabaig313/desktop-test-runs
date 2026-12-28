@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn the_cpu_ticks_are_utime_plus_stime() {
-    // `comm` may hold spaces and parentheses: the fields are read after the last `)`.
+    // The command name may hold spaces and parentheses.
     let stat = b"4242 (a (b) c) S 1 4242 4242 0 -1 4194560 1200 0 3 0 17 5 0 0 20 0 3 0 99 \
                  1000 200 18446744073709551615\n";
     assert_eq!(cpu_ticks(stat), Some(22));

@@ -1,5 +1,4 @@
-//! The gallery's lab root on Apple: what each case of `LabScreen` starts on, in the Glass look; and
-//! the plugins' halves its `app!` line registers.
+//! Which screen each `LabScreen` starts on, and which plugin halves the `app!` line registers.
 
 use std::sync::Arc;
 
@@ -15,7 +14,6 @@ use framebind_text::{Font, FontCollection};
 
 use crate::{__framebind_apple_app, lab_root, lab_start, plain_gallery};
 
-/// A settled app on `root` in `density`.
 fn settled<V: View + 'static>(root: impl FnOnce() -> V + 'static, density: Density) -> TestApp {
     let mut app = TestApp::new(root);
     app.app_mut().set_density(density);
@@ -23,7 +21,7 @@ fn settled<V: View + 'static>(root: impl FnOnce() -> V + 'static, density: Densi
     app
 }
 
-/// Whether a node of the tree reads exactly `line`, as its label or its value.
+/// As a label or as a value.
 fn shows_text(app: &mut TestApp, line: &str) -> bool {
     app.tree()
         .nodes
@@ -50,7 +48,7 @@ fn each_lab_screen_opens_its_page() {
         (LabScreen::Https, "Send request"),
         (LabScreen::Images, "Mountain by a lake"),
     ];
-    // Touch is the iPhone's density, Compact the Mac's.
+    // The iPhone's density and the Mac's.
     for density in [Density::Touch, Density::Compact] {
         for (screen, mark) in marks {
             let mut app = settled(move || lab_root(screen), density);
@@ -63,8 +61,7 @@ fn each_lab_screen_opens_its_page() {
     }
 }
 
-/// The pages above share marks (both List starts, the frames of one scene), so this asks the
-/// mapping itself.
+/// Some screens share a mark in the test above.
 #[test]
 fn each_lab_screen_has_its_start() {
     let starts = [
@@ -92,7 +89,7 @@ fn each_lab_screen_has_its_start() {
 
 #[test]
 fn a_started_page_has_the_apps_look() {
-    // The List page of the Glass layout has time headers, which the Soft one does not.
+    // Only the Glass layout has time headers.
     let mut app = settled(|| lab_root(LabScreen::List), Density::Touch);
     assert!(app.shows(&Finder::label("Today")));
 }
@@ -104,7 +101,7 @@ fn the_gallery_allows_a_lab_start() {
     assert!(renderer.wants_frame_report(), "on without a lab start");
 }
 
-/// The host refuses a second half for a channel, so five taken halves are five plugins'.
+/// The host refuses a second half for a channel, so seven taken halves are seven plugins'.
 #[test]
 fn the_app_line_registers_the_plugins_halves() {
     let (lines, log) = recording_log();
@@ -121,11 +118,11 @@ fn the_app_line_registers_the_plugins_halves() {
         .into_iter()
         .filter(|line| line.starts_with("plugin_hal"))
         .collect();
-    assert_eq!(halves, ["plugin_halves=5"], "none refused as a duplicate");
+    assert_eq!(halves, ["plugin_halves=7"], "none refused as a duplicate");
 }
 
-/// The HTTPS half of an ordinary build reads its allowed hosts from the bundle, so a host in either
-/// plist would open it. An exception to App Transport Security would weaken every build.
+/// The HTTPS half reads its allowed hosts from the bundle. An exception to App Transport Security
+/// would weaken every build.
 #[test]
 fn the_galleries_plists_allow_no_host() {
     for plist in [

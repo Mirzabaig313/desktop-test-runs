@@ -1,4 +1,4 @@
-//! The env signals and the root view, built when the app is made.
+//! The env signals and the root view.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,9 +20,8 @@ use crate::view::{BuildCx, Env, View};
 use crate::window_request::{WindowFrame, window_queue};
 use crate::window_size::WindowSize;
 
-/// Inside the runtime: makes the private scope that owns the env signals and the env in it,
-/// then builds `root()`'s view in a view scope below it. Returns the env scope, the env and
-/// the root element.
+/// Makes the scope that owns the env signals and builds `root()`'s view in a scope below it. Runs
+/// inside the runtime.
 pub(super) fn build_env_and_root<V: View>(
     tree: &Rc<RefCell<Tree>>,
     root: impl FnOnce() -> V,
@@ -69,17 +68,16 @@ pub(super) fn build_env_and_root<V: View>(
             press: signal(None),
             touch_input: signal(true),
         };
-        // Made now, so the host's first pull of the window requests touches no heap.
+        // Made now, so the host's first pull of the window requests does not allocate.
         drop(window_queue());
         follow_theme(env);
         follow_reduce_motion(env);
         follow_glass_level(env);
-        // Before the view is built: a host fling started in its build reads the curve.
+        // Both before the view is built: its build may start a host fling or ask for a host action.
         host_flings().set_env(env.fling, env.foreground);
-        // Before the view is built too: a host action asked for in its build reads it.
         outbox().set_foreground(env.foreground);
-        // The accessibility tree carries the focus, which changes no box: mark it
-        // out of date on every focus change, and urgent (a screen reader follows it).
+        // The accessibility tree carries the focus, which changes no box. Urgent, since a screen
+        // reader follows it.
         let tree = Rc::downgrade(tree);
         effect(move || {
             env.focus.with(|_| ());

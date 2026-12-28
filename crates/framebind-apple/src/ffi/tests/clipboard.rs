@@ -1,7 +1,5 @@
-//! The clipboard through the exports, on the gallery's Fields page: a copy hands its text out
-//! once, a cut deletes only once its copy is confirmed, a paste reaches the field, and a
-//! sensitive copy is refused with its clear on every target but the iPhone, the ones these tests
-//! run on among them.
+//! The clipboard through the exports, on the gallery's Fields page. Sensitive copies are refused on
+//! the targets these tests run on.
 
 use std::ptr::null;
 
@@ -16,33 +14,26 @@ use crate::codes::{
 };
 use crate::ime::{WireRequest, wipes};
 
-// The refusal tests below are built where sensitive copies are refused: every target but the
-// iPhone device, where the copy and its clear reach the shell.
+// The refusal tests need a target that refuses sensitive copies.
 #[cfg(not(all(target_os = "ios", target_env = "", target_abi = "")))]
 const _: () = assert!(!crate::ime::ON_IPHONE);
 
-/// One second on the frame clock.
 const SECOND_NS: i64 = 1_000_000_000;
 
-/// The heap operations of a one-unit paste into a focused field, measured on the first run: the
-/// core's own call of the same paste (`HostCore::paste`: the decoded string and the field's
-/// edit), to which the export adds none. 153 before effect and memo reruns kept their lists'
-/// room (2026-12-17), and 57 while a tapped field showed a caret handle, whose timer each edit started
-/// again (2026-12-25).
+/// Heap operations of a paste of one unit into a focused field. Recorded. The export adds none.
 const PASTE_HEAP_OPS: u64 = 41;
 
-/// One paste through the export, a null pointer for no text.
 fn paste(host: i64, units: &[u16]) -> bool {
     let pointer = if units.is_empty() {
         null()
     } else {
         units.as_ptr()
     };
-    // SAFETY: the pointer is null with length 0, or the start of `units`, live for the call.
+    // SAFETY: null with length 0, or the start of `units`.
     unsafe { framebind_host_paste(host, pointer, units.len()) }
 }
 
-/// The Name field focused, holding `text`, all of it selected, with every request taken.
+/// With `text` in it, all selected, and every request taken.
 fn name_selected(text: &str) -> (i64, Clock) {
     let (host, mut clock) = name_focused();
     assert!(commit(host, text));
@@ -52,7 +43,6 @@ fn name_selected(text: &str) -> (i64, Clock) {
     (host, clock)
 }
 
-/// The menu's `action`, then the copy request it queued, taken and held for its text.
 fn copy_of(host: i64, clock: &mut Clock, action: i32) -> Option<WireRequest> {
     send(host, EDIT_MENU, "", i64::from(action), 0);
     settle(host, clock);
@@ -61,7 +51,6 @@ fn copy_of(host: i64, clock: &mut Clock, action: i32) -> Option<WireRequest> {
         .copied()
 }
 
-/// The held copy's text through the export, into a buffer of `units`.
 fn copied_text(host: i64, units: usize) -> Option<String> {
     let mut out = vec![0_u16; units.max(1)];
     // SAFETY: `out` is live for the call, with the capacity given.
@@ -70,7 +59,7 @@ fn copied_text(host: i64, units: usize) -> Option<String> {
     String::from_utf16(&out[..written]).ok()
 }
 
-/// The revealed password holding `hunter2`, all of it selected, with every request taken.
+/// With `hunter2` in it, all selected, and every request taken.
 fn password_selected() -> (i64, Clock) {
     let (host, mut clock) = super::secrets::password_with("hunter2", true);
     assert!(send(host, EDIT_MENU, "", i64::from(MENU_SELECT_ALL), 0));
@@ -163,12 +152,12 @@ fn paste_refuses_bad_text() {
     assert!(!paste(host, &[u16::from(b'a'), 0xDC00]), "a lone low half");
     let over = vec![u16::from(b'a'); MAX_TEXT_UNITS + 1];
     assert!(!paste(host, &over), "over the cap");
-    // SAFETY: a null pointer with a length is the case under test; nothing is read.
+    // SAFETY: null with a length is refused unread.
     assert!(!unsafe { framebind_host_paste(host, null(), 3) });
     let bytes = [0_u8; 8];
-    // SAFETY: the pointer stays inside `bytes`; it is odd, so it is misaligned for `u16`.
+    // SAFETY: inside `bytes`. The odd address is misaligned for `u16`.
     let odd = unsafe { bytes.as_ptr().add(1) }.cast::<u16>();
-    // SAFETY: a misaligned pointer is the case under test; nothing is read.
+    // SAFETY: a misaligned pointer is refused unread.
     assert!(!unsafe { framebind_host_paste(host, odd, 2) });
     assert!(!frame_due(host), "a refused paste wants no frame");
     assert!(take_all(host).is_empty(), "and queues nothing");
@@ -223,7 +212,7 @@ fn a_refused_copys_clear_never_comes() {
     send(host, EDIT_MENU, "", i64::from(MENU_COPY), 0);
     settle(host, &mut clock);
     take_all(host);
-    // The core queues the clear 60 s after the copy: 70 s of frames, one a second.
+    // The clear comes 60 s after the copy.
     let mut clears = 0;
     for _ in 0..70 {
         clock.0 += SECOND_NS;
@@ -255,7 +244,6 @@ fn a_paste_counts_its_heap() {
         assert!(ops > 0, "a paste allocates");
         assert_eq!(ops, PASTE_HEAP_OPS, "round {round}");
     }
-    // Beside the core's own call of the same paste: the export adds nothing.
     let through_core = {
         let mut held = host_of(host).expect("a live host");
         heap::ops_here(|| {
@@ -287,7 +275,6 @@ fn clipboard_calls_want_no_frame_at_rest() {
         framebind_host_next_deadline_ns(host) > clock.0,
         "only the caret's blink is due"
     );
-    // The focus leaves through the Email and Password fields: nothing is owed.
     for action in [RETURN_NEXT, RETURN_NEXT, RETURN_DONE] {
         assert!(send(host, EDIT_ACTION, "", i64::from(action), 0));
         settle(host, &mut clock);
@@ -298,7 +285,7 @@ fn clipboard_calls_want_no_frame_at_rest() {
     framebind_host_destroy(host);
 }
 
-/// `host` hands sensitive copies over as an iPhone device does, through the test seam.
+/// Takes the iPhone's path for sensitive copies.
 fn as_iphone(host: i64) {
     host_of(host).expect("a live host").pretend_iphone(true);
 }
@@ -401,7 +388,6 @@ fn paste_without_a_focused_field_is_refused() {
 
 #[test]
 fn a_paste_request_is_taken_in_the_call() {
-    // The shell's drain runs right after the menu call, with no frame between.
     let (host, mut clock) = name_focused();
     settle(host, &mut clock);
     take_all(host);

@@ -1,50 +1,41 @@
-//! A reader of a plugin's `wire-vectors.txt`, the file every half of a plugin tests its wire
-//! against. It is the Rust twin of `:host`'s Kotlin test fixture `WireVectors`.
+//! A reader for a plugin's `wire-vectors.txt`, a file of example messages that every half of a
+//! plugin tests its encoding against.
 //!
-//! The file is UTF-8 with `\n` line ends. A line that starts with `#` is a comment and a blank
-//! line is skipped; the comment line `# invalid` starts the second section. The parts of a line
-//! are joined by exactly ` => `, and nothing inside a line is trimmed. [`sections`] reads the
-//! three-part form: `name => fields => hex` in the valid section, `name => hex => reason` in the
-//! invalid one. A file of another form reads its own lines and uses [`hex_bytes`].
+//! Each line has three parts joined by ` => `. A valid line is `name => fields => hex`. After the
+//! comment line `# invalid`, each line is `name => hex => reason`. Other lines that start with `#`
+//! and blank lines are skipped. Nothing is trimmed.
 //!
-//! Hex is lower case, two digits a byte. In a field of the three-part form, `-` is an empty value,
-//! and `{n}` after a byte (in [`hex_field`]) or a character (in [`text_field`]) stands for it n
-//! times in all: `61{3}` is `616161`, `a{3}` is `aaa`.
+//! Hex is lower case. In a field `-` is an empty value, and `{n}` repeats the byte or character
+//! before it to n in all: `61{3}` is `616161` and `a{3}` is `aaa`.
 //!
-//! Every reader returns a [`VectorError`] for input it refuses, never a panic, so a test names
-//! the line in its own failure.
+//! For a file with other parts, split the lines yourself and use [`hex_bytes`].
 
 use std::fmt;
 
-/// The comment line that starts the invalid section.
 const INVALID_SECTION: &str = "# invalid";
 
-/// What joins the parts of a line.
 const SEPARATOR: &str = " => ";
 
-/// What joins the `key=value` pairs of a valid line's fields.
 const PAIR_SEPARATOR: &str = " | ";
 
-/// The value of a field that holds nothing.
 const EMPTY: &str = "-";
 
-/// The longest value a `{n}` may make, in bytes: 64 MiB, twice the largest file or body a
-/// framework plugin carries (32 MiB). A larger count is refused, so a mistyped count fails
-/// instead of asking for all the memory there is.
+/// The longest value a `{n}` may make, so a mistyped count fails instead of filling the memory.
+/// Twice the 32 MiB that is the largest message of a framework plugin.
 const MAX_EXPANDED_BYTES: usize = 64 * 1024 * 1024;
 
-/// One line of the three-part form, borrowed from the file's text.
+/// One line of the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Vector<'a> {
-    /// The first part: the message the line is about.
+    /// The name of the message.
     pub name: &'a str,
-    /// The whole line, for a test's failure message.
+    /// The whole line, for a failure message.
     pub line: &'a str,
-    /// A valid line's middle part, what the message holds; empty on an invalid line.
+    /// What the message holds, on a valid line. Empty on an invalid one.
     pub fields: &'a str,
-    /// The message's bytes, as a hex field: a valid line's last part, an invalid line's middle.
+    /// The message's bytes, as a hex field.
     pub hex: &'a str,
-    /// An invalid line's last part, why the message is refused; empty on a valid line.
+    /// Why the message is refused, on an invalid line. Empty on a valid one.
     pub reason: &'a str,
 }
 
@@ -52,20 +43,19 @@ pub struct Vector<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum VectorError {
-    /// A vector line of [`sections`] does not have exactly three parts.
+    /// A line does not have exactly three parts.
     BadLine {
-        /// The line's number in the file, counted from 1.
+        /// The line's number in the file, from 1.
         line: usize,
     },
-    /// The hex has an odd number of digits, so its last byte is half a byte.
+    /// The hex has an odd number of digits.
     OddLength,
-    /// The hex holds a character other than `0` to `9` and `a` to `f` (an upper-case digit
-    /// included) where a digit belongs.
+    /// The hex holds a character other than `0` to `9` and `a` to `f`.
     NotLowerHex,
-    /// A `{n}` has no byte or character before it, no closing `}`, a count that is not a whole
-    /// number of at least 1, or a count that makes the value longer than 64 MiB.
+    /// A `{n}` has nothing before it, no closing `}`, a count that is not a whole number of at
+    /// least 1, or a count that makes the value longer than 64 MiB.
     BadRepeat,
-    /// A field of [`pairs`] has no `=`.
+    /// A field has no `=`.
     NotAPair,
 }
 
@@ -83,11 +73,11 @@ impl fmt::Display for VectorError {
 
 impl std::error::Error for VectorError {}
 
-/// The valid lines and the invalid lines of a file of the three-part form, each in file order.
+/// The valid and the invalid lines of a file, each in file order.
 ///
 /// # Errors
 ///
-/// [`VectorError::BadLine`] for the first vector line without exactly three parts.
+/// [`VectorError::BadLine`] for the first line without exactly three parts.
 pub fn sections(text: &str) -> Result<(Vec<Vector<'_>>, Vec<Vector<'_>>), VectorError> {
     let (mut valid, mut invalid) = (Vec::new(), Vec::new());
     let mut in_invalid = false;
@@ -124,8 +114,7 @@ pub fn sections(text: &str) -> Result<(Vec<Vector<'_>>, Vec<Vector<'_>>), Vector
     Ok((valid, invalid))
 }
 
-/// The bytes of plain hex: lower-case digits, two a byte, and nothing else (no `-`, no `{n}`).
-/// An empty text is no bytes.
+/// The bytes of plain hex, without `-` or `{n}`.
 ///
 /// # Errors
 ///
@@ -135,8 +124,7 @@ pub fn hex_bytes(hex: &str) -> Result<Vec<u8>, VectorError> {
     read_hex(hex, false)
 }
 
-/// The bytes of a hex field of the three-part form: `-` is none, and `{n}` after a byte stands
-/// for that byte n times in all. Otherwise as [`hex_bytes`].
+/// The bytes of a hex field: [`hex_bytes`] that also reads `-` and `{n}`.
 ///
 /// # Errors
 ///
@@ -148,7 +136,7 @@ pub fn hex_field(value: &str) -> Result<Vec<u8>, VectorError> {
     read_hex(value, true)
 }
 
-/// `bytes` as a hex field: lower-case digits, two a byte, and `-` for none. It writes no `{n}`.
+/// `bytes` as a hex field, `-` for none. It writes no `{n}`.
 pub fn hex_text(bytes: &[u8]) -> String {
     if bytes.is_empty() {
         return EMPTY.to_owned();
@@ -156,8 +144,7 @@ pub fn hex_text(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The text of a text field of the three-part form: `-` is empty, and `{n}` after a character
-/// stands for that character n times in all.
+/// The text of a text field, with `-` and `{n}` read.
 ///
 /// # Errors
 ///
@@ -186,8 +173,8 @@ pub fn text_field(value: &str) -> Result<String, VectorError> {
     Ok(out)
 }
 
-/// The `key=value` pairs of a valid line's fields, joined by ` | `, in order. A value may hold
-/// `=`: a pair is split at its first one.
+/// The `key=value` pairs of a valid line's fields, which are joined by ` | `. A value may hold `=`:
+/// the first one splits the pair.
 ///
 /// # Errors
 ///
@@ -199,7 +186,6 @@ pub fn pairs(fields: &str) -> Result<Vec<(&str, &str)>, VectorError> {
         .collect()
 }
 
-/// The bytes `hex` gives, with `{n}` read only when `repeats` is set.
 fn read_hex(hex: &str, repeats: bool) -> Result<Vec<u8>, VectorError> {
     let mut out = Vec::with_capacity(hex.len() / 2);
     let mut rest = hex.as_bytes();
@@ -222,7 +208,6 @@ fn read_hex(hex: &str, repeats: bool) -> Result<Vec<u8>, VectorError> {
     Ok(out)
 }
 
-/// The value of one lower-case hex digit.
 fn digit(byte: u8) -> Result<u8, VectorError> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
@@ -231,15 +216,15 @@ fn digit(byte: u8) -> Result<u8, VectorError> {
     }
 }
 
-/// The count of a `{n}` whose `{` was just read from a text, and the text after its `}`.
+/// The count of a `{n}` and the text after it. `rest` starts after the `{`.
 fn repeat_count(rest: &str) -> Result<(usize, &str), VectorError> {
     let (count, after) = repeat_count_bytes(rest.as_bytes())?;
-    // The `}` is ASCII, so the bytes after it start on a character boundary.
+    // `}` is ASCII, so this is a character boundary.
     let at = rest.len() - after.len();
     Ok((count, &rest[at..]))
 }
 
-/// The count of a `{n}` whose `{` was just read, and the bytes after its `}`.
+/// The count of a `{n}` and the bytes after it. `rest` starts after the `{`.
 fn repeat_count_bytes(rest: &[u8]) -> Result<(usize, &[u8]), VectorError> {
     let close = rest
         .iter()
@@ -257,8 +242,7 @@ fn repeat_count_bytes(rest: &[u8]) -> Result<(usize, &[u8]), VectorError> {
     Ok((count, &rest[close + 1..]))
 }
 
-/// The length of a value of `len` bytes once its last unit of `unit` bytes stands `count` times
-/// in all, refused past `MAX_EXPANDED_BYTES`.
+/// The length of a value of `len` bytes after its last `unit` bytes are repeated to `count` in all.
 fn expanded_len(len: usize, unit: usize, count: usize) -> Result<usize, VectorError> {
     (count - 1)
         .checked_mul(unit)

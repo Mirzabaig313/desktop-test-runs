@@ -1,5 +1,3 @@
-//! The settings' checks: each value's documented numbers, the defaults, and the refusals.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -36,7 +34,7 @@ fn the_registry_switches_take_zero_and_one_only() {
     assert!(!dark(1));
     assert!(!dark(2), "an undocumented number keeps the default");
     assert!(!dark(u32::MAX));
-    // A refusal and the default read the same through `of`, so the switch itself is asked.
+    // Through `of`, a refused value looks the same as the default.
     for refused in [2, 7, u32::MAX] {
         assert_eq!(super::registry_flag(refused), None, "{refused}");
     }
@@ -114,7 +112,7 @@ fn the_energy_saver_takes_zero_and_one_only() {
     assert!(!saving(255), "an undocumented number keeps the default");
 }
 
-/// The values of `Env` the settings write, as the app's root read them.
+/// The values of `Env` as the app's root reads them.
 #[derive(Clone, Copy)]
 struct Seen {
     system_dark: Signal<bool>,

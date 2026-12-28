@@ -1,4 +1,4 @@
-//! What the passes, the pipelines and the device check are made of, as plain values: no device.
+//! What the glass pass is made of, without a device.
 
 use ash::vk;
 
@@ -21,7 +21,6 @@ use crate::vulkan::timing::TimestampClock;
 fn every_pass_ends_ready_to_be_sampled() {
     use vk::AttachmentLoadOp as Load;
     for (start, load_op, initial_layout) in [
-        // The old content is not looked at, whatever layout it is in.
         (Start::Replace, Load::CLEAR, vk::ImageLayout::UNDEFINED),
         (Start::ClearArea, Load::CLEAR, REST_LAYOUT),
         (Start::Keep, Load::LOAD, REST_LAYOUT),
@@ -43,8 +42,7 @@ fn a_pass_waits_for_reads_and_shows_its_writes() {
     let [before, after] = dependencies();
     let written = vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT;
     let sampled = vk::PipelineStageFlags::FRAGMENT_SHADER;
-    // Before: the composite of the frame in flight samples what this pass is about to write, in the fragment
-    // stage, which is logically earlier than the one waited for.
+    // The frame in flight still samples what this pass is about to write.
     assert_eq!(
         (before.src_subpass, before.dst_subpass),
         (vk::SUBPASS_EXTERNAL, 0)
@@ -58,7 +56,6 @@ fn a_pass_waits_for_reads_and_shows_its_writes() {
     );
     let uses = vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE;
     assert_eq!(before.dst_access_mask, uses);
-    // After: the next pass and the composite sample what it wrote.
     assert_eq!(
         (after.src_subpass, after.dst_subpass),
         (0, vk::SUBPASS_EXTERNAL)
@@ -93,7 +90,6 @@ fn a_pass_covers_whole_tiles() {
         "to the page's edge"
     );
     assert_eq!(covered([0, 0, 640, 128]), [0, 0, 640, 128], "whole already");
-    // One of two surfaces' places.
     assert_eq!(covered([65, 128, 100, 40]), [64, 128, 128, 64]);
 }
 
@@ -105,7 +101,6 @@ fn images_are_drawn_on_and_sampled_alone() {
 
 #[test]
 fn the_page_alone_lists_its_two_formats() {
-    // `drawn`: the page, which has a view of each format.
     for (drawn, lists, chained) in [
         (true, true, true),
         (true, false, false),
@@ -146,7 +141,6 @@ fn the_sampler_mixes_two_rungs() {
     let linear = vk::Filter::LINEAR;
     assert_eq!((info.mag_filter, info.min_filter), (linear, linear));
     assert_eq!(info.mipmap_mode, vk::SamplerMipmapMode::LINEAR);
-    // The wide blurs hold levels 1 to the deepest.
     assert_eq!(
         (info.min_lod, info.max_lod),
         (0.0, f32::from(DEEPEST_LEVEL) - 1.0)
@@ -156,10 +150,10 @@ fn the_sampler_mixes_two_rungs() {
     }
 }
 
-/// The bindings the SPIR-V `words` of one stage name, and whether they declare a push block.
+/// The bindings that the SPIR-V `words` name, and whether they declare a push block.
 fn interface(words: &[u32]) -> (Vec<u32>, bool) {
-    // `OpDecorate target Binding value` and `OpVariable type result PushConstant`, by the numbers of the
-    // SPIR-V specification.
+    // From the SPIR-V specification: `OpDecorate target Binding value` and `OpVariable type result
+    // PushConstant`.
     const DECORATE: u32 = 71;
     const BINDING: u32 = 33;
     const VARIABLE: u32 = 59;
@@ -210,18 +204,15 @@ fn every_glass_shader_fits_its_layout() {
         check(name, words, &layout, vk::ShaderStageFlags::VERTEX);
     }
     for ((kind, _, sampled), words) in BACKDROP_KINDS.into_iter().zip(BACKDROP) {
-        // The atlas set: the atlas, and its samplers for a glyph as it is and one that is scaled.
         let atlas: &[u32] = if sampled { &[0, 1, 2] } else { &[] };
         check(&format!("{kind:?}"), words, atlas, BOTH_STAGES);
     }
     for form in [PictureForm::Unorm, PictureForm::Srgb] {
-        // The same set, with the slot's texture in the atlas's place.
         let words = picture_backdrop(form);
         check(&format!("{form:?}"), words, &[0, 1, 2], BOTH_STAGES);
     }
 }
 
-/// What a device that runs the pass answers.
 fn whole_support() -> Support {
     let every = vk::FormatFeatureFlags::SAMPLED_IMAGE
         | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR

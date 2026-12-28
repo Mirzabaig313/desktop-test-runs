@@ -1,6 +1,5 @@
-//! `PermissionState`'s wire codes, against the list both sides share:
-//! `plugins/permission-states.txt`, which the Kotlin test `PermissionStatesTest` reads against
-//! the constants of `dev.framebind.host.plugin.PermissionState`.
+//! The codes of `PermissionState`, compared with `plugins/permission-states.txt`. The Kotlin test
+//! `PermissionStatesTest` reads the same file.
 
 use std::collections::BTreeMap;
 
@@ -11,8 +10,7 @@ const SHARED_LIST: &str = include_str!(concat!(
     "/../../plugins/permission-states.txt"
 ));
 
-/// Every state, once. A state added to the enum but not here makes
-/// `an_unknown_state_byte_is_bad_message` fail, as its code then counts as unknown.
+/// A state that is missing here makes `an_unknown_state_byte_is_bad_message` fail.
 const STATES: [PermissionState; 4] = [
     PermissionState::Granted,
     PermissionState::Denied,
@@ -30,8 +28,7 @@ fn list_name(state: PermissionState) -> &'static str {
     }
 }
 
-/// The shared list as name and code. Fails on a line that is not `NAME = <byte>`, on a name
-/// written twice and on a code written twice.
+/// Fails on a line that is not `NAME = <byte>` and on a repeated name or code.
 fn shared_list() -> BTreeMap<&'static str, u8> {
     let mut codes = BTreeMap::new();
     for line in SHARED_LIST.lines() {

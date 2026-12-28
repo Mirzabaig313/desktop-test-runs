@@ -1,22 +1,16 @@
-//! The checks of each message against the half's channel, and every bound with its refusal.
-
 use super::*;
 use crate::app_config::MAX_PLATFORM_HALVES;
 use crate::plugin_native::{MAX_QUEUED, MAX_QUEUED_BYTES};
 
-/// The half's channel name with a larger limit: what an app that declares its own copy sends.
+/// The same channel with a larger limit, as an app with its own declaration could send.
 const WIDE: Channel = Channel::plain("test.half").max_message(1024);
-/// The half's channel name, sensitive.
 const HALF_AS_SECRET: Channel = Channel::secret("test.half").max_message(64);
-/// [`HALF_AS_SECRET`] with a larger limit than the half's.
+/// The same channel as sensitive and with a larger limit.
 const WIDE_AS_SECRET: Channel = Channel::secret("test.half").max_message(1024);
-/// The sensitive channel's name, not sensitive.
 const SECRET_AS_PLAIN: Channel = Channel::plain("test.secret").max_message(64);
-/// A channel whose limit lets the queue's byte bound be reached.
 const ROOMY: Channel = Channel::plain("test.roomy").max_message(32 << 20);
 
-/// Sends an `ECHO` and checks it is the next call the half sees: the calls before it never
-/// reached the half.
+/// Checks that `ECHO` is the next call the half sees, so that no earlier one reached it.
 fn next_seen_is(host: &mut Host, fake: &Fake, channel: Channel, id: u64) {
     host.call(channel, ECHO, &[]);
     assert!(
@@ -146,7 +140,6 @@ fn a_refused_thread_start_answers_busy() {
     assert_eq!((pool.live(), pool.waiting()), (0, 0), "nothing stranded");
 }
 
-/// Checks that no log line names a channel.
 fn no_channel_named(lines: &[String]) {
     assert!(lines.iter().all(|l| !l.contains("test.")), "{lines:?}");
 }
@@ -221,8 +214,7 @@ fn cancels_past_the_bound_are_dropped_and_counted() {
     fake.state.park_in_cancel.store(true, Ordering::SeqCst);
     let handles: Vec<CallHandle> = (0..MAX_QUEUED + 2)
         .map(|_| {
-            // Each call is seen before the next is made: made at once, the last could find
-            // the queue's own bound and be refused as busy.
+            // Made at once, the last call could be refused by the queue's own limit.
             let handle = host.call_handle(HALF, KEEP, &[]).0;
             fake.calls(1);
             handle
@@ -241,7 +233,6 @@ fn cancels_past_the_bound_are_dropped_and_counted() {
     fake.open();
 }
 
-/// A half whose `channel()` panics.
 struct NoChannel;
 
 impl PlatformHalf for NoChannel {

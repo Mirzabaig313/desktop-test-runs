@@ -2,53 +2,35 @@
 import FramebindHostFFI
 import UIKit
 
-/// The text input connection: a zero-size, invisible subview of `HostView` that adopts
-/// `UITextInput`, so the system's keyboard, input methods, dictation and autocorrection can type
-/// into the field the app has focused. It holds no text and no state of the field: every query
-/// reads Rust (`framebind_host_editor_info`) and every edit goes to Rust
-/// (`framebind_host_ime_edit`).
+/// The text input of the app: an invisible view that is first responder while a field has the
+/// focus. Through it the keyboard, input methods, dictation and AutoFill type into the app's field.
 ///
-/// It is first responder while a field has the focus (the scene delegate's request drain makes it
-/// so). Positions are UTF-16 offsets. A secret field's text is never here: the queries answer
-/// bullets, and the `[UInt16]` this view makes for an edit is zeroed with `memset_s` right after
-/// the call. A `String` cannot be wiped, so each lives for one call.
-///
-/// The `String` and `NSString` UIKit hands in (`insertText`, `setMarkedText`, `replace`), and the
-/// keyboard's and the input method's own copies of what is typed, are out of reach: this view
-/// cannot wipe them.
-///
-/// The text queries and the geometry (`text(in:)`, `firstRect`, `caretRect`, the point lookups)
-/// read Rust too (`framebind_host_ime_text`, `framebind_host_ime_rect`,
-/// `framebind_host_ime_offset_at`): the input method places its candidate window by them, and
-/// the tokenizer moves by words through `text(in:)`. Rust answers in window pixels; this view
-/// sits at the host view's origin, so a box is the host view's in points, divided by the layer's
-/// scale. A secret field answers bullets, its row with no x and no width, and its selection's end.
+/// It holds no text: every query reads Rust and every edit goes to Rust. Positions are UTF-16
+/// offsets. For a secret field Rust answers bullets, a box without x and width, and the end of the
+/// selection. The arrays made here are wiped after each call. The strings UIKit hands in cannot be
+/// wiped.
 final class KeyInputView: UIView, UITextInput {
-    /// The host session, set by the scene delegate.
     weak var session: HostSession?
 
-    /// Runs the after-call step with the frame bit of the call just made: the request drain, the
-    /// frame, the Back state.
+    /// Runs after each call into the host, with whether a frame is wanted.
     var afterCall: ((Bool) -> Void)?
 
-    /// Sends a hardware key press to Rust (`framebind_host_key`): true when the app took it.
+    /// True when the app took the key.
     var onKey: ((KeySample) -> Bool)?
 
-    /// Told when this view becomes or stops being first responder, for `framebind_host_text_view`.
+    /// This view became or stopped being the first responder.
     var onHeld: ((Bool) -> Void)?
 
-    /// Told when the system took the keyboard away and the drain did not ask for it: the host view
-    /// takes it back, so keys still reach the app.
+    /// The system took the keyboard away, and not the app.
     var onLostKeyboard: (() -> Void)?
 
-    /// Set by the drain around its own resign (the field lost the focus in the app).
+    /// True while the request drain resigns this view.
     var resigningForHost = false
 
-    /// The keys held down, shared with the host view.
     private let heldKeys: HeldKeys
 
-    /// The system's calls into this view that are running. The requests such a call causes are
-    /// not told back to the system (it expects to hear only of changes it did not make).
+    /// How many of the system's calls are running. The changes they make are not reported back to
+    /// it.
     private var systemCalls = 0
 
     var isInSystemCall: Bool { systemCalls > 0 }
@@ -66,20 +48,17 @@ final class KeyInputView: UIView, UITextInput {
         fatalError("KeyInputView is made in code")
     }
 
-    // MARK: first responder
+    // MARK: First responder
 
-    /// See `HostView.isCovered`, which sets it.
+    /// See `HostView.isCovered`.
     var isCovered = false
 
-    /// True while a field has the focus in the app and no cover hides the app for a capture.
     override var canBecomeFirstResponder: Bool { !isCovered && session?.editorInfo() != nil }
 
-    /// Becoming first responder anew is a new keyboard connection: Rust finishes any composition
-    /// and closes any open batch first.
+    /// A new keyboard connection, for which Rust ends the composition of the last one.
     override func becomeFirstResponder() -> Bool {
-        // Already first responder (a tap on the focused field asks to show the keyboard again):
-        // nothing is a new connection, and a reset here would end Rust's composition without
-        // telling `inputDelegate`, so an input method would keep its marked text and type it twice.
+        // A tap on the focused field asks for the keyboard again. A reset would end Rust's
+        // composition behind the input method's back, which would then type its text twice.
         if isFirstResponder { return true }
         guard canBecomeFirstResponder else { return false }
         reset()
@@ -98,13 +77,12 @@ final class KeyInputView: UIView, UITextInput {
         return resigned
     }
 
-    // MARK: hardware keys
+    // MARK: Hardware keys
 
-    /// The same path as the host view's: Rust says whether the app took the press, and the rest go
-    /// to the text system, which types them through `insertText` and the other members below.
+    /// A key the app takes stops here. The rest go to the text system, which types them.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        // `onKey` runs the after-call step, which can move the first responder; no access to
-        // `heldKeys` is open while it runs.
+        // `onKey` can move the first responder, whose `resignFirstResponder` also changes
+        // `heldKeys`.
         let begins = KeyPress.begin(presses) { onKey?($0) ?? false }
         let rest = heldKeys.record(begins)
         if !rest.isEmpty { super.pressesBegan(rest, with: event) }
@@ -120,19 +98,22 @@ final class KeyInputView: UIView, UITextInput {
         if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
     }
 
-    // MARK: menu actions
+    // MARK: Edit menu
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        guard let info = session?.editorInfo() else { return false }
+        guard let session, let info = session.editorInfo() else { return false }
+        let isEnabled = { (bit: Int32) in session.menuEnabled & UInt32(bit) != 0 }
         switch action {
-        case #selector(UIResponderStandardEditActions.copy(_:)),
-            #selector(UIResponderStandardEditActions.cut(_:)):
-            return info.selectionStart != info.selectionEnd
+        case #selector(UIResponderStandardEditActions.cut(_:)):
+            return isEnabled(Int32(FRAMEBIND_MENU_ENABLED_CUT))
+        case #selector(UIResponderStandardEditActions.copy(_:)):
+            return isEnabled(Int32(FRAMEBIND_MENU_ENABLED_COPY))
         case #selector(UIResponderStandardEditActions.paste(_:)):
-            // `hasStrings` reads no content, so it asks the user nothing.
-            return UIPasteboard.general.hasStrings
+            // `hasStrings` reads no content, so iOS does not ask the user.
+            return isEnabled(Int32(FRAMEBIND_MENU_ENABLED_PASTE)) && UIPasteboard.general.hasStrings
         case #selector(UIResponderStandardEditActions.selectAll(_:)):
-            return info.length > 0 && !(info.selectionStart == 0 && info.selectionEnd == info.length)
+            let isAllSelected = info.selectionStart == 0 && info.selectionEnd == info.length
+            return isEnabled(Int32(FRAMEBIND_MENU_ENABLED_SELECT_ALL)) && !isAllSelected
         default:
             return super.canPerformAction(action, withSender: sender)
         }
@@ -147,24 +128,21 @@ final class KeyInputView: UIView, UITextInput {
         systemCall { send(op: FRAMEBIND_EDIT_MENU, a: action) }
     }
 
-    // MARK: running calls
+    // MARK: Calls into Rust
 
-    /// Runs `body` as one of the system's calls into this view.
     private func systemCall(_ body: () -> Void) {
         systemCalls += 1
         defer { systemCalls -= 1 }
         body()
     }
 
-    /// One edit with no text, then the after-call step.
     private func send(op: Int32, a: Int32 = 0, b: Int = 0) {
         let wanted = session?.imeEdit(op: op, units: [], a: Int64(a), b: Int64(b)) ?? false
         afterCall?(wanted)
     }
 
-    /// One text, its array zeroed once the call returns, in place of `start..<end` (the composition or
-    /// the selection with -1 and -1), then a part of a marked text selected. One call into Rust, which
-    /// stops when the app moves the focus in the middle. True when a frame is wanted.
+    /// Puts one text in place of `start..<end`, or of the composition or the selection for -1 and
+    /// -1. True when a frame is wanted.
     private func sendText(
         op: Int32, _ text: String, start: Int = -1, end: Int = -1, selectStart: Int = -1, selectEnd: Int = -1
     ) -> Bool {
@@ -214,9 +192,8 @@ final class KeyInputView: UIView, UITextInput {
         set { writingToolsOff = newValue == .none }
     }
 
-    /// Sets the traits from what the focused field asks (`framebind_host_editor_info`). It touches
-    /// no text. UIKit reads them when this view becomes first responder and again after
-    /// `reloadInputViews()`.
+    /// Takes the traits from the focused field. UIKit reads them when this view becomes first
+    /// responder and after `reloadInputViews()`.
     func applyTraits() {
         guard let info = session?.editorInfo() else { return }
         keyboardType = Self.keyboard(info.keyboard)
@@ -268,8 +245,7 @@ final class KeyInputView: UIView, UITextInput {
         }
     }
 
-    /// What the field's text is, for AutoFill; nil for a field with no hint, which is what UIKit
-    /// takes for a field that says nothing.
+    /// Nil for a field without an autofill hint.
     private static func contentType(_ code: Int32) -> UITextContentType? {
         switch code {
         case Int32(FRAMEBIND_CONTENT_USERNAME): return .username
@@ -289,11 +265,10 @@ final class KeyInputView: UIView, UITextInput {
         }
     }
 
-    // MARK: the drain's calls
+    // MARK: Calls from the request drain
 
-    /// The field changed (a move to another field, or its config or text changed in the app): the
-    /// system hears of a text change, reads the traits again when `reloadKeyboard`, and Rust is
-    /// told of a new connection.
+    /// The app moved the focus to another field, or changed the focused field's settings or text.
+    /// The order is UIKit's: the text change goes around the new traits.
     func restartInput(reloadKeyboard: Bool) {
         inputDelegate?.textWillChange(self)
         applyTraits()
@@ -302,13 +277,12 @@ final class KeyInputView: UIView, UITextInput {
         inputDelegate?.textDidChange(self)
     }
 
-    /// Tells Rust of a new keyboard connection: it finishes any composition and closes any batch.
+    /// Starts a new keyboard connection: Rust ends the composition and the batch.
     private func reset() {
         let wanted = session?.imeEdit(op: Int32(FRAMEBIND_EDIT_RESET), units: []) ?? false
         afterCall?(wanted)
     }
 
-    /// The selection moved in the app, not by the system.
     func selectionChangedInApp() {
         inputDelegate?.selectionWillChange(self)
         inputDelegate?.selectionDidChange(self)
@@ -318,7 +292,7 @@ final class KeyInputView: UIView, UITextInput {
 
     var hasText: Bool { length > 0 }
 
-    /// A newline in a one-line field is the Return key's action; any other text is committed.
+    /// A newline in a one-line field runs the Return key's action.
     func insertText(_ text: String) {
         systemCall {
             guard let info = session?.editorInfo() else { return }
@@ -330,7 +304,6 @@ final class KeyInputView: UIView, UITextInput {
         }
     }
 
-    /// A soft Backspace: the app deletes by grapheme and deletes a selection.
     func deleteBackward() {
         systemCall {
             let sample = KeySample(
@@ -340,17 +313,15 @@ final class KeyInputView: UIView, UITextInput {
         }
     }
 
-    // MARK: UITextInput: the text
+    // MARK: UITextInput, text
 
-    /// The field's text of `range` (bullets for a secret), at most `FRAMEBIND_MAX_IME_QUERY_UNITS`
-    /// units from its start (one more when it starts inside a surrogate pair). An empty range
-    /// answers "" without asking Rust; nil when Rust refuses (no field has the focus).
+    /// Bullets for a secret, cut to `FRAMEBIND_MAX_IME_QUERY_UNITS`. Nil without a focused field.
     func text(in range: UITextRange) -> String? {
         guard let range = range as? FramebindTextRange else { return nil }
         return session?.imeText(start: range.startOffset, end: range.endOffset)
     }
 
-    /// The range is replaced in one call (autocorrection, a suggestion, dictation's corrections).
+    /// Autocorrection, suggestions and dictation change text with this.
     func replace(_ range: UITextRange, withText text: String) {
         guard let range = range as? FramebindTextRange else { return }
         systemCall {
@@ -376,11 +347,11 @@ final class KeyInputView: UIView, UITextInput {
         return FramebindTextRange(start: composing.start, end: composing.end)
     }
 
-    /// Not used: the framework underlines composing text itself.
+    /// Not used, since the app underlines composing text itself.
     var markedTextStyle: [NSAttributedString.Key: Any]?
 
-    /// The marked text becomes the composing text with the caret after it. A selection inside the
-    /// marked text (an input method's cursor in the middle of its candidate) goes with it.
+    /// Sets the composing text. A selection in the middle of it goes along, and the caret is at its
+    /// end otherwise.
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
         systemCall {
             let text = markedText ?? ""
@@ -393,7 +364,6 @@ final class KeyInputView: UIView, UITextInput {
         }
     }
 
-    /// Whether `range` lies in a marked text of `marked` units and does not end at its end.
     private static func isInside(_ range: NSRange, of marked: Int) -> Bool {
         guard range.location != NSNotFound, range.location >= 0, range.length >= 0 else { return false }
         let (end, overflow) = range.location.addingReportingOverflow(range.length)
@@ -404,7 +374,7 @@ final class KeyInputView: UIView, UITextInput {
         systemCall { send(op: Int32(FRAMEBIND_EDIT_FINISH_COMPOSING)) }
     }
 
-    // MARK: UITextInput: positions
+    // MARK: UITextInput, positions
 
     var beginningOfDocument: UITextPosition { FramebindTextPosition(0) }
     var endOfDocument: UITextPosition { FramebindTextPosition(length) }
@@ -458,14 +428,14 @@ final class KeyInputView: UIView, UITextInput {
         }
     }
 
-    // MARK: UITextInput: the rest
+    // MARK: UITextInput, tokenizer and direction
 
     weak var inputDelegate: UITextInputDelegate?
 
     private lazy var stringTokenizer = UITextInputStringTokenizer(textInput: self)
     var tokenizer: UITextInputTokenizer { stringTokenizer }
 
-    /// Left to right only: the framework has no bidirectional text.
+    /// The framework lays text out from left to right only.
     func baseWritingDirection(for position: UITextPosition, in direction: UITextStorageDirection)
         -> NSWritingDirection
     {
@@ -474,17 +444,15 @@ final class KeyInputView: UIView, UITextInput {
 
     func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
 
-    // MARK: UITextInput: geometry
+    // MARK: UITextInput, geometry
 
-    /// Physical pixels per point: the scale of the host view's Metal layer, the one touches and frames
-    /// use. Nil without a host view, and for a scale that is zero or not finite.
+    /// Nil without a host view and for a scale that is not usable.
     private var pixelScale: CGFloat? {
         guard let scale = (superview as? HostView)?.pixelsPerPoint, scale > 0, scale.isFinite else { return nil }
         return scale
     }
 
-    /// Rust's box in window pixels as a rectangle in this view's points: through the host view,
-    /// whose origin is the window's.
+    /// Rust's box in this view's points.
     private func points(_ rect: FramebindRect) -> CGRect {
         guard let scale = pixelScale, let host = superview else { return .zero }
         let inHost = CGRect(
@@ -493,8 +461,7 @@ final class KeyInputView: UIView, UITextInput {
         return convert(inHost, from: host)
     }
 
-    /// The box of the part of `range` on its first line, for the candidate window and dictation's
-    /// place; `.zero` when Rust gives none.
+    /// The box of the first line of `range`. The candidate window opens there.
     func firstRect(for range: UITextRange) -> CGRect {
         guard let range = range as? FramebindTextRange,
             let rect = session?.imeRect(start: range.startOffset, end: range.endOffset)
@@ -502,7 +469,6 @@ final class KeyInputView: UIView, UITextInput {
         return points(rect)
     }
 
-    /// The caret's box at `position`; `.zero` when Rust gives none.
     func caretRect(for position: UITextPosition) -> CGRect {
         guard let position = position as? FramebindTextPosition,
             let rect = session?.imeRect(start: position.offset, end: position.offset)
@@ -510,10 +476,9 @@ final class KeyInputView: UIView, UITextInput {
         return points(rect)
     }
 
-    /// Empty: the framework draws its own selection and handles.
+    /// Empty, since the app draws its own selection and handles.
     func selectionRects(for range: UITextRange) -> [UITextSelectionRect] { [] }
 
-    /// The offset nearest to `point` (in this view's points), or nil when Rust gives none.
     private func offset(at point: CGPoint) -> Int? {
         guard let scale = pixelScale, let host = superview else { return nil }
         let inHost = convert(point, to: host)
@@ -524,15 +489,14 @@ final class KeyInputView: UIView, UITextInput {
         offset(at: point).map { FramebindTextPosition($0) }
     }
 
-    /// The nearest position, held to `range`.
     func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {
         guard let range = range as? FramebindTextRange, let found = offset(at: point) else { return nil }
         return FramebindTextPosition(min(max(found, range.startOffset), range.endOffset))
     }
 
-    /// The character after the nearest position, or an empty range at the text's end. A surrogate
-    /// pair (an emoji) is one character: the range then ends after its second half. Composed
-    /// characters of several code points (a ZWJ sequence, a combining mark) are not joined.
+    /// The character after the nearest position, or an empty range at the end of the text. A
+    /// surrogate pair counts as one character. Emoji and letters of several code points are not
+    /// joined.
     func characterRange(at point: CGPoint) -> UITextRange? {
         guard let found = offset(at: point) else { return nil }
         let step = (session?.startsSurrogatePair(at: found) ?? false) ? 2 : 1

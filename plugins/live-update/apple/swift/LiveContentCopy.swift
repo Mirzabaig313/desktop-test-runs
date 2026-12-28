@@ -2,8 +2,8 @@ import FramebindLiveActivity
 import Foundation
 
 extension FramebindLiveUpdateAttributesV1.ContentState {
-    /// Copies every field of `content`, whose pointers live only until the C function returns. `now`
-    /// is the time of the call, which the countdown counts from.
+    /// Copies `content`, whose pointers live only until the C function returns. The countdown
+    /// starts at `now`.
     init(copying content: FramebindLiveContent, appName: String, now: Date) {
         title = content.title.copied ?? ""
         text = content.text.copied

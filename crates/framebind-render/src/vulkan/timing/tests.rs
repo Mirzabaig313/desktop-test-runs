@@ -7,7 +7,7 @@ fn clock(valid_bits: u32, period_ns: f32) -> TimestampClock {
     TimestampClock::for_device(true, valid_bits, period_ns).expect("the device can give times")
 }
 
-/// A timer with no pool: the pure parts never touch it.
+/// Without a pool, which the parts tested here never touch.
 fn timer() -> GpuTimer {
     GpuTimer::with_pool(vk::QueryPool::null(), clock(VALID_BITS, 1.0))
 }
@@ -36,9 +36,9 @@ fn nothing_is_measured_unless_asked() {
 fn ticks_become_nanoseconds_by_the_period() {
     let c = clock(VALID_BITS, PERIOD_NS);
     assert_eq!(c.elapsed_ns(0, 1_000), 38_460);
-    // 13 ticks are 499.98 ns, which rounds to 500: a cut would give 499.
+    // 499.98 ns.
     assert_eq!(c.elapsed_ns(100, 113), 500);
-    // 1 tick is 38.46 ns, which rounds down to 38.
+    // 38.46 ns.
     assert_eq!(c.elapsed_ns(7, 8), 38);
     assert_eq!(clock(VALID_BITS, 1.5).elapsed_ns(0, 3), 5, "4.5 rounds up");
 }
@@ -63,14 +63,12 @@ fn an_unwritten_slot_gives_no_number() {
     let mut t = timer();
     t.mark_submitted(0);
     assert_eq!(t.collect(0, |_| Ok([10, 50])), Some(40));
-    // Slot 1 was never submitted, as for a frame that was skipped or whose submit failed: its
-    // queries were never reset, so reading them is not allowed, and the last number stays.
+    // The queries of slot 1 were never reset, so they must not be read.
     assert_eq!(
         t.collect(1, |_| panic!("an unwritten slot is not read")),
         None
     );
     assert_eq!(t.last_ns(), Some(40));
-    // Reading a slot uses its result up: a frame that fails after its read has none to read.
     assert_eq!(
         t.collect(0, |_| panic!("a read slot is not read twice")),
         None
@@ -98,7 +96,6 @@ fn each_frame_in_flight_uses_two_queries() {
         let first = first_query(slot);
         assert_eq!(first, 2 * slot as u32);
         seen.extend([first, first + 1]);
-        // The read asks the pool for the slot's own pair.
         let mut t = timer();
         t.mark_submitted(slot);
         let mut asked = None;

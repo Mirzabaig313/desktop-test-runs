@@ -1,5 +1,3 @@
-//! The included-build scan of a Gradle settings file, and its lookup through the fake system.
-
 use std::path::Path;
 
 use crate::project::included::{
@@ -8,7 +6,7 @@ use crate::project::included::{
 use crate::system::Os;
 use crate::system::fake::FakeSystem;
 
-/// The framework's own settings file, as `android/settings.gradle.kts` holds it.
+/// As in `android/settings.gradle.kts` of the framework.
 const FRAMEWORK_SETTINGS: &str = "pluginManagement {\n    // The framework's build logic { }\n    \
                                   includeBuild(\"build-logic\")\n    repositories {\n        \
                                   google()\n    }\n}\n\nincludeBuild(\"other\")\n";
@@ -61,8 +59,7 @@ fn the_plugin_id_line_is_exact() {
     }
 }
 
-/// A Gradle root at `/repo/android` whose settings file is `settings` and whose
-/// `build-logic` build file is `plugin_build`.
+/// The app's Gradle root is `/repo/android`, and the plugin's build is `build-logic`.
 fn repo(settings: &str, plugin_build: &str) -> FakeSystem {
     let mut fake = FakeSystem::new(Os::MacOs);
     let root = Path::new("/repo/android");

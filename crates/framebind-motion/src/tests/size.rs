@@ -1,5 +1,4 @@
-//! `animated_size`: the box's way to its child's size, the first layout, a change during a
-//! change, the width, the parent's limits, and reduce motion.
+//! Tests of `animated_size`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,7 +15,7 @@ use super::{
 };
 use crate::{AnimatedSize, animated_show, animated_size};
 
-/// Panel A, of a size a test sets, in an `animated_size` with options, before the yellow box.
+/// Panel A in an `animated_size`, before the yellow box.
 struct Resized {
     app: TestApp,
     size: Signal<(u32, u32)>,
@@ -67,13 +66,13 @@ impl Resized {
         after_helper(&self.app).0
     }
 
-    /// The child's box as drawn, [x, y, w, h] in dp.
+    /// The child as drawn, [x, y, w, h] in dp.
     fn child(&self) -> [f32; 4] {
         boxes(&self.app, RED)[0].1
     }
 }
 
-/// A tween of [`TWEEN_MS`] along a straight line, for the tests that count frames.
+/// A linear tween of [`TWEEN_MS`], for the tests that count frames.
 fn linear(size: AnimatedSize) -> AnimatedSize {
     size.easing(Easing::Linear).duration_ms(TWEEN_MS)
 }
@@ -109,7 +108,7 @@ fn a_shrunk_child_shrinks_it_and_clips() {
         s.app.frame();
         assert_close(s.height(), 200.0 - 150.0 * f32::from(n) / 15.0);
     }
-    // A child that is higher again shows, and is hit, in the box only.
+    // A child that grows again shows, and takes taps, inside the box only.
     s.turn((100, 200), 1);
     assert_close(s.height(), 90.0);
     s.app.tap_at(5.0, 150.0);
@@ -120,7 +119,7 @@ fn a_shrunk_child_shrinks_it_and_clips() {
 
 #[test]
 fn a_resting_box_clips_too() {
-    // As Compose's `clipToBounds`: what a child draws outside its own box is cut.
+    // What a child draws outside its own box is cut, as with Compose's `clipToBounds`.
     let (mut app, _) = app_with(LayoutStyle::default(), || {
         animated_size(|cx: &mut BuildCx| -> ElementId {
             let short = fixed_box(cx, RED, 100, 40);
@@ -140,7 +139,7 @@ fn the_first_layout_takes_the_size_at_once() {
     s.app.assert_at_rest();
 }
 
-/// A helper built in a running app takes its size in the frame that first shows it.
+/// Built in an app that already runs.
 #[test]
 fn a_later_helper_takes_its_size_at_once() {
     let mut on = None;
@@ -173,7 +172,7 @@ fn a_child_empty_at_first_grows_over_time() {
     assert_close(s.width(), 10.0);
 }
 
-/// Taking a first size of 0 is no motion, so no frame follows the first one.
+/// Taking a first size of 0 is no motion.
 #[test]
 fn an_empty_first_child_rests_at_once() {
     for options in [linear as fn(AnimatedSize) -> AnimatedSize, |size| size] {
@@ -221,8 +220,8 @@ fn a_change_under_a_px_is_immediate() {
 
 #[test]
 fn a_change_during_a_change_retargets() {
-    // A tween starts its whole length again from where it is. The frame that lays the new child
-    // out has taken its step towards the old size before.
+    // A tween starts its whole length again. The frame that finds the new size has already taken
+    // its step towards the old one.
     let mut s = Resized::new(linear);
     s.turn((100, 250), 8);
     s.turn((100, 30), 1);
@@ -232,7 +231,7 @@ fn a_change_during_a_change_retargets() {
     s.app.settle();
     assert_eq!(s.height(), 30.0);
 
-    // The spring keeps its speed: it still grows for a frame after the child shrank.
+    // The spring keeps its speed and still grows for a frame after the child shrank.
     let mut s = Resized::new(|size| size);
     s.turn((100, 200), 5);
     s.turn((100, 50), 1);
@@ -245,8 +244,8 @@ fn a_change_during_a_change_retargets() {
 
 #[test]
 fn a_spring_passes_its_target_and_comes_back() {
-    // Fast on its way to 600, then told to stop at what it is about to reach. A step is about
-    // 25 dp there, so in some of these runs a frame shows the target itself, and goes on.
+    // The target moves to just ahead of a fast spring. A step is about 25 dp there, so in some runs
+    // a frame lands on the target and the motion goes on.
     for ahead in 30..60 {
         let mut s = Resized::new(|size| size);
         s.turn((100, 600), 5);
@@ -283,7 +282,7 @@ fn an_app_spring_replaces_the_default() {
     assert_eq!(s.height(), 200.0);
 }
 
-/// Core replaces or clamps what is not a spring, and the box ends at the child's size.
+/// Core replaces or clamps invalid values.
 #[test]
 fn a_hostile_spring_still_ends() {
     let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -3.0, 0.0];
@@ -311,7 +310,7 @@ fn the_later_of_spring_and_tween_counts() {
 
 #[test]
 fn a_duration_or_curve_makes_a_tween() {
-    // 300 ms is Compose's own length for a tween.
+    // A tween is 300 ms long by default.
     let mut s = Resized::new(|size| size.easing(Easing::Linear));
     s.turn((100, 200), 10);
     assert_close(s.height(), 150.0);
@@ -350,7 +349,7 @@ fn both_sides_move_in_a_row() {
     assert_eq!(s.width(), 60.0);
 }
 
-/// A text in an `animated_size` in a row, the width it is drawn at, and its laid-out size.
+/// A text in an `animated_size`, in a row.
 struct Label {
     app: TestApp,
     text: Signal<&'static str>,
@@ -358,7 +357,7 @@ struct Label {
 }
 
 impl Label {
-    /// The text in so many `animated_size`s, one in the other; with 0 it is bare, to compare with.
+    /// Wraps the text in `helpers` nested `animated_size`s. 0 gives a bare text to compare with.
     fn new(helpers: u32) -> Label {
         let seen: Rc<Cell<Option<ElementId>>> = Rc::default();
         let (mut text, given) = (None, Rc::clone(&seen));
@@ -429,7 +428,7 @@ fn a_growing_text_is_laid_out_whole() {
 #[test]
 fn a_changing_text_keeps_its_own_width() {
     let (mut bare, mut label) = (Label::new(0), Label::new(1));
-    // Longer, then shorter, than the width on its way: a text held to that width would wrap.
+    // Longer, then shorter, than the moving width. A text held to that width would wrap.
     label.turn("Go on", 5);
     for text in ["Go on then, all of you", "Go then"] {
         bare.turn(text, 1);
@@ -460,8 +459,8 @@ fn a_text_that_gets_long_wraps_at_once() {
     assert_close(after_helper(&label.app).0, widest);
 }
 
-/// The row decides the width of a text that wraps, so one that replaces it on the way is found
-/// when the box gets there.
+/// The row decides the width of a text that wraps, so the width of its replacement is found when
+/// the box arrives.
 #[test]
 fn a_text_after_a_wrapped_one_settles() {
     let (mut bare, mut label) = (Label::new(0), Label::new(1));
@@ -487,7 +486,7 @@ fn the_parents_width_reaches_the_child() {
                 width: Dimension::Dp(width.get()),
                 ..LayoutStyle::default()
             });
-            // As wide as the column lets it be.
+            // As wide as the column.
             let child = cx.element();
             let built = move |_: &mut BuildCx| -> ElementId { child };
             let sized = linear(animated_size(built)).build(cx);
@@ -508,14 +507,14 @@ fn the_parents_width_reaches_the_child() {
     }
 }
 
-/// One frame of an app: how often it laid out, and whether it ran out of rounds for that.
+/// The layout passes of one frame, and whether it hit the limit of rounds.
 #[derive(Debug, PartialEq)]
 struct Rounds {
     passes: u64,
     capped: bool,
 }
 
-/// Draws up to `most` frames, until none is wanted, and gives what each one took.
+/// Draws up to `most` frames, until none is wanted.
 fn rounds(app: &mut TestApp, most: usize) -> Vec<Rounds> {
     let mut drawn = Vec::new();
     while drawn.len() < most {
@@ -529,14 +528,14 @@ fn rounds(app: &mut TestApp, most: usize) -> Vec<Rounds> {
         let passes = app.counts().layout_passes - before;
         drawn.push(Rounds { passes, capped });
     }
-    // The harness has not seen those frames: it draws the last one again.
+    // The harness has not seen those frames. Let it draw the last one again.
     app.app_mut().repaint_all();
     app.frame();
     drawn
 }
 
-/// The number of frames until the app rests, or what went wrong on the way: a frame whose layout
-/// ran out of rounds, or no rest after `most` frames.
+/// The number of frames until the app rests. Fails when a frame hits the limit of layout rounds, or
+/// when it still moves after `most` frames.
 fn frames_in_rounds(app: &mut TestApp, most: usize) -> Result<usize, String> {
     let drawn = rounds(app, most + 1);
     if let Some(n) = drawn.iter().position(|frame| frame.capped) {
@@ -552,8 +551,8 @@ fn settle_in_rounds(app: &mut TestApp) {
     frames_in_rounds(app, 120).expect("it settles");
 }
 
-/// A pill in a row: an icon and an `animated_size` around a box of a width a test sets, with a
-/// gap and a padding. With `limit` the pill is that much narrower than its content.
+/// A padded row with an icon and an `animated_size` around a box of `width`. With `limit` it is
+/// that much narrower than its content.
 struct Pill {
     app: TestApp,
     width: Signal<f32>,
@@ -604,15 +603,14 @@ impl Pill {
     fn rests_at(&mut self, width: f32) -> Result<(), String> {
         let signal = self.width;
         self.app.update(|| signal.set(width));
-        // One more than the tests that draw at 60 Hz need: a frame is 16 ms here.
+        // A frame is 16 ms here, not 1/60 s, so a motion takes one more.
         frames_in_rounds(&mut self.app, TWEEN_FRAMES as usize + 1)
             .map(drop)
             .map_err(|why| format!("{width}: {why}"))
     }
 }
 
-/// The widths found with and without a hold differ by rounding here: a padded row turns its
-/// content's width into its own and back.
+/// A padded row converts its content's width into its own and back, which rounds.
 #[test]
 fn a_fractional_width_comes_to_rest() {
     let mut wrong = Vec::new();
@@ -623,9 +621,8 @@ fn a_fractional_width_comes_to_rest() {
     assert!(wrong.is_empty(), "{} of 401: {wrong:#?}", wrong.len());
 }
 
-/// The box is on its way to a wider content when it gets the width it is to end at, so it goes to
-/// the width measured in the row, and finds the other one when it arrives. (Each wider content
-/// fits the pill: one that does not holds the box at the pill's width until it is there.)
+/// The box gets its final width while it moves to a wider one that also fits. It goes to the width
+/// measured in the row, and finds the rounded one on arrival.
 #[test]
 fn a_fractional_width_on_the_way_rests() {
     let mut wrong = Vec::new();
@@ -651,7 +648,7 @@ fn a_row_short_by_a_hair_rests() {
     assert!(wrong.is_empty(), "{} of 18: {wrong:#?}", wrong.len());
 }
 
-/// A box in a box in a row, and a child shown in both.
+/// Two nested boxes, with a child shown in both.
 #[test]
 fn nested_helpers_settle_in_each_frame() {
     let mut made = None;
@@ -677,7 +674,7 @@ fn nested_helpers_settle_in_each_frame() {
     }
 }
 
-/// A box in a row around a panel and a second box in a row, whose panel has a size of its own.
+/// A box around a panel and a second box, whose panel has a size of its own.
 struct Nested {
     app: TestApp,
     outer: Signal<(u32, u32)>,
@@ -712,9 +709,8 @@ fn passes(drawn: &[Rounds]) -> Vec<u64> {
     drawn.iter().map(|frame| frame.passes).collect()
 }
 
-/// The outer box finds the inner one's new width in the change's own frame, and then travels with
-/// it. Only one that arrives first, and follows a growing width from there, has to ask for the
-/// parent's room in each frame.
+/// The outer box finds the inner one's new width in the frame of the change. If it arrives first,
+/// it has to ask for the parent's room in each frame while the inner one grows.
 #[test]
 fn a_nested_box_takes_three_rounds_at_most() {
     let mut n = Nested::new(TWEEN_MS);
@@ -730,15 +726,14 @@ fn a_nested_box_takes_three_rounds_at_most() {
     assert_eq!(drawn[..5], [3, 1, 1, 1, 2]);
     assert_eq!(drawn[5..17], [3; 12], "the inner one grows on");
     assert_eq!(drawn[17..], [1; 4]);
-    // A width that shrinks fits wherever the wider one did.
+    // A smaller width fits where the wider one did.
     n.app.update(|| inner.set((40, 40)));
     let drawn = passes(&rounds(&mut n.app, 200));
     assert_eq!(drawn[..5], [3, 1, 1, 1, 2]);
     assert_eq!(drawn[5..].iter().max(), Some(&1));
 }
 
-/// The inner box is found narrower, and then drawn at the width it starts from: the outer one has
-/// seen that width fit.
+/// The outer box has already seen that the width the inner one starts from fits.
 #[test]
 fn an_inner_box_shrinks_in_its_rounds() {
     let mut n = Nested::new(TWEEN_MS);
@@ -800,19 +795,19 @@ fn a_moving_frame_lays_out_once() {
         let drawn = passes(&rounds(app, 200));
         (drawn[0], drawn[1..].iter().all(|passes| *passes == 1))
     };
-    // A height: in the frame that finds it too, since the box holds its own at rest.
+    // A height is found without a second pass, because the box always holds one.
     let mut s = Resized::new(linear);
     s.turn((100, 200), 0);
     assert_eq!(first_and_rest(&mut s.app), (1, true));
-    // A width is found in a box that holds none.
+    // A width is found in a box that holds none, which takes a second pass.
     let mut s = Resized::in_layout(row(), (60, 60), linear);
     s.turn((210, 90), 0);
     assert_eq!(first_and_rest(&mut s.app), (2, true));
-    // And once more where the row decides it.
+    // A third one when the row decides the width.
     let mut label = Label::new(1);
     label.turn(LONG, 0);
     assert_eq!(first_and_rest(&mut label.app), (3, true));
-    // So does a text that gets too long for the row on its way, which is all the rounds core has.
+    // The same for a text that outgrows the row during a motion. Three is the most core allows.
     let mut label = Label::new(1);
     label.turn("Go on", 5);
     label.turn(LONG, 0);

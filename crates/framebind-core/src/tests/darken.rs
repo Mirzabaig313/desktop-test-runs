@@ -1,50 +1,40 @@
-//! `Visual::darken`, seen through `App::frame`: the walk hands it down the tree and sets it on
-//! the scene before each element pushes, and the scene darkens what it stores.
+//! `Visual::darken`, seen through `App::frame`.
 
+use super::scale::{CARET, COMPOSING, DOT, SELECTION};
 use super::{CARD, EDGE, FONT, INK, PAGE, ROOT_BG, SHADE, body, filled, lin, placed};
+use crate::test_support::NO_KEYS;
 use crate::testing::{self, InstanceData};
 use crate::{
-    App, BuildCx, EditBuffer, EditColors, ElementId, IconData, Key, KeyEvent, Modifiers, PaintRect,
-    ShadowStyle, Visual, signal,
+    App, BuildCx, EditBuffer, EditColors, ElementId, Key, KeyEvent, PaintRect, ShadowStyle, Visual,
+    signal,
 };
 use framebind_render::color::Rgba;
 use framebind_render::geometry::Rect;
 use framebind_render::scene::{Quad, Scene};
 use framebind_text::{ChainFont, FaceName, FontCollection, TextPainter, TextStyle};
 
-const CARET: Rgba = Rgba(10, 200, 10, 255);
-const SELECTION: Rgba = Rgba(30, 90, 200, 120);
-const COMPOSING: Rgba = Rgba(200, 30, 90, 255);
 const RING: Rgba = Rgba(250, 10, 250, 255);
-const DOT: IconData = IconData::new("dot", 24.0, &["M4 4h16v16H4z"], None);
-const NO_KEYS: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
 
-/// A colour emoji font (a subset of Noto Color Emoji, COLRv1) for the colour glyph.
+/// A subset of Noto Color Emoji (COLRv1).
 const EMOJI_FONT: &[u8] =
     include_bytes!("../../../framebind-text/tests/fixtures/NotoColorEmoji-COLRv1-subset.ttf");
 const GRINNING_FACE: &str = "\u{1F600}";
 
-/// The factor of byte `b`: `1 - b / 255`, as the scene computes it.
+/// The factor of `b` steps of 1/255, as the scene computes it.
 fn factor(b: u32) -> f32 {
     1.0 - b as f32 / 255.0
 }
 
-/// `0.3` is 77 steps of 1/255.
+/// The factor of 0.3, which is 77 steps.
 fn k77() -> f32 {
     factor(77)
 }
 
-/// `c` in linear premultiplied form, its red, green and blue times `k`, its alpha left.
+/// `c` in linear premultiplied form with its colours times `k`.
 fn dark(c: Rgba, k: f32) -> [f32; 4] {
     times(lin(c), k)
 }
 
-/// A painter whose fonts hold the text font and the colour emoji font.
 fn emoji_painter() -> TextPainter {
     let font = |file: &str, langs| ChainFont::new(file.to_owned(), FaceName::Index(0), langs);
     let emoji = font("emoji.ttf", vec!["und-Zsye".to_owned()]);
@@ -58,7 +48,7 @@ fn emoji_painter() -> TextPainter {
     TextPainter::with_collection(fonts)
 }
 
-/// A 400 × 800 dp window whose root, in the clear colour, holds `children(cx)`.
+/// The root is in the clear colour.
 fn app_of(children: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static) -> App {
     let mut app = App::new(emoji_painter(), move || {
         move |cx: &mut BuildCx| {
@@ -73,7 +63,6 @@ fn app_of(children: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static) -> App {
     app
 }
 
-/// A box of `size` (x, y, w, h in dp) with `visual`.
 fn boxed(cx: &mut BuildCx, size: (f32, f32, f32, f32), visual: Visual) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, move || placed(size.0, size.1, size.2, size.3));
@@ -85,12 +74,10 @@ fn instances_of(app: &mut App) -> InstanceData {
     testing::instances(&app.frame(0).expect("a frame").scene)
 }
 
-/// The quads' fill colours, in push order.
 fn fills(app: &mut App) -> Vec<[f32; 4]> {
     instances_of(app).quads.iter().map(|q| q.fill).collect()
 }
 
-/// Every instance field of every kind, as text.
 fn text_of(i: &InstanceData) -> String {
     format!(
         "{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
@@ -98,9 +85,7 @@ fn text_of(i: &InstanceData) -> String {
     )
 }
 
-/// A holder, darkened by `d` when given, holding a card with a shadow and a border, a text, an
-/// emoji, an icon, a canvas that fills a box, draws a line and casts a shadow, and an editor
-/// with a selection, a composing underline and a caret.
+/// One of every primitive, in a holder that is darkened by `d`.
 fn every_kind(d: Option<f32>) -> App {
     app_of(move |cx| {
         let page = filled(PAGE);
@@ -152,7 +137,7 @@ fn every_kind(d: Option<f32>) -> App {
     })
 }
 
-/// `plain`'s red, green and blue times `k`, its alpha as it is.
+/// The alpha stays.
 fn times(plain: [f32; 4], k: f32) -> [f32; 4] {
     [plain[0] * k, plain[1] * k, plain[2] * k, plain[3]]
 }
@@ -162,7 +147,7 @@ fn a_subtree_darkens_every_kind_it_pushes() {
     let k = k77();
     let plain = instances_of(&mut every_kind(None));
     let shade = instances_of(&mut every_kind(Some(0.3)));
-    // The tree pushes every kind, the editor's marks and the colour glyph among them.
+    // Every kind is there, the editor's marks and the colour glyph included.
     let plain_fills: Vec<_> = plain.quads.iter().map(|q| q.fill).collect();
     for c in [CARET, SELECTION, COMPOSING] {
         assert!(plain_fills.contains(&lin(c)), "an editor mark of {c:?}");
@@ -231,7 +216,7 @@ fn nested_darkens_compose_as_two_layers() {
         cx.set_children(outer, &[inner]);
         vec![outer]
     });
-    // 0.5 over 0.5 is 0.75: 191 steps of 1/255. The outer box keeps its own 0.5, 128 steps.
+    // 0.5 over 0.5 is 0.75: 191 steps. The outer box has 0.5: 128 steps.
     assert_eq!(
         fills(&mut app),
         [dark(PAGE, factor(128)), dark(CARD, factor(191))]
@@ -247,7 +232,7 @@ fn one_darken_reaches_the_scene_unchanged() {
             filled(PAGE).darken(0.3),
         )]
     });
-    // The same box pushed by hand under `Scene::set_darken(0.3)`: nothing is composed with 0.
+    // The same box pushed by hand.
     let mut by_hand = Scene::default();
     by_hand.set_darken(0.3);
     by_hand.push_quad(Quad {
@@ -277,7 +262,7 @@ fn darken_and_opacity_compose() {
         )]
     });
     assert_eq!(fills(&mut faded_page), [dark(Rgba(30, 40, 50, 128), k)]);
-    // The darken is above the opacity here, and the result is the same.
+    // Here the darken is above the opacity.
     let mut faded_child = app_of(|cx| {
         let holder = boxed(cx, (0.0, 0.0, 100.0, 100.0), Visual::default().darken(0.3));
         let child = boxed(cx, (0.0, 0.0, 50.0, 50.0), filled(CARD).opacity(0.5));
@@ -305,13 +290,11 @@ fn an_on_top_elements_own_darken_still_applies() {
         let holder = boxed(cx, (0.0, 0.0, 300.0, 300.0), filled(PAGE).darken(0.3));
         let top = boxed(cx, (0.0, 0.0, 50.0, 50.0), filled(CARD).darken(0.5));
         cx.set_on_top(top, true);
-        // Its own subtree composes with it as usual.
         let inner = boxed(cx, (0.0, 0.0, 20.0, 20.0), filled(EDGE).darken(0.5));
         cx.set_children(top, &[inner]);
         cx.set_children(holder, &[top]);
         vec![holder]
     });
-    // 0.5 alone: not composed with the holder's 0.3 (which would be 0.65, 166 steps).
     assert_eq!(
         fills(&mut app),
         [
@@ -338,8 +321,7 @@ fn the_focus_ring_takes_no_ancestor_darken() {
     app.frame(0).expect("a frame");
     assert!(app.key_event(KeyEvent::new(Key::Tab, NO_KEYS)));
     let quads = instances_of(&mut app).quads;
-    // The ring is the quad with a border and no fill; the last element the walk painted is
-    // darkened, so the ring is where a missing reset shows.
+    // The walk paints a darkened element last, so a missing reset shows on the ring.
     let ring: Vec<_> = quads.iter().filter(|q| q.border[3] > 0.0).collect();
     assert_eq!(ring.len(), 1, "one ring: {quads:?}");
     assert_eq!(ring[0].border, lin(RING));
@@ -357,16 +339,15 @@ fn a_darkened_clear_coloured_background_is_kept() {
             filled(ROOT_BG).darken(0.3),
         )]
     });
-    // It is not the clear colour on screen once darkened, so it is drawn.
+    // Darkened, it is not the clear colour, so it is drawn.
     assert_eq!(fills(&mut app), [dark(ROOT_BG, k77())]);
-    // Undarkened, a background in the clear colour is dropped, the root's own included.
     let mut plain = app_of(|cx| vec![boxed(cx, (0.0, 0.0, 100.0, 100.0), filled(ROOT_BG))]);
     assert_eq!(fills(&mut plain), Vec::<[f32; 4]>::new());
 }
 
 #[test]
 fn darken_leaves_the_accessibility_tree_alone() {
-    // The tree is built from what the last frame drew, so each app draws one first.
+    // The tree follows what the last frame drew, so each app draws one first.
     let tree = |d| {
         let mut app = every_kind(d);
         app.frame(0).expect("frame");
@@ -407,7 +388,7 @@ fn the_walk_leaves_the_scene_undarkened() {
         )]
     });
     let mut scene = app.frame(0).expect("a frame").scene;
-    // A primitive pushed into the frame's scene afterwards is not darkened by what was left.
+    // The walk leaves no darken behind in the scene.
     scene.push_quad(Quad {
         bounds: Rect {
             x: 200.0,

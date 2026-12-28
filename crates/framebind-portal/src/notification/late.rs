@@ -1,4 +1,4 @@
-//! The answer of a post that its show gave up on.
+//! The answer to a post that its show gave up on.
 
 use std::sync::Arc;
 
@@ -8,22 +8,22 @@ use super::call::{Answers, Failure};
 use super::slots::{LateWait, Link};
 use crate::connection::{block_on, drive};
 
-/// The answer that a post still waits for. A slot has one at most, and while it has, the slot sends
-/// no other post and its removal, which would come too soon, fails.
+/// The answer that a post still waits for. Until it is settled the slot posts nothing else, and its
+/// removal fails.
 ///
-/// A half waits for it on a thread of its own, and at once: the answers of every slot come over one
-/// connection, and after 64 messages that nobody took from this one, no slot gets an answer. Dropped,
-/// it is waited for no more, and a post that lands is on screen until a removal behind it.
+/// Wait for it at once, on a thread of its own: all slots share one connection, and once 64
+/// messages are unread here, no slot gets an answer. If it is dropped, a post that lands afterwards
+/// stays on screen until it is removed.
 #[must_use = "a post that lands after its removal stays on screen"]
 pub struct LateAnswer<const SLOTS: usize> {
-    /// Drops before `wait`, whose drop can end the connection.
+    /// Declared before `wait`, whose drop can end the connection.
     answers: Answers,
     wait: LateWait<SLOTS>,
     slot: usize,
 }
 
 impl<const SLOTS: usize> LateAnswer<SLOTS> {
-    /// `None` once the half closes.
+    /// `None` once the half has closed.
     pub(super) fn begin(
         link: &Arc<Link<SLOTS>>,
         slot: usize,
@@ -37,10 +37,8 @@ impl<const SLOTS: usize> LateAnswer<SLOTS> {
         })
     }
 
-    /// Waits for the answer with no limit, until it comes, the connection ends or the half closes:
-    /// whether the post landed, or may have, since the portal or the connection went first, or a
-    /// panic was caught. The half then removes the slot's notification, if what it showed there has
-    /// ended.
+    /// Waits without a time limit until the answer comes, the connection ends or the half closes.
+    /// True if the post landed or may have. The half then removes it if what it showed has ended.
     pub fn wait(self) -> bool {
         let LateAnswer {
             mut answers,
@@ -65,7 +63,7 @@ impl<const SLOTS: usize> LateAnswer<SLOTS> {
         if has_landed {
             link.land_post(slot);
         }
-        // Before the half is told: its removal fails while the wait goes on.
+        // Dropped before the half is told: its removal fails while the wait goes on.
         drop(wait);
         has_landed
     }

@@ -6,7 +6,7 @@ use std::sync::{Mutex, Once, PoisonError};
 use super::*;
 use crate::testing::heap;
 
-/// Stands in for a secret in a panic message. The hook must never print it.
+/// Stands in for a secret in a panic message.
 const MARKER: &str = "marker-secret-4f1a9c";
 
 thread_local! {
@@ -26,10 +26,9 @@ fn take(lines: &'static std::thread::LocalKey<RefCell<Vec<String>>>) -> Vec<Stri
     lines.with(|lines| std::mem::take(&mut *lines.borrow_mut()))
 }
 
-/// Runs `body` with the process's panic hook taken out, and puts it back when `body` ends, even
-/// by a panic, which then goes on. A `Drop` guard cannot do this: `set_hook` panics on a
-/// panicking thread, which aborts the process, so the panic is caught first and resumed after.
-/// The caller holds the swap lock.
+/// Runs `body` without the process's panic hook and puts the hook back afterwards. A `Drop` guard
+/// could not do that after a panic: `set_hook` panics on a panicking thread, which aborts the
+/// process. The caller holds the swap lock.
 fn with_hook_taken_out<T>(body: impl FnOnce() -> T) -> T {
     let previous = panic::take_hook();
     let result = panic::catch_unwind(AssertUnwindSafe(body));
@@ -37,16 +36,14 @@ fn with_hook_taken_out<T>(body: impl FnOnce() -> T) -> T {
     result.unwrap_or_else(|payload| panic::resume_unwind(payload))
 }
 
-/// [`with_hook_taken_out`] under a lock, so two tests take turns: the hook is process-wide. The
-/// hook of the test binary stays the default one, which prints the messages of failing tests.
+/// [`with_hook_taken_out`] under a lock, since the hook is process-wide.
 fn with_hook_swapped<T>(body: impl FnOnce() -> T) -> T {
     static SWAP: Mutex<()> = Mutex::new(());
     let _turn = SWAP.lock().unwrap_or_else(PoisonError::into_inner);
     with_hook_taken_out(body)
 }
 
-/// Runs `panicker` with the hook installed through [`install_in`] on a `Once` of its own, and
-/// returns what the first sink received on this thread.
+/// The lines that the sink got on this thread while `panicker` ran.
 fn captured(panicker: impl FnOnce()) -> Vec<String> {
     with_hook_swapped(|| {
         take(&FIRST);
@@ -56,9 +53,8 @@ fn captured(panicker: impl FnOnce()) -> Vec<String> {
     })
 }
 
-/// Checks that exactly one line came, that it holds no marker, and that it is the file name and
-/// `line`. The marker check comes first and prints nothing of the lines, so a leak does not
-/// reach the test output.
+/// The marker is checked first and without printing the lines, so that a leak does not reach the
+/// test output.
 fn assert_only_the_location(lines: &[String], line: u32) {
     assert!(
         !lines.iter().any(|l| l.contains(MARKER)),
@@ -112,8 +108,7 @@ fn a_long_folder_is_cut_to_fit() {
 
 #[test]
 fn a_folder_cut_never_splits_a_character() {
-    // Two- and four-byte characters: the room for a folder is odd, so a cut at the room's end
-    // falls inside a two-byte character.
+    // The room for a folder is odd, so the cut falls inside a two-byte character.
     for folder in ["é".repeat(100), "😀".repeat(100)] {
         let path = format!("src/{folder}/mod.rs");
         let line = panic_line(Some((&path, 7)));
@@ -163,8 +158,8 @@ fn a_long_file_name_is_cut_to_the_buffer() {
 
 #[test]
 fn a_cut_never_splits_a_character() {
-    // The room for a name is not a multiple of three, so a cut at the room's end falls inside a
-    // three-byte character.
+    // The room for a name is not a multiple of three, so the cut falls inside a three-byte
+    // character.
     let name = "€".repeat(100);
     let line = panic_line(Some((&name, 7)));
     let text = line.as_str();
@@ -195,10 +190,8 @@ fn a_write_past_the_text_room_is_refused() {
     use std::fmt::Write as _;
     let mut line = panic_line(None);
     let room = MAX_LINE_BYTES - line.as_str().len();
-    // One byte too many would take the place of the NUL.
     assert!(line.write_str(&"x".repeat(room + 1)).is_err());
     assert_eq!(line.as_c_str().to_bytes(), b"panic_at=unknown");
-    // Exactly the room left: the last byte of text, and the NUL still after it.
     assert!(line.write_str(&"x".repeat(room)).is_ok());
     assert_eq!(line.as_c_str().to_bytes().len(), MAX_LINE_BYTES);
 }
@@ -258,8 +251,7 @@ fn any_payload_type_never_reaches_the_sink() {
 
 #[test]
 fn a_string_slicing_panic_never_quotes_its_text() {
-    // The standard library's own message for this panic quotes the character: "it is inside
-    // 'é'". The hook never reads it.
+    // The standard library's message for this panic quotes the character.
     let text = format!("{MARKER}é");
     let inside = text.len() - 1;
     let mut line = 0;

@@ -1,7 +1,6 @@
-//! A text the system puts in place of a range, read from the Swift shell as text, so it runs on any
-//! host: one call into Rust (`framebind_host_ime_replace`), which stops when the app moves the
-//! focus. Two edits of the shell's would put the text into the field the focus moved to. And on the
-//! Mac, one key that brings several texts: once the first moved the focus, the rest is dropped.
+//! A text in place of a range, in the Swift shell read as text. The shell makes one call into Rust,
+//! which stops when the app moves the focus. Two edits could put the text into another field. The
+//! same holds for one key on the Mac that brings several texts.
 
 mod shell_code;
 
@@ -9,7 +8,7 @@ use shell_code::{body_of, code_of, comes_before, squeezed};
 
 const VIEWS: [&str; 2] = ["iOS/KeyInputView.swift", "macOS/TextInputView.swift"];
 
-/// Whether `code` sends its texts through `imeReplace` alone, one call for each.
+/// Whether `code` sends its texts through `imeReplace` alone, one call each.
 fn sends_in_one_call(code: &str) -> bool {
     let send = body_of(code, "private func sendText(");
     let texts = ["func insertText(", "func setMarkedText("];
@@ -51,7 +50,7 @@ fn a_text_sent_after_its_range_is_found() {
     assert!(!sends_in_one_call(&two));
 }
 
-/// What the Mac's view and drain lack to keep all that one key brings in the field it was for.
+/// What the Mac's shell lacks to keep all that one key brings in one field.
 fn one_key_gaps(view: &str, drain: &str) -> Vec<&'static str> {
     const GUARD: &str = "guard !keyLeftItsField";
     let mut gaps = Vec::new();
@@ -112,8 +111,7 @@ fn a_lost_guard_of_one_key_is_found() {
         one_key_gaps(&open, &drain),
         ["func setMarkedText(", "func doCommand("]
     );
-    // A focus that moves with no key (a click, Tab) must not shut out what comes with no key either:
-    // dictation, the emoji viewer, Voice Control.
+    // After a focus move without a key, dictation and the emoji viewer must still work.
     let always = drain.replace(
         "if isInterpretingKey { keyLeftItsField = true }",
         "keyLeftItsField = true",

@@ -1,12 +1,10 @@
 // Portions derived from accesskit_ios 0.3.0. Copyright 2026 The AccessKit Authors. Used under the MIT licence; see THIRD-PARTY.md.
 // Derived from the Flutter engine. Copyright 2013 The Flutter Authors. All rights reserved. BSD-style licence; see THIRD-PARTY.md.
 
-//! Which nodes are elements and which are containers, the elements inside a container, the
-//! extra actions of a leaf, and the element at a point.
+//! Which nodes are elements, which are containers, and what lies in them.
 //!
-//! UIKit ignores the children of an element, so a node that holds things a person must reach is
-//! a container, and a node that is read as one thing is a leaf whose descendants only add to its
-//! label.
+//! UIKit ignores the children of an element. So a node with things inside that a person must reach
+//! is a container, and any other is a leaf whose descendants only add to its label.
 
 use std::iter::successors;
 
@@ -16,8 +14,8 @@ use framebind_core::EXTRA_ACTION_CLASS;
 
 use super::label;
 
-/// The actions that are neither a scroll nor the focus. The focus comes first, so the others can
-/// be asked for on their own.
+/// The actions that are no scroll. The focus comes first, so that the others can be asked for
+/// alone.
 const NON_SCROLL_ACTIONS: [Action; 10] = [
     Action::Focus,
     Action::Click,
@@ -31,41 +29,36 @@ const NON_SCROLL_ACTIONS: [Action; 10] = [
     Action::SetValue,
 ];
 
-/// What becomes of the controls inside a leaf, such as a password field's eye. A platform has
-/// one answer for all of them.
+/// What becomes of the controls inside a leaf, such as a password field's eye.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NestedControls {
-    /// They are custom actions of the leaf: UIKit shows nothing inside an element.
+    /// They are custom actions of the leaf, since UIKit shows nothing inside an element.
     #[cfg_attr(
         not(any(test, target_os = "ios")),
         expect(dead_code, reason = "UIKit's answer")
     )]
     Folded,
-    /// They are elements, listed right after the leaf, as AppKit's own fields have them: the
-    /// keyboard focus goes to each, and a screen reader follows it there.
+    /// They are elements after the leaf, as in AppKit's own fields. The keyboard focus goes to
+    /// each, and a screen reader follows it there.
     Listed,
 }
 
-/// What a node is to UIKit. AppKit takes the same rule, with a container as an element that holds
-/// others (a group, a list).
+/// What a node is to UIKit. To AppKit a container is an element too, a group or a list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ElementRule {
-    /// An accessibility element, read as one thing; its descendants only add to its label.
+    /// An element, read as one thing.
     Leaf,
-    /// Not an element itself: it holds elements.
+    /// Holds elements and is none itself.
     Container,
-    /// Not in the tree UIKit sees: filtered out, an announcement node, or an extra action that
-    /// another element offers.
+    /// Filtered out, an announcement node, or an extra action that another element offers.
     Hidden,
 }
 
 impl ElementRule {
-    /// The rule for `node`.
-    ///
     /// A node with a value, a toggled state or an action other than a scroll or the focus is a
-    /// leaf. A node with the focus and nothing else is a leaf only while it has no children: a
-    /// scroll stop holds the text and the controls inside it, so with children it is a container.
-    /// Any other node is a container when something below it can be reached.
+    /// leaf. A node with only the focus is a leaf when it has no children: a scroll stop holds the
+    /// text and controls inside it. Any other node is a container when something below it can be
+    /// reached.
     pub(crate) fn of(node: &NodeRef) -> ElementRule {
         if common_filter(node) != FilterResult::Include || is_announcement(node) {
             return ElementRule::Hidden;
@@ -95,24 +88,22 @@ impl ElementRule {
     }
 }
 
-/// A node the core adds so an assistive technology speaks a text: live, touch-transparent, and
-/// with no size. It is announced when it appears and is never listed.
+/// A node the core adds so that a text is spoken: live, touch-transparent and with no size. It is
+/// never listed.
 pub(super) fn is_announcement(node: &NodeRef) -> bool {
     node.live() != Live::Off
         && node.is_touch_transparent()
         && node.raw_bounds().is_some_and(|bounds| bounds.is_empty())
 }
 
-/// The button the core makes for an extra action (`BuildCx::accessibility_action`), over its
-/// owner's whole box and drawn nowhere.
+/// The button the core makes for an extra action (`BuildCx::accessibility_action`). It covers its
+/// owner's whole box and is not drawn.
 fn is_extra_action(node: &NodeRef) -> bool {
     node.class_name() == Some(EXTRA_ACTION_CLASS)
 }
 
-/// The element that offers the extra action `action` in its owner's place: the one other child of
-/// the owner, when that is a leaf. A swipe row is such an owner: it is no element, and the row
-/// inside it is. With no other child or several, or with a container, there is none, and the
-/// action stays an element.
+/// The element that offers `action` in its owner's place: the owner's one other child, when that is
+/// a leaf. The row inside a swipe row is one. Without it the action stays an element.
 fn offered_by<'a>(action: &NodeRef<'a>) -> Option<NodeRef<'a>> {
     let owner = action.parent()?;
     let mut others = owner
@@ -122,8 +113,7 @@ fn offered_by<'a>(action: &NodeRef<'a>) -> Option<NodeRef<'a>> {
     (others.next().is_none() && ElementRule::of(&only) == ElementRule::Leaf).then_some(only)
 }
 
-/// Whether `node` is a control of its own inside a leaf: something acts on it, and it is no extra
-/// action.
+/// Whether `node` is a control of its own inside a leaf.
 fn is_nested_control(node: &NodeRef) -> bool {
     !is_extra_action(node)
         && ElementRule::of(node) == ElementRule::Leaf
@@ -131,15 +121,13 @@ fn is_nested_control(node: &NodeRef) -> bool {
         && strict_outermost_leaf(node).is_some()
 }
 
-/// The outermost leaf among `node` and its filtered ancestors.
 fn outermost_leaf<'a>(node: NodeRef<'a>) -> Option<NodeRef<'a>> {
     successors(Some(node), |node| node.filtered_parent(&common_filter))
         .filter(|node| ElementRule::of(node) == ElementRule::Leaf)
         .last()
 }
 
-/// The outermost leaf `node` lies in, itself not counted. The root is the view, not a leaf that
-/// others lie in.
+/// The outermost leaf around `node`. The root does not count: it is the view.
 fn strict_outermost_leaf<'a>(node: &NodeRef<'a>) -> Option<NodeRef<'a>> {
     outermost_leaf(node.filtered_parent(&common_filter)?).filter(|leaf| !leaf.is_root())
 }
@@ -180,8 +168,7 @@ fn has_focusable_child_or_any_grandchild(node: &NodeRef) -> bool {
     })
 }
 
-/// The elements UIKit lists inside `node`: its filtered children that are not hidden, in tree
-/// order. A leaf lists none. The root is the view and lists its elements whatever its rule says.
+/// The elements UIKit lists inside `node`. The root lists its elements whatever its rule is.
 pub(crate) fn element_children<'a>(
     node: &NodeRef<'a>,
 ) -> impl Iterator<Item = NodeRef<'a>> + use<'a> {
@@ -190,9 +177,8 @@ pub(crate) fn element_children<'a>(
         .filter(move |child| lists && ElementRule::of(child) != ElementRule::Hidden)
 }
 
-/// Whether `node` is a container that AppKit would show as a group with nothing to say: a row or a
-/// group with no name that takes no focus, such as the box of a swipe row. Its elements are
-/// listed in its place. A modal one is never seen through: it is what marks the rest as behind it.
+/// Whether AppKit would show `node` as a group with nothing to say, such as the box of a swipe row.
+/// Its elements are listed in its place. A modal group stays, since it marks what is behind it.
 fn is_seen_through(node: &NodeRef) -> bool {
     matches!(node.role(), Role::ListItem | Role::Group)
         && ElementRule::of(node) == ElementRule::Container
@@ -201,9 +187,8 @@ fn is_seen_through(node: &NodeRef) -> bool {
         && !node.is_modal()
 }
 
-/// The elements inside `node` where nested controls are [`NestedControls::Listed`]: its
-/// [`element_children`], in tree order, each leaf followed by the controls inside it, and the
-/// elements of a nameless row or group in its place.
+/// The elements inside `node` with [`NestedControls::Listed`]: each leaf is followed by the
+/// controls inside it, and a nameless group is replaced by its elements.
 #[cfg(any(test, target_os = "macos"))]
 pub(crate) fn listed_children<'a>(node: &NodeRef<'a>) -> Vec<NodeRef<'a>> {
     let mut listed = Vec::new();
@@ -224,7 +209,6 @@ pub(crate) fn listed_children<'a>(node: &NodeRef<'a>) -> Vec<NodeRef<'a>> {
     listed
 }
 
-/// The controls inside `leaf`, in tree order.
 #[cfg(any(test, target_os = "macos"))]
 fn nested_controls<'a>(leaf: &NodeRef<'a>) -> Vec<NodeRef<'a>> {
     let mut controls = Vec::new();
@@ -238,8 +222,8 @@ fn nested_controls<'a>(leaf: &NodeRef<'a>) -> Vec<NodeRef<'a>> {
     controls
 }
 
-/// The element that holds `node`, or `None` for the view: its nearest filtered parent. Where
-/// nested controls are [`NestedControls::Listed`], it is the one [`listed_children`] lists it in.
+/// The element that holds `node`, or `None` for the view. With [`NestedControls::Listed`] it is the
+/// one that [`listed_children`] lists it in.
 pub(crate) fn holder<'a>(node: &NodeRef<'a>, nested: NestedControls) -> Option<NodeRef<'a>> {
     let listed = nested == NestedControls::Listed;
     let leaf = (listed && is_nested_control(node))
@@ -254,8 +238,8 @@ pub(crate) fn holder<'a>(node: &NodeRef<'a>, nested: NestedControls) -> Option<N
         .filter(|parent| !parent.is_root())
 }
 
-/// The custom actions left to a leaf where nested controls are [`NestedControls::Listed`]: the
-/// extra actions alone.
+/// The custom actions of a leaf with [`NestedControls::Listed`], where nested controls are
+/// elements.
 #[cfg(any(test, target_os = "macos"))]
 pub(crate) fn extra_actions<'a>(
     node: &NodeRef<'a>,
@@ -267,8 +251,8 @@ pub(crate) fn extra_actions<'a>(
     })
 }
 
-/// The extra actions of a leaf, with each one's label: its descendant buttons that can be clicked,
-/// in tree order, then those of an owner it speaks for ([`offered_by`]). A container has none.
+/// The custom actions of a leaf with their labels: the buttons inside it, then the extra actions of
+/// the owner it speaks for ([`offered_by`]). A container has none.
 pub(crate) fn custom_actions<'a>(
     node: &NodeRef<'a>,
 ) -> impl Iterator<Item = (NodeId, String)> + use<'a> {
@@ -282,8 +266,8 @@ pub(crate) fn custom_actions<'a>(
     ExtraActions { stack }
 }
 
-/// The owner whose extra actions `node` offers, if there is one: the nearest of its parents that
-/// has extra actions, no further up than the first one that is a node of its own.
+/// The owner whose extra actions `node` offers: the nearest parent that has any, up to the first
+/// parent that is included in the tree.
 fn owner_spoken_for<'a>(node: &NodeRef<'a>) -> Option<NodeRef<'a>> {
     let mut parent = node.parent();
     while let Some(owner) = parent {
@@ -321,14 +305,13 @@ impl Iterator for ExtraActions<'_> {
     }
 }
 
-/// Whether `node` is a modal group: a dialog or a sheet the core shows over the page, which
-/// holds the assistive technology inside it.
+/// Whether `node` is a dialog or a sheet over the page, which keeps the screen reader inside it.
 pub(crate) fn is_modal_group(node: &NodeRef) -> bool {
     node.is_modal()
 }
 
-/// The element that reads `node` out: the outermost leaf it lies in, or a listed control itself
-/// or the one `node` lies in. `None` for a container and what lies in no leaf.
+/// The element that reads `node` out: the listed control or the outermost leaf it is or lies in.
+/// `None` for a container and what lies in no leaf.
 pub(crate) fn read_as<'a>(node: &NodeRef<'a>, nested: NestedControls) -> Option<NodeRef<'a>> {
     if nested == NestedControls::Listed {
         let control = successors(Some(*node), |node| node.filtered_parent(&common_filter))
@@ -340,19 +323,16 @@ pub(crate) fn read_as<'a>(node: &NodeRef<'a>, nested: NestedControls) -> Option<
     outermost_leaf(*node)
 }
 
-/// The element the keyboard focus is on while the app's is on `node`: what reads it out, or where
-/// a container is an element (with [`NestedControls::Listed`]) the node itself. The root stands for
-/// the view.
+/// The element with the keyboard focus while the app's focus is on `node`. With
+/// [`NestedControls::Listed`] it can be a container. The root stands for the view.
 pub(crate) fn focus_reader<'a>(node: &NodeRef<'a>, nested: NestedControls) -> Option<NodeRef<'a>> {
     read_as(node, nested)
         .or_else(|| (nested == NestedControls::Listed && !is_seen_through(node)).then_some(*node))
         .filter(|reader| reader.is_root() || ElementRule::of(reader) != ElementRule::Hidden)
 }
 
-/// The element at `point_px`, in the root's pixels, if there is one: what reads the deepest node
-/// at the point out ([`read_as`]). An extra action lies over its owner's whole box, so it is
-/// never an answer: a hit on a swipe row finds the row. A container is no answer. A point that is
-/// not a number finds nothing.
+/// The element at `point_px`, in the root's pixels: what reads out the deepest node there. A
+/// container is no answer, and neither is an extra action, which covers its owner's whole box.
 pub(crate) fn node_at<'a>(
     root: NodeRef<'a>,
     point_px: Point,

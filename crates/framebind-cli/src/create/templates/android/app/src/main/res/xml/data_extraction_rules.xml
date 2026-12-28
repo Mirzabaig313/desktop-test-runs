@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Nothing is backed up or transferred to another device, including
-     device-protected storage. allowBackup="false" alone does not stop
-     device-to-device transfer on API 31+. -->
+<!-- Keeps the app's data out of backups and transfers to a new phone. From Android 12 on,
+     allowBackup="false" alone does not stop a transfer. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />

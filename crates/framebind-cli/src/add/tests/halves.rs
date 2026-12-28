@@ -1,6 +1,3 @@
-//! `add` of a plugin's Apple or desktop half: the crate it goes to, the line printed, an app with
-//! no Android half, and the refusals.
-
 use std::path::Path;
 
 use super::{Project, assert_refused, ok, template};
@@ -14,7 +11,7 @@ use crate::system::Captured;
 const APPLE_FILE: &str = "framebind-apple.properties";
 const STAMP: &str = "apple/FramebindHost/VERSION";
 
-/// The app with an Apple half and a desktop crate beside its Android half.
+/// An app with an Android and an Apple half, and a desktop crate of its own.
 fn project() -> Project {
     let mut project = Project::new();
     let settings = "apple.platforms = ios,mac\napple.id = com.example.hello\napple.name = Hello\n\
@@ -49,7 +46,6 @@ fn add(project: &mut Project, name: &str) -> Result<String, Failure> {
     })
 }
 
-/// The one run of a half's `add`: `cargo add` in `folder`.
 fn only_run(folder: &str, name: &str) -> Vec<(String, Vec<String>)> {
     vec![(
         format!("/work/hello/crates/{folder}"),
@@ -154,7 +150,6 @@ fn an_app_with_no_apple_half_finds_its_desktop_crate() {
     assert_eq!(project.runs(), only_run("hello-desktop", name));
 }
 
-/// What `add` prints for the Rust half of the connectivity plugin in an app with an Android half.
 fn connectivity_on_android() -> String {
     format!(
         "Added the plugin's Rust half to the app's views crate. An Android app needs its Kotlin \
@@ -198,7 +193,7 @@ fn the_rust_half_names_the_halves_the_app_needs() {
 }
 
 #[test]
-fn the_kotlin_half_of_each_new_plugin_is_named() {
+fn the_kotlin_half_of_each_plugin_is_named() {
     let printed = add(&mut Project::new(), "framebind-plugin-notifications").expect("added");
     for line in [
         &*format!("implementation(\"dev.framebind:plugin-notifications:{FRAMEWORK_VERSION}\")"),
@@ -222,7 +217,6 @@ fn the_kotlin_half_of_each_new_plugin_is_named() {
     assert!(!printed.contains("permission"), "{printed}");
 }
 
-/// The Rust half names both of its others, and says of no system that it has none.
 #[test]
 fn the_notifications_have_a_half_for_each_system() {
     let printed = add(&mut project(), "framebind-plugin-notifications").expect("added");
@@ -234,7 +228,7 @@ fn the_notifications_have_a_half_for_each_system() {
 }
 
 #[test]
-fn the_new_halves_say_what_a_line_cannot() {
+fn the_halves_say_what_a_line_cannot() {
     for (half, says) in [
         ("notifications-desktop", ".desktop file is installed"),
         ("notifications-apple", "call request_access from a tap"),
@@ -254,7 +248,6 @@ fn the_new_halves_say_what_a_line_cannot() {
     }
 }
 
-/// `add` of `name` is refused as a setup fault with `message`, and no tool ran.
 fn refused(project: &mut Project, name: &str, message: &str) {
     let result = add(project, name);
     assert_refused(result, Outcome::Setup, message);
@@ -325,8 +318,7 @@ fn the_templates_apple_settings_name_the_apple_crate() {
     assert_eq!(settings.crate_name, "hello-apple");
 }
 
-/// The layout of an app whose settings files are in a folder beside its crates:
-/// `app.rust.workspace = ..`.
+/// An app whose settings files are in a folder beside its crates.
 fn in_a_folder_of_its_own() -> Project {
     let mut project = project();
     let manifest = project.text("framebind-app.properties");
@@ -422,7 +414,6 @@ fn a_failed_cargo_add_names_the_crate_of_the_half() {
     }
 }
 
-/// The app of [`project`] with no Android half.
 fn without_android() -> Project {
     let mut project = project();
     remove(&mut project, "framebind-app.properties");
@@ -474,7 +465,6 @@ fn an_app_with_no_android_half_refuses_what_it_cannot_place() {
 
 const DESKTOP_FILE: &str = "framebind-desktop.properties";
 
-/// An app with a desktop half only, as `create --platforms linux` writes it.
 fn desktop_only() -> Project {
     let mut project = without_android();
     for file in [APPLE_FILE, STAMP, "crates/hello-apple/Cargo.toml"] {
@@ -533,7 +523,6 @@ fn an_apple_only_app_has_no_desktop_crate() {
     );
 }
 
-/// `desktop.crate` names the crate, whatever the app's other files say.
 #[test]
 fn the_desktop_settings_name_the_desktop_crate() {
     let name = "framebind-plugin-https-desktop";

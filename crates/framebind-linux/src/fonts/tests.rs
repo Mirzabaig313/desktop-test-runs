@@ -1,5 +1,4 @@
-//! The host's fonts over hand-written answers of `FcFontSort`, with the paths Debian gives its
-//! font packages: the chain, its bound, what is refused, and what the fonts' start logs.
+//! The font chain from hand-written answers of `FcFontSort`, with Debian's paths.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -28,10 +27,10 @@ const SANS: &str = "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf";
 const CJK_FILE: &str = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
 const EMOJI: &str = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf";
 
-/// A hang guard for the font worker's answers.
+/// Only guards against a hang.
 const WAIT: Duration = Duration::from_secs(30);
 
-/// A sorted answer held in memory: `None` is an entry fontconfig gives no file for.
+/// A sorted answer. `None` is an entry without a file.
 struct Recorded(Vec<Option<SortedFont>>);
 
 impl SortedFonts for Recorded {
@@ -76,7 +75,7 @@ fn entries(list: &FontList) -> Vec<(&str, u32, Vec<&str>)> {
         .collect()
 }
 
-/// [`host_fonts`] over `sorted`, its files from `open`, with the lines it logs.
+/// [`host_fonts`] over `sorted`, with its log.
 fn started(
     sorted: Option<Recorded>,
     open: impl FnMut(&str) -> Option<Vec<u8>> + Clone + Send + 'static,
@@ -122,7 +121,7 @@ fn entries_past_the_bound_are_skipped_and_counted() {
     assert_eq!(log, ["fonts=1", "fonts_chain=255", "fonts_skipped=3"]);
 }
 
-/// The count of fontconfig's list on Ubuntu 24.04 with Noto's core, CJK and emoji packages.
+/// As many as Ubuntu 24.04 lists with Noto's core, CJK and emoji packages.
 #[test]
 fn a_noto_install_keeps_every_font() {
     let script = |i| font(&format!("/usr/share/fonts/{i}.ttf"), 0, &[]);
@@ -141,7 +140,7 @@ fn a_long_list_is_read_to_its_bound() {
 
 #[test]
 fn a_languages_first_font_stays_past_the_bound() {
-    // As many one-script fonts as the chain takes sort before the CJK and the emoji font.
+    // Enough one-script fonts to fill the chain sort before the CJK and the emoji font.
     let script = |i: usize| font(&format!("/usr/share/fonts/{i}.ttf"), 0, &[]);
     let mut sorted: Vec<_> = (0..MAX_FONT_ENTRIES).map(script).collect();
     sorted.push(font(CJK_FILE, 0, &["ja", "zh-Hans"]));
@@ -157,7 +156,7 @@ fn a_languages_first_font_stays_past_the_bound() {
 
 #[test]
 fn a_face_index_reaches_the_chain() {
-    // Below the instance bits, the face; a variable font's named instances are one face of it.
+    // The named instances of a variable font are all one face.
     let list = font_list(&Recorded(vec![
         font(CJK_FILE, 3, &[]),
         font(CJK_FILE, 1, &[]),
@@ -236,9 +235,8 @@ fn each_language_gives_its_tag() {
     assert_eq!(emoji, ["und-Zsye"]);
 }
 
-/// How many answers the worker gives before Japanese shows in a focused text input of `kind`,
-/// whose app has the host's fonts: a Latin font, then the Japanese one, which records each read
-/// with the name of the thread it runs on.
+/// How many answers the font worker gives before Japanese shows in a focused field of `kind`. Also
+/// returns each read of the Japanese font with the name of its thread.
 fn answers_until_japanese_shows(kind: InputKind) -> (usize, Vec<(String, bool)>) {
     let reads = Arc::new(Mutex::new(Vec::new()));
     let record = Arc::clone(&reads);
@@ -283,7 +281,7 @@ fn answers_until_japanese_shows(kind: InputKind) -> (usize, Vec<(String, bool)>)
     (answers, reads)
 }
 
-/// An app of one text input of `kind` that holds Japanese.
+/// An app with one text field of `kind` that holds Japanese.
 fn input_app(fonts: FontCollection, kind: InputKind) -> App {
     let made: Rc<Cell<Option<Signal<EditBuffer>>>> = Rc::new(Cell::new(None));
     let m = Rc::clone(&made);
@@ -308,9 +306,9 @@ fn input_app(fonts: FontCollection, kind: InputKind) -> App {
     app
 }
 
-/// Duty 13 of the host contract's checklist: a revealed password over a plain buffer is laid out
-/// sensitive, so the worker is told none of its characters. It is asked to look through the
-/// fallback file, then to load it, where plain text gets the font it names in one answer.
+/// A revealed password in a plain buffer is laid out as sensitive, so the worker learns none of its
+/// characters. It searches the whole fallback file instead of being told which font to load, which
+/// takes one answer more.
 #[test]
 fn a_revealed_password_never_reaches_the_font_worker() {
     let (answers, reads) = answers_until_japanese_shows(InputKind::Text);
@@ -321,7 +319,7 @@ fn a_revealed_password_never_reaches_the_font_worker() {
     assert_eq!(answers, 2, "the password is not told: a look, then a load");
 }
 
-/// Over the machine's own `libfontconfig` and fonts, which the Linux container has.
+/// With the machine's own `libfontconfig` and fonts.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_machines_fonts_open() {

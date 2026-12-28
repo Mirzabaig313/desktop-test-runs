@@ -1,21 +1,13 @@
-//! The virtual list: a scroll view over `len` rows that builds only the rows near the viewport,
-//! so a list of 10 000 items scrolls smoothly. The rows have one fixed height, or, in a
-//! measured list, the height of their content.
+//! The virtual list: a scroll view that builds only the rows near the viewport.
 //!
-//! In a list of fixed rows the content is one box `len × row_height` tall, and each built row
-//! sits in it at `index × row_height` (absolutely positioned), so building or dropping a row
-//! never moves the others. Which rows are built is a memo of the offset and the viewport's size:
-//! it changes only when a row crosses the edge of the buffer, and the keyed children (key =
-//! index, or the item's key with [`VirtualList::key`]) follow it, keeping the rows that stay
-//! (their scopes and state live on). Each row's index is a signal in its scope, so a keyed row
-//! whose item moves is placed again without being rebuilt.
+//! The rows are absolutely placed in one content box, so building or dropping a row moves no other.
+//! A memo of the offset and the viewport gives the range of rows to build, and keyed children
+//! follow it. Each row's index is a signal, so a row whose item moves is placed again and not
+//! rebuilt.
 //!
-//! A measured list ([`VirtualList::measured`]) mounts its rows the same way and differs in where
-//! they sit (see `measured` and [`Place`]) and in what moves them: it keeps the rows on screen
-//! still when a row above them takes a new height (see `anchor`).
-//!
-//! A lazy grid ([`virtual_grid`](crate::virtual_grid)) mounts its cells with the same
-//! [`mount_rows`], each cell in the place [`Slots::Cells`] gives it.
+//! In a measured list ([`VirtualList::measured`]) the rows sit where the height index puts them
+//! (`measured`), and the rows on screen stay still when a row above them changes its height
+//! (`anchor`). The virtual grid mounts its cells with the same [`mount_rows`].
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -42,25 +34,23 @@ use measured::Measured;
 pub(crate) use sticky::Copied;
 use sticky::{Headers, IsHeader, Sticky};
 
-/// Rows built beyond each edge of the viewport, so a small scroll shows rows already built.
+/// Rows built beyond each edge of the viewport.
 const BUFFER: usize = 4;
-/// Row heights below this (or not finite) are taken as this, in dp: a list of 0-height rows
-/// would build every row at once.
+/// In dp. A list of rows without a height would build all of them at once.
 pub(crate) const MIN_ROW_HEIGHT: f32 = 1.0;
 
 pub(crate) type BuildRow = Rc<dyn Fn(usize, &mut BuildCx) -> ElementId>;
 
-/// Where the rows sit and how tall they are.
 #[derive(Clone)]
 pub(crate) enum Place {
-    /// Each row this many dp tall, at its index times that.
+    /// Rows of this many dp.
     Fixed(f32),
-    /// Each row as tall as its content, at the index's top.
+    /// Rows as tall as their content.
     Measured(Rc<Measured>),
 }
 
 impl Place {
-    /// Row `row`'s top in dp, tracked.
+    /// In dp. Tracked.
     fn top_dp(&self, row: usize) -> f32 {
         match self {
             Place::Fixed(height) => row as f32 * height,
@@ -68,7 +58,7 @@ impl Place {
         }
     }
 
-    /// The row at `offset` dp, tracked. Past the end it is the last row or a later index.
+    /// The row at `offset` dp (tracked), which can be past the last one.
     fn row_at(&self, offset: f32) -> usize {
         match self {
             Place::Fixed(height) => (offset / height) as usize,
@@ -77,25 +67,22 @@ impl Place {
     }
 }
 
-/// Where the built slots sit: a list's rows, or a grid's cells.
 #[derive(Clone)]
 pub(crate) enum Slots {
     Rows(Place),
     Cells(Rc<Cells>),
 }
 
-/// What the rows are mounted with: the body they go in, the range to build, how to build one,
-/// and where they sit.
 pub(crate) struct Mount {
     pub(crate) body: ElementId,
     pub(crate) range: Memo<(usize, usize)>,
     pub(crate) row: BuildRow,
     pub(crate) slots: Slots,
-    /// A list with sticky rows: what the copy of the pinned one is built with.
+    /// Builds the copy of a pinned header, for a list with sticky rows.
     pub(crate) copied: Option<Copied>,
 }
 
-/// Mounts the rows in the body with keyed children, for the key type chosen.
+/// Mounts the rows for the key type that was chosen.
 pub(crate) type MountRows = Box<dyn FnOnce(&mut BuildCx, Mount)>;
 
 /// A virtual list: see [`virtual_list`].
@@ -116,38 +103,23 @@ pub struct VirtualList {
     sticky: Option<IsHeader>,
 }
 
-/// A vertical list of `len()` rows, each `row_height` dp tall, in a [`scroll_view`](crate::scroll_view)
-/// (it drags, flings and bounces the same way). Along its parent's main axis it fills what the
-/// parent gives it and asks for nothing itself (`flex: 1 1 0`), so a header above it keeps its
-/// height. In a parent without a definite size (another scroll's content) that is 0: give it
-/// [`VirtualList::extent`]. There is no `fit`, on purpose: a list as long as its content would
-/// build every row. Only the
-/// rows in the viewport and 4 more on each side are built: `row(index)` builds one when it comes
-/// near, in its own scope, which is disposed (with everything the row made) when it goes out of
-/// range again. A row that stays in range is kept, with its state, however the list scrolls.
+/// A vertical list of `len()` rows, each `row_height` dp tall, that builds only the rows in the
+/// viewport and 4 more on each side. It scrolls as a [`scroll_view`](crate::scroll_view) does.
 ///
-/// - Each row is laid out in a box `row_height` tall and as wide as the list, at
-///   `index × row_height`; content taller than that overflows into the next row.
-/// - `len` is tracked: when it changes the content height follows, the rows past the new end go,
-///   and the offset is clamped to the new scroll range (0 when the rows no longer fill the
-///   viewport). `len() == 0` is an empty list.
-/// - `row` is called untracked: what it reads does not rebuild rows. A row whose data changes
-///   reads it inside its own bindings.
-/// - Rows are keyed by index unless [`VirtualList::key`] is set: when items are inserted or
-///   removed, the rows below then keep their scopes (and the item they were built for), so
-///   they must read their data by index to show the new item. Lists whose items move should
-///   be keyed by item.
-/// - A `row_height` below 1 dp (or not finite) is 1 dp. The content is at most
-///   [`MAX_DP`] dp tall, so rows past `MAX_DP / row_height` are cut: the list has only those
-///   that fit. It says so once, as a `ListRowsCut` warning with the count of rows cut for
-///   the host's log ([`App::take_warnings`](framebind_core::App::take_warnings)), and asserts in
-///   debug builds.
-/// - [`VirtualList::measured`] makes each row as tall as its content instead, with `row_height`
-///   as the estimate.
-/// - To accessibility services it is a list of `len()` items, built or not, that pages and
-///   tells its scroll position as a scroll view does; each built row is an item with its
-///   index. A page forward builds the rows it brings in.
+/// `row(index)` builds a row when it comes near. The row is dropped, with its state, when it goes
+/// out of that range. A taller row overflows into the next one: use [`VirtualList::measured`] for
+/// rows of different heights.
 ///
+/// - The list fills the room its parent gives it along the main axis and asks for none. In a parent
+///   without a definite size, such as another scroll's content, give it an
+///   [`extent`](VirtualList::extent).
+/// - `len` is tracked. `row` is not: a row whose data changes reads it inside its own bindings.
+/// - Rows are keyed by index. When items are inserted, removed or moved, set a
+///   [`key`](VirtualList::key), or let the rows read their data by index.
+/// - The content is at most [`MAX_DP`] dp tall. The rows past that are cut, with one `ListRowsCut`
+///   warning ([`App::take_warnings`](framebind_core::App::take_warnings)) and a panic in debug
+///   builds.
+/// - Screen readers get a list of `len()` items, where each built row is an item with its index.
 /// ```
 /// use framebind_core::{View, signal};
 /// use framebind_widgets::{list_row, virtual_list};
@@ -193,32 +165,19 @@ pub fn virtual_list<V: View + 'static>(
 }
 
 impl VirtualList {
-    /// Makes each row as tall as its content, with `row_height` as the estimate for the rows not
-    /// measured: a row is measured once it was built and laid out, again whenever its size
-    /// changes, and keeps its height when it goes out of range. A row under 1 dp counts as 1 dp.
+    /// Makes each row as tall as its content. `row_height` is then the estimate for the rows that
+    /// have not been laid out yet.
     ///
-    /// - The list holds at most 1,048,576 rows, and those that fit [`MAX_DP`] at the estimate;
-    ///   the rest are cut as a fixed list's are. The content is at most `MAX_DP` tall: rows
-    ///   measured taller than the estimate can push the last ones past it, out of reach, with no
-    ///   warning.
-    /// - After the width or the font scale changes, only the rows built are measured again: a row
-    ///   out of range keeps its old height until it is built.
-    /// - Heights are kept by index: after rows are inserted or removed, a row out of range counts
-    ///   as tall as the row that had its index, until it is built again.
-    /// - The rows on screen stay where they are when a row above them takes a new height: the
-    ///   offset moves by the change, and a drag, a fling, a bounce or an animated scroll goes on.
-    ///   A row in view that takes a new height moves the rows below it only. At the top of the
-    ///   list nothing shifts, and when the content gets shorter than the position the list goes to
-    ///   its end.
-    /// - With [`VirtualList::key`], the item at the top of the viewport stays there too when items
-    ///   above it come, go or move, as long as it moves by at most 1,000 rows. When it goes
-    ///   itself, the next item in view takes its place. At the top of the list an item put in
-    ///   above shows. Keyed by index, the list stays at its offset.
-    /// - A scroll back into rows never built (an accessibility page, a fast fling) keeps the row
-    ///   that was at the top in its place while the rows it brings in are measured. A page back
-    ///   near the start can end a little after it; the next one is at the start.
-    /// - The [offset](VirtualList::offset) is a position in the content, not `index × row_height`:
-    ///   go to a row with a [handle](VirtualList::handle).
+    /// - The rows on screen stay where they are when a row above them takes a new height.
+    /// - With a [`key`](VirtualList::key), the item at the top of the viewport also stays there
+    ///   when items above it are inserted, removed or moved, by at most 1,000 rows. At the very top
+    ///   of the list a new first item shows.
+    /// - A row keeps its height when it goes out of range. After a change of the width or the font
+    ///   scale, or of the items, that height can be wrong until the row is built again.
+    /// - The list holds at most 1,048,576 rows. If they turn out much taller than the estimate, the
+    ///   last ones can lie past [`MAX_DP`], out of reach.
+    /// - The [offset](VirtualList::offset) is not `index × row_height`: go to a row with a
+    ///   [handle](VirtualList::handle).
     ///
     /// ```
     /// use framebind_widgets::{text, virtual_list};
@@ -231,96 +190,79 @@ impl VirtualList {
         self
     }
 
-    /// Keys the rows by `f(index)` (an item's id) instead of by index, so a row's scope, and
-    /// whatever lives in it (a press, a swipe in motion, a spring), moves with its item when
-    /// items are inserted or removed: the row is placed at its item's new index without being
-    /// built again.
+    /// Keys the rows by `f(index)`, such as an item's id, and not by index. A row then keeps its
+    /// state when items are inserted or removed, and moves with its item.
     ///
-    /// `f` is tracked: when what it reads changes (the items), the keys are read again. Keys
-    /// must be unique: of rows with equal keys only the first is built. `row(index)` is called
-    /// once, with the index the item had when its row was built; a row that needs its item
-    /// later keeps what it read then (its id, say), not the index.
+    /// `f` is tracked. Keys must be unique: of rows with equal keys only the first is built.
+    /// `row(index)` is called once per row, with the index at that time, so a row that needs its
+    /// item later must keep the item's id.
     pub fn key<K: Eq + Hash + Clone + 'static>(mut self, f: impl Fn(usize) -> K + 'static) -> Self {
         self.mount = Box::new(move |cx, m| mount_rows(cx, m, f));
         self
     }
 
-    /// Binds the scroll offset to `s`, both ways, as [`ScrollView::offset`](crate::ScrollView::offset)
-    /// does: `s.set(i as f32 * row_height)` brings row `i` to the top. In a
-    /// [measured](VirtualList::measured) list the offset is a position in the content, the sum of
-    /// the heights above the viewport's top, not `index × row_height`; it changes when those do.
+    /// Binds the scroll offset to `s`, both ways. Setting it to `i as f32 * row_height` brings row
+    /// `i` to the top, except in a [measured](VirtualList::measured) list, where rows have other
+    /// heights.
     pub fn offset(mut self, s: Signal<f32>) -> Self {
         self.offset = Some(s);
         self
     }
 
-    /// Makes the list `dp` long along its parent's main axis, as
-    /// [`ScrollView::extent`](crate::ScrollView::extent) does: for a list inside a parent
-    /// without a definite size.
+    /// The list's length along its parent's main axis, in dp. For a parent without a definite size.
     pub fn extent(mut self, dp: f32) -> Self {
         self.extent = Some(dp);
         self
     }
 
-    /// Calls `f` with the new [`ScrollPhase`] each time it changes, as
-    /// [`ScrollView::on_phase`](crate::ScrollView::on_phase) does.
+    /// Calls `f` with the new [`ScrollPhase`] each time it changes.
     pub fn on_phase(mut self, f: impl FnMut(ScrollPhase) + 'static) -> Self {
         self.on_phase = Some(Box::new(f));
         self
     }
 
-    /// Binds `handle` to the list, as [`ScrollView::handle`](crate::ScrollView::handle) does.
-    /// Its row calls work here: [`ScrollHandle::jump_to_row`] and
-    /// [`ScrollHandle::animate_to_row`] bring row `index` (the last row when `index` is past the
-    /// end) to the top, at `index × row_height`, as near as the range allows. The rows counted
-    /// are the list's after the cut of rows past [`MAX_DP`].
+    /// Binds `handle` to the list. [`ScrollHandle::jump_to_row`] and
+    /// [`ScrollHandle::animate_to_row`] bring a row to the top, or the last row for an index past
+    /// the end.
     ///
-    /// In a [measured](VirtualList::measured) list they go to the sum of the heights above the
-    /// row, estimates included, and the row is kept there: rows measured on the way move the
-    /// target of an animated scroll, and rows measured later move nothing on screen.
+    /// In a [measured](VirtualList::measured) list the row stays at the top while the rows around
+    /// it are measured.
     pub fn handle(mut self, handle: ScrollHandle) -> Self {
         self.handle = Some(handle);
         self
     }
 
-    /// Whether the list draws a scroll bar, as [`ScrollView::scroll_bar`](crate::ScrollView::scroll_bar)
-    /// does: by default as the look and the density say. The thumb is as long as the share of the
-    /// rows' height that shows; in a [measured](VirtualList::measured) list that height holds an
-    /// estimate for each row that has not been measured, so the thumb's length changes as rows
-    /// come in and are measured.
+    /// Whether the list draws a scroll bar. By default the look and the density decide. In a
+    /// [measured](VirtualList::measured) list the thumb's length changes as rows are measured.
     pub fn scroll_bar(mut self, bar: ScrollBar) -> Self {
         self.scroll_bar = bar;
         self
     }
 
-    /// Keeps `inset`'s room above the first row and below the last for bars that float over the
-    /// list, as [`ScrollView::content_inset`](crate::ScrollView::content_inset) does: the rows
-    /// scroll under the bars, the rows under them are built, and a handle's row call brings a
-    /// row to rest just under the top bar.
+    /// Keeps room above the first row and below the last for bars that float over the list, as
+    /// [`ScrollView::content_inset`](crate::ScrollView::content_inset) does. The rows scroll under
+    /// the bars, and a handle brings a row to rest just below the top bar.
     pub fn content_inset(mut self, inset: Signal<ContentInset>) -> Self {
         self.inset = InsetSource::Own(inset);
         self
     }
 
-    /// Takes the inset of the nearest [`bars_inset`](crate::bars_inset) around the list, as
-    /// [`ScrollView::under_bars`](crate::ScrollView::under_bars) does.
+    /// Takes the inset of the nearest [`bars_inset`](crate::bars_inset) around the list.
     pub fn under_bars(mut self) -> Self {
         self.inset = InsetSource::Bars;
         self
     }
 
-    /// Lets a pull down at the top of the list refresh it, as
-    /// [`ScrollView::refresh`](crate::ScrollView::refresh) does: see [`refresh`](crate::refresh).
-    /// A list with no rows can be pulled too.
+    /// Lets a pull down at the top refresh the list, even an empty one. See
+    /// [`refresh`](crate::refresh).
     pub fn refresh(mut self, refresh: Refresh) -> Self {
         self.refresh = Some(refresh);
         self
     }
 
-    /// Makes the rows for which `is_header(index)` is true stick: while the rows after a header
-    /// scroll, up to the next one, the header stays at the top of the list, just under a
-    /// [content inset](VirtualList::content_inset), and the next header pushes it up. In a list
-    /// of fixed rows and a [measured](VirtualList::measured) one alike.
+    /// Makes the rows for which `is_header(index)` is true stick to the top of the list, below a
+    /// [content inset](VirtualList::content_inset), while their section scrolls. The next header
+    /// pushes them up.
     ///
     /// ```
     /// use framebind_widgets::{text, virtual_list};
@@ -330,28 +272,23 @@ impl VirtualList {
     ///     .sticky_rows(|i| i % 10 == 0);
     /// ```
     ///
-    /// - What stays is a second build of the header's row, made once the row itself has scrolled
-    ///   past the top. So a header's own state (whether its section is folded) belongs outside
-    ///   the row, and a header wants a fill of its own, or the rows show through it.
-    /// - It takes the header's taps. Accessibility services and the keys reach the header once: its
-    ///   own row while part of it shows, else the copy, which they have before the rows.
-    /// - A row that takes the focus, a page and a [handle](VirtualList::handle)'s row call stay
-    ///   clear of the header at the top: a row called for comes to rest right below its section's
-    ///   header, and a header itself at the top.
+    /// - What sticks is a second build of the header's row. Keep a header's state outside the row,
+    ///   and give the header a fill, or the rows show through it.
+    /// - Screen readers and the keyboard find each header once. The rows that the focus, a page or
+    ///   a [handle](VirtualList::handle) brings in stop below the pinned header.
+    /// - `is_header` is tracked, and is asked for every row when what it reads or the number of
+    ///   rows changes. Keep it quick.
     /// - A [`FocusHandle`](framebind_core::FocusHandle) or a [`ScrollHandle`] bound inside a header
-    ///   names the copy while there is one, and the header's own row again after it.
-    /// - `is_header` is tracked. It is asked for every row when what it reads, or the count of
-    ///   rows, changes, so keep it quick; the list keeps 4 bytes for each header.
+    ///   names the pinned copy while there is one.
     pub fn sticky_rows(mut self, is_header: impl Fn(usize) -> bool + 'static) -> Self {
         self.sticky = Some(Box::new(is_header));
         self
     }
 }
 
-/// The rows to build, `first..end`, for the viewport `viewport` dp tall at `offset` (from the
-/// rows' top: the offset less the content inset's start): the ones it shows (any part of, under
-/// the bars too) and [`BUFFER`] more on each side, within `0..len`. Empty when the offset
-/// lies past the end (the list shrank under it; the clamp comes with the next layout).
+/// The rows to build, `first..end`: the visible ones, also those under the bars, and [`BUFFER`]
+/// more on each side. `offset` is counted from the rows' top. Empty when it lies past the end,
+/// which happens for one layout after the list shrank.
 pub(crate) fn visible_range(
     offset: f32,
     viewport: f32,
@@ -363,7 +300,7 @@ pub(crate) fn visible_range(
     }
     let offset = finite(offset);
     let viewport = finite(viewport).max(0.0);
-    // `as` saturates: a huge offset is usize::MAX, clamped to `len` below.
+    // `as` saturates.
     let top = (offset / row_height).floor().max(0.0) as usize;
     let bottom = ((offset + viewport) / row_height).ceil().max(0.0) as usize;
     let end = bottom.saturating_add(BUFFER).min(len);
@@ -388,7 +325,7 @@ impl View for VirtualList {
             refresh,
             sticky,
         } = self;
-        // Resolved here, where a `bars_inset` around the list is found.
+        // Here, where a `bars_inset` around the list is found.
         let inset = inset.resolve();
         let offset = offset.unwrap_or_else(|| signal(0.0));
         let place = if measured {
@@ -396,7 +333,6 @@ impl View for VirtualList {
         } else {
             Place::Fixed(row_height)
         };
-        // More rows than the content (or the height index) can hold are cut off.
         let max_rows = if measured {
             measured::max_rows(row_height)
         } else {
@@ -417,7 +353,6 @@ impl View for VirtualList {
         if let (Place::Measured(m), Some(headers)) = (&place, headers) {
             m.set_headers(headers);
         }
-        // Made only for a handle: a list without one allocates what it did.
         let row_call = handle.map(|_| match &place {
             Place::Fixed(rh) => fixed_row_calls(rows.clone(), *rh, headers),
             Place::Measured(m) => m.row_calls(rows.clone()),
@@ -475,7 +410,6 @@ impl View for VirtualList {
     }
 }
 
-/// `view` with `option` given to it by `give`, when there is one.
 fn with<T>(
     view: ScrollView,
     option: Option<T>,
@@ -487,8 +421,8 @@ fn with<T>(
     }
 }
 
-/// Binds the content box `body` of a list of fixed rows: `rows() × row_height` tall. Returns the
-/// range of rows to build, for the viewport's frame at the offset `shown`.
+/// Lays out the content box of a list of fixed rows. Returns the range of rows to build at the
+/// offset `shown`.
 fn bind_fixed_body(
     cx: &mut BuildCx,
     body: ElementId,
@@ -502,18 +436,15 @@ fn bind_fixed_body(
         shrink: 0.0,
         ..LayoutStyle::default()
     });
-    // Read from the scope the viewport was made in, so it lives as long as this list.
     let viewport_frame = cx.frame_signal(viewport);
-    // The offset shown, not the app's: the app may dispose that one first.
+    // The app may dispose of its own offset signal first, so this reads the shown one.
     memo(move || {
         let from_rows = shown.get() - inset.get().start();
         visible_range(from_rows, viewport_frame.get().h, row_height, rows())
     })
 }
 
-/// What a handle's row calls ask a list of fixed rows: `index × row_height`, the index clamped to
-/// the last of `rows()`, less the pinned header's height for a row that one of `headers` covers;
-/// `None` with no rows.
+/// Where a row call goes in a list of fixed rows. The index is clamped to the last row.
 fn fixed_row_calls(
     rows: Rc<dyn Fn() -> usize>,
     row_height: f32,
@@ -521,15 +452,14 @@ fn fixed_row_calls(
 ) -> RowCall {
     Box::new(move |index| {
         let row = index.min(rows().checked_sub(1)?);
-        // One row less, for the header over it.
+        // One row less, for the header pinned over it.
         let under = headers.and_then(|headers| headers.over(row)).is_some();
         Some((row - usize::from(under)) as f32 * row_height)
     })
 }
 
-/// A list longer than its content can hold: said once per list, as rows past the cut are
-/// silently unreachable otherwise. The host's log gets the count of rows cut (stderr goes
-/// nowhere on Android), queued before the debug assert so it is there either way.
+/// Warns once that rows are cut, since they cannot be reached. The warning comes before the assert,
+/// so that it is in the log either way.
 fn warn_cut(len: usize, max_rows: usize) {
     warn("ListRowsCut", (len - max_rows) as u64);
     debug_assert!(
@@ -539,7 +469,7 @@ fn warn_cut(len: usize, max_rows: usize) {
     );
 }
 
-/// A row's slot: `height` tall at `top` dp in the body, as wide as it.
+/// The layout of a row's slot in the body.
 fn slot_layout(top: f32, height: Dimension) -> LayoutStyle {
     LayoutStyle {
         position: Position::Absolute,
@@ -554,9 +484,8 @@ fn slot_layout(top: f32, height: Dimension) -> LayoutStyle {
     }
 }
 
-/// Builds the rows of `m.range` in `m.body`, keyed by `key(index)`. Each row's index is a
-/// signal in its scope that its slot's position reads: every run of the keys writes the new
-/// index of each kept row, so a kept row whose item moved is placed again, not rebuilt.
+/// Builds the rows of `m.range`, keyed by `key(index)`. Each run of the keys writes the new index
+/// of every kept row.
 pub(crate) fn mount_rows<K: Eq + Hash + Clone + 'static>(
     cx: &mut BuildCx,
     m: Mount,
@@ -579,7 +508,7 @@ pub(crate) fn mount_rows<K: Eq + Hash + Clone + 'static>(
             )
         }
     };
-    // The kept rows' index signals, and each key's index in the latest run.
+    // The index signals of the built rows, and each key's index in the latest run.
     let placed: Rc<RefCell<HashMap<K, Signal<usize>>>> = Rc::default();
     let latest: Rc<RefCell<HashMap<K, usize>>> = Rc::default();
     let (p, l, keyed) = (placed.clone(), latest.clone(), slots.clone());
@@ -587,7 +516,7 @@ pub(crate) fn mount_rows<K: Eq + Hash + Clone + 'static>(
         body,
         move || {
             if let Slots::Rows(Place::Measured(m)) = &keyed {
-                // `key` and `K`'s hash run while the map is borrowed: they cannot reach it.
+                // `key` and the hash of `K` cannot reach the map that is borrowed here.
                 m.follow_item(|row, len| item_row(&p.borrow(), &|i| key.of(i), row, len));
             }
             let (first, end) = range.get();
@@ -600,7 +529,7 @@ pub(crate) fn mount_rows<K: Eq + Hash + Clone + 'static>(
             for (i, k) in (first..end).zip(&keys) {
                 latest.entry(k.clone()).or_insert(i);
             }
-            // Only queues the slots' layout effects; nothing runs while the maps are borrowed.
+            // Only queues the slots' effects, so nothing runs while the maps are borrowed.
             for (k, at) in p.borrow().iter() {
                 if let Some(&i) = latest.get(k)
                     && at.get_untracked() != i
@@ -647,7 +576,7 @@ pub(crate) fn mount_rows<K: Eq + Hash + Clone + 'static>(
     }
 }
 
-/// The rows' key function: the rows' alone, or shared with the copy of a sticky row.
+/// The key function, shared with the copy of a sticky row if there is one.
 enum Key<F> {
     Own(F),
     Shared(Rc<F>),
@@ -665,9 +594,9 @@ impl<F> Key<F> {
     }
 }
 
-/// The row that holds now the item that was in row `row`, of `len`, when the rows were `placed`
-/// last, or the one that takes its place ([`find_item`]). `None` when that row was not built. Read
-/// untracked: up to 2,001 rows are looked at, and the keys of the rows built are read right after.
+/// The row that now holds the item that was in `row`, or the one that takes its place
+/// ([`find_item`]). `None` when `row` was not built. Untracked, because it looks at up to 2,001
+/// rows.
 fn item_row<K: Eq + Hash>(
     placed: &HashMap<K, Signal<usize>>,
     key: &impl Fn(usize) -> K,

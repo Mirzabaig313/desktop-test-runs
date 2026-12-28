@@ -1,50 +1,45 @@
-//! One pointer of a `MotionEvent` as Kotlin sends it, and the filter that drops the touches
-//! another app's window covers ([`AppConfig::accept_obscured_touches`] turns it off).
+//! A pointer of a `MotionEvent`, and the filter that drops touches while another app's window
+//! covers this one ([`AppConfig::accept_obscured_touches`] turns it off).
 //!
-//! The flags are the event's own (`MotionEvent.getFlags()`), hostile input like every value
-//! from the shell: only the two bits below are read, and every other bit is ignored. The
-//! decision is made here and not in Kotlin because `View.setFilterTouchesWhenObscured` drops
-//! only the view's own dispatch, and `Activity.onTouchEvent` receives the event anyway.
+//! `View.setFilterTouchesWhenObscured` would not be enough: it drops only the view's own dispatch,
+//! and `Activity.onTouchEvent` still gets the event.
 //!
 //! [`AppConfig::accept_obscured_touches`]: crate::AppConfig::accept_obscured_touches
 
 use framebind_core::{PointerEvent, PointerPhase};
 
 use super::{ACTION_CANCEL, ACTION_DOWN, ACTION_MOVE, ACTION_POINTER_DOWN};
-use super::{ACTION_POINTER_UP, ACTION_UP, HostCore, MAX_POINTER_ID, touch_time};
+use super::{ACTION_POINTER_UP, ACTION_UP, HostCore, pointer_id};
 
-/// `MotionEvent.FLAG_WINDOW_IS_OBSCURED` (`0x1`, API 9): the window the event went to is
-/// covered, at the event's position, by another visible window that is not the app's own.
+/// `MotionEvent.FLAG_WINDOW_IS_OBSCURED`: another app's window covers this one at the event's
+/// position.
 pub const FLAG_WINDOW_IS_OBSCURED: i32 = 0x1;
-/// `MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED` (`0x2`, API 29): another window covers some
-/// of the app's window, but not at the event's position. The NDK's `input.h` names only the
-/// first flag, so this value is the Java API's.
+/// `MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED` (API 29): another window covers part of this
+/// one, but not at the event's position.
 pub const FLAG_WINDOW_IS_PARTIALLY_OBSCURED: i32 = 0x2;
 
-/// One pointer of a platform touch event (Android's `MotionEvent`), as the platform side hands
-/// it over. [`HostCore::touch`] checks every field.
-///
-/// [`HostCore::touch`]: super::HostCore::touch
+/// One pointer of a touch event, unchecked. [`HostCore::touch`](super::HostCore::touch) checks
+/// every field.
 #[derive(Clone, Copy, Debug)]
 pub struct PointerSample {
     /// `getActionMasked`.
     pub action: i32,
-    /// The pointer's `getPointerId`.
+    /// `getPointerId`.
     pub pointer: i32,
-    /// The pointer's `getToolType`.
+    /// `getToolType`.
     pub tool_type: i32,
-    /// Position in view px.
+    /// In view px.
     pub x: f32,
-    /// Position in view px.
+    /// In view px.
     pub y: f32,
-    /// The event time in ns.
+    /// In ns.
     pub time_ns: i64,
-    /// The event's `getFlags`; zero for a touch with no flag set.
+    /// `getFlags`.
     pub flags: i32,
 }
 
 impl PointerSample {
-    /// A pointer of an event with no flag set.
+    /// A pointer of an event without flags.
     pub const fn new(
         action: i32,
         pointer: i32,
@@ -64,7 +59,7 @@ impl PointerSample {
         }
     }
 
-    /// The same pointer of an event with the flags `flags`.
+    /// The same pointer, of an event with `flags`.
     #[must_use]
     pub const fn with_flags(mut self, flags: i32) -> PointerSample {
         self.flags = flags;
@@ -72,19 +67,17 @@ impl PointerSample {
     }
 }
 
-/// How much of the app's window another app's window covers where an event landed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Obscuring {
-    /// Neither flag is set (or only bits the host does not know).
+    /// Neither flag is set.
     Clear,
-    /// Another window covers part of the window, elsewhere on screen.
+    /// Another window covers part of this one, elsewhere.
     Partly,
-    /// Another window covers the window where the event landed.
+    /// Another window covers this one where the event landed.
     Fully,
 }
 
 impl Obscuring {
-    /// Reads the two known bits of `flags`; any other bit is ignored.
     pub(super) fn of(flags: i32) -> Obscuring {
         if flags & FLAG_WINDOW_IS_OBSCURED != 0 {
             Obscuring::Fully
@@ -96,21 +89,17 @@ impl Obscuring {
     }
 }
 
-/// What the host does with one pointer of an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Verdict {
-    /// The event goes on to the app.
     Pass,
-    /// The event is dropped: the app never sees it.
+    /// The app never sees the event.
     Drop,
-    /// The pointer's gesture was clean and the window is covered now: the app gets a `Cancel`
-    /// in place of the event, and the pointer's later events are dropped. The `Cancel` ends
-    /// every pointer's gesture, not only this pointer's (`PointerEvent::cancel`).
+    /// The window got covered during the gesture. The app gets a `Cancel` for every pointer instead
+    /// of the event, and this pointer's later events are dropped.
     Cancel,
 }
 
-/// The pointers whose events are dropped until their `Up`, one bit per pointer id (the ids the
-/// host accepts are 0 to 31), and whether the app opted out of dropping.
+/// The pointers whose events are dropped until their `Up`, one bit per pointer id.
 #[derive(Debug)]
 pub(super) struct ObscuredFilter {
     accept: bool,
@@ -118,18 +107,15 @@ pub(super) struct ObscuredFilter {
 }
 
 impl ObscuredFilter {
-    /// A filter that drops obscured touches, or passes every touch when `accept` is true.
     pub(super) fn new(accept: bool) -> ObscuredFilter {
         ObscuredFilter { accept, dropped: 0 }
     }
 
-    /// Judges one pointer's event. `pointer` is an id the host accepted (at most 31).
+    /// Judges one event of `pointer`, an id of at most 31.
     ///
-    /// A `Down` decides its pointer afresh: a fully obscured one starts no gesture and its
-    /// pointer's events are dropped until its `Up`. A `Move` or an `Up` that arrives fully
-    /// obscured for a pointer that is not dropped cancels the gesture, so an obscured `Up`
-    /// never taps. A partly obscured event passes. `Cancel` always passes and forgets every
-    /// dropped pointer.
+    /// A fully obscured `Down` starts no gesture. A `Move` or `Up` that is fully obscured cancels a
+    /// running one, so an obscured `Up` never taps. A partly obscured event passes. `Cancel` always
+    /// passes and resets the filter.
     pub(super) fn judge(&mut self, action: i32, pointer: u32, flags: i32) -> Verdict {
         if self.accept {
             return Verdict::Pass;
@@ -142,7 +128,6 @@ impl ObscuredFilter {
                 Verdict::Pass
             }
             ACTION_DOWN | ACTION_POINTER_DOWN => {
-                // The first finger of a new gesture forgets every earlier one.
                 if action == ACTION_DOWN {
                     self.dropped = 0;
                 }
@@ -174,24 +159,15 @@ impl ObscuredFilter {
 }
 
 impl HostCore {
-    /// Takes one pointer away and leaves the others' gestures as they are: for a platform that
-    /// cancels a single pointer, where `ACTION_CANCEL` ([`HostCore::touch`]) ends every
-    /// pointer's. `pointer` is the id its touches carry. Returns true when a frame is wanted.
-    ///
-    /// The id and the time are checked as a touch's are, and an id out of range changes nothing.
-    /// A pointer whose touches are dropped (obscured) ends its drop, and the app hears nothing.
-    /// A held accent stays: one pointer's end moves neither the caret nor the focus.
+    /// Cancels one pointer and leaves the others' gestures alone, unlike `ACTION_CANCEL`. Returns
+    /// true if a frame is wanted. An invalid id is ignored. A held accent stays.
     pub fn cancel_pointer(&mut self, pointer: i32, time_ns: i64) -> bool {
-        let Some(id) = u32::try_from(pointer)
-            .ok()
-            .filter(|&id| id <= MAX_POINTER_ID)
-        else {
+        let Some(id) = pointer_id(pointer) else {
             return false;
         };
-        let time_ns = touch_time(self.last_touch_ns, time_ns);
-        self.last_touch_ns = time_ns;
+        let time_ns = self.take_event_time(time_ns);
         self.release_ns = 0;
-        // To the filter this is the pointer's end, as its `Up` is.
+        // For the filter this ends the pointer, like an `Up`.
         if self.obscured.judge(ACTION_POINTER_UP, id, 0) == Verdict::Drop {
             return false;
         }
@@ -201,13 +177,11 @@ impl HostCore {
         wanted
     }
 
-    /// Applies the obscured-touch filter to one pointer. `Some(wanted)` means the event is
-    /// refused and `wanted` is the answer to Kotlin; `None` lets it go on. A refused event is
-    /// not an `Up` the app handled, so no fling counts from it.
+    /// Applies the obscured-touch filter. `None` lets the event through. `Some` refuses it and says
+    /// whether a frame is wanted.
     ///
-    /// A dropped `Down` still ends a gesture an earlier `Down` left open (its `Up` or `Cancel`
-    /// was lost), as a clean `Down` does, with a `Cancel` that carries no position. It leaves
-    /// a held accent alone: a dropped touch moves neither the caret nor the focus.
+    /// A dropped `Down` still ends a gesture whose `Up` was lost, as any `Down` does. It leaves a
+    /// held accent alone.
     pub(super) fn refuse_obscured(
         &mut self,
         action: i32,

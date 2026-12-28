@@ -1,6 +1,5 @@
 //! [`Env::lifecycle`]: `Background` while the app is not in the foreground, else `Active` or
-//! `Inactive` by the last [`App::set_active`]; the background wipe of
-//! [`App::set_foreground`] stays as it was.
+//! `Inactive` by the last [`App::set_active`].
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -11,7 +10,7 @@ use crate::element::wipes;
 use crate::testing::AppCounts;
 use crate::{App, BuildCx, Env, Lifecycle, Urgency, announce, effect, open_url, share_text};
 
-/// An app whose root counts how often an effect that reads the lifecycle runs.
+/// The count is of the runs of an effect that reads the lifecycle.
 fn app() -> (App, Env, Rc<Cell<u32>>) {
     let made = slot::<Env>();
     let runs = Rc::new(Cell::new(0));
@@ -43,7 +42,6 @@ fn lifecycle_follows_foreground_and_active() {
     let (mut app, env, runs) = app();
     assert_eq!(lifecycle(&mut app, env), Lifecycle::Active, "at start");
     assert_eq!(runs.get(), 1);
-    // An equal state writes nothing, so nothing runs and no frame is wanted.
     app.set_active(true);
     assert_eq!(runs.get(), 1);
     assert!(app.frame(2 * FRAME_NS).is_none());
@@ -56,7 +54,6 @@ fn lifecycle_follows_foreground_and_active() {
     assert_eq!(lifecycle(&mut app, env), Lifecycle::Background);
     app.set_foreground(true);
     assert_eq!(lifecycle(&mut app, env), Lifecycle::Active);
-    // Back from the background as the last `set_active` left it.
     app.set_active(false);
     app.set_foreground(false);
     app.set_foreground(true);
@@ -79,14 +76,12 @@ fn background_wins_over_active() {
     assert_eq!(lifecycle(&mut app, env), Lifecycle::Background);
     app.set_active(false);
     assert_eq!(lifecycle(&mut app, env), Lifecycle::Background);
-    // The last `set_active` made in the background decides the state on return.
     app.set_active(true);
     app.set_foreground(true);
     assert_eq!(lifecycle(&mut app, env), Lifecycle::Active);
 }
 
-/// An app with a service active, one announcement shown and one waiting, and a link and a
-/// share queued for the host.
+/// With one announcement shown and one waiting, and a link and a share queued for the host.
 fn busy_app() -> App {
     let (mut app, _, _) = app();
     assert!(app.take_accessibility_change());
@@ -104,7 +99,6 @@ fn busy_app() -> App {
 
 #[test]
 fn the_background_wipe_is_unchanged() {
-    // `set_active(false)` alone drops nothing.
     let mut inactive = busy_app();
     let (counts, before) = (AppCounts::of(&inactive), wipes());
     inactive.set_active(false);
@@ -115,7 +109,7 @@ fn the_background_wipe_is_unchanged() {
     kept.set_active(false);
     assert_eq!(kept.take_requests().len(), 2, "the link and the share kept");
 
-    // Going to the background wipes the same with the lifecycle as without.
+    // The background wipes the same with the lifecycle as without.
     let mut plain = busy_app();
     let before = wipes();
     plain.set_foreground(false);
@@ -131,8 +125,6 @@ fn the_background_wipe_is_unchanged() {
     assert_eq!(plain.take_requests(), []);
 }
 
-/// An effect that panics as the app leaves the screen, its auto-lock for example, keeps no
-/// link waiting: it is dropped, wiped, before the panic goes on.
 #[test]
 fn a_panic_on_the_way_out_still_drops_what_waits() {
     let (mut app, env, _) = app();

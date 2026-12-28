@@ -1,6 +1,5 @@
-//! A message whose header has something that `zbus` does not know leaves the connection as it is
-//! (RUSTSEC-2026-0724): `zbus` before 6.9.0 stopped reading for good, so one message of any program
-//! on the bus made the host deaf to the session's lock.
+//! `zbus` before 6.9.0 stopped reading for good at a message with an unknown header field or flag
+//! (RUSTSEC-2026-0724). Any program on the bus could cut the host off that way.
 #![cfg(target_os = "linux")]
 
 mod fixture;
@@ -17,14 +16,14 @@ use futures_lite::{FutureExt, StreamExt};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
 
 const INTERFACE: &str = "org.example.Interface";
-/// The codes of the header fields that a signal needs, and of the two that name its ends.
+/// Header field codes of the D-Bus specification.
 const INTERFACE_FIELD: u8 = 2;
 const MEMBER_FIELD: u8 = 3;
 const DESTINATION_FIELD: u8 = 6;
 const SENDER_FIELD: u8 = 7;
 
-/// Listens to the portal on the bus at `address`, has `disturb` act on the connection of the given
-/// name, and says whether the portal's next signal still arrives, and an answer after it.
+/// Listens to the portal through `connect_to`, passes the listener's bus name to `disturb`, and
+/// returns whether the portal's next signal and an answer after it still arrive.
 fn still_reads(bus: &TestBus, connect_to: Bus, disturb: impl FnOnce(&str)) -> bool {
     let portal = PortalService::serve(&bus.address, async |connection, message| {
         let _ = connection.reply(&message.header(), &7_u32).await;
@@ -66,7 +65,6 @@ fn an_unknown_header_field_does_not_end_the_reading() {
     }));
 }
 
-/// The way of a real program: `dbus-daemon` passes the flag on.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn another_programs_unknown_flag_does_not_end_the_reading() {
@@ -83,8 +81,8 @@ fn another_programs_unknown_flag_does_not_end_the_reading() {
     }));
 }
 
-/// The same with the field. What this `dbus-daemon` does with it is its own affair: 1.13 and later
-/// leave it out, so the relay above has to show the flaw.
+/// `dbus-daemon` 1.13 and later drops the unknown field, so this passes there with any `zbus`. The
+/// test with the relay covers the flaw.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn another_programs_unknown_field_does_not_end_the_reading() {
@@ -102,8 +100,8 @@ fn another_programs_unknown_field_does_not_end_the_reading() {
     }));
 }
 
-/// `zbus` 6.9.0 still stops reading at a message of a type that D-Bus does not have. No program can send
-/// one through a bus: this `dbus-daemon` refuses it, and so does `dbus-broker` (`driver_dispatch_internal`).
+/// `zbus` 6.9.0 still stops at a message of an unknown type. A bus lets none through: `dbus-daemon`
+/// refuses it, and so does `dbus-broker` (`driver_dispatch_internal`).
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn a_message_of_an_unknown_type_does_not_arrive() {
@@ -123,8 +121,8 @@ fn a_message_of_an_unknown_type_does_not_arrive() {
     }));
 }
 
-/// `zbus` would stop reading at a message with a file descriptor, since the socket takes none. The bus
-/// gives none to a program that did not ask for them.
+/// `zbus` would stop at a message with a file descriptor, since the socket takes none. The bus
+/// sends none to a program that did not ask for them.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn a_message_with_a_file_descriptor_does_not_arrive() {
@@ -149,12 +147,11 @@ fn a_message_with_a_file_descriptor_does_not_arrive() {
     }));
 }
 
-/// `message` with the header field that counts its file descriptors.
 fn with_one_descriptor(mut message: Vec<u8>) -> Vec<u8> {
     const FIELDS_LEN: std::ops::Range<usize> = 12..16;
     const FIELDS_START: usize = 16;
     const UNIX_FDS_FIELD: u8 = 9;
-    // The message is padded to 8 already, which is where the next field begins.
+    // The message is already padded to 8, where the next field begins.
     message.extend([UNIX_FDS_FIELD, 1, b'u', 0, 1, 0, 0, 0]);
     let len = u32::try_from(message.len() - FIELDS_START).expect("short");
     message[FIELDS_LEN].copy_from_slice(&len.to_le_bytes());

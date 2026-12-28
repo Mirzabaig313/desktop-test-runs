@@ -1,6 +1,3 @@
-//! Pictures in the damage walk: each picture is hashed with its generation and its slot, so an
-//! upload damages the pictures of its slot and no other instance.
-
 use super::*;
 use crate::backend::{PictureUpload, TextureSlot, TextureUpload};
 use crate::scene::Picture;
@@ -8,8 +5,7 @@ use crate::testing::reference::SimulatedSwapchain;
 
 const SIDE: u32 = 8;
 
-/// A picture of slot `slot` at generation `generation`, an 8 px square at (`x`, 0) showing the
-/// whole of its texture.
+/// `(x, slot, generation)`.
 fn picture(x: f32, slot: u32, generation: u32) -> Picture {
     let side = SIDE as f32;
     Picture {
@@ -24,7 +20,6 @@ fn picture(x: f32, slot: u32, generation: u32) -> Picture {
     }
 }
 
-/// A scene of one picture for each `(x, slot, generation)`, in this order.
 fn pictures(items: &[(f32, u32, u32)]) -> Scene {
     let mut scene = Scene::default();
     for &(x, slot, generation) in items {
@@ -33,7 +28,6 @@ fn pictures(items: &[(f32, u32, u32)]) -> Scene {
     scene
 }
 
-/// A create of an 8 px square of one opaque colour into `slot`.
 fn create(slot: u32, texel: [u8; 4]) -> TextureUpload {
     let pixels = texel.repeat((SIDE * SIDE) as usize);
     TextureUpload::Picture(PictureUpload::Create {
@@ -51,7 +45,6 @@ fn release(slot: u32) -> TextureUpload {
     })
 }
 
-/// The hashes of `scene`'s instances, from a tracker of their own.
 fn hashes_of(scene: &Scene) -> Vec<u64> {
     let mut tracker = DamageTracker::new();
     tracker.track(scene, facts());
@@ -60,7 +53,7 @@ fn hashes_of(scene: &Scene) -> Vec<u64> {
 
 #[test]
 fn an_upload_damages_only_its_slots_pictures() {
-    // Two images: the first two frames are full redraws, each of an image drawn for the first time.
+    // With two images the first two frames are full redraws.
     let mut swapchain = SimulatedSwapchain::new(2, SURFACE);
     let red = [255, 0, 0, 255];
     let scene = pictures(&[(0.0, 0, 1), (100.0, 1, 1)]);
@@ -70,7 +63,6 @@ fn an_upload_damages_only_its_slots_pictures() {
         still.region, None,
         "the second image is drawn for the first time"
     );
-    // Slot 0's picture is replaced: its pictures carry the new generation.
     let uploads = [release(0), create(0, [0, 0, 255, 255])];
     let frame = swapchain.draw(&pictures(&[(0.0, 0, 2), (100.0, 1, 1)]), CLEAR, &uploads);
     assert_eq!(
@@ -96,7 +88,7 @@ fn a_new_generation_changes_the_hash() {
 
 #[test]
 fn a_new_slot_changes_the_hash() {
-    // Two slots at the same generation show different texels through equal bytes.
+    // The bytes of the two instances are equal.
     let before = hashes_of(&pictures(&[(0.0, 3, 1)]));
     let after = hashes_of(&pictures(&[(0.0, 5, 1)]));
     assert_eq!(before.len(), 1, "the picture is hashed");
@@ -131,8 +123,6 @@ fn packing_and_hashing_pictures_allocates_nothing() {
     use crate::draw_plan::GlassForm;
     use crate::pack::opaque::FrameOrdering;
     use crate::pack::{Ring, SplitFrame, pack_split};
-    // A card, pictures of three slots over it, and a card over them: the pictures are numbered,
-    // end the card's run and are hashed with their slots.
     let mut scene = Scene::default();
     let card = |x: f32| Quad {
         bounds: rect(x, 0.0, 40.0, 40.0),
@@ -165,7 +155,6 @@ fn packing_and_hashing_pictures_allocates_nothing() {
             runs,
         )
     };
-    // The first frame grows the run list; the next one is a steady frame.
     pack(0, &mut tracker, &mut runs);
     tracker.commit();
     let mut packed = None;

@@ -1,7 +1,6 @@
 # framebind-widget-pack-example test fixtures
 
-`framebind-text` ships no font, so a widget crate's tests bring their own. This crate's tests use
-the one below, kept here so the crate needs nothing from inside another crate's folders.
+`framebind-text` ships no font, so a widget crate's tests bring their own.
 
 ## MPLUS1p-Latin.ttf
 
