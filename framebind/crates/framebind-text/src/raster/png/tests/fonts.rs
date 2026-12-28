@@ -1,13 +1,10 @@
-//! Strike tables for the tests: `CBLC` and `CBDT` with one strike of several glyphs, and `sbix`
-//! with several strikes, each entry's bytes given whole, so a test can make a header lie; and a
-//! single face's tables taken apart and put together again, a `name` table, and a Latin font
-//! with `CFF ` outlines.
+//! Builds strike tables whose entries are given whole, so that a test can make a header lie, and a
+//! Latin font with `CFF ` outlines.
 
 use crate::test_support::latin_bytes;
 
-/// One glyph's bitmap in a `CBDT` strike: small metrics with the width and height as given (a
-/// PNG's own are at bytes 16 to 23), then its data: for image format 17 the data's length and
-/// the PNG, for format 1 the pixels.
+/// One glyph's bitmap in a `CBDT` strike. The width and height are those of the metrics, whatever
+/// the data says.
 pub(crate) struct CbdtGlyph<'a> {
     pub glyph: u16,
     pub data: &'a [u8],
@@ -18,7 +15,7 @@ pub(crate) struct CbdtGlyph<'a> {
 }
 
 impl<'a> CbdtGlyph<'a> {
-    /// `png` for `glyph`, its metrics' size read from the PNG's header.
+    /// Takes the size from the PNG's header.
     pub(crate) fn of(glyph: u16, png: &'a [u8], bearing_x: i8, bearing_y: i8) -> Self {
         Self {
             glyph,
@@ -31,15 +28,14 @@ impl<'a> CbdtGlyph<'a> {
     }
 }
 
-/// `CBLC` and `CBDT` (version 3.0) with one strike at `ppem` (both axes) and bit depth 32
-/// holding `glyphs` (sorted by glyph id) as PNGs (image format 17), through one index subtable
-/// of format 1 that spans the first to the last glyph; the glyphs between them have no bitmap.
+/// `CBLC` and `CBDT` with one 32-bit strike at `ppem` holding `glyphs`, sorted by glyph id, as
+/// PNGs. The index subtable spans the first to the last glyph, and those between them have no
+/// bitmap.
 pub(crate) fn cbdt_strike(ppem: u8, glyphs: &[CbdtGlyph<'_>]) -> (Vec<u8>, Vec<u8>) {
     cbdt_strike_of(ppem, 32, 17, glyphs)
 }
 
-/// [`cbdt_strike`] with the strike's bit depth and the glyphs' image format (17, or 1 for
-/// pixels stored as they are) as given.
+/// [`cbdt_strike`] with another bit depth and image format (17, or 1 for uncompressed pixels).
 pub(crate) fn cbdt_strike_of(
     ppem: u8,
     bit_depth: u8,
@@ -84,15 +80,13 @@ pub(crate) fn cbdt_strike_of(
     (cblc, cbdt)
 }
 
-/// `base` with [`cbdt_strike`]'s tables.
 pub(crate) fn with_cbdt(base: &[u8], ppem: u8, glyphs: &[CbdtGlyph<'_>]) -> Vec<u8> {
     use crate::test_support::with_table;
     let (cblc, cbdt) = cbdt_strike(ppem, glyphs);
     with_table(&with_table(base, b"CBDT", &cbdt), b"CBLC", &cblc)
 }
 
-/// One entry of an `sbix` strike: the glyph, its origin offset, its graphic type and its data
-/// (a PNG for `png `, a glyph id for `dupe`).
+/// One entry of an `sbix` strike. The data is a PNG for `png `, a glyph id for `dupe`.
 pub(crate) struct SbixEntry<'a> {
     pub glyph: u16,
     pub origin: (i16, i16),
@@ -101,7 +95,6 @@ pub(crate) struct SbixEntry<'a> {
 }
 
 impl<'a> SbixEntry<'a> {
-    /// `png` for `glyph` at the origin.
     pub(crate) fn png(glyph: u16, png: &'a [u8]) -> Self {
         Self {
             glyph,
@@ -112,8 +105,7 @@ impl<'a> SbixEntry<'a> {
     }
 }
 
-/// An `sbix` table (version 1, flags 1) of a font of `num_glyphs` glyphs, one strike per
-/// `(ppem, entries)` in the order given.
+/// An `sbix` table with one strike per `(ppem, entries)`.
 pub(crate) fn sbix_strikes(num_glyphs: u16, strikes: &[(u16, &[SbixEntry<'_>])]) -> Vec<u8> {
     let mut t = Vec::new();
     t.extend(1u16.to_be_bytes());
@@ -162,7 +154,7 @@ pub(crate) fn be32(t: &[u8], at: usize) -> usize {
     u32::from_be_bytes([t[at], t[at + 1], t[at + 2], t[at + 3]]) as usize
 }
 
-/// The tables of a single-face font, by tag, in directory order.
+/// In directory order.
 pub(crate) fn tables(font: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     (0..be16(font, 4))
         .map(|t| {
@@ -175,8 +167,7 @@ pub(crate) fn tables(font: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
         .collect()
 }
 
-/// A single-face font of `tables`, which are sorted by tag. Checksums stay 0: no reader
-/// here checks them.
+/// Checksums stay 0, because no reader here checks them.
 pub(crate) fn font_of(mut tables: Vec<([u8; 4], Vec<u8>)>) -> Vec<u8> {
     tables.sort_by_key(|t| t.0);
     let mut out = 0x0001_0000u32.to_be_bytes().to_vec();
@@ -198,7 +189,7 @@ pub(crate) fn font_of(mut tables: Vec<([u8; 4], Vec<u8>)>) -> Vec<u8> {
     out
 }
 
-/// A `name` table (format 0) with one Windows Unicode record: the family name.
+/// A format 0 `name` table with one record, the family name.
 pub(crate) fn name_table(family: &str) -> Vec<u8> {
     let text: Vec<u8> = family.encode_utf16().flat_map(u16::to_be_bytes).collect();
     let mut t = Vec::new();
@@ -209,7 +200,7 @@ pub(crate) fn name_table(family: &str) -> Vec<u8> {
     t
 }
 
-/// A Type 2 charstring number: the one-byte, two-byte and `28` (16-bit) forms.
+/// A Type 2 charstring number in its one-byte, two-byte or `28` (16-bit) form.
 pub(crate) fn cs_number(v: i32) -> Vec<u8> {
     match v {
         -107..=107 => vec![(v + 139) as u8],
@@ -241,7 +232,7 @@ pub(crate) fn square_charstring() -> Vec<u8> {
     c
 }
 
-/// A `CFF ` INDEX of `items`, with 4-byte offsets.
+/// With 4-byte offsets.
 pub(crate) fn cff_index(items: &[Vec<u8>]) -> Vec<u8> {
     if items.is_empty() {
         return vec![0, 0];
@@ -260,8 +251,8 @@ pub(crate) fn cff_index(items: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// The Latin fixture with `CFF ` outlines in place of `glyf`: every glyph is `endchar` (no
-/// outline) but those `charstrings` names, which take the given Type 2 charstring.
+/// The Latin fixture with `CFF ` outlines: the given charstrings, and `endchar` for every other
+/// glyph.
 pub(crate) fn cff_font(charstrings: &[(u16, Vec<u8>)]) -> Vec<u8> {
     let mut tables: Vec<_> = tables(&latin_bytes())
         .into_iter()
@@ -285,8 +276,8 @@ pub(crate) fn cff_font(charstrings: &[(u16, Vec<u8>)]) -> Vec<u8> {
         b.extend(v.to_be_bytes());
         b
     };
-    // Header, Name INDEX ("F"), Top DICT INDEX (one 17-byte dict), String and Global Subr
-    // INDEXes (empty): 36 bytes, then the CharStrings INDEX, then an empty Private DICT.
+    // Header, Name INDEX ("F"), Top DICT INDEX (one 17-byte dict), String and Global Subr INDEXes
+    // (empty): 36 bytes, then the CharStrings INDEX, then an empty Private DICT.
     let charstrings_at = 36u32;
     let index = cff_index(&strings);
     let private_at = charstrings_at + index.len() as u32;

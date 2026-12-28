@@ -1,7 +1,4 @@
-//! A text that turns secret (its field's kind changes to a secret one, a secret buffer replaces
-//! a plain one, its style turns sensitive) lets go of every layout made while it was plain, at
-//! once, lays out sensitive from then on, and leaves no paragraph of its plain text cached;
-//! other texts keep theirs.
+//! A text that turns secret drops the layouts and the cached paragraph made while it was plain.
 
 use std::rc::Weak;
 
@@ -12,8 +9,7 @@ use framebind_layout::{Dimension, LayoutStyle};
 use super::{Fields, INK, Log, SCALE, SECOND_NS, TOP_B, field, fields, painter, style};
 use crate::{App, BuildCx, ElementId, InputKind, signal};
 
-/// Whether every layout `e` keeps now is a sensitive one (read through its `Debug`, which
-/// names nothing else of a sensitive layout).
+/// Read through `Debug`, which prints nothing else of a sensitive layout.
 fn all_sensitive(f: &mut Fields, e: ElementId) -> bool {
     let kept = f.app.kept_layouts_of(e);
     !kept.is_empty()
@@ -23,9 +19,8 @@ fn all_sensitive(f: &mut Fields, e: ElementId) -> bool {
         })
 }
 
-/// A plain field with "hunter2" in it, painted, its plain layouts and cache entry checked.
+/// A painted plain field with "hunter2".
 fn plain_field_painted() -> (Fields, Vec<Weak<TextLayout>>, usize) {
-    // `fields` paints once.
     let mut f = fields(EditBuffer::new("hunter2"), InputKind::Text);
     let a = f.a.id;
     let held = f.app.kept_layouts_of(a);
@@ -50,7 +45,6 @@ fn a_field_that_turns_to_a_secret_kind_drops_its_plain_layouts_at_once() {
     f.app.frame(2 * SECOND_NS).expect("the revealed text shows");
     let a = f.a.id;
     assert!(all_sensitive(&mut f, a), "laid out sensitive from then on");
-    // Its plain paragraph went when its sensitive layout began; field b's stays.
     assert_eq!(f.app.text_painter_mut().cached_paragraphs(), cached - 1);
 }
 
@@ -79,7 +73,6 @@ fn a_field_that_stays_plain_keeps_its_layouts() {
     let (mut f, held, cached) = plain_field_painted();
     let kind = f.a.kind;
     f.app.update(|| kind.set(InputKind::Email));
-    // Nothing to lay out again: the frame may draw nothing.
     let _ = f.app.frame(2 * SECOND_NS);
     assert!(
         !none_alive(&held),
@@ -90,8 +83,7 @@ fn a_field_that_stays_plain_keeps_its_layouts() {
 
 #[test]
 fn a_secret_field_keeps_its_sensitive_layouts_when_the_caret_moves() {
-    // The kind's effect runs again on every change of the buffer, the caret's included: once
-    // the field is a secret, that drops nothing more and leaves the cache alone.
+    // The effect of the kind runs on every change of the buffer.
     let (mut f, _, _) = plain_field_painted();
     let kind = f.a.kind;
     f.app
@@ -146,8 +138,7 @@ fn a_text_whose_style_turns_sensitive_empties_the_paragraph_cache() {
 
 #[test]
 fn a_plain_buffer_swapped_for_a_secret_one_while_masking_forgets_the_old_text() {
-    // The new content is the bullets, so the sensitive layout that begins is not of the old
-    // text: the old text's own paragraph goes too.
+    // The new layout is of the bullets, so the old text's paragraph has to be dropped on its own.
     let (mut f, held, cached) = plain_field_painted();
     let (kind, buffer) = (f.a.kind, f.a.buffer);
     f.app.update(move || {
@@ -168,8 +159,7 @@ fn a_plain_buffer_swapped_for_a_secret_one_while_masking_forgets_the_old_text() 
     );
 }
 
-/// A plain text holding `note`, then a field of `kind` over a buffer holding `typed`, built in
-/// that order and painted: how many paragraphs the cache keeps.
+/// How many paragraphs are cached after painting a plain text with `note` and a field with `typed`.
 fn cached_after_a_note_and_a_field(
     note: &'static str,
     typed: &'static str,
@@ -195,7 +185,7 @@ fn a_secret_field_built_after_a_plain_text_keeps_its_cached_paragraphs() {
     let plain = cached_after_a_note_and_a_field("a plain note", "", InputKind::Text);
     let masked = InputKind::Secret { revealed: false };
     let secret = cached_after_a_note_and_a_field("a plain note", "", masked);
-    // The plain field's empty text is one paragraph more; the note's is kept either way.
+    // The plain field's empty text is one more paragraph.
     assert!(secret >= 1, "the note's paragraph is kept");
     assert_eq!(secret, plain - 1);
 }
@@ -238,8 +228,7 @@ fn a_canvas_text_whose_style_turns_sensitive_leaves_no_plain_entry() {
 
 #[test]
 fn a_field_built_secret_forgets_nothing() {
-    // It was never laid out plain, so a content it replaces before its first layout (one
-    // bullet, then two) is not forgotten: a plain text showing that same bullet keeps its
+    // The field was never laid out plain. A plain text that shows the same bullet keeps its
     // paragraph.
     let log: Log = std::rc::Rc::default();
     let made = std::rc::Rc::new(std::cell::Cell::new(None));

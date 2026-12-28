@@ -1,56 +1,38 @@
-//! The hosts the platform shell holds, by handle: what the create entry hands out (Android's
-//! `nativeCreate` as a `Long`, the Apple shell's `framebind_host_create` as an `int64_t`) and
-//! every other entry passes back (O-I7).
+//! Maps the handles that a platform shell holds to its hosts.
 //!
-//! A handle is a number, never the host's address. The table that maps it to the host lives on
-//! the thread that created the host (the UI thread: Android's, or the Apple shell's main
-//! thread), so a handle that comes back on another thread finds nothing there, and a handle
-//! whose host was destroyed finds nothing anywhere: a stale or foreign number from the shell is
-//! refused instead of being read as a pointer. Handles are never reused, so one whose host is
-//! gone never names a later host made at the same address. Handle 0 is never issued: to the
-//! shell it means "no host".
+//! A handle is a number, never an address. The table is local to the thread that created the host,
+//! so a handle that is stale or used on another thread finds nothing. Handles are never reused, and
+//! 0 is never issued.
 //!
-//! A lookup marks its host in use until its guard ([`InUse`]) drops: while one entry holds the
-//! host, a nested entry for the same handle (an Android accessibility export that calls into
-//! Java, which calls back) finds nothing, so no second `&mut` to the host exists, and a destroy
-//! frees nothing, so the host is never freed under a live borrow. A call during the thread's
-//! teardown, once the table is gone, finds nothing too.
-//!
-//! Registering a host pushes to the table once (one heap operation per create); a lookup, made
-//! by every entry and every frame, touches no heap.
+//! [`lookup`] marks a host as in use until its guard drops. A nested entry for the same handle then
+//! finds nothing, so there is never a second `&mut` to the host and it is never freed while
+//! borrowed.
 
 use std::cell::{Cell, RefCell};
 
-/// One live host: its handle, its address, and whether an [`InUse`] holds it.
 struct Entry {
     handle: i64,
     host: *mut (),
     in_use: bool,
 }
 
-/// The most hosts one thread holds at once ([`register`] refuses another). An activity holds
-/// one; a recreation holds the old one only until its `onDestroy`.
+/// The most hosts one thread can hold. An activity has one, and two for a moment while it is
+/// recreated.
 pub const MAX_LIVE_HOSTS: usize = 8;
 
 thread_local! {
-    /// The live hosts of this thread: each handle with its host's address and whether an
-    /// entry holds it now.
     static LIVE: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
-    /// The handle the next host gets on this thread.
     static NEXT: Cell<i64> = const { Cell::new(1) };
 }
 
-/// Records `host` and returns its new handle, never 0; `None` when this thread already holds
-/// [`MAX_LIVE_HOSTS`] hosts or has issued every handle (the caller then frees `host`).
+/// Stores `host` and returns its handle. `None` if the thread already holds [`MAX_LIVE_HOSTS`] or
+/// has used up its handles. The caller then frees `host`.
 ///
 /// # Safety
-/// Once this returns a handle, `host` stays live, and is freed only after [`release`] returns
-/// it: every [`lookup`] until then hands it out. While a [`lookup`] guard holds it, nothing
-/// reads or writes it except through that guard. The table keeps no type, and a platform's
-/// exports read every host of their thread's table as one type (Android's `AppRef` as its
-/// `App`, the Apple exports as their `AppleHost`): on a thread where a platform's exports run,
-/// every host registered is a `Box::into_raw` of that type (`hand_out` in each). Only a thread
-/// that runs no such export (a test) may register an address of another type.
+///
+/// `host` must stay valid until [`release`] returns it, and may only be accessed through a
+/// [`lookup`] guard while one exists. A platform's entry points cast every host of their thread to
+/// one type, so on such a thread `host` must be a `Box::into_raw` of that type.
 pub unsafe fn register(host: *mut ()) -> Option<i64> {
     LIVE.try_with(|live| {
         let mut live = live.try_borrow_mut().ok()?;
@@ -71,7 +53,7 @@ pub unsafe fn register(host: *mut ()) -> Option<i64> {
     .flatten()
 }
 
-/// A host held by one entry: found by [`lookup`], marked in use until this drops.
+/// A host in use. The mark is removed on drop.
 pub struct InUse {
     handle: i64,
     host: *mut (),
@@ -86,7 +68,7 @@ impl InUse {
 
 impl Drop for InUse {
     fn drop(&mut self) {
-        // During the thread's teardown the table is gone, and so is the mark.
+        // Fails while the thread is ending, when the table is gone too.
         let _ = LIVE.try_with(|live| {
             if let Ok(mut live) = live.try_borrow_mut()
                 && let Some(e) = live.iter_mut().find(|e| e.handle == self.handle)
@@ -97,9 +79,8 @@ impl Drop for InUse {
     }
 }
 
-/// The host `handle` names on this thread, marked in use until the guard drops; `None` for 0,
-/// an unknown handle, a released one, one made on another thread, one an entry holds now, or
-/// a call during the thread's teardown.
+/// Finds the host of `handle` and marks it as in use. `None` for an unknown or released handle, one
+/// of another thread, and one that is in use.
 pub fn lookup(handle: i64) -> Option<InUse> {
     LIVE.try_with(|live| {
         let mut live = live.try_borrow_mut().ok()?;
@@ -114,8 +95,7 @@ pub fn lookup(handle: i64) -> Option<InUse> {
     .flatten()
 }
 
-/// Whether an entry on this thread holds the host `handle` names now (so [`release`] refuses
-/// it); false for an unknown handle and during the thread's teardown.
+/// Whether the host of `handle` is in use, so that [`release`] would refuse it.
 pub fn is_in_use(handle: i64) -> bool {
     LIVE.try_with(|live| {
         live.try_borrow()
@@ -124,8 +104,7 @@ pub fn is_in_use(handle: i64) -> bool {
     .unwrap_or(false)
 }
 
-/// Forgets `handle` and returns its host, for the caller to free; `None` when [`lookup`] finds
-/// nothing (so a second destroy frees nothing), and while an entry holds the host.
+/// Removes `handle` and returns its host for the caller to free. `None` if it is unknown or in use.
 pub fn release(handle: i64) -> Option<*mut ()> {
     LIVE.try_with(|live| {
         let mut live = live.try_borrow_mut().ok()?;

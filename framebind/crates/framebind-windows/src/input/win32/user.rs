@@ -1,5 +1,4 @@
-//! What the machine tests do as a user would: real input through `SendInput`, which goes to the
-//! window in front.
+//! Real input for the machine tests, through `SendInput`. It goes to the foreground window.
 
 use std::mem::size_of;
 
@@ -17,15 +16,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-/// Brings `hwnd`, a window of this thread, to the front with the keyboard's focus, and puts the
-/// cursor on `at`, on the screen. Windows lets a process take the front only on its rules
-/// (`SetForegroundWindow`): here it is the last to get input, from a move of the mouse over the
-/// window raised above all others, and its thread shares the input state of the window in front
-/// (`AttachThreadInput`) while it asks.
+/// Brings `hwnd`, a window of this thread, to the front with the keyboard focus, and puts the
+/// cursor on `at`. Windows restricts `SetForegroundWindow`, so this thread first gets some input
+/// and shares the input state of the window that is in front.
 pub(crate) fn front_with_cursor_at(hwnd: HWND, at: POINT) {
     let keep = SWP_NOMOVE | SWP_NOSIZE;
-    // SAFETY: each call takes numbers and handles of live windows; a refusal leaves the test to
-    // fail on its own check of the window in front.
+    // SAFETY: every call takes numbers and handles of live windows. After a refusal the test fails
+    // on its own check of the foreground window.
     unsafe {
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, keep);
         let _ = SetCursorPos(at.x, at.y);
@@ -50,14 +47,14 @@ pub(crate) fn front_with_cursor_at(hwnd: HWND, at: POINT) {
     }
 }
 
-/// The window in front and the one with this thread's keyboard focus.
+/// The foreground window, and the window with this thread's focus.
 pub(crate) fn front_and_focus() -> (HWND, HWND) {
-    // SAFETY: neither takes anything.
+    // SAFETY: no arguments.
     unsafe { (GetForegroundWindow(), GetFocus()) }
 }
 
 fn send(inputs: &[INPUT]) -> bool {
-    // SAFETY: the records are whole and the size is theirs.
+    // SAFETY: the records are complete and the size is theirs.
     let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
     sent as usize == inputs.len()
 }
@@ -78,12 +75,12 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, data: u32) -> INPUT {
     }
 }
 
-/// One wheel notch away from the user (`delta` 120).
+/// 120 is one notch away from the user.
 pub(crate) fn wheel(delta: i32) -> bool {
     send(&[mouse(MOUSEEVENTF_WHEEL, 0, delta.cast_unsigned())])
 }
 
-/// A move of one pixel to the right and back.
+/// Moves the mouse one pixel to the right and back.
 pub(crate) fn nudge() -> bool {
     send(&[
         mouse(MOUSEEVENTF_MOVE, 1, 0),
@@ -91,7 +88,7 @@ pub(crate) fn nudge() -> bool {
     ])
 }
 
-/// The keys, each pressed (`false`) or let go (`true`), in order.
+/// Each key with whether it is released, in order.
 pub(crate) fn keys(strokes: &[(u16, bool)]) -> bool {
     let inputs: Vec<INPUT> = strokes
         .iter()
@@ -107,7 +104,7 @@ pub(crate) fn keys(strokes: &[(u16, bool)]) -> bool {
     send(&inputs)
 }
 
-/// `text` as a program types it: each UTF-16 unit pressed and let go, with no key of its own.
+/// Types `text` as a program does, without keys.
 pub(crate) fn unicode(text: &str) -> bool {
     let inputs: Vec<INPUT> = text
         .encode_utf16()
@@ -134,14 +131,14 @@ fn keyboard(key: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
-/// Whether the cursor on the screen is Windows' own of the number `system_cursor`.
+/// Whether the system cursor with this number is on the screen.
 pub(crate) fn cursor_shows(system_cursor: u16) -> bool {
     let mut info = CURSORINFO {
         cbSize: size_of::<CURSORINFO>() as u32,
         ..Default::default()
     };
     let name = PCWSTR(std::ptr::without_provenance(usize::from(system_cursor)));
-    // SAFETY: `info` is sized and outlives the call; the cursor is one of Windows' own.
+    // SAFETY: `info` has its size set and outlives the call. The cursor is one of Windows' own.
     unsafe {
         GetCursorInfo(&mut info).is_ok()
             && LoadCursorW(None, name).is_ok_and(|cursor| cursor == info.hCursor)

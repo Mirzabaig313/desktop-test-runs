@@ -1,4 +1,4 @@
-//! `cross_fade`: the swap, the two children's box, a third key, and reduce motion.
+//! Tests of `cross_fade`.
 
 use framebind_core::{Direction, Env, LayoutStyle, Signal, signal};
 use framebind_test::TestApp;
@@ -45,7 +45,7 @@ impl Faded {
         self.app.frames(frames);
     }
 
-    /// The opacities panels A, B and C are drawn with.
+    /// The opacities of panels A, B and C.
     fn opacities(&self) -> [f32; 3] {
         [RED, GREEN, BLUE].map(|color| opacity(&self.app, color))
     }
@@ -104,7 +104,7 @@ fn cross_fade_swaps_on_a_key_change() {
     for _ in 2..CROSS_FADE_FRAMES {
         f.app.frame();
         let [a, b, _] = f.opacities();
-        // The curve's end is flat: an 8-bit opacity reaches 1 some frames before the end.
+        // The curve is flat at its end, so an 8-bit opacity reaches 1 some frames early.
         assert!(b > last || b == 1.0, "{b}");
         assert_close(a + b, 1.0);
         last = b;
@@ -119,7 +119,7 @@ fn cross_fade_swaps_on_a_key_change() {
 fn the_default_fade_is_composes_tween() {
     let mut f = Faded::new();
     f.turn(B, 1);
-    // 150 ms of 300 along cubic-bezier(0.4, 0, 0.2, 1), which is 0.775561 at the middle.
+    // Half of cubic-bezier(0.4, 0, 0.2, 1), which is 0.775561 there.
     f.app.frames(9);
     let [a, b, _] = f.opacities();
     assert_close(b, 0.775_561);
@@ -230,7 +230,7 @@ fn a_key_changed_twice_before_a_frame_settles() {
     let mut f = Faded::new();
     f.turn(B, 0);
     f.turn(C, 1);
-    // B never showed, so it goes, and A is still there for C to fade in over.
+    // B was never drawn, so it goes and C fades in over A.
     assert_eq!(f.opacities(), [1.0, 0.0, 0.0]);
     assert_eq!(f.built(), ["A", "B", "C"]);
     f.app.settle();
@@ -249,7 +249,7 @@ fn a_returning_key_keeps_its_place() {
         "AB",
         "A fades back in under B, as it was"
     );
-    // B is still on top, so it takes the tap that both cover.
+    // B is still on top and takes the tap that both cover.
     f.app.tap_at(50.0, 25.0);
     assert_eq!(*f.log.tapped.borrow(), ["B"]);
 }
@@ -260,7 +260,7 @@ fn a_key_that_returns_and_a_new_one_leave_two_children() {
     f.turn(B, 4);
     f.turn(A, 1);
     f.turn(C, 1);
-    // A was the one fading in, so B, which was fading out, is the one that goes.
+    // B was fading out, so it is the one that goes.
     let [a, b, c] = f.opacities();
     assert!(a > 0.0 && c > 0.0, "A fades out and C fades in");
     assert_eq!(b, 0.0);
@@ -274,7 +274,7 @@ fn a_key_that_returns_and_a_new_one_leave_two_children() {
 fn a_change_undone_before_a_frame_rests() {
     let mut f = Faded::new();
     f.turn(B, 0);
-    // The frame that draws the change; then A has nothing to move.
+    // This frame draws the change. After it A has nothing left to move.
     f.turn(A, 1);
     assert_eq!(f.opacities(), [1.0, 0.0, 0.0]);
     f.app.assert_at_rest();

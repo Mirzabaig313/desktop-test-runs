@@ -1,6 +1,5 @@
-//! The key and character messages through the driver to the app, by the key route
-//! (`keys::route`): the app first, and Windows (`DefWindowProcW`) for what it does not take, so
-//! Alt+F4, Alt+Space and F10 keep their system meaning whenever the app leaves them.
+//! Key and character messages for the app. What the app does not take goes to `DefWindowProcW`, so
+//! Alt+F4, Alt+Space and F10 keep their meaning.
 
 use framebind_core::{KeyEvent, Modifiers};
 use framebind_host::driver::Driver;
@@ -19,34 +18,28 @@ mod sent_text;
 #[cfg(test)]
 mod tests;
 
-/// What the window does with a key or character message, and what wakes the app next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "the window answers the message, or hands it to Windows"]
 pub(crate) struct KeyAnswer {
-    /// The message goes no further: the app took it, or the route stops it. Otherwise it goes to
-    /// `DefWindowProcW`.
+    /// The message goes no further. Otherwise it goes to `DefWindowProcW`.
     pub(crate) taken: bool,
     pub(crate) next: NextWake,
 }
 
 impl KeyAnswer {
-    /// To Windows, with nothing told to the app.
     const PASS_ON: KeyAnswer = KeyAnswer {
         taken: false,
         next: NextWake::Unchanged,
     };
-    /// Stopped, with nothing told to the app.
     const STOP: KeyAnswer = KeyAnswer {
         taken: true,
         next: NextWake::Unchanged,
     };
 }
 
-/// The keyboard's messages, as the shell hands them to the driver.
 pub(crate) trait KeyboardEvents {
-    /// Takes one key message with `mods` held; `base` is the key's own character
-    /// (`keys::base_character`). The text services were offered it and left it
-    /// (`crate::tsf::keys`).
+    /// A key message that the text services left. `base` is the key's own character
+    /// (`keys::base_character`).
     fn key(
         &mut self,
         message: KeyMessage,
@@ -55,12 +48,12 @@ pub(crate) trait KeyboardEvents {
         now_ns: i64,
     ) -> KeyAnswer;
 
-    /// Takes one key message a text service ate: no app hears of it, and the characters
+    /// A key message that a text service took. The app does not hear of it, and the characters
     /// Windows makes of a press are dropped.
     fn eaten(&mut self, message: KeyMessage) -> KeyAnswer;
 
-    /// Takes one message that may carry a character, with `mods` held; `None` for one that is no
-    /// character message and while the window takes no input: it goes to Windows.
+    /// A message that may carry a character. `None` leaves it to Windows: it is no character
+    /// message, or the window takes no input.
     fn character(
         &mut self,
         msg: u32,
@@ -92,7 +85,6 @@ impl<W: SurfaceWindow, A: AccessibilitySync> KeyboardEvents for Driver<W, Window
     }
 
     fn eaten(&mut self, message: KeyMessage) -> KeyAnswer {
-        // The route stops a key a text service ate, and drops the characters of a press.
         self.shell_input
             .keys
             .step(message, Modifiers::default(), None, true);
@@ -117,7 +109,7 @@ impl<W: SurfaceWindow, A: AccessibilitySync> KeyboardEvents for Driver<W, Window
     }
 }
 
-/// Carries out `step`: the app's key event, finished by `finish`, goes to `App::key_event`.
+/// Carries out `step`. `finish` completes the event before the app gets it.
 fn to_app<W: SurfaceWindow, A: AccessibilitySync>(
     driver: &mut Driver<W, WindowsInput, A>,
     step: KeyStep,

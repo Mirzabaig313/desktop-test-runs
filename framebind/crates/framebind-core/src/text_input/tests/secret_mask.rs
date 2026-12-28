@@ -1,5 +1,5 @@
-//! A revealed secret's node in the accessibility tree: its text by default, the mask while the
-//! host asks for revealed secrets masked (`App::mask_revealed_secrets`, the Windows host).
+//! A revealed secret in the accessibility tree, also with `App::mask_revealed_secrets`, which the
+//! Windows host sets.
 
 use framebind_text::EditBuffer;
 
@@ -8,7 +8,7 @@ use crate::InputKind;
 
 const SECRET: &str = "hunter2";
 
-/// The roles of the tree's text inputs, and whether any node's value holds the secret.
+/// The roles of the text inputs, and whether any node's value holds the secret.
 fn tree_of(mask: bool) -> (Vec<accesskit::Role>, bool) {
     let mut buffer = EditBuffer::new_secret();
     buffer.insert(SECRET);

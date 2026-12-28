@@ -261,12 +261,12 @@ fn every_gallery_page_is_labelled() {
     ];
     for (page, (title, fits)) in pages.into_iter().enumerate() {
         p.open(page);
-        // The Plugins page is the tallest: its last card, File, is many pages down.
-        let steps = if title == "Plugins" { 40 } else { 12 };
+        // The Plugins page is the tallest: its last card, App settings, is many pages down.
+        let steps = if title == "Plugins" { 60 } else { 12 };
         let trees = scroll_through(&mut p, title, steps);
         if title == "Plugins" {
             let last = trees.last().expect("one tree at least");
-            one(last, Role::Button, "Pick");
+            one(last, Role::RadioButton, "Dark");
         }
         if fits {
             assert_eq!(trees.len(), 1, "{title} fits: no page to scroll to");
@@ -757,6 +757,29 @@ fn button_finder(name: &str) -> Finder {
     Finder::label(name).and_role(Role::Button)
 }
 
+/// Asserts, in both themes, that a card alone draws as many glyphs at font scale 2 as at 1: a text
+/// that is cut draws fewer. It counts from the top of `first` down, so the status in the
+/// card's header, which gives way to a large title, is left out.
+fn assert_large_text_is_whole(app: &mut TestApp, first: &Finder) {
+    let config = framebind_test::TestAppConfig::default();
+    // Tall enough for the whole card: what is off the screen is not drawn.
+    app.app_mut()
+        .set_viewport(config.width_px, 4 * config.height_px, config.scale);
+    for dark in [false, true] {
+        app.app_mut().set_system_dark(dark);
+        let [normal, large] = [1.0, 2.0].map(|scale| {
+            app.app_mut().set_font_scale(scale);
+            app.settle();
+            app.assert_at_rest();
+            let top = app.node(first).bounds_dp.y0 as f32 * config.scale;
+            let glyphs = app.scene().glyph_instances();
+            glyphs.filter(|g| g.bounds[1] >= top).count()
+        });
+        assert!(normal > 0);
+        assert_eq!(large, normal, "dark {dark}: a text is cut");
+    }
+}
+
 /// The result line `name` (a label with a value) of an app's accessibility tree.
 fn line_finder(name: &str) -> Finder {
     Finder::label(name).and_role(Role::Label)
@@ -818,9 +841,13 @@ const PLUGINS: usize = 6;
 /// listens on whenever the page is shown.
 const CONNECTIVITY: &str = "framebind.connectivity";
 
-/// What the native side received since the last look, without the Connectivity card's
-/// messages, for the tests of the page's other cards.
-fn without_connectivity(native: &TestNative) -> Vec<Outgoing> {
+/// The notifications plugin's channel, which the gallery's root listens on, and whose abilities the
+/// Notifications card asks for whenever the page is shown.
+const NOTIFICATIONS: &str = "framebind.notifications";
+
+/// What the native side received since the last look, without the messages of the Connectivity and
+/// Notifications cards, for the tests of the page's other cards.
+fn without_cards_that_ask(native: &TestNative) -> Vec<Outgoing> {
     native
         .take()
         .into_iter()
@@ -828,14 +855,14 @@ fn without_connectivity(native: &TestNative) -> Vec<Outgoing> {
             !matches!(
                 m,
                 Outgoing::Listen {
-                    channel: CONNECTIVITY
+                    channel: CONNECTIVITY | NOTIFICATIONS
                 } | Outgoing::Unlisten {
-                    channel: CONNECTIVITY
+                    channel: CONNECTIVITY | NOTIFICATIONS
                 } | Outgoing::Call {
-                    channel: CONNECTIVITY,
+                    channel: CONNECTIVITY | NOTIFICATIONS,
                     ..
                 } | Outgoing::Cancel {
-                    channel: CONNECTIVITY,
+                    channel: CONNECTIVITY | NOTIFICATIONS,
                     ..
                 }
             )
@@ -932,7 +959,7 @@ fn leaving_the_plugins_page_stops_listening() {
     let native = TestNative::install(&mut p.app);
     p.open(PLUGINS);
     assert_eq!(
-        without_connectivity(&native),
+        without_cards_that_ask(&native),
         [Outgoing::Listen {
             channel: "framebind.demo"
         }]
@@ -944,7 +971,7 @@ fn leaving_the_plugins_page_stops_listening() {
     // Back on the page, it listens again and counts from 0.
     p.open(PLUGINS);
     assert_eq!(
-        without_connectivity(&native),
+        without_cards_that_ask(&native),
         [Outgoing::Listen {
             channel: "framebind.demo"
         }]
@@ -958,7 +985,7 @@ fn slow_then_cancel(p: &mut Phone, native: &TestNative) {
     // Slow, then Cancel: the native side gets the cancel.
     click(p, "Slow (5 s)");
     assert_eq!(line(p, "Slow"), "waiting…");
-    let sent = without_connectivity(native);
+    let sent = without_cards_that_ask(native);
     let [
         Outgoing::Call {
             id,
@@ -975,7 +1002,7 @@ fn slow_then_cancel(p: &mut Phone, native: &TestNative) {
     click(p, "Cancel");
     assert_eq!(line(p, "Slow"), "cancelled");
     assert_eq!(
-        without_connectivity(native),
+        without_cards_that_ask(native),
         [Outgoing::Cancel {
             id,
             channel: "framebind.demo"
@@ -987,7 +1014,7 @@ fn slow_then_cancel(p: &mut Phone, native: &TestNative) {
     assert_eq!(line(p, "Slow"), "cancelled");
     // A second Cancel has nothing left to cancel.
     click(p, "Cancel");
-    assert_eq!(without_connectivity(native), []);
+    assert_eq!(without_cards_that_ask(native), []);
 }
 
 /// The Plugins page: a second tap on a button cancels its first call.
@@ -995,7 +1022,7 @@ fn a_second_tap_cancels_the_first(p: &mut Phone, native: &TestNative) {
     // A second tap on a button cancels its first call: they do not pile up.
     click(p, "Device info");
     click(p, "Device info");
-    let sent = without_connectivity(native);
+    let sent = without_cards_that_ask(native);
     assert!(
         matches!(
             sent.as_slice(),
@@ -1014,7 +1041,7 @@ fn a_second_tap_cancels_the_first(p: &mut Phone, native: &TestNative) {
 fn leaving_cancels_the_slow_call_and_unlistens(p: &mut Phone, native: &TestNative) {
     // Leaving the page with a Slow call pending cancels it, and the listener goes last.
     click(p, "Slow (5 s)");
-    let sent = without_connectivity(native);
+    let sent = without_cards_that_ask(native);
     let [
         Outgoing::Call {
             id: slow_id,
@@ -1038,7 +1065,7 @@ fn leaving_cancels_the_slow_call_and_unlistens(p: &mut Phone, native: &TestNativ
     ));
     p.settle();
     assert_eq!(p.depth(), 1);
-    let sent = without_connectivity(native);
+    let sent = without_cards_that_ask(native);
     assert_eq!(
         sent.last(),
         Some(&Outgoing::Unlisten {
@@ -1069,7 +1096,10 @@ fn the_plugins_page_reports_a_missing_native_side() {
 }
 
 mod https_card;
+pub(super) use https_card::{wait_until_changed, wake_channel};
 mod live_update_page;
 mod notice_card;
+mod notifications_card;
 mod platform_cards;
+mod secure_store_card;
 mod widgets_page;

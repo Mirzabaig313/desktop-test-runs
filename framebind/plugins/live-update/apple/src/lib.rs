@@ -28,15 +28,18 @@
 //! What the calls do on Apple systems:
 //!
 //! - **`access`:** `notifications` is whether the app may post notifications; `promotion` is whether
-//!   Live Activities are on: `Unsupported` on the Mac, on Catalyst and before iOS 16.2.
+//!   Live Activities are on: `Unsupported` on the Mac, on Catalyst, before iOS 16.2 and in an app
+//!   that is not built for them: without `NSSupportsLiveActivities` in its `Info.plist`, or without
+//!   the plugin's widget extension.
 //! - **`request_notifications`** shows the system's dialog the first time. The calls after it do not
 //!   wait for the user.
 //! - **`open_promotion_settings`** opens the app's page in an iPhone's Settings. The Mac and Catalyst
 //!   have no such page.
 //! - **A show** is a Live Activity where they are on, whether or not the app may post notifications,
-//!   and else a notification, which shows the title and the text: no chip, no progress and no
-//!   countdown. A live update keeps the form its first show had. The first show of a notification
-//!   raises a banner; a later one replaces it in Notification Center with neither banner nor sound.
+//!   and else a notification, also when ActivityKit refuses the activity for good. It shows the title
+//!   and the text: no chip, no progress and no countdown. A live update keeps the form its first
+//!   show had. The first show of a notification raises a banner; a later one replaces it in
+//!   Notification Center with neither banner nor sound.
 //! - **An end** asks both for the removal at once. It succeeds once the system no longer lists the
 //!   notification and says that the Live Activity is dismissed. While one is known to be on screen it
 //!   fails, and is made again until it succeeds, as long as the app runs.
@@ -48,11 +51,12 @@
 //! does at lock, in the background and with two instances.
 //!
 //! **The notification center's delegate.** The system shows a notification while the app is in front
-//! only when the center's one delegate says so. When the app has set none, this half sets one before
-//! the first show of each live update. That one shows this half's own notifications, no others, and
-//! passes no tap on. An app that posts notifications of its own, or wants their taps, sets its own
-//! delegate when it launches: this half leaves it in place, and it also replaces this half's when it
-//! is set later. It then decides about this half's notifications too, whose identifiers start with
+//! only when the center's one delegate says so. When the app has set none, this half sets the one of
+//! `framebind-notice-center` before the first show of each live update. That one shows the
+//! notifications of Framebind's plugins, no others; a tap on a live update opens the app and tells it
+//! nothing. An app that posts notifications of its own, or wants their taps, sets its own delegate
+//! when it launches: this half leaves it in place, and it also replaces the plugins' when it is set
+//! later. It then decides about this half's notifications too, whose identifiers start with
 //! `dev.framebind.live_update.`; one that it lets through after the live update's end can stay until
 //! the next end.
 //!
@@ -74,18 +78,13 @@
     expect(dead_code, reason = "only Apple systems have Live Activities")
 )]
 mod activity;
+mod failure;
 mod half;
-#[cfg(target_vendor = "apple")]
-#[expect(
-    unsafe_code,
-    reason = "UserNotifications, declared by hand, its completion blocks and the center's delegate"
-)]
-mod notices;
 #[cfg_attr(
     not(any(target_vendor = "apple", test)),
     expect(dead_code, reason = "only Apple systems have a notification center")
 )]
-mod notifier;
+mod notice;
 #[cfg(any(all(target_os = "ios", not(target_abi = "macabi")), test))]
 #[expect(
     unsafe_code,
@@ -97,7 +96,6 @@ mod shim;
     expect(dead_code, reason = "only Apple systems have the surface")
 )]
 mod surface;
-mod wait;
 
 pub use half::LiveUpdateHalf;
 

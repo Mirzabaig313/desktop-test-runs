@@ -1,37 +1,32 @@
-//! Merged semantics (see [`BuildCx::set_merge_semantics`](crate::BuildCx::set_merge_semantics)):
-//! which painted elements a merged element takes in, and the name they give it.
+//! Merged semantics ([`BuildCx::set_merge_semantics`](crate::BuildCx::set_merge_semantics)): which
+//! elements a merged element takes in, and the name they give it.
 //!
-//! One rule, [`keeps_node`], decides both what has a node and what is read into a name, so a
-//! descendant's text is read in exactly one place: its own node or its merged ancestor's name.
+//! [`keeps_node`] decides both, so each text is read in one place: in a node of its own or in the
+//! merged name.
 
 use framebind_text::hash::{FxBuildHasher, FxHashMap};
 
-use super::{faded, runs_on_click};
+use super::{left_out, runs_on_click};
 use crate::element::{Element, ElementId, Tree};
 use crate::paint::Hit;
 use crate::semantics::{LiveRegion, Role, Semantics};
 
-/// What one tree build knows of the merged elements. Made for one build and dropped with it,
-/// so no name outlives the tree that carries it (the lock path wipes the tree's texts, and no
-/// copy is kept here).
+/// The merged elements of one tree build. It is dropped with the build, so no copy of a text
+/// outlives it.
 pub(super) struct Merges {
-    /// Whether the paint holds a merged element. Without one nothing is merged away and
-    /// nothing is allocated: a tree with no merge builds as it did before merges existed.
+    /// Whether anything is merged. Without a merge nothing is allocated.
     any: bool,
-    /// For each element looked at: the merged element whose merge takes in its children,
-    /// if any.
+    /// For each element looked at, the merged element that takes in its children.
     over: FxHashMap<ElementId, Option<ElementId>>,
-    /// The elements met on the way up, given the answer found at the top.
+    /// The elements passed on the way up.
     path: Vec<ElementId>,
-    /// The elements a name walk has still to visit.
+    /// The elements a name still has to visit.
     stack: Vec<ElementId>,
-    /// The one buffer every name of the build is written in.
+    /// The buffer that every name is written in.
     name: String,
 }
 
 impl Merges {
-    /// The merges of the paint `hits`, as `tree` holds them. Paint reaches an element only
-    /// through its painted parent, so a merged element above a painted one is painted too.
     pub fn of(tree: &Tree, hits: &[Hit]) -> Merges {
         let merged = |h: &Hit| tree.elements.get(h.id).is_some_and(|e| e.merge_semantics);
         let any = hits.iter().any(merged);
@@ -45,9 +40,8 @@ impl Merges {
         }
     }
 
-    /// The merged ancestor that takes `id` in, if any: `id` does not keep a node of its own
-    /// ([`keeps_node`]), and the nearest ancestor that is merged or keeps a node is merged. The
-    /// caller merges `id` away only when that ancestor has a node in the build.
+    /// The merged ancestor that takes `id` in, if any. The caller has to check that this ancestor
+    /// has a node.
     pub fn merged_into(&mut self, tree: &Tree, id: ElementId) -> Option<ElementId> {
         if !self.any {
             return None;
@@ -55,9 +49,8 @@ impl Merges {
         self.merge_over(tree, id).filter(|&m| m != id)
     }
 
-    /// The merged element whose merge takes in `id`'s children: `id` itself when it is merged,
-    /// none when it keeps a node of its own, else its parent's. Each element looked at is
-    /// remembered, so a build walks each ancestor chain once.
+    /// The merged element that takes in the children of `id`. The answer is remembered for every
+    /// element on the way up.
     fn merge_over(&mut self, tree: &Tree, id: ElementId) -> Option<ElementId> {
         self.path.clear();
         let mut at = Some(id);
@@ -73,7 +66,7 @@ impl Merges {
             if element.merge_semantics {
                 break Some(e);
             }
-            // `Tree::set_children` refuses cycles; the bound is a second guard.
+            // The bound guards against a cycle, which `Tree::set_children` refuses.
             if stands_alone(element) || self.path.len() > tree.elements.len() {
                 break None;
             }
@@ -85,10 +78,9 @@ impl Merges {
         answer
     }
 
-    /// The name of the merged element `m`: what its merged descendants say, joined with ", ",
-    /// depth first through the element tree with each element's on-top children after its
-    /// others (the tree's reading order). A hidden or faded-out element, and one that keeps a
-    /// node of its own, adds nothing, nor does anything it holds. `None` when nothing is read.
+    /// The name of the merged element `m`: the texts of its descendants in reading order, joined
+    /// with ", ". Hidden and faded-out elements and those that keep a node are left out with their
+    /// subtrees. `None` when there is no text.
     pub fn name(&mut self, tree: &Tree, m: ElementId) -> Option<String> {
         self.name.clear();
         self.stack.clear();
@@ -97,7 +89,7 @@ impl Merges {
         }
         let mut steps = 0;
         while let Some(e) = self.stack.pop() {
-            // `Tree::set_children` refuses cycles; the bound is a second guard.
+            // The bound guards against a cycle, which `Tree::set_children` refuses.
             steps += 1;
             if steps > tree.elements.len() {
                 break;
@@ -105,19 +97,17 @@ impl Merges {
             let Some(element) = tree.elements.get(e) else {
                 continue;
             };
-            let hidden = element.semantics.as_ref().is_some_and(|s| s.hidden) || faded(element);
-            if hidden || keeps_node(element) {
+            if left_out(element) || keeps_node(element) {
                 continue;
             }
             read_into(&mut self.name, element);
             push_children(&mut self.stack, tree, element);
         }
-        // An exact copy for the node: the buffer stays for the next name.
         (!self.name.is_empty()).then(|| self.name.as_str().to_owned())
     }
 }
 
-/// Pushes `element`'s children so they pop in reading order: the others, then the on-top ones.
+/// Pushes the children so that the on-top ones are popped last.
 fn push_children(stack: &mut Vec<ElementId>, tree: &Tree, element: &Element) {
     let on_top = |c: &ElementId| tree.elements.get(*c).is_some_and(|el| el.on_top);
     let children = &element.children;
@@ -125,17 +115,13 @@ fn push_children(stack: &mut Vec<ElementId>, tree: &Tree, element: &Element) {
     stack.extend(children.iter().filter(|c| !on_top(c)).rev());
 }
 
-/// Whether `element` keeps a node of its own inside a merge, so nothing of it joins the merged
-/// name: it is merged itself, or it [stands alone](stands_alone).
+/// Whether `element` keeps a node of its own inside a merge and adds nothing to the name.
 pub(super) fn keeps_node(element: &Element) -> bool {
     element.merge_semantics || stands_alone(element)
 }
 
-/// Whether `element` stands on its own inside a merge: a text that may be a secret (decided on
-/// the element, before any of its semantics is read), something a click runs, a text input,
-/// an adjustable or paging element, one with extra actions, a live or modal one, or a
-/// [container of a set](holds_a_set). Whether it is disabled does not count, so the tree's
-/// shape does not follow the enabled state.
+/// Whether `element` needs a node of its own: a secret text, a control, or the container of a set.
+/// Being disabled makes no difference, so that the shape of the tree stays the same.
 fn stands_alone(element: &Element) -> bool {
     element.text.as_ref().is_some_and(|t| t.holds_secret())
         || runs_on_click(element)
@@ -149,9 +135,7 @@ fn stands_alone(element: &Element) -> bool {
             .is_some_and(|s| s.live != LiveRegion::Off || s.modal || holds_a_set(s.role))
 }
 
-/// Whether `role` is a container of a set whose items keep nodes: a list, a radio group, a tab
-/// list, a menu or a list box. Merged away, it would lose its set size, and its items their
-/// group.
+/// Merged away, these would lose their set size, and their items the group.
 fn holds_a_set(role: Role) -> bool {
     matches!(
         role,
@@ -159,8 +143,8 @@ fn holds_a_set(role: Role) -> bool {
     )
 }
 
-/// Appends what `element` says to `name`: its label, then a label's value (a text's text, as
-/// its default semantics give it; an editor's text comes from its text input, never from here).
+/// Appends the label of `element`, and the value too if it is a label. An editor's text is never
+/// read here.
 fn read_into(name: &mut String, element: &Element) {
     match &element.semantics {
         Some(s) => {
@@ -176,7 +160,7 @@ fn read_into(name: &mut String, element: &Element) {
     }
 }
 
-/// Appends `part` to `name`, after ", " when `name` holds something. An empty part adds nothing.
+/// Appends `part`, separated by ", ".
 fn append(name: &mut String, part: Option<&str>) {
     let Some(part) = part.filter(|p| !p.is_empty()) else {
         return;
@@ -187,9 +171,8 @@ fn append(name: &mut String, part: Option<&str>) {
     name.push_str(part);
 }
 
-/// The role of a merged element's node when it is a named element with no role of its own: a
-/// group, which services read, where a generic container is passed through and its name lost.
-/// `None` otherwise: the semantics' role holds.
+/// The role of a merged element that has a name but no role. Services skip a generic container and
+/// would lose the name.
 pub(super) fn named_group(semantics: &Semantics) -> Option<accesskit::Role> {
     (semantics.role == Role::Group && semantics.label.is_some()).then_some(accesskit::Role::Group)
 }

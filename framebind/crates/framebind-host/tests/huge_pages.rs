@@ -1,6 +1,6 @@
-//! `ZeroOnFree` on Linux asks for huge pages in exactly the whole huge pages of a large block: read
-//! from the flags the kernel shows for each mapping (`/proc/self/smaps`). A binary of its own, so
-//! no other test's blocks lie beside this one's.
+//! `ZeroOnFree` asks for huge pages in exactly the whole huge pages of a large block. This is read
+//! from `/proc/self/smaps`, so the test has a binary of its own, without other tests' blocks
+//! nearby.
 #![cfg(target_os = "linux")]
 
 use std::alloc::{GlobalAlloc, Layout};
@@ -15,8 +15,7 @@ const LEAST: usize = 8 * MIB;
 
 static ALLOCATOR: ZeroOnFree = ZeroOnFree::system();
 
-/// The parts of `start..end` whose mapping asks for huge pages (the flag `hg`), joined where they
-/// touch.
+/// The parts of `start..end` that ask for huge pages (the flag `hg`).
 fn asked_in(start: usize, end: usize) -> Vec<(usize, usize)> {
     let text = std::fs::read_to_string("/proc/self/smaps").expect("the process's mappings");
     let mut asked: Vec<(usize, usize)> = Vec::new();
@@ -42,8 +41,7 @@ fn asked_in(start: usize, end: usize) -> Vec<(usize, usize)> {
     asked
 }
 
-/// Checks a live block of `len` bytes: every whole huge page in it is asked for when `asks`, and
-/// nothing else of it.
+/// Checks that the block asks for all its whole huge pages if `asks`, and for nothing otherwise.
 fn check(block: *mut u8, len: usize, asks: bool) {
     assert!(!block.is_null());
     let (start, end) = (block.addr(), block.addr() + len);
@@ -63,9 +61,9 @@ fn a_large_block_asks_for_its_whole_huge_pages() {
     }
     let layout = |len| Layout::from_size_align(len, 16).expect("a layout");
     for (len, asks) in [(LEAST - 1, false), (LEAST, true), (17 * MIB + 3, true)] {
-        // No large block is freed: glibc then maps each by itself, and none has flags an older one
-        // left.
-        // SAFETY: the sizes are not zero, and `small` has the layout it is handed over with.
+        // The blocks are never freed, so glibc maps each separately and none inherits the flags of
+        // an older one.
+        // SAFETY: the sizes are not zero, and `small` is passed with its own layout.
         unsafe {
             check(ALLOCATOR.alloc(layout(len)), len, asks);
             check(ALLOCATOR.alloc_zeroed(layout(len)), len, asks);

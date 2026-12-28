@@ -109,7 +109,6 @@ fn grow_distributes_free_space_by_weight() {
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 100.0, 50.0));
     assert_eq!(t.frame(k[1]), fr(100.0, 0.0, 200.0, 50.0));
 
-    // With a fixed sibling the remainder is shared.
     let fixed = boxed(60.0, 10.0);
     let (mut t, r, k) = tree_with(row(300.0, 50.0), &[fixed, a, b]);
     run(&mut t, r, (300.0, 50.0));
@@ -212,13 +211,12 @@ fn percent_of_definite_parent() {
     };
     let (mut t, r, k) = tree_with(root, &[child]);
     run(&mut t, r, (500.0, 500.0));
-    // Percent of the content box: (220 - 20) / 2 and (120 - 20) / 4.
     assert_eq!(t.frame(k[0]), fr(10.0, 10.0, 100.0, 25.0));
 }
 
 #[test]
 fn percent_of_auto_parent_is_auto() {
-    // The middle box is as wide as its text; a percentage child cannot size it.
+    // The middle box is as wide as its text. A percentage child cannot size it.
     let mut t = LayoutTree::new();
     let r = t.new_node(row(300.0, 300.0), false);
     let mid = t.new_node(
@@ -240,9 +238,8 @@ fn percent_of_auto_parent_is_auto() {
     let mut text = FakeText::default();
     text.chars.insert(leaf, 4);
     t.compute(r, (300.0, 300.0), &mut text);
-    // Intrinsic pass: the percentage is Auto, so the leaf is its natural 40 wide.
+    // The percentage counts as `Auto` while the box is measured, and resolves once it has a width.
     assert_eq!(t.frame(mid).w, 40.0);
-    // Then the box is definite and the percentage resolves against it.
     assert_eq!(t.frame(leaf).w, 20.0);
     assert!(t.frame(mid).h.is_finite());
 }
@@ -285,10 +282,9 @@ fn absolute_child_is_placed_by_inset_outside_flow() {
     let flow = boxed(50.0, 50.0);
     let (mut t, r, k) = tree_with(root, &[flow, abs, abs_stretch, abs_right, flow]);
     run(&mut t, r, (200.0, 200.0));
-    // Flow children ignore the absolute ones.
     assert_eq!(t.frame(k[0]), fr(8.0, 8.0, 50.0, 50.0));
     assert_eq!(t.frame(k[4]), fr(8.0, 58.0, 50.0, 50.0));
-    // Offsets are measured from the padding box, which starts at the parent's border box.
+    // Offsets start at the parent's border box, not inside its padding.
     assert_eq!(t.frame(k[1]), fr(10.0, 20.0, 30.0, 30.0));
     assert_eq!(t.frame(k[2]), fr(10.0, 5.0, 180.0, 5.0));
     assert_eq!(t.frame(k[3]), fr(166.0, 184.0, 30.0, 10.0));
@@ -319,7 +315,7 @@ fn measured_leaf_wraps_to_available_width() {
     text.chars
         .extend([(stretched, 25), (start, 25), (short, 3)]);
     t.compute(r, (100.0, 500.0), &mut text);
-    // 25 chars = 250 dp natural; 10 chars per line at 100 dp -> 3 lines.
+    // 250 dp of text in 100 dp: three lines.
     assert_eq!(t.frame(stretched), fr(0.0, 0.0, 100.0, 60.0));
     assert_eq!(t.frame(start), fr(0.0, 60.0, 100.0, 60.0));
     assert_eq!(t.frame(short), fr(0.0, 120.0, 30.0, 20.0));
@@ -342,7 +338,7 @@ fn degenerate_inputs_give_finite_frames() {
         width: Dimension::Percent(nan),
         height: dp(-10.0),
         min_width: dp(500.0),
-        max_width: dp(100.0), // min > max
+        max_width: dp(100.0),
         min_height: Dimension::Percent(inf),
         grow: nan,
         shrink: -3.0,
@@ -444,7 +440,6 @@ fn clean_subtree_skips_measure() {
     assert_eq!(text.calls, first_calls, "clean tree must not re-measure");
     assert_eq!(before, (t.frame(a), t.frame(b)));
 
-    // Dirtying one leaf re-measures only that leaf's queries, not the clean sibling.
     text.chars.insert(a, 5);
     t.mark_dirty(a);
     let calls_before = text.calls;
@@ -455,20 +450,9 @@ fn clean_subtree_skips_measure() {
     t.compute(r, (200.0, 100.0), &mut text);
     assert_eq!(text.calls, after_dirty);
 
-    // A different available size lays out again.
     t.compute(r, (300.0, 100.0), &mut text);
-    assert_eq!(t.frame(r).w, 200.0); // fixed width root
-    let s = LayoutStyle {
-        width: dp(120.0),
-        ..row(0.0, 100.0)
-    };
-    t.set_style(
-        r,
-        LayoutStyle {
-            width: s.width,
-            ..row(0.0, 100.0)
-        },
-    );
+    assert_eq!(t.frame(r).w, 200.0);
+    t.set_style(r, row(120.0, 100.0));
     t.compute(r, (300.0, 100.0), &mut text);
     assert_eq!(t.frame(r).w, 120.0);
 }
@@ -498,7 +482,7 @@ fn remove_frees_subtree() {
         "parent re-laid out without the removed child"
     );
 
-    // Slots are reused without resurrecting stale ids; stale ids are harmless.
+    // Slots are reused, and stale ids do nothing.
     let d = t.new_node(LayoutStyle::default(), false);
     assert_ne!(d, a);
     t.set_children(r, &[a, b, d, r]);
@@ -514,10 +498,10 @@ fn set_children_refuses_cycles_and_moves_children() {
     let a = t.new_node(LayoutStyle::default(), false);
     let b = t.new_node(LayoutStyle::default(), false);
     t.set_children(a, &[b]);
-    t.set_children(b, &[a]); // would make a cycle
+    t.set_children(b, &[a]); // a cycle
     run(&mut t, a, (10.0, 10.0));
     let c = t.new_node(LayoutStyle::default(), false);
-    t.set_children(c, &[b]); // moves b out of a
+    t.set_children(c, &[b]);
     run(&mut t, c, (10.0, 10.0));
     assert_eq!(t.frame(b).w, 10.0);
 }
@@ -562,8 +546,7 @@ fn right_only_anchors_right() {
 
 #[test]
 fn shrink_floor_at_zero_counts_as_violation() {
-    // X shrinks hard (factor 1000), Y is capped at 50. X's proposal goes below zero, which is a
-    // min violation; with the total violation positive X freezes at 0 and Y takes the rest.
+    // `x` wants to shrink below zero, a min violation. It freezes at 0 and `y` takes the rest.
     let x = LayoutStyle {
         shrink: 1000.0,
         ..boxed(10.0, 10.0)
@@ -605,7 +588,7 @@ fn fixed_size_floors_at_padding() {
 fn shrink_is_weighted_by_basis_times_shrink() {
     let (mut t, r, k) = tree_with(row(90.0, 10.0), &[boxed(100.0, 10.0), boxed(50.0, 10.0)]);
     run(&mut t, r, (90.0, 10.0));
-    // Overflow 60 split 100:50 -> 40 and 20.
+    // The overflow of 60 is split 100:50.
     assert_eq!(t.frame(k[0]).w, 60.0);
     assert_eq!(t.frame(k[1]).w, 30.0);
     assert_eq!(t.frame(k[1]).x, 60.0);
@@ -658,7 +641,6 @@ fn justify_with_negative_free_space_falls_back_to_start() {
 
 #[test]
 fn degenerate_inputs_give_concrete_frames() {
-    // min > max: min wins.
     let s = LayoutStyle {
         min_width: dp(500.0),
         max_width: dp(100.0),
@@ -668,7 +650,6 @@ fn degenerate_inputs_give_concrete_frames() {
     run(&mut t, r, (1000.0, 10.0));
     assert_eq!(t.frame(k[0]).w, 500.0);
 
-    // Percent of a 0-size parent.
     let p = LayoutStyle {
         width: Dimension::Percent(50.0),
         height: Dimension::Percent(50.0),
@@ -679,12 +660,11 @@ fn degenerate_inputs_give_concrete_frames() {
     assert_eq!(t.frame(r), fr(0.0, 0.0, 0.0, 0.0));
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 0.0, 0.0));
 
-    // 1e30 is capped at MAX_DP (cross axis) and shrinks into the line (main axis).
+    // Capped at `MAX_DP` on the cross axis, shrunk into the line on the main axis.
     let (mut t, r, k) = tree_with(row(100.0, 100.0), &[boxed(1.0e30, 1.0e30)]);
     run(&mut t, r, (100.0, 100.0));
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 100.0, crate::MAX_DP));
 
-    // Negative and NaN available sizes give a 0 x 0 root.
     let (mut t, r, _) = tree_with(LayoutStyle::default(), &[boxed(10.0, 10.0)]);
     run(&mut t, r, (-5.0, f32::NAN));
     assert_eq!(t.frame(r), fr(0.0, 0.0, 0.0, 0.0));
@@ -726,18 +706,15 @@ fn stale_cache_reparent_remove_and_parent_resize() {
     assert_eq!(t.frame(b), fr(0.0, 30.0, 100.0, 0.0));
     assert_eq!(t.frame(c), fr(50.0, 0.0, 50.0, 30.0));
 
-    // Parent size changes, child size does not: the child moves.
     run(&mut t, r, (200.0, 200.0));
     assert_eq!(t.frame(c), fr(150.0, 0.0, 50.0, 30.0));
 
-    // Reparent.
     t.set_children(b, &[c]);
     run(&mut t, r, (200.0, 200.0));
     assert_eq!(t.frame(a), fr(0.0, 0.0, 200.0, 0.0));
     assert_eq!(t.frame(b), fr(0.0, 0.0, 200.0, 30.0));
     assert_eq!(t.frame(c), fr(150.0, 0.0, 50.0, 30.0));
 
-    // Remove.
     t.remove(c);
     run(&mut t, r, (200.0, 200.0));
     assert_eq!(t.frame(b), fr(0.0, 0.0, 200.0, 0.0));
@@ -758,7 +735,7 @@ fn set_children_large_is_linear() {
     let reversed: Vec<NodeId> = kids.iter().rev().copied().collect();
     t.set_children(a, &reversed);
     input += K;
-    // Half moves to `b`, given twice, with `b` itself: duplicates and `b` are ignored.
+    // Half of the children move to `b`, given twice and together with `b` itself.
     let mut half: Vec<NodeId> = kids[..K / 2].to_vec();
     half.extend_from_slice(&kids[..K / 2]);
     half.push(b);
@@ -773,10 +750,9 @@ fn set_children_large_is_linear() {
     );
     assert_eq!(t.node(b).map(|n| n.children.len()), Some(K / 2));
     assert_eq!(t.node(b).and_then(|n| n.parent), Some(a));
-    // The other half was dropped from `a`, detached.
     assert_eq!(t.node(kids[K - 1]).and_then(|n| n.parent), None);
     assert_eq!(t.node(kids[0]).and_then(|n| n.parent), Some(b));
-    // Still no cycles: `a` is `b`'s parent, so `b` cannot take `a`, nor a child its ancestor.
+    // `a` is the parent of `b`, so neither `b` nor its child can take it.
     t.set_children(b, &[a, kids[0]]);
     assert_eq!(
         t.node(b).map(|n| n.children.as_slice()),
@@ -802,34 +778,28 @@ fn set_children_survives_stamp_wraparound() {
     t.set_children(a, &[b]);
     for i in 0..5 {
         t.stamp = u32::MAX - 4 + i;
-        // `a` is `b`'s ancestor: refused at every point of the wrap.
         t.set_children(b, &[a, a]);
         assert_eq!(t.node(b).map(|n| n.children.len()), Some(0));
         assert_eq!(t.node(a).map(|n| n.children.as_slice()), Some(&[b][..]));
     }
 }
 
-/// A chain of `n` nodes with 1 dp padding all round, each the only child of the one before.
+/// A chain of `n` nodes with 1 dp padding, each the only child of the one before.
 fn padded_chain(t: &mut LayoutTree, n: usize) -> Vec<NodeId> {
     let pad = LayoutStyle {
-        padding: Edges {
-            top: 1.0,
-            end: 1.0,
-            bottom: 1.0,
-            start: 1.0,
-        },
+        padding: Edges::all(1.0),
         ..Default::default()
     };
     let ids: Vec<NodeId> = (0..n).map(|_| t.new_node(pad, false)).collect();
-    // Bottom up, so each `set_children` dirties a one-node ancestor chain.
+    // Bottom up, so that each `set_children` has one ancestor to dirty.
     for i in (0..n - 1).rev() {
         t.set_children(ids[i], &[ids[i + 1]]);
     }
     ids
 }
 
-/// Runs `f` on a thread with the default 2 MiB test stack, set explicitly so a larger
-/// `RUST_MIN_STACK` cannot hide an overflow.
+/// Runs `f` on a 2 MiB stack, the default for threads. A larger `RUST_MIN_STACK` would hide an
+/// overflow.
 fn on_2_mib_stack(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
         .stack_size(2 << 20)
@@ -846,7 +816,6 @@ fn deep_tree_is_cut_at_max_depth_without_overflowing_the_stack() {
         let cap = crate::flex::MAX_DEPTH;
         let mut t = LayoutTree::new();
         let ids = padded_chain(&mut t, N);
-        // A text leaf at the very bottom, far past the cap: never measured.
         let leaf = t.new_node(LayoutStyle::default(), true);
         t.set_children(ids[N - 1], &[leaf]);
         let mut text = FakeText::default();
@@ -855,8 +824,7 @@ fn deep_tree_is_cut_at_max_depth_without_overflowing_the_stack() {
 
         assert_eq!(t.frame(ids[0]), fr(0.0, 0.0, 1000.0, 1000.0));
         for (d, &id) in ids.iter().enumerate().take(cap + 1).skip(1) {
-            // Stretched across, 1 dp in from each side, and as tall as the padding of the
-            // nodes down to depth `cap`, whose children are left out.
+            // As tall as the padding of the nodes down to depth `cap`.
             let w = 1000.0 - 2.0 * d as f32;
             let h = 2.0 * (cap - d + 1) as f32;
             assert_eq!(t.frame(id), fr(1.0, 1.0, w, h), "depth {d}");
@@ -868,7 +836,6 @@ fn deep_tree_is_cut_at_max_depth_without_overflowing_the_stack() {
         assert_eq!(text.calls, 0, "a leaf past the cap is never measured");
         assert_eq!(t.depth_cuts, 1);
 
-        // A second pass over the same tree warns no more.
         t.mark_dirty(leaf);
         t.compute(ids[0], (1000.0, 1000.0), &mut text);
         assert_eq!(t.depth_cuts, 1, "one warning per tree, not per pass");
@@ -886,12 +853,12 @@ fn depth_cut_is_not_kept_once_the_subtree_is_shallow_enough() {
     let mut t = LayoutTree::new();
     let ids = padded_chain(&mut t, cap + 10);
     run(&mut t, ids[0], (1000.0, 1000.0));
-    // At depth `cap - 1`: its own padding and its child's; the grandchild is left out.
+    // Its own padding and its child's. The grandchild is left out.
     let x = ids[cap - 1];
     assert_eq!(t.frame(x).h, 4.0);
 
-    // Lifted to depth 1, its chain of 11 nodes fits. Nothing in that chain changed, so a
-    // size cached while it was cut would wrongly survive the move.
+    // At depth 1 the whole chain fits. The move leaves the chain clean, so sizes cached while it
+    // was cut must be dropped.
     t.set_children(ids[0], &[x]);
     run(&mut t, ids[0], (1000.0, 1000.0));
     assert_eq!(t.frame(x), fr(1.0, 1.0, 998.0, 22.0));
@@ -899,21 +866,38 @@ fn depth_cut_is_not_kept_once_the_subtree_is_shallow_enough() {
     assert_eq!(t.depth_cuts, 1);
 }
 
-/// A row whose growing items freeze one pass at a time (CSS Flexbox 9.7 step 4): each item's
-/// weight is half the one before, and its max sits 1 dp per unit of weight under its share, so
-/// every pass clamps one more item and hands the rest of the space on. Built in `f64`.
-fn staircase(id: NodeId, n: usize) -> (Vec<crate::flex::Item>, f32) {
-    let g: Vec<f64> = (0..n).map(|k| 0.5f64.powi(k as i32)).collect();
+/// The shape of a [`staircase`]: the weight of its first item, the ratio of each weight to the one
+/// before, how far each max is below its share per unit of weight, and the first share.
+struct Steps {
+    scale: f64,
+    ratio: f64,
+    step: f64,
+    share: f64,
+}
+
+const HALVING: Steps = Steps {
+    scale: 1.0,
+    ratio: 0.5,
+    step: 1.0,
+    share: 10.0,
+};
+
+/// A row of `n` growing items that freeze one pass at a time, and the space that takes. Built in
+/// `f64`.
+fn staircase(id: NodeId, n: usize, steps: &Steps) -> (Vec<crate::flex::Item>, f32) {
+    let g: Vec<f64> = (0..n)
+        .map(|k| steps.scale * steps.ratio.powi(k as i32))
+        .collect();
     let mut tail = vec![0.0; n + 1];
     for k in (0..n).rev() {
         tail[k] = tail[k + 1] + g[k];
     }
-    // `share` is the space per unit of weight in the pass that freezes item `k`.
-    let mut share = 10.0f64;
+    // The space per unit of weight in the pass that freezes item `k`.
+    let mut share = steps.share;
     let avail = share * tail[0];
     let mut items = Vec::with_capacity(n);
     for k in 0..n {
-        let max = (share - 1.0) * g[k];
+        let max = ((share - steps.step) * g[k]).max(0.0);
         items.push(crate::flex::Item::flexible(
             id,
             0.0,
@@ -923,7 +907,7 @@ fn staircase(id: NodeId, n: usize) -> (Vec<crate::flex::Item>, f32) {
             1.0,
         ));
         if k + 1 < n {
-            share += g[k] / (tail[k] - g[k]);
+            share += steps.step * g[k] / (tail[k] - g[k]);
         }
     }
     (items, avail as f32)
@@ -934,8 +918,7 @@ fn wide_row_resolves_in_bounded_passes() {
     const N: usize = 10_000;
     let mut t = LayoutTree::new();
     let id = t.new_node(LayoutStyle::default(), false);
-    let (mut items, avail) = staircase(id, 16);
-    // The rest of the row: inflexible, zero-width items.
+    let (mut items, avail) = staircase(id, 16, &HALVING);
     items.extend((16..N).map(|_| crate::flex::Item::flexible(id, 0.0, 0.0, MAX_DP, 0.0, 0.0)));
     let passes = crate::flex::resolve_lengths(&mut items, avail, crate::flex::MAX_FLEX_PASSES);
     assert!(passes >= 8, "the staircase takes many passes: {passes}");
@@ -946,7 +929,7 @@ fn wide_row_resolves_in_bounded_passes() {
         assert!(it.target().is_finite() && (min..=max).contains(&it.target()));
         sum += it.target();
     }
-    // The staircase's later steps are a few ulps wide, so `f32` loses a sliver of the space.
+    // The later steps are a few ulps wide, so `f32` loses a little of the space.
     assert!((sum - avail).abs() < avail * 1e-4, "{sum} of {avail} used");
 }
 
@@ -954,24 +937,21 @@ fn wide_row_resolves_in_bounded_passes() {
 fn flex_passes_stop_at_the_cap() {
     let mut t = LayoutTree::new();
     let id = t.new_node(LayoutStyle::default(), false);
-    let (mut items, avail) = staircase(id, 16);
+    let (mut items, avail) = staircase(id, 16, &HALVING);
     let passes = crate::flex::resolve_lengths(&mut items, avail, 3);
     assert_eq!(passes, 3);
-    // Items still unfrozen keep their last proposal, clamped to their limits.
     let mut sum = 0.0;
     for it in &items {
         let (min, max) = it.limits();
         assert!(it.target().is_finite() && (min..=max).contains(&it.target()));
         sum += it.target();
     }
-    // The line misses `avail` by the last pass's total violation: the third pass clamped item 2
-    // (weight 1/4) 1 dp per unit of weight under its share, so 0.25 dp is left unused, and
-    // nothing overflows.
+    // The third pass clamped item 2, of weight 1/4, to 1 dp per unit of weight below its share.
     let short = avail - sum;
     assert!((0.0..=0.25 + 1e-4).contains(&short), "{short} dp short");
 }
 
-/// A small seeded generator (64-bit LCG), so the search below is the same on every run.
+/// A 64-bit LCG, seeded so that every run is the same.
 struct Lcg(u64);
 
 impl Lcg {
@@ -992,40 +972,19 @@ fn seeded_staircases_stay_under_the_pass_cap() {
     let mut rng = Lcg(0x5eed_f1e7);
     let mut most = 0;
     for _ in 0..400 {
-        // A staircase like `staircase`, with a random length, weight ratio, step and scale.
         let n = 4 + (rng.next() * 37.0) as usize;
-        let ratio = 0.3 + rng.next() * 0.4;
-        let step = 0.2 + rng.next() * 1.3;
-        let scale = 2f64.powi((rng.next() * 12.0) as i32);
-        let g: Vec<f64> = (0..n).map(|k| scale * ratio.powi(k as i32)).collect();
-        let mut tail = vec![0.0; n + 1];
-        for k in (0..n).rev() {
-            tail[k] = tail[k + 1] + g[k];
-        }
-        let mut share = 5.0 + rng.next() * 45.0;
-        let avail = share * tail[0];
-        let mut items = Vec::with_capacity(n);
-        for k in 0..n {
-            let max = ((share - step) * g[k]).max(0.0);
-            items.push(crate::flex::Item::flexible(
-                id,
-                0.0,
-                0.0,
-                max as f32,
-                g[k] as f32,
-                1.0,
-            ));
-            if k + 1 < n {
-                share += step * g[k] / (tail[k] - g[k]);
-            }
-        }
-        let passes =
-            crate::flex::resolve_lengths(&mut items, avail as f32, crate::flex::MAX_FLEX_PASSES);
+        let steps = Steps {
+            ratio: 0.3 + rng.next() * 0.4,
+            step: 0.2 + rng.next() * 1.3,
+            scale: 2f64.powi((rng.next() * 12.0) as i32),
+            share: 5.0 + rng.next() * 45.0,
+        };
+        let (mut items, avail) = staircase(id, n, &steps);
+        let passes = crate::flex::resolve_lengths(&mut items, avail, crate::flex::MAX_FLEX_PASSES);
         assert!(passes <= crate::flex::MAX_FLEX_PASSES);
         most = most.max(passes);
     }
     println!("most passes over 400 seeded staircases: {most}");
-    // `f32` resolution keeps even these well under the cap (see `MAX_FLEX_PASSES`).
     assert!(most < crate::flex::MAX_FLEX_PASSES, "{most} passes");
 }
 
@@ -1033,18 +992,12 @@ fn seeded_staircases_stay_under_the_pass_cap() {
 fn clean_chain_moved_deeper_is_cut() {
     let cap = crate::flex::MAX_DEPTH;
     let mut t = LayoutTree::new();
-    // A clean 200-level chain whose root keeps one fixed size, so after the move every node
-    // in it is clean and asked for the size it already has.
+    // The root of the chain has a fixed size, so the chain stays clean when it moves.
     let inner = padded_chain(&mut t, 200);
     t.set_style(
         inner[0],
         LayoutStyle {
-            padding: Edges {
-                top: 1.0,
-                end: 1.0,
-                bottom: 1.0,
-                start: 1.0,
-            },
+            padding: Edges::all(1.0),
             ..boxed(500.0, 500.0)
         },
     );
@@ -1052,7 +1005,7 @@ fn clean_chain_moved_deeper_is_cut() {
     assert_eq!(t.frame(inner[199]).h, 2.0);
     assert_eq!(t.depth_cuts, 0);
 
-    // Wrapped in 100 parents: the chain now runs from depth 100 to depth 299.
+    // The chain now runs from depth 100 to depth 299.
     let outer = padded_chain(&mut t, 100);
     t.set_children(outer[99], &[inner[0]]);
     run(&mut t, outer[0], (2000.0, 2000.0));
@@ -1064,7 +1017,6 @@ fn clean_chain_moved_deeper_is_cut() {
             assert!(t.frame(id).w > 0.0 && t.frame(id).h > 0.0, "depth {depth}");
         }
     }
-    // The node at the cap is laid out again with its children left out.
     assert_eq!(t.frame(inner[cap - 100]).h, 2.0);
     assert_eq!(t.depth_cuts, 1);
 }
@@ -1073,7 +1025,6 @@ fn clean_chain_moved_deeper_is_cut() {
 fn chain_ending_at_max_depth_is_not_cut() {
     let cap = crate::flex::MAX_DEPTH;
     let mut t = LayoutTree::new();
-    // Depths 0 to `cap`: the deepest node is still laid out.
     let ids = padded_chain(&mut t, cap + 1);
     run(&mut t, ids[0], (1000.0, 1000.0));
     for (d, &id) in ids.iter().enumerate().skip(1) {
@@ -1098,17 +1049,15 @@ fn a_cut_keeps_the_caches_it_did_not_touch() {
     assert!(measured > 0);
     assert_eq!(t.depth_cuts, 1);
 
-    // A clean pass reuses everything, the cut included.
     t.compute(root, (1000.0, 1000.0), &mut m);
     assert_eq!(m.calls, measured, "a clean pass measures nothing");
-    // A change deep in the cut branch leaves the text sibling's caches alone.
+    // A change in the cut branch leaves the caches of its sibling alone.
     t.mark_dirty(deep[100]);
     t.compute(root, (1000.0, 1000.0), &mut m);
     assert_eq!(
         m.calls, measured,
         "the sibling's sizes survive a cut elsewhere"
     );
-    // Stretched across the column, under the deep branch.
     assert_eq!(t.frame(text), fr(0.0, t.frame(deep[0]).h, 1000.0, 20.0));
     assert_eq!(
         t.frame(deep[crate::flex::MAX_DEPTH + 1]),
@@ -1123,10 +1072,9 @@ fn depth_warning_returns_once_the_tree_is_shallow_again() {
     let ids = padded_chain(&mut t, crate::flex::MAX_DEPTH + 10);
     run(&mut t, ids[0], (1000.0, 1000.0));
     assert_eq!(t.depth_cuts, 1);
-    // A clean pass over the same too-deep tree stays quiet.
     run(&mut t, ids[0], (1000.0, 1000.0));
     assert_eq!(t.depth_cuts, 1);
-    // Shallow again: no cut, so the next time it goes too deep it warns again.
+    // Shallow for one pass, so the next cut counts again.
     t.set_children(ids[100], &[]);
     run(&mut t, ids[0], (1000.0, 1000.0));
     assert_eq!(t.depth_cuts, 1);
@@ -1144,7 +1092,7 @@ fn depth_cuts_are_taken_once_per_spell() {
     run(&mut t, ids[0], (1000.0, 1000.0));
     assert_eq!(t.take_depth_cuts(), 1, "one spell, two passes");
     assert_eq!(t.take_depth_cuts(), 0, "taken");
-    // Shallow, then too deep again: a second spell.
+    // Shallow for one pass, then too deep again.
     t.set_children(ids[100], &[]);
     run(&mut t, ids[0], (1000.0, 1000.0));
     t.set_children(ids[100], &[ids[101]]);
@@ -1152,9 +1100,7 @@ fn depth_cuts_are_taken_once_per_spell() {
     assert_eq!(t.take_depth_cuts(), 1);
 }
 
-// Row wrap.
-
-/// A row `w` dp wide that wraps, as tall as its lines.
+/// A wrapping row `w` dp wide, as tall as its lines.
 fn wrap_row(w: f32) -> LayoutStyle {
     LayoutStyle {
         direction: Direction::Row,
@@ -1164,8 +1110,8 @@ fn wrap_row(w: f32) -> LayoutStyle {
     }
 }
 
-/// A 500 dp tall column holding one node styled `outer`, whose children are `kids`; returns the
-/// tree, the root, the node and its children.
+/// A column holding one node styled `outer` with the children `kids`. Returns the tree, the root,
+/// the node and its children.
 fn in_column(
     outer: LayoutStyle,
     kids: &[LayoutStyle],
@@ -1179,15 +1125,14 @@ fn in_column(
     (t, root, node, ids)
 }
 
-/// One case of `a_row_without_wrap_is_unchanged`: a container and its children, whether they
-/// fit on one line (so setting wrap changes nothing), and the frames expected, when written out.
+/// One case of `a_row_without_wrap_is_unchanged`.
 struct Unwrapped {
     name: &'static str,
     root: LayoutStyle,
     kids: Vec<LayoutStyle>,
     fits: bool,
-    /// `Some(align)`: the container sits, sized to its content, in a 500 dp column that
-    /// aligns it so; `None`: the container is the root.
+    /// `Some`: the row is sized to its content in a column with this alignment. `None`: it is the
+    /// root.
     parent: Option<Align>,
     expect: Option<Vec<LayoutFrame>>,
 }
@@ -1278,7 +1223,7 @@ fn a_row_without_wrap_is_unchanged() {
             parent: None,
             expect: None,
         },
-        // Centred in the 40 dp content height: 10 dp padding, 5 dp margin, 5 dp of free space.
+        // The content is 40 dp high: 5 dp of margin and 5 dp of free space above the first child.
         Unwrapped {
             name: "padding, margins and alignment",
             root: LayoutStyle {
@@ -1324,7 +1269,7 @@ fn a_row_without_wrap_is_unchanged() {
             parent: None,
             expect: None,
         },
-        // Sized to content, percentages count as `Auto` (as in CSS): an empty row.
+        // Percentages count as `Auto` when the row is sized to its content, so it is empty.
         Unwrapped {
             name: "fit-content percentages",
             root: LayoutStyle {
@@ -1366,7 +1311,6 @@ fn a_row_without_wrap_is_unchanged() {
         };
         let default = frames(None);
         assert_eq!(frames(Some(FlexWrap::NoWrap)), default, "{}", case.name);
-        // Columns never wrap; rows only when their children do not fit.
         if case.fits || case.root.direction == Direction::Column {
             assert_eq!(
                 frames(Some(FlexWrap::Wrap)),
@@ -1391,7 +1335,6 @@ fn children_wrap_onto_a_second_line_when_they_do_not_fit() {
     assert_eq!(t.frame(k[3]), fr(0.0, 10.0, 30.0, 10.0));
     assert_eq!(t.frame(k[4]), fr(30.0, 10.0, 30.0, 10.0));
     assert_eq!(t.frame(w), fr(0.0, 0.0, 100.0, 20.0));
-    // Children that fit stay on one line, laid out as without wrap.
     let (mut t, r, _, k) = in_column(wrap_row(100.0), &[boxed(50.0, 10.0); 2]);
     run(&mut t, r, (300.0, 500.0));
     assert_eq!(t.frame(k[1]), fr(50.0, 0.0, 50.0, 10.0));
@@ -1403,7 +1346,7 @@ fn the_gap_applies_between_children_and_between_lines() {
         gap: 10.0,
         ..wrap_row(100.0)
     };
-    // 30 + 10 + 30 = 70 fits; a third (+ 10 + 30 = 110) does not.
+    // Two children and a gap take 70 dp. A third does not fit.
     let (mut t, r, w, k) = in_column(style, &[boxed(30.0, 10.0); 5]);
     run(&mut t, r, (300.0, 500.0));
     let at: Vec<(f32, f32)> = k.iter().map(|&id| (t.frame(id).x, t.frame(id).y)).collect();
@@ -1417,7 +1360,6 @@ fn the_gap_applies_between_children_and_between_lines() {
             (0.0, 40.0)
         ]
     );
-    // Three lines of 10 dp and two gaps of 10 dp.
     assert_eq!(t.frame(w).h, 50.0);
 }
 
@@ -1448,7 +1390,6 @@ fn each_line_is_as_tall_as_its_tallest_child() {
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 30.0, 10.0));
     assert_eq!(t.frame(k[1]), fr(30.0, 0.0, 30.0, 25.0));
     assert_eq!(t.frame(k[2]), fr(60.0, 0.0, 30.0, 25.0));
-    // The second line starts under the first's tallest child and is 20 dp tall.
     assert_eq!(t.frame(k[3]), fr(0.0, 25.0, 30.0, 20.0));
     assert_eq!(t.frame(k[4]), fr(30.0, 30.0, 30.0, 10.0));
     assert_eq!(t.frame(k[5]), fr(60.0, 41.0, 30.0, 4.0));
@@ -1467,8 +1408,7 @@ fn the_container_is_as_tall_as_its_lines() {
         },
         false,
     );
-    // A box, then text too long for the line: on a line of its own, broken at the line's
-    // 100 dp into three lines of 20 dp, then a short text.
+    // The long text gets a line of its own and breaks into three lines of 20 dp.
     let b = t.new_node(boxed(30.0, 10.0), false);
     let long = t.new_node(LayoutStyle::default(), true);
     let short = t.new_node(LayoutStyle::default(), true);
@@ -1480,7 +1420,6 @@ fn the_container_is_as_tall_as_its_lines() {
     assert_eq!(t.frame(b), fr(5.0, 5.0, 30.0, 10.0));
     assert_eq!(t.frame(long), fr(5.0, 19.0, 100.0, 60.0));
     assert_eq!(t.frame(short), fr(5.0, 83.0, 30.0, 20.0));
-    // Padding, 10 + 60 + 20 dp of lines and two 4 dp gaps.
     assert_eq!(
         t.frame(w),
         fr(0.0, 0.0, 110.0, 5.0 + 10.0 + 4.0 + 60.0 + 4.0 + 20.0 + 5.0)
@@ -1496,11 +1435,10 @@ fn a_child_wider_than_the_line_gets_its_own_line() {
     );
     run(&mut t, r, (300.0, 500.0));
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 30.0, 10.0));
-    // Shrunk into the line, as an overflowing child is without wrap.
     assert_eq!(t.frame(k[1]), fr(0.0, 10.0, 100.0, 20.0));
     assert_eq!(t.frame(k[2]), fr(0.0, 30.0, 30.0, 10.0));
     assert_eq!(t.frame(w).h, 40.0);
-    // One that cannot shrink overflows from the line start.
+    // A child that cannot shrink overflows from the line start.
     let rigid = LayoutStyle {
         shrink: 0.0,
         ..wide
@@ -1522,7 +1460,7 @@ fn grow_and_justify_apply_per_line() {
     };
     let (mut t, r, _, k) = in_column(wrap_row(100.0), &[growing; 5]);
     run(&mut t, r, (300.0, 500.0));
-    // Three share the first line's 10 dp of free space, two the second line's 40 dp.
+    // Three children share 10 dp of free space, two share 40 dp.
     let w = 30.0 + 10.0 / 3.0;
     assert_eq!(t.frame(k[0]).w, w);
     assert_eq!(t.frame(k[2]).x + t.frame(k[2]).w, 100.0);
@@ -1596,7 +1534,7 @@ fn wrap_with_zero_or_negative_or_nan_width_does_not_panic_or_loop() {
             }
         }
     }
-    // A zero-width line: every child with any width is on a line of its own.
+    // Each child gets a line of its own.
     let (mut t, r, _, k) = in_column(wrap_row(0.0), &[boxed(30.0, 10.0); 3]);
     run(&mut t, r, (100.0, 100.0));
     let ys: Vec<f32> = k.iter().map(|&id| t.frame(id).y).collect();
@@ -1622,12 +1560,11 @@ fn ten_thousand_children_wrap_in_linear_time() {
     t.set_children(w, &leaves);
     t.set_children(root, &[w]);
     let mut text = FakeText::default();
-    // 3 characters: 30 dp wide, 20 dp tall; 33 to a 1,000 dp line.
+    // 30 dp wide, so 33 to a line.
     text.chars.extend(leaves.iter().map(|&l| (l, 3)));
     t.compute(root, (1000.0, MAX_DP), &mut text);
-    // Each layout breaks the row a few times over (measure, flow, placement), each time
-    // looking at every child about once: a scan that started again for every line would
-    // look at about N² / 66 of them.
+    // Measure, flow and placement each break the row once or more. A scan that restarts for every
+    // line would take about N² / 66 steps.
     assert!(
         t.line_steps <= 16 * N,
         "{} line-break steps for {N} children",
@@ -1651,7 +1588,6 @@ fn ten_thousand_children_wrap_in_linear_time() {
             20.0
         )
     );
-    // A clean pass measures nothing and breaks no lines.
     let (calls, steps) = (text.calls, t.line_steps);
     t.compute(root, (1000.0, MAX_DP), &mut text);
     assert_eq!((text.calls, t.line_steps), (calls, steps));
@@ -1661,7 +1597,6 @@ fn ten_thousand_children_wrap_in_linear_time() {
 fn a_wrapping_row_in_a_column_pushes_what_follows_down() {
     let mut t = LayoutTree::new();
     let root = t.new_node(LayoutStyle::default(), false);
-    // A card: padded, as tall as its content.
     let card = t.new_node(
         LayoutStyle {
             padding: Edges::all(8.0),
@@ -1686,13 +1621,13 @@ fn a_wrapping_row_in_a_column_pushes_what_follows_down() {
     t.set_children(w, &kids);
     t.set_children(card, &[w, after]);
     t.set_children(root, &[card, below]);
-    // 116 dp: a 100 dp line, three to a line, two lines.
+    // Three to a line, two lines.
     run(&mut t, root, (116.0, 500.0));
     assert_eq!(t.frame(w), fr(8.0, 8.0, 100.0, 20.0));
     assert_eq!(t.frame(after).y, 8.0 + 20.0 + 6.0);
     assert_eq!(t.frame(card).h, 8.0 + 20.0 + 6.0 + 10.0 + 8.0);
     assert_eq!(t.frame(below).y, t.frame(card).h);
-    // Narrower: two to a line, three lines; the card grows and what follows moves down.
+    // Two to a line, three lines. What follows moves down.
     run(&mut t, root, (76.0, 500.0));
     assert_eq!(t.frame(w), fr(8.0, 8.0, 60.0, 30.0));
     assert_eq!(t.frame(kids[4]), fr(0.0, 20.0, 30.0, 10.0));
@@ -1702,7 +1637,7 @@ fn a_wrapping_row_in_a_column_pushes_what_follows_down() {
 }
 
 #[test]
-fn a_column_with_wrap_set_is_laid_out_as_today() {
+fn a_column_with_wrap_set_does_not_wrap() {
     let frames = |wrap: FlexWrap| {
         let col = LayoutStyle {
             wrap,
@@ -1715,7 +1650,6 @@ fn a_column_with_wrap_set_is_laid_out_as_today() {
         k.iter().map(|&id| t.frame(id)).collect::<Vec<_>>()
     };
     let today = frames(FlexWrap::NoWrap);
-    // Overflowing children shrink in one column; nothing moves to a second one.
     assert!(today.iter().all(|f| f.x == 0.0), "{today:?}");
     assert_eq!(frames(FlexWrap::Wrap), today);
 }
@@ -1733,7 +1667,7 @@ fn a_wrapping_row_taller_than_its_lines_shares_the_rest_between_them() {
         align_self: Some(Align::Stretch),
         ..Default::default()
     };
-    // Two to a line. Two lines of 10 dp and a 10 dp gap leave 70 dp: 35 dp more for each.
+    // Two lines of 10 dp and a gap leave 70 dp, 35 dp for each line.
     let kids = [
         boxed(30.0, 10.0),
         boxed(30.0, 10.0),
@@ -1750,7 +1684,6 @@ fn a_wrapping_row_taller_than_its_lines_shares_the_rest_between_them() {
         "stretched to its line"
     );
     assert_eq!(t.frame(k[3]), fr(40.0, 55.0, 30.0, 10.0));
-    // Children that fit on one line are laid out exactly as without wrap.
     let one_line = |wrap: FlexWrap| {
         let style = LayoutStyle {
             wrap,
@@ -1758,7 +1691,7 @@ fn a_wrapping_row_taller_than_its_lines_shares_the_rest_between_them() {
             align_items: Align::Center,
             ..style
         };
-        // The last child is taller than the row: the line is still the row's 100 dp.
+        // The last child overflows the row. The line keeps the row's 100 dp.
         let kids = [
             boxed(30.0, 10.0),
             auto_h,
@@ -1778,9 +1711,8 @@ fn a_wrapping_row_taller_than_its_lines_shares_the_rest_between_them() {
 
 #[test]
 fn children_that_fit_exactly_do_not_wrap() {
-    // A wrapping row as wide as its content (fit-content, in a column that does not stretch
-    // it): its width goes from content to border box and back, which can lose an ulp, and the
-    // children must still share one line. Seeded fractional widths and paddings.
+    // The row is as wide as its content. Converting that width to a border box and back can lose an
+    // ulp, and the children must still fit on one line.
     let mut rng = Lcg(0x0f17_c0de);
     for _ in 0..500 {
         let n = 2 + (rng.next() * 6.0) as usize;
@@ -1818,12 +1750,7 @@ fn children_that_fit_exactly_do_not_wrap() {
     }
 }
 
-// The measure pass breaks lines at the width the layout pass gives the row.
-
-/// `w`, a wrapping row with no definite height, and `next`, the sibling after it in a column
-/// with gap `gap`: the row was measured with the lines it was laid out with. Its height is that
-/// of its lines (no child runs past it, the lowest one reaches its bottom), and the sibling
-/// starts right under it.
+/// Asserts that the row `w` has the height of its lines and that `next` starts right below it.
 fn assert_measured_as_laid_out(t: &LayoutTree, w: NodeId, kids: &[NodeId], next: NodeId, gap: f32) {
     let row = t.frame(w);
     let bottom = kids
@@ -1838,8 +1765,8 @@ fn assert_measured_as_laid_out(t: &LayoutTree, w: NodeId, kids: &[NodeId], next:
     assert_eq!(t.frame(next).y, row.y + row.h + gap);
 }
 
-/// A column `width` dp wide with `padding`, holding a wrapping row (auto size, gap `gap`) of
-/// `kids` and a 10 dp box after it; returns the tree, the row, its children and the box.
+/// A column holding a wrapping row of `kids` and a 10 dp high box. Returns the tree, the row, its
+/// children and the box.
 fn wrapped_in_column(
     width: f32,
     padding: f32,
@@ -1881,7 +1808,6 @@ fn pct_box(p: f32) -> LayoutStyle {
 
 #[test]
 fn percentage_children_wrap_the_same_in_measure_and_layout() {
-    // Four halves of a 200 dp row: two lines of two.
     let (t, w, k, next) = wrapped_in_column(200.0, 0.0, 0.0, &[pct_box(50.0); 4]);
     assert_eq!(t.frame(w), fr(0.0, 0.0, 200.0, 20.0));
     assert_eq!(t.frame(k[1]), fr(100.0, 0.0, 100.0, 10.0));
@@ -1889,12 +1815,12 @@ fn percentage_children_wrap_the_same_in_measure_and_layout() {
     assert_eq!(t.frame(next).y, 20.0);
     assert_measured_as_laid_out(&t, w, &k, next, 0.0);
 
-    // With a 10 dp gap two halves no longer fit: four lines and three gaps.
+    // With a gap, two halves no longer fit on a line.
     let (t, w, k, next) = wrapped_in_column(200.0, 0.0, 10.0, &[pct_box(50.0); 4]);
     assert_eq!(t.frame(w).h, 4.0 * 10.0 + 3.0 * 10.0);
     assert_measured_as_laid_out(&t, w, &k, next, 0.0);
 
-    // Three thirds just over 100 % together, then a whole: three lines.
+    // Three thirds of just over 100 % together, then a whole.
     let kids = [
         pct_box(33.34),
         pct_box(33.34),
@@ -1906,7 +1832,7 @@ fn percentage_children_wrap_the_same_in_measure_and_layout() {
     assert_eq!(t.frame(k[3]), fr(0.0, 20.0, 200.0, 10.0));
     assert_measured_as_laid_out(&t, w, &k, next, 0.0);
 
-    // In a padded parent the percentages are of the row's 176 dp.
+    // The percentages are of the row's 176 dp.
     let (t, w, k, next) = wrapped_in_column(200.0, 12.0, 0.0, &[pct_box(50.0); 4]);
     assert_eq!(t.frame(w), fr(12.0, 12.0, 176.0, 20.0));
     assert_eq!(t.frame(k[1]), fr(88.0, 0.0, 88.0, 10.0));
@@ -1915,7 +1841,7 @@ fn percentage_children_wrap_the_same_in_measure_and_layout() {
 
 #[test]
 fn a_wrapping_row_is_measured_at_its_min_and_max_width() {
-    // Not stretched, offered 100 dp, but at least 200 dp wide: two 90 dp boxes to a line.
+    // Offered 100 dp, but at least 200 dp wide: two boxes to a line.
     let mut t = LayoutTree::new();
     let root = t.new_node(
         LayoutStyle {
@@ -1943,10 +1869,7 @@ fn a_wrapping_row_is_measured_at_its_min_and_max_width() {
     assert_eq!(t.frame(k[1]), fr(90.0, 0.0, 90.0, 10.0));
     assert_measured_as_laid_out(&t, w, &k, next, 0.0);
 
-    // Measured with no width offered (a column inside a row), but at most 150 dp wide: two
-    // 60 dp boxes to a line, and the column is as tall as those two lines. (A guard: a
-    // narrower width was already right, as `max_width` caps the width offered and the row
-    // parent measures the column's height again at its width.)
+    // Measured with no width offered, but at most 150 dp wide: two boxes to a line.
     let mut t = LayoutTree::new();
     let root = t.new_node(LayoutStyle::default(), false);
     let outer = t.new_node(
@@ -1980,20 +1903,15 @@ fn a_wrapping_row_is_measured_at_its_min_and_max_width() {
     assert_eq!(t.frame(col).h, 30.0, "the row's two lines and the box");
 }
 
-// A fit-content wrapping row whose children fit on one line is measured as without
-// wrap.
-
-/// The places a fit-content row goes: a centred column, a start-aligned column, and a row
-/// (where it is a main-axis item, measured with no width offered).
+/// Parents that size a row to its content.
 const FIT_CONTENT_PARENTS: [(&str, Direction, Align); 3] = [
     ("centred column", Direction::Column, Align::Center),
     ("start-aligned column", Direction::Column, Align::Start),
     ("row", Direction::Row, Align::Start),
 ];
 
-/// A 200 × 500 dp parent (`direction`, `align`) holding a row with `wrap` whose children are
-/// `kids` (a `Some(chars)` is a text leaf of that many characters, 25 % wide) and a 20 × 10 dp
-/// box after it. Returns every frame: the parent, the row, its children and the box.
+/// A 200 × 500 dp parent holding a row of `kids` and a 20 × 10 dp box. A `Some(chars)` child is a
+/// text leaf of that length. Returns the frames of the parent, the row, its children and the box.
 fn fit_content_frames(
     direction: Direction,
     align: Align,
@@ -2047,14 +1965,14 @@ fn a_fit_content_wrapping_row_whose_children_fit_matches_no_wrap() {
         let plain = fit_content_frames(direction, align, FlexWrap::NoWrap, &kids);
         let wrapped = fit_content_frames(direction, align, FlexWrap::Wrap, &kids);
         assert_eq!(wrapped, plain, "{name}");
-        // Sized to content, percentages count as `Auto`: an empty row, one 10 dp line.
+        // Percentages count as `Auto`, which leaves an empty row with one 10 dp line.
         assert_eq!((plain[1].w, plain[1].h), (0.0, 10.0), "{name}");
     }
 }
 
 #[test]
 fn a_fit_content_wrapping_row_holds_a_width_dependent_child_as_without_wrap() {
-    // Text whose height grows as it narrows: six characters, 25 % wide.
+    // Six characters in a quarter of the row: the text is taller when narrower.
     let leaf = LayoutStyle {
         width: Dimension::Percent(25.0),
         ..Default::default()
@@ -2064,8 +1982,6 @@ fn a_fit_content_wrapping_row_holds_a_width_dependent_child_as_without_wrap() {
         let plain = fit_content_frames(direction, align, FlexWrap::NoWrap, &kids);
         let wrapped = fit_content_frames(direction, align, FlexWrap::Wrap, &kids);
         assert_eq!(wrapped, plain, "{name}");
-        // The height the row reserved holds every child at its laid-out size, and the box
-        // after it starts below it.
         let row = wrapped[1];
         for f in &wrapped[2..4] {
             assert!(
@@ -2082,8 +1998,7 @@ fn a_fit_content_wrapping_row_holds_a_width_dependent_child_as_without_wrap() {
     }
 }
 
-/// An absolute child with an automatic height and no bottom inset is as tall as its
-/// content, as in CSS, wherever it sits: below its parent, or partly past its bottom.
+/// As in CSS.
 #[test]
 fn absolute_auto_height_without_bottom_overflows_its_parent() {
     let below = LayoutStyle {
@@ -2127,7 +2042,6 @@ fn absolute_auto_height_without_bottom_overflows_its_parent() {
     );
 }
 
-/// With a bottom inset too, the space between the insets still limits an automatic height.
 #[test]
 fn absolute_auto_height_stretches_between_top_and_bottom() {
     let between = LayoutStyle {
@@ -2150,7 +2064,7 @@ fn absolute_auto_height_stretches_between_top_and_bottom() {
     assert_eq!(t.frame(a), fr(0.0, 80.0, 40.0, 20.0));
 }
 
-/// A box with no size of its own and `ratio` (width over height).
+/// A box with no size of its own and the given ratio, width over height.
 fn ratio(ratio: f32) -> LayoutStyle {
     LayoutStyle {
         aspect_ratio: Some(ratio),
@@ -2167,7 +2081,7 @@ fn a_set_width_gives_the_height() {
     let (mut t, r, k) = tree_with(boxed(400.0, 400.0), &[kid]);
     run(&mut t, r, (500.0, 500.0));
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 160.0, 90.0));
-    // As a row's child too: the width is its main size there.
+    // In a row the width is the main size.
     let (mut t, r, k) = tree_with(row(400.0, 400.0), &[kid]);
     run(&mut t, r, (500.0, 500.0));
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 160.0, 90.0));
@@ -2175,8 +2089,7 @@ fn a_set_width_gives_the_height() {
 
 #[test]
 fn a_set_height_gives_the_width() {
-    // A column stretches its children across by default; a box with a ratio takes its
-    // width from its height instead.
+    // The column would stretch a child without a ratio.
     let kid = LayoutStyle {
         height: dp(90.0),
         ..ratio(2.0)
@@ -2188,8 +2101,7 @@ fn a_set_height_gives_the_width() {
 
 #[test]
 fn a_ratio_box_is_not_stretched_across() {
-    // In a row of a definite height the cross size follows the ratio, not the line (CSS
-    // flexbox would stretch it and ignore the ratio).
+    // CSS would stretch the box to the line and ignore the ratio.
     let kid = LayoutStyle {
         width: dp(100.0),
         ..ratio(1.0)
@@ -2206,8 +2118,7 @@ fn a_stretched_width_gives_the_height() {
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 300.0, 100.0));
     assert_eq!(t.frame(k[1]), fr(0.0, 100.0, 10.0, 10.0));
 
-    // One level down, in a column with no size of its own: measured as it is laid out, so the
-    // column is as tall as the box and what follows it moves down.
+    // In a column sized by its content, which must be measured as it is laid out.
     let mut t = LayoutTree::new();
     let r = t.new_node(boxed(300.0, 600.0), false);
     let column = t.new_node(LayoutStyle::default(), false);
@@ -2265,8 +2176,7 @@ fn the_ratio_respects_min_and_max() {
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 200.0, 50.0));
     assert_eq!(t.frame(k[1]), fr(0.0, 50.0, 200.0, 300.0));
     assert_eq!(t.frame(k[2]), fr(0.0, 350.0, 120.0, 100.0));
-    // In a row the height is the cross size, which no flex step clamps: the ratio's own
-    // clamp holds it.
+    // In a row the height is the cross size, which no flex step clamps.
     let (mut t, r, k) = tree_with(row(400.0, 400.0), &[capped]);
     run(&mut t, r, (500.0, 500.0));
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 200.0, 50.0));
@@ -2274,7 +2184,6 @@ fn the_ratio_respects_min_and_max() {
 
 #[test]
 fn no_definite_side_takes_the_content_width() {
-    // Aligned `Center` with no size: the width comes from the content, the height follows.
     let column = LayoutStyle {
         align_items: Align::Center,
         ..boxed(400.0, 400.0)
@@ -2291,8 +2200,7 @@ fn no_definite_side_takes_the_content_width() {
 
 #[test]
 fn a_ratio_box_takes_the_cross_space_offered() {
-    // A row sized by its content, aligned `Start` in a row 100 dp tall: the ratio box takes
-    // the 100 dp offered to the inner row, which grows to hold it.
+    // The box takes the 100 dp offered to the inner row, which grows to hold it.
     let inner = LayoutStyle {
         direction: Direction::Row,
         align_self: Some(Align::Start),
@@ -2328,7 +2236,7 @@ fn a_nan_or_zero_ratio_is_cleaned_away() {
 
 #[test]
 fn a_tiny_ratio_caps_height_at_max_dp() {
-    // 100 / 1e-30 is past `f32`'s range: the height is held to the largest size, not 0.
+    // 100 / 1e-30 overflows `f32`. The height must become the largest size, not 0.
     let kid = LayoutStyle {
         width: dp(100.0),
         ..ratio(1e-30)
@@ -2337,7 +2245,7 @@ fn a_tiny_ratio_caps_height_at_max_dp() {
         width: dp(100.0),
         ..ratio(1e30)
     };
-    // In a row, so the height is the cross size and no shrink applies to it.
+    // In a row, where no shrink applies to the height.
     let (mut t, r, k) = tree_with(row(500.0, 500.0), &[kid, huge]);
     run(&mut t, r, (500.0, 500.0));
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, 100.0, MAX_DP));
@@ -2380,8 +2288,6 @@ fn a_ratio_in_a_wrapping_row() {
 
 #[test]
 fn a_ratio_box_overflows_its_parent() {
-    // Grown to the row's 300 dp, a box half as wide as it is tall is 600 dp tall in a row
-    // 200 dp tall.
     let kid = LayoutStyle {
         grow: 1.0,
         ..ratio(0.5)
@@ -2393,8 +2299,7 @@ fn a_ratio_box_overflows_its_parent() {
 
 #[test]
 fn a_wrapping_row_offers_its_own_cross_space() {
-    // Ratio boxes with no size in a wrapping row 100 dp tall each take the row's 100 dp, not
-    // their line's: the second line runs past the row's bottom.
+    // Each box takes the 100 dp of the row, not of its line, so the second line overflows.
     let wrap = LayoutStyle {
         wrap: FlexWrap::Wrap,
         gap: 10.0,
@@ -2413,8 +2318,8 @@ fn a_wrapping_row_offers_its_own_cross_space() {
     assert_eq!(t.frame(kids[2]), fr(0.0, 110.0, 100.0, 100.0));
 }
 
-/// A column 400 by 800 holding a row with no size of its own (styled `inner`) that holds
-/// `kids`, then a box 10 by 10. Returns the tree, the row, the row's children and the box.
+/// A column holding a row styled `inner` with the children `kids`, then a 10 by 10 box. Returns the
+/// tree, the row, its children and the box.
 fn ratio_row_then_box(
     inner: LayoutStyle,
     kids: &[LayoutStyle],
@@ -2440,8 +2345,7 @@ fn content_row() -> LayoutStyle {
 
 #[test]
 fn growing_ratio_boxes_give_their_row_its_height() {
-    // The column stretches the row to 400 dp, the boxes grow to 200 dp each: the row is
-    // measured at that width, so it is as tall as its boxes and the box after it moves down.
+    // The row is stretched to 400 dp and must be measured at that width to be as tall as its boxes.
     let grown = LayoutStyle {
         grow: 1.0,
         ..ratio(1.0)
@@ -2472,8 +2376,7 @@ fn a_percentage_ratio_box_gives_its_row_its_height() {
 
 #[test]
 fn a_content_sized_row_does_not_grow_ratio_boxes() {
-    // Aligned `Start`, the row is not stretched: it stays as wide as its content (nothing),
-    // so the boxes have no width to grow into, and measure and layout agree on it.
+    // The row is as wide as its content, which is nothing, so the boxes have no width to grow into.
     let start = LayoutStyle {
         align_self: Some(Align::Start),
         ..content_row()
@@ -2488,7 +2391,7 @@ fn a_content_sized_row_does_not_grow_ratio_boxes() {
     assert_eq!(t.frame(after), fr(0.0, 0.0, 10.0, 10.0));
 }
 
-/// The image widget's box: a ratio, no grow, stretched across its parent.
+/// The style of an image: a ratio, stretched across its parent.
 fn picture() -> LayoutStyle {
     LayoutStyle {
         align_self: Some(Align::Stretch),
@@ -2496,11 +2399,11 @@ fn picture() -> LayoutStyle {
     }
 }
 
-/// A tree of [`cells_of`], laid out once.
+/// The tree of [`cells_of`].
 struct Cells {
     t: LayoutTree,
     root: NodeId,
-    /// The box with no size of its own that holds the cells.
+    /// The box that holds the cells.
     inner: NodeId,
     cells: Vec<NodeId>,
     /// One box in each cell.
@@ -2509,13 +2412,13 @@ struct Cells {
     after: NodeId,
 }
 
-/// A root `root` holding a box with no size of its own (styled `inner`) that holds three
-/// cells (styled `cell`), each holding a [`picture`], then a box 10 by 10, laid out once.
+/// [`cells_of`] with a [`picture`] in each cell.
 fn cells_of_pictures(root: LayoutStyle, inner: LayoutStyle, cell: LayoutStyle) -> Cells {
     cells_of(root, inner, cell, picture())
 }
 
-/// [`cells_of_pictures`] with `pic` in place of the picture.
+/// Lays out a root holding a box styled `inner`, then a 10 by 10 box. The first holds three cells
+/// styled `cell`, each with a child styled `pic`.
 fn cells_of(root: LayoutStyle, inner: LayoutStyle, cell: LayoutStyle, pic: LayoutStyle) -> Cells {
     let mut t = LayoutTree::new();
     let r = t.new_node(root, false);
@@ -2543,7 +2446,6 @@ fn cells_of(root: LayoutStyle, inner: LayoutStyle, cell: LayoutStyle, pic: Layou
     }
 }
 
-/// A cell that grows.
 fn growing() -> LayoutStyle {
     LayoutStyle {
         grow: 1.0,
@@ -2551,7 +2453,7 @@ fn growing() -> LayoutStyle {
     }
 }
 
-/// Asserts a row of three 100 dp cells, each holding a 100 by 100 picture, as `c` holds.
+/// Asserts a row of three 100 dp cells, each holding a 100 by 100 picture.
 fn assert_three_squares(c: &Cells) {
     for (i, (&cell, &p)) in c.cells.iter().zip(&c.pics).enumerate() {
         let x = 100.0 * i as f32;
@@ -2564,8 +2466,7 @@ fn assert_three_squares(c: &Cells) {
 
 #[test]
 fn a_ratio_child_of_a_growing_cell() {
-    // The column stretches the row to 300 dp and the cells grow to 100 dp each: each picture
-    // takes its cell's width and is as tall, and so are the cells and the row (CSS agrees).
+    // The cells grow to 100 dp each. The pictures take that width and give the row its height.
     let c = cells_of_pictures(boxed(300.0, 800.0), content_row(), growing());
     assert_three_squares(&c);
 }
@@ -2590,11 +2491,8 @@ fn a_ratio_child_of_a_fixed_column() {
 
 #[test]
 fn a_ratio_child_of_a_growing_column_cell() {
-    // The first case turned a quarter: the row stretches the column to 300 dp tall and the
-    // cells, rows, grow to 100 dp each. Each picture is stretched to its cell's height and its
-    // width follows. The column grows to hold the pictures, so it and the cells are 100 dp
-    // wide. CSS differs: it sizes the column from its items before they flex, when the
-    // pictures add no width, so the column and the cells are 0 wide and the pictures overflow.
+    // `a_ratio_child_of_a_growing_cell` with the axes swapped. CSS differs: it sizes the column
+    // before the cells grow, so the column is 0 wide and the pictures overflow it.
     let cell = LayoutStyle {
         grow: 1.0,
         ..content_row()
@@ -2611,7 +2509,7 @@ fn a_ratio_child_of_a_growing_column_cell() {
 
 #[test]
 fn a_ratio_set_later_is_seen() {
-    // Whether a box holds a ratio box is kept between passes; a style change below forgets it.
+    // Whether a box holds a ratio box is cached between passes. The style change must clear it.
     let plain = LayoutStyle {
         aspect_ratio: None,
         ..picture()
@@ -2631,8 +2529,8 @@ fn a_ratio_set_later_is_seen() {
 
 #[test]
 fn a_moved_or_removed_ratio_box_is_seen() {
-    // Two stretched rows, each holding a growing cell; one picture moves between them. Each
-    // row is as tall as the picture while it holds it in the flow, and 0 tall otherwise.
+    // One picture moves between two rows. A row is as tall as the picture while it holds it in the
+    // flow, and 0 tall otherwise.
     let mut t = LayoutTree::new();
     let r = t.new_node(boxed(300.0, 800.0), false);
     let (a, b) = (
@@ -2664,10 +2562,9 @@ fn a_moved_or_removed_ratio_box_is_seen() {
     assert_eq!(heights(&mut t), (0.0, 0.0), "removed");
 }
 
-/// A row with no height of its own and a gap of 10, holding `first` and a column with
-/// `grow: 4.0` that holds a 100 by 20 box (a line of text), then a box 10 by 10, all in a
-/// column 300 wide; with `outer`, that column sits in a root 400 by 800. Returns the tree,
-/// the row, its two children and the box after it.
+/// A 300 dp wide column holding a row and a 10 by 10 box. The row holds `first` and a growing
+/// column with a 100 by 20 box for a line of text. With `outer` the column sits in a larger root.
+/// Returns the tree, the row, its two children and the box after it.
 fn row_beside_text(first: LayoutStyle, outer: bool) -> (LayoutTree, NodeId, [NodeId; 2], NodeId) {
     let mut t = LayoutTree::new();
     let column = if outer {
@@ -2708,7 +2605,7 @@ fn row_beside_text(first: LayoutStyle, outer: bool) -> (LayoutTree, NodeId, [Nod
     (t, w, [a, b], after)
 }
 
-/// Asserts the row of [`row_beside_text`] with a first child `side` dp square.
+/// Asserts the frames of [`row_beside_text`] with a first child `side` dp square.
 fn assert_square_beside_text(t: &LayoutTree, w: NodeId, k: [NodeId; 2], after: NodeId, side: f32) {
     assert_eq!(t.frame(k[0]), fr(0.0, 0.0, side, side), "the square");
     let x = side + 10.0;
@@ -2727,8 +2624,8 @@ fn assert_square_beside_text(t: &LayoutTree, w: NodeId, k: [NodeId; 2], after: N
 
 #[test]
 fn a_growing_ratio_box_beside_text() {
-    // The box's base is 0 and the text column's 100: the box takes a fifth of the 190 dp
-    // left, 38, and is as tall. The row is measured 38 tall and laid out so.
+    // The box starts at 0 dp and the text at 100, with a gap of 10. The box gets a fifth of the 190
+    // dp left.
     let grown = LayoutStyle {
         grow: 1.0,
         ..ratio(1.0)

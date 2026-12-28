@@ -1,12 +1,9 @@
-//! The reader's behaviour on every system. What only one of them has is tested beside its half.
-
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 
-/// A folder of its own under the system's temporary folder, removed when dropped.
 pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {
@@ -41,8 +38,7 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8]) {
     file.write_all(bytes).expect("written");
 }
 
-/// Makes `link` a junction to `target`, which need not exist. A junction needs no right that a
-/// test run may lack; a symbolic link does.
+/// Makes a junction, which unlike a symbolic link needs no special right.
 #[cfg(windows)]
 pub(crate) fn make_junction(link: &Path, target: &Path) {
     let made = std::process::Command::new("cmd")
@@ -53,8 +49,7 @@ pub(crate) fn make_junction(link: &Path, target: &Path) {
     assert!(made.status.success(), "mklink made the junction");
 }
 
-/// Three folder names that make a path below them longer than the 260 characters old Windows
-/// calls take.
+/// Names that make a path longer than the 260 characters old Windows calls allow.
 pub(crate) fn long_folders() -> String {
     ["a", "b", "c"].map(|name| name.repeat(100)).join("/")
 }
@@ -84,8 +79,7 @@ fn a_missing_file_is_not_found() {
     assert_eq!(read(&scratch.path("none"), 1024), Err(ImageError::NotFound));
 }
 
-/// A read of `path` with the names `is_refused` refuses and an opener that counts its opens:
-/// the answer, and how many opens there were.
+/// The result of reading `path`, and how often a file was opened.
 fn read_counted(path: &str, is_refused: fn(&str) -> bool) -> (Result<(), ImageError>, usize) {
     let opens = std::cell::Cell::new(0);
     let open = |_: &Path| {
@@ -96,7 +90,7 @@ fn read_counted(path: &str, is_refused: fn(&str) -> bool) -> (Result<(), ImageEr
     (answer.map(|_| ()), opens.get())
 }
 
-/// Windows signs in to a server when a path on it is opened, so no open may come first.
+/// Opening a path on a server makes Windows sign in there.
 #[test]
 fn a_network_path_is_refused_before_the_open() {
     let is_refused = windows::names::is_refused_path;
@@ -132,16 +126,13 @@ fn a_folder_is_refused() {
     assert_eq!(read(&scratch.0, 1024), Err(ImageError::Io));
 }
 
-/// The length of a file far past the cap. NTFS gives a file its room when its length is set, so
-/// there it is one byte past the cap.
+/// NTFS allocates a file's full length, so on Windows this is only one byte past the cap.
 const LARGE_BYTES: u64 = if cfg!(windows) {
     (32 << 20) + 1
 } else {
     8 << 30
 };
 
-/// A large file with no content written (sparse on Unix systems): refused from its size before a
-/// byte is read or a buffer made.
 #[test]
 fn a_file_past_the_cap_is_never_read_whole() {
     let scratch = Scratch::new("large");
@@ -182,8 +173,6 @@ fn a_cancelled_read_reads_nothing() {
     );
 }
 
-/// A file whose bytes are more or fewer than the size read before: refused, `TooLarge` when it
-/// grew past the cap.
 #[test]
 fn a_file_that_changed_size_is_refused() {
     let cancel = CancelToken::new();

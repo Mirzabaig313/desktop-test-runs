@@ -1,20 +1,17 @@
-//! Where the mouse is for the cursor, and which cursor the window last set: the cursor the app
-//! asks for shows while the mouse is over the client area, set again only when it differs from
-//! the one set last. `WM_SETCURSOR` sets it over the client area too, so it shows on the first
-//! entry and the frame's edges keep Windows' own.
+//! Which cursor the window sets. It sets the app's while the mouse is over the client area, and
+//! only when it changes. Windows sets its own at the frame's edges.
 
 use framebind_core::Cursor;
 
 use crate::messages::pointer::{PT_MOUSE, PointerInput, PointerMessage, PointerStep};
 
-/// What the window knows of the mouse and the cursor.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CursorPlace {
-    /// The cursor the client asked for last.
+    /// What the client asked for last.
     asked: Cursor,
-    /// The cursor the window set last; `None` when Windows' own may show.
+    /// `None` when Windows' own may show.
     shown: Option<Cursor>,
-    /// Whether the mouse is over the client area.
+    /// The mouse is over the client area.
     inside: bool,
     /// Windows' id of the mouse.
     mouse: Option<u16>,
@@ -30,7 +27,7 @@ impl CursorPlace {
         }
     }
 
-    /// The cursor the client asks for after a call; the cursor to set now, if any.
+    /// Records the cursor the client wants, and returns it if it has to be set now.
     pub(crate) fn asked(&mut self, cursor: Cursor) -> Option<Cursor> {
         self.asked = cursor;
         if !self.inside || self.shown == Some(cursor) {
@@ -40,16 +37,14 @@ impl CursorPlace {
         Some(cursor)
     }
 
-    /// `WM_SETCURSOR`: over the client area the app's cursor is set, elsewhere Windows sets its
-    /// own. The cursor to set, if any.
+    /// Handles `WM_SETCURSOR` and returns the cursor to set.
     pub(crate) fn set_cursor_message(&mut self, over_client: bool) -> Option<Cursor> {
         self.inside = over_client;
         self.shown = over_client.then_some(self.asked);
         self.shown
     }
 
-    /// A pointer message, before the client is told: the mouse's moves say whether it is over the
-    /// client area, and its leave that it is not. Another pointer's say nothing.
+    /// Follows the mouse in and out of the client area. Called before the client gets the message.
     pub(crate) fn pointer(&mut self, message: &PointerMessage, newest: Option<&PointerInput>) {
         if newest.is_some_and(|sample| sample.pointer_type == PT_MOUSE) {
             self.mouse = Some(message.id);

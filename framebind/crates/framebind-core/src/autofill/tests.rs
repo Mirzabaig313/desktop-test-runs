@@ -1,5 +1,4 @@
-//! Autofill: which hinted fields are listed, what a fill does and what refuses it. Each case that
-//! takes a field out of the list also refuses a fill for it: the rule runs again at the fill.
+//! Which hinted fields are listed, what a fill does and what refuses it.
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -8,9 +7,10 @@ use std::sync::atomic::Ordering;
 
 use framebind_layout::LayoutStyle;
 use framebind_render::color::Rgba;
-use framebind_text::{EditBuffer, Font, TextPainter, TextStyle};
+use framebind_text::{EditBuffer, TextStyle};
 
 use super::{Numbers, START_LIMIT, random};
+use crate::test_support::painter;
 use crate::{
     App, AutofillField, AutofillHint, AutofillId, Axis, BuildCx, Capitalize, Dimension, EditColors,
     EditFilter, ElementId, EnterAction, ImeEdit, ImeText, InputConfig, InputKind, Memo,
@@ -18,7 +18,6 @@ use crate::{
     signal,
 };
 
-const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 const INK: Rgba = Rgba(20, 20, 20, 255);
 const SCALE: f32 = 2.0;
 const WINDOW: (u32, u32) = (800, 1600);
@@ -27,32 +26,31 @@ const FIELD: (f32, f32) = (300.0, 40.0);
 const HIDDEN: InputKind = InputKind::Secret { revealed: false };
 const REVEALED: InputKind = InputKind::Secret { revealed: true };
 
-/// What the tests change about the form while it is up.
+/// What the tests change while the form is up.
 #[derive(Clone, Copy)]
 struct Knobs {
-    /// The password's kind and hint, and whether it is read-only.
+    /// Of the password.
     kind: Signal<InputKind>,
     hint: Signal<Option<AutofillHint>>,
     read_only: Signal<bool>,
-    /// The box around the two fields.
+    /// Of the box around the two fields.
     hidden: Signal<bool>,
     opacity: Signal<f32>,
-    /// The box's top and height in dp (as tall as its content when `None`), and its clip.
+    /// In dp, of the box. `None` is as tall as the content.
     top: Signal<f32>,
     height: Signal<Option<f32>>,
     clip: Signal<bool>,
-    /// The password's own size, its semantics and its enabled value.
+    /// Of the password.
     size: Signal<(f32, f32)>,
     disabled: Signal<bool>,
     enabled: Signal<bool>,
-    /// The dialog over the form, which holds a hinted field of its own, is shown.
+    /// Shows the dialog over the form, which has a hinted field too.
     dialog: Signal<bool>,
 }
 
 struct Form {
     app: App,
     knobs: Knobs,
-    /// The box around the fields, the user name, the password and the dialog's field.
     around: ElementId,
     user: ElementId,
     password: ElementId,
@@ -63,10 +61,6 @@ struct Form {
     password_scope: Scope,
     focus: Signal<Option<ElementId>>,
     actions: Rc<Cell<u32>>,
-}
-
-fn painter() -> TextPainter {
-    TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
 fn config(kind: InputKind) -> InputConfig {
@@ -103,8 +97,8 @@ fn field(
     text
 }
 
-/// A user name and a password, both hinted, over buffers holding `user` and `password`, in a box;
-/// a hidden dialog with a hinted field above them. `scrolls` makes the box a scroller.
+/// A user name and a password, both hinted, in a box, and a hidden dialog with a hinted field above
+/// them. `scrolls` makes the box a scroller.
 fn form_with(user: EditBuffer, password: EditBuffer, scrolls: bool) -> Form {
     let parts = Rc::new(Cell::new(None));
     let given = Rc::clone(&parts);
@@ -230,13 +224,13 @@ fn form_with(user: EditBuffer, password: EditBuffer, scrolls: bool) -> Form {
     }
 }
 
-/// [`form_with`] over an empty plain and an empty secret buffer.
+/// With an empty plain and an empty secret buffer.
 fn form() -> Form {
     form_with(EditBuffer::new(""), EditBuffer::new_secret(), false)
 }
 
 impl Form {
-    /// The list after what changed was laid out.
+    /// The list after a layout.
     fn fields(&mut self) -> Vec<AutofillField> {
         self.app.frame(0);
         let mut out = Vec::new();
@@ -261,8 +255,8 @@ impl Form {
         self.app.update(|| buffer.with(|b| b.text().to_owned()))
     }
 
-    /// Checks that `change` leaves `left` in the list and refuses a fill of the password, whose
-    /// text stays, and that after `back` the same id is listed and fills.
+    /// Checks that `change` leaves only `left` in the list and refuses a fill of the password, and
+    /// that after `back` the same id is listed and fills.
     fn takes_the_password_out(
         &mut self,
         left: &[AutofillHint],
@@ -281,8 +275,6 @@ impl Form {
         assert_eq!(self.text(text), "filled");
     }
 }
-
-// ---- the list ----------------------------------------------------------------------------
 
 #[test]
 fn hinted_fields_are_listed_in_reading_order() {
@@ -303,7 +295,6 @@ fn hinted_fields_are_listed_in_reading_order() {
     assert!(a.id.get() > 0 && b.id.get() > 0 && a.id != b.id);
 }
 
-/// A box laid out to its text would show the text's length, so a secret's is the window's width.
 #[test]
 fn a_secret_gives_no_width_of_its_own() {
     let mut f = form();
@@ -357,7 +348,7 @@ fn a_field_of_no_size_is_not_listed() {
     );
 }
 
-/// The box keeps the user name in sight and cuts the password, below it, off.
+/// The box shows the user name and cuts off the password below it.
 #[test]
 fn a_folded_field_is_not_listed() {
     let (height, clip) = (|f: &Form| f.knobs.height, |f: &Form| f.knobs.clip);
@@ -377,7 +368,7 @@ fn a_field_outside_the_window_is_not_listed() {
     form().takes_the_password_out(&[], |f| f.set(top(f), 900.0), |f| f.set(top(f), 10.0));
 }
 
-/// The same box as the folded one, but it scrolls: the password can be brought into view.
+/// Like the folded box, but the password can be scrolled into view.
 #[test]
 fn a_scrolled_out_field_is_listed() {
     let mut f = form_with(EditBuffer::new(""), EditBuffer::new_secret(), true);
@@ -387,7 +378,6 @@ fn a_scrolled_out_field_is_listed() {
     let id = f.id(AutofillHint::Password);
     assert_eq!(f.fields()[1].bounds[1], 80.0, "below the scroller's box");
     assert!(f.app.autofill(id, "filled"));
-    // The scroller itself has to be reachable.
     f.set(height, Some(0.0));
     assert_eq!(f.hints(), []);
     assert!(!f.app.autofill(id, "again"));
@@ -403,9 +393,7 @@ fn a_field_behind_a_modal_is_not_listed() {
     );
 }
 
-/// A cover counts by its semantics, not by what it paints: an opaque one that is not modal leaves
-/// the form behind it in reach, as it does for accessibility services. An app that draws its own
-/// lock marks it modal.
+/// An opaque cover that is not modal leaves the form in reach, as for accessibility services.
 #[test]
 fn only_a_modal_cover_takes_fields_out() {
     let mut f = form();
@@ -465,7 +453,6 @@ fn a_read_only_field_is_not_listed() {
     );
 }
 
-/// The fill is refused, not kept: nothing arrives on the return.
 #[test]
 fn nothing_is_listed_or_filled_in_the_background() {
     form().takes_the_password_out(
@@ -488,8 +475,6 @@ fn a_detached_field_is_not_listed() {
     assert_eq!(f.hints(), [AutofillHint::Username]);
     assert!(!f.app.autofill(id, "x"));
 }
-
-// ---- hints that do not fit ----------------------------------------------------------------
 
 const PLAIN_HINTS: [AutofillHint; 9] = [
     AutofillHint::Username,
@@ -542,7 +527,6 @@ fn each_hint_fits_its_kinds_only() {
     assert!(StreetAddress.fits(InputKind::Multiline, false));
 }
 
-/// A password hint on a plain field reaches neither the list nor the keyboard's config.
 #[test]
 fn a_plain_field_ignores_a_password_hint() {
     let mut f = form_with(EditBuffer::new(""), EditBuffer::new(""), false);
@@ -571,8 +555,6 @@ fn a_hint_reaches_the_keyboards_config() {
     };
     assert_eq!(config.autofill, Some(AutofillHint::Password));
 }
-
-// ---- the fill -----------------------------------------------------------------------------
 
 #[test]
 fn a_fill_replaces_the_whole_text() {
@@ -607,8 +589,7 @@ fn a_removed_fields_id_is_refused() {
     assert_eq!(f.hints(), [AutofillHint::Username]);
 }
 
-/// Two apps of one process (a recreated activity's) share no id, so a late fill for the first
-/// finds nothing in the second.
+/// As when Android recreates an activity.
 #[test]
 fn ids_are_never_given_twice() {
     let mut first = form();
@@ -622,7 +603,6 @@ fn ids_are_never_given_twice() {
     }
 }
 
-/// Two processes that drew other starts give other numbers, and each draws once.
 #[test]
 fn the_numbers_count_up_from_their_draw() {
     let id = |raw| AutofillId::new(raw);
@@ -630,12 +610,11 @@ fn the_numbers_count_up_from_their_draw() {
     assert_eq!(one.next(|| 41), id(42));
     assert_eq!(one.next(|| panic!("drawn twice")), id(43));
     assert_eq!(other.next(|| 7_000), id(7_001));
-    // Whatever is drawn, at least half of the range is left.
     let highest = Numbers::new().next(|| u64::MAX).expect("in range").get();
     assert!(u64::from(highest.unsigned_abs()) <= START_LIMIT);
 }
 
-/// The process's own draw is random: two draws in a row differ (they are 64 bits wide).
+/// Two draws are 64 bits wide and so differ.
 #[test]
 fn the_draw_is_no_constant() {
     assert_ne!(random(), random());
@@ -662,14 +641,12 @@ fn an_id_outlives_a_reveal_and_a_mask() {
         f.set(kind, shown);
         assert_eq!(f.id(AutofillHint::Password), id);
     }
-    // The background masks and wipes what was shown.
     f.app.set_foreground(false);
     f.app.wipe_sensitive();
     f.app.set_foreground(true);
     assert_eq!(f.id(AutofillHint::Password), id);
 }
 
-/// A second text input on the element is another field.
 #[test]
 fn a_replaced_input_gets_a_new_id() {
     let mut f = form();
@@ -710,7 +687,7 @@ fn the_filter_runs_on_a_fill() {
     f.app.with_cx(|cx| cx.set_edit_filter(user, digits()));
     assert!(f.app.autofill(id, "3a45678"));
     let text = f.user_text;
-    // The limit is for the whole text: what the fill replaces makes room.
+    // What the fill replaces makes room under the limit.
     assert_eq!(f.text(text), "3456");
     assert!(!f.app.autofill(id, "letters"), "nothing of it was taken");
     assert_eq!(f.text(text), "3456", "a fill never clears a field");
@@ -732,7 +709,7 @@ fn a_filters_panic_leaves_the_text() {
     assert!(f.app.autofill(id, "bob"), "the app goes on");
 }
 
-/// An app that made the password's buffer plain: every effect the fill wakes finds it secret.
+/// Every effect that the fill wakes must find the buffer secret.
 #[test]
 fn a_fill_makes_a_secret_fields_buffer_secret() {
     let mut f = form_with(EditBuffer::new(""), EditBuffer::new(""), false);
@@ -767,7 +744,6 @@ fn a_fill_leaves_the_focus_and_presses_nothing() {
     );
 }
 
-/// The masked field answers the keyboard bullets after the fill, as before it.
 #[test]
 fn a_fill_reveals_nothing() {
     let mut f = form();
@@ -801,8 +777,6 @@ fn the_focused_fields_keyboard_restarts() {
     ));
 }
 
-// ---- the mark -----------------------------------------------------------------------------
-
 #[test]
 fn a_field_is_marked_until_its_next_edit() {
     let mut f = form();
@@ -812,7 +786,6 @@ fn a_field_is_marked_until_its_next_edit() {
     let id = f.id(AutofillHint::Password);
     assert!(f.app.autofill(id, "hunter2"));
     assert!(marked(&mut f));
-    // The caret is no edit.
     f.app.update(|| buffer.update(|b| b.select(1, 1)));
     assert!(marked(&mut f));
     f.app.update(|| buffer.update(|b| b.insert("x")));
@@ -821,8 +794,7 @@ fn a_field_is_marked_until_its_next_edit() {
     assert!(!marked(&mut f), "the same text typed is not a fill");
 }
 
-/// An effect of the field's own that tidies the filled text up (line breaks to spaces) is part of
-/// the fill.
+/// The field's own effect that turns line breaks into spaces counts as part of the fill.
 #[test]
 fn a_mark_outlives_the_fields_own_tidying() {
     let mut f = form();

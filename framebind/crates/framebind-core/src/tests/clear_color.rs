@@ -1,13 +1,11 @@
-//! The frame's clear colour and the scene's rule that drops a background in it with nothing
-//! under it (`Scene::set_clear_color`), seen through `App::frame`.
+//! A background in the clear colour with nothing under it is not drawn (`Scene::set_clear_color`).
 
 use super::*;
 use crate::testing;
 
 #[test]
 fn repainted_frame_drops_clear_coloured_background_too() {
-    // As above, a paint that repacks the atlas is painted again into a cleared scene: the
-    // second paint drops the root's background as a normal frame does.
+    // A 256 px atlas that cannot grow: the paint repacks it, and paints again into a cleared scene.
     let mut painter = TextPainter::with_atlas(font(), 256, 256);
     painter.atlas_mut().begin_frame();
     painter.draw(

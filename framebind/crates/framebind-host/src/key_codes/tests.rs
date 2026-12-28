@@ -1,5 +1,4 @@
-//! The tables against raw usages written out for every code, taken from Chromium's and Tao's
-//! tables and not from ours, and the codes no table has.
+//! Checks the tables against the usages in Chromium's and Tao's tables.
 
 use framebind_core::{Key, KeyCode};
 
@@ -7,16 +6,14 @@ use super::evdev::{self, EVDEV_KEY_CODES};
 use super::windows::{self, WINDOWS_SCAN_CODES};
 use super::{MAX_FUNCTION_KEY, evdev_key_code, function_key, windows_key_code};
 
-/// `KEY_A` to `KEY_Z`.
 const EVDEV_LETTERS: [u32; 26] = [
     30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45,
     21, 44,
 ];
 
-/// The usage of the A key; the letters follow in order.
 const USAGE_A: u16 = 0x04;
 
-/// Each extended arrow with its usage and, without the extended bit, the keypad key's.
+/// Scan code, usage, and the keypad key's usage without the extended bit.
 const ARROWS: [(u8, u16, u16); 4] = [
     (0x48, 0x52, 0x60), // Up, keypad 8
     (0x4B, 0x50, 0x5C), // Left, keypad 4
@@ -24,7 +21,7 @@ const ARROWS: [(u8, u16, u16); 4] = [
     (0x50, 0x51, 0x5A), // Down, keypad 2
 ];
 
-/// The usage of every evdev code from 0, 16 to a row; 0 for a code with no key.
+/// By evdev code, 16 in a row. 0 for a code without a key.
 const EVDEV_USAGES: [u16; EVDEV_KEY_CODES] = [
     0x00, 0x29, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x2A, 0x2B,
     0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30, 0x28, 0xE0, 0x04, 0x16,
@@ -41,7 +38,7 @@ const EVDEV_USAGES: [u16; EVDEV_KEY_CODES] = [
     0x71, 0x72, 0x73,
 ];
 
-/// The usage of every scan code from 0 without the extended bit, 16 to a row; 0 for no key.
+/// By scan code without the extended bit, 16 in a row. 0 for a code without a key.
 const WINDOWS_USAGES: [u16; WINDOWS_SCAN_CODES] = [
     0x00, 0x29, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x2A, 0x2B,
     0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30, 0x28, 0xE0, 0x04, 0x16,
@@ -61,7 +58,7 @@ const WINDOWS_USAGES: [u16; WINDOWS_SCAN_CODES] = [
     0x00, 0x00, 0x00,
 ];
 
-/// The same with the extended bit.
+/// By scan code with the extended bit.
 const WINDOWS_EXTENDED_USAGES: [u16; WINDOWS_SCAN_CODES] = [
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7A, 0x00, 0x7D, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7B, 0x7C, 0x00, 0x00, 0x00, 0x58, 0xE4, 0x00, 0x00,
@@ -98,8 +95,8 @@ fn every_code_has_its_usage() {
 
 #[test]
 fn evdev_and_windows_agree_up_to_f12() {
-    // evdev took its first 88 codes from set 1. The three others: Num Lock and Pause, Print
-    // Screen with Alt, and Zenkaku/Hankaku.
+    // evdev took its first 88 codes from set 1, except for Num Lock and Pause, Print Screen with
+    // Alt, and Zenkaku/Hankaku.
     let differ: Vec<u8> = (1..=88)
         .filter(|code| evdev_key_code(u32::from(*code)) != windows_key_code(*code, false))
         .collect();
@@ -115,7 +112,6 @@ fn evdev_letters_map_to_hid_letters() {
 
 #[test]
 fn windows_letters_map_to_hid_letters() {
-    // A letter has the same number in both tables: evdev took set 1's codes for this block.
     for (code, usage) in EVDEV_LETTERS.into_iter().zip(USAGE_A..) {
         let scan_code = u8::try_from(code).expect("a letter's code is below 51");
         assert_eq!(windows_key_code(scan_code, false).usage(), usage);
@@ -124,7 +120,7 @@ fn windows_letters_map_to_hid_letters() {
 
 #[test]
 fn evdev_unknown_maps_to_unknown() {
-    // KEY_RESERVED, a gap, KEY_UNKNOWN and the first mouse button.
+    // `KEY_RESERVED`, a gap, `KEY_UNKNOWN` and the first mouse button.
     for code in [0, 84, 195, 240, 0x110] {
         assert!(evdev_key_code(code) == KeyCode::UNKNOWN, "code {code}");
     }
@@ -159,7 +155,7 @@ fn a_plain_windows_scan_code_is_the_keypad() {
 fn pause_and_num_lock_share_a_scan_code() {
     assert!(windows_key_code(0x45, false) == KeyCode::PAUSE);
     assert!(windows_key_code(0x45, true) == KeyCode::NUM_LOCK);
-    // Pause with Ctrl held, and Print Screen with Alt held, have codes of their own.
+    // Pause with Ctrl, and Print Screen with Alt, have their own codes.
     assert!(windows_key_code(0x46, true) == KeyCode::PAUSE);
     assert!(windows_key_code(0x54, false) == KeyCode::PRINT_SCREEN);
 }
@@ -196,7 +192,7 @@ fn a_code_outside_the_tables_is_unknown() {
 
 #[test]
 fn extended_shifts_are_no_keys() {
-    // A keyboard sends them around an arrow or Print Screen; no one pressed a Shift.
+    // A keyboard sends these around an arrow or Print Screen.
     for scan_code in [0x2A, 0x36] {
         assert!(windows_key_code(scan_code, true) == KeyCode::UNKNOWN);
     }

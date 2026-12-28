@@ -1,8 +1,5 @@
-//! Key messages.
-
 use super::super::key::*;
 
-/// The `lparam` bits of a key: its scan code, the extended bit, whether it was down before.
 fn bits(scan_code: u8, extended: bool, was_down: bool) -> isize {
     1 | isize::from(scan_code) << 16 | isize::from(extended) << 24 | isize::from(was_down) << 30
 }
@@ -27,7 +24,7 @@ fn a_held_key_repeats() {
     let repeat = |was_down| key(WM_KEYDOWN, 0x41, bits(0, false, was_down)).map(|k| k.repeat);
     assert_eq!(repeat(false), Some(false));
     assert_eq!(repeat(true), Some(true));
-    // A release always was down before: that is no repeat.
+    // Every release was down before.
     let up = key(WM_KEYUP, 0x41, bits(0, false, true)).map(|k| k.repeat);
     assert_eq!(up, Some(false));
 }
@@ -58,7 +55,7 @@ fn another_message_is_no_key_message() {
 
 #[test]
 fn a_key_message_prints_no_key() {
-    // 0x51 is Q and 0x10 its place on the keyboard: either says what was typed.
+    // 0x51 is Q, and 0x10 is its scan code.
     let message = key(WM_KEYDOWN, 0x51, bits(0x10, false, false)).expect("a key");
     let shown = format!("{message:?}");
     assert_eq!(

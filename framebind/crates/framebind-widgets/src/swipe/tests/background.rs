@@ -1,6 +1,3 @@
-//! A swipe row's background ([`SwipeRow::background`](crate::SwipeRow::background)): painted
-//! only while the content is off its place, and only over the strip the content uncovers.
-
 use framebind_core::testing;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -15,13 +12,12 @@ use framebind_render::instances::QuadInstance;
 use super::{MS, ROW_FILL, painter};
 use crate::{ColorRole, SwipeEdge, default_theme, swipe_row};
 
-/// The row's width in dp, the screen's.
+/// In dp.
 const W: f32 = 400.0;
-/// The content's height in dp.
+/// In dp.
 const H: f32 = 100.0;
 
-/// A swipe row with an action and a background on both edges: a swipe towards the start shows
-/// Danger, one towards the end Primary.
+/// Danger behind a swipe to the start, Primary behind one to the end.
 fn backed(cx: &mut BuildCx) -> ElementId {
     let content = |cx: &mut BuildCx| {
         let r = cx.element();
@@ -40,8 +36,8 @@ fn backed(cx: &mut BuildCx) -> ElementId {
         .build(cx)
 }
 
-/// [`backed`] at the top of a 400 × 800 dp screen at `scale`, its first frame drawn, and a
-/// signal that removes the row when set to false.
+/// [`backed`] in a 400 x 800 dp screen with its first frame drawn, and a signal that removes the
+/// row when it is false.
 fn removable_backed_row(scale: f32) -> (App, Signal<bool>) {
     let slot: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
     let s = Rc::clone(&slot);
@@ -85,8 +81,7 @@ fn filled(quads: &[QuadInstance], c: framebind_core::Rgba) -> Vec<QuadInstance> 
     quads.iter().filter(|q| q.fill == fill).copied().collect()
 }
 
-/// What a frame shows of the row, in px: the content's quad (absent once it is wholly outside
-/// the row), and the background quads in each edge's colour.
+/// What a frame shows of the row, in px. The content is `None` once it is wholly outside.
 struct Shown {
     content: Option<QuadInstance>,
     start: Vec<QuadInstance>,
@@ -107,13 +102,11 @@ fn shown(app: &mut App, ms: i64) -> Shown {
     }
 }
 
-/// Close enough for px computed from dp in f32.
 fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-3
 }
 
-/// The background covers exactly the strip the content uncovered, plus 1 px under the content's
-/// edge (held to the row), in the colour of the edge the content moved towards; none at rest.
+/// The background covers the uncovered strip and 1 px under the content's edge.
 fn check_strip(s: &Shown, scale: f32) {
     let row = W * scale;
     let Some(x) = s.content.map(|c| c.bounds[0]) else {
@@ -180,9 +173,8 @@ fn a_swipe_towards_either_edge_backs_exactly_the_uncovered_strip() {
     }
 }
 
-/// Frames every 16 ms from `ms` until the row rests, each checked; returns the content's x
-/// in each frame (`None` once it is wholly outside the row) and how many background quads of the
-/// start's and the end's colour it showed.
+/// Checks every frame until the row rests. Returns the content's x in each and the number of
+/// background quads for the start and the end.
 fn run_checked(app: &mut App, mut ms: i64, scale: f32) -> Vec<(Option<f32>, usize, usize)> {
     let mut frames = Vec::new();
     for _ in 0..200 {
@@ -205,7 +197,7 @@ fn the_background_follows_the_return_spring_and_goes_at_rest() {
     touch(&mut app, PointerPhase::Down, 200.0, 0, scale);
     touch(&mut app, PointerPhase::Move, 190.0, 10, scale);
     touch(&mut app, PointerPhase::Move, 150.0, 20, scale);
-    // Held still, then released short of 40%: it springs back.
+    // Held still and released short of 40 %.
     touch(&mut app, PointerPhase::Up, 150.0, 300, scale);
     let frames = run_checked(&mut app, 300, scale);
     let moving = frames
@@ -225,8 +217,8 @@ fn the_background_fills_the_row_as_a_commit_slides_the_content_out() {
     touch(&mut app, PointerPhase::Move, 300.0, 20, scale);
     touch(&mut app, PointerPhase::Up, 300.0, 300, scale);
     let frames = run_checked(&mut app, 300, scale);
-    // Out of the row: the content is no longer drawn and the end's colour fills the row. Then
-    // the handler keeps the row and the content springs back in.
+    // The content slid out and the background fills the row. The handler keeps the row, so the
+    // content springs back.
     let out = frames.iter().position(|f| f.0.is_none()).expect("slid out");
     assert_eq!((frames[out].1, frames[out].2), (0, 1), "{frames:?}");
     let sliding = &frames[..out];
@@ -249,14 +241,13 @@ fn the_uncovered_strip_is_held_to_the_row() {
     assert_eq!(uncovered_strip(10.0, f32::NAN, 0.5), None);
     assert_eq!(uncovered_strip(10.0, 400.0, 0.5), Some((0.0, 10.5)));
     assert_eq!(uncovered_strip(-10.0, 400.0, 0.5), Some((389.5, 10.5)));
-    // Past the row's edge (a commit's last step, or a spring's overshoot): the whole row.
+    // Past the row's edge, as in the last step of a commit.
     assert_eq!(uncovered_strip(400.0, 400.0, 0.5), Some((0.0, 400.0)));
     assert_eq!(uncovered_strip(-450.0, 400.0, 0.5), Some((0.0, 400.0)));
 }
 
 #[test]
 fn removed_backed_row_leaves_no_strip_or_frame() {
-    // Removed while held, and removed while it springs back.
     for release_first in [false, true] {
         let (mut app, keep) = removable_backed_row(1.0);
         touch(&mut app, PointerPhase::Down, 200.0, 0, 1.0);

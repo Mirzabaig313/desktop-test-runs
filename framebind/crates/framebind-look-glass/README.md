@@ -1,23 +1,24 @@
 # framebind-look-glass
 
 The Glass look for Framebind, a Rust GPU UI framework: the colours, type scale and control sizes
-of Apple's design language, as a package.
+of Apple's design language, as a theme.
 
-An app installs `GLASS` with `framebind_widgets::set_look`, or gives it to a root that does.
-`GLASS` makes a theme for each of the two densities. At `Density::Touch` it takes the iPhone's
-values and at `Density::Compact` the Mac's. Where Apple gives no number, the comment in
-`src/tokens.rs` says where a value comes from.
+```rust
+use framebind_look_glass::GLASS;
+use framebind_widgets::set_look;
 
-The glass pass in the renderer draws glass surfaces, on Metal and on Vulkan; on Direct3D 11,
-and where a device cannot run it, a glass surface paints its opaque fallback. The look also covers the fallbacks for Reduce Transparency, Increase
-Contrast, power saving and a platform that blurs nothing, the glass of an inactive window and its grey accents.
+set_look(GLASS);
+```
 
-The crate builds on `framebind-core` (with its `glass` feature) and `framebind-widgets`.
+The theme has the iPhone's values at `Density::Touch` and the Mac's at `Density::Compact`.
+`src/tokens.rs` says which values are estimates.
 
-## Repository-only tests
+The renderer draws glass surfaces on Metal and Vulkan. On Direct3D 11, and on a device that cannot
+run the glass pass, they are opaque. They also follow Reduce Transparency, Increase Contrast, power
+saving and the state of the window.
 
-The package leaves out the tests that need the widget gallery or the repository's public-API
-record. They run in the Framebind repository.
+The published package leaves out the tests that need the widget gallery or the repository's record
+of the public API.
 
 ## Licence
 

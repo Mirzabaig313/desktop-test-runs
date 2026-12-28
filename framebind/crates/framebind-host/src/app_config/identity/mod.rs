@@ -1,41 +1,34 @@
-//! The window's title and app id an app may name ([`WindowIdentity`]), and their checks.
-//!
-//! Both values reach the compositor or the OS (the Wayland toplevel's title and app id, the
-//! Windows window's title and process's app id), and the app id names the app's own folders, so the
-//! host checks them at start as input it does not trust. The checks are `const fn`s, so `framebind_desktop::app!` runs the same ones at compile time.
+//! The window title and the app id that an app can set. The host checks both at the start, since
+//! they reach the OS and the id names folders. The checks are `const fn`, so that
+//! `framebind_desktop::app!` can run them at compile time.
 
 use std::fmt;
 
-/// The longest window title, in bytes: the limit of the label `framebind create --name` takes.
+/// The longest window title, in bytes. `framebind create --name` has the same limit.
 pub const MAX_WINDOW_TITLE_BYTES: usize = 50;
 
-/// The longest app id, in bytes: with `.desktop` behind it, a file name of 255 bytes, the longest a
-/// Linux file system takes. A desktop knows a Linux app by its `.desktop` file's name.
+/// The longest app id, in bytes. With `.desktop` it makes a file name of 255 bytes, the limit on
+/// Linux.
 pub const MAX_APP_ID_BYTES: usize = 247;
 
-/// The shortest app id, in bytes: two one-letter segments and their dot. The segment rule of
-/// [`WindowIdentity::is_app_id`] implies it, so no length check of its own refuses a shorter id.
+/// The shortest app id, in bytes: two one-letter parts and a dot. [`WindowIdentity::is_app_id`]
+/// implies it.
 pub const MIN_APP_ID_BYTES: usize = 3;
 
-/// The fixed line a desktop host writes when it refuses the app's identity. It names no value.
+/// Logged when a desktop host refuses the app's identity.
 pub(crate) const BAD_WINDOW_IDENTITY_LINE: &str = "start_error=BadWindowIdentity";
 
-/// The title the desktop hosts give the app's window, and the app id: the Linux host gives it to
-/// the window in place of the program's file name, the Windows host to the process (an id of at
-/// most 128 characters, which notifications and the taskbar go by), and on both it names the app's
-/// own folders ([`app_folders`](framebind_core::app_folders)). Set it with
-/// [`AppConfig::with_window_identity`](super::AppConfig::with_window_identity); a desktop app
-/// built by `framebind build` gets it from `framebind-desktop.properties` through `app!`.
+/// The window title and the app id on desktops.
 ///
-/// The title is 1 to [`MAX_WINDOW_TITLE_BYTES`] printable ASCII characters (letters, digits,
-/// punctuation and the space), with none of `<`, `>`, `&`, `"`, `'` and `\`, not starting with
-/// `@`, `?` or a space and not ending with a space ([`WindowIdentity::is_title`]). The app id
-/// is reverse-domain: [`MIN_APP_ID_BYTES`] to [`MAX_APP_ID_BYTES`] bytes of ASCII letters,
-/// digits, `_` and `.`, in at least two segments split by `.`, each starting with a letter
-/// ([`WindowIdentity::is_app_id`]). [`new`](WindowIdentity::new) takes any text; the host
-/// checks it at start and refuses a bad one with the fixed line `start_error=BadWindowIdentity`.
+/// On Linux the app id is the window's, on Windows the process's, which the taskbar and
+/// notifications use (at most 128 characters). On both it names the app's own folders
+/// ([`app_folders`](framebind_core::app_folders)). Set it with
+/// [`AppConfig::with_window_identity`](super::AppConfig::with_window_identity). `framebind build`
+/// sets it from `framebind-desktop.properties`.
 ///
-/// `Debug` prints the lengths of the two values, never the values.
+/// [`new`](WindowIdentity::new) takes any text. The host refuses an invalid one at the start with
+/// the log line `start_error=BadWindowIdentity`. See [`is_title`](WindowIdentity::is_title) and
+/// [`is_app_id`](WindowIdentity::is_app_id) for the rules. `Debug` prints lengths only.
 ///
 /// ```
 /// use framebind_host::app_config::WindowIdentity;
@@ -52,8 +45,7 @@ pub struct WindowIdentity {
 }
 
 impl WindowIdentity {
-    /// The identity with this `title` and `app_id`, unchecked: the host checks it at start, and
-    /// [`is_valid`](WindowIdentity::is_valid) checks it here.
+    /// An identity that is not checked yet. See [`is_valid`](WindowIdentity::is_valid).
     pub const fn new(title: &'static str, app_id: &'static str) -> WindowIdentity {
         WindowIdentity { title, app_id }
     }
@@ -68,15 +60,13 @@ impl WindowIdentity {
         self.app_id
     }
 
-    /// Whether both values pass their checks ([`is_title`](WindowIdentity::is_title),
-    /// [`is_app_id`](WindowIdentity::is_app_id)).
+    /// Whether both values are valid.
     pub const fn is_valid(&self) -> bool {
         WindowIdentity::is_title(self.title) && WindowIdentity::is_app_id(self.app_id)
     }
 
-    /// Whether `title` is a window title the hosts set: 1 to [`MAX_WINDOW_TITLE_BYTES`] bytes
-    /// of `' '` to `'~'`, none of `<>&"'\`, not starting with `@`, `?` or a space, not ending
-    /// with a space.
+    /// Whether `title` is valid: 1 to [`MAX_WINDOW_TITLE_BYTES`] printable ASCII characters, none
+    /// of `<>&"'\`, not starting with `@`, `?` or a space, and not ending with a space.
     pub const fn is_title(title: &str) -> bool {
         let bytes = title.as_bytes();
         if bytes.is_empty() || bytes.len() > MAX_WINDOW_TITLE_BYTES {
@@ -97,9 +87,8 @@ impl WindowIdentity {
         true
     }
 
-    /// Whether `app_id` is an app id the desktop hosts take: [`MIN_APP_ID_BYTES`] to
-    /// [`MAX_APP_ID_BYTES`] bytes of ASCII letters, digits, `_` and `.`, at least two segments
-    /// split by `.`, each starting with a letter (so none is empty).
+    /// Whether `app_id` is valid: at least two parts separated by `.`, each of ASCII letters,
+    /// digits and `_` and starting with a letter, at most [`MAX_APP_ID_BYTES`] bytes in all.
     pub const fn is_app_id(app_id: &str) -> bool {
         let bytes = app_id.as_bytes();
         if bytes.len() > MAX_APP_ID_BYTES {
@@ -121,7 +110,7 @@ impl WindowIdentity {
             }
             at += 1;
         }
-        // A trailing `.` leaves an empty last segment.
+        // A trailing `.` leaves an empty last part.
         !segment_start && segments >= 2
     }
 }

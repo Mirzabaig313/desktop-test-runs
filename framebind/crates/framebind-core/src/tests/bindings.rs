@@ -1,5 +1,4 @@
-//! Bindings that replace each other, element handles tied to their app, and the binding
-//! lifetime check.
+//! Bindings that replace each other, handles of another app, and the binding lifetime check.
 
 use crate::testing;
 use std::cell::Cell;
@@ -67,7 +66,6 @@ fn a_later_binding_replaces_the_earlier_one() {
     assert_eq!(i.quads[0].bounds, [0.0, 0.0, 20.0, 20.0]);
     assert_eq!(i.quads[0].fill, super::lin(EDGE));
     assert_eq!(app.layout_of(e).map(|f| f.w), Some(20.0));
-    // The later pass-through binding said no: the element is hit.
     let log2: Log = Rc::default();
     let l2 = log2.clone();
     app.with_cx(|cx| cx.on_tap(e, move || note(&l2, "tap")));
@@ -79,7 +77,7 @@ fn a_later_binding_replaces_the_earlier_one() {
 fn an_element_handle_is_refused_by_another_app() {
     let (_a, x) = one_child(10.0);
     let (mut b, y) = one_child(30.0);
-    // Built alike, so the two handles name the same slot of their arenas.
+    // Built alike, so both handles name the same slot of their arenas.
     assert_ne!(x, y, "handles from two apps differ");
     assert_eq!(b.layout_of(x), None, "another app's handle finds nothing");
     assert_eq!(b.layout_of(y).map(|f| f.w), Some(30.0));
@@ -104,7 +102,7 @@ fn a_semantics_binding_reading_a_shorter_lived_signal_asserts() {
     let _app = App::new(painter(), move || {
         move |cx: &mut BuildCx| {
             let root = cx.element();
-            // A scope below the root's, as a handler's call or a disposable section is.
+            // A scope below the root's, as a handler's call has.
             let shorter = create_scope(None);
             let label = shorter.run(|| signal("Notes".to_owned()));
             cx.bind_semantics(root, move || Semantics {
@@ -122,10 +120,8 @@ fn a_semantics_binding_reading_lasting_signals_passes() {
         move |cx: &mut BuildCx| {
             let root = cx.element();
             let dark = cx.env().dark;
-            // Made in the root's own scope: it lives exactly as long.
             let label = signal("Notes".to_owned());
             cx.bind_semantics(root, move || {
-                // Made in the binding's own run: it goes with the run.
                 let inner = signal(1_u32);
                 Semantics {
                     label: Some(format!("{} {} {}", label.get(), dark.get(), inner.get())),
@@ -180,7 +176,7 @@ fn an_element_whose_scope_is_gone_takes_no_binding() {
             let scope = create_scope(None);
             let e = scope.run(|| {
                 let e = cx.element();
-                // Runs first and drops the cleanup that removes `e`: `e` outlives its scope.
+                // Drops the cleanup that removes `e`, so `e` outlives its scope.
                 on_cleanup(|| panic!("in a cleanup"));
                 e
             });
@@ -211,7 +207,6 @@ fn a_binding_may_dispose_its_elements_scope() {
                 scope.dispose();
                 filled(CARD)
             });
-            // `e` is gone: the binding below never runs.
             cx.bind_visual(e, || unreachable!("bound to a removed element"));
             m.set(Some((scope, v)));
             root

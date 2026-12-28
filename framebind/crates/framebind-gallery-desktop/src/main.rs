@@ -83,6 +83,8 @@ framebind_desktop::app!(|| {
     use framebind_plugin_demo_desktop::DemoHalf;
     use framebind_plugin_file_picker_desktop::FilePickerHalf;
     use framebind_plugin_live_update_desktop::LiveUpdateHalf;
+    use framebind_plugin_notifications_desktop::NotificationsHalf;
+    use framebind_plugin_secure_store_desktop::SecureStoreHalf;
 
     // The gallery is the lab app: it reports GPU time and lets the lab channel switch renderer
     // stages on a release build and open on a lab screen, as on Android.
@@ -97,7 +99,10 @@ framebind_desktop::app!(|| {
         .platform_half(ConnectivityHalf::new())
         .platform_half(DemoHalf::new(env!("CARGO_PKG_VERSION")))
         .platform_half(FilePickerHalf::new())
-        .platform_half(LiveUpdateHalf::new());
+        .platform_half(LiveUpdateHalf::new())
+        .platform_half(NotificationsHalf::new())
+        // The window's own id, which keeps the gallery's values apart from another app's.
+        .platform_half(SecureStoreHalf::new(APP_ID).expect("APP_ID is the window's app id"));
     // An app that sends requests registers the HTTPS half here too, with the hosts it may reach:
     //     .platform_half(
     //         HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY)

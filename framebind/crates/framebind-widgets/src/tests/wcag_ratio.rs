@@ -8,8 +8,7 @@ use crate::{contrast_ratio, contrast_ratio_linear};
 const WHITE: Rgba = Rgba(255, 255, 255, 255);
 const BLACK: Rgba = Rgba(0, 0, 0, 255);
 
-/// How far a computed ratio may be from the known one: f32 rounding, well under the 0.06 between
-/// white on #777777 (4.48:1) and on #767676 (4.54:1).
+/// For `f32` rounding. White on #777777 (4.48:1) and on #767676 (4.54:1) are 0.06 apart.
 const TOLERANCE: f32 = 0.005;
 
 fn assert_ratio(got: f32, want: f32, what: &str) {

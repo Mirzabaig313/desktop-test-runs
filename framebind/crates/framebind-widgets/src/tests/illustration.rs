@@ -1,5 +1,4 @@
-//! The illustration against the component contract (`docs/component-contract.md`): its layers,
-//! their bound, any size on any density, dark mode, accessibility and rule 11.
+//! The illustration: its layers and their bound, at any size on any density.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,7 +15,7 @@ use crate::{
     MAX_ILLUSTRATION_MASK_PX, column, default_theme, icon, icons, illustration,
 };
 
-/// Three roles whose light and dark colours differ (checked in `dark_mode_recolours_without_rebuild`).
+/// Three roles whose light and dark colours differ.
 const ROLES: [ColorRole; 3] = [ColorRole::Primary, ColorRole::Danger, ColorRole::TileGreen];
 
 /// Ten roles of distinct light colours: two more than an illustration draws.
@@ -33,7 +32,7 @@ const TEN_ROLES: [ColorRole; 10] = [
     ColorRole::Surface,
 ];
 
-/// An illustration with one star layer per role, in order. The same outline on every layer, so
+/// An illustration with one star layer per role, in order. Every layer has the same outline, so
 /// stacked layers have equal glyph bounds.
 fn stars(roles: &[ColorRole]) -> Illustration {
     roles
@@ -41,7 +40,7 @@ fn stars(roles: &[ColorRole]) -> Illustration {
         .fold(illustration(), |i, role| i.layer(icons::STAR, *role))
 }
 
-/// The glyph instances of a frame drawn now (after a `repaint_all`, so it always draws).
+/// Repaints first, so a frame is always drawn.
 fn glyphs(app: &mut App) -> Vec<GlyphInstance> {
     app.repaint_all();
     let f = app.frame(FRAME).expect("drawn");
@@ -68,7 +67,6 @@ fn layers_draw_in_order_with_their_roles() {
     let colors: Vec<_> = drawn.iter().map(|g| g.color).collect();
     assert_eq!(colors, ROLES.map(|r| premul(c.get(r))), "first layer first");
 
-    // Stacked: every layer in the same place, inside the illustration's square.
     let f = frame_of(&app, &slot);
     assert_eq!((f.w, f.h), (64.0, 64.0), "dp, whatever the scale");
     assert!(
@@ -110,8 +108,8 @@ fn layers_past_the_bound_are_cut_with_one_warning() {
     assert!(warnings(&mut app).is_empty(), "eight is not past the bound");
 }
 
-/// Where a layer's mask fits (`side × scale` at most `MAX_ILLUSTRATION_MASK_PX`), each layer is
-/// drawn as a plain icon of the illustration's size is: the same glyph, placed the same.
+/// Where a layer's mask fits `MAX_ILLUSTRATION_MASK_PX`, it is drawn as a plain icon of that size
+/// is.
 #[test]
 fn a_small_illustration_draws_unscaled() {
     let drawn = |picture: bool| {
@@ -132,7 +130,7 @@ fn a_small_illustration_draws_unscaled() {
     assert_eq!(layer, plain, "scale 1: what a plain icon draws");
 }
 
-/// A plain 64 dp star in `Primary`, the colour of `ROLES[0]`.
+/// `Primary` is the colour of `ROLES[0]`.
 fn plain_star() -> crate::Icon {
     icon(icons::STAR).size(64.0).color(ROLES[0])
 }
@@ -239,7 +237,6 @@ const OUTLINES: [framebind_core::IconData; MAX_ILLUSTRATION_LAYERS] = [
     icons::MOON,
 ];
 
-/// An illustration of the eight `OUTLINES`, `dp` square.
 fn eight_outlines(dp: f32) -> Illustration {
     OUTLINES
         .iter()
@@ -248,7 +245,6 @@ fn eight_outlines(dp: f32) -> Illustration {
         .size(dp)
 }
 
-/// A `TestApp` at `scale`, wide and tall enough for a `dp` square, showing `view`.
 fn dense_app<V: framebind_core::View + 'static>(
     scale: f32,
     dp: f32,
@@ -264,9 +260,9 @@ fn dense_app<V: framebind_core::View + 'static>(
     TestApp::from_config(config, view)
 }
 
-/// Checks the first frame of `app`: `layers` glyphs, each drawn within 1 px of `dp × scale` a
-/// side from a mask no larger than `MAX_ILLUSTRATION_MASK_PX`, an atlas entry per outline, and
-/// no warning; then that the screen is steady (0 heap operations a frame).
+/// Checks the first frame of `app`: `layers` glyphs, each within 1 px of `dp × scale` a side from a
+/// mask no larger than `MAX_ILLUSTRATION_MASK_PX`, an atlas entry per outline and no warning. Then
+/// checks that the screen is steady.
 fn assert_drawn_whole(app: &mut TestApp, layers: usize, dp: f32, scale: f32) {
     let first = testing::instances(app.scene()).glyphs;
     assert_eq!(
@@ -299,8 +295,7 @@ fn assert_drawn_whole(app: &mut TestApp, layers: usize, dp: f32, scale: f32) {
     app.assert_steady();
 }
 
-/// Eight different outlines at the default size, at densities 3.5 (448 px a side) and 4 (512
-/// px, the largest mask drawn unscaled): each drawn as its own mask, at scale 1.
+/// At densities 3.5 (448 px a side) and 4 (512 px, the largest mask drawn unscaled).
 #[test]
 fn eight_distinct_layers_at_the_default_size_draw() {
     for scale in [3.5, 4.0] {
@@ -323,8 +318,7 @@ fn eight_distinct_layers_at_the_default_size_draw() {
     }
 }
 
-/// A layer whose mask would pass `MAX_ILLUSTRATION_MASK_PX` (128 dp at 4.5 is 576 px; 400 dp at
-/// 10 is 4,000 px) is drawn from a held mask, zoomed: whole, at its full size, with no warning.
+/// A layer whose mask would pass `MAX_ILLUSTRATION_MASK_PX` is drawn from a smaller mask, zoomed.
 #[test]
 fn a_large_illustration_draws_on_a_dense_screen() {
     for scale in [4.5, 10.0] {
@@ -335,7 +329,6 @@ fn a_large_illustration_draws_on_a_dense_screen() {
     }
 }
 
-/// A density change re-sizes the layers and the zoom through their bindings: no rebuild.
 #[test]
 fn a_density_change_redraws_without_rebuild() {
     let builds = Rc::new(Cell::new(0));
@@ -353,10 +346,9 @@ fn a_density_change_redraws_without_rebuild() {
     );
     app.app_mut().set_viewport(1080, 2400, 4.5);
     app.settle();
-    // The 256 px masks of density 2 are still in the atlas in the first frame at 4.5, so not
-    // every 512 px mask packs at once. The text painter tries a mask that found no room again
-    // after `GREY_RETRY_FRAMES` (2), once the old masks are stale, but asks for no frame to do
-    // it: the next frames that repaint draw the rest.
+    // The 256 px masks of density 2 are still in the atlas in the first frame at 4.5, so not every
+    // 512 px mask packs at once. The text painter tries again after `GREY_RETRY_FRAMES`, but asks
+    // for no frame to do it.
     for _ in 0..3 {
         app.app_mut().repaint_all();
         app.frame();
@@ -371,8 +363,7 @@ fn a_density_change_redraws_without_rebuild() {
     app.assert_steady();
 }
 
-/// Past `MAX_TRANSFORM_SCALE` times the mask (8 × 512 = 4,096 px a side), the zoom is split
-/// over nested holders, and the layer still draws whole.
+/// Past `MAX_TRANSFORM_SCALE` times the mask (8 × 512 px), the zoom is split over nested holders.
 #[test]
 fn a_size_past_one_zoom_step_still_draws() {
     let (dp, scale) = (1_000.0, 4.5);

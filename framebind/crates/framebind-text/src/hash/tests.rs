@@ -17,8 +17,7 @@ fn equal_keys_hash_equal_and_near_keys_apart() {
         weight: 400,
     };
     assert_eq!(hash(key(7)), hash(key(7)));
-    // Neighbouring glyphs, as a line of text has, land in different low bits (the bits a
-    // table indexes by) and different top 7 bits (the bits hashbrown tags slots with).
+    // A table indexes by the low bits, and hashbrown tags slots with the top 7.
     let hashes: Vec<u64> = (0..256).map(|g| hash(key(g))).collect();
     let low: HashSet<u64> = hashes.iter().map(|h| h & 0xff).collect();
     let top: HashSet<u64> = hashes.iter().map(|h| h >> 57).collect();

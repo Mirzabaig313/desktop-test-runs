@@ -17,11 +17,9 @@ use hostile::price;
 use hostile::{DRAWING, Hostile, READING, dense_font, hostile_outlines};
 use read_fonts::ps::cff::charset::{CharsetKind, CustomCharset};
 
-/// The size the hostile glyphs are drawn at.
 const PX: f32 = 32.0;
 
-/// The weight they are drawn at: between two peaks of the fonts that vary, so scalars are
-/// worked out in full.
+/// Between two peaks of the variable fonts, so scalars are computed in full.
 const WEIGHT: u16 = 800;
 
 /// What "O" of `font` gives at [`PX`], drawn on its own.
@@ -30,7 +28,7 @@ fn draw_o(font: &Font) -> Raster {
     rasterise_alone(font, &request).expect("the font is not retired")
 }
 
-/// The units reading "O" of `font` takes at [`WEIGHT`], within `most`, and what that gave.
+/// The units that reading "O" takes at [`WEIGHT`], within `most`, and the result.
 fn reading_within(font: &Font, most: u64) -> (u64, Read) {
     let (taken, _, read) = counted_within(font, most);
     (taken, read)
@@ -54,7 +52,7 @@ fn counted_within(font: &Font, most: u64) -> (u64, u64, Read) {
     answer.get()
 }
 
-/// The units reading "O" of `font` takes, whatever a budget allows.
+/// Without a limit.
 fn reading(font: &Font) -> u64 {
     reading_within(font, u64::MAX).0
 }
@@ -76,13 +74,11 @@ impl RasterRequestAt {
     }
 }
 
-/// The budget of a grey glyph at `px`.
 fn budget(px: f32) -> u64 {
     Work::of_glyph(px).left()
 }
 
-/// The count is held to numbers worked out by hand from how each font is built, which no code of
-/// the count takes part in.
+/// The expected numbers share no code with the count.
 #[test]
 fn reading_costs_what_is_counted_by_hand() {
     for Hostile {
@@ -96,8 +92,6 @@ fn reading_costs_what_is_counted_by_hand() {
     }
 }
 
-/// A glyph is drawn as long as the work counted by hand is within the budget, and is blank one
-/// step later; the font's other glyphs draw either way.
 #[test]
 fn a_glyph_is_drawn_up_to_its_budget() {
     assert_eq!(GLYPH_READ_WORK, READING);
@@ -116,7 +110,6 @@ fn a_glyph_is_drawn_up_to_its_budget() {
     }
 }
 
-/// A square of `side` units, as a `glyf` glyph.
 fn glyf_square(side: i16) -> Vec<u8> {
     let mut g = Vec::new();
     for v in [1, 0, 0, side, side] {
@@ -132,7 +125,8 @@ fn glyf_square(side: i16) -> Vec<u8> {
 
 #[test]
 fn a_refused_glyph_is_not_tried_again() {
-    // Its lines cost too much; its box does: 32 ems a side, 2,016 px of an atlas of 2,048.
+    // For one its lines cost too much, for the other its box does: 32 ems a side, 2,016 px of an
+    // atlas of 2,048.
     let refused = [
         (dense_font(30_000), PX),
         (glyf(&glyf_square(32_000), &[]), 63.0),
@@ -149,7 +143,7 @@ fn a_refused_glyph_is_not_tried_again() {
         };
         // "H" is in the atlas beside it, so the box would find no room.
         let first = draw("HO", 0.0);
-        // Nor at any other place in a pixel, over more frames than any retry waits.
+        // Nor at any other sub-pixel position, over more frames than any retry waits.
         for frame in 0..200 {
             let x = (frame % 5) as f32 * 0.25;
             assert_eq!(draw("O", x), first, "frame {frame} at {px} px");
@@ -157,8 +151,7 @@ fn a_refused_glyph_is_not_tried_again() {
     }
 }
 
-/// A box within the limit that takes nearly the whole atlas finds no room beside a glyph in use:
-/// it is tried again once in 60 frames, not every second one.
+/// Tried again once in 60 frames, not every second one.
 #[test]
 fn a_large_box_is_seldom_tried_again() {
     let font = Font::from_bytes(glyf(&glyf_square(15_000), &[]), 0).expect("the font loads");
@@ -184,7 +177,6 @@ fn work_is_spent_before_it_is_done() {
     let work = Work::new(10);
     assert!(!work.spend(11));
     assert_eq!(work.left(), 10, "a refused step takes nothing");
-    // The budget grows with the size up to a millisecond's work, and again for large glyphs.
     assert_eq!(budget(0.0), 650_000);
     assert_eq!(budget(32.0), DRAWING);
     assert_eq!(budget(111.0), 949_700);
@@ -205,7 +197,6 @@ fn work_is_spent_before_it_is_done() {
     assert_eq!(color(2_000.0).1, MAX_COLOR_PASS_WORK);
 }
 
-/// A box that reaches far past the em costs its pixels, whatever its edges.
 #[test]
 fn a_box_of_too_many_ems_is_refused() {
     let side = |ems: f32| {
@@ -218,7 +209,6 @@ fn a_box_of_too_many_ems_is_refused() {
     assert!(matches!(side(most + 0.01), Raster::Refused));
 }
 
-/// A font with a `VARC` table draws a glyph the table composes from the glyph's own outline.
 #[test]
 fn varc_composites_are_not_drawn() {
     let (o, i) = (latin_glyph('O'), latin_glyph('I'));
@@ -275,7 +265,7 @@ fn a_font_of_costly_dicts_is_refused() {
         Err(TextError::BadFont) => false,
         Err(e) => panic!("{e}"),
     };
-    // `defaultWidthX`, three bytes at a time: a DICT of `n` bytes, at 12 units each. A DICT may
+    // A DICT of `n` bytes of `defaultWidthX`, three bytes at a time, at 12 units a byte. A DICT may
     // take 20,000.
     let entries = |n: usize| {
         assert_eq!(n % 3, 0);
@@ -285,11 +275,12 @@ fn a_font_of_costly_dicts_is_refused() {
     let private = |n| with_private_dict(&cff_font(&glyph), &entries(n));
     assert!(opens(private(1_665)));
     assert!(!opens(private(1_668)));
-    // The top DICT, which has 23 bytes of its own.
+    // The top DICT has 23 bytes of its own.
     let top = |n| cff_with(&square_charstring(), &names_in_order(), &entries(n));
     assert!(opens(top(1_641)));
     assert!(!opens(top(1_644)));
-    // 2,000,000 for all of a font, whose Font DICTs name one Private DICT, each a 90th of it.
+    // A font's DICTs may take 2,000,000 together. These Font DICTs name one Private DICT, each a
+    // 90th of that.
     let many = |dicts| {
         let mut font = Cff2::new(square(), &SMALL_STORE);
         (font.private, font.font_dicts) = (entries(1_650), dicts);
@@ -312,14 +303,13 @@ fn a_font_of_costly_dicts_is_refused() {
     assert!(!opens(blends(1_000)));
 }
 
-/// What is paid once for a glyph, whatever it draws: the difference between two fonts that differ
-/// in that alone.
+/// Measured as the difference between two fonts that differ in that alone.
 #[test]
 fn what_a_glyph_pays_once_is_counted_by_hand() {
     let square = |store: &Store| Cff2::new(square(), store);
     let plain = reading(&opened(square(&SMALL_STORE).font()));
     // read-fonts keeps 8 Private DICTs and reads the ninth again for each glyph, with its Font
-    // DICT, and starts each on the store's first subtable, one region on one axis here.
+    // DICT. Each starts on the store's first subtable, one region on one axis here.
     let with_dicts = |dicts| {
         let mut font = square(&SMALL_STORE);
         font.font_dicts = dicts;
@@ -327,7 +317,7 @@ fn what_a_glyph_pays_once_is_counted_by_hand() {
     };
     assert_eq!(with_dicts(8), plain);
     assert_eq!(with_dicts(9), plain + 2 * 20_000);
-    // The scalars a charstring starts with: 16 regions of 64 axes at the most, 4 units each.
+    // The scalars a charstring starts with: at most 16 regions of 64 axes, 4 units each.
     let starts_on = |regions, axes| {
         let store = Store {
             axes,
@@ -338,7 +328,7 @@ fn what_a_glyph_pays_once_is_counted_by_hand() {
     };
     assert_eq!(starts_on(3, 5), 3 * 5 * 4);
     assert_eq!(starts_on(64, 64), 16 * 64 * 4);
-    // The peaks shared by the glyphs of a `gvar`: read-fonts works 128 out at the most.
+    // The peaks shared by the glyphs of a `gvar`, of which read-fonts computes at most 128.
     let outline = glyf(&zigzag(4, 1, 9, 4), &[]);
     let with_peaks = |peaks: usize| {
         let peaks = vec![0x4000; 7 * peaks];
@@ -349,9 +339,7 @@ fn what_a_glyph_pays_once_is_counted_by_hand() {
     assert_eq!(with_peaks(300) - with_peaks(0), 128 * 7 * 4);
 }
 
-/// A glyph whose DICTs read-fonts does not keep takes the most they may cost from its budget, and is
-/// counted as what they do: read by read-fonts and once more to be counted, with the top DICT, at 12
-/// units a byte.
+/// They are read by read-fonts and once more to be counted, with the top DICT, at 12 units a byte.
 #[test]
 fn unkept_dicts_count_as_what_they_cost() {
     let counted = |dicts: usize, private: usize, top: usize| {
@@ -372,7 +360,7 @@ fn unkept_dicts_count_as_what_they_cost() {
     assert_eq!(counted(9, 0, 1_500), (more, unkept + 1_500 * 12));
 }
 
-/// A store of more data subtables than are looked at is taken to have the most regions one may.
+/// Such a store counts as if it had the most regions.
 #[test]
 fn a_store_of_many_subtables_costs_the_most() {
     let blend = |subtables: &[u16]| {
@@ -385,13 +373,14 @@ fn a_store_of_many_subtables_costs_the_most() {
         // A number, and `blend` in place of an operator that only empties the stack.
         units(&[139, 16]) - units(&[139, 2])
     };
-    // A value for the one region; for each of 64, and the axis of the 48 that are not kept.
+    // A value for the one region. Then one for each of 64, and the axis of the 48 that are not
+    // kept.
     assert_eq!(blend(&[1; 64]), 4);
     assert_eq!(blend(&[1; 65]), (64 + 48) * 4);
 }
 
-/// A charset's ranges go on to the end of the font: the search for an accented character's parts
-/// ends with the ones that can name a glyph, and is paid for by those.
+/// The ranges may go on to the end of the font, but only those that can name a glyph are searched
+/// and paid for.
 #[test]
 fn a_charset_is_searched_as_far_as_it_names_glyphs() {
     let glyphs = u32::from(latin_num_glyphs());
@@ -413,7 +402,7 @@ fn a_charset_is_searched_as_far_as_it_names_glyphs() {
             } as u16)
         });
         assert_eq!(ranges, Some(Some(glyphs as u16)), "format {format}");
-        // Its parts are not found, so they are not paid for: 6 bytes of `H` and `I` in all.
+        // The parts are not found, so their 6 bytes are not paid for.
         let parts = 2 * (price::BYTE + price::CALL);
         assert_eq!(reading(&font), reading(&named) - parts);
         assert_eq!(reading_within(&font, u64::MAX).1, Read::Absent);
@@ -421,7 +410,7 @@ fn a_charset_is_searched_as_far_as_it_names_glyphs() {
     assert_eq!(reading_within(&named, u64::MAX).1, Read::Drawn);
 }
 
-/// Synthetic bold moves each point of an outline, before the fill: 10 units each.
+/// 10 units for each point.
 #[test]
 fn emboldening_is_paid_for() {
     let mut scratch = OutlineScratch::default();
@@ -443,15 +432,14 @@ fn emboldening_is_paid_for() {
     };
     let plenty = 1_000_000;
     let (_, plain) = left(0.0, plenty);
-    // A point on another is not moved, so what is filled is the same.
+    // Points on top of each other do not move, so what is filled is the same.
     assert_eq!(left(0.5, plenty), (false, plain - 10_000));
     assert_eq!(left(0.5, 9_999), (true, 9_999));
 }
 
-/// The size check of a colour font reads the outline within a budget of its own.
 #[test]
 fn the_size_check_reads_within_a_budget() {
-    // 3,000 px tall at 100 px, with as many points as cost 360,000 units and 375,000.
+    // 3,000 px tall at 100 px, with points that cost 360,000 and 375,000 units.
     for (points, is_read) in [(24_000, true), (25_000, false)] {
         let font = opened(glyf(&zigzag(points, 0, 30_000, points), &[]));
         let mut scratch = OutlineScratch::default();
@@ -463,8 +451,8 @@ fn the_size_check_reads_within_a_budget() {
     }
 }
 
-/// read-fonts takes the last store a top DICT names whose place it can read, and reads a table
-/// as its first byte says, whatever its tag: that store and that table are the ones checked.
+/// read-fonts takes the last store a top DICT names whose place it can read, and reads a table by
+/// its first byte, whatever its tag. That store and that table must be the ones checked.
 #[test]
 fn a_font_is_judged_by_the_store_in_use() {
     let small = || (SMALL_STORE.bytes(), false);
@@ -500,14 +488,12 @@ fn a_font_is_judged_by_the_store_in_use() {
                 !opens(vec![real, costly.clone()], tag),
                 "after one that is no place"
             );
-            // One that is not in use costs nothing.
             assert!(opens(vec![costly, small()], tag));
         }
     }
 }
 
-/// The first glyph at a weight waits until the font is placed on its axes: a font for which that
-/// takes more than 1,000,000 units is refused.
+/// Placing the font on its axes may take 1,000,000 units.
 #[test]
 fn a_font_is_placed_on_its_axes_within_a_bound() {
     let opens = |axes: u16, avar: Option<Vec<u8>>| {
@@ -531,7 +517,7 @@ fn a_font_is_placed_on_its_axes_within_a_bound() {
     assert!(!opens(31_251, None));
     // One for 2 bytes of the table: 10 bytes and 4 a record.
     let mapped = |records| opens(31_000, Some(avar_table(31_000, records, None)));
-    // 8,000 are left, and the maps of the other axes take 62,000 bytes already.
+    // 8,000 units are left, and the maps of the other axes take 62,000 bytes already.
     assert!(!mapped(2));
     let mapped = |records| opens(1, Some(avar_table(1, records, None)));
     assert!(mapped(65_535));
@@ -548,8 +534,7 @@ fn a_font_is_placed_on_its_axes_within_a_bound() {
     assert!(!moved_by(50, 101), "1,010,000 units");
 }
 
-/// The fill is taken from what reading the outline left of the budget: a glyph that fits when
-/// either is counted alone does not fit when both are.
+/// A glyph that fits when either is counted alone does not fit when both are.
 #[test]
 fn reading_and_filling_share_a_budget() {
     let font = opened(dense_font(3_700));

@@ -1,7 +1,6 @@
-//! The image element's heap operations, through its public path (`BuildCx::image`): a steady
-//! frame with pictures on the GPU makes none, and a picture's arrival makes its pinned count.
-//! Core's own unit tests cannot use the counting allocator (`#![forbid(unsafe_code)]`), so the
-//! element's exact counts live here.
+//! The image element's heap operations, through `BuildCx::image`: a steady frame makes none, and a
+//! picture's arrival makes a pinned count. The core forbids `unsafe`, so its own tests have no
+//! counting allocator.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -21,20 +20,14 @@ use framebind_test::{TestApp, heap};
 /// A hang guard for the waits on the image pool: never reached when the code works.
 pub(super) const WAIT: Duration = Duration::from_secs(10);
 
-/// How many waits for the pool a test makes at most before it gives up: a wake delivers at least
-/// one picture, and a screen holds at most `MAX_IMAGES` + 1.
+/// A wake delivers at least one picture, and a screen holds at most `MAX_IMAGES` + 1.
 const MAX_WAITS: usize = 256;
 
-/// The heap operations of a later picture's delivery on the UI thread (`App::deliver_plugin`)
-/// beside the drop of its finished job's cancel token, which the delivery frees: the token's
-/// shared block, and the lock the standard library allocates for it where its mutex is not
-/// inline, so the test measures that drop on its own ([`token_drop_ops`]). Recorded on
-/// 2026-12-18 from a run on that day's tree.
+/// Beside the drop of the finished job's cancel token, whose cost depends on the platform's mutex
+/// and is measured by [`token_drop_ops`].
 const DELIVERY_OPS_BESIDE_TOKEN: u64 = 0;
 
-/// The heap operations of the frame after it, which gives the picture a slot, queues its create,
-/// draws it and publishes its state: the one is the list of picture steps, made again since the
-/// host took the last one. Recorded on 2026-12-18 from a run on that day's tree.
+/// The list of picture steps, made again since the host took the last one.
 const ARRIVAL_FRAME_OPS: u64 = 1;
 
 /// The heap operations of dropping a cancel token whose lock was taken, as a job's is.
@@ -44,7 +37,6 @@ pub(super) fn token_drop_ops() -> u64 {
     heap::count(|| drop(token)).1
 }
 
-/// A screen.
 pub(super) struct Screen {
     pub(super) app: TestApp,
     states: Vec<Memo<ImageState>>,
@@ -56,13 +48,12 @@ pub(super) struct Screen {
     pub(super) decoder: Arc<FakeDecoder>,
 }
 
-/// What a screen's item builds from its picture: the element the screen places, and the image
-/// element whose state the screen reads (the same element, or one inside it).
+/// Builds the element the screen places, and the image element whose state it reads (the same
+/// element, or one inside it).
 pub(super) type Item = Rc<dyn Fn(&mut BuildCx, Image) -> (ElementId, ElementId)>;
 
 /// A screen of `count` image elements, each a 64 dp square of its own 32 px picture, the first
-/// `visible` of them shown at start, with the fake decoder and a wake hook reporting on a
-/// channel.
+/// `visible` of them shown at start, with the fake decoder and a wake hook reporting on a channel.
 fn screen(count: usize, visible: usize) -> Screen {
     screen_with(
         count,
@@ -74,8 +65,7 @@ fn screen(count: usize, visible: usize) -> Screen {
     )
 }
 
-/// [`screen`] with each picture given to `item`; the element it returns is placed as a 64 dp
-/// square.
+/// [`screen`] with each picture given to `item`.
 pub(super) fn screen_with(count: usize, visible: usize, item: Item) -> Screen {
     let states = Rc::new(RefCell::new(Vec::new()));
     let signals = Rc::new(Cell::new(None));
@@ -127,7 +117,7 @@ pub(super) fn screen_with(count: usize, visible: usize, item: Item) -> Screen {
     }
 }
 
-/// The place of item `i`: 64 dp squares, six to a row; at no size when not `visible`.
+/// 64 dp squares, six to a row, at no size when not `visible`.
 fn placed(i: usize, visible: bool) -> LayoutStyle {
     let side = if visible { 64.0 } else { 0.0 };
     LayoutStyle {
@@ -149,13 +139,12 @@ impl Screen {
         self.app.update(|| state.get_untracked())
     }
 
-    /// Waits for the pool's wakes and draws the frames they ask for until the first `n`
-    /// pictures are shown. The picture steps are taken after each, as a host takes them.
+    /// Waits for the pool's wakes and draws the frames they ask for until the first `n` pictures
+    /// are shown. The picture steps are taken after each, as a host takes them.
     pub(super) fn settle(&mut self, n: usize) {
         self.settle_until(|screen| (0..n).all(|i| screen.state(i) == ImageState::Shown));
     }
 
-    /// [`Screen::settle`] until `done` holds.
     pub(super) fn settle_until(&mut self, done: impl Fn(&mut Screen) -> bool) {
         for _ in 0..MAX_WAITS {
             self.app.settle();
@@ -182,7 +171,6 @@ fn an_image_element_steady_frame_allocates_nothing() {
 
 #[test]
 fn pictures_drawn_by_elements_allocate_nothing() {
-    // Thirty pictures on screen.
     let mut screen = screen(30, 30);
     screen.settle(30);
     let app = &mut screen.app;
@@ -208,7 +196,7 @@ fn an_image_element_arrival_costs_its_pinned_count() {
     let gate = screen.decoder.close_gate();
     let reveal = screen.reveal;
     screen.app.update(|| reveal.set(true));
-    // The second element's first draw: its entry is made and its decode starts.
+    // The second element's first draw makes its entry and starts its decode.
     assert!(screen.app.frame(), "the reveal draws");
     assert!(gate.wait_parked(WAIT), "its decode started");
     assert_eq!(screen.state(1), ImageState::Loading);
@@ -237,8 +225,8 @@ fn an_image_element_arrival_costs_its_pinned_count() {
     );
 }
 
-/// While secrets are hidden a canvas with sensitive text runs its callback and gives the scene nothing of
-/// it: that takes no heap operation in a steady frame.
+/// While secrets are hidden a canvas with sensitive text still runs its callback, and the scene
+/// gets nothing of it.
 #[test]
 fn a_hidden_canvas_paint_allocates_nothing() {
     let encoded = FakeDecoder::encode(32, 32, [9, 0, 0, 255]);
@@ -294,7 +282,6 @@ fn a_hidden_canvas_paint_allocates_nothing() {
 
 #[test]
 fn a_steady_canvas_paint_with_images_allocates_nothing() {
-    // Thirty pictures drawn by one canvas, each its own, as the elements' test draws them.
     let images: Vec<Image> = (0..30)
         .map(|i| {
             let encoded = FakeDecoder::encode(32, 32, [i as u8, 0, 0, 255]);
@@ -358,8 +345,8 @@ fn a_steady_canvas_paint_with_images_allocates_nothing() {
 
 #[test]
 fn a_canvas_picture_arrival_costs_its_pinned_count() {
-    // Two pictures in one canvas, the second drawn once `reveal` is set: the counted arrival
-    // is a later picture's, as in the element's test.
+    // The second picture is drawn once `reveal` is set, so the counted arrival is a later
+    // picture's.
     let images: Vec<Image> = (0..2)
         .map(|i| {
             let encoded = FakeDecoder::encode(32, 32, [i as u8, 0, 0, 255]);

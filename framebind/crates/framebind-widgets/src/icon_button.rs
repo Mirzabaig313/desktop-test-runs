@@ -1,4 +1,4 @@
-//! The icon button: an icon alone that acts when tapped (a close ×, a menu ⋮).
+//! The icon button: an icon that acts when tapped.
 
 use std::rc::Rc;
 
@@ -31,15 +31,11 @@ pub struct IconButton {
     floating: bool,
 }
 
-/// A round button showing `icon` (24 dp) in a square as large as `Controls::control_height`
-/// (44 dp at `Touch` in the default look), tapped over `Controls::min_target` (48 dp there)
-/// through a hit outset. Without a container by default ([`ButtonVariant::Plain`]), with the
-/// variant's colours otherwise; the pressed colour shows while the press lasts, the hover colour
-/// while a mouse pointer is over it, and the look's focus ring while it has the keyboard focus.
+/// A round button that shows `icon`. It is as large as the look's `Controls::control_height` and is
+/// tapped over at least `Controls::min_target` (44 and 48 dp at `Touch` in the default look).
 ///
-/// It has no text, so `label` names it: to accessibility services it is a button named by the
-/// label, and it is disabled while it has no [`IconButton::on_tap`] or its
-/// [`enabled`](IconButton::enabled) value is false.
+/// `label` is its name for screen readers, since it has no text. Without [`IconButton::on_tap`] it
+/// is disabled.
 ///
 /// ```
 /// use framebind_core::{View, signal};
@@ -68,52 +64,42 @@ pub fn icon_button(icon: IconData, label: impl Into<TextValue>) -> IconButton {
 }
 
 impl IconButton {
-    /// How strongly it stands out; [`ButtonVariant::Plain`] (no container) by default.
+    /// How strongly it stands out. [`ButtonVariant::Plain`], with no container, by default.
     pub fn variant(mut self, v: ButtonVariant) -> Self {
         self.variant = v;
         self
     }
 
-    /// Makes it a button that floats over a page's content, as
-    /// [`Button::floating`](crate::Button::floating): a circle of the look's `Floating` material
-    /// with a menu's shadow, and its icon in `OnSurface`, in place of the variant's colours.
+    /// Makes it float over a page's content, as [`Button::floating`](crate::Button::floating) does:
+    /// on the look's `Floating` material with a shadow, in place of the variant's colours.
     pub fn floating(mut self) -> Self {
         self.floating = true;
         self
     }
 
-    /// Called when a press ends on the button, a screen reader clicks it, or Enter or Space
-    /// activates it, while it is enabled.
+    /// Called on a tap, a screen reader's click, Enter or Space.
     pub fn on_tap(mut self, f: impl FnMut() + 'static) -> Self {
         self.on_tap = Some(Box::new(f));
         self
     }
 
-    /// Enabled while `enabled` (a [`Signal<bool>`](framebind_core::Signal) or a
-    /// [`Memo<bool>`](framebind_core::Memo)) reads true. Always enabled without it (given an
-    /// [`on_tap`](IconButton::on_tap)).
-    ///
-    /// As [`Button::enabled`](crate::Button::enabled): the value goes to
-    /// [`BuildCx::bind_enabled`], so while it is false a touch neither taps nor shows the
-    /// pressed colour, Enter and Space go to the system, and an accessibility click is
-    /// refused; the button is dimmed and marked disabled for accessibility services and the
-    /// focus order. Changing the value rebuilds nothing.
+    /// Enabled while `enabled` reads true. A disabled button ignores all input, is dimmed and is no
+    /// focus stop.
     pub fn enabled(mut self, enabled: impl Into<EnabledValue>) -> Self {
         self.enabled = Some(enabled.into());
         self
     }
 
-    /// Makes it a button that switches something on and off, and says whether that is on while
-    /// `f` reads true: accessibility services read it as pressed or not. Nothing changes on
-    /// screen.
+    /// Makes it a button that switches something on and off. Screen readers read it as pressed
+    /// while `f` reads true. Nothing changes on the screen.
     pub fn toggled(mut self, f: impl Fn() -> bool + 'static) -> Self {
         self.toggled = Some(Rc::new(f));
         self
     }
 
-    /// Makes it a button of the window itself. Its icon is in the look's
-    /// [`Icon`](crate::ColorRole::Icon) colour and as tall as a line of a label, in place of the
-    /// variant's accent at 24 dp. And it waits while a dialog of the page beside it shows.
+    /// Makes it a button of the window itself. Its icon has the look's
+    /// [`Icon`](crate::ColorRole::Icon) colour and the height of a label's line. It does nothing
+    /// while a dialog of the page beside it shows.
     pub(crate) fn of_window(mut self) -> Self {
         self.of_window = true;
         self
@@ -184,8 +170,6 @@ impl View for IconButton {
             };
             focus_ring(visual, &theme, theme.colors.surface)
         });
-        // The gate stops touch, keyboard and accessibility activation in the core, as
-        // `Button`'s does; the semantics below take it out of the focus order.
         if let Some(value) = enabled {
             cx.bind_enabled(root, value);
         }
@@ -212,7 +196,6 @@ impl View for IconButton {
             toggled: toggled.as_ref().map(|read| read()),
             ..Semantics::default()
         });
-        // The button's label says what the icon shows.
         cx.bind_semantics(glyph, hidden);
         root
     }

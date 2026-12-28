@@ -1,34 +1,15 @@
-//! [`Env::glass_level`] as the resolved value: the app's choice ([`Env::glass_level_override`])
-//! when it made one, [`GlassLevel::DEFAULT`] otherwise.
+//! [`Env::glass_level`]: the app's choice ([`Env::glass_level_override`]), or
+//! [`GlassLevel::DEFAULT`].
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use super::{CARD, FRAME_NS, PAGE, filled, painter};
-use crate::{App, BuildCx, Env, GlassLevel};
+use super::FRAME_NS;
+use super::density::app_following;
+use crate::{App, Env, GlassLevel};
 
-/// A first frame drawn and a root whose visual follows the level; the count of the visual's
-/// runs and the env are returned.
 fn app_following_glass_level() -> (App, Env, Rc<Cell<u32>>) {
-    let runs = Rc::new(Cell::new(0));
-    let made = Rc::new(Cell::new(None));
-    let (r, m) = (Rc::clone(&runs), Rc::clone(&made));
-    let mut app = App::new(painter(), move || {
-        move |cx: &mut BuildCx| {
-            let env = cx.env();
-            m.set(Some(env));
-            let root = cx.element();
-            cx.bind_visual(root, move || {
-                r.set(r.get() + 1);
-                let tinted = env.glass_level.get() == GlassLevel::TINTED;
-                filled(if tinted { CARD } else { PAGE })
-            });
-            root
-        }
-    });
-    app.set_viewport(400, 800, 1.0);
-    assert!(app.frame(FRAME_NS).is_some(), "the first frame");
-    (app, made.get().expect("built"), runs)
+    app_following(|env| env.glass_level.get() == GlassLevel::TINTED)
 }
 
 fn level(app: &mut App, env: Env) -> GlassLevel {
@@ -76,10 +57,8 @@ fn equal_override_wants_no_frame() {
 #[test]
 fn direct_level_write_is_undone() {
     let (mut app, env, _) = app_following_glass_level();
-    // No override: the default stands.
     app.update(|| env.glass_level.set(GlassLevel::TINTED));
     assert_eq!(level(&mut app, env), GlassLevel::DEFAULT);
-    // An override: its level stands.
     set_override(&mut app, env, Some(GlassLevel::TINTED));
     app.update(|| env.glass_level.set(GlassLevel::CLEAR));
     assert_eq!(level(&mut app, env), GlassLevel::TINTED);
@@ -103,7 +82,7 @@ fn fraction_round_trips_each_step() {
     );
     assert_eq!(GlassLevel::from_fraction(-0.0), GlassLevel::CLEAR);
     assert_eq!(GlassLevel::from_fraction(0.5), GlassLevel::DEFAULT);
-    // Each fraction goes to the nearest step: under half a step is step 0, over it step 1.
+    // To the nearest step.
     let step_one = GlassLevel::from_fraction(1.0 / 255.0);
     assert_eq!(GlassLevel::from_fraction(0.4999 / 255.0), GlassLevel::CLEAR);
     assert_eq!(GlassLevel::from_fraction(0.5001 / 255.0), step_one);

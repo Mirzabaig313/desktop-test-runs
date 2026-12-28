@@ -1,5 +1,4 @@
-//! The filter chips: the tree, taps and keys, the targets, the roles a chosen chip draws, the
-//! sideways scroll, and rule 11 at rest and on a choice.
+//! The filter chips: selection, targets, the roles a chosen chip draws and the sideways scroll.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -11,18 +10,15 @@ use framebind_core::{
 };
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
-use super::premul;
+use super::{glyph_colors, key, premul};
 use crate::{
     ColorRole, MAX_CHIPS, SOFT, TypeRole, chip, chip_row, column, default_theme, icons, text,
 };
 
 const NAMES: [&str; 4] = ["All", "Today", "Starred", "Archived"];
 
-/// The choice and the enabled flag of the fixture.
 type Signals = (Signal<usize>, Signal<bool>);
 
-/// The app of one row of four chips named "Filter", the choice, the enabled flag, the log of
-/// the chosen indices and the count of builds.
 struct Fixture {
     app: TestApp,
     choice: Signal<usize>,
@@ -85,17 +81,10 @@ fn find(name: &str) -> Finder {
     Finder::label(name).and_role(Role::Button)
 }
 
-fn key(app: &mut TestApp, key: Key) -> bool {
-    app.app_mut()
-        .key_event(KeyEvent::new(key, Modifiers::default()))
-}
-
 fn at_dp(f: &mut Fixture, name: &str) -> (f64, f64, f64, f64) {
     let b = f.app.node(&find(name)).bounds_dp;
     (b.x0, b.y0, b.x1, b.y1)
 }
-
-// ---- the tree, taps and keys ----
 
 #[test]
 fn chips_are_buttons_with_selection_and_position() {
@@ -123,7 +112,6 @@ fn chips_open_by_tap_enter_and_space() {
     assert_eq!(*f.taps.borrow(), [1], "a tap");
     f.app.accessibility_click(&find("Starred"));
     assert_eq!(*f.taps.borrow(), [1, 2], "a screen reader's click");
-    // Tab enters at the chosen chip (Starred); Left moves to Today, Enter and Space choose.
     assert!(key(&mut f.app, Key::Tab));
     assert!(key(&mut f.app, Key::Left));
     assert!(key(&mut f.app, Key::Enter));
@@ -232,9 +220,7 @@ fn more_chips_than_the_limit_are_cut() {
     assert_eq!(app.nodes(&Finder::role(Role::Button)).len(), MAX_CHIPS);
 }
 
-// ---- targets and the look's tokens ----
-
-/// A tap `above` dp over the top edge of "Today" lands on it or misses it.
+/// Whether a tap `above` dp over the top edge of "Today" lands on it.
 fn tap_above(f: &mut Fixture, above: f64) -> bool {
     let (x0, y0, x1, _) = at_dp(f, "Today");
     let before = f.taps.borrow().len();
@@ -284,7 +270,6 @@ fn chips_keep_the_style_gap() {
     assert_eq!(today_start - all_end, 8.0, "Soft Touch");
 }
 
-/// The quad a chip draws, from the one whose box matches the chip's node.
 fn quad_of(f: &mut Fixture, name: &str) -> framebind_render::instances::QuadInstance {
     let (x0, y0, ..) = at_dp(f, name);
     testing::instances(f.app.scene())
@@ -309,7 +294,6 @@ fn selected_chip_draws_the_chip_on_roles() {
         assert_eq!(other.border, premul(c.outline), "dark {dark}");
         assert_eq!(other.border_width, 1.0);
         assert_eq!(other.radii, [999.0; 4], "a capsule");
-        // The labels: "All" in OnChipOn, the other three in OnSurface.
         let label_colors = |role| {
             let mut reference = TestApp::from_config(config(400), move || {
                 column((text("All").style(TypeRole::Label).color(role),))
@@ -323,15 +307,6 @@ fn selected_chip_draws_the_chip_on_roles() {
         let rest = label_colors(ColorRole::OnSurface);
         assert!(colors[3..].iter().all(|c| *c == rest), "dark {dark}");
     }
-}
-
-/// The colours of the glyphs of the last frame, in tree order.
-fn glyph_colors(app: &TestApp) -> Vec<[f32; 4]> {
-    testing::instances(app.scene())
-        .glyphs
-        .iter()
-        .map(|g| g.color)
-        .collect()
 }
 
 #[test]
@@ -373,11 +348,9 @@ fn glass_like_looks_fill_an_unchosen_chip_with_their_role() {
     );
 }
 
-// ---- the sideways scroll ----
-
 #[test]
 fn a_row_that_does_not_fit_scrolls_sideways() {
-    // 200 dp wide: the last chip is past the edge, and so out of the view.
+    // At 200 dp the last chip is past the edge, and so out of the view.
     let mut f = fixture_in(200);
     f.app.settle();
     assert!(!f.app.shows(&find("Archived")), "past the edge");
@@ -396,8 +369,6 @@ fn the_ring_and_the_target_fit_inside_the_strip() {
     let (x0, ..) = at_dp(&mut f, "All");
     assert_eq!(x0 - strip.x0, 4.0, "room for the ring at the start");
 }
-
-// ---- rule 11 and the look ----
 
 #[test]
 fn chip_label_follows_font_scale_without_rebuild() {
@@ -436,18 +407,7 @@ fn chip_at_rest_wants_no_frame() {
     f.app.assert_steady();
 }
 
-/// The heap operations of a tap that chooses a chip and the frame after it: the event writes the
-/// choice, which reruns the bindings that read it, then the frame has the two chips that change
-/// take their fills, borders and label colours again. Found by running them once.
-///
-/// History: the pin was 9 (`CHOICE_FRAME_OPS`), counting the frame alone, and is now 120. The
-/// tab bar's finisher found that such a count misses what the event itself does (the write that
-/// records the choice reruns bindings and effects before the frame), so the test counts the tap
-/// together with its frame, as `tab_bar.rs` does. The 111 operations the old pin did not count are
-/// the event's own work; their split between the press, the lift and the rerun bindings is not
-/// measured. 124 since each chip holds its hover strength (2026-12-16), which the fill's binding reads
-/// while the chip is not chosen, 62 since effect and memo reruns keep their lists' room
-/// (2026-12-17), and 54 since a set reuses its signal's box (2026-12-18).
+/// A tap that chooses a chip, with the bindings its write reruns, and the frame after it.
 const CHOICE_OPS: u64 = 54;
 
 #[test]

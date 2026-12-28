@@ -1,5 +1,3 @@
-//! The names the Windows half refuses, on every machine, and its opens on a real Windows.
-
 #[cfg(windows)]
 use framebind_core::image::ImageError;
 
@@ -24,7 +22,6 @@ fn a_plain_drive_path_passes() {
     }
 }
 
-/// A path that Windows completes from a working folder, which may be on a share.
 #[test]
 fn a_path_without_its_drive_is_refused() {
     for path in [
@@ -125,7 +122,6 @@ fn a_character_no_name_holds_is_refused() {
     }
 }
 
-/// Windows only.
 #[cfg(windows)]
 #[test]
 fn a_drive_path_is_read_with_either_separator() {
@@ -139,7 +135,6 @@ fn a_drive_path_is_read_with_either_separator() {
     }
 }
 
-/// This machine's own share of the drive holds the file too. Windows only.
 #[cfg(windows)]
 #[test]
 fn a_file_on_a_share_is_refused() {
@@ -150,14 +145,12 @@ fn a_file_on_a_share_is_refused() {
     assert_eq!(on_drive.as_bytes()[1], b':', "a drive path");
     let share = format!("//localhost/{}${}", &on_drive[..1], &on_drive[2..]);
     assert_eq!(read(share.as_ref(), 1024), Err(ImageError::Io));
-    // A reader that opened it would read the picture, where the share lets this account in.
+    // If this account can open the share, a reader that followed it would read the picture.
     if std::fs::metadata(&share).is_err() {
         eprintln!("the drive's share is closed to this account: this run shows less");
     }
 }
 
-/// The names that Windows itself would take for the picture, for its stream or for a device.
-/// Windows only.
 #[cfg(windows)]
 #[test]
 fn another_name_of_a_file_is_refused() {

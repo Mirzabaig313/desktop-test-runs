@@ -1,9 +1,8 @@
-//! The accessibility tree: an [`accesskit::TreeUpdate`] built from the element tree and the
-//! boxes of the last paint, which a platform adapter hands to the screen reader.
+//! The accessibility tree: an [`accesskit::TreeUpdate`] made from the element tree and the boxes of
+//! the last paint, for a platform adapter.
 //!
-//! Coordinates: the window root carries the viewport scale as its transform, and every other
-//! node's bounds are its painted box in absolute dp. Painted boxes already hold the
-//! translations and clips of their ancestors, so no other node has a transform of its own.
+//! The window root has the viewport scale as its transform. The bounds of every other node are its
+//! painted box in window dp, which already contains the transforms and clips of its ancestors.
 
 use std::rc::Rc;
 
@@ -30,52 +29,49 @@ mod merge;
 mod modal;
 mod node_text;
 
-/// The window root, parent of the element tree. Every other node's id comes from [`A11yIds`].
+/// The window root. The other ids come from [`A11yIds`].
 pub(crate) const ROOT: NodeId = NodeId(0);
 
-/// Reported to services as the toolkit that made the tree, until the app names its own (see
-/// [`App::set_toolkit_name`](crate::App::set_toolkit_name)). Taken from the crate's name so it
-/// follows a rename.
+/// The toolkit name that services see until the app sets its own
+/// ([`App::set_toolkit_name`](crate::App::set_toolkit_name)).
 pub(crate) const DEFAULT_TOOLKIT: &str = env!("CARGO_PKG_NAME");
 
-/// The class name of the button node an extra action
-/// ([`BuildCx::accessibility_action`](crate::BuildCx::accessibility_action)) is in the tree. It
-/// lies over its owner's whole box and nothing of it is drawn, so a platform adapter that has
-/// custom actions offers it as one of those instead of a button, and leaves it out of a hit
-/// test. No other node carries a class name.
+/// The class name of the button node of an extra action
+/// ([`BuildCx::accessibility_action`](crate::BuildCx::accessibility_action)). No other node has a
+/// class name.
+///
+/// The button lies over its owner's whole box and is not drawn. An adapter for a platform with
+/// custom actions offers it as one of those, and leaves it out of hit tests.
 pub const EXTRA_ACTION_CLASS: &str = "framebind.extra_action";
 
-/// Which node of an element: the element itself, or one it brings along.
+/// The part of an element that a node stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Part {
     Element,
-    /// Text run number `n` of a text input's text: a laid-out line, or a piece of a long one
-    /// (see [`TextRuns`]).
+    /// A text run of a text input (see [`TextRuns`]), by index.
     TextLine(u32),
-    /// The element's extra action number `n`
-    /// ([`BuildCx::accessibility_action`](crate::BuildCx::accessibility_action)).
+    /// An extra action ([`BuildCx::accessibility_action`](crate::BuildCx::accessibility_action)),
+    /// by index.
     Action(u32),
 }
 
-/// Node ids for elements and their parts, from a counter starting at 1 (0 is [`ROOT`]).
+/// The node ids of elements and their parts, counted from 1.
 ///
-/// A number is never handed out twice in one app, even after its element is removed: the
-/// platform adapter maps ids to its own ids for good, so a reused number would make a stale
-/// reference from the screen reader land on a different element.
+/// An id is never reused, because an adapter maps it to an id of its own for good. A stale
+/// reference of the screen reader would otherwise land on another element.
 #[derive(Default)]
 pub(crate) struct A11yIds {
-    /// The last number handed out.
     last: u64,
     ids: FxHashMap<(ElementId, Part), NodeId>,
     keys: FxHashMap<NodeId, (ElementId, Part)>,
-    /// The nodes of the last build: all a service may act on.
+    /// The nodes of the last build, which are all that a service may act on.
     built: FxHashSet<NodeId>,
-    /// Whether each text input was masked when last built.
+    /// Whether each text input was masked in the last build.
     masked: FxHashMap<ElementId, bool>,
 }
 
 impl A11yIds {
-    /// The id of `element`'s `part`, made on first request.
+    /// The id of `part`, made on the first request.
     pub fn id(&mut self, element: ElementId, part: Part) -> NodeId {
         let (last, keys) = (&mut self.last, &mut self.keys);
         *self.ids.entry((element, part)).or_insert_with(|| {
@@ -86,59 +82,53 @@ impl A11yIds {
         })
     }
 
-    /// A number of its own for a node no element owns (an
-    /// [announcement](crate::announce)'s): from the same counter, so never one handed out
-    /// before or after.
+    /// An id for a node without an element, such as an [announcement](crate::announce)'s.
     pub fn fresh(&mut self) -> NodeId {
         self.last += 1;
         NodeId(self.last)
     }
 
-    /// What `id` was made for, while its element is alive (as of the last build).
+    /// What `id` stands for. `None` once its element is removed.
     pub fn key(&self, id: NodeId) -> Option<(ElementId, Part)> {
         self.keys.get(&id).copied()
     }
 
-    /// What `id` was made for, when it is a node of the last build. An element that is alive
-    /// but was culled or hidden then keeps its id, yet is no target: the service was not
-    /// given its node.
+    /// Like [`A11yIds::key`], but only for nodes of the last build. An element that is hidden or
+    /// scrolled away keeps its id, but a service was not given its node.
     pub fn built(&self, id: NodeId) -> Option<(ElementId, Part)> {
         self.built.contains(&id).then(|| self.key(id)).flatten()
     }
 
-    /// `element`'s own id, if it has one (a lookup: nothing is made).
+    /// `None` when it has no id yet.
     #[cfg(test)]
     pub fn get(&self, element: ElementId) -> Option<NodeId> {
         self.ids.get(&(element, Part::Element)).copied()
     }
 
-    /// Drops the entries of removed elements. Their numbers are not handed out again.
+    /// Forgets removed elements. Their ids are not reused.
     fn drop_dead(&mut self, tree: &Tree) {
         self.ids.retain(|(e, _), _| tree.elements.contains(*e));
         self.keys.retain(|_, (e, _)| tree.elements.contains(*e));
         self.masked.retain(|e, _| tree.elements.contains(*e));
     }
 
-    /// Notes whether the text input `e` is masked. When it turns masked, its node and its runs
-    /// get new ids: a node kept across the change would be updated from the text to bullets,
-    /// and an adapter reports such an update with the old text (Android's `TextChanged` puts
-    /// it in `beforeText`). A node removed and one added carry no text.
+    /// Notes whether the text input `e` is masked. When it turns masked, its nodes get new ids. An
+    /// adapter reports a changed node with its old text (Android's `TextChanged` has it in
+    /// `beforeText`), and that would give away the secret.
     fn note_masked(&mut self, e: ElementId, masked: bool) {
         if self.masked.insert(e, masked) == Some(false) && masked {
             self.forget_text_nodes(e);
         }
     }
 
-    /// Notes that `e` is built without a text input's text. When it held shown text the last
-    /// time, its node and runs get new ids, for the same reason as in [`A11yIds::note_masked`]:
-    /// a kept node would be updated from that text to none.
+    /// Notes that `e` has no text now. If it showed some before, its nodes get new ids, as in
+    /// [`A11yIds::note_masked`].
     fn note_no_text(&mut self, e: ElementId) {
         if self.masked.remove(&e) == Some(false) {
             self.forget_text_nodes(e);
         }
     }
 
-    /// Drops the ids of `e`'s node and its runs, so they are made anew.
     fn forget_text_nodes(&mut self, e: ElementId) {
         let text = |(owner, part): &(ElementId, Part)| {
             *owner == e && matches!(part, Part::Element | Part::TextLine(_))
@@ -148,33 +138,21 @@ impl A11yIds {
     }
 }
 
-/// A full tree: the window root ([`ROOT`]; `viewport` is in physical px, and the root's
-/// bounds are that size in dp), and below it every element in `hits` (the last paint) that is
-/// still alive, neither hidden nor faded fully out (opacity 0) nor under such an element,
-/// not clipped to nothing, and not behind a shown [modal](crate::Semantics::modal) element
-/// (the modal node carries AccessKit's `modal` flag).
+/// Builds the full tree from `hits`, the last paint. Elements that are hidden, faded out, clipped
+/// to nothing or behind a shown [modal](crate::Semantics::modal) element get no node, and neither
+/// do their descendants.
 ///
-/// Each node's parent is its nearest such ancestor (the root when it has none), and siblings
-/// keep paint order; an element's [extra actions](crate::BuildCx::accessibility_action) follow its
-/// children as buttons over its box. `focus` is the focused element's node, or the root when
-/// that element has none.
+/// A node hangs under its nearest ancestor with a node, siblings in paint order, and [extra
+/// actions](crate::BuildCx::accessibility_action) after the other children. `viewport` is in
+/// physical px. `focus` falls back to the root when its element has no node.
 ///
-/// A text input's node takes its role from its config's kind, its value from its buffer
-/// (one bullet per grapheme while masked), and its text runs as its first children, from
-/// `fields`. Its label is also its placeholder (see
-/// [`Semantics::label`](crate::Semantics::label)). The element that paints its text, when it
-/// is another one, has no node: the runs stand for it.
+/// A text input takes its value from its buffer, one bullet per grapheme while masked, and has its
+/// text runs as its first children. An element that only paints the input's text has no node. A
+/// [merged](crate::BuildCx::set_merge_semantics) element is one node named by its descendants.
 ///
-/// A [merged](crate::BuildCx::set_merge_semantics) element is one node named by its
-/// descendants; those that do not keep a node of their own have none, and what they hold
-/// hangs under the merged node.
-///
-/// An [on-top](crate::BuildCx::set_on_top) element is painted without its ancestors' clips
-/// (but its nearest clipping scroller's), and it still hangs under its nearest included
-/// ancestor here. That ancestor must be a
-/// non-clipping, non-`GenericContainer` node, or AccessKit may filter the on-top element out
-/// when it lies outside a clipping ancestor (its filter skips generic containers to find the
-/// parent whose clip it checks).
+/// AccessKit's filter can drop an [on-top](crate::BuildCx::set_on_top) element that lies outside a
+/// clipping ancestor. It skips generic containers when it looks for that ancestor, so the parent
+/// has to be a node of another role that does not clip.
 pub(crate) fn build(
     tree: &Tree,
     hits: &[Hit],
@@ -187,20 +165,19 @@ pub(crate) fn build(
     ids.drop_dead(tree);
     let window = window_node(tree, viewport);
     let mut nodes = vec![(ROOT, window)];
-    // Every painted element met so far: the index of its node, or `None` when it is left out
-    // (hidden, or under a hidden element).
+    // The index of each painted element's node, or `None` when it is left out.
     let mut met: FxHashMap<ElementId, Option<usize>> =
         FxHashMap::with_capacity_and_hasher(hits.len(), FxBuildHasher::default());
-    // Extra-action nodes, as (owner's index, id): added to the owner's children last.
+    // Extra actions as (index of the owner, id), added to the owner's children last.
     let mut extras: Vec<(usize, NodeId)> = Vec::new();
-    // Editors whose text input's runs stand for them, with the input's index: what hangs under
-    // an editor hangs under its input.
+    // Editors that the runs of a text input stand for, with the index of the input. What hangs
+    // under such an editor hangs under the input.
     let mut editors: FxHashMap<ElementId, usize> = FxHashMap::default();
     let stops = scroll_stops(tree, hits, &|e| fields.contains_key(&e));
     let modal = modal_root(tree, hits);
     let mut merges = Merges::of(tree, hits);
     for hit in hits {
-        // Removed since the paint (its subtree went with it).
+        // Removed since the paint.
         let Some(element) = tree.elements.get(hit.id) else {
             continue;
         };
@@ -216,15 +193,13 @@ pub(crate) fn build(
         let field = element.text_input.as_ref().and(fields.get(&hit.id));
         match field {
             Some(f) => ids.note_masked(hit.id, f.masked),
-            // No longer a text input to us (its buffer is gone): a node that held shown text
-            // must not be kept either.
+            // Its buffer is gone.
             None => ids.note_no_text(hit.id),
         }
         let id = ids.id(hit.id, Part::Element);
         let merged = element.merge_semantics;
         let mut node = Node::new(node_role(field, &semantics, merged));
         node.set_bounds(bounds);
-        // Taken, not cloned: nothing below reads them.
         set_label_value_error(
             &mut node,
             semantics.label.take(),
@@ -250,7 +225,6 @@ pub(crate) fn build(
         nodes.push((id, node));
         nodes.extend(runs.into_iter().flatten());
         met.insert(hit.id, Some(index));
-        // A disabled element offers none of its extra actions either.
         let actions = if semantics.disabled {
             &[][..]
         } else {
@@ -262,14 +236,14 @@ pub(crate) fn build(
     finish(ids, nodes, extras, &met, focus, toolkit)
 }
 
-/// Moves `node`'s last child to the front.
+/// Moves the last child to the front.
 fn put_first(node: &mut Node) {
     let mut children = node.children().to_vec();
     children.rotate_right(1);
     node.set_children(children);
 }
 
-/// The window root's node: `viewport` (physical px) in dp, scaled by the tree's scale.
+/// `viewport` is in physical px.
 fn window_node(tree: &Tree, viewport: (u32, u32)) -> Node {
     let scale = f64::from(tree.scale);
     let mut window = Node::new(accesskit::Role::Window);
@@ -283,11 +257,8 @@ fn window_node(tree: &Tree, viewport: (u32, u32)) -> Node {
     window
 }
 
-/// Where `hit` (painted as `element`, with `modal` the shown modal element) goes in [`build`]:
-/// its semantics and the index of the node it hangs under, or `None` when it gets no node of
-/// its own (behind the modal, met already, an editor whose input stands for it, clipped away,
-/// left out by being hidden or faded, or taken into a merged ancestor; `met` records the last
-/// two).
+/// The semantics of `hit` and the index of the node it hangs under, or `None` when it gets no node.
+/// `met` records an element that is hidden, faded out or merged into an ancestor.
 fn placed(
     tree: &Tree,
     (hit, element, modal): (&Hit, &Element, Option<ElementId>),
@@ -295,9 +266,7 @@ fn placed(
     editors: &FxHashMap<ElementId, usize>,
     merges: &mut Merges,
 ) -> Option<(Semantics, usize)> {
-    // Behind a shown modal element: no node, as if clipped away. What lies inside the
-    // modal hangs under its nearest included ancestor (the root, when all of them are
-    // behind it).
+    // What lies inside the modal element hangs under its nearest ancestor with a node.
     if modal.is_some_and(|m| !tree.within(hit.id, m)) {
         return None;
     }
@@ -308,7 +277,7 @@ fn placed(
         met.insert(hit.id, Some(input));
         return None;
     }
-    // No node (its painted children, if any, hang under its nearest included ancestor).
+    // Its painted children hang under its nearest ancestor with a node.
     if clipped_away(tree, element, hit) {
         return None;
     }
@@ -320,8 +289,7 @@ fn placed(
             return None;
         }
     };
-    // Its merged ancestor's node stands for it: what keeps a node inside it hangs there. An
-    // ancestor with no node in this build (clipped to nothing) merges nothing.
+    // A merged ancestor without a node, clipped to nothing, merges nothing.
     if let Some(m) = merges.merged_into(tree, hit.id)
         && matches!(met.get(&m), Some(Some(_)))
     {
@@ -331,8 +299,6 @@ fn placed(
     Some((semantics, parent))
 }
 
-/// The node's role: a text input's from its kind, a [named group](merge::named_group) for a
-/// `merged` element with a name and no role of its own, else the semantics' role.
 fn node_role(field: Option<&FieldText>, semantics: &Semantics, merged: bool) -> accesskit::Role {
     match field {
         Some(f) => f.role,
@@ -343,7 +309,6 @@ fn node_role(field: Option<&FieldText>, semantics: &Semantics, merged: bool) -> 
     }
 }
 
-/// The node's state flags from `semantics`, and AccessKit's `modal` flag when `modal`.
 fn set_flags(node: &mut Node, semantics: &Semantics, modal: bool) {
     if semantics.disabled {
         node.set_disabled();
@@ -376,7 +341,7 @@ fn set_flags(node: &mut Node, semantics: &Semantics, modal: bool) {
     if semantics.role == Role::ScrollView {
         node.set_clips_children();
     }
-    // A tab list is a row: adapters lay its set out as one row (a list's is one column).
+    // Adapters lay a list out as one column and need to know that this is a row.
     if semantics.role == Role::TabList {
         node.set_orientation(Orientation::Horizontal);
     }
@@ -385,9 +350,7 @@ fn set_flags(node: &mut Node, semantics: &Semantics, modal: bool) {
     }
 }
 
-/// The node's numeric value, its ends and its step from `range`, as [`RangeValue::checked`]
-/// gives them: a range that is not usable sets nothing, so a widget's bug costs the node its
-/// numbers, never the tree.
+/// A range that makes no sense sets nothing.
 fn set_range(node: &mut Node, range: RangeValue) {
     let Some(RangeValue {
         value,
@@ -406,7 +369,7 @@ fn set_range(node: &mut Node, range: RangeValue) {
     }
 }
 
-/// The node's click, focus, adjust and page actions; a `stop` is a scroll stop of its own.
+/// `stop` is true for a scroller that takes the focus itself.
 fn add_actions(
     node: &mut Node,
     element: &Element,
@@ -414,8 +377,7 @@ fn add_actions(
     field: Option<&FieldText>,
     stop: bool,
 ) {
-    // Exactly what `App::accessibility_action` carries out; a disabled element offers
-    // nothing. A scroll stop and an adjustable element take the focus, and nothing to click.
+    // Only what `App::accessibility_action` carries out.
     if focusable(element, field.is_some()) {
         node.add_action(Action::Click);
         node.add_action(Action::Focus);
@@ -435,8 +397,8 @@ fn add_actions(
     }
 }
 
-/// A text input's run nodes, hung under `node` with its selection set on it; its editor, when
-/// another element, is recorded in `editors` under the input's `index`.
+/// The text runs of a text input, hung under `node`. An editor that is another element is added to
+/// `editors`.
 fn text_runs(
     node: &mut Node,
     ids: &mut A11yIds,
@@ -463,7 +425,7 @@ fn text_runs(
             character_index,
         })
     };
-    // Never empty: every text has at least one run.
+    // Every text has at least one run, so both ends are found.
     if let (Some(anchor), Some(focus)) = (at(f.anchor), at(f.focus)) {
         node.set_text_selection(TextSelection { anchor, focus });
     }
@@ -473,10 +435,8 @@ fn text_runs(
     runs
 }
 
-/// A button node of the class [`EXTRA_ACTION_CLASS`] over the owner's box for each of `actions`;
-/// `owner` is the owner's hit, its
-/// bounds and its node's index. Each is recorded in `extras`, to join the owner's children last.
-/// An action whose label is empty now is left out, so no service can ask for it.
+/// Adds a button for each of `actions` with a label. `owner` is the owner's hit, its bounds and the
+/// index of its node.
 fn push_extra_actions(
     ids: &mut A11yIds,
     owner: (&Hit, Rect, usize),
@@ -500,8 +460,6 @@ fn push_extra_actions(
     }
 }
 
-/// The update [`build`] returns: the extra actions joined to their owners, the focus mapped to
-/// its node (the root without one), and the built ids recorded.
 fn finish(
     ids: &mut A11yIds,
     mut nodes: Vec<(NodeId, Node)>,
@@ -527,17 +485,12 @@ fn finish(
     }
 }
 
-/// Adds the shown [announcements](crate::announce) to `update`, a tree [`build`] just made, as
-/// `(id, text, urgency)`: each a [live](accesskit::Live) label after the root's other children,
-/// with the text as its value (a label's text, as Android's adapter reads it) and the urgency
-/// as its politeness.
+/// Adds the shown [announcements](crate::announce) to `update` as [live](accesskit::Live) labels
+/// under the root.
 ///
-/// The adapter speaks a live node when it is added or its text or politeness changes, so each
-/// announcement has an id never used before (the same text twice in a row is two new nodes,
-/// both heard), and is built the same way in every build that keeps it (no second event). It
-/// has no size, so neither touch exploration nor the app's hit testing finds it, and no action,
-/// so a service has nothing to do with it. It is not in [`A11yIds::built`]: an action aimed at
-/// it maps to no element and is refused.
+/// An adapter speaks a live node when it is added, so each has an id of its own and is built the
+/// same way every time. It has no size and no action, so touch exploration does not find it. It is
+/// not in [`A11yIds::built`], so actions on it are refused.
 pub(crate) fn add_announcements(
     update: &mut TreeUpdate,
     announcements: &mut dyn Iterator<Item = (NodeId, &str, Urgency)>,
@@ -549,7 +502,6 @@ pub(crate) fn add_announcements(
         let mut node = Node::new(accesskit::Role::Label);
         node.set_bounds(Rect::ZERO);
         node.set_touch_transparent();
-        // A copy of exactly its length, which the tree owns: ours is wiped when it goes.
         node.set_value(text);
         node.set_live(match urgency {
             Urgency::Polite => accesskit::Live::Polite,
@@ -560,9 +512,8 @@ pub(crate) fn add_announcements(
     }
 }
 
-/// The index of the node a child of `parent` hangs under: its nearest met ancestor's (0, the
-/// window root, when it has none). `None` when that ancestor, or an unpainted one on the way,
-/// is left out.
+/// The index of the node under which a child of `parent` hangs, 0 for the window root. `None` when
+/// an ancestor on the way is left out.
 fn parent_index(
     tree: &Tree,
     met: &FxHashMap<ElementId, Option<usize>>,
@@ -572,10 +523,9 @@ fn parent_index(
         if let Some(&index) = met.get(&id) {
             return index;
         }
-        // Paint meets a parent before its children, so this walks only past ancestors that
-        // were not painted (or are gone), and their hidden flag still holds for the subtree.
+        // Paint meets a parent before its children, so this ancestor was not painted.
         let element = tree.elements.get(id)?;
-        if element.semantics.as_ref().is_some_and(|s| s.hidden) || faded(element) {
+        if left_out(element) {
             return None;
         }
         parent = element.parent;
@@ -583,13 +533,12 @@ fn parent_index(
     Some(0)
 }
 
-/// A scroll position this close to an end (dp) is at it: layout float noise is no room.
+/// In dp. Closer than this to an end counts as at the end.
 const SCROLL_END_DP: f32 = 0.5;
 
-/// A scroller's page actions and position. The way is its pan axis: sideways only for a
-/// horizontal pan. AccessKit's action handler returns nothing, so a page that did not move
-/// never reaches the platform: a way is offered only while there is room that way, by the
-/// [position](crate::BuildCx::bind_scroll_position). Without one both ways are offered.
+/// Adds a scroller's position and page actions. AccessKit's action handler returns nothing, so the
+/// platform would not learn that a page did not move. A direction is therefore offered only while
+/// there is room, and always when the [position](crate::BuildCx::bind_scroll_position) is unknown.
 fn scroll_actions(node: &mut Node, element: &Element) {
     let horizontal = scroll_axis(element) == Axis::Horizontal;
     let position = scroll_position(element);
@@ -619,7 +568,7 @@ fn scroll_actions(node: &mut Node, element: &Element) {
     }
 }
 
-/// The axis a scroller pages along: sideways only for a horizontal pan.
+/// The axis a scroller pages along: horizontal only for a horizontal pan.
 pub(crate) fn scroll_axis(element: &Element) -> Axis {
     if element.on_pan.is_some() && element.pan_axis == Axis::Horizontal {
         Axis::Horizontal
@@ -628,8 +577,8 @@ pub(crate) fn scroll_axis(element: &Element) -> Axis {
     }
 }
 
-/// A scroller's [position](crate::BuildCx::bind_scroll_position), `(offset, max)` with the offset
-/// clamped into `0..=max`; `None` without a finite one.
+/// A scroller's [position](crate::BuildCx::bind_scroll_position) as `(offset, max)`, clamped to
+/// `0..=max`. `None` without a finite one.
 pub(crate) fn scroll_position(element: &Element) -> Option<(f32, f32)> {
     element
         .scroll_position
@@ -640,8 +589,7 @@ pub(crate) fn scroll_position(element: &Element) -> Option<(f32, f32)> {
         })
 }
 
-/// Whether a scroller has room to page back and forward, by its position (both ways without
-/// one).
+/// Whether there is room to page back and forward. True for both when the position is unknown.
 fn page_room(element: &Element) -> (bool, bool) {
     let position = scroll_position(element);
     (
@@ -650,14 +598,12 @@ fn page_room(element: &Element) -> (bool, bool) {
     )
 }
 
-/// Whether `element` is [disabled](crate::Semantics::disabled).
 pub(crate) fn disabled(element: &Element) -> bool {
     element.semantics.as_ref().is_some_and(|s| s.disabled)
 }
 
-/// Whether a service may click and focus `element`: it is not disabled, and it is a text
-/// input whose buffer is alive (`input_alive`), or it has something a click runs
-/// (`on_activate` or a tap handler; a press handler alone only shows a pressed look).
+/// Whether a service may click and focus `element`. `input_alive` says that its text input's buffer
+/// is alive.
 pub(crate) fn focusable(element: &Element, input_alive: bool) -> bool {
     !disabled(element)
         && match element.text_input {
@@ -666,15 +612,12 @@ pub(crate) fn focusable(element: &Element, input_alive: bool) -> bool {
         }
 }
 
-/// Whether `element` has something a click runs: `on_activate` or a tap handler (a press
-/// handler alone only shows a pressed look). Disabled or not.
+/// Whether a click on `element` runs anything. A press handler only shows a pressed look.
 pub(crate) fn runs_on_click(element: &Element) -> bool {
     element.on_activate.is_some() || element.on_tap.is_some() || element.on_tap_at.is_some()
 }
 
-/// What a service may ask of a [disclosure](crate::Semantics::expanded): Expand while it is
-/// closed, Collapse while it is open, each carried out as a click. `None` for an element that
-/// opens nothing, a text input, a disabled element, or one with nothing a click runs.
+/// The action a [disclosure](crate::Semantics::expanded) offers, which is carried out as a click.
 pub(crate) fn expand_action(element: &Element) -> Option<Action> {
     if disabled(element) || element.text_input.is_some() || !runs_on_click(element) {
         return None;
@@ -686,15 +629,12 @@ pub(crate) fn expand_action(element: &Element) -> Option<Action> {
 }
 
 /// Whether `element` is adjustable ([`BuildCx::on_adjust`](crate::BuildCx::on_adjust)) and not
-/// disabled: it takes the focus, though a click may run nothing on it.
+/// disabled.
 pub(crate) fn adjustable(element: &Element) -> bool {
     element.on_adjust.is_some() && !disabled(element)
 }
 
-/// The usable range of an [`adjustable`] element, which a service's Increment, Decrement and
-/// SetValue and the adjustable keys need: its [`Semantics::range`](crate::Semantics::range) as
-/// [`RangeValue::checked`] gives it. `None` for an element that is not adjustable or has no
-/// usable range.
+/// The range of an [`adjustable`] element. `None` when it has none that makes sense.
 pub(crate) fn adjust_range(element: &Element) -> Option<RangeValue> {
     if !adjustable(element) {
         return None;
@@ -702,8 +642,7 @@ pub(crate) fn adjust_range(element: &Element) -> Option<RangeValue> {
     element.semantics.as_ref()?.range?.checked()
 }
 
-/// Whether `element` takes keyboard and accessibility focus as a control: it is [`focusable`]
-/// (`input_alive` for a text input) or [`adjustable`]. Scroll stops are the other focus stops.
+/// Whether `element` takes the focus as a control. Scrollers can take it too ([`scroll_stops`]).
 pub(crate) fn takes_control_focus(element: &Element, input_alive: bool) -> bool {
     focusable(element, input_alive) || adjustable(element)
 }
@@ -712,37 +651,35 @@ pub(crate) fn takes_control_focus(element: &Element, input_alive: bool) -> bool 
 #[derive(Clone, Copy)]
 pub(crate) struct Stop {
     pub id: ElementId,
-    /// The outermost focus group the element is inside (see
-    /// [`BuildCx::set_focus_group`](crate::BuildCx::set_focus_group)).
+    /// The outermost focus group around the element
+    /// ([`BuildCx::set_focus_group`](crate::BuildCx::set_focus_group)).
     group: Option<ElementId>,
-    /// Whether the element says it is the chosen one of its set: selected, or a toggled radio.
+    /// See [`is_chosen`].
     chosen: bool,
 }
 
-/// Whether `s` is the chosen one of its set, where a focus group is entered: a selected member, or
-/// a radio that is on (a radio's state is `toggled`, not `selected`).
+/// Whether `s` is the chosen member of its set, where the focus enters a group.
 fn is_chosen(s: &Semantics) -> bool {
     s.selected == Some(true) || (s.role == Role::Radio && s.toggled == Some(true))
 }
 
-/// The keyboard's focus order, and where an element is in it (see [`focus_order`]).
+/// The keyboard's focus order and the place of an element `from` in it ([`focus_order`]).
 pub(crate) struct FocusOrder {
     pub order: Vec<Stop>,
-    /// How many of `order` come before `from`, and whether `from` is in it; `None` for no
-    /// `from`, or a removed one.
+    /// How many stops come before `from`, and whether `from` is a stop itself. `None` without a
+    /// `from`.
     before: Option<(usize, bool)>,
-    /// The outermost focus group `from` is inside, whether or not it is in `order`.
+    /// The outermost focus group around `from`.
     from_group: Option<ElementId>,
 }
 
 impl FocusOrder {
-    /// The elements of the order.
     pub fn ids(&self) -> impl DoubleEndedIterator<Item = ElementId> + '_ {
         self.order.iter().map(|stop| stop.id)
     }
 
-    /// The first stop to look at when moving from `from`, and whether the move wrapped around
-    /// an end to reach it. `order` is not empty.
+    /// The index of the first stop to look at from `from`, and whether the move wrapped round.
+    /// `order` must not be empty.
     fn first_candidate(&self, forward: bool) -> (usize, bool) {
         let n = self.order.len();
         match (self.before, forward) {
@@ -757,11 +694,10 @@ impl FocusOrder {
         }
     }
 
-    /// The next element (the previous one when `!forward`) from `from`, and whether the move
-    /// wrapped around an end; from no `from`, the first (last) one. A focus group is one stop:
-    /// a move from inside one leaves it, and a move into one lands on its selected member,
-    /// else its first (last, going backwards). `None` when the order is empty, or when the
-    /// only stops are `from`'s own group.
+    /// The next stop from `from`, or the previous one, and whether the move wrapped round. Without
+    /// a `from` it is the first or the last. A focus group is one stop: a move leaves the group of
+    /// `from`, and enters another at its chosen member, else at its first or last. `None` when
+    /// there is no other stop.
     pub fn step(&self, forward: bool) -> Option<(ElementId, bool)> {
         let n = self.order.len();
         if n == 0 {
@@ -769,8 +705,7 @@ impl FocusOrder {
         }
         let (mut at, mut wrapped) = self.first_candidate(forward);
         if let Some(own) = self.from_group {
-            // Past the rest of the group `from` is in; the bound covers an order that is all
-            // of it.
+            // Skips the rest of `from`'s group, and ends when that is the whole order.
             let mut passed = 0;
             while self.order[at].group == Some(own) {
                 passed += 1;
@@ -788,9 +723,8 @@ impl FocusOrder {
         Some((self.order[self.entry(at, forward)].id, wrapped))
     }
 
-    /// The next stop (the previous one when `!forward`) that `inside` says no to, from where this
-    /// order counts; round an end when there is none before it. When every stop is inside, the
-    /// first (the last) of them all. `None` when there is no stop.
+    /// The next stop, or the previous one, for which `inside` is false. Wraps round. When `inside`
+    /// is true for all of them, the first or the last. `None` without any stop.
     pub fn past(&self, forward: bool, inside: impl Fn(ElementId) -> bool) -> Option<ElementId> {
         let n = self.order.len();
         if n == 0 {
@@ -804,9 +738,8 @@ impl FocusOrder {
         Some(self.order[self.entry(at, forward)].id)
     }
 
-    /// The elements that moves from outside every group land on, from the first on (from the
-    /// last back when `!forward`): each stop in no group, and one member of each group, the one
-    /// [`step`](Self::step) enters it at.
+    /// The stops that moves from outside land on, in order: each stop without a group, and the
+    /// entry of each group.
     pub fn entries(&self, forward: bool) -> impl Iterator<Item = ElementId> + '_ {
         let n = self.order.len();
         let mut next = if forward { Some(0) } else { n.checked_sub(1) };
@@ -822,8 +755,8 @@ impl FocusOrder {
         })
     }
 
-    /// The stop a move that reaches `at` lands on: `at` itself, or for a stop inside a group the
-    /// group's selected member, else its first (last) one.
+    /// The stop that a move to `at` lands on. In a group that is the chosen member, else the first
+    /// or the last.
     fn entry(&self, at: usize, forward: bool) -> usize {
         if self.order[at].group.is_none() {
             return at;
@@ -834,7 +767,7 @@ impl FocusOrder {
             .unwrap_or(if forward { first } else { last })
     }
 
-    /// The first and the last stop of the group that the stop `at` is in; `at` twice in none.
+    /// The first and the last index of the group of stop `at`, or `at` twice without one.
     fn members(&self, at: usize) -> (usize, usize) {
         let Some(group) = self.order[at].group else {
             return (at, at);
@@ -850,8 +783,8 @@ impl FocusOrder {
         (first, last)
     }
 
-    /// The neighbour of `from` inside its focus group (an arrow key), `None` at the group's end
-    /// or when `from` is in no group.
+    /// The neighbour of `from` in its focus group, for an arrow key. `None` at the end of the group
+    /// or without one.
     pub fn step_in_group(&self, forward: bool) -> Option<ElementId> {
         let group = self.from_group?;
         let at = match (self.before?, forward) {
@@ -864,19 +797,16 @@ impl FocusOrder {
         Some(stop.id)
     }
 
-    /// Whether `from` is inside a focus group.
     pub fn starts_in_group(&self) -> bool {
         self.from_group.is_some()
     }
 
-    /// The outermost focus group `from` is inside.
     pub fn own_group(&self) -> Option<ElementId> {
         self.from_group
     }
 
-    /// The focus group a move to the stop `id` enters from outside it, when none of its stops
-    /// says it is the chosen one: the chosen member may be out of view, and so no stop (see
-    /// [`out_of_view`]).
+    /// The focus group that a move to `id` enters, when none of its stops is the chosen one. The
+    /// chosen member can be scrolled out of view, see [`out_of_view`].
     pub fn enters_unchosen(&self, id: ElementId) -> Option<ElementId> {
         let stop = self.order.iter().find(|stop| stop.id == id)?;
         let group = stop.group.filter(|&g| Some(g) != self.from_group)?;
@@ -885,24 +815,22 @@ impl FocusOrder {
     }
 }
 
-/// The member of a focus group, or of another part of the tree, that [`out_of_view`] looks for.
+/// The member that [`out_of_view`] looks for.
 #[derive(Clone, Copy)]
 pub(crate) enum Member {
-    /// The one that says it is chosen.
+    /// The chosen one, see [`is_chosen`].
     Chosen,
-    /// The one after the member given.
+    /// The one after this member.
     After(ElementId),
-    /// The one before the member given.
+    /// The one before this member.
     Before(ElementId),
     /// The first one.
     First,
 }
 
-/// The member `wanted` of the focus group `group`, of those that take the focus and that a scroller
-/// can bring into view ([`can_be_revealed`]), whether or not they were painted, or that `seen` says
-/// yes to; `None` when there is
-/// none. For a move that no painted stop answers: the walk is of the group alone, once for such a
-/// move.
+/// Finds the member `wanted` of `group` among the elements that take the focus and that a scroller
+/// can bring into view ([`can_be_revealed`]) or for which `seen` is true. For a move that no
+/// painted stop answers.
 pub(crate) fn out_of_view(
     tree: &Tree,
     input_alive: &dyn Fn(ElementId) -> bool,
@@ -912,7 +840,7 @@ pub(crate) fn out_of_view(
 ) -> Option<ElementId> {
     let mut stack = vec![group];
     let (mut last, mut passed) = (None, false);
-    // `Tree::set_children` refuses cycles; the bound is a second guard.
+    // The bound guards against a cycle, which `Tree::set_children` refuses.
     for _ in 0..=tree.elements.len() {
         let id = stack.pop()?;
         match wanted {
@@ -923,13 +851,12 @@ pub(crate) fn out_of_view(
         let Some(element) = tree.elements.get(id) else {
             continue;
         };
-        let semantics = element.semantics.as_ref();
-        if semantics.is_some_and(|s| s.hidden) || faded(element) {
+        if left_out(element) {
             continue;
         }
         let alive = element.text_input.is_some() && input_alive(id);
         let asked = match wanted {
-            Member::Chosen => semantics.is_some_and(is_chosen),
+            Member::Chosen => element.semantics.as_ref().is_some_and(is_chosen),
             Member::After(from) => passed && from != id,
             Member::Before(_) | Member::First => true,
         };
@@ -944,10 +871,9 @@ pub(crate) fn out_of_view(
     None
 }
 
-/// Whether a scroller can bring `e` into view: it has an [`on_reveal`](crate::BuildCx::on_reveal)
-/// ancestor, no clip on the way to the nearest one cuts `e` off wholly, as a half-open box does
-/// with what it has folded away, and nothing on the way covers the window, which is drawn at its corner
-/// wherever a scroller has gone. By the last layout.
+/// Whether a scroller can bring `e` into view: it has an ancestor with
+/// [`on_reveal`](crate::BuildCx::on_reveal), and no clip on the way cuts it off wholly, as a folded
+/// box does. What covers the window cannot be scrolled.
 fn can_be_revealed(tree: &Tree, e: ElementId) -> bool {
     let Some(element) = tree.elements.get(e) else {
         return false;
@@ -975,10 +901,9 @@ fn can_be_revealed(tree: &Tree, e: ElementId) -> bool {
     false
 }
 
-/// An element the walk of [`focus_order`] has still to visit.
 struct Visit {
     id: ElementId,
-    /// In a floating tool of `from`.
+    /// Inside an on-top element of `from`.
     tool: bool,
     /// Inside `from`.
     inside: bool,
@@ -986,22 +911,15 @@ struct Visit {
     group: Option<ElementId>,
 }
 
-/// The keyboard's focus order, and where `from` is in it. `input_alive` tells whether a text
-/// input's buffer is alive; `inputs_only` keeps text inputs alone (a soft keyboard's Tab).
+/// The keyboard's focus order and the place of `from` in it. `input_alive` says whether a text
+/// input's buffer is alive. `inputs_only` is for the Tab key of a soft keyboard.
 ///
-/// The order is what the tree offers `Focus` on ([`takes_focus`] and [`shown`]), depth first
-/// through the element tree with each element's on-top children after its others, which is
-/// the tree's own order (it hangs an on-top element last under its parent, and a
-/// [pinned](crate::BuildCx::set_pinned) one first), so the keyboard
-/// and a screen reader agree. One exception: an on-top element inside `from`, and what it
-/// holds, is a floating tool of the focused element (a text field's menu), which focus
-/// passes over: it goes when its owner loses the focus.
+/// The order is that of the accessibility tree: depth first, [pinned](crate::BuildCx::set_pinned)
+/// children first and on-top children last. On-top elements inside `from` are left out. They are
+/// its tools, such as a text field's menu, and disappear when it loses the focus.
 ///
-/// A `from` that is not in the order (culled, say, or not focusable) counts from where it is
-/// in that walk; a removed one, or `None`, starts from an end.
-///
-/// Each stop knows its outermost focus group. A group's stops are next to each other, since
-/// the walk is depth first.
+/// A `from` that takes no focus still has a place in the order. The stops of a group are next to
+/// each other.
 pub(crate) fn focus_order(
     tree: &Tree,
     hits: &[Hit],
@@ -1037,7 +955,7 @@ pub(crate) fn focus_order(
         group,
     }) = stack.pop()
     {
-        // `Tree::set_children` refuses cycles; the bound is a second guard.
+        // The bound guards against a cycle, which `Tree::set_children` refuses.
         steps += 1;
         if steps > tree.elements.len() {
             break;
@@ -1061,9 +979,9 @@ pub(crate) fn focus_order(
             order.push(Stop { id, group, chosen });
         }
         let inside = inside || Some(id) == from;
-        // The outermost group decides: an inner group's flag adds nothing.
+        // Only the outermost group counts.
         let group = group.or(element.focus_group.then_some(id));
-        // Popped in order: the pinned ones, the others, then the on-top ones.
+        // Pushed in reverse: the pinned children are popped first and the on-top ones last.
         let on_top = |c: &ElementId| tree.elements.get(*c).is_some_and(|el| el.on_top);
         let children = &element.children;
         let visit = |&id: &ElementId| Visit {
@@ -1086,9 +1004,7 @@ pub(crate) fn focus_order(
     }
 }
 
-/// Whether `element` (`id`) takes keyboard and accessibility focus: it is [`focusable`]
-/// (`input_alive` for a text input) or [`adjustable`], or one of the scroll `stops`
-/// ([`scroll_stops`]).
+/// Whether `element` takes the focus, as a control or as one of the scroll `stops`.
 pub(crate) fn takes_focus(
     element: &Element,
     input_alive: bool,
@@ -1098,11 +1014,8 @@ pub(crate) fn takes_focus(
     takes_control_focus(element, input_alive) || stops.contains(&id)
 }
 
-/// The scrollers that are focus stops of their own: painted, shown, enabled
-/// [`on_scroll_page`](crate::BuildCx::on_scroll_page) elements with room to page either way
-/// and no painted, shown [focusable] or [adjustable] element inside. Without them a scroller of
-/// text alone, or one whose controls are all past its edge, could never be scrolled by
-/// keys; once a control inside shows, it is the stop instead.
+/// The scrollers that take the focus themselves: shown, with room to page and no focusable element
+/// showing inside. Without them, keys could not scroll a page of plain text.
 pub(crate) fn scroll_stops(
     tree: &Tree,
     hits: &[Hit],
@@ -1117,7 +1030,7 @@ pub(crate) fn scroll_stops(
         .map(|h| h.id)
         .filter(|&id| seen.insert(id))
         .collect();
-    // Every ancestor of a shown focusable element.
+    // The ancestors of every shown element that takes the focus.
     let mut covered: FxHashSet<ElementId> = FxHashSet::default();
     for &id in &painted {
         let Some(el) = tree.elements.get(id) else {
@@ -1127,7 +1040,7 @@ pub(crate) fn scroll_stops(
             continue;
         }
         let mut cur = el.parent;
-        // `Tree::set_children` refuses cycles; the bound is a second guard.
+        // The bound guards against a cycle, which `Tree::set_children` refuses.
         for _ in 0..=tree.elements.len() {
             let Some(p) = cur.filter(|p| covered.insert(*p)) else {
                 break;
@@ -1147,25 +1060,21 @@ pub(crate) fn scroll_stops(
         .collect()
 }
 
-/// Whether `element`'s painted box `hit` is clipped to nothing. Paint culls by what an
-/// element draws, shadow included, so a box just past a clip's edge can be painted for its
-/// shadow alone. A box that is zero-size in its layout (a wrapper) is not clipped away.
+/// Whether an element is painted with an empty box, for example just past a clip with only its
+/// shadow showing. An element laid out with size 0 does not count.
 fn clipped_away(tree: &Tree, element: &Element, hit: &Hit) -> bool {
     let frame = tree.layout.frame(element.node);
     (hit.w <= 0.0 && frame.w > 0.0) || (hit.h <= 0.0 && frame.h > 0.0)
 }
 
-/// Whether `e` would have a node if the tree were built now: alive, in `hits` (the last
-/// paint) and not clipped away there, neither it nor an ancestor hidden or faded out, and not
-/// behind a shown [modal](crate::Semantics::modal) element. An action on an element that left
-/// the screen since the last build is refused with it.
+/// Whether `e` would get a node if the tree were built now. Actions on an element that has left the
+/// screen since the last build are refused with it.
 pub(crate) fn shown(tree: &Tree, hits: &[Hit], e: ElementId) -> bool {
     let modal = modal_root(tree, hits);
     shown_at(tree, hits.iter().rev().find(|h| h.id == e), e, modal)
 }
 
-/// The last hit of each painted element (the one [`shown`] finds), for callers that test many
-/// elements: a lookup each instead of a scan of every hit.
+/// The last hit of each element.
 fn last_hits(hits: &[Hit]) -> FxHashMap<ElementId, &Hit> {
     let mut last = FxHashMap::with_capacity_and_hasher(hits.len(), FxBuildHasher::default());
     for hit in hits {
@@ -1174,8 +1083,7 @@ fn last_hits(hits: &[Hit]) -> FxHashMap<ElementId, &Hit> {
     last
 }
 
-/// [`shown`], given `e`'s last hit (`None` when it was not painted) and the
-/// [`modal_root`] (`None`: nothing is behind a modal element).
+/// [`shown`] with `e`'s last hit and the [`modal_root`] already looked up.
 fn shown_at(tree: &Tree, hit: Option<&Hit>, e: ElementId, modal: Option<ElementId>) -> bool {
     let Some(element) = tree.elements.get(e) else {
         return false;
@@ -1193,12 +1101,12 @@ fn shown_at(tree: &Tree, hit: Option<&Hit>, e: ElementId, modal: Option<ElementI
         let Some(el) = tree.elements.get(id) else {
             return false;
         };
-        if el.semantics.as_ref().is_some_and(|s| s.hidden) || faded(el) {
+        if left_out(el) {
             return false;
         }
         inside |= Some(id) == modal;
         cur = el.parent;
-        // `Tree::set_children` refuses cycles; the bound is a second guard.
+        // The bound guards against a cycle, which `Tree::set_children` refuses.
         steps += 1;
         if steps > tree.elements.len() {
             return false;
@@ -1207,12 +1115,11 @@ fn shown_at(tree: &Tree, hit: Option<&Hit>, e: ElementId, modal: Option<ElementI
     inside
 }
 
-/// [`shown`], or else made since the last paint (`Tree::unpainted`) under a shown painted
-/// ancestor with nothing hidden or faded out between: what the next paint will show unless
-/// it is culled. A key may act on such an element at once (a sheet built by the key before).
+/// Whether `e` is [`shown`], or was made since the last paint under a shown element. A key can act
+/// on such an element at once, for example in a sheet that the key before opened.
 pub(crate) fn shown_or_new(tree: &Tree, hits: &[Hit], e: ElementId) -> bool {
     let mut cur = e;
-    // `Tree::set_children` refuses cycles; the bound is a second guard.
+    // The bound guards against a cycle, which `Tree::set_children` refuses.
     for _ in 0..=tree.elements.len() {
         if hits.iter().any(|h| h.id == cur) {
             return shown(tree, hits, cur);
@@ -1220,8 +1127,7 @@ pub(crate) fn shown_or_new(tree: &Tree, hits: &[Hit], e: ElementId) -> bool {
         let Some(el) = tree.elements.get(cur) else {
             return false;
         };
-        let hidden = el.semantics.as_ref().is_some_and(|s| s.hidden) || faded(el);
-        if hidden || !tree.unpainted.contains(&cur) {
+        if left_out(el) || !tree.unpainted.contains(&cur) {
             return false;
         }
         let Some(parent) = el.parent else {
@@ -1232,19 +1138,15 @@ pub(crate) fn shown_or_new(tree: &Tree, hits: &[Hit], e: ElementId) -> bool {
     false
 }
 
-/// A text input's runs as the last build gave them to the service, with the revision of the
-/// text they cut. They hold byte ranges and lengths, never text.
+/// The runs of a text input in the last build, and the revision of their text. They hold offsets
+/// and no text.
 pub(crate) struct BuiltText {
     revision: u64,
     runs: Rc<TextRuns>,
 }
 
-/// A text input's value and runs from an earlier build, kept by the app for the next one:
-/// cutting runs reads the whole text, so an unchanged text is not read again. Never a
-/// secret's text (a revealed password is read each time and wiped after).
-///
-/// The value it kept (a note's text, say) is wiped whenever it goes: replaced by a later
-/// build's, forgotten with an input that left the paint, or cleared on the lock path.
+/// A text input's value and runs, kept so that an unchanged text is not cut again. Never made for a
+/// secret. The value can be a private note, so it is wiped when it goes.
 pub(crate) struct CachedText {
     key: RunsKey,
     value: String,
@@ -1257,10 +1159,9 @@ impl Drop for CachedText {
     }
 }
 
-/// The bytes of `selection`'s ends in the text of the text input `e`, by the runs of the last
-/// build (`built`): both ends must be runs of `e`'s node in that build. An index past its run's
-/// end is the run's end. `None` when an end names anything else, or when `revision` (the
-/// buffer's now) is not the one the runs were cut from: they name text that is gone.
+/// The ends of `selection` in bytes of the text of `e`. `None` unless both are runs of `e` in the
+/// last build and the buffer still has the `revision` they were cut from. An index past the end of
+/// a run counts as its end.
 pub(crate) fn selection_bytes(
     ids: &A11yIds,
     built: &FxHashMap<ElementId, BuiltText>,
@@ -1278,16 +1179,17 @@ pub(crate) fn selection_bytes(
     Some((byte(selection.anchor)?, byte(selection.focus)?))
 }
 
-/// Whether `element` is faded fully out: painted (and hit) but invisible, so it and its
-/// subtree are left out as if hidden. Opacities multiply down the tree, so an element's
-/// effective opacity is 0 exactly when its own or an ancestor's is; [`build`] checks each
-/// ancestor as it hangs the subtree.
+/// Whether `element` itself is hidden or faded out, which leaves out its subtree too.
+fn left_out(element: &Element) -> bool {
+    element.semantics.as_ref().is_some_and(|s| s.hidden) || faded(element)
+}
+
+/// Whether `element` itself is fully transparent. It is then left out with its subtree.
 fn faded(element: &Element) -> bool {
     opacity(element.visual.opacity) <= 0.0
 }
 
-/// A text input's text runs: one `TextRun` node per run of `f`, placed in the editor's painted
-/// box (the input's own box when the editor was not painted or its paint is not of this text).
+/// A `TextRun` node for each run of `f`. A run without a box gets that of the whole input.
 fn run_nodes(ids: &mut A11yIds, hit: &Hit, f: &FieldText) -> Vec<(NodeId, Node)> {
     let mut out: Vec<(NodeId, Node)> = Vec::with_capacity(f.runs.runs.len());
     for (n, run) in (0..).zip(&f.runs.runs) {
@@ -1295,7 +1197,7 @@ fn run_nodes(ids: &mut A11yIds, hit: &Hit, f: &FieldText) -> Vec<(NodeId, Node)>
         let mut node = Node::new(accesskit::Role::TextRun);
         node.set_bounds(match (run.rect, &f.editor_hit) {
             (Some([x, y, w, h]), Some(editor)) => {
-                // The run's box is in the editor's own dp, drawn `zoom` times as large.
+                // From the editor's own dp to the window.
                 let z = editor.zoom;
                 let (x, y) = (editor.origin.0 + z * x, editor.origin.1 + z * y);
                 within(rect_of(x, y, z * w, z * h), rect(editor))
@@ -1322,9 +1224,8 @@ fn run_nodes(ids: &mut A11yIds, hit: &Hit, f: &FieldText) -> Vec<(NodeId, Node)>
     out
 }
 
-/// `r` pulled inside `clip`: the part of it that shows, or an empty box on `clip`'s nearest
-/// edge when none does. A line scrolled out of its field keeps its run, so a service reads
-/// the whole text, but it has no area on screen.
+/// `r` cut to `clip`. A line that is scrolled out of its field gets an empty box on the nearest
+/// edge, and services can still read it.
 fn within(r: Rect, clip: Rect) -> Rect {
     let x = |v: f64| v.max(clip.x0).min(clip.x1);
     let y = |v: f64| v.max(clip.y0).min(clip.y1);
@@ -1346,55 +1247,39 @@ fn rect_of(x: f32, y: f32, w: f32, h: f32) -> Rect {
     }
 }
 
-/// A painted box as a node's bounds (absolute dp).
 fn rect(hit: &Hit) -> Rect {
-    let (x, y) = (f64::from(hit.x), f64::from(hit.y));
-    Rect {
-        x0: x,
-        y0: y,
-        x1: x + f64::from(hit.w),
-        y1: y + f64::from(hit.h),
-    }
+    rect_of(hit.x, hit.y, hit.w, hit.h)
 }
 
-/// What a masked secret shows for each grapheme.
 const BULLET: &str = "\u{2022}";
 
-/// What a text input shows accessibility services: read from its buffer and its config by the
-/// app (which calls the config with no tree borrow held), and from its editor's last paint.
+/// What a text input shows to accessibility services.
 pub(crate) struct FieldText {
     role: accesskit::Role,
-    /// The text, or one bullet per grapheme while masked.
+    /// The text, or one bullet per grapheme.
     value: String,
     masked: bool,
     runs: Rc<TextRuns>,
-    /// The selection's ends as run and character index.
+    /// The ends of the selection as run and character index.
     anchor: (u32, usize),
     focus: (u32, usize),
-    /// The element that paints the text: the input itself, or one inside it.
+    /// The element that paints the text: the input itself or one inside it.
     editor: ElementId,
-    /// The editor's box from the last paint, which the runs are placed in.
+    /// The editor's box in the last paint.
     editor_hit: Option<Hit>,
-    /// `value` is a secret's text, so it is wiped when it goes.
+    /// `value` is a secret's text and has to be wiped.
     secret: bool,
-    /// The buffer's revision the runs were cut from.
+    /// The revision of the text that the runs were cut from.
     revision: u64,
-    /// The input takes no edit ([`InputConfig::read_only`](crate::InputConfig::read_only)).
     read_only: bool,
 }
 
 impl FieldText {
-    /// `b`'s text as a text input whose config's kind is `kind` shows it, with the runs of
-    /// `editor`, painted at `editor_hit`.
+    /// The text of `b` as an input of `kind` shows it. `editor` paints it, last at `editor_hit`.
     ///
-    /// Masked (a `PasswordInput` of bullets) while the kind is an unrevealed secret, and for a
-    /// secret buffer unless the kind says it is revealed: masking never waits for a config to
-    /// ask for it. A revealed secret is a `TextInput` with its text, as Android reads out a
-    /// shown password.
-    ///
-    /// `cached` is what the last build kept for this input: its value and runs are reused
-    /// when their [key](Tree::a11y_runs_key) is unchanged, and it is replaced by what this
-    /// call made. It never keeps a secret's text.
+    /// Every unrevealed secret is masked, whether the kind or the buffer says it is one. A revealed
+    /// secret shows its text, as on Android. `cached` is reused while its
+    /// [key](Tree::a11y_runs_key) is unchanged, and never keeps a secret.
     pub(crate) fn of(
         tree: &Tree,
         kind: InputKind,
@@ -1417,7 +1302,7 @@ impl FieldText {
                 InputKind::Number => accesskit::Role::NumberInput,
             }
         };
-        // A revealed secret kind over a plain buffer is a secret's text too.
+        // Also true for a revealed secret kind over a plain buffer.
         let secret = !masked && holds_secret;
         let key = tree.a11y_runs_key(editor, b, masked);
         let (value, runs) = match cached.as_ref().filter(|c| !secret && c.key == key) {
@@ -1425,7 +1310,7 @@ impl FieldText {
             None => {
                 let runs = Rc::new(tree.a11y_text_runs(editor, b, masked));
                 let value = if masked {
-                    // Masked, a character is a grapheme.
+                    // One character per grapheme.
                     BULLET.repeat(runs.runs.iter().map(|r| r.lengths.len()).sum())
                 } else {
                     b.text().to_owned()
@@ -1453,13 +1338,11 @@ impl FieldText {
         }
     }
 
-    /// With the node saying whether the input is read-only.
     pub(crate) fn with_read_only(mut self, read_only: bool) -> FieldText {
         self.read_only = read_only;
         self
     }
 
-    /// Its runs and their revision, kept once the tree that holds them is built.
     pub(crate) fn into_built(self) -> BuiltText {
         BuiltText {
             revision: self.revision,
@@ -1478,8 +1361,8 @@ impl Drop for FieldText {
 
 fn role(role: Role) -> accesskit::Role {
     match role {
-        // Flattened by services: its children are read in its place (a named merged element
-        // is a `Group` instead, see `node_role`).
+        // Services skip it and read its children. A merged element with a name gets another role in
+        // `node_role`.
         Role::Group => accesskit::Role::GenericContainer,
         Role::Label => accesskit::Role::Label,
         Role::Heading => accesskit::Role::Heading,

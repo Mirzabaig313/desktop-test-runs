@@ -1,7 +1,3 @@
-//! Wheel steps and trackpad scrolls on a scroll view, through `TestApp`: where a step stops, the
-//! drag's rubber band under a trackpad's fingers, the decay after its release, and what the
-//! frames cost.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -15,12 +11,11 @@ use super::super::rubber;
 use super::{Log, list_row};
 use crate::{column, scroll_view};
 
-/// The viewport of a `TestApp` made with the defaults: 2400 px at a scale of 2.75, in dp.
+/// 2,400 px at 2.75 px per dp.
 const VIEWPORT_DP: f32 = 2400.0 / 2.75;
-/// The pointer is over the list, in dp.
+/// In dp.
 const OVER: (f32, f32) = (200.0, 400.0);
 
-/// A list of `rows` rows of 100 dp, filling the screen, and its offset.
 struct List {
     app: TestApp,
     offset: Signal<f32>,
@@ -50,14 +45,13 @@ impl List {
         self.app.update(|| offset.get_untracked())
     }
 
-    /// A scroll input at `OVER` now, with a delta in dp, straight to the app.
     fn send(&mut self, phase: ScrollInputPhase, delta_dp: (f32, f32)) {
         let at = self.app.now_ns();
         send(&mut self.app, at, phase, delta_dp);
     }
 }
 
-/// Sends a scroll input at `OVER` with a delta in dp, to the app at `time_ns`.
+/// The delta is in dp.
 fn send(app: &mut TestApp, time_ns: i64, phase: ScrollInputPhase, delta_dp: (f32, f32)) {
     let s = 2.75;
     app.app_mut().scroll_input(ScrollInput::new(
@@ -89,11 +83,9 @@ fn a_wheel_step_does_not_glide() {
     assert_eq!(list.offset(), 40.0);
 }
 
-/// The offsets of an outer and an inner scroll view.
 type Offsets = (Signal<f32>, Signal<f32>);
 
-/// An outer scroll view of a 300 dp inner one over `inner_rows` rows of 100 dp, and 20 rows
-/// below it; the offsets of both.
+/// A 300 dp list of `inner_rows` rows above 20 rows of the outer view.
 fn nested(inner_rows: usize) -> (TestApp, Signal<f32>, Signal<f32>) {
     let slot: Rc<Cell<Option<Offsets>>> = Rc::default();
     let keep = slot.clone();
@@ -114,14 +106,11 @@ fn nested(inner_rows: usize) -> (TestApp, Signal<f32>, Signal<f32>) {
 fn wheel_steps_stop_at_the_edge() {
     let (mut app, outer, inner) = nested(10);
     let offsets = |app: &mut TestApp| app.update(|| (outer.get_untracked(), inner.get_untracked()));
-    // Over the rows below the inner list: the outer one moves.
     app.wheel((200.0, 600.0), (0.0, -100.0));
     assert_eq!(offsets(&mut app), (100.0, 0.0));
-    // Over the inner list, which is at its top: an upward step moves nothing there, is not
-    // taken, and the outer list takes it.
+    // The inner list is at its top and does not take an upward step.
     app.wheel((200.0, 100.0), (0.0, 40.0));
     assert_eq!(offsets(&mut app), (60.0, 0.0));
-    // A downward step there is the inner list's.
     app.wheel((200.0, 100.0), (0.0, -40.0));
     assert_eq!(offsets(&mut app), (60.0, 40.0));
 }
@@ -185,8 +174,7 @@ fn a_settled_list_wants_no_frame() {
 
 #[test]
 fn a_short_view_passes_its_scrolls() {
-    // Three rows fill the inner view's 300 dp: it has no range, so the outer list gets a
-    // trackpad scroll and a step over it.
+    // Three rows fill the inner view, so it has no range.
     let (mut app, outer, inner) = nested(3);
     let offsets = |app: &mut TestApp| app.update(|| (outer.get_untracked(), inner.get_untracked()));
     app.trackpad_scroll((200.0, 100.0), &[(0.0, -20.0); 5], (0.0, 0.0));
@@ -197,8 +185,7 @@ fn a_short_view_passes_its_scrolls() {
 
 #[test]
 fn a_begin_at_an_edge_chains_to_the_page() {
-    // The page is scrolled to 100 and the inner list is at its top: a pull down moves content
-    // down, which the inner list cannot do, so the page takes the whole scroll.
+    // The inner list is at its top, so the page takes the whole scroll.
     let (mut app, outer, inner) = nested(10);
     let offsets = |app: &mut TestApp| app.update(|| (outer.get_untracked(), inner.get_untracked()));
     app.wheel((200.0, 600.0), (0.0, -100.0));
@@ -209,7 +196,6 @@ fn a_begin_at_an_edge_chains_to_the_page() {
         (40.0, 0.0),
         "the page moved, the list did not"
     );
-    // The other way the inner list has content, and it takes the scroll.
     app.trackpad_scroll((200.0, 100.0), &[(0.0, -20.0); 3], (0.0, 0.0));
     assert_eq!(offsets(&mut app), (40.0, 60.0));
 }
@@ -228,8 +214,8 @@ fn both_lists_at_the_top_stretch_the_page() {
 
 #[test]
 fn a_list_in_a_page_that_fits_stretches() {
-    // The page's content is the list alone, 300 dp in an 872 dp page: the page has nothing to
-    // scroll, so a pull at the list's top reaches the list, which stretches.
+    // The page has nothing to scroll, so a pull at the list's top reaches the list, which
+    // stretches.
     let slot: Rc<Cell<Option<Offsets>>> = Rc::default();
     let keep = slot.clone();
     let log = Log::default();
@@ -275,10 +261,8 @@ fn an_end_with_no_velocity_does_not_fling() {
 fn a_step_at_the_end_is_not_taken() {
     let (mut app, outer, inner) = nested(10);
     let offsets = |app: &mut TestApp| app.update(|| (outer.get_untracked(), inner.get_untracked()));
-    // A step far past the end moves the inner list to its end and no further.
     app.wheel((200.0, 100.0), (0.0, -5_000.0));
     assert_eq!(offsets(&mut app), (0.0, 700.0), "clamped to the range");
-    // At its end it takes no more, and the outer list does.
     app.wheel((200.0, 100.0), (0.0, -40.0));
     assert_eq!(offsets(&mut app), (40.0, 700.0));
 }
@@ -315,15 +299,11 @@ fn a_step_then_a_release_still_decays() {
     );
 }
 
-/// The heap operations an update makes: it writes the view's offset signal and the offset it
-/// shows, each in place, and each write wakes what reads it, which reruns off the heap: none
-/// (22 before 2026-12-17, then 4 before 2026-12-18). A touch move of the same list makes the
-/// same number.
+/// The heap operations of an update.
 const UPDATE_OPS: u64 = 0;
 
-/// The heap operations of each of ten steady updates, and of the frame after each, after a
-/// begin and four warm-up updates. The moves are 1 dp, so no row comes into view and the
-/// scene keeps its room.
+/// The heap operations of ten updates and of the frame after each. The moves are 1 dp, so no row
+/// comes in.
 fn counted_updates(list: &mut List) -> Vec<(u64, u64)> {
     let at = list.app.now_ns();
     send(&mut list.app, at, ScrollInputPhase::Begin, (0.0, -1.0));
@@ -365,8 +345,7 @@ fn a_steady_step_makes_the_same_heap_operations() {
 
 #[test]
 fn a_touch_move_makes_the_same_heap_operations() {
-    // A drag with a finger, in the same list: its move and the frame after it cost what an
-    // update does.
+    // A drag with a finger costs the same.
     let mut list = List::new(40, FlingCurve::Decay);
     let touch = |list: &mut List, phase, y_dp: f32| {
         let at = list.app.now_ns();
@@ -382,7 +361,7 @@ fn a_touch_move_makes_the_same_heap_operations() {
     let mut y = 600.0;
     let mut ops = Vec::new();
     for n in 0..16 {
-        // The first move gets past the slop and claims the pan; the rest are 1 dp.
+        // The first move passes the slop and claims the pan.
         y -= if n == 0 { 20.0 } else { 1.0 };
         let event = touch(&mut list, PointerPhase::Move, y);
         let app = &mut list.app;

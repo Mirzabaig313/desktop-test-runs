@@ -1,5 +1,4 @@
-//! The keyboard focus ring's width, offset and gap as an element's visual sets them, checked on
-//! the quads the paint walk makes.
+//! The focus ring's width, offset and gap, checked on the quads the paint makes.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,13 +16,12 @@ use crate::{
 const RING: Rgba = Rgba(10, 200, 30, 255);
 const GAP: Rgba = Rgba(250, 250, 250, 255);
 
-/// The box every test focuses: 100 × 60 dp at (40, 40), corners of 6 dp.
+/// 100 × 60 dp at (40, 40).
 const BOX: (f32, f32, f32, f32) = (40.0, 40.0, 100.0, 60.0);
 
-/// Where an element's ring is drawn.
 #[derive(Clone, Copy)]
 enum Place {
-    /// In the middle of the window, with room all round for the ring.
+    /// With room for the ring on all sides.
     Free,
     /// A full-width row in a clipping holder, where the ring does not fit.
     Row,
@@ -33,8 +31,7 @@ fn ring_visual() -> Visual {
     Visual::default().radii([6.0; 4]).focus_ring(RING)
 }
 
-/// A window of `scale` px per dp holding a tappable element with `visual` at `place`, drawn
-/// once, then focused by a Tab key.
+/// An element with `visual` at `place`, drawn once and focused by Tab.
 fn focusable(visual: impl Fn() -> Visual + 'static, place: Place, scale: f32) -> App {
     let mut app = App::new(painter(), move || {
         move |cx: &mut BuildCx| {
@@ -69,7 +66,6 @@ fn quads_of(app: &mut App, now_ns: i64) -> Vec<QuadInstance> {
     testing::instances(&app.frame(now_ns).expect("a frame").scene).quads
 }
 
-/// The quads before and after a Tab gives the element the ring.
 fn before_and_after(app: &mut App) -> (Vec<QuadInstance>, Vec<QuadInstance>) {
     app.repaint_all();
     let before = quads_of(app, 2 * FRAME_NS);
@@ -78,7 +74,7 @@ fn before_and_after(app: &mut App) -> (Vec<QuadInstance>, Vec<QuadInstance>) {
     (before, after)
 }
 
-/// The ring quads a Tab added: what the focused frame holds beyond the unfocused one.
+/// What the focused frame holds beyond the unfocused one.
 fn added_quads(app: &mut App) -> Vec<QuadInstance> {
     let (before, after) = before_and_after(app);
     assert_eq!(
@@ -90,7 +86,7 @@ fn added_quads(app: &mut App) -> Vec<QuadInstance> {
 }
 
 #[test]
-fn default_ring_style_draws_todays_ring() {
+fn default_ring_is_two_dp_wide_and_two_dp_out() {
     let mut app = focusable(ring_visual, Place::Free, 1.0);
     let added = added_quads(&mut app);
     assert_eq!(added.len(), 1, "one ring quad and no other: {added:?}");

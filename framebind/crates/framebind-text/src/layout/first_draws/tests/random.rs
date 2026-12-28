@@ -1,12 +1,11 @@
-//! Random frames through a painter, over atlases so small that they are full all the time, with
-//! letters that cost much and colour glyphs. `framebind-core`'s random test does the same through
-//! an `App`.
+//! Random frames through a painter, over atlases so small that they are always full, with costly
+//! letters and colour glyphs.
 
 use std::collections::BTreeMap;
 
 use super::*;
 
-/// xorshift64: a seed gives the same frames on every run.
+/// xorshift64.
 struct Random(u64);
 
 impl Random {
@@ -18,7 +17,6 @@ impl Random {
     }
 }
 
-/// A text on screen: what it says, its size, where it is, and what became of it.
 struct Text {
     words: String,
     px: f32,
@@ -26,7 +24,6 @@ struct Text {
     turn: TextTurn,
 }
 
-/// A painter and what it draws.
 struct Run {
     p: TextPainter,
     texts: Vec<Text>,
@@ -96,7 +93,7 @@ impl Run {
         panic!("the frames end");
     }
 
-    /// What a painter without a bound has at last, which tries again what found no room.
+    /// What a painter without a bound draws at last. It tries again what found no room.
     fn settle(&mut self) -> Picture {
         self.draws = FirstDraws::All;
         for _ in 0..2 * room::UNPACKABLE_RETRY_FRAMES {
@@ -111,7 +108,7 @@ fn missing(all: &Picture, some: &Picture) -> usize {
     all.iter().map(lack).sum()
 }
 
-/// 90 kanji of which each costs about an eighth of a frame's budget, or is a bitmap in colour.
+/// 90 kanji, each of which costs about an eighth of a frame's budget or is a colour bitmap.
 fn costly_font(letters: &str) -> Vec<u8> {
     let plain = font();
     let glyph = |c: char| glyph_of(&plain, c).expect("the font has it");
@@ -132,13 +129,12 @@ fn costly_font(letters: &str) -> Vec<u8> {
     with_cbdt(&with_glyphs(&full_bytes(), &outlines), 32, &bitmaps)
 }
 
-/// The frames of `seed` with the bound and without one, and what is missing when they stop.
 fn check(seed: u64, letters: &[char], font: &[u8]) {
     let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut steps: Vec<[usize; 5]> = (0..3 + random.below(12))
         .map(|_| [8, 3, 90, 60, 9].map(|n| random.below(n)))
         .collect();
-    // The last thing to happen is a new text, with no frame after it.
+    // A new text with no frame after it.
     steps.push([
         0,
         random.below(3),
@@ -185,7 +181,7 @@ fn check(seed: u64, letters: &[char], font: &[u8]) {
             run.draws = draws;
         }
     };
-    // About 90 letters of 24 px, and 25 in colour.
+    // Room for about 90 letters of 24 px, and 25 in colour.
     let mut bounded = run(FirstDraws::Frame, (256, 128));
     play(&mut bounded);
     let (shown, count) = bounded.rest();
@@ -207,12 +203,10 @@ fn check(seed: u64, letters: &[char], font: &[u8]) {
     println!(
         "seed {seed}: {count} frames, {lost} missing, {without} without a bound, {short} settled"
     );
-    // What is missing has no room: a painter without a bound tries every letter again here.
     let had_room = missing(&bounded.settle(), &shown);
     assert_eq!(had_room, 0, "seed {seed}: letters that had room");
-    // A page that fits is all there. Where not all of it does, the letters that came first have the
-    // room, and those are not the same ones in both runs. An atlas that is nearly full, or in which
-    // three letters of the largest size fit side by side, holds a few more or less with the order.
+    // A page that fits is all there. Otherwise the letters that came first have the room, and those
+    // differ between the runs. A nearly full atlas holds a few more or less with the order.
     let color = bounded.p.color_atlas().map_or(0.0, GlyphAtlas::taken_share);
     let is_nearly_full = bounded.p.atlas().taken_share().max(color) > 0.5;
     let most = if is_nearly_full { ROW } else { 0 };
@@ -233,7 +227,7 @@ fn random_frames_end_with_all_that_fits() {
     check_all(1..=12);
 }
 
-/// `FIRST_DRAW_SEEDS=5000 cargo test -p framebind-text --release --lib many_random -- --ignored`.
+/// `FIRST_DRAW_SEEDS` sets the number of seeds.
 #[test]
 #[ignore = "minutes of the test above: run in release"]
 fn many_random_frames_end_with_all_that_fits() {

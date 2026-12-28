@@ -1,5 +1,5 @@
-//! Saves of processes that end in the middle, and of two processes at once. Each child process is
-//! this test binary, told by a variable to run one test and there to play the child.
+//! Saves in processes that end midway, and in two processes at once. A child process is this test
+//! binary again, running one test with [`ROLE`] set.
 
 use std::env;
 use std::ffi::OsStr;
@@ -10,13 +10,12 @@ use std::process::{self, Command, Stdio};
 use super::*;
 use crate::test_support::names_in;
 
-/// Set for a child: what it does.
+/// What a child does.
 const ROLE: &str = "FRAMEBIND_SETTINGS_TEST_ROLE";
-/// Set for a child: the settings' folder.
 const FOLDER: &str = "FRAMEBIND_SETTINGS_TEST_FOLDER";
-/// The exit code of a child that ended itself where it was told to.
+/// The exit code of a child that ended itself at the given step.
 const ENDED_AT_THE_STEP: i32 = 77;
-/// The exit code of a child that did not come to its end.
+/// The exit code of a child that ran into [`HANG`].
 const HUNG: i32 = 78;
 
 const STEPS: [Step; 4] = [Step::Created, Step::Written, Step::Synced, Step::Renamed];
@@ -32,8 +31,8 @@ fn child(name: &str, role: impl AsRef<OsStr>, folder: &Path) -> Command {
     command
 }
 
-/// The role and the folder, in a child. A child ends by itself after [`HANG`], so each wait of
-/// the parent for a child or for its output has that bound.
+/// The role and the folder in a child, `None` in the parent. A child exits after [`HANG`], so the
+/// parent never waits longer.
 fn child_role() -> Option<(String, PathBuf)> {
     let role = env::var(ROLE).ok()?;
     thread::spawn(|| {
@@ -44,8 +43,8 @@ fn child_role() -> Option<(String, PathBuf)> {
     Some((role, folder.into()))
 }
 
-/// The child's part: changes `n` from 1 to 2 and ends the process at `step` of the save, with no
-/// destructor run, as a kill would.
+/// In a child: changes `n` from 1 to 2 and exits at `step` of the save, without destructors, as a
+/// kill would.
 fn end_inside_a_save(folder: &Path, step: &str) -> ! {
     let settings = Settings::open_in(folder, "app").expect("the old file");
     let step = STEPS.into_iter().find(|s| format!("{s:?}") == step);
@@ -93,17 +92,15 @@ fn a_kill_between_write_and_rename_keeps_the_old_file() {
     }
 }
 
-/// How often each of the two processes saves. A sync on Apple systems waits for the drive itself,
-/// 200 ms on one Mac's virtual disk, and a save syncs twice.
+/// How often each process saves. A sync on Apple systems waits for the drive and is slow.
 const SAVES: i64 = if cfg!(target_vendor = "apple") {
     10
 } else {
     50
 };
-/// How many keys each save fills with its writer's name and number.
 const KEYS: usize = 100;
 
-/// The child's part: waits for a line, then saves `SAVES` times the settings that name `writer`.
+/// In a child: waits for a line, then saves `SAVES` times.
 fn save_again_and_again(folder: &Path, writer: &str) {
     let settings = Settings::open_in(folder, "app").expect("no file yet");
     println!("ready");
@@ -121,7 +118,7 @@ fn save_again_and_again(folder: &Path, writer: &str) {
     }
 }
 
-/// The parent's check: no key of one process stands beside a key of the other.
+/// No key of one process stands beside a key of the other.
 fn check_one_writer(settings: &Settings) {
     let texts: Vec<String> = (0..KEYS)
         .filter_map(|key| settings.text(&format!("k{key}")))
@@ -158,8 +155,8 @@ fn two_processes_leave_a_whole_file() {
         let mut input = child.stdin.take().expect("a pipe");
         input.write_all(b"go\n").expect("the child reads");
     }
-    // The file is read while both write it. This reads as an open does, but takes no temporary
-    // file away: that is another test's.
+    // Reads the file while both write it. Not through an open, which would remove their temporary
+    // files.
     let file = SettingsFile::new(&folder, "app").expect("a good name");
     while children
         .iter_mut()

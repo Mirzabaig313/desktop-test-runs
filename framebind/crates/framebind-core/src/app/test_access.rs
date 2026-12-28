@@ -1,4 +1,4 @@
-//! What the crate's tests read and drive of an [`App`] that the public API does not offer.
+//! Access to an [`App`]'s internals for the crate's tests.
 
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
@@ -15,9 +15,7 @@ use crate::style::Transform;
 use crate::view::BuildCx;
 
 impl App {
-    /// The modal element that counts, by the last paint ([`accessibility::modal_root`], which the
-    /// focus order and the accessibility tree use) and by the tree alone
-    /// ([`accessibility::modal_in_tree`], which a focus request uses).
+    /// The modal element that counts, by the last paint and by the tree alone.
     pub(crate) fn modal_by_paint_and_by_tree(&self) -> (Option<ElementId>, Option<ElementId>) {
         let tree = self.tree.borrow();
         (
@@ -26,12 +24,12 @@ impl App {
         )
     }
 
-    /// How many linear scans [`painted_placement`](super::hit_path::painted_placement) made on this thread.
+    /// Linear scans [`painted_placement`](super::hit_path::painted_placement) made on this thread.
     pub(crate) fn placement_scans(&self) -> usize {
         PLACEMENT_SCANS.with(Cell::get)
     }
 
-    /// How many hit path fills on this thread had to grow the list they filled.
+    /// Hit path fills on this thread that had to grow their list.
     pub(crate) fn kept_path_growths(&self) -> usize {
         KEPT_PATH_GROWTHS.with(Cell::get)
     }
@@ -44,12 +42,11 @@ impl App {
         self.clock.timer_owners()
     }
 
-    /// The recycled scene's room ([`Scene::instance_capacities`]), if one is kept.
     pub(crate) fn spare_scene_room(&self) -> Option<[usize; INSTANCE_KINDS]> {
         self.spare_scene.as_ref().map(Scene::instance_capacities)
     }
 
-    /// The layouts text element `e` keeps: it grows when a paint makes one.
+    /// The number of layouts text element `e` keeps.
     pub(crate) fn text_layouts_of(&self, e: ElementId) -> usize {
         let tree = self.tree.borrow();
         tree.elements
@@ -58,7 +55,7 @@ impl App {
             .map_or(0, crate::element::TextContent::kept_layouts)
     }
 
-    /// The boxes the last paint made, one per painted (not culled) element.
+    /// The number of boxes the last paint made. Culled elements have none.
     pub(crate) fn painted_count(&self) -> usize {
         self.hits.len()
     }
@@ -67,7 +64,6 @@ impl App {
         self.tree.borrow().set_children_ops
     }
 
-    /// A text element's content, as it will be laid out.
     pub(crate) fn text_content(&self, e: ElementId) -> Option<String> {
         let tree = self.tree.borrow();
         tree.elements
@@ -77,13 +73,12 @@ impl App {
             .map(|t| t.content.clone())
     }
 
-    /// See `Tree::edit_content_work`.
     pub(crate) fn edit_content_work(&self) -> usize {
         self.tree.borrow().edit_content_work
     }
 
-    /// Runs `f` with a [`BuildCx`] on the app's tree, outside any scope, then flushes: for
-    /// handlers and bindings added after the build.
+    /// Runs `f` with a [`BuildCx`] outside any scope, then flushes. For handlers and bindings added
+    /// after the build.
     pub(crate) fn with_cx<R>(&mut self, f: impl FnOnce(&mut BuildCx) -> R) -> R {
         let env = self.env;
         let r = self.rt.enter(|| {
@@ -96,13 +91,12 @@ impl App {
         r
     }
 
-    /// Runs `f` in the runtime with no flush after it, as a write from code the app did not
-    /// run (another thread's value, a host callback) lands before the next call into the app.
+    /// Runs `f` in the runtime with no flush after it, like a write from code the app did not run.
     pub(crate) fn write_without_flush<R>(&mut self, f: impl FnOnce() -> R) -> R {
         self.rt.enter(f)
     }
 
-    /// `e`'s painted box from the last paint, `(x, y, w, h)` in absolute dp.
+    /// `e`'s last painted box, `(x, y, w, h)` in absolute dp.
     pub(crate) fn hit_box(&self, e: ElementId) -> Option<(f32, f32, f32, f32)> {
         self.hits
             .iter()
@@ -110,18 +104,16 @@ impl App {
             .map(|h| (h.x, h.y, h.w, h.h))
     }
 
-    /// `e`'s accessibility node id, if a build gave it one and `e` was alive at the last build.
     pub(crate) fn a11y_node(&self, e: ElementId) -> Option<accesskit::NodeId> {
         self.a11y_ids.get(e)
     }
 
-    /// What `e`'s text input shows accessibility services, as the next tree build sees it.
+    /// What `e`'s text input shows accessibility services.
     pub(crate) fn a11y_field(&self, e: ElementId) -> Option<FieldText> {
         self.a11y_fields().remove(&e)
     }
 
-    /// Weak handles to every layout text element `e` keeps (its laid-out widths and its
-    /// editor's painted one), so holding them keeps nothing alive.
+    /// Weak handles to every layout text element `e` keeps.
     pub(crate) fn kept_layouts_of(&self, e: ElementId) -> Vec<Weak<framebind_text::TextLayout>> {
         self.tree
             .borrow()
@@ -131,8 +123,7 @@ impl App {
             .collect()
     }
 
-    /// The room of the table of kept text input values and of the table of runs, for tests
-    /// that a wipe frees them.
+    /// The room of the tables of kept text input values and of runs.
     pub(crate) fn a11y_table_capacities(&self) -> (usize, usize) {
         (
             self.a11y_cache.borrow().capacity(),
@@ -140,22 +131,20 @@ impl App {
         )
     }
 
-    /// How many text inputs' runs the last accessibility tree left for its actions.
+    /// The number of text inputs whose runs the last accessibility tree kept for its actions.
     pub(crate) fn a11y_runs_kept(&self) -> usize {
         self.a11y_texts.len()
     }
 
-    /// How many recycled scenes were overwritten before they dropped, on this thread.
+    /// Recycled scenes overwritten before they dropped, on this thread.
     pub(crate) fn scene_wipes(&self) -> usize {
         super::wipe::SCENE_WIPES.with(Cell::get)
     }
 
-    /// Whether no text input's value is kept between builds.
     pub(crate) fn a11y_cache_is_empty(&self) -> bool {
         self.a11y_cache.borrow().is_empty()
     }
 
-    /// See `A11yIds::key`.
     pub(crate) fn a11y_key(
         &self,
         id: accesskit::NodeId,
@@ -163,13 +152,11 @@ impl App {
         self.a11y_ids.key(id)
     }
 
-    /// Gives `e` the transform `t` straight to the tree, as `bind_transform` does after its
-    /// binding runs, to check the tree draws only a clamped one.
+    /// Gives `e` the transform `t` without a binding, to check that the tree clamps it.
     pub(crate) fn set_transform_directly(&self, e: ElementId, t: Transform) {
         self.tree.borrow_mut().set_transform(e, t);
     }
 
-    /// `e`'s children, in order.
     pub(crate) fn children_of(&self, e: ElementId) -> Vec<ElementId> {
         let tree = self.tree.borrow();
         tree.elements
@@ -177,18 +164,16 @@ impl App {
             .map_or_else(Vec::new, |el| el.children.clone())
     }
 
-    /// See `Tree::semantics_of`.
     pub(crate) fn semantics_of(&self, e: ElementId) -> Option<Semantics> {
         self.tree.borrow().semantics_of(e)
     }
 
-    /// `Tree::a11y_dirty`, cleared.
     pub(crate) fn take_a11y_dirty(&self) -> bool {
         std::mem::take(&mut self.tree.borrow_mut().a11y_dirty)
     }
 
-    /// Calls `e`'s `on_activate` and flushes; false without one, or while its enabled value
-    /// is false (see [`BuildCx::bind_enabled`]), as a real activation is.
+    /// Calls `e`'s `on_activate` and flushes. False without one, or while its enabled value is
+    /// false.
     pub(crate) fn activate(&mut self, e: ElementId) -> bool {
         let ran =
             self.activation_open(e) && self.call_at(e, &|el| Some(activate_slot(el)), |h| h());
@@ -196,7 +181,7 @@ impl App {
         ran
     }
 
-    /// Calls `e`'s `on_scroll_page` and flushes; `None` without one.
+    /// Calls `e`'s `on_scroll_page` and flushes. `None` without one.
     pub(crate) fn scroll_page(&mut self, e: ElementId, step: ScrollStep) -> Option<bool> {
         let mut moved = None;
         self.call(e, scroll_page_slot, |h| moved = Some(h(step)));
@@ -204,7 +189,6 @@ impl App {
         moved
     }
 
-    /// The labels of `e`'s extra actions, in order.
     pub(crate) fn a11y_action_labels(&self, e: ElementId) -> Vec<String> {
         let tree = self.tree.borrow();
         tree.elements.get(e).map_or_else(Vec::new, |el| {

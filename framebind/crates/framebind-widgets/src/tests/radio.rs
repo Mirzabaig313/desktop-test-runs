@@ -1,5 +1,4 @@
-//! The radio group: the tree, taps and keys, the three disabled paths, the target, the ring and
-//! its dot by state, and rule 11 at rest and on a change.
+//! The radio group: its tree, taps and keys, the target, and the ring with its dot.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,10 +12,10 @@ use framebind_core::{
 use framebind_render::instances::QuadInstance;
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
-use super::{premul, quads};
+use super::{key, phone_config, premul, quads, theme_at};
 use crate::{
-    ColorRole, DEFAULT_LOOK, Look, LookInput, MAX_RADIOS, RadioStyle, Theme, button, column,
-    default_theme, radio, radio_group, set_look, text,
+    ColorRole, DEFAULT_LOOK, Look, MAX_RADIOS, RadioStyle, button, column, default_theme, radio,
+    radio_group, set_look, text,
 };
 
 const SCALE: f32 = 2.0;
@@ -25,11 +24,9 @@ const MARGIN: f32 = 20.0;
 const NAMES: [&str; 3] = ["Email", "Phone", "Post"];
 const GROUP: &str = "Contact by";
 
-/// The choice, the group's and the second radio's enabled flags of the fixture.
 type Signals = (Signal<Option<usize>>, Signal<bool>, Signal<bool>);
 
-/// The app of one group (Email, Phone, Post, named "Contact by"), its state, the indices
-/// `on_change` was given and the count of its builds.
+/// A group of Email, Phone and Post named "Contact by", and the indices `on_change` was given.
 struct Fixture {
     app: TestApp,
     choice: Signal<Option<usize>>,
@@ -39,17 +36,8 @@ struct Fixture {
     builds: Rc<Cell<u32>>,
 }
 
-fn config() -> TestAppConfig {
-    TestAppConfig {
-        width_px: 800,
-        height_px: 1600,
-        scale: SCALE,
-        ..TestAppConfig::default()
-    }
-}
-
 fn fixture() -> Fixture {
-    fixture_in(Some(0), DEFAULT_LOOK, config())
+    fixture_in(Some(0), DEFAULT_LOOK, phone_config(SCALE))
 }
 
 fn fixture_in(first: Option<usize>, look: Look, config: TestAppConfig) -> Fixture {
@@ -101,11 +89,6 @@ fn find(name: &str) -> Finder {
     Finder::label(name).and_role(Role::RadioButton)
 }
 
-fn key(app: &mut TestApp, key: Key) -> bool {
-    app.app_mut()
-        .key_event(KeyEvent::new(key, Modifiers::default()))
-}
-
 fn shift_tab(app: &mut TestApp) -> bool {
     app.app_mut().key_event(KeyEvent::new(
         Key::Tab,
@@ -124,10 +107,6 @@ fn style_at(density: Density) -> RadioStyle {
     theme_at(false, density).controls.radio
 }
 
-fn theme_at(dark: bool, density: Density) -> Theme {
-    DEFAULT_LOOK.theme(LookInput::new(dark, density))
-}
-
 /// The quads of a `side` dp square, top to bottom: one ring or dot per radio.
 fn squares(app: &TestApp, side: f32) -> Vec<QuadInstance> {
     let mut found: Vec<_> = quads(app)
@@ -138,7 +117,6 @@ fn squares(app: &TestApp, side: f32) -> Vec<QuadInstance> {
     found
 }
 
-/// The ring of the radio at `index`.
 fn ring(app: &TestApp, density: Density, index: usize) -> QuadInstance {
     squares(app, style_at(density).size)[index]
 }
@@ -181,12 +159,10 @@ fn set_density(f: &mut Fixture, density: Density) {
     f.app.settle();
 }
 
-/// Moves the pointer, with no button down, to `(x, y)` dp.
 fn hover(f: &mut Fixture, x: f64, y: f64) {
     f.app.hover(x as f32, y as f32);
 }
 
-/// A touch of `phase` at `(x, y)` dp.
 fn touch(app: &mut TestApp, phase: PointerPhase, x: f64, y: f64) {
     let now = app.now_ns();
     app.app_mut().pointer(PointerEvent::touch(
@@ -197,8 +173,6 @@ fn touch(app: &mut TestApp, phase: PointerPhase, x: f64, y: f64) {
         now,
     ));
 }
-
-// ---- the tree, taps and keys ----
 
 #[test]
 fn group_is_a_radio_group_with_its_count() {
@@ -235,7 +209,7 @@ fn radios_carry_position_and_state() {
 
 #[test]
 fn the_group_is_one_stop_at_the_choice() {
-    let mut f = fixture_in(Some(2), DEFAULT_LOOK, config());
+    let mut f = fixture_in(Some(2), DEFAULT_LOOK, phone_config(SCALE));
     let [email, phone, post] = NAMES.map(|name| f.app.node(&find(name)).id);
     let after = f.app.node(&Finder::label("After")).id;
     assert!(key(&mut f.app, Key::Tab));
@@ -301,7 +275,7 @@ fn choosing_the_chosen_reports_nothing() {
 
 #[test]
 fn no_choice_leaves_every_radio_off() {
-    let mut f = fixture_in(None, DEFAULT_LOOK, config());
+    let mut f = fixture_in(None, DEFAULT_LOOK, phone_config(SCALE));
     for name in NAMES {
         assert_eq!(toggled(&mut f, name), Some(Toggled::False), "{name}");
     }
@@ -316,7 +290,7 @@ fn no_choice_leaves_every_radio_off() {
 #[test]
 fn a_choice_past_the_end_chooses_nothing() {
     for past in [3, 99, usize::MAX] {
-        let mut f = fixture_in(Some(past), DEFAULT_LOOK, config());
+        let mut f = fixture_in(Some(past), DEFAULT_LOOK, phone_config(SCALE));
         for name in NAMES {
             assert_eq!(
                 toggled(&mut f, name),
@@ -337,7 +311,6 @@ fn a_choice_past_the_end_chooses_nothing() {
 fn a_disabled_radio_is_skipped_and_refuses() {
     let mut f = fixture();
     let phone = f.app.node(&find("Phone")).id;
-    // Focused while enabled: the radio loses it, and refuses Enter and Space, once disabled.
     assert!(key(&mut f.app, Key::Tab));
     assert!(key(&mut f.app, Key::Down));
     assert_eq!(focus(&mut f.app), phone);
@@ -400,7 +373,7 @@ fn a_disabled_group_refuses_every_path() {
 
 #[test]
 fn a_group_without_on_change_is_disabled() {
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         column((radio_group([radio("One"), radio("Two")]).selected(|| Some(0)),))
     });
     assert!(app.node(&find("One")).disabled);
@@ -413,7 +386,7 @@ fn radios_after_the_limit_are_left_out() {
     let mut app = TestApp::from_config(
         TestAppConfig {
             height_px: 4000,
-            ..config()
+            ..phone_config(SCALE)
         },
         || {
             let radios: Vec<_> = (0..MAX_RADIOS + 3)
@@ -446,7 +419,7 @@ fn radios_after_the_limit_are_left_out() {
 fn the_label_wraps_at_font_scale_two() {
     let narrow = || TestAppConfig {
         width_px: 400,
-        ..config()
+        ..phone_config(SCALE)
     };
     let group = |label: &'static str| {
         move || column((radio_group([radio(label)]).on_change(|_| {}),)).padding(MARGIN)
@@ -471,9 +444,7 @@ fn the_label_wraps_at_font_scale_two() {
     );
 }
 
-// ---- the target ----
-
-/// A tap at `(x, y)` dp; true when it reports a choice. The choice goes back to none after.
+/// Whether a tap at `(x, y)` dp reports a choice. The choice goes back to none after.
 fn tap_hits(f: &mut Fixture, x: f64, y: f64) -> bool {
     let before = f.changes.borrow().len();
     f.app.tap_at(x as f32, y as f32);
@@ -486,7 +457,7 @@ fn tap_hits(f: &mut Fixture, x: f64, y: f64) -> bool {
 fn each_row_meets_the_target() {
     for density in [Density::Touch, Density::Compact] {
         let target = f64::from(theme_at(false, density).controls.min_target);
-        let mut f = fixture_in(None, DEFAULT_LOOK, config());
+        let mut f = fixture_in(None, DEFAULT_LOOK, phone_config(SCALE));
         set_density(&mut f, density);
         for name in NAMES {
             let b = f.app.node(&find(name)).bounds_dp;
@@ -509,13 +480,11 @@ fn each_row_meets_the_target() {
     }
 }
 
-// ---- the ring and its dot ----
-
 #[test]
 fn soft_draws_the_ring_and_the_dot() {
     for density in [Density::Touch, Density::Compact] {
         for dark in [false, true] {
-            let mut f = fixture_in(Some(1), DEFAULT_LOOK, config());
+            let mut f = fixture_in(Some(1), DEFAULT_LOOK, phone_config(SCALE));
             f.app.app_mut().set_system_dark(dark);
             set_density(&mut f, density);
             let (c, s) = (theme_at(dark, density).colors, style_at(density));
@@ -544,7 +513,7 @@ fn soft_draws_the_ring_and_the_dot() {
 
 #[test]
 fn the_centre_appears_at_once() {
-    let mut f = fixture_in(None, DEFAULT_LOOK, config());
+    let mut f = fixture_in(None, DEFAULT_LOOK, phone_config(SCALE));
     f.app.tap(&find("Post"));
     assert!(f.app.frame(), "the choice draws");
     assert_eq!(dots(&f.app, Density::Touch).len(), 1, "in its first frame");
@@ -580,7 +549,7 @@ fn a_pressed_ring_takes_the_pressed_fills() {
 #[test]
 fn a_ring_without_input_shows_no_press() {
     // A group without `on_change`, and a group that is disabled, both draw at rest under a touch.
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         column((radio_group([radio("Alone")]).selected(|| None),)).padding(MARGIN)
     });
     let rest = squares(&app, style_at(Density::Touch).size)[0].fill;
@@ -650,7 +619,6 @@ fn a_disabled_radio_draws_no_hover() {
     assert_a_disabled_group_draws_no_hover(&mut f);
 }
 
-/// Disables the group; its radios draw no hover either.
 fn assert_a_disabled_group_draws_no_hover(f: &mut Fixture) {
     disable_group(f);
     let rest = ring(&f.app, Density::Touch, 2);
@@ -698,8 +666,6 @@ fn the_focused_row_draws_the_look_ring() {
     );
 }
 
-// ---- rule 11 ----
-
 #[test]
 fn radio_group_at_rest_wants_no_frame() {
     let mut f = fixture();
@@ -714,12 +680,11 @@ fn radio_group_at_rest_wants_no_frame() {
 
 #[test]
 fn a_choice_change_reruns_two_rows_only() {
-    // Each row's label is read when its own semantics run; only the row that loses the choice
-    // and the one that gains it run them again.
+    // Only the row that loses the choice and the one that gains it read their label again.
     let reads: Rc<Vec<Cell<u32>>> = Rc::new((0..5).map(|_| Cell::new(0)).collect());
     let keep: Rc<Cell<Option<Signal<Option<usize>>>>> = Rc::new(Cell::new(None));
     let (counted, slot) = (reads.clone(), keep.clone());
-    let mut app = TestApp::from_config(config(), move || {
+    let mut app = TestApp::from_config(phone_config(SCALE), move || {
         move |cx: &mut BuildCx| -> ElementId {
             let choice = signal(Some(0_usize));
             slot.set(Some(choice));
@@ -753,30 +718,22 @@ fn a_choice_change_reruns_two_rows_only() {
     assert_eq!(reran, [true, true, false, false, false]);
 }
 
-/// The heap operations of a press and a release that move the choice from one radio to another,
-/// and of the frame that draws the change. The event is the signal writes and the bindings they
-/// rerun: the group's memo, and the two rows whose choice changed. A change of the group's memo
-/// also reruns every row's `chosen` memo, which stops at the two that changed; each rerun
-/// boxes a new value in core, so the count grows with the number of radios. The pin covers the
-/// fixture's 3. The frame makes none: the dot canvases of the changed rows repaint and keep
-/// their read lists, and so does a first choice, with only one row changing
-/// (`the_first_choice_repaints_one_dot`). Found by running the test once. 109 before a ring read
-/// its hover strength only while it is empty, then 108, 2 and 1 before effect and memo reruns
-/// kept their lists' room (2026-12-17; a repainted dot canvas made 1, its read list dropped by
-/// the canvas's rerun and grown again by its paint).
+/// A press and a release that move the choice from one radio to another. A change of the group's
+/// memo reruns every row's `chosen` memo, so the count grows with the number of radios. The frame
+/// after them makes none.
 const CHOICE_EVENT_OPS: u64 = 20;
 const CHOICE_FRAME_OPS: u64 = 0;
 const FIRST_CHOICE_FRAME_OPS: u64 = 0;
 
 #[test]
 fn a_choice_costs_its_pinned_count() {
-    let mut f = fixture_in(None, DEFAULT_LOOK, config());
+    let mut f = fixture_in(None, DEFAULT_LOOK, phone_config(SCALE));
     let bounds = |f: &mut Fixture, name: &str| {
         let b = f.app.node(&find(name)).bounds_dp;
         (b.x0 + 4.0, (b.y0 + b.y1) / 2.0)
     };
     let [phone, post] = ["Phone", "Post"].map(|name| bounds(&mut f, name));
-    // One choice there and back first: the first press grows the app's kept lists once.
+    // The first press grows the app's kept lists.
     for name in ["Phone", "Post", "Phone"] {
         f.app.tap(&find(name));
         f.app.settle();
@@ -798,8 +755,8 @@ fn a_choice_costs_its_pinned_count() {
 
 #[test]
 fn the_first_choice_repaints_one_dot() {
-    let mut f = fixture_in(None, DEFAULT_LOOK, config());
-    // One choice there and back first: the first press grows the app's kept lists once.
+    let mut f = fixture_in(None, DEFAULT_LOOK, phone_config(SCALE));
+    // The first press grows the app's kept lists.
     for name in ["Phone", "Post"] {
         f.app.tap(&find(name));
         f.app.settle();
@@ -837,8 +794,7 @@ fn dark_mode_repaints_without_rebuild() {
     f.app.app_mut().set_system_dark(true);
     f.app.settle();
     assert_eq!(ring(&f.app, Density::Touch, 1).fill, surface(true));
-    // The dot canvas's tracker takes one node at its first repaint after a change; every change
-    // after it takes none.
+    // The dot canvas's tracker takes one node at its first repaint after a change, and none later.
     let nodes = f.app.counts().live_reactive_nodes;
     set_density(&mut f, Density::Compact);
     f.app.app_mut().set_system_dark(false);
@@ -879,11 +835,9 @@ fn font_scale_and_bold_follow_without_rebuild() {
     assert_eq!(f.builds.get(), 1);
 }
 
-/// Inside a merged card the group keeps its node, its name and its count, with its radios
-/// below it, and its name stays out of the card's.
 #[test]
 fn a_group_in_a_merged_card_keeps_its_count() {
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         move |cx: &mut BuildCx| -> ElementId {
             let card = cx.element();
             let title = text("Notifications").build(cx);

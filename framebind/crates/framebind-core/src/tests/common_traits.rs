@@ -1,5 +1,4 @@
-//! The common traits an app counts on: which types cross threads, which are map keys, and what
-//! `Debug` leaves out.
+//! Which types cross threads, which are map keys, and what `Debug` leaves out.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -15,8 +14,8 @@ use crate::{
     Modifiers, Rgba, TextInputConfig, UiSendError, UiSender, signal,
 };
 
-/// Fails to compile when one of these types stops being `Send` and `Sync`: an app hands them to
-/// its own threads, and the public API's record does not show it.
+/// Fails to compile when one of these is not `Send` and `Sync`. The public API's record does not
+/// show it.
 const _: () = {
     const fn crosses_threads<T: Send + Sync>() {}
     crosses_threads::<UiSender<u8>>();

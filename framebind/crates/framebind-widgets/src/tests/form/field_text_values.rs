@@ -1,5 +1,5 @@
 //! The text options of a field that take a `TextValue`: the placeholder, the eye's name and the
-//! eye's visible words. Each follows the signals a closure reads, with no rebuild.
+//! eye's visible words.
 
 use framebind_core::testing;
 use std::cell::Cell;
@@ -9,11 +9,10 @@ use accesskit::Role;
 use framebind_core::{App, BuildCx, EditBuffer, Rgba, Signal, View, signal};
 use framebind_render::color::to_linear_premul;
 
-use super::{FRAME_NS, app_at, tap_eye};
+use super::{FRAME, app_at, tap_eye};
 use crate::tests::accessibility::{all, labelled, name_and_placeholder, only, tree, words};
 use crate::{default_theme, secret_field, text_field};
 
-/// How many glyphs the next frame draws in colour `c`.
 fn glyphs_in(app: &mut App, c: Rgba) -> usize {
     app.repaint_all();
     let drawn = app.frame(0).expect("drawn");
@@ -25,7 +24,7 @@ fn glyphs_in(app: &mut App, c: Rgba) -> usize {
         .count()
 }
 
-/// An app over `make(buffer)` that also hands back the signal `make` gets, for the test to set.
+/// An app over `make`, which gets a word signal that is also handed back for the test to set.
 fn app_over_word<V: View + 'static>(
     make: impl FnOnce(Signal<&'static str>) -> V + 'static,
 ) -> (App, Signal<&'static str>) {
@@ -43,7 +42,7 @@ fn app_over_word<V: View + 'static>(
 fn say(app: &mut App, word: Signal<&'static str>, to: &'static str) -> accesskit::TreeUpdate {
     app.update(move || word.set(to));
     // A name alone paints nothing, so a frame may be skipped.
-    let _ = app.frame(FRAME_NS);
+    let _ = app.frame(FRAME);
     tree(app)
 }
 
@@ -132,7 +131,6 @@ fn an_owned_reveal_label_names_the_eye() {
     assert!(words(&u).contains(&"Show code"));
 }
 
-/// How many glyphs of the eye's colour (`Primary`) the next frame draws: the eye's words.
 fn eye_glyphs(app: &mut App) -> usize {
     glyphs_in(app, default_theme(false).colors.primary)
 }
@@ -181,7 +179,7 @@ fn closure_words_follow_their_signals() {
     });
     assert_eq!(eye_glyphs(&mut app), 4, "\"Name\"");
     app.update(move || word.set("Ver"));
-    let _ = app.frame(FRAME_NS);
+    let _ = app.frame(FRAME);
     assert_eq!(
         eye_glyphs(&mut app),
         3,
@@ -215,7 +213,7 @@ fn services_read_the_name_not_the_words() {
                 .all(|w| !w.contains("Show") && !w.contains("Hide")),
             "no English word is read: {read:?}"
         );
-        // As before, the eye's own text is not read beside its name.
+        // The eye's own text is not read beside its name.
         assert!(
             !read.iter().any(|w| *w == "Ver" || *w == "Ocultar"),
             "{read:?}"
@@ -233,7 +231,6 @@ fn reveal_text_on_a_plain_field_adds_nothing() {
     assert!(all(&tree(&mut app), Role::Button).is_empty());
 }
 
-/// The eye's bounds in dp, and the box's.
 fn eye_and_box(app: &mut App) -> (accesskit::Rect, accesskit::Rect) {
     let u = tree(app);
     let eye = all(&u, Role::Button)
@@ -241,7 +238,7 @@ fn eye_and_box(app: &mut App) -> (accesskit::Rect, accesskit::Rect) {
         .find(|(_, n)| n.toggled().is_some())
         .and_then(|(_, n)| n.bounds())
         .expect("the eye");
-    // A masked secret is a password input; a shown one, a text input.
+    // A masked secret is a password input, a shown one a text input.
     let field = [Role::PasswordInput, Role::TextInput]
         .into_iter()
         .find_map(|r| all(&u, r).into_iter().next())
@@ -315,8 +312,8 @@ fn the_text_area_ends_where_the_eye_starts() {
     );
     app.set_font_scale(2.0);
     app.set_font_weight_adjustment(300);
-    let _ = app.frame(FRAME_NS);
-    let _ = app.frame(2 * FRAME_NS);
+    let _ = app.frame(FRAME);
+    let _ = app.frame(2 * FRAME);
     let (eye, _) = eye_and_box(&mut app);
     assert!(
         eye.x1 - eye.x0 >= 48.0,

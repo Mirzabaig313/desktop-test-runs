@@ -6,12 +6,10 @@ use framebind_render::scene::NO_CLIP;
 use super::Zoom;
 use crate::wrap::TextLine;
 
-/// How far, in font sizes, a glyph's ink may reach from the pen positions of its line (and from
-/// the line's start and width) and still be drawn while those lie outside the clip: room for
-/// accents, swashes and tall scripts.
+/// How far ink may reach from the pen positions of its line, in font sizes: room for accents,
+/// swashes and tall scripts.
 pub(super) const CLIP_MARGIN_EM: f32 = 4.0;
 
-/// The part of a line that can show.
 #[derive(Clone, Copy)]
 pub(super) enum ShownPart {
     None,
@@ -20,7 +18,7 @@ pub(super) enum ShownPart {
     Within(Pens),
 }
 
-/// The pen positions, before the zoom, of the glyphs that can show inside a clip.
+/// A box of pen positions, before the zoom.
 #[derive(Clone, Copy)]
 pub(super) struct Pens {
     left: f32,
@@ -30,7 +28,7 @@ pub(super) struct Pens {
 }
 
 impl Pens {
-    /// Those at most `margin` outside `clip`, for a text drawn at `zoom`.
+    /// The pen positions at most `margin` outside `clip`, for a text drawn at `zoom`.
     fn of(clip: Rect, margin: f32, zoom: Option<Zoom>) -> Self {
         let (anchor, scale) = zoom.map_or(((0.0, 0.0), 1.0), |z| (z.anchor, z.scale));
         let x = |edge: f32| (edge - anchor.0) / scale;
@@ -43,15 +41,14 @@ impl Pens {
         }
     }
 
-    /// Whether a glyph with its pen at (`x`, `y`) is outside. Never for a number that is not
-    /// finite.
+    /// False for a number that is not finite.
     pub(super) fn leaves_out(self, x: f32, y: f32) -> bool {
         x < self.left || x > self.right || y < self.top || y > self.bottom
     }
 }
 
-/// What of `line`, placed as [`TextPainter::push_glyphs`](super::TextPainter::push_glyphs) places
-/// it, can show inside `clip`: all of it with no clip, or for a box that is not finite.
+/// What part of `line`, placed at `origin`, can show inside `clip`. All of it for a box that is not
+/// finite.
 pub(super) fn shown_part(
     clip: Rect,
     line: &TextLine,
@@ -62,9 +59,8 @@ pub(super) fn shown_part(
     if clip == NO_CLIP {
         return ShownPart::All;
     }
-    // The pen positions bound the line, not its width alone: kerning and mark offsets move
-    // glyphs before its start, above and below its baseline. The width covers the last
-    // glyph's advance.
+    // The width alone does not bound the line: kerning and mark offsets move glyphs before its
+    // start and off its baseline.
     let (mut left, mut right, mut top, mut bottom) = (0.0_f32, line.width, 0.0_f32, 0.0_f32);
     for g in &line.glyphs {
         left = left.min(g.x);
@@ -72,7 +68,7 @@ pub(super) fn shown_part(
         top = top.min(g.y);
         bottom = bottom.max(g.y);
     }
-    // One pixel more, as `push_glyphs` floors the pen to a whole pixel.
+    // One pixel more, because `push_glyphs` floors the pen to a whole pixel.
     let margin = CLIP_MARGIN_EM * px + 1.0;
     let area = Rect {
         x: origin.0 + left - margin,

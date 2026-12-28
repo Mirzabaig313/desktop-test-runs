@@ -1,38 +1,34 @@
-//! The model fitted to Apple's glass on macOS 27.3: its numbers at the
-//! five anchors of the transparency slider (0, the clear end, to 1, the most tinted) and the two
-//! size classes, per mode and material. The fit runs through the renderer's own blur ladder
-//! (`framebind-render`'s `glass/levels.rs`), so the lengths are the ones it draws nearest to Apple's captures:
-//! flat colours, edges, lines and text under shapes 24 to 300 dp tall. It was measured in px at 2x on
-//! sRGB-encoded values: each length here is that value halved, once, to dp; the tone, the mix and the
-//! rim's levels are as fitted.
+//! A model fitted to Apple's glass on macOS 27.3, at five anchors of the transparency slider (0 is
+//! clear, 1 is tinted) and for a small and a large surface.
 //!
-//! What the numbers say. A small surface shows a part of the content as it is, over a wide blur, and
-//! that part goes as the slider rises. A large one shows no content as it is: its sharp read is a blur
-//! of 5.3 dp, in which no word can be read, over a wider one. Clear is the same at every size and in
-//! both modes: the content as it is over a light blur of 2.6 dp, and a wide blur at the tinted end.
+//! The fit ran through the renderer's own blur, so the lengths, in dp, suit this renderer only.
+//!
+//! A small surface shows part of the content sharp over a wide blur, and less of it as the slider
+//! rises. A large one mixes two blurs, both too wide to read text through. Clear shows the content
+//! sharp over a light blur, and blurs it widely at the tinted end.
 
 use framebind_core::{GlassMaterial, GlassModel, GlassRim};
 
-/// What the rows of one mode, material and size share: the two reads, the lens and the rim's shape.
+/// What the anchors of one mode, material and size share.
 struct Shape {
-    /// The blurred read's and the sharp read's sigma, dp.
+    /// Sigmas of the blurred and the sharp read.
     blur_dp: f32,
     sharp_dp: f32,
-    /// The lens's band and curve: a fraction of the shorter side and a cap in dp.
+    /// The lens's band and curve, each as a fraction of the shorter side and a cap in dp.
     lens: [(f32, f32); 2],
-    /// How far in the rim's line and glow fall to 1/e, dp.
+    /// How far in the rim's line and glow fall to 1/e.
     line_dp: f32,
     glow_dp: f32,
 }
 
-/// The rim's fall-off toward the sides, the same in every fit: the power of the edge normal's upright
-/// part, and what the straight sides keep. Apple's captures show a line of 2 to 4 levels there.
+/// The rim's fall-off toward the sides: the power of the edge normal's vertical part, and the share
+/// that the straight sides keep.
 const SIDE_POWER: f32 = 8.0;
 const SIDE_FLOOR: f32 = 0.1;
 
 impl Shape {
-    /// One row: the tone (q0, q1, q2, s), the mix (a_dark, a_light) and the rim's levels (c_line,
-    /// c_glow, c_line_dark, c_glow_dark).
+    /// One anchor: the tone and the mix as in [`GlassModel`], then the rim's line and glow levels
+    /// and what a dark backdrop adds to each.
     const fn row(&self, tone: [f32; 4], mix: [f32; 2], c: [f32; 4]) -> GlassModel {
         let rim = GlassRim::new(
             [c[0], c[2]],
@@ -46,10 +42,8 @@ impl Shape {
     }
 }
 
-/// Regular's lens: B = min(0.34 h, 80 px at 2x), L = min(0.22 h, 37 px at 2x). It bends the sharp read
-/// only.
+/// Bends the sharp read only.
 const REGULAR_LENS: [(f32, f32); 2] = [(0.34, 40.0), (0.22, 18.5)];
-/// Clear's lens: B = min(0.46 h, 87 px at 2x), L = min(0.32 h, 35 px at 2x).
 const CLEAR_LENS: [(f32, f32); 2] = [(0.46, 43.5), (0.32, 17.5)];
 
 const DARK_SMALL: Shape = Shape {
@@ -75,7 +69,7 @@ const LIGHT_LARGE: Shape = Shape {
     ..LIGHT_SMALL
 };
 
-/// Dark Regular: the five slider anchors, each `[small, large]`.
+/// Each anchor is `[small, large]`.
 const DARK_REGULAR: [[GlassModel; 2]; 5] = [
     // Slider 0.
     [
@@ -144,7 +138,7 @@ const DARK_REGULAR: [[GlassModel; 2]; 5] = [
     ],
 ];
 
-/// Light Regular: the five slider anchors, each `[small, large]`.
+/// Each anchor is `[small, large]`.
 const LIGHT_REGULAR: [[GlassModel; 2]; 5] = [
     // Slider 0.
     [
@@ -213,12 +207,11 @@ const LIGHT_REGULAR: [[GlassModel; 2]; 5] = [
     ],
 ];
 
-/// Clear's tone, at every size and slider value, in both modes: Apple draws it the same in light and
-/// dark.
+/// Apple draws Clear with one tone, in light and in dark.
 const CLEAR_TONE: [f32; 4] = [0.124, 0.962, -0.01, 0.938];
 
-/// One anchor of Clear, `[small, large]`: the mix, the two reads' sigmas in dp and the part of the
-/// lens's bend the blurred read takes. The sizes differ in the rim's levels alone.
+/// One anchor of Clear, `[small, large]`. `blur_bend` is the part of the lens's bend that the
+/// blurred read takes.
 const fn clear(mix: [f32; 2], blur_dp: f32, sharp_dp: f32, blur_bend: f32) -> [GlassModel; 2] {
     let shape = Shape {
         blur_dp,
@@ -235,7 +228,7 @@ const fn clear(mix: [f32; 2], blur_dp: f32, sharp_dp: f32, blur_bend: f32) -> [G
     ]
 }
 
-/// Clear, dark and light: the five slider anchors, each `[small, large]`.
+/// Clear for both modes. Each anchor is `[small, large]`.
 const CLEAR: [[GlassModel; 2]; 5] = [
     // Slider 0.
     clear([1.0, 1.0], 2.6, 0.5, 1.0),
@@ -249,11 +242,10 @@ const CLEAR: [[GlassModel; 2]; 5] = [
     clear([0.3, 0.3], 19.0, 9.0, 0.0),
 ];
 
-/// The slider's five anchors.
 #[cfg(test)]
 pub(crate) const ANCHORS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
-/// `model` with no lens and no rim light: the `Blur` material's form of a Regular anchor.
+/// Removes the lens and the rim's light.
 const fn flat(mut model: GlassModel) -> GlassModel {
     model.lens = [(0.0, 0.0); 2];
     model.rim.line = [0.0; 2];
@@ -261,8 +253,8 @@ const fn flat(mut model: GlassModel) -> GlassModel {
     model
 }
 
-/// The table's anchors of `material` in the mode, each `[small, large]`. `Blur` is Regular's with
-/// the lens's B and L and the rim's four levels at 0: the tone and the blur only.
+/// The five anchors of `material`, each `[small, large]`. Apple has no `Blur`: it is Regular
+/// without the lens and the rim's light.
 pub(crate) fn anchors(dark: bool, material: GlassMaterial) -> [[GlassModel; 2]; 5] {
     let regular = if dark { DARK_REGULAR } else { LIGHT_REGULAR };
     match material {
@@ -272,8 +264,7 @@ pub(crate) fn anchors(dark: bool, material: GlassMaterial) -> [[GlassModel; 2]; 
     }
 }
 
-/// One anchor of the glass in an inactive window: a tone over one blurred read, with no lens, no part
-/// of the content as it is and no light at the rim.
+/// One anchor in an inactive window: a tone over one blur.
 const fn inactive(tone: [f32; 4], blur_dp: f32) -> GlassModel {
     GlassModel::new(
         tone,
@@ -285,9 +276,7 @@ const fn inactive(tone: [f32; 4], blur_dp: f32) -> GlassModel {
     )
 }
 
-/// Dark Regular in an inactive window, fitted to captures at the slider's 0, 0.5 and 1, each `[small,
-/// large]`. The mean error is 2 levels; the largest is 2 on a grey and 25 on a
-/// colour, a full green at 0 and 0.5.
+/// Regular at the slider's 0, 0.5 and 1, each `[small, large]`.
 const DARK_INACTIVE: [[GlassModel; 2]; 3] = [
     [
         inactive([0.082, 1.021, -0.397, 1.094], 5.0),
@@ -303,8 +292,7 @@ const DARK_INACTIVE: [[GlassModel; 2]; 3] = [
     ],
 ];
 
-/// Light Regular in an inactive window, as [`DARK_INACTIVE`]: the tone is one at every size. The mean
-/// error is 1 to 2 levels; the largest is 1 on a grey and 18 on a colour, a full blue at 0.
+/// As [`DARK_INACTIVE`].
 const LIGHT_INACTIVE: [[GlassModel; 2]; 3] = [
     [
         inactive([0.403, 0.552, -0.031, 1.133], 7.5),
@@ -320,9 +308,8 @@ const LIGHT_INACTIVE: [[GlassModel; 2]; 3] = [
     ],
 ];
 
-/// Clear in an inactive window, `[small, large]`, at every slider value: its tone does not move with
-/// the slider, and its blur is captured at 0.5 alone. Unlike the active Clear it is one glass in dark
-/// and another in light.
+/// Clear in an inactive window, `[small, large]`. It is the same at every slider value, but differs
+/// between dark and light.
 const fn clear_inactive(dark: bool) -> [GlassModel; 2] {
     let tone = if dark {
         [0.099, 0.693, 0.018, 0.953]
@@ -332,8 +319,7 @@ const fn clear_inactive(dark: bool) -> [GlassModel; 2] {
     [inactive(tone, 11.5), inactive(tone, 19.5)]
 }
 
-/// [`anchors`] for a window that is not the active one, as macOS 27.3 draws its glass there. `Blur`,
-/// which Apple does not have, is Regular's.
+/// [`anchors`] in an inactive window. `Blur` is the same as Regular.
 pub(crate) fn inactive_anchors(dark: bool, material: GlassMaterial) -> [[GlassModel; 2]; 5] {
     if matches!(material, GlassMaterial::Clear) {
         return [clear_inactive(dark); 5];
@@ -350,10 +336,8 @@ pub(crate) fn inactive_anchors(dark: bool, material: GlassMaterial) -> [[GlassMo
     ]
 }
 
-/// Apple's glass of `material` in dark or light at `slider` (0, the clear end, to 1, the most
-/// tinted; outside it the nearer end, NaN the clear end): the small and the large model, each
-/// mixed linearly between the two anchors around the slider. For the tests: a widget mixes through
-/// `GlassTokens::at`.
+/// The small and the large model at `slider`, mixed between its two nearest anchors. Values outside
+/// 0 to 1 are clamped, and NaN is 0. Widgets mix through `GlassTokens::at`.
 #[cfg(test)]
 pub(crate) fn glass_model(dark: bool, material: GlassMaterial, slider: f32) -> [GlassModel; 2] {
     let at = anchors(dark, material);
@@ -362,7 +346,6 @@ pub(crate) fn glass_model(dark: bool, material: GlassMaterial, slider: f32) -> [
     } else {
         slider.clamp(0.0, 1.0)
     };
-    // The anchor at or under the slider, and the share of the way to the next.
     let low = ANCHORS[..4].iter().rposition(|&a| a <= slider).unwrap_or(0);
     let share = (slider - ANCHORS[low]) / (ANCHORS[low + 1] - ANCHORS[low]);
     [0, 1].map(|size| at[low][size].mix(at[low + 1][size], share))

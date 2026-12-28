@@ -1,11 +1,10 @@
-//! The texts of an element's node: its name, its value and its error.
+//! The name, the value and the error of a node.
 
 use accesskit::{Invalid, Node};
 
 use super::FieldText;
 
-/// Sets `node`'s name, value and error from its semantics' `label`, `value` and `error`. A text
-/// input (`field`) takes its value from its buffer instead, and its name is also its placeholder.
+/// A text input (`field`) takes its value from its buffer, and its label is also its placeholder.
 pub(super) fn set_label_value_error(
     node: &mut Node,
     label: Option<String>,
@@ -14,8 +13,8 @@ pub(super) fn set_label_value_error(
     field: Option<&FieldText>,
 ) {
     if let Some(label) = label {
-        // Kept as the name too: AccessKit exposes a placeholder only while the input is
-        // empty, and a field with text must still be named.
+        // AccessKit exposes a placeholder only while the input is empty, so the label stays the
+        // name.
         if field.is_some() {
             node.set_placeholder(label.as_str());
         }
@@ -29,7 +28,7 @@ pub(super) fn set_label_value_error(
             }
         }
     }
-    // The error is neither the name nor the value: a text input keeps both.
+    // A text input keeps its name and value beside the error.
     if let Some(message) = error {
         node.set_description(message);
         node.set_invalid(Invalid::True);

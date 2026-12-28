@@ -1,9 +1,5 @@
-//! The page lock's kernel calls for the platforms with POSIX `mlock`: bionic on Android, Darwin
-//! on the iPhone and Mac Catalyst, and glibc on Linux. The calls and the `struct rlimit` are the
-//! same on all three; three constants differ and come from the platform's crate, read from its
-//! own headers.
-//!
-//! [`install`] writes one `memlock_kib=` line with the process's `RLIMIT_MEMLOCK` soft limit.
+//! The page lock with POSIX `mlock`, for Android, Apple's systems and Linux. The constants differ
+//! between them and come from the platform's crate.
 
 use std::ffi::{c_int, c_long, c_void};
 use std::sync::OnceLock;
@@ -15,22 +11,18 @@ const _: () = assert!(
     "page_lock declares `struct rlimit` for 64-bit targets only"
 );
 
-/// The three values of the platform's headers that the calls need.
+/// Constants from the platform's headers.
 #[derive(Clone, Copy, Debug)]
 pub struct Constants {
-    /// `RLIMIT_MEMLOCK`: 8 in the NDK's `asm-generic/resource.h`, 6 in Darwin's
-    /// `<sys/resource.h>`, 8 in glibc's `bits/resource.h`.
+    /// `RLIMIT_MEMLOCK`: 8 in the NDK and glibc, 6 on Apple's systems.
     pub rlimit_memlock: c_int,
-    /// `_SC_PAGESIZE`: 0x0027 in the NDK's `bits/sysconf.h`, 29 in Darwin's `<unistd.h>`, 30 in
-    /// glibc's `bits/confname.h`.
+    /// `_SC_PAGESIZE`: 0x27 in the NDK, 29 on Apple's systems, 30 in glibc.
     pub sc_pagesize: c_int,
-    /// `RLIM_INFINITY`: `~0UL` in the NDK, `(1 << 63) - 1` in Darwin's `<sys/resource.h>`,
-    /// `((__rlim_t) -1)` in glibc's `bits/resource.h`.
+    /// `RLIM_INFINITY`: `~0UL` in the NDK and glibc, `(1 << 63) - 1` on Apple's systems.
     pub rlim_infinity: u64,
 }
 
-/// `struct rlimit` of a 64-bit target: two `rlim_t`, which are 64 bits on bionic and glibc
-/// (`unsigned long`) and on Darwin (`__uint64_t`).
+/// `struct rlimit` on a 64-bit target: two 64-bit `rlim_t`.
 #[repr(C)]
 struct Rlimit {
     rlim_cur: u64,
@@ -53,25 +45,21 @@ pub struct PosixKernel;
 
 impl Kernel for PosixKernel {
     fn mlock(&self, start: usize, len: usize) -> bool {
-        // SAFETY: `mlock` reads and writes no byte of this process: it asks the kernel to keep
-        // the pages of a range resident, and it reports a range that is not fully mapped as an
-        // error (`ENOMEM`), so any address and length are acceptable. The address is only a
-        // number turned back into a pointer; it is never dereferenced.
+        // SAFETY: `mlock` accesses no memory of this process and reports an unmapped range as an
+        // error, so any address is allowed.
         unsafe { mlock(std::ptr::with_exposed_provenance(start), len) == 0 }
     }
 
     fn munlock(&self, start: usize, len: usize) {
-        // SAFETY: as for `mlock`: `munlock` touches no byte of this process and takes any range,
-        // and the address is never dereferenced. The result is ignored: it reports `ENOMEM` for a
-        // range that is not fully mapped, and nothing could be done about it.
+        // SAFETY: as for `mlock`. An error cannot be handled in a useful way, so it is ignored.
         let _ = unsafe { munlock(std::ptr::with_exposed_provenance(start), len) };
     }
 }
 
-/// The page size, and `RLIMIT_MEMLOCK`'s soft limit in bytes (`u64::MAX` for none). A call that
-/// fails gives 4 KiB and a limit of 0, which refuses every lock.
+/// The page size and `RLIMIT_MEMLOCK`'s soft limit in bytes, `u64::MAX` for none. If a call fails:
+/// 4 KiB, and a limit of 0, which refuses every lock.
 pub fn page_size_and_limit(constants: &Constants) -> (usize, u64) {
-    // SAFETY: `sysconf` takes an integer and reads nothing of this process.
+    // SAFETY: `sysconf` takes an integer and accesses no memory of this process.
     let page = unsafe { sysconf(constants.sc_pagesize) };
     let page = usize::try_from(page)
         .ok()
@@ -81,8 +69,7 @@ pub fn page_size_and_limit(constants: &Constants) -> (usize, u64) {
         rlim_cur: 0,
         rlim_max: 0,
     };
-    // SAFETY: `limit` is a live `Rlimit` of the layout `getrlimit` writes (two `rlim_t` on a
-    // 64-bit target, checked above), and the call writes only that struct.
+    // SAFETY: `limit` is live and has the layout that `getrlimit` writes on a 64-bit target.
     let read = unsafe { getrlimit(constants.rlimit_memlock, &raw mut limit) };
     let soft = if read == 0 { limit.rlim_cur } else { 0 };
     (
@@ -95,9 +82,8 @@ pub fn page_size_and_limit(constants: &Constants) -> (usize, u64) {
     )
 }
 
-/// Installs the host's page lock as the process's, once: the first call reads the page size and
-/// the limit, writes the one `memlock_kib=` line to `info`, and installs; later calls change
-/// nothing. The create entry calls it before the app is built, so every secret buffer is locked.
+/// Installs the page lock for the process and logs the limit to `info`. Only the first call has an
+/// effect. Call it before the app is built, so that every secret buffer is locked.
 pub fn install(constants: &Constants, info: &dyn Fn(&str)) {
     static LOCKS: OnceLock<PageLocks<PosixKernel>> = OnceLock::new();
     let mut first = false;
@@ -108,7 +94,7 @@ pub fn install(constants: &Constants, info: &dyn Fn(&str)) {
         PageLocks::new(PosixKernel, page, limit)
     });
     if first {
-        // Another crate's lock installed first would stay; this one then only sits unused.
+        // Keeps a lock that another crate installed first. This one is then unused.
         framebind_text::install_page_lock(locks);
     }
 }

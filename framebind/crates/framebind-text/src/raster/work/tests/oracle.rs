@@ -1,5 +1,5 @@
-//! The count held to what read-fonts says it reads: its evaluator's calls, its own readers of
-//! packed lists, and the points it gives.
+//! Checks the count against what read-fonts reads: its evaluator's calls, its own readers of packed
+//! lists, and the points it gives.
 
 use std::cell::Cell;
 
@@ -16,7 +16,6 @@ use super::hostile::price;
 use super::*;
 use crate::raster::work::glyf::{delta_count, packed_points};
 
-/// Random numbers, the same on every run.
 struct Random(u64);
 
 impl Random {
@@ -28,8 +27,7 @@ impl Random {
     }
 }
 
-/// read-fonts reads a list of packed point numbers and counts packed deltas as the count does,
-/// on bytes that make sense and on bytes that do not.
+/// On well-formed and on random bytes.
 #[test]
 fn packed_lists_are_read_as_read_fonts_reads_them() {
     let mut random = Random(7);
@@ -50,7 +48,7 @@ fn packed_lists_are_read_as_read_fonts_reads_them() {
             rest.len(),
             "{bytes:?}"
         );
-        // A list of no numbers names every point; read-fonts' iterator goes on for ever then.
+        // An empty list names every point, and read-fonts' iterator never ends then.
         if ours.count > 0 {
             let numbers: Vec<u16> = list.iter().collect();
             let last = numbers.last().map_or(0, |n| u64::from(*n));
@@ -99,8 +97,7 @@ impl CharstringContext for Asked<'_> {
     }
 }
 
-/// The bytes of charstrings read-fonts asks for to draw "O" of `font`, and how many charstrings
-/// they are.
+/// The bytes and the number of the charstrings read-fonts asks for to draw "O".
 fn asked_for(font: &Font) -> (u64, u64) {
     let asked = Cell::new((0, 0));
     font.call_at(WEIGHT, |model| {
@@ -131,13 +128,12 @@ fn asked_for(font: &Font) -> (u64, u64) {
     asked.get()
 }
 
-/// Every byte of a charstring that read-fonts' evaluator asks for is counted, through nested
-/// subroutines and the parts of an accented character, and nothing else is.
+/// Through nested subroutines and the parts of an accented character.
 #[test]
 fn every_byte_asked_for_is_counted() {
     const CALL: u8 = 29;
     const RETURN: u8 = 11;
-    // Subroutine k calls the next one twice; the last draws two lines.
+    // Subroutine k calls the next one twice. The last draws two lines.
     let mut subrs: Vec<Vec<u8>> = (0..6)
         .map(|k| vec![33 + k, CALL, 33 + k, CALL, RETURN])
         .collect();
@@ -159,7 +155,7 @@ fn every_byte_asked_for_is_counted() {
     assert_eq!(reading(&accented), charstrings + looked_at);
 }
 
-/// A sink that counts the points it is given.
+/// Counts the points it is given.
 #[derive(Default)]
 struct Given(u64);
 
@@ -179,8 +175,8 @@ impl PathSink for Given {
     fn close(&mut self) {}
 }
 
-/// The places of the points of "O" that read-fonts goes through for the variations of `font`, a
-/// composite or an empty glyph: its iterator says how far it came.
+/// How many places read-fonts goes through for the variations of "O", a composite or an empty
+/// glyph.
 fn places_passed(font: &Font) -> u64 {
     let passed = Cell::new(0);
     font.call_at(WEIGHT, |model| {
@@ -196,8 +192,8 @@ fn places_passed(font: &Font) -> u64 {
     passed.get()
 }
 
-/// No step of read-fonts is free: each point it gives costs at least 5 units, which is less than
-/// any path takes for one, and each place it passes at least one.
+/// Each point costs at least 5 units, less than any path takes for one, and each place at least
+/// one.
 #[test]
 fn every_point_given_and_every_place_passed_is_paid_for() {
     let mut passed = 0;

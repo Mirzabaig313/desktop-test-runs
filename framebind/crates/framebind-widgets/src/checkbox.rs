@@ -1,28 +1,26 @@
-//! The checkbox: a box that is checked, empty or mixed, with its label on one line.
+//! The checkbox: a box that is checked, empty or mixed, with a label.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use framebind_core::{
-    Align, BuildCx, Dimension, Direction, Edges, ElementId, EnabledValue, LayoutStyle, Role,
-    Semantics, Signal, View, Visual, signal,
+    BuildCx, Edges, ElementId, EnabledValue, Role, Semantics, Signal, View, Visual, signal,
 };
 
 use crate::TextValue;
-use crate::containers::{fill_parent, hidden};
+use crate::containers::fill_parent;
 use crate::focus_ring::focus_ring;
 use crate::hover::Hover;
+use crate::icon::square;
 use crate::icons;
 use crate::look::{ThemeSource, theme_source};
-use crate::theme::{SPACE, TypeRole};
-use crate::toggle_box::{BoxState, checkbox_visual, draw_mark};
+use crate::toggle_box::{BoxState, build_label, checkbox_visual, draw_mark, line_layout};
 
-/// A disabled checkbox's opacity, the box and its label together, as a disabled switch's.
+/// The box and its label together.
 const DISABLED_OPACITY: f32 = 0.45;
 
 type Reader<T> = Rc<dyn Fn() -> T>;
 
-/// The app's change handler, shared by the tap and the paths that call it.
 type ChangeHandler = Rc<RefCell<Box<dyn FnMut(bool)>>>;
 
 /// A checkbox: see [`checkbox`].
@@ -36,20 +34,13 @@ pub struct Checkbox {
     box_only: bool,
 }
 
-/// A checkbox named `label`: a box, empty or filled with `ControlAccent` and a check in the
-/// style's [`mark_role`](crate::CheckboxStyle::mark_role) (`SwitchKnob` by default), and
-/// its label beside it in the body type. The box and the label make one line, one target of at
-/// least the look's smallest target and one focus stop; a tap anywhere on the line toggles, and
-/// the label wraps at a large font scale. [`Checkbox::mixed`] draws a minus in place of the check,
-/// for a box over a set of which only some items are checked. The look sizes the box
-/// ([`CheckboxStyle`](crate::CheckboxStyle)); the mark appears at once, with no motion.
+/// A checkbox with its label. A tap anywhere on the line toggles it, and so do Space and Enter.
 ///
-/// It keeps no state of its own: [`Checkbox::toggled`] and [`Checkbox::mixed`] give the state
-/// and [`Checkbox::on_change`] is where the app writes the new one. Without `on_change` it is
-/// disabled.
+/// It keeps no state: [`Checkbox::toggled`] and [`Checkbox::mixed`] read the app's state, and
+/// [`Checkbox::on_change`] writes it. Without `on_change` it is disabled.
 ///
-/// To accessibility services it is one checkbox named by `label`, checked, not checked or
-/// partly checked; the label's text is not read a second time. It is a Tab stop, and Space and
+/// Screen readers get one checkbox with the name `label`: checked, not checked or partly checked.
+/// The look sizes the box ([`CheckboxStyle`](crate::CheckboxStyle)).
 /// Enter toggle it.
 ///
 /// ```
@@ -76,46 +67,41 @@ pub fn checkbox(label: impl Into<TextValue>) -> Checkbox {
 }
 
 impl Checkbox {
-    /// Whether the box is checked, following what `f` reads. Empty without it.
+    /// Whether the box is checked. Empty by default.
     pub fn toggled(mut self, f: impl Fn() -> bool + 'static) -> Self {
         self.toggled = Rc::new(f);
         self
     }
 
-    /// Whether the box is partly checked, following what `f` reads: while it is true the box
-    /// shows a minus and services read it as mixed, whatever [`Checkbox::toggled`] reads. Never
-    /// mixed without it.
+    /// Whether the box is partly checked, for a box over a set of items. While `f` reads true it
+    /// shows a minus, whatever [`Checkbox::toggled`] reads.
     pub fn mixed(mut self, f: impl Fn() -> bool + 'static) -> Self {
         self.mixed = Rc::new(f);
         self
     }
 
-    /// Called with the new value when the checkbox is tapped, clicked by a screen reader, or
-    /// activated with Enter or Space: the opposite of [`Checkbox::toggled`], and `true` for a
-    /// mixed box.
+    /// Called with the new value on a tap, a screen reader's click, Enter or Space. A mixed box
+    /// changes to `true`.
     pub fn on_change(mut self, f: impl FnMut(bool) + 'static) -> Self {
         self.on_change = Some(Box::new(f));
         self
     }
 
-    /// Enabled while `enabled` reads true; always enabled without it, given an
-    /// [`on_change`](Checkbox::on_change). As [`Button::enabled`](crate::Button::enabled): while
-    /// it is false a touch, Enter and Space and an accessibility click do nothing, and the
-    /// checkbox is drawn at 45 % opacity.
+    /// Enabled while `enabled` reads true. A disabled checkbox ignores all input and is drawn at 45
+    /// % opacity.
     pub fn enabled(mut self, enabled: impl Into<EnabledValue>) -> Self {
         self.enabled = Some(enabled.into());
         self
     }
 
-    /// Draws the box alone; the label stays its name for accessibility services. The box is
-    /// tapped over the look's smallest target.
+    /// Draws the box alone. The label is still its name for screen readers, and the tap area is
+    /// still the look's smallest target.
     pub fn box_only(mut self) -> Self {
         self.box_only = true;
         self
     }
 }
 
-/// What the box, the mark and the input of one checkbox share.
 #[derive(Clone)]
 struct Shared {
     toggled: Reader<bool>,
@@ -132,7 +118,7 @@ impl Shared {
         self.on_change.is_some() && self.enabled.is_none_or(EnabledValue::get)
     }
 
-    /// Whether the pointer shows on it: a filled one keeps its fill.
+    /// A filled box keeps its fill under the pointer.
     fn shows_hover(&self) -> bool {
         self.is_usable() && !self.is_filled()
     }
@@ -175,7 +161,7 @@ impl View for Checkbox {
             boxed
         } else {
             let root = cx.element();
-            let words = build_label(cx, &shared, &label);
+            let words = build_label(cx, shared.source, &label);
             cx.set_children(root, &[boxed, words]);
             bind_line_look(cx, root, &shared);
             root
@@ -195,8 +181,7 @@ impl View for Checkbox {
     }
 }
 
-/// The tap that toggles `e` (to checked from mixed), its press and hover states, and the gate of
-/// the enabled value. A checkbox without an `on_change` has no tap, so it is no focus stop.
+/// A checkbox without `on_change` gets no tap handler and so is no focus stop.
 fn wire_input(cx: &mut BuildCx, e: ElementId, shared: &Shared) {
     if let Some(value) = shared.enabled {
         cx.bind_enabled(e, value);
@@ -217,9 +202,8 @@ fn wire_input(cx: &mut BuildCx, e: ElementId, shared: &Shared) {
     });
 }
 
-/// The box the style sizes, and the canvas over it that draws the check or the minus. The
-/// canvas only draws (its box must not take touches) and reads the state in its paint, so a
-/// toggle or a look change rebuilds nothing.
+/// The box with a canvas over it that draws the mark. The canvas reads the state while it paints,
+/// and takes no touches.
 fn build_box(cx: &mut BuildCx, shared: &Shared) -> ElementId {
     let boxed = cx.element();
     let (source, toggled, mixed) = (
@@ -239,27 +223,18 @@ fn build_box(cx: &mut BuildCx, shared: &Shared) -> ElementId {
     cx.set_pass_through(mark, true);
     cx.set_children(boxed, &[mark]);
     cx.bind_layout(boxed, move || {
-        let side = source.get().controls.checkbox.box_size;
-        LayoutStyle {
-            width: Dimension::Dp(side),
-            height: Dimension::Dp(side),
-            shrink: 0.0,
-            ..LayoutStyle::default()
-        }
+        square(source.get().controls.checkbox.box_size)
     });
     boxed
 }
 
-/// The box's look, and the root's focus ring and opacity. The root is the line, or the box when
-/// it stands alone, so the box's visual and the root's are one when `root` is `boxed`.
+/// The visuals of the box and of the root, which are one element when the box stands alone.
 fn bind_root_visual(cx: &mut BuildCx, root: ElementId, boxed: ElementId, shared: &Shared) {
     let box_shared = shared.clone();
     let alone = root == boxed;
     let box_look = move || {
         let theme = box_shared.source.get();
-        // A checkbox that takes no input shows neither a press nor a hover: `bind_enabled`
-        // stops neither for a checkbox without `on_change`, nor hover at all. Read first, so
-        // a press does not add a dependency to the binding.
+        // Read first: an unusable checkbox shows no press and need not subscribe to it.
         let usable = box_shared.is_usable();
         let state = BoxState {
             filled: box_shared.is_filled(),
@@ -284,63 +259,24 @@ fn bind_root_visual(cx: &mut BuildCx, root: ElementId, boxed: ElementId, shared:
     });
 }
 
-/// The look's focus ring and the opacity of a disabled checkbox.
+/// The focus ring, and the opacity of a disabled checkbox.
 fn ring(shared: &Shared) -> Visual {
     let theme = shared.source.get();
     let visual = Visual::default().opacity(shared.opacity());
     focus_ring(visual, &theme, theme.colors.surface)
 }
 
-/// The line's layout: the box, then the label, centred on a line at least as tall and as wide as
-/// the look's smallest target, which grows with the label's text.
+/// The box, then the label, on a line of at least the look's smallest target.
 fn bind_line_look(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
     let source = shared.source;
-    cx.bind_layout(root, move || {
-        let target = source.get().controls.min_target;
-        LayoutStyle {
-            direction: Direction::Row,
-            align_items: Align::Center,
-            gap: SPACE.s,
-            min_height: Dimension::Dp(target),
-            min_width: Dimension::Dp(target),
-            ..LayoutStyle::default()
-        }
-    });
+    cx.bind_layout(root, move || line_layout(source.get().controls.min_target));
 }
 
-/// The label in the body type and the text colour, taking what the box leaves, so it wraps.
-/// Hidden: the checkbox's node says it.
-fn build_label(cx: &mut BuildCx, shared: &Shared, label: &Reader<String>) -> ElementId {
-    let (source, read) = (shared.source, Rc::clone(label));
-    let text = cx.text(
-        move || read(),
-        move || {
-            let theme = source.get();
-            let style = theme.type_scale.get(TypeRole::Body).text_style();
-            (style, theme.colors.on_surface)
-        },
-    );
-    cx.bind_semantics(text, hidden);
-    cx.bind_layout(text, || LayoutStyle {
-        grow: 1.0,
-        shrink: 1.0,
-        min_width: Dimension::Dp(0.0),
-        ..LayoutStyle::default()
-    });
-    text
-}
-
-/// The tap area of a box alone: it reaches the look's smallest target through a hit outset. The
-/// accessibility bounds and the ring stay the drawn box.
+/// Extends the tap area of a box that stands alone to the look's smallest target.
 fn bind_box_reach(cx: &mut BuildCx, boxed: ElementId, source: ThemeSource) {
     cx.bind_hit_outset(boxed, move || {
         let controls = source.get().controls;
         let reach = ((controls.min_target - controls.checkbox.box_size) / 2.0).max(0.0);
-        Edges {
-            top: reach,
-            bottom: reach,
-            start: reach,
-            end: reach,
-        }
+        Edges::all(reach)
     });
 }

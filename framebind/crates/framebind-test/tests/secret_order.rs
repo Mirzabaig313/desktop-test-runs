@@ -1,12 +1,8 @@
-//! A plain buffer in a secret field turns secret before the keyboard, a key or a cut changes
-//! its text, never after: only a secret buffer wipes the bytes an edit replaces, so an edit
-//! on a plain buffer frees the old text unwiped. The spy allocator is this binary's global
-//! allocator, so it is its own test binary; `watch` counts the blocks freed holding the text.
+//! A plain buffer in a secret field turns secret before an edit changes its text. Only a secret
+//! buffer wipes the bytes that an edit replaces.
 //!
-//! The app writes after the last flush through a closure it hands the core (a field's config,
-//! an element's enabled value), which the core calls just before it edits, or at the end of a
-//! flush: the write lands with no flush between it and the edit, as a write from other code
-//! does.
+//! To write after the last flush, the app here writes inside closures that the core calls just
+//! before an edit or at the end of a flush: the field's config and its enabled value.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -22,7 +18,7 @@ use framebind_test::free_spy::{FreeSpy, watch};
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// The text the buffer holds. A `'static` literal: the heap copies of it are the buffer's.
+/// A `'static` literal, so the only heap copies are the buffer's.
 const MARKER: &str = "hunter2-marker-4242";
 
 const HIDDEN: InputKind = InputKind::Secret { revealed: false };
@@ -37,12 +33,11 @@ const NO_MODS: Modifiers = Modifiers {
 /// What the app writes between the last flush and the next call into the core.
 #[derive(Default)]
 struct Planted {
-    /// A plain buffer for the field, written when the core reads the field's config.
+    /// Written when the core reads the field's config.
     buffer: Cell<Option<EditBuffer>>,
-    /// A kind for the field, written when the core reads the field's enabled value.
+    /// Written when the core reads the field's enabled value.
     kind: Cell<Option<InputKind>>,
-    /// How many times an effect that reads the buffer has run: a write the core makes to the
-    /// buffer wakes it, and it runs at the next flush.
+    /// The runs of an effect that reads the buffer.
     buffer_effect_runs: Cell<u32>,
 }
 
@@ -50,13 +45,13 @@ struct Field {
     app: TestApp,
     buffer: Signal<EditBuffer>,
     focus: Signal<Option<ElementId>>,
-    /// Written to make the field's enabled value read again.
+    /// A write makes the core read the field's enabled value again.
     tick: Signal<u32>,
     id: ElementId,
     planted: Rc<Planted>,
 }
 
-/// One text field holding a plain buffer of `MARKER` (the caret at its end), of `kind`.
+/// A text field of `kind` over a plain buffer that holds [`MARKER`].
 fn field(kind: InputKind) -> Field {
     let out = Rc::new(Cell::new(None));
     let given = Rc::clone(&out);
@@ -125,7 +120,7 @@ fn field(kind: InputKind) -> Field {
 }
 
 impl Field {
-    /// Focuses the field, which starts the keyboard for it.
+    /// Also starts the keyboard.
     fn focus(&mut self) {
         let (focus, id) = (self.focus, self.id);
         self.app.update(|| focus.set(Some(id)));
@@ -135,15 +130,13 @@ impl Field {
         ));
     }
 
-    /// The text the buffer holds now.
     fn text(&mut self) -> String {
         let buffer = self.buffer;
         self.app
             .update(move || buffer.with(|b| b.text().to_owned()))
     }
 
-    /// The next time the core reads the field's config, the app has written a plain buffer of
-    /// `MARKER` into the field (as it does when it sets a fresh value after the last flush).
+    /// Puts a fresh plain buffer in the field the next time the core reads its config.
     fn plant_a_plain_buffer(&self) {
         self.planted.buffer.set(Some(EditBuffer::new(MARKER)));
     }
@@ -176,7 +169,8 @@ fn a_hardware_key_secures_the_buffer_first() {
     assert_eq!(f.text(), format!("{MARKER}x"));
 }
 
-/// A cut of a plain field's whole text, waiting for the platform's confirmation: its serial.
+/// Cuts the whole text of a plain field. Returns the serial that waits for the platform's
+/// confirmation.
 fn cut_everything(f: &mut Field) -> u64 {
     f.focus();
     let buffer = f.buffer;
@@ -198,8 +192,8 @@ fn cut_everything(f: &mut Field) -> u64 {
 fn a_field_turned_secret_keeps_its_cut_text() {
     let mut f = field(InputKind::Text);
     let serial = cut_everything(&mut f);
-    // Between the cut and its confirmation the field's kind became secret, with no flush after
-    // the change: the flush's last step reads the field's enabled value, which writes the kind.
+    // The field turns secret between the cut and its confirmation, with no flush after the change:
+    // the last step of a flush reads the enabled value, which writes the kind.
     f.planted.kind.set(Some(HIDDEN));
     let tick = f.tick;
     f.app.update(|| tick.set(1));

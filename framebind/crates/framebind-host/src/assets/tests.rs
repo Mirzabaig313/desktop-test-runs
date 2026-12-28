@@ -1,5 +1,3 @@
-//! The asset reader over a temporary folder standing in for an app's assets folder.
-
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
@@ -7,8 +5,7 @@ use std::os::unix::fs::symlink;
 use super::*;
 use crate::files::tests::{Scratch, long_folders};
 
-/// `root/assets/` with `images/photo.png` (100 bytes), and `root/outside.png` beside the assets
-/// folder.
+/// `root/assets/images/photo.png` (100 bytes), and `root/outside.png` beside the assets folder.
 pub(super) fn bundle() -> (Scratch, FolderAssets) {
     let dir = Scratch::new("assets");
     let assets = dir.0.join("assets");
@@ -20,7 +17,7 @@ pub(super) fn bundle() -> (Scratch, FolderAssets) {
     (dir, reader)
 }
 
-/// A read that skips the check of `AssetPath`, so that the reader's own checks are seen.
+/// Skips the check of `AssetPath`, to test the reader's own.
 pub(super) fn read(
     reader: &FolderAssets,
     path: &str,
@@ -58,7 +55,6 @@ fn a_link_out_of_the_folder_is_refused() {
     symlink(&dir.0, assets.join("up")).expect("folder link");
     assert_eq!(read(&reader, "link.png", 1_000), Err(ImageError::Io));
     assert_eq!(read(&reader, "up/outside.png", 1_000), Err(ImageError::Io));
-    // A link that stays inside the folder is read.
     symlink(assets.join("images/photo.png"), assets.join("inside.png")).expect("link");
     assert_eq!(read(&reader, "inside.png", 1_000).map(|b| b.len()), Ok(100));
 }
@@ -85,7 +81,6 @@ fn a_missing_asset_is_not_found() {
     );
 }
 
-/// One file with a name outside the folder and two inside: each inside name is its own.
 #[test]
 fn an_asset_with_other_names_is_read() {
     let (dir, reader) = bundle();
@@ -109,7 +104,6 @@ fn an_asset_with_a_long_path_is_read() {
     assert_eq!(read(&reader, &path, 1_000), Ok(vec![5; 20]));
 }
 
-/// `images` is a folder, and `photo.png` one that is not there.
 #[test]
 fn a_folder_is_not_a_file() {
     let (_dir, reader) = bundle();
@@ -140,7 +134,6 @@ fn a_missing_folder_has_no_assets() {
     }
 }
 
-/// A file where the folder belongs, and the root of the file system, hold no assets.
 #[test]
 fn a_root_that_is_no_folder_has_none() {
     let (dir, _) = bundle();
@@ -156,7 +149,6 @@ fn a_cancelled_read_is_refused() {
     let (_dir, reader) = bundle();
     let cancel = CancelToken::new();
     cancel.cancel();
-    // Also for one that is not there: a cancelled read looks for nothing.
     for path in ["images/photo.png", "images/none.png"] {
         let answer = reader.read(&asset(path), 1_000, &cancel);
         assert_eq!(answer, Err(ImageError::Cancelled), "{path}");

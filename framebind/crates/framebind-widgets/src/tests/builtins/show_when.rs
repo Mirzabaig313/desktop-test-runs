@@ -1,5 +1,4 @@
-//! `show_when`: a child that exists only while a condition holds, and takes no room while it
-//! does not.
+//! `show_when`: a child that exists only while a condition holds, and takes no room otherwise.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -10,16 +9,12 @@ use framebind_test::{Finder, TestApp};
 use crate::tests::{Slot, probe};
 use crate::{button, column, show_when, text};
 
-/// What a test counts about the child it shows.
 #[derive(Default)]
 struct Counts {
-    /// How many times `make` ran.
     made: Cell<u32>,
-    /// How many children's scopes were disposed.
     disposed: Cell<u32>,
 }
 
-/// A child that counts its own build and the disposal of its scope.
 fn counted_child(counts: Rc<Counts>) -> impl View + 'static {
     move |cx: &mut BuildCx| {
         counts.made.set(counts.made.get() + 1);
@@ -29,7 +24,6 @@ fn counted_child(counts: Rc<Counts>) -> impl View + 'static {
     }
 }
 
-/// An app showing a counted child while `level` is above 0, and `level`.
 fn app_over_level() -> (TestApp, Signal<u32>, Rc<Counts>) {
     let counts = Rc::new(Counts::default());
     let made = Rc::new(Cell::new(None));
@@ -95,7 +89,6 @@ fn an_unchanged_answer_rebuilds_nothing() {
     assert_eq!(counts.disposed.get(), 1, "hidden once, however often set");
 }
 
-/// A column with a gap of 10 dp: "A", a `show_when` over `cond` holding "B", and "C".
 fn gapped(cond: bool) -> TestApp {
     TestApp::new(move || {
         column((
@@ -148,20 +141,16 @@ fn a_childs_grow_stops_at_the_wrapper() {
 fn show_when_at_rest_allocates_nothing() {
     for cond in [true, false] {
         let mut app = gapped(cond);
-        // Ten repainted frames count 0 heap operations each (the counting allocator is this
-        // test binary's) and leave no frame wanted.
         app.assert_steady();
     }
 }
 
-/// The live reactive nodes after `on` is set to `shown` and a frame is drawn.
 fn nodes_when(app: &mut TestApp, on: Signal<bool>, shown: bool) -> usize {
     app.update(|| on.set(shown));
     app.frame();
     app.counts().live_reactive_nodes
 }
 
-/// An app with a hidden button in a `show_when`, after `first` in a column, and its switch.
 fn app_with_hidden_button<V: View + 'static>(
     first: impl Fn() -> V + 'static,
 ) -> (TestApp, Signal<bool>) {
@@ -177,9 +166,8 @@ fn app_with_hidden_button<V: View + 'static>(
 
 #[test]
 fn only_the_first_themed_show_adds_a_node() {
-    // Nothing before the hidden button reads the app's theme memo, so the button's first build
-    // computes it, and the computation's run scope stays with the memo (which lives as long as
-    // the app): one node more after the first show and hide, made once per app.
+    // The hidden button's first build computes the app's theme memo, which stays as long as the
+    // app: one node more after the first show and hide.
     let (mut app, on) = app_with_hidden_button(|| move |cx: &mut BuildCx| cx.element());
     let start = app.counts().live_reactive_nodes;
     assert!(
@@ -192,7 +180,7 @@ fn only_the_first_themed_show_adds_a_node() {
         nodes_when(&mut app, on, true);
         assert_eq!(nodes_when(&mut app, on, false), after_show, "round {round}");
     }
-    // A text before it reads the theme while the root builds: then no show leaves a node.
+    // The text reads the theme while the root builds, so no show leaves a node.
     let (mut app, on) = app_with_hidden_button(|| text("Before"));
     let start = app.counts().live_reactive_nodes;
     for round in 0..10 {

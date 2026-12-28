@@ -1,18 +1,15 @@
-//! The table of content insets ([`BuildCx::bind_content_inset`]) holds the live scrollers with an
-//! inset, and nothing for any other element.
+//! The table of [`BuildCx::bind_content_inset`] holds the live scrollers with an inset only.
 
 use crate::{App, BuildCx, ElementId, Signal, signal};
 
 use super::{painter, slot, take};
 
-/// What a test writes: whether the second scroller is built, and its insets.
 #[derive(Clone, Copy)]
 struct Knobs {
     shown: Signal<bool>,
     inset: Signal<(f32, f32)>,
 }
 
-/// A scroller whose insets follow `inset`.
 fn scroller(cx: &mut BuildCx, inset: Signal<(f32, f32)>) -> ElementId {
     let e = cx.element();
     cx.on_scroll_page(e, |_| true);
@@ -20,7 +17,7 @@ fn scroller(cx: &mut BuildCx, inset: Signal<(f32, f32)>) -> ElementId {
     e
 }
 
-/// A root with one scroller that stays, under a bar of 10 dp, and one built while `shown`.
+/// One scroller that stays, under a bar of 10 dp, and one built while `shown`.
 fn app() -> (App, Knobs) {
     let made = slot::<Knobs>();
     let m = made.clone();
@@ -71,7 +68,6 @@ fn an_inset_of_zero_is_not_kept() {
     }
 }
 
-/// A binding made for a scroller that is gone already keeps no entry: nothing would remove it.
 #[test]
 fn a_gone_scroller_gets_no_inset() {
     let made = slot::<Signal<u32>>();

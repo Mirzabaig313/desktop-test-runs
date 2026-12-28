@@ -1,5 +1,4 @@
-//! The wheel messages (`WM_MOUSEWHEEL`, `WM_MOUSEHWHEEL`): one scroll step for each, in pixels
-//! through the user's wheel setting.
+//! The old wheel messages, and how far a notch scrolls. Each message is one scroll step.
 
 use std::ops::RangeInclusive;
 
@@ -11,39 +10,33 @@ use super::{ScreenPoint, high_word};
 pub(crate) const WM_MOUSEWHEEL: u32 = 0x020A;
 pub(crate) const WM_MOUSEHWHEEL: u32 = 0x020E;
 
-/// The delta of one notch. A high-resolution wheel and a touchpad send parts of it.
+/// One notch. High-resolution wheels and touchpads send parts of it.
 const WHEEL_DELTA: f32 = 120.0;
 
-/// The wheel setting that scrolls a page a notch.
+/// The setting for a page per notch.
 pub(crate) const WHEEL_PAGESCROLL: u32 = u32::MAX;
 
-/// How far one line of the wheel setting scrolls.
 const LINE_DP: f32 = 16.0;
 
-/// One decoded wheel message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WheelMessage {
-    /// The wheel was tilted (or a horizontal one turned), not turned.
+    /// The wheel was tilted, or a horizontal one turned.
     horizontal: bool,
-    /// How far, 120 a notch: positive away from the user, or to the right.
+    /// 120 per notch, positive away from the user or to the right.
     delta: i16,
-    /// Where the pointer is.
     at: ScreenPoint,
 }
 
-/// What turns a wheel's notches into pixels.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WheelSettings {
-    /// The lines a notch scrolls (`SPI_GETWHEELSCROLLLINES`), or for a horizontal wheel the
-    /// characters (`SPI_GETWHEELSCROLLCHARS`); [`WHEEL_PAGESCROLL`] is a page.
+    /// Lines per notch, or characters for a horizontal wheel. [`WHEEL_PAGESCROLL`] is a page.
     pub(crate) units: u32,
-    /// The client area's side along the scroll, in pixels: the most a notch scrolls.
+    /// The client area's side along the scroll. A notch never scrolls further.
     pub(crate) page_px: f32,
     /// Physical pixels per dp.
     pub(crate) scale: f32,
 }
 
-/// Decodes one wheel message; `None` for any other.
 pub(crate) fn wheel(msg: u32, wparam: usize, lparam: isize) -> Option<WheelMessage> {
     let horizontal = match msg {
         WM_MOUSEWHEEL => false,
@@ -58,8 +51,7 @@ pub(crate) fn wheel(msg: u32, wparam: usize, lparam: isize) -> Option<WheelMessa
 }
 
 impl WheelMessage {
-    /// A wheel's turn of `delta` (120 a notch), where the pointer is `at`: what a pointer wheel
-    /// message's own record says, or an old wheel message with the position Windows kept for it.
+    /// For a pointer wheel message, whose record has the delta and the position.
     pub(crate) const fn new(horizontal: bool, delta: i16, at: ScreenPoint) -> WheelMessage {
         WheelMessage {
             horizontal,
@@ -68,21 +60,20 @@ impl WheelMessage {
         }
     }
 
-    /// Whether the wheel was tilted, or a horizontal one turned.
     pub(crate) fn is_horizontal(self) -> bool {
         self.horizontal
     }
 
-    /// How far, 120 a notch.
+    /// 120 per notch.
     pub(crate) fn delta(self) -> i16 {
         self.delta
     }
 
-    /// The scroll step for the app, over a client area whose corner is at `origin` on the
-    /// screen; `None` when it moves nothing or a setting is out of range.
+    /// The scroll step for the app, or `None` when nothing moves or a setting is out of range.
+    /// `origin` is the client area's corner on the screen.
     ///
-    /// A `ScrollInput`'s deltas are the content's movement: turning the wheel away from the user
-    /// moves the content down, and tilting it right moves the content left.
+    /// The deltas are the content's movement: turning the wheel away from the user moves the
+    /// content down, and tilting it right moves the content left.
     pub(crate) fn scroll(
         self,
         settings: WheelSettings,

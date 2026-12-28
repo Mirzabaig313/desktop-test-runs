@@ -1,5 +1,5 @@
-//! Scroll handles: a value an app keeps so that its code can move a scroll view or a list
-//! later (a "back to top" button, a jump to a search result), at once or animated.
+//! Scroll handles: a value with which the app scrolls a view later, such as for a "back to top"
+//! button.
 
 use std::fmt;
 use std::rc::Rc;
@@ -8,42 +8,24 @@ use framebind_core::{Signal, on_cleanup, signal, untrack};
 
 use super::view::Control;
 
-/// A handle that moves the content of the scroll view, list or grid it is bound to
+/// Scrolls the view, list or grid it is bound to
 /// ([`ScrollView::handle`](crate::ScrollView::handle),
 /// [`VirtualList::handle`](crate::VirtualList::handle),
-/// [`VirtualGrid::handle`](crate::VirtualGrid::handle)): a jump, as a write of its offset
-/// signal does, or an animated scroll.
+/// [`VirtualGrid::handle`](crate::VirtualGrid::handle)).
 ///
-/// `Copy`; made in the current scope, like a signal, and it dies with that scope. A call on a
-/// handle bound to nothing (never bound, its view gone, or its scope gone) does nothing. Bound
-/// twice, it moves the view bound last. The calls run at once, in the handler or effect that
-/// makes them: the offset signal reads the new offset after it, and the view's
-/// [phase listener](crate::ScrollView::on_phase) hears a change it makes (a listener's own call
-/// is told after the listener returns).
+/// It is `Copy` and lives as long as the scope that made it. The calls take effect at once. A
+/// handle that is bound to nothing does nothing, and one that is bound twice moves the view bound
+/// last.
 ///
-/// - [`ScrollHandle::jump_to`] jumps, clamped to the range, stopping any motion.
-/// - [`ScrollHandle::animate_to`] springs the content to the target, clamped to the range, as
-///   Compose's `animateScrollTo` does (critically damped, stiffness 1,500), and tells
-///   [`ScrollPhase::Animating`](crate::ScrollPhase::Animating). A target more than three
-///   viewports away is jumped to three viewports short of it first, so an animated scroll to
-///   the far end of a long list builds a few screens of rows, not every row on the way. With
-///   [`Env::reduce_motion`](framebind_core::Env::reduce_motion) it jumps. A touch, a wheel step,
-///   an accessibility page, a caret reveal or a jump stops it, as they stop a fling.
-/// - [`ScrollHandle::jump_to_row`] and [`ScrollHandle::animate_to_row`] bring a list's row to
-///   the top of the viewport (as near as the range allows); on a plain scroll view they do
-///   nothing. On a [grid](crate::virtual_grid) the index is a cell's, and the row that holds it
-///   comes to the top. A [measured](crate::VirtualList::measured) list keeps the row there while its rows
-///   are measured.
-///
-/// Its `Debug` output shows no state.
+/// The animated calls jump instead with [`Env::reduce_motion`](framebind_core::Env::reduce_motion).
+/// Any other scroll stops them, as it stops a fling.
 #[derive(Clone, Copy)]
 pub struct ScrollHandle {
     binding: Signal<Option<Rc<Control>>>,
 }
 
 impl ScrollHandle {
-    /// A handle bound to nothing, owned by the current scope: its calls do nothing until a
-    /// view binds it.
+    /// A handle that is bound to nothing yet, owned by the current scope.
     ///
     /// # Panics
     ///
@@ -55,9 +37,8 @@ impl ScrollHandle {
         }
     }
 
-    /// Jumps to `dp` from the start, as `offset.set(dp)` on the view's offset signal does:
-    /// clamped to the range, stopping any motion (a jump at rest tells no phase). A value that
-    /// is not finite is refused.
+    /// Jumps to `dp` from the start, clamped to the range, and stops any motion. A value that is
+    /// not finite is ignored.
     ///
     /// # Panics
     ///
@@ -69,12 +50,9 @@ impl ScrollHandle {
         }
     }
 
-    /// Springs the content to `dp` from the start, clamped to the range (see
-    /// [`ScrollHandle`]). It replaces what moves the content: a drag ends (the finger's next
-    /// moves move nothing, as after a jump), a fling or a bounce stops, and an animated scroll
-    /// on its way starts again from rest towards the new target, as Compose's does. Before the
-    /// first layout it jumps; to where the content rests already it does nothing. A value that
-    /// is not finite is refused.
+    /// Springs the content to `dp` from the start, clamped to the range, in place of any other
+    /// motion. A target more than three viewports away is first approached by a jump, so a long
+    /// list does not build every row on the way. A value that is not finite is ignored.
     ///
     /// # Panics
     ///
@@ -85,10 +63,9 @@ impl ScrollHandle {
         }
     }
 
-    /// On a list, jumps so that row `index` (the last row when `index` is past the end) has its
-    /// top at the top of the viewport, as near as the range allows; on a grid, the row that holds
-    /// cell `index`. On a plain scroll view, and on a list or a grid with nothing in it, does
-    /// nothing.
+    /// Brings row `index` of a list to the top of the viewport, or as near as the range allows. An
+    /// index past the end is the last row. On a grid it is the row that holds cell `index`. Does
+    /// nothing on a plain scroll view.
     ///
     /// # Panics
     ///
@@ -101,7 +78,7 @@ impl ScrollHandle {
         }
     }
 
-    /// [`ScrollHandle::jump_to_row`] as an animated scroll ([`ScrollHandle::animate_to`]).
+    /// [`ScrollHandle::jump_to_row`] with the motion of [`ScrollHandle::animate_to`].
     ///
     /// # Panics
     ///
@@ -114,17 +91,14 @@ impl ScrollHandle {
         }
     }
 
-    /// The view the handle is bound to, taken out of the binding so that no borrow is held
-    /// while the call runs (it may call the app's listener). Read untracked: an effect that
-    /// calls a handle does not rerun when the handle is bound again.
+    /// The bound view, cloned so that no borrow is held while the call runs the app's listener.
+    /// Untracked.
     fn control(&self) -> Option<Rc<Control>> {
         untrack(|| self.binding.try_with(Option::clone)).flatten()
     }
 
-    /// Binds the handle to the view `control` reaches, replacing an earlier binding. When the
-    /// scope current now goes (the view is rebuilt or removed), the handle forgets the view,
-    /// unless another view bound it since, and moves the one bound before it again when that one
-    /// is still there (a list's own row, once the pinned copy of it goes).
+    /// Binds the handle to a view until the current scope goes. Then it returns to the view that
+    /// was bound before, if that is still there: a list's own row, once the pinned copy of it goes.
     pub(crate) fn bind(&self, control: Rc<Control>) {
         let binding = self.binding;
         let bound = Rc::downgrade(&control);

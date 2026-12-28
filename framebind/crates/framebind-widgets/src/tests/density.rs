@@ -1,5 +1,5 @@
-//! Density: the widgets read their sizes from the installed look's `Controls`, so a switch from
-//! `Touch` to `Compact` resizes them with no rebuild, and a target never falls below the floor.
+//! The widgets read their sizes from the installed look's `Controls`, so a switch of density
+//! resizes them with no rebuild, and a target never falls below the floor.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,7 +20,6 @@ use crate::{
 
 const SCALE: f32 = 2.0;
 
-/// The five widgets of one root, with the box of each and the count of the root's builds.
 struct Page {
     app: App,
     builds: Rc<Cell<u32>>,
@@ -31,9 +30,9 @@ struct Page {
     row: Slot,
 }
 
-/// A row an app builds from the look's `row_height`: no widget of the crate has a row height
-/// of its own, since `virtual_list` takes its rows' height from the caller.
-fn look_row(cx: &mut BuildCx) -> ElementId {
+/// A row an app builds from the look's `row_height`. No widget of the crate has a row height of its
+/// own.
+pub(super) fn look_row(cx: &mut BuildCx) -> ElementId {
     let source = theme_source(cx);
     let row = cx.element();
     cx.bind_layout(row, move || LayoutStyle {
@@ -92,8 +91,6 @@ fn density_switch_changes_controls_without_rebuild() {
     let mut p = page();
     assert_eq!(heights(&p), [44.0, 44.0, 44.0, 44.0, 56.0], "touch");
     switch_density(&mut p.app, Density::Compact);
-    // A button, an icon button and a field are the look's control height; a row the look's row
-    // height.
     assert_eq!(heights(&p), [32.0, 32.0, 32.0, 32.0, 32.0], "compact");
     switch_density(&mut p.app, Density::Touch);
     assert_eq!(heights(&p), [44.0, 44.0, 44.0, 44.0, 56.0], "touch again");
@@ -139,9 +136,7 @@ fn tappable_page() -> App {
     app
 }
 
-/// The tap area of each tappable widget is at least the look's target: the drawn box is at least
-/// the control height (and the target when that is smaller), and `target_reach.rs` pins the
-/// outset that makes up the rest.
+/// Checks the drawn boxes. `target_reach.rs` checks the outset that makes up the rest.
 #[test]
 fn targets_meet_each_density_floor() {
     let mut app = tappable_page();
@@ -170,7 +165,6 @@ fn targets_meet_each_density_floor() {
     }
 }
 
-/// The default look's smallest target at `density`.
 fn default_min_target(app: &mut App, density: Density) -> f32 {
     app.update(|| {
         crate::DEFAULT_LOOK
@@ -180,8 +174,7 @@ fn default_min_target(app: &mut App, density: Density) -> f32 {
     })
 }
 
-/// The boxes of the widgets at `Touch` in Soft, in dp (x, y, width, height): a control is as
-/// tall as the 44 dp control height (tapped over 48 dp) and a row 56 dp.
+/// (x, y, width, height) in dp.
 #[test]
 fn touch_boxes_are_softs_sizes() {
     let p = page();
@@ -210,7 +203,6 @@ fn touch_boxes_are_softs_sizes() {
     assert_eq!(*h, 48.0, "the action draws its whole tap area");
 }
 
-/// Controls as `DEFAULT_LOOK` makes them, with `min_target` replaced.
 fn with_target(base: Theme, min_target: f32) -> Theme {
     let k = base.controls;
     base.with_controls(Controls::new(
@@ -240,7 +232,6 @@ fn large_target(_: LookInput, base: Theme) -> Theme {
     with_target(base, 60.0)
 }
 
-/// The smallest target the app's `ThemeSource` gives under `look` at `density`.
 fn target_under(look: Look, density: Density) -> f32 {
     let given: Rc<Cell<Option<ThemeSource>>> = Rc::default();
     let slot = Rc::clone(&given);
@@ -293,9 +284,7 @@ fn a_density_switch_leaves_steady_frames_and_rest() {
     app.assert_at_rest();
 }
 
-/// A page of a measured list, a slider and a field lives through a change of density:
-/// each takes the new sizes and no row is built again. The list's scroll bar is the only
-/// element made: its three elements at `Compact`, none at `Touch`.
+/// The list's scroll bar is the only element made: three elements at `Compact`, none at `Touch`.
 #[test]
 fn a_list_lives_through_a_density_change() {
     let built = Rc::new(Cell::new(0_u32));

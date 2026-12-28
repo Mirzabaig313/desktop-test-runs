@@ -7,44 +7,32 @@ use crate::hash::FxHashMap;
 
 /// A glyph of a font at a size, sub-pixel bucket and weight.
 ///
-/// Its `Debug` prints the size and weight only: the glyph id maps back to the character, and
-/// the font and sub-pixel bucket to the text around it.
+/// `Debug` prints the size and weight only, because the rest maps back to the text.
 #[derive(Hash, Eq, PartialEq, Clone, Copy)]
 pub(crate) struct GlyphKey {
-    /// Which font of the painter's [`FontCollection`](crate::FontCollection) (0 is the primary).
+    /// Its font in the painter's [`FontCollection`](crate::FontCollection).
     pub font_id: u32,
-    /// The glyph id in that font.
     pub glyph: u16,
     /// Pixel size times 4, rounded.
     pub px_q: u16,
     /// Horizontal sub-pixel bucket, 0..4.
     pub subpx_x: u8,
-    /// The weight drawn at (see [`crate::TextStyle::weight`]): a glyph of one weight is never
-    /// drawn for another.
+    /// The weight drawn at (see [`crate::TextStyle::weight`]).
     pub weight: u16,
 }
 
-/// An icon (see [`crate::IconData`]) at a size: `icon` is the painter's id for the icon's
-/// outlines (its view box, stroke and path data; see `crate::icon`), `px` the square mask's
-/// side in pixels.
+/// An icon at a size. `icon` is the painter's id for its outlines (see `crate::icon`), `px` the
+/// side of its square mask.
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
 pub(crate) struct IconKey {
-    /// The painter's id for the icon's outlines.
     pub icon: u32,
-    /// The square mask's side, in pixels.
     pub px: u16,
 }
 
-/// What an atlas entry holds: a glyph or an icon. Both share one atlas, so an icon follows the
-/// same packing, eviction, wiping and uploads as a glyph and is drawn as one.
-///
-/// The atlas keeps glyphs and icons in two maps (see [`GlyphAtlas`]): a glyph lookup hashes and
-/// compares a [`GlyphKey`] alone, as it did before icons came.
+/// A glyph or an icon. Both share one atlas, but each kind has its own map in [`GlyphAtlas`].
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
 pub(crate) enum AtlasKey {
-    /// A glyph.
     Glyph(GlyphKey),
-    /// An icon.
     Icon(IconKey),
 }
 
@@ -62,58 +50,47 @@ impl From<IconKey> for AtlasKey {
     }
 }
 
-/// A rasterised glyph, plus where it sits relative to the pen: `left` pixels
-/// right of it, `top` pixels above the baseline. `data` holds `w * h` pixels
-/// of the atlas's format: one coverage byte each for the grey atlas, four
-/// bytes of straight sRGB RGBA for the color atlas.
+/// A rasterised glyph and its place relative to the pen.
 pub(crate) struct Bitmap {
-    /// Width in pixels.
     pub w: u32,
-    /// Height in pixels.
     pub h: u32,
-    /// Pixels from the pen to the bitmap's left edge (negative: left of the pen).
+    /// Pixels from the pen to the left edge, negative to the left of the pen.
     pub left: i32,
-    /// Pixels from the baseline up to the bitmap's top edge (negative: below the baseline).
+    /// Pixels from the baseline up to the top edge, negative below the baseline.
     pub top: i32,
-    /// The pixels, row by row, in the atlas's format.
+    /// `w * h` pixels, row by row: one coverage byte each for the grey atlas, straight sRGB RGBA
+    /// for the colour atlas.
     pub data: Vec<u8>,
 }
 
-/// Where a cached glyph or icon is in the atlas, and where it sits relative to the pen.
-///
-/// Its `Debug` prints the size only, never its place in the atlas or its offsets from the pen.
+/// Where a cached glyph or icon is in the atlas, and its place relative to the pen. `Debug` prints
+/// the size only.
 #[derive(Clone, Copy)]
 pub(crate) struct AtlasEntry {
-    /// Source rectangle in atlas pixels (zero-sized for blank glyphs).
+    /// Source rectangle in atlas pixels, zero-sized for a blank glyph.
     pub uv: Rect,
-    /// Pixels from the pen to the bitmap's left edge, as in [`Bitmap::left`].
+    /// As in [`Bitmap::left`].
     pub left: i32,
-    /// Pixels from the baseline up to the bitmap's top edge, as in [`Bitmap::top`].
+    /// As in [`Bitmap::top`].
     pub top: i32,
 }
 
-/// One step of an atlas's upload stream, taken with [`GlyphAtlas::take_uploads`] and sent to
-/// the GPU texture in order. The stream starts with a `Resize`.
+/// One step of an atlas's upload stream. Apply the steps to the GPU texture in order. The stream
+/// starts with a `Resize`.
 ///
-/// Dropping a `Region` does not wipe its bytes:
+/// Dropping a `Region` does not wipe its bytes.
 /// [`TextPainter::take_uploads`](crate::TextPainter::take_uploads) moves them into
-/// `framebind_render` uploads, which wipe them when they go. A caller that takes
-/// this atlas's uploads itself wipes the region data it drops.
+/// `framebind_render` uploads, which wipe themselves. A caller that takes this atlas's uploads
+/// itself has to wipe them.
 ///
-/// Its `Debug` prints sizes only: a region's width, height and byte length, never its place
-/// or its pixels.
+/// `Debug` prints sizes only.
 #[non_exhaustive]
 pub enum AtlasUpload {
-    /// The atlas is now `side` x `side`. A new atlas queues it with no full `Region` or
-    /// `Clear` after it: its pixels are all zero, so the texture starts as zeros, and glyph
-    /// regions come as glyphs are added. A grow follows it with one `Region`, the atlas as it
-    /// was before; a queue collapsed into one upload, or a new texture
-    /// ([`TextPainter::reupload_all`](crate::TextPainter::reupload_all)), with one full
-    /// `Region`. A clear that shrinks the atlas, or that drops a `Resize` still
-    /// queued, queues it again followed by a `Clear`.
+    /// The atlas is now `side` x `side`, and the texture starts as zeros. Unless the atlas is new
+    /// and empty, a `Region` or a `Clear` follows.
     Resize(u32),
-    /// Pixels to copy into the texture: `w` × `h` at (`x`, `y`), row by row, in the atlas's
-    /// format (1 or 4 bytes a pixel).
+    /// Pixels to copy into the texture: `w` × `h` at (`x`, `y`), row by row, in the atlas's format
+    /// (1 or 4 bytes a pixel).
     Region {
         /// Left edge, in pixels.
         x: u32,
@@ -126,9 +103,7 @@ pub enum AtlasUpload {
         /// The pixels.
         data: Vec<u8>,
     },
-    /// Every pixel of the atlas is now zero (see
-    /// [`TextPainter::clear_glyphs`](crate::TextPainter::clear_glyphs)): a blank atlas without
-    /// a full region's bytes.
+    /// Every pixel of the atlas is now zero.
     Clear,
 }
 
@@ -165,27 +140,23 @@ impl fmt::Debug for AtlasUpload {
     }
 }
 
-/// The bytes of a new glyph's bitmap that cost one unit of [`crate::raster::work`]: copied into the
-/// atlas.
+/// Bytes of a new bitmap copied into the atlas per unit of [`crate::raster::work`].
 const GLYPH_BYTES_A_UNIT: u64 = 4;
 
-/// The bytes of the larger atlas that cost one unit when it grows: made new, copied into and
-/// copied again for the upload, and the old ones, at most a quarter as many, wiped.
+/// Bytes of the larger atlas per unit when it grows.
 const GROWN_BYTES_A_UNIT: u64 = 8;
 
-/// The bytes that cost one unit when an atlas of so many is packed again, or a queue of so many
-/// is made one upload: the same, with all of the old
-/// ones wiped or written over.
+/// Bytes of the atlas per unit when it is packed again, or of a queue that is made one upload.
 const REPACKED_BYTES_A_UNIT: u64 = 2;
 
-/// Looking at one entry for whether it is stale.
+/// Checking whether one entry is stale.
 const ENTRY_SEARCH_WORK: u64 = 5;
 
 /// Packing one entry again, besides its bytes.
 const ENTRY_PACK_WORK: u64 = 50;
 
-/// A look for room starts no other pass over the entries once it has spent this much: about a third
-/// of a frame's budget for new glyphs.
+/// [`GlyphAtlas::cells_to_keep`] starts no other pass once it has spent this much, about a third of
+/// a frame's budget.
 const LOOK_WORK: u64 = 500_000;
 
 struct Shelf {
@@ -194,24 +165,21 @@ struct Shelf {
     x: u32,
 }
 
-/// Shelf packer. Every cell is one pixel wider and taller than its bitmap, so neighbours are
-/// separated by at least one empty pixel, and the cells are laid out from the second row and
-/// column, so the first row and column stay empty too. A glyph drawn scaled is read with a
-/// linear filter, which reads one texel past each edge of its entry: that texel is always an
-/// empty one, never a neighbour's coverage and never the atlas's clamped edge.
+/// Shelf packer. Every cell is one pixel wider and taller than its bitmap, and the first row and
+/// column of the atlas stay empty. A scaled glyph is read with a linear filter, which reads one
+/// texel past each edge, and that texel must be empty.
 #[derive(Default)]
 struct Packer {
     shelves: Vec<Shelf>,
     next_y: u32,
-    /// Cells kept free for bitmaps that had found no room.
+    /// Cells kept free for bitmaps that found no room.
     kept: Vec<Cell>,
-    /// So many of the first shelves are too full for a cell of `least_w` pixels.
+    /// The number of leading shelves too full for a cell of `least_w` pixels.
     full: usize,
-    /// No narrower cell is placed; 0 when that is not known.
+    /// No narrower cell is placed. 0 when that is not known.
     least_w: u32,
 }
 
-/// A cell of the atlas: a bitmap with its empty row and column.
 #[derive(Clone, Copy)]
 struct Cell {
     x: u32,
@@ -221,7 +189,7 @@ struct Cell {
 }
 
 impl Packer {
-    /// One for cells of bitmaps of these widths.
+    /// For cells of bitmaps of these widths.
     fn of_widths(widths: impl Iterator<Item = u32>) -> Self {
         Packer {
             least_w: widths.min().map_or(0, |w| w + 1),
@@ -229,8 +197,8 @@ impl Packer {
         }
     }
 
-    /// The top left of a free `w x h` area of an atlas `side` pixels wide, or `None` when none
-    /// is left. The area has an empty pixel on each of its four sides inside the atlas.
+    /// The top left of a free `w x h` area in an atlas `side` pixels wide, or `None` when none is
+    /// left.
     fn place(&mut self, side: u32, w: u32, h: u32) -> Option<(u32, u32)> {
         let (cw, ch) = (w + 1, h + 1);
         let own = |cell: &Cell| (cell.w, cell.h) == (cw, ch);
@@ -240,7 +208,7 @@ impl Packer {
         Some((x + 1, y + 1))
     }
 
-    /// The smallest of the cells kept free that `fits` says yes to, which is no longer kept.
+    /// Takes the smallest of the kept cells that `fits`.
     fn take_kept(&mut self, fits: impl Fn(&Cell) -> bool) -> Option<(u32, u32)> {
         let cells = self.kept.iter().enumerate().filter(|(_, cell)| fits(cell));
         let (at, _) = cells.min_by_key(|(_, cell)| cell.w * cell.h)?;
@@ -248,7 +216,7 @@ impl Packer {
         Some((cell.x, cell.y))
     }
 
-    /// A cell to keep free for a bitmap of `w` by `h` pixels, if there is room.
+    /// Reserves a cell for a bitmap of `w` by `h` pixels, if there is room.
     fn keep(&mut self, side: u32, w: u32, h: u32) -> Option<Cell> {
         let (w, h) = (w + 1, h + 1);
         let (x, y) = self.place_cell(side.saturating_sub(1), w, h)?;
@@ -282,16 +250,16 @@ impl Packer {
     }
 }
 
-/// So many bitmaps that found no room have a cell kept for them when the atlas is packed again.
+/// Most refused bitmaps that get a cell when the atlas is packed again.
 const MAX_KEPT_CELLS: usize = 64;
 
-/// The bitmaps that found no room, with their sizes, height before width, the lowest first: at most
+/// The bitmaps that found no room, with their (height, width), the lowest first. At most
 /// [`MAX_KEPT_CELLS`].
 #[derive(Default)]
 struct Refused(Vec<((u32, u32), AtlasKey)>);
 
 impl Refused {
-    /// Notes the one of `key`, of `w` by `h` pixels. Returns whether it is kept, and was not there.
+    /// Returns whether the bitmap is kept and was not there before.
     fn note(&mut self, key: AtlasKey, w: u32, h: u32) -> bool {
         let entry = ((h, w), key);
         let at = self.0.partition_point(|&(size, _)| size <= entry.0);
@@ -306,7 +274,7 @@ impl Refused {
 
 struct Slot {
     entry: AtlasEntry,
-    /// Pixel rectangle in the atlas; `w == 0` means blank (not packed).
+    /// Pixel rectangle in the atlas. `w == 0` means blank and not packed.
     x: u32,
     y: u32,
     w: u32,
@@ -314,62 +282,82 @@ struct Slot {
     last_used: u64,
 }
 
-/// A square glyph atlas: a shelf packer with least-recently-used eviction, a
-/// CPU copy of its pixels and the queue of uploads for the GPU texture.
+impl Slot {
+    /// The slot of `bmp`, packed at `x` and `y` with `w` by `h` pixels, used in `frame`.
+    fn new(bmp: &Bitmap, (x, y, w, h): (u32, u32, u32, u32), frame: u64) -> Self {
+        let uv = Rect {
+            x: x as f32,
+            y: y as f32,
+            w: w as f32,
+            h: h as f32,
+        };
+        Slot {
+            entry: AtlasEntry {
+                uv,
+                left: bmp.left,
+                top: bmp.top,
+            },
+            x,
+            y,
+            w,
+            h,
+            last_used: frame,
+        }
+    }
+}
+
+/// A square glyph atlas: a shelf packer with least-recently-used eviction, a CPU copy of its pixels
+/// and the queue of uploads for the GPU texture.
 pub struct GlyphAtlas {
     size: u32,
-    /// The side it starts at, and goes back to when cleared.
+    /// The side it starts at and goes back to when cleared.
     initial: u32,
     max: u32,
     /// Bytes per pixel: 1 (grey coverage) or 4 (RGBA).
     bpp: u32,
     pixels: Vec<u8>,
     packer: Packer,
-    /// Looked up for every glyph of every frame: hashed with [`FxHashMap`]'s hasher, not
-    /// SipHash (glyph keys are the framework's, see [`crate::hash`]).
+    /// Looked up for every glyph of every frame, hence the fast hasher (see [`crate::hash`]).
     entries: FxHashMap<GlyphKey, Slot>,
-    /// Icons, in a map of their own: a glyph lookup (the hot one) hashes and compares glyph
-    /// keys alone. Every rule below (packing, eviction, wiping) treats both maps as one.
+    /// In a map of their own, so that the hot glyph lookup hashes and compares glyph keys alone.
     icons: FxHashMap<IconKey, Slot>,
     frame: u64,
     generation: u64,
     uploads: Vec<AtlasUpload>,
-    /// Bytes of region data in `uploads`.
     queued_bytes: usize,
-    /// What making room and copying pixels cost since [`GlyphAtlas::take_work`].
+    /// Work since [`GlyphAtlas::take_work`].
     work: u64,
-    /// The entries that take room, by when they were last used.
     taken: Taken,
-    /// Packing it again was looked at and makes no room: until another bitmap is placed, or a
-    /// smaller one finds none.
+    /// Packing again would make no room, until another bitmap is placed or a smaller one is
+    /// refused.
     is_tight: bool,
-    /// The frame it was last packed again in. Once a frame is the most: entries move, and what is
-    /// drawn is drawn once more for it, not twice.
+    /// The frame of the last repack. At most one a frame, because entries move and the scene must
+    /// be built again.
     packed_in: Option<u64>,
-    /// At its largest side it is packed again by [`GlyphAtlas::make_room`] alone, before a frame
-    /// draws, and not for a bitmap that finds no room.
+    /// At its largest side, only [`GlyphAtlas::make_room`] packs the atlas again, before a frame
+    /// draws.
     packs_first: bool,
-    /// The bitmaps that found no room since it was last packed.
     refused: Refused,
-    /// The frame that last looked whether packing it again makes room, and for how many bitmaps.
+    /// The frame of the last [`GlyphAtlas::cells_to_keep`], and how many refused bitmaps there
+    /// were.
     looked_in: Option<(u64, usize)>,
-    /// Packing it again would have made room for that one: [`GlyphAtlas::make_room`] looks again.
+    /// Packing again would make room, which is left to [`GlyphAtlas::make_room`].
     waits_for_pack: bool,
 }
 
-/// How many entries have pixels in the atlas. A blank one takes no room, so it is in no count.
+/// How many entries have pixels in the atlas. Blank ones are not counted.
 #[derive(Default)]
 struct Taken {
     all: usize,
-    /// Those used in this frame.
+    /// Used in this frame.
     used: usize,
-    /// Those used neither in this frame nor in the one before: the next bitmap that finds no room
-    /// evicts them.
+    /// Used neither in this frame nor in the one before. The next bitmap that finds no room evicts
+    /// them.
     stale: usize,
 }
 
 impl Taken {
-    /// Counts `slot`, last used at `last_used`, in or out as of `frame`.
+    /// Counts `slot` in or out as of `frame`.
     fn count(&mut self, slot: &Slot, frame: u64, is_added: bool) {
         if slot.w == 0 {
             return;
@@ -391,14 +379,12 @@ impl Taken {
 }
 
 impl GlyphAtlas {
-    /// A grey (coverage) atlas whose square side starts at `initial` px and
-    /// grows to at most `max` px.
+    /// A grey (coverage) atlas whose square side starts at `initial` px and grows to at most `max`
+    /// px.
     pub(crate) fn new(initial: u32, max: u32) -> Self {
         GlyphAtlas::with_bpp(initial, max, 1)
     }
 
-    /// A color atlas of straight sRGB RGBA pixels (4 bytes each), for
-    /// color glyphs; sizes as in [`GlyphAtlas::new`].
     pub(crate) fn new_color(initial: u32, max: u32) -> Self {
         GlyphAtlas::with_bpp(initial, max, 4)
     }
@@ -428,14 +414,12 @@ impl GlyphAtlas {
             looked_in: None,
             waits_for_pack: false,
         };
-        // The upload stream alone tells the backend the texture size.
+        // Only the upload stream tells the backend the texture size.
         atlas.uploads.push(AtlasUpload::Resize(size));
         atlas
     }
 
-    /// The work spent since the last call, in the units of [`crate::raster::work`]: the pixels
-    /// copied for the glyphs put in, and for an atlas that grew, was packed again or had its queue
-    /// made one upload, and the entries looked through for stale ones.
+    /// Returns the work spent since the last call, in units of [`crate::raster::work`].
     pub(crate) fn take_work(&mut self) -> u64 {
         std::mem::take(&mut self.work)
     }
@@ -455,7 +439,6 @@ impl GlyphAtlas {
         self.entries.len() + self.icons.len()
     }
 
-    /// The room of the glyph table and the icon table, for tests that a wipe frees them.
     #[cfg(test)]
     pub(crate) fn table_capacities(&self) -> (usize, usize) {
         (self.entries.capacity(), self.icons.capacity())
@@ -466,18 +449,16 @@ impl GlyphAtlas {
         self.len() == 0
     }
 
-    /// The LRU clock (see [`GlyphAtlas::begin_frame`]).
     pub(crate) fn frame(&self) -> u64 {
         self.frame
     }
 
-    /// Sets the LRU clock, so an atlas that shares frames with another one
-    /// ages its entries with it.
+    /// Sets the LRU clock, for an atlas that shares frames with another one.
     pub(crate) fn set_frame(&mut self, frame: u64) {
         if frame == self.frame {
             return;
         }
-        // After more than one frame, those of this atlas's last one are stale too.
+        // After more than one frame, the entries of this atlas's last frame are stale too.
         let kept = if frame == self.frame + 1 {
             self.taken.used
         } else {
@@ -488,21 +469,19 @@ impl GlyphAtlas {
         self.frame = frame;
     }
 
-    /// Whether a full atlas is packed again only by [`GlyphAtlas::make_room`].
     pub(crate) fn set_packs_first(&mut self, packs_first: bool) {
         self.packs_first = packs_first;
     }
 
-    /// Before a frame draws, for a bitmap that found no room in the one before: evicts the entries
-    /// that neither used and packs the rest again, or packs all more tightly if that makes room. It moves pixels
-    /// of the size of the atlas, several times: at the end of a frame it would come on top of all
-    /// that the frame drew, and what was drawn would have to be drawn again.
+    /// Evicts stale entries and packs the rest again, or packs all more tightly if that makes room.
+    /// Called before a frame draws: during the frame it would cost time on top of the drawing, and
+    /// what was drawn would have to be drawn again.
     pub(crate) fn make_room(&mut self) {
         if self.size < self.max {
             return;
         }
         let evicted = self.taken.stale > 0 && self.evict_stale();
-        // Looked at again: more may have been placed since the look that asked for this.
+        // More may have been placed since the look that asked for this.
         if std::mem::take(&mut self.waits_for_pack) {
             self.is_tight = false;
         }
@@ -512,65 +491,57 @@ impl GlyphAtlas {
         }
     }
 
-    /// Whether a bitmap that finds no room now may get some in a later frame: there are entries that
-    /// this frame did not use, or packing again may help.
+    /// Whether a bitmap that finds no room now may get some in a later frame.
     pub(crate) fn may_make_room_later(&self) -> bool {
         self.taken.used < self.taken.all || self.waits_for_pack || self.may_be_loose()
     }
 
-    /// Whether this frame left more than a sixteenth of the entries unused: worth packing the atlas
-    /// again for letters that are drawn, but from another sub-pixel position.
+    /// Whether this frame left more than a sixteenth of the entries unused, which makes a repack
+    /// worth it for letters that are drawn from another sub-pixel position.
     pub(crate) fn has_much_unused(&self) -> bool {
         (self.taken.all - self.taken.used) * 16 > self.taken.all
     }
 
-    /// The same at the start of the next frame, of those that neither used.
+    /// The same at the start of a frame, for stale entries.
     pub(crate) fn has_much_stale(&self) -> bool {
         self.taken.stale * 16 > self.taken.all
     }
 
-    /// Whether a bitmap of `w` by `h` pixels fits the atlas at its largest side with nothing else
-    /// in it.
+    /// Whether a `w` by `h` bitmap fits an empty atlas of the largest side.
     pub(crate) fn can_hold(&self, w: u32, h: u32) -> bool {
         // The empty first row and column, and the empty pixel past the bitmap.
         w.max(h).saturating_add(2) <= self.max
     }
 
-    /// Changes whenever existing entries move or are dropped (a repack, at
-    /// most one a frame); growing keeps pixel positions and does not change it. A
-    /// `uv` copied into a `Scene` before a change is stale, so callers must
-    /// compare this before and after building a scene and rebuild the scene
-    /// once if it changed during the build.
+    /// Changes whenever entries move or are dropped. Growing keeps positions and does not change
+    /// it. A `uv` copied into a `Scene` before a change is stale, so compare this before and after
+    /// building a scene and rebuild it once if it changed.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// Discards queued uploads and queues the whole atlas again (`Resize`
-    /// plus one full `Region`). Call whenever the GPU texture is recreated,
-    /// and while no surface exists.
+    /// Discards queued uploads and queues the whole atlas again. Call it whenever the GPU texture
+    /// is recreated, and while no surface exists.
     pub(crate) fn reupload_all(&mut self) {
         self.drop_uploads();
         self.uploads.push(AtlasUpload::Resize(self.size));
         self.push_full_region(self.pixels.clone());
     }
 
-    /// The atlas's side now, in pixels: it starts at the initial side and doubles, up to
-    /// [`GlyphAtlas::max_size`], as glyphs need room.
+    /// The current side in pixels. It doubles as glyphs need room, up to [`GlyphAtlas::max_size`].
     pub fn size(&self) -> u32 {
         self.size
     }
 
-    /// Forgets every glyph and wipes the pixels: the CPU copy, the regions queued and not
-    /// taken yet, and (through an [`AtlasUpload::Clear`] queued in their place) the GPU
-    /// texture. Which glyphs were drawn can tell what text was shown. The generation changes,
-    /// as entries are dropped.
+    /// Forgets every glyph and wipes the pixels, the queued regions and, through
+    /// [`AtlasUpload::Clear`], the GPU texture. Which glyphs were drawn can tell what text was
+    /// shown.
     ///
-    /// The atlas also goes back to its initial size, and allocates nothing as large as
-    /// itself: the host calls this under memory pressure too. It grows again as text needs.
+    /// The atlas goes back to its initial size and allocates nothing larger, because the host also
+    /// calls this under memory pressure.
     pub(crate) fn clear(&mut self) {
-        // A resize not taken yet is the only word the backend gets of the texture's size (a new
-        // atlas, or one queued again for a new surface): it is queued again, ahead of the
-        // clear, as is one to the smaller size.
+        // A resize that was not taken yet is the only word the backend gets of the texture's size,
+        // so it is queued again.
         let resized = self.drop_uploads() || self.size != self.initial;
         if self.size == self.initial {
             wipe(&mut self.pixels);
@@ -584,9 +555,7 @@ impl GlyphAtlas {
             self.uploads.push(AtlasUpload::Resize(self.size));
         }
         self.uploads.push(AtlasUpload::Clear);
-        // New tables, not cleared ones: a cleared table keeps every key in its memory, and
-        // the keys are the glyphs of what was shown. The old tables are freed (an app's
-        // allocator wipes freed memory) and the next draws grow new ones.
+        // A cleared table would keep the keys in its memory, and they tell what was shown.
         drop(std::mem::take(&mut self.entries));
         drop(std::mem::take(&mut self.icons));
         self.packer = Packer::default();
@@ -597,7 +566,7 @@ impl GlyphAtlas {
         self.generation += 1;
     }
 
-    /// Wipes and drops every queued upload. True when a resize was among them.
+    /// Wipes and drops every queued upload. Returns true when a resize was among them.
     fn drop_uploads(&mut self) -> bool {
         let mut resized = false;
         for upload in &mut self.uploads {
@@ -612,22 +581,19 @@ impl GlyphAtlas {
         resized
     }
 
-    /// Advances the LRU clock.
-    /// [`TextPainter::begin_frame`](crate::TextPainter::begin_frame) calls it: call that once per
-    /// frame, before drawing, and not this, which renews no budget for new glyphs.
+    /// Advances the LRU clock. [`TextPainter::begin_frame`](crate::TextPainter::begin_frame) calls
+    /// this. Call that one instead, because it also renews the budget for new glyphs.
     pub fn begin_frame(&mut self) {
         self.set_frame(self.frame + 1);
     }
 
-    /// Moves out the uploads queued since the last call, in the order the texture must get
-    /// them (see [`AtlasUpload`] on wiping their bytes).
+    /// Takes the queued uploads, in the order the texture must get them. See [`AtlasUpload`] on
+    /// wiping their bytes.
     pub fn take_uploads(&mut self) -> Vec<AtlasUpload> {
         self.queued_bytes = 0;
         std::mem::take(&mut self.uploads)
     }
 
-    /// Returns the cached entry, or rasterises (once) and packs it. `None`
-    /// when the rasteriser has nothing or the atlas is full at its maximum size.
     #[cfg(test)]
     pub(crate) fn get_or_insert(
         &mut self,
@@ -641,8 +607,7 @@ impl GlyphAtlas {
         self.insert(key, raster()?)
     }
 
-    /// How much of the atlas at its largest side is taken, with the empty row and column of each
-    /// entry: at most 1.
+    /// The share of the largest atlas that entries take, with their empty rows and columns.
     #[cfg(test)]
     pub(crate) fn taken_share(&self) -> f32 {
         let slots = self.entries.values().chain(self.icons.values());
@@ -650,13 +615,12 @@ impl GlyphAtlas {
         cells.sum::<u32>() as f32 / area(self.max - 1, 1) as f32
     }
 
-    /// The CPU copy of the atlas's pixels.
     #[cfg(test)]
     pub(crate) fn pixels(&self) -> &[u8] {
         &self.pixels
     }
 
-    /// Whether `key` is cached, without marking it used.
+    /// Does not mark the entry as used.
     #[cfg(test)]
     pub(crate) fn contains(&self, key: impl Into<AtlasKey>) -> bool {
         match key.into() {
@@ -665,7 +629,7 @@ impl GlyphAtlas {
         }
     }
 
-    /// The cached entry, marked as used this frame. Inlined, so a [`GlyphKey`] goes straight
+    /// The cached entry, marked as used this frame. Inlined, so that a [`GlyphKey`] goes straight
     /// to the glyph map.
     #[inline]
     pub(crate) fn get(&mut self, key: impl Into<AtlasKey>) -> Option<AtlasEntry> {
@@ -678,8 +642,9 @@ impl GlyphAtlas {
         Some(slot.entry)
     }
 
-    /// Puts `slot` in the table `key` belongs in, in place of any slot it had.
-    fn put(&mut self, key: AtlasKey, slot: Slot) {
+    /// Replaces any slot that `key` had, and returns the new entry.
+    fn put(&mut self, key: AtlasKey, slot: Slot) -> AtlasEntry {
+        let entry = slot.entry;
         self.taken.count(&slot, self.frame, true);
         let old = match key {
             AtlasKey::Glyph(k) => self.entries.insert(k, slot),
@@ -688,12 +653,11 @@ impl GlyphAtlas {
         if let Some(old) = old {
             self.taken.count(&old, self.frame, false);
         }
+        entry
     }
 
-    /// Packs `bmp` (replacing any entry for `key`). `None` when its data does
-    /// not match its size and the atlas's format, or it does not fit even at
-    /// the maximum size; the refused bitmap's bytes are wiped, as every copy the atlas lets go
-    /// of is.
+    /// Packs `bmp`, replacing any entry for `key`. `None` when its data does not match its size and
+    /// the atlas's format, or it does not fit. A refused bitmap is wiped.
     pub(crate) fn insert(
         &mut self,
         key: impl Into<AtlasKey>,
@@ -703,33 +667,14 @@ impl GlyphAtlas {
         let expected = (bmp.w as usize)
             .checked_mul(bmp.h as usize)
             .and_then(|n| n.checked_mul(self.bpp as usize));
-        // Cannot fit even in an empty atlas at max size: do not evict or grow for it.
+        // Do not evict or grow for a bitmap that cannot fit an empty atlas.
         let refused = expected != Some(bmp.data.len()) || bmp.w >= self.max || bmp.h >= self.max;
         if refused {
             wipe(&mut bmp.data);
             return None;
         }
         if bmp.w == 0 || bmp.h == 0 {
-            let entry = AtlasEntry {
-                uv: Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    w: 0.0,
-                    h: 0.0,
-                },
-                left: bmp.left,
-                top: bmp.top,
-            };
-            let slot = Slot {
-                entry,
-                x: 0,
-                y: 0,
-                w: 0,
-                h: 0,
-                last_used: self.frame,
-            };
-            self.put(key, slot);
-            return Some(entry);
+            return Some(self.put(key, Slot::new(&bmp, (0, 0, 0, 0), self.frame)));
         }
         let Some((x, y)) = self.place(key, bmp.w, bmp.h) else {
             wipe(&mut bmp.data);
@@ -737,6 +682,7 @@ impl GlyphAtlas {
         };
         self.work += bmp.data.len() as u64 / GLYPH_BYTES_A_UNIT;
         self.blit(x, y, bmp.w, bmp.h, &bmp.data);
+        let slot = Slot::new(&bmp, (x, y, bmp.w, bmp.h), self.frame);
         self.push_region(AtlasUpload::Region {
             x,
             y,
@@ -744,30 +690,10 @@ impl GlyphAtlas {
             h: bmp.h,
             data: bmp.data,
         });
-        let entry = AtlasEntry {
-            uv: Rect {
-                x: x as f32,
-                y: y as f32,
-                w: bmp.w as f32,
-                h: bmp.h as f32,
-            },
-            left: bmp.left,
-            top: bmp.top,
-        };
-        let slot = Slot {
-            entry,
-            x,
-            y,
-            w: bmp.w,
-            h: bmp.h,
-            last_used: self.frame,
-        };
-        self.put(key, slot);
-        Some(entry)
+        Some(self.put(key, slot))
     }
 
-    /// Finds room: pack, else evict stale entries and repack, else grow, else, at the largest
-    /// size, repack what is there more tightly.
+    /// Finds room: pack, else evict stale entries and repack, else grow, else repack more tightly.
     fn place(&mut self, key: AtlasKey, w: u32, h: u32) -> Option<(u32, u32)> {
         let mut evicted = false;
         let waits = self.packs_first && self.size >= self.max;
@@ -790,8 +716,8 @@ impl GlyphAtlas {
             if self.refused.note(key, w, h) {
                 self.is_tight = false;
             }
-            // A page of glyphs without room does not have each of them look: one a frame does, and
-            // without a budget, where no later frame is asked for, each time they have doubled.
+            // Only one refused glyph a frame looks for room. Without a budget no later frame is
+            // asked for, so another look comes each time their number has doubled.
             let has_looked = (self.looked_in).is_some_and(|(frame, count)| {
                 frame == self.frame && (self.packs_first || self.refused.0.len() < 2 * count)
             });
@@ -811,18 +737,16 @@ impl GlyphAtlas {
         }
     }
 
-    /// Whether a look at packing it again may find room.
     fn may_be_loose(&self) -> bool {
         self.size >= self.max && !self.is_tight && !self.refused.0.is_empty()
     }
 
-    /// The sizes of bitmaps that found no room, the tallest first, that get some when the atlas is
-    /// packed again with a cell kept for each: glyphs that came in a mixed order leave shelves half
-    /// used. None when that was looked at and nothing changed since, unless entries were `evicted`.
+    /// The (height, width) of refused bitmaps that would fit if the atlas were packed again with a
+    /// cell kept for each, the tallest first. Glyphs that came in a mixed order leave shelves half
+    /// used.
     ///
-    /// Looked for among all of them, then among the lower half, a quarter and so on to the lowest,
-    /// and then the same from the narrowest: the first that all fit. The look ends at
-    /// [`LOOK_WORK`], so in an atlas of very many entries not all of these are tried.
+    /// Tries all of them, then the lower half, a quarter and so on, then the same from the
+    /// narrowest, and returns the first set that fits. Stops at [`LOOK_WORK`].
     fn cells_to_keep(&mut self, evicted: bool) -> Vec<(u32, u32)> {
         if self.refused.0.is_empty() || !(evicted || self.may_be_loose()) {
             return Vec::new();
@@ -839,7 +763,7 @@ impl GlyphAtlas {
         narrowest.sort_unstable_by_key(|&(h, w)| (w, h));
         let mut spent = 0;
         for (from, sizes) in [lowest, narrowest].iter().enumerate() {
-            // All of them are the same ones from both ends.
+            // The full set is the same in both orders, so the second starts at half.
             let mut count = sizes.len() >> from;
             while count > 0 {
                 if spent >= LOOK_WORK {
@@ -859,8 +783,7 @@ impl GlyphAtlas {
         Vec::new()
     }
 
-    /// Whether an empty atlas takes `entries` and `cells`, the tallest first; both are in that
-    /// order.
+    /// Whether an empty atlas takes `entries` and `cells`, both sorted with the tallest first.
     fn fit_together(&self, entries: &[(u32, u32)], cells: &[(u32, u32)]) -> bool {
         let widths = entries.iter().chain(cells).map(|&(_, w)| w);
         let mut packer = Packer::of_widths(widths);
@@ -879,8 +802,7 @@ impl GlyphAtlas {
         cells.all(|&cell| fits(cell))
     }
 
-    /// Drops the entries (glyphs and icons) not used in the last two frames. Returns whether there
-    /// were any.
+    /// Drops the entries not used in the last two frames. Returns whether there were any.
     fn evict_stale(&mut self) -> bool {
         let frame = self.frame;
         let before = self.len();
@@ -890,8 +812,8 @@ impl GlyphAtlas {
         self.len() != before
     }
 
-    /// Packs the entries again from an empty atlas, the tallest first, with a cell kept for each of
-    /// `cells`, sizes in the same order. They move, so the generation changes.
+    /// Packs the entries again, the tallest first, and keeps a cell for each of `cells`, which are
+    /// in the same order. The generation changes.
     fn repack(&mut self, cells: &[(u32, u32)]) {
         let frame = self.frame;
         self.work += area(self.size, self.bpp) as u64 / REPACKED_BYTES_A_UNIT
@@ -907,7 +829,8 @@ impl GlyphAtlas {
             .collect();
         let widths = (keys.iter().map(|&(_, (_, w, ..))| w)).chain(cells.iter().map(|&(_, w)| w));
         let mut packer = Packer::of_widths(widths);
-        // Tallest first packs shelves tightly; old position breaks ties so the result is stable.
+        // Tallest first packs shelves tightly. The old position breaks ties, so the result is
+        // stable.
         keys.sort_by_key(|&(_, (h, w, y, x))| (std::cmp::Reverse(h), std::cmp::Reverse(w), y, x));
         self.refused = Refused::default();
         let mut to_keep = cells.iter().peekable();
@@ -934,8 +857,8 @@ impl GlyphAtlas {
                     slot.entry.uv.y = ny as f32;
                 }
                 None => {
-                    // Rare, after an eviction: what fitted in another order may not in this one.
-                    // The glyph is a new one again.
+                    // Rare: what fitted in another order may not fit in this one. The glyph is
+                    // rasterised again.
                     match key {
                         AtlasKey::Glyph(k) => self.entries.remove(&k),
                         AtlasKey::Icon(k) => self.icons.remove(&k),
@@ -949,8 +872,8 @@ impl GlyphAtlas {
         packer.kept = kept;
         // Narrower ones may come from here on.
         (packer.full, packer.least_w) = (0, 0);
-        // The old block takes the new pixels, for the upload: nothing of what it held is left, and
-        // one block of the size of the atlas is made and not two.
+        // Reuses the old block for the upload. That overwrites what it held and saves an
+        // allocation.
         let mut old = std::mem::replace(&mut self.pixels, fresh);
         old.copy_from_slice(&self.pixels);
         self.packer = packer;
@@ -965,8 +888,8 @@ impl GlyphAtlas {
         self.push_full_region(old);
     }
 
-    /// Doubles the side. The new texture starts as zeros, so the old pixels are all it needs: they
-    /// go as one region, and with them the regions still queued, which they hold.
+    /// Doubles the side. The new texture starts as zeros, so one region with the old pixels is
+    /// enough. It replaces the queued regions.
     fn grow(&mut self) {
         let old_side = self.size;
         let new = (self.size * 2).min(self.max);
@@ -1003,11 +926,8 @@ impl GlyphAtlas {
         });
     }
 
-    /// Queues a region. When the queued regions add up to more than two
-    /// copies of the atlas (nobody has taken them for a while), they collapse
-    /// into one full region after the last resize, which rebuilds the same
-    /// texture. So the queue stays under three atlas copies, and the copy is
-    /// made at most once per atlas-worth of new pixels.
+    /// Queues a region. When the queue holds more than two copies of the atlas, because nobody has
+    /// taken it for a while, it collapses into one full region.
     fn push_region(&mut self, region: AtlasUpload) {
         if let AtlasUpload::Region { data, .. } = &region {
             self.queued_bytes += data.len();
@@ -1019,14 +939,7 @@ impl GlyphAtlas {
             if self.drop_uploads() {
                 self.uploads.push(AtlasUpload::Resize(self.size));
             }
-            self.queued_bytes = self.pixels.len();
-            self.uploads.push(AtlasUpload::Region {
-                x: 0,
-                y: 0,
-                w: self.size,
-                h: self.size,
-                data: self.pixels.clone(),
-            });
+            self.push_full_region(self.pixels.clone());
         }
     }
 
@@ -1041,7 +954,6 @@ impl GlyphAtlas {
     }
 }
 
-/// The slot of `key` in the glyph map or the icon map.
 #[inline]
 fn slot_mut<'a>(
     glyphs: &'a mut FxHashMap<GlyphKey, Slot>,
@@ -1054,8 +966,7 @@ fn slot_mut<'a>(
     }
 }
 
-/// The pixels and the regions still queued are wiped when the atlas goes (the app's end, or a
-/// painter dropped): which glyphs were drawn can tell what text was shown.
+/// Which glyphs were drawn can tell what text was shown.
 impl Drop for GlyphAtlas {
     fn drop(&mut self) {
         wipe(&mut self.pixels);
@@ -1063,11 +974,9 @@ impl Drop for GlyphAtlas {
     }
 }
 
-/// Zeroes `values` (pixels, coverage, or a region's data) before they are freed or reused:
-/// which glyphs were drawn can tell what text was shown. The rasteriser's own buffers use it
-/// too. One fill, then a barrier the compiler must assume reads the zeros, so that they are not
-/// removed as dead stores: `zeroize`'s own wipe writes byte by byte, about a quarter of a
-/// nanosecond each.
+/// Zeroes `values` before they are freed or reused, because glyph pixels tell what text was shown.
+/// The barrier keeps the fill from being removed as a dead store. `zeroize`'s own wipe is slower,
+/// because it writes byte by byte.
 pub(crate) fn wipe<Z: DefaultIsZeroes>(values: &mut [Z]) {
     #[cfg(test)]
     WIPED.with(|w| w.set(w.get() + std::mem::size_of_val(values)));
@@ -1077,12 +986,10 @@ pub(crate) fn wipe<Z: DefaultIsZeroes>(values: &mut [Z]) {
 
 #[cfg(test)]
 thread_local! {
-    /// Bytes [`wipe`] has zeroed on this thread, for tests that each copy is wiped.
     static WIPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Counts `bytes` as wiped, for buffers that cannot go through [`wipe`] (see
-/// `colr::path::overwrite`).
+/// Counts `bytes` as wiped, for buffers that do not go through [`wipe`].
 #[cfg(test)]
 pub(crate) fn count_wiped(bytes: usize) {
     WIPED.with(|w| w.set(w.get() + bytes));
@@ -1096,7 +1003,6 @@ pub(crate) fn wiped_by(f: impl FnOnce()) -> usize {
     WIPED.with(std::cell::Cell::get)
 }
 
-/// Bytes of a square of `side` pixels of `bpp` bytes.
 fn area(side: u32, bpp: u32) -> usize {
     side as usize * side as usize * bpp as usize
 }

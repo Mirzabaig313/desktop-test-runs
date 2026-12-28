@@ -1,6 +1,3 @@
-//! The decoding of the window's input messages: where a pointer's samples come from, a pointer
-//! that is gone, the wheel's setting, and what is no input.
-
 use std::cell::Cell;
 
 use framebind_core::Modifiers;
@@ -19,15 +16,15 @@ const SHIFT: Modifiers = Modifiers {
     meta: false,
 };
 
-/// Windows' answers: pointer 1 is a pen with three samples, at (110, 220), (120, 230) and
-/// (130, 240) on the screen; the client area's corner is at (100, 200).
+/// Pointer 1 is a pen with samples at (110, 220), (120, 230) and (130, 240) on the screen. The
+/// client area's corner is at (100, 200).
 struct Reads {
     history: Cell<Option<bool>>,
-    /// Whether the mouse sends pointer messages.
+    /// The mouse sends pointer messages.
     mouse_is_pointer: bool,
-    /// Whether Windows gives the client area's place.
+    /// Windows gives the client area's place.
     placed: bool,
-    /// The flags each pointer record carries.
+    /// In every pointer record.
     flags: u32,
 }
 
@@ -96,8 +93,7 @@ fn reads() -> Reads {
     }
 }
 
-/// The scroll a wheel message makes at a scale of 1: where it is in the client area and how far
-/// it moves.
+/// Where the scroll is in the client area, and how far it goes, at a scale of 1.
 fn scrolled(input: Option<InputMessage>) -> (f32, f32, f32) {
     let Some(InputMessage::Wheel {
         wheel,
@@ -119,7 +115,7 @@ const TOLD: Option<Viewport> = Some(Viewport {
 });
 const NOW: i64 = 5_000;
 
-/// A pointer message's `wparam`: the id, and the flags in range.
+/// The `wparam` of a pointer that is in range.
 fn pointer_of(id: u16) -> usize {
     usize::from(id) | 0x0002 << 16
 }
@@ -138,7 +134,7 @@ fn samples(input: Option<InputMessage>) -> (PointerStep, Vec<(i32, f32, f32, i64
 #[test]
 fn a_hover_has_its_history_in_client_pixels() {
     let reads = reads();
-    // The message's own position is ignored: any process can post one.
+    // The message's own position is ignored, since any process can post one.
     let lparam = 0x7FFF_7FFF;
     let input = decode((WM_POINTERUPDATE, pointer_of(1), lparam), &reads, TOLD, NOW);
     let (step, seen) = samples(input);
@@ -254,11 +250,11 @@ fn the_newest_samples_are_kept() {
 #[test]
 fn a_pointer_wheel_reads_its_delta_and_place_from_windows() {
     const WM_POINTERWHEEL: u32 = 0x024E;
-    // The message says a notch back at the screen's corner; Windows' record says two notches
+    // The message says one notch back at the screen's corner. Windows' record says two notches
     // forward at (130, 240).
     let wparam = 1 | usize::from((-120_i16).cast_unsigned()) << 16;
     let input = decode((WM_POINTERWHEEL, wparam, 0), &reads(), TOLD, NOW);
-    // Three lines of 16 dp a notch, two notches.
+    // Three lines of 16 dp per notch, two notches.
     assert_eq!(scrolled(input), (30.0, 40.0, 96.0));
 }
 
@@ -271,7 +267,7 @@ fn a_pointer_wheel_windows_refuses_is_dropped() {
 #[test]
 fn an_old_wheel_counts_only_while_the_mouse_is_no_pointer() {
     const WM_MOUSEWHEEL: u32 = 0x020A;
-    // The message's own place, which any process can post, is (1000, 1000).
+    // The message says (1000, 1000), which any process can post.
     let message = (WM_MOUSEWHEEL, 120 << 16, 1000 | 1000 << 16);
     assert!(
         decode(message, &reads(), TOLD, NOW).is_none(),
@@ -281,7 +277,7 @@ fn an_old_wheel_counts_only_while_the_mouse_is_no_pointer() {
         mouse_is_pointer: false,
         ..reads()
     };
-    // Where Windows kept the cursor for the message: (150, 260), so (50, 60) in the client.
+    // Windows had the cursor at (150, 260), which is (50, 60) in the client area.
     assert_eq!(
         scrolled(decode(message, &old_mouse, TOLD, NOW)),
         (50.0, 60.0, 48.0)
@@ -290,7 +286,7 @@ fn an_old_wheel_counts_only_while_the_mouse_is_no_pointer() {
 
 #[test]
 fn the_flags_come_from_windows_not_the_message() {
-    // The message says the first button is down; Windows' record says the second, in contact.
+    // The message says that the first button is down, and Windows' record says the second.
     let reads = Reads {
         flags: 0x0002 | 0x0004 | 0x0020,
         ..reads()

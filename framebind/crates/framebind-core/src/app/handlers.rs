@@ -1,5 +1,5 @@
-//! The handler slots of an [`Element`], one function per kind, for [`App::call`](super::App)
-//! and its siblings to take a handler out and put it back.
+//! The handler slots of an [`Element`], for [`App::call`](super::App) to take a handler out and put
+//! it back.
 
 use crate::element::{
     ActionHandler, ActivateHandler, AdjustHandler, BackHandler, DownHandler, Element, HoverHandler,

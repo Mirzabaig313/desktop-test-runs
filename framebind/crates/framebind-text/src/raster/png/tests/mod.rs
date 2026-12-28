@@ -1,6 +1,5 @@
-//! Tests of the PNG decoder, and the PNG writer and strike tables they share with the strike
-//! tests. Every PNG here is made by [`encode`], whose CRC-32, Adler-32 and Huffman codes are its
-//! own, or by zlib 1.2.12 (the vectors of `inflate.rs`).
+//! Tests of the PNG decoder. Every PNG here is made by [`encode`], which shares no code with the
+//! decoder, by zlib 1.2.12, or taken from Noto Color Emoji.
 
 use super::{Checksums, PngError, decode, decode_with};
 use encode::{Deflate, Spec};
@@ -12,8 +11,7 @@ pub(crate) mod fonts;
 mod image;
 mod inflate;
 
-/// A spec of `rows` (packed samples, `h` rows) with no palette, filter 0, stored blocks and one
-/// `IDAT` chunk.
+/// No palette, filter 0, stored blocks and one `IDAT` chunk.
 pub(crate) fn spec(w: u32, h: u32, color_type: u8, depth: u8, rows: &[u8]) -> Spec<'_> {
     Spec {
         w,
@@ -29,7 +27,7 @@ pub(crate) fn spec(w: u32, h: u32, color_type: u8, depth: u8, rows: &[u8]) -> Sp
     }
 }
 
-/// `w` x `h` RGBA pixels of a pattern with every byte value in each channel.
+/// A pattern with every byte value in each channel.
 fn pattern_rgba(w: u32, h: u32) -> Vec<u8> {
     (0..w * h)
         .flat_map(|i| {
@@ -44,12 +42,11 @@ fn pattern_rgba(w: u32, h: u32) -> Vec<u8> {
         .collect()
 }
 
-/// The RGBA the decoder made of `png`, a `w` x `h` image, copied out of its wiped buffer.
 fn decoded(png: &[u8], w: u32, h: u32) -> Result<Vec<u8>, PngError> {
     decode(png, w, h).map(|rgba| rgba.to_vec())
 }
 
-/// `png`'s chunks as (type, data), after the signature.
+/// As (type, data), after the signature.
 fn chunks_of(png: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     let mut out = Vec::new();
     let mut at = 8;
@@ -62,7 +59,7 @@ fn chunks_of(png: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     out
 }
 
-/// A PNG of these chunks, each with its right CRC.
+/// Each chunk gets its right CRC.
 fn png_of(chunks: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
     let mut out = encode::SIGNATURE.to_vec();
     for (kind, data) in chunks {
@@ -71,8 +68,7 @@ fn png_of(chunks: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
     out
 }
 
-/// A `w` x `h` grey image of 8 bits whose `IDAT` holds `stream` as it is: a zlib stream made by
-/// hand for a test of the inflater.
+/// A `w` x `h` 8-bit grey image whose `IDAT` holds `stream` as it is.
 fn grey_with_stream(w: u32, h: u32, stream: &[u8]) -> Vec<u8> {
     png_of(&[
         (*b"IHDR", encode::ihdr(w, h, 8, 0, 0)),
@@ -81,15 +77,13 @@ fn grey_with_stream(w: u32, h: u32, stream: &[u8]) -> Vec<u8> {
     ])
 }
 
-/// The rows of a `w` x `h` grey image of 8 bits whose every pixel is `value`, each with its
-/// filter byte 0: what an inflater must produce for it.
+/// The rows of a grey image of `value`, each with its filter byte 0.
 fn grey_raw(w: u32, h: u32, value: u8) -> Vec<u8> {
     (0..h)
         .flat_map(|_| std::iter::once(0).chain(std::iter::repeat_n(value, w as usize)))
         .collect()
 }
 
-/// RGBA of a grey `w` x `h` image whose every pixel is `value`.
 fn grey_rgba(w: u32, h: u32, value: u8) -> Vec<u8> {
     [value, value, value, 255].repeat((w * h) as usize)
 }
@@ -99,7 +93,7 @@ fn checksums_are_skipped_only_when_asked() {
     use crate::raster::work::Work;
     let rows = [7u8; 4];
     let mut png = encode::png(&spec(2, 2, 0, 8, &rows));
-    // The last byte of the image data's chunk is its CRC's; the Adler-32 ends its data.
+    // The Adler-32 ends the image data.
     let idat_end = png.len() - 12;
     png[idat_end - 5] ^= 1;
     png[idat_end - 1] ^= 1;
@@ -109,8 +103,8 @@ fn checksums_are_skipped_only_when_asked() {
     assert_eq!(skipped, Ok(grey_rgba(2, 2, 7)));
 }
 
-/// Three PNGs from Noto Color Emoji's `CBDT` strikes (`tests/fixtures/noto-png/`, OFL): an
-/// 8-bit and a 4-bit palette flag and its one RGBA PNG, each 136 by 128 px.
+/// From Noto Color Emoji's `CBDT` strikes (OFL): an 8-bit and a 4-bit palette flag and an RGBA PNG,
+/// each 136 by 128 px.
 const NOTO_PNGS: [(&str, &[u8]); 3] = [
     (
         "noto-flag-palette8",
@@ -126,8 +120,6 @@ const NOTO_PNGS: [(&str, &[u8]); 3] = [
     ),
 ];
 
-/// The real PNGs decode, with see-through and opaque pixels where a flag on a clear ground has
-/// them.
 #[test]
 fn noto_pngs_decode() {
     for (name, png) in NOTO_PNGS {
@@ -138,9 +130,7 @@ fn noto_pngs_decode() {
     }
 }
 
-/// The PNGs the `strike_png` fuzz target starts from ([`crate::font::fuzz_seeds`] writes them
-/// with their tails): images of every colour type the decoder reads, every row filter and block
-/// kind, image data over several chunks, the zlib vectors, and the three Noto PNGs.
+/// The PNGs the `strike_png` fuzz target starts from.
 pub(crate) fn seed_pngs() -> Vec<(String, Vec<u8>)> {
     let rgba = pattern_rgba(7, 5);
     let grey: Vec<u8> = (0..35).map(|i| (i * 7) as u8).collect();
@@ -182,7 +172,6 @@ pub(crate) fn seed_pngs() -> Vec<(String, Vec<u8>)> {
     seeds
 }
 
-/// Every seed PNG decodes, at the size its own header gives.
 #[test]
 fn seed_pngs_decode() {
     for (name, png) in seed_pngs() {

@@ -1,8 +1,6 @@
-//! The dialog's island motion on the Poco's window (1268 by 2756 px at 3.25 px per dp, 120 Hz
-//! frames, a safe area of 32 dp at the top and 24 dp at the bottom): the shape the canvas draws,
-//! the content's fade, the handover to the card's own look at rest, and what can be pressed while
-//! the island moves. The shape is read from the fill in the surface colour, the content from the
-//! glyphs inside the card's box, the card's box from its accessibility node.
+//! The dialog's island motion on a phone's window, at 120 Hz. The shape is read from the fill in
+//! the surface colour, the content from the glyphs inside the card's box, and the card's box from
+//! its accessibility node.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -21,50 +19,43 @@ use super::{
 };
 use crate::{Dialog, DialogMotion, button, column, dialog, row, spacer, text};
 
-/// The Poco's window, in px, and its density.
 const WIDTH_PX: u32 = 1268;
 const HEIGHT_PX: u32 = 2756;
 const SCALE: f32 = 3.25;
-/// One 120 Hz frame, in ns.
+/// One 120 Hz frame.
 const FRAME_NS: i64 = 8_333_333;
-/// The Poco's safe area, in dp.
+/// In dp.
 const SAFE_AREA: Edges = Edges {
     top: 32.0,
     end: 0.0,
     bottom: 24.0,
     start: 0.0,
 };
-/// The pill, in px: 120 by 36 dp, centred on the window, 8 dp below the safe area's top.
+/// 120 by 36 dp, centred on the window, 8 dp below the safe area's top.
 const PILL_PX: [f32; 4] = [439.0, 130.0, 829.0, 247.0];
-/// The pill's corner radius in px: half its height.
 const PILL_RADIUS_PX: f32 = 18.0 * SCALE;
-/// The card's corner radius in px.
 const CARD_RADIUS_PX: f32 = 20.0 * SCALE;
-/// How long the content fades in and out, in ms.
 const CONTENT_IN_MS: f32 = 200.0;
 const CONTENT_OUT_MS: f32 = 150.0;
 /// The part of its travel over which the shape's fill and shadow fade in.
 const SHAPE_FADE_PROGRESS: f32 = 0.35;
-/// The number of live elements of the delete screen with a platform dialog, as the switch to
-/// the Material motion left it.
 const PLATFORM_LIVE_ELEMENTS: usize = 19;
 
-/// A box's left, top, right and bottom edges, from x, y, w and h.
+/// Left, top, right and bottom from x, y, w and h.
 fn edges(b: [f32; 4]) -> [f32; 4] {
     [b[0], b[1], b[0] + b[2], b[1] + b[3]]
 }
 
-/// What a drawn frame showed of the dialog.
 #[derive(Clone, Copy, Debug)]
 struct Drawn {
     /// The last fill in the surface colour (the shape while the island moves, the card at rest):
-    /// its left, top, right and bottom edges in px, its top-left radius in px, and its alpha.
+    /// its edges in px, its top-left radius in px, and its alpha.
     shape: Option<([f32; 4], f32, f32)>,
     /// How many fills in the surface colour are drawn.
     surfaces: usize,
     /// The most opaque scrim fill, as a share of the scrim colour's alpha.
     scrim: f32,
-    /// The most opaque glyph inside the card's rest box: the content's opacity.
+    /// The most opaque glyph inside the card's rest box.
     content: f32,
 }
 
@@ -101,7 +92,6 @@ impl Drawn {
     }
 }
 
-/// The delete screen and what its tests read.
 struct Fixture {
     app: App,
     open: Signal<bool>,
@@ -112,11 +102,8 @@ struct Fixture {
     dark: bool,
 }
 
-/// What the screen hands its test once built.
 type Out = Rc<RefCell<Option<Signal<bool>>>>;
 
-/// The delete dialog with `motion`, and `spring` for the island when given; a Delete adds one
-/// to `deleted`.
 fn delete_dialog(
     open: Signal<bool>,
     deleted: &Rc<Cell<u32>>,
@@ -138,17 +125,15 @@ fn delete_dialog(
     }
 }
 
-/// A screen with "Behind" and "Open" buttons and the delete dialog, on the Poco's window.
+/// A screen with "Behind" and "Open" buttons and the delete dialog.
 fn fixture_with(motion: DialogMotion, animated: bool) -> Fixture {
     fixture_in(motion, animated, SAFE_AREA)
 }
 
-/// [`fixture_with`] with `safe_area` in place of the Poco's.
 fn fixture_in(motion: DialogMotion, animated: bool, safe_area: Edges) -> Fixture {
     fixture_on(motion, None, animated, safe_area)
 }
 
-/// [`fixture_in`] with `spring` set on the dialog when given.
 fn fixture_on(
     motion: DialogMotion,
     spring: Option<SpringConfig>,
@@ -199,7 +184,7 @@ fn fixture(motion: DialogMotion) -> Fixture {
     fixture_with(motion, true)
 }
 
-/// The card's box at rest, in px (left, top, right, bottom), from a dialog opened in one frame.
+/// The card's box at rest, in px, from a dialog opened in one frame.
 fn rest_card() -> [f32; 4] {
     rest_card_in(SAFE_AREA).0
 }
@@ -224,14 +209,14 @@ impl Fixture {
         self.app.update(move || o.get_untracked())
     }
 
-    /// Draws the next 120 Hz frame; its instances, or `None` when it draws nothing.
+    /// The next 120 Hz frame, or `None` when nothing is drawn.
     fn frame(&mut self) -> Option<InstanceData> {
         self.ns += FRAME_NS;
         let out = self.app.frame(self.ns)?;
         Some(testing::instances(&out.scene))
     }
 
-    /// Draws 120 Hz frames until one is not drawn (or `max` were), and says what each showed.
+    /// Draws 120 Hz frames until one is not drawn, or `max` were.
     fn play(&mut self, card: [f32; 4], max: usize) -> Vec<Drawn> {
         let dark = self.dark;
         (0..max)
@@ -240,7 +225,6 @@ impl Fixture {
             .collect()
     }
 
-    /// Draws frames until the content shows; returns them.
     fn play_until_content(&mut self, card: [f32; 4]) -> Vec<Drawn> {
         let mut run = Vec::new();
         while run.last().is_none_or(|d: &Drawn| d.content == 0.0) {
@@ -253,26 +237,24 @@ impl Fixture {
         run
     }
 
-    /// Draws a frame of what is there now, even when nothing changed.
+    /// Draws a frame even when nothing changed.
     fn repainted(&mut self) -> InstanceData {
         self.app.repaint_all();
         self.frame().expect("drawn")
     }
 
-    /// The bounds in px of the node named `name` of role `role`: left, top, right, bottom.
+    /// The bounds in px: left, top, right, bottom.
     fn node(&mut self, role: Role, name: &str) -> [f32; 4] {
         let u = tree(&mut self.app);
         node_px(&u, labelled(&u, role, name).0)
     }
 
-    /// The centre of the node named `name` of role `role`, in px.
     fn centre(&mut self, role: Role, name: &str) -> (f32, f32) {
         let u = tree(&mut self.app);
         let (x, y) = middle(bounds(&u, labelled(&u, role, name).0));
         (x * SCALE, y * SCALE)
     }
 
-    /// Taps "Open", which opens the dialog from a pointer handler.
     fn open_by_tap(&mut self) {
         let at = self.centre(Role::Button, "Open");
         tap(&mut self.app, at.0, at.1);
@@ -284,13 +266,12 @@ impl Fixture {
     }
 }
 
-/// Node `id`'s bounds in px (a node's bounds are in dp): left, top, right, bottom.
+/// Node `id`'s bounds in px: left, top, right, bottom.
 fn node_px(u: &TreeUpdate, id: NodeId) -> [f32; 4] {
     let b = bounds(u, id);
     [b.x0, b.y0, b.x1, b.y1].map(|v| v as f32 * SCALE)
 }
 
-/// Whether node `id` is disabled.
 fn is_disabled(u: &TreeUpdate, id: NodeId) -> bool {
     u.nodes
         .iter()
@@ -313,7 +294,7 @@ fn inside_rounded(inner: [f32; 4], outer: [f32; 4], radius: f32) -> bool {
     })
 }
 
-/// The box of every glyph inside `card` (left, top, right, bottom in px) drawn with alpha.
+/// The box of every glyph inside `card` drawn with alpha.
 fn content_glyphs(i: &InstanceData, card: [f32; 4]) -> Vec<[f32; 4]> {
     i.glyphs
         .iter()
@@ -323,7 +304,6 @@ fn content_glyphs(i: &InstanceData, card: [f32; 4]) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// Asserts that two boxes in px differ by at most `tolerance` on every edge.
 fn assert_near(a: [f32; 4], b: [f32; 4], tolerance: f32, what: &str) {
     let most = (0..4).map(|i| (a[i] - b[i]).abs()).fold(0.0, f32::max);
     assert!(
@@ -373,7 +353,6 @@ fn the_enter_grows_a_pill_into_the_card() {
     assert_eq!((last_radius, alpha), (CARD_RADIUS_PX, 1.0));
 }
 
-/// Opens the delete dialog of `f` in one frame, plays its enter and returns what each frame drew.
 fn enter_run(motion: DialogMotion, spring: Option<SpringConfig>) -> Vec<Drawn> {
     let card = rest_card();
     let mut f = fixture_on(motion, spring, true, SAFE_AREA);
@@ -412,8 +391,8 @@ fn the_shape_fades_over_a_third_of_travel() {
             _ => {}
         }
     }
-    // Several frames are partly faded beyond a tenth of the way (the old end of the fade), and
-    // the first full frame comes only past a third.
+    // Several frames are partly faded beyond a tenth of the way, and the first full frame comes
+    // only past a third.
     assert!(checked.0 >= 3 && checked.1 >= 1, "{checked:?}");
 }
 
@@ -493,8 +472,8 @@ fn the_platform_motion_ignores_the_island_spring() {
 
 #[test]
 fn a_tap_open_draws_the_pill_at_once() {
-    // Opened from a pointer handler, the first step has time behind it, before the card's
-    // first layout.
+    // Opened from a pointer handler, the first step has time behind it, before the card's first
+    // layout.
     let card = rest_card();
     let mut f = fixture(DialogMotion::Island);
     f.open_by_tap();
@@ -509,8 +488,7 @@ fn a_tap_open_draws_the_pill_at_once() {
         );
     }
     assert!(alpha < 1.0, "still fading in: {first:?}");
-    // The spring is slow at its start: the scrim is under one 8-bit step of its colour on the
-    // first frame, and has grown by the fourth.
+    // The spring is slow at its start: the scrim is under one 8-bit step on the first frame.
     assert!(first.scrim < 0.1, "a light scrim: {first:?}");
     assert!(run[3].scrim > first.scrim, "it grows: {run:?}");
 }
@@ -532,17 +510,14 @@ fn content_waits_for_the_gap_rule_then_fades() {
         run.push(d);
     }
     let first = shown.expect("the content shows");
-    // The latch sets on step 46 (0.38 s), when the shape is within the gap rule; the frame
-    // after it is the first to show the content.
+    // The latch sets on step 46, and the frame after it is the first to show the content.
     assert_eq!(first, 47, "the first frame that shows the content");
     assert!(run[..first].iter().all(|d| d.content == 0.0));
-    // The fade starts on the step the latch sets, so the first frame that shows it is one step
-    // in; it follows a decelerating quint over `CONTENT_IN_MS`.
+    // The fade starts on the step the latch sets, so the first frame that shows it is one step in.
     let fade = |t: f32| 1.0 - (1.0 - t.min(1.0)).powi(5);
     assert_curve(&run[first..], CONTENT_IN_MS, fade);
 }
 
-/// Asserts that every content glyph drawn in `i` lies inside the shape `d` shows.
 fn assert_content_inside(i: &InstanceData, d: &Drawn, card: [f32; 4]) {
     let (shape, radius, _) = d.shape.expect("a shape");
     let glyphs = content_glyphs(i, card);
@@ -556,13 +531,13 @@ fn assert_content_inside(i: &InstanceData, d: &Drawn, card: [f32; 4]) {
     }
 }
 
-/// The most frames of a run of the slowest springs in these tests: 13.6 s at 120 Hz, with room.
+/// 13.6 s at 120 Hz, with room.
 const SLOW_RUN_FRAMES: usize = 2_500;
 
 #[test]
 fn a_swinging_spring_keeps_the_content_inside_the_shape() {
     // A damping ratio of 0.05 swings the spring far back under the card after the content has
-    // latched; the shape holds at the latch's progress, so the content never leaves it.
+    // latched. The shape holds at the latch's progress, so the content never leaves it.
     let (card, spring) = (rest_card(), SpringConfig::new(60.0, 0.05));
     let mut f = fixture_on(DialogMotion::Island, Some(spring), true, SAFE_AREA);
     f.set_open(true);
@@ -586,8 +561,8 @@ fn a_swinging_spring_keeps_the_content_inside_the_shape() {
 
 #[test]
 fn no_latch_before_the_first_layout() {
-    // With no top inset, a pill at the corner of a box not laid out has a gap under the gap
-    // rule's threshold; a dialog opened from a pointer handler steps once before its layout.
+    // With no top inset, a pill at the corner of a box not laid out has a gap under the gap rule's
+    // threshold. A dialog opened from a pointer handler steps once before its layout.
     let area = Edges {
         top: 0.0,
         ..SAFE_AREA
@@ -624,7 +599,7 @@ fn no_latch_before_the_first_layout() {
 }
 
 /// Asserts that frame `k` of `run` shows the content at `curve((k + 1) * frame / length_ms)`,
-/// within the 8-bit alpha's step, until the curve ends.
+/// within an 8-bit step of alpha, until the curve ends.
 fn assert_curve(run: &[Drawn], length_ms: f32, curve: impl Fn(f32) -> f32) {
     let frame_ms = FRAME_NS as f32 / 1e6;
     let steps = (length_ms / frame_ms).ceil() as usize;
@@ -673,7 +648,7 @@ struct CardLook {
     radii: [f32; 4],
     fill: [f32; 4],
     shadow_bounds: [f32; 4],
-    /// The shadow's radius, blur and alpha.
+    /// Radius, blur and alpha.
     shadow: [f32; 3],
 }
 
@@ -699,13 +674,12 @@ fn the_swap_frames_match_the_cards_own_quad() {
     let mut f = fixture(DialogMotion::Island);
     f.set_open(true);
     let mut enter = Vec::new();
-    // Bounded: a motion that never ends fails here rather than hanging.
     for i in (0..MAX_FRAMES).map_while(|_| f.frame()) {
         enter.push(i);
     }
     let rest = card_look(enter.last().expect("frames"));
-    // The step that settles the spring puts the shape at `p = 1` exactly and the canvas draws
-    // it once more; the card takes over on the next step.
+    // The step that settles the spring puts the shape at `p = 1` and the canvas draws it once more.
+    // The card takes over on the next step.
     let before = card_look(&enter[enter.len() - 2]);
     assert_near(
         before.bounds,
@@ -743,7 +717,6 @@ fn a_close_fades_the_content_then_shrinks() {
     let delete = f.node(Role::Button, "Delete");
     f.set_open(false);
     let mut run = Vec::new();
-    // Bounded: a motion that never ends fails here rather than hanging.
     for i in (0..MAX_FRAMES).map_while(|_| f.frame()) {
         let d = Drawn::of(&i, card, false);
         if d.content > 0.0 {
@@ -755,8 +728,7 @@ fn a_close_fades_the_content_then_shrinks() {
         }
         run.push(d);
     }
-    // The first step of a close has no time behind it (the close came from outside a frame),
-    // then the content follows an accelerating quint over `CONTENT_OUT_MS`.
+    // The first step of a close has no time behind it, as the close came from outside a frame.
     let faded = run.iter().position(|d| d.content == 0.0).expect("faded");
     assert_curve(&run[1..], CONTENT_OUT_MS, |t| 1.0 - t.min(1.0).powi(5));
     let ms = faded as f32 * FRAME_NS as f32 / 1e6;
@@ -908,8 +880,7 @@ fn a_scrim_tap_in_the_enter_turns_round() {
         tap(&mut f.app, 2.0 * SCALE, HEIGHT_PX as f32 / 2.0);
         assert!(!f.is_open(), "the scrim closed it");
         run.extend(f.play(card, MAX_FRAMES));
-        // The two frames round the turn move no more than a frame of the enter at its fastest;
-        // a turn that restarts from the card or the pill moves hundreds of px.
+        // A turn that restarts from the card or the pill would move hundreds of px.
         for w in run[turned - 1..=turned + 1].windows(2) {
             let (a, b) = (w[0].shape(), w[1].shape());
             let moved = (0..4).map(|i| (b[i] - a[i]).abs()).fold(0.0, f32::max);
@@ -980,7 +951,7 @@ fn power_saving_changes_nothing() {
     assert_eq!(runs[0], runs[1]);
 }
 
-/// An app on the Poco's window whose root is `page`, built round a closed dialog's `open`.
+/// An app whose root is `page`, built round a closed dialog's `open`.
 fn page_app<V: View + 'static>(
     page: impl FnOnce(Signal<bool>) -> V + 'static,
 ) -> (App, Signal<bool>) {
@@ -1000,7 +971,7 @@ fn page_app<V: View + 'static>(
     (app, open)
 }
 
-/// Taps the centre of the button named `name`; the tap is in px, the node's bounds in dp.
+/// The tap is in px, the node's bounds in dp.
 fn tap_button(app: &mut App, name: &str) {
     let u = tree(app);
     let (x, y) = middle(bounds(&u, labelled(&u, Role::Button, name).0));
@@ -1061,9 +1032,8 @@ fn a_zero_width_card_still_comes_to_rest() {
     assert_eq!(app.next_deadline_ns(), None);
 }
 
-/// A close between the content's full fade in (frame 55 at 120 Hz) and the handover (frame
-/// 137), while the shape still settles under a shown content, fades the content out from 1 with
-/// the shape held, then shrinks the shape to the pill and ends.
+/// Closed between the content's full fade in (frame 55) and the handover (frame 137), while the
+/// shape still settles under a shown content.
 #[test]
 fn a_close_while_settling_fades_then_shrinks() {
     const CLOSE_FRAME: usize = 70;
@@ -1084,8 +1054,7 @@ fn a_close_while_settling_fades_then_shrinks() {
             .windows(2)
             .all(|w| w[1].content <= w[0].content)
     );
-    // The spring still settles while the content fades: the shape stays within the overshoot's
-    // 12 dp of the card.
+    // The spring still settles while the content fades, within the overshoot's 12 dp.
     for d in &run[..faded] {
         assert_near(d.shape(), card, 12.0 * SCALE, "the shape holds");
     }
@@ -1120,7 +1089,7 @@ fn a_zero_size_window_still_comes_to_rest() {
 
 #[test]
 fn a_moving_island_dims_the_whole_window() {
-    // The dialog is built in a page with 40 dp at its sides and 60 dp above and below.
+    // A page with 40 dp at its sides and 60 dp above and below.
     let slot = Rc::new(Cell::new(None));
     let in_root = Rc::clone(&slot);
     let mut app = TestApp::new(move || {
@@ -1183,7 +1152,6 @@ fn a_finished_exit_leaves_the_page_free() {
     assert_eq!(taps.get(), 1, "once gone, the page takes it");
 }
 
-/// The `open` signals of the two chained dialogs, handed out by their build.
 type Opens = Rc<RefCell<Option<(Signal<bool>, Signal<bool>)>>>;
 
 /// Two island dialogs: "First" with a "Chain" action that opens "Next", built in either order.
@@ -1294,7 +1262,6 @@ fn a_text_size_change_moves_the_target() {
     assert_eq!(f.builds.get(), 1, "no rebuild");
 }
 
-/// Asserts that the actions are at least the control height (44 dp) tall.
 fn assert_targets(f: &mut Fixture) {
     for name in ["Cancel", "Delete"] {
         let b = f.node(Role::Button, name);
@@ -1304,8 +1271,8 @@ fn assert_targets(f: &mut Fixture) {
 
 #[test]
 fn the_content_sits_in_the_gap_rules_padding() {
-    // The gap rule takes the content to be 24 dp inside the card on every side; the actions'
-    // row is the card's last part and ends at its end.
+    // The gap rule takes the content to be 24 dp inside the card on every side. The actions' row is
+    // the card's last part.
     let card = rest_card();
     let mut f = fixture(DialogMotion::Island);
     f.set_open(true);
@@ -1351,7 +1318,6 @@ fn the_platform_motion_builds_no_canvas() {
     assert!(!is_disabled(&tree(&mut f.app), delete));
 }
 
-/// A closed "Choose" dialog on a page, with `motion` when given and the default when not.
 fn choose_page(motion: Option<DialogMotion>) -> (App, Signal<bool>) {
     page_app(move |open| {
         let chosen =
@@ -1413,11 +1379,10 @@ fn the_island_ends_at_the_overlay_levels_radius_shadow_and_line() {
     f.app.update(|| crate::set_look(PROBE));
     f.set_open(true);
     let mut enter = Vec::new();
-    // Bounded: a motion that never ends fails here rather than hanging.
     for i in (0..MAX_FRAMES).map_while(|_| f.frame()) {
         enter.push(i);
     }
-    // The step that settles the spring draws the shape once more at p = 1; the card takes over.
+    // The step that settles the spring draws the shape once more at `p = 1`.
     let last = &enter[enter.len() - 2];
     let sheet = premul(MUTED);
     let quad = last

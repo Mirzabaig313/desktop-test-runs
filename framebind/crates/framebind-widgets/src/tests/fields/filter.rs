@@ -1,6 +1,5 @@
 //! `TextField::accept` and `TextField::max_chars`, on the text field, the secret field and the
-//! search field: core's edit filter (`BuildCx::set_edit_filter`) reached through the widget's
-//! options.
+//! search field.
 
 use framebind_core::testing;
 use framebind_core::{
@@ -11,21 +10,15 @@ use framebind_test::heap;
 use super::{Harness, MS, glyphs_in, harness};
 use crate::{TextField, default_theme, search_field, secret_field, text_field};
 
-/// The heap operations of a typed character in a plain field, the key event alone (the field's
-/// handlers, effects and repaint included). Found by running the test once (127 before effect
-/// and memo reruns kept their lists' room, 2026-12-17).
 const PLAIN_KEY_OPS: u64 = 45;
-/// The same for a hardware keyboard's key: it hides the caret's handle, so nothing of the handle runs.
+/// A hardware keyboard's key hides the caret's handle, so nothing of the handle runs.
 const HARDWARE_KEY_OPS: u64 = 29;
-/// The same in a field with `accept` and `max_chars` far from their limit: the filter adds none.
 const FILTERED_KEY_OPS: u64 = PLAIN_KEY_OPS;
 
-/// A digits-only field of at most `max` characters.
 fn digits(field: TextField, max: usize) -> TextField {
     field.accept(|c| c.is_ascii_digit()).max_chars(max)
 }
 
-/// A focused field over `initial`, made by `make`.
 fn focused(
     initial: EditBuffer,
     make: impl FnOnce(Signal<EditBuffer>) -> TextField + 'static,
@@ -177,8 +170,8 @@ fn a_one_line_break_is_tested_as_a_space() {
     );
 }
 
-/// The heap operations of one typed character in a field made by `make`, after one has been
-/// typed (so every kept buffer has its room).
+/// The heap operations of one typed character in a field made by `make`, after one has been typed,
+/// so every kept buffer has its room.
 fn key_ops(soft: bool, make: impl FnOnce(Signal<EditBuffer>) -> TextField + 'static) -> u64 {
     let key = |c| key(c).with_soft(soft);
     let mut h = focused(EditBuffer::new("12"), make);

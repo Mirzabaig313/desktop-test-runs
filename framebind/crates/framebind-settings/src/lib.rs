@@ -1,9 +1,7 @@
-//! Never put a password, a key, a token or any other secret in these settings: the file is plain
-//! to everyone who can read the app's folder.
+//! Small app settings (a theme, a switch, the last tab) in one plain file, saved in the background.
 //!
-//! The crate keeps an app's small settings (a theme, a switch, the last tab) in one file and saves
-//! it in the background. It cannot tell a password from a colour, so the rule above is the app's to
-//! keep.
+//! **Never put a password, a key, a token or any other secret in them.** Everyone who can read the
+//! app's folder can read the file, and the crate cannot tell a password from a colour.
 //!
 //! ```no_run
 //! use framebind_core::{BuildCx, Rgba, TextStyle, View};
@@ -27,52 +25,52 @@
 //! # Opening
 //!
 //! [`Settings::open`] reads `framebind-settings/<name>.settings` in the app's
-//! [`no_backup`](framebind_core::AppFolders::no_backup) folder, on the calling thread. The read is
-//! at most [`MAX_SETTINGS_FILE_BYTES`], so the root's build can make it. Where the host gives the
-//! app no folders it answers [`SettingsError::NoFolders`]. [`Settings::open_in`] takes any folder
-//! and any thread.
+//! [`no_backup`](framebind_core::AppFolders::no_backup) folder on the calling thread. The file is
+//! at most [`MAX_SETTINGS_FILE_BYTES`], small enough to read in the root's build.
+//! Where the host gives the app no folders, as on an iPhone and a Mac, it returns
+//! [`SettingsError::NoFolders`]. [`Settings::open_in`] takes any folder and runs on any thread.
 //!
-//! Every open of one file in a process shares one state, and so does every clone. So an app that is
-//! made again while an old save runs (Android recreates an activity) sees the change that is being
-//! saved. Two processes each have a state of their own, and the last one that saves wins.
+//! A save makes a missing folder, **except on an iPhone**. `std::fs::create_dir` also reads a
+//! file's status, which Apple accepts only from an app that declares a reason. Without the folder a
+//! save fails with [`SettingsError::Io`].
+//!
+//! Every open of a file in one process shares one state, as clones do. An Android activity that is
+//! recreated during a save sees the change being saved. Two processes have separate states, and the
+//! last save wins.
 //!
 //! # Damaged files
 //!
-//! A file is read whole or refused whole, and a refusal changes nothing on disk: the file stays as
-//! it is. The app decides. [`Settings::open_empty`] starts with no settings, and its first save
-//! replaces the old file. [`SettingsError::UnknownVersion`] means that a newer version of the app
-//! wrote the file: there an app may prefer to go on without saving.
+//! A damaged file is refused whole and stays on disk. [`Settings::open_empty`] starts with no
+//! settings, and its first save replaces the file. On [`SettingsError::UnknownVersion`] a newer
+//! version of the app wrote the file, so an app may prefer to run without saving.
 //!
 //! # Saving
 //!
-//! A change is made in memory at once, and the thread `framebind-settings` writes the file. There
-//! is at most one such thread for each file. It ends when nothing is left to save, so none
-//! runs at rest. Changes made while it writes are saved together by its next write. A slider that
-//! changes a setting at every step writes the file again and again, so set the value when the drag
-//! ends.
+//! A change is made in memory at once. A thread named `framebind-settings`, at most one for each
+//! file, writes the file and ends when nothing is left to save. Changes made during a write go out
+//! together in the next one. Set a slider's value when the drag ends, not at every step.
 //!
-//! A save writes a new file, syncs it and renames it over the old one. A process that is killed at
-//! any moment leaves the old file or the new one, whole. This holds as far as the file system can
-//! sync: some, such as a Mac's network home, cannot, and the save goes on without it.
+//! A save writes a new file, syncs it and renames it over the old one. A killed process leaves the
+//! old file or the new one, whole. On a file system that cannot sync, such as a network home on a
+//! Mac, the save goes on without the sync.
 //!
-//! A save that fails is tried again after 100 ms and after 500 ms, each time with the newest
-//! settings. When the last try fails too, the changes stay in memory: [`Settings::last_error`] says
-//! so, and the next change or [`Settings::flush`] starts over.
+//! A failed save is tried again after 100 ms and after 500 ms with the newest settings. If the last
+//! try fails, the changes stay in memory, [`Settings::last_error`] gives the error, and the next
+//! change or [`Settings::flush`] starts over.
 //!
-//! **Known gap: a change made while the app closes can be lost, and no call prevents it.** The end
-//! of the app does not wait for a save, [`Settings::flush`] may not run on the UI thread, and the
-//! app hears of no moment before its end at which a worker thread still has time. A save that runs
-//! goes on while the process lives. For a change that must not be lost, call [`Settings::flush`] on
-//! a worker thread when the change is made.
+//! **A change made while the app closes can be lost.** The app does not wait for a save when it
+//! ends. For a change that must not be lost, call [`Settings::flush`] on a worker thread right
+//! after it.
 //!
 //! # Who can read the file
 //!
-//! On Unix systems a new folder is for its owner only (mode 0700), and so is the file (0600). A
-//! folder that is a symbolic link or that belongs to another user is refused with
-//! [`SettingsError::FolderRefused`]. On Windows the folder's access list is the one it inherits.
-//! A folder that exists keeps its mode, also one that lets others in. The check of the folder and
-//! its use are two steps, so the check holds only where no other user can change the folder above.
-//! Nothing is encrypted and nothing is logged.
+//! On Unix systems a new folder has mode 0700 and the file 0600. A folder that is a symbolic link
+//! or belongs to another user is refused with [`SettingsError::FolderRefused`] (on an iPhone the
+//! owner is not checked). An existing folder keeps its mode, even one that lets others in. On
+//! Windows the folder inherits its access list.
+//!
+//! The folder is checked first and used afterwards, so the check holds only where no other user can
+//! change the folder above it. Nothing is encrypted.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 

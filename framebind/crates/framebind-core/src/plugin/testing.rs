@@ -1,5 +1,4 @@
-//! A fake native side for plugin crates' and apps' tests. Always compiled, so a plugin crate's
-//! own tests can use it without a feature.
+//! A fake native side for the tests of plugin crates and apps.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -8,19 +7,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::bridge::{NativeSide, Outgoing, PluginError, WeakBridge};
 use crate::App;
 
-/// How [`TestNative::answer`] answers a channel's calls.
 type Answer = Arc<dyn Fn(u32, &[u8]) -> Result<Vec<u8>, PluginError> + Send + Sync>;
 
-/// A fake native side: records what Rust sent and lets the test answer.
-///
-/// It holds the bridge weakly, so installing it makes no cycle.
+/// A fake native side that records what Rust sent and can answer calls.
 pub struct TestNative {
     sent: Mutex<Vec<Outgoing>>,
     answers: Mutex<HashMap<&'static str, Answer>>,
     bridge: WeakBridge,
 }
 
-/// The name alone: what was sent holds payloads.
+/// Leaves out what was sent, which holds payloads.
 impl fmt::Debug for TestNative {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TestNative").finish_non_exhaustive()
@@ -28,21 +24,18 @@ impl fmt::Debug for TestNative {
 }
 
 impl TestNative {
-    /// Makes one and sets it as the native side of `app`'s bridge.
+    /// Makes one and sets it as the native side of `app`.
     ///
-    /// Calls made while the app's root was built (in [`App::new`]) were held for a native
-    /// side, and are sent here, at install, before any [`answer`](Self::answer) can be set:
-    /// they are recorded but not answered. To answer them, install with
-    /// [`install_with`](Self::install_with) instead, or [`take`](Self::take) them and answer
-    /// each with `app.plugin_bridge().reply(id, …)`; the next frame or `App::deliver_plugin`
-    /// delivers it.
+    /// Calls that the app made while its root was built are sent now, before any
+    /// [`answer`](Self::answer) can be set, and stay unanswered. Use
+    /// [`install_with`](Self::install_with) to answer them.
     pub fn install(app: &mut App) -> Arc<TestNative> {
         TestNative::install_with(app, |_| {})
     }
 
-    /// [`install`](Self::install), with `set_answers` called on it first, so the
-    /// [`answer`](Self::answer)s it sets answer the calls held from the root's build as they
-    /// are sent at install. The next frame or `App::deliver_plugin` delivers those answers.
+    /// Like [`install`](Self::install), but calls `set_answers` first, so that its
+    /// [`answer`](Self::answer)s also apply to the calls made while the root was built. The next
+    /// frame or `App::deliver_plugin` delivers the replies.
     pub fn install_with(app: &mut App, set_answers: impl FnOnce(&TestNative)) -> Arc<TestNative> {
         let bridge = app.plugin_bridge();
         let native = Arc::new(TestNative {
@@ -55,15 +48,13 @@ impl TestNative {
         native
     }
 
-    /// What was sent since the last take, oldest first. The messages are the caller's now: a
-    /// sensitive `Call` wipes its payload when it drops.
+    /// Takes what was sent since the last call, oldest first.
     pub fn take(&self) -> Vec<Outgoing> {
         std::mem::take(&mut *self.sent.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Answers every later `Call` on `channel` at once with `f(method, payload)`, through
-    /// [`PluginBridge::reply`](super::PluginBridge::reply) as a real native side would (so a UI
-    /// callback still waits for `App::deliver_plugin`). Answered calls are recorded too.
+    /// Answers every later `Call` on `channel` with `f(method, payload)`. As with a real native
+    /// side, a UI callback runs at the next `App::deliver_plugin`. The calls are recorded too.
     pub fn answer(
         &self,
         channel: &'static str,
@@ -92,7 +83,7 @@ impl NativeSide for TestNative {
                     .unwrap_or_else(PoisonError::into_inner)
                     .get(channel)
                     .cloned();
-                // No lock held while the test's function runs.
+                // `f` is the test's code and runs without the lock.
                 answer.map(|f| (*id, f(*method, payload)))
             }
             _ => None,

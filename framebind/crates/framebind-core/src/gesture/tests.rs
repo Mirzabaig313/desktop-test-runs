@@ -19,16 +19,14 @@ const MS: i64 = 1_000_000;
 
 type Log = Rc<RefCell<Vec<String>>>;
 
-/// Which recognizers the list and its row get.
 #[derive(Clone, Copy, Default)]
 struct Setup {
     list_pan: Option<Axis>,
     scrollable: bool,
-    /// The list is marked scrollable, then the mark is cleared.
+    /// The mark is set, then cleared.
     scrollable_cleared: bool,
     row_pan: Option<Axis>,
     row_long_press: bool,
-    /// The row's long press goes on as a drag.
     row_long_press_drag: bool,
     /// The row's colour follows its press, so showing the press draws a frame.
     row_shows_press: bool,
@@ -37,7 +35,6 @@ struct Setup {
 struct Fixture {
     app: App,
     log: Log,
-    /// Every pan event the list got.
     list_pans: Rc<RefCell<Vec<PanEvent>>>,
     /// Owns the list and its row.
     content: Scope,
@@ -73,8 +70,8 @@ fn log_pan(log: &Log, name: &'static str) -> impl FnMut(PanEvent) + 'static {
     }
 }
 
-/// A 400 × 800 dp list at the origin with a 400 × 50 dp row at y = 100 dp; the row logs its
-/// presses and taps. The first frame, at 0, is drawn.
+/// A 400 × 800 dp list at the origin with a 400 × 50 dp row at y = 100 dp that logs its presses and
+/// taps. The first frame, at 0, is drawn.
 fn fixture(setup: Setup, scale: f32) -> Fixture {
     let log: Log = Rc::default();
     let list_pans: Rc<RefCell<Vec<PanEvent>>> = Rc::default();
@@ -230,7 +227,7 @@ fn vertical_drag_on_row_scrolls_not_taps() {
     assert_eq!(f.app.next_deadline_ns(), None);
     assert!(f.app.frame(600 * MS).is_none(), "idle after the gesture");
 
-    // A drag after the delayed press showed: the press ends when the pan claims.
+    // A drag after the delayed press has shown.
     f.down(200.0, 125.0, 1_000);
     f.frame(1_100);
     f.mv(200.0, 110.0, 1_150);
@@ -245,7 +242,7 @@ fn vertical_drag_on_row_scrolls_not_taps() {
         ]
     );
 
-    // Without `scrollable` the press shows at once, and the claim still rejects it.
+    // Without `scrollable` the press shows at once.
     let mut f = fixture(
         Setup {
             list_pan: Some(Axis::Vertical),
@@ -301,7 +298,7 @@ fn press_highlight_delayed_inside_scrollable() {
     f.up(200.0, 125.0, 150);
     assert_eq!(f.take(), ["row press false", "row tap"]);
 
-    // Outside a scrollable the press shows at once.
+    // Without `scrollable` the press shows at once.
     let mut f = fixture(
         Setup {
             list_pan: Some(Axis::Vertical),
@@ -329,9 +326,6 @@ fn a_cleared_mark_shows_the_press_at_once() {
     assert_eq!(f.app.next_deadline_ns(), None);
 }
 
-/// A press inside a scrollable, held still, asks for no frame while it waits: the host wakes at
-/// the delay's end from `next_deadline_ns`, as for a sleeping ticker, and that one frame shows
-/// the press. (It used to ask for a frame at every vsync of the delay, all of them identical.)
 #[test]
 fn a_delayed_press_asks_for_no_frames_while_it_waits() {
     let setup = Setup {
@@ -345,8 +339,8 @@ fn a_delayed_press_asks_for_no_frames_while_it_waits() {
         Some(100 * MS),
         "the host wakes then"
     );
-    // Every vsync the host might still run (120 Hz, then the last frame within the old
-    // 16.7 ms timer lead), each with a resting-finger sample and a jitter inside the slop.
+    // 120 Hz frames, then the last ones within a timer's 16.7 ms lead, each with a jitter inside
+    // the slop.
     for ms in [8, 17, 25, 50, 84, 92, 99] {
         assert!(f.app.frame(ms * MS).is_none(), "{ms} ms: nothing to draw");
         assert!(
@@ -375,7 +369,6 @@ fn a_delayed_press_asks_for_no_frames_while_it_waits() {
     for ms in [108, 117, 200, 400] {
         assert!(f.app.frame(ms * MS).is_none(), "{ms} ms: the finger rests");
     }
-    // Once the press shows, a move inside the slop wants a frame, as before.
     assert!(
         f.mv(200.5, 125.5, 420),
         "a shown press: a move wants a frame"
@@ -385,8 +378,6 @@ fn a_delayed_press_asks_for_no_frames_while_it_waits() {
     assert_eq!(f.take(), ["row press false", "row tap"]);
 }
 
-/// With no moves at all the gesture asks for nothing (`Arena::active` is false), so the frame at
-/// the deadline is drawn only for what the press handler wrote: its scene has the pressed colour.
 #[test]
 fn frame_at_the_delay_shows_pressed_colour() {
     let setup = Setup {
@@ -487,7 +478,7 @@ fn horizontal_swipe_wins_over_vertical_scroll() {
         ]
     );
 
-    // Mostly vertical: the row's horizontal pan does not match, so the list scrolls.
+    // Mostly vertical, so the row's horizontal pan does not match.
     f.down(200.0, 125.0, 1_000);
     f.mv(203.0, 137.0, 1_010);
     f.mv(230.0, 160.0, 1_020);
@@ -521,7 +512,6 @@ fn long_press_fires_and_cancels_tap() {
     f.up(250.0, 125.0, 600);
     assert!(f.entries().is_empty(), "no tap after a long press");
 
-    // Moving past the slop calls the long press off.
     f.down(200.0, 125.0, 1_000);
     f.mv(210.0, 125.0, 1_100);
     assert_eq!(f.app.next_deadline_ns(), None);
@@ -529,13 +519,11 @@ fn long_press_fires_and_cancels_tap() {
     f.up(210.0, 125.0, 1_700);
     assert_eq!(f.take(), ["row press true", "row press false"]);
 
-    // A quick tap taps, and no long press follows.
     f.down(200.0, 125.0, 2_000);
     f.up(200.0, 125.0, 2_100);
     f.frame(2_600);
     assert_eq!(f.take(), ["row press true", "row press false", "row tap"]);
 
-    // Inside a scrollable, the long press still fires (after the delayed press showed).
     let mut f = fixture(
         Setup {
             row_long_press: true,
@@ -560,14 +548,12 @@ fn long_press_fires_at_500_ms_not_499() {
         ..Setup::default()
     };
     let mut f = fixture(setup, 1.0);
-    // Held for 499 ms: a frame at 499 ms leaves the long press waiting, and the lift is a tap.
     f.down(200.0, 125.0, 0);
     f.frame(499);
     assert_eq!(f.take(), ["row press true"], "no long press at 499 ms");
     f.up(200.0, 125.0, 499);
     assert_eq!(f.take(), ["row press false", "row tap"]);
 
-    // Held for 500 ms: the frame at 500 ms fires it, and the lift is no tap.
     f.down(200.0, 125.0, 1_000);
     f.frame(1_499);
     assert_eq!(f.take(), ["row press true"]);
@@ -586,7 +572,7 @@ fn the_gesture_times_are_public_constants() {
 
 #[test]
 fn velocity_from_samples() {
-    // At 2 px/dp: 10 px every 10 ms is 500 dp/s down; sideways it stays still.
+    // At 2 px/dp, 10 px every 10 ms is 500 dp/s.
     let mut f = fixture(scroll_list(), 2.0);
     let s = f.scale;
     for i in 0..=11 {
@@ -609,7 +595,7 @@ fn velocity_from_samples() {
         assert_eq!((e.vx, e.vy), (0.0, 0.0), "only End carries a velocity");
     }
 
-    // A finger that stopped before lifting has no velocity left.
+    // The finger stopped before lifting.
     f.down(200.0, 200.0, 1_000);
     f.mv(200.0, 260.0, 1_010);
     f.mv(200.0, 300.0, 1_020);
@@ -631,7 +617,7 @@ fn cancel_mid_pan_sends_pan_cancel() {
     f.up(200.0, 175.0, 40);
     assert_eq!(f.take(), ["list pan Start 0 20", "list pan Cancel 0 20"]);
 
-    // A Down that follows a lost Up cancels the pan in progress.
+    // The `Up` was lost.
     f.down(200.0, 125.0, 100);
     f.mv(200.0, 145.0, 110);
     f.down(200.0, 300.0, 120);
@@ -651,13 +637,12 @@ fn nested_same_axis_inner_wins() {
     f.up(200.0, 140.0, 20);
     assert_eq!(f.take(), ["row pan Start 0 15", "row pan End 0 15"]);
 
-    // Off the row, only the list is on the path.
+    // Off the row.
     f.down(200.0, 400.0, 100);
     f.mv(200.0, 415.0, 110);
     f.up(200.0, 415.0, 120);
     assert_eq!(f.take(), ["list pan Start 0 15", "list pan End 0 15"]);
 
-    // A `Both` pan inside a vertical one wins too.
     let setup = Setup {
         row_pan: Some(Axis::Both),
         ..scroll_list()
@@ -709,8 +694,7 @@ fn pan_element_removed_mid_pan_ends_quietly() {
 
 #[test]
 fn handlers_may_change_the_tree_mid_gesture() {
-    // A pan handler that writes a signal the row's layout reads: the frame after it relayouts,
-    // and the gesture carries on with the same elements.
+    // The pan handler writes a signal the row's layout reads.
     let log: Log = Rc::default();
     let l = log.clone();
     let mut app = App::new(painter(), move || {
@@ -753,7 +737,7 @@ fn handlers_may_change_the_tree_mid_gesture() {
 
 #[test]
 fn release_velocity_ignores_the_up_position() {
-    // 1000 dp/s down, a Move every 10 ms; the Up comes 8 ms after the last Move, where it was.
+    // 1000 dp/s, a `Move` every 10 ms, and the `Up` 8 ms after the last one.
     let mut f = fixture(scroll_list(), 1.0);
     f.down(200.0, 200.0, 0);
     for i in 1..=10 {
@@ -765,7 +749,7 @@ fn release_velocity_ignores_the_up_position() {
     assert!((end.vy - 1000.0).abs() < 10.0, "{end:?}");
     assert_eq!(end.dy, 100.0);
 
-    // Held still for 50 ms before lifting: the pointer stopped, so no fling.
+    // Held still for 50 ms before lifting.
     f.down(200.0, 200.0, 1_000);
     for i in 1..=10 {
         f.mv(200.0, 200.0 + 10.0 * i as f32, 1_000 + 10 * i64::from(i));
@@ -774,7 +758,7 @@ fn release_velocity_ignores_the_up_position() {
     let end = *f.list_pans.borrow().last().expect("ended");
     assert_eq!((end.phase, end.vx, end.vy), (PanPhase::End, 0.0, 0.0));
 
-    // 40 ms is not yet stopped.
+    // 40 ms does not count as stopped yet.
     f.down(200.0, 200.0, 2_000);
     for i in 1..=10 {
         f.mv(200.0, 200.0 + 10.0 * i as f32, 2_000 + 10 * i64::from(i));
@@ -806,7 +790,7 @@ fn movement_after_a_long_press_never_pans() {
 
 #[test]
 fn long_press_drag_follows_the_pointer() {
-    // Inside a vertical scroll list, at 2 px/dp: the row is at y = 100 dp.
+    // At 2 px/dp. The row is at y = 100 dp.
     let setup = Setup {
         row_long_press: true,
         row_long_press_drag: true,
@@ -836,7 +820,6 @@ fn long_press_drag_follows_the_pointer() {
     );
     assert!(f.list_pans.borrow().is_empty());
 
-    // A cancel ends the drag.
     f.down(200.0, 125.0, 1_000);
     f.frame(1_500);
     f.mv(200.0, 140.0, 1_550);
@@ -852,7 +835,6 @@ fn long_press_drag_follows_the_pointer() {
         ]
     );
 
-    // The row removed mid-drag: the drag ends quietly.
     f.down(200.0, 125.0, 2_000);
     f.frame(2_500);
     f.take();
@@ -916,7 +898,6 @@ fn exact_diagonal_waits_until_one_axis_dominates() {
         "the press is rejected and nothing claims"
     );
     assert!(f.list_pans.borrow().is_empty());
-    // Then sideways wins.
     f.mv(250.0, 160.0, 130);
     f.up(250.0, 160.0, 140);
     assert_eq!(f.take(), ["row pan Start 50 35", "row pan End 50 35"]);
@@ -961,8 +942,8 @@ fn panicking_press_release_still_starts_the_pan() {
 
 #[test]
 fn pan_event_carries_local_position() {
-    // A list at (20, 30) dp whose children are translated by (0, -shift), with a row laid out
-    // at (0, 100) in it: at shift 40 the row is drawn at (20, 90).
+    // A list at (20, 30) dp whose children are translated by (0, -shift), with a row laid out at
+    // (0, 100) in it.
     let pans: Rc<RefCell<Vec<PanEvent>>> = Rc::default();
     let shift = Rc::new(RefCell::new(None));
     let (p, sh) = (pans.clone(), shift.clone());
@@ -991,7 +972,7 @@ fn pan_event_carries_local_position() {
     app.pointer(at(PointerPhase::Down, 60.0, 110.0, 0));
     app.pointer(at(PointerPhase::Move, 75.0, 112.0, 10));
     app.pointer(at(PointerPhase::Move, 90.0, 115.0, 20));
-    // The row moves up 20 dp under the finger: positions follow where it is drawn now.
+    // The row moves up 20 dp under the finger.
     app.update(|| shift.set(60.0));
     app.frame(25 * MS);
     app.pointer(at(PointerPhase::Move, 92.0, 115.0, 30));
@@ -1014,7 +995,7 @@ fn pan_event_carries_local_position() {
 
 #[test]
 fn double_tap_fires_within_time_and_slop() {
-    // `e` (0..200 dp wide) has every tap handler; `f` (200..400) only `on_tap`. At 2 px/dp.
+    // `e` (0..200 dp) has every tap handler, `f` (200..400) only `on_tap`. At 2 px/dp.
     let log: Log = Rc::default();
     let l = log.clone();
     let mut app = App::new(painter(), move || {
@@ -1062,34 +1043,30 @@ fn double_tap_fires_within_time_and_slop() {
         ]
     };
 
-    // The second Down 300 ms after the first Up and 99 dp away: a double tap at the second
-    // tap's position, instead of its tap. The press still shows.
+    // 300 ms after the first `Up` and 99 dp away.
     tap(100.0, 100.0, 0);
     assert_eq!(take(), single(100, 100));
     tap(100.0, 199.0, 310);
     assert_eq!(take(), ["press true", "press false", "double at 100 199"]);
-    // A third tap starts a new pair.
     tap(100.0, 199.0, 400);
     assert_eq!(take(), single(100, 199));
 
-    // Exactly 100 dp apart: two taps, as Android's `distance² < slop²` has it.
+    // Exactly 100 dp apart.
     tap(150.0, 100.0, 500);
     tap(150.0, 200.0, 600);
     assert_eq!(take(), [single(150, 100), single(150, 200)].concat());
 
-    // 301 ms: two taps; the second one can still begin a pair.
+    // 301 ms apart.
     tap(100.0, 100.0, 1_000);
     tap(100.0, 100.0, 1_311);
     assert_eq!(take(), [single(100, 100), single(100, 100)].concat());
     tap(100.0, 100.0, 1_400);
     assert_eq!(take(), ["press true", "press false", "double at 100 100"]);
 
-    // 101 dp apart: two taps.
     tap(50.0, 100.0, 2_000);
     tap(50.0, 201.0, 2_100);
     assert_eq!(take(), [single(50, 100), single(50, 201)].concat());
 
-    // A drag between the taps breaks the pair.
     tap(100.0, 100.0, 3_000);
     app.pointer(at(PointerPhase::Down, 100.0, 100.0, 3_050));
     app.pointer(at(PointerPhase::Move, 100.0, 150.0, 3_060));
@@ -1109,8 +1086,6 @@ fn double_tap_fires_within_time_and_slop() {
         .concat()
     );
 
-    // A second tap on another element is its own tap; without a double-tap handler, taps stay
-    // taps.
     tap(190.0, 100.0, 4_000);
     tap(210.0, 100.0, 4_100);
     tap(210.0, 100.0, 4_200);
@@ -1131,16 +1106,13 @@ fn cancel_ends_only_its_own_pointer_but_an_app_cancel_ends_all() {
     let cancel = |id, ms: i64| PointerEvent::touch(PointerPhase::Cancel, id, 0.0, 0.0, ms * MS);
     f.down(200.0, 125.0, 0);
     f.mv(200.0, 145.0, 10);
-    // A second finger's cancel is not the first finger's.
     f.app.pointer(cancel(1, 15));
     f.mv(200.0, 155.0, 20);
     assert_eq!(f.take(), ["list pan Start 0 20", "list pan Update 0 30"]);
-    // The first finger's own cancel ends its pan.
     f.app.pointer(cancel(0, 25));
     f.mv(200.0, 165.0, 30);
     assert_eq!(f.take(), ["list pan Cancel 0 30"]);
 
-    // The app-level cancel ends the gesture whatever its pointer id.
     let touch = |phase, y: f32, ms: i64| PointerEvent::touch(phase, 3, 200.0, y, ms * MS);
     f.app.pointer(touch(PointerPhase::Down, 125.0, 100));
     f.app.pointer(touch(PointerPhase::Move, 145.0, 110));
@@ -1150,14 +1122,12 @@ fn cancel_ends_only_its_own_pointer_but_an_app_cancel_ends_all() {
     assert_eq!(f.take(), ["list pan Start 0 20", "list pan Cancel 0 20"]);
 }
 
-/// Whether a frame drawn at `ms` asks for the next one.
 fn wants_next(f: &mut Fixture, ms: i64) -> bool {
     f.app.frame(ms * MS).is_some_and(|d| d.wants_next)
 }
 
 #[test]
 fn a_resting_finger_wants_no_frames() {
-    // A long press that goes on as a drag, then the finger rests.
     let setup = Setup {
         row_long_press: true,
         row_long_press_drag: true,
@@ -1181,12 +1151,10 @@ fn a_resting_finger_wants_no_frames() {
     assert!(!wants_next(&mut f, 516), "the finger rests: no frames");
     assert!(f.mv(200.0, 135.0, 520), "a move wants a frame");
     assert!(!wants_next(&mut f, 532), "drawn; the finger rests again");
-    // A Move to where the finger already is (a sample with no motion) wants none either.
     assert!(!f.mv(200.0, 135.0, 540), "it did not move");
     assert!(f.app.frame(548 * MS).is_none());
     f.up(200.0, 135.0, 560);
 
-    // A pan whose finger stopped.
     let mut f = fixture(scroll_list(), 1.0);
     f.down(200.0, 125.0, 0);
     assert!(f.mv(200.0, 145.0, 10), "the pan claims");
@@ -1212,8 +1180,6 @@ fn pan_moves_never_scan_the_painted_boxes() {
     );
 }
 
-/// `Arena::handle` appends to a list the app hands in empty; a list with actions left in it
-/// would run them again, and a debug build refuses it.
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "the arena's action list comes in empty")]

@@ -1,6 +1,3 @@
-//! The icon and the icon button, each against the component contract
-//! (`docs/component-contract.md`).
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -105,7 +102,6 @@ fn an_icon_button_is_named_by_its_label_and_activates_with_the_keyboard() {
     assert!(act(&mut app, close, Action::Click));
     assert_eq!(taps.get(), 3);
 
-    // Disabled: said so, and nothing activates it.
     let on = enabled.get().expect("built");
     app.update(|| on.set(false));
     app.frame(0);
@@ -141,7 +137,6 @@ fn an_icon_button_takes_its_colours_from_the_theme() {
         );
         assert_eq!(glyph_colors_at(&mut app, 0), [premul(c.on_primary)]);
     }
-    // Font scale and bold text: no text, nothing to change, no rebuild.
     app.set_font_scale(2.0);
     app.set_font_weight_adjustment(300);
     assert_eq!(

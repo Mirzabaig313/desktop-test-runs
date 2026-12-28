@@ -1,37 +1,20 @@
-//! App-level shortcuts ([`BuildCx::on_shortcut`]): a key with its exact modifiers runs a
-//! handler on an element that is shown, after the framework and a focused field have declined
-//! the key.
+//! App-level shortcuts ([`BuildCx::on_shortcut`]): a key with its exact modifiers, after the
+//! framework and a focused field have declined it.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use super::{INK, body, painter, placed, sized, slot, take};
+use crate::test_support::NO_KEYS as NONE;
 use crate::{
     App, BuildCx, Capitalize, EditColors, ElementId, EnterAction, Env, InputConfig, InputKind, Key,
     KeyEvent, Modifiers, Role, Semantics, Signal, TextInputConfig, signal,
 };
 use framebind_text::EditBuffer;
 
-const CTRL_META: Modifiers = Modifiers {
-    shift: false,
-    ctrl: true,
-    alt: false,
-    meta: true,
-};
-const CTRL: Modifiers = Modifiers {
-    shift: false,
-    ctrl: true,
-    alt: false,
-    meta: false,
-};
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
+const CTRL_META: Modifiers = Modifiers { meta: true, ..CTRL };
+const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
 
-/// How often each handler ran.
 #[derive(Default)]
 struct Runs {
     /// Control-Meta-S on `target`.
@@ -40,13 +23,12 @@ struct Runs {
     s_later: Cell<u32>,
     /// Control-A on `plain`.
     a: Cell<u32>,
-    /// Plain Down on `plain`.
+    /// Down on `plain`.
     down: Cell<u32>,
     /// Control-Meta-M on `inside`, in a box that is modal while `modal`.
     m: Cell<u32>,
     /// Control-Meta-U on `loose`, which is never attached.
     u: Cell<u32>,
-    /// The field's menu actions.
     menu: Cell<u32>,
 }
 
@@ -56,7 +38,6 @@ struct Built {
     runs: Rc<Runs>,
     hidden: Signal<bool>,
     modal: Signal<bool>,
-    /// The tappable `plain` box and the text field.
     plain: ElementId,
     field: ElementId,
 }
@@ -111,8 +92,7 @@ fn field(cx: &mut BuildCx, runs: &Rc<Runs>) -> ElementId {
     text
 }
 
-/// A column of `target`, `later`, `plain`, a box holding `inside` that is modal while `modal`,
-/// and a text field. `loose` is built but never attached.
+/// A column of `target`, `later`, `plain`, the box around `inside`, and a text field.
 fn built() -> Built {
     let runs = Rc::new(Runs::default());
     let made = slot::<(Env, Signal<bool>, Signal<bool>, [ElementId; 2])>();
@@ -167,9 +147,8 @@ fn press(b: &mut Built, key: Key, mods: Modifiers) -> bool {
 fn bound_shortcut_runs_and_is_handled() {
     let mut b = built();
     assert!(press(&mut b, Key::Char('s'), CTRL_META));
-    // The binding built last of the key runs, and only it.
+    // Only the binding built last runs.
     assert_eq!((b.runs.s.get(), b.runs.s_later.get()), (0, 1));
-    // The focus does not matter.
     let plain = b.plain;
     let env = b.env;
     b.app.update(|| env.focus.set(Some(plain)));
@@ -210,7 +189,7 @@ fn hidden_element_runs_no_shortcut() {
     let mut b = built();
     assert!(!press(&mut b, Key::Char('u'), CTRL_META), "never painted");
     assert_eq!(b.runs.u.get(), 0);
-    // `later` is built last, so it runs; hidden, it gives the key to `target`.
+    // Hidden, `later` gives the key to `target`.
     let hidden = b.hidden;
     b.app.update(|| hidden.set(true));
     assert!(press(&mut b, Key::Char('s'), CTRL_META));
@@ -222,10 +201,9 @@ fn focused_field_keeps_its_own_keys() {
     let mut b = built();
     let (env, field) = (b.env, b.field);
     b.app.update(|| env.focus.set(Some(field)));
-    // Control-A is the field's own (select all); a shortcut on it does not run.
+    // Control-A is the field's own: select all.
     assert!(press(&mut b, Key::Char('a'), CTRL));
     assert_eq!((b.runs.menu.get(), b.runs.a.get()), (1, 0));
-    // A key the field does not take reaches the shortcut.
     assert!(press(&mut b, Key::Char('s'), CTRL_META));
     assert_eq!(b.runs.s_later.get(), 1);
 }
@@ -257,7 +235,7 @@ fn framework_keys_beat_shortcuts() {
     let mut b = built();
     let (env, plain) = (b.env, b.plain);
     b.app.update(|| env.focus.set(Some(plain)));
-    // Down moves the focus; the shortcut bound on plain Down never sees it.
+    // Down moves the focus.
     assert!(press(&mut b, Key::Down, NONE));
     assert_eq!(b.runs.down.get(), 0);
 }

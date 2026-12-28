@@ -1,5 +1,4 @@
-//! The container walk over small files made here and over three of the Apple decoder's test
-//! pictures (`framebind-apple/src/image_decoder/fixtures/`).
+//! Small files made here, and test pictures from `framebind-apple/src/image_decoder/fixtures/`.
 
 use framebind_core::image::ImageError;
 
@@ -12,8 +11,7 @@ const ROTATED_JPEG: &[u8] =
 const OPAQUE_GIF: &[u8] =
     include_bytes!("../../../framebind-apple/src/image_decoder/fixtures/opaque.gif");
 
-/// A PNG of the chunks the walk reads: `IHDR`, `sRGB`, `IDAT` and `IEND`, each with its length
-/// and a CRC of zeros, which the walk does not check.
+/// The CRCs are zeros, which the walk does not check.
 fn four_pixels() -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     for (kind, len) in [(b"IHDR", 13u32), (b"sRGB", 1), (b"IDAT", 29), (b"IEND", 0)] {
@@ -24,7 +22,7 @@ fn four_pixels() -> Vec<u8> {
     out
 }
 
-/// A RIFF file of `form` whose header claims `claimed` bytes after its first 8, `len` long.
+/// `claimed` is the size in the header, `len` the real one.
 fn riff(form: &[u8; 4], claimed: u32, len: usize) -> Vec<u8> {
     let mut out = b"RIFF".to_vec();
     out.extend_from_slice(&claimed.to_le_bytes());
@@ -33,7 +31,6 @@ fn riff(form: &[u8; 4], claimed: u32, len: usize) -> Vec<u8> {
     out
 }
 
-/// An ISO base media file of top-level boxes, each `(type, size)`.
 fn boxes(list: &[(&[u8; 4], u32)]) -> Vec<u8> {
     let mut out = Vec::new();
     for &(kind, size) in list {
@@ -48,7 +45,7 @@ fn boxes(list: &[(&[u8; 4], u32)]) -> Vec<u8> {
     out
 }
 
-/// A BMP whose header claims `claimed` bytes, `len` long.
+/// `claimed` is the size in the header, `len` the real one.
 fn bmp(claimed: u32, len: usize) -> Vec<u8> {
     let mut out = b"BM".to_vec();
     out.extend_from_slice(&claimed.to_le_bytes());
@@ -109,7 +106,6 @@ fn a_cut_container_fails_its_check() {
 
 #[test]
 fn an_unchecked_format_is_unsupported() {
-    // TIFF, PDF and the other formats a system decoder reads are not offered to it.
     assert_eq!(
         check_whole(b"II*\x00\x08\x00\x00\x00rest"),
         Err(ImageError::Unsupported)
@@ -118,7 +114,7 @@ fn an_unchecked_format_is_unsupported() {
 
 #[test]
 fn a_gif_cut_at_a_trailer_byte_is_refused() {
-    // Cut inside the image data's sub-block, just after a 0x3b byte of the data.
+    // Cut inside a sub-block, just after a 0x3b byte of its data.
     let mut cut = b"GIF89a\x01\x00\x01\x00\x00\x00\x00".to_vec();
     cut.extend_from_slice(b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x05ab;");
     assert_eq!(check_whole(&cut).map(|_| ()), Err(ImageError::Malformed));
@@ -143,8 +139,8 @@ fn a_box_of_size_zero_is_only_a_last_mdat() {
 
 #[test]
 fn a_large_size_below_its_header_is_refused() {
-    // A 64-bit size of 12, though the box's header alone is 16 bytes; the 12 bytes after it
-    // would read as a box of their own.
+    // A 64-bit size of 12, less than the box's own 16-byte header. The next 12 bytes would read as
+    // a box.
     let mut heif = boxes(&[(b"ftyp", 24)]);
     heif.extend_from_slice(b"\x00\x00\x00\x01mdat");
     heif.extend_from_slice(&12u64.to_be_bytes());

@@ -17,17 +17,15 @@ use crate::test_support::{font, full_bytes, glyph_of, latin_bytes, png_rgba};
 
 const INK: Rgba = Rgba(0, 0, 0, 255);
 
-/// The size of the pages of kanji: 300 cost about 3,700,000 units.
+/// At this size 300 kanji cost about 3,700,000 units.
 const PAGE_PX: f32 = 100.0;
 
-/// Where the pages are drawn.
 const AT: (f32, f32) = (4.0, 4.0);
 
-/// The points of an outline that costs a glyph near the most a grey one may.
+/// The points of an outline that costs nearly the most a grey glyph may.
 const HOSTILE_POINTS: usize = 3_800;
 
-/// `n` kanji of the fixture font, every fifth and then those between, so that simple ones and
-/// full ones are mixed.
+/// `n` kanji of the fixture font, simple and complex ones mixed.
 fn kanji(n: usize) -> String {
     let font = font();
     let all: Vec<char> = ('\u{4E00}'..='\u{9FFF}')
@@ -39,7 +37,7 @@ fn kanji(n: usize) -> String {
     text
 }
 
-/// A font of 80 letters that are bitmaps of 64 px, each its own, and a text of them all.
+/// A font of 80 letters, each its own bitmap of 64 px, and a text of them all.
 fn emoji_page() -> (Font, String) {
     let base = latin_bytes();
     let latin = Font::from_bytes(base.clone(), 0).expect("the font loads");
@@ -90,19 +88,16 @@ fn everything(scene: &Scene) -> impl PartialEq + std::fmt::Debug + use<> {
     (grey, color, scene.batches())
 }
 
-/// The glyphs in `scene`, grey and in colour.
 fn drawn(scene: &Scene) -> usize {
     let all = testing::instances(scene);
     all.glyphs.len() + all.color_glyphs.len()
 }
 
-/// The pixels of both atlases.
 fn atlas_pixels(p: &TextPainter) -> (Vec<u8>, Option<Vec<u8>>) {
     let color = p.color_atlas().map(|atlas| atlas.pixels().to_vec());
     (p.atlas().pixels().to_vec(), color)
 }
 
-/// One frame that draws `layout`.
 fn frame(p: &mut TextPainter, layout: &TextLayout, draws: FirstDraws) -> Scene {
     let mut scene = Scene::default();
     p.begin_frame(draws);
@@ -111,8 +106,8 @@ fn frame(p: &mut TextPainter, layout: &TextLayout, draws: FirstDraws) -> Scene {
     scene
 }
 
-/// The frames of a budget each that `layout` takes until none is owed, each checked: it starts
-/// its last glyph below the budget, and one that owes draws a new one.
+/// Draws `layout` in frames until none is owed. Each starts its last glyph below the budget, and
+/// one that owes draws a new one.
 fn frames(p: &mut TextPainter, layout: &TextLayout, most: usize) -> Vec<Scene> {
     let mut scenes = Vec::new();
     loop {
@@ -128,8 +123,8 @@ fn frames(p: &mut TextPainter, layout: &TextLayout, most: usize) -> Vec<Scene> {
     }
 }
 
-/// The frames that a budget each gives, worked out from what each new glyph of `layout` costs
-/// a painter without one, in the order they are drawn.
+/// The number of frames expected from what each new glyph of `layout` costs a painter without a
+/// budget.
 fn counted_frames(p: &mut TextPainter, layout: &TextLayout) -> usize {
     let run = Run {
         px: layout.px,
@@ -157,8 +152,8 @@ fn counted_frames(p: &mut TextPainter, layout: &TextLayout) -> usize {
     frames
 }
 
-/// What every page keeps to: the frames the counts say, the last one as an unbounded one draws
-/// it, the same frames again, and no work once it is there. Returns the frames.
+/// Checks the number of frames, that the last one equals an unbounded one, that the same frames
+/// come again, and that nothing is left to do. Returns the number.
 fn assert_page(font: impl Fn() -> Font, text: &str, px: f32) -> usize {
     let new = || TextPainter::new(font());
     let mut all = new();
@@ -180,7 +175,7 @@ fn assert_page(font: impl Fn() -> Font, text: &str, px: f32) -> usize {
     let drawn = p.rasterised();
     frame(&mut p, &layout, FirstDraws::Frame);
     assert!(!p.owes_glyphs());
-    // Those without room are tried again now, as in any later frame.
+    // Those without room are tried again here, as in any later frame.
     if p.unpackable.is_empty() {
         assert_eq!((p.rasterised(), p.frame_work.spent()), (drawn, 0));
     }
@@ -204,7 +199,7 @@ fn a_page_of_emoji_comes_in_counted_frames() {
     assert!(count > 1);
 }
 
-/// 40 of the glyphs that `a_thousand_hostile_glyphs_come` draws in a release build.
+/// A small version of `a_thousand_hostile_glyphs_come`.
 #[test]
 fn a_page_of_hostile_glyphs_comes() {
     let text = kanji(40);
@@ -213,7 +208,7 @@ fn a_page_of_hostile_glyphs_comes() {
     assert!(count > 10);
 }
 
-/// They need more room than the atlas has, too.
+/// They also need more room than the atlas has.
 #[test]
 #[ignore = "slow in a debug build: run in release"]
 fn a_thousand_hostile_glyphs_come() {
@@ -223,7 +218,6 @@ fn a_thousand_hostile_glyphs_come() {
     assert!(count > 300);
 }
 
-/// A frame holds whole lines, from the top.
 #[test]
 fn a_line_that_waits_draws_nothing() {
     let mut all = TextPainter::new(font());
@@ -247,7 +241,6 @@ fn a_line_that_waits_draws_nothing() {
     assert_eq!(first[..], whole[..first.len()]);
 }
 
-/// Spends the budget of the frame that has begun.
 fn spend_all(p: &mut TextPainter) {
     p.frame_work.spend(WINDOW_GLYPH_WORK);
 }
@@ -280,7 +273,6 @@ fn a_field_draws_the_glyphs_it_has() {
     assert!(!p.owes_glyphs());
 }
 
-/// What is drawn after a line that is left out is placed as if the line were not there.
 #[test]
 fn a_waiting_line_leaves_no_layer() {
     let mut p = TextPainter::new(font());
@@ -310,7 +302,6 @@ fn a_waiting_line_leaves_no_layer() {
     assert_eq!(scene.batches().len(), 2, "one layer, a batch of each kind");
 }
 
-/// A window whose text is all new gets the larger budget, and it is one too.
 #[test]
 fn a_window_frame_draws_more() {
     let mut p = TextPainter::new(font());
@@ -326,8 +317,7 @@ fn a_window_frame_draws_more() {
     assert!(p.frame_work.before_last[0] < WINDOW_GLYPH_WORK);
 }
 
-/// A line that moves sideways by parts of a pixel needs its letters at other positions: until
-/// they are drawn it shows the ones it has, less than a pixel off.
+/// Until the new positions are drawn it shows the old ones, less than a pixel off.
 #[test]
 fn a_line_moving_sideways_stays() {
     let mut p = TextPainter::new(font());
@@ -353,7 +343,6 @@ fn a_line_moving_sideways_stays() {
     }
 }
 
-/// A line that the clip shows a part of draws the letters that can show, and pays for no other.
 #[test]
 fn letters_outside_the_clip_are_not_drawn() {
     let text = kanji(300);
@@ -391,7 +380,6 @@ fn letters_outside_the_clip_are_not_drawn() {
     }
 }
 
-/// An icon is drawn whatever is left, and counts.
 #[test]
 fn an_icon_counts_and_never_waits() {
     const SQUARE: IconData = IconData::new("square", 24.0, &["M4 4h16v16H4z"], None);
@@ -412,8 +400,7 @@ fn an_icon_counts_and_never_waits() {
     assert!(!p.owes_glyphs());
 }
 
-/// The second scene of a frame, built because the atlas was packed again, has what the first
-/// left of the budget.
+/// The second scene is built because the atlas was packed again.
 #[test]
 fn a_second_scene_shares_the_budget() {
     let mut p = TextPainter::new(font());

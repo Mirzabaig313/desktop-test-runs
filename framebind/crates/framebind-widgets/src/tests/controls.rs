@@ -1,5 +1,4 @@
-//! The look tokens an app outside the crate builds with constructors: controls, materials, the
-//! five new colour roles and a type style's weight.
+//! The look tokens an app outside the crate builds with constructors.
 
 use framebind_core::{FOCUS_RING_OFFSET_DP, FOCUS_RING_WIDTH_DP, Rgba};
 
@@ -50,7 +49,7 @@ fn controls_copies_change_one_field() {
 }
 
 #[test]
-fn the_added_roles_hold_softs_values() {
+fn line_fill_and_border_roles_hold_softs_values() {
     for dark in [false, true] {
         let c = default_theme(dark).colors;
         assert_ne!(
@@ -73,7 +72,7 @@ fn the_added_roles_hold_softs_values() {
 }
 
 #[test]
-fn the_new_roles_are_reached_by_role() {
+fn roles_are_reached_by_role() {
     let light = default_theme(false).colors;
     for role in [
         ColorRole::Separator,

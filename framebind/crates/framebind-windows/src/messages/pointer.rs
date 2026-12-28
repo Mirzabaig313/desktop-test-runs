@@ -1,7 +1,5 @@
-//! The pointer messages (`WM_POINTER*`, which carry the mouse, the pen and touch), the table
-//! that gives each pressed pointer an id of the host's range, and the calls each sample makes:
-//! one for the press (`HostCore::touch`, `HostCore::cancel_pointer`) and one for the hover
-//! (`HostCore::hover`, `HostCore::hover_end`).
+//! The pointer messages (`WM_POINTER*`) of the mouse, the pen and touch, and the presses and hovers
+//! they make for the app.
 
 use framebind_host::host::{
     ACTION_DOWN, ACTION_MOVE, ACTION_POINTER_DOWN, ACTION_UP, PointerSample, TOOL_TYPE_FINGER,
@@ -19,56 +17,51 @@ pub(crate) const WM_POINTERCAPTURECHANGED: u32 = 0x024C;
 pub(crate) const WM_POINTERWHEEL: u32 = 0x024E;
 pub(crate) const WM_POINTERHWHEEL: u32 = 0x024F;
 
-/// The flags in the high word of `wparam`.
+/// In the high word of `wparam`.
 const POINTER_MESSAGE_FLAG_INCONTACT: u16 = 0x0004;
 const POINTER_MESSAGE_FLAG_FIRSTBUTTON: u16 = 0x0010;
 const POINTER_MESSAGE_FLAG_PRIMARY: u16 = 0x2000;
 const POINTER_MESSAGE_FLAG_CANCELED: u16 = 0x8000;
 
-/// `POINTER_INPUT_TYPE`, as `POINTER_INFO.pointerType` gives it.
+/// `POINTER_INPUT_TYPE`.
 pub(crate) const PT_TOUCH: i32 = 2;
 pub(crate) const PT_PEN: i32 = 3;
 pub(crate) const PT_MOUSE: i32 = 4;
 
-/// The most pointers pressed at once: the host's ids are 0 to 31 (`docs/host-contract.md` §5,
-/// duty 4).
+/// The host's pointer ids are 0 to 31.
 pub(crate) const MAX_POINTERS: usize = 32;
 
-/// What a pointer message says happened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PointerStep {
-    /// Pressed: a contact, or the first button of a mouse.
+    /// A contact, or the first button of a mouse.
     Down,
     /// Moved in contact.
     Move,
-    /// Moved with no contact.
+    /// Moved without contact.
     Hover,
-    /// Lifted.
     Up,
-    /// Taken away: the pointer was cancelled or its capture was lost.
+    /// The pointer was cancelled or its capture lost.
     Cancel,
     /// Left the window.
     Leave,
 }
 
-/// One decoded pointer message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PointerMessage {
-    /// Windows' pointer id: any 16-bit number, not the host's id ([`PointerTable`]).
+    /// Windows' id, any 16-bit number. [`PointerTable`] gives the host's.
     pub(crate) id: u16,
     pub(crate) step: PointerStep,
-    /// Where it is, or `None` for a lost capture, whose `lparam` is a window handle.
+    /// `None` for a lost capture, whose `lparam` is a window handle.
     pub(crate) at: Option<ScreenPoint>,
-    /// The first button is down: the left one of a mouse. A touch in contact has it too.
+    /// The left button of a mouse, or a touch in contact.
     pub(crate) first_button: bool,
-    /// The primary pointer of its kind: for touch the first finger down, while no other is.
+    /// For touch, the first finger down while no other is.
     pub(crate) primary: bool,
-    /// The mouse's other buttons that are down.
     pub(crate) other_buttons: OtherButtons,
 }
 
-/// Whether `msg` is one of the pointer messages, the two wheels' among them: the window answers
-/// each itself, since Windows leaves what an app does with only some of them undefined.
+/// The window answers all of these itself: Windows does not define what happens when an app handles
+/// only some of them.
 pub(crate) fn is_pointer_message(msg: u32) -> bool {
     matches!(
         msg,
@@ -82,9 +75,8 @@ pub(crate) fn is_pointer_message(msg: u32) -> bool {
     )
 }
 
-/// Decodes a pointer wheel message (`WM_POINTERWHEEL`, `WM_POINTERHWHEEL`): the pointer's id and
-/// whether the wheel is horizontal. The delta and the position are the pointer's own record's
-/// (`POINTER_INFO.InputData`, `ptPixelLocation`), never the message's. `None` for any other.
+/// The id of a pointer wheel message and whether the wheel is horizontal. The delta and the
+/// position are read from the pointer's record, since any process can post the message.
 pub(crate) fn pointer_wheel(msg: u32, wparam: usize) -> Option<(u16, bool)> {
     let horizontal = match msg {
         WM_POINTERWHEEL => false,
@@ -94,7 +86,7 @@ pub(crate) fn pointer_wheel(msg: u32, wparam: usize) -> Option<(u16, bool)> {
     Some((low_word(wparam), horizontal))
 }
 
-/// Decodes one pointer message; `None` for any other.
+/// Decodes a pointer message other than the wheel's.
 pub(crate) fn pointer(msg: u32, wparam: usize, lparam: isize) -> Option<PointerMessage> {
     let flags = high_word(wparam);
     let step = match msg {
@@ -117,33 +109,29 @@ pub(crate) fn pointer(msg: u32, wparam: usize, lparam: isize) -> Option<PointerM
     })
 }
 
-/// What the message does not carry, from `GetPointerInfo`: one sample of the pointer. A move
-/// that stands for several samples (`GetPointerInfoHistory`) is routed once for each, oldest
-/// first.
+/// One sample of a pointer, from `GetPointerInfo` or `GetPointerInfoHistory`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PointerInput {
-    /// `POINTER_INFO.pointerType`; any other number once the pointer is gone.
+    /// `POINTER_INFO.pointerType`. Any number once the pointer is gone.
     pub(crate) pointer_type: i32,
-    /// The position in the client area ([`ScreenPoint::in_client`]).
+    /// In the client area.
     pub(crate) x_px: f32,
     pub(crate) y_px: f32,
-    /// The client area's width and height now (`GetClientRect`).
+    /// The client area's width and height.
     pub(crate) client_px: (f32, f32),
-    /// The time on the frame clock ([`counter_ns`]).
+    /// On the frame clock, see [`counter_ns`].
     pub(crate) time_ns: i64,
 }
 
 impl PointerInput {
-    /// Whether the position is inside the client area: a captured mouse can be released
-    /// outside it.
+    /// A captured mouse can be released outside the client area.
     pub(crate) fn is_in_client(self) -> bool {
         let (width_px, height_px) = self.client_px;
         (0.0..width_px).contains(&self.x_px) && (0.0..height_px).contains(&self.y_px)
     }
 }
 
-/// The calls one sample makes on the host: `press` first, then `hover`. Every route has both,
-/// so the hover that follows a press (`docs/host-contract.md` §5) is part of the answer.
+/// The app calls for one sample: `press` first, then `hover`.
 #[derive(Clone, Copy, Debug)]
 #[must_use = "both calls are the shell's to make"]
 pub(crate) struct PointerRoute {
@@ -151,30 +139,33 @@ pub(crate) struct PointerRoute {
     pub(crate) hover: HoverCall,
 }
 
-/// The call for a pressed pointer.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum PressCall {
     /// `HostCore::touch`.
     Touch(PointerSample),
-    /// `HostCore::cancel_pointer`: this pointer's press ends, and the others go on.
-    Cancel { pointer: i32, time_ns: i64 },
-    /// No call.
+    /// `HostCore::cancel_pointer`. Other presses go on.
+    Cancel {
+        pointer: i32,
+        time_ns: i64,
+    },
     Nothing,
 }
 
-/// The call for a pointer that is not pressed.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum HoverCall {
     /// `HostCore::hover`.
-    At { x_px: f32, y_px: f32, time_ns: i64 },
+    At {
+        x_px: f32,
+        y_px: f32,
+        time_ns: i64,
+    },
     /// `HostCore::hover_end`.
     End,
-    /// No call.
     Nothing,
 }
 
 impl PointerRoute {
-    /// No call: the app has no use for the sample, or it is refused.
+    /// The app has no use for the sample.
     const NOTHING: PointerRoute = PointerRoute {
         press: PressCall::Nothing,
         hover: HoverCall::Nothing,
@@ -188,16 +179,15 @@ impl PointerRoute {
     }
 }
 
-/// A pressed pointer: Windows' id, and the kind it was pressed with.
+/// The type is kept, because Windows may no longer know it at the lift.
 #[derive(Clone, Copy, Debug)]
 struct Pressed {
     id: u16,
     tool_type: i32,
 }
 
-/// The pressed pointers. A pointer's place in the table is its id for the host, from its press
-/// to its lift: the lowest place free, since Windows' own ids are not held to the host's 0 to
-/// 31. With every place taken, a further pointer's press and its later messages are dropped.
+/// The pressed pointers. The host's id of a pointer is its place here, the lowest one that was free
+/// at its press. When all are taken, further pointers are ignored.
 #[derive(Debug, Default)]
 pub(crate) struct PointerTable {
     places: [Option<Pressed>; MAX_POINTERS],
@@ -208,38 +198,29 @@ impl PointerTable {
         PointerTable::default()
     }
 
-    /// Forgets every press. The shell calls it whenever it cancels every touch itself
-    /// (`HostCore::touch` with `ACTION_CANCEL`), since no lift may come after:
-    ///
-    /// - the window lost the focus (`WM_KILLFOCUS`, or `WM_ACTIVATE` with `WA_INACTIVE`);
-    /// - it was minimised;
-    /// - `WM_CANCELMODE` came;
-    /// - the session was locked.
-    ///
-    /// A place left taken makes every later press a further finger's, which the app ignores.
+    /// Forgets every press. Called when the shell cancels them all, since their lifts may never
+    /// come. A place left taken would turn every later press into that of a further finger, which
+    /// the app ignores.
     pub(crate) fn clear(&mut self) {
         self.places = [None; MAX_POINTERS];
     }
 
-    /// The calls one sample of `message`'s pointer makes.
+    /// The app calls for one sample. Each press ends exactly once, also when Windows never sends
+    /// its lift:
     ///
-    /// Only the first button of a mouse presses: another one says nothing to the app, and a
-    /// held mouse that loses the first button is lifted. A pointer out of contact whose lift
-    /// never came is lifted too. A lift or a cancel of a pointer that is not pressed goes
-    /// nowhere, so each press ends once.
-    ///
-    /// A pressed touch or pen that leaves the window has no lift to come, so its press is
-    /// cancelled. A pressed mouse stays pressed, since a drag goes on outside the window; when
-    /// its lift is lost, its next sample with no button down ends the press.
+    /// - A pressed mouse that leaves the window stays pressed, since a drag goes on outside. Its
+    ///   next sample without the first button ends the press.
+    /// - A pressed touch or pen that leaves the window gets no lift, so its press is cancelled.
+    /// - A pointer that is out of contact is lifted.
     pub(crate) fn route(&mut self, message: PointerMessage, input: PointerInput) -> PointerRoute {
         let mouse_type = tool_type(input.pointer_type) == Some(TOOL_TYPE_MOUSE);
         let place = match (message.step, self.place_of(message.id)) {
             (PointerStep::Down, _) => return self.press(message, input),
-            // The first button that goes down while another one is comes as an update.
+            // The first button went down while another one was: Windows sends an update.
             (PointerStep::Move, None) if mouse_type && message.first_button => {
                 return self.press(message, input);
             }
-            // A mouse with only another button down is not pressed: it hovers.
+            // A mouse with only another button down hovers.
             (PointerStep::Hover | PointerStep::Move, None) => {
                 return PointerRoute::hover(hover(input));
             }
@@ -261,13 +242,11 @@ impl PointerTable {
         }
     }
 
-    /// A press: the pointer takes its place, or keeps the one a press whose lift was lost left
-    /// it. The first pointer down starts a gesture (`ACTION_DOWN`), which ends any left open.
+    /// A pointer keeps its place if the lift of its last press was lost.
     ///
-    /// The primary touch goes down while no other touch is, so a touch still held then lost its
-    /// lift: it is forgotten, and `ACTION_DOWN` ends what it left open.
-    ///
-    /// A touch ends the hover, so nothing stays hovered under a finger.
+    /// The primary touch goes down only while no other touch is, so a touch that is still in the
+    /// table lost its lift. It is forgotten, and `ACTION_DOWN` ends what it left open. A touch also
+    /// ends the hover, since nothing hovers under a finger.
     fn press(&mut self, message: PointerMessage, input: PointerInput) -> PointerRoute {
         let Some(tool_type) = tool_type(input.pointer_type) else {
             return PointerRoute::NOTHING;
@@ -303,7 +282,7 @@ impl PointerTable {
         }
     }
 
-    /// Frees the places of every touch but `id`'s; true when there was one.
+    /// True when there was another touch.
     fn forget_touches_but(&mut self, id: u16) -> bool {
         let mut forgot = false;
         for place in &mut self.places {
@@ -314,8 +293,8 @@ impl PointerTable {
         forgot
     }
 
-    /// Ends the press at `place` with its lift. A mouse then hovers where it was let go, or
-    /// hovers nothing when that is outside the client area.
+    /// Ends the press. A mouse then hovers where it was let go, unless that is outside the client
+    /// area.
     fn lift(&mut self, place: usize, input: PointerInput) -> PointerRoute {
         let press = self.touch(place, ACTION_UP, input);
         let mouse = self.tool_type_at(place) == Some(TOOL_TYPE_MOUSE);
@@ -332,8 +311,7 @@ impl PointerTable {
         PointerRoute { press, hover }
     }
 
-    /// Ends the press at `place` as taken away. A mouse or a pen may be outside the window, with
-    /// its leave already past, so its hover ends too and starts again with its next move.
+    /// Cancels the press. A mouse or a pen may have left the window already, so its hover ends too.
     fn cancel(&mut self, place: usize, input: PointerInput) -> PointerRoute {
         let hovers = self.tool_type_at(place) != Some(TOOL_TYPE_FINGER);
         self.places[place] = None;
@@ -353,8 +331,6 @@ impl PointerTable {
         }
     }
 
-    /// The sample of the pointer at `place`, with the kind it was pressed with: at its lift the
-    /// pointer may be gone, and its type with it.
     fn touch(&self, place: usize, action: i32, input: PointerInput) -> PressCall {
         let (Some(tool_type), Ok(id)) = (self.tool_type_at(place), i32::try_from(place)) else {
             return PressCall::Nothing;
@@ -369,18 +345,17 @@ impl PointerTable {
         ))
     }
 
-    /// Whether Windows' pointer `id` holds a press.
+    /// Whether the pointer with Windows' id `id` is pressed.
     pub(crate) fn holds(&self, id: u16) -> bool {
         self.place_of(id).is_some()
     }
 
-    /// Whether a pointer is pressed.
     pub(crate) fn is_pressed(&self) -> bool {
         self.places.iter().any(Option::is_some)
     }
 
-    /// The host's id of the mouse `id` for a button other than the first: the place its first
-    /// button holds, else the lowest place free; `None` with every place taken.
+    /// The host's id for another button of the mouse `id`: the place of its first button, or the
+    /// lowest free one.
     pub(crate) fn mouse_pointer(&self, id: u16) -> Option<i32> {
         let place = self
             .place_of(id)
@@ -399,7 +374,7 @@ impl PointerTable {
     }
 }
 
-/// A pointer that is not pressed: a mouse's or a pen's hover. A touch has none.
+/// A touch has no hover.
 fn hover(input: PointerInput) -> HoverCall {
     match tool_type(input.pointer_type) {
         Some(TOOL_TYPE_MOUSE | TOOL_TYPE_STYLUS) => HoverCall::At {
@@ -411,8 +386,7 @@ fn hover(input: PointerInput) -> HoverCall {
     }
 }
 
-/// The host's tool type of a `POINTER_INPUT_TYPE`; `None` for one that presses nothing in this
-/// window (`PT_TOUCHPAD` among them) or that no Windows names.
+/// `None` for a type that presses nothing here, such as a touchpad.
 fn tool_type(pointer_type: i32) -> Option<i32> {
     match pointer_type {
         PT_TOUCH => Some(TOOL_TYPE_FINGER),
@@ -422,9 +396,8 @@ fn tool_type(pointer_type: i32) -> Option<i32> {
     }
 }
 
-/// `count` ticks of a counter of `frequency` ticks a second in ns
-/// (`POINTER_INFO.PerformanceCount` with `QueryPerformanceFrequency`). 0, which the host reads
-/// as no time, for a frequency of 0 and for a time past an `i64`.
+/// Converts ticks of the performance counter to ns. 0 for a `frequency` of 0 and on overflow, which
+/// the host reads as no time.
 pub(crate) fn counter_ns(count: u64, frequency: u64) -> i64 {
     const NS_PER_S: u128 = 1_000_000_000;
     (u128::from(count) * NS_PER_S)

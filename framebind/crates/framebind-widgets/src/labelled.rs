@@ -1,4 +1,4 @@
-//! A caption beside a view: see [`labelled`].
+//! A caption beside a view.
 
 use framebind_core::{BuildCx, ElementId, View};
 
@@ -13,14 +13,10 @@ pub struct Labelled {
     below: bool,
 }
 
-/// A caption above `content`: a [`caption`](crate::caption) line (small, in the muted colour)
-/// over the view, [`SPACE.xs`](SPACE) apart, in a column: a value under its name, such as a
-/// device name under "Device".
+/// A caption above `content`, such as "Device" over a device name.
 ///
-/// To accessibility services the caption is a label node of its own, read just before the
-/// content (just after with [`Labelled::below`]); it is not merged into the content's node, as
-/// a widget cannot merge the semantics of any view it is given. The content keeps its own role
-/// and name. Nothing is allocated after the build.
+/// Screen readers read the caption as a label of its own just before the content. The content does
+/// not take it as its name, so give the content a name where it has none.
 pub fn labelled(caption: impl Into<TextValue>, content: impl View + 'static) -> Labelled {
     Labelled {
         caption: caption.into(),
@@ -30,7 +26,7 @@ pub fn labelled(caption: impl Into<TextValue>, content: impl View + 'static) -> 
 }
 
 impl Labelled {
-    /// Puts the caption under the content instead of above it.
+    /// Puts the caption below the content.
     pub fn below(mut self) -> Self {
         self.below = true;
         self

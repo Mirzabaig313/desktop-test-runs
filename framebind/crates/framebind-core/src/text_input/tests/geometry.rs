@@ -1,6 +1,5 @@
-//! `App::ime_rect` and `App::ime_offset_at`: where the focused field's text is on the screen
-//! for a keyboard, in physical window px. A secret field answers `[0, y, 0, height]` and its
-//! selection's end, whatever its text.
+//! `App::ime_rect` and `App::ime_offset_at`, in physical window px. A secret field gives `[0, y, 0,
+//! height]` and the end of its selection, whatever its text.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,8 +19,7 @@ type FocusSignal = Signal<Option<ElementId>>;
 const HIDDEN: InputKind = InputKind::Secret { revealed: false };
 const REVEALED: InputKind = InputKind::Secret { revealed: true };
 
-/// What a secret answers for field a (300 × 100 dp at `LEFT`, `TOP_A`): its top and height in px,
-/// at the window's left edge and no width.
+/// The answer of a secret in field a, which is 300 × 100 dp at `LEFT`, `TOP_A`.
 const SECRET_PX: [f32; 4] = [0.0, TOP_A * SCALE, 0.0, 100.0 * SCALE];
 
 fn near(a: f32, b: f32) -> bool {
@@ -36,14 +34,12 @@ fn assert_rect(got: Option<[f32; 4]>, want: [f32; 4]) {
     );
 }
 
-/// What the last paint recorded for `editable`.
 fn painted(app: &mut App, field: Field) -> EditGeometry {
     let geometry = field.editable.geometry();
     app.update(move || geometry.get_untracked())
 }
 
-/// The caret's box as the paint recorded it, in window px: its place in the element's dp,
-/// moved and scaled the way `EditGeometry` says the element was drawn.
+/// The painted caret's box in window px, by the origin and zoom of the geometry.
 fn caret_px(g: &EditGeometry) -> [f32; 4] {
     let [x, y, w, h] = g.caret;
     let (ox, oy) = g.window_origin;
@@ -55,7 +51,7 @@ fn caret_px(g: &EditGeometry) -> [f32; 4] {
     ]
 }
 
-/// A window of 400 × 800 dp with field a inside a holder drawn at `zoom`, nothing painted yet.
+/// Field a in a holder drawn at `zoom`, in a window of 400 × 800 dp. Not painted yet.
 fn built(zoom: f32, buffer: EditBuffer, kind: InputKind) -> (App, Field, FocusSignal) {
     let made = Rc::new(Cell::new(None));
     let out = Rc::clone(&made);
@@ -77,7 +73,7 @@ fn built(zoom: f32, buffer: EditBuffer, kind: InputKind) -> (App, Field, FocusSi
     (app, a, focus)
 }
 
-/// `built`, focused (the keyboard started for it) and painted.
+/// `built`, focused and painted.
 fn focused(zoom: f32, buffer: EditBuffer, kind: InputKind) -> (App, Field) {
     let (mut app, a, focus) = built(zoom, buffer, kind);
     start_keyboard(&mut app, a, focus);
@@ -99,10 +95,8 @@ fn the_caret_rect_is_in_window_px() {
     let mut f = fields(EditBuffer::new("hello"), InputKind::Text);
     f.focus_a();
     let g = painted(&mut f.app, f.a);
-    // The caret at the end, as the paint recorded it.
     assert_rect(f.app.ime_rect(5, 5), caret_px(&g));
-    // The caret at the start: the content box's corner (the field's place and its padding),
-    // as wide as the caret and as tall as a line, all in px at the scale of 2.
+    // The corner of the content box, as wide as the caret and one line tall, at scale 2.
     let line_px = g.line_height * SCALE;
     assert_rect(
         f.app.ime_rect(0, 0),
@@ -121,7 +115,7 @@ fn a_range_rect_covers_its_first_line() {
     f.focus_a();
     let start = f.app.ime_rect(1, 1).expect("caret rect");
     let line_end = f.app.ime_rect(2, 2).expect("caret rect");
-    // "b\nc" runs on to the second line: its box ends where the first line does.
+    // "b\nc" goes on in the second line, so its box ends with the first.
     let run = f.app.ime_rect(1, 4).expect("range rect");
     assert!(near(run[0], start[0]), "starts at the b");
     assert!(near(run[0] + run[2], line_end[0]), "ends at the line's end");
@@ -130,7 +124,6 @@ fn a_range_rect_covers_its_first_line() {
         "one line tall"
     );
     assert!(run[2] > 0.0);
-    // A range on the second line sits one line lower.
     let second = f.app.ime_rect(3, 5).expect("second line");
     assert!(
         near(second[1], start[1] + start[3]),
@@ -146,10 +139,8 @@ fn a_scaled_field_scales_its_rect() {
         near(g.zoom, 2.0),
         "the holder draws the field twice as large"
     );
-    // The caret at the end, as the paint recorded it with its window origin and zoom.
     assert_rect(app.ime_rect(5, 5), caret_px(&g));
-    // The caret at the start: the content box's corner, drawn twice as far out and twice as
-    // large as the unscaled field's.
+    // Twice as far out and twice as large as in the unscaled field.
     let (plain, _) = focused(1.0, EditBuffer::new("hello"), InputKind::Text);
     let one = plain.ime_rect(0, 0).expect("unscaled rect");
     let two = app.ime_rect(0, 0).expect("scaled rect");
@@ -163,8 +154,7 @@ fn a_scaled_field_scales_its_rect() {
 fn offset_at_finds_the_nearest_stop() {
     let mut f = fields(EditBuffer::new("a\u{1F44D}b"), InputKind::Text);
     f.focus_a();
-    // The middle of each caret stop's box finds the stop. The offsets are UTF-16: the thumb is
-    // two units, so the stops are 0, 1, 3 and 4, never 2.
+    // In UTF-16 units the thumb is two, so the stops are 0, 1, 3 and 4.
     for stop in [0, 1, 3, 4] {
         let [x, y, _, h] = f.app.ime_rect(stop, stop).expect("rect");
         assert_eq!(
@@ -173,7 +163,6 @@ fn offset_at_finds_the_nearest_stop() {
             "{stop}"
         );
     }
-    // Left of, above and below the text: the first and last stops of the line.
     let [_, y, _, h] = f.app.ime_rect(0, 0).expect("rect");
     assert_eq!(f.app.ime_offset_at(0.0, y + h / 2.0), Some(0));
     assert_eq!(f.app.ime_offset_at(1.0e6, y + h / 2.0), Some(4));
@@ -225,7 +214,6 @@ fn a_reversed_range_has_no_rect() {
     f.focus_a();
     assert_eq!(f.app.ime_rect(3, 1), None);
     assert!(f.app.ime_rect(1, 3).is_some());
-    // Past the text, a range is held to it.
     assert_eq!(f.app.ime_rect(2, 500), f.app.ime_rect(2, 5));
     assert_eq!(f.app.ime_rect(500, 900), f.app.ime_rect(5, 5));
 }
@@ -239,8 +227,7 @@ fn queries_without_a_field_are_none() {
 
 #[test]
 fn queries_before_the_first_paint_are_none() {
-    // A secret answers from the field's box and its selection, so it needs the paint too: the
-    // answer never depends on whether the text was drawn.
+    // Otherwise the answer would tell whether the text was drawn.
     for kind in [InputKind::Text, REVEALED] {
         let (mut app, a, focus) = built(1.0, EditBuffer::new("hello"), kind);
         start_keyboard(&mut app, a, focus);
@@ -254,8 +241,7 @@ fn queries_before_the_first_paint_are_none() {
 
 #[test]
 fn a_secret_rect_ignores_the_text() {
-    // Revealed secrets whose glyphs differ in width, of the same length and of others, and the
-    // kinds that make a secret: all answer the same zero-width rect for every range.
+    // Secrets with wide and narrow glyphs, of the same and of other lengths.
     let wide = "WWWWWWW";
     let narrow = "iiiiiii";
     let texts = ["hunter2", wide, narrow, "x", "WWWWWWWWWWWWWWWWWWWW", ""];
@@ -265,8 +251,7 @@ fn a_secret_rect_ignores_the_text() {
             for (start, end) in [(0, 0), (0, 3), (2, 5), (0, 100), (5, 5), (100, 100)] {
                 assert_rect(app.ime_rect(start, end), SECRET_PX);
             }
-            // The offset is the selection's end, which is the length `ime_text` gives as
-            // bullets: the caret is at the end of the text.
+            // The caret is at the end, so this is the length that `ime_text` gives in bullets.
             let units = text.encode_utf16().count();
             for (x, y) in [(0.0, 0.0), (80.0, 80.0), (400.0, 150.0), (1.0e6, 1.0e6)] {
                 assert_eq!(app.ime_offset_at(x, y), Some(units), "{text:?} at {x} {y}");
@@ -303,7 +288,6 @@ fn a_plain_kind_secret_buffer_is_boxed() {
 fn a_secret_rect_scales_with_the_field() {
     let (app, _) = focused(2.0, EditBuffer::new("hunter2"), HIDDEN);
     let r = app.ime_rect(0, 2).expect("box");
-    // The holder draws the box twice as far out and twice as large.
     assert_rect(
         Some(r),
         [
@@ -328,7 +312,7 @@ fn queries_want_no_frame() {
     let mut f = fields(EditBuffer::new("hello"), InputKind::Text);
     f.focus_a();
     let mut now = 0;
-    // The focus's own frames first, until none is wanted.
+    // Draws the frames that the focus asks for.
     while f.app.frame(now).is_some() {
         now += 16_666_667;
         assert!(now < 2_000_000_000, "the field never settles");
@@ -346,9 +330,8 @@ fn queries_want_no_frame() {
     assert_eq!(f.app.next_deadline_ns(), None);
 }
 
-/// The layouts of a field built as a text input element with a text child that is the editable
-/// and takes its width from its text (a row with no growth), as `framebind-widgets` fields do.
-/// The buffer is plain, so a secret kind turns it secret when the keyboard starts.
+/// A text input with a text child that is the editable and as wide as its text, as in the fields of
+/// `framebind-widgets`.
 struct Nested {
     root: LayoutStyle,
     field: LayoutStyle,
@@ -357,7 +340,7 @@ struct Nested {
     kind: InputKind,
 }
 
-/// A fixed 300 × 100 dp field at (`LEFT`, `TOP_A`).
+/// 300 × 100 dp at (`LEFT`, `TOP_A`).
 fn fixed_field() -> LayoutStyle {
     LayoutStyle {
         position: Position::Absolute,
@@ -373,7 +356,7 @@ fn fixed_field() -> LayoutStyle {
     }
 }
 
-/// A field with no width of its own: its box is its padding and its text, at least 48 dp tall.
+/// As wide as its text and its padding, and at least 48 dp tall.
 fn flexible_field() -> LayoutStyle {
     LayoutStyle {
         direction: Direction::Row,
@@ -384,7 +367,7 @@ fn flexible_field() -> LayoutStyle {
     }
 }
 
-/// A 400 × 800 dp parent: a row, so its child is as wide as its content.
+/// A 400 × 800 dp row, in which a child is as wide as its content.
 fn row_root() -> LayoutStyle {
     LayoutStyle {
         direction: Direction::Row,
@@ -394,7 +377,7 @@ fn row_root() -> LayoutStyle {
     }
 }
 
-/// A 400 × 800 dp column that centres its child across, so the child's place follows its width.
+/// A 400 × 800 dp column that centres its child.
 fn centred_root() -> LayoutStyle {
     LayoutStyle {
         align_items: Align::Center,
@@ -467,8 +450,7 @@ fn fixed(kind: InputKind) -> Nested {
 
 #[test]
 fn a_secret_rect_has_no_width() {
-    // The text element inside the field is as wide as its text, so its box would measure a
-    // password. The answer is the field's top and height, at no width, for every length.
+    // The box of the text element would give away the length of a password.
     for text in ["i", "iiiiiii", "WWWWWWWWWWWWWWWWWWWWWWWW", ""] {
         let (app, _, _) = nested(text, fixed(REVEALED));
         for (start, end) in [(0, 0), (0, 1), (0, 100)] {
@@ -477,9 +459,8 @@ fn a_secret_rect_has_no_width() {
     }
 }
 
-/// `ime_rect` of a field laid out by `root`, for secrets of different glyphs and lengths, masked
-/// and revealed: every answer is the same, and the field's own width differs between them (so
-/// the layout does follow the text and the test could fail).
+/// Checks that `ime_rect` gives the same answer for secrets of different glyphs and lengths, while
+/// the width of the field does differ.
 fn assert_text_free(root: fn() -> LayoutStyle) {
     for kind in [REVEALED, HIDDEN] {
         let mut answers = Vec::new();
@@ -521,8 +502,7 @@ fn a_secret_rect_is_text_free_when_centred() {
 
 #[test]
 fn a_secret_offset_needs_only_the_fields_paint() {
-    // The field shows, its text element sits wholly outside the field's clip and is culled:
-    // the secret's answers come from the field, as `ime_rect` does, not from the text.
+    // The text element lies outside the field's clip and is culled.
     let mut field = fixed_field();
     field.width = Dimension::Dp(20.0);
     let n = Nested {
@@ -546,8 +526,7 @@ fn a_secret_offset_needs_only_the_fields_paint() {
 
 #[test]
 fn a_culled_field_answers_nothing() {
-    // A clipping box that shows the field, then shrinks to 50 × 20 dp at the corner, so the
-    // field below it is culled: it painted once, and its last layout is stale.
+    // The clip shrinks to 50 × 20 dp, so the field is culled and its last layout is stale.
     for kind in [InputKind::Text, REVEALED] {
         let made = Rc::new(Cell::new(None));
         let out = Rc::clone(&made);

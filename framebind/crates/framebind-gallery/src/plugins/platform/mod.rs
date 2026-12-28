@@ -35,7 +35,7 @@ use framebind_widgets::SPACE;
 
 /// A column whose content `make` gives (none for `None`), built again whenever a signal `make`
 /// reads changes: for a card part whose lines differ in number from one state to another.
-fn rebuilt(mut make: impl FnMut() -> Option<Box<dyn View>> + 'static) -> impl View {
+pub(super) fn rebuilt(mut make: impl FnMut() -> Option<Box<dyn View>> + 'static) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let e = cx.element();
         cx.bind_layout(e, || LayoutStyle {

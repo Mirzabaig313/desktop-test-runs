@@ -1,8 +1,5 @@
-//! The heap operations of shaping alone: paragraphs laid out on a `TestApp` but never drawn,
-//! so no glyph is rasterised. The cold count is the first layout with a font, the warm one a
-//! later layout of new text. A change of the shaping crate re-records both, and a
-//! moved pin elsewhere is checked against them. The counting allocator is this binary's global
-//! allocator, so it is its own test binary.
+//! The heap operations of shaping alone. The paragraphs are laid out but culled, so no glyph is
+//! rasterised.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -18,53 +15,34 @@ use framebind_text::Font;
 #[global_allocator]
 static HEAP: CountingAllocator = CountingAllocator;
 
-/// M+ 1p Regular in full: Latin, Cyrillic and Japanese, so every paragraph shapes to real
-/// glyphs (the bundled fixture font is Latin only).
+/// M+ 1p Regular in full. The bundled fixture font is Latin only.
 const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const INK: Rgba = Rgba(20, 30, 40, 255);
 
-/// The paragraphs of the first layout with the font: Latin, Japanese, mixed Latin and Cyrillic.
+/// The first text the font shapes: Latin, Japanese, mixed Latin and Cyrillic.
 const COLD: [&str; 3] = [
     "The quick brown fox jumps over the lazy dog while the waves fold slowly onto the shore.",
     "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。",
     "Notes and заметки in one line: hello мир, good day добрый день.",
 ];
 
-/// New paragraphs of the same three kinds, laid out once the font has been used.
+/// New paragraphs of the same three kinds.
 const WARM: [&str; 3] = [
     "Pack my box with five dozen liquor jugs before the evening train leaves the station.",
     "何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。",
     "Lists and списки side by side: thank you спасибо, see you до встречи.",
 ];
 
-/// The heap operations of the frame that lays out the three `COLD` paragraphs, the first text
-/// the font shapes: the signal writes, the text the bindings read, the layout and its
-/// paragraph cache, and the shaping (harfrust 0.16.2 on read-fonts 0.47.0: the painter's kept
-/// buffer, and a font model whose load probe already shaped once, see `font_open_heap.rs`).
-/// Recorded 2026-12-15 (debug, aarch64-apple-darwin) with each paragraph split into runs by
-/// script, 1, 12 (Han and Hiragana by turns) and 6 (Latin and Cyrillic by turns), and the font
-/// keeping one shape plan per script (`shape/plans.rs`): the frame builds four (Latin, Han,
-/// Hiragana, Cyrillic) and every other run finds its plan. 766 with a plan built per run, 260
-/// with one run per paragraph and a plan per run (2026-12-12), 426 on rustybuzz 0.20.1 (a face
-/// and a buffer per run). 319 before each run's glyphs went straight into the paragraph's list,
-/// with no list of the run's own: 2 fewer for each of the 19 runs. 281 before the runtime kept
-/// its lists' room (2026-12-17), when the reruns of the text's bindings allocated, and 261
-/// before a set reused its signal's box (2026-12-18). The one lock the frame takes for the first
-/// time is the shape plans', so it is 255 on Apple systems and 254 on the others.
+/// The frame that lays out [`COLD`]. It builds four shape plans (Latin, Han, Hiragana and
+/// Cyrillic), which the font keeps, and locks one new `Mutex`, the plans'.
 const COLD_OPS: u64 = 254 + MUTEX_BOX_OPS;
 
-/// The heap operations of each frame that lays out one new paragraph after that, by `WARM`'s
-/// order: Latin, Japanese, mixed Latin and Cyrillic, in 1, 13 (Han, Hiragana and Katakana) and
-/// 6 runs, every plan but Katakana's kept from the cold frame. Recorded as [`COLD_OPS`]; 101,
-/// 476 and 253 with a plan built per run, 101, 98 and 97 with one run per paragraph (a plan
-/// built per run), 157, 154 and 153 on rustybuzz 0.20.1. 72, 125 and 82 before each run's glyphs
-/// went straight into the paragraph's list: 2 fewer a run. 70, 99 and 70 before the runtime kept
-/// its lists' room (2026-12-17), and 62, 91 and 62 before a set reused its box (2026-12-18).
+/// The frames that lay out one paragraph of [`WARM`] each. Only Katakana needs a new shape plan.
 const WARM_OPS: [u64; 3] = [60, 89, 60];
 
-/// A clipping box of 10 by 10 dp holding a text per paragraph, each laid out 300 dp wide
-/// below the box: laid out at every change, culled from every paint.
+/// A small clipping box that holds a text for each paragraph, laid out below the box and so never
+/// painted.
 fn app_with_hidden_paragraphs() -> (TestApp, [Signal<String>; 3]) {
     let out: Rc<Cell<Option<[Signal<String>; 3]>>> = Rc::default();
     let given = Rc::clone(&out);
@@ -102,7 +80,7 @@ fn app_with_hidden_paragraphs() -> (TestApp, [Signal<String>; 3]) {
     (app, texts)
 }
 
-/// Placed at `(x, y)` dp, 300 dp wide (10 for the box), `height` high.
+/// A paragraph is 300 dp wide and the box 10.
 fn placed(x: f32, y: f32, height: Dimension) -> LayoutStyle {
     let width = if matches!(height, Dimension::Auto) {
         300.0
@@ -122,11 +100,10 @@ fn placed(x: f32, y: f32, height: Dimension) -> LayoutStyle {
     }
 }
 
-/// Writes each `(text, paragraph)` and draws one frame; the heap operations of the writes and
-/// the frame. The paragraphs are made before counting.
+/// Writes each paragraph to its signal and draws one frame. Returns the heap operations of both.
 fn layout_ops(app: &mut TestApp, writes: Vec<(Signal<String>, String)>) -> u64 {
     let now = app.now_ns() + FRAME_NS;
-    // What earlier frames queued (the atlas's first texture), as a host takes it.
+    // Takes what earlier frames queued, as a host does.
     drop(app.app_mut().text_painter_mut().take_uploads());
     let ((), n) = count(|| {
         app.update(|| {
@@ -137,12 +114,12 @@ fn layout_ops(app: &mut TestApp, writes: Vec<(Signal<String>, String)>) -> u64 {
         let frame = app.app_mut().frame(now).expect("a frame that lays out");
         app.app_mut().recycle_scene(frame.scene);
     });
-    // The text is culled: the frame rasterised nothing, so the count is shaping and layout.
+    // Culled text uploads no glyphs.
     assert!(app.app_mut().text_painter_mut().take_uploads().is_empty());
     n
 }
 
-/// The cold count, then the warm count of each kind, from one app.
+/// The cold count, then the warm ones, from one app.
 fn shaping_ops() -> (u64, [u64; 3]) {
     let (mut app, texts) = app_with_hidden_paragraphs();
     let before = app.app_mut().text_painter_mut().cached_paragraphs();
@@ -176,7 +153,7 @@ fn layout_of_new_text_is_pinned() {
     assert_eq!(warm, WARM_OPS);
 }
 
-/// Latin, Cyrillic and Japanese in one paragraph: several script runs in one font.
+/// Several script runs in one font.
 const MIXED: &str = "Notes and заметки, hello мир: 日本語のテキスト and done.";
 
 #[test]

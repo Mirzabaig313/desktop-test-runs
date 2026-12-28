@@ -15,16 +15,13 @@ fn budget_covers_real_emoji() {
         assert!(n > 1, "{emoji}");
         most = most.max(n);
     }
-    // Far inside the budget.
     assert!(most * 4 <= MAX_PAINT_VISITS, "{most}");
 }
 
 #[test]
 fn records_are_found_as_read_fonts_finds_them() {
-    // read-fonts looks a base glyph up with the standard library's `binary_search_by` over
-    // its records. On every list of up to 6 ids from 0 to 2 (sorted or not, with repeats),
-    // the budget's search lands on the record that search lands on, or on none when it
-    // finds none.
+    // read-fonts searches its records with the standard library's `binary_search_by`. The budget's
+    // search must land on the same record, also in lists that are unsorted or have repeats.
     for len in 0..=6u32 {
         for code in 0..3u32.pow(len) {
             let ids: Vec<u16> = (0..len).map(|i| (code / 3u32.pow(i) % 3) as u16).collect();
@@ -45,8 +42,8 @@ fn records_are_found_as_read_fonts_finds_them() {
 #[test]
 fn stops_and_deltas_are_counted() {
     use crate::test_support::{colr_font_with, latin_glyph};
-    // A PaintVarLinearGradient: its color line at 24, six coordinates, a delta index; the line
-    // is an extend mode, then its count of stops.
+    // A PaintVarLinearGradient: its colour line at 24, six coordinates, a delta index. The line is
+    // an extend mode, then its count of stops.
     let mut paints = vec![5, 0, 0, 24];
     paints.extend([0; 20]);
     paints.extend([0, 0x12, 0x34]);
@@ -72,7 +69,7 @@ fn stops_and_deltas_are_counted() {
         deltas: 2 * one.deltas,
     };
     assert_eq!(walk(&both), twice);
-    // 60 a paint and 8 a stop; at a location of its own, 2 for each of the 64 regions a delta may
+    // 60 a paint and 8 a stop. A varied location adds 2 for each of the 64 regions a delta may
     // name.
     let walk = Walk {
         paints: 3,
@@ -81,8 +78,8 @@ fn stops_and_deltas_are_counted() {
     };
     assert_eq!(walk.work(&[], false), 220);
     assert_eq!(walk.work(&[], true), 220 + 7 * 128);
-    // Past the 128 regions read-fonts keeps, a region costs that again for each of its axes: here 3,
-    // in a store at 34 whose regions are 8 bytes in.
+    // Past the 128 regions read-fonts keeps, a region costs that again for each of its 3 axes. The
+    // store is at 34, its regions 8 bytes in.
     let store = |regions: u8| {
         let mut colr = vec![0; 34];
         colr[33] = 34;
@@ -93,12 +90,11 @@ fn stops_and_deltas_are_counted() {
     assert_eq!(walk.work(&store(129), true), 220 + 7 * 512);
 }
 
-/// A paint used twice is counted each time the walk goes to it, as deep as it then lies.
 #[test]
 fn a_shared_paint_is_counted_where_it_lies() {
     use crate::test_support::{colr_font_with, latin_glyph};
-    // A PaintComposite whose backdrop is a chain of PaintTranslates down to a PaintSolid, 8 bytes
-    // a link, and whose source is the last link.
+    // A PaintComposite whose backdrop is a chain of PaintTranslates down to a PaintSolid, 8 bytes a
+    // link, and whose source is the last link.
     let walk = |links: usize| {
         let last = 8 + 8 * (links - 1);
         let mut paints = vec![32, 0, (last >> 8) as u8, last as u8, 3, 0, 0, 8];
@@ -109,7 +105,7 @@ fn a_shared_paint_is_counted_where_it_lies() {
         let colr = super::super::glyph::colr_bytes(&model).expect("COLR");
         count(colr, latin_glyph('O'), Root::Graph).map(|walk| walk.paints)
     };
-    // The root; every link and the solid; the last link and the solid.
+    // The root, every link and the solid, then the last link and the solid.
     assert_eq!(walk(10), Some(1 + 11 + 2));
     // The root, 62 links and the solid are the 64 levels read-fonts walks.
     assert_eq!(walk(62), Some(1 + 63 + 2));

@@ -1,15 +1,14 @@
 #![forbid(unsafe_code)]
-//! A widget pack written as an outside author would write one, to show that the public API of
-//! `framebind-core`, `framebind-widgets` and a plugin crate is enough to build widgets and wrap a plugin:
+//! A widget pack built on the public API of `framebind-core`, `framebind-widgets` and a plugin
+//! crate, as an example for your own.
 //!
-//! - [`strength_meter`]: a custom-drawn four-segment bar for a password's strength.
-//! - [`sparkline`]: a small line chart of a series of values.
-//! - [`device_badge`]: one line that asks the demo plugin for the device's model and shows it.
+//! - [`strength_meter`]: a bar that shows a password's strength, drawn on a canvas.
+//! - [`sparkline`]: a small line chart.
+//! - [`device_badge`]: a line of text that shows the answer of a plugin.
 //!
-//! Each one meets the component contract (`docs/component-contract.md`): theme roles, never
-//! raw colours; an accessibility role and label of its own; dark mode, font scale and bold text
-//! with no rebuild; nothing allocated per frame at rest. None of them is tappable, so the
-//! keyboard and touch-target rules have nothing to check.
+//! The widgets follow `docs/component-contract.md`: they take colours from the theme's roles, have
+//! an accessibility role and a label, follow dark mode, font scale and bold text without a rebuild,
+//! and allocate nothing per frame at rest.
 
 mod badge;
 mod meter;

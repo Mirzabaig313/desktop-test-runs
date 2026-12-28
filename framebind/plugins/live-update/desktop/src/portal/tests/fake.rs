@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use framebind_portal::Connection;
 use framebind_portal::PORTAL_PATH;
+use zbus::Address;
+use zbus::Variant;
 use zbus::message::Message;
-use zbus::zvariant::Value;
-use zbus::{Address, Connection};
 
 use super::fixture::{LONG, PortalService, bounded, lock};
 
@@ -132,7 +133,7 @@ impl Desk {
     fn add(&mut self, message: &Message) -> Option<Result<(), &'static str>> {
         let body = message.body();
         let (id, notification) = body
-            .deserialize::<(String, HashMap<String, Value<'_>>)>()
+            .deserialize::<(String, HashMap<String, Variant<'_>>)>()
             .expect("`AddNotification` has the published arguments");
         let printed = notification.iter();
         let notification: Notification = printed
@@ -283,7 +284,7 @@ async fn answer(shared: &Shared, connection: &Connection, message: &Message) {
     let call = (interface.as_deref(), member.as_deref());
     if call == (Some("org.freedesktop.DBus.Properties"), Some("Get")) {
         let version = lock(&shared.desk).version;
-        let _ = connection.reply(&header, &Value::from(version)).await;
+        let _ = connection.reply(&header, &Variant::from(version)).await;
         return;
     }
     if call

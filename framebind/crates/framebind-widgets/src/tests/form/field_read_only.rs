@@ -1,6 +1,5 @@
-//! `TextField::read_only`: a read-only field shows its text, takes the focus, selects and
-//! copies, and says it is read-only to accessibility services; it takes no edit from any path,
-//! starts no keyboard, and has no caret.
+//! `TextField::read_only`: a read-only field takes the focus, selects and copies. It takes no edit
+//! from any path, starts no keyboard, and has no caret.
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -14,21 +13,12 @@ use framebind_core::{
 };
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
+use super::{NONE, SHIFT};
 use crate::tests::premul;
 use crate::{column, default_theme, secret_field, text_field};
 
 /// Long enough that the middle of the field is on the text.
 const TEXT: &str = "The quick brown fox jumps over the lazy dog and runs far away";
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
-const SHIFT: Modifiers = Modifiers {
-    shift: true,
-    ..NONE
-};
 const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
 
 #[derive(Clone, Copy, Default)]
@@ -40,7 +30,6 @@ struct Options {
     disabled: bool,
 }
 
-/// What the build made, handed to the test.
 type Made = (Signal<EditBuffer>, Signal<bool>, Signal<Option<ElementId>>);
 
 struct Fixture {
@@ -155,7 +144,6 @@ impl Fixture {
         self.app.settle();
     }
 
-    /// The menu's buttons, in tree order.
     fn menu(&mut self) -> Vec<String> {
         self.app
             .nodes(&Finder::role(Role::Button))
@@ -165,7 +153,6 @@ impl Fixture {
             .collect()
     }
 
-    /// Whether the node named "Note" says it is read-only.
     fn node_says_read_only(&mut self) -> bool {
         let id = self.app.node(&field()).id;
         self.app
@@ -177,7 +164,6 @@ impl Fixture {
             .expect("the field's node")
     }
 
-    /// Whether the node named "Note" offers `action`.
     fn node_offers(&mut self, action: Action) -> bool {
         let id = self.app.node(&field()).id;
         self.app
@@ -207,7 +193,6 @@ impl Fixture {
             .count()
     }
 
-    /// The field's box.
     fn box_quad(&self) -> framebind_render::instances::QuadInstance {
         testing::instances(self.app.scene())
             .quads
@@ -226,7 +211,6 @@ fn a_read_only_field_shows_its_text_and_takes_the_focus() {
     assert_eq!(f.app.value_of(&field()).as_deref(), Some(TEXT));
     f.app.tap(&field());
     assert!(f.focused(), "a tap focuses it");
-    // A keyboard user reaches it too.
     let mut g = read_only();
     assert!(g.key(Key::Tab, NONE));
     assert!(g.focused(), "Tab focuses it");
@@ -240,7 +224,6 @@ fn a_read_only_field_refuses_every_edit() {
     for key in [Key::Char('x'), Key::Backspace, Key::Delete] {
         assert!(!f.key(key, NONE), "refused");
     }
-    // Cut and Paste reach the field and do nothing.
     f.key(Key::Char('a'), CTRL);
     f.key(Key::Char('x'), CTRL);
     f.key(Key::Char('v'), CTRL);
@@ -419,7 +402,7 @@ fn a_focused_read_only_field_has_no_caret_and_no_timer() {
     f.app.settle();
     assert_eq!(f.carets(), 0, "no caret");
     f.app.assert_at_rest();
-    // A tap in the text places no caret handle either, which would hide again on a timer.
+    // A caret handle would hide again on a timer.
     f.app.tap_at(100.0, 20.0);
     assert_eq!(f.handles(), 0);
     f.app.settle();
@@ -455,7 +438,6 @@ fn turning_read_only_on_while_composing_hides_the_keyboard() {
     assert_eq!(f.requests(), [PlatformRequest::HideKeyboard]);
     assert_eq!(f.text().len(), TEXT.len() + 1, "the composed text stays");
     assert!(!f.key(Key::Char('y'), NONE));
-    // Back to editable: typing works again.
     f.set_read_only(false);
     assert!(f.key(Key::Char('y'), NONE));
     assert_eq!(f.text().len(), TEXT.len() + 2);
@@ -527,8 +509,6 @@ fn a_disabled_read_only_field_stays_disabled() {
     assert!(!f.focused(), "it cannot be focused");
 }
 
-/// The heap operations of the frame after a tap and after an arrow key, found by running them
-/// once (59 each before effect and memo reruns kept their lists' room, 2026-12-17).
 const TAP_OPS: u64 = 8;
 const KEY_OPS: u64 = 8;
 

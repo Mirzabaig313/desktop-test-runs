@@ -1,5 +1,4 @@
-//! The wipe for lock and background ([`App::wipe_sensitive`], [`wipe_sensitive`]): what it
-//! empties, when a request from app code runs, and that it asks for one purge and one frame.
+//! The wipe for lock and background ([`App::wipe_sensitive`], [`wipe_sensitive`]).
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -17,21 +16,18 @@ use crate::{
     clipboard_copy, effect, signal, testing, ui_channel, wipe_sensitive,
 };
 
-/// Where the lock button of [`shown`] is, in dp (the viewport's scale is 1).
+/// The middle of the lock button of [`shown`], in dp.
 const LOCK: (f32, f32) = (200.0, 750.0);
 
-/// An app that shows a text, "Vault 日本", and a plain text input holding "hunter2" (an
-/// editor), drawn once, with a lock button at [`LOCK`] whose tap runs `on_lock`.
+/// A text, "Vault 日本", a plain text input holding "hunter2", and a lock button.
 struct Shown {
     app: App,
     text: ElementId,
     field: ElementId,
-    /// The field's buffer.
     buffer: Signal<EditBuffer>,
     lock: ElementId,
-    /// Set by the lock button's tap before it calls `on_lock`, so an effect can watch it.
+    /// Set by the lock button's tap before it calls `on_lock`.
     locked: Signal<bool>,
-    /// The text's width in dp, 300 at the start.
     width: Signal<f32>,
 }
 
@@ -81,7 +77,7 @@ fn shown(on_lock: impl Fn() + 'static) -> Shown {
     }
 }
 
-/// A one-line plain text input holding "hunter2", 300 × 40 dp at (20, 100), and its buffer.
+/// A one-line text input holding "hunter2", 300 × 40 dp at (20, 100).
 fn field(cx: &mut BuildCx) -> (ElementId, Signal<EditBuffer>) {
     let buffer = signal(EditBuffer::new("hunter2"));
     let text = cx.text(String::new, body);
@@ -116,7 +112,6 @@ fn alive(layouts: &[Weak<TextLayout>]) -> usize {
     layouts.iter().filter(|l| l.upgrade().is_some()).count()
 }
 
-/// The text's and the field's layouts, the field's painted one among them.
 fn every_layout(s: &mut Shown) -> Vec<Weak<TextLayout>> {
     let (text, field) = (s.text, s.field);
     let mut all = s.app.kept_layouts_of(text);
@@ -185,8 +180,7 @@ fn clear_text_caches_sets_no_purge_request() {
     assert!(!s.app.take_purge_request());
 }
 
-/// The wipe step runs on the recycled scene before it drops. What `Scene::wipe` writes is
-/// proven by `framebind-render`'s own tests; no public name reads a scene's memory here.
+/// What `Scene::wipe` writes is tested in `framebind-render`.
 #[test]
 fn clear_text_caches_runs_the_spare_scene_wipe() {
     let mut s = shown(|| {});
@@ -197,8 +191,7 @@ fn clear_text_caches_runs_the_spare_scene_wipe() {
     assert_eq!(s.app.scene_wipes() - wipes, 1);
 }
 
-/// The handler's own code and the effects it wakes run first: both see every layout alive.
-/// When the tap returns, the wipe has run.
+/// The handler and the effects it wakes see every layout alive.
 #[test]
 fn the_wipe_runs_after_handler_and_effects() {
     let probe: Rc<std::cell::RefCell<Vec<Weak<TextLayout>>>> = Rc::default();
@@ -230,8 +223,7 @@ fn the_wipe_runs_after_handler_and_effects() {
     assert!(s.app.take_purge_request());
 }
 
-/// More calls in one flush wipe once: nothing waits after it, so the frames after the wipe
-/// keep what they lay out.
+/// The frames after the wipe keep what they lay out.
 #[test]
 fn a_second_call_in_one_flush_adds_nothing() {
     let mut s = shown(|| {
@@ -283,7 +275,6 @@ fn a_wipe_asks_for_one_frame_only() {
     assert!(s.app.frame(3 * FRAME_NS).is_none(), "at rest again");
 }
 
-/// Two apps on one thread: a request reaches the app whose code made it, and no other.
 #[test]
 fn a_wipe_reaches_only_the_app_that_asked() {
     let mut asking = shown(wipe_sensitive);
@@ -297,8 +288,7 @@ fn a_wipe_reaches_only_the_app_that_asked() {
     assert!(!other.app.take_purge_request());
 }
 
-/// A handler that panics after asking: the wipe runs before the panic goes on, and the next frame
-/// draws from the cleared atlas.
+/// The wipe runs before the panic goes on.
 #[test]
 fn a_panicking_handler_still_wipes() {
     let mut s = shown(|| {
@@ -324,8 +314,7 @@ fn a_panicking_handler_still_wipes() {
     assert!(uploads.len() > 1, "then the frame's glyphs");
 }
 
-/// The other ways into the app: an effect's panic beside the lock's, a key, a frame's timer and a
-/// value from another thread.
+/// An effect's panic beside the lock's, a key, a frame's timer and a value from another thread.
 #[test]
 fn a_panic_beside_a_lock_does_not_stop_its_wipe() {
     fn wiped(app: &mut App, call: impl FnOnce(&mut App)) {
@@ -367,8 +356,7 @@ fn a_panic_beside_a_lock_does_not_stop_its_wipe() {
     });
 }
 
-/// A timer's request runs before the frame that fired it lays out: that frame draws from a
-/// fresh atlas.
+/// That frame draws from a fresh atlas.
 #[test]
 fn a_timer_wipes_before_its_frame_lays_out() {
     let mut s = shown(|| {
@@ -385,8 +373,7 @@ fn a_timer_wipes_before_its_frame_lays_out() {
     assert!(uploads.len() > 1);
 }
 
-/// A request made while a frame lays out (an effect of a frame signal) waits for the next
-/// frame, which is wanted: the frame being built keeps the glyphs it placed.
+/// The frame being built keeps the glyphs it placed.
 #[test]
 fn a_wipe_asked_during_a_frame_runs_next() {
     let mut s = shown(|| {});
@@ -414,9 +401,8 @@ fn a_wipe_asked_during_a_frame_runs_next() {
     assert_eq!(uploads.first(), Some(&TextureUpload::Clear));
 }
 
-/// Each call into the app that runs app code wipes before it returns when that code asked: an
-/// update, a back handler, an effect of the move to the background, a value from another
-/// thread and an accessibility click.
+/// An update, a back handler, an effect of the move to the background, a value from another thread
+/// and an accessibility click.
 #[test]
 fn each_entry_point_wipes_before_it_returns() {
     let mut s = shown(wipe_sensitive);
@@ -491,8 +477,7 @@ fn each_entry_point_wipes_before_it_returns() {
     assert!(s.app.take_purge_request(), "an accessibility click");
 }
 
-/// A scene drawn before the wipe that the renderer gives back after it is overwritten, not
-/// only emptied: kept or dropped, its memory held the glyph instances of what was shown.
+/// Its memory holds the glyph instances of what was shown, so clearing it is not enough.
 #[test]
 fn a_scene_returned_after_a_wipe_is_wiped() {
     let mut s = shown(|| {});
@@ -510,8 +495,7 @@ fn a_scene_returned_after_a_wipe_is_wiped() {
     );
 }
 
-/// Once a frame was painted after the wipe, a scene given back is emptied as usual: a steady
-/// frame does not pay for a wipe.
+/// A steady frame does not pay for a wipe.
 #[test]
 fn a_recycle_after_the_next_paint_only_clears() {
     let mut s = shown(|| {});
@@ -528,8 +512,7 @@ fn a_recycle_after_the_next_paint_only_clears() {
     );
 }
 
-/// The wipe frees the accessibility tables, so the old table's memory (its keys, and the
-/// headers of the values it held, which give each value's length) goes back to the allocator.
+/// Freed, not only emptied: the headers of the values give each value's length.
 #[test]
 fn the_wipe_frees_the_accessibility_tables() {
     let mut s = shown(|| {});
@@ -540,8 +523,7 @@ fn the_wipe_frees_the_accessibility_tables() {
     assert_eq!(s.app.a11y_table_capacities(), (0, 0));
 }
 
-/// Text the keyboard sent while no field had it (a field was just closed, or a secret one lost
-/// the focus a moment ago) is dropped by the app, so it is wiped on the way out.
+/// A field was just closed, or a secret one lost the focus.
 #[test]
 fn an_ime_edit_with_no_field_is_wiped() {
     let mut s = shown(|| {});
@@ -569,8 +551,7 @@ fn an_ime_edit_with_no_field_is_wiped() {
     );
 }
 
-/// A copy the host never took (a revealed secret queued just before the app closed) is wiped
-/// when the app drops, whether or not it was marked sensitive.
+/// The host never took the copy.
 #[test]
 fn a_queued_copy_is_wiped_when_the_app_drops() {
     let mut s = shown(|| {});

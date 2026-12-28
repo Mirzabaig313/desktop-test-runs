@@ -8,16 +8,15 @@ fn font(bytes: &[u8]) -> Font {
     Font::from_bytes(bytes.to_vec(), 0).expect("font")
 }
 
-/// [`raster`] of `bytes`' face at `weight`, as rasterising reads it: on the face's instance at
-/// the weight when it has a usable axis, on the face as it is otherwise.
+/// [`raster`] on the face's instance at `weight` when it has a usable axis, else on the face as it
+/// is.
 fn raster_at(bytes: &[u8], weight: u16, px: f32, color: bool) -> Raster {
     font(bytes)
         .call_at(weight, |model| raster(model, weight, px, color))
         .expect("the font reads")
 }
 
-/// The normalized coordinate (F2Dot14) of `bytes`' one axis at `weight`, as rasterising reads it:
-/// that of the face's instance at the weight when it has a usable axis, none otherwise.
+/// The normalised coordinate (F2Dot14) of the one axis at `weight`, or none without a usable axis.
 fn coords_at(bytes: &[u8], weight: u16) -> Vec<i16> {
     let first = font(bytes)
         .call_at(weight, |model| {
@@ -27,7 +26,6 @@ fn coords_at(bytes: &[u8], weight: u16) -> Vec<i16> {
     first.into_iter().collect()
 }
 
-/// `bytes` with its `OS/2` weight class set to `weight`.
 fn with_os2_weight(bytes: &[u8], weight: u16) -> Vec<u8> {
     let mut out = bytes.to_vec();
     let tables = usize::from(u16::from_be_bytes([out[4], out[5]]));
@@ -42,7 +40,7 @@ fn with_os2_weight(bytes: &[u8], weight: u16) -> Vec<u8> {
     out
 }
 
-/// An `avar` table for one axis with these (from, to) records.
+/// For one axis, with these (from, to) records.
 fn avar_table(map: &[(i16, i16)]) -> Vec<u8> {
     let mut t = Vec::new();
     for v in [1u16, 0, 0, 1, map.len() as u16] {
@@ -74,14 +72,13 @@ fn static_faces_are_emboldened_from_600_when_two_grades_lighter() {
             "{w}: a 24th of 48 px in all, a 48th a side"
         );
     }
-    // A face that is already semibold needs two more grades.
+    // A semibold face needs two more grades.
     let semibold = with_os2_weight(&bytes, 600);
     assert_eq!(raster_at(&semibold, 700, 48.0, false).embolden, 0.0);
     assert_eq!(raster_at(&semibold, 800, 48.0, false).embolden, 1.0);
     // A weight class of 0 counts as the lightest weight.
     let zero = with_os2_weight(&bytes, 0);
     assert_eq!(raster_at(&zero, 600, 48.0, false).embolden, 1.0);
-    // No size, no stroke.
     for px in [0.0, -1.0, f32::NAN, f32::INFINITY] {
         assert_eq!(raster_at(&bytes, BOLD, px, false).embolden, 0.0, "{px}");
     }
@@ -99,16 +96,14 @@ fn color_faces_are_never_emboldened() {
 #[test]
 fn variable_faces_are_set_on_their_axis() {
     let bytes = variable_latin_bytes();
-    // The regular weight is the axis default: nothing to set.
+    // The regular weight is the axis default.
     assert_eq!(raster_at(&bytes, REGULAR, 48.0, false), Raster::default());
-    // 700 is 0.6 of the way from 400 to 900, in F2Dot14 by OpenType's rule: 0.6 in 16.16 is
-    // 39322 (rounded), which rounds to 9831 in 2.14. ttf-parser, which rasterising read before
-    // the font model, truncated 0.6 x 16384 to 9830; shaping has used 9831 since it moved to
-    // the model.
+    // 700 is 0.6 of the way from 400 to 900. By OpenType's rule 0.6 is 39322 in 16.16, which rounds
+    // to 9831 in 2.14.
     let bold = raster_at(&bytes, BOLD, 48.0, false);
     assert_eq!(coords_at(&bytes, BOLD), [9831]);
     assert_eq!(bold.embolden, 0.0, "the axis reaches it");
-    // 1000 is past the axis's end, so the end, which is within two grades.
+    // 1000 is past the axis's end, but within two grades of it.
     assert_eq!(raster_at(&bytes, MAX, 48.0, false), Raster::default());
     assert_eq!(coords_at(&bytes, MAX), [16384]);
     assert_eq!(coords_at(&bytes, 100), [-16384]);
@@ -117,18 +112,15 @@ fn variable_faces_are_set_on_their_axis() {
     let r = raster_at(&short, BOLD, 48.0, false);
     assert_eq!(coords_at(&short, BOLD), [16384]);
     assert_eq!(r.embolden, 1.0);
-    // Shaping shapes with the same instance.
+    // Shaping uses the same instance.
     let shaping = font(&bytes).call(|model| instance(model, BOLD).normalized_coords()[0].to_bits());
     assert_eq!(shaping, Some(9831));
 }
 
 #[test]
 fn broken_axes_leave_the_face_static() {
-    // A default outside the range, or a range turned around: `wght_axis` widens the range to
-    // take the default in, as ttf-parser did, so no end is at zero distance from it, and
-    // read-fonts' instance panics at none of them.
-    // The coordinates are OpenType's rounding of each normalized value (see
-    // `variable_faces_are_set_on_their_axis`): ttf-parser truncated them to 9830 and -4818.
+    // A default outside the range, or a reversed range. `wght_axis` widens the range to include the
+    // default.
     for ((min, default, max), want) in [
         ((400, 400, 100), vec![]),
         ((500, 400, 900), vec![9831]),
@@ -141,10 +133,7 @@ fn broken_axes_leave_the_face_static() {
         }
         assert_eq!(coords_at(&bytes, BOLD), want);
     }
-    // An `avar` map that does not run from -1 to 1 overflowed ttf-parser's `i16` sums, and
-    // ttf-parser interpolated between records in `i32`, which a record outside -1..=1 or out
-    // of order overflows (the last map, at 700: "attempt to multiply with overflow"). Such a
-    // map leaves the face static (`wght_axis`).
+    // Maps that do not run from -1 to 1 in order leave the face static.
     let fvar = with_wght_axis(100, 400, 900);
     for map in [
         vec![(-16384, 32767)],
@@ -160,29 +149,23 @@ fn broken_axes_leave_the_face_static() {
             assert!(coords.is_empty(), "{map:?} {w}");
         }
     }
-    // A well-formed map is used.
     let map = [(-16384, -16384), (0, 0), (8192, 12288), (16384, 16384)];
     let bytes = with_table(&fvar, b"avar", &avar_table(&map));
     assert_eq!(coords_at(&bytes, 650), [12288], "0.5 maps to 0.75");
-    // An empty map leaves the axis as it is.
     let bytes = with_table(&fvar, b"avar", &avar_table(&[]));
     assert_eq!(coords_at(&bytes, BOLD), [9831]);
 }
 
 #[test]
 fn faces_without_hvar_are_static() {
-    // rustybuzz took a variable face's advance without `HVAR` from its bounding box, adding
-    // `x_min` and `x_max` as `i16` (a broken box overflows): such a face is drawn as a static
-    // one, emboldened.
+    // Without `HVAR` a varied advance would come from the bounding box, so the face counts as
+    // static.
     let bytes = with_table(&latin_bytes(), b"fvar", &fvar_table(100, 400, 900));
     assert!(!font(&bytes).call(has_wght_axis).expect("the font reads"));
     assert_eq!(raster_at(&bytes, BOLD, 48.0, false).embolden, 1.0);
     assert!(coords_at(&bytes, BOLD).is_empty());
 }
 
-/// A variable face keeps an instance per weight it shaped at, at most
-/// [`MAX_WEIGHT_INSTANCES`], the oldest replaced; a weight it keeps is not built again, and
-/// every weight shapes as a newly opened font shapes it. A static face keeps none.
 #[test]
 fn weight_instances_are_kept_up_to_their_bound() {
     use crate::font::{Font, instance_builds};
@@ -213,7 +196,7 @@ fn weight_instances_are_kept_up_to_their_bound() {
         builds,
         "a kept weight is not built again"
     );
-    // The first two weights were replaced: shaping at the first builds it again.
+    // The first two weights were replaced, so shaping at the first builds it again.
     assert_eq!(advance(&font, weights[0]), advance(&fresh(), weights[0]));
     assert_eq!(
         instance_builds(),

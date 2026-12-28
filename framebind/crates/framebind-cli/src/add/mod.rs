@@ -4,7 +4,8 @@
 //! `app.rust.crate` is `<name>-android`) through `cargo add`, streamed, after the lock, the
 //! fetch and the version check `build` runs first. A plugin's Apple or desktop half, a package
 //! whose name ends in `-apple` or `-desktop`, goes to the app's crate of that platform, and an app
-//! with no Android half takes any Rust package (`halves`). A plugin package (a folder with
+//! with no Android half takes any Rust package (`halves`). For Framebind's own plugins (`plugins`)
+//! `add` prints what else the app needs, and writes none of it. A plugin package (a folder with
 //! `framebind-plugin.properties`, its Rust half and its Kotlin half) goes to the views crate
 //! through `cargo add --path`, and `add` then writes the four files that name it: the marked blocks
 //! of `settings.gradle.kts` and of the app module's `build.gradle.kts`, the two plugin entries of
@@ -24,6 +25,7 @@
 mod descriptor;
 mod halves;
 mod markers;
+mod plugins;
 
 #[cfg(test)]
 mod tests;
@@ -52,7 +54,7 @@ const PERMISSIONS_NOTE: &str = "framebind add writes no permission key. The buil
     review each one, and for each you accept add permission.<full name> = true to \
     framebind-app.properties.\n";
 
-/// Printed after a Rust package is added.
+/// Printed after a Rust package that is none of Framebind's own plugins is added.
 const PLUGIN_HINT: &str = "Added the package to the app's views crate. A Framebind plugin \
     package (a Rust crate with a Kotlin half) is added with framebind add --plugin <folder> \
     instead: the build's checkPluginList names a plugin crate that has no entry in \
@@ -176,7 +178,7 @@ fn add(
             arguments.extend(cargo_arguments.iter().map(OsString::from));
             cargo_add(system, verbose, &cargo, (&views, VIEWS_CRATE), arguments)?;
             let further = halves::further_halves(system, name)?;
-            print(&format!("{PLUGIN_HINT}{further}"))
+            print(&format!("{}{further}", halves::added_to_android(name)))
         }
         AddOptions::Plugin { folder } => {
             let plugin = tidy(&current.join(folder));

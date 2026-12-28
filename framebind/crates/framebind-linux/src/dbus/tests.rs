@@ -743,65 +743,10 @@ fn a_panicking_body_ends_the_thread() {
 /// another transport, and a socket that takes the connection and never answers. No session bus
 /// is needed.
 #[cfg(target_os = "linux")]
-#[test]
-fn a_screen_reader_that_comes_on_wakes_once_and_is_taken() {
-    let (client, slot, wakes, log_lines) = client();
-    client.screen_reader(&PortalValue::Bool(true));
-    client.screen_reader(&PortalValue::Bool(true));
-    assert_eq!(
-        wakes.load(Ordering::SeqCst),
-        1,
-        "a repeated word wakes nothing"
-    );
-    let _ = slot.take();
-    assert_eq!(slot.take_screen_reader(), Some(true));
-    assert_eq!(slot.take_screen_reader(), None, "taken once");
-    client.screen_reader(&PortalValue::Variant(Box::new(PortalValue::Bool(false))));
-    let _ = slot.take();
-    assert_eq!(
-        slot.take_screen_reader(),
-        Some(false),
-        "a `Get` answer's variant"
-    );
-    assert!(lines(&log_lines).is_empty());
-}
+#[path = "../../../framebind-portal/tests/fixture/mod.rs"]
+mod fixture;
 
-#[test]
-fn no_screen_reader_at_rest_wakes_nothing() {
-    let (client, slot, wakes, _) = client();
-    client.screen_reader(&PortalValue::Bool(false));
-    assert_eq!(wakes.load(Ordering::SeqCst), 0, "off is the start: no wake");
-    assert_eq!(slot.take_screen_reader(), None);
-}
-
-#[test]
-fn a_malformed_screen_reader_switch_is_refused_once() {
-    let (client, slot, wakes, log_lines) = client();
-    let deep = PortalValue::Variant(Box::new(PortalValue::Variant(Box::new(PortalValue::Bool(
-        true,
-    )))));
-    for value in [
-        PortalValue::U32(1),
-        PortalValue::Str("true".to_owned()),
-        PortalValue::Other,
-        deep,
-    ] {
-        client.screen_reader(&value);
-    }
-    assert_eq!(wakes.load(Ordering::SeqCst), 0, "nothing changes");
-    assert_eq!(slot.take_screen_reader(), None);
-    assert_eq!(lines(&log_lines), vec![REFUSED_LINE], "logged once");
-}
-
-#[test]
-fn a_screen_reader_after_the_close_reaches_nothing() {
-    let (client, slot, wakes, _) = client();
-    slot.close();
-    client.screen_reader(&PortalValue::Bool(true));
-    assert_eq!(wakes.load(Ordering::SeqCst), 0);
-    assert_eq!(slot.take_screen_reader(), None);
-}
-
+#[cfg(target_os = "linux")]
 mod bus {
     use std::os::unix::net::UnixListener;
     use std::path::PathBuf;
@@ -809,11 +754,25 @@ mod bus {
 
     use framebind_portal::Bus;
     use zbus::Address;
-    use zbus::zvariant::OwnedValue;
+    use zbus::OwnedVariant;
 
     use crate::test_support::{APP_ID, APP_ID_TURN};
 
+    use super::following::Pauses;
     use super::*;
+
+    /// The pauses before a lost bus is looked for, short.
+    const SHORT: Pauses = Pauses::new(20, 200, 10_000);
+
+    /// Waits until the log has `expected`, and nothing else.
+    fn wait_lines(log_lines: &Arc<Mutex<Vec<String>>>, expected: &[&str]) {
+        let begun = std::time::Instant::now();
+        while lines(log_lines) != expected {
+            let so_far = lines(log_lines);
+            assert!(begun.elapsed() < HANG_GUARD, "{so_far:?} for {expected:?}");
+            std::thread::yield_now();
+        }
+    }
 
     /// A path in the temporary folder for this test's socket, gone at the end.
     struct SocketPath(PathBuf);
@@ -839,6 +798,16 @@ mod bus {
         }
     }
 
+    /// They are moved about on the thread's stack before they run (`following`).
+    #[test]
+    fn the_threads_futures_are_small() {
+        let (slot, _) = counted_slot();
+        let (_, log) = recording_log();
+        let client = Client::new(slot, Arc::new(log));
+        let sizes = portal::sizes(&client, &Stop::default());
+        assert!(sizes.iter().all(|bytes| *bytes <= 8_192), "{sizes:?}");
+    }
+
     /// Starts the bus code on `address` on the `framebind-dbus` thread; the thread and the log.
     fn serve(address: Address) -> (DbusThread, Arc<Mutex<Vec<String>>>) {
         serve_with(address, HANG_GUARD)
@@ -852,19 +821,20 @@ mod bus {
         let (slot, _) = counted_slot();
         let (log_lines, log) = recording_log();
         let thread = DbusThread::spawn(slot, Arc::new(log), close_wait, move |client, stop| {
-            portal::serve_at(&Bus::At(address), client, stop);
+            portal::serve_at(&Bus::At(address), client, stop, SHORT);
         });
         (thread, log_lines)
     }
 
     #[test]
     fn the_bus_values_become_the_decoders_values() {
-        use zbus::zvariant::{StructureBuilder, Value};
+        use zbus::Variant;
+        use zbus::wire::StructureBuilder;
 
         let deep = |layers: usize| {
-            let mut value = Value::U32(1);
+            let mut value = Variant::U32(1);
             for _ in 0..layers {
-                value = Value::Value(Box::new(value));
+                value = Variant::Variant(Box::new(value));
             }
             value
         };
@@ -887,7 +857,7 @@ mod bus {
             .build()
             .expect("three fields make a structure");
         assert_eq!(
-            portal::portal_value(&Value::Structure(rgb), 0),
+            portal::portal_value(&Variant::Structure(rgb), 0),
             PortalValue::Rgb(0.25, 0.5, 1.0)
         );
         let pair = StructureBuilder::new()
@@ -896,43 +866,81 @@ mod bus {
             .build()
             .expect("two fields make a structure");
         assert_eq!(
-            portal::portal_value(&Value::Structure(pair), 0),
+            portal::portal_value(&Variant::Structure(pair), 0),
             PortalValue::Other
         );
         assert_eq!(
-            portal::portal_value(&Value::from("dark"), 0),
+            portal::portal_value(&Variant::from("dark"), 0),
             PortalValue::Str("dark".to_owned()),
             "a short string is copied for `button-layout`"
         );
         let long = "c".repeat(MAX_BUTTON_LAYOUT_BYTES + 1);
         assert_eq!(
-            portal::portal_value(&Value::from(long.as_str()), 0),
+            portal::portal_value(&Variant::from(long.as_str()), 0),
             PortalValue::Other,
             "a longer string is not copied"
         );
     }
 
+    /// It is looked for again until the close, which waits for no pause.
     #[test]
-    fn a_bus_that_is_not_there_logs_the_defaults_and_ends() {
+    fn a_bus_that_is_not_there_is_logged_once() {
         let missing = SocketPath::new("missing");
-        let (mut thread, log_lines) = serve(missing.address());
-        assert!(
-            thread.ended_within(HANG_GUARD),
-            "the thread ends on its own"
-        );
+        let (mut thread, log_lines) = serve_with(missing.address(), CLOSE_WAIT);
+        wait_lines(&log_lines, &[DEFAULTS_LINE, SESSION_BUS_LINE]);
+        // Several tries later.
+        std::thread::sleep(std::time::Duration::from_millis(300));
         thread.close();
-        assert_eq!(lines(&log_lines), vec![DEFAULTS_LINE]);
+        assert_eq!(lines(&log_lines), [DEFAULTS_LINE, SESSION_BUS_LINE]);
     }
 
     #[test]
     fn an_address_of_another_transport_is_not_used() {
-        for address in ["unixexec:path=/bin/true", "tcp:host=127.0.0.1,port=9"] {
-            let address = Address::from_str(address).expect("the address parses");
+        let tcp = Address::from_str("tcp:host=127.0.0.1,port=9").expect("the address parses");
+        // `zbus` takes this for an address only with its feature `unixexec`.
+        let program = Address::from_str("unixexec:path=/bin/true").ok();
+        for address in std::iter::once(tcp).chain(program) {
             let (mut thread, log_lines) = serve(address);
-            assert!(thread.ended_within(HANG_GUARD));
+            wait_lines(&log_lines, &[DEFAULTS_LINE, SESSION_BUS_LINE]);
             thread.close();
-            assert_eq!(lines(&log_lines), vec![DEFAULTS_LINE]);
         }
+    }
+
+    #[test]
+    fn the_pauses_grow_to_their_cap_and_begin_again() {
+        use std::time::Duration;
+
+        let mut pauses = Pauses::OF_THE_HOST;
+        let short = |pauses: &mut Pauses| pauses.after(Duration::from_secs(59));
+        let grown: Vec<u32> = (0..8).map(|_| short(&mut pauses)).collect();
+        let expected = [1, 2, 4, 8, 16, 32, 60, 60].map(|seconds| seconds * 1_000);
+        assert_eq!(grown, expected);
+        assert_eq!(pauses.after(Duration::from_secs(60)), 1_000, "it held");
+        assert_eq!(short(&mut pauses), 2_000);
+    }
+
+    /// No thread of the process wakes in a pause, the one in the pause included.
+    #[test]
+    #[ignore = "runs in a process of its own: run with --ignored on Linux"]
+    fn a_pause_wakes_no_thread() {
+        if !super::fixture::is_alone("dbus::tests::bus::a_pause_wakes_no_thread") {
+            return;
+        }
+        let missing = SocketPath::new("pause");
+        let bus = Bus::At(missing.address());
+        let (log_lines, log) = recording_log();
+        let (slot, _) = counted_slot();
+        let pauses = Pauses::new(60_000, 60_000, 1);
+        let mut thread = DbusThread::spawn(slot, Arc::new(log), CLOSE_WAIT, move |client, stop| {
+            portal::serve_system_at(&bus, client, stop, pauses);
+        });
+        wait_lines(&log_lines, &[SYSTEM_BUS_LINE]);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let before = super::fixture::sleeps_of_others();
+        std::thread::sleep(std::time::Duration::from_millis(2_000));
+        assert_eq!(super::fixture::sleeps_of_others(), before);
+        thread.close();
+        assert_eq!(lines(&log_lines), [SYSTEM_BUS_LINE], "ended in the pause");
     }
 
     #[test]
@@ -996,16 +1004,16 @@ mod bus {
         fn read_all(
             &self,
             namespaces: Vec<String>,
-        ) -> std::collections::HashMap<String, std::collections::HashMap<String, OwnedValue>>
+        ) -> std::collections::HashMap<String, std::collections::HashMap<String, OwnedVariant>>
         {
             let _ = self.reads.try_send(());
             let mut all = std::collections::HashMap::new();
             if namespaces.iter().any(|name| name == APPEARANCE) {
-                let keys = [("color-scheme".to_owned(), OwnedValue::from(1u32))];
+                let keys = [("color-scheme".to_owned(), OwnedVariant::from(1u32))];
                 all.insert(APPEARANCE.to_owned(), keys.into_iter().collect());
             }
             if namespaces.iter().any(|name| name == GNOME_INTERFACE) {
-                let keys = [("text-scaling-factor".to_owned(), OwnedValue::from(1.5f64))];
+                let keys = [("text-scaling-factor".to_owned(), OwnedVariant::from(1.5f64))];
                 all.insert(GNOME_INTERFACE.to_owned(), keys.into_iter().collect());
             }
             all
@@ -1016,7 +1024,7 @@ mod bus {
             emitter: &zbus::object_server::SignalEmitter<'_>,
             namespace: &str,
             key: &str,
-            value: zbus::zvariant::Value<'_>,
+            value: zbus::Variant<'_>,
         ) -> zbus::Result<()>;
     }
 
@@ -1044,7 +1052,7 @@ mod bus {
         fn register(
             &self,
             app_id: String,
-            _options: std::collections::HashMap<String, OwnedValue>,
+            _options: std::collections::HashMap<String, OwnedVariant>,
         ) {
             let _ = self.told.try_send(app_id);
         }
@@ -1077,10 +1085,10 @@ mod bus {
     fn fake_portal(address: &Address) -> (zbus::Connection, std::sync::mpsc::Receiver<()>) {
         let (reads_tx, reads) = std::sync::mpsc::sync_channel(4);
         let portal = zbus::block_on(async {
-            zbus::connection::Builder::address(address.clone())?
-                .name("org.freedesktop.portal.Desktop")?
-                .serve_at(PORTAL_PATH, FakeSettings { reads: reads_tx })?
-                .serve_at(PORTAL_PATH, FakePowerProfiles)?
+            zbus::connection::Builder::address(address.clone())
+                .name("org.freedesktop.portal.Desktop")
+                .serve_at(PORTAL_PATH, FakeSettings { reads: reads_tx })
+                .serve_at(PORTAL_PATH, FakePowerProfiles)
                 .build()
                 .await
         })
@@ -1133,7 +1141,7 @@ mod bus {
         let (log_lines, log) = recording_log();
         let mut thread = DbusThread::spawn(Arc::clone(&slot), Arc::new(log), HANG_GUARD, {
             let address = address.clone();
-            move |client, stop| portal::serve_at(&Bus::At(address), client, stop)
+            move |client, stop| portal::serve_at(&Bus::At(address), client, stop, SHORT)
         });
         assert!(slot.wait_first_read(HANG_GUARD), "the first read came");
         let mut expected = SystemSettings::default();
@@ -1159,7 +1167,7 @@ mod bus {
                 settings.signal_emitter(),
                 APPEARANCE,
                 "contrast",
-                zbus::zvariant::Value::U32(1),
+                zbus::Variant::U32(1),
             )
             .await
         })
@@ -1175,6 +1183,8 @@ mod bus {
     /// `systemd-logind`'s session, as the test serves it.
     struct FakeSession {
         locked: bool,
+        /// How often the hint was read.
+        hint_reads: AtomicUsize,
     }
 
     #[zbus::interface(name = "org.freedesktop.login1.Session")]
@@ -1186,6 +1196,7 @@ mod bus {
 
         #[zbus(property)]
         fn locked_hint(&self) -> bool {
+            self.hint_reads.fetch_add(1, Ordering::SeqCst);
             self.locked
         }
 
@@ -1204,11 +1215,11 @@ mod bus {
 
     #[zbus::interface(name = "org.freedesktop.login1.Manager")]
     impl FakeLogind {
-        fn get_session(&self, id: String) -> zbus::fdo::Result<zbus::zvariant::OwnedObjectPath> {
+        fn get_session(&self, id: String) -> zbus::fdo::Result<zbus::OwnedObjectPath> {
             if id != "7" {
                 return Err(zbus::fdo::Error::Failed("no such session".to_owned()));
             }
-            zbus::zvariant::OwnedObjectPath::try_from(SESSION_PATH)
+            zbus::OwnedObjectPath::try_from(SESSION_PATH)
                 .map_err(|_| zbus::fdo::Error::Failed("no path".to_owned()))
         }
     }
@@ -1247,23 +1258,33 @@ mod bus {
         false
     }
 
+    const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
+
+    /// The fake `systemd-logind` on the bus at `address`.
+    fn fake_logind(address: &Address) -> zbus::Connection {
+        zbus::block_on(async {
+            let session = || FakeSession {
+                locked: false,
+                hint_reads: AtomicUsize::new(0),
+            };
+            zbus::connection::Builder::address(address.clone())
+                .name("org.freedesktop.login1")
+                .serve_at("/org/freedesktop/login1", FakeLogind)
+                .serve_at("/org/freedesktop/login1/session/auto", session())
+                .serve_at(SESSION_PATH, session())
+                .build()
+                .await
+        })
+        .expect("the fake logind is on the bus")
+    }
+
     #[test]
     #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
     fn logind_tells_of_the_sessions_lock() {
         let (_daemon, address) = private_bus();
-        let logind = zbus::block_on(async {
-            let session = || FakeSession { locked: false };
-            zbus::connection::Builder::address(address.clone())?
-                .name("org.freedesktop.login1")?
-                .serve_at("/org/freedesktop/login1", FakeLogind)?
-                .serve_at("/org/freedesktop/login1/session/auto", session())?
-                .serve_at(SESSION_PATH, session())?
-                .build()
-                .await
-        })
-        .expect("the fake logind is on the bus");
+        let logind = fake_logind(&address);
         let (mut thread, slot, wakes) = follow(move |client, stop| {
-            portal::serve_system_at(&Bus::At(address), client, stop);
+            portal::serve_system_at(&Bus::At(address), client, stop, SHORT);
         });
         let session = zbus::block_on(
             logind
@@ -1287,6 +1308,310 @@ mod bus {
         thread.close();
     }
 
+    /// RUSTSEC-2026-0724: with `zbus` before 6.9.0 the host heard no lock after such a message.
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_message_with_an_unknown_header_field_hides_no_lock() {
+        let bus = super::fixture::TestBus::start();
+        let relay = super::fixture::Relay::before(&bus);
+        let logind = fake_logind(&bus.address);
+        let address = relay.address.clone();
+        let (mut thread, slot, wakes) = follow(move |client, stop| {
+            portal::serve_system_at(&Bus::At(address), client, stop, SHORT);
+        });
+        let session = zbus::block_on(
+            logind
+                .object_server()
+                .interface::<_, FakeSession>(SESSION_PATH),
+        )
+        .expect("the session is served");
+        let emitter = session.signal_emitter();
+        let lock = || zbus::block_on(FakeSession::lock(emitter));
+        assert!(hears(&slot, &wakes, true, lock), "the host listens");
+        let unlock = || zbus::block_on(FakeSession::unlock(emitter));
+        assert!(hears(&slot, &wakes, false, unlock));
+        let unknown = super::fixture::UNKNOWN_FIELD;
+        let fields = [(2, LOGIND_SESSION), (3, "Odd"), (unknown, "later")];
+        relay.pass_on(&super::fixture::raw_signal(0, SESSION_PATH, &fields));
+        assert!(hears(&slot, &wakes, true, lock), "the host is deaf");
+        thread.close();
+    }
+
+    /// `systemd-logind` behind a relay, and the host that follows it there.
+    struct Gap {
+        relay: super::fixture::Relay,
+        logind: zbus::Connection,
+        slot: Arc<SettingsSlot>,
+        wakes: std::sync::mpsc::Receiver<()>,
+        thread: DbusThread,
+        _bus: super::fixture::TestBus,
+    }
+
+    impl Gap {
+        fn new() -> Gap {
+            Gap::with(SHORT)
+        }
+
+        fn with(pauses: Pauses) -> Gap {
+            let bus = super::fixture::TestBus::start();
+            let relay = super::fixture::Relay::before(&bus);
+            let logind = fake_logind(&bus.address);
+            let address = relay.address.clone();
+            let (thread, slot, wakes) = follow(move |client, stop| {
+                portal::serve_system_at(&Bus::At(address), client, stop, pauses);
+            });
+            Gap {
+                relay,
+                logind,
+                slot,
+                wakes,
+                thread,
+                _bus: bus,
+            }
+        }
+
+        fn session(&self) -> zbus::object_server::InterfaceRef<FakeSession> {
+            let server = self.logind.object_server();
+            zbus::block_on(server.interface::<_, FakeSession>(SESSION_PATH))
+                .expect("the session is served")
+        }
+
+        /// Whether the host hears `Lock` or `Unlock`.
+        fn hears_ask(&self, locked: bool) -> bool {
+            let session = self.session();
+            hears(&self.slot, &self.wakes, locked, || {
+                let emitter = session.signal_emitter();
+                if locked {
+                    zbus::block_on(FakeSession::lock(emitter))
+                } else {
+                    zbus::block_on(FakeSession::unlock(emitter))
+                }
+            })
+        }
+
+        /// Whether the host hears of a change of the hint.
+        fn hears_hint(&self, locked: bool) -> bool {
+            let session = self.session();
+            hears(&self.slot, &self.wakes, locked, || {
+                zbus::block_on(async {
+                    session.get_mut().await.locked = locked;
+                    let emitter = session.signal_emitter();
+                    session.get().await.locked_hint_changed(emitter).await
+                })
+            })
+        }
+
+        /// Ends the host's connection, sets the hint with no signal, and waits until the host read
+        /// it over a new one.
+        fn come_back_to(&self, locked: bool) {
+            let session = self.session();
+            self.relay.cut();
+            zbus::block_on(async { session.get_mut().await.locked = locked });
+            let reads =
+                || zbus::block_on(async { session.get().await.hint_reads.load(Ordering::SeqCst) });
+            let before = reads();
+            let begun = std::time::Instant::now();
+            while reads() == before {
+                assert!(begun.elapsed() < HANG_GUARD, "the host reads the hint");
+                std::thread::yield_now();
+            }
+        }
+
+        /// What the UI thread is told within `ms` milliseconds.
+        fn told_within(&self, ms: u64) -> Option<bool> {
+            let begun = std::time::Instant::now();
+            while begun.elapsed() < std::time::Duration::from_millis(ms) {
+                let _ = self
+                    .wakes
+                    .recv_timeout(std::time::Duration::from_millis(10));
+                let _ = self.slot.take();
+                if let Some(locked) = self.slot.take_session_lock() {
+                    return Some(locked);
+                }
+            }
+            None
+        }
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_lock_told_while_the_bus_was_lost_is_heard() {
+        let mut gap = Gap::new();
+        assert!(gap.hears_ask(true));
+        assert!(gap.hears_ask(false));
+        gap.come_back_to(true);
+        assert_eq!(gap.told_within(10_000), Some(true));
+        assert!(gap.hears_ask(false), "and it is followed on");
+        gap.thread.close();
+    }
+
+    /// GNOME's and KDE's lock screens set the hint, so its word ends the lock that it told.
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn an_unlock_told_while_the_bus_was_lost_is_heard() {
+        let mut gap = Gap::new();
+        assert!(gap.hears_hint(true));
+        gap.come_back_to(false);
+        assert_eq!(gap.told_within(10_000), Some(false));
+        gap.thread.close();
+    }
+
+    /// `swaylock` sets no hint: "not locked" is no word of its.
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_lost_bus_ends_no_lock_that_was_asked_for() {
+        let mut gap = Gap::new();
+        assert!(gap.hears_ask(true));
+        gap.come_back_to(false);
+        assert_eq!(gap.told_within(300), None, "the app stays masked");
+        assert!(gap.hears_ask(false), "until the word comes");
+        gap.thread.close();
+    }
+
+    /// Pauses with a grace that ends long before the first try.
+    const LONG_LOST: Pauses = Pauses::new(600, 600, 50);
+
+    /// A lock could be told in the gap, so the app is masked, once, until the hint was read.
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_long_loss_while_unlocked_counts_as_a_lock() {
+        let mut gap = Gap::with(LONG_LOST);
+        assert!(gap.hears_ask(true));
+        assert!(gap.hears_ask(false));
+        gap.relay.cut();
+        assert_eq!(gap.told_within(400), Some(true));
+        assert_eq!(gap.told_within(10_000), Some(false), "the hint was read");
+        gap.thread.close();
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_long_loss_while_locked_ends_no_lock() {
+        let mut gap = Gap::with(LONG_LOST);
+        assert!(gap.hears_ask(true));
+        gap.come_back_to(false);
+        let _ = gap.told_within(1);
+        assert_eq!(gap.told_within(300), None);
+        assert!(gap.hears_ask(false), "until the word comes");
+        gap.thread.close();
+    }
+
+    /// The tests above with a loss in the grace say the same of what else is told.
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_short_loss_tells_nothing() {
+        let mut gap = Gap::new();
+        assert!(gap.hears_ask(true));
+        assert!(gap.hears_ask(false));
+        gap.come_back_to(false);
+        assert_eq!(gap.told_within(300), None);
+        gap.thread.close();
+    }
+
+    #[test]
+    fn a_system_bus_that_was_never_there_masks_nothing() {
+        let missing = SocketPath::new("never");
+        let bus = Bus::At(missing.address());
+        let (mut thread, slot, wakes) = follow(move |client, stop| {
+            portal::serve_system_at(&bus, client, stop, Pauses::new(20, 20, 1));
+        });
+        assert!(
+            wakes
+                .recv_timeout(std::time::Duration::from_millis(300))
+                .is_err()
+        );
+        assert_eq!(slot.take_session_lock(), None);
+        thread.close();
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_system_bus_that_comes_late_is_followed() {
+        let mut bus = super::fixture::TestBus::start();
+        let address = bus.lasting_address();
+        bus.stop();
+        let (wakes_tx, wakes) = std::sync::mpsc::sync_channel(8);
+        let slot = SettingsSlot::new(Arc::new(move || {
+            let _ = wakes_tx.try_send(());
+        }));
+        let (log_lines, log) = recording_log();
+        let mut thread = DbusThread::spawn(Arc::clone(&slot), Arc::new(log), HANG_GUARD, {
+            let bus = Bus::At(address.clone());
+            move |client, stop| portal::serve_system_at(&bus, client, stop, SHORT)
+        });
+        wait_lines(&log_lines, &[SYSTEM_BUS_LINE]);
+        bus.restart();
+        // The host finds a bus with no `logind` first.
+        wait_lines(&log_lines, &[SYSTEM_BUS_LINE, NO_LOGIND_LINE]);
+        let logind = fake_logind(&address);
+        let session = zbus::block_on(
+            logind
+                .object_server()
+                .interface::<_, FakeSession>(SESSION_PATH),
+        )
+        .expect("the session is served");
+        let lock = || zbus::block_on(FakeSession::lock(session.signal_emitter()));
+        assert!(hears(&slot, &wakes, true, lock));
+        thread.close();
+        assert_eq!(lines(&log_lines), [SYSTEM_BUS_LINE, NO_LOGIND_LINE]);
+    }
+
+    /// Signals of a foreign program that fill `zbus`'s queue of the first stream, while the host
+    /// waits for the second: with the first one unread, the answer behind them was never read.
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_flood_between_the_subscriptions_hides_no_lock() {
+        let bus = super::fixture::TestBus::start();
+        let fields = [(2, LOGIND_SESSION), (3, "Lock"), (7, ":1.99")];
+        let flood = super::fixture::raw_signal(0, SESSION_PATH, &fields).repeat(500);
+        // The second match rule is the first to name the member.
+        let relay = super::fixture::Relay::flooding(&bus, "member='PropertiesChanged'", flood);
+        let logind = fake_logind(&bus.address);
+        let address = relay.address.clone();
+        let (log_lines, log) = recording_log();
+        let (wakes_tx, wakes) = std::sync::mpsc::sync_channel(8);
+        let slot = SettingsSlot::new(Arc::new(move || {
+            let _ = wakes_tx.try_send(());
+        }));
+        let mut thread = DbusThread::spawn(
+            Arc::clone(&slot),
+            Arc::new(log),
+            HANG_GUARD,
+            move |client, stop| portal::serve_system_at(&Bus::At(address), client, stop, SHORT),
+        );
+        let session = zbus::block_on(
+            logind
+                .object_server()
+                .interface::<_, FakeSession>(SESSION_PATH),
+        )
+        .expect("the session is served");
+        let lock = || zbus::block_on(FakeSession::lock(session.signal_emitter()));
+        assert!(hears(&slot, &wakes, true, lock));
+        thread.close();
+        assert!(lines(&log_lines).is_empty(), "over the first connection");
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
+    fn a_portal_that_comes_late_is_read() {
+        let (_daemon, address) = private_bus();
+        let (log_lines, log) = recording_log();
+        let (slot, _) = counted_slot();
+        let mut thread = DbusThread::spawn(Arc::clone(&slot), Arc::new(log), HANG_GUARD, {
+            let address = address.clone();
+            move |client, stop| portal::serve_at(&Bus::At(address), client, stop, SHORT)
+        });
+        wait_lines(&log_lines, &[DEFAULTS_LINE]);
+        // The host waits for the name's owner by then.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let (_portal, reads) = fake_portal(&address);
+        for _ in 0..2 {
+            reads.recv_timeout(HANG_GUARD).expect("the host reads");
+        }
+        thread.close();
+        assert_eq!(lines(&log_lines), [DEFAULTS_LINE]);
+    }
+
     /// The screen saver of KDE's lock screen, as the test serves it.
     struct FakeScreenSaver;
 
@@ -1306,15 +1631,15 @@ mod bus {
         let (_daemon, address) = private_bus();
         let path = "/org/freedesktop/ScreenSaver";
         let saver = zbus::block_on(async {
-            zbus::connection::Builder::address(address.clone())?
-                .name("org.freedesktop.ScreenSaver")?
-                .serve_at(path, FakeScreenSaver)?
+            zbus::connection::Builder::address(address.clone())
+                .name("org.freedesktop.ScreenSaver")
+                .serve_at(path, FakeScreenSaver)
                 .build()
                 .await
         })
         .expect("the fake screen saver is on the bus");
         let (mut thread, slot, wakes) = follow(move |client, stop| {
-            portal::serve_at(&Bus::At(address), client, stop);
+            portal::serve_at(&Bus::At(address), client, stop, SHORT);
         });
         let served = zbus::block_on(saver.object_server().interface::<_, FakeScreenSaver>(path))
             .expect("the saver is served");
@@ -1324,154 +1649,6 @@ mod bus {
             assert!(hears(&slot, &wakes, active, tell));
         }
         thread.close();
-    }
-
-    /// The accessibility bus's switch, as the test serves it.
-    struct FakeStatus {
-        enabled: bool,
-    }
-
-    #[zbus::interface(name = "org.a11y.Status")]
-    impl FakeStatus {
-        #[zbus(property)]
-        fn is_enabled(&self) -> bool {
-            self.enabled
-        }
-    }
-
-    /// A `PropertiesChanged` signal of `interface` with `changed`.
-    fn properties_changed(
-        interface: &str,
-        changed: &[(&str, zbus::zvariant::Value<'_>)],
-    ) -> zbus::message::Message {
-        let changed: std::collections::HashMap<&str, &zbus::zvariant::Value<'_>> =
-            changed.iter().map(|(name, value)| (*name, value)).collect();
-        zbus::message::Message::signal(
-            "/org/a11y/bus",
-            "org.freedesktop.DBus.Properties",
-            "PropertiesChanged",
-        )
-        .expect("a signal's header")
-        .build(&(interface, changed, Vec::<&str>::new()))
-        .expect("a signal's body")
-    }
-
-    #[test]
-    fn only_is_enabled_of_the_status_interface_switches() {
-        use zbus::zvariant::Value;
-
-        let (client, slot, wakes, log_lines) = client();
-        let other = properties_changed("org.a11y.Other", &[("IsEnabled", Value::Bool(true))]);
-        a11y_status::status_changed(&other, &client);
-        let missing = properties_changed(
-            "org.a11y.Status",
-            &[("ScreenReaderEnabled", Value::Bool(true))],
-        );
-        a11y_status::status_changed(&missing, &client);
-        assert_eq!(
-            wakes.load(Ordering::SeqCst),
-            0,
-            "another interface or property changes nothing"
-        );
-        assert_eq!(slot.take_screen_reader(), None);
-        let on = properties_changed("org.a11y.Status", &[("IsEnabled", Value::Bool(true))]);
-        a11y_status::status_changed(&on, &client);
-        let _ = slot.take();
-        assert_eq!(slot.take_screen_reader(), Some(true));
-        assert!(lines(&log_lines).is_empty(), "nothing refused");
-    }
-
-    /// The path of a real desktop's first screen reader: the launcher is not on the bus when the
-    /// thread subscribes, and comes later with the switch on. On the host's own `framebind-dbus`
-    /// thread, with its stack, where a GitHub run overflowed (2026-12-28).
-    #[test]
-    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
-    fn a_launcher_that_comes_later_switches_on_the_hosts_thread() {
-        let (_daemon, address) = private_bus();
-        let (wakes_tx, wakes) = std::sync::mpsc::sync_channel(8);
-        let slot = SettingsSlot::new(Arc::new(move || {
-            let _ = wakes_tx.try_send(());
-        }));
-        let (log_lines, log) = recording_log();
-        let mut thread = DbusThread::spawn(Arc::clone(&slot), Arc::new(log), HANG_GUARD, {
-            let address = address.clone();
-            move |client, stop| portal::serve_at(&Bus::At(address), client, stop)
-        });
-        // Time for the subscription with no owner, a hang guard only.
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        let status = zbus::block_on(async {
-            zbus::connection::Builder::address(address.clone())?
-                .serve_at("/org/a11y/bus", FakeStatus { enabled: false })?
-                .name("org.a11y.Bus")?
-                .build()
-                .await
-        })
-        .expect("the fake launcher comes on the bus");
-        zbus::block_on(async {
-            let iface = status
-                .object_server()
-                .interface::<_, FakeStatus>("/org/a11y/bus")
-                .await?;
-            let mut fake = iface.get_mut().await;
-            fake.enabled = true;
-            fake.is_enabled_changed(iface.signal_emitter()).await
-        })
-        .expect("the switch is turned on");
-        wakes
-            .recv_timeout(HANG_GUARD)
-            .expect("the switch woke the UI thread");
-        let _ = slot.take();
-        assert_eq!(slot.take_screen_reader(), Some(true));
-        thread.close();
-        assert!(!lines(&log_lines).contains(&REFUSED_LINE.to_owned()));
-    }
-
-    #[test]
-    #[ignore = "needs dbus-daemon: run with --ignored on Linux"]
-    fn the_screen_readers_switch_reaches_the_slot() {
-        let (_daemon, address) = private_bus();
-        let status = zbus::block_on(async {
-            zbus::connection::Builder::address(address.clone())?
-                .name("org.a11y.Bus")?
-                .serve_at("/org/a11y/bus", FakeStatus { enabled: true })?
-                .build()
-                .await
-        })
-        .expect("the fake launcher is on the bus");
-        let (wakes_tx, wakes) = std::sync::mpsc::sync_channel(8);
-        let slot = SettingsSlot::new(Arc::new(move || {
-            let _ = wakes_tx.try_send(());
-        }));
-        let (log_lines, log) = recording_log();
-        let mut thread = DbusThread::spawn(Arc::clone(&slot), Arc::new(log), HANG_GUARD, {
-            let address = address.clone();
-            move |client, stop| portal::serve_at(&Bus::At(address), client, stop)
-        });
-        wakes
-            .recv_timeout(HANG_GUARD)
-            .expect("the read woke the UI thread");
-        let _ = slot.take();
-        assert_eq!(slot.take_screen_reader(), Some(true));
-        zbus::block_on(async {
-            let iface = status
-                .object_server()
-                .interface::<_, FakeStatus>("/org/a11y/bus")
-                .await?;
-            let mut fake = iface.get_mut().await;
-            fake.enabled = false;
-            fake.is_enabled_changed(iface.signal_emitter()).await
-        })
-        .expect("the change is sent");
-        wakes
-            .recv_timeout(HANG_GUARD)
-            .expect("the change woke the UI thread");
-        let _ = slot.take();
-        assert_eq!(slot.take_screen_reader(), Some(false));
-        thread.close();
-        assert!(
-            !lines(&log_lines).contains(&REFUSED_LINE.to_owned()),
-            "nothing refused"
-        );
     }
 }
 

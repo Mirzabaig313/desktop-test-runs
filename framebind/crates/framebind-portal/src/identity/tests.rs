@@ -1,5 +1,3 @@
-//! What an app id is.
-
 use super::{MAX_APP_ID_BYTES, is_app_id};
 
 #[test]

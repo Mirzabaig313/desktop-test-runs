@@ -1,6 +1,4 @@
-//! The heap operations of the frames of an animated scale, against an animated translation of
-//! the same subtree. The counting allocator is this binary's global allocator, so it is its own
-//! test binary.
+//! A frame of an animated scale costs what one of an animated translation costs.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,13 +17,8 @@ const INK: Rgba = Rgba(20, 30, 40, 255);
 const BOX: Rgba = Rgba(200, 100, 50, 255);
 const DOT: IconData = IconData::new("dot", 24.0, &["M4 4h16v16H4z"], None);
 
-/// Frames of motion after the first.
 const STEPS: usize = 24;
 
-/// The heap operations of one frame of an animated scale, which is those of an animated
-/// translation: none. The write of the signal that moves it reuses its box, and the re-run of the
-/// binding that reads it, the paint walk, the text and the icon add none (10 before 2026-12-17,
-/// then 2 before 2026-12-18).
 const SCALE_FRAME_OPS: u64 = 0;
 
 fn placed(x: f32, y: f32, w: f32, h: f32) -> LayoutStyle {
@@ -42,17 +35,15 @@ fn placed(x: f32, y: f32, w: f32, h: f32) -> LayoutStyle {
     }
 }
 
-/// What the holder holds besides the panel: a wrapping text and an icon are elements; a
-/// canvas draws either shapes only or, as a canvas can, its own text and an icon.
+/// What the canvas draws.
 #[derive(Clone, Copy)]
 enum Canvas {
     Shapes,
     TextAndIcon,
 }
 
-/// A holder whose transform follows a signal (`transform` maps it), holding a bordered box
-/// with a shadow, a wrapping text at a fractional position, an icon and a canvas, in a window
-/// at `density` px per dp.
+/// A holder whose transform follows a signal through `transform`, with a panel, a text at a
+/// fractional position, an icon and a canvas in it. The window has `density` px per dp.
 fn app_moving(
     density: f32,
     canvas: Canvas,
@@ -107,7 +98,7 @@ fn app_moving(
     (app, amount)
 }
 
-/// Draws one frame after writing `value`; the heap operations of the write and the frame.
+/// Writes `value` and draws one frame. Returns the heap operations of both.
 fn step_ops(app: &mut TestApp, amount: Signal<f32>, now: &mut i64, value: f32) -> u64 {
     *now += FRAME_NS;
     let ((), n) = count(|| {
@@ -118,7 +109,7 @@ fn step_ops(app: &mut TestApp, amount: Signal<f32>, now: &mut i64, value: f32) -
     n
 }
 
-/// The heap operations of each frame of motion: the signal write and the frame it makes.
+/// The heap operations of each frame of motion.
 fn motion_ops(
     density: f32,
     canvas: Canvas,
@@ -126,14 +117,13 @@ fn motion_ops(
 ) -> Vec<u64> {
     let (mut app, amount) = app_moving(density, canvas, transform);
     let mut now = app.now_ns();
-    // The first frames build the text, the icon mask and the scene's room.
+    // The first frames build the text, the icon's mask and the scene's room.
     for step in 1..=3 {
         step_ops(&mut app, amount, &mut now, step as f32 / 100.0);
     }
     let ops = (4..4 + STEPS)
         .map(|step| step_ops(&mut app, amount, &mut now, step as f32 / 100.0))
         .collect();
-    // Once the value stops, nothing is drawn or asked for.
     app.assert_at_rest();
     app.assert_steady();
     ops
@@ -153,7 +143,6 @@ fn a_scale_costs_what_a_translation_costs() {
     let slide = motion_ops(1.0, Canvas::Shapes, sliding);
     assert_eq!(scale.len(), STEPS);
     assert_eq!(scale, slide, "the scale adds no heap operation");
-    // The steady count is the signal write and the binding it re-runs, nothing of the walk.
     assert!(
         scale.windows(2).all(|w| w[0] == w[1]),
         "every frame of motion costs the same: {scale:?}"
@@ -166,10 +155,8 @@ fn a_scale_frame_makes_a_pinned_number_of_operations() {
     assert_eq!(scale[0], SCALE_FRAME_OPS, "{scale:?}");
 }
 
-/// The frame at which the scale reaches exactly 1 draws text and icons by the unscaled
-/// arithmetic, from the origin's own sub-pixel position: its glyphs may need rasters of their
-/// own, and its icon's quad is placed on whole pixels. The window's density and the text's
-/// fractional position make both show: the frames before it make 0, this one 20.
+/// The frame on which the scale reaches exactly 1. It draws unscaled again, from other sub-pixel
+/// positions, so its glyphs may need new rasters.
 const LANDING_FRAME_OPS: u64 = 20;
 
 #[test]
@@ -181,16 +168,13 @@ fn the_frame_landing_on_one_is_pinned() {
     }
     let landing = step_ops(&mut app, amount, &mut now, 1.0);
     assert_eq!(landing, LANDING_FRAME_OPS);
-    // Then nothing is drawn or asked for.
     app.assert_at_rest();
     app.assert_steady();
 }
 
-/// The heap operations of each frame of a canvas that draws text and an icon, moved by a scale
-/// from 0.62 to 1.31. Its `Painter` maps with the scaled factor, so the canvas's text is laid
-/// out again whenever its size crosses a step of the layout's size quantum and its icon's mask
-/// is made again every 2 px: the frames above 0 are those. This is the recorded limit, pinned;
-/// a translation of the same canvas costs nothing at every frame.
+/// A canvas with a text and an icon, scaled from 0.62 to 1.31. The text is laid out again whenever
+/// its size crosses a step of the layout's size quantum, and the icon's mask is made again every 2
+/// px.
 const CANVAS_SCALE_FRAME_OPS: [u64; STEPS] = [
     16, 0, 0, 11, 0, 0, 11, 0, 11, 0, 0, 0, 0, 0, 13, 0, 0, 12, 0, 11, 0, 0, 11, 0,
 ];

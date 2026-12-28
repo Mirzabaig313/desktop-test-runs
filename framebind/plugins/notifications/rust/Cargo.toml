@@ -6,7 +6,7 @@ rust-version.workspace = true
 # No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
 # only the crates that inherit it.
 license.workspace = true
-description = "The app's half of a plugin for local notifications in Framebind apps. Each system has a half of its own; without one every call answers Unavailable."
+description = "Local notifications for Framebind apps: post, replace, schedule and remove them, and learn which one the user tapped. For Android, iPhone, Mac, Linux and Windows."
 repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "notifications", "privacy", "plugin"]

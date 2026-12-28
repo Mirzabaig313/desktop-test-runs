@@ -1,20 +1,19 @@
-//! The plugin channel between Rust and native platform code.
+//! Plugin channels between Rust and native platform code.
 //!
-//! A [`Channel`] is a name with calls (Rust sends a method and a payload, and later gets one
-//! reply), events (the native side sends them while Rust listens), and cancel. Its core, the
-//! [`PluginBridge`], is thread-safe, with two front ends: callbacks and signals on the UI thread
-//! ([`Channel::call`], [`Channel::listen`]), and a blocking handle for other threads
-//! ([`BlockingChannel`]). The other end is a [`NativeSide`]: the Android host forwards to
-//! Kotlin, and tests use [`testing::TestNative`]. A plugin's platform half may also be written
-//! in Rust ([`PlatformHalf`]), which a host runs on threads of its own. A plugin whose
-//! capability needs a runtime permission reports its state as a [`PermissionState`]. A plugin that
-//! hands text to the system checks it with [`check_outside_text`] and takes a [`LockScreen`].
+//! On a [`Channel`], Rust makes calls that get one reply each, and the native side sends events
+//! while Rust listens. Use callbacks and signals on the UI thread ([`Channel::call`],
+//! [`Channel::listen`]) and a [`BlockingChannel`] on other threads. The other end is a
+//! [`NativeSide`]: the Android host forwards to Kotlin, and tests use [`testing::TestNative`]. A
+//! plugin's platform half can also be written in Rust ([`PlatformHalf`]).
 //!
-//! A payload is never logged: `Debug` shows the channel, the method and the length only. On a
-//! sensitive channel every buffer the channel held is wiped once it is delivered or dropped.
+//! A plugin reports the state of a runtime permission as a [`PermissionState`]. One that hands text
+//! to the system checks it with [`check_outside_text`] and takes a [`LockScreen`].
 //!
-//! [`codec`] is the binary message format both sides speak; its wire layout is fixed in the
-//! shared vectors file `plugins/codec-vectors.txt`, which the Kotlin twin is tested against.
+//! Payloads are never logged. On a channel made with [`Channel::secret`] they are also wiped after
+//! use.
+//!
+//! [`codec`] is the message format. `plugins/codec-vectors.txt` has the test vectors that the Rust
+//! and the Kotlin side share.
 
 mod blocking;
 mod bridge;
@@ -42,8 +41,7 @@ pub use outside_text::{LockScreen, OutsideTextError, check_outside_text, shows_s
 pub use payload::Payload;
 pub use permission::PermissionState;
 pub use testing::TestNative;
-/// The wrapper that wipes the bytes [`Payload::into_vec`] and [`HalfCall::take_payload`] return,
-/// named here so a plugin crate needs no dependency on `zeroize`.
+/// The wrapper that wipes the bytes from [`Payload::into_vec`] and [`HalfCall::take_payload`].
 pub use zeroize::Zeroizing;
 
 #[cfg(test)]

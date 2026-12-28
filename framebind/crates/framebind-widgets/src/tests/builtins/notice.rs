@@ -1,10 +1,9 @@
-//! `notice`: a message in a box, one live label for accessibility services, with an optional
-//! button at its end, in the info or the danger tone.
+//! `notice`: a message in a box, one live label for accessibility services.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use accesskit::{Live, Node, Role};
+use accesskit::{Live, Role};
 use framebind_core::testing::{AppCounts, instances};
 use framebind_core::{
     AccessibilityChange, BuildCx, Key, KeyEvent, Modifiers, PointerEvent, PointerPhase, Signal,
@@ -13,22 +12,11 @@ use framebind_core::{
 use framebind_test::{Finder, TestApp};
 
 use super::super::premul;
-use super::{assert_follows_theme_without_rebuild, glyph_colors, height_of, phone_app};
+use super::{assert_follows_theme_without_rebuild, glyph_colors, height_of, phone_app, saying};
 use crate::{NoticeTone, SPACE, column, default_theme, notice, show_when};
 
 const MESSAGE: &str = "Wrong password. Try again.";
 
-/// The nodes of the tree that say `words`, as their label or their value.
-fn saying(app: &mut TestApp, words: &str) -> Vec<Node> {
-    app.tree()
-        .nodes
-        .iter()
-        .filter(|(_, n)| n.label() == Some(words) || n.value() == Some(words))
-        .map(|(_, n)| n.clone())
-        .collect()
-}
-
-/// The fills of the quads of the last frame `app` drew.
 fn quad_fills(app: &TestApp) -> Vec<[f32; 4]> {
     instances(app.scene())
         .quads
@@ -49,8 +37,6 @@ fn a_notice_is_a_live_label_read_once() {
     assert_eq!(node.live(), Some(Live::Polite));
 }
 
-/// An app over a notice shown while `shown` reads true, with a message that follows `line`; the
-/// two signals and the count of root builds.
 fn notice_over_signals() -> (TestApp, Signal<bool>, Signal<String>, Rc<Cell<u32>>) {
     let builds = Rc::new(Cell::new(0));
     let slot = Rc::new(Cell::new(None));
@@ -77,7 +63,7 @@ fn a_changed_message_is_announced_again() {
     let (mut app, shown, line, builds) = notice_over_signals();
     assert!(saying(&mut app, MESSAGE).is_empty(), "hidden at first");
 
-    // It appears: a live node is added, which a screen reader speaks, and nothing else is.
+    // A live node is added, which a screen reader speaks, and nothing else is.
     app.update(|| shown.set(true));
     app.frame();
     assert_eq!(
@@ -89,12 +75,10 @@ fn a_changed_message_is_announced_again() {
     assert_eq!(first.len(), 1, "read once");
     let id = app.node(&Finder::role(Role::Label)).id;
 
-    // The same message again changes nothing a service hears.
     app.update(|| line.set(MESSAGE.to_owned()));
     app.frame();
     assert_eq!(app.app().accessibility_urgency(), AccessibilityChange::None);
 
-    // A new message: the same live node with the new words, sent at once.
     let other = "No connection. Check the network.";
     app.update(|| line.set(other.to_owned()));
     app.frame();
@@ -186,8 +170,7 @@ fn the_action_is_a_named_button() {
     let found = app.node(&Finder::label("Try again"));
     assert_eq!(found.role, Role::Button);
     assert_eq!(app.nodes(&Finder::label("Try again")).len(), 1, "read once");
-    // Drawn at the look's control height, and tapped over its smallest target: a touch just
-    // above the drawn box, inside the target, taps it.
+    // A touch just above the drawn box is still inside the smallest target.
     let controls = default_theme(false).controls;
     let b = found.bounds_dp;
     assert!(b.y1 - b.y0 + 0.01 >= f64::from(controls.control_height));

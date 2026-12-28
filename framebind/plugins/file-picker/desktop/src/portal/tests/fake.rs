@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
+use framebind_portal::Connection;
 use framebind_portal::{PORTAL, PORTAL_PATH};
+use zbus::Address;
 use zbus::message::Message;
-use zbus::zvariant::{ObjectPath, Value};
-use zbus::{Address, Connection};
+use zbus::{ObjectPath, Variant};
 
 use super::super::{FILE_CHOOSER, REQUEST};
 use super::fixture::{LONG, Peer, PortalService, bounded, lock};
@@ -51,11 +52,11 @@ pub(super) enum Opening {
 }
 
 /// What a `Response` carries beside its number.
-pub(super) type Results = Vec<(&'static str, Value<'static>)>;
+pub(super) type Results = Vec<(&'static str, Variant<'static>)>;
 
 pub(super) fn uris(uris: &[&str]) -> Results {
     let uris: Vec<String> = uris.iter().map(|uri| (*uri).to_owned()).collect();
-    vec![("uris", Value::from(uris))]
+    vec![("uris", Variant::from(uris))]
 }
 
 /// One call the portal got.
@@ -75,9 +76,9 @@ impl OpenCall {
         let caller = sender_of(message);
         let body = message.body();
         let (parent, title, options) = body
-            .deserialize::<(String, String, HashMap<String, Value<'_>>)>()
+            .deserialize::<(String, String, HashMap<String, Variant<'_>>)>()
             .expect("`OpenFile` has the published arguments");
-        let Some(Value::Str(token)) = options.get("handle_token") else {
+        let Some(Variant::Str(token)) = options.get("handle_token") else {
             panic!("the caller gives a token");
         };
         let sender = caller.trim_start_matches(':').replace('.', "_");
@@ -224,7 +225,7 @@ async fn send_response(
     response: u32,
     results: Results,
 ) {
-    let results: HashMap<&str, Value<'_>> = results.into_iter().collect();
+    let results: HashMap<&str, Variant<'_>> = results.into_iter().collect();
     connection
         .emit_signal(
             Some(caller),

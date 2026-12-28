@@ -1,22 +1,15 @@
-//! The window's text store as the COM object the framework calls: `ITextStoreACP` and
-//! `ITfContextOwnerCompositionSink`, written out by hand as `fonts/probe_text.rs` is.
+//! The text store as the COM object that TSF calls: `ITextStoreACP` and
+//! `ITfContextOwnerCompositionSink`, written by hand like the one in `fonts/probe_text.rs`.
 //!
-//! **The method tables.** The composition sink's is the `windows` crate's. The store's is
-//! declared here in the order of `textstor.h`, since the crate's type has a private field without
-//! the features `Win32_System_Ole` and `Win32_System_Variant`, which only the attribute methods'
-//! `VARIANT` needs; a check at compile time holds it to the crate's size, so no slot is missing.
-//! The block starts with the store's table, then the sink's: the sink's interface is the address
-//! of its slot, one pointer in.
+//! `ITextStoreACP`'s method table is declared here. The `windows` crate's type has a private field
+//! unless two more of its features are on, which only the attribute methods need. The object starts
+//! with the two tables, so the second interface's address is one pointer after the object's.
 //!
-//! **Each method** finds the window's state by the window's handle, runs inside its guard
-//! (`WindowState::store_method`: a panic answers `E_FAIL`, logs `panic=tsf_store` and closes the
-//! window after the call), checks every pointer and count the framework hands it, then runs its
-//! function of `crate::tsf::methods` through `WindowState::text_store`, with the client free. The
-//! store holds no text: what it reads is written into the caller's buffer and wiped there by
-//! nobody but the caller; what it is given is decoded into the edit and wiped by the app.
+//! The object holds no text. A method finds the window's state through the window's handle and runs
+//! inside its guard, since a panic must not unwind into TSF. It checks the pointers and counts it
+//! is given and then calls its function in `crate::tsf::methods`.
 //!
-//! **The sink** is the framework's `ITextStoreACPSink`, one at a time (Microsoft Learn,
-//! `ITextStoreACP::AdviseSink`), called with no borrow of the object held, since it calls back.
+//! TSF's sink can call the store back, so no borrow of the object is held while it is called.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -48,38 +41,32 @@ use crate::tsf::methods::{
 };
 use crate::tsf::store::TextStore;
 use crate::tsf::{E_FAIL, STORE_ENTRY};
-use crate::tsf_map::lock::{Lock, Notices};
+use crate::tsf_map::lock::{Lock, Notices, TS_LF_READ, TS_LF_READWRITE};
 use crate::tsf_map::{StoreError, TextChange};
 use crate::window::state::WindowState;
 use crate::window::win32::{Win32Calls, state_of};
 
-/// The one view of the store's text (`TsViewCookie`).
+/// `TsViewCookie` of the store's only view.
 const VIEW: u32 = 1;
 
-/// `SetText`'s one flag: the text corrects what was there.
+/// `SetText`: the text corrects what was there.
 const TS_ST_CORRECTION: u32 = 0x1;
 
-/// `AdviseSink` while another sink is advised, and `UnadviseSink` of one that is not (`olectl.h`).
+/// From `olectl.h`: another sink is advised already, or the given one is not.
 const CONNECT_E_ADVISELIMIT: HRESULT = HRESULT(0x8004_0201_u32.cast_signed());
 const CONNECT_E_NOCONNECTION: HRESULT = HRESULT(0x8004_0200_u32.cast_signed());
 
-/// `RequestLock`'s lock flags (`textstor.h`).
-const TS_LF_READ: u32 = 0x2;
-const TS_LF_READWRITE: u32 = 0x6;
-
-/// The methods of the store's calls since the process started: the machine tests' look at what
-/// the framework asked.
+/// The methods called since the process started, for the machine tests.
 #[cfg(test)]
 pub(crate) static STORE_CALLS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// Each answer of the store's other than `S_OK`, as the line of the method that gave it and the
-/// result: the machine tests print them, so a run names the method that refused.
+/// The line of a method and its result when that is not `S_OK`, so a failed machine test shows
+/// which method refused.
 #[cfg(test)]
 pub(crate) static STORE_REFUSALS: std::sync::Mutex<Vec<(u32, i32)>> =
     std::sync::Mutex::new(Vec::new());
 
-/// Notes `result` of the method at `at` when it is not `S_OK`.
 #[cfg(test)]
 fn note_refusal(at: &std::panic::Location<'_>, result: HRESULT) {
     if result != S_OK {
@@ -90,7 +77,7 @@ fn note_refusal(at: &std::panic::Location<'_>, result: HRESULT) {
     }
 }
 
-/// `ITextStoreACP`'s method table, in the order of `textstor.h` (module docs).
+/// `ITextStoreACP`'s methods in the order of `textstor.h`.
 #[repr(C)]
 struct StoreTable {
     base: IUnknown_Vtbl,
@@ -194,7 +181,7 @@ struct StoreTable {
     get_wnd: unsafe extern "system" fn(*mut c_void, u32, *mut HWND) -> HRESULT,
 }
 
-// Every slot of `textstor.h`'s table, as the crate's own type counts them.
+// No slot is missing.
 const _: () = assert!(size_of::<StoreTable>() == size_of::<ITextStoreACP_Vtbl>());
 
 static STORE_METHODS: StoreTable = StoreTable {
@@ -243,7 +230,8 @@ static COMPOSITION_METHODS: ITfContextOwnerCompositionSink_Vtbl =
         OnEndComposition: on_end_composition,
     };
 
-/// The sink the framework advised, with the identity it is known by and the changes it wants.
+/// `identity` is the sink's `IUnknown`, by which COM compares objects. `mask` has the changes it
+/// asked for.
 struct Sink {
     acp: ITextStoreACPSink,
     identity: IUnknown,
@@ -252,9 +240,9 @@ struct Sink {
 
 #[repr(C)]
 struct StoreObject {
-    /// First: the object's address is its `ITextStoreACP`.
+    /// Has to be first: the object's address is its `ITextStoreACP`.
     store: &'static StoreTable,
-    /// Its address is the `ITfContextOwnerCompositionSink`.
+    /// The address of this field is the `ITfContextOwnerCompositionSink`.
     composition: &'static ITfContextOwnerCompositionSink_Vtbl,
     references: AtomicU32,
     hwnd: HWND,
@@ -262,8 +250,7 @@ struct StoreObject {
     errors: Log,
 }
 
-/// The store of the window `hwnd`, as the framework holds it. A panic's line goes to `errors`
-/// where the window has no state.
+/// `errors` gets a panic's line while the window has no state.
 pub(crate) fn new(hwnd: HWND, errors: Log) -> IUnknown {
     let object = Box::new(StoreObject {
         store: &STORE_METHODS,
@@ -273,24 +260,22 @@ pub(crate) fn new(hwnd: HWND, errors: Log) -> IUnknown {
         sink: RefCell::new(None),
         errors,
     });
-    // SAFETY: the block starts with a method table whose first three slots are `IUnknown`'s, and
-    // the one reference it counts goes to the value made here, whose drop calls `store_release`.
+    // SAFETY: the block starts with a method table whose first three slots are `IUnknown`'s. Its
+    // one reference goes to the value made here, whose drop calls `store_release`.
     unsafe { IUnknown::from_raw(Box::into_raw(object).cast()) }
 }
 
-/// Tells the sink of `store` (a value [`new`] made) the app's own changes, each it asked for.
+/// Tells the sink the app's own changes. `store` has to come from [`new`].
 pub(crate) fn notify(store: &IUnknown, notices: Notices) {
-    // SAFETY: `store` is a reference to an object `new` made, held through the call.
+    // SAFETY: `new` made the object, and `store` holds it through the call.
     notify_object(unsafe { store_object(store.as_raw()) }, notices);
 }
 
-/// [`notify`] on the object itself.
 fn notify_object(object: &StoreObject, notices: Notices) {
     let Some((sink, mask)) = object.sink() else {
         return;
     };
-    // SAFETY: the sink the framework advised, held by the clone; each call's arguments are
-    // values on this stack.
+    // SAFETY: the clone holds the sink, and the arguments outlive the calls.
     unsafe {
         if let (Some(text), true) = (notices.text, mask & TS_AS_TEXT_CHANGE != 0) {
             let change = TS_TEXTCHANGE {
@@ -310,14 +295,14 @@ fn notify_object(object: &StoreObject, notices: Notices) {
 }
 
 impl StoreObject {
-    /// The sink and its mask, out of the slot: the call that follows can advise another.
+    /// Clones the sink, so no borrow is held while it is called.
     fn sink(&self) -> Option<(ITextStoreACPSink, u32)> {
         let slot = self.sink.borrow();
         slot.as_ref().map(|sink| (sink.acp.clone(), sink.mask))
     }
 
-    /// Runs `body`, a method's work, with the window's state, inside its guard (module docs).
-    /// `E_FAIL` when the window has no state: it is gone, or not made yet.
+    /// Runs a method inside the window's guard. `E_FAIL` when the window has no state, because it
+    /// is gone or not made yet.
     #[cfg_attr(test, track_caller)]
     fn method(&self, body: impl FnOnce(&WindowState<Win32Calls>) -> HRESULT) -> HRESULT {
         #[cfg(test)]
@@ -333,8 +318,7 @@ impl StoreObject {
         result
     }
 
-    /// Runs `body`, a method that needs no state, inside the window's guard where it has a state
-    /// and inside the boundary guard where it has none.
+    /// Runs a method that needs no state. It is guarded also when the window has none.
     #[cfg_attr(test, track_caller)]
     fn guarded(&self, body: impl FnOnce() -> HRESULT) -> HRESULT {
         #[cfg(test)]
@@ -351,7 +335,7 @@ impl StoreObject {
 
 const E_FAIL_RESULT: HRESULT = HRESULT(E_FAIL);
 
-/// `value` as a text offset of the interface; past `i32` none is.
+/// Saturates, since an offset is an `i32`.
 fn offset(value: usize) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
@@ -360,7 +344,7 @@ fn refused(error: StoreError) -> HRESULT {
     HRESULT(error.result_code())
 }
 
-/// One method's work on the app (`WindowState::text_store`): `E_FAIL` with no app to answer.
+/// `E_FAIL` when there is no app to answer.
 fn on_app<R>(
     state: &WindowState<Win32Calls>,
     body: impl FnOnce(&mut framebind_host::host::HostCore, &mut TextStore) -> (R, bool),
@@ -371,20 +355,21 @@ fn on_app<R>(
 /// The object whose `ITextStoreACP` is `this`.
 ///
 /// # Safety
-/// `this` is the address [`new`] made, of an object that is held through `'a`: what COM asks of
-/// whoever calls a method.
+/// `this` was made by [`new`] and is held for `'a`, as COM asks of a caller.
 unsafe fn store_object<'a>(this: *mut c_void) -> &'a StoreObject {
-    // SAFETY: the caller's duty. Nothing writes the object but its count, which is atomic, and
-    // its sink's slot, a `RefCell` of the one thread.
+    // SAFETY: the caller upholds the contract. Only the count, which is atomic, and the sink's
+    // `RefCell`, which one thread uses, ever change.
     unsafe { &*this.cast::<StoreObject>() }
 }
 
 /// The object whose `ITfContextOwnerCompositionSink` is `this`.
 ///
 /// # Safety
-/// `this` is the address of the sink's slot of an object [`new`] made, held through `'a`.
+/// `this` is the address of the `composition` field of an object that [`new`] made and that is held
+/// for `'a`.
 unsafe fn composition_object<'a>(this: *mut c_void) -> &'a StoreObject {
-    // SAFETY: the caller's duty: the slot is `offset_of!` into the object, which starts there.
+    // SAFETY: the caller upholds the contract, so the object starts `offset_of!` bytes before
+    // `this`.
     unsafe {
         &*this
             .byte_sub(offset_of!(StoreObject, composition))
@@ -392,15 +377,15 @@ unsafe fn composition_object<'a>(this: *mut c_void) -> &'a StoreObject {
     }
 }
 
-/// The interface of `object` that `iid` names, with a reference of its own, or `E_NOINTERFACE`.
+/// `QueryInterface` for both interfaces.
 ///
 /// # Safety
-/// `iid` may be read and `found` written, when not null; `object` is held.
+/// `iid` is null or valid for reads, and `found` null or valid for writes.
 unsafe fn query(object: &StoreObject, iid: *const GUID, found: *mut *mut c_void) -> HRESULT {
     if iid.is_null() || found.is_null() {
         return E_POINTER;
     }
-    // SAFETY: neither is null, so the one may be read and the other written (the caller's duty).
+    // SAFETY: neither is null, so `iid` is valid for reads and `found` for writes.
     unsafe {
         let iid = *iid;
         let interface: *const c_void = if iid == IUnknown::IID || iid == ITextStoreACP::IID {
@@ -417,42 +402,43 @@ unsafe fn query(object: &StoreObject, iid: *const GUID, found: *mut *mut c_void)
     S_OK
 }
 
-/// One reference fewer; the last frees the object.
+/// Gives up one reference. The last one frees the object.
 ///
 /// # Safety
-/// `block` is the address [`new`] made, of a held object, and the caller gives up one reference.
+/// `block` was made by [`new`] and is held, and the caller gives up one reference.
 unsafe fn release(block: *mut StoreObject) -> u32 {
-    // SAFETY: the caller's duty: the object is held until the count says otherwise.
-    let left = unsafe { &(*block).references }.fetch_sub(1, Ordering::Release) - 1;
+    // SAFETY: the caller holds the object until the count says otherwise.
+    let left = unsafe { &(*block).references }
+        .fetch_sub(1, Ordering::Release)
+        .wrapping_sub(1);
     if left == 0 {
-        // Every other holder's use of the object is over before it is freed.
+        // Orders every other holder's use of the object before the free.
         fence(Ordering::Acquire);
-        // SAFETY: that was the last reference, so nobody uses the block again, which `new` made
-        // with `Box::into_raw`.
+        // SAFETY: that was the last reference, and `new` made the block with `Box::into_raw`.
         drop(unsafe { Box::from_raw(block) });
     }
     left
 }
 
 /// # Safety
-/// COM's: `this` is a held object, `iid` may be read and `found` written.
+/// `this` is a held object. `iid` is null or valid for reads, and `found` null or valid for writes.
 unsafe extern "system" fn store_query_interface(
     this: *mut c_void,
     iid: *const GUID,
     found: *mut *mut c_void,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
-    // SAFETY: the caller's duty is `query`'s.
+    // SAFETY: `query` asks the same of `iid` and `found` as this method.
     guard_callback(&*object.errors, STORE_ENTRY, E_FAIL_RESULT, || unsafe {
         query(object, iid, found)
     })
 }
 
 /// # Safety
-/// COM's: `this` is a held object.
+/// `this` is a held object.
 unsafe extern "system" fn store_add_ref(this: *mut c_void) -> u32 {
-    // SAFETY: the caller's duty. Nothing here panics, so there is no guard.
+    // SAFETY: the caller upholds the contract. Nothing here panics, so there is no guard.
     let object = unsafe { store_object(this) };
     object
         .references
@@ -461,31 +447,31 @@ unsafe extern "system" fn store_add_ref(this: *mut c_void) -> u32 {
 }
 
 /// # Safety
-/// COM's: `this` is a held object, and the caller gives up one reference.
+/// `this` is a held object, and the caller gives up one reference.
 unsafe extern "system" fn store_release(this: *mut c_void) -> u32 {
-    // SAFETY: the caller's duty, which is `release`'s. Dropping the object drops a sink and a log.
+    // SAFETY: `release` asks the same as this method.
     unsafe { release(this.cast()) }
 }
 
 /// # Safety
-/// As [`store_query_interface`]'s, for the sink's slot.
+/// As for [`store_query_interface`], with `this` as the `composition` field's address.
 unsafe extern "system" fn composition_query_interface(
     this: *mut c_void,
     iid: *const GUID,
     found: *mut *mut c_void,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { composition_object(this) };
-    // SAFETY: the caller's duty is `query`'s.
+    // SAFETY: `query` asks the same of `iid` and `found` as this method.
     guard_callback(&*object.errors, STORE_ENTRY, E_FAIL_RESULT, || unsafe {
         query(object, iid, found)
     })
 }
 
 /// # Safety
-/// As [`store_add_ref`]'s, for the sink's slot.
+/// As for [`store_add_ref`], with `this` as the `composition` field's address.
 unsafe extern "system" fn composition_add_ref(this: *mut c_void) -> u32 {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { composition_object(this) };
     object
         .references
@@ -494,32 +480,33 @@ unsafe extern "system" fn composition_add_ref(this: *mut c_void) -> u32 {
 }
 
 /// # Safety
-/// As [`store_release`]'s, for the sink's slot.
+/// As for [`store_release`], with `this` as the `composition` field's address.
 unsafe extern "system" fn composition_release(this: *mut c_void) -> u32 {
-    // SAFETY: the caller's duty, which is `release`'s: the sink's slot is `offset_of!` into the
-    // block.
+    // SAFETY: the caller upholds the contract, so the object starts `offset_of!` bytes before
+    // `this`.
     unsafe { release(this.byte_sub(offset_of!(StoreObject, composition)).cast()) }
 }
 
 /// # Safety
-/// COM's: `this` is a held object; `iid` may be read and `sink` is an interface, when not null.
+/// `this` is a held object. `iid` is null or valid for reads, and `sink` is null or an interface
+/// held for the call.
 unsafe extern "system" fn advise_sink(
     this: *mut c_void,
     iid: *const GUID,
     sink: *mut c_void,
     mask: u32,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.guarded(|| {
         if iid.is_null() || sink.is_null() {
             return E_INVALIDARG;
         }
-        // SAFETY: not null, so it may be read (the caller's duty).
+        // SAFETY: not null, so it is valid for reads.
         if unsafe { *iid } != ITextStoreACPSink::IID {
             return E_INVALIDARG;
         }
-        // SAFETY: not null, and an interface the caller holds through the call.
+        // SAFETY: not null, so it is an interface that the caller holds through the call.
         let Some(given) = (unsafe { IUnknown::from_raw_borrowed(&sink) }) else {
             return E_INVALIDARG;
         };
@@ -549,12 +536,12 @@ unsafe extern "system" fn advise_sink(
 }
 
 /// # Safety
-/// COM's: `this` is a held object; `sink` is an interface, when not null.
+/// `this` is a held object, and `sink` is null or an interface held for the call.
 unsafe extern "system" fn unadvise_sink(this: *mut c_void, sink: *mut c_void) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.guarded(|| {
-        // SAFETY: an interface the caller holds through the call, or null.
+        // SAFETY: null, or an interface that the caller holds through the call.
         let identity = unsafe { IUnknown::from_raw_borrowed(&sink) }
             .and_then(|given| given.cast::<IUnknown>().ok());
         let taken = {
@@ -564,7 +551,7 @@ unsafe extern "system" fn unadvise_sink(this: *mut c_void, sink: *mut c_void) ->
                 _ => None,
             }
         };
-        // The sink is released here, with the slot let go of.
+        // The sink is released here, after the borrow has ended.
         match taken {
             Some(_) => S_OK,
             None => CONNECT_E_NOCONNECTION,
@@ -572,7 +559,6 @@ unsafe extern "system" fn unadvise_sink(this: *mut c_void, sink: *mut c_void) ->
     })
 }
 
-/// The window's state and the object, as `RequestLock` grants on the sink.
 struct Steps<'a> {
     state: &'a WindowState<Win32Calls>,
     object: &'a StoreObject,
@@ -594,8 +580,7 @@ impl LockSteps for Steps<'_> {
             Lock::Read => TS_LF_READ,
             Lock::ReadWrite => TS_LF_READWRITE,
         };
-        // SAFETY: the sink the framework advised, held by the clone; the lock is held while it
-        // runs, as the call says.
+        // SAFETY: the clone holds the sink, and the store's lock is held while the call runs.
         unsafe {
             (Interface::vtable(&sink).OnLockGranted)(sink.as_raw(), TEXT_STORE_LOCK_FLAGS(flags))
         }
@@ -608,13 +593,13 @@ impl LockSteps for Steps<'_> {
 }
 
 /// # Safety
-/// COM's: `this` is a held object; `session` may be written, when not null.
+/// `this` is a held object, and `session` is null or valid for writes.
 unsafe extern "system" fn request_lock_method(
     this: *mut c_void,
     flags: u32,
     session: *mut HRESULT,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.method(|state| {
         if session.is_null() {
@@ -624,16 +609,16 @@ unsafe extern "system" fn request_lock_method(
             return E_FAIL_RESULT;
         }
         let (result, granted) = request_lock(&Steps { state, object }, flags);
-        // SAFETY: not null, so it may be written (the caller's duty).
+        // SAFETY: not null, so it is valid for writes.
         unsafe { session.write(HRESULT(granted)) };
         HRESULT(result)
     })
 }
 
 /// # Safety
-/// COM's: `this` is a held object; `status` may be written, when not null.
+/// `this` is a held object, and `status` is null or valid for writes.
 unsafe extern "system" fn get_status(this: *mut c_void, status: *mut TS_STATUS) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.method(|state| {
         if status.is_null() {
@@ -643,7 +628,7 @@ unsafe extern "system" fn get_status(this: *mut c_void, status: *mut TS_STATUS) 
             Ok(answer) => answer,
             Err(result) => return result,
         };
-        // SAFETY: not null, so it may be written (the caller's duty).
+        // SAFETY: not null, so it is valid for writes.
         unsafe {
             status.write(TS_STATUS {
                 dwDynamicFlags: answer.dynamic,
@@ -655,7 +640,7 @@ unsafe extern "system" fn get_status(this: *mut c_void, status: *mut TS_STATUS) 
 }
 
 /// # Safety
-/// COM's: `this` is a held object; the two results may be written, when not null.
+/// `this` is a held object. Each result is null or valid for writes.
 unsafe extern "system" fn query_insert(
     this: *mut c_void,
     start: i32,
@@ -664,7 +649,7 @@ unsafe extern "system" fn query_insert(
     result_start: *mut i32,
     result_end: *mut i32,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.method(|state| {
         if result_start.is_null() || result_end.is_null() {
@@ -675,7 +660,7 @@ unsafe extern "system" fn query_insert(
         });
         match asked {
             Ok(Ok(range)) => {
-                // SAFETY: neither is null, so both may be written (the caller's duty).
+                // SAFETY: neither is null, so both are valid for writes.
                 unsafe {
                     result_start.write(offset(range.start));
                     result_end.write(offset(range.end));
@@ -689,8 +674,8 @@ unsafe extern "system" fn query_insert(
 }
 
 /// # Safety
-/// COM's: `this` is a held object; `fetched` may be written, and `selection` holds `count`
-/// selections, when not null.
+/// `this` is a held object. `selection` is null or valid for writes of `count` selections, and
+/// `fetched` null or valid for writes.
 unsafe extern "system" fn get_selection(
     this: *mut c_void,
     index: u32,
@@ -698,7 +683,7 @@ unsafe extern "system" fn get_selection(
     selection: *mut TS_SELECTION_ACP,
     fetched: *mut u32,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.method(|state| {
         if fetched.is_null() || (selection.is_null() && count != 0) {
@@ -711,8 +696,8 @@ unsafe extern "system" fn get_selection(
             Ok(Err(error)) => return refused(error),
             Err(result) => return result,
         };
-        // SAFETY: `fetched` is not null; a selection is written only with `count` above 0, so
-        // `selection` is not null and holds one.
+        // SAFETY: `fetched` is not null. A selection is found only for a `count` above 0, and then
+        // `selection` is not null and has room for one.
         unsafe {
             match found {
                 Some(found) => {
@@ -734,19 +719,19 @@ unsafe extern "system" fn get_selection(
 }
 
 /// # Safety
-/// COM's: `this` is a held object; `selection` holds `count` selections, when not null.
+/// `this` is a held object. `selection` is null or valid for reads of `count` selections.
 unsafe extern "system" fn set_selection(
     this: *mut c_void,
     count: u32,
     selection: *const TS_SELECTION_ACP,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.method(|state| {
         if selection.is_null() || count == 0 {
             return E_INVALIDARG;
         }
-        // SAFETY: not null, and it holds `count` selections, at least one (the caller's duty).
+        // SAFETY: not null, and it holds at least one selection.
         let first = unsafe { selection.read() };
         let ends = (first.acpStart, first.acpEnd);
         let set = on_app(state, |core, store| {
@@ -763,8 +748,7 @@ unsafe extern "system" fn set_selection(
     })
 }
 
-/// The pointers `GetText` writes through, checked: the counts and the next place may not be null,
-/// and a buffer is null only with no room.
+/// The places `GetText` writes to.
 struct TextOut {
     plain: *mut u16,
     plain_room: u32,
@@ -784,10 +768,10 @@ impl TextOut {
             || (self.runs.is_null() && self.runs_room != 0))
     }
 
-    /// The caller's buffer, as far as one read fills it: none when it has no room.
+    /// The part of the caller's buffer that one read can fill. Empty when it has no room.
     ///
     /// # Safety
-    /// `plain` holds `plain_room` units, when not null (the interface's duty).
+    /// `plain` is null or valid for writes of `plain_room` units.
     unsafe fn buffer<'a>(&self) -> &'a mut [u16] {
         let room = usize::try_from(self.plain_room)
             .unwrap_or(usize::MAX)
@@ -795,17 +779,17 @@ impl TextOut {
         if self.plain.is_null() || room == 0 {
             return &mut [];
         }
-        // SAFETY: the caller's duty; `room` is at most `plain_room`.
+        // SAFETY: the caller upholds the contract, and `room` is at most `plain_room`.
         unsafe { slice::from_raw_parts_mut(self.plain, room) }
     }
 
-    /// Writes what one read did, from `start`.
+    /// Writes the results of a read that began at `start`.
     ///
     /// # Safety
-    /// [`TextOut::is_valid`] holds, and each pointer may be written.
+    /// [`TextOut::is_valid`] holds, and every pointer that is not null is valid for writes.
     unsafe fn write(&self, start: usize, copied: usize, next: usize) {
         let run = u32::try_from(next.saturating_sub(start)).unwrap_or(u32::MAX);
-        // SAFETY: the caller's duty; `runs` is written only with room for one.
+        // SAFETY: the caller upholds the contract. `runs` is written only when it has room for one.
         unsafe {
             self.plain_count
                 .write(u32::try_from(copied).unwrap_or(u32::MAX));
@@ -824,8 +808,8 @@ impl TextOut {
 }
 
 /// # Safety
-/// COM's: `this` is a held object; each pointer is null or may be written, a buffer as far as
-/// its room.
+/// `this` is a held object. Each pointer is null or valid for writes, a buffer for as much as its
+/// room.
 unsafe extern "system" fn get_text(
     this: *mut c_void,
     start: i32,
@@ -838,7 +822,7 @@ unsafe extern "system" fn get_text(
     runs_count: *mut u32,
     next: *mut i32,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     let out = TextOut {
         plain,
@@ -853,16 +837,16 @@ unsafe extern "system" fn get_text(
         if !out.is_valid() {
             return E_INVALIDARG;
         }
-        // SAFETY: the caller's duty, `buffer`'s.
+        // SAFETY: `buffer` asks the same of `plain` as this method.
         let into = unsafe { out.buffer() };
         let read = on_app(state, |core, store| {
             (methods::text(core, store, (start, end), into), false)
         });
         match read {
             Ok(Ok(read)) => {
-                // A read that succeeded started at `start`, a place in the text.
+                // The read succeeded, so `start` is not negative.
                 let from = usize::try_from(start).unwrap_or(0);
-                // SAFETY: checked above, and the caller's duty.
+                // SAFETY: `is_valid` was checked above, and the caller upholds the rest.
                 unsafe { out.write(from, read.copied, read.next) };
                 S_OK
             }
@@ -872,11 +856,11 @@ unsafe extern "system" fn get_text(
     })
 }
 
-/// The text a caller hands over, `len` units at `text`: refused past [`MAX_TEXT_UNITS`] before
-/// it is looked at, and a null address with units.
+/// The text a caller hands over. `None` when it is longer than [`MAX_TEXT_UNITS`], which is checked
+/// before it is read, and for a null address with a length.
 ///
 /// # Safety
-/// `text` holds `len` units, when not null (the interface's duty).
+/// `text` is null or valid for reads of `len` units.
 unsafe fn given_text<'a>(text: *const u16, len: u32) -> Option<&'a [u16]> {
     let len = usize::try_from(len)
         .ok()
@@ -884,12 +868,11 @@ unsafe fn given_text<'a>(text: *const u16, len: u32) -> Option<&'a [u16]> {
     match (text.is_null(), len) {
         (_, 0) => Some(&[]),
         (true, _) => None,
-        // SAFETY: the caller's duty.
+        // SAFETY: the caller upholds the contract.
         (false, len) => Some(unsafe { slice::from_raw_parts(text, len) }),
     }
 }
 
-/// `change` as `TS_TEXTCHANGE`.
 fn text_change(change: TextChange) -> TS_TEXTCHANGE {
     TS_TEXTCHANGE {
         acpStart: offset(change.start),
@@ -898,12 +881,12 @@ fn text_change(change: TextChange) -> TS_TEXTCHANGE {
     }
 }
 
-/// The change is written only when `pChange` is given: the interface's page does not say that
-/// the framework always gives it, and a refusal here would fail the text service's `SetText`.
+/// Accepts a null `change`. The documentation does not say that TSF always passes one, and a
+/// refusal would fail the text service's edit.
 ///
 /// # Safety
-/// COM's: `this` is a held object; `text` holds `len` units and `change` may be written, when
-/// not null.
+/// `this` is a held object. `text` is null or valid for reads of `len` units, and `change` null or
+/// valid for writes.
 unsafe extern "system" fn set_text(
     this: *mut c_void,
     flags: u32,
@@ -913,10 +896,10 @@ unsafe extern "system" fn set_text(
     len: u32,
     change: *mut TS_TEXTCHANGE,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.method(|state| {
-        // SAFETY: the caller's duty is `given_text`'s.
+        // SAFETY: `given_text` asks the same of `text` as this method.
         let units = unsafe { given_text(text, len) };
         let (Some(units), 0) = (units, flags & !TS_ST_CORRECTION) else {
             return E_INVALIDARG;
@@ -930,7 +913,7 @@ unsafe extern "system" fn set_text(
         match done {
             Ok(Ok(taken)) => {
                 if !change.is_null() {
-                    // SAFETY: not null, so it may be written (the caller's duty).
+                    // SAFETY: not null, so it is valid for writes.
                     unsafe { change.write(text_change(taken)) };
                 }
                 S_OK
@@ -942,8 +925,8 @@ unsafe extern "system" fn set_text(
 }
 
 /// # Safety
-/// COM's: `this` is a held object; `text` holds `len` units, and each result may be written,
-/// when not null.
+/// `this` is a held object. `text` is null or valid for reads of `len` units, and each result null
+/// or valid for writes.
 unsafe extern "system" fn insert_text_at_selection(
     this: *mut c_void,
     flags: u32,
@@ -953,10 +936,10 @@ unsafe extern "system" fn insert_text_at_selection(
     end: *mut i32,
     change: *mut TS_TEXTCHANGE,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.method(|state| {
-        // SAFETY: the caller's duty is `given_text`'s.
+        // SAFETY: `given_text` asks the same of `text` as this method.
         let Some(units) = (unsafe { given_text(text, len) }) else {
             return E_INVALIDARG;
         };
@@ -971,7 +954,7 @@ unsafe extern "system" fn insert_text_at_selection(
             Ok(Err(error)) => return refused(error),
             Err(result) => return result,
         };
-        // SAFETY: each is written only when not null (the caller's duty).
+        // SAFETY: each is written only when it is not null.
         unsafe {
             if !start.is_null() {
                 start.write(offset(inserted.range.start));
@@ -987,7 +970,7 @@ unsafe extern "system" fn insert_text_at_selection(
     })
 }
 
-/// No formatted text: the store holds plain text only.
+/// The store has plain text only.
 extern "system" fn get_formatted_text(
     _this: *mut c_void,
     _start: i32,
@@ -997,7 +980,6 @@ extern "system" fn get_formatted_text(
     E_NOTIMPL
 }
 
-/// No embedded object.
 extern "system" fn get_embedded(
     _this: *mut c_void,
     _position: i32,
@@ -1009,7 +991,7 @@ extern "system" fn get_embedded(
 }
 
 /// # Safety
-/// COM's: `insertable` may be written, when not null.
+/// `insertable` is null or valid for writes.
 unsafe extern "system" fn query_insert_embedded(
     _this: *mut c_void,
     _service: *const GUID,
@@ -1019,7 +1001,7 @@ unsafe extern "system" fn query_insert_embedded(
     if insertable.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: not null, so it may be written (the caller's duty).
+    // SAFETY: not null, so it is valid for writes.
     unsafe { insertable.write(BOOL(0)) };
     S_OK
 }
@@ -1046,7 +1028,7 @@ extern "system" fn insert_embedded_at_selection(
     E_NOTIMPL
 }
 
-/// No attribute is supported: the input scope is the window's (`SetInputScope`).
+/// No attribute is supported. The window has its input scope from `SetInputScope`.
 extern "system" fn request_supported_attrs(
     _this: *mut c_void,
     _flags: u32,
@@ -1077,7 +1059,7 @@ extern "system" fn request_attrs_transitioning_at_position(
 }
 
 /// # Safety
-/// COM's: each result may be written, when not null.
+/// Each result is null or valid for writes.
 unsafe extern "system" fn find_next_attr_transition(
     _this: *mut c_void,
     _start: i32,
@@ -1092,7 +1074,7 @@ unsafe extern "system" fn find_next_attr_transition(
     if next.is_null() || found.is_null() || found_offset.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: none is null, so each may be written (the caller's duty). No attribute changes.
+    // SAFETY: none is null, so all are valid for writes.
     unsafe {
         next.write(halt);
         found.write(BOOL(0));
@@ -1102,7 +1084,7 @@ unsafe extern "system" fn find_next_attr_transition(
 }
 
 /// # Safety
-/// COM's: `fetched` may be written, when not null.
+/// `fetched` is null or valid for writes.
 unsafe extern "system" fn retrieve_requested_attrs(
     _this: *mut c_void,
     _count: u32,
@@ -1112,15 +1094,15 @@ unsafe extern "system" fn retrieve_requested_attrs(
     if fetched.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: not null, so it may be written (the caller's duty). No value is.
+    // SAFETY: not null, so it is valid for writes.
     unsafe { fetched.write(0) };
     S_OK
 }
 
 /// # Safety
-/// COM's: `this` is a held object; `end` may be written, when not null.
+/// `this` is a held object, and `end` is null or valid for writes.
 unsafe extern "system" fn get_end_acp(this: *mut c_void, end: *mut i32) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.method(|state| {
         if end.is_null() {
@@ -1128,7 +1110,7 @@ unsafe extern "system" fn get_end_acp(this: *mut c_void, end: *mut i32) -> HRESU
         }
         match on_app(state, |core, store| (methods::end(core, store), false)) {
             Ok(Ok(len)) => {
-                // SAFETY: not null, so it may be written (the caller's duty).
+                // SAFETY: not null, so it is valid for writes.
                 unsafe { end.write(offset(len)) };
                 S_OK
             }
@@ -1139,18 +1121,19 @@ unsafe extern "system" fn get_end_acp(this: *mut c_void, end: *mut i32) -> HRESU
 }
 
 /// # Safety
-/// COM's: `view` may be written, when not null.
+/// `view` is null or valid for writes.
 unsafe extern "system" fn get_active_view(_this: *mut c_void, view: *mut u32) -> HRESULT {
     if view.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: not null, so it may be written (the caller's duty).
+    // SAFETY: not null, so it is valid for writes.
     unsafe { view.write(VIEW) };
     S_OK
 }
 
 /// # Safety
-/// COM's: `this` is a held object; `point` may be read and `found` written, when not null.
+/// `this` is a held object. `point` is null or valid for reads, and `found` null or valid for
+/// writes.
 unsafe extern "system" fn get_acp_from_point(
     this: *mut c_void,
     _view: u32,
@@ -1158,13 +1141,13 @@ unsafe extern "system" fn get_acp_from_point(
     _flags: u32,
     found: *mut i32,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.method(|state| {
         if point.is_null() || found.is_null() {
             return E_INVALIDARG;
         }
-        // SAFETY: not null, so it may be read (the caller's duty).
+        // SAFETY: not null, so it is valid for reads.
         let point = unsafe { point.read() };
         let Some(corner) = client_origin(object.hwnd) else {
             return refused(StoreError::NoLayout);
@@ -1180,7 +1163,7 @@ unsafe extern "system" fn get_acp_from_point(
             (methods::offset_at(core, store, at), false)
         }) {
             Ok(Ok(place)) => {
-                // SAFETY: not null, so it may be written (the caller's duty).
+                // SAFETY: not null, so it is valid for writes.
                 unsafe { found.write(offset(place)) };
                 S_OK
             }
@@ -1191,7 +1174,7 @@ unsafe extern "system" fn get_acp_from_point(
 }
 
 /// # Safety
-/// COM's: `this` is a held object; `rect` and `clipped` may be written, when not null.
+/// `this` is a held object. `rect` and `clipped` are null or valid for writes.
 unsafe extern "system" fn get_text_ext(
     this: *mut c_void,
     _view: u32,
@@ -1200,7 +1183,7 @@ unsafe extern "system" fn get_text_ext(
     rect: *mut RECT,
     clipped: *mut BOOL,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.method(|state| {
         if rect.is_null() || clipped.is_null() {
@@ -1217,7 +1200,7 @@ unsafe extern "system" fn get_text_ext(
             return refused(StoreError::NoLayout);
         };
         let [left, top, right, bottom] = screen_rect(boxed, corner);
-        // SAFETY: neither is null, so both may be written (the caller's duty).
+        // SAFETY: neither is null, so both are valid for writes.
         unsafe {
             rect.write(RECT {
                 left,
@@ -1232,25 +1215,25 @@ unsafe extern "system" fn get_text_ext(
 }
 
 /// # Safety
-/// COM's: `this` is a held object; `rect` may be written, when not null.
+/// `this` is a held object, and `rect` is null or valid for writes.
 unsafe extern "system" fn get_screen_ext(
     this: *mut c_void,
     _view: u32,
     rect: *mut RECT,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     object.guarded(|| {
         if rect.is_null() {
             return E_INVALIDARG;
         }
         let mut area = RECT::default();
-        // SAFETY: `area` takes the four numbers; a window that is gone is refused.
+        // SAFETY: `area` outlives the call. A window that is gone is refused.
         let read = unsafe { GetClientRect(object.hwnd, &mut area) };
         let (Ok(()), Some(corner)) = (read, client_origin(object.hwnd)) else {
             return E_FAIL_RESULT;
         };
-        // SAFETY: not null, so it may be written (the caller's duty).
+        // SAFETY: not null, so it is valid for writes.
         unsafe {
             rect.write(RECT {
                 left: corner.x_px,
@@ -1264,77 +1247,78 @@ unsafe extern "system" fn get_screen_ext(
 }
 
 /// # Safety
-/// COM's: `this` is a held object; `window` may be written, when not null.
+/// `this` is a held object, and `window` is null or valid for writes.
 unsafe extern "system" fn get_wnd(this: *mut c_void, _view: u32, window: *mut HWND) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { store_object(this) };
     if window.is_null() {
         return E_INVALIDARG;
     }
-    // SAFETY: not null, so it may be written (the caller's duty).
+    // SAFETY: not null, so it is valid for writes.
     unsafe { window.write(object.hwnd) };
     S_OK
 }
 
-/// The start and the length of `range` (`ITfRangeACP::GetExtent`), which needs no edit cookie;
-/// `None` when it cannot be read.
+/// The start and length of `range`. Unlike most of TSF's calls on a range, `GetExtent` needs no
+/// edit cookie.
 fn range_extent(range: &ITfRange) -> Option<(i32, i32)> {
     let range = range.cast::<ITfRangeACP>().ok()?;
     let (mut start, mut count) = (0, 0);
-    // SAFETY: both places may be written.
+    // SAFETY: both results outlive the call.
     unsafe { range.GetExtent(&mut start, &mut count) }.ok()?;
     Some((start, count))
 }
 
-/// The extent of the composition `view` covers; `None` when it cannot be read.
+/// The start and length of the composition `view`.
 ///
 /// # Safety
-/// `view` is null or an interface the caller holds through the call.
+/// `view` is null or an interface that is held for the call.
 unsafe fn view_extent(view: *mut c_void) -> Option<(i32, i32)> {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let view = unsafe { ITfCompositionView::from_raw_borrowed(&view) }?;
-    // SAFETY: a composition view the framework holds.
+    // SAFETY: `view` is held for the call.
     let range = unsafe { view.GetRange() }.ok()?;
     range_extent(&range)
 }
 
 /// # Safety
-/// COM's: `this` is the sink's slot of a held object; `view` is an interface and `allowed` may be
-/// written, when not null.
+/// `this` is the `composition` field's address in a held object. `view` is null or an interface
+/// held for the call, and `allowed` null or valid for writes.
 unsafe extern "system" fn on_start_composition(
     this: *mut c_void,
     view: *mut c_void,
     allowed: *mut BOOL,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { composition_object(this) };
     object.method(|state| {
         if allowed.is_null() {
             return E_INVALIDARG;
         }
-        // The framework's calls come first, with nothing of the app borrowed.
-        // SAFETY: the caller's duty.
+        // Asks TSF before the app is borrowed.
+        // SAFETY: `view_extent` asks the same of `view` as this method.
         let extent = unsafe { view_extent(view) };
         let started = on_app(state, |core, store| {
             methods::composition_started(core, store, extent)
         });
-        // SAFETY: not null, so it may be written (the caller's duty).
+        // SAFETY: not null, so it is valid for writes.
         unsafe { allowed.write(BOOL::from(started.unwrap_or(false))) };
         S_OK
     })
 }
 
 /// # Safety
-/// COM's: `this` is the sink's slot of a held object; `range` is null or an interface.
+/// `this` is the `composition` field's address in a held object, and `range` is null or an
+/// interface held for the call.
 unsafe extern "system" fn on_update_composition(
     this: *mut c_void,
     _view: *mut c_void,
     range: *mut c_void,
 ) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { composition_object(this) };
     object.method(|state| {
-        // SAFETY: the caller's duty.
+        // SAFETY: the caller upholds the contract.
         let extent = unsafe { ITfRange::from_raw_borrowed(&range) }.and_then(range_extent);
         match on_app(state, |core, store| {
             ((), methods::composition_updated(core, store, extent))
@@ -1346,9 +1330,9 @@ unsafe extern "system" fn on_update_composition(
 }
 
 /// # Safety
-/// COM's: `this` is the sink's slot of a held object.
+/// `this` is the `composition` field's address in a held object.
 unsafe extern "system" fn on_end_composition(this: *mut c_void, _view: *mut c_void) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let object = unsafe { composition_object(this) };
     object.method(|state| {
         match on_app(state, |core, store| {

@@ -1,7 +1,7 @@
 //! The arena: one gesture of the first pointer, and which recognizer wins it.
 //!
-//! It only decides; it hands back [`Action`]s that the [`App`](crate::App) runs in order
-//! (handler calls and timers), so no user code runs while its state is borrowed.
+//! It only decides. The [`App`](crate::App) runs the returned [`Action`]s, so no user code runs
+//! while the arena is borrowed.
 
 use crate::element::ElementId;
 use crate::gesture::recognizers::{
@@ -12,17 +12,14 @@ use crate::gesture::velocity::VelocityTracker;
 use crate::gesture::{Axis, PanEvent, PanPhase};
 use crate::input::{PointerEvent, PointerPhase};
 
-/// What an arena timer is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TimerKind {
-    /// Shows the delayed press inside a scrollable.
     PressDelay,
     LongPress,
 }
 
-/// What the app runs for the arena, in order. Positions are absolute dp (the pointer's `Down`
-/// for taps and long presses, and `x`/`y` of a [`PanEvent`]); the app makes them local to the
-/// element, since only it knows where elements were painted.
+/// What the app runs for the arena, in order. Positions are absolute dp. The app makes them local
+/// to the element.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Action {
     Press(ElementId, bool),
@@ -30,66 +27,54 @@ pub(crate) enum Action {
     /// The second tap of a double tap, in place of its [`Action::Tap`].
     DoubleTap(ElementId, (f32, f32)),
     LongPress(ElementId, (f32, f32)),
-    /// A move, `Up` or `Cancel` after the long press won, for its drag handler.
+    /// The pointer moved, lifted or was cancelled after the long press won.
     LongPressDrag(ElementId, PanEvent),
     Pan(ElementId, PanEvent),
-    /// The touch this element's `on_down` swallowed ended without its own pan taking it (see
-    /// `BuildCx::on_down_and_end`).
+    /// The touch this element's `on_down` swallowed ended without its own pan taking it.
     DownEnd(ElementId),
-    /// Starts an [`after`](crate::after) timer that hands `(kind, gesture)` back to
-    /// [`Arena::timer`] from the frame it fires in.
+    /// Starts an [`after`](crate::after) timer that passes `(kind, gesture)` to [`Arena::timer`].
     StartTimer {
         kind: TimerKind,
         gesture: u64,
         delay_ms: u32,
     },
-    /// Cancels every timer started so far.
     CancelTimers,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
-    /// Nothing has won yet.
     Open,
-    /// This pan won.
     Panning(ElementId),
-    /// The long press of this element won, and the element follows the pointer.
     Dragging(ElementId),
-    /// Decided with nothing left to call: a long press without a drag handler won, or the
-    /// winning pan's (or long-press drag's) element went.
+    /// Decided with nothing left to call.
     Closed,
 }
 
-/// The first pointer, from its `Down` to its `Up` or `Cancel`. Positions are physical px.
+/// The first pointer from its `Down` to its `Up` or `Cancel`. Positions are physical px.
 struct Gesture {
     pointer: u32,
     /// Tells this gesture's timers from an earlier one's.
     serial: u64,
     start: (f32, f32),
-    /// `start` in dp, at the scale of the `Down`.
     start_dp: (f32, f32),
-    /// The last finite position.
     last: (f32, f32),
-    /// Pressed, and tapped on an `Up` within the slop; `None` once rejected or removed.
+    /// `None` once rejected or removed.
     press: Option<ElementId>,
-    /// `on_press_change(true)` was called (it waits for a timer inside a scrollable).
+    /// Whether `on_press_change(true)` was called.
     press_shown: bool,
-    /// `press` has a double-tap handler.
     double_tap: bool,
-    /// A tap now would be the second tap of a double tap.
+    /// Whether a tap now would be the second of a double tap.
     second_tap: bool,
     long_press: Option<ElementId>,
-    /// `long_press` goes on as a drag once it wins.
     long_press_drag: bool,
-    /// The pans that may still claim, innermost first.
     pans: Vec<(ElementId, Axis)>,
-    /// The elements whose `on_down` swallowed the touch and that have not heard its end,
-    /// innermost first; emptied when a pan claims.
+    /// The elements whose `on_down` swallowed the touch and that have not heard its end, innermost
+    /// first.
     swallowers: Vec<ElementId>,
     phase: Phase,
-    /// Timers were started and not yet cancelled.
+    /// Whether timers were started and not cancelled.
     timers: bool,
-    /// A `Move` came since the last frame was drawn: a resting finger wants no frames.
+    /// Whether the pointer moved since the last frame.
     moved: bool,
 }
 
@@ -107,14 +92,23 @@ impl Gesture {
         }
     }
 
+    /// The step of the pan or long-press drag that won, or `None` when neither has.
+    fn drag_step(&self, phase: PanPhase, scale: f32, velocity: (f32, f32)) -> Option<Action> {
+        let event = self.pan_event(phase, scale, velocity);
+        match self.phase {
+            Phase::Panning(e) => Some(Action::Pan(e, event)),
+            Phase::Dragging(e) => Some(Action::LongPressDrag(e, event)),
+            Phase::Open | Phase::Closed => None,
+        }
+    }
+
     fn cancel_timers(&mut self, out: &mut Vec<Action>) {
         if std::mem::take(&mut self.timers) {
             out.push(Action::CancelTimers);
         }
     }
 
-    /// The swallowers other than `claimant` hear the touch end: at its `Up` or `Cancel`, or
-    /// (`claimant` the pan that claims it) at a claim. Keeps the list's room.
+    /// Tells the swallowers other than `claimant` that the touch ended or was claimed.
     fn end_swallowed(&mut self, claimant: Option<ElementId>, out: &mut Vec<Action>) {
         for e in self.swallowers.drain(..) {
             if Some(e) != claimant {
@@ -123,8 +117,7 @@ impl Gesture {
         }
     }
 
-    /// The pointer can no longer tap or long-press: the press ends without a tap, and the
-    /// long press (and a press still waiting to show) is called off. Pans may still claim.
+    /// Ends the press without a tap and calls off the long press. Pans may still claim.
     fn reject_press(&mut self, out: &mut Vec<Action>) {
         self.cancel_timers(out);
         self.long_press = None;
@@ -136,29 +129,28 @@ impl Gesture {
     }
 }
 
-/// The last gesture's tap, kept for a double tap when its element has a double-tap handler.
+/// The last gesture's tap, kept if its element has a double-tap handler.
 #[derive(Clone, Copy)]
 struct LastTap {
     element: ElementId,
-    /// The `Down` position, physical px.
+    /// Physical px.
     down: (f32, f32),
     up_ns: i64,
 }
 
-/// Tracks the first pointer only: there is no multi-touch. Events in any order are safe: an
-/// event for a pointer that is not down is ignored.
+/// Tracks the first pointer only. An event for a pointer that is not down is ignored.
 #[derive(Default)]
 pub(crate) struct Arena {
     gesture: Option<Gesture>,
     velocity: VelocityTracker,
     next_serial: u64,
-    /// Taken by the next gesture's `Down`, so anything but a tap in between breaks the pair.
+    /// Taken by the next `Down`, so anything but a tap in between breaks the pair.
     last_tap: Option<LastTap>,
 }
 
 impl Arena {
-    /// Drops the participants that were removed, without calling them. A removed winning pan
-    /// closes the gesture: its handler went with its element.
+    /// Drops the participants that were removed, without calling them. Closes the gesture when the
+    /// winner was removed.
     pub fn forget_dead(&mut self, alive: impl Fn(ElementId) -> bool) {
         let Some(g) = self.gesture.as_mut() else {
             return;
@@ -178,29 +170,25 @@ impl Arena {
         }
     }
 
-    /// Whether a `Down` of `pointer` would start a gesture (it is the first pointer down, or
-    /// the first pointer again after a lost `Up`).
+    /// Whether a `Down` of `pointer` would start a gesture. The same pointer may start again, since
+    /// its `Up` can be lost.
     pub fn accepts_down(&self, pointer: u32) -> bool {
         self.gesture.as_ref().is_none_or(|g| g.pointer == pointer)
     }
 
-    /// Whether a gesture is in progress: a pointer went down and has not lifted or been
-    /// cancelled.
+    /// Whether a gesture is in progress.
     pub fn is_running(&self) -> bool {
         self.gesture.is_some()
     }
 
-    /// Forgets the last tap: another button was pressed since, so the next tap is a first one.
+    /// Makes the next tap a first one, after a press of another button.
     pub fn forget_tap(&mut self) {
         self.last_tap = None;
     }
 
-    /// Frames are wanted for the gesture: the pointer moved since the last frame while a shown
-    /// press, a won pan or a long-press drag is on a live element. A finger resting on any of
-    /// them wants none: nothing moves until the next event. A press inside a scrollable that
-    /// still waits to show wants none either, moved or not: nothing of it is drawn yet, and its
-    /// timer (with no frame lead) wakes the host at the delay's end, whose one frame shows it.
-    /// The long-press timer asks for its own frames (see `App::wants_frame`).
+    /// Whether the gesture wants a frame: the pointer moved since the last one during a shown
+    /// press, a won pan or a long-press drag. A press that still waits to show wants none, since
+    /// its timer wakes the host.
     pub fn active(&self, alive: impl Fn(ElementId) -> bool) -> bool {
         self.gesture.as_ref().is_some_and(|g| {
             let pressed = g.press_shown && g.press.is_some_and(&alive);
@@ -210,16 +198,16 @@ impl Arena {
         })
     }
 
-    /// A frame was drawn: the moves so far are on screen.
+    /// Notes that a frame was drawn.
     pub fn drew(&mut self) {
         if let Some(g) = self.gesture.as_mut() {
             g.moved = false;
         }
     }
 
-    /// Updates the gesture for `e` (physical px) and appends what to run to `out`, a list the
-    /// app keeps and drains, so an event touches no heap once the list has room. `scale` is px
-    /// per dp, `slop_px` the touch slop in px; `hit` gives the recognizers under a `Down`.
+    /// Updates the gesture for `e` (physical px) and appends what to run to `out`, which must be
+    /// empty. `scale` is px per dp, `slop_px` is the touch slop, and `hit` gives the recognizers
+    /// under a `Down`.
     pub fn handle(
         &mut self,
         e: PointerEvent,
@@ -228,7 +216,6 @@ impl Arena {
         out: &mut Vec<Action>,
         hit: impl FnOnce(f32, f32) -> Participants,
     ) {
-        // Left-over actions would run again with this event's.
         debug_assert!(out.is_empty(), "the arena's action list comes in empty");
         let PointerEvent { id, x, y, .. } = e;
         let finite = x.is_finite() && y.is_finite();
@@ -238,12 +225,11 @@ impl Arena {
                     return;
                 }
                 if let Some(g) = &self.gesture {
-                    // A second pointer while the first is down: ignored.
                     if g.pointer != id {
                         return;
                     }
-                    // The first pointer down again: its `Up` or `Cancel` was lost. End the old
-                    // gesture as cancelled, so one lost event cannot block input for good.
+                    // The `Up` or `Cancel` was lost. End the old gesture, so one lost event does
+                    // not block input for good.
                     self.end(scale, out);
                 }
                 self.down(e, hit(x, y), scale, out);
@@ -256,21 +242,12 @@ impl Arena {
                     return;
                 }
                 self.velocity.add(e.time_ns, x, y);
-                // A sample at the same place (a resting finger's) shows nothing new.
+                // A resting finger's samples show nothing new.
                 g.moved |= g.last != (x, y);
                 g.last = (x, y);
                 match g.phase {
-                    Phase::Panning(p) => {
-                        out.push(Action::Pan(
-                            p,
-                            g.pan_event(PanPhase::Update, scale, (0.0, 0.0)),
-                        ));
-                    }
-                    Phase::Dragging(p) => {
-                        out.push(Action::LongPressDrag(
-                            p,
-                            g.pan_event(PanPhase::Update, scale, (0.0, 0.0)),
-                        ));
+                    Phase::Panning(_) | Phase::Dragging(_) => {
+                        out.extend(g.drag_step(PanPhase::Update, scale, (0.0, 0.0)));
                     }
                     Phase::Closed => {}
                     Phase::Open => {
@@ -284,7 +261,6 @@ impl Arena {
                             .find(|&&(_, axis)| pan_claims(axis, dx, dy, slop_px))
                             .map(|&(p, _)| p);
                         if let Some(p) = claimed {
-                            // Claiming implies moving past the slop, so the press is rejected.
                             g.pans.clear();
                             g.end_swallowed(Some(p), out);
                             g.phase = Phase::Panning(p);
@@ -298,7 +274,7 @@ impl Arena {
             }
             PointerPhase::Up => self.up(e, finite, scale, slop_px, out),
             PointerPhase::Cancel => {
-                // Only this pointer's gesture ends; the app-level cancel ends any.
+                // Only `PointerEvent::cancel` ends another pointer's gesture.
                 if e.every_pointer || self.gesture.as_ref().is_some_and(|g| g.pointer == id) {
                     self.end(scale, out);
                 }
@@ -306,8 +282,8 @@ impl Arena {
         }
     }
 
-    /// An arena timer fired. Ignored unless it belongs to the gesture in progress and nothing
-    /// has won yet.
+    /// Handles a fired timer. Ignored unless it belongs to the gesture in progress and nothing has
+    /// won.
     pub fn timer(&mut self, kind: TimerKind, serial: u64) -> Vec<Action> {
         let mut out = Vec::new();
         let Some(g) = self
@@ -328,8 +304,6 @@ impl Arena {
             }
             TimerKind::LongPress => {
                 if let Some(lp) = g.long_press {
-                    // It wins: the press ends without a tap and no pan may claim. With a drag
-                    // handler, the moves from now on go to it.
                     g.reject_press(&mut out);
                     g.pans.clear();
                     g.phase = if g.long_press_drag {
@@ -345,8 +319,6 @@ impl Arena {
     }
 
     fn down(&mut self, e: PointerEvent, p: Participants, scale: f32, out: &mut Vec<Action>) {
-        // The second tap must press the same element, go down soon after the first one lifted
-        // and near where it went down.
         let second_tap = self.last_tap.take().is_some_and(|last| {
             let gap = e.time_ns.saturating_sub(last.up_ns);
             p.double_tap
@@ -367,7 +339,6 @@ impl Arena {
             out.push(timer(TimerKind::PressDelay, PRESS_DELAY_MS));
         }
         if p.long_press.is_some() {
-            // 500 is exact in `f32`; the timer's delay is an `f32` of ms.
             out.push(timer(TimerKind::LongPress, LONG_PRESS_MS));
         }
         if let Some(t) = p.press.filter(|_| !delayed) {
@@ -395,25 +366,15 @@ impl Arena {
         });
     }
 
-    /// Ends the gesture in progress without a tap: a won pan gets `Cancel`, a shown press
-    /// `on_press_change(false)`, and each swallower no pan claimed hears the end.
+    /// Ends the gesture in progress without a tap.
     fn end(&mut self, scale: f32, out: &mut Vec<Action>) {
         let Some(mut g) = self.gesture.take() else {
             return;
         };
         g.cancel_timers(out);
         match g.phase {
-            Phase::Panning(p) => {
-                out.push(Action::Pan(
-                    p,
-                    g.pan_event(PanPhase::Cancel, scale, (0.0, 0.0)),
-                ));
-            }
-            Phase::Dragging(p) => {
-                out.push(Action::LongPressDrag(
-                    p,
-                    g.pan_event(PanPhase::Cancel, scale, (0.0, 0.0)),
-                ));
+            Phase::Panning(_) | Phase::Dragging(_) => {
+                out.extend(g.drag_step(PanPhase::Cancel, scale, (0.0, 0.0)));
             }
             Phase::Closed => {}
             Phase::Open => {
@@ -423,9 +384,7 @@ impl Arena {
         }
     }
 
-    /// The gesture's pointer went up: a won pan or long-press drag ends, and a press that
-    /// nothing won ends as a tap (`release_press`). The swallowers of a touch nothing won hear
-    /// its end.
+    /// Ends the gesture at its pointer's `Up`. A press that nothing won may tap.
     fn up(
         &mut self,
         e: PointerEvent,
@@ -440,23 +399,13 @@ impl Arena {
         };
         g.cancel_timers(out);
         match g.phase {
-            Phase::Panning(p) => {
-                // The Up's position ends the pan, but only the moves give its velocity.
+            Phase::Panning(_) | Phase::Dragging(_) => {
+                // The position of the `Up` ends the drag, but only the moves give its velocity.
                 if finite {
                     g.last = (x, y);
                 }
                 let v = self.velocity.release_velocity(e.time_ns);
-                out.push(Action::Pan(p, g.pan_event(PanPhase::End, scale, v)));
-            }
-            Phase::Dragging(p) => {
-                if finite {
-                    g.last = (x, y);
-                }
-                let v = self.velocity.release_velocity(e.time_ns);
-                out.push(Action::LongPressDrag(
-                    p,
-                    g.pan_event(PanPhase::End, scale, v),
-                ));
+                out.extend(g.drag_step(PanPhase::End, scale, v));
             }
             Phase::Closed => {}
             Phase::Open => {
@@ -468,9 +417,8 @@ impl Arena {
         }
     }
 
-    /// The pointer that presses `t` went up while nothing had won: a tap (or the second tap
-    /// of a double tap) when it went up within the slop of its `Down`, else only the shown
-    /// press is taken back.
+    /// Ends the press of `t` that nothing won. It is a tap when the pointer went up within the
+    /// slop.
     fn release_press(
         &mut self,
         g: &Gesture,
@@ -504,7 +452,7 @@ impl Arena {
     }
 }
 
-/// A px length or speed in dp, finite: a huge one is clamped to ±`f32::MAX`, NaN is 0.
+/// A px length or speed in dp, clamped to ±`f32::MAX`. NaN becomes 0.
 fn dp(px: f32, scale: f32) -> f32 {
     let v = px / scale;
     if v.is_nan() {

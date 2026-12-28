@@ -1,11 +1,8 @@
-//! The window's security duties on Windows that depend on the build of Windows:
-//! what a window is kept out of captures with, whether its title bar can
-//! follow a dark theme, and the fixed `limit=` lines a build below an API's minimum writes at
-//! start. All of it is a function of the build number, so it is tested on any machine; the calls
-//! themselves are `win32`'s.
+//! What the window's protection depends on: the build of Windows decides how it is kept out of
+//! captures and whether its title bar can be dark.
 //!
-//! The build number comes from `RtlGetVersion`, which reports the real build: `GetVersionExW`
-//! reports the build the program's manifest names, and a program with none sees Windows 8.
+//! The build comes from `RtlGetVersion`. `GetVersionExW` reports the version the program's manifest
+//! names, or Windows 8 without one.
 
 #[cfg(target_os = "windows")]
 #[expect(
@@ -17,55 +14,52 @@ pub(crate) mod win32;
 #[cfg(test)]
 mod tests;
 
-/// The first build of Windows 10 version 2004, which leaves a window with
-/// `WDA_EXCLUDEFROMCAPTURE` out of every capture.
+/// Windows 10 version 2004, the first with `WDA_EXCLUDEFROMCAPTURE`.
 pub(crate) const EXCLUDE_FROM_CAPTURE_BUILD: u32 = 19041;
 
-/// The first build of Windows 11 (22000), which takes `DWMWA_USE_IMMERSIVE_DARK_MODE`.
+/// The first Windows 11, which has `DWMWA_USE_IMMERSIVE_DARK_MODE`.
 pub(crate) const DARK_TITLE_BAR_BUILD: u32 = 22000;
 
-/// `SetWindowDisplayAffinity`'s values (`winuser.h`).
+/// `SetWindowDisplayAffinity`'s values, from `winuser.h`.
 pub(crate) const WDA_NONE: u32 = 0x00;
 pub(crate) const WDA_MONITOR: u32 = 0x01;
 pub(crate) const WDA_EXCLUDEFROMCAPTURE: u32 = 0x11;
 
-/// Whether this build leaves the window in captures: a local test build, with the
-/// `allow-screenshots` feature and debug assertions.
+/// Whether captures may show the window: only in a local test build.
 pub(crate) const ALLOW_SCREENSHOTS: bool =
     allows_screenshots(cfg!(feature = "allow-screenshots"), cfg!(debug_assertions));
 
-/// The feature alone is not enough: any crate of a build can turn it on, and a release must not ship
-/// with it.
+/// The feature alone is not enough, since any crate of a build can turn it on. Release builds have
+/// no debug assertions and never allow screenshots.
 pub(crate) const fn allows_screenshots(has_feature: bool, has_debug_assertions: bool) -> bool {
     has_feature && has_debug_assertions
 }
 
-/// The line such a build writes at start, so a log shows it.
 pub(crate) const SCREENSHOTS_ALLOWED_LINE: &str = "screenshots=allowed";
 
-/// The line when Windows refuses the window's display affinity: the window shows in captures.
+/// Windows refused the display affinity, so captures show the window.
 pub(crate) const AFFINITY_REFUSED_LINE: &str = "warning=DisplayAffinity";
 
-/// The line when Windows Error Reporting refuses to leave the heap out of its dumps.
+/// Windows Error Reporting refused to leave the heap out of crash dumps.
 pub(crate) const CRASH_HEAP_LINE: &str = "warning=WerFlags";
 
-/// The line when Windows refuses the session's lock messages: a lock does not mask the app.
+/// Windows refused the session's lock messages, so a lock does not mask the app.
 pub(crate) const SESSION_UNWATCHED_LINE: &str = "warning=SessionNotification";
 
-/// An API this build of Windows lacks, and the line that says so.
+/// Something this build of Windows cannot do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Limit {
-    /// Below 2004 the window shows black in a capture instead of being left out of it.
+    /// The window is black in a capture instead of missing from it.
     CaptureMonitor,
-    /// Below Windows 11 the title bar stays light in a dark theme.
+    /// The title bar stays light in a dark theme.
     LightTitleBar,
 }
 
 impl Limit {
-    /// Every limit, in the order of their lines.
+    /// In the order of their lines.
     pub(crate) const ALL: [Limit; 2] = [Limit::CaptureMonitor, Limit::LightTitleBar];
 
-    /// The first build that has the API.
+    /// The first build without this limit.
     pub(crate) const fn minimum_build(self) -> u32 {
         match self {
             Limit::CaptureMonitor => EXCLUDE_FROM_CAPTURE_BUILD,
@@ -73,7 +67,7 @@ impl Limit {
         }
     }
 
-    /// The fixed line written once at start below [`Limit::minimum_build`].
+    /// Logged at start on an older build.
     pub(crate) const fn line(self) -> &'static str {
         match self {
             Limit::CaptureMonitor => "limit=capture_monitor",
@@ -82,10 +76,8 @@ impl Limit {
     }
 }
 
-/// The lines written at start on `build`, in order: each limit below its build, then
-/// [`SCREENSHOTS_ALLOWED_LINE`] when the build allows screenshots (then the capture limit does
-/// not apply: nothing is kept out). A build of 0, one that could not be read, is taken as the
-/// oldest, so every limit is written.
+/// The lines to log at start. A `build` of 0, which could not be read, counts as the oldest. The
+/// capture limit is left out when screenshots are allowed, since nothing is kept out then.
 pub(crate) fn start_lines(build: u32, allow_screenshots: bool) -> Vec<&'static str> {
     let mut lines: Vec<&'static str> = Limit::ALL
         .into_iter()
@@ -99,9 +91,8 @@ pub(crate) fn start_lines(build: u32, allow_screenshots: bool) -> Vec<&'static s
     lines
 }
 
-/// The display affinity a window gets on `build`: none when screenshots are allowed;
-/// `WDA_EXCLUDEFROMCAPTURE` from 2004 on; `WDA_MONITOR` below, which is what Windows makes of the
-/// other value there, asked for by name.
+/// Before version 2004 Windows treats `WDA_EXCLUDEFROMCAPTURE` as `WDA_MONITOR`, so that is asked
+/// for by name.
 pub(crate) const fn display_affinity(build: u32, allow_screenshots: bool) -> u32 {
     if allow_screenshots {
         WDA_NONE
@@ -112,8 +103,7 @@ pub(crate) const fn display_affinity(build: u32, allow_screenshots: bool) -> u32
     }
 }
 
-/// Whether the title bar's theme is set on `build`: from Windows 11 on; an undocumented value of
-/// older builds is not used.
+/// Older builds have an undocumented value for this, which is not used.
 pub(crate) const fn sets_title_bar(build: u32) -> bool {
     build >= DARK_TITLE_BAR_BUILD
 }

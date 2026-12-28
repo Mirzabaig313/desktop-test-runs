@@ -1,9 +1,7 @@
-//! The UI channel's inbox: the state senders on any thread share behind one lock, and the UI
-//! thread's side, which keeps the receivers and runs the values.
+//! The UI channel's inbox: the state that senders on any thread share behind one lock, and the UI
+//! thread's side with the receivers.
 //!
-//! No user code runs under the lock: a value is boxed and queued there, and taken out in one
-//! swap; every run, and every drop of a value or a receiver, happens outside it, on the UI
-//! thread. The host's wake hook is called outside it too, on the sender's thread.
+//! No user code runs or drops under the lock, and the host's wake hook is called outside it.
 
 use std::any::Any;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -20,31 +18,27 @@ use crate::plugin::Delivered;
 use crate::reactive::{CallScopes, extension};
 use crate::unwind::{drop_panic_payload, keep_first_panic};
 
-/// How many values may wait in one app's inbox in all, between two deliveries, for all its
-/// receivers together, [`spawn`](super::spawn) results included: sixteen receivers at
-/// [`UI_CHANNEL_CAPACITY`]. A send past it gets [`UiSendError::Full`] with its value back,
-/// until the next delivery takes the queue. A bound on the UI thread's memory whatever the
-/// number of receivers.
+/// How many values may wait in one app's inbox between two deliveries, for all its receivers
+/// together and with [`spawn`](super::spawn) results included. A send past it gets
+/// [`UiSendError::Full`] with its value back.
 pub const MAX_INBOX_VALUES: usize = 4_096;
 
-/// The host's wake hook (see `App::set_wake`): it arranges a delivery on the UI thread.
+/// The host's hook that arranges a delivery on the UI thread (see `App::set_wake`).
 pub(crate) type WakeHook = Arc<dyn Fn() + Send + Sync>;
 
-/// A test's parking point inside `push`, between the checks and the push.
+/// Holds a sender inside `push`, between the checks and the push.
 #[cfg(test)]
 type Park = Box<dyn Fn() + Send + Sync>;
 
-/// A value on its way to the UI thread, its type erased.
 pub(crate) type Value = Box<dyn Any + Send>;
 
-/// The values waiting, oldest first, each with its receiver's id.
+/// The waiting values, oldest first, with their receivers' ids.
 type Queue = VecDeque<(u64, Value)>;
 
-/// A receiver's runs: the call scopes they get (below the receiver's scope), and the erased
-/// `on_value`.
+/// The call scopes of a receiver's runs, and its `on_value`.
 type Receiver = Rc<RefCell<(CallScopes, Box<dyn FnMut(Value)>)>>;
 
-/// What the senders share with the UI thread. Senders hold it through a `Weak` only.
+/// What the senders share with the UI thread. Senders hold it through a `Weak`.
 #[derive(Default)]
 pub(crate) struct InboxShared {
     state: Mutex<InboxState>,
@@ -54,23 +48,18 @@ pub(crate) struct InboxShared {
 
 #[derive(Default)]
 struct InboxState {
-    /// Set when the app is dropped: every send is refused from then on.
     closed: bool,
     queue: Queue,
-    /// The open receivers by id, each with the number of values queued for it since the last
-    /// delivery.
+    /// The open receivers by id, with the number of values queued for each.
     open: FxHashMap<u64, usize>,
-    /// A wake was asked for since the last delivery: later sends ask for none until the next.
+    /// Whether a wake was asked for since the last delivery.
     wake_asked: bool,
-    /// The host's hook, if it set one.
     wake: Option<WakeHook>,
 }
 
 impl InboxState {
-    /// Marks this delivery cycle's wake as asked for, and returns the hook to call when this is
-    /// the cycle's first ask and a hook is set. With no hook set it marks nothing: the hook's
-    /// `set_wake` finds what waits (values here, pictures in the image cache's queue) and asks
-    /// then, so an ask made before the hook is never swallowed.
+    /// Returns the hook to call when this is the first ask since the last delivery. With no hook
+    /// set it marks nothing, since `set_wake` asks for what waits by then.
     fn ask_for_wake(&mut self) -> Option<WakeHook> {
         if self.wake_asked {
             return None;
@@ -87,15 +76,8 @@ impl InboxShared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Any thread: queues `value` for receiver `id`, or hands it back: `Closed` when the inbox
-    /// is closed or the receiver is gone, `Full` when [`UI_CHANNEL_CAPACITY`] values wait for
-    /// the receiver or [`MAX_INBOX_VALUES`] wait in all. The checks and the push sit under one
-    /// lock, so a value is either queued (and then delivered, or dropped on the UI thread) or
-    /// handed back.
-    ///
-    /// A queued value, and one refused as `Full` (a delivery makes room), asks for the
-    /// delivery cycle's wake: the first ask since the last delivery calls the host's hook,
-    /// after the lock is let go. A `Closed` one asks for nothing.
+    /// Queues `value` for receiver `id`, or hands it back. The checks and the push are one step
+    /// under the lock. A value refused as `Full` asks for a wake too, since a delivery makes room.
     pub(crate) fn push<T: Send + 'static>(&self, id: u64, value: T) -> Result<(), UiSendError<T>> {
         let (pushed, wake) = {
             let mut state = self.lock();
@@ -109,7 +91,6 @@ impl InboxShared {
         pushed
     }
 
-    /// Under the lock: the closed check, the two bounds, then the push.
     fn check_and_push<T: Send + 'static>(
         &self,
         state: &mut InboxState,
@@ -133,9 +114,7 @@ impl InboxShared {
         Ok(())
     }
 
-    /// Calls the host's hook with no lock held. A hook that panics leaves the inbox whole: the
-    /// cycle's wake is marked not asked for, so the next send asks again, and the panic goes on
-    /// to the caller (a value queued by the same send stays queued).
+    /// Calls the host's hook with no lock held. After a panic the next send asks again.
     fn call_wake(&self, wake: &WakeHook) {
         if let Err(panic) = catch_unwind(AssertUnwindSafe(|| wake())) {
             self.lock().wake_asked = false;
@@ -143,11 +122,9 @@ impl InboxShared {
         }
     }
 
-    /// Any thread: asks for the delivery cycle's wake for a queue that shares this inbox's
-    /// delivery (the image cache's results), as a queued value does: the first ask since the
-    /// last delivery calls the host's hook, after the lock is let go. A closed inbox asks
-    /// nothing. The caller has queued its item before it asks, and the delivery ends the cycle
-    /// before it takes that queue, so no item waits without a wake.
+    /// Asks for a wake on behalf of the image cache, whose results share this inbox's delivery. The
+    /// caller must have queued its result before. The delivery resets the wake before it takes
+    /// those results, so none waits without one.
     pub(crate) fn ask_wake(&self) {
         let wake = {
             let mut state = self.lock();
@@ -161,7 +138,7 @@ impl InboxShared {
         }
     }
 
-    /// Any thread: whether receiver `id` still takes values.
+    /// Whether receiver `id` still takes values.
     pub(crate) fn is_open(&self, id: u64) -> bool {
         let state = self.lock();
         !state.closed && state.open.contains_key(&id)
@@ -170,13 +147,12 @@ impl InboxShared {
 
 #[cfg(test)]
 impl InboxShared {
-    /// Makes every later push call `park` after its checks and before its push, with the lock
-    /// held, so a test can hold a sender there.
+    /// Makes every later push call `park` after its checks, with the lock held.
     pub(crate) fn park_before_push(&self, park: Park) {
         *self.park.lock().unwrap_or_else(PoisonError::into_inner) = Some(park);
     }
 
-    /// Whether some thread holds the lock now.
+    /// Whether some thread holds the lock.
     pub(crate) fn is_locked(&self) -> bool {
         matches!(
             self.state.try_lock(),
@@ -191,17 +167,15 @@ impl InboxShared {
     }
 }
 
-/// The UI thread's side of the UI channel, one per runtime (a runtime extension, as the
-/// plugin side is).
+/// The UI thread's side of the UI channel, one per runtime.
 pub(crate) struct UiInbox {
     pub(crate) shared: Arc<InboxShared>,
     receivers: RefCell<FxHashMap<u64, Receiver>>,
-    /// The next receiver's id: from 1, never reused within a runtime.
+    /// Counts from 1 and never reuses an id.
     next_id: Cell<u64>,
-    /// An empty queue to swap with the shared one at each delivery, so neither side grows a
-    /// queue in steady use.
+    /// An empty queue to swap with the shared one at each delivery, for its room.
     spare: RefCell<Queue>,
-    /// `spawn`'s pool, made at its first job: an app that never spawns has no pool thread.
+    /// `spawn`'s pool, made at its first job.
     pool: OnceCell<SpawnPool>,
 }
 
@@ -217,14 +191,14 @@ impl Default for UiInbox {
     }
 }
 
-/// UI thread, inside the runtime: the runtime's inbox.
+/// The current runtime's inbox.
 pub(crate) fn ui_inbox() -> Rc<UiInbox> {
     extension::<UiInbox>()
 }
 
 impl UiInbox {
-    /// UI thread: registers a receiver whose runs get `scopes`, and returns its id. After
-    /// [`UiInbox::close`] the id is never open, so its sender is closed.
+    /// Registers a receiver whose runs get `scopes`, and returns its id. After [`UiInbox::close`]
+    /// the id is never open.
     pub(crate) fn register(&self, scopes: CallScopes, on_value: Box<dyn FnMut(Value)>) -> u64 {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
@@ -239,28 +213,24 @@ impl UiInbox {
         id
     }
 
-    /// UI thread: receiver `id` takes no more values. Values already queued for it stay queued
-    /// and drop at the next delivery (or with the app), on the UI thread. Its `on_value` drops
-    /// here, with no borrow held, unless it is running now (then when its run ends).
+    /// Closes receiver `id`. The values queued for it drop at the next delivery. Its `on_value`
+    /// drops here, or when its current run ends.
     pub(crate) fn unregister(&self, id: u64) {
         self.shared.lock().open.remove(&id);
         let receiver = self.receivers.borrow_mut().remove(&id);
         drop(receiver);
     }
 
-    /// UI thread: sets the host's wake hook, replacing any earlier one (dropped here, with no
-    /// lock held). When values already wait, the cycle's wake is asked for and the new hook is
-    /// called once, at once, outside the lock: a value sent before the hook (in the root's
-    /// build) is not left waiting for a frame. After [`UiInbox::close`] the hook drops at once.
+    /// Sets the host's wake hook, and calls it at once when values already wait. After
+    /// [`UiInbox::close`] the hook is dropped.
     pub(crate) fn set_wake(&self, wake: WakeHook) {
         let (old, call) = {
             let mut state = self.shared.lock();
             if state.closed {
                 (Some(wake), None)
             } else {
-                // The new hook was never asked, whatever the old one was: the flag restarts
-                // from what waits now, so a result that asked the old hook (a picture) asks
-                // this one when the caller runs `wake_if_ready` next.
+                // Restarted from what waits now: a picture that asked the old hook asks again when
+                // the caller runs `wake_if_ready`.
                 state.wake_asked = !state.queue.is_empty();
                 let call = state.wake_asked.then(|| Arc::clone(&wake));
                 (state.wake.replace(wake), call)
@@ -272,22 +242,17 @@ impl UiInbox {
         }
     }
 
-    /// How many receivers are registered.
     #[cfg(test)]
     pub(crate) fn receiver_count(&self) -> usize {
         self.receivers.borrow().len()
     }
 
-    /// UI thread: whether a value waits for a delivery.
     pub(crate) fn has_values(&self) -> bool {
         !self.shared.lock().queue.is_empty()
     }
 
-    /// UI thread, inside the runtime: runs every value queued now, in the order it was queued,
-    /// each in a fresh call scope below its receiver's. A value sent meanwhile (by an
-    /// `on_value` too) waits for the next delivery. A value whose receiver is gone drops here.
-    /// A panicking `on_value` does not stop the rest; the first panic is handed back for the
-    /// caller to re-raise.
+    /// Runs every value queued now, in order, each in a fresh call scope below its receiver's. A
+    /// value sent meanwhile waits for the next delivery. The first panic is returned once all ran.
     pub(crate) fn deliver(&self) -> Delivered {
         let mut done = Delivered {
             ran: false,
@@ -296,7 +261,7 @@ impl UiInbox {
         let mut values = self.spare.take();
         {
             let mut state = self.shared.lock();
-            // A send after this point asks for a wake again; one before it is in this swap.
+            // A send after this point asks for a wake again. One before it is in this swap.
             state.wake_asked = false;
             if !state.queue.is_empty() {
                 std::mem::swap(&mut state.queue, &mut values);
@@ -310,22 +275,18 @@ impl UiInbox {
         done
     }
 
-    /// Runs one value in its receiver, or drops it when the receiver is gone. Its drop is
-    /// inside `catch_unwind` too, and so is the drop of the receiver's last reference (a
-    /// `spawn`'s, which its run unregistered), with the cleanups of what its `done` made: in a
-    /// second `catch_unwind`, after the first panic is kept.
+    /// Runs one value in its receiver, or drops it when the receiver is gone. Dropping the receiver
+    /// may run cleanups, so it has a `catch_unwind` of its own.
     fn run(&self, id: u64, value: Value, done: &mut Delivered) {
         let receiver = self.receivers.borrow().get(&id).cloned();
         let mut called = false;
         let ran = catch_unwind(AssertUnwindSafe(|| {
             let Some(receiver) = &receiver else { return };
-            // Never busy: a delivery is not re-entrant (only `App::deliver_plugin`, which takes
-            // the app by `&mut`, runs one, and `on_value` cannot reach the app), and one run
-            // ends before the next value. Were it busy, the panic would be re-raised, not
-            // swallowed with the value.
+            // Never already borrowed: a delivery is not re-entrant, since `on_value` cannot reach
+            // the app.
             let mut runs = receiver.borrow_mut();
             let (scopes, on_value) = &mut *runs;
-            // `None` once the receiver's scope is gone: then the value drops unrun.
+            // Calls nothing once the receiver's scope is gone, and the value drops.
             scopes.run(|| {
                 called = true;
                 on_value(value);
@@ -340,19 +301,13 @@ impl UiInbox {
         }
     }
 
-    /// UI thread: refuses every later send and drops the values still queued and the host's
-    /// wake hook, here (the `App`'s drop), with no lock held, then closes `spawn`'s pool (its
-    /// waiting jobs drop here, unrun). A send after it asks for no wake. Calling it again does
-    /// nothing.
+    /// Refuses every later send, drops the queued values and the wake hook with no lock held, then
+    /// closes `spawn`'s pool.
     ///
     /// # Panics
     ///
-    /// When a value's `Drop` panics (a `spawn` result's panic payload included), or the hook's
-    /// or a waiting job's: every other value still drops, the hook drops and the pool closes,
-    /// then the first of these panics (the values', then the hook's, then the jobs') is
-    /// re-raised; a later one's payload is dropped safely. While the thread already unwinds
-    /// (the app dropped during a panic), none is re-raised: the panic in flight goes on, and
-    /// the first one's payload is dropped safely too.
+    /// Raises the first panic of a value's, the hook's or a job's `Drop` again, after all of them
+    /// have dropped. While the thread already unwinds, it is dropped instead.
     pub(crate) fn close(&self) {
         let (values, wake) = {
             let mut state = self.shared.lock();
@@ -378,8 +333,7 @@ impl UiInbox {
             }
         }
         if let Some(panic) = first {
-            // A panic that unwinds already (the app dropped during an unwind) is the first: a
-            // second one raised out of this drop would abort the process.
+            // Raising a second panic while unwinding would abort the process.
             if std::thread::panicking() {
                 drop_panic_payload(panic);
             } else {
@@ -388,8 +342,7 @@ impl UiInbox {
         }
     }
 
-    /// UI thread: `spawn`'s pool, made now if this is its first job. Made after
-    /// [`UiInbox::close`], it is closed at once, so it hands every job back.
+    /// `spawn`'s pool, made at its first job. Made after [`UiInbox::close`], it is closed too.
     pub(crate) fn pool(&self) -> &SpawnPool {
         self.pool.get_or_init(|| {
             let pool = SpawnPool::new();
@@ -402,8 +355,8 @@ impl UiInbox {
 }
 
 impl Drop for UiInbox {
-    /// Closes the inbox when its runtime drops it, so a value still queued (a runtime with no
-    /// `App`) drops on the UI thread, never on a sender's thread that held the last `Arc`.
+    /// Closes the inbox with its runtime, so a queued value never drops on a sender's thread that
+    /// held the last `Arc`.
     fn drop(&mut self) {
         self.close();
     }

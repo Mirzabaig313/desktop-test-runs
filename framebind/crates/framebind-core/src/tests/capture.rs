@@ -1,5 +1,5 @@
-//! `App::set_secrets_hidden`: while secrets are hidden the paint draws a solid shape in place of each
-//! one, on every way of drawing it, and leaves the rest, the layout and the touches as they are.
+//! `App::set_secrets_hidden`: the paint draws a solid shape in place of each secret and leaves the
+//! layout and the touches as they are.
 
 use std::sync::{Arc, mpsc};
 
@@ -14,13 +14,11 @@ use crate::{
 };
 
 type Place = (f32, f32, f32, f32);
-/// Makes one element at a place.
 type Make = fn(&mut BuildCx, Place) -> ElementId;
 
 const AT: Place = (20.0, 40.0, 120.0, 30.0);
 const PIN: &str = "4711";
 
-/// The env and the app of a 400 x 800 dp window whose root holds what `children` makes.
 fn app_of(children: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static) -> (App, Env) {
     let kept = slot::<Env>();
     let keep = Rc::clone(&kept);
@@ -38,7 +36,6 @@ fn app_of(children: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static) -> (App, 
     (app, take(&kept))
 }
 
-/// What a host tells `app` of a capture.
 fn capture(app: &mut App, captured: bool, hidden: bool) {
     app.set_secrets_hidden(hidden);
     app.set_screen_captured(captured);
@@ -75,7 +72,7 @@ fn shapes(cx: &mut BuildCx, place: Place) -> ElementId {
     })
 }
 
-/// A canvas nothing marks, whose text is sensitive, with a mark beside it that tells its length.
+/// Nothing marks the canvas itself. The mark beside its text tells how long the text is.
 fn sensitive_canvas(cx: &mut BuildCx, place: Place) -> ElementId {
     cx.canvas(placed(place.0, place.1, place.2, place.3), |p| {
         let (w, _) = p.measure_text(PIN, &sensitive());
@@ -84,7 +81,6 @@ fn sensitive_canvas(cx: &mut BuildCx, place: Place) -> ElementId {
     })
 }
 
-/// A box with a card's look, over `child`.
 fn card_of(cx: &mut BuildCx, place: Place, child: ElementId) -> ElementId {
     let e = cx.element();
     cx.bind_visual(e, card_visual);
@@ -92,7 +88,7 @@ fn card_of(cx: &mut BuildCx, place: Place, child: ElementId) -> ElementId {
     at(cx, e, place)
 }
 
-/// A secret's input over `PIN`, its editor masked or not, with a cell of its own that shows a digit.
+/// A secret's input over `PIN` with a cell of its own that shows a digit.
 fn code_input(cx: &mut BuildCx, masked: bool, masks_itself: bool) -> ElementId {
     let field = cx.element();
     cx.bind_visual(field, || filled(CARD));
@@ -123,7 +119,6 @@ fn drawn(app: &mut App) -> InstanceData {
     testing::instances(&app.frame(0).expect("a frame").scene)
 }
 
-/// Every instance of `i`, to compare two frames by.
 fn printed(i: &InstanceData) -> String {
     format!(
         "{:?} {:?} {:?} {:?} {:?}",
@@ -131,8 +126,7 @@ fn printed(i: &InstanceData) -> String {
     )
 }
 
-/// Draws until the picture of `app` is decoded and in the frame, so that a later frame without it left
-/// it out.
+/// Draws until the picture is decoded and in the frame.
 fn wait_for_picture(app: &mut App) {
     let (wake, woke) = mpsc::channel();
     app.set_wake(Arc::new(move || {
@@ -144,14 +138,13 @@ fn wait_for_picture(app: &mut App) {
     }
 }
 
-/// What a frame draws of `children` while secrets are hidden.
+/// A frame of `children` while secrets are hidden.
 fn hidden(children: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static) -> InstanceData {
     hidden_after(children, |app| {
         app.frame(0);
     })
 }
 
-/// [`hidden`], once `ready` has drawn what shows before the capture.
 fn hidden_after(
     children: impl Fn(&mut BuildCx) -> Vec<ElementId> + 'static,
     ready: fn(&mut App),
@@ -162,10 +155,10 @@ fn hidden_after(
     drawn(&mut app)
 }
 
-/// The colour of the shape on [`ROOT_BG`], a dark page: a fifth of the way to white.
+/// What stands for a secret on the dark [`ROOT_BG`]: a fifth of the way to white.
 const SOLID: Rgba = Rgba(59, 67, 75, 255);
 
-/// Checks that `i` holds the solid shape over [`AT`] last and nothing that is not a box.
+/// The solid shape over [`AT`] is last, and everything else is a box.
 fn assert_solid(i: &InstanceData, what: &str) {
     assert!(i.glyphs.is_empty(), "{what}: {:?}", i.glyphs);
     assert!(i.pictures.is_empty(), "{what}: {:?}", i.pictures);
@@ -197,8 +190,6 @@ fn every_marked_drawing_is_a_solid_shape() {
     }
 }
 
-/// The mark is on a card: its shadow, its border, and what lies in it, past it and on top of the tree
-/// are all left out, and its corners stay.
 #[test]
 fn a_marked_box_hides_all_below_it() {
     for on_top in [false, true] {
@@ -216,9 +207,8 @@ fn a_marked_box_hides_all_below_it() {
     }
 }
 
-/// A canvas at `opacity` that nothing marks, with all that tells of `code` on it: a mark at the text's
-/// end, the text, a grid of its bits as a QR code has, a border, a line, an icon-sized shadow and a
-/// picture.
+/// A canvas that nothing marks, with much that tells of `code`: the text, a mark at its end, a grid of
+/// its bits as in a QR code, a border, a line, a shadow and a picture.
 fn telling_canvas(cx: &mut BuildCx, code: &'static str, opacity: f32) -> ElementId {
     let image = Image::from_rgba_opaque(4, 2, vec![200; 32]).expect("the pixels match");
     let e = cx.canvas(placed(AT.0, AT.1, AT.2, AT.3), move |p| {
@@ -245,8 +235,8 @@ fn telling_canvas(cx: &mut BuildCx, code: &'static str, opacity: f32) -> Element
     e
 }
 
-/// A canvas with sensitive text gives the frame its shape and nothing else, at every opacity: neither
-/// what it draws nor how long the text is. The next element is drawn as if the canvas had drawn nothing.
+/// Not even the length of the text shows, and the next element is drawn as if the canvas had drawn
+/// nothing.
 #[test]
 fn a_hidden_canvas_leaves_only_its_shape() {
     for opacity in [1.0, 0.5] {
@@ -266,7 +256,6 @@ fn a_hidden_canvas_leaves_only_its_shape() {
     }
 }
 
-/// What the canvas drew before the capture shows again after it, picture and all.
 #[test]
 fn a_hidden_canvas_comes_back_whole() {
     let (mut app, _) = app_of(|cx| vec![telling_canvas(cx, PIN, 0.5)]);
@@ -278,8 +267,7 @@ fn a_hidden_canvas_comes_back_whole() {
     assert_eq!(printed(&drawn(&mut app)), before);
 }
 
-/// A secret first shown while secrets are hidden is not rasterised either: no letter of it goes to the
-/// renderer's glyph texture.
+/// No letter of a secret first shown while hidden goes to the renderer's glyph texture.
 #[test]
 fn a_hidden_text_sends_no_letters() {
     for make in [sensitive_text as Make, sensitive_canvas] {
@@ -306,7 +294,6 @@ fn sensitive_text_needs_no_mark() {
     assert_eq!(i.quads.len(), 1, "without the mark at the text's end");
 }
 
-/// A field that does not say it masks itself: its cells may show what was typed.
 #[test]
 fn an_unknown_secret_input_is_a_solid_shape() {
     for masked in [true, false] {
@@ -321,11 +308,9 @@ fn an_input_that_masks_itself_shows_its_bullets() {
     let i = hidden(|cx| vec![code_input(cx, true, true)]);
     assert_eq!(i.glyphs.len(), PIN.len(), "its bullets");
     assert_eq!(i.quads[0].fill, lin(CARD), "and its own box");
-    // It said so and does not: the text is still not drawn.
     let i = hidden(|cx| vec![code_input(cx, false, true)]);
     assert!(i.glyphs.is_empty(), "{:?}", i.glyphs);
     assert_eq!(i.quads.last().expect("a shape").fill, lin(SOLID));
-    // The app's own mark wins over the widget's word.
     let i = hidden(|cx| {
         let field = code_input(cx, true, true);
         cx.mark_secret(field);
@@ -358,8 +343,6 @@ fn what_is_not_marked_shows() {
     assert_eq!(printed(&after), printed(&before));
 }
 
-/// The very next frame leaves the secret out, asked for by the call itself, and the one after the
-/// capture shows it again. An app that hides nothing is told of the capture and draws on.
 #[test]
 fn the_next_frame_follows_the_capture() {
     let (mut app, env) = app_of(|cx| {
@@ -393,7 +376,6 @@ fn the_next_frame_follows_the_capture() {
     assert_eq!(drawn(&mut app).glyphs.len(), PIN.len());
 }
 
-/// The app's own code panics on hearing of the capture: the next frame leaves the secret out all the same.
 #[test]
 fn a_panic_on_the_news_shows_no_secret() {
     let (mut app, env) = app_of(|cx| vec![sensitive_text(cx, AT)]);
@@ -409,7 +391,6 @@ fn a_panic_on_the_news_shows_no_secret() {
     assert!(testing::instances(&frame.scene).glyphs.is_empty());
 }
 
-/// A hidden secret can still be used: a tap reaches what lies in it.
 #[test]
 fn a_hidden_secret_takes_touches() {
     let taps = Rc::new(Cell::new(0));
@@ -430,8 +411,7 @@ fn a_hidden_secret_takes_touches() {
     assert_eq!(taps.get(), 1);
 }
 
-/// Glass blurs what is drawn before it, and its kept backdrop is a picture of that: neither can hold
-/// what is in no frame. The glass over the shape stays glass.
+/// Glass blurs what is drawn before it, so it cannot show what is in no frame.
 #[cfg(feature = "glass")]
 #[test]
 fn glass_over_a_hidden_secret_stays_glass() {

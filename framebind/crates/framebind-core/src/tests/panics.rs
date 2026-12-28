@@ -1,7 +1,5 @@
-//! Several panics in one call (AGENTS.md guidelines 53 and 56): the first is re-raised, and a
-//! later one's payload, even one whose `Drop` panics, is dropped without a second unwind, at
-//! each place the app catches user code: the `on_down` handlers, the arena's actions, the two
-//! tap handlers, the tickers, and the flush after a pointer event.
+//! Several panics in one call: the first is raised again, and the payload of a later one is dropped
+//! without a second unwind, even when its `Drop` panics.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, panic_any};
 
@@ -9,8 +7,7 @@ use super::{down, painter, placed, up};
 use crate::test_support::Bomb;
 use crate::{App, BuildCx, ElementId, effect, signal};
 
-/// A 100 × 100 dp box at the origin holding a box of the same size, drawn; `wire` gets the
-/// outer and the inner box.
+/// `wire` gets the outer and the inner of two 100 × 100 dp boxes at the origin.
 fn nested_app(wire: impl FnOnce(&mut BuildCx, ElementId, ElementId) + 'static) -> App {
     let mut app = App::new(painter(), move || {
         move |cx: &mut BuildCx| {
@@ -28,7 +25,7 @@ fn nested_app(wire: impl FnOnce(&mut BuildCx, ElementId, ElementId) + 'static) -
     app
 }
 
-/// The text of the panic `run` re-raised.
+/// The text of the panic that `run` raises.
 fn re_raised(run: impl FnOnce()) -> &'static str {
     let payload = catch_unwind(AssertUnwindSafe(run)).expect_err("a panic is re-raised");
     payload
@@ -174,7 +171,7 @@ fn a_second_effect_panic_whose_payload_panics_on_drop_leaves_the_first() {
     assert_eq!(re_raised(|| app.update(|| written.set(1))), "first");
 }
 
-/// An app whose root effect counts the writes to `written`, for the frame-panic tests.
+/// A root effect counts the writes.
 fn counting_app() -> (App, crate::Signal<u32>, std::rc::Rc<std::cell::Cell<u32>>) {
     let mut app = nested_app(|_, _, _| {});
     let runs = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -236,7 +233,7 @@ fn a_timer_panic_is_re_raised_after_the_tickers_ran_and_the_flush() {
     assert_eq!(re_raised(|| drop(app.frame(16_000_000))), "first");
     assert!(later.get(), "the other due timer fired in the same frame");
     assert_eq!(runs.get(), 1, "the ticker ran and its effect was flushed");
-    // Each timer fired once: the next frame finds none due, and nothing panics again.
+    // Each timer fired once.
     drop(app.frame(32_000_000));
     assert_eq!(
         runs.get(),
@@ -277,9 +274,8 @@ fn a_long_press_handler_panic_in_a_frame_is_re_raised_after_the_flush() {
     );
 }
 
-/// Two gesture timers fire in one frame (a press under a scroll container: its press delay,
-/// then its long press), and the first one's handler panics: the second still reaches the
-/// arena and runs, then the first panic goes on.
+/// A press in a scroller has two timers: its press delay, then its long press. The handler of the
+/// first panics.
 #[test]
 fn gesture_timer_panic_leaves_other_fired_timers_running() {
     let long = std::rc::Rc::new(std::cell::Cell::new(0_u32));
@@ -294,7 +290,7 @@ fn gesture_timer_panic_leaves_other_fired_timers_running() {
         cx.on_long_press(inner, move || seen.set(seen.get() + 1));
     });
     app.pointer(down(0, 50.0, 50.0));
-    // One frame past both delays: the press delay and the long press fire in it.
+    // Past both delays.
     let text = re_raised(|| drop(app.frame(2_000_000_000)));
     assert_eq!(text, "first");
     assert_eq!(
@@ -304,8 +300,6 @@ fn gesture_timer_panic_leaves_other_fired_timers_running() {
     );
 }
 
-/// A value's `on_value` panics while `App::frame` delivers: the frame's other steps still run
-/// (a due timer fires), then the delivery's panic goes on.
 #[test]
 fn a_delivery_panic_in_a_frame_leaves_the_frames_timers_to_run() {
     let fired = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -327,8 +321,7 @@ fn a_delivery_panic_in_a_frame_leaves_the_frames_timers_to_run() {
     assert!(fired.get(), "the due timer fired in the same frame");
 }
 
-/// A timer callback that panics keeps its call scope as any call does: the scope goes when
-/// the owner's next timer fires (its cleanup runs then), not during the unwind.
+/// The scope's cleanup runs when the owner's next timer fires, not during the unwind.
 #[test]
 fn a_panicking_timer_callback_keeps_its_call_scope_until_the_next_timer() {
     let log: std::rc::Rc<std::cell::RefCell<Vec<&str>>> = std::rc::Rc::default();

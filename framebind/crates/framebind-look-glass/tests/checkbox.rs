@@ -1,9 +1,8 @@
-//! The checkbox in the Glass look: the Mac's 16 dp box at `Compact`, and the same form at a touch
-//! size (22 dp, with the `OnSurfaceMuted` edge) at `Touch`, where iOS draws no checkbox.
+//! The checkbox in the Glass look.
 
-use framebind_core::{Density, Rgba, signal, testing};
+use framebind_core::{Density, signal, testing};
 use framebind_look_glass::GLASS;
-use framebind_render::color::to_linear_premul;
+use framebind_render::color::to_linear_premul as premul;
 use framebind_render::instances::QuadInstance;
 use framebind_test::{Finder, TestApp, TestAppConfig};
 use framebind_widgets::{LookInput, Theme, checkbox, column, set_look};
@@ -15,11 +14,7 @@ fn theme(dark: bool, density: Density) -> Theme {
     GLASS.theme(LookInput::new(dark, density))
 }
 
-fn premul(c: Rgba) -> [f32; 4] {
-    to_linear_premul(c)
-}
-
-/// An empty checkbox in a column in the Glass look at `density`, in the dark theme when `dark`.
+/// An empty checkbox.
 fn app(dark: bool, density: Density) -> TestApp {
     let mut app = TestApp::from_config(
         TestAppConfig {
@@ -43,7 +38,6 @@ fn app(dark: bool, density: Density) -> TestApp {
     app
 }
 
-/// The box: the quad of `side` dp square.
 fn box_quad(app: &TestApp, side: f32) -> QuadInstance {
     testing::instances(app.scene())
         .quads
@@ -52,8 +46,7 @@ fn box_quad(app: &TestApp, side: f32) -> QuadInstance {
         .expect("the box")
 }
 
-/// The box of `density` is `side` dp, drawn as its style says, and filled with the look's accent
-/// while checked.
+/// Checks the box at `density`, unchecked and checked.
 fn assert_box(density: Density, side: f32) {
     for dark in [false, true] {
         let mut app = app(dark, density);
@@ -79,8 +72,6 @@ fn assert_box(density: Density, side: f32) {
 
 #[test]
 fn glass_compact_box_is_16_dp() {
-    // `NSButton`'s checkbox is 16 x 16 on macOS 27.3 (an onscreen capture of the
-    // window shows the drawn box fills that frame).
     assert_box(Density::Compact, 16.0);
 }
 

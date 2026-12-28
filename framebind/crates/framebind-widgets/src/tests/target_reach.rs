@@ -1,28 +1,26 @@
-//! Buttons, icon buttons and text fields draw at the look's `control_height` and are tapped
-//! over the look's `min_target`, through the core hit outset (Apple draws a 34.5 pt button in a
-//! 44 pt tap area; Soft draws 44 dp in 48 dp).
+//! Buttons, icon buttons and text fields draw at the look's `control_height` and are tapped over
+//! the look's `min_target`, through the core's hit outset.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use accesskit::{Role, Toggled};
 use framebind_core::{BuildCx, Density, EditBuffer, ElementId, Signal, View, signal, testing};
-use framebind_test::{Finder, TestApp, TestAppConfig};
+use framebind_test::{Finder, TestApp};
 
 use super::accessibility::{all, tree};
-use super::premul;
+use super::{phone_config, premul};
 use crate::{
     ButtonVariant, Controls, DEFAULT_LOOK, Look, LookInput, Theme, button, column, icon_button,
     icons, secret_field, set_look, text_field,
 };
 
 pub(super) const SCALE: f32 = 2.0;
-/// Room above and below the control, so a tap over its outset lands on the column and not on
-/// the window's edge.
+/// Room above and below the control, so a tap over its outset lands on the column and not on the
+/// window's edge.
 pub(super) const MARGIN: f32 = 20.0;
 
-/// Glass's controls: 44 dp targets with 34.5 dp controls at `Touch`, 24 dp with 24 dp at
-/// `Compact` (the values of the iPhone and Mac tables).
+/// 44 dp targets with 34.5 dp controls at `Touch`, and 24 dp for both at `Compact`.
 fn glass_like(input: LookInput, base: Theme) -> Theme {
     let controls = if input.density == Density::Compact {
         Controls::new(24.0, 24.0, 28.0, 0.5, 0.5, 3.0, 0.0)
@@ -34,8 +32,8 @@ fn glass_like(input: LookInput, base: Theme) -> Theme {
 
 pub(super) const GLASS_LIKE: Look = DEFAULT_LOOK.with_adjust(glass_like);
 
-/// A look and a density with the target and the height its controls have, and the reach
-/// of the outset the wiring gives them: half of the difference, at least 0.
+/// A look and a density with the target and the height its controls have, and the reach of the
+/// outset: half of the difference, at least 0.
 pub(super) struct Case {
     pub(super) name: &'static str,
     pub(super) look: Look,
@@ -90,7 +88,6 @@ enum Kind {
 
 const KINDS: [Kind; 3] = [Kind::Button, Kind::Icon, Kind::Field];
 
-/// The focus and the buffer the fixture's root made.
 type Built = (Signal<Option<ElementId>>, Signal<EditBuffer>);
 
 /// One control in a column with `MARGIN` around it, in `case`'s look, and what its taps did.
@@ -102,20 +99,11 @@ struct Fixture {
     find: Finder,
 }
 
-pub(super) fn config() -> TestAppConfig {
-    TestAppConfig {
-        width_px: 800,
-        height_px: 1600,
-        scale: SCALE,
-        ..TestAppConfig::default()
-    }
-}
-
 fn fixture(case: &Case, kind: Kind) -> Fixture {
     let taps = Rc::new(Cell::new(0));
     let state: Rc<RefCell<Option<Built>>> = Rc::default();
     let (counted, keep) = (Rc::clone(&taps), Rc::clone(&state));
-    let mut app = TestApp::from_config(config(), move || {
+    let mut app = TestApp::from_config(phone_config(SCALE), move || {
         move |cx: &mut BuildCx| -> ElementId {
             let buffer = signal(EditBuffer::new("hello"));
             *keep.borrow_mut() = Some((cx.env().focus, buffer));
@@ -166,7 +154,6 @@ impl Fixture {
     }
 }
 
-/// The height in dp of the first quad drawn in `fill`, by the scene.
 fn drawn_height(app: &TestApp, fill: [f32; 4]) -> f32 {
     let scene = testing::instances(app.scene());
     let quad = scene
@@ -280,8 +267,6 @@ fn caret_after_tap_above(case: &Case, dx: f32, above: f32) -> std::ops::Range<us
     f.app.update(|| buffer.with(EditBuffer::selection))
 }
 
-/// The field's turn from a point to a caret position is the core's, which takes a point outside
-/// the box to the nearest one; so a tap in the outset places the caret as one on the box's edge.
 #[test]
 fn a_field_tap_in_the_outset_places_the_caret_at_the_edge() {
     for case in CASES.iter().filter(|c| c.reach() > 0.0) {
@@ -311,7 +296,7 @@ fn a_field_tap_in_the_outset_places_the_caret_at_the_edge() {
 #[test]
 fn the_eye_of_a_secret_field_reaches_the_target_too() {
     for case in CASES.iter().filter(|c| c.reach() > 0.0) {
-        let mut app = TestApp::from_config(config(), || {
+        let mut app = TestApp::from_config(phone_config(SCALE), || {
             column((secret_field(signal(EditBuffer::new("pw"))),)).padding_xy(MARGIN, MARGIN)
         });
         app.update(|| set_look(case.look));

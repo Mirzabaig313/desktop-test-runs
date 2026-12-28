@@ -1,5 +1,3 @@
-//! The names the Windows half refuses, on every machine, and real folders on a real Windows.
-
 use framebind_core::image::ImageError;
 
 use super::names::{check_asked, check_resolved};
@@ -10,7 +8,6 @@ use crate::assets::tests::{bundle, read};
 #[cfg(windows)]
 use crate::files::tests::make_junction;
 
-/// A folder as Windows resolves it.
 const ROOT: &str = r"\\?\C:\app\assets";
 
 #[test]
@@ -65,7 +62,7 @@ fn only_the_name_on_disk_is_found() {
     ] {
         assert_eq!(judge(other), Err(ImageError::NotFound), "{other}");
     }
-    // A short name's long one.
+    // A short name resolves to its long one.
     let long = format!(r"{ROOT}\images\photograph.png");
     let short = check_resolved(ROOT, "images/PHOTOG~1.PNG", &long);
     assert_eq!(short, Err(ImageError::NotFound));
@@ -86,7 +83,6 @@ fn a_place_outside_the_folder_is_refused() {
     }
 }
 
-/// Windows only.
 #[cfg(windows)]
 #[test]
 fn another_case_is_not_found() {
@@ -104,7 +100,6 @@ fn another_case_is_not_found() {
     }
 }
 
-/// Windows only.
 #[cfg(windows)]
 #[test]
 fn a_trailing_dot_is_not_found() {
@@ -123,7 +118,6 @@ fn a_trailing_dot_is_not_found() {
     }
 }
 
-/// Windows only.
 #[cfg(windows)]
 #[test]
 fn a_junction_out_of_the_folder_is_refused() {
@@ -133,12 +127,12 @@ fn a_junction_out_of_the_folder_is_refused() {
     make_junction(&assets.join("inside"), &assets.join("images"));
     assert_eq!(read(&reader, "up/outside.png", 1_000), Err(ImageError::Io));
     assert_eq!(read(&reader, "up", 1_000), Err(ImageError::Io));
-    // One that stays inside is refused too, as no link is followed to see where it leads.
+    // A junction that stays inside is refused too, since none is followed.
     let inside = read(&reader, "inside/photo.png", 1_000);
     assert_eq!(inside, Err(ImageError::Io));
 }
 
-/// A reader that followed the junction would answer that nothing is there. Windows only.
+/// A reader that followed it would answer `NotFound`.
 #[cfg(windows)]
 #[test]
 fn a_junction_is_refused_before_it_is_followed() {
@@ -148,7 +142,6 @@ fn a_junction_is_refused_before_it_is_followed() {
     assert_eq!(read(&reader, "gone", 1_000), Err(ImageError::Io));
 }
 
-/// Windows only.
 #[cfg(windows)]
 #[test]
 fn a_junction_as_the_folder_is_none() {
@@ -157,6 +150,5 @@ fn a_junction_as_the_folder_is_none() {
     make_junction(&link, &dir.path("assets"));
     assert!(!FolderAssets::in_program_folder(&link).has_folder());
     assert!(FolderAssets::in_program_folder(&dir.path("assets")).has_folder());
-    // A folder the caller names itself is followed.
     assert!(FolderAssets::in_folder(&link).has_folder());
 }

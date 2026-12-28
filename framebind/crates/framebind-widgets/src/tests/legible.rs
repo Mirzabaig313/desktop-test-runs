@@ -1,5 +1,4 @@
-//! Glass held to what a label can be read on, by its numbers. What it looks like in the tab bar is
-//! tested on pixels in `framebind-look-glass/tests/tab_contrast.rs`.
+//! Glass held to what a label can be read on, by its numbers.
 
 use framebind_core::{GlassModel, GlassStyle, Rgba};
 
@@ -16,7 +15,6 @@ const PLAIN: [f32; 4] = GlassModel::IDENTITY.tone;
 /// Glass that is a middle grey over black and over white: held, it ends a fifth from either.
 const MILKY: [f32; 4] = [0.3, 0.4, 0.0, 1.0];
 
-/// `tone` held for `ink` and `hover`.
 fn held_tone(tone: [f32; 4], ink: Rgba, hover: Rgba) -> [f32; 4] {
     let mut style = GlassStyle::new(CLEAR, WHITE);
     (style.small.tone, style.large.tone) = (tone, tone);
@@ -66,8 +64,8 @@ fn a_label_that_reads_on_neither_side_gets_a_flat_fill() {
     assert!((2.8..3.1).contains(&ratio), "{ratio}");
 }
 
-/// Glass so steep that it is black over some of the backdrops asked and white over the rest: a middle
-/// grey reads on both, and not on the greys the glass is over a page between them.
+/// Glass so steep that it is black over some of the backdrops asked and white over the rest: a
+/// middle grey reads on both, and not on the greys between them.
 #[test]
 fn glass_is_held_to_one_side_of_the_label() {
     let ink = grey(118);

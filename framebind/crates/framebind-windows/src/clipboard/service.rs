@@ -1,21 +1,12 @@
-//! The window's clipboard: the requests carried out, the clip the host holds, the clear's timer,
-//! and the clipboard's messages, through [`ClipboardPort`].
+//! The window's clipboard: copies, pastes, and the clear of a sensitive clip.
 //!
-//! The window calls it with its client free, and it holds no borrow of its own state across a
-//! port call that sends the window a message (`EmptyClipboard`, `GetClipboardData`): the
-//! message comes back into [`ClipboardService::message`] before the call returns.
+//! `EmptyClipboard` and `GetClipboardData` can send the window a message, which comes back into
+//! [`ClipboardService::message`] before the call returns. No borrow is held across them.
 //!
-//! The host's copy of our clip is the one copy of its text in this process. It is wiped when
-//! the clipboard is emptied (`WM_DESTROYCLIPBOARD`: another app's copy, our next copy, our
-//! clear) and at the close. A sensitive clip's text reaches Windows only when another app pastes
-//! it (`WM_RENDERFORMAT`); at `WM_RENDERALLFORMATS` nothing is rendered. A plain copy's text is
-//! rendered at once and wiped as soon as it is placed: the host holds none.
-//!
-//! A clear that comes due while another process holds the clipboard open (a clipboard manager,
-//! `rdpclip`) is tried again on the clear's timer, [`FIRST_RETRY_MS`] after, each wait twice the
-//! last up to [`LAST_RETRY_MS`], until it clears or the clip is no longer ours; the UI thread
-//! never waits for it. Only the close and `WM_RENDERALLFORMATS`, with no later chance, try
-//! [`CLOSE_TRIES`] times in a row.
+//! The host keeps the text of a sensitive clip only, until the clipboard is emptied or the window
+//! closes. If a clear comes due while another process holds the clipboard open, the timer tries
+//! again after [`FIRST_RETRY_MS`], then at doubling intervals up to [`LAST_RETRY_MS`]. The close
+//! cannot wait for that and tries [`CLOSE_TRIES`] times in a row.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -33,34 +24,30 @@ use super::{
 #[cfg(doc)]
 use super::{FIRST_RETRY_MS, LAST_RETRY_MS};
 
-/// Our clip's text, as the app gave it (UTF-8), shared with a render in progress; wiped when the
-/// last holder drops.
+/// The text of our clip, shared with a render in progress and wiped when the last holder drops it.
 struct Held {
     text: Rc<Zeroizing<Vec<u8>>>,
 }
 
-/// What the clear's timer is set to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Timer {
     Off,
-    /// The pending clip's deadline, on the clipboard's clock.
+    /// On the clipboard's clock, in ns.
     Deadline(i64),
-    /// A due clear's next try, this many ms after the last.
+    /// A due clear is tried again after this many ms.
     Retry(u32),
 }
 
-/// The window's clipboard (module docs). UI thread only. It has no `Debug`: it holds clipboard
-/// text.
+/// Used on the UI thread only. It has no `Debug`, since it holds clipboard text.
 pub(crate) struct ClipboardService {
     decisions: RefCell<Clipboard>,
     held: RefCell<Option<Held>>,
     timer: Cell<Timer>,
-    /// Inside our own `EmptyClipboard`, whose `WM_DESTROYCLIPBOARD` comes on this thread.
+    /// Inside our own `EmptyClipboard`.
     emptying: Cell<bool>,
 }
 
 impl ClipboardService {
-    /// The clipboard of the window `window`, with no clip of ours on it.
     pub(crate) fn new(window: isize) -> ClipboardService {
         ClipboardService {
             decisions: RefCell::new(Clipboard::new(window)),
@@ -70,8 +57,7 @@ impl ClipboardService {
         }
     }
 
-    /// Carries out `requests`: the clear, then the copy, then the paste's read, and hands back
-    /// what the app is told.
+    /// Carries out the clear, then the copy, then the paste.
     pub(crate) fn serve(&self, requests: ClipRequests, port: &dyn ClipboardPort) -> ClipAnswers {
         let ClipRequests { copy, clear, paste } = requests;
         if let Some(serial) = clear {
@@ -83,7 +69,7 @@ impl ClipboardService {
         ClipAnswers { copied, pasted }
     }
 
-    /// One clipboard message of the window's; false for any other.
+    /// Handles a clipboard message. False for any other.
     pub(crate) fn message(&self, msg: u32, wparam: usize, port: &dyn ClipboardPort) -> bool {
         if msg == WM_DESTROYCLIPBOARD && !destroy_is_real(self.emptying.get(), port.in_send()) {
             // Posted, which any process can do: the clip and its clear stay.
@@ -107,8 +93,7 @@ impl ClipboardService {
         true
     }
 
-    /// The clear's timer fired, or the machine woke: a sensitive clip still ours is cleared once
-    /// its deadline passed, on the clipboard's clock, and a due clear is tried again.
+    /// The clear's timer fired, or the machine woke.
     pub(crate) fn expired(&self, port: &dyn ClipboardPort) {
         trace_clear(|| {
             let deadline_ns = self.decisions.borrow().policy.deadline_ns();
@@ -138,22 +123,21 @@ impl ClipboardService {
         if due {
             self.decide(port, |policy, now| policy.expired(now_ns, now));
         } else {
-            // Early, or a message another process posted: the timer is set again for the time
-            // left, since a Windows timer repeats.
+            // Early, or posted by another process. A Windows timer repeats, so it is set again for
+            // the time left.
             self.timer.set(Timer::Off);
         }
         self.arm(port);
     }
 
-    /// The app came back to the front: a clip whose clear came due while its owner could not be
-    /// read is cleared once it reads as ours.
+    /// The app is in front again. A clear that came due while the owner could not be read is tried
+    /// again.
     pub(crate) fn returned(&self, port: &dyn ClipboardPort) {
         self.decide(port, ClipPolicy::returned);
         self.arm(port);
     }
 
-    /// The window closes: a sensitive clip still ours is cleared, the timer cancelled, and the
-    /// host's copy of any clip wiped.
+    /// The window closes: clears a sensitive clip that is still ours, and wipes the host's copy.
     pub(crate) fn exiting(&self, port: &dyn ClipboardPort) {
         self.decide_last(port, ClipPolicy::exiting);
         self.held.replace(None);
@@ -162,9 +146,7 @@ impl ClipboardService {
         }
     }
 
-    /// Puts `copy` on the clipboard in one open of it (module docs of `clipboard`), and returns
-    /// its serial when the app may be told it was taken. A copy refused or not placed is wiped
-    /// and changes nothing of the clip before it, unless the clipboard was emptied for it.
+    /// Puts `copy` on the clipboard and returns its serial if it stays there.
     fn copy(&self, copy: CopyRequest, port: &dyn ClipboardPort) -> Option<u64> {
         if !port.open() {
             return None;
@@ -176,7 +158,7 @@ impl ClipboardService {
         } = copy;
         let emptied = self.empty(port);
         let text = Rc::new(text);
-        // Only a sensitive copy's text is rendered later; a plain one's is wiped once placed.
+        // A plain copy's text is placed at once and never rendered later.
         self.held.replace(sensitive.then(|| Held {
             text: Rc::clone(&text),
         }));
@@ -200,14 +182,13 @@ impl ClipboardService {
             super::note_failed_step("refused: the report does not name our window", 0);
         }
         if !kept {
-            // A sensitive copy that is refused, or a half-placed one, does not stay: the empty
-            // sends `WM_DESTROYCLIPBOARD`, which wipes the host's copy.
+            // Nothing of a refused or half-placed copy stays.
             self.empty(port);
             self.held.replace(None);
         }
         port.close();
         if kept && sensitive {
-            // The sequence number the clip keeps is the one after the close (`Clipboard::closed`).
+            // The sequence number can change at the close.
             let (owner, sequence) = port.report();
             trace_clear(|| format!("copy: closed owner={owner:#x} sequence={sequence}"));
             self.decisions
@@ -217,7 +198,6 @@ impl ClipboardService {
         kept.then_some(serial)
     }
 
-    /// Reads the clipboard's text for a paste into `target`, in one open of it.
     fn paste(&self, target: Option<ElementId>, port: &dyn ClipboardPort) -> Option<Pasted> {
         if !port.open() {
             return None;
@@ -230,8 +210,7 @@ impl ClipboardService {
         })
     }
 
-    /// Another app pastes our clip: its text goes to Windows now, from the host's copy, and the
-    /// ownership Windows reports after the render is the policy's.
+    /// Another app pastes our clip: hands its text to Windows.
     fn render(&self, port: &dyn ClipboardPort) {
         let Some(text) = self
             .held
@@ -249,9 +228,8 @@ impl ClipboardService {
         }
     }
 
-    /// Asks the policy with the clipboard's ownership read inside our own open of it, and clears
-    /// before the close when it says so: the read and the clear are one step. Nothing opens with
-    /// no clip pending; a clipboard that does not open is the unreadable `None`.
+    /// Asks the policy with the ownership read inside our own open, and clears before the close, so
+    /// no other copy comes in between. Does nothing when no clip is pending.
     fn decide(
         &self,
         port: &dyn ClipboardPort,
@@ -260,8 +238,7 @@ impl ClipboardService {
         self.decide_in(port, 1, ask);
     }
 
-    /// [`Self::decide`] where no later chance comes (the close, `WM_RENDERALLFORMATS`): the open
-    /// is tried [`CLOSE_TRIES`] times, [`CLOSE_TRY_PAUSE_MS`] apart.
+    /// [`Self::decide`] where no later chance comes.
     fn decide_last(
         &self,
         port: &dyn ClipboardPort,
@@ -270,7 +247,6 @@ impl ClipboardService {
         self.decide_in(port, CLOSE_TRIES, ask);
     }
 
-    /// [`Self::decide`], with up to `tries` opens.
     fn decide_in(
         &self,
         port: &dyn ClipboardPort,
@@ -303,7 +279,7 @@ impl ClipboardService {
         }
     }
 
-    /// `EmptyClipboard`, marked as ours for the `WM_DESTROYCLIPBOARD` it sends.
+    /// Marks the `WM_DESTROYCLIPBOARD` it sends as ours.
     fn empty(&self, port: &dyn ClipboardPort) -> bool {
         self.emptying.set(true);
         let emptied = port.empty();
@@ -311,14 +287,13 @@ impl ClipboardService {
         emptied
     }
 
-    /// Whether the clip's clear came due while the clipboard could not be read.
+    /// Whether the clear came due while the clipboard could not be read.
     fn is_due(&self) -> bool {
         let policy = &self.decisions.borrow().policy;
         policy.is_pending() && policy.deadline_ns().is_none()
     }
 
-    /// Sets the clear's timer to the policy's deadline when it moved, to the first try again
-    /// once the clear is due, or cancels it.
+    /// Sets the timer to what the policy waits for, or cancels it.
     fn arm(&self, port: &dyn ClipboardPort) {
         let wanted = if self.is_due() {
             if matches!(self.timer.get(), Timer::Retry(_)) {
@@ -332,8 +307,7 @@ impl ClipboardService {
         self.set_timer(wanted, port);
     }
 
-    /// Sets the clear's timer to `wanted` when it changed. A timer Windows refuses clears a
-    /// sensitive clip still ours now rather than leave it without its clear.
+    /// If Windows refuses the timer, a sensitive clip is cleared at once instead of never.
     fn set_timer(&self, wanted: Timer, port: &dyn ClipboardPort) {
         if wanted == self.timer.get() {
             return;
@@ -350,7 +324,6 @@ impl ClipboardService {
         }
     }
 
-    /// Whether the host holds a copy of a clip's text.
     #[cfg(test)]
     pub(crate) fn holds_text(&self) -> bool {
         self.held.borrow().is_some()

@@ -1,12 +1,11 @@
-//! A field whose config allows no copy ([`InputConfig::with_copy_allowed`]): Copy and Cut reach its
-//! menu handler neither from a key nor from the keyboard's menu, and the other actions do.
+//! A field that allows no copy ([`InputConfig::with_copy_allowed`]): its menu handler gets neither
+//! Copy nor Cut.
 
 use super::*;
 
 const TEXT: &str = "hello";
 
-/// A focused field over [`TEXT`], all of it selected, whose config allows a copy or not. What its
-/// menu handler gets is in the log.
+/// A focused field over [`TEXT`] with all of it selected. The log holds what its menu handler got.
 fn selected(copy_allowed: bool) -> (App, Log) {
     let log: Log = Rc::new(RefCell::new(Vec::new()));
     let made = Rc::new(Cell::new(None));

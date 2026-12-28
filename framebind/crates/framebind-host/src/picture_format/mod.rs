@@ -1,24 +1,18 @@
-//! Whether encoded bytes hold a whole file of a picture format a decoder is offered.
+//! Checks that encoded bytes are a whole file of a supported picture format.
 //!
-//! A decoder that decodes the part of a truncated file it has would show a picture cut short, so
-//! this walks each format's container before a decoder sees a byte: every length the file
-//! declares must fit within it, and the file must reach its end marker. Only PNG, JPEG, GIF,
-//! WebP, the ISO base media formats (HEIF, HEIC, AVIF) and BMP are matched; every other format
-//! is refused as unsupported. The walk names the format it matched, so that a decoder can allow
-//! only the types it offers for it.
+//! A decoder would show a truncated file as a picture cut short. So every length in the container
+//! must fit within the file, and the file must reach its end marker. A HEIF whose last box is an
+//! `mdat` of size 0 has no known end and always passes.
 //!
-//! The walk checks the container only. It refuses a file cut short in transfer, except a HEIF
-//! whose last box is an `mdat` of size 0, which runs to the end of the file as given. It does not
-//! refuse a crafted file whose chunks are each whole: a PNG whose image data was cut and its
-//! length and CRC fixed, or a BMP cut and its size fixed, reaches the decoder, which decodes
-//! what it finds as it reads it.
+//! This finds files cut short in transfer, not crafted ones: a PNG with its data cut and its length
+//! and CRC fixed still reaches the decoder.
 
 use framebind_core::image::ImageError;
 
 #[cfg(test)]
 mod tests;
 
-/// An offered format, as the walk matched it.
+/// A supported format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     /// PNG.
@@ -35,12 +29,12 @@ pub enum Format {
     Bmp,
 }
 
-/// The format of `bytes`, when they are a whole file of an offered one.
+/// The format of `bytes`.
 ///
 /// # Errors
 ///
-/// [`ImageError::Unsupported`] for a format that is not offered; [`ImageError::Malformed`] when
-/// a length the file declares passes its end, or its end marker is missing.
+/// [`ImageError::Unsupported`] for any other format, [`ImageError::Malformed`] if the file is cut
+/// short.
 pub fn check_whole(bytes: &[u8]) -> Result<Format, ImageError> {
     let (format, whole) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         (Format::Png, png_is_whole(bytes))
@@ -49,8 +43,8 @@ pub fn check_whole(bytes: &[u8]) -> Result<Format, ImageError> {
     } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
         (Format::Gif, gif_is_whole(bytes).is_some())
     } else if bytes.starts_with(b"RIFF") && bytes.get(8..12).is_none_or(|form| form == b"WEBP") {
-        // A RIFF file cut inside its header is a cut WebP; another RIFF form is not offered. The
-        // size counts the form's 4 bytes, so it is at least 4.
+        // A RIFF file cut inside its header counts as a cut WebP. The size includes the form's 4
+        // bytes.
         let fits = |size: u32| size >= 4 && u64::from(size) + 8 <= bytes.len() as u64;
         (
             Format::WebP,
@@ -79,7 +73,7 @@ fn le_u32(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// Each chunk (length, type, data, CRC) fits, and one of them is `IEND`.
+/// Every chunk (length, type, data, CRC) fits, and one of them is `IEND`.
 fn png_is_whole(bytes: &[u8]) -> bool {
     let mut at = 8usize;
     while let Some(length) = be_u32(bytes, at) {
@@ -95,8 +89,8 @@ fn png_is_whole(bytes: &[u8]) -> bool {
     false
 }
 
-/// The markers before the first scan each fit, and the scans reach the end of image. Bytes after
-/// the end of image (data some cameras append) are left alone.
+/// The segments before the first scan fit, and the scans reach the end of image. Some cameras
+/// append data after it.
 fn jpeg_is_whole(bytes: &[u8]) -> bool {
     let mut at = 2usize;
     let mut in_scan = false;
@@ -112,7 +106,7 @@ fn jpeg_is_whole(bytes: &[u8]) -> bool {
             // A fill byte.
             0xff => at += 1,
             0xd9 => return in_scan,
-            // A stuffed zero or a restart marker inside a scan; standalone markers.
+            // A stuffed zero or a restart marker inside a scan.
             0x00 | 0xd0..=0xd7 if in_scan => at += 2,
             0x01 | 0xd0..=0xd7 => at += 2,
             0x00 => return false,
@@ -135,19 +129,17 @@ fn jpeg_is_whole(bytes: &[u8]) -> bool {
     false
 }
 
-/// The blocks after the header and screen descriptor (each extension's and image's sub-blocks
-/// whole) reach the trailer, `0x3b`. Bytes after the trailer are left alone. `None` when a block
-/// passes the end or an unknown block starts.
+/// The blocks reach the trailer `0x3b`. Bytes after it are ignored.
 fn gif_is_whole(bytes: &[u8]) -> Option<()> {
-    // The 6-byte signature, then the logical screen descriptor: 7 bytes, its flags at 10.
+    // The signature (6 bytes) and the logical screen descriptor (7), with its flags at 10.
     let mut at = 13 + color_table_len(*bytes.get(10)?);
     loop {
         match *bytes.get(at)? {
             0x3b => return Some(()),
             // An extension: its label, then sub-blocks.
             0x21 => at = after_sub_blocks(bytes, at + 2)?,
-            // An image: a 9-byte descriptor (flags last), its colour table, the LZW code size,
-            // then sub-blocks.
+            // An image: its descriptor (flags last), its colour table, the LZW code size, then
+            // sub-blocks.
             0x2c => {
                 let flags = *bytes.get(at + 9)?;
                 at = after_sub_blocks(bytes, at + 10 + color_table_len(flags) + 1)?;
@@ -157,7 +149,7 @@ fn gif_is_whole(bytes: &[u8]) -> Option<()> {
     }
 }
 
-/// The bytes of the colour table a GIF flags byte declares: none, or 3 × 2^(n + 1).
+/// None, or 3 × 2^(n + 1) bytes.
 fn color_table_len(flags: u8) -> usize {
     if flags & 0x80 == 0 {
         0
@@ -166,8 +158,7 @@ fn color_table_len(flags: u8) -> usize {
     }
 }
 
-/// Where the sub-blocks from `at` end, after their empty block; `None` when one passes the end.
-/// Each step moves forward by at most 256 bytes and stops at the end, so `at` cannot overflow.
+/// The position after the sub-blocks at `at` and their empty block. `None` if one passes the end.
 fn after_sub_blocks(bytes: &[u8], mut at: usize) -> Option<usize> {
     loop {
         let size = usize::from(*bytes.get(at)?);
@@ -181,8 +172,8 @@ fn after_sub_blocks(bytes: &[u8], mut at: usize) -> Option<usize> {
     }
 }
 
-/// The top-level boxes each fit and end exactly at the file's end, or a last `mdat` of size 0
-/// runs to the end. A 64-bit size counts its 16-byte header, so it is at least 16.
+/// The top-level boxes end exactly at the file's end, or the last one is an `mdat` of size 0. A
+/// 64-bit size includes its 16-byte header.
 fn boxes_are_whole(bytes: &[u8]) -> bool {
     let len = bytes.len() as u64;
     let mut at = 0u64;

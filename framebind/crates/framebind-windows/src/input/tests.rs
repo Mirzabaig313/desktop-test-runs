@@ -1,6 +1,3 @@
-//! The Windows input over the gallery's driver: a kept half of a character does not join what is
-//! typed after the focus moved, and the steps after each call make no heap operation.
-
 use framebind_core::{Key, KeyEvent, Modifiers};
 use framebind_host::driver::ShellInput;
 use framebind_host::driver::testing::FRAME_NS;
@@ -10,7 +7,7 @@ use crate::keys::route::KeyStep;
 use crate::messages::character::WM_CHAR;
 use crate::test_support::gallery;
 
-/// A face with tears of joy, U+1F602, as its two halves.
+/// The two halves of U+1F602.
 const HIGH: usize = 0xD83D;
 const LOW: usize = 0xDE02;
 

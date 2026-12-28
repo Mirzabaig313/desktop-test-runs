@@ -1,28 +1,25 @@
-//! Levels: the corner radius, line and shadow of a card, a menu, a snackbar and a dialog, per look.
+//! Levels: the corners, line and shadow of raised surfaces.
 
 use framebind_core::{Rgba, ShadowStyle, Visual};
 
 use crate::material::Surface;
 use crate::theme::{ColorRole, Colors};
 
-/// The edge of a raised surface: how round its corners are, whether a line frames it, and the one
-/// shadow it casts. A look sets one per [`Levels`] field; a widget reads it from
-/// [`Theme::levels`](crate::Theme::levels). It is `#[non_exhaustive]`, so a field can be added
-/// without a breaking change.
+/// The corners, line and shadow of a raised surface. A look sets one per [`Levels`] field.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Level {
-    /// The corner radius in dp.
+    /// In dp.
     pub radius: f32,
-    /// The line's width in dp and its colour role; `None` draws no line. A line replaces the
-    /// border of the surface's [`Material`](crate::Material).
+    /// The line's width in dp and its colour role. `None` draws none. A line replaces the border of
+    /// the surface's [`Material`](crate::Material).
     pub line: Option<(f32, ColorRole)>,
-    /// The shadow under the surface; `None` draws none.
+    /// The shadow under the surface. `None` draws none.
     pub shadow: Option<ShadowStyle>,
 }
 
 impl Level {
-    /// A level of corners of `radius` dp, with no line and no shadow.
+    /// Corners of `radius` dp, with no line and no shadow.
     pub const fn new(radius: f32) -> Self {
         Self {
             radius,
@@ -31,21 +28,20 @@ impl Level {
         }
     }
 
-    /// This level with a line `width` dp wide in the colour of `role`.
+    /// This level with [`Level::line`] set.
     #[must_use]
     pub const fn with_line(mut self, width: f32, role: ColorRole) -> Self {
         self.line = Some((width, role));
         self
     }
 
-    /// This level with `shadow` under the surface.
+    /// This level with [`Level::shadow`] set.
     #[must_use]
     pub const fn with_shadow(mut self, shadow: ShadowStyle) -> Self {
         self.shadow = Some(shadow);
         self
     }
 
-    /// The border to draw: the level's line, else `material_border`.
     pub(crate) fn edge(
         &self,
         colors: &Colors,
@@ -56,13 +52,11 @@ impl Level {
             .or(material_border)
     }
 
-    /// The look of a box of `surface` at this level: the level's line (else the surface's own
-    /// border), its radius and its shadow.
     pub(crate) fn visual(&self, colors: &Colors, surface: Surface) -> Visual {
         surface.on(self.shape(), self.edge(colors, surface.border()))
     }
 
-    /// This level's radius and shadow, with no fill and no edge.
+    /// The radius and the shadow only.
     pub(crate) fn shape(&self) -> Visual {
         Visual::default()
             .radii([self.radius; 4])
@@ -71,26 +65,24 @@ impl Level {
 }
 
 /// One [`Level`] per kind of raised surface. Read it from [`Theme::levels`](crate::Theme::levels).
-/// It is `#[non_exhaustive]`, so a field can be added without a breaking change.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Levels {
     /// A [`card`](crate::card).
     pub card: Level,
-    /// A menu over content: a text field's selection menu and a swiped row's sheet.
+    /// A menu over content, such as a text field's selection menu.
     pub raised: Level,
-    /// A snackbar. It is a field of its own because a look draws a menu with a line and the
-    /// snackbar, whose fill is the inverse colour, without one.
+    /// A snackbar.
     pub snackbar: Level,
-    /// A [`dialog`](crate::dialog) and the island it grows from.
+    /// A [`dialog`](crate::dialog).
     pub overlay: Level,
-    /// The small lift of a control that rests on a surface, such as a segmented control's thumb:
-    /// its line and its one shadow. The radius is the widget's own, so it is 0 here.
+    /// The lift of a control that rests on a surface, such as a segmented control's thumb. Its
+    /// radius is not used: the control has its own.
     pub lift: Level,
 }
 
 impl Levels {
-    /// Levels from one [`Level`] per surface, in the order of the fields.
+    /// Levels in the order of the fields, with no lift.
     pub const fn new(card: Level, raised: Level, snackbar: Level, overlay: Level) -> Self {
         Self {
             card,
@@ -108,10 +100,7 @@ impl Levels {
         self
     }
 
-    /// The default look's levels at `Density::Touch` for the light or the `dark` theme: a card
-    /// of radius 16 with a 1 dp line and no shadow, a menu of radius 12 with a line and one
-    /// shadow, a snackbar of radius 12 with the menu's shadow and no line, and a dialog of
-    /// radius 20 with a line and a deeper shadow.
+    /// The default look's levels at `Density::Touch`, for the light or the `dark` theme.
     pub const fn standard(dark: bool) -> Self {
         crate::soft::levels(dark, false)
     }

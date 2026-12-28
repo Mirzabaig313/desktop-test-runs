@@ -1,6 +1,5 @@
-//! `BuildCx::on_down_and_end`: an element that swallowed a touch at its down hears that touch
-//! end when its own pan does not take it, once, at the `Up`, at the `Cancel` or at another
-//! pan's claim; the touch's `Env::press` is what any touch's is.
+//! `BuildCx::on_down_and_end`: an element that swallowed a touch at its down hears that touch end
+//! once.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -10,14 +9,13 @@ use crate::{
     App, Axis, BuildCx, ElementId, PointerEvent, PointerPhase, Scope, Signal, create_scope,
 };
 
-/// Which of the two boxes swallow a touch at their `on_down`.
+/// Which boxes swallow a touch at their `on_down`.
 #[derive(Clone, Default)]
 struct Swallow {
     list: Rc<Cell<bool>>,
     pager: Rc<Cell<bool>>,
 }
 
-/// The parts a test reads.
 struct Built {
     app: App,
     log: Log,
@@ -26,7 +24,7 @@ struct Built {
     row: ElementId,
 }
 
-/// Logs `name`'s end and its pan events, and swallows at its down while `swallows`.
+/// Logs the end and the pan events of `name`, which swallows while `swallows`.
 fn wire(
     cx: &mut BuildCx,
     e: ElementId,
@@ -47,8 +45,8 @@ fn wire(
     });
 }
 
-/// A vertical list (400 × 800 dp) holding a horizontal pager (400 × 300 dp at 100 dp) holding a
-/// tappable row (400 × 100 dp at 100 dp in the pager); each box logs to one list.
+/// A 400 × 800 dp list holds a 400 × 300 dp pager at 100 dp, which holds a tappable 400 × 100 dp
+/// row at 100 dp.
 fn built() -> Built {
     let log: Log = Rc::default();
     let swallow = Swallow::default();
@@ -91,7 +89,7 @@ impl Built {
     }
 }
 
-/// Where the row is: inside the pager, inside the list.
+/// In the row, the pager and the list.
 const ON_ROW: (f32, f32) = (200.0, 250.0);
 
 #[test]
@@ -102,7 +100,6 @@ fn down_end_follows_up_of_swallowed_touch() {
     assert!(entries(&b.log).is_empty(), "nothing before the lift");
     b.app.pointer(up(0, ON_ROW.0, ON_ROW.1));
     assert_eq!(entries(&b.log), ["list end"], "once, and no tap");
-    // The next touch is not swallowed: no end, the tap goes through.
     b.swallow.list.set(false);
     b.log.borrow_mut().clear();
     b.app.pointer(down(0, ON_ROW.0, ON_ROW.1));
@@ -123,7 +120,7 @@ fn down_end_follows_cancel_of_swallowed_touch() {
         0,
     ));
     assert_eq!(entries(&b.log), ["list end"]);
-    // The app-wide cancel, and a `Down` over a lost `Up`, end it as well, once each.
+    // A `Down` over a lost `Up` ends it too.
     b.app.pointer(down(0, ON_ROW.0, ON_ROW.1));
     b.app.pointer(PointerEvent::cancel(0));
     b.app.pointer(down(0, ON_ROW.0, ON_ROW.1));
@@ -146,8 +143,6 @@ fn own_pan_claim_gets_no_down_end() {
     assert_eq!(entries(&b.log), ["list pan Start", "list pan End"]);
 }
 
-/// The list swallowed the touch, the pager's pan takes it: the list hears its end at the claim,
-/// before the pager's pan starts, and nothing more at the lift.
 #[test]
 fn another_pans_claim_ends_the_swallowed_touch() {
     let mut b = built();
@@ -162,8 +157,6 @@ fn another_pans_claim_ends_the_swallowed_touch() {
     );
 }
 
-/// Each element that swallowed hears its own end, innermost first, and one that did not
-/// swallows hears none.
 #[test]
 fn only_swallowers_hear_down_end() {
     let mut b = built();
@@ -176,7 +169,6 @@ fn only_swallowers_hear_down_end() {
     b.app.pointer(down(0, ON_ROW.0, ON_ROW.1));
     b.app.pointer(up(0, ON_ROW.0, ON_ROW.1));
     assert_eq!(entries(&b.log), ["pager end", "list end"]);
-    // Neither swallows: a drag pans with no end, a tap taps.
     b.swallow.pager.set(false);
     b.swallow.list.set(false);
     b.log.borrow_mut().clear();
@@ -186,8 +178,7 @@ fn only_swallowers_hear_down_end() {
     assert_eq!(entries(&b.log), ["list pan Start", "list pan End"]);
 }
 
-/// A swallowed touch writes `Env::press` at its `Down` as every touch does, and its lift leaves
-/// it there, as a tap's does.
+/// As a tap's lift does.
 #[test]
 fn swallowed_lift_leaves_the_press() {
     let mut b = built();
@@ -199,7 +190,6 @@ fn swallowed_lift_leaves_the_press() {
     assert_eq!(b.pressed(), Some(row), "kept at the lift");
 }
 
-/// A swallower removed during its touch hears no end, and the lift runs on without a panic.
 #[test]
 fn removed_swallower_hears_no_end() {
     let log: Log = Rc::default();
@@ -230,14 +220,11 @@ fn removed_swallower_hears_no_end() {
     app.frame(0).expect("the removal repaints");
     app.pointer(up(0, 200.0, 200.0));
     assert!(entries(&log).is_empty(), "{:?}", entries(&log));
-    // The next touch on the same place finds no swallower.
     app.pointer(down(0, 200.0, 200.0));
     app.pointer(up(0, 200.0, 200.0));
     assert!(entries(&log).is_empty());
 }
 
-/// `BuildCx::bind_enabled` gates neither half: a disabled element still swallows the touch and
-/// hears its end.
 #[test]
 fn disabled_swallower_still_hears_its_end() {
     let log: Log = Rc::default();

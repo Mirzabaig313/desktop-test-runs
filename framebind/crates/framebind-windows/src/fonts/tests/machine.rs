@@ -1,4 +1,4 @@
-//! The fonts of a real Windows. Every panic message holds counts and fixed words only.
+//! The fonts of a real Windows. Failure messages hold counts and fixed words only.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -21,7 +21,6 @@ fn the_machines_fonts_open() {
     let (recorded, log) = recording_log();
     let log: Log = Arc::new(log);
     let code = system_fonts(&log).err();
-    // The lines hold counts and fixed words only.
     let lines = lines(&recorded);
     assert_eq!(code, None, "{lines:?}");
     assert!(lines.iter().any(|line| line == "fonts=1"), "{lines:?}");
@@ -69,7 +68,7 @@ fn the_machines_fallback_answers() {
         .count();
     eprintln!("probes={} fonts_found={count}", PROBES.len());
     assert!(language_tag(&source.user_language()).is_some());
-    // The system's disk, and a letter no machine of the tests has.
+    // The system's disk, and a letter that no test machine has.
     assert!(source.is_local_drive(b'C'));
     assert!(!source.is_local_drive(b'Q'));
 }
@@ -110,11 +109,11 @@ fn the_probes_text_answers_in_bounds() {
     assert!(unknown.is_ok(), "it is an IUnknown");
     assert!(again.cast::<IDWriteFactory>().is_err(), "and nothing else");
     drop(unknown);
-    // Two units: the text from each place, and the text before it.
+    // The sample is two units long.
     for (position, from, before) in [(0, 2, 0), (1, 1, 1), (2, 0, 2), (9, 0, 2)] {
         let (mut text, mut len, mut locale) = (std::ptr::null_mut(), 9, std::ptr::null_mut());
         let mut substitution = None;
-        // SAFETY: `again` is held, and each address is of a variable here.
+        // SAFETY: `again` is held, and each address is of a local variable.
         let lens = unsafe {
             let _ = again.GetTextAtPosition(position, &mut text, &mut len);
             let at = (len, text.is_null());
@@ -139,7 +138,7 @@ fn the_probes_text_answers_in_bounds() {
         ];
         assert_eq!(lens, expected, "position {position}");
     }
-    // SAFETY: a null address is refused, not written.
+    // SAFETY: the method refuses null addresses.
     let refused = unsafe { again.GetTextAtPosition(0, std::ptr::null_mut(), std::ptr::null_mut()) };
     assert_eq!(refused.err().map(|error| error.code()), Some(E_POINTER));
     // SAFETY: as above.

@@ -1,6 +1,3 @@
-//! A key through the keystroke manager: only a served field's plain keys are offered, a key is
-//! eaten only when both answers say so, and an eaten key's characters are dropped.
-
 use std::cell::Cell;
 
 use framebind_core::{InputKind, Modifiers};

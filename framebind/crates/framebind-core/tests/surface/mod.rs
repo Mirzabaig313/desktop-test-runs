@@ -1,36 +1,34 @@
-//! The recorded public API of a published crate, shared by the `public_api` test of each: every
-//! item an app can reach, with its signature, compared with a list checked in under
-//! `docs/public-api/`. Adding, removing, renaming or changing one fails the test, so the API
-//! changes only on purpose.
+//! The recorded public API of a published crate. The `public_api` test of each crate compares every
+//! item an app can reach with a list in `docs/public-api/`, so the API changes only on purpose.
 //!
-//! **What a list holds.** One line for each item, `path: signature`, sorted by the path an app
-//! writes. The signature is the source text from `pub` to the closing `{` or `;` with its spaces
-//! joined, after the item's `cfg`s, derives, `#[non_exhaustive]` and `#[repr]`. A line of their own
-//! have the public fields with their types, the variants, the methods, constants and types of a
-//! trait or a public type, and each `impl` of a trait for a public type. A constant has its value
-//! where that is made of plain literals. ` { .. }` ends a struct that has private fields and a
-//! trait's method that has a body. An exported macro is listed with the patterns it takes.
+//! # How to read a list
 //!
-//! **What it follows.** The scan (`lexer`, `parser`, `reach`) reads the sources as text from
-//! `src/lib.rs`: `mod` files, inline modules and the arms of `cfg_select!`, and `use` paths, so an
-//! item in a private module is listed only where a `pub use` exports it. An item with several
+//! One line for each item, `path: signature`, sorted by the path an app writes. The signature is
+//! the source text up to the closing `{` or `;`, after the item's `cfg`s, derives,
+//! `#[non_exhaustive]` and `#[repr]`. Public fields, variants, methods, associated items and trait
+//! `impl`s have lines of their own. A constant has its value where that is made of plain literals.
+//! ` { .. }` ends a struct with private fields and a trait's method with a body. An exported macro
+//! is listed with the patterns it takes.
+//!
+//! An item in a private module is listed only where a `pub use` exports it. An item with several
 //! public paths is listed at the shortest, and at the others as `pub use crate::...`. Items under a
-//! `cfg` that only a test or cargo-fuzz meets are left out (D-TEST-11). Every other `cfg` is
-//! printed and none is decided, so a list is the same on every host and with every feature.
+//! `cfg` that only a test or cargo-fuzz meets are left out. Every other `cfg` is printed and none
+//! is decided, so a list is the same on every host and with every feature.
 //!
-//! **What it keeps apart.** A list ends with the names outside the version promise (what is promised:
-//! `framebind-core`'s crate doc): those of a crate that says so for all but a few of its names
-//! ([`PROMISED_ONLY`]), and each item with a doc line that links to the statement (a line with
-//! `[outside the version promise](`, which the scan reads); then hidden items.
+//! The names outside the version promise come last, then hidden items. A name is outside when its
+//! doc has a line with `[outside the version promise](`, or when its crate promises only some names
+//! ([`PROMISED_ONLY`]).
 //!
-//! **Its limits.** It does not compile the crate, so it does not see: an item that a macro of the
-//! crate writes (`tuple_children!` in `framebind-widgets` writes `impl`s of `Children`), a trait
-//! such as `Send` that a type gains or loses through a private field, and what a changed type of
-//! another crate does to a signature that names it. A re-exported item of another crate is one
-//! `pub use` line here; its signature is in that crate's list.
+//! # What the scan does not see
 //!
-//! To accept a change, regenerate the list and review its diff; AGENTS.md, "Regenerate public-API
-//! lists", has the command for every crate:
+//! It reads the sources as text from `src/lib.rs` and does not compile them. It misses items that a
+//! macro of the crate writes (`tuple_children!` in `framebind-widgets`), a trait such as `Send`
+//! that a type gains or loses through a private field, and a changed type of another crate in a
+//! signature. An item of another crate that is exported again is one `pub use` line.
+//!
+//! # To accept a change
+//!
+//! Regenerate the list and review its diff. AGENTS.md has the command for all crates.
 //!
 //! ```sh
 //! UPDATE_PUBLIC_API=1 cargo test -p <crate> --test public_api
@@ -49,8 +47,8 @@ use std::path::{Path, PathBuf};
 use attributes::Standing;
 use reach::Entry;
 
-/// The crates that promise some of their names only, or none, as their crate docs say, with those
-/// names; what belongs to a name (its methods, fields and `impl`s) goes with it.
+/// The crates that promise only some of their names, or none. A name's methods, fields and `impl`s
+/// go with it.
 const PROMISED_ONLY: [(&str, &[&str]); 5] = [
     (
         "framebind-host",
@@ -107,8 +105,7 @@ const PROMISED_ONLY: [(&str, &[&str]); 5] = [
     ),
 ];
 
-/// The parts of a list, in order: the mark a message puts before a line of the part, and the
-/// part's heading.
+/// The parts of a list, in order: the mark that a message puts before a line, and the heading.
 const PARTS: [(&str, &str); 4] = [
     ("", ""),
     (
@@ -136,9 +133,9 @@ const LAB_NAMES: [&str; 7] = [
     "damage_pixels",
 ];
 
-/// The lines of `list` that name a part of Framebind's own lab and not the switch it is behind: the
-/// Cargo feature `lab`, or the compiler flag `framebind_lab` for what weakens security. An app gets
-/// neither, so a line here is lab code in an app. The `codes` are the numbers of a C header.
+/// The lines of `list` that name a part of Framebind's own lab but not its switch: the Cargo
+/// feature `lab`, or the compiler flag `framebind_lab` for what weakens security. Such a line is
+/// lab code in an app. The `codes` are the numbers of a C header.
 fn unmarked_lab_lines(list: &str) -> Vec<&str> {
     list.lines()
         .filter(|line| !line.starts_with('#') && !line.starts_with("codes::"))
@@ -154,8 +151,8 @@ fn unmarked_lab_lines(list: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Checks the crate at `manifest_dir` against `docs/public-api/<name>.txt`, or rewrites that
-/// file when `UPDATE_PUBLIC_API` is set.
+/// Checks the crate at `manifest_dir` against `docs/public-api/<name>.txt`, or rewrites that file
+/// when `UPDATE_PUBLIC_API` is set.
 pub fn check(manifest_dir: &str, name: &str) {
     let root = Path::new(manifest_dir);
     let list = lists_folder(root).join(format!("{name}.txt"));
@@ -174,10 +171,8 @@ pub fn check(manifest_dir: &str, name: &str) {
     }
 }
 
-/// The `docs/public-api` folder in the nearest ancestor of `root` that holds it, so a crate at any
-/// depth of the workspace (`crates/<name>`, `plugins/<name>/rust`) finds the workspace's folder.
-/// The walk ends at the workspace root, the first folder that holds `Cargo.lock`, so it never
-/// reaches a folder outside the workspace.
+/// The `docs/public-api` folder of the workspace that holds `root`. The walk ends at the first
+/// folder with a `Cargo.lock`, so it never leaves the workspace.
 fn lists_folder(root: &Path) -> PathBuf {
     for dir in root.ancestors() {
         let lists = dir.join("docs/public-api");
@@ -215,7 +210,7 @@ pub fn record(root: &Path, name: &str) -> String {
     out
 }
 
-/// Which of [`PARTS`] an entry is in.
+/// The index in [`PARTS`].
 fn part(name: &str, entry: &Entry) -> usize {
     let promised = PROMISED_ONLY
         .iter()
@@ -250,8 +245,7 @@ fn lines(list: &str) -> BTreeSet<String> {
     out
 }
 
-/// What to tell a reader whose change made the API differ from its record, or `None` when it
-/// does not differ.
+/// The message for a change of the API, or `None` when it matches its record.
 fn difference(name: &str, recorded: &str, found: &str) -> Option<String> {
     if recorded == found {
         return None;

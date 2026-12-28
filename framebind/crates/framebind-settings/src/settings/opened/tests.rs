@@ -1,5 +1,3 @@
-//! Opens of one file at the same moment, each at the point the test holds it at.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
@@ -38,7 +36,7 @@ fn set_number(shared: &Arc<Shared>, number: i64) {
     crate::test_support::within("the saver", move || saver.join()).expect("no panic");
 }
 
-/// An open on a thread of its own that has read its file and waits before it goes on.
+/// An open on its own thread that has read its file and waits for [`HeldOpen::finish`].
 struct HeldOpen {
     reads: Arc<AtomicUsize>,
     lets_go: Sender<()>,
@@ -82,7 +80,7 @@ impl HeldOpen {
 fn two_opens_at_once_give_one_state() {
     let folder = TemporaryFolder::new();
     let slow = hold_open(&folder);
-    // It would wait for ever here if the lock were held over the read.
+    // This would deadlock if the lock were held during the read.
     let fast = state(open(file_in(&folder), read));
     set_number(&fast, 1);
     let slow = slow.finish();

@@ -1,4 +1,4 @@
-//! The sizes and shapes of controls that a look and a density set: [`Controls`].
+//! The sizes and shapes of controls per look and density: [`Controls`].
 
 use framebind_core::{BuildCx, Edges, ElementId};
 
@@ -12,19 +12,19 @@ use crate::control_styles::{
 use crate::look::ThemeSource;
 use crate::theme::ColorRole;
 
-/// The shape of a [`button`](crate::button)'s container. More shapes may come.
+/// The shape of a [`button`](crate::button)'s container.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ButtonShape {
-    /// A pill: the corners are as round as the height allows.
+    /// Fully round ends.
     Capsule,
     /// A rectangle with corners of this radius, in dp.
     Rounded(f32),
 }
 
 impl ButtonShape {
-    /// The corner radius to paint, in dp. A capsule's is the theme's `full` radius, which any
-    /// box clamps to half its height.
+    /// The corner radius to paint, in dp. A capsule's is larger than any box, and painting limits
+    /// it to half the height.
     pub(crate) fn radius(self) -> f32 {
         match self {
             ButtonShape::Capsule => crate::theme::RADIUS.full,
@@ -33,7 +33,7 @@ impl ButtonShape {
     }
 }
 
-/// How an on and off control is drawn. More shapes may come.
+/// How an on/off control is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ToggleShape {
@@ -43,15 +43,12 @@ pub enum ToggleShape {
     Checkbox,
 }
 
-/// The metrics of a [`segmented`](crate::segmented) control, in dp: how tall its track is, how
-/// the thumb sits in it, and how the chosen label looks. A look sets one per density in
-/// [`Controls::segmented`]. The track's radius is the look's button radius and the thumb's is
-/// that less [`SegmentedStyle::thumb_inset`], so the two stay concentric. More fields may come.
+/// The metrics of a [`segmented`](crate::segmented) control, in dp. The track has the look's button
+/// radius, and the thumb that radius less [`SegmentedStyle::thumb_inset`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SegmentedStyle {
-    /// The height of the track, its line included. The thumb is this less two thumb insets and
-    /// two line widths. Text that does not fit makes the track taller.
+    /// The height of the track with its line. Text that does not fit makes it taller.
     pub track_height: f32,
     /// The space between the track's line and the thumb.
     pub thumb_inset: f32,
@@ -59,15 +56,14 @@ pub struct SegmentedStyle {
     pub gap: f32,
     /// The space before and after a segment's content.
     pub label_padding: f32,
-    /// The line around the track: its width in dp and its colour role; `None` draws none.
+    /// The line around the track, as its width and colour role. `None` draws none.
     pub track_line: Option<(f32, ColorRole)>,
-    /// The weight of the chosen label; `None` keeps the label's own weight, so only its colour
-    /// changes.
+    /// The weight of the chosen label. `None` changes its colour only.
     pub selected_weight: Option<u16>,
 }
 
 impl SegmentedStyle {
-    /// A style with these sizes, no track line and no change of weight on the chosen label.
+    /// A style with these sizes, no track line and no weight for the chosen label.
     pub const fn new(track_height: f32, thumb_inset: f32, gap: f32, label_padding: f32) -> Self {
         Self {
             track_height,
@@ -79,52 +75,47 @@ impl SegmentedStyle {
         }
     }
 
-    /// This style with a line `width` dp wide in the colour of `role` around the track.
+    /// This style with [`SegmentedStyle::track_line`] set.
     #[must_use]
     pub const fn with_track_line(mut self, width: f32, role: ColorRole) -> Self {
         self.track_line = Some((width, role));
         self
     }
 
-    /// This style with the chosen label at `weight`.
+    /// This style with [`SegmentedStyle::selected_weight`] set.
     #[must_use]
     pub const fn with_selected_weight(mut self, weight: u16) -> Self {
         self.selected_weight = Some(weight);
         self
     }
 
-    /// The space between the track's edge and a segment: the line and the thumb inset.
+    /// The space between the track's edge and a segment.
     pub(crate) fn padding(&self) -> f32 {
         self.thumb_inset + self.track_line.map_or(0.0, |(width, _)| width)
     }
 
-    /// The height of the thumb: the track less its padding on both sides.
     pub(crate) fn thumb_height(&self) -> f32 {
         (self.track_height - 2.0 * self.padding()).max(0.0)
     }
 }
 
-/// The default look's segmented control at `Density::Touch`: a 42 dp track with a 1 dp line, a
-/// thumb inset of 3 dp, 2 dp between segments and 14 dp beside a label.
+/// The default look's segmented control at `Density::Touch`.
 pub const TOUCH_SEGMENTED: SegmentedStyle =
     SegmentedStyle::new(42.0, 3.0, 2.0, 14.0).with_track_line(1.0, ColorRole::Separator);
 
-/// The metrics a look and a density set for controls, in dp: how small a target may be, how tall
-/// a control and a list row are, the widths of borders and separators, and the focus ring.
-/// Read it from [`Theme::controls`](crate::Theme::controls); build one with [`Controls::new`]
-/// and the `with_` copies. More fields may come.
+/// What a look and a density set for the controls, in dp: target sizes, heights, line widths and
+/// the metrics of each control. Read it from [`Theme::controls`](crate::Theme::controls).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Controls {
     /// The smallest side of anything tappable.
     pub min_target: f32,
-    /// The height a button, an icon button and a text field draw at. It can be less than
-    /// `min_target`: the control is then tapped over `min_target`, through a hit outset.
+    /// The height of a button, an icon button and a text field. When it is less than `min_target`,
+    /// the control is still tapped over `min_target`.
     pub control_height: f32,
     /// The height of a list row.
     pub row_height: f32,
-    /// The width of a control's border; 0 for none. A tonal button draws it as an `Outline`
-    /// hairline; a text field's border is its own.
+    /// The width of a control's border, or 0 for none. A text field has its own.
     pub border_width: f32,
     /// The width of a divider's line.
     pub separator_width: f32,
@@ -132,22 +123,20 @@ pub struct Controls {
     pub focus_ring_width: f32,
     /// The distance between the focus ring and the control it surrounds.
     pub focus_ring_offset: f32,
-    /// Whether the focus ring leaves a gap between itself and the control, drawn in the surface
-    /// colour. A ring that hugs its row, with no offset, has none.
+    /// Whether the surface shows in a gap between the focus ring and the control.
     pub focus_ring_gap: bool,
     /// The shape of a button's container.
     pub button_shape: ButtonShape,
-    /// How an on and off control is drawn.
+    /// How an on/off control is drawn.
     pub toggle_shape: ToggleShape,
-    /// The colour role a [`ButtonVariant::Tonal`](crate::ButtonVariant::Tonal) button rests on.
-    /// A pressed one draws `Outline`.
+    /// The fill of a [`ButtonVariant::Tonal`](crate::ButtonVariant::Tonal) button at rest.
     pub tonal_fill: ColorRole,
-    /// The colour of what is drawn on a quiet or tinted fill in the accent: the label of a
-    /// [`ButtonVariant::Tonal`](crate::ButtonVariant::Tonal) button and the check of a selected row.
-    /// `Primary` unless the look says otherwise.
+    /// The accent for text and marks on a quiet or tinted fill: the label of a
+    /// [`ButtonVariant::Tonal`](crate::ButtonVariant::Tonal) button and the check of a selected
+    /// row.
     pub tinted_ink: ColorRole,
-    /// The colour of an accent that is a fill and no text: a progress bar's filled part, a text
-    /// field's selection, see-through, and its handles. `Primary` unless the look says otherwise.
+    /// The accent for fills that hold no text: a progress bar, a text field's selection and its
+    /// handles.
     pub accent_fill: ColorRole,
     /// The metrics of a [`segmented`](crate::segmented) control.
     pub segmented: SegmentedStyle,
@@ -176,11 +165,9 @@ pub struct Controls {
 }
 
 impl Controls {
-    /// Controls with these sizes, no focus ring gap, capsule buttons, track toggles, a tonal
-    /// fill of `SurfacePressed` and the default look's `Touch` metrics for the segmented control
-    /// ([`TOUCH_SEGMENTED`]), the switch, the list, the tab bar, the chip, the top bar, the
-    /// search field, the checkbox, the radio and the slider, [`DEFAULT_SIDEBAR_STYLE`] and
-    /// [`DEFAULT_SCROLL_BAR_STYLE`].
+    /// Controls with these sizes, no focus ring gap, capsule buttons, `Track` toggles, a
+    /// `SurfacePressed` tonal fill, `Primary` for both accents, and the default look's `Touch`
+    /// metrics for everything else.
     pub const fn new(
         min_target: f32,
         control_height: f32,
@@ -219,8 +206,7 @@ impl Controls {
         }
     }
 
-    /// The height of a bar or an action a finger or a pointer taps and that draws its whole tap
-    /// area: the control height, and never less than the smallest target.
+    /// The height of a bar or an action that draws its whole tap area.
     pub(crate) fn tap_height(&self) -> f32 {
         self.control_height.max(self.min_target)
     }
@@ -352,20 +338,20 @@ impl Controls {
     }
 }
 
-/// Which sides of a control's box its hit outset reaches over.
+/// Which sides of a control the tap area extends past.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reach {
-    /// Above and below: a control as wide as its row or its label, as tall as `control_height`.
+    /// Above and below.
     Vertical,
-    /// On every side: a control `control_height` wide and tall.
+    /// On every side, for a control as wide as it is tall.
     Square,
 }
 
-/// Makes `e`, a control drawn `Controls::control_height` tall, tapped over `Controls::min_target`:
-/// its hit outset is half of what the height lacks, at least 0, so a look whose control height
-/// reaches the target gets none. The accessibility bounds and the focus ring stay the drawn box.
-/// A control wider than the target or taller than its height (a label that grew with the font
-/// scale) keeps the same outset: it reads the look's tokens only, so it never waits for a layout.
+/// Extends the tap area of `e` from `Controls::control_height` to `Controls::min_target`. The
+/// accessibility bounds and the focus ring stay those of the drawn box.
+///
+/// It reads the look only, not the laid out size, so a control that grew with the font scale keeps
+/// the same extension.
 pub(crate) fn bind_target_reach(cx: &mut BuildCx, e: ElementId, source: ThemeSource, reach: Reach) {
     cx.bind_hit_outset(e, move || {
         let controls = source.get().controls;
@@ -380,13 +366,11 @@ pub(crate) fn bind_target_reach(cx: &mut BuildCx, e: ElementId, source: ThemeSou
     });
 }
 
-/// The focus ring's width and its distance from the control in the default look, in dp.
+/// The default look's focus ring width and its offset, in dp.
 pub(crate) const FOCUS_RING_DP: f32 = 2.0;
 
-/// The default look's controls at `Density::Touch`: 48 dp targets, 44 dp buttons and fields (a
-/// control is never shorter than its target), 56 dp rows, 1 dp borders and separators, a 2 dp
-/// focus ring at a 2 dp offset with a gap, rounded buttons of radius 12 and track toggles. The
-/// tonal fill is `Surface`, the light theme's; the dark theme's is `Fill`, which the look sets.
+/// The default look's controls at `Density::Touch`. The tonal fill is the light theme's. The dark
+/// theme sets `Fill`.
 pub const TOUCH_CONTROLS: Controls = Controls::new(
     MIN_TOUCH_DP,
     44.0,

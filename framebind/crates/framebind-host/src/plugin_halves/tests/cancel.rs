@@ -1,5 +1,3 @@
-//! Cancel before and during a call, and a half that panics or drops its reply.
-
 use framebind_core::plugin::{CancelToken, HALF_FAILED_CODE};
 
 use super::*;
@@ -191,7 +189,7 @@ fn a_reply_missing_from_the_table_is_dropped() {
     let replies = host.call(HALF, KEEP, &[]);
     fake.next();
     let pool = host.halves().pool(HALF.name());
-    // Out of the table, still pending at the bridge: a reply that raced its cancel.
+    // As a reply that raced its cancel: not in the table any more, still pending at the bridge.
     assert!(matches!(pool.cancel(1), Cancelled::Running));
     pool.answer_untracked(1, Ok(vec![1]));
     assert_eq!(host.wakes(), 0);

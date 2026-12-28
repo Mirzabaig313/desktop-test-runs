@@ -1,7 +1,3 @@
-//! Pictures through the host: their steps in the frame packet, a new surface, the failed slots
-//! the renderer reports, the move to the background with each of the two keep switches, a lock,
-//! the `images=` log line, and a steady frame with a picture on screen.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
@@ -15,10 +11,9 @@ use framebind_core::{
 };
 use framebind_render::backend::{MAX_PURGE_PRESENTS, PictureUpload, TextureSlot};
 
-/// How many waits for the image pool a test makes at most: a delivery comes after one.
+/// How often a test waits for the image pool.
 const MAX_WAITS: usize = 8;
 
-/// What the picture app's root hands out.
 #[derive(Clone)]
 struct Parts {
     state: Option<Memo<ImageState>>,
@@ -27,9 +22,8 @@ struct Parts {
 
 type Made = Rc<RefCell<Option<Parts>>>;
 
-/// An app with a caption and, when `with_picture`, one 64 dp picture from a loader that counts
-/// its runs in `loads` (so a test sees whether a picture was read again or decoded from bytes
-/// the cache kept).
+/// An app with a caption and a picture. `loads` counts how often the picture is read from its
+/// source.
 fn picture_app(made: &Made, loads: &Arc<AtomicUsize>, with_picture: bool) -> AppConfig {
     let made = Rc::clone(made);
     let loads = Arc::clone(loads);
@@ -59,7 +53,6 @@ fn picture_app(made: &Made, loads: &Arc<AtomicUsize>, with_picture: bool) -> App
     })
 }
 
-/// A 64 dp square at the top left, under nothing.
 fn square() -> LayoutStyle {
     LayoutStyle {
         position: Position::Absolute,
@@ -74,7 +67,6 @@ fn square() -> LayoutStyle {
     }
 }
 
-/// A host of the picture app on a fake that keeps its scenes as Vulkan does.
 struct Pictured {
     host: TestHost,
     probe: Probe,
@@ -82,12 +74,9 @@ struct Pictured {
     parts: Parts,
     loads: Arc<AtomicUsize>,
     woke: mpsc::Receiver<()>,
-    /// The number of the next frame.
     n: i64,
 }
 
-/// [`Pictured`] with `adjust` applied to the app's config and to the fake, after its first
-/// frame.
 fn pictured_with(
     with_picture: bool,
     adjust: impl FnOnce(AppConfig) -> AppConfig,
@@ -126,7 +115,6 @@ fn pictured() -> Pictured {
 }
 
 impl Pictured {
-    /// A repainted frame and what the fake drew of it.
     fn draw(&mut self) -> Drawn {
         self.host.core.app.repaint_all();
         let (_, drawn) = draw(&mut self.host, &self.probe, self.n);
@@ -134,7 +122,6 @@ impl Pictured {
         drawn
     }
 
-    /// Frames, each after the pool's wake, until one draws the picture; that frame.
     fn draw_until_shown(&mut self) -> Drawn {
         for _ in 0..MAX_WAITS {
             let drawn = self.draw();
@@ -146,7 +133,7 @@ impl Pictured {
         panic!("the picture never showed");
     }
 
-    /// Waits until the image pool has delivered, so the next frame has what it decoded.
+    /// Waits until the image pool has delivered.
     fn wait_for_the_pool(&mut self) {
         self.woke
             .recv_timeout(WAIT)
@@ -159,8 +146,7 @@ impl Pictured {
         self.host.core.app.update(|| state.get_untracked())
     }
 
-    /// The purges the fake saw, once `n` reached it, after the render thread stopped (a stop
-    /// drops a purge still waiting).
+    /// Waits for `n` purges before it stops the render thread, which would drop a waiting one.
     fn purges_after(&mut self, n: usize) -> Vec<PurgeSeen> {
         while purges(&self.probe.calls.lock().expect("calls lock")).len() < n {
             self.probe
@@ -173,11 +159,9 @@ impl Pictured {
     }
 }
 
-/// A purge as the fake saw it: its picture steps as `(slot, created)`, its presents, whether it
-/// keeps the last scene and whether it carries the grey atlas's clear.
+/// Picture steps as `(slot, created)`, presents, `keep_last`, and whether it clears the grey atlas.
 type PurgeSeen = (Vec<(u32, bool)>, u32, bool, bool);
 
-/// The picture steps of `uploads`, as `(slot, created)`.
 fn picture_steps(uploads: &[TextureUpload]) -> Vec<(u32, bool)> {
     uploads
         .iter()
@@ -191,7 +175,6 @@ fn picture_steps(uploads: &[TextureUpload]) -> Vec<(u32, bool)> {
         .collect()
 }
 
-/// The purges among `calls`, as `(picture steps, presents, keep_last, atlas clear)`.
 fn purges(calls: &[Call]) -> Vec<PurgeSeen> {
     calls
         .iter()
@@ -211,13 +194,10 @@ fn purges(calls: &[Call]) -> Vec<PurgeSeen> {
         .collect()
 }
 
-/// The picture's create rides in the frame packet that draws it, after the glyph steps that
-/// frame made.
 #[test]
 fn picture_steps_ride_the_frame_packet() {
     let mut p = pictured();
-    // New glyphs in the frame that draws the picture, so that packet has glyph steps too. The
-    // picture is there first: a frame before it takes the glyph steps along.
+    // The picture is decoded first, so that one packet has both kinds of steps.
     p.wait_for_the_pool();
     p.host.core.app.update(|| p.parts.caption.set("Shown xyzq"));
     let drawn = p.draw();
@@ -245,7 +225,6 @@ fn picture_steps_ride_the_frame_packet() {
     assert_eq!(p.state(), ImageState::Shown);
 }
 
-/// A new surface has no picture texture: every picture is decoded again and created on it.
 #[test]
 fn attach_marks_pictures_lost() {
     let mut p = pictured();
@@ -264,8 +243,7 @@ fn attach_marks_pictures_lost() {
     );
 }
 
-/// A slot the renderer could not fill reaches the image cache: the picture is decoded and sent
-/// once more, and fails `OutOfMemory` the second time.
+/// It is decoded and sent once more, and fails with `OutOfMemory` the second time.
 #[test]
 fn a_failed_slot_reaches_the_cache() {
     let mut p = pictured_with(
@@ -287,7 +265,6 @@ fn a_failed_slot_reaches_the_cache() {
         if p.state() == ImageState::Failed(ImageError::OutOfMemory) {
             break;
         }
-        // A wake from the pool's delivery, or from the render thread's failed slot.
         let _ = p.woke.recv_timeout(WAIT);
         p.host.deliver_plugin();
     }
@@ -295,8 +272,6 @@ fn a_failed_slot_reaches_the_cache() {
     assert_eq!(creates, 2, "the create and its one retry");
 }
 
-/// A slot that fails while no frame comes wakes the host, and the delivery that follows hands
-/// it to the app, which wants a frame for it.
 #[test]
 fn a_failed_slot_at_rest_wakes_the_host() {
     let mut p = pictured_with(
@@ -308,7 +283,7 @@ fn a_failed_slot_at_rest_wakes_the_host() {
     );
     let drawn = p.draw_until_shown();
     assert_eq!(picture_steps(&drawn.uploads), [(0, true)]);
-    // A wake the pool's delivery left may come first: the render thread's comes after it.
+    // The first wake can be the pool's.
     let mut handed = false;
     for _ in 0..MAX_WAITS {
         p.woke
@@ -329,9 +304,6 @@ fn a_failed_slot_at_rest_wakes_the_host() {
     );
 }
 
-/// By default the move to the background takes every picture off the GPU: its release rides
-/// in the background's one purge, with the atlas clear, and the picture is read again after
-/// the return.
 #[test]
 fn the_background_releases_pictures_by_default() {
     let mut p = pictured();
@@ -349,8 +321,6 @@ fn the_background_releases_pictures_by_default() {
     );
 }
 
-/// With `keep_pictures_in_background` the textures still go, and the encoded bytes stay: the
-/// picture is decoded again from them after the return, with no second read.
 #[test]
 fn keep_pictures_in_background_keeps_them() {
     let mut p = pictured_with(true, AppConfig::keep_pictures_in_background, |_| {});
@@ -369,7 +339,6 @@ fn keep_pictures_in_background_keeps_them() {
     assert_eq!(purges[0].0, [(0, false)], "the texture still goes");
 }
 
-/// `keep_text_in_background` keeps the text, not the pictures: their bytes are read again.
 #[test]
 fn keep_text_in_background_does_not_keep_pictures() {
     let mut p = pictured_with(true, AppConfig::keep_text_in_background, |_| {});
@@ -380,7 +349,6 @@ fn keep_text_in_background_does_not_keep_pictures() {
     assert_eq!(p.loads.load(Ordering::SeqCst), 2, "read again");
 }
 
-/// With the text kept, the pictures still leave the GPU at the move.
 #[test]
 fn background_releases_pictures_with_text_kept() {
     let mut p = pictured_with(true, AppConfig::keep_text_in_background, |_| {});
@@ -393,7 +361,6 @@ fn background_releases_pictures_with_text_kept() {
     );
 }
 
-/// With both switches, the textures go and the encoded bytes stay.
 #[test]
 fn background_keeps_encoded_bytes_with_both_switches() {
     let mut p = pictured_with(
@@ -417,8 +384,6 @@ fn background_keeps_encoded_bytes_with_both_switches() {
     assert_eq!(p.loads.load(Ordering::SeqCst), 1, "decoded from kept bytes");
 }
 
-/// With the text kept, the move sends one purge that carries the picture's release, presents
-/// nothing and keeps the last scene: no masked frame, no atlas clear, and frames go on.
 #[test]
 fn background_sends_a_picture_purge_with_text_kept() {
     let mut p = pictured_with(true, AppConfig::keep_text_in_background, |_| {});
@@ -433,13 +398,11 @@ fn background_sends_a_picture_purge_with_text_kept() {
     );
 }
 
-/// With the text kept, a lock purge still waiting at the move keeps its own presents: the move
-/// sends no 0-present purge in its place, and the frame after hands the lock's purge over.
+/// A purge without presents must not take the place of the lock's.
 #[test]
 fn a_waiting_lock_purge_keeps_its_presents() {
     let mut p = pictured_with(true, AppConfig::keep_text_in_background, |_| {});
     p.draw_until_shown();
-    // A lock whose frame has not been handed over: its purge request waits.
     p.host.core.app.wipe_sensitive();
     p.host.core.release_pictures_for_background();
     assert_eq!(handed(&p.host), 0, "no 0-present purge in the lock's place");
@@ -452,7 +415,6 @@ fn a_waiting_lock_purge_keeps_its_presents() {
     );
 }
 
-/// With the text kept and no picture on screen, the move sends no purge at all.
 #[test]
 fn background_without_pictures_sends_no_extra_purge() {
     let mut p = pictured_with(false, AppConfig::keep_text_in_background, |_| {});
@@ -460,8 +422,6 @@ fn background_without_pictures_sends_no_extra_purge() {
     assert_eq!(handed(&p.host), 0, "no purge");
 }
 
-/// A lock wipes the pictures whatever the switches: the release reaches the renderer before
-/// the lock's purge, and the kept bytes go, so the picture is read again.
 #[test]
 fn a_lock_releases_pictures_with_both_switches() {
     let mut p = pictured_with(
@@ -488,13 +448,11 @@ fn a_lock_releases_pictures_with_both_switches() {
     );
 }
 
-/// The `images=` line comes once a second with the `frames=` line, after it, while the app has
-/// pictures; an app with none logs no such line.
 #[test]
 fn the_images_line_logs_with_frames() {
     let mut p = pictured();
     p.host.set_frame_stats_logged(true);
-    // Frames that want the next keep the statistics window open across the second.
+    // Frames that want the next keep the statistics window open.
     let _ticker = animate(&mut p.host);
     p.draw_until_shown();
     while p.n * FRAME_NS < 2 * crate::host::STATS_PERIOD_NS {
@@ -541,15 +499,13 @@ fn the_images_line_logs_with_frames() {
     assert!(!logged.iter().any(|line| line.starts_with("images=")));
 }
 
-/// A frame with a picture on screen and no change to it makes no heap operation on the UI
-/// thread: the picture steps it takes and the failed slots it asks for cost nothing at rest.
 #[test]
 fn steady_frames_with_pictures_allocate_nothing() {
     let _serial = heap::exclusive();
     heap::mark(heap::Role::Ui);
     let mut p = pictured();
     p.draw_until_shown();
-    // Warm up: the scenes start going round between the threads.
+    // Fills the spare scenes.
     for _ in 0..4 {
         p.draw();
     }

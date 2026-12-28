@@ -1,10 +1,9 @@
-//! The recorded public surface of `framebind-look-glass`, as `framebind-core`'s `public_api` test
-//! records that crate's: a later change to it is a conscious one.
+//! Compares the crate's public API with the recorded list in `docs/public-api`.
 
 #[path = "../../framebind-core/tests/surface/mod.rs"]
 mod surface;
 
-/// Every path the crate root exports. A removed or renamed item fails to compile here.
+/// Every path that the crate exports. A removed or renamed item fails to compile here.
 #[expect(
     unused_imports,
     reason = "a compile-time check that each public path still exists"

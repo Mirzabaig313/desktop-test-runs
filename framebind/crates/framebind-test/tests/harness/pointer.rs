@@ -1,5 +1,3 @@
-//! Taps, secondary clicks, drags and long presses, in dp.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -10,10 +8,9 @@ use crate::support::{item, screen};
 
 type Log = Rc<RefCell<Vec<String>>>;
 
-/// A "Target" button at (20, 100) dp, 120 by 48 dp, away from the origin so a tap that skips
-/// the scale lands elsewhere. It logs its taps, long presses and secondary clicks, and its
-/// double taps when `double` is set. Below it, a 300 dp tall pan area logs the phases of its
-/// pan.
+/// A "Target" button away from the origin, so a tap that ignores the scale misses it. It logs its
+/// taps, long presses and secondary clicks, and its double taps if `double` is set. A pan area
+/// below it logs the phases of its pan.
 fn target(double: bool) -> (TestApp, Log) {
     let log = Log::default();
     let l = log.clone();

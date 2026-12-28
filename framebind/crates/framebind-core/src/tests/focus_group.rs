@@ -1,44 +1,35 @@
-//! Focus groups ([`BuildCx::set_focus_group`]): a group is one Tab stop, entered at its selected
-//! member, and the arrow keys move inside it.
+//! Focus groups ([`BuildCx::set_focus_group`]): one Tab stop, with arrow keys inside.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use super::{FRAME_NS, painter, sized, slot, take};
+use crate::test_support::SHIFT;
 use crate::{
     App, BuildCx, ElementId, Env, Key, KeyEvent, LayoutStyle, Modifiers, Role, ScrollStep,
     Semantics, Signal, Transform, Visual, signal,
 };
 
-const SHIFT: Modifiers = Modifiers {
-    shift: true,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
-
 struct Built {
     env: Env,
     before: ElementId,
-    /// The group's members.
     members: [ElementId; 3],
     after: ElementId,
     selected: Signal<Option<usize>>,
 }
 
-/// A tappable 100 × 40 dp box. A member reports itself as selected through `selected`.
+/// A 100 × 40 dp box. A member reports itself as selected through `selected`.
 fn tappable(cx: &mut BuildCx, index: Option<(usize, Signal<Option<usize>>)>) -> ElementId {
     marked(cx, index, Mark::Selected)
 }
 
-/// How a member says it is the chosen one: a selected button, or a toggled radio.
+/// How a member says that it is the chosen one.
 #[derive(Clone, Copy, PartialEq)]
 enum Mark {
     Selected,
     Toggled,
 }
 
-/// [`tappable`], with a member that reports itself as chosen by `mark`.
 fn marked(
     cx: &mut BuildCx,
     index: Option<(usize, Signal<Option<usize>>)>,
@@ -61,13 +52,11 @@ fn marked(
     e
 }
 
-/// `before`, a box of three members (a group when `grouped`), `after`; `selected` starts as
-/// given.
+/// `before`, a box of three members (a group when `grouped`), and `after`.
 fn app(grouped: bool, selected: Option<usize>) -> (App, Built) {
     app_marked(grouped, selected, Mark::Selected)
 }
 
-/// [`app`] with members that report the chosen one by `mark`.
 fn app_marked(grouped: bool, selected: Option<usize>, mark: Mark) -> (App, Built) {
     let made = slot::<(Env, [ElementId; 5], Signal<Option<usize>>)>();
     let m = made.clone();
@@ -117,7 +106,7 @@ fn focus_on(app: &mut App, b: &Built, e: ElementId) {
     app.update(|| env.focus.set(Some(e)));
 }
 
-/// Where the focus is after each of `n` Tab (or Shift+Tab) presses.
+/// Where the focus is after each of `n` presses of Tab.
 fn tabs(app: &mut App, b: &Built, mods: Modifiers, n: usize) -> Vec<Option<ElementId>> {
     (0..n)
         .map(|_| {
@@ -131,7 +120,7 @@ fn tabs(app: &mut App, b: &Built, mods: Modifiers, n: usize) -> Vec<Option<Eleme
 fn tab_passes_a_focus_group_in_one_step() {
     let (mut app, b) = app(true, None);
     let [m0, m1, _] = b.members;
-    // The group is entered at its first member and left at once.
+    // Entered at its first member and left at once.
     assert_eq!(
         tabs(&mut app, &b, Modifiers::default(), 5),
         [
@@ -142,7 +131,7 @@ fn tab_passes_a_focus_group_in_one_step() {
             Some(m0)
         ]
     );
-    // From a middle member the next Tab leaves the group, not the member's neighbour.
+    // From a middle member, Tab leaves the group.
     focus_on(&mut app, &b, m1);
     assert!(press(&mut app, Key::Tab, Modifiers::default()));
     assert_eq!(focus(&mut app, &b), Some(b.after));
@@ -155,11 +144,10 @@ fn tab_enters_a_group_at_its_selected_member() {
     focus_on(&mut app, &b, b.before);
     assert!(press(&mut app, Key::Tab, Modifiers::default()));
     assert_eq!(focus(&mut app, &b), Some(m1));
-    // Backwards, from after the group, it enters at the selected member too.
+    // Backwards it enters at the selected member too.
     focus_on(&mut app, &b, b.after);
     assert!(press(&mut app, Key::Tab, SHIFT));
     assert_eq!(focus(&mut app, &b), Some(m1));
-    // A change of the selection moves the entry point.
     app.update(|| b.selected.set(Some(2)));
     focus_on(&mut app, &b, b.before);
     press(&mut app, Key::Tab, Modifiers::default());
@@ -186,7 +174,6 @@ fn shift_tab_enters_a_group_at_its_last() {
     assert_eq!(focus(&mut app, &b), Some(m2));
     assert!(press(&mut app, Key::Tab, SHIFT));
     assert_eq!(focus(&mut app, &b), Some(b.before));
-    // From a middle member, Shift+Tab leaves the group.
     focus_on(&mut app, &b, m1);
     assert!(press(&mut app, Key::Tab, SHIFT));
     assert_eq!(focus(&mut app, &b), Some(b.before));
@@ -210,7 +197,6 @@ fn arrow_keys_stop_at_a_groups_ends() {
     assert_eq!(focus(&mut app, &b), Some(m2));
     assert!(press(&mut app, Key::Up, none));
     assert_eq!(focus(&mut app, &b), Some(m1));
-    // From outside, an arrow is the plain linear move.
     focus_on(&mut app, &b, b.before);
     assert!(press(&mut app, Key::Down, none));
     assert_eq!(focus(&mut app, &b), Some(m0));
@@ -263,27 +249,24 @@ fn outermost_group_wins_over_a_nested_one() {
     app.frame(0).expect("first frame");
     let (env, [before, a, c, after]) = take(&made);
     app.update(|| env.focus.set(Some(before)));
-    // One stop for the outer group: the inner flag splits nothing.
     assert!(press(&mut app, Key::Tab, Modifiers::default()));
     assert_eq!(app.update(|| env.focus.get_untracked()), Some(a));
     assert!(press(&mut app, Key::Tab, Modifiers::default()));
     assert_eq!(app.update(|| env.focus.get_untracked()), Some(after));
-    // From a member of the inner group, Tab leaves the outer one.
     app.update(|| env.focus.set(Some(c)));
     assert!(press(&mut app, Key::Tab, Modifiers::default()));
     assert_eq!(app.update(|| env.focus.get_untracked()), Some(after));
 }
 
-/// Where the focus group of [`scrolled`] is: around the scroller, or the scroller itself.
+/// Where the focus group of [`scrolled`] is.
 #[derive(Clone, Copy, Debug)]
 enum GroupAt {
     Around,
     Scroller,
 }
 
-/// [`app`] with the members in a scroller 60 dp tall that shows the first of them and half of the
-/// next, pages by 60 dp and brings a focused member into view. Also how often it paged, and how far
-/// down it is.
+/// [`app`] with the members in a scroller 60 dp tall, which shows the first and half of the next.
+/// Returns how often it paged and how far down it is too.
 fn scrolled(at: GroupAt, selected: Option<usize>) -> (App, Built, Rc<Cell<u32>>, Rc<Cell<f32>>) {
     let (pages, shown) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0.0)));
     let made = slot::<(Env, [ElementId; 5], Signal<Option<usize>>)>();
@@ -397,7 +380,6 @@ fn arrow_reaches_a_member_out_of_view() {
     for at in [GroupAt::Around, GroupAt::Scroller] {
         let (mut app, b, pages, shown) = scrolled(at, None);
         let [m0, m1, m2] = b.members;
-        // The first two show at the top, and the last two at the end.
         focus_on(&mut app, &b, m1);
         for (key, to, dp) in [
             (Key::Down, m2, 60.0),
@@ -422,8 +404,8 @@ fn arrow_reaches_a_member_out_of_view() {
 
 #[test]
 fn member_no_scroller_shows_is_not_entered() {
-    // The chosen member lies past the edge of a box that cuts it and scrolls nothing. A page that
-    // scrolls around that box moves the box, and the member stays cut.
+    // A box that cuts the chosen member and scrolls nothing. A page around it moves the box, and
+    // the member stays cut.
     for page_scrolls in [false, true] {
         let made = slot::<(Env, [ElementId; 3])>();
         let m = made.clone();
@@ -462,8 +444,8 @@ fn member_no_scroller_shows_is_not_entered() {
     }
 }
 
-/// A group in a box that its page has scrolled out of view: an arrow goes on to the next member, which
-/// the page's scroller can show, unless the box covers the window, which no scroller moves.
+/// The page's scroller can show the next member of a box out of view, but nothing moves a box that
+/// covers the window.
 #[test]
 fn arrow_finds_no_member_in_a_window_cover_out_of_view() {
     for covers in [false, true] {
@@ -506,7 +488,7 @@ fn arrow_finds_no_member_in_a_window_cover_out_of_view() {
 
 #[test]
 fn arrow_behind_a_modal_enters_it() {
-    // The focus stays on a member that a scroller could show more of, when a modal comes over it.
+    // A modal comes over the focused member, which a scroller could show more of.
     let made = slot::<(Env, Signal<bool>, [ElementId; 2])>();
     let m = made.clone();
     let mut app = App::new(painter(), move || {
@@ -551,8 +533,8 @@ fn arrow_behind_a_modal_enters_it() {
 
 #[test]
 fn tab_that_paged_enters_at_the_chosen_member() {
-    // A page 60 dp tall shows its first control alone; the group under it has its chosen member out
-    // of view in a scroller of its own.
+    // The page shows its first control alone. The group under it has its chosen member out of view
+    // in a scroller of its own.
     let made = slot::<(Env, ElementId, ElementId)>();
     let m = made.clone();
     let mut app = App::new(painter(), move || {

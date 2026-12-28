@@ -1,11 +1,11 @@
-//! A flexbox subset: flex layout in logical pixels, following the CSS Flexible Box Layout
-//! Level 1 length-resolution order (basis, hypothetical size, grow/shrink with min/max
-//! clamping), without `auto` margins or margin collapsing.
+//! Flex layout in logical pixels: a subset of CSS flexbox that resolves lengths in the order of the
+//! CSS Flexible Box Layout Level 1 specification. There are no `auto` margins and no margin
+//! collapsing.
 //!
 //! ```
 //! use framebind_layout::{Dimension, Direction, LayoutStyle, LayoutTree, Measure, NodeId};
 //!
-//! /// Every leaf here has a size of its own, so none is measured.
+//! /// No leaf in this tree needs measuring.
 //! struct NoText;
 //!
 //! impl Measure for NoText {
@@ -40,16 +40,11 @@
 //! assert_eq!(tree.frame(page).w, 220.0);
 //! ```
 //!
-//! Rows may wrap their children onto further lines ([`FlexWrap`]): lines are filled greedily,
-//! the `gap` also separates lines, grow, shrink and justify apply per line, and each line is as
-//! tall as its tallest child plus an equal share of any spare height. Columns never wrap, and
-//! there is no `wrap-reverse` or `align-content` choice.
+//! Rows can wrap, columns cannot: see [`FlexWrap`].
 //!
-//! A wrapping row whose children fit on one line is laid out exactly as the same row without
-//! wrap. One deliberate difference from CSS: a wrapping row with no width of its own (sized to
-//! its content) whose children fit at the width offered to it, but not at its content width,
-//! stays on one line and fills the offered width; CSS would wrap it at its content width. The
-//! rule keeps the measuring pass and the layout pass in agreement.
+//! A wrapping row without a width of its own differs from CSS in one case. If its children fit at
+//! the width offered to it but not at its content width, it stays on one line and fills the offered
+//! width, where CSS wraps it at its content width.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]

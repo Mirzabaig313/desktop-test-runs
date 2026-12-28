@@ -1,4 +1,4 @@
-//! The widgets ask for no frame at rest: icon, icon button, dialog and snackbar.
+//! The widgets ask for no frame at rest.
 
 use accesskit::Role;
 
@@ -9,8 +9,6 @@ use super::{FRAME, MS, app_at, bounds, label, middle, run_frames, tap};
 use crate::{GridColumns, grid, scroll_view, text, virtual_grid, virtual_list};
 use crate::{column, icon, icon_button, icons, show_snackbar};
 
-/// Rule 6 at rest: an icon and an icon button (also after a press), an open dialog and a
-/// showing snackbar ask for no frame between frames; the snackbar waits only on its 4 s timer.
 #[test]
 fn the_widgets_ask_for_nothing_at_rest() {
     let mut app = app_at(400, 1.0, || {
@@ -55,8 +53,6 @@ fn the_widgets_ask_for_nothing_at_rest() {
     );
 }
 
-/// A scroll view with a phase listener asks for no frame at rest, and a wheel step, which tells
-/// no phase, leaves it at rest.
 #[test]
 fn a_listening_scroll_view_asks_for_nothing() {
     let heard = std::rc::Rc::new(std::cell::Cell::new(0_u32));
@@ -83,8 +79,6 @@ fn a_listening_scroll_view_asks_for_nothing() {
     assert_eq!(heard.get(), 0, "a step at rest tells no phase");
 }
 
-/// A list that can be refreshed asks for no frame before a pull and after a refresh; while the
-/// refresh runs it waits only on the spinner's next step.
 #[test]
 fn a_refreshable_list_asks_for_nothing() {
     let running = std::rc::Rc::new(std::cell::Cell::new(None));
@@ -111,8 +105,6 @@ fn a_refreshable_list_asks_for_nothing() {
     assert_eq!(app.next_deadline_ns(), None);
 }
 
-/// A measured list asks for no frame once its rows are measured, and none after a scroll that
-/// brought in rows to measure.
 #[test]
 fn a_measured_list_asks_for_nothing() {
     let offset = std::rc::Rc::new(std::cell::Cell::new(None));
@@ -135,8 +127,6 @@ fn a_measured_list_asks_for_nothing() {
     assert_eq!(app.next_deadline_ns(), None);
 }
 
-/// Both grids ask for no frame once built, and the lazy one for none after a scroll that brought
-/// in cells, nor after a new width that changed its columns.
 #[test]
 fn grids_ask_for_nothing_at_rest() {
     let mut app = app_at(400, 1.0, || {

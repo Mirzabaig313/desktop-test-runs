@@ -82,7 +82,6 @@ fn the_darken_builder_sets_the_field() {
 
 #[test]
 fn the_darken_helper_maps_bad_values() {
-    // Unlike opacity, the "not set" value is 0, so a number that is not one darkens nothing.
     for (given, want) in [
         (f32::NAN, 0.0),
         (f32::NEG_INFINITY, 0.0),
@@ -119,8 +118,7 @@ const BOX: Rect = Rect {
 
 #[test]
 fn glass_style_draws_its_model() {
-    // Every number of the model reaches the scene, its lengths in px at 2 px per dp; the tint
-    // reaches no pixel.
+    // At 2 px per dp. The tint reaches no pixel.
     let rim = GlassRim::new([10.0, 20.0], [3.0, 4.0], 0.5, 3.0, 8.0, 0.1);
     let model = GlassModel::new(
         [0.1, 0.9, -0.3, 0.8],
@@ -134,7 +132,7 @@ fn glass_style_draws_its_model() {
     let g = style.in_px(BOX, [4.0; 4], 2.0, 0.5);
     assert_eq!((g.tone, g.mix), (model.tone, model.mix));
     assert_eq!((g.blur_px, g.sharp_px), (30.0, 1.0));
-    // B and L as fractions of the shorter side, 20 px, under their caps.
+    // Fractions of the shorter side, 20 px, under their caps.
     assert!((g.lens.band_px - 5.6).abs() < 1e-5 && (g.lens.curve_px - 4.0).abs() < 1e-5);
     assert_eq!((g.rim.line, g.rim.glow), (rim.line, rim.glow));
     assert_eq!((g.rim.line_px, g.rim.glow_px), (1.0, 6.0));
@@ -160,7 +158,6 @@ fn lens_caps_hold_on_a_large_surface() {
 
 #[test]
 fn new_glass_style_changes_nothing() {
-    // A style of `new` alone: the content under it as it is.
     let g = GlassStyle::new(Rgba(1, 2, 3, 0), Rgba(4, 5, 6, 255)).in_px(BOX, [0.0; 4], 3.0, 1.0);
     assert_eq!((g.blur_px, g.lens.band_px, g.border_width), (0.0, 0.0, 0.0));
     assert_eq!(

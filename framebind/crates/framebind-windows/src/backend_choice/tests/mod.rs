@@ -21,7 +21,6 @@ const D3D: BackendChoice = BackendChoice::Direct3D11;
 const VULKAN: BackendChoice = BackendChoice::Vulkan;
 const WARP: BackendChoice = BackendChoice::Warp;
 
-/// What happened, in order: each make asked for and each backend dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Make(BackendChoice),
@@ -30,7 +29,6 @@ enum Step {
 
 type Steps = Rc<RefCell<Vec<Step>>>;
 
-/// A backend that records its drop.
 struct Fake {
     choice: BackendChoice,
     steps: Steps,
@@ -42,8 +40,7 @@ impl Drop for Fake {
     }
 }
 
-/// A maker that records each make, and starts the backends in `starts` only: every other one
-/// is refused with `refusal`.
+/// Records each make. Only the backends in `starts` start, and the others are refused.
 fn maker(
     steps: &Steps,
     starts: &'static [BackendChoice],
@@ -67,12 +64,11 @@ fn unsupported() -> Refusal {
     Refusal::Render(RenderError::Unsupported("test"))
 }
 
-/// The order a host gets for `config` and the lab value `value`, from its one merge of the value.
 fn order_of(config: RendererConfig, value: &[u8]) -> StartOrder {
     StartOrder::new(config.backend_preference(), merge(config, value).backend)
 }
 
-/// The backends `order` makes, in order, when none starts.
+/// The backends that `order` tries when none starts.
 fn tried(order: &mut StartOrder) -> Vec<BackendChoice> {
     let steps = Steps::default();
     let (_, log) = recording_log();
@@ -106,7 +102,7 @@ fn a_vulkan_preference_tries_vulkan_first() {
 fn the_lab_key_overrides_the_app() {
     let app = RendererConfig::new().with_backend_preference(BackendPreference::Vulkan);
     let lab = app.with_lab_override(true);
-    // The lab names the one backend a measuring run draws with: no other is tried.
+    // A measuring run draws with the backend the lab names and never with another.
     for (value, only) in [
         (&b"backend=d3d11"[..], D3D),
         (b"backend=vulkan", VULKAN),
@@ -114,12 +110,12 @@ fn the_lab_key_overrides_the_app() {
     ] {
         assert_eq!(tried(&mut order_of(lab, value)), [only], "{value:?}");
     }
-    // An unknown value is ignored, so the app's preference stands.
+    // An unknown value is ignored.
     assert_eq!(
         tried(&mut order_of(lab, b"backend=metal")),
         [VULKAN, D3D, WARP]
     );
-    // Without the lab override the value is never read.
+    // Without the lab override the value is not read.
     assert_eq!(
         tried(&mut order_of(app, b"backend=warp")),
         [VULKAN, D3D, WARP]
@@ -150,8 +146,7 @@ fn a_fake_loader_refusal_falls_back_to_d3d() {
     let steps = Steps::default();
     let (recorded, log) = recording_log();
     let mut order = StartOrder::new(BackendPreference::Vulkan, None);
-    // The refusal `VulkanBackend::new` gives a machine without `vulkan-1.dll`, made up here: no
-    // loader is looked for.
+    // What `VulkanBackend::new` answers on a machine without `vulkan-1.dll`.
     let no_loader = || Refusal::Render(RenderError::Unsupported("vulkan loader"));
     let started = order
         .start(maker(&steps, &[D3D], no_loader), &log)
@@ -176,7 +171,7 @@ fn the_last_refusal_is_returned_not_logged() {
         panic!("nothing starts")
     };
     assert_eq!(refusal.kind(), "NotBuilt");
-    // Two fallbacks; the third is no fallback, so its line is the caller's `render_error=`.
+    // The third refusal has no fallback, so the caller logs it.
     assert_eq!(
         lines(&recorded),
         [
@@ -184,7 +179,7 @@ fn the_last_refusal_is_returned_not_logged() {
             "render_fallback=Vulkan reason=NotBuilt",
         ]
     );
-    // A start after the whole order was tried tries nothing.
+    // The order is used up.
     let again = order.start(maker(&steps, &[D3D, VULKAN, WARP], unsupported), &log);
     assert_eq!(again.map(|_| ()).map_err(|r| r.kind()), Err("NoneLeft"));
     assert_eq!(steps.borrow().len(), 3, "no make after the last");
@@ -199,8 +194,7 @@ fn a_given_up_backend_drops_before_the_next() {
     let first = order
         .start(&mut make, &log)
         .unwrap_or_else(|refusal| panic!("D3D starts: {}", refusal.kind()));
-    // Its first frame failed: the next backend is made for the same window only after this one
-    // is gone, since a window takes one swap chain at a time.
+    // A window takes one swap chain at a time, so this one has to go before the next is made.
     let refusal = Refusal::Render(RenderError::Device(-4));
     let next = order
         .fall_back(first, refusal, &mut make, &log)
@@ -239,7 +233,7 @@ fn a_fall_back_from_the_last_returns_its_refusal() {
         refused.map(|_| ()).map_err(|r| r.kind()),
         Err("SurfaceLost")
     );
-    // Dropped all the same, and nothing else made.
+    // Dropped, and no other one made.
     assert_eq!(*steps.borrow(), [Step::Make(VULKAN), Step::Drop(VULKAN)]);
     assert_eq!(lines(&recorded), ["render_backend=Vulkan"]);
 }
@@ -255,7 +249,7 @@ fn each_render_error_has_a_fixed_kind() {
     assert_eq!(Refusal::NoneLeft.kind(), "NoneLeft");
 }
 
-/// A surface whose handles name no window: the tests below never reach `create`.
+/// The handles name no window, since no test here reaches `create`.
 #[cfg(not(target_os = "windows"))]
 #[expect(
     unsafe_code,
@@ -263,8 +257,8 @@ fn each_render_error_has_a_fixed_kind() {
 )]
 fn surface() -> Win32Surface {
     let handle = NonZero::new(1).expect("1 is not 0");
-    // SAFETY: `Win32Surface::new`'s duty starts at the first `create` or `d3d_backend` call, which
-    // no test here makes: off Windows the Direct3D arms never touch the surface.
+    // SAFETY: the contract of `Win32Surface::new` starts at the first `create` or `d3d_backend`
+    // call, which no test here makes.
     unsafe { Win32Surface::new(handle, handle) }
 }
 
@@ -274,7 +268,7 @@ fn direct3d_and_warp_are_not_built_off_windows() {
     let size = Size { w: 64, h: 64 };
     let config = RendererConfig::new();
     for choice in [D3D, WARP] {
-        let made = make_backend(choice, &surface(), size, &config);
+        let made = make_backend(choice, &surface(), size, &config, &|_| {});
         assert_eq!(made.map(|_| ()).map_err(|r| r.kind()), Err("NotBuilt"));
     }
 }

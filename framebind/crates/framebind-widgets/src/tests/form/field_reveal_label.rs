@@ -1,6 +1,5 @@
-//! `TextField::reveal_label`: the secret field's eye is named by the app's label in place of
-//! "Show password", in both states; the default name stays "Show password"; a plain field gets
-//! no eye from it.
+//! `TextField::reveal_label`: the secret field's eye is named by the app's label in place of "Show
+//! password".
 
 use accesskit::{Role, Toggled, TreeUpdate};
 use framebind_core::{App, EditBuffer, signal};
@@ -11,7 +10,6 @@ use crate::{secret_field, text_field};
 
 const SCALE: f32 = 2.0;
 
-/// An app over a secret field holding "123456", named "Code", built by `f` from it.
 fn app_with(f: impl FnOnce(crate::TextField) -> crate::TextField + 'static) -> App {
     app_at(400, SCALE, move || {
         let mut b = EditBuffer::new_secret();
@@ -43,7 +41,7 @@ fn the_eye_is_named_by_its_reveal_label() {
         .bounds()
         .expect("bounds");
     let (x, y) = middle(eye);
-    // The tree's bounds are in dp; a pointer is in pixels.
+    // The tree's bounds are in dp, a pointer in pixels.
     tap(&mut app, x * SCALE, y * SCALE);
     app.frame(16_000_000);
     let u = tree(&mut app);

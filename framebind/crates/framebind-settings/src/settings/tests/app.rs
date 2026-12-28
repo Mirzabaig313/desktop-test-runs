@@ -1,5 +1,3 @@
-//! [`Settings::open`] in an app: the folder, the root's build, and what the UI thread may do.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -8,7 +6,7 @@ use framebind_test::{Finder, TestApp};
 
 use super::*;
 
-/// The values of a host whose three folders are in `folder`.
+/// The values of a host with its folders in `folder`.
 fn host_values(folder: &Path) -> HostValues {
     let folders = AppFolders::new(
         folder.join("files"),
@@ -18,7 +16,7 @@ fn host_values(folder: &Path) -> HostValues {
     HostValues::new().with_folders(folders.expect("good paths"))
 }
 
-/// An app with folders in `folder`, and what `open` answered in its root's build.
+/// An app with folders in `folder`, and what `open` returned in its root's build.
 fn app_with(
     folder: &Path,
     open: impl FnOnce() -> Result<Settings, SettingsError>,
@@ -113,8 +111,7 @@ fn the_ui_thread_does_not_wait_for_a_save() {
     let held = hold_writes(&settings);
     app.update(|| settings.set_i64("n", 1)).expect("room");
     held.reach();
-    // Every call an app makes on the UI thread. One that waits for the write is let go by the
-    // hook's own limit, and then `let_go` fails.
+    // Every call an app makes on the UI thread. If one waits for the write, `let_go` fails.
     app.update(|| {
         assert_eq!(settings.i64("n"), Some(1));
         settings.set_i64("n", 2).expect("room");
@@ -147,7 +144,6 @@ fn a_save_outlives_the_app() {
     assert_eq!(on_disk(&settings_folder).bool("on"), Some(true));
 }
 
-/// The check is a `debug_assert!`, so a release build has none.
 #[cfg(debug_assertions)]
 #[test]
 fn flush_from_the_ui_thread_panics() {
@@ -161,7 +157,7 @@ fn flush_from_the_ui_thread_panics() {
     let message = panic.downcast_ref::<String>().expect("a message");
     assert_eq!(message, FLUSH_ON_THE_UI_THREAD);
     assert_eq!(flush(&settings), Ok(()));
-    // The thread is the handle's own: a worker's handle to the same file has none.
+    // A handle to the same file from `open_in` has no such check.
     let settings_folder = folder.join("no_backup").join("framebind-settings");
     let worker = Settings::open_in(&settings_folder, "app").expect("it is open");
     assert!(Arc::ptr_eq(&worker.shared, &settings.shared));

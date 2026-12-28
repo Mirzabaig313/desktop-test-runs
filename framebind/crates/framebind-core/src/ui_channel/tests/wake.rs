@@ -1,6 +1,4 @@
-//! The wake hook (`App::set_wake`): nothing at rest, one wake per delivery cycle, a wake for a
-//! value sent before the hook, the hook replaced and released, and a hook that panics or uses
-//! the channel itself.
+//! The wake hook (`App::set_wake`).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -17,21 +15,19 @@ use crate::{App, BuildCx, signal};
 
 const MS: i64 = 1_000_000;
 
-/// A wake hook that counts its calls and sends `()` on a channel for each.
+/// A wake hook that counts its calls and sends `()` for each.
 struct TestHook {
     calls: Arc<AtomicUsize>,
     woke: mpsc::Receiver<()>,
 }
 
 impl TestHook {
-    /// Sets a new counting hook on `app`.
     fn set_on(app: &mut App) -> TestHook {
         let calls = Arc::new(AtomicUsize::new(0));
         let (tx, woke) = mpsc::channel();
         let c = Arc::clone(&calls);
         app.set_wake(Arc::new(move || {
             c.fetch_add(1, Ordering::SeqCst);
-            // The test may have stopped listening.
             tx.send(()).ok();
         }));
         TestHook { calls, woke }
@@ -270,7 +266,7 @@ fn a_full_inbox_of_dead_values_is_freed_by_the_delivery_its_wake_asks_for() {
         "full of dead values"
     );
     assert_eq!(hook.calls(), 1, "the cycle's one wake was asked for");
-    // The delivery the wake leads to: it drops the dead values, runs nothing.
+    // This delivery drops the dead values.
     assert!(!app.deliver_plugin());
     assert!(!app.plugin_work_pending());
     assert!(seen.borrow().is_empty());
@@ -290,7 +286,8 @@ fn a_send_while_a_delivery_runs_its_callbacks_wakes_again() {
         ui_channel(move |v: u32| {
             s.borrow_mut().push(v);
             if v == 1 {
-                // The delivery has taken the queue: hold its callback until the other thread sent.
+                // The delivery has taken the queue. Hold its callback until the other thread has
+                // sent.
                 inside_tx.send(()).ok();
                 sent.recv_timeout(WAIT).expect("the other thread sent");
             }

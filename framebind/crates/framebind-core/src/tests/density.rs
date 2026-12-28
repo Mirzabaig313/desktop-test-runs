@@ -1,5 +1,4 @@
-//! The density and the display settings the host sets: where they start, that a change
-//! reaches a binding once, and that an equal value writes nothing and asks for no frame.
+//! The density and the display settings that the host sets.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -7,8 +6,7 @@ use std::rc::Rc;
 use super::{CARD, FRAME_NS, PAGE, filled, painter};
 use crate::{App, BuildCx, Density, Env};
 
-/// A first frame drawn and a root whose visual follows `read`; the count of its runs and the
-/// env are returned.
+/// A root whose visual follows `read`, drawn once, and how often it ran.
 pub(super) fn app_following(read: impl Fn(Env) -> bool + 'static) -> (App, Env, Rc<Cell<u32>>) {
     let runs = Rc::new(Cell::new(0));
     let made = Rc::new(Cell::new(None));
@@ -125,7 +123,7 @@ fn window_and_blur_start_true() {
 type Read = fn(Env) -> bool;
 type Tell = fn(&mut App, bool);
 
-/// Each of the three signals that start true, and the call that sets it.
+/// The signals that start true, and the call that sets each.
 const START_TRUE: [(Read, Tell); 3] = [
     (|env| env.window_active.get(), App::set_window_active),
     (|env| env.window_focused.get(), App::set_window_focused),

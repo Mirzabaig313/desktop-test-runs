@@ -1,5 +1,4 @@
-//! The wake event and the deadline timer on a real Windows. Each wait has something ready or is
-//! ended by the timer, which [`HANG_GUARD`] sets, so none blocks for good.
+//! The handles on a real Windows. [`HANG_GUARD`] ends a wait that nothing else ends.
 
 use std::sync::Arc;
 
@@ -7,7 +6,7 @@ use crate::event_loop::waits::{Waits, now_ns};
 use crate::event_loop::{Ready, TimerSetting};
 use crate::wake::WakeLatch;
 
-/// A wait that nothing else ended: the timer ends it after 10 s.
+/// 10 s.
 const HANG_GUARD: TimerSetting = TimerSetting::Fire {
     due_100ns: -100_000_000,
 };
@@ -17,7 +16,7 @@ fn waits() -> Waits {
     Waits::new().unwrap_or_else(|| panic!("no event or no timer"))
 }
 
-/// The next wait that ended for the event or the timer: a message of the thread's ends one too.
+/// The next wait that the event or the timer ended. A message can end one too.
 fn next(waits: &Waits) -> Ready {
     for _ in 0..100 {
         let ready = waits.wait().unwrap_or_else(|| panic!("the wait failed"));
@@ -45,7 +44,7 @@ fn a_wake_from_another_thread_ends_the_wait() {
         .unwrap_or_else(|_| panic!("the waking thread"));
     assert!(next(&waits).wake, "the timer ended the wait");
     assert!(latch.take(), "one delivery is owed");
-    // Three wakes before a delivery are one signal, which the wait took: the event is clear.
+    // Three wakes made one signal, and the wait took it.
     assert!(waits.set_timer(NOW));
     let after = next(&waits);
     assert!(after.timer && !after.wake, "{after:?}");
@@ -53,7 +52,7 @@ fn a_wake_from_another_thread_ends_the_wait() {
 
 #[test]
 fn a_wake_during_the_wait_ends_it() {
-    // Nothing is set when the wait begins, or the wake comes first: both end it.
+    // The wake comes before the wait or during it.
     let waits = waits();
     assert!(waits.set_timer(HANG_GUARD));
     let signal = waits.wake_signal();
@@ -83,7 +82,7 @@ fn the_timer_fires_after_its_time() {
 #[test]
 fn a_cancelled_timer_never_fires() {
     let waits = waits();
-    // It has fired by the time of the cancel: the cancel takes its signal away too.
+    // The timer has fired already, so the cancel has to take its signal.
     assert!(waits.set_timer(NOW));
     std::thread::yield_now();
     assert!(waits.set_timer(TimerSetting::Cancel));

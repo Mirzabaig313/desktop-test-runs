@@ -1,46 +1,31 @@
-//! The time rule for event times from the platform side: they move forwards, and a clock reset or a
-//! broken clock starts a new base.
+//! Checks the times of platform events: they move forward, except after a clock reset.
 
-/// A touch time step back further than this is a clock reset (the app's Clock rule).
+/// A larger step back is a clock reset. The app's own clock has the same limit.
 const TOUCH_RESET_BACK_NS: i64 = 10_000_000_000;
-/// A touch time step ahead further than this (a day) is a broken clock (the app's Clock rule).
-const TOUCH_RESET_AHEAD_NS: i64 = 86_400_000_000_000;
 
-/// The time a touch at `time_ns` is sent with, after one sent at `last_ns`. Times move
-/// forwards: a small step back keeps `last_ns`. As in the app's Clock, a jump of more than a
-/// day ahead or more than 10 s back is not a step but a new base, and is taken as it is, so
-/// one poisoned event (`i64::MAX`, say) cannot pin every later touch to its time. A time that
-/// is not positive is no event time and keeps `last_ns`.
+/// The time to use for an event at `time_ns` after one at `last_ns`. A small step back keeps
+/// `last_ns`. A large one is taken as a new base, so that one bad event (`i64::MAX`) cannot pin all
+/// later ones to its time. A time that is not positive keeps `last_ns`.
 pub fn touch_time(last_ns: i64, time_ns: i64) -> i64 {
     if time_ns <= 0 {
         return last_ns;
     }
     match time_ns.saturating_sub(last_ns) {
-        // A clock reset: the new base.
         back if back < -TOUCH_RESET_BACK_NS => time_ns,
-        // Jitter: the last time.
         back if back < 0 => last_ns,
-        // A broken clock: the new base, which the next real time resets again.
-        ahead if ahead > TOUCH_RESET_AHEAD_NS => time_ns,
         _ => time_ns,
     }
 }
 
-/// How far before the last frame's time a finger's `Up` may be and still start a platform
-/// fling from it: one frame at 10 Hz. An `Up` that ends a drag comes after the drag's last
-/// frame, or a few ms before it when the frame was drawn before the `Up` was handled.
+/// How long before the last frame an `Up` may be and still start a fling from its own time: one
+/// frame at 10 Hz. A frame can be drawn before the `Up` is handled.
 pub const MAX_RELEASE_BEFORE_FRAME_NS: i64 = 100_000_000;
-/// How far after the last frame's time a finger's `Up` may be and still start a platform
-/// fling from it. A drag draws a frame for its moves, so an `Up` that flings comes within a
-/// few frames of the last one; a later one is a slow release, which starts no fling from its
-/// own time.
+/// How long after the last frame an `Up` may be and still start a fling from its own time. A drag
+/// draws frames, so a later one is a slow release.
 pub const MAX_RELEASE_AFTER_FRAME_NS: i64 = 500_000_000;
 
-/// The time a platform fling started by the `Up` at `release_ns` counts from, checked against
-/// `last_frame_ns` (both on the event clock, `CLOCK_MONOTONIC`): the `Up`'s time when it is
-/// within [`MAX_RELEASE_BEFORE_FRAME_NS`] before and [`MAX_RELEASE_AFTER_FRAME_NS`] after that
-/// frame, else 0 (no time: Kotlin starts the fling when it handles the request, as before).
-/// 0 too without an `Up` or before any frame.
+/// The time from which a platform fling counts: that of its `Up` if it is close enough to the last
+/// frame, else 0, and the fling starts when it is handled.
 pub(super) fn fling_release_time(release_ns: i64, last_frame_ns: i64) -> i64 {
     if release_ns <= 0 || last_frame_ns <= 0 {
         return 0;

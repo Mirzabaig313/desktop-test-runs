@@ -10,23 +10,19 @@ use framebind_core::{
 
 use framebind_render::color::to_linear_premul;
 
-use super::painter;
+use super::{MS, app_at, painter};
 use crate::{
     Navigator, SwipeEdge, TypeRole, button, column, default_theme, divider, navigator, scroll_view,
     spacer, swipe_row, text, virtual_list,
 };
 
-const MS: i64 = 1_000_000;
-
-/// The app's tree, checked the way a platform adapter takes it: building a consumer tree
-/// from it panics when it is malformed.
+/// The app's tree. Building a consumer tree from it panics when it is malformed.
 pub(crate) fn tree(app: &mut App) -> TreeUpdate {
     let update = app.accessibility_tree();
     drop(accesskit_consumer::Tree::new(update.clone(), false));
     update
 }
 
-/// Every node of `role`, in tree order.
 pub(super) fn all(u: &TreeUpdate, role: Role) -> Vec<(NodeId, &Node)> {
     u.nodes
         .iter()
@@ -35,14 +31,12 @@ pub(super) fn all(u: &TreeUpdate, role: Role) -> Vec<(NodeId, &Node)> {
         .collect()
 }
 
-/// The one node of `role`.
 pub(crate) fn only(u: &TreeUpdate, role: Role) -> (NodeId, &Node) {
     let found = all(u, role);
     assert_eq!(found.len(), 1, "one {role:?} in {:?}", summary(u));
     found[0]
 }
 
-/// The one node of `role` labelled `label`.
 pub(super) fn labelled<'u>(u: &'u TreeUpdate, role: Role, label: &str) -> (NodeId, &'u Node) {
     let found: Vec<_> = all(u, role)
         .into_iter()
@@ -68,7 +62,6 @@ pub(super) fn summary(u: &TreeUpdate) -> Vec<(Role, Option<&str>, Option<&str>)>
         .collect()
 }
 
-/// Runs `action` on `id`, as a service does.
 pub(crate) fn act(app: &mut App, id: NodeId, action: Action) -> bool {
     app.accessibility_action(ActionRequest {
         action,
@@ -78,8 +71,8 @@ pub(crate) fn act(app: &mut App, id: NodeId, action: Action) -> bool {
     })
 }
 
-/// Node `id`'s name and placeholder as a platform adapter reads them: AccessKit exposes a
-/// text input's placeholder only while the input is empty.
+/// Node `id`'s name and placeholder as a platform adapter reads them: AccessKit exposes a text
+/// input's placeholder only while the input is empty.
 pub(super) fn name_and_placeholder(u: &TreeUpdate, id: NodeId) -> (Option<String>, Option<String>) {
     let tree = accesskit_consumer::Tree::new(u.clone(), false);
     let state = tree.state();
@@ -89,9 +82,7 @@ pub(super) fn name_and_placeholder(u: &TreeUpdate, id: NodeId) -> (Option<String
     (n.label(), n.placeholder().map(str::to_owned))
 }
 
-/// The role and label of every node a platform adapter shows: the ones AccessKit's
-/// filter keeps (generic containers flattened, hidden subtrees and children clipped away
-/// by a clipping ancestor left out), walked from the root.
+/// The role and label of every node AccessKit's filter keeps, walked from the root.
 pub(super) fn shown(u: &TreeUpdate) -> Vec<(Role, Option<String>)> {
     fn walk(n: &NodeRef, out: &mut Vec<(Role, Option<String>)>) {
         for child in n.filtered_children(&common_filter) {
@@ -105,16 +96,7 @@ pub(super) fn shown(u: &TreeUpdate) -> Vec<(Role, Option<String>)> {
     out
 }
 
-/// An app 400 × 800 dp at scale 1 over `root`, painted once.
-fn app<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> App {
-    let mut app = App::new(painter(), root);
-    app.set_viewport(400, 800, 1.0);
-    app.frame(0).expect("first frame");
-    app
-}
-
-/// A box `h` dp tall.
-fn block(h: f32) -> impl View {
+pub(super) fn block(h: f32) -> impl View {
     move |cx: &mut BuildCx| {
         let e = cx.element();
         cx.bind_layout(e, move || LayoutStyle {
@@ -126,9 +108,6 @@ fn block(h: f32) -> impl View {
     }
 }
 
-/// A row of buttons wider than its window wraps onto more lines. A service
-/// finds every button in reading order, and each one's box is where it is drawn and where
-/// a touch reaches it.
 #[test]
 fn wrapping_button_row_keeps_every_button_reachable() {
     let names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"];
@@ -143,8 +122,7 @@ fn wrapping_button_row_keeps_every_button_reachable() {
             .collect();
         column((crate::row(buttons).wrap().gap(8.0),))
     });
-    // 250 dp: Soft's 15 dp medium labels are wider than the old 14 dp regular ones, and 240 dp
-    // holds two of these buttons a line.
+    // 250 dp holds two of these buttons a line.
     app.set_viewport(250, 800, 1.0);
     let frame = app.frame(0).expect("first frame");
     let u = tree(&mut app);
@@ -172,10 +150,9 @@ fn wrapping_button_row_keeps_every_button_reachable() {
             b[0] >= 0.0 && b[0] + b[2] <= 250.0,
             "inside the window: {b:?}"
         );
-        // Drawn at the look's control height; the hit outset reaches the 48 dp target.
+        // Drawn at the control height. The hit outset reaches the 48 dp target.
         assert!(b[3] >= 44.0, "a full control height: {b:?}");
     }
-    // Filled buttons: drawn where their boxes are.
     let primary = to_linear_premul(default_theme(false).colors.primary_fill);
     let drawn: Vec<[f32; 4]> = testing::instances(&frame.scene)
         .quads
@@ -183,13 +160,12 @@ fn wrapping_button_row_keeps_every_button_reachable() {
         .filter(|q| q.fill == primary)
         .map(|q| q.bounds)
         .collect();
-    // The tree's boxes go through `f64` (as corners), so they may differ in the last bit.
+    // The tree's boxes go through `f64`, so they may differ in the last bit.
     let near = |a: &[f32; 4], b: &[f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
     assert!(
         drawn.len() == boxes.len() && drawn.iter().zip(&boxes).all(|(d, b)| near(d, b)),
         "drawn at {drawn:?}, in the tree at {boxes:?}"
     );
-    // And each one works by touch at the middle of its box.
     for (i, b) in boxes.iter().enumerate() {
         let (x, y) = (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0);
         let at = (i as i64 + 1) * 500 * MS;
@@ -203,8 +179,9 @@ fn wrapping_button_row_keeps_every_button_reachable() {
 fn button_is_labelled_once_and_clickable() {
     let taps = Rc::new(Cell::new(0));
     let t = taps.clone();
-    let mut app =
-        app(move || column((button(|| "Save".to_string()).on_tap(move || t.set(t.get() + 1)),)));
+    let mut app = app_at(400, 1.0, move || {
+        column((button(|| "Save".to_string()).on_tap(move || t.set(t.get() + 1)),))
+    });
     let u = tree(&mut app);
     let (save, node) = labelled(&u, Role::Button, "Save");
     assert!(!node.is_disabled());
@@ -218,14 +195,13 @@ fn button_is_labelled_once_and_clickable() {
 fn button_label_change_is_read_once() {
     let out: Rc<Cell<Option<Signal<u32>>>> = Rc::default();
     let o = out.clone();
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         let n = signal(0_u32);
         o.set(Some(n));
         column((button(move || format!("Saved {}", n.get())).on_tap(|| {}),))
     });
     let n = out.get().expect("built");
     assert_eq!(words(&tree(&mut app)), ["Saved 0"]);
-    // The label's text changes with it, and stays hidden behind the button's name.
     app.update(|| n.set(1));
     app.frame(1_000_000_000).expect("the label repaints");
     let u = tree(&mut app);
@@ -236,7 +212,7 @@ fn button_label_change_is_read_once() {
 fn button_without_tap_is_disabled_and_reports_selected() {
     let out: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
     let o = out.clone();
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         let dark = signal(false);
         o.set(Some(dark));
         column((
@@ -272,7 +248,7 @@ fn button_without_tap_is_disabled_and_reports_selected() {
 
 #[test]
 fn titles_are_headings_and_spacers_are_hidden() {
-    let mut app = app(|| {
+    let mut app = app_at(400, 1.0, || {
         column((
             text(|| "Settings".to_string()).style(TypeRole::Title),
             text(|| "Theme".to_string()).style(TypeRole::Headline),
@@ -298,7 +274,7 @@ fn titles_are_headings_and_spacers_are_hidden() {
 fn virtual_list_reports_full_count() {
     let out: Rc<Cell<Option<Signal<usize>>>> = Rc::default();
     let o = out.clone();
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         let len = signal(10_000_usize);
         o.set(Some(len));
         column((virtual_list(
@@ -313,8 +289,7 @@ fn virtual_list_reports_full_count() {
     assert_eq!(node.size_of_set(), Some(10_000));
     assert!(node.supports_action(Action::ScrollDown));
     assert!(!node.supports_action(Action::ScrollUp), "at the top");
-    // Each item's position, checked against its row's text where that shows (a row
-    // scrolled partly out may have its text clipped away).
+    // A row scrolled partly out may have its text clipped away.
     let rows = |u: &TreeUpdate| -> Vec<usize> {
         all(u, Role::ListItem)
             .into_iter()
@@ -329,11 +304,11 @@ fn virtual_list_reports_full_count() {
             .collect()
     };
     let expected = |r: std::ops::RangeInclusive<usize>| -> Vec<usize> { r.collect() };
-    // The 8 rows that show; the 4 built below them are culled, so not in the tree.
+    // The 8 rows that show. The 4 built below them are culled.
     assert_eq!(rows(&u), expected(0..=7));
     assert!(u.nodes.len() < 40, "{} nodes", u.nodes.len());
 
-    // A page forward (800 − 48 dp) builds the rows it brings in.
+    // A page is 800 − 48 dp.
     assert!(act(&mut app, list, Action::ScrollDown));
     app.frame(16 * MS).expect("a frame");
     let u = tree(&mut app);
@@ -341,7 +316,6 @@ fn virtual_list_reports_full_count() {
     assert_eq!(rows(&u), expected(7..=15));
     assert_eq!(only(&u, Role::List).1.size_of_set(), Some(10_000));
 
-    // The count follows `len`: down to 3, the offset clamps and the rows go.
     app.update(move || len.set(3));
     app.frame(32 * MS).expect("a frame");
     let u = tree(&mut app);
@@ -349,11 +323,10 @@ fn virtual_list_reports_full_count() {
     assert_eq!(rows(&u), expected(0..=2));
 }
 
-/// A scroll view 800 dp tall over `content` dp of content, with its offset.
 fn scroller(content: f32) -> (App, Signal<f32>) {
     let out: Rc<Cell<Option<Signal<f32>>>> = Rc::default();
     let o = out.clone();
-    let app = app(move || {
+    let app = app_at(400, 1.0, move || {
         let offset = signal(0.0_f32);
         o.set(Some(offset));
         column((scroll_view((block(content),)).offset(offset),))
@@ -422,7 +395,7 @@ fn scroll_page_moves_and_stops_at_end() {
 fn horizontal_scroll_pages_sideways() {
     let out: Rc<Cell<Option<Signal<f32>>>> = Rc::default();
     let o = out.clone();
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         let offset = signal(0.0_f32);
         o.set(Some(offset));
         let wide = |cx: &mut BuildCx| {
@@ -458,7 +431,6 @@ fn horizontal_scroll_pages_sideways() {
 #[test]
 fn scroll_page_stops_a_fling() {
     let (mut app, o) = scroller(50_000.0);
-    // A quick flick up: 300 dp in 48 ms.
     let mut t = 0;
     let touch = |phase, y: f32, t: i64| PointerEvent::touch(phase, 0, 200.0, y, t * MS);
     app.pointer(touch(PointerPhase::Down, 600.0, t));
@@ -493,13 +465,12 @@ fn scroll_page_stops_a_fling() {
 fn swipe_row_has_an_action_button() {
     let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let (a, b) = (log.clone(), log.clone());
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         column((
             swipe_row(text(|| "Mail".to_string()))
                 .on_swipe(SwipeEdge::End, move || a.borrow_mut().push("end"))
                 .on_swipe(SwipeEdge::Start, move || b.borrow_mut().push("start"))
                 .button_label(SwipeEdge::Start, || "Archive".to_string()),
-            // No handler, no action.
             swipe_row(text(|| "Plain".to_string())),
         ))
     });
@@ -517,7 +488,7 @@ fn swipe_row_has_an_action_button() {
 fn covered_screen_is_absent() {
     let slot: Rc<Cell<Option<Navigator>>> = Rc::default();
     let s = slot.clone();
-    let mut app = app(move || {
+    let mut app = app_at(400, 1.0, move || {
         let (nav, view) = navigator(|_| text(|| "Home".to_string()));
         s.set(Some(nav));
         view
@@ -540,7 +511,6 @@ fn covered_screen_is_absent() {
     settle(&mut app);
     let u = tree(&mut app);
     assert_eq!(words(&u), ["Home"]);
-    // The top screen is a group: no node a service reads, only its content.
     assert_eq!(
         all(&u, Role::GenericContainer).len() + 2,
         u.nodes.len(),
@@ -560,8 +530,7 @@ fn covered_screen_is_absent() {
     assert_eq!(words(&u), ["Detail"]);
 
     assert!(app.update(move || nav.pop()));
-    // The screen sliding out is gone from the tree at once; the one below shows once it
-    // is painted again.
+    // The screen sliding out leaves the tree at once. The one below shows once it is painted again.
     assert_eq!(words(&tree(&mut app)), [""; 0]);
     frame(&mut app);
     assert_eq!(words(&tree(&mut app)), ["Home"]);
@@ -571,7 +540,9 @@ fn covered_screen_is_absent() {
 
 #[test]
 fn toggled_is_unset_on_plain_buttons() {
-    let mut app = app(|| column((button(|| "Go".to_string()).on_tap(|| {}),)));
+    let mut app = app_at(400, 1.0, || {
+        column((button(|| "Go".to_string()).on_tap(|| {}),))
+    });
     let u = tree(&mut app);
     assert_eq!(
         labelled(&u, Role::Button, "Go").1.toggled(),

@@ -1,15 +1,11 @@
-//! The window the renderer draws to, and how the host moves to another one.
+//! The window the renderer draws to, and the move to another one.
 //!
-//! `HostActivity` draws into its window's own surface (`Window.takeSurface`). The window can
-//! replace that surface while it stays valid (a new buffer queue after a quick stop and
-//! restart), and then reports `surfaceChanged` only, with the same Java `Surface` object over
-//! a new native window. So every change hands over the window it names: the same window is a
-//! resize, another one a new surface, as `surfaceCreated` (which `NativeActivity` does too).
+//! Android can replace a window's surface while it stays valid, and then reports only
+//! `surfaceChanged`, with the same Java `Surface` over a new native window. So every change names
+//! its window: the same one is a resize, another one a new surface.
 //!
-//! Each window handed in holds one reference to the native window (taken by
-//! `ANativeWindow_fromSurface`) and gives it back when dropped: one acquire, one release. The
-//! backend drawing into a window is always dropped, on the render thread, before that window's
-//! reference is released.
+//! Each window value holds one reference to the native window. The backend that draws into it is
+//! always dropped, on the render thread, before that reference is released.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
@@ -20,8 +16,8 @@ use framebind_render::renderer_config::RendererConfig;
 
 use crate::host::{AccessibilitySync, HostCore};
 
-/// How long [`SurfaceSlot::leave_screen`] may take from its start, in milliseconds: the renderer's
-/// waits end by then. Apple gives an app about five seconds for its move to the background.
+/// The most time [`SurfaceSlot::leave_screen`] may take, in milliseconds. Apple gives an app about
+/// five seconds to move to the background.
 pub const MAX_LEAVE_MS: u32 = 3_000;
 
 /// A reference to the native window a surface draws into.
@@ -30,9 +26,8 @@ pub trait SurfaceWindow {
     fn same_window(&self, other: &Self) -> bool;
 }
 
-/// The native window of the platform's surface, from `lookup`, or `None` without calling it
-/// when the surface reference is null: the platform side's argument is hostile input, and the
-/// lookup needs a live surface.
+/// The native window of the platform's surface, from `lookup`. A null surface gives `None` without
+/// a call, since the lookup needs a live one.
 pub fn window_from_surface<W>(
     surface_is_null: bool,
     lookup: impl FnOnce() -> Option<W>,
@@ -43,21 +38,21 @@ pub fn window_from_surface<W>(
     lookup()
 }
 
-/// What [`SurfaceSlot::change`] did.
+/// The result of [`SurfaceSlot::change`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Changed {
-    /// The same window: the swapchain follows the new size.
+    /// The same window, with a new size.
     Resized,
-    /// Another window: the old one was released and a new backend draws into this one.
+    /// Another window. A new backend draws into it.
     Reattached,
 }
 
-/// The window the host's renderer draws into, if any.
+/// The window the renderer draws into, if any.
 pub struct SurfaceSlot<W> {
     window: Option<W>,
     /// The app left the screen ([`SurfaceSlot::leave_screen`]) and has not returned.
     away: bool,
-    /// The app left the screen at least once: the frames into a new surface are checked
+    /// The app has left the screen before, so the first frames of a new surface are checked
     /// ([`HostCore::check_next_frames`]).
     has_left: bool,
 }
@@ -78,29 +73,25 @@ impl<W: SurfaceWindow> SurfaceSlot<W> {
         self.window.is_some()
     }
 
-    /// Stops drawing: the render thread drops the backend (and `detach` returns only then),
-    /// then the window's reference is released.
+    /// Stops drawing. The render thread drops the backend before the window's reference is
+    /// released.
     pub fn release(&mut self, host: &mut HostCore) {
         host.detach();
         self.window = None;
     }
 
-    /// The move to the background on a platform that refuses GPU work there (an iPhone), in this
-    /// order: the masked frame and the purge ([`HostCore::foreground`]), a wait of at most `timeout`
-    /// until both have run, and the surface let go as [`Self::release`] does. The backend is gone
-    /// when this returns, so nothing of the app reaches the GPU until a surface is attached again.
+    /// Moves to the background on a platform that refuses GPU work there (an iPhone). It hands over
+    /// the masked frame and the purge ([`HostCore::foreground`]), waits at most `timeout` for both,
+    /// and releases the surface. Nothing reaches the GPU after that until a surface is attached.
     ///
-    /// Returns whether the masked frame was committed and the GPU completed it, which is not yet a
-    /// frame the user has seen. False: the surface may still show an earlier one, with a secret the
-    /// user had revealed. True when no surface was attached.
+    /// Returns whether the GPU completed the masked frame, or `true` when no surface was attached.
+    /// After `false` the surface may still show an earlier frame, with a secret the user had
+    /// revealed.
     ///
-    /// `timeout` ends the first wait. The release then lets the backend's running step end and its
-    /// drop clear what the purge did not; a frame that waits is dropped. [`MAX_LEAVE_MS`] after the
-    /// start the backend's waits are over too, when it can cut them, and what it could not clear by
-    /// then it keeps for the next one.
+    /// What the purge did not clear is cleared by the backend's drop, or kept for the next backend
+    /// if that takes longer than [`MAX_LEAVE_MS`] from the start.
     ///
-    /// A panic in the app's own code during the move goes on to the caller after the wipe and the
-    /// release.
+    /// A panic in the app's code goes on to the caller after the wipe and the release.
     pub fn leave_screen(
         &mut self,
         host: &mut HostCore,
@@ -119,16 +110,16 @@ impl<W: SurfaceWindow> SurfaceSlot<W> {
         completed
     }
 
-    /// Whether the app left the screen with [`Self::leave_screen`] and has not returned: the caller
-    /// attaches no surface then.
+    /// Whether the app left with [`Self::leave_screen`] and has not returned. Attach no surface
+    /// then.
     pub fn is_away(&self) -> bool {
         self.away
     }
 
-    /// The app is on the screen again ([`HostCore::foreground`]). After a [`Self::leave_screen`] the
-    /// caller attaches a surface next, whose first frame draws all of the app again. A system can refuse
-    /// that frame's GPU work, so from then on the first frames of each new surface are full repaints
-    /// until the renderer would have found that out and stopped; then the page rests.
+    /// Returns the app to the screen ([`HostCore::foreground`]). Attach a surface next.
+    ///
+    /// The system can refuse the GPU work of the first frames after a return, so the first frames
+    /// of each later surface are full repaints until the renderer would have noticed.
     pub fn return_to_screen(
         &mut self,
         host: &mut HostCore,
@@ -138,9 +129,8 @@ impl<W: SurfaceWindow> SurfaceSlot<W> {
         host.foreground(true, accessibility);
     }
 
-    /// A new surface (`surfaceCreated`): releases the old one, then attaches a backend `make`
-    /// creates for `window` at `size`, with the config the host keeps for the app's renderer.
-    /// When `make` fails, nothing is attached and `window` is released.
+    /// Attaches a new surface: releases the old one, then draws into `window` with the backend that
+    /// `make` creates. If `make` fails, nothing is attached and `window` is released.
     pub fn create<E>(
         &mut self,
         host: &mut HostCore,
@@ -158,9 +148,8 @@ impl<W: SurfaceWindow> SurfaceSlot<W> {
         Ok(())
     }
 
-    /// `surfaceChanged`: the same window resizes; another window (a surface replaced while
-    /// valid), or none attached yet, is a new surface, as [`Self::create`]. A window equal to
-    /// the attached one is dropped at once, giving back the reference it holds.
+    /// Handles `surfaceChanged`. The same window is resized. Another one, or the first, is a new
+    /// surface as in [`Self::create`].
     pub fn change<E>(
         &mut self,
         host: &mut HostCore,

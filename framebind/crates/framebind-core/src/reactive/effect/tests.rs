@@ -16,12 +16,9 @@ fn effect_runs_on_change_only() {
     });
     assert_eq!(*seen.borrow(), vec![1]);
 
-    // Nothing changed: nothing runs.
     assert_eq!(rt.flush().effects_run, 0);
-    // An unrelated signal changed: nothing runs.
     rt.enter(|| other.set(5));
     assert_eq!(rt.flush().effects_run, 0);
-    // Several writes before a flush run the effect once, with the last value.
     rt.enter(|| {
         watched.set(2);
         watched.set(3);
@@ -179,8 +176,7 @@ fn an_effect_whose_cleanup_panics_runs_again() {
 
 #[test]
 fn a_cleanup_writing_the_source_reruns_nothing() {
-    // No panic: a cleanup that writes what its effect reads runs after the rerun has forgotten
-    // the effect's reads, so the write does not queue the effect again.
+    // The cleanup writes what its effect reads, but only after the rerun has forgotten those reads.
     let rt = Runtime::new();
     let runs = Rc::new(Cell::new(0u32));
     let s = rt.enter(|| {

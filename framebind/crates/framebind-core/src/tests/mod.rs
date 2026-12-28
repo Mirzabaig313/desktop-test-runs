@@ -1,10 +1,11 @@
-//! Element tree, paint, hit testing and pointer input, checked at the `Scene` level (no GPU).
+//! Element tree, paint, hit testing and pointer input, checked on the `Scene`, with no GPU.
 
+use crate::test_support::placed;
 use crate::testing;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use framebind_layout::{Align, Dimension, Edges, LayoutStyle, Offsets, Position};
+use framebind_layout::{Align, Dimension, Edges, LayoutStyle};
 use framebind_render::color::{Rgba, to_linear_premul};
 use framebind_render::scene::{Batch, Kind, Scene};
 use framebind_text::{Font, TextPainter, TextStyle};
@@ -17,7 +18,7 @@ use crate::{
 const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 const ROOT_BG: Rgba = Rgba(10, 20, 30, 255);
-/// A page's background, unlike the clear colour, so it is drawn.
+/// Unlike the clear colour, so it is drawn.
 const PAGE: Rgba = Rgba(30, 40, 50, 255);
 const CARD: Rgba = Rgba(200, 200, 200, 255);
 const EDGE: Rgba = Rgba(50, 60, 70, 255);
@@ -45,19 +46,6 @@ fn sized(w: f32, h: f32) -> LayoutStyle {
     }
 }
 
-/// An absolutely placed box at `(x, y)` dp.
-fn placed(x: f32, y: f32, w: f32, h: f32) -> LayoutStyle {
-    LayoutStyle {
-        position: Position::Absolute,
-        inset: Offsets {
-            start: Some(x),
-            top: Some(y),
-            ..Offsets::default()
-        },
-        ..sized(w, h)
-    }
-}
-
 fn filled(c: Rgba) -> Visual {
     Visual {
         background: Some(c),
@@ -73,7 +61,7 @@ fn batch(kind: Kind, s: u32, e: u32) -> Batch {
     Batch { kind, range: s..e }
 }
 
-/// A slot to get a value (a signal, a scope) out of the root closure.
+/// Gets a value (a signal, a scope) out of the root closure.
 fn slot<T: Copy>() -> Rc<Cell<Option<T>>> {
     Rc::new(Cell::new(None))
 }
@@ -104,8 +92,6 @@ fn assert_finite(scene: &Scene) {
     }
 }
 
-// ---- paint ---------------------------------------------------------------------------------
-
 fn card_visual() -> Visual {
     Visual {
         background: Some(CARD),
@@ -124,8 +110,7 @@ fn card_visual() -> Visual {
     }
 }
 
-/// A root with a background (the clear colour), a page filling it in `PAGE`, and on the page
-/// one text card at (10, 20) dp, 100 × 40 dp, padding 4 dp.
+/// A page in `PAGE` with one text card at (10, 20) dp, 100 × 40 dp, with a padding of 4 dp.
 fn card_app() -> App {
     App::new(painter(), || {
         |cx: &mut BuildCx| {
@@ -163,9 +148,8 @@ fn paints_background_border_shadow_and_text_in_order() {
     let frame = app.frame(0).expect("the first frame");
     assert_eq!(frame.clear, ROOT_BG);
     assert!(!frame.wants_next);
-    // The root's background is the clear colour with nothing under it, so it is no quad
-    // (`Scene::set_clear_color`). The page's quad, then the card's shadow (a new layer, so
-    // it draws above the page), its quad and its two glyphs.
+    // The page's quad, then the card's shadow in a new layer, its quad and its two glyphs. The
+    // root's background is the clear colour, so it is no quad.
     assert_eq!(
         frame.scene.batches(),
         [
@@ -188,7 +172,7 @@ fn paints_background_border_shadow_and_text_in_order() {
     assert_eq!(card.fill, lin(CARD));
     assert_eq!((card.border_width, card.border), (2.0, lin(EDGE)));
     for g in &i.glyphs {
-        // Inside the content box (padding 4).
+        // Inside the padding of 4 dp.
         assert!(
             g.bounds[0] >= 14.0 && g.bounds[0] + g.bounds[2] <= 106.0,
             "{g:?}"
@@ -210,8 +194,7 @@ fn scale_multiplies_coordinates() {
     two.set_viewport(800, 1600, 2.0);
     let two = testing::instances(&two.frame(0).expect("frame").scene);
 
-    // The page fills the root at both scales; the root's own background is the clear colour,
-    // no quad.
+    // The page and the card. The root's background is the clear colour, so it is no quad.
     assert_eq!(two.quads.len(), 2);
     assert_eq!(two.quads[0].bounds, [0.0, 0.0, 800.0, 1600.0]);
     assert_eq!(two.shadows[0].bounds, [20.0, 46.0, 200.0, 80.0]);
@@ -219,7 +202,7 @@ fn scale_multiplies_coordinates() {
     assert_eq!(two.quads[1].bounds, [20.0, 40.0, 200.0, 80.0]);
     assert_eq!(two.quads[1].radii, [10.0; 4]);
     assert_eq!(two.quads[1].border_width, 4.0);
-    // Text is shaped at the physical size: glyphs twice as tall, inside the scaled padding.
+    // Text is shaped at the physical size.
     let tallest = |g: &[framebind_render::instances::GlyphInstance]| {
         g.iter().map(|g| g.bounds[3]).fold(0.0_f32, f32::max)
     };
@@ -252,7 +235,7 @@ fn text_is_measured_in_logical_px() {
     three.set_viewport(1200, 2400, 3.0);
     let three = testing::instances(&three.frame(0).expect("frame").scene).quads[0].bounds;
     assert!(one[2] > 0.0 && one[3] > 0.0);
-    // The same box in dp (shaping at 48 px instead of 16 px moves widths by a pixel or so).
+    // Shaping at 48 px instead of 16 px moves widths by a pixel or so.
     assert!((three[2] / 3.0 - one[2]).abs() < 1.0, "{one:?} {three:?}");
     assert!((three[3] / 3.0 - one[3]).abs() < 1.0, "{one:?} {three:?}");
 }
@@ -290,10 +273,9 @@ fn font_scale_scales_text_and_relayouts() {
     let two_glyphs =
         testing::instances(&app.frame(1).expect("a font-scale change relayouts").scene).glyphs;
     let two = app.layout_of(t).expect("alive");
-    // The same text at twice the size, in dp (shaping moves widths by a pixel or so).
+    // Shaping moves widths by a pixel or so.
     assert!((two.w - 2.0 * one.w).abs() < 1.0, "{one:?} {two:?}");
     assert!((two.h - 2.0 * one.h).abs() < 1.0, "{one:?} {two:?}");
-    // Painted at the new size too: glyph boxes are about twice as tall, in physical px.
     let tallest = |g: &[framebind_render::instances::GlyphInstance]| {
         g.iter().map(|g| g.bounds[3]).fold(0.0_f32, f32::max)
     };
@@ -307,7 +289,7 @@ fn font_scale_scales_text_and_relayouts() {
     app.set_font_scale(2.0);
     assert!(app.frame(2).is_none(), "the same font scale again");
 
-    // Out of range values are clamped to 0.5..=3, and NaN is 1.
+    // Clamped to 0.5..=3, and NaN is 1.
     let size_at = |app: &mut App, fs: f32| {
         app.set_font_scale(fs);
         app.frame(3);
@@ -351,8 +333,8 @@ fn font_weight_adjustment_draws_text_heavier_and_relayouts() {
     let size = app.layout_of(t).expect("alive");
     let measured = app.measure_calls();
 
-    // Android's bold text: 400 + 300. The fixture has no weight axis, so its glyphs are drawn
-    // emboldened (wider and taller boxes) at the same advances.
+    // Android's bold text: 400 + 300. The font has no weight axis, so its glyphs are emboldened at
+    // the same advances.
     app.set_font_weight_adjustment(300);
     let bold = glyphs(&mut app, 1).expect("a weight change relayouts and repaints");
     assert!(app.measure_calls() > measured, "measured again");
@@ -372,8 +354,7 @@ fn font_weight_adjustment_draws_text_heavier_and_relayouts() {
     app.set_font_weight_adjustment(300);
     assert!(app.frame(2).is_none(), "the same adjustment again");
 
-    // Extreme adjustments are held to the weights' range, never overflow: the heaviest is
-    // emboldened as bold is, the lightest drawn as the face is.
+    // Held to the weights' range: the heaviest is emboldened as bold is.
     app.set_font_weight_adjustment(i32::MAX);
     let heaviest = glyphs(&mut app, 3).expect("frame");
     assert_eq!(bounds(&heaviest), bounds(&bold));
@@ -467,7 +448,6 @@ fn layout_change_relayouts() {
 
 #[test]
 fn no_frame_when_nothing_changed() {
-    // `buttons` already took the first frame.
     let (mut app, _log) = buttons(1.0);
     assert!(app.frame(0).is_none());
     app.set_viewport(400, 800, 1.0);
@@ -477,7 +457,6 @@ fn no_frame_when_nothing_changed() {
     assert!(!app.pointer(PointerEvent::touch(PointerPhase::Move, 0, 1.0, 1.0, 0)));
     assert!(!app.pointer(PointerEvent::touch(PointerPhase::Up, 0, 1.0, 1.0, 0)));
     assert!(!app.pointer(PointerEvent::cancel(0)));
-    // A press on empty space presses nothing.
     assert!(!app.pointer(PointerEvent::touch(PointerPhase::Down, 0, 390.0, 790.0, 0)));
     assert!(app.frame(0).is_none());
     app.set_viewport(401, 800, 1.0);
@@ -509,8 +488,6 @@ fn dark_toggle_repaints() {
     app.set_system_dark(true);
     let dark = app.frame(0).expect("a theme change repaints");
     assert_eq!(dark.clear, ROOT_BG);
-    // The root's new background is the new clear colour, differing from the light one, and
-    // not a quad.
     assert_ne!(dark.clear, light.clear);
     let i = testing::instances(&dark.scene);
     assert!(i.quads.is_empty());
@@ -607,8 +584,8 @@ fn nan_and_zero_viewport_safe() {
 
 #[test]
 fn atlas_repack_repaints() {
-    // A 256 px atlas that cannot grow: stale filler glyphs plus the app's text do not fit, so
-    // the paint evicts the filler and repacks mid-scene.
+    // A 256 px atlas that cannot grow. Stale glyphs plus the app's text do not fit, so the paint
+    // evicts and repacks in the middle of the scene.
     let mut painter = TextPainter::with_atlas(font(), 256, 256);
     painter.atlas_mut().begin_frame();
     let filler = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -637,7 +614,7 @@ fn atlas_repack_repaints() {
         "precondition: the atlas repacked during the paint"
     );
 
-    // Repaint with every glyph cached: these uvs are the atlas entries after the repack.
+    // With every glyph cached, these uvs are the atlas entries after the repack.
     let color = take(&color);
     app.update(|| color.set(OTHER));
     let second = testing::instances(&app.frame(0).expect("frame").scene);
@@ -648,8 +625,6 @@ fn atlas_repack_repaints() {
     assert!(!first.glyphs.is_empty());
     assert_eq!(uvs(&first), uvs(&second), "the first frame used stale uvs");
 }
-
-// ---- input ---------------------------------------------------------------------------------
 
 pub(crate) type Log = Rc<RefCell<Vec<String>>>;
 
@@ -662,8 +637,7 @@ fn logging(cx: &mut BuildCx, e: ElementId, name: &'static str, log: &Log) {
     cx.on_tap(e, move || l.borrow_mut().push(format!("{name} tap")));
 }
 
-/// Button `a` at (100, 100) dp and button `b` at (100, 300) dp, both 100 × 50 dp, in a
-/// 400 × 800 dp viewport.
+/// `a` at (100, 100) dp and `b` at (100, 300) dp, both 100 × 50 dp, in a 400 × 800 dp viewport.
 fn buttons(scale: f32) -> (App, Log) {
     let log: Log = Rc::default();
     let l = log.clone();
@@ -707,7 +681,6 @@ fn note(log: &Log, s: &str) {
 
 pub(crate) const FRAME_NS: i64 = 16_666_667;
 
-/// A scene with `n` quads in it.
 fn quads(n: usize) -> framebind_render::scene::Scene {
     let mut scene = framebind_render::scene::Scene::default();
     for i in 0..n {
@@ -727,7 +700,7 @@ fn quads(n: usize) -> framebind_render::scene::Scene {
     scene
 }
 
-/// An app whose root holds one `w` × `w` dp child: returns the app and the child.
+/// An app whose root holds one `w` × `w` dp child.
 fn one_child(w: f32) -> (App, ElementId) {
     let made = slot::<ElementId>();
     let m = made.clone();
@@ -749,7 +722,7 @@ fn one_child(w: f32) -> (App, ElementId) {
 #[test]
 fn tap_fires_on_up_within_slop() {
     let (mut app, log) = buttons(1.0);
-    // The press changes nothing drawn, and a resting finger wants no frames.
+    // A resting finger wants no frames.
     assert!(!app.pointer(down(0, 150.0, 125.0)));
     assert_eq!(entries(&log), ["a press true"]);
     assert!(app.frame(0).is_none());
@@ -758,7 +731,7 @@ fn tap_fires_on_up_within_slop() {
     assert_eq!(entries(&log), ["a press true", "a press false", "a tap"]);
     assert!(app.frame(0).is_none());
 
-    // At 2.75 px/dp the slop is 22 px.
+    // At 2.75 px per dp the slop is 22 px.
     let (mut app, log) = buttons(2.75);
     app.pointer(down(0, 412.0, 343.0));
     app.pointer(mv(0, 432.0, 343.0));
@@ -775,7 +748,6 @@ fn move_beyond_slop_cancels() {
         "released: no frames wanted"
     );
     assert_eq!(entries(&log), ["a press true", "a press false"]);
-    // Coming back inside the slop does not press again, and lifting does not tap.
     app.pointer(mv(0, 150.0, 125.0));
     app.pointer(up(0, 150.0, 125.0));
     assert_eq!(entries(&log), ["a press true", "a press false"]);
@@ -790,13 +762,11 @@ fn move_beyond_slop_cancels() {
 #[test]
 fn cancel_and_out_of_order_events_never_tap() {
     let (mut app, log) = buttons(1.0);
-    // Up and Move without Down, Cancel with nothing down.
     app.pointer(up(0, 150.0, 125.0));
     app.pointer(mv(0, 150.0, 125.0));
     app.pointer(PointerEvent::cancel(0));
     assert!(entries(&log).is_empty());
 
-    // Down, Cancel, then Move and Up after the Cancel.
     app.pointer(down(0, 150.0, 125.0));
     app.pointer(PointerEvent::cancel(0));
     app.pointer(mv(0, 150.0, 125.0));
@@ -804,7 +774,6 @@ fn cancel_and_out_of_order_events_never_tap() {
     assert_eq!(entries(&log), ["a press true", "a press false"]);
     log.borrow_mut().clear();
 
-    // A Down at NaN presses nothing; an Up at NaN releases without a tap.
     app.pointer(down(0, f32::NAN, 125.0));
     app.pointer(up(0, 150.0, 125.0));
     assert!(entries(&log).is_empty());
@@ -813,7 +782,6 @@ fn cancel_and_out_of_order_events_never_tap() {
     assert_eq!(entries(&log), ["a press true", "a press false"]);
     log.borrow_mut().clear();
 
-    // An Up for another pointer id is not this press's Up.
     app.pointer(down(0, 150.0, 125.0));
     app.pointer(up(3, 150.0, 125.0));
     app.pointer(PointerEvent::cancel(0));
@@ -824,7 +792,7 @@ fn cancel_and_out_of_order_events_never_tap() {
 fn lost_up_does_not_block_input() {
     let (mut app, log) = buttons(1.0);
     app.pointer(down(0, 150.0, 125.0));
-    // The Up was lost: the next gesture's Down releases the old press without a tap.
+    // The `Up` was lost: the next `Down` releases the old press without a tap.
     app.pointer(down(0, 150.0, 325.0));
     app.pointer(up(0, 150.0, 325.0));
     assert_eq!(
@@ -883,7 +851,6 @@ fn tap_on_element_removed_during_press_is_dropped() {
     });
     app.set_viewport(400, 800, 1.0);
     let first = app.frame(0).expect("frame");
-    // The button; the root's background is the clear colour, not a quad.
     assert_eq!(testing::instances(&first.scene).quads.len(), 1);
     let nodes = app.layout_nodes();
     assert_eq!(Rc::strong_count(&token), 2);
@@ -899,7 +866,6 @@ fn tap_on_element_removed_during_press_is_dropped() {
     );
     assert_eq!(Rc::strong_count(&token), 1, "the handlers were dropped");
 
-    // The press ended silently: no frames wanted for it, then no release and no tap.
     let frame = app.frame(0).expect("the removal repaints");
     assert!(!frame.wants_next, "the press ended with its element");
     assert_eq!(
@@ -910,7 +876,6 @@ fn tap_on_element_removed_during_press_is_dropped() {
     assert!(!app.pointer(up(0, 150.0, 125.0)));
     assert_eq!(entries(&log), ["a press true"]);
     assert!(app.frame(0).is_none());
-    // Nothing is hit where the button was.
     assert!(!app.pointer(down(0, 150.0, 125.0)));
     app.pointer(up(0, 150.0, 125.0));
     assert_eq!(entries(&log), ["a press true"]);
@@ -963,8 +928,7 @@ fn topmost_handler_wins() {
             let b = cx.element();
             cx.bind_layout(b, || placed(100.0, 100.0, 200.0, 200.0));
             logging(cx, b, "b", &l);
-            // Painted last, without handlers: where it covers `a` and `b`, it takes the press
-            // and nothing is pressed.
+            // Painted last and without handlers: where it covers `a` and `b`, nothing is pressed.
             let c = cx.element();
             cx.bind_layout(c, || placed(150.0, 150.0, 200.0, 200.0));
             cx.bind_visual(c, || filled(CARD));
@@ -1009,7 +973,7 @@ fn overlay_without_handler_blocks_button_below() {
             let button = cx.element();
             cx.bind_layout(button, || placed(100.0, 100.0, 100.0, 50.0));
             logging(cx, button, "button", &l);
-            // A scrim over the top half of the button, with no handlers of its own.
+            // Covers the top half of the button and has no handlers.
             let scrim = cx.element();
             cx.bind_layout(scrim, || placed(0.0, 0.0, 400.0, 125.0));
             cx.bind_visual(scrim, || filled(SHADE));
@@ -1025,7 +989,6 @@ fn overlay_without_handler_blocks_button_below() {
     );
     app.pointer(up(0, 150.0, 110.0));
     assert!(entries(&log).is_empty());
-    // The half the scrim leaves uncovered still works.
     app.pointer(down(0, 150.0, 140.0));
     app.pointer(up(0, 150.0, 140.0));
     assert_eq!(
@@ -1044,7 +1007,6 @@ fn tap_on_button_label_bubbles_to_button() {
             let button = cx.element();
             cx.bind_layout(button, || placed(100.0, 100.0, 200.0, 60.0));
             logging(cx, button, "button", &l);
-            // Label inside a box inside the button: neither has handlers.
             let inner = cx.element();
             cx.bind_layout(inner, || LayoutStyle {
                 padding: Edges::all(4.0),
@@ -1074,7 +1036,7 @@ fn frame_time_follows_the_host_clock() {
     app.frame(5_000).expect("frame");
     assert_eq!(app.now_ns(), 5_000);
     assert!(app.frame(2_000).is_none());
-    // A clock that went back is the new base (keeping the old maximum would freeze animations).
+    // The new base: keeping the old maximum would freeze animations.
     assert_eq!(app.now_ns(), 2_000);
     app.frame(7_000);
     assert_eq!(app.now_ns(), 7_000);
@@ -1177,8 +1139,8 @@ fn separate_text_cards_share_one_layer() {
     let frame = app.frame(0).expect("frame");
     let glyphs = testing::instances(&frame.scene).glyphs.len() as u32;
     assert!(glyphs > 0);
-    // The second card's quad follows the first card's text but doesn't overlap it, so both
-    // cards draw as one quad batch and one glyph batch instead of a layer each.
+    // The second card does not overlap the first card's text, so both share a quad batch and a
+    // glyph batch.
     assert_eq!(
         frame.scene.batches(),
         [batch(Kind::Quad, 0, 2), batch(Kind::Glyph, 0, glyphs)]
@@ -1240,21 +1202,6 @@ fn panicking_handler_is_kept_and_the_app_stays_usable() {
     assert!(app.frame(0).is_none());
 }
 
-// ---- the clear colour, empty text, a disposed view ----
-
-#[test]
-fn dark_toggle_updates_the_default_clear_color() {
-    // Nothing reads `dark` and the root has no background: only the default clear changes.
-    let mut app = App::new(painter(), || |cx: &mut BuildCx| cx.element());
-    app.set_viewport(100, 100, 1.0);
-    assert_eq!(app.frame(0).expect("frame").clear, Rgba(255, 255, 255, 255));
-    app.set_system_dark(true);
-    let frame = app.frame(0).expect("the default clear color changed");
-    assert_eq!(frame.clear, Rgba(0, 0, 0, 255));
-    app.set_system_dark(true);
-    assert!(app.frame(0).is_none());
-}
-
 #[test]
 fn zero_size_text_paints_nothing() {
     for style in [sized(0.0, 20.0), sized(100.0, 0.0)] {
@@ -1276,7 +1223,7 @@ fn zero_size_text_paints_nothing() {
             .len();
         assert_eq!(glyphs, 0, "{style:?}");
     }
-    // Padding that eats the whole box counts too.
+    // Padding that takes the whole box counts too.
     let mut app = App::new(painter(), || {
         |cx: &mut BuildCx| {
             let root = cx.element();
@@ -1300,7 +1247,6 @@ fn zero_size_text_paints_nothing() {
 
 #[test]
 fn disposing_the_view_scope_leaves_the_app_usable() {
-    // The root builder disposes its own scope: the view is gone, the env is not.
     let mut app = App::new(painter(), || {
         |cx: &mut BuildCx| {
             Scope::current().expect("the view scope").dispose();
@@ -1313,7 +1259,6 @@ fn disposing_the_view_scope_leaves_the_app_usable() {
     assert!(testing::instances(&frame.scene).quads.is_empty());
     assert_eq!(frame.clear, Rgba(0, 0, 0, 255));
 
-    // A handler disposes the view scope it captured while building.
     let mut app = App::new(painter(), || {
         |cx: &mut BuildCx| {
             let view = Scope::current().expect("the view scope");
@@ -1334,9 +1279,6 @@ fn disposing_the_view_scope_leaves_the_app_usable() {
     assert!(!app.pointer(down(0, 50.0, 50.0)));
 }
 
-// ---- dynamic subtrees and layout signals ---------------------------------------------------
-
-/// A row `h` dp tall, filled so it paints.
 fn row(cx: &mut BuildCx, h: f32) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, move || LayoutStyle {
@@ -1370,7 +1312,6 @@ fn bind_children_rebuild_and_dispose_old() {
                     })
                     .collect()
             });
-            // A tap on the root grows the list: handlers may create subtrees.
             cx.on_tap(root, move || count.update(|n| *n += 1));
             root
         }
@@ -1446,7 +1387,7 @@ fn bind_keyed_children_keep_surviving_scopes() {
     assert_eq!(app.layout_of(two).map(|f| f.y), Some(0.0));
     assert_eq!(app.layout_of(after[3].1).map(|f| f.y), Some(20.0));
 
-    // Duplicate keys: the first occurrence wins, the others are ignored.
+    // The first of two equal keys wins.
     app.update(|| keys.set(vec![3, 3, 2, 3]));
     assert_eq!(per_key.borrow().len(), 4, "nothing new was built");
     assert_eq!(app.layout_nodes(), 3);
@@ -1541,7 +1482,7 @@ fn frame_signal_updates_after_layout() {
     assert_eq!(seen.borrow().last(), Some(&at(60.0)));
     assert_eq!(seen.borrow().len(), 3);
 
-    // A relayout that moves nothing writes nothing, and a change below the epsilon neither.
+    // A relayout that moves nothing writes nothing, and neither does a change below the epsilon.
     app.set_viewport(100, 120, 1.0);
     app.frame(0).expect("relayout");
     app.update(|| width.set(60.000_01));
@@ -1560,7 +1501,7 @@ fn layout_feedback_is_bounded() {
             let bar = cx.element();
             b.set(Some(bar));
             let frame = cx.frame_signal(bar);
-            // Always 10 dp wider than its last layout: never settles.
+            // Always 10 dp wider than its last layout.
             cx.bind_layout(bar, move || {
                 r.set(r.get() + 1);
                 LayoutStyle {
@@ -1579,8 +1520,7 @@ fn layout_feedback_is_bounded() {
     assert_eq!(runs.get(), 4, "three publish rounds");
     let bar = take(&bar_slot);
     assert_eq!(app.layout_of(bar).map(|f| f.w), Some(40.0));
-    // A cut layout asks for the next frame, which goes on with three rounds more, so that one
-    // which only needs time settles. This one never does: it stops after 8 such frames.
+    // A cut layout goes on in the next frame, for at most 8 frames.
     assert!(frame.wants_next, "the next frame goes on");
     for k in 1..=8 {
         let frame = app.frame(0).expect("a continued frame");
@@ -1664,8 +1604,6 @@ fn repaint_all_repaints_everything() {
     assert!(app.frame(0).is_none());
 }
 
-// ---- builds that panic ----
-
 #[test]
 fn panicking_keyed_build_leaves_nothing_behind() {
     let keys = slot::<Signal<Vec<u32>>>();
@@ -1701,7 +1639,6 @@ fn panicking_keyed_build_leaves_nothing_behind() {
         assert_eq!(app.layout_nodes(), nodes, "no orphaned elements");
         assert_eq!(app.live_reactive_nodes(), live, "no orphaned scopes");
     }
-    // The list still works afterwards.
     app.update(|| keys.set(vec![1, 2]));
     assert_eq!(app.layout_nodes(), nodes + 1);
 }
@@ -1734,20 +1671,15 @@ fn keyed_same_order_does_not_relayout() {
     app.frame(0).expect("frame");
     let measured = app.measure_calls();
     let keys = take(&keys);
-    // The same keys again (with a duplicate that is ignored): nothing moved.
     app.update(|| keys.set(vec![1, 2, 2]));
     assert!(app.frame(0).is_none(), "nothing to lay out or paint");
     assert_eq!(app.measure_calls(), measured);
-    // A real change still applies.
     app.update(|| keys.set(vec![2, 1]));
     assert!(app.frame(0).is_some());
 }
 
-// ---- transform, clip and culling ----
-
-/// A clipping viewport at (0, 100) dp, 400 × 200, whose children are translated by
-/// `(0, -shift)`: ten 400 × 100 rows at y = 0, 100, …, 900 inside it, each tappable (logged as
-/// `r0`…`r9`). The first frame is drawn.
+/// A clipping 400 × 200 dp viewport at (0, 100) dp whose children are moved by `(0, -shift)`: ten
+/// tappable 400 × 100 rows, logged as `r0` to `r9`.
 fn clipped_rows(clip: bool) -> (App, Log, Signal<f32>) {
     let log: Log = Rc::default();
     let shift = slot::<Signal<f32>>();
@@ -1800,12 +1732,12 @@ fn transform_moves_paint_and_hits_without_relayout() {
     let passes = app.layout_passes();
     app.update(|| shift.set(150.0));
     let i = testing::instances(&app.frame(0).expect("a transform change repaints").scene);
-    // Row 0 at 100 - 150 = -50 (no clip: drawn off the top).
+    // Row 0 is at 100 - 150 = -50.
     assert_eq!(i.quads[0].bounds, [0.0, -50.0, 400.0, 100.0]);
     assert_eq!(i.quads[2].bounds, [0.0, 150.0, 400.0, 100.0]);
     assert_eq!(app.layout_passes(), passes, "no relayout");
     assert_eq!(app.measure_calls(), measured);
-    // y = 160 is row 2 (drawn at 150..250), not row 0 (laid out at 100..200).
+    // y = 160 is in row 2 as drawn (150..250) and in row 0 as laid out (100..200).
     tap_at(&mut app, 200.0, 160.0);
     assert_eq!(entries(&log), ["r2 press true", "r2 press false", "r2 tap"]);
 }
@@ -1813,10 +1745,9 @@ fn transform_moves_paint_and_hits_without_relayout() {
 #[test]
 fn clip_limits_hits_to_the_clipping_box() {
     let (mut app, log, shift) = clipped_rows(true);
-    // Row 2 is laid out at 300..400 dp: below the viewport (100..300), so not hit.
+    // Row 2 is laid out at 300..400, below the viewport.
     tap_at(&mut app, 200.0, 350.0);
     assert!(entries(&log).is_empty(), "{:?}", entries(&log));
-    // Scrolled by 150: row 3 is drawn at 250..350, cut at 300.
     app.update(|| shift.set(150.0));
     app.frame(0).expect("repaint");
     tap_at(&mut app, 200.0, 320.0);
@@ -1832,11 +1763,11 @@ fn clip_limits_hits_to_the_clipping_box() {
 #[test]
 fn culling_skips_offscreen_elements() {
     let (mut app, _log, shift) = clipped_rows(true);
-    // The root, the viewport, and rows 0 and 1 (row 2 starts at the clip's bottom edge).
+    // The root, the viewport, and rows 0 and 1. Row 2 starts at the clip's bottom edge.
     assert_eq!(app.painted_count(), 4);
     app.update(|| shift.set(450.0));
     let frame = app.frame(0).expect("repaint");
-    // Rows 4 (drawn at 50..150, cut to 100..150), 5 and 6 (250..350, cut at 300).
+    // Row 4 is drawn at 50..150, cut to 100..150, and row 6 at 250..350, cut at 300.
     assert_eq!(app.painted_count(), 5);
     let quads = testing::instances(&frame.scene).quads;
     assert_eq!(quads.len(), 3, "only the visible rows paint");
@@ -1890,7 +1821,6 @@ fn on_down_can_swallow_the_tap() {
     tap_at(&mut app, 200.0, 120.0);
     assert_eq!(downs.get(), 1);
     assert!(entries(&log).is_empty(), "swallowed: {:?}", entries(&log));
-    // A held swallowed touch does not long-press, and a drag still pans.
     app.pointer(down(0, 200.0, 120.0));
     assert_eq!(app.next_deadline_ns(), None, "no long-press timer");
     app.pointer(mv(0, 200.0, 140.0));
@@ -1898,7 +1828,6 @@ fn on_down_can_swallow_the_tap() {
     assert_eq!(entries(&log), ["pan Start", "pan End"]);
     log.borrow_mut().clear();
 
-    // A second pointer does not reach `on_down`.
     app.pointer(down(0, 200.0, 120.0));
     app.pointer(down(1, 200.0, 120.0));
     assert_eq!(downs.get(), 3);
@@ -1923,7 +1852,7 @@ fn shadow_reaching_into_the_clip_is_not_culled() {
                 clip: true,
                 ..Visual::default()
             });
-            // 6 dp below the clip, with a 4 dp blur: its 3-sigma shadow reaches 12 dp up.
+            // 6 dp below the clip. The 3-sigma shadow of a 4 dp blur reaches 12 dp up.
             let card = cx.element();
             cx.bind_layout(card, || placed(0.0, 206.0, 400.0, 50.0));
             cx.bind_visual(card, || Visual {
@@ -1946,10 +1875,8 @@ fn shadow_reaching_into_the_clip_is_not_culled() {
     assert!(i.quads.is_empty(), "the card itself is clipped away");
 }
 
-// ---- pass-through and back ------------------------------------------------------------------
-
-/// A button at (100, 100) dp, 100 × 50, under a full-screen overlay whose own box passes
-/// input through while `through` is true, with a small button of its own at (300, 600).
+/// A 100 × 50 dp button at (100, 100) under a full-screen overlay that passes input through while
+/// `through`, with a small button of its own at (300, 600).
 fn overlay_app(through: bool) -> (App, Log, Signal<bool>) {
     let log: Log = Rc::default();
     let l = log.clone();
@@ -1980,33 +1907,26 @@ fn overlay_app(through: bool) -> (App, Log, Signal<bool>) {
     (app, log, take(&s))
 }
 
-fn tap_point(app: &mut App, x: f32, y: f32) {
-    app.pointer(down(0, x, y));
-    app.pointer(up(0, x, y));
-}
-
 #[test]
 fn pass_through_box_lets_input_reach_what_is_below() {
     let (mut app, log, through) = overlay_app(true);
-    tap_point(&mut app, 150.0, 125.0);
+    tap_at(&mut app, 150.0, 125.0);
     assert_eq!(
         entries(&log),
         ["below press true", "below press false", "below tap"]
     );
-    // Its children are still hit where they are.
     log.borrow_mut().clear();
-    tap_point(&mut app, 320.0, 620.0);
+    tap_at(&mut app, 320.0, 620.0);
     assert_eq!(
         entries(&log),
         ["inner press true", "inner press false", "inner tap"]
     );
 
-    // Turned off, the overlay blocks again at once, before any frame.
     log.borrow_mut().clear();
     app.update(|| through.set(false));
-    tap_point(&mut app, 150.0, 125.0);
+    tap_at(&mut app, 150.0, 125.0);
     assert!(entries(&log).is_empty(), "{:?}", entries(&log));
-    tap_point(&mut app, 320.0, 620.0);
+    tap_at(&mut app, 320.0, 620.0);
     assert_eq!(
         entries(&log),
         ["inner press true", "inner press false", "inner tap"]
@@ -2026,7 +1946,7 @@ fn pass_through_paints_as_usual() {
 
 type BackLog = Rc<RefCell<Vec<(&'static str, BackEvent)>>>;
 
-/// Registers a back handler on a new element that logs under `name` and returns `handled`.
+/// Registers a back handler that logs under `name` and answers `handled`.
 fn back_target(
     cx: &mut BuildCx,
     name: &'static str,
@@ -2072,7 +1992,7 @@ fn back_goes_to_the_latest_live_handler() {
     assert!(app.back(BackEvent::Invoked));
     assert_eq!(*log.borrow(), [("second", BackEvent::Invoked)]);
 
-    // Fractions are clamped to 0..=1; a NaN one is dropped.
+    // Clamped to 0..=1, and a NaN is dropped.
     log.borrow_mut().clear();
     assert!(app.back(BackEvent::Progress { fraction: 2.0 }));
     assert!(app.back(BackEvent::Progress { fraction: -1.0 }));
@@ -2092,7 +2012,6 @@ fn back_goes_to_the_latest_live_handler() {
     app.update(|| take(&enabled).set(false));
     assert!(!app.can_go_back(), "follows the enabled signal");
 
-    // Gone with its scope: the earlier one gets the events.
     log.borrow_mut().clear();
     app.update(|| take(&scope).dispose());
     assert!(!app.can_go_back(), "the first handler is disabled");
@@ -2166,13 +2085,12 @@ fn boxed_views_build() {
     });
     app.set_viewport(10, 10, 1.0);
     let frame = app.frame(0).expect("frame");
-    // The boxed view is the root: its background is the clear colour, not a quad.
+    // The root's background is the clear colour, so it is no quad.
     assert_eq!(frame.clear, CARD);
     assert!(testing::instances(&frame.scene).quads.is_empty());
 }
 
-/// A 100 × 50 dp button at (100, 100) dp built in a child scope, whose tap runs `tapped`; and
-/// the scope. The first frame is drawn.
+/// A 100 × 50 dp button at (100, 100) in a child scope, whose tap runs `tapped`.
 fn button_in_scope(mut tapped: impl FnMut(Signal<u32>) + 'static) -> (App, Scope) {
     let scope = slot::<Scope>();
     let s = scope.clone();
@@ -2217,7 +2135,7 @@ fn timer_set_in_handler_dies_with_the_element_scope() {
     });
     tap_button(&mut app);
     app.update(|| child.dispose());
-    // The timer went with the scope: it never fires (and never writes the dead state).
+    // The timer went with the scope.
     for ms in [50, 150, 300] {
         app.frame(ms * 1_000_000);
     }
@@ -2230,11 +2148,10 @@ fn signal_created_in_handler_is_freed_with_the_element_scope() {
     let made: Rc<Cell<Option<Signal<u32>>>> = Rc::default();
     let m = made.clone();
     let (mut app, child) = button_in_scope(move |_| m.set(Some(signal(7_u32))));
-    // The nodes the button's scope owns besides what the tap makes.
+    // What the button's scope owns besides what the tap makes.
     let with_button = app.live_reactive_nodes();
     tap_button(&mut app);
-    // Two nodes: each handler call runs in a scope of its own (kept until the next call,
-    // since this one made something), and the signal the call made inside it.
+    // The call's scope, which is kept until the next call, and the signal made in it.
     assert_eq!(
         app.live_reactive_nodes(),
         with_button + 2,
@@ -2281,11 +2198,8 @@ fn ticker_started_in_handler_stops_with_the_element_scope() {
     assert!(!wants, "and no frames asked for");
 }
 
-// ---- pointer positions and on-top painting --------------------------------------------------
-
-/// A 400 × 800 dp viewport at `scale` with a parent at (50, 60) dp, 300 × 300, with 10 dp
-/// padding, that translates its children by (5, -7): its first child, a 100 × 80 dp box, is
-/// drawn at (65, 63) dp. `wire` registers the handlers on that child.
+/// A 300 × 300 dp parent at (50, 60) dp with 10 dp of padding moves its children by (5, -7), so its
+/// 100 × 80 dp child is drawn at (65, 63) dp. `wire` registers the child's handlers.
 fn local_app(scale: f32, wire: impl FnOnce(&mut BuildCx, ElementId) + 'static) -> App {
     let mut app = App::new(painter(), move || {
         move |cx: &mut BuildCx| {
@@ -2361,9 +2275,8 @@ fn long_press_at_reports_local_position() {
     assert_eq!(entries(&log), ["long", "long at 20 20"]);
 }
 
-/// Two overlapping siblings `a` (first, 0..200) and `b` (second, 100..300) on both axes; `a`
-/// has a child `c` at (150, 150) dp, 100 × 100, on top when `on_top`. All three log their taps.
-/// Returns `c` too.
+/// `a` (0..200 on both axes) is under its sibling `b` (100..300). `c`, a 100 × 100 child of `a` at
+/// (150, 150) dp, is on top when `on_top`.
 fn overlapping(on_top: bool) -> (App, Log, ElementId) {
     let log: Log = Rc::default();
     let l = log.clone();
@@ -2419,7 +2332,7 @@ fn on_top_paints_last_and_hits_first() {
     tap_at(&mut app, 175.0, 175.0);
     assert_eq!(entries(&log), ["c press true", "c press false", "c tap"]);
     log.borrow_mut().clear();
-    // Outside `c`, `b` still covers `a`.
+    // Outside `c`, `b` covers `a`.
     tap_at(&mut app, 120.0, 120.0);
     assert_eq!(entries(&log), ["b press true", "b press false", "b tap"]);
 }
@@ -2439,7 +2352,6 @@ fn on_top_ignores_ancestor_clip() {
                 ..Visual::default()
             });
             cx.bind_transform(viewport, || Transform::translate(0.0, -10.0));
-            // Half outside the clip, and one wholly below it.
             let half = cx.element();
             cx.bind_layout(half, || placed(0.0, 160.0, 100.0, 100.0));
             cx.bind_visual(half, || filled(CARD));
@@ -2468,7 +2380,6 @@ fn on_top_ignores_ancestor_clip() {
         lin(Rgba(200, 200, 200, 128)),
         "the inherited opacity"
     );
-    // Hit where they are drawn, outside the clip too.
     tap_at(&mut app, 50.0, 330.0);
     tap_at(&mut app, 250.0, 500.0);
     assert_eq!(
@@ -2494,7 +2405,6 @@ fn press_names_what_each_touch_and_click_presses() {
         move |cx: &mut BuildCx| {
             let root = cx.element();
             cx.bind_layout(root, || sized(400.0, 700.0));
-            // A button with a label inside, and a box with no handler.
             let button = cx.element();
             cx.bind_layout(button, || placed(100.0, 100.0, 200.0, 60.0));
             cx.on_tap(button, || {});
@@ -2522,14 +2432,14 @@ fn press_names_what_each_touch_and_click_presses() {
         app.pointer(up(0, x, y));
     };
 
-    // A touch on the label presses the button its press goes to.
+    // A touch on the label presses the button.
     tap(&mut app, 110.0, 110.0);
     assert_eq!(pressed(&mut app), Some(button));
-    // Each press is written, the same element again too.
+    // A second press of the same element is written too.
     let before = runs.get();
     tap(&mut app, 120.0, 120.0);
     assert_eq!(runs.get(), before + 1);
-    // With no handler on the path, the innermost element hit; on nothing, `None`.
+    // With no handler on the path it is the innermost element hit.
     tap(&mut app, 110.0, 310.0);
     assert_eq!(pressed(&mut app), Some(plain));
     tap(&mut app, 10.0, 10.0);
@@ -2537,14 +2447,12 @@ fn press_names_what_each_touch_and_click_presses() {
     tap(&mut app, 10.0, 750.0);
     assert_eq!(pressed(&mut app), None);
 
-    // A second pointer presses nothing.
     app.pointer(down(0, 110.0, 310.0));
     app.pointer(down(1, 110.0, 110.0));
     assert_eq!(pressed(&mut app), Some(plain));
     app.pointer(up(1, 110.0, 110.0));
     app.pointer(up(0, 110.0, 310.0));
 
-    // An accessibility click presses its target.
     app.accessibility_tree();
     let node = app.a11y_node(button).expect("the button has a node");
     assert!(app.accessibility_action(accesskit::ActionRequest {
@@ -2589,17 +2497,14 @@ fn within_follows_the_subtree() {
     assert!(!inside(root));
     assert!(!inside(c));
     assert!(!inside(gone), "a removed element");
-    // Moved out, it is out.
     app.with_cx(|cx| cx.set_children(c, &[b]));
     assert!(!inside(b));
-    // While the tree is borrowed it cannot tell: false, with no panic.
+    // It cannot tell while the tree is borrowed, and does not panic.
     app.with_cx(|cx| {
         let _changing = cx.tree.borrow_mut();
         assert!(!inside(a));
     });
 }
-
-// ---- input and gestures --------------------------------------------------------------
 
 fn fills(app: &mut App) -> Vec<[f32; 4]> {
     let frame = app.frame(0).expect("a repaint");
@@ -2631,7 +2536,6 @@ fn both_tap_handlers_panicking_re_raise_the_first() {
     let payload = ran.expect_err("the handlers panicked");
     assert_eq!(payload.downcast_ref::<&str>(), Some(&"first"));
     assert_eq!(entries(&log), ["tap", "tap at"], "both ran");
-    // Both handlers were kept.
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         tap_at(&mut app, 100.0, 100.0);
     }));
@@ -2641,9 +2545,8 @@ fn both_tap_handlers_panicking_re_raise_the_first() {
 
 #[test]
 fn element_removed_between_down_and_up_gets_no_call() {
-    // Each case is its own gesture on a fresh element, removed after the Down: the tap (at the
-    // Up) or the long press (at the 500 ms frame) comes with no paint since the removal, or
-    // after one. None of them is called, and none panics on a missing origin.
+    // The element goes after the `Down`. The tap comes at the `Up` and the long press at the 500 ms
+    // frame, with or without a paint in between.
     for (paint, long) in [(false, false), (false, true), (true, false), (true, true)] {
         let log: Log = Rc::default();
         let scope = slot::<Scope>();
@@ -2670,7 +2573,7 @@ fn element_removed_between_down_and_up_gets_no_call() {
         } else {
             assert_eq!(app.painted_count(), painted, "still the old paint");
         }
-        // The long press's timer fires at the start of the frame, before it paints.
+        // The long press fires at the start of the frame, before the paint.
         let up_ms = if long {
             app.frame(500_000_000);
             600
@@ -2717,7 +2620,7 @@ fn long_press_at_alone_is_a_long_press() {
 
 #[test]
 fn on_top_inside_on_top_paints_and_hits_after_it() {
-    // `overlapping(true)`'s `c` gets a child `d` at (175, 175) dp, 50 × 50, on top as well.
+    // `c` gets a child `d` at (175, 175) dp, 50 × 50, on top as well.
     let log: Log = Rc::default();
     let l = log.clone();
     let mut app = App::new(painter(), move || {
@@ -2781,15 +2684,11 @@ fn set_on_top_toggles_after_the_first_frame() {
     );
     tap_at(&mut app, 175.0, 175.0);
     assert_eq!(entries(&log), ["b press true", "b press false", "b tap"]);
-    // Setting the same value again repaints nothing.
     app.with_cx(|cx| cx.set_on_top(c, false));
     assert!(app.frame(0).is_none());
 }
 
-// ---- host-fed env -----------------------------------------------------------------------
-
-/// An app whose root reads every host-fed env value: the safe area pads it, the emoji state
-/// colours it, the stats line is its text. Returns the app (one frame drawn) and its env.
+/// The safe area pads the root, the emoji state colours it, and the stats line is its text.
 fn host_fed_app() -> (App, Env) {
     let made = slot::<Env>();
     let m = Rc::clone(&made);
@@ -2917,7 +2816,8 @@ fn dark_follows_the_system_until_the_app_overrides() {
 
 #[test]
 fn system_dark_repaints_the_default_clear_color() {
-    // Nothing reads `dark` and the root has no background: only the default clear changes.
+    // Nothing reads `dark` and the root has no background, so only the default clear colour
+    // changes.
     let mut app = App::new(painter(), || |cx: &mut BuildCx| cx.element());
     app.set_viewport(100, 100, 1.0);
     assert_eq!(app.frame(0).expect("frame").clear, Rgba(255, 255, 255, 255));
@@ -2928,22 +2828,26 @@ fn system_dark_repaints_the_default_clear_color() {
     assert!(app.frame(0).is_none(), "the same value");
 }
 
-#[test]
-fn dark_is_held_to_the_choice_once_the_host_or_app_set_one() {
+fn bare_app() -> (App, Env) {
     let made = slot::<Env>();
     let m = Rc::clone(&made);
-    let mut app = App::new(painter(), move || {
+    let app = App::new(painter(), move || {
         move |cx: &mut BuildCx| {
             m.set(Some(cx.env()));
             cx.element()
         }
     });
-    let env = take(&made);
+    (app, take(&made))
+}
+
+#[test]
+fn dark_is_held_to_the_choice_once_the_host_or_app_set_one() {
+    let (mut app, env) = bare_app();
     // Before any choice, a direct write sets `dark`.
     app.update(|| env.dark.set(true));
     assert!(app.update(|| env.dark.get_untracked()));
     app.update(|| env.dark.set(false));
-    // Once the system setting came, it is what `dark` shows: a direct write is undone.
+    // Once the system setting came, a direct write is undone.
     app.set_system_dark(true);
     app.update(|| env.dark.set(false));
     assert!(app.update(|| env.dark.get_untracked()));
@@ -2954,22 +2858,13 @@ fn dark_is_held_to_the_choice_once_the_host_or_app_set_one() {
 
 #[test]
 fn start_values_do_not_take_dark_over() {
-    let made = slot::<Env>();
-    let m = Rc::clone(&made);
-    let mut app = App::new(painter(), move || {
-        move |cx: &mut BuildCx| {
-            m.set(Some(cx.env()));
-            cx.element()
-        }
-    });
-    let env = take(&made);
-    // A light system and no override are the start values: setting them changes nothing, so
-    // a direct write still sets `dark`.
+    let (mut app, env) = bare_app();
+    // These are the start values, so setting them changes nothing and a direct write still counts.
     app.set_system_dark(false);
     app.update(|| env.dark_override.set(None));
     app.update(|| env.dark.set(true));
     assert!(app.update(|| env.dark.get_untracked()));
-    // Once one has left its start value, it holds for good, also after going back to it.
+    // Once one has left its start value, it holds for good.
     app.set_system_dark(true);
     app.set_system_dark(false);
     app.update(|| env.dark.set(true));
@@ -2978,7 +2873,7 @@ fn start_values_do_not_take_dark_over() {
 
 #[test]
 fn a_system_change_the_override_absorbs_requests_no_frame() {
-    // The bare root, and a root whose binding reads `dark`; each hands out its env.
+    // The bare root, and a root whose binding reads `dark`.
     let made = slot::<Env>();
     let (m1, m2) = (Rc::clone(&made), Rc::clone(&made));
     let bare = move || {
@@ -3007,7 +2902,7 @@ fn a_system_change_the_override_absorbs_requests_no_frame() {
         app.update(|| env.dark_override.set(Some(true)));
         assert!(app.frame(0).is_some(), "app {i}: the first frame");
         assert!(app.frame(0).is_none(), "app {i}: idle");
-        // The app chose dark: the system going light changes nothing on screen.
+        // The app chose dark.
         app.set_system_dark(false);
         assert!(
             app.update(|| env.dark.get_untracked()),
@@ -3028,8 +2923,8 @@ fn a_system_change_the_override_absorbs_requests_no_frame() {
 
 #[test]
 fn a_dark_change_repaints_even_when_an_effect_panics_in_that_flush() {
-    // Nothing binds `dark`: only the default clear color shows the change. The effect reads
-    // `dark` and panics once it is true, in the same flush that `follow_theme` turned it on.
+    // The effect panics in the flush in which `follow_theme` turns `dark` on. Only the default
+    // clear colour shows the change.
     let mut app = App::new(painter(), || {
         |cx: &mut BuildCx| {
             let dark = cx.env().dark;
@@ -3106,15 +3001,12 @@ fn setting_the_same_host_value_requests_no_frame() {
     assert_eq!(app.next_deadline_ns(), deadline);
     assert_eq!(reads(&mut app), before);
 
-    // A change of each still repaints.
     app.set_frame_stats("ui 2 ms".to_owned());
     assert!(app.frame(0).is_some(), "a new stats line");
     app.set_color_emoji(false);
     assert!(app.frame(0).is_some(), "a new emoji state");
 }
 
-/// The host's word that it drops the copy of a shown secret reaches `Env::secret_copies`, true at
-/// start; only a change writes it.
 #[test]
 fn secret_copies_reach_the_env_once() {
     let (mut app, env) = host_fed_app();
@@ -3129,8 +3021,6 @@ fn secret_copies_reach_the_env_once() {
     assert!(app.frame(0).is_none(), "nothing shown reads it");
 }
 
-/// The host's word that its platform shows no caret handle reaches `Env::caret_handle`, true at
-/// start; only a change writes it.
 #[test]
 fn caret_handle_reaches_the_env_once() {
     let (mut app, env) = host_fed_app();
@@ -3145,8 +3035,6 @@ fn caret_handle_reaches_the_env_once() {
     assert!(app.frame(0).is_none(), "nothing shown reads it");
 }
 
-/// The host's power-saving state reaches `Env::power_saving`, false at
-/// start; only a change writes it (what reads it runs once per change).
 #[test]
 fn power_saving_reaches_the_env_and_only_a_change_writes_it() {
     let (mut app, env) = host_fed_app();
@@ -3169,8 +3057,6 @@ fn power_saving_reaches_the_env_and_only_a_change_writes_it() {
     assert_eq!((runs.get(), seen.get()), (3, false));
 }
 
-/// The host's reduce-motion state reaches `Env::reduce_motion`, false at start; only a change
-/// writes it, and it asks for no frame.
 #[test]
 fn reduce_motion_reaches_env_and_writes_on_change() {
     let (mut app, env) = host_fed_app();

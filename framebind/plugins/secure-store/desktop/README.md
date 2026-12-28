@@ -35,7 +35,8 @@ framebind_desktop::app!(|| {
 
 The id has at least two parts split by dots, each of ASCII letters, digits and `_` and starting with
 a letter, and 247 bytes at most. It is used in lower case. Under a changed id none of the old
-secrets is found.
+secrets is found. In an app of `framebind create` it is the value of `desktop.id` in
+`framebind-desktop.properties`. Nothing compares the two, so a change of one is a change of both.
 
 ## What it protects on Windows
 
@@ -82,9 +83,15 @@ under the app's name.** `in_hardware()` is `NoHardware`.
   database may not be open in a tab or its group not be shown, KWallet's file with the attributes
   may be lost. A vault that has data under a key treats `None` as a lost key: it asks for the
   password, makes no new key for the old data and deletes nothing.
+- **`delete` can be `true` while a copy is left:** in a second KeePassXC database that is locked,
+  since KeePassXC does not say what is in one. An app that has to be sure calls `clear`, which is
+  `Locked` in that state; it calls `unlock`, and then `clear` again.
 - **Names are visible.** The app's id and the name of each secret are attributes and the label of
   the item. KWallet writes attributes to a plain file, and KeePassXC shows the label in a
   notification when an item is read.
+- **An answer that comes too late is not kept.** When the keyring does not give a secret within 5 s
+  the connection ends with the call, and the late answer with it. A keyring that opened an item for
+  that connection alone (KeePassXC) finds it locked at the next call, and the app calls `unlock`.
 - **The secret crosses the session bus as it is** (the `plain` transfer), over the user's own
   socket.
 - **A keyring with an empty password is on the disk unencrypted,** and does not say so.
@@ -95,8 +102,10 @@ under the app's name.** `in_hardware()` is `NoHardware`.
 
 ## What each keyring does
 
-Read in the sources of the versions named. **None of them has been run with this crate:** the tests
-run against a fake service that behaves so.
+Read in the sources of the versions named; the tests run against a fake service that behaves so.
+All three also ran with this crate on 2026-12-28, in the versions of Debian 13 (GNOME Keyring 48.0,
+KWallet 6.13.0, KeePassXC 2.7.10), over `dbus-daemon` and `dbus-broker`, with nobody at a window.
+**What a person does at a window, and the keyring of a person's own desktop, have not been tried.**
 
 | | GNOME Keyring 48 | KWallet 6.13 | KeePassXC 2.7.10 |
 | --- | --- | --- | --- |
@@ -104,6 +113,7 @@ run against a fake service that behaves so.
 | Says what a locked collection holds | yes | yes | no, so "nothing found" beside a locked one is `Locked` |
 | A new item | at once | at once; on the disk about 5 s later | behind a prompt, also with nothing to ask |
 | A deleted item | at once | at once | behind a prompt, which as installed asks the user; it goes to the recycle bin |
+| A secret it does not take | none | none | one that holds a reference, `{REF:...}` |
 | A prompt that is given up | closes its window | leaves its window | leaves its window |
 
 KWallet 5.97 to 5.99 refuses the plain transfer, and every call is `Unavailable`.
@@ -113,6 +123,12 @@ gives it up then and the call is `Locked`. **The window stays, and a later "yes"
 the item.** A put after that, in the same run of the app, makes a new item, which the late "yes"
 does not reach. After a restart of the app the window is not known any more. No other call but
 `unlock` shows a window.
+
+**KeePassXC (2.7.0 and later) refuses a secret that holds one of its references,** such as
+`{REF:P@I:46C9B1FFBD4ABC4BBB260C6190BAD20C}`, anywhere in it and in any case of letters. The put is
+`Refused`, and an old secret under that name stays as it was. Other placeholders (`{TITLE}`,
+`{T-CONV:...}`) are kept and read unchanged. An app that has to keep such a text encodes it first,
+in Base64 for example.
 
 The crate docs have the answer to each call by the state of the keyring, the time limits, and what
 is wiped.

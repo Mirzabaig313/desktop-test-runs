@@ -10,8 +10,8 @@ use std::sync::{Arc, mpsc};
 use unicode_segmentation::UnicodeSegmentation;
 
 impl FontCollection {
-    /// The font runs of [`Self::itemise_after`] of text with nothing before it, as (byte
-    /// range, font id): its runs with neighbours of one font joined, whatever their scripts.
+    /// The font runs of [`Self::itemise_after`] with nothing before the text, joined whatever their
+    /// scripts.
     pub(crate) fn itemise(&mut self, text: &str) -> Vec<(std::ops::Range<usize>, u32)> {
         let mut out: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
         for run in self.itemise_after(text, Carry::default()).0 {
@@ -28,8 +28,8 @@ fn order(c: &FontCollection) -> Vec<(&str, u32)> {
     c.slots.iter().map(|s| (s.file.as_str(), s.index)).collect()
 }
 
-/// Id of the ja family: the test loader's CJK file is a plain .ttf, so only face 0 of it
-/// opens and the zh/ko families (faces 1 to 3) count as missing.
+/// The id of the ja family. The loader's CJK file is a plain .ttf, so only face 0 opens and the zh
+/// and ko families count as missing.
 fn cjk_id(c: &FontCollection) -> u32 {
     c.slots
         .iter()
@@ -55,7 +55,6 @@ fn parses_families_and_fallback_order() {
     want.extend([(EMOJI_FILE, 0), (SYMBOLS_FILE, 0)]);
     assert_eq!(order(&c), want);
 
-    // A Japanese locale moves the ja family right after the primary font.
     let mut ja = vec![(PRIMARY_FILE, 0), (CJK_FILE, 0), (ARABIC_FILE, 0)];
     ja.extend(tail);
     ja.extend([(CJK_FILE, 2), (CJK_FILE, 3), (CJK_FILE, 1)]);
@@ -63,7 +62,6 @@ fn parses_families_and_fallback_order() {
     for lang in ["ja", "ja-JP", "JA_jp"] {
         assert_eq!(order(&fixture_collection(Some(lang)).0), ja, "{lang}");
     }
-    // "en" and "und" match nothing.
     for lang in ["en", "und", ""] {
         assert_eq!(order(&fixture_collection(Some(lang)).0), want, "{lang}");
     }
@@ -77,7 +75,6 @@ fn itemises_latin_and_japanese_runs() {
     let cjk = cjk_id(&c);
     let split = "Network ".len();
     let back = text.len() - "ok".len();
-    // The space after "Network" stays in the Latin run; ", " follows the Japanese run.
     assert_eq!(
         runs,
         vec![(0..split, 0), (split..back, cjk), (back..text.len(), 0)]
@@ -89,10 +86,8 @@ fn itemises_latin_and_japanese_runs() {
     assert!(glyphs.iter().any(|&(f, _)| f == 0));
     assert!(glyphs.iter().any(|&(f, _)| f == cjk));
 
-    // With a Japanese locale the same text uses the ja family (id 1).
     let (mut ja, _) = fixture_collection(Some("ja"));
     assert_eq!(ja.itemise(text)[1].1, 1);
-    // Neutral characters at the start take the font of the run after them.
     let (mut c, _) = fixture_collection(None);
     let lead = " 「日本」";
     let cjk = cjk_id(&c);
@@ -103,13 +98,10 @@ fn itemises_latin_and_japanese_runs() {
 fn cluster_never_split_across_fonts() {
     let (mut c, _) = fixture_collection(None);
     let cjk = cjk_id(&c);
-    // The Latin font has "e" but no combining acute: the whole cluster moves to a font
-    // that has both.
+    // The Latin font has "e" but no combining acute, so the whole cluster moves.
     let text = "xe\u{301}y";
     assert_eq!(c.itemise(text), vec![(0..1, 0), (1..4, cjk), (4..5, 0)]);
-    // A kana with a combining voiced mark.
     assert_eq!(c.itemise("か\u{3099}"), vec![(0.."か\u{3099}".len(), cjk)]);
-    // Runs only ever start and end on grapheme boundaries, whatever the mix.
     let mixed =
         "a\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}日\u{FE0F}e\u{301}\u{1F1E9}\u{1F1EA}b\u{200D}";
     let bounds: Vec<usize> = mixed
@@ -130,7 +122,6 @@ fn cluster_never_split_across_fonts() {
             "{r:?}"
         );
     }
-    // Every glyph of the "é" cluster comes from the CJK font.
     let mut p = TextPainter::with_collection(c);
     let l = p.layout(text, &TextStyle::default(), None);
     let fonts: Vec<u32> = l.lines[0].glyphs.iter().map(|g| g.font).collect();
@@ -147,16 +138,14 @@ fn missing_coverage_falls_back_then_notdef() {
     let (c, _) = fixture_collection(None);
     let cjk = cjk_id(&c);
     let mut p = TextPainter::with_collection(c);
-    // Latin from the primary font, Japanese from the fallback; Arabic letters, Arabic-Indic
-    // digits and emoji are in no font the loader can open, so they are .notdef from the
-    // primary font.
+    // Arabic letters, Arabic-Indic digits and emoji are in no font the loader has, so they are
+    // `.notdef` of the primary font.
     let glyphs = glyph_fonts(&mut p, "a日\u{628}\u{663}\u{1F600}");
     assert_eq!(glyphs.len(), 5, "{glyphs:?}");
     assert_eq!(glyphs[0].0, 0);
     assert_eq!(glyphs[1].0, cjk);
     assert!(glyphs[0].1 != 0 && glyphs[1].1 != 0);
     assert_eq!(&glyphs[2..], &[(0, 0), (0, 0), (0, 0)]);
-    // Ignorable characters do not count against coverage: "日" + VS16 still uses the CJK font.
     let glyphs = glyph_fonts(&mut p, "日\u{FE0F}");
     assert!(glyphs.iter().all(|&(f, _)| f == cjk), "{glyphs:?}");
 }
@@ -171,9 +160,8 @@ fn lazy_loading_reads_fallback_only_when_needed() {
     glyph_fonts(&mut p, "Latin only, 123. Caf\u{e9}!");
     assert_eq!(log().len(), 1, "Latin needs no fallback");
 
-    // The first Japanese character reads only the CJK file (the script hint skips the
-    // Arabic, Ethiopic, Hebrew and Thai files), once for its three faces in a row (zh-Hans,
-    // zh-Hant, ja).
+    // The script hint skips the Arabic, Ethiopic, Hebrew and Thai files. The CJK file is read once
+    // for its three faces in a row (zh-Hans, zh-Hant, ja).
     glyph_fonts(&mut p, "日本");
     let after_ja = log();
     let mut want = vec![PRIMARY_FILE, CJK_FILE];
@@ -182,9 +170,8 @@ fn lazy_loading_reads_fallback_only_when_needed() {
     glyph_fonts(&mut p, "日本語のテキスト");
     assert_eq!(log(), after_ja, "loaded fonts stay loaded");
 
-    // A character no font has tries the emoji family first (it is an emoji), then probes
-    // every remaining fallback once, never again. The ko face shares the loaded CJK file's
-    // bytes, so it costs no read.
+    // A character no font has tries the emoji family first, then every remaining fallback once. The
+    // ko face shares the loaded CJK file's bytes.
     glyph_fonts(&mut p, "\u{1F600}");
     want.extend([
         EMOJI_FILE,
@@ -197,12 +184,10 @@ fn lazy_loading_reads_fallback_only_when_needed() {
     assert_eq!(log(), want);
     glyph_fonts(&mut p, "\u{1F600}\u{628}日");
     assert_eq!(log(), want);
-    // Probed fonts that cover nothing used are not kept in memory.
     let kept = p.fonts().slots.iter().filter(|s| s.is_loaded()).count();
     assert_eq!(kept, 2, "the primary and the CJK font");
 }
 
-/// What a host uses when its font list cannot be used: no fallback, so Japanese is `.notdef`.
 #[test]
 fn a_single_font_has_no_fallback() {
     let mut p = TextPainter::with_collection(FontCollection::single(latin_font()));
@@ -215,16 +200,13 @@ fn a_single_font_has_no_fallback() {
 #[test]
 fn script_hints_read_only_the_needed_files() {
     let emoji_file = EMOJI_FILE;
-    // The first Japanese character on a non-CJK locale reads the primary font and the CJK
-    // file only.
     let (c, reads) = fixture_collection(None);
     let cjk = cjk_id(&c);
     let mut p = TextPainter::with_collection(c);
     assert!(glyph_fonts(&mut p, "日").iter().all(|&(f, _)| f == cjk));
     assert_eq!(*reads.lock().expect("log"), vec![PRIMARY_FILE, CJK_FILE]);
 
-    // The first emoji reads only the emoji family's file, never the CJK .ttc, and goes to
-    // the emoji font even though the primary font has "©" too.
+    // It goes to the emoji font even though the primary font has "©" too.
     let (c, reads) = fixture_collection(None);
     let emoji = c
         .slots
@@ -239,8 +221,7 @@ fn script_hints_read_only_the_needed_files() {
     );
     assert_eq!(*reads.lock().expect("log"), vec![PRIMARY_FILE, emoji_file]);
 
-    // Text-presentation symbols follow the chain: "©" alone is the primary font's, and
-    // "★" (no emoji font has it here, the CJK font does) comes from the CJK font.
+    // "©" alone is the primary font's, and "★" comes from the CJK font.
     assert!(glyph_fonts(&mut p, "\u{a9}").iter().all(|&(f, _)| f == 0));
     let star = glyph_fonts(&mut p, "\u{2605}");
     let cjk = cjk_id(p.fonts());
@@ -258,7 +239,6 @@ fn locale_tags_pick_the_cjk_face() {
     };
     let cjk = |a: u32, b: u32| vec![(CJK_FILE.to_owned(), a), (CJK_FILE.to_owned(), b)];
     let arabic = (ARABIC_FILE.to_owned(), 0);
-    // ja: the ja face (0) first; ko: the ko face (1).
     assert_eq!(
         head("ja-JP"),
         vec![(CJK_FILE.to_owned(), 0), arabic.clone()]
@@ -267,15 +247,14 @@ fn locale_tags_pick_the_cjk_face() {
         head("ko-KR"),
         vec![(CJK_FILE.to_owned(), 1), arabic.clone()]
     );
-    // Traditional Chinese (face 3) first for Taiwan, Hong Kong, Macau or a Hant script;
-    // Simplified (face 2) first otherwise. Either way the other Chinese face is next.
+    // Traditional Chinese (face 3) for Taiwan, Hong Kong, Macau or a Hant script, else Simplified
+    // (face 2).
     for tag in ["zh-TW", "zh-HK", "zh-MO", "zh-Hant-HK", "zh-Hant", "zh_TW"] {
         assert_eq!(head(tag), cjk(3, 2), "{tag}");
     }
     for tag in ["zh-CN", "zh", "zh-Hans-HK", "zh-SG"] {
         assert_eq!(head(tag), cjk(2, 3), "{tag}");
     }
-    // Not a CJK locale: file order.
     assert_eq!(head("en-US")[0], arabic);
 }
 
@@ -284,7 +263,7 @@ fn coverage_ignores_code_points_past_unicode() {
     let groups = [
         (0x41, 0x45, 34),
         (0x46, 0x5A, 39),
-        // Runs past U+10FFFF: only the part inside Unicode counts.
+        // Runs past U+10FFFF.
         (0x10_FF00, 0x11_00FF, 2),
     ];
     let font = Font::from_bytes(with_cmap12(&crate::test_support::latin_bytes(), &groups), 0)
@@ -301,34 +280,29 @@ fn huge_cmap_groups_are_clamped_not_walked() {
         let bytes = crate::test_support::with_cmap(&latin, format, count, groups);
         Coverage::of(&Font::from_bytes(bytes, 0).expect("patched font parses")).0
     };
-    // A group to the end of the 32-bit range: its glyph ids pass 0xFFFF at U+1002E, and
-    // nothing past U+10FFFF counts. Walking it would take billions of steps.
+    // A group to the end of the 32-bit range. Its glyph ids pass 0xFFFF at U+1002E.
     assert_eq!(
         coverage(12, 1, &[(0x30, u32::MAX, 1)]),
         vec![(0x30, 0x1_002E)]
     );
-    // Groups wholly past Unicode add nothing, however many there are.
     let past: Vec<(u32, u32, u32)> = (0..16).map(|k| (0x11_0000 + k, u32::MAX, 1)).collect();
     assert_eq!(coverage(12, 16, &past), vec![]);
-    // A first glyph past 0xFFFF maps nothing; glyph 0 is .notdef.
     assert_eq!(coverage(12, 1, &[(0x41, 0x5A, 0x1_0000)]), vec![]);
     assert_eq!(coverage(12, 1, &[(0x41, 0x5A, 0)]), vec![(0x42, 0x5A)]);
-    // Format 13 maps a whole group to one glyph.
     assert_eq!(
         coverage(13, 1, &[(0x41, u32::MAX, 5)]),
         vec![(0x41, 0x10_FFFF)]
     );
     assert_eq!(coverage(13, 1, &[(0x41, 0x5A, 0)]), vec![]);
-    // A reversed group is empty.
     assert_eq!(coverage(13, 1, &[(0x5A, 0x41, 5)]), vec![]);
-    // A count past the table's end is not a usable font at all (see `Font::from_data`).
+    // A count past the table's end makes the font unusable.
     for count in [1000, u32::MAX] {
         let bytes = crate::test_support::with_cmap(&latin, 12, count, &[(0x41, 0x5A, 34)]);
         assert!(Font::from_bytes(bytes, 0).is_err(), "{count}");
     }
 }
 
-/// Coverage of `bytes` and the work it took (see [`cmap_work`]).
+/// The coverage of `bytes` and the work it took.
 fn coverage_work(bytes: Vec<u8>) -> (Vec<(u32, u32)>, u64) {
     let font = Font::from_bytes(bytes, 0).expect("patched font parses");
     CMAP_WORK.with(|w| w.set(0));
@@ -336,9 +310,8 @@ fn coverage_work(bytes: Vec<u8>) -> (Vec<(u32, u32)>, u64) {
     (ranges, CMAP_WORK.with(std::cell::Cell::get))
 }
 
-/// The code points the shaper maps to a real glyph, one lookup each through read-fonts'
-/// charmap, as harfrust maps a character: what [`Coverage::of`] must equal on a well-formed
-/// `cmap`, and hold within on a malformed one.
+/// The code points the shaper maps to a real glyph, one lookup each. [`Coverage::of`] must equal
+/// this on a well-formed `cmap` and stay within it on a malformed one.
 pub(super) fn looked_up(font: &Font) -> Vec<(u32, u32)> {
     let mut bits = vec![0u64; CODE_SPACE / 64];
     let marked = font.call(|model| {
@@ -357,19 +330,16 @@ pub(super) fn looked_up(font: &Font) -> Vec<(u32, u32)> {
 fn repeated_cmap_records_read_their_subtable_once() {
     use crate::test_support::{cmap_format12, latin_bytes, with_cmap_records};
     let latin = latin_bytes();
-    // 20,000 disjoint one-character groups.
     let groups: Vec<(u32, u32, u32)> = (0..20_000)
         .map(|k| (0x100 + 2 * k, 0x100 + 2 * k, 3))
         .collect();
     let sub = cmap_format12(&groups);
     let (one, _) = coverage_work(with_cmap_records(&latin, 1, &sub));
     assert_eq!(one.len(), 20_000);
-    // Every record names the same subtable: it is read once, not once per record.
     let (many, work) = coverage_work(with_cmap_records(&latin, 64, &sub));
     assert_eq!(many, one);
     assert!(work < 3 * 20_000, "{work}");
-    // More records than any real font has (they have at most ten) make a bad font, so the
-    // other readers' walks over the records stay short too.
+    // Real fonts have at most ten records.
     for records in [65, 2_000, u16::MAX] {
         let bytes = with_cmap_records(&latin, records, &sub);
         assert!(
@@ -383,8 +353,7 @@ fn repeated_cmap_records_read_their_subtable_once() {
 fn overlapping_format4_segments_cover_nothing_at_once() {
     use crate::test_support::{cmap_format4, latin_bytes, with_cmap_records};
     let latin = latin_bytes();
-    // 2,000 segments over the whole 16-bit range: a walk per code point of every segment
-    // would be 131 million lookups.
+    // A walk per code point of every segment would be 131 million lookups.
     let mut segments = vec![(0, 0xFFFE, 1); 2_000];
     segments.push((0xFFFF, 0xFFFF, 1));
     for records in [1, 64] {
@@ -393,7 +362,6 @@ fn overlapping_format4_segments_cover_nothing_at_once() {
         assert_eq!(ranges, vec![], "{records}");
         assert!(work < 3 * 2_001 + 64, "{records}: {work}");
     }
-    // Sorted, disjoint segments are read; what they cover is what lookups find.
     let segments = [
         (0x20, 0x7E, 1),
         (0xA0, 0xFF, -0x40),
@@ -413,7 +381,7 @@ fn overlapping_format4_segments_cover_nothing_at_once() {
 #[test]
 fn a_format6_cmap_covers_the_code_points_it_maps_to_a_real_glyph() {
     use crate::test_support::{latin_bytes, with_cmap_records};
-    // U+0041..U+0045 to glyphs 3, 4, 0, 6 and 7: the third maps to no glyph.
+    // U+0041..U+0045 to glyphs 3, 4, 0, 6 and 7.
     let glyphs = [3u16, 4, 0, 6, 7];
     let mut sub = Vec::new();
     let len = 10 + 2 * glyphs.len() as u16;
@@ -432,8 +400,6 @@ fn a_format6_cmap_covers_the_code_points_it_maps_to_a_real_glyph() {
     );
 }
 
-/// The fixtures' real `cmap`s (format 4 and 12) cover what the shaper maps, over the whole
-/// code space.
 #[test]
 fn fixture_coverage_is_what_the_shaper_maps() {
     use crate::test_support::{
@@ -453,17 +419,15 @@ fn fixture_coverage_is_what_the_shaper_maps() {
     }
 }
 
-/// Sorted, disjoint, inclusive code point ranges, as a [`Coverage`] holds them.
 type Ranges = Vec<(u32, u32)>;
 
-/// `bytes` opened, with its coverage and what the shaper maps.
 fn coverage_and_lookups(bytes: Vec<u8>) -> (Ranges, Ranges) {
     let font = Font::from_bytes(bytes, 0).expect("patched font parses");
     (Coverage::of(&font).0, looked_up(&font))
 }
 
-/// The fixture collection with the Latin font as the primary and `first` and `second` as the
-/// first two fallbacks (the Arabic and Ethiopic files); the other files are absent.
+/// The fixture collection with `first` and `second` as the first two fallbacks. The other files are
+/// absent.
 fn two_fallbacks(first: Vec<u8>, second: Vec<u8>) -> FontCollection {
     let latin = crate::test_support::latin_bytes();
     let load = move |file: &str| match file {
@@ -479,8 +443,7 @@ fn two_fallbacks(first: Vec<u8>, second: Vec<u8>) -> FontCollection {
 fn fallback_takes_the_font_the_shaper_maps_through() {
     use crate::test_support::{cmap_format4, cmap_format12, latin_bytes};
     let latin = latin_bytes();
-    // The first fallback's (3, 1) subtable maps U+0100, but the shaper reads its (3, 10)
-    // subtable, which does not: it would draw U+0100 as .notdef.
+    // The (3, 1) subtable maps U+0100, but the shaper reads the (3, 10) one, which does not.
     let bmp = cmap_format4(&[(0x41, 0x5A, 1), (0x100, 0x100, -0xFD), (0xFFFF, 0xFFFF, 1)]);
     let full = cmap_format12(&[(0x41, 0x5A, 66)]);
     let first = with_subtables(&latin, &[(3, 1, &bmp), (3, 10, &full)]);
@@ -504,7 +467,6 @@ fn fallback_takes_the_font_the_shaper_maps_through() {
 fn a_symbol_subtable_covers_what_the_shaper_maps() {
     use crate::test_support::{cmap_format4, latin_bytes};
     // The shaper prefers the symbol subtable (3, 0) to (3, 1), whose U+0050 it never reads.
-    // It maps U+0000 to U+00FF it does not find through U+F000 to U+F0FF.
     let symbol = cmap_format4(&[
         (0x30, 0x30, 1),
         (0xF041, 0xF042, 0x0FC2),
@@ -529,14 +491,13 @@ fn a_symbol_subtable_covers_what_the_shaper_maps() {
 
 #[test]
 fn mac_roman_coverage_is_what_the_shaper_maps() {
-    // With no Unicode subtable the shaper reads Mac Roman, and looks a code point past
-    // U+007F up by its Mac Roman byte: byte 0x80 is U+00C4, byte 0xF0 U+F8FF.
+    // Without a Unicode subtable the shaper looks up code points past U+007F by their Mac Roman
+    // byte: 0x80 is U+00C4, 0xF0 is U+F8FF.
     let roman = cmap_format0(&[(0x41, 3), (0x80, 4), (0xF0, 5), (0xF1, 0)]);
     let bytes = with_subtables(&crate::test_support::latin_bytes(), &[(1, 0, &roman)]);
     let (coverage, lookups) = coverage_and_lookups(bytes);
     assert_eq!(coverage, [(0x41, 0x41), (0xC4, 0xC4), (0xF8FF, 0xF8FF)]);
     assert_eq!(coverage, lookups);
-    // Every byte mapped: each is found by the code point the shaper looks it up by.
     let every: Vec<(u8, u8)> = (0..=0xFF).map(|b| (b, 3)).collect();
     let bytes = with_subtables(
         &crate::test_support::latin_bytes(),
@@ -551,16 +512,15 @@ fn mac_roman_coverage_is_what_the_shaper_maps() {
 #[test]
 fn a_dmap_table_covers_before_the_cmap() {
     use crate::test_support::{cmap_format4, cmap_format12, latin_bytes, with_table};
-    // The shaper maps through `DMAP` first, then through `cmap` where `DMAP` maps nothing
-    // or maps .notdef (U+0043 here).
+    // The shaper maps through `DMAP` first, then through `cmap` where `DMAP` maps nothing or
+    // `.notdef`.
     let plain: &[u8] = &cmap_format12(&[(0x43, 0x43, 0), (0x100, 0x100, 3), (0xF041, 0xF041, 4)]);
     let symbol: &[u8] = &cmap_format4(&[
         (0x43, 0x43, 1),
         (0xF042, 0xF042, 0x0FC2),
         (0xFFFF, 0xFFFF, 1),
     ]);
-    // Each table keeps its own symbol rule: the symbol subtable maps U+0042 through U+F042,
-    // while the other table's U+F041 maps no U+0041, whichever table holds which.
+    // The symbol subtable maps U+0042 through U+F042, but the other table's U+F041 maps no U+0041.
     for (dmap, cmap) in [
         ((3, 10, plain), (3, 0, symbol)),
         ((3, 0, symbol), (3, 10, plain)),
@@ -580,26 +540,22 @@ fn cmap_groups_out_of_order_cover_nothing() {
         let bytes = crate::test_support::with_cmap(&latin, 12, groups.len() as u32, groups);
         Coverage::of(&Font::from_bytes(bytes, 0).expect("patched font parses")).0
     };
-    // Lookups binary-search the groups, so overlapping or unsorted ones would cover
-    // characters the lookup cannot find: the subtable counts for nothing.
+    // Lookups binary-search the groups, so overlapping or unsorted ones count for nothing.
     assert_eq!(coverage(&[(0x41, 0x45, 34), (0x44, 0x50, 40)]), vec![]);
     assert_eq!(coverage(&[(0x50, 0x60, 34), (0x41, 0x45, 40)]), vec![]);
     assert_eq!(coverage(&[(0x41, 0x45, 34), (0x41, 0x45, 34)]), vec![]);
     assert_eq!(coverage(&[(0x41, 0x45, 34), (0x50, 0x40, 34)]), vec![]);
-    // Touching is fine.
     assert_eq!(
         coverage(&[(0x41, 0x45, 34), (0x46, 0x50, 40)]),
         vec![(0x41, 0x50)]
     );
 }
 
-/// `base` with a `cmap` of these (platform, encoding, subtable) records ([`cmap_table`]).
+/// `base` with a `cmap` of these (platform, encoding, subtable) records.
 fn with_subtables(base: &[u8], records: &[(u16, u16, &[u8])]) -> Vec<u8> {
     crate::test_support::with_cmap_table(base, &cmap_table(records))
 }
 
-/// A `cmap` table of these (platform, encoding, subtable) records, each subtable stored once
-/// after the records, in the order given.
 fn cmap_table(records: &[(u16, u16, &[u8])]) -> Vec<u8> {
     let mut cmap = Vec::new();
     cmap.extend(0u16.to_be_bytes());
@@ -617,8 +573,8 @@ fn cmap_table(records: &[(u16, u16, &[u8])]) -> Vec<u8> {
     cmap
 }
 
-/// `base` with a `cmap` of two records, (3, 1) naming `first` and (3, 10) naming `second`,
-/// with `first` stored last, so its bytes end where the table ends.
+/// `base` with a `cmap` where (3, 1) names `first` and (3, 10) names `second`. `first` is stored
+/// last, so its bytes end where the table ends.
 fn with_subtables_stored_last(base: &[u8], first: &[u8], second: &[u8]) -> Vec<u8> {
     let mut cmap = Vec::new();
     cmap.extend(0u16.to_be_bytes());
@@ -635,7 +591,7 @@ fn with_subtables_stored_last(base: &[u8], first: &[u8], second: &[u8]) -> Vec<u
     crate::test_support::with_cmap_table(base, &cmap)
 }
 
-/// A format 0 subtable mapping each (byte, glyph) given; every other byte maps to glyph 0.
+/// Every byte that is not given maps to glyph 0.
 fn cmap_format0(map: &[(u8, u8)]) -> Vec<u8> {
     let mut glyphs = [0u8; 256];
     for &(byte, glyph) in map {
@@ -649,7 +605,7 @@ fn cmap_format0(map: &[(u8, u8)]) -> Vec<u8> {
     sub
 }
 
-/// A format 6 subtable from `first`, its entry count field set to `count`.
+/// `count` is the entry count the subtable claims.
 fn cmap_format6(first: u16, count: u16, glyphs: &[u16]) -> Vec<u8> {
     let mut sub = Vec::new();
     let len = 10 + 2 * glyphs.len() as u16;
@@ -662,7 +618,6 @@ fn cmap_format6(first: u16, count: u16, glyphs: &[u16]) -> Vec<u8> {
     sub
 }
 
-/// A format 10 subtable from `first`.
 fn cmap_format10(first: u32, glyphs: &[u16]) -> Vec<u8> {
     let mut sub = Vec::new();
     sub.extend(10u16.to_be_bytes());
@@ -677,7 +632,6 @@ fn cmap_format10(first: u32, glyphs: &[u16]) -> Vec<u8> {
     sub
 }
 
-/// A format 14 subtable with no selector records.
 fn cmap_format14_empty() -> Vec<u8> {
     let mut sub = Vec::new();
     sub.extend(14u16.to_be_bytes());
@@ -691,29 +645,26 @@ fn formats_0_6_10_cover_real_glyphs() {
     use crate::test_support::latin_bytes;
     let latin = latin_bytes();
     let ranges = |records: &[(u16, u16, &[u8])]| coverage_work(with_subtables(&latin, records)).0;
-    // Format 0: glyph 0 maps nothing.
     let zero = cmap_format0(&[(0x41, 3), (0x42, 0), (0x43, 4), (0xFF, 9)]);
     assert_eq!(
         ranges(&[(3, 1, &zero)]),
         [(0x41, 0x41), (0x43, 0x43), (0xFF, 0xFF)]
     );
-    // Format 6 names 16-bit code points only: a run that crosses U+FFFF stops there.
+    // A run that crosses U+FFFF stops there.
     let six = cmap_format6(0xFFFD, 4, &[3, 0, 4, 5]);
     assert_eq!(
         ranges(&[(0, 3, &six)]),
         [(0xFFFD, 0xFFFD), (0xFFFF, 0xFFFF)]
     );
-    // Format 10 names 32-bit code points.
     let ten = cmap_format10(0x1_F600, &[3, 0, 5, 6]);
     assert_eq!(
         ranges(&[(0, 4, &ten)]),
         [(0x1_F600, 0x1_F600), (0x1_F602, 0x1_F603)]
     );
-    // A format 10 run that ends past the 32-bit range names nothing past it.
     let top = cmap_format10(u32::MAX - 1, &[3, 4, 5]);
     assert_eq!(ranges(&[(0, 4, &top)]), []);
-    // The shaper reads one subtable: Windows' full repertoire encoding in any format it
-    // reads, before Windows' BMP encoding, and Macintosh only when there is neither.
+    // The shaper prefers Windows' full repertoire encoding to its BMP one, and Macintosh comes
+    // last.
     let mac = cmap_format0(&[(0x61, 3)]);
     let full = cmap_format6(0x62, 1, &[3]);
     let bmp = cmap_format6(0x63, 1, &[3]);
@@ -723,10 +674,8 @@ fn formats_0_6_10_cover_real_glyphs() {
     assert_eq!(coverage, lookups);
 }
 
-/// A format 2 subtable: subheader 0 maps the single bytes 0xF0..=0xFF to glyph 7 (0xF3 to
-/// glyph 0); high byte 0x01 has subheader 1, which maps 0x0100..=0x0103 to the glyph array
-/// 3, 5, 6, 0 with a delta of -5, so 0x0100 sums below 0, 0x0101 to glyph 0 and 0x0102 to
-/// glyph 1. Every other high byte has subheader 0.
+/// Subheader 0 maps the single bytes 0xF0..=0xFF to glyph 7, and 0xF3 to glyph 0. High byte 0x01
+/// has subheader 1, which maps 0x0100..=0x0103 to 3, 5, 6, 0 with a delta of -5.
 fn cmap_format2_sample() -> Vec<u8> {
     let mut sub = Vec::new();
     for half in [2u16, 0, 0] {
@@ -735,8 +684,8 @@ fn cmap_format2_sample() -> Vec<u8> {
     for b in 0..256u16 {
         sub.extend(if b == 1 { 8u16 } else { 0 }.to_be_bytes());
     }
-    // Two subheaders from 518, then the two glyph arrays from 534 and 566. A subheader's
-    // range offset counts from its own range offset field (at 518 + 8 i + 6).
+    // Two subheaders from 518, then the glyph arrays at 534 and 566. A subheader's range offset
+    // counts from its own field.
     let (first_array, second_array) = (534u16, 566u16);
     for half in [0xF0u16, 16, 0, first_array - (518 + 6)] {
         sub.extend(half.to_be_bytes());
@@ -760,8 +709,7 @@ fn a_format2_subtable_covers_nothing() {
     use crate::test_support::{cmap_format12, latin_bytes};
     let latin = latin_bytes();
     let two = cmap_format2_sample();
-    // The shaper chooses no format 2 subtable, so a font with only one maps nothing, and
-    // nothing of it is looked up.
+    // The shaper chooses no format 2 subtable.
     let bytes = with_subtables(&latin, &[(3, 1, &two)]);
     let (ranges, work) = coverage_work(bytes.clone());
     assert_eq!(ranges, []);
@@ -770,7 +718,6 @@ fn a_format2_subtable_covers_nothing() {
         looked_up(&Font::from_bytes(bytes, 0).expect("font"))
     );
     assert_eq!(work, 0);
-    // Beside a subtable it can choose, that one is read, whatever the order.
     let good = cmap_format12(&[(0x41, 0x5A, 34)]);
     for records in [
         [(3, 1, &two[..]), (0, 3, &good)],
@@ -789,10 +736,8 @@ fn coverage_reads_the_subtable_the_shaper_chooses() {
     let read =
         |records: &[(u16, u16, &[u8])]| coverage_and_lookups(with_subtables(&latin, records));
     let good = crate::test_support::cmap_format12(&[(0x41, 0x5A, 34)]);
-    // A format 6 whose glyphs run past the table, an unknown format, a format 4 whose
-    // segments run past the table, one with no segments, and a format 10 whose glyphs run
-    // past the table. (A subtable's bytes run to the table's end, so the counts reach past
-    // every subtable stored after it too.)
+    // A format 6 whose glyphs run past the table, an unknown format, a format 4 whose segments run
+    // past the table, one with no segments, and a format 10 whose glyphs run past the table.
     let past = cmap_format6(0x30, 0xFFFF, &[3]);
     let unknown = [0u8, 7, 0, 0];
     let mut long = crate::test_support::cmap_format4(&[(0x30, 0x39, 1)]);
@@ -802,7 +747,6 @@ fn coverage_reads_the_subtable_the_shaper_chooses() {
     let mut ten_past = cmap_format10(0x30, &[3]);
     ten_past[16..20].copy_from_slice(&0x0FFF_FFFFu32.to_be_bytes());
     for bad in [&past[..], &unknown, &long, &none, &ten_past] {
-        // The full repertoire subtable comes first, whatever the record order.
         for records in [
             [(3, 1, bad), (3, 10, &good[..])],
             [(3, 10, &good), (3, 1, bad)],
@@ -811,18 +755,16 @@ fn coverage_reads_the_subtable_the_shaper_chooses() {
             assert_eq!(coverage, [(0x41, 0x5A)]);
             assert_eq!(coverage, lookups);
         }
-        // As the full repertoire subtable, it covers what the shaper maps through it, or
-        // the shaper passes it over for the BMP subtable.
+        // A bad full repertoire subtable covers what the shaper maps through it, or the shaper
+        // passes it over for the BMP one.
         let (coverage, lookups) = read(&[(3, 10, bad), (3, 1, &good)]);
         assert_eq!(coverage, lookups, "{} bytes", bad.len());
     }
-    // A platform past 4 is never chosen.
     assert_eq!(read(&[(5, 1, &good)]), (vec![], vec![]));
     let (coverage, lookups) = read(&[(5, 1, &good), (3, 10, &good)]);
     assert_eq!(coverage, [(0x41, 0x5A)]);
     assert_eq!(coverage, lookups);
-    // A format 0 cut inside its glyph array and a format 2 cut inside its keys, last in the
-    // table, as (3, 1): the (3, 10) subtable before them is read.
+    // Cut inside the glyph array and inside the keys.
     let mut short_bytes = cmap_format0(&[(0x41, 3)]);
     short_bytes.truncate(100);
     let mut short_keys = cmap_format2_sample();
@@ -837,8 +779,7 @@ fn coverage_reads_the_subtable_the_shaper_chooses() {
 
 #[test]
 fn unchosen_records_are_not_read() {
-    // Variation subtables (format 14) map no character: 63 of them before the subtable the
-    // shaper reads cost nothing.
+    // 63 variation subtables, which map no character.
     let empty = cmap_format14_empty();
     let good = crate::test_support::cmap_format12(&[(0x41, 0x5A, 34)]);
     let mut records: Vec<(u16, u16, &[u8])> = vec![(0, 5, &empty); 63];
@@ -852,7 +793,7 @@ fn unchosen_records_are_not_read() {
     );
 }
 
-/// The ranges' count, their code points and their hash: a coverage in one line a pin holds.
+/// The number of ranges and code points, and a hash.
 pub(super) fn coverage_summary(ranges: &[(u32, u32)]) -> (usize, u64, u64) {
     use std::hash::Hasher;
     let mut hash = crate::hash::FxHasher::default();
@@ -942,7 +883,6 @@ fn previous_file_is_released_before_the_next_read() {
             None
         }
     });
-    /// The previous file's bytes, held as a platform's mapping would hold them.
     struct Held(Arc<Vec<u8>>);
     impl AsRef<[u8]> for Held {
         fn as_ref(&self) -> &[u8] {
@@ -958,12 +898,11 @@ fn previous_file_is_released_before_the_next_read() {
     );
 }
 
-/// Each file a loader was asked for, and whether off the thread that made the collection.
+/// Each file a loader was asked for, and whether on another thread than the collection's.
 type ReadLog = Arc<std::sync::Mutex<Vec<(String, bool)>>>;
 
-/// The fixture collection reading fallbacks on a worker, whose loader logs each file and
-/// whether it was read off the calling thread, and first waits on `gate` (when given) for
-/// each fallback file. Returns the painter, the log and the worker's notifications.
+/// The fixture collection reading on a worker. With `gate`, the loader waits on it before each
+/// fallback file. Returns the painter, the log and the worker's notifications.
 fn background_painter(
     gate: Option<mpsc::Receiver<()>>,
 ) -> (TextPainter, ReadLog, mpsc::Receiver<()>) {
@@ -975,15 +914,13 @@ fn background_painter(
         let off_ui = std::thread::current().id() != ui;
         log.lock().expect("log").push((file.to_owned(), off_ui));
         if off_ui && let Some(gate) = &gate {
-            // A slow disk: the file is there once the test says so.
             gate.recv().ok();
         }
         fixture(file)
     };
     let mut c = fixture_fonts(None, load);
     let (ready, notified) = mpsc::channel();
-    // The worker keeps the file it read last until the test ends: tests that count reads
-    // do not depend on the next scan coming within RECENT_HOLD.
+    // So that counts of reads do not depend on the next scan coming within RECENT_HOLD.
     c.read_in_background_holding(
         move || {
             let _ = ready.send(());
@@ -994,10 +931,8 @@ fn background_painter(
     (TextPainter::with_collection(c), reads, notified)
 }
 
-/// Lays `text` out until no font is pending and returns its glyphs and how many round trips
-/// that took. A round trip is one layout and every answer to what it asked: the next layout
-/// starts only when nothing is owed, so the count does not depend on how the worker's answers
-/// were spread over polls.
+/// Lays `text` out until no font is pending. Returns its glyphs and the number of round trips. The
+/// next layout starts only when nothing is owed, so the count does not depend on timing.
 fn settle(
     p: &mut TextPainter,
     notified: &mpsc::Receiver<()>,
@@ -1009,8 +944,6 @@ fn settle(
         if !p.fonts_pending() {
             return (glyphs, rounds);
         }
-        // One notification per answer, and a poll takes every answer in so far: while an
-        // answer is owed its notification is still to come (or already queued).
         while p.fonts_pending() {
             notified
                 .recv_timeout(std::time::Duration::from_secs(30))
@@ -1025,17 +958,14 @@ fn settle(
 fn slow_font_files_are_read_off_the_ui_thread() {
     let (gate, gate_rx) = mpsc::channel();
     let (mut p, reads, notified) = background_painter(Some(gate_rx));
-    // Laid out at once: the Japanese waits for its font as the primary font's .notdef,
-    // while the CJK file is still being "read".
+    // The Japanese is the primary font's `.notdef` while the CJK file is being read.
     let glyphs = glyph_fonts(&mut p, "a日");
     assert_eq!(glyphs.len(), 2);
     assert!(glyphs[0].1 != 0);
     assert_eq!(glyphs[1], (0, 0));
     assert!(p.fonts_pending());
     assert!(!p.poll_fonts(), "no answer yet");
-    // Asking again does not ask the worker twice.
     glyph_fonts(&mut p, "日本");
-    // The file arrives: the worker says so, and the next layout uses the font.
     gate.send(()).expect("gate");
     notified
         .recv_timeout(std::time::Duration::from_secs(30))
@@ -1047,7 +977,6 @@ fn slow_font_files_are_read_off_the_ui_thread() {
     assert_eq!(glyphs[1].0, cjk);
     assert!(glyphs[1].1 != 0);
     assert!(!p.poll_fonts(), "nothing more to take");
-    // Only the primary font was read on the UI thread, and the CJK file once, by the worker.
     let log = reads.lock().expect("log").clone();
     assert_eq!(
         log,
@@ -1084,9 +1013,8 @@ fn sensitive_text_never_reaches_the_font_worker() {
         }
         rounds += 1;
     }
-    // One probe of the CJK file's faces together (the zh-Hans and zh-Hant ones the fixture
-    // file lacks, ja and ko), then the ja face's bytes from the file the worker still
-    // holds: the file is read once. The same font in the end.
+    // One probe of the CJK file's faces together, then the ja face's bytes from the file the worker
+    // still holds.
     assert_eq!(rounds, 2);
     let cjk_reads = reads
         .lock()
@@ -1102,16 +1030,14 @@ fn sensitive_text_never_reaches_the_font_worker() {
     let asked = &p.fonts().asked;
     assert!(!asked.is_empty());
     assert!(asked.iter().all(String::is_empty), "{asked:?}");
-    // Text that is not sensitive does say what it needs.
     glyph_fonts(&mut p, "\u{628}");
     assert!(p.fonts().asked.iter().any(|n| n == "\u{628}"));
 }
 
 #[test]
 fn sensitive_lookups_read_what_inline_lookups_read() {
-    // "★" has no script hint: an inline lookup reads the chain up to the CJK font and
-    // stops there; a sensitive one, which cannot tell the worker what it needs, still
-    // reads no further.
+    // "★" has no script hint, so an inline lookup reads the chain up to the CJK font. A sensitive
+    // one must read no further.
     let (fonts, inline_reads) = fixture_collection(None);
     glyph_fonts(&mut TextPainter::with_collection(fonts), "\u{2605}");
     let (mut p, reads, notified) = background_painter(None);
@@ -1155,10 +1081,7 @@ fn background_reads_give_the_fonts_inline_reads_give() {
     let (mut p, reads, notified) = background_painter(None);
     let (got, rounds) = settle(&mut p, &notified, text);
     assert_eq!(got, want);
-    // A round trip answers every lookup that waited in one scan each, not one file at a
-    // time.
-    // With every answer in before the next layout, the count is the code's, not the
-    // scheduler's.
+    // One scan answers every lookup that waited.
     assert!(rounds <= 3, "{rounds} rounds");
     let mut files: Vec<String> = reads
         .lock()
@@ -1172,15 +1095,13 @@ fn background_reads_give_the_fonts_inline_reads_give() {
     inline.sort();
     inline.dedup();
     assert_eq!(files, inline, "the same files");
-    // A character no font has: answered already, and never asked again.
     let (glyphs, rounds) = settle(&mut p, &notified, "\u{10FFFD}");
     assert_eq!((glyphs, rounds), (vec![(0, 0)], 0));
 }
 
 #[test]
 fn neutrals_next_to_emoji_take_the_text_font() {
-    // The emoji font has a space too, but spaces and punctuation around an emoji stay with
-    // the text on either side.
+    // The emoji font has a space too.
     let mut c = crate::test_support::emoji_collection(&["color.ttf"]);
     let text = "Hi \u{1F600} there!";
     let runs = c.itemise(text);
@@ -1193,18 +1114,14 @@ fn neutrals_next_to_emoji_take_the_text_font() {
             (emoji.end..text.len(), 0)
         ]
     );
-    // After an emoji at the start, a neutral takes the font of the text after it.
     let lead = "\u{1F600}, ok";
     assert_eq!(c.itemise(lead), vec![(0..4, 1), (4..lead.len(), 0)]);
-    // Between two emoji with no text at all, the space stays in the emoji run.
     let only = "\u{1F600} \u{1F44D}";
     assert_eq!(c.itemise(only), vec![(0..only.len(), 1)]);
 }
 
 #[test]
 fn emoji_font_covers_sequences_and_flags() {
-    // An emoji font that has the glyphs (not the Latin stand-in): every emoji cluster,
-    // including a ZWJ family, a flag and a skin tone, goes to it whole.
     let mut c = crate::test_support::emoji_collection(&["color.ttf"]);
     let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
     let flag = "\u{1F1E9}\u{1F1EA}";
@@ -1229,8 +1146,7 @@ fn emoji_font_covers_sequences_and_flags() {
 
 #[test]
 fn emoji_prefers_a_color_font_over_an_unpaintable_one() {
-    // A COLR font whose table cannot be painted is passed over for a later color (CBDT or
-    // sbix) family, and its file is let go.
+    // A COLR font that cannot be painted is passed over for a later colour family.
     let files = &["colrv1.ttf", "color.ttf"];
     let mut c = crate::test_support::emoji_collection(files);
     assert_eq!(c.itemise("\u{1F600}"), vec![(0..4, 2)]);
@@ -1240,27 +1156,24 @@ fn emoji_prefers_a_color_font_over_an_unpaintable_one() {
     );
     assert!(c.slots[2].is_loaded());
     assert_eq!(c.itemise("x\u{1F44D}"), vec![(0..1, 0), (1..5, 2)]);
-    // With only that font it is used: its outlines draw in one color.
     let mut c = crate::test_support::emoji_collection(&["colrv1.ttf"]);
     assert_eq!(c.itemise("\u{1F600}"), vec![(0..4, 1)]);
 }
 
 #[test]
 fn emoji_use_a_colrv1_font_listed_first() {
-    // Android 13 and later list the COLRv1 Noto Color Emoji before the CBDT one. It is
-    // painted in color now, so it wins and the CBDT file is never read.
+    // As on Android 13 and later: the COLRv1 font comes first, so the CBDT file is never read.
     let noto = crate::test_support::NOTO_COLRV1;
     let files = &[noto, "color.ttf"];
     let mut c = crate::test_support::emoji_collection(files);
     assert_eq!(c.itemise("\u{1F600}"), vec![(0..4, 1)]);
     assert_eq!(c.itemise("x\u{1F44D}\u{1F3FD}"), vec![(0..1, 0), (1..9, 1)]);
     assert!(c.slots[1].is_loaded() && !c.slots[2].is_loaded());
-    // An emoji it lacks still goes to the next family.
     assert_eq!(c.itemise("\u{1F1E9}\u{1F1EA}"), vec![(0..8, 2)]);
 }
 
-/// Sends once when it drops: kept in a thread-local, it drops as its thread ends, after the
-/// thread's result (where an uncaught panic's payload is left) has dropped.
+/// Sends when it drops. In a thread-local that is after the thread's result has dropped, where an
+/// uncaught panic's payload is.
 struct ThreadEnded(mpsc::Sender<()>);
 
 impl Drop for ThreadEnded {
@@ -1290,8 +1203,7 @@ fn a_loader_panic_whose_payload_panics_on_drop_ends_the_worker_without_an_abort(
     c.read_in_background(|| {}).expect("the worker starts");
     let mut p = TextPainter::with_collection(c);
     glyph_fonts(&mut p, "a日");
-    // Left uncaught, the payload drops with the thread's result and aborts the process before
-    // the thread's locals drop.
+    // An uncaught payload would abort the process before the thread's locals drop.
     worker_ended
         .recv_timeout(Duration::from_secs(30))
         .expect("the worker ends, and the process lives on");
@@ -1311,7 +1223,6 @@ fn a_released_retired_font_is_not_read_again() {
     let parses = crate::font::parses();
     c.slots[1].release();
     assert!(matches!(c.slots[1].state, State::Missing));
-    // No font left has it: the primary font draws .notdef, and a.ttf is not opened again.
     assert_eq!(c.itemise("\u{65E5}"), vec![(0..3, 0)]);
     assert_eq!(
         crate::font::parses(),
@@ -1326,7 +1237,6 @@ fn a_panic_while_reading_coverage_retires_the_font() {
     crate::font::panic_on_call(0);
     assert_eq!(Coverage::of(&font).0, []);
     assert!(font.is_retired());
-    // A retired font covers nothing and is not read again.
     let parses = crate::font::parses();
     assert_eq!(Coverage::of(&font).0, []);
     assert_eq!(crate::font::parses(), parses);
@@ -1357,7 +1267,6 @@ fn one_font_splits_its_run_by_script() {
         vec![(0..6, 0, Script::LATIN), (6..12, 0, Script::CYRILLIC)]
     );
     assert_eq!(after.script, Some(Script::CYRILLIC));
-    // Common text after a chunk cut takes the script the carry hands on.
     let (runs, after) = runs_with_scripts(&mut c, "42!", after);
     assert_eq!(runs, vec![(0..3, 0, Script::CYRILLIC)]);
     assert_eq!(after.script, Some(Script::CYRILLIC));
@@ -1368,7 +1277,6 @@ fn runs_split_where_font_or_script_changes() {
     use harfrust::Script;
     let (mut c, _) = fixture_collection(None);
     let cjk = cjk_id(&c);
-    // The space after the kana stays in the CJK font's run, with the kana's script.
     let text = "日本の text";
     let (runs, after) = runs_with_scripts(&mut c, text, Carry::default());
     assert_eq!(
@@ -1380,13 +1288,9 @@ fn runs_split_where_font_or_script_changes() {
         ]
     );
     assert_eq!(after.script, Some(Script::LATIN));
-    // The runs cover the text in order: the font runs of `itemise` are their union.
     assert_eq!(c.itemise(text), vec![(0..10, cjk), (10..14, 0)]);
 }
 
-/// A wiped carry is an empty one. Whether the bytes under a `None` are zero cannot be read
-/// without `unsafe`; the free-spy binary `framebind-test/tests/text_wipe.rs` guards that a
-/// cache entry leaves no stale payload.
 #[test]
 fn a_wiped_carry_is_empty() {
     let mut carry = Carry {

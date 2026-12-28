@@ -1,5 +1,4 @@
-//! The host's fonts over hand-written answers of DirectWrite, with the files Windows 11 has: the
-//! chain, its order, what is refused, and what the fonts' start logs.
+//! The host's fonts over made-up answers of DirectWrite, with the files Windows 11 has.
 
 use std::sync::Arc;
 
@@ -21,12 +20,11 @@ const YU_GOTHIC: &str = r"C:\WINDOWS\FONTS\YUGOTHM.TTC";
 const YAHEI: &str = r"C:\WINDOWS\FONTS\MSYH.TTC";
 const EMOJI: &str = r"C:\WINDOWS\FONTS\SEGUIEMJ.TTF";
 
-/// DirectWrite's kinds of a font file.
+/// `DWRITE_FONT_FACE_TYPE`.
 const TRUETYPE: i32 = 1;
 const COLLECTION: i32 = 2;
 
-/// An answer of DirectWrite held in memory: the primary font, the font of each sample, the
-/// user's language, and the letters of the machine's own disks.
+/// Answers from memory.
 struct Recorded {
     primary: Option<SystemFont>,
     fallbacks: Vec<(&'static str, &'static str, SystemFont)>,
@@ -64,7 +62,7 @@ fn font(file: &str, face: u32, kind: i32) -> SystemFont {
     }
 }
 
-/// An English Windows 11 with the Japanese and the Chinese fonts.
+/// An English Windows 11 with the Japanese and Chinese fonts.
 fn windows() -> Recorded {
     let ui = || font(UI, 0, TRUETYPE);
     Recorded {
@@ -82,7 +80,7 @@ fn windows() -> Recorded {
     }
 }
 
-/// The file, face index and tags of each entry.
+/// The file, face index and tags of each font.
 fn entries(list: &FontList) -> Vec<(&str, u32, Vec<&str>)> {
     list.fonts
         .iter()
@@ -96,7 +94,7 @@ fn entries(list: &FontList) -> Vec<(&str, u32, Vec<&str>)> {
         .collect()
 }
 
-/// [`host_fonts`] over `source`, its files from `open`, with the lines it logs.
+/// [`host_fonts`], and the lines it logs.
 fn started(
     source: Option<Recorded>,
     open: impl FnMut(&str) -> Option<Vec<u8>> + Clone + Send + 'static,
@@ -212,7 +210,7 @@ fn an_unreadable_first_font_is_passed_over() {
 
 #[test]
 fn the_users_language_comes_first() {
-    // Both Chinese fonts draw the character, and the user's language chooses the file opened.
+    // Both Chinese fonts have the character, so the user's language decides which file is opened.
     let opened = |language: &str| {
         let files = Arc::new(std::sync::Mutex::new(Vec::new()));
         let record = Arc::clone(&files);

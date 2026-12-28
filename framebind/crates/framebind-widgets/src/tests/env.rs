@@ -1,6 +1,4 @@
-//! The platform values of `Env` an app follows (the locale, the lifecycle and the system
-//! accent): reading them in a binding allocates nothing, and the host's `set_locale` costs its
-//! pinned count (rule 11).
+//! The platform values of `Env` an app follows: the locale, the lifecycle and the system accent.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -10,8 +8,7 @@ use framebind_core::{BuildCx, ElementId, Env, Locale, Rgba, SystemAccent, effect
 use crate::{DEFAULT_LOOK, set_look, theme_source};
 use framebind_test::{TestApp, heap};
 
-/// A page whose one binding reads the locale and, with `all`, the lifecycle and the system
-/// accent too; and its env.
+/// A page whose one binding reads the locale and, with `all`, the lifecycle and the system accent.
 fn page(all: bool) -> (TestApp, Env) {
     let made: Rc<Cell<Option<Env>>> = Rc::default();
     let given = Rc::clone(&made);
@@ -36,12 +33,9 @@ fn locale(tag: &str) -> Locale {
     Locale::parse(tag).expect("a good tag")
 }
 
-/// The heap operations of `set_locale` with a change, warm, on a page with one binding that
-/// reads the locale: none. The tag is held in the value, a signal's write keeps its storage,
-/// and the binding's rerun reuses the runtime's lists.
+/// The tag is held in the value, so a change allocates nothing.
 const SET_LOCALE_OPS: u64 = 0;
 
-/// The heap operations of `set_locale` with a change, after two warm-up changes.
 fn set_locale_ops(app: &mut TestApp) -> u64 {
     for tag in ["en-GB", "zh-Hant-TW"] {
         app.app_mut().set_locale(locale(tag));
@@ -81,7 +75,6 @@ fn set_locale_costs_its_pinned_count() {
         app.update(|| env.locale.get_untracked()),
         locale("sr-Latn-RS")
     );
-    // An equal locale writes nothing.
     let ((), equal) = heap::count(|| app.app_mut().set_locale(locale("sr-Latn-RS")));
     assert_eq!(equal, 0, "an equal locale");
     app.assert_at_rest();
@@ -91,7 +84,6 @@ fn set_locale_costs_its_pinned_count() {
 fn lifecycle_and_accent_writes_allocate_nothing() {
     let mut app = TestApp::new(|| |cx: &mut BuildCx| -> ElementId { cx.element() });
     let accent = SystemAccent::new(Rgba(0, 90, 200, 255), Rgba(150, 200, 255, 255));
-    // Warm: each value written once.
     app.app_mut().set_active(false);
     app.app_mut().set_system_accent(Some(accent));
     app.app_mut().set_active(true);
@@ -104,8 +96,6 @@ fn lifecycle_and_accent_writes_allocate_nothing() {
     app.assert_at_rest();
 }
 
-/// The building guide's recipe: an effect that installs the look with the platform's accent
-/// while there is one, and the look's own without.
 #[test]
 fn an_effect_follows_the_system_accent() {
     let accent = SystemAccent::new(Rgba(0, 90, 200, 255), Rgba(150, 200, 255, 255));

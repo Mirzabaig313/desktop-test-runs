@@ -1,12 +1,9 @@
-//! The queue's two bounds, [`MAX_QUEUED`] calls and [`MAX_QUEUED_BYTES`] of payload. Their
-//! Kotlin twins in `PluginExecutors.kt` are compared in `ime/tests/kotlin_twins.rs`.
+//! `ime/tests/kotlin_twins.rs` compares these limits with `PluginExecutors.kt`.
 
 use super::*;
 
-/// A channel whose calls may carry more than the whole byte budget.
 const LARGE: Channel = Channel::plain("a.large").max_message(32 << 20);
 
-/// Calls `LARGE` once with `len` bytes; returns what its callback got, after a delivery.
 fn call_large(app: &mut App, len: usize) -> Option<Option<PluginError>> {
     let got = Rc::new(Cell::new(None));
     let record = Rc::clone(&got);
@@ -36,7 +33,6 @@ fn calls_past_the_byte_budget_are_answered_busy() {
         None,
         "an empty payload counts no bytes"
     );
-    // The pump takes one: its bytes leave the budget.
     assert!(native.wait().is_some());
     assert_eq!(call_large(&mut app, mib), None, "room again");
     assert_eq!(call_large(&mut app, 1), Some(Some(PluginError::Busy)));

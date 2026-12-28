@@ -1,36 +1,32 @@
-//! The slots a search field adds to a text field: a leading icon, a clear button at the end
-//! that shows while there is text, and Escape clearing the text while the field has the focus.
-//! They are crate-private: [`TextField`] has no public option for them.
+//! What a search field adds to a text field: a magnifier, a button that clears the text, and
+//! Escape, which does the same.
 
 use framebind_core::{
-    Align, BuildCx, Cursor, Dimension, Direction, Edges, ElementId, EnabledValue, Justify, Key,
+    Align, BuildCx, Cursor, Dimension, Direction, ElementId, EnabledValue, Justify, Key,
     LayoutStyle, Memo, Modifiers, Offsets, Position, Role, Semantics, Visual, memo, signal,
     untrack,
 };
 
 use super::{Parts, Reader, TextField, edit, is_enabled};
 use crate::containers::hidden;
+use crate::controls::{Reach, bind_target_reach};
 use crate::focus_ring::focus_ring;
 use crate::hover::{Hover, blended};
 use crate::icons;
 use crate::theme::RADIUS;
 
-/// The side of the leading icon and of the clear button's icon, in dp. An icon is drawn at the
-/// size its caller picks, so it does not follow the density.
+/// In dp, at every density.
 const ICON_DP: f32 = 18.0;
 
-/// What a search field adds to its text field.
 pub(crate) struct Slots {
-    /// The accessibility name of the box; `None`: the placeholder.
+    /// `None` is the placeholder.
     name: Option<Reader>,
-    /// The accessibility name of the clear button.
     clear_label: Reader,
 }
 
 impl TextField {
-    /// Makes the field a search field: the look's search shape, a leading magnifier, a clear
-    /// button while there is text, and Escape that clears it. `name` is the box's accessibility
-    /// name in place of the placeholder, and `clear_label` the clear button's.
+    /// `name` replaces the placeholder as the box's name for screen readers. `clear_label` is the
+    /// clear button's.
     pub(crate) fn with_search_slots(mut self, name: Option<Reader>, clear_label: Reader) -> Self {
         self.slots = Some(Slots { name, clear_label });
         self
@@ -38,19 +34,15 @@ impl TextField {
 }
 
 impl Slots {
-    /// The clear button's accessibility name.
     pub(super) fn clear_label(&self) -> Reader {
         self.clear_label.clone()
     }
 
-    /// The box's accessibility name: the search field's own, else `placeholder`.
     pub(super) fn name_or(&self, placeholder: Option<Reader>) -> Option<Reader> {
         self.name.clone().or(placeholder)
     }
 }
 
-/// The leading magnifier, in `OnSurfaceFaint`, hidden from accessibility services (the box is
-/// named already).
 pub(super) fn build_leading(cx: &mut BuildCx, p: Parts) -> ElementId {
     let source = p.source;
     let glyph = cx.icon(icons::SEARCH, ICON_DP, move || {
@@ -60,9 +52,8 @@ pub(super) fn build_leading(cx: &mut BuildCx, p: Parts) -> ElementId {
     glyph
 }
 
-/// The clear button's slot at the box's end, and Escape: the slot is an empty absolute box that
-/// builds the button only while the buffer holds text, and a second one that binds Escape only
-/// while the field has the focus and holds text.
+/// The clear button and Escape's binding. Each is in a slot that is empty while it has nothing to
+/// do.
 pub(super) fn build_clear(
     cx: &mut BuildCx,
     p: Parts,
@@ -94,9 +85,7 @@ pub(super) fn build_clear(
     [slot, escape_slot(cx, p, has_text)]
 }
 
-/// The button: an `x` in a circle as wide as the box is tall, pressed fill while a finger is on
-/// it and `Hover` under a pointer, tapped over the look's target above and below. It empties the
-/// buffer and takes no focus, so a field that had the focus keeps it and its keyboard.
+/// Empties the buffer. It takes no focus, so the field keeps its keyboard.
 fn clear_button(
     cx: &mut BuildCx,
     p: Parts,
@@ -122,15 +111,7 @@ fn clear_button(
             ..LayoutStyle::default()
         }
     });
-    cx.bind_hit_outset(root, move || {
-        let controls = source.get().controls;
-        let side = ((controls.min_target - controls.control_height) / 2.0).max(0.0);
-        Edges {
-            top: side,
-            bottom: side,
-            ..Edges::ZERO
-        }
-    });
+    bind_target_reach(cx, root, source, Reach::Vertical);
     cx.bind_visual(root, move || {
         let theme = source.get();
         let c = theme.colors;
@@ -148,7 +129,7 @@ fn clear_button(
     }
     cx.on_press_change(root, move |down| pressed.set(down));
     hover.follow_while(cx, root, move || is_enabled(enabled));
-    // A button, not text: the field's own cursor ends here.
+    // The field's text cursor ends here.
     cx.set_cursor(root, Cursor::Default);
     cx.on_tap(root, move || edit(buffer, |b| b.set_text("")));
     cx.bind_semantics(root, move || Semantics {
@@ -160,8 +141,7 @@ fn clear_button(
     root
 }
 
-/// An empty box that holds Escape's binding while the field has the focus and holds text, so a
-/// key the field did not take is only swallowed when it clears something.
+/// Binds Escape only while it has something to clear, so the key is not swallowed otherwise.
 fn escape_slot(cx: &mut BuildCx, p: Parts, has_text: Memo<bool>) -> ElementId {
     let (focused, buffer) = (p.focused, p.buffer);
     let active = memo(move || focused.get() && has_text.get());

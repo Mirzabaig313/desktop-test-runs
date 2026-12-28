@@ -24,8 +24,6 @@ name = "framebind_linux"
 crate-type = ["rlib"]
 
 [dependencies]
-# The accessibility tree's types and the adapter's handlers (`accessibility`), the core's own.
-accesskit = { workspace = true }
 # `Density`, for the desktop's control density.
 framebind-core = { path = "../framebind-core", version = "=0.1.0" }
 framebind-host = { path = "../framebind-host", version = "=0.1.0" }
@@ -37,9 +35,6 @@ framebind-text = { path = "../framebind-text", version = "=0.1.0" }
 # The Wayland connection, the event loop's descriptors and the keyboard's layout: Linux only
 # (D-SCOPE-11).
 [target.'cfg(target_os = "linux")'.dependencies]
-# AccessKit's AT-SPI adapter, made only while a screen reader is on (D-DESKTOP-10).
-accesskit_unix = { workspace = true }
-blocking = { workspace = true }
 # The decoder of the app's picture files, with the feature `pictures`. For Linux only, so an Android
 # or iOS app has none of its packages.
 framebind-image-decoder = { path = "../framebind-image-decoder", version = "=0.1.0", optional = true }
@@ -76,6 +71,9 @@ framebind-test = { path = "../framebind-test" }
 framebind-image-decoder = { path = "../framebind-image-decoder" }
 # An app's settings, in the folder the host found.
 framebind-settings = { path = "../framebind-settings" }
+# The portal, `logind` and the screen saver that the tests serve on a private bus, each on `zbus`'s own
+# runtime.
+zbus = { workspace = true, features = ["default-rt", "service"] }
 
 [lints]
 workspace = true

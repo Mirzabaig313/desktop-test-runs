@@ -1,8 +1,8 @@
-//! Fake image ports, so app and widget tests show pictures with no platform: [`FakeDecoder`]
-//! reads a small test format ([`FakeDecoder::encode`]) and answers scripted errors, with a
-//! gate a test opens; [`FakeAssets`] holds asset bytes in memory.
-//! [`TestApp::with_decoder`](crate::TestApp::with_decoder) installs a decoder before the
-//! first frame.
+//! Fake image ports for tests without a platform.
+//!
+//! [`FakeDecoder`] reads a small test format, which [`FakeDecoder::encode`] writes, and
+//! [`FakeAssets`] holds asset bytes in memory. Install a decoder with
+//! [`TestApp::with_decoder`](crate::TestApp::with_decoder).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -15,25 +15,20 @@ use framebind_core::image::{
 };
 use framebind_core::plugin::CancelToken;
 
-/// The first bytes of the test format.
 const MAGIC: &[u8; 4] = b"FBTI";
 
-/// The test format's length: the magic, the width and height as little-endian `u32`s, and one
-/// RGBA colour.
+/// The magic, the width and height as little-endian `u32`s, and one RGBA colour.
 const ENCODED_LEN: usize = 16;
 
-/// How long a decode waits at a closed gate before it panics: a hang guard only, since the
-/// gate opens when its [`Gate`] is opened or dropped.
+/// How long a decode waits at a closed gate before it panics instead of hanging.
 const GATE_HANG_GUARD: Duration = Duration::from_secs(30);
 
-/// Locks a fake's state. No user code runs under these locks, so a lock poisoned by a panic
-/// elsewhere in the test still guards whole values.
+/// No test code runs under these locks, so the state behind a poisoned one is whole.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `Err(Cancelled)` once `cancel` is cancelled. Called with none of the fakes' locks held:
-/// `is_cancelled` takes the token's own lock.
+/// Call it without holding a lock of the fakes: `is_cancelled` takes the token's own lock.
 fn check(cancel: &CancelToken) -> Result<(), ImageError> {
     if cancel.is_cancelled() {
         return Err(ImageError::Cancelled);
@@ -41,18 +36,16 @@ fn check(cancel: &CancelToken) -> Result<(), ImageError> {
     Ok(())
 }
 
-/// A decoder of the test format: each picture is one solid colour, so a test can declare any
-/// sides in 16 bytes. [`decode`](ImageDecoder::decode) scales the sides down to fit the ask
-/// with the aspect kept, never up, and premultiplies the colour.
+/// A decoder for a test format in which each picture is one solid colour, so a picture of any size
+/// is 16 bytes.
 ///
-/// Scripted errors answer the next calls in order, [`header`](ImageDecoder::header) and
-/// `decode` apart; a closed gate parks every decode until the test opens it. It counts both
-/// calls. Its `Debug` prints the counts only.
+/// [`decode`](ImageDecoder::decode) scales a picture down to fit the ask, keeps its aspect and
+/// premultiplies the colour. Each call is counted.
 ///
-/// Each call is counted, then answers [`ImageError::Cancelled`] if its token is cancelled,
-/// with no scripted error used; then a scripted error answers. A decode then passes the gate
-/// and checks its token again, so a token cancelled while the gate holds it answers
-/// `Cancelled` when the gate opens.
+/// [`fail_next_header`](Self::fail_next_header) and [`fail_next_decode`](Self::fail_next_decode)
+/// script errors, and [`close_gate`](Self::close_gate) holds decodes until the test lets them go. A
+/// call with a cancelled token answers [`ImageError::Cancelled`] and leaves the scripted errors for
+/// later calls. The token is checked again after the gate.
 #[derive(Default)]
 pub struct FakeDecoder {
     script: Mutex<Script>,
@@ -73,8 +66,8 @@ impl FakeDecoder {
         FakeDecoder::default()
     }
 
-    /// A picture in the test format: `width_px` by `height_px` of `rgba` (straight, not
-    /// premultiplied). It decodes as opaque when the alpha is 255.
+    /// A picture in the test format: `width_px` by `height_px` of `rgba`, not premultiplied. It
+    /// decodes as opaque when the alpha is 255.
     pub fn encode(width_px: u32, height_px: u32, rgba: [u8; 4]) -> Vec<u8> {
         let mut encoded = Vec::with_capacity(ENCODED_LEN);
         encoded.extend_from_slice(MAGIC);
@@ -84,12 +77,14 @@ impl FakeDecoder {
         encoded
     }
 
-    /// The next [`header`](ImageDecoder::header) call answers `error`; several queue in order.
+    /// The next [`header`](ImageDecoder::header) call answers `error`. Several calls queue up in
+    /// order.
     pub fn fail_next_header(&self, error: ImageError) {
         lock(&self.script).header_errors.push_back(error);
     }
 
-    /// The next [`decode`](ImageDecoder::decode) call answers `error`; several queue in order.
+    /// The next [`decode`](ImageDecoder::decode) call answers `error`. Several calls queue up in
+    /// order.
     pub fn fail_next_decode(&self, error: ImageError) {
         lock(&self.script).decode_errors.push_back(error);
     }
@@ -99,13 +94,12 @@ impl FakeDecoder {
         lock(&self.script).headers
     }
 
-    /// How many [`decode`](ImageDecoder::decode) calls were made, parked ones included.
+    /// How many [`decode`](ImageDecoder::decode) calls were made, including those at the gate.
     pub fn decodes(&self) -> u32 {
         lock(&self.script).decodes
     }
 
-    /// Closes the gate: every decode from now on parks before it decodes until the returned
-    /// [`Gate`] is opened or dropped.
+    /// Makes every later decode wait until the returned [`Gate`] is opened or dropped.
     pub fn close_gate(&self) -> Gate {
         let (parked_tx, parked) = mpsc::channel();
         let shared = Arc::new(GateShared {
@@ -121,12 +115,12 @@ impl FakeDecoder {
         let Some(shared) = lock(&self.gate).clone() else {
             return;
         };
-        // The gate's two locks nest in one order only: `open`, then `parked_tx`.
+        // Lock order: `open`, then `parked_tx`.
         let open = lock(&shared.open);
         if *open {
             return;
         }
-        // The test may have stopped watching; a decode parks all the same.
+        // The receiver may be gone; the decode waits all the same.
         let _ = lock(&shared.parked_tx).send(());
         let (open, waited) = shared
             .opened
@@ -202,7 +196,6 @@ impl ImageDecoder for FakeDecoder {
     }
 }
 
-/// The checked header and the colour of a picture in the test format.
 fn read_header(encoded: &[u8]) -> Result<(ImageHeader, [u8; 4]), ImageError> {
     let Some((magic, rest)) = encoded.split_first_chunk::<4>() else {
         return Err(ImageError::Malformed);
@@ -221,7 +214,7 @@ fn read_header(encoded: &[u8]) -> Result<(ImageHeader, [u8; 4]), ImageError> {
     Ok((header, [r, g, b, a]))
 }
 
-/// The header's sides scaled down to fit `ask` with the aspect kept, each at least 1.
+/// The sides scaled down to fit `ask` with the aspect kept, each at least 1.
 fn fit(header: ImageHeader, ask: DecodeAsk) -> (u32, u32) {
     let (w, h) = (u64::from(header.width_px()), u64::from(header.height_px()));
     let (max_w, max_h) = (
@@ -231,17 +224,17 @@ fn fit(header: ImageHeader, ask: DecodeAsk) -> (u32, u32) {
     if w <= max_w && h <= max_h {
         return (header.width_px(), header.height_px());
     }
-    // The tighter side sets the scale: width bound when w / max_w >= h / max_h.
+    // Equivalent to `w / max_w >= h / max_h`: the width sets the scale.
     let (fw, fh) = if w * max_h >= h * max_w {
         (max_w, (h * max_w / w).max(1))
     } else {
         ((w * max_h / h).max(1), max_h)
     };
-    // Both are at most an ask side, which `DecodeAsk` keeps within `u32`.
+    // Both are at most a side of the ask, which is a `u32`.
     (fw as u32, fh as u32)
 }
 
-/// The closed gate of a [`FakeDecoder`]: decodes park at it until it is opened or dropped.
+/// The closed gate of a [`FakeDecoder`]. Decodes wait until it is opened or dropped.
 pub struct Gate {
     shared: Arc<GateShared>,
     parked: Receiver<()>,
@@ -254,13 +247,12 @@ struct GateShared {
 }
 
 impl Gate {
-    /// Waits at most `timeout` (a hang guard) for one more decode to park at the gate; true
-    /// when one did.
+    /// Waits for one more decode to arrive at the gate. Returns false after `timeout`.
     pub fn wait_parked(&self, timeout: Duration) -> bool {
         self.parked.recv_timeout(timeout).is_ok()
     }
 
-    /// Opens the gate: every parked decode goes on, and later decodes pass.
+    /// Lets every waiting decode go on, and later ones pass.
     pub fn open(self) {
         drop(self);
     }
@@ -279,11 +271,11 @@ impl std::fmt::Debug for Gate {
     }
 }
 
-/// An asset reader over bytes held in memory: a read with a cancelled token answers
-/// [`ImageError::Cancelled`], a path with no bytes [`ImageError::NotFound`], one with more
-/// than the cap [`ImageError::TooLarge`], and a scripted error answers every read of its path.
-/// It counts reads. Its `Debug` prints the
-/// counts only, never a path or a byte.
+/// An asset reader over bytes in memory, which counts its reads.
+///
+/// A read answers [`ImageError::Cancelled`] for a cancelled token, then the error set with
+/// [`fail`](Self::fail), [`ImageError::NotFound`] for an unknown path and [`ImageError::TooLarge`]
+/// past the reader's limit. `Debug` prints counts only, never a path or a byte.
 #[derive(Default)]
 pub struct FakeAssets {
     state: Mutex<AssetsState>,

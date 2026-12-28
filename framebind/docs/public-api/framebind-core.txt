@@ -315,9 +315,6 @@ FieldKeyRules: #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)] #[non
 FieldKeyRules::new: pub const fn new() -> FieldKeyRules
 FieldKeyRules::with_alt_shortcuts: pub const fn with_alt_shortcuts(self, alt_shortcuts: bool) -> FieldKeyRules
 FieldKeyRules::with_clipboard_keys: pub const fn with_clipboard_keys(self, clipboard_keys: bool) -> FieldKeyRules
-FillRule: #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum FillRule
-FillRule::EvenOdd: EvenOdd
-FillRule::NonZero: #[default] NonZero
 FlexWrap: pub use framebind_layout::FlexWrap
 FlingAxis: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] pub enum FlingAxis
 FlingAxis::Horizontal: Horizontal
@@ -739,8 +736,6 @@ MAX_LOCALE_TAG_BYTES: pub const MAX_LOCALE_TAG_BYTES: usize = 64
 MAX_PAINTER_IMAGES: pub const MAX_PAINTER_IMAGES: usize = 64
 MAX_PAINTER_TEXTS: pub const MAX_PAINTER_TEXTS: usize = 256
 MAX_PAINTER_TEXT_CHARS: pub const MAX_PAINTER_TEXT_CHARS: usize = 4096
-MAX_PATH_POINTS: pub const MAX_PATH_POINTS: usize = 4096
-MAX_PATH_VERBS: pub const MAX_PATH_VERBS: usize = 1024
 MAX_POLYLINE_POINTS: pub const MAX_POLYLINE_POINTS: usize = 4096
 MAX_SHARE_TEXT_BYTES: pub const MAX_SHARE_TEXT_BYTES: usize = 65_536
 MAX_SIDE_BUTTONS: pub const MAX_SIDE_BUTTONS: usize = 3
@@ -807,18 +802,6 @@ PanPhase::Cancel: Cancel
 PanPhase::End: End
 PanPhase::Start: Start
 PanPhase::Update: Update
-Path: #[derive(Clone, PartialEq)] #[non_exhaustive] pub struct Path { .. }
-Path: impl Default for Path
-Path: impl Drop for Path
-Path: impl fmt::Debug for Path
-Path::bounds: pub fn bounds(&self) -> Option<PaintRect>
-Path::close: pub fn close(&mut self) -> &mut Path
-Path::cubic_to: pub fn cubic_to(&mut self, control1: (f32, f32), control2: (f32, f32), to: (f32, f32)) -> &mut Path
-Path::is_cut: pub fn is_cut(&self) -> bool
-Path::line_to: pub fn line_to(&mut self, to: (f32, f32)) -> &mut Path
-Path::move_to: pub fn move_to(&mut self, to: (f32, f32)) -> &mut Path
-Path::new: pub const fn new() -> Path
-Path::quad_to: pub fn quad_to(&mut self, control: (f32, f32), to: (f32, f32)) -> &mut Path
 PlatformRequest: #[derive(Clone, PartialEq)] pub enum PlatformRequest
 PlatformRequest: impl fmt::Debug for PlatformRequest
 PlatformRequest::ClearClipboard: ClearClipboard { serial: u64 }

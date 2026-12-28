@@ -1,8 +1,4 @@
-//! Measured rows: each row as tall as its content, placed at the sum of the heights above it,
-//! settled inside one frame's layout rounds, bounded, cut and pinned.
-//!
-//! No test here scrolls so that a row above the viewport changes height: those corrections are
-//! in `anchor`.
+//! Measured rows without corrections of the view, which are in `anchor`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -22,24 +18,22 @@ use crate::tests::accessibility::tree;
 use crate::tests::warm_arena;
 use crate::{ScrollHandle, virtual_list};
 
-/// Heights from half to three times the 100 dp estimate, in a repeating pattern.
+/// Half to three times the 100 dp estimate.
 pub(super) fn mixed(i: usize) -> f32 {
     50.0 + (i % 6) as f32 * 50.0
 }
 
-/// The top of row `i` in dp when every row above it was measured.
+/// In dp, with every row above measured.
 pub(super) fn sum_above(i: usize, height: impl Fn(usize) -> f32) -> f32 {
     (0..i).map(|r| f64::from(height(r))).sum::<f64>() as f32
 }
 
-/// A row's height in dp: its pattern's, or what a test grew it to.
 pub(super) type Heights = Rc<dyn Fn(usize) -> f32>;
 
-/// The rows a test grew (or shrank) by item, and their new heights in dp.
+/// Items and the new heights a test gave them, in dp.
 pub(super) type Grown = Signal<Vec<(usize, f32)>>;
 
-/// A row as tall as `height(i)` (or the height a test grew row `i` to), filled with `fill`; a
-/// tap logs `tap {i}`.
+/// A tap logs `tap {i}`.
 pub(super) fn sized_row(
     i: usize,
     probe: &Rc<Probe>,
@@ -72,10 +66,9 @@ pub(super) fn sized_row(
     }
 }
 
-/// Which list a fixture holds, and how a measured one is keyed.
 #[derive(Clone, Copy)]
 enum Keys {
-    /// Not measured: every row in a box of the estimate, keyed by index.
+    /// Not measured.
     Fixed,
     Index,
     /// `.key(..)` before `.measured()`.
@@ -84,22 +77,19 @@ enum Keys {
     ItemLast,
 }
 
-/// What a test changes in a measured list besides its length and offset.
 #[derive(Clone, Copy)]
 struct Knobs {
     grown: Grown,
-    /// The item in row 0: row `i` holds item `first + i`.
+    /// Row `i` holds item `first + i`.
     first: Signal<usize>,
 }
 
-/// A fixture over a measured list.
 struct MeasuredList {
     f: Fixture,
     knobs: Knobs,
 }
 
-/// A 400 × 800 dp screen filled by a measured list of `len` rows, estimated `estimate` dp tall,
-/// each `height(i)` tall. The first frame, at 0, is drawn.
+/// `len` rows in a 400 x 800 dp screen, with the first frame drawn.
 fn measured(len: usize, estimate: f32, height: fn(usize) -> f32) -> MeasuredList {
     measured_with(len, estimate, Rc::new(height), Keys::Index)
 }
@@ -111,7 +101,7 @@ fn measured_with(len: usize, estimate: f32, height: Heights, keys: Keys) -> Meas
     m
 }
 
-/// [`measured_with`] before its first frame, its reactive arena warmed first when `warm`.
+/// [`measured_with`] before its first frame. `warm` warms its reactive arena.
 fn undrawn(len: usize, estimate: f32, height: Heights, keys: Keys, warm: bool) -> MeasuredList {
     let probe: Rc<Probe> = Rc::default();
     let slots: Rc<Cell<Option<(Signals, Knobs)>>> = Rc::default();
@@ -165,7 +155,7 @@ fn undrawn(len: usize, estimate: f32, height: Heights, keys: Keys, warm: bool) -
     }
 }
 
-/// Each painted quad's fill, screen top and height in dp, repainted at `ms`, in order.
+/// The fill, screen top and height of each painted quad, in dp.
 pub(super) fn quads(app: &mut App, ms: i64) -> Vec<([f32; 4], f32, f32)> {
     app.repaint_all();
     let frame = app.frame(ms * MS).expect("invalidated");
@@ -176,7 +166,7 @@ pub(super) fn quads(app: &mut App, ms: i64) -> Vec<([f32; 4], f32, f32)> {
         .collect()
 }
 
-/// Each painted row's screen top and height in dp, repainted at `ms`, in order.
+/// The screen top and height of each painted row, in dp.
 fn painted_boxes(app: &mut App, ms: i64) -> Vec<(f32, f32)> {
     let fill = framebind_render::color::to_linear_premul(ROW_FILL);
     quads(app, ms)
@@ -186,7 +176,7 @@ fn painted_boxes(app: &mut App, ms: i64) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// Draws a frame at `ms`, failing if its layout was capped; whether another is wanted.
+/// Fails if the layout hit its round limit. Returns whether another frame is wanted.
 fn settled(app: &mut App, ms: i64) -> bool {
     let out = app.frame(ms * MS);
     assert!(
@@ -197,13 +187,11 @@ fn settled(app: &mut App, ms: i64) -> bool {
 }
 
 impl Fixture {
-    /// Each painted row's screen top and height in dp, repainted now, in order.
     fn row_boxes(&mut self) -> Vec<(f32, f32)> {
         painted_boxes(&mut self.app, self.now)
     }
 
-    /// Scrolls down to `to` in jumps of at most 100 dp, a frame each, so every row comes in
-    /// from below and no row above the viewport is measured late.
+    /// Scrolls down to `to` in small jumps, so no row above the viewport is measured late.
     fn step_to(&mut self, to: f32) {
         while self.offset() < to {
             let next = (self.offset() + 100.0).min(to);
@@ -211,14 +199,13 @@ impl Fixture {
         }
     }
 
-    /// Draws a frame at `ms`, failing if its layout was capped; whether another is wanted.
+    /// Fails if the layout hit its round limit. Returns whether another frame is wanted.
     fn settled_frame(&mut self, ms: i64) -> bool {
         self.now = ms;
         settled(&mut self.app, ms)
     }
 
-    /// The list's scroll range from its accessibility node: the content height less the
-    /// viewport's.
+    /// The scroll range that the accessibility node gives.
     fn scroll_max(&mut self) -> f64 {
         let u = tree(&mut self.app);
         let (_, list) = u
@@ -230,15 +217,14 @@ impl Fixture {
     }
 }
 
-/// The row that covers `offset` dp when every row above it was measured.
+/// With every row above measured.
 fn row_over(offset: f32, height: impl Fn(usize) -> f32) -> usize {
     (0..)
         .find(|&i| sum_above(i + 1, &height) > offset)
         .expect("the rows have no end")
 }
 
-/// The boxes the rows from `first` take on screen at `offset`, down to the viewport's
-/// bottom, when every row is measured.
+/// The rows from `first` on, down to the viewport's bottom.
 fn boxes_from(first: usize, offset: f32, height: impl Fn(usize) -> f32) -> Vec<(f32, f32)> {
     let mut boxes = Vec::new();
     let mut top = sum_above(first, &height) - offset;
@@ -256,8 +242,8 @@ fn boxes_from(first: usize, offset: f32, height: impl Fn(usize) -> f32) -> Vec<(
 fn measured_rows_take_their_content_height() {
     let mut m = measured(100, ROW, mixed);
     assert_eq!(m.f.row_boxes(), boxes_from(0, 0.0, mixed));
-    // Rows 0 to 4 are 750 dp tall and row 5 ends at 1,050: rows 0 to 5 show, and 4 more are
-    // built below.
+    // Rows 0 to 4 are 750 dp tall and row 5 ends at 1,050, so rows 0 to 5 show and 4 more are
+    // built.
     assert_eq!(m.f.live(), (0..10).collect::<Vec<_>>());
 }
 
@@ -265,10 +251,10 @@ fn measured_rows_take_their_content_height() {
 fn rows_sit_at_the_sum_above_them() {
     let mut m = measured(100, ROW, mixed);
     m.f.step_to(3_000.0);
-    // 3,000 dp lies in row 17 (2,850 to 3,150: two runs of 1,050, then 50 + .. + 250 above it).
+    // Row 17 covers 2,850 to 3,150 dp.
     assert_eq!(row_over(3_000.0, mixed), 17);
     assert_eq!(m.f.row_boxes(), boxes_from(17, 3_000.0, mixed));
-    // Hit where drawn: y 400 is 3,400 dp in the list.
+    // y 400 is 3,400 dp in the list.
     let hit = row_over(3_400.0, mixed);
     m.f.at(PointerPhase::Down, 200.0, 400.0, 1_000);
     m.f.at(PointerPhase::Up, 200.0, 400.0, 1_020);
@@ -278,11 +264,11 @@ fn rows_sit_at_the_sum_above_them() {
 #[test]
 fn content_height_is_the_index_total() {
     let mut m = measured(100, ROW, mixed);
-    // Before scrolling: rows 0 to 11 were laid out (the 8 that 800 dp holds at the estimate, and
-    // 4 more); the other 88 count the estimate.
+    // Rows 0 to 11 were laid out: 8 of the estimate's height fit, and 4 more. The rest count at the
+    // estimate.
     let total = f64::from(sum_above(12, mixed)) + 88.0 * f64::from(ROW);
     assert_eq!(m.f.scroll_max(), total - 800.0);
-    // Down every row from below, then past the end: the content is the sum of every height.
+    // Every row comes in from below, so the content is the sum of all heights.
     let all = sum_above(100, mixed);
     m.f.step_to(all - 800.0);
     m.f.jump(1e9);
@@ -295,7 +281,7 @@ fn content_height_is_the_index_total() {
 
 #[test]
 fn content_height_stops_at_max_dp() {
-    // 8 rows fit at the estimate; the first ones are twice as tall, past `MAX_DP` together.
+    // 8 rows fit at the estimate, but these are twice as tall.
     let mut m = measured(8, 1_000_000.0, |_| 2_000_000.0);
     assert_eq!(m.f.scroll_max(), f64::from(MAX_DP) - 800.0);
 }
@@ -357,7 +343,7 @@ fn handle_jumps_to_the_sum_above() {
         .handle(handle)
     });
     app.set_viewport(400, 800, 1.0);
-    // All 10 rows are in the first range, so every row is measured.
+    // All 10 rows are in the first range, so all are measured.
     settled(&mut app, 0);
     let handle = handle.take().expect("built");
     app.update(|| handle.jump_to_row(4));
@@ -365,7 +351,6 @@ fn handle_jumps_to_the_sum_above() {
         painted_boxes(&mut app, 16),
         boxes_from(4, sum_above(4, mixed), mixed)
     );
-    // The last row's top is past the end of the range: it stops there.
     app.update(|| handle.jump_to_row(99));
     let boxes = painted_boxes(&mut app, 32);
     let &(top, h) = boxes.last().expect("rows show");
@@ -403,9 +388,8 @@ fn a_row_growing_later_moves_rows_below() {
 
 #[test]
 fn first_frame_settles_short_rows_after_tall() {
-    // Rows at the estimate, then rows of half: the first layout measures a window's worth, so
-    // the rows still missing are built and measured within the first frame, which `measured`
-    // checks was not capped.
+    // Seven rows at the estimate, then rows of half. `measured` fails if the first layout hits its
+    // round limit.
     let height = |i| if i < 7 { ROW } else { 50.0 };
     let mut m = measured(10_000, ROW, height);
     assert_eq!(m.f.row_boxes(), boxes_from(0, 0.0, height));
@@ -431,9 +415,8 @@ fn mixed_heights_settle_without_capped_layout() {
 
 #[test]
 fn tenfold_misestimate_fills_within_two_frames() {
-    // Rows a tenth of the estimate, then ten times it: either way the second frame (and here
-    // the first) shows rows from the top of the viewport to its bottom, each at the sum above
-    // it, and no more rows built than those and 4 on each side.
+    // Rows a tenth of the estimate and ten times it fill the viewport, with no more than 4 rows
+    // built on each side.
     for (estimate, height) in [(100.0, (|_| 10.0) as fn(usize) -> f32), (10.0, |_| 100.0)] {
         let mut m = measured(10_000, estimate, height);
         let ms = m.f.now + 16;
@@ -446,7 +429,7 @@ fn tenfold_misestimate_fills_within_two_frames() {
 
 #[test]
 fn measured_list_builds_bounded_rows() {
-    // 100,000 rows of 36 to 216 dp, estimated 72 (so `MAX_DP` holds them all).
+    // 36 to 216 dp, estimated 72 so that `MAX_DP` holds all 100,000.
     fn rows(i: usize) -> f32 {
         36.0 + (i % 6) as f32 * 36.0
     }
@@ -468,8 +451,7 @@ fn measured_list_builds_bounded_rows() {
     assert_eq!(list.and_then(|(_, n)| n.size_of_set()), Some(100_000));
 }
 
-/// A measured list whose length starts at `start`, estimated `estimate` dp, grown to `to`;
-/// the warnings that leaves.
+/// The warnings of a list that grows from `start` to `to` rows.
 fn cut_warnings(estimate: f32, start: usize, to: usize) -> Vec<framebind_core::Warning> {
     let len = Rc::new(Cell::new(None::<Signal<usize>>));
     let l = len.clone();
@@ -490,7 +472,7 @@ fn cut_warnings(estimate: f32, start: usize, to: usize) -> Vec<framebind_core::W
     app.frame(0).expect("first frame");
     assert_eq!(app.take_warnings(), [], "{start} rows fit");
     let n = len.get().expect("built");
-    // Debug builds also assert; the warning is queued first either way.
+    // Debug builds also assert, after the warning.
     let grew = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.update(|| n.set(to))));
     assert_eq!(grew.is_err(), cfg!(debug_assertions));
     app.take_warnings()
@@ -499,18 +481,17 @@ fn cut_warnings(estimate: f32, start: usize, to: usize) -> Vec<framebind_core::W
 #[test]
 fn rows_past_bounds_are_cut_and_logged() {
     let cut = |count| vec![framebind_core::Warning::new("ListRowsCut", count)];
-    // Rows estimated 1,000,000 dp: the content holds 8 of them.
+    // 8 of these rows fit.
     assert_eq!(cut_warnings(1_000_000.0, 8, 11), cut(3));
-    // Rows estimated 1 dp: `MAX_DP` would hold 8,388,608; the index holds 1,048,576.
+    // `MAX_DP` would hold 8,388,608 rows of 1 dp, and the index holds 1,048,576.
     let most = MAX_MEASURED_ROWS;
     assert_eq!(cut_warnings(1.0, most, most + 5), cut(5));
 }
 
 #[test]
 fn one_short_row_never_builds_a_screenful() {
-    // An empty row alone (a collapsed banner), then the data comes: the new rows count at the
-    // estimate, not at the 1 dp of the one row measured. The sum of builds, since the rows built
-    // too many are gone by the end of the frame.
+    // An empty row alone, such as a collapsed banner, and then the data. The new rows count at the
+    // estimate and not at 1 dp. Counts builds, because extra rows are gone by the end of the frame.
     let mut m = measured(1, 72.0, |i| if i == 0 { 0.0 } else { 72.0 });
     m.f.set_len(10_000);
     let built: usize = m.f.probe.builds.borrow().values().sum();
@@ -519,8 +500,7 @@ fn one_short_row_never_builds_a_screenful() {
 
 #[test]
 fn rows_at_the_estimate_count_as_measured() {
-    // Four rows of 1 dp, then rows exactly as tall as the estimate: once laid out, those count
-    // their own height, not the mean of the four.
+    // Four rows of 1 dp must not lower what the measured rows after them count.
     let mut m = measured(10_000, ROW, |i| if i < 4 { 1.0 } else { ROW });
     let shown = m.f.row_boxes().len();
     assert_eq!(m.f.live().len(), shown + 4);
@@ -528,8 +508,7 @@ fn rows_at_the_estimate_count_as_measured() {
 
 #[test]
 fn rows_under_one_dp_count_as_one() {
-    // Empty rows: each takes 1 dp in the index, so the viewport builds 800 of them and 4 more
-    // below, not all 80,000.
+    // Empty rows count 1 dp each, so 800 fill the viewport and 4 more are built.
     let mut m = measured(80_000, ROW, |_| 0.0);
     m.f.run(0, |_| {});
     assert_eq!(m.f.live().len(), 804);
@@ -558,8 +537,7 @@ fn measured_and_key_combine_in_either_order() {
 
 #[test]
 fn moved_keyed_rows_keep_their_heights() {
-    // The first item goes: every kept row moves up one index, and its height goes with it,
-    // though its own size never changed.
+    // The first item goes, so every row moves up one index with its height.
     let mut m = measured_with(100, ROW, Rc::new(mixed), Keys::ItemLast);
     let first = m.knobs.first;
     m.f.app.update(|| first.set(1));
@@ -571,12 +549,9 @@ fn moved_keyed_rows_keep_their_heights() {
     assert_eq!(m.f.builds(2), 1, "placed again, not rebuilt");
 }
 
-/// A frame whose layout still moves after its 3 rounds asks for the next one, which goes on
-/// with the rows built last, so the list fills with no other input and then rests.
 #[test]
 fn capped_layout_fills_then_rests() {
-    // Rows 0 to 3 at the estimate, then rows of 1 dp: each round finds the rows it built far
-    // shorter than it counted them.
+    // In each round the rows turn out far shorter than they were counted.
     let height = |i| if i < 4 { ROW } else { 1.0 };
     let mut m = undrawn(10_000, ROW, Rc::new(height), Keys::Index, false);
     let first = m.f.app.frame(0).expect("the first frame is drawn");
@@ -594,8 +569,8 @@ fn capped_layout_fills_then_rests() {
 
 #[test]
 fn row_coming_in_keeps_content_under_finger() {
-    // Moves of 10 dp until rows 12 and 13 came in and were measured, each changing the content's
-    // height: every frame moves the content by exactly the finger's move.
+    // Rows 12 and 13 come in and change the content's height, but the content moves only with the
+    // finger.
     let mut m = measured(100, ROW, mixed);
     let f = &mut m.f;
     f.at(PointerPhase::Down, 200.0, 790.0, 100);
@@ -613,8 +588,7 @@ fn row_coming_in_keeps_content_under_finger() {
     assert_ne!(f.scroll_max(), max, "and were measured");
 }
 
-/// Heap operations of one drag move by `dy` dp and the frame after it, in a list that built
-/// no row for it.
+/// The heap operations of a drag move by `dy` dp that builds no row.
 fn drag_move_ops(f: &mut Fixture, dy: f32) -> u64 {
     f.at(PointerPhase::Down, 200.0, 600.0, 100);
     let mut y = 600.0;
@@ -637,7 +611,7 @@ fn drag_move_ops(f: &mut Fixture, dy: f32) -> u64 {
 #[test]
 fn measured_drag_frame_costs_a_fixed_ones() {
     assert!(heap::is_installed(), "the counting allocator counts");
-    // The same rows, 90 dp tall, in a list that knows it and one that estimates 100.
+    // Rows of 90 dp in a list that knows it, and in one that estimates 100.
     let mut fixed = measured_with(100, 90.0, Rc::new(|_| 90.0), Keys::Fixed);
     let mut m = measured(100, ROW, |_| 90.0);
     let fixed_ops = drag_move_ops(&mut fixed.f, 3.0);
@@ -671,11 +645,10 @@ fn measured_fling_frame_costs_a_fixed_ones() {
     assert!(compared > 20, "{compared} fling frames built no row");
 }
 
-/// The heap operations of the drag frame in which row 12 comes in, below the 12 rows built.
+/// The heap operations of the drag frame in which row 12 comes in.
 fn row_entry_ops(m: &mut MeasuredList) -> u64 {
     let f = &mut m.f;
     f.at(PointerPhase::Down, 200.0, 790.0, 100);
-    // Steps of 2 dp, a frame each, until the row comes in.
     let (mut y, mut ms) = (790.0, 100);
     for _ in 0..390 {
         let live = f.live().len();
@@ -692,28 +665,14 @@ fn row_entry_ops(m: &mut MeasuredList) -> u64 {
     panic!("no row came in");
 }
 
-/// The frame in which a row comes in, in a fixed list: the move and the frame, the row's scope
-/// and elements, and one layout. These counts were recorded again on 2026-12-17, when effect
-/// and memo reruns stopped allocating (134, 139, 47 and 106 before), and on 2026-12-22 with the
-/// reactive arena warmed (96 and 43 before): its amortized growth fell in one of the two frames
-/// by how many nodes the app made at start-up, so a new start-up signal moved one operation from
-/// one pin to the other. Warmed, a node leaked per row entry would land in a warmed free slot, so
-/// these pins do not show such a leak.
+/// In a fixed list. The reactive arena is warmed, so a node leaked per row would not show here.
 const FIXED_ENTRY_OPS: u64 = 95;
-/// What measuring that row adds in a measured list: its frame signal and effect, the write to
-/// the index, the range, content and slots that follow it, and the second layout
-/// (`measuring_shares_one_cost_per_frame` splits it). With the arena warmed, as above (2026-12-22).
-///
-/// Two values, and the cause of the difference is unknown: 44 on an Apple silicon Mac and 46 on
-/// x86_64 Linux, the same in every run (2026-12-26). No other system was measured, so that the
-/// processor decides, and not the system, is an assumption. Ruled out with a counter that names
-/// the caller, on Linux: the hash tables (the fixed list's frame, whose count is equal on both,
-/// makes the same six operations on them, the growth of the element table among them) and the box
-/// of Apple's `Mutex`, which would add to the Mac's count.
+/// What measuring the row adds. Two values, and the cause of the difference is not known: 44 on an
+/// Apple silicon Mac and 46 on x86_64 Linux.
 const MEASURING_OPS: u64 = if cfg!(target_arch = "x86_64") { 46 } else { 44 };
 
-/// [`measured_with`] with its reactive arena warmed: the pins below then hold however many nodes
-/// the app makes at start-up.
+/// [`measured_with`] with a warmed arena, so the counts do not depend on how many nodes the app
+/// makes at start-up.
 fn warmed(len: usize, estimate: f32, height: Heights, keys: Keys) -> MeasuredList {
     let mut m = undrawn(len, estimate, height, keys, true);
     let first = m.f.app.frame(0).expect("the first frame is drawn");
@@ -725,13 +684,12 @@ fn warmed(len: usize, estimate: f32, height: Heights, keys: Keys) -> MeasuredLis
 fn measured_row_entry_frame_costs_its_pin() {
     let mut fixed = warmed(100, ROW, Rc::new(|_| ROW), Keys::Fixed);
     assert_eq!(row_entry_ops(&mut fixed), FIXED_ENTRY_OPS);
-    // Row 12, not measured before, comes in once the viewport's bottom passes 1,200 dp.
+    // Row 12 comes in once the viewport's bottom passes 1,200 dp.
     let mut m = warmed(100, ROW, Rc::new(mixed), Keys::Index);
     assert_eq!(row_entry_ops(&mut m), FIXED_ENTRY_OPS + MEASURING_OPS);
 }
 
-/// The heap operations of one drag move of `step` dp and its frame, from 50 dp down a list of
-/// 90 dp rows, and how many rows it brings in.
+/// The heap operations of a drag move of `step` dp over 90 dp rows, and how many rows it brings in.
 fn step_ops(estimate: f32, keys: Keys, step: f32) -> (u64, usize) {
     let mut m = measured_with(100, estimate, Rc::new(|_| 90.0), keys);
     let f = &mut m.f;
@@ -750,17 +708,14 @@ fn step_ops(estimate: f32, keys: Keys, step: f32) -> (u64, usize) {
     (ops, f.live().len() - live)
 }
 
-/// What measuring adds to a frame for each row that comes in: the row's frame signal and effect,
-/// and the write of its height.
+/// What measuring adds for each row that comes in: its frame signal, its effect and the write of
+/// its height.
 const MEASURING_ROW_OPS: u64 = 23;
-/// What measuring adds once to a frame, however many rows come in, with 14 rows built: the
-/// range, the content's height and the second layout. The slots built read the index again and
-/// rerun off the heap (before 2026-12-17 each added about 4).
+/// What measuring adds once per frame: the range, the content's height and the second layout.
 const MEASURING_FRAME_OPS: u64 = 26;
 
 #[test]
 fn measuring_shares_one_cost_per_frame() {
-    // The same frame of the same rows in a fixed list and in one that measures them.
     let added = |step, rows| {
         let (fixed, came) = step_ops(90.0, Keys::Fixed, step);
         assert_eq!(came, rows);

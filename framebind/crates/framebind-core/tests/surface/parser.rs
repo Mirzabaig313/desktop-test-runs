@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use super::attributes::{Attributes, Standing};
 use super::lexer::{Kind, Token, line, tokens};
 
-/// A place in a run of tokens.
 pub struct Cursor<'a> {
     tokens: &'a [Token],
     at: usize,
@@ -62,8 +61,8 @@ impl<'a> Cursor<'a> {
         panic!("a bracket closes: {}", line(self.tokens));
     }
 
-    /// The tokens up to the first of `stops` outside brackets, or to the end. With `angles`, a
-    /// `<` is a bracket too, which holds for types and not for expressions.
+    /// The tokens up to the first of `stops` outside brackets, or to the end. With `angles`, a `<`
+    /// is a bracket too, which holds for types and not for expressions.
     fn until(&mut self, stops: &[&str], angles: bool) -> &'a [Token] {
         let start = self.at;
         let mut depth = 0usize;
@@ -102,7 +101,7 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// `tokens` split at its commas outside brackets, `<` among them; a comma at the end adds no part.
+/// `tokens` split at its commas outside brackets, `<` among them. A comma at the end adds no part.
 pub fn split_commas(tokens: &[Token]) -> impl Iterator<Item = &[Token]> {
     split(tokens, true)
 }
@@ -120,10 +119,9 @@ fn split(tokens: &[Token], angles: bool) -> impl Iterator<Item = &[Token]> {
     .filter(|part| !part.is_empty())
 }
 
-/// A path as its segments; one that starts with `::` has an empty first segment.
+/// A path that starts with `::` has an empty first segment.
 pub type Segments = Vec<String>;
 
-/// What kind of item a name is, as far as the record needs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemKind {
     /// A type, a trait or an alias: what a signature can name.
@@ -139,7 +137,7 @@ pub struct Item {
     pub public: bool,
     pub standing: Standing,
     pub cfgs: Vec<String>,
-    /// What the record prints: the kept attributes and the signature.
+    /// The kept attributes and the signature.
     pub text: String,
     pub members: Vec<Member>,
     /// The paths the signature names.
@@ -193,7 +191,7 @@ pub struct Module {
     pub implementations: Vec<Implementation>,
 }
 
-/// Every module of the crate whose root file is `root`; the first is the root.
+/// Every module of the crate; the first is the root.
 pub fn modules(root: &Path) -> Vec<Module> {
     let mut parser = Parser {
         modules: vec![Module::default()],
@@ -207,7 +205,7 @@ struct Parser {
     modules: Vec<Module>,
 }
 
-/// Where the parser reads: the module, and the folder its child modules' files are in.
+/// Where the parser reads.
 struct Place<'a> {
     module: usize,
     /// The folder of the file, from which `#[path]` counts.
@@ -298,8 +296,8 @@ impl Parser {
         self.file(&file, module, &folder, &[]);
     }
 
-    /// `cfg_select! { condition => { items } ... }`: the items of every arm, each under its
-    /// condition; `_`, the last arm, is written `#[cfg(_)]`.
+    /// The items of every arm of a `cfg_select!`, each under its condition. `_` is written
+    /// `#[cfg(_)]`.
     fn selected(&mut self, whole: &[Token], place: &Place) {
         let mut cursor = Cursor::new(whole);
         cursor.until(&["{"], false);
@@ -376,7 +374,7 @@ impl Parser {
     }
 }
 
-/// Passes `pub`; whether it says the item is public everywhere, which `pub(crate)` does not.
+/// Passes `pub`, and tells whether the item is public everywhere, unlike `pub(crate)`.
 fn visibility(cursor: &mut Cursor) -> bool {
     if !cursor.eat("pub") {
         return false;
@@ -417,8 +415,8 @@ fn with_attributes(attributes: &Attributes, text: &str) -> String {
     parts.join(" ")
 }
 
-/// A struct's head and its public fields. ` { .. }` says that it has private ones, so that only
-/// its own crate can write it out; a private field of a tuple struct is `_`.
+/// A struct's head and its public fields. ` { .. }` says that it has private ones; a private field
+/// of a tuple struct is `_`.
 fn structure(head: &[Token], body: &[Token]) -> (String, Vec<Member>) {
     let mut cursor = Cursor::new(head);
     let start = cursor.until(&["("], true);
@@ -483,7 +481,7 @@ fn variants(body: &[Token]) -> Vec<Member> {
 }
 
 /// The members of a trait, or the public ones of an `impl`. ` { .. }` after a trait's method says
-/// that it has a body, so that an implementor may leave it out.
+/// that it has a body.
 fn members(body: &[Token], of_trait: bool) -> Vec<Member> {
     let mut out = Vec::new();
     let mut cursor = Cursor::new(body);
@@ -519,8 +517,8 @@ fn members(body: &[Token], of_trait: bool) -> Vec<Member> {
     out
 }
 
-/// A function's head without the `mut` of `mut self` and `mut name: Type`, which is its body's
-/// affair and not its caller's.
+/// A function's head without the `mut` of `mut self` and `mut name: Type`, which callers do not
+/// see.
 fn function(head: &[Token]) -> String {
     let own = |i: usize| {
         i > 0
@@ -602,8 +600,8 @@ fn implementation(head: &[Token], body: &[Token], attributes: &Attributes) -> Im
     }
 }
 
-/// The path of the type or trait `tokens` names, without its arguments; empty for a tuple, a
-/// slice and the like.
+/// The path of the type or trait `tokens` names, without its arguments. Empty for a tuple, a slice
+/// and the like.
 fn type_path(tokens: &[Token]) -> Segments {
     let start = tokens
         .iter()
@@ -698,7 +696,7 @@ fn import(
     });
 }
 
-/// An exported macro with the patterns an app may write; a pattern that starts with `@` is the
+/// An exported macro with the patterns an app may write. A pattern that starts with `@` is the
 /// macro's own.
 fn exported_macro(whole: &[Token], attributes: &Attributes) -> Item {
     let name = whole[2].text.clone();

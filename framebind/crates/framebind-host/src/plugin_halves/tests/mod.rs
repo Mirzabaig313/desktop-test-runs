@@ -1,7 +1,3 @@
-//! The router of platform halves, through the real `HostCore`: a fake half on its pool's
-//! threads, the shell's two ways for a channel with no half, the checks and bounds, cancel,
-//! panics, close, and the wake.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -27,30 +23,25 @@ mod close;
 mod routing;
 mod wake;
 
-/// The fake half's channel: a 64-byte limit, not sensitive.
 const HALF: Channel = Channel::plain("test.half").max_message(64);
-/// A sensitive channel with a half.
 const SECRET: Channel = Channel::secret("test.secret").max_message(64);
-/// A channel no half answers.
 const OTHER: Channel = Channel::plain("test.other");
 
-/// The fake half's methods.
 const ECHO: u32 = 0;
-/// Waits for the test to open the gate, then echoes.
+/// Waits at the gate, then echoes.
 const PARK: u32 = 1;
 const PANIC: u32 = 2;
 /// Drops the call unanswered.
 const DROP: u32 = 3;
-/// Keeps the call's reply for the test to send.
+/// Keeps the call's reply for the test.
 const KEEP: u32 = 4;
 /// Answers 65 bytes, one over `HALF`'s limit.
 const BIG: u32 = 5;
-/// Answers a plugin error with a 300-char message.
+/// Answers a plugin error with a message of 300 characters.
 const LONG_ERROR: u32 = 6;
-/// Panics with a payload whose own drop panics.
+/// Panics with a payload whose drop panics too.
 const BOMB: u32 = 7;
 
-/// What the fake half saw, with the thread it ran on.
 #[derive(Debug, PartialEq, Eq)]
 enum Seen {
     Call {
@@ -66,7 +57,7 @@ enum Seen {
         thread: String,
     },
     Unlisten,
-    /// A call that waited when the host closed.
+    /// A call that still waited when the host closed.
     Unrun {
         id: u64,
         method: u32,
@@ -76,7 +67,7 @@ enum Seen {
     Close {
         thread: String,
     },
-    /// The half itself dropped.
+    /// The half itself was dropped.
     Dropped,
 }
 
@@ -84,7 +75,6 @@ fn thread_name() -> String {
     thread::current().name().unwrap_or("").to_owned()
 }
 
-/// A gate a parked call waits at until the test opens it (a bounded wait: a hang guard).
 #[derive(Default)]
 struct Gate {
     open: Mutex<bool>,
@@ -107,7 +97,6 @@ impl Gate {
     }
 }
 
-/// What the fake half and the test share.
 struct FakeState {
     seen: mpsc::Sender<Seen>,
     gate: Gate,
@@ -120,11 +109,11 @@ struct FakeState {
     panic_in_unrun: AtomicBool,
     /// `close` waits at the gate.
     park_in_close: AtomicBool,
-    /// `close` panics with a payload whose own drop panics.
+    /// `close` panics with a payload whose drop panics too.
     panic_in_close: AtomicBool,
     /// `close` ran to its end.
     closed: AtomicBool,
-    /// The half's `Drop` panics, after it says it dropped.
+    /// The half's `Drop` panics after it was noted.
     panic_in_drop: AtomicBool,
 }
 
@@ -165,7 +154,7 @@ impl PlatformHalf for FakeHalf {
             thread: thread_name(),
         };
         if call.method() == KEEP {
-            // Kept before it is seen: a test takes the reply as soon as it saw the call.
+            // Kept before it is noted, since a test takes the reply as soon as it sees the call.
             self.state
                 .kept
                 .lock()
@@ -221,7 +210,7 @@ impl PlatformHalf for FakeHalf {
         self.state.saw(Seen::Unlisten);
     }
 
-    /// Answers too, which reaches nobody.
+    /// The answer reaches nobody.
     fn unrun(&self, call: HalfCall) {
         self.state.saw(Seen::Unrun {
             id: call.id(),
@@ -249,13 +238,11 @@ impl PlatformHalf for FakeHalf {
     }
 }
 
-/// The test's end of a fake half.
 struct Fake {
     state: Arc<FakeState>,
     seen: mpsc::Receiver<Seen>,
 }
 
-/// A fake half on `channel` running `concurrency` calls at once, and the test's end of it.
 fn fake(channel: Channel, concurrency: usize) -> (FakeHalf, Fake) {
     let (tx, rx) = mpsc::channel();
     let state = Arc::new(FakeState {
@@ -280,7 +267,6 @@ fn fake(channel: Channel, concurrency: usize) -> (FakeHalf, Fake) {
 }
 
 impl Fake {
-    /// The next thing the half saw, within the hang guard.
     fn next(&self) -> Seen {
         self.seen
             .recv_timeout(WAIT)
@@ -291,7 +277,6 @@ impl Fake {
         self.state.gate.open();
     }
 
-    /// The oldest reply a `KEEP` call left.
     fn take_kept(&self) -> HalfReply {
         self.state.kept.lock().expect("kept lock").remove(0)
     }
@@ -305,20 +290,17 @@ impl Fake {
             .expect("the half listens")
     }
 
-    /// Waits until the half saw `count` calls, and returns them.
     fn calls(&self, count: usize) -> Vec<Seen> {
         (0..count).map(|_| self.next()).collect()
     }
 }
 
-/// An app with a bare root.
 fn bare() -> AppConfig {
     AppConfig::new(|| |cx: &mut BuildCx| cx.element())
 }
 
 type Replies = Rc<RefCell<Vec<Result<Payload, PluginError>>>>;
 
-/// A host made with `with_shell_plugins`, its log, and a wake hook that counts.
 struct Host {
     core: HostCore,
     lines: Arc<Mutex<Vec<String>>>,
@@ -332,7 +314,6 @@ fn host(config: AppConfig, shell: ShellPlugins) -> Host {
     host
 }
 
-/// A host whose shell has set no wake hook yet.
 fn host_without_wake(config: AppConfig, shell: ShellPlugins) -> Host {
     let (lines, log) = recording_log();
     let core =
@@ -357,7 +338,6 @@ impl Host {
         }));
     }
 
-    /// A UI call whose replies the test reads.
     fn call(&mut self, channel: Channel, method: u32, payload: &[u8]) -> Replies {
         let replies = Replies::default();
         let sink = Rc::clone(&replies);
@@ -368,7 +348,6 @@ impl Host {
         replies
     }
 
-    /// A UI call and its handle, to cancel it.
     fn call_handle(
         &mut self,
         channel: Channel,
@@ -389,7 +368,6 @@ impl Host {
         self.core.app_mut().update(move || handle.cancel());
     }
 
-    /// Waits for one wake, within the hang guard.
     fn wait_wake(&self) {
         self.woke.recv_timeout(WAIT).expect("a wake within WAIT");
     }
@@ -398,7 +376,6 @@ impl Host {
         self.wakes.load(Ordering::SeqCst)
     }
 
-    /// Waits for a wake, then delivers.
     fn deliver_after_wake(&mut self) -> bool {
         self.wait_wake();
         self.core.deliver_plugin()
@@ -413,7 +390,6 @@ impl Host {
     }
 }
 
-/// The bytes of a delivered reply.
 fn bytes(replies: &Replies) -> Vec<Result<Vec<u8>, PluginError>> {
     replies
         .borrow()
@@ -422,12 +398,10 @@ fn bytes(replies: &Replies) -> Vec<Result<Vec<u8>, PluginError>> {
         .collect()
 }
 
-/// A config with `half` registered.
 fn with_half(half: FakeHalf) -> AppConfig {
     bare().platform_half(half)
 }
 
-/// Joins `handles` within the hang guard.
 fn join_all(handles: Vec<thread::JoinHandle<()>>) {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {

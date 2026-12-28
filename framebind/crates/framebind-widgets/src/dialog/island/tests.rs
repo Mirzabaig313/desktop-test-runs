@@ -1,5 +1,3 @@
-//! The island's geometry, gap rule and state on plain values: no element, no `App`, no frame.
-
 use framebind_core::{Edges, LayoutFrame, SpringConfig};
 
 use super::{
@@ -12,16 +10,13 @@ use crate::settle::spring_toward;
 use crate::tests::{close_to, first_reach_step};
 use crate::theme::{RADIUS, SPACE};
 
-/// The Poco's density, in px per dp.
 const POCO_PX_PER_DP: f32 = 3.25;
-/// The Poco's window width, in dp.
 const WINDOW_WIDTH_DP: f32 = 390.0;
-/// The longest an enter or an exit runs in these tests, in steps.
+/// In steps.
 const MAX_STEPS: usize = 1_000;
-/// The longest a spring that `SpringConfig` clamps to its slowest takes to settle, at 120 Hz:
-/// its doc gives about 45 s for a spring 100 away.
+/// In steps: 45 s at 120 Hz, the slowest spring that `SpringConfig` allows.
 const MAX_SLOW_STEPS: usize = 5_400;
-/// A step short enough that the progress moves under 0.01 in it, in ms.
+/// Short enough that the progress moves by less than 0.01 in a step.
 const FINE_STEP_MS: u32 = 1;
 
 fn poco_safe_area() -> Edges {
@@ -32,8 +27,7 @@ fn poco_safe_area() -> Edges {
     }
 }
 
-/// The example card of the design: 358 dp wide, 200 dp tall, its bottom edge 440 dp below the
-/// pill's (the pill's bottom is at 32 + 8 + 36 = 76 dp).
+/// 358 x 200 dp, with its bottom edge 440 dp below the pill's.
 fn example_card() -> LayoutFrame {
     LayoutFrame {
         x: 16.0,
@@ -63,7 +57,6 @@ fn bottom(r: LayoutFrame) -> f32 {
     r.y + r.h
 }
 
-/// An island that is open and at rest.
 fn settled(geometry: &Geometry, dt_ms: f32) -> Morph {
     let mut morph = Morph::new();
     morph.open(false);
@@ -72,12 +65,11 @@ fn settled(geometry: &Geometry, dt_ms: f32) -> Morph {
     morph
 }
 
-/// Steps until the motion ends; returns the number of steps.
+/// Returns the number of steps.
 fn run(morph: &mut Morph, geometry: &Geometry, dt_ms: f32) -> usize {
     run_within(morph, geometry, dt_ms, MAX_STEPS)
 }
 
-/// [`run`] with a bound of `limit` steps.
 fn run_within(morph: &mut Morph, geometry: &Geometry, dt_ms: f32, limit: usize) -> usize {
     for steps in 1..=limit {
         if !morph.step(dt_ms, geometry) {
@@ -87,7 +79,7 @@ fn run_within(morph: &mut Morph, geometry: &Geometry, dt_ms: f32, limit: usize) 
     panic!("the motion did not end in {limit} steps");
 }
 
-/// The step of an enter at which the content's latch sets, and the progress then.
+/// The step at which the content starts to show, and the progress then.
 fn latch_step(geometry: &Geometry, dt_ms: f32) -> (usize, f32) {
     let mut morph = Morph::new();
     morph.open(false);
@@ -100,7 +92,7 @@ fn latch_step(geometry: &Geometry, dt_ms: f32) -> (usize, f32) {
     panic!("the latch did not set");
 }
 
-/// Whether `(x, y)` lies inside `shape`'s rounded rectangle, within `tolerance` dp.
+/// Within `tolerance` dp.
 fn inside_rounded(shape: Shape, x: f32, y: f32, tolerance: f32) -> bool {
     let r = shape.radius_dp;
     let rect = shape.rect;
@@ -115,14 +107,11 @@ fn inside_rounded(shape: Shape, x: f32, y: f32, tolerance: f32) -> bool {
     ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() <= r + tolerance
 }
 
-/// The four corner points of the content: `CONTENT_GAP_DP` in from two edges of the card.
 fn content_corners(card: LayoutFrame) -> [(f32, f32); 4] {
     let (l, t) = (card.x + CONTENT_GAP_DP, card.y + CONTENT_GAP_DP);
     let (r, b) = (right(card) - CONTENT_GAP_DP, bottom(card) - CONTENT_GAP_DP);
     [(l, t), (r, t), (l, b), (r, b)]
 }
-
-// The constants.
 
 #[test]
 fn constants_hold_the_designed_values() {
@@ -140,8 +129,6 @@ fn constants_hold_the_designed_values() {
     assert_eq!(SHAPE_FADE_PROGRESS, 0.35);
 }
 
-// The geometry.
-
 #[test]
 fn at_zero_the_shape_is_the_pill() {
     let safe_area = Edges {
@@ -152,7 +139,7 @@ fn at_zero_the_shape_is_the_pill() {
     };
     let geometry = Geometry::new(WINDOW_WIDTH_DP, safe_area, example_card(), POCO_PX_PER_DP);
     let shape = geometry.shape(0.0);
-    // The safe area's horizontal centre is (10 + 390 - 30) / 2 = 185 dp.
+    // (10 + 390 - 30) / 2
     assert!(close_to(shape.rect.x + shape.rect.w / 2.0, 185.0, 1e-4));
     assert_eq!(shape.rect.y, 32.0 + PILL_GAP_DP);
     assert_eq!(
@@ -259,7 +246,7 @@ fn past_one_each_edge_overshoots_along_tanh() {
             "the sides go out"
         );
     }
-    // Far past any overshoot of the spring, `f32` rounds `tanh` to 1: the cap holds exactly.
+    // This far out `f32` rounds `tanh` to 1.
     let far = geometry.shape(2.0).rect;
     assert!(bottom(far) - bottom(card) <= MAX_OVERSHOOT_DP);
     assert!(far.y - card.y <= MAX_OVERSHOOT_DP);
@@ -272,7 +259,6 @@ fn the_shape_and_scrim_alphas_follow_progress() {
     assert!(close_to(shape_alpha(SHAPE_FADE_PROGRESS / 2.0), 0.5, 1e-6));
     assert_eq!(shape_alpha(SHAPE_FADE_PROGRESS), 1.0);
     assert_eq!(shape_alpha(1.04), 1.0);
-    // The fade takes a third of the travel: a tenth of the way in, the shape is still faint.
     assert!(close_to(shape_alpha(0.175), 0.5, 1e-6));
     assert!(close_to(shape_alpha(0.1), 0.1 / 0.35, 1e-6));
     assert!(shape_alpha(0.34) < 1.0);
@@ -281,8 +267,6 @@ fn the_shape_and_scrim_alphas_follow_progress() {
     assert_eq!(scrim_alpha(1.04), 1.0);
 }
 
-// The gap rule.
-
 #[test]
 fn the_threshold_takes_the_corner_off_the_gap() {
     let r = RADIUS.l;
@@ -290,7 +274,6 @@ fn the_threshold_takes_the_corner_off_the_gap() {
     assert!(close_to(threshold, 19.313_7, 1e-3));
     assert!(content_fits(threshold, r));
     assert!(!content_fits(threshold + 0.01, r));
-    // The threshold follows the radius of the frame.
     assert!(content_fits(18.7, 18.0));
     assert!(!content_fits(18.7, 20.0));
 }
@@ -330,8 +313,7 @@ fn the_gap_is_the_largest_inner_edge() {
 fn a_content_corner_sits_inside_the_rounded_corner() {
     let card = example_card();
     let r = RADIUS.l;
-    // A shape short of the card by `gap` on its left and bottom edges at once: the case in
-    // which a rounded corner cuts towards a content corner.
+    // Short on its left and bottom edges at once, where a rounded corner cuts towards the content.
     let shape_with = |gap: f32| Shape {
         rect: LayoutFrame {
             x: card.x + gap,
@@ -349,7 +331,7 @@ fn a_content_corner_sits_inside_the_rounded_corner() {
         corner.1,
         1e-3
     ));
-    // A threshold without the corner term starts the content with the corner outside.
+    // Without the corner term the content starts with its corner outside.
     let no_corner_term = CONTENT_GAP_DP - 0.01;
     assert!(!inside_rounded(
         shape_with(no_corner_term),
@@ -380,7 +362,7 @@ fn a_short_card_shows_before_a_tall_one() {
         w: 358.0,
         h,
     };
-    // Steps of 1 ms, so the size of a frame does not hide the order.
+    // Short steps, so the frame length does not hide the order.
     let short = latch_step(&geometry_for(card(120.0)), FINE_STEP_MS as f32);
     let tall = latch_step(&geometry_for(card(400.0)), FINE_STEP_MS as f32);
     assert!(short.0 < tall.0, "short {short:?}, tall {tall:?}");
@@ -388,7 +370,7 @@ fn a_short_card_shows_before_a_tall_one() {
 
 #[test]
 fn a_window_tall_card_shows_at_the_end() {
-    // From 16 dp under the safe area's top to 16 dp over its bottom.
+    // From 16 dp below the safe area's top to 16 dp above its bottom.
     let card = LayoutFrame {
         x: 16.0,
         y: 48.0,
@@ -403,7 +385,7 @@ fn a_window_tall_card_shows_at_the_end() {
 
 #[test]
 fn a_started_content_keeps_its_latch() {
-    // Fine steps, so the step after the latch still leaves `p` under 1.
+    // Short steps, so the step after the latch still leaves `p` below 1.
     let dt = FINE_STEP_MS as f32;
     let mut morph = Morph::new();
     morph.open(false);
@@ -411,7 +393,7 @@ fn a_started_content_keeps_its_latch() {
     while !morph.actions_enabled() {
         morph.step(dt, &geometry);
     }
-    // The card grows (a larger font), so the shape no longer covers its content.
+    // The card grows, as with a larger font, and the shape no longer covers its content.
     let grown = geometry_for(LayoutFrame {
         y: 100.0,
         h: 1_000.0,
@@ -424,10 +406,7 @@ fn a_started_content_keeps_its_latch() {
     assert!(morph.content_level() > 0.0, "the content keeps fading in");
 }
 
-// Phases and timing.
-
-/// Runs an enter of the example on `spring` at `hz` and returns the step at which `p` first reaches 1, the
-/// highest `p`, and the step at which the enter ends.
+/// The step at which `p` first reaches 1, the highest `p`, and the step at which the enter ends.
 fn enter_steps(spring: SpringConfig, hz: u32) -> (u32, f32, u32) {
     let dt = frame_ms(hz as f32);
     let geometry = example();
@@ -449,8 +428,8 @@ fn enter_steps(spring: SpringConfig, hz: u32) -> (u32, f32, u32) {
     panic!("the enter did not end");
 }
 
-/// The default spring (stiffness 60, damping ratio 0.7), as steps of an enter of the example at
-/// 120 Hz and 60 Hz: where `p` first reaches 1 and where the enter ends.
+/// For the default spring: the refresh rate, the step at which `p` reaches 1 and the step at which
+/// the enter ends.
 const ENTER_STEPS: [(u32, u32, u32); 2] = [(120, 51, 119), (60, 26, 88)];
 
 #[test]
@@ -474,7 +453,7 @@ fn the_enter_latches_on_a_pinned_step() {
 
 #[test]
 fn an_exit_from_rest_takes_a_pinned_time() {
-    // 150 ms of content fade, then the shrink to the pill.
+    // 150 ms of fade, then the shrink.
     for (hz, steps) in [(120, 68), (60, 35)] {
         let dt = frame_ms(hz as f32);
         let geometry = example();
@@ -531,10 +510,7 @@ fn a_closed_island_keeps_its_custom_spring() {
     }
 }
 
-/// `SpringConfig` makes a value it cannot use usable: a stiffness that is not finite or not above
-/// 0 is `SNAPPY`'s, a ratio that is not finite or negative is 1, and both are then clamped. The
-/// island hands its config over as it is, so a bad one moves as the spring it becomes, and an
-/// enter and an exit end within the 45 s that `SpringConfig`'s doc gives for its slowest spring.
+/// See `SpringConfig` for what it makes of each value.
 #[test]
 fn a_bad_spring_moves_as_its_sanitised_twin() {
     let snappy = SpringConfig::SNAPPY.stiffness;
@@ -599,8 +575,8 @@ fn a_bad_spring_moves_as_its_sanitised_twin() {
     }
 }
 
-/// A card 840 dp of travel below the pill: a longer travel latches nearer 1, so a higher ratio
-/// swings back under the latch.
+/// 840 dp of travel. The content shows nearer to 1 here, so a higher ratio swings back below that
+/// point.
 fn long_travel_card() -> LayoutFrame {
     LayoutFrame {
         y: 716.0,
@@ -608,9 +584,7 @@ fn long_travel_card() -> LayoutFrame {
     }
 }
 
-/// What an enter of `card` on `spring` at 120 Hz did after the content latched: the progress at
-/// the latch, the lowest raw progress, the lowest progress the shape is drawn at, and whether
-/// the content's four corners were inside the drawn shape on every step.
+/// What happened after the content began to show, at 120 Hz.
 struct AfterLatch {
     latch: f32,
     lowest_raw: f32,
@@ -648,11 +622,8 @@ fn after_latch(spring: SpringConfig, card: LayoutFrame) -> AfterLatch {
     panic!("the enter did not end");
 }
 
-/// The content latches once and stays, and a spring with a low damping ratio swings back under
-/// the card after that. The shape is drawn at no less than the latch's progress, so the content
-/// stays inside it on every step, whatever the spring. The raw spring does swing back (the
-/// check that this test can fail), by the closed form `1 - exp(-2 pi z / sqrt(1 - z^2))` for
-/// the lowest point after the first overshoot.
+/// The raw spring does swing back, by the closed form `1 - exp(-2 pi z / sqrt(1 - z^2))` for the
+/// lowest point after the first overshoot.
 #[test]
 fn the_shape_never_leaves_the_content_outside() {
     for card in [example_card(), long_travel_card()] {
@@ -681,7 +652,6 @@ fn the_shape_never_leaves_the_content_outside() {
     }
 }
 
-/// On a long travel a ratio of one half swings back under the latch too, and is held by the floor.
 #[test]
 fn one_half_is_held_on_a_long_travel() {
     let after = after_latch(SpringConfig::new(60.0, 0.5), long_travel_card());
@@ -689,8 +659,6 @@ fn one_half_is_held_on_a_long_travel() {
     assert!(after.lowest_drawn >= after.latch && after.content_inside);
 }
 
-/// The floor is for a spring that swings back: the default never goes under its latch, so it
-/// draws at its own progress on every step of an enter and an exit, on a short and a long travel.
 #[test]
 fn the_default_spring_is_drawn_unchanged() {
     for card in [example_card(), long_travel_card()] {
@@ -714,9 +682,6 @@ fn the_default_spring_is_drawn_unchanged() {
     }
 }
 
-/// A close that starts while a low-ratio spring is under its latch holds the shape at the floor
-/// while the content fades out, then shrinks it from the floor: the shape drawn never jumps to
-/// where the spring is (the spring starts the shrink from the floor, at rest).
 #[test]
 fn a_close_under_the_floor_shrinks_from_the_floor() {
     let (dt, geometry) = (frame_ms(120.0), example());
@@ -755,9 +720,6 @@ fn a_close_under_the_floor_shrinks_from_the_floor() {
     );
 }
 
-/// A custom spring is judged at rest as every spring is, by `spring_toward`: within half a
-/// physical pixel of the card over the travel in px (440 dp at 3.25 px per dp), when it is not
-/// about to go further out. The step that settles it puts `p` at 1 exactly.
 #[test]
 fn a_custom_spring_ends_by_the_pixel_rule() {
     let travel_px = 440.0 * POCO_PX_PER_DP;
@@ -800,8 +762,7 @@ fn a_custom_spring_ends_by_the_pixel_rule() {
 
 #[test]
 fn an_enter_waits_for_the_content() {
-    // A card the size of the pill: the spring has no travel and settles on the first step,
-    // so the content's fade decides the end.
+    // The spring has no travel and settles at once, so the content's fade decides the end.
     let pill = example().shape(0.0).rect;
     let geometry = geometry_for(pill);
     let dt = frame_ms(120.0);
@@ -869,7 +830,6 @@ fn a_close_fades_the_content_then_shrinks() {
         fade_ms += dt;
         if morph.content_level() == 0.0 {
             assert!(!morph.actions_enabled(), "the actions go with the content");
-            // The fade ended on this step: the shrink starts from the held shape.
             morph = held;
             break;
         }
@@ -884,7 +844,6 @@ fn a_close_fades_the_content_then_shrinks() {
         );
     }
     assert!(close_to(fade_ms, CONTENT_OUT_MS as f32, dt), "{fade_ms} ms");
-    // The shrink runs the spring from 1 towards 0; it ends on the first step at or below 0.
     let (mut p, mut v) = (1.0, 0.0);
     loop {
         (p, v) = ISLAND_SPRING.step(p, v, dt);
@@ -945,8 +904,6 @@ fn a_critically_damped_exit_ends_settled() {
     );
 }
 
-// Reversal.
-
 #[test]
 fn an_open_mid_shrink_keeps_position_and_speed() {
     let dt = frame_ms(120.0);
@@ -965,7 +922,7 @@ fn an_open_mid_shrink_keeps_position_and_speed() {
         "the turn moves nothing"
     );
     morph.step(dt, &geometry);
-    // One step moves `p` by its speed over the step, give or take the spring's pull on it.
+    // `p` moves by its speed over the step, give or take the spring's pull.
     let pull = ISLAND_STIFFNESS * dt / 1_000.0;
     assert!((morph.progress() - p).abs() <= (v.abs() + pull) * dt / 1_000.0);
     assert!((morph.velocity - v).abs() <= pull * 1.5);
@@ -1062,8 +1019,6 @@ fn the_curves_and_their_inverses_agree() {
     assert!(fade_out_level(0.5) > 0.5, "the fade out accelerates");
 }
 
-// Reduce motion.
-
 #[test]
 fn a_reduced_open_is_settled_at_once() {
     let mut morph = Morph::new();
@@ -1086,8 +1041,6 @@ fn a_reduced_close_is_gone_at_once() {
     entering.close(true);
     assert_eq!(entering, Morph::new(), "an enter cut by a reduced close");
 }
-
-// Bad values.
 
 #[test]
 fn a_zero_or_bad_frame_time_changes_nothing() {
@@ -1147,7 +1100,6 @@ fn a_bad_density_or_endless_card_changes_nothing() {
         density(-3.25),
         infinite_card,
     ];
-    // In an enter, while the shape only moves, and in an exit.
     let mut entering = Morph::new();
     entering.open(false);
     entering.step(frame_ms(120.0), &example());
@@ -1238,8 +1190,6 @@ fn a_step_before_layout_sets_no_latch() {
 
 #[test]
 fn a_step_before_layout_still_ends_an_exit() {
-    // With no box the spring is never taken as settled, so the exit ends where an exit over a
-    // real box ends: on the first step at which `p` is 0 or below.
     let steps_to_end = |before_layout: bool| {
         let mut morph = settled(&example(), frame_ms(120.0));
         morph.close(false);
@@ -1280,9 +1230,7 @@ fn the_enter_draws_the_card_once_before_ending() {
     }
 }
 
-/// Just past the card and still moving out, a spring a frame moves by under half a pixel is
-/// not at rest: it peaks about 0.67 px out (0.14 px plus 0.01 of the travel per second over
-/// ω·e), so its end is judged by that peak.
+/// The spring moves by less than half a pixel per frame here, but peaks 0.67 px out.
 #[test]
 fn a_spring_moving_past_the_card_goes_on() {
     let geometry = example();

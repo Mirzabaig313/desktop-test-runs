@@ -33,9 +33,8 @@ fn a_font_is_read_into_one_block() {
     std::fs::remove_file(&path).expect("removed");
     let read = read.expect("read");
     assert_eq!(read.len(), 200_000);
-    // One block of the file's size and a byte, never grown.
     assert_eq!(read.capacity(), 200_001);
-    // Windows' open makes two more operations, which this test does not name.
+    // Opening a file allocates twice on Windows.
     let expected = if cfg!(windows) { 3 } else { 1 };
     assert_eq!(ops, expected);
 }

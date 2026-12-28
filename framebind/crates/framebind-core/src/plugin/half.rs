@@ -1,10 +1,7 @@
-//! A plugin's platform half written in Rust: the other end of its channel, which a host runs
-//! on threads of its own, in place of a Kotlin or Swift half.
+//! Platform halves of plugins written in Rust instead of Kotlin or Swift.
 //!
-//! Core holds the trait and the values a host hands a half; the threads, the routing and the
-//! checks of each message are the host's (`framebind-host`'s `plugin_halves`). A plugin crate
-//! implements [`PlatformHalf`] with core alone (a plugin crate uses core only), and an app
-//! registers it on its `AppConfig`.
+//! The core has the trait and the values that a host hands to a half. The threads and the routing
+//! are in `framebind-host`'s `plugin_halves`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -16,105 +13,88 @@ use zeroize::Zeroizing;
 use super::bridge::{PluginError, wipe};
 use super::channel::Channel;
 
-/// The most calls one platform half runs at once: [`PlatformHalf::concurrency`] is 1 to this. A
-/// host refuses a half that asks for more, or for 0, when it starts. Its Kotlin twin is
-/// `MAX_CONCURRENCY` of the HTTPS plugin's Kotlin half, which allows the same 1 to 8.
+/// The most calls that one platform half runs at once ([`PlatformHalf::concurrency`]). A host
+/// refuses a half that asks for more, or for 0.
 pub const MAX_HALF_THREADS: usize = 8;
 
-/// The plugin error code a host answers for a platform half that failed: its `call` panicked,
-/// or it dropped a call's [`HalfReply`] unanswered. The Kotlin bridge answers the same code for
-/// an `onCall` that threw (`plugins/https/wire-vectors.txt`, "Code -1").
+/// The error code for a platform half that panicked in `call` or dropped a [`HalfReply`] without an
+/// answer. The Kotlin bridge uses the same code.
 pub const HALF_FAILED_CODE: i32 = -1;
 
-/// The message of a [`HALF_FAILED_CODE`] answer whose call's thread was unwinding.
 const PANICKED: &str = "panicked";
 
-/// The message of a [`HALF_FAILED_CODE`] answer whose reply handle was dropped unanswered.
 const NO_REPLY: &str = "no reply";
 
-/// A plugin's platform half written in Rust: the other end of its channel, run by the host on
-/// threads of its own. Its Kotlin twin is the interface `dev.framebind.host.plugin.Plugin`.
+/// The platform half of a plugin, written in Rust. An app registers it on its `AppConfig`.
 ///
-/// `channel` and `concurrency` are read once each, on the UI thread, when the host starts; a panic
-/// in either is caught and refuses the half. No other method runs on the UI thread: `call` runs on
-/// one of the half's `framebind-plugin` threads, and `cancel`, `listen`, `unlisten`, `unrun` and
-/// `close` on the host's `framebind-plugin-control` thread. A panic in any of them is caught; one
-/// in `call` answers the call [`HALF_FAILED_CODE`].
+/// `call` runs on one of the half's own `framebind-plugin` threads. `cancel`, `listen`, `unlisten`,
+/// `unrun` and `close` run on the host's `framebind-plugin-control` thread and should return
+/// quickly. The host catches a panic in any method. After one in `call`, the call is answered with
+/// [`HALF_FAILED_CODE`].
 ///
-/// The host keeps the half in an `Arc`, which its threads share: the half drops on whichever
-/// thread lets go of it last, the UI thread among them (when the host drops with no call
-/// running). Keep its `Drop` short, and free of panics.
+/// The half drops on the thread that lets go of it last, which can be the UI thread. Keep `Drop`
+/// short and free of panics.
 pub trait PlatformHalf: Send + Sync + 'static {
-    /// The channel it answers: the same `Channel` value the plugin's Rust half declares (its
-    /// name, its flag and its message limit). Read once, on the UI thread, when the host
-    /// starts. The host
-    /// refuses a message whose payload is over this channel's limit or whose flag differs.
+    /// The channel it answers, the same `Channel` value that the plugin's Rust half declares. Read
+    /// once, on the UI thread, when the host starts. The host refuses messages that are over its
+    /// limit or have another flag.
     fn channel(&self) -> Channel;
 
-    /// How many of its calls run at once, 1 to [`MAX_HALF_THREADS`]; read once, on the UI thread,
-    /// when the host starts. At 1 its calls run one at a time in arrival order; above 1 no order is
-    /// promised.
+    /// How many calls run at once, from 1 to [`MAX_HALF_THREADS`]. Read once, on the UI thread,
+    /// when the host starts. With 1 the calls run in arrival order. With more there is no order.
     fn concurrency(&self) -> usize {
         1
     }
 
-    /// One call, on one of this half's `framebind-plugin` threads. It may block, or keep the
-    /// call's [`HalfReply`] ([`HalfCall::into_reply`]) and answer later from any thread.
+    /// Runs one call. It may block, or keep the [`HalfReply`] ([`HalfCall::into_reply`]) and answer
+    /// later from any thread.
     fn call(&self, call: HalfCall);
 
-    /// On the host's `framebind-plugin-control` thread: call `id`, which `call` received, was
-    /// cancelled. Stop its work if it can; its reply is dropped. Returns promptly.
+    /// The call `id` was cancelled. Stop its work if possible. Its reply is dropped.
     fn cancel(&self, id: u64) {
         let _ = id;
     }
 
-    /// On `framebind-plugin-control`: the first listener arrived; `events` sends from any
-    /// thread.
+    /// The first listener arrived. Send events through `events`, from any thread.
     fn listen(&self, events: HalfEvents) {
         drop(events);
     }
 
-    /// On `framebind-plugin-control`: the last listener left; later events are dropped.
+    /// The last listener left. Later events are dropped.
     fn unlisten(&self) {}
 
-    /// On `framebind-plugin-control`, after the host closed and before [`close`](Self::close):
-    /// `call` waited for a thread and never runs. The host hands over each such call of the half
-    /// once, in the order they came, so at most as many as its queue holds. By default it is
-    /// dropped, and so is what the app asked for.
+    /// Receives a call that was still waiting for a thread when the host closed. Runs before
+    /// [`close`](Self::close), once per call in arrival order.
     ///
-    /// A half that has to do something all the same, as one that takes text off the screen, notes
-    /// it here and does it at its `close`. It returns at once: the time that a host gives the
-    /// closes runs meanwhile. The app has its answer (`HostGone`), so a reply answers nothing.
+    /// The app has already been told `HostGone`, so a reply does nothing. A half that must act
+    /// anyway, for example to take text off the screen, notes it here and acts in `close`.
     fn unrun(&self, call: HalfCall) {
         drop(call);
     }
 
-    /// On `framebind-plugin-control`, once, after the host closed: stop every piece of work of
-    /// its own. Calls still pending were answered `HostGone`; later replies are dropped.
+    /// The host closed: stop all work. Pending calls have been answered with `HostGone`.
     ///
-    /// A half that shows something outside the app's window takes it away before this returns. On
-    /// Windows, Linux and the Mac the process ends soon after, and the host waits for this call:
-    /// at most 500 ms for all the app's halves together, on their one thread, in the order the app
-    /// registered them, so a slow `close` uses up the time of the ones behind it. Android, the
-    /// iPhone and Mac Catalyst wait for nothing.
+    /// A half that shows something outside the app's window has to remove it before this returns.
+    /// On Windows, Linux and the Mac the process ends soon after. The host waits at most 500 ms for
+    /// all halves together and closes them one after the other. Android, the iPhone and Mac
+    /// Catalyst do not wait.
     fn close(&self) {}
 }
 
-/// One call to a platform half. A sensitive call's payload is wiped when the `HalfCall` drops,
-/// when it answers ([`HalfCall::reply`]) and when it hands its reply on
-/// ([`HalfCall::into_reply`]). `Debug` shows the id, the method and the flag, and the length
-/// only when the call is not sensitive.
+/// One call to a platform half. A sensitive payload is wiped when the call is answered or dropped,
+/// or when it hands its reply on ([`HalfCall::into_reply`]). A call dropped without an answer is
+/// answered with [`HALF_FAILED_CODE`].
 ///
-/// Dropped unanswered, its [`HalfReply`] answers [`HALF_FAILED_CODE`].
+/// `Debug` prints the length of the payload only when the call is not sensitive.
 pub struct HalfCall {
     id: u64,
     method: u32,
-    /// Declared before `reply`, so a dropped call wipes its payload before its reply answers.
+    /// Before `reply`, so that a dropped call wipes its payload before it answers.
     payload: CallBytes,
     reply: HalfReply,
 }
 
-/// A call's payload: wiped when it drops, when sensitive.
+/// Wiped when dropped if sensitive.
 struct CallBytes {
     bytes: Vec<u8>,
     sensitive: bool,
@@ -129,8 +109,7 @@ impl Drop for CallBytes {
 }
 
 impl HalfCall {
-    /// For hosts: call `id` of `method` with `payload`, on a channel that is `sensitive` or
-    /// not, answered through `reply`.
+    /// A call with the id `id`, answered through `reply`.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn new(
@@ -151,7 +130,7 @@ impl HalfCall {
         }
     }
 
-    /// The call's id, which a later [`PlatformHalf::cancel`] names.
+    /// The id, which a later [`PlatformHalf::cancel`] names.
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -161,8 +140,7 @@ impl HalfCall {
         self.method
     }
 
-    /// The channel's flag, which equals the half's own: the host refuses a call whose flag
-    /// differs from the half's channel.
+    /// Whether the channel carries secrets.
     pub fn is_sensitive(&self) -> bool {
         self.payload.sensitive
     }
@@ -172,27 +150,25 @@ impl HalfCall {
         &self.payload.bytes
     }
 
-    /// The bytes, out of the call, in the same buffer, as
-    /// [`Payload::into_vec`](crate::plugin::Payload::into_vec): they are wiped when the returned
-    /// value drops, on every channel, and a copy made from them is the half's to wipe. The call
-    /// has an empty payload from then on.
+    /// Takes the payload out without a copy and leaves an empty one. The bytes are wiped when the
+    /// returned value drops, on every channel. Wipe any copy you make of a secret.
     pub fn take_payload(&mut self) -> Zeroizing<Vec<u8>> {
         Zeroizing::new(std::mem::take(&mut self.payload.bytes))
     }
 
-    /// Whether the call was cancelled: its reply is no longer wanted.
+    /// Whether the call was cancelled and its reply is no longer wanted.
     pub fn is_cancelled(&self) -> bool {
         self.reply.is_cancelled()
     }
 
-    /// Answers now; the payload is wiped as the call drops.
+    /// Answers the call and wipes a sensitive payload.
     pub fn reply(self, result: Result<Vec<u8>, PluginError>) {
         let HalfCall { payload, reply, .. } = self;
         drop(payload);
         reply.send(result);
     }
 
-    /// The reply handle, to answer later from any thread; the payload is wiped here.
+    /// Returns the reply handle, to answer later from any thread. A sensitive payload is wiped now.
     pub fn into_reply(self) -> HalfReply {
         let HalfCall { payload, reply, .. } = self;
         drop(payload);
@@ -201,7 +177,6 @@ impl HalfCall {
 }
 
 impl fmt::Debug for HalfCall {
-    /// Never the bytes; the length only of a call that is not sensitive.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut s = f.debug_struct("HalfCall");
         s.field("id", &self.id)
@@ -214,18 +189,15 @@ impl fmt::Debug for HalfCall {
     }
 }
 
-/// The host's end of one answer: called at most once per call, from any thread, never with a
-/// lock of the half's held by the framework.
+/// The host's end of an answer. Called at most once per call, from any thread.
 ///
 /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
 pub type HalfAnswer = Arc<dyn Fn(u64, Result<Vec<u8>, PluginError>) + Send + Sync>;
 
-/// Answers one call once, from any thread. `Send`, not `Clone`.
+/// Answers one call, once, from any thread.
 ///
-/// Dropped unanswered, it answers `PluginError::Plugin` with the code [`HALF_FAILED_CODE`]
-/// and a fixed message: "panicked" while its thread unwinds, else "no reply". A cancelled
-/// call's handle answers nothing, whether sent or dropped, and wipes what it was sent when the
-/// call is sensitive.
+/// When it is dropped without an answer, the call fails with [`HALF_FAILED_CODE`]. After the call
+/// was cancelled it answers nothing.
 pub struct HalfReply {
     id: u64,
     sensitive: bool,
@@ -235,8 +207,7 @@ pub struct HalfReply {
 }
 
 impl HalfReply {
-    /// For hosts: the reply of call `id`, on a channel that is `sensitive` or not, which
-    /// answers nothing once `cancelled` is set and otherwise calls `answer` once.
+    /// The reply of the call `id`. It answers nothing once `cancelled` is set.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn new(
@@ -253,18 +224,18 @@ impl HalfReply {
         }
     }
 
-    /// The id of the call it answers.
+    /// The id of the call.
     pub fn id(&self) -> u64 {
         self.id
     }
 
-    /// Whether the call was cancelled: a [`send`](HalfReply::send) now answers nothing.
+    /// Whether the call was cancelled. An answer is then ignored.
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
 
-    /// Answers the call with `result`. A `PluginError::Plugin` message is a fixed sentence,
-    /// never a payload (it may reach a log); the host cuts it to its longest kept message.
+    /// Answers the call. The message of a `PluginError::Plugin` can reach a log, so use a fixed
+    /// sentence and never a payload. The host cuts it if it is long.
     pub fn send(mut self, result: Result<Vec<u8>, PluginError>) {
         let mut result = result;
         let Some(answer) = self.answer.take() else {
@@ -283,7 +254,6 @@ impl HalfReply {
 }
 
 impl Drop for HalfReply {
-    /// Answers [`HALF_FAILED_CODE`] for a call left unanswered and not cancelled.
     fn drop(&mut self) {
         let Some(answer) = self.answer.take() else {
             return;
@@ -317,27 +287,27 @@ impl fmt::Debug for HalfReply {
     }
 }
 
-/// The host's end of a half's events: called from any thread.
+/// The host's end of a half's events, called from any thread.
 ///
 /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
 pub type HalfEmitter = Arc<dyn Fn(u32, Vec<u8>) + Send + Sync>;
 
-/// Sends a platform half's events, from any thread. `Clone`, `Send`, `Sync`.
+/// Sends a platform half's events, from any thread.
 #[derive(Clone)]
 pub struct HalfEvents {
     emit: HalfEmitter,
 }
 
 impl HalfEvents {
-    /// For hosts: events go to `emit`.
+    /// Events go to `emit`.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn new(emit: HalfEmitter) -> HalfEvents {
         HalfEvents { emit }
     }
 
-    /// Sends event `event` with `payload`. It is dropped (and wiped) when it is over the
-    /// channel's limit, when nobody listens, and once the host closed.
+    /// Sends an event. It is dropped when nobody listens, when it is over the channel's limit and
+    /// after the host closed.
     pub fn emit(&self, event: u32, payload: Vec<u8>) {
         (self.emit)(event, payload);
     }

@@ -1,11 +1,9 @@
-//! The cursor message and the system cursors.
-
 use framebind_core::Cursor;
 
 use super::super::cursor::{WM_SETCURSOR, over_client, system_cursor};
 use super::words;
 
-/// A `WM_SETCURSOR`'s `lparam`: the hit-test code, and the mouse message that moved it.
+/// `code` is the hit-test code.
 fn hit(code: u16) -> isize {
     const WM_MOUSEMOVE: u16 = 0x0200;
     words(code, WM_MOUSEMOVE).cast_signed()

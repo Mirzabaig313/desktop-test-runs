@@ -1,7 +1,3 @@
-//! The store's methods on the app: each read needs a lock and stays in the text, each edit is
-//! checked before it reaches the field, a composition marks its range, and a secret or a field
-//! that allows no copy gives a text service nothing of its text.
-
 use framebind_core::{ImeSelection, InputKind, PlatformRequest};
 
 use super::super::methods::{
@@ -17,7 +13,7 @@ const TS_IAS_QUERYONLY: u32 = 0x2;
 const TS_DEFAULT_SELECTION: u32 = u32::MAX;
 const BULLET: u16 = 0x2022;
 
-/// The first field of `kind` holding `text`, focused, its work taken.
+/// The first field with `text` and the focus, with its work taken.
 fn focused(kind: InputKind, text: &str) -> Typist {
     focused_with(config(kind), text)
 }
@@ -33,8 +29,7 @@ fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-/// `GetText` of `ends` into a buffer of `room` units, under a read lock: what it read, and the
-/// units.
+/// `GetText` under a read lock: its result, and the units.
 fn read_text(
     typist: &mut Typist,
     ends: (i32, i32),
@@ -51,7 +46,7 @@ fn read_text(
     })
 }
 
-/// `SetText` of `new` over `ends`, under the lock held.
+/// `SetText` under the lock that is held.
 fn set(typist: &mut Typist, ends: (i32, i32), new: &str) -> Result<TextChange, StoreError> {
     let new = units(new);
     typist.call(|core, store| match set_text(core, store, ends, &new) {
@@ -124,7 +119,7 @@ fn a_field_that_allows_no_copy_reads_as_bullets() {
     let mut typist = focused_with(config(InputKind::Text).with_copy_allowed(false), "secret");
     let (_, got) = read_text(&mut typist, (0, -1), 16);
     assert_eq!(got, vec![BULLET; 6]);
-    // A text service's own composing text it reads back.
+    // A text service can read back what it composed itself.
     typist.locked(TS_LF_READWRITE, |typist| {
         let (ok, _) = typist.call(|core, store| {
             let started = composition_started(core, store, Some((6, 0)));
@@ -135,7 +130,7 @@ fn a_field_that_allows_no_copy_reads_as_bullets() {
     });
     let (_, got) = read_text(&mut typist, (4, -1), 16);
     assert_eq!(got, [BULLET, BULLET, u16::from(b'k'), u16::from(b'a')]);
-    // Widened over the field's text, the composition shows no more of it.
+    // Widened over the field's own text, the composition shows no more of it.
     typist.locked(TS_LF_READWRITE, |typist| {
         typist.call(|core, store| ((), composition_updated(core, store, Some((0, 8)))));
     });
@@ -143,12 +138,12 @@ fn a_field_that_allows_no_copy_reads_as_bullets() {
     assert_eq!(shown(&got), "......ka");
 }
 
-/// What a read gave, a bullet as a dot.
+/// Shows a bullet as a dot.
 fn shown(units: &[u16]) -> String {
     String::from_utf16_lossy(units).replace('\u{2022}', ".")
 }
 
-/// `OnStartComposition` over `extent`, under a read-write lock; whether it is allowed.
+/// `OnStartComposition` under a read-write lock.
 fn compose_over(typist: &mut Typist, extent: (i32, i32)) -> bool {
     typist.locked(TS_LF_READWRITE, |typist| {
         typist.call(|core, store| {
@@ -183,15 +178,15 @@ fn an_edit_the_field_rounded_shows_none_of_its_text() {
     let text = "e\u{301}x";
     let mut typist = focused_with(config(InputKind::Text).with_copy_allowed(false), text);
     assert!(compose_over(&mut typist, (0, 3)));
-    // Inside the first character: the field puts it before, so the place asked holds the "e".
+    // The offset is inside the first character, so the field puts the text before it.
     assert!(write(&mut typist, (1, 1), "k").is_ok());
     assert_eq!(typist.first_text(), "ke\u{301}x");
     let (_, got) = read_text(&mut typist, (0, -1), 16);
     assert_eq!(shown(&got), "....");
 }
 
-/// The second field ("other") with the focus, its work taken, in an app that moves the focus to
-/// the first, a secret one holding "hunter2", once the second is as `when` says.
+/// The second field has the focus. The app moves it to the first, which holds the secret "hunter2",
+/// as soon as `when` is true.
 fn before_a_secret(when: Hop) -> Typist {
     let mut typist = typist(config(InputKind::Secret { revealed: false }), "hunter2");
     typist.focus_second();
@@ -215,7 +210,7 @@ fn an_edit_that_moves_the_focus_to_a_secret_tells_and_marks_nothing_of_it() {
             }),
             "no length of the secret"
         );
-        // The same lock goes on.
+        // Still under the same lock.
         let (len, marked) = typist.call(|core, store| {
             let selection = core.app().ime_selection();
             let marked = selection.and_then(|(selection, _)| selection.composing);
@@ -231,7 +226,7 @@ fn an_edit_that_moves_the_focus_to_a_secret_tells_and_marks_nothing_of_it() {
 
 #[test]
 fn a_text_does_not_follow_the_focus_into_a_secret() {
-    // The selection the edit sets first moves the focus, before its text is in.
+    // The edit selects first, which moves the focus before its text is in.
     let mut typist = before_a_secret(|second| second.selection_utf16().0 == 0);
     assert!(write(&mut typist, (0, 0), "k").is_ok());
     assert_eq!(typist.first_text(), "hunter2");
@@ -244,7 +239,7 @@ fn a_new_field_is_not_served_before_the_window_moved_the_focus() {
     typist.focus_second();
     let _ = typist.work();
     typist.focus_first();
-    // The text services still have the context of the field before.
+    // The text services still have the old field's context.
     let (read, got) = read_text(&mut typist, (0, -1), 16);
     assert_eq!(read.map(|read| read.next), Ok(0));
     assert!(got.is_empty());
@@ -279,7 +274,7 @@ fn a_secret_gives_no_text_and_takes_no_edit() {
 #[test]
 fn a_secret_is_no_field_whatever_the_focus_says() {
     let mut typist = focused(InputKind::Secret { revealed: false }, "hunter2");
-    // A request out of order points the store at a field while the secret has the focus.
+    // The store is told of a text field while the secret has the focus.
     let start = PlatformRequest::StartInput {
         config: config(InputKind::Text),
         selection: ImeSelection::new(7, 7, None),

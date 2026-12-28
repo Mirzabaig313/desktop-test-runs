@@ -1,6 +1,3 @@
-//! Keys of a hardware keyboard: what the app takes wants a frame, what it leaves does not, and
-//! the mark of the field they go to changes with everything that happens to it.
-
 use super::*;
 use crate::testing::heap;
 use framebind_core::{
@@ -11,7 +8,6 @@ use framebind_text::{EditBuffer, TextStyle};
 
 const INK: Rgba = Rgba(20, 20, 20, 255);
 
-/// A field's buffer and config, and the focus.
 #[derive(Clone, Copy)]
 struct Parts {
     field: ElementId,
@@ -20,7 +16,6 @@ struct Parts {
     focus: Signal<Option<ElementId>>,
 }
 
-/// A host drawn once whose root is a field, not focused.
 fn field_host() -> (TestHost, Parts) {
     let parts: Rc<Cell<Option<Parts>>> = Rc::default();
     let kept = Rc::clone(&parts);
@@ -137,7 +132,7 @@ fn the_mark_changes_with_the_field() {
     assert_ne!(composing, mark);
     assert!(composing.is_some_and(|field| field.is_composing()));
     assert!(mark.is_some_and(|field| !field.is_composing()));
-    // The app rewrites the field with the caret and the composing text in the same place.
+    // The caret and the composing text stay in the same place.
     host.core.app.update(|| {
         buffer.update(|b| {
             b.set_text("two´");
@@ -172,7 +167,6 @@ fn the_focus_is_read_as_it_moves() {
     assert_eq!(host.core.focused_element(), Some(parts.field));
 }
 
-/// A field with no action leaves a held Enter's repeats to the platform, as it does the press.
 #[test]
 fn a_held_enter_with_no_action_is_left() {
     let (mut host, _) = focused();

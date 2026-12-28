@@ -1,4 +1,4 @@
-//! The handler's COM object on Windows, with no viewport: its interfaces, its count and its news.
+//! The handler's COM object, without a viewport.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -35,12 +35,11 @@ fn query_interface_answers_no_interface_for_another() {
     reason = "the handler's methods called as DirectManipulation calls them"
 )]
 fn the_handler_keeps_the_newest_status_and_transform() {
-    // The count is the process's: no real window makes a handler meanwhile.
+    // The count covers the whole process, so no real window may exist meanwhile.
     let _alone = crate::window::one_at_a_time::real_window();
     let live = LIVE_HANDLERS.load(Ordering::Relaxed);
     let handler = handler();
-    // SAFETY: the handler is live, and no viewport or content is passed: the status method reads
-    // neither.
+    // SAFETY: the handler is live. It does not read the viewport or the content, so null is fine.
     unsafe {
         let methods = Interface::vtable(&handler);
         let raw = handler.as_raw();

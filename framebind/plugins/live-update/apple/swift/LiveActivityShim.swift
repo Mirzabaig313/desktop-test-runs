@@ -10,7 +10,9 @@ typealias LiveCompletion = @Sendable @convention(c) (UInt64, Int32) -> Void
 
 @c @implementation
 public func framebind_live_activity_access() -> Int32 {
-    guard #available(iOS 16.2, *) else { return FRAMEBIND_LIVE_ACCESS_UNSUPPORTED }
+    guard #available(iOS 16.2, *), LiveSupport.isBuiltIn else {
+        return FRAMEBIND_LIVE_ACCESS_UNSUPPORTED
+    }
     return ActivityAuthorizationInfo().areActivitiesEnabled
         ? FRAMEBIND_LIVE_ACCESS_ON : FRAMEBIND_LIVE_ACCESS_OFF
 }
@@ -21,8 +23,8 @@ public func framebind_live_activity_show(
     _ call: UInt64, _ completion: @escaping @Sendable @convention(c) (UInt64, Int32) -> Void
 ) {
     let answer = LiveAnswer(call, completion)
-    guard #available(iOS 16.2, *) else {
-        answer.give(.failed)
+    guard #available(iOS 16.2, *), LiveSupport.isBuiltIn else {
+        answer.give(.unavailable)
         return
     }
     let now = Date.now
@@ -36,18 +38,19 @@ public func framebind_live_activity_show(
 }
 
 @c @implementation
-public func framebind_live_activity_end(
-    _ slot: UInt32, _ call: UInt64,
+public func framebind_live_activity_end_slot(
+    _ slot: UInt32, _ holds_app: Bool, _ call: UInt64,
     _ completion: @escaping @Sendable @convention(c) (UInt64, Int32) -> Void
 ) {
-    endActivities([Int(slot)], LiveAnswer(call, completion))
+    endActivities([Int(slot)], holdsApp: holds_app, LiveAnswer(call, completion))
 }
 
 @c @implementation
-public func framebind_live_activity_end_all(
-    _ call: UInt64, _ completion: @escaping @Sendable @convention(c) (UInt64, Int32) -> Void
+public func framebind_live_activity_end_every(
+    _ holds_app: Bool, _ call: UInt64,
+    _ completion: @escaping @Sendable @convention(c) (UInt64, Int32) -> Void
 ) {
-    endActivities(nil, LiveAnswer(call, completion))
+    endActivities(nil, holdsApp: holds_app, LiveAnswer(call, completion))
 }
 
 @c @implementation
@@ -58,13 +61,14 @@ public func framebind_live_activity_open_settings() {
     }
 }
 
-private func endActivities(_ slots: Set<Int>?, _ answer: LiveAnswer) {
+private func endActivities(_ slots: Set<Int>?, holdsApp: Bool, _ answer: LiveAnswer) {
+    // An app that is not built for activities any more can have some of its older version.
     guard #available(iOS 16.2, *) else {
         // There is no activity to end.
         answer.give(.done)
         return
     }
-    ActivityKitSystem.activities.end(slots, answer)
+    ActivityKitSystem.activities.end(slots, holdsApp: holdsApp, answer)
 }
 
 extension LiveAnswer {
@@ -75,6 +79,8 @@ extension LiveAnswer {
             case .failed: completion(call, FRAMEBIND_LIVE_ANSWER_FAILED)
             case .done: completion(call, FRAMEBIND_LIVE_ANSWER_DONE)
             case .removed: completion(call, FRAMEBIND_LIVE_ANSWER_REMOVED)
+            case .unavailable: completion(call, FRAMEBIND_LIVE_ANSWER_UNAVAILABLE)
+            case .outOfTime: completion(call, FRAMEBIND_LIVE_ANSWER_OUT_OF_TIME)
             }
         }
     }
@@ -112,8 +118,13 @@ private struct ActivityKitSystem: LiveSystem {
     }
 
     func request(_ post: LivePost) throws -> any LiveActivity {
-        SystemActivity(
-            try Activity.request(attributes: post.attributes, content: post.content, pushType: nil))
+        do {
+            return SystemActivity(
+                try Activity.request(
+                    attributes: post.attributes, content: post.content, pushType: nil))
+        } catch let error as ActivityAuthorizationError where error.lasts {
+            throw LiveUnavailable()
+        }
     }
 
     func run(_ work: @escaping @Sendable () -> Void) {
@@ -142,18 +153,39 @@ private struct ActivityKitSystem: LiveSystem {
         Self.timer.asyncAfter(deadline: .now() + .nanoseconds(nanoseconds), execute: work)
     }
 
+    /// Any thread may read it (UIApplication.h: NS_SWIFT_NONISOLATED).
+    var backgroundTimeRemaining: Double { application?.backgroundTimeRemaining ?? 0 }
+
+    /// Swift gives out `shared` on the main actor only, and this may not wait for the main thread,
+    /// so it is read as Objective-C reads it.
+    private var application: UIApplication? {
+        let shared = UIApplication.perform(#selector(getter: UIApplication.shared))
+        return shared?.takeUnretainedValue() as? UIApplication
+    }
+
     func beginBackgroundTask(
         onExpiry: @escaping @Sendable () -> Void
     ) -> (@Sendable () -> Void)? {
-        // Rust calls from its own thread, and this may not wait for the main one. UIKit lets any
-        // thread begin and end a background task (UIApplication.h: NS_SWIFT_NONISOLATED), but Swift
-        // gives out `shared` on the main actor only, so it is read as Objective-C reads it.
-        let shared = UIApplication.perform(#selector(getter: UIApplication.shared))
-        guard let application = shared?.takeUnretainedValue() as? UIApplication else { return nil }
+        // UIKit lets any thread begin and end a background task (UIApplication.h:
+        // NS_SWIFT_NONISOLATED).
+        guard let application else { return nil }
         let task = application.beginBackgroundTask(
             withName: "dev.framebind.live-update.end", expirationHandler: onExpiry)
         guard task != .invalid else { return nil }
         return { application.endBackgroundTask(task) }
+    }
+}
+
+@available(iOS 16.2, *)
+extension ActivityAuthorizationError {
+    /// A later try would be refused too: the phone has no Live Activities, the app lacks what it
+    /// needs for one, or the user turned them off since `areActivitiesEnabled` was read. The others
+    /// are about this one try: too many activities, an app that is not in front, too much content.
+    fileprivate var lasts: Bool {
+        switch self {
+        case .unsupported, .unsupportedTarget, .unentitled, .denied: true
+        default: false
+        }
     }
 }
 

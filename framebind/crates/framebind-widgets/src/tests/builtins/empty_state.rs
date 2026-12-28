@@ -1,5 +1,3 @@
-//! `empty_state`: a title, with an optional icon, message and one button, centred on its screen.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -48,7 +46,6 @@ fn an_empty_state_has_a_heading_and_its_message() {
     );
 }
 
-/// The height in dp of the label node that reads `words`.
 fn label_height(app: &mut TestApp, words: &str) -> f64 {
     let node = app
         .tree()

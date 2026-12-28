@@ -1,10 +1,7 @@
-//! The wanted present time of a frame (`HostCore::frame_at`).
-
 use super::*;
 
 const TIME_NS: u64 = 33_333_334;
 
-/// A core with a surface, and the probe of its fake backend.
 fn core_with_probe() -> (HostCore, Probe) {
     let (_lines, log) = recording_log();
     let mut core = HostCore::new(FontCollection::single(font()), Arc::new(log), gallery());

@@ -1,6 +1,4 @@
-//! What `bind_transform` does with the transform an app gives: a good one is drawn as given, a
-//! bad one is clamped, checked on the box the paint walk draws and hits (the stored value is
-//! not read).
+//! `bind_transform` draws a good transform as given and clamps a bad one.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -8,11 +6,9 @@ use std::rc::Rc;
 use super::scale::build_app;
 use crate::{App, BuildCx, ElementId, MAX_DP, MAX_TRANSFORM_SCALE, Transform};
 
-/// A box.
 type Box4 = (f32, f32, f32, f32);
 
-/// An app whose 200 × 200 dp holder at (0, 0) is bound to `given` (by `bind_transform`, or not at
-/// all when `None`), with a 100 × 100 dp child at (0, 0), and the child's id.
+/// A 200 × 200 dp holder at (0, 0) bound to `given`, if any, with a 100 × 100 dp child at (0, 0).
 fn app_and_child(given: Option<Transform>) -> (App, ElementId) {
     let made: Rc<Cell<Option<ElementId>>> = Rc::default();
     let m = made.clone();
@@ -31,13 +27,12 @@ fn app_and_child(given: Option<Transform>) -> (App, ElementId) {
     (app, made.get().expect("built"))
 }
 
-/// The child's box as drawn after `bind_transform` was given `given`; `None` when it is not drawn.
+/// The child's box as drawn.
 fn drawn(given: Transform) -> Option<Box4> {
     let (app, child) = app_and_child(Some(given));
     app.hit_box(child)
 }
 
-/// `a` and `b` agree to a thousandth of a dp.
 fn near(a: Box4, b: Box4) -> bool {
     [a.0 - b.0, a.1 - b.1, a.2 - b.2, a.3 - b.3]
         .iter()
@@ -48,8 +43,8 @@ fn near(a: Box4, b: Box4) -> bool {
 fn a_valid_transform_is_drawn_whole() {
     let given = Transform::scale_about(0.9, (0.25, 1.0)).then_translate(3.0, -4.0);
     let box4 = drawn(given).expect("drawn");
-    // The pivot is (50, 200) on the holder: 0 goes to 50 + 0.9 * (0 - 50) + 3 and 200 + 0.9 *
-    // (0 - 200) - 4.
+    // The pivot is (50, 200) on the holder: 0 goes to 50 + 0.9 * (0 - 50) + 3 and 200 + 0.9 * (0 -
+    // 200) - 4.
     assert!(near(box4, (8.0, 16.0, 90.0, 90.0)), "{box4:?}");
 }
 
@@ -98,7 +93,7 @@ fn a_zero_scale_draws_nothing() {
 
 #[test]
 fn a_large_scale_draws_at_the_maximum() {
-    // About the holder's centre (100, 100): 0 goes to 100 + 8 * (0 - 100).
+    // About the holder's centre: 0 goes to 100 + 8 * (0 - 100).
     let at_max = (-700.0, -700.0, 800.0, 800.0);
     assert_eq!(MAX_TRANSFORM_SCALE, 8.0);
     assert_eq!(drawn(Transform::scale(100.0)), Some(at_max));
@@ -114,7 +109,7 @@ fn a_nan_pivot_is_the_centre() {
 
 #[test]
 fn a_pivot_above_one_is_one() {
-    // The bottom-right corner (200, 200) stays: 0 goes to 200 + 0.5 * (0 - 200).
+    // The bottom right corner stays: 0 goes to 200 + 0.5 * (0 - 200).
     let box4 = drawn(Transform::scale_about(0.5, (2.0, f32::INFINITY)));
     assert_eq!(box4, Some((100.0, 100.0, 50.0, 50.0)));
 }
@@ -125,7 +120,7 @@ fn a_negative_pivot_is_zero() {
     assert_eq!(box4, Some((0.0, 0.0, 50.0, 50.0)));
 }
 
-/// The child's box after the tree was given `bad` straight, as no binding would have clamped it.
+/// Gives `bad` to the tree straight, past the clamp of the binding.
 fn drawn_after_given_directly(bad: Transform) -> Option<Box4> {
     let holder: Rc<Cell<Option<ElementId>>> = Rc::default();
     let h = holder.clone();
@@ -143,7 +138,7 @@ fn drawn_after_given_directly(bad: Transform) -> Option<Box4> {
     );
     app.frame(0).expect("a frame");
     app.set_transform_directly(holder.get().expect("built"), bad);
-    // A transform that clamps to the one it replaced changes nothing, and draws no frame.
+    // It clamps to the one it replaced, so no frame is due.
     app.frame(16_000_000);
     app.hit_box(child.get().expect("built"))
 }
@@ -153,8 +148,8 @@ fn the_tree_clamps_a_transform_it_is_given() {
     let mut bad = Transform::scale_about(0.5, (f32::NAN, 2.0));
     bad.dx = f32::NAN;
     bad.dy = 1e30;
-    // The pivot is (0.5, 1): (100, 200). 0 goes to 100 + 0.5 * (0 - 100) in x, and to
-    // 200 + 0.5 * (0 - 200) + MAX_DP in y.
+    // The pivot is (100, 200). 0 goes to 100 + 0.5 * (0 - 100) in x, and to 200 + 0.5 * (0 - 200) +
+    // MAX_DP in y.
     let box4 = drawn_after_given_directly(bad).expect("drawn");
     assert_eq!((box4.0, box4.2, box4.3), (50.0, 50.0, 50.0));
     assert_eq!(box4.1, 100.0 + MAX_DP);

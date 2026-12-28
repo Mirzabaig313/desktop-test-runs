@@ -1,5 +1,5 @@
-//! [`Env::system_accent`]: the host's start value, [`App::set_system_accent`], and the refusal
-//! of an accent that is not opaque.
+//! [`Env::system_accent`]: the host's start value, [`App::set_system_accent`], and the refusal of
+//! an accent that is not opaque.
 
 use super::{painter, slot, take};
 use crate::{App, BuildCx, Env, HostValues, Rgba, SystemAccent};
@@ -8,7 +8,7 @@ const LIGHT: Rgba = Rgba(0, 90, 200, 255);
 const DARK: Rgba = Rgba(150, 200, 255, 255);
 const SEE_THROUGH: Rgba = Rgba(150, 200, 255, 254);
 
-/// An app made with `values`, its env, and what its root's build read.
+/// Also returns what the root's build read.
 fn made_with(values: HostValues) -> (App, Env, Option<SystemAccent>) {
     let made = slot::<Env>();
     let first = slot::<Option<SystemAccent>>();
@@ -56,7 +56,6 @@ fn a_translucent_accent_is_refused() {
     app.set_system_accent(None);
     assert_eq!(accent(&mut app, env), None);
 
-    // The host's start value is checked the same way.
     let refused = SystemAccent::new(LIGHT, SEE_THROUGH);
     let (_, _, first) = made_with(HostValues::new().with_system_accent(refused));
     assert_eq!(first, None, "a translucent host accent is left out");

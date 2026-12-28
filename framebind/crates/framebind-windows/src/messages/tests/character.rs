@@ -1,5 +1,3 @@
-//! Characters: UTF-16 units joined strictly, and the kept half of a pair wiped.
-
 use framebind_core::image::Zeroizing;
 
 use super::super::character::*;
@@ -7,11 +5,11 @@ use super::super::character::*;
 /// The two halves of U+1F600.
 const HIGH: usize = 0xD83D;
 const LOW: usize = 0xDE00;
-/// `lparam` of a first press, and of a held key's repeat.
+/// `lparam` for a first press and for a repeat.
 const FIRST: isize = 1;
 const REPEAT: isize = 1 | 1 << 30;
 
-/// What a unit sent as `WM_CHAR` does.
+/// Sends `unit` in a `WM_CHAR`.
 fn unit(characters: &mut Characters, unit: usize) -> CharacterStep {
     characters
         .take(WM_CHAR, unit, FIRST)
@@ -44,7 +42,7 @@ fn a_surrogate_pair_joins() {
     let mut characters = Characters::new();
     assert!(unit(&mut characters, HIGH) == CharacterStep::Waiting);
     assert!(unit(&mut characters, LOW) == typed('\u{1F600}'));
-    // The half is used: a second low half is alone.
+    // The first half is used up.
     assert!(unit(&mut characters, LOW) == CharacterStep::Refused);
 }
 
@@ -54,7 +52,7 @@ fn a_lone_surrogate_char_is_refused() {
     for low in [0xDC00, LOW, 0xDFFF] {
         assert!(unit(&mut characters, low) == CharacterStep::Refused);
     }
-    // A high half with no low half after it types nothing, and the next character stands.
+    // The next character is not lost.
     assert!(unit(&mut characters, HIGH) == CharacterStep::Waiting);
     assert!(unit(&mut characters, 0x61) == typed('a'));
     assert!(unit(&mut characters, LOW) == CharacterStep::Refused);
@@ -71,7 +69,7 @@ fn a_second_high_half_replaces_the_first() {
 #[test]
 fn a_control_character_is_refused() {
     let mut characters = Characters::new();
-    // Ctrl+A, Backspace, Tab, Enter, Escape, Ctrl+Backspace and a C1 code: each is a key.
+    // Ctrl+A, Backspace, Tab, Enter, Escape, Ctrl+Backspace and a C1 code all come as keys.
     for code in [0x00, 0x01, 0x08, 0x09, 0x0A, 0x0D, 0x1B, 0x7F, 0x85] {
         assert!(unit(&mut characters, code) == CharacterStep::Refused);
     }
@@ -123,11 +121,11 @@ fn a_character_with_alt_is_a_system_one() {
 fn another_message_is_no_character() {
     let mut characters = Characters::new();
     unit(&mut characters, HIGH);
-    // WM_KEYDOWN, WM_DEADCHAR, WM_SYSDEADCHAR and WM_UNICHAR.
+    // `WM_KEYDOWN`, `WM_DEADCHAR`, `WM_SYSDEADCHAR` and `WM_UNICHAR`.
     for msg in [0x0100, 0x0103, 0x0107, 0x0109, 0, u32::MAX] {
         assert!(characters.take(msg, 0x61, FIRST).is_none());
     }
-    // SendInput puts a key message between the halves of a pair.
+    // `SendInput` puts a key message between the halves.
     assert!(unit(&mut characters, LOW) == typed('\u{1F600}'));
 }
 
@@ -153,7 +151,7 @@ fn a_kept_half_is_wiped() {
     assert_eq!(wipes(replaced), 1);
     assert_eq!(wipes(followed_by_a_letter), 1);
     assert_eq!(wipes(Characters::forget), 1);
-    // A drop is the wiping type's own.
+    // `Zeroizing` wipes on drop.
     let characters = Characters::new();
     let _: &Zeroizing<Option<u16>> = characters.kept_half();
 }

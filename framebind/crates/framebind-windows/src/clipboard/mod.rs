@@ -1,26 +1,16 @@
-//! The clipboard on Windows (`docs/host-contract.md` §8): what
-//! `GetClipboardOwner` and `GetClipboardSequenceNumber` report as the owner the shared
-//! [`ClipPolicy`] compares, which copies it can watch over, what the clipboard's messages ask of
-//! the host, and which formats a copy places. The window carries the steps out through
-//! [`ClipboardPort`] ([`service`]); `win32` is the port's Windows calls.
+//! The clipboard: which formats a copy places, when a sensitive clip is cleared, and which of the
+//! clipboard's messages count.
 //!
-//! A copy is one open of the clipboard (`OpenClipboard` to `CloseClipboard`), so no other app's
-//! copy comes between its steps:
+//! A copy happens inside one `OpenClipboard`, so no other app's copy comes between its steps:
 //!
-//! 1. `EmptyClipboard`, which sends the window `WM_DESTROYCLIPBOARD` ([`ClipboardStep::Lost`])
-//!    when the clip before was ours, so the host's copy of that one is wiped;
-//! 2. the host stores its copy of the new text. Stored before step 1, the new copy is the one
-//!    wiped;
-//! 3. `SetClipboardData` for each of [`formats`]: a plain copy's text at once, and for a
-//!    sensitive copy first the three formats that keep it out of Windows' clipboard history and
-//!    cloud clipboard and ask monitors to skip it, then its text announced with no data (delayed
-//!    rendering), so until another app pastes it the secret is only in this process;
-//! 4. [`ownership`], then [`Clipboard::copied`] with it;
-//! 5. for [`Copied::Refused`], or a format Windows did not take, `EmptyClipboard` again.
+//! 1. `EmptyClipboard`. It sends the window `WM_DESTROYCLIPBOARD` when the last clip was ours,
+//!    which wipes the host's copy of that one. The new text is stored only after it.
+//! 2. `SetClipboardData` for each of [`formats`]. The text of a sensitive copy is only announced
+//!    (delayed rendering), so it stays in this process until another app pastes it.
+//! 3. [`Clipboard::copied`] with the [`ownership`] Windows reports.
+//! 4. `EmptyClipboard` again if the copy was refused or a format was not taken.
 //!
-//! When the open fails nothing was copied: the host calls neither [`Clipboard::copied`] nor
-//! `App::confirm_copy`, and the clip that waits for its clear keeps waiting. The copy is
-//! confirmed in the same step, so no `WM_CLIPBOARDUPDATE` listener is needed.
+//! If the open fails, nothing was copied and a clip that waits for its clear keeps waiting.
 
 use framebind_core::image::Zeroizing;
 use framebind_host::clip_policy::{ClipOwnership, ClipPolicy};
@@ -40,20 +30,20 @@ mod tests;
 
 #[cfg(test)]
 thread_local! {
-    /// The last step of the clipboard that failed on this thread, with Windows' last error after
-    /// it (0 for a decision of the host's), so a machine test names where a copy stopped.
+    /// The step that failed last on this thread, with Windows' last error (0 when the host
+    /// refused).
     pub(crate) static FAILED_STEP: std::cell::Cell<Option<(&'static str, u32)>> =
         const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
 thread_local! {
-    /// The clear's steps on this thread, in order: numbers and names only, never clipboard text.
+    /// The steps of a clear, in order. Never holds clipboard text.
     pub(crate) static CLEAR_TRACE: std::cell::RefCell<Vec<String>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Adds a line to [`CLEAR_TRACE`], in tests only; `line` is never called otherwise.
+/// Records a line in tests. Otherwise `line` is not called.
 pub(crate) fn trace_clear(line: impl FnOnce() -> String) {
     #[cfg(test)]
     CLEAR_TRACE.with(|trace| trace.borrow_mut().push(line()));
@@ -61,7 +51,7 @@ pub(crate) fn trace_clear(line: impl FnOnce() -> String) {
     let _ = line;
 }
 
-/// Records, in tests only, that `step` failed with the last error `code`. Nothing otherwise.
+/// Records a failed step in tests.
 pub(crate) fn note_failed_step(step: &'static str, code: u32) {
     #[cfg(test)]
     FAILED_STEP.with(|failed| failed.set(Some((step, code))));
@@ -73,44 +63,36 @@ pub(crate) const WM_RENDERFORMAT: u32 = 0x0305;
 pub(crate) const WM_RENDERALLFORMATS: u32 = 0x0306;
 pub(crate) const WM_DESTROYCLIPBOARD: u32 = 0x0307;
 
-/// The power state changed; `wparam` says how.
 pub(crate) const WM_POWERBROADCAST: u32 = 0x0218;
-/// [`WM_POWERBROADCAST`]'s `wparam` when the machine woke from sleep or hibernation.
+/// The machine woke from sleep or hibernation.
 pub(crate) const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 
-/// The clipboard format of UTF-16 text, the one format the host promises to render.
+/// UTF-16 text.
 pub(crate) const CF_UNICODETEXT: u32 = 13;
 
-/// The id of the clear's timer (`SetTimer`), beside the check run's. Any process can post a
-/// `WM_TIMER` with it: the policy then finds the deadline not reached and changes nothing.
+/// The clear's `SetTimer` id. Any process can post a `WM_TIMER` with it, so the deadline is checked
+/// again when it arrives.
 pub(crate) const CLIP_TIMER_ID: usize = 2;
 
-/// The largest text a paste reads, in bytes: [`MAX_TEXT_UNITS`] UTF-16 units and the
-/// terminating NUL. A block larger than this and [`BLOCK_SLACK_BYTES`] is refused before any
-/// of it is read.
+/// The largest text a paste reads: [`MAX_TEXT_UNITS`] and the NUL.
 pub(crate) const MAX_PASTE_BLOCK_BYTES: usize = (MAX_TEXT_UNITS + 1) * 2;
 
-/// How much more than it was asked for `GlobalSize` may report of a block ("may be larger than
-/// the size requested"): the heap's granularity, 16 bytes on 64-bit Windows. A block of exactly
-/// [`MAX_PASTE_BLOCK_BYTES`] is read with it.
+/// `GlobalSize` may report more than was asked for, up to the heap's granularity (16 bytes on
+/// 64-bit Windows).
 pub(crate) const BLOCK_SLACK_BYTES: usize = 16;
 
-/// `InSendMessageEx`'s flag for a message another thread sent and waits on.
+/// `InSendMessageEx`: another thread sent the message and waits.
 pub(crate) const ISMEX_SEND: u32 = 0x1;
 
-/// The first wait before the clear tries the clipboard again, when another process held it open
-/// at the clip's deadline; each later wait doubles, up to [`LAST_RETRY_MS`].
+/// The first wait before a due clear is tried again while another process holds the clipboard open.
+/// Each later wait doubles, up to [`LAST_RETRY_MS`].
 pub(crate) const FIRST_RETRY_MS: u32 = 100;
-/// The longest wait between two tries of a due clear.
 pub(crate) const LAST_RETRY_MS: u32 = 5_000;
-/// How many times the close and `WM_RENDERALLFORMATS` try to open the clipboard, where no later
-/// chance comes, [`CLOSE_TRY_PAUSE_MS`] apart: at most 80 ms on the UI thread.
+/// How often the close and `WM_RENDERALLFORMATS` try to open the clipboard, since no later chance
+/// comes. With [`CLOSE_TRY_PAUSE_MS`] this blocks the UI thread for at most 80 ms.
 pub(crate) const CLOSE_TRIES: u32 = 5;
-/// The pause between two of the close's tries.
 pub(crate) const CLOSE_TRY_PAUSE_MS: u32 = 20;
 
-/// The wait after `last_ms` before the next try of a due clear: [`FIRST_RETRY_MS`] first, then
-/// twice the last, at most [`LAST_RETRY_MS`].
 pub(crate) const fn next_retry_ms(last_ms: Option<u32>) -> u32 {
     match last_ms {
         None => FIRST_RETRY_MS,
@@ -125,28 +107,24 @@ pub(crate) const fn next_retry_ms(last_ms: Option<u32>) -> u32 {
     }
 }
 
-/// Whether a `WM_DESTROYCLIPBOARD` is Windows' own: sent from inside our own `EmptyClipboard`
-/// (`emptying`, a call on this thread), or sent by another thread's (`in_send`, what
-/// `InSendMessageEx` answers, holds [`ISMEX_SEND`]). Any process can post the message, which
-/// would end the clear's wait; a posted one is neither and changes nothing.
+/// Whether a `WM_DESTROYCLIPBOARD` comes from Windows: from our own `EmptyClipboard` (`emptying`)
+/// or sent by another thread's (`in_send`, the answer of `InSendMessageEx`). Any process can post
+/// the message, and believing it would cancel the clear.
 pub(crate) const fn destroy_is_real(emptying: bool, in_send: u32) -> bool {
     emptying || in_send & ISMEX_SEND != 0
 }
 
-/// What `SetClipboardData` places, in the order [`formats`] gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Format {
-    /// The registered format `ExcludeClipboardContentFromMonitorProcessing` (its data is not
-    /// read): monitors are asked to skip the clip, which a monitor may ignore.
+    /// `ExcludeClipboardContentFromMonitorProcessing`. Clipboard monitors may ignore it.
     ExcludeFromMonitors,
-    /// `CanIncludeInClipboardHistory` with a `DWORD` 0: not in the history (Win+V).
+    /// `CanIncludeInClipboardHistory` = 0: not in the history (Win+V).
     NoHistory,
-    /// `CanUploadToCloudClipboard` with a `DWORD` 0: not to the cloud clipboard.
+    /// `CanUploadToCloudClipboard` = 0.
     NoCloud,
-    /// [`CF_UNICODETEXT`] with the text, rendered now.
+    /// [`CF_UNICODETEXT`] with its data.
     Text,
-    /// [`CF_UNICODETEXT`] with no data: Windows asks for it with `WM_RENDERFORMAT` when another
-    /// app pastes.
+    /// [`CF_UNICODETEXT`] without data. Windows sends `WM_RENDERFORMAT` when an app pastes.
     TextLater,
 }
 
@@ -158,8 +136,8 @@ const SENSITIVE_FORMATS: [Format; 4] = [
 ];
 const PLAIN_FORMATS: [Format; 1] = [Format::Text];
 
-/// The formats a copy places, in order: the three that keep a sensitive copy out of the history
-/// come before its text, so a failure among them leaves no text to empty.
+/// The formats of a copy, in order. Those that keep a sensitive copy out of the history come before
+/// its text, so a failure among them leaves no text behind.
 pub(crate) const fn formats(sensitive: bool) -> &'static [Format] {
     if sensitive {
         &SENSITIVE_FORMATS
@@ -168,17 +146,15 @@ pub(crate) const fn formats(sensitive: bool) -> &'static [Format] {
     }
 }
 
-/// `text` (UTF-8, as the app gave it) as the UTF-16 units of a clipboard block, the terminating
-/// NUL last, with their count; `None` for bytes that are not UTF-8.
+/// `text` as UTF-16 with a NUL at the end, and the number of units. `None` when it is not UTF-8.
 pub(crate) fn text_units(text: &[u8]) -> Option<(usize, impl Iterator<Item = u16>)> {
     let text = std::str::from_utf8(text).ok()?;
     let count = text.encode_utf16().count() + 1;
     Some((count, text.encode_utf16().chain(std::iter::once(0))))
 }
 
-/// How many UTF-16 units a paste reads from a block of `block_bytes` (`GlobalSize`): `None` past
-/// [`MAX_PASTE_BLOCK_BYTES`] and its [`BLOCK_SLACK_BYTES`], so no oversized block is read at
-/// all, and for 0, `GlobalSize`'s answer when it fails: a failed read, not an empty paste.
+/// How many units a paste reads from a block of `block_bytes`. `None` when the block is too large,
+/// and for 0, which is how `GlobalSize` reports a failure.
 pub(crate) const fn paste_units(block_bytes: usize) -> Option<usize> {
     if block_bytes == 0 || block_bytes > MAX_PASTE_BLOCK_BYTES + BLOCK_SLACK_BYTES {
         None
@@ -187,9 +163,8 @@ pub(crate) const fn paste_units(block_bytes: usize) -> Option<usize> {
     }
 }
 
-/// The paste's text from a block's `units`: up to the first NUL (all of them without one), in a
-/// buffer that wipes on drop. `None` past [`MAX_TEXT_UNITS`], and for units that are not UTF-16
-/// (a lone surrogate): such text never reaches the app.
+/// The text up to the first NUL, or all of it without one. `None` when it is longer than
+/// [`MAX_TEXT_UNITS`] or not valid UTF-16.
 pub(crate) fn paste_text(units: &[u16]) -> Option<Zeroizing<Vec<u16>>> {
     let end = units
         .iter()
@@ -204,49 +179,43 @@ pub(crate) fn paste_text(units: &[u16]) -> Option<Zeroizing<Vec<u16>>> {
     Some(copy)
 }
 
-/// The wait of the clear's timer for a deadline at `deadline_ns`, at `now_ns`: whole ms rounded
-/// up, so it never fires before the deadline on the same clock, at most `i32::MAX` (`SetTimer`'s
-/// limit).
+/// Rounded up, so the timer never fires early. `SetTimer` takes at most `i32::MAX`.
 pub(crate) fn timer_delay_ms(deadline_ns: i64, now_ns: i64) -> u32 {
     let wait_ns = deadline_ns.saturating_sub(now_ns).max(0);
     let wait_ms = wait_ns.div_euclid(1_000_000) + i64::from(wait_ns.rem_euclid(1_000_000) != 0);
     u32::try_from(wait_ms.min(i64::from(i32::MAX))).unwrap_or(u32::MAX >> 1)
 }
 
-/// What the window's clipboard asks of Windows. Those marked so send the window a message before
-/// they return, so the caller holds no borrow of the clipboard's state across them.
+/// The clipboard calls of a window. `empty` and `read_text` can send the window a message before
+/// they return, so the caller must not hold a borrow of the clipboard's state across them.
 pub(crate) trait ClipboardPort {
-    /// The host's window, as `GetClipboardOwner` names it.
     fn window(&self) -> isize;
-    /// The clipboard's clock in ns: one that counts sleep (`GetTickCount64`), so the 60 s clear
-    /// does not stretch over a suspend.
+    /// A clock that counts sleep (`GetTickCount64`), so the clear does not wait longer after a
+    /// suspend.
     fn now_ns(&self) -> i64;
-    /// `OpenClipboard` for the window; false when another process holds it open.
+    /// False when another process holds the clipboard open.
     fn open(&self) -> bool;
-    /// `EmptyClipboard`; false when Windows refused. **Sends `WM_DESTROYCLIPBOARD`** to the
-    /// window when the clip was ours.
+    /// Sends `WM_DESTROYCLIPBOARD` to the window when the clip was ours. False when Windows
+    /// refused.
     fn empty(&self) -> bool;
-    /// `CloseClipboard`.
     fn close(&self);
-    /// `GetClipboardOwner` (0 for none) and `GetClipboardSequenceNumber`.
+    /// The owner window (0 for none) and the sequence number.
     fn report(&self) -> (isize, u32);
-    /// `SetClipboardData` of `format`, with `text` for [`Format::Text`]; false when Windows did
-    /// not take it.
+    /// Places `format`. `text` is used by [`Format::Text`] only. False when Windows did not take
+    /// it.
     fn place(&self, format: Format, text: &[u8]) -> bool;
-    /// The clipboard's text for a paste (`GetClipboardData` of [`CF_UNICODETEXT`]), checked by
-    /// [`paste_units`] and [`paste_text`]; `None` when there is none or it is refused. **Sends
-    /// `WM_RENDERFORMAT`** to the window when the clip is its own and not rendered.
+    /// The clipboard's text, checked by [`paste_units`] and [`paste_text`]. Sends `WM_RENDERFORMAT`
+    /// to the window when the clip is its own and not rendered yet.
     fn read_text(&self) -> Option<Zeroizing<Vec<u16>>>;
-    /// Sets the clear's timer ([`CLIP_TIMER_ID`]) to fire in `delay_ms`, or cancels it with
-    /// `None`; false when Windows refused to set it.
+    /// Sets the clear's timer, or cancels it with `None`. False when Windows refused to set it.
     fn set_timer(&self, delay_ms: Option<u32>) -> bool;
-    /// `InSendMessageEx`'s answer for the message the window handles now ([`destroy_is_real`]).
+    /// The answer of `InSendMessageEx` for the current message, see [`destroy_is_real`].
     fn in_send(&self) -> u32;
-    /// Blocks the UI thread for `ms`: only between the close's tries ([`CLOSE_TRIES`]).
+    /// Blocks the UI thread. Used between the close's tries only.
     fn pause(&self, ms: u32);
 }
 
-/// The port of a window with no clipboard: nothing opens, so nothing is copied, cleared or read.
+/// A window without a clipboard.
 pub(crate) struct NoClipboard;
 
 impl ClipboardPort for NoClipboard {
@@ -281,15 +250,11 @@ impl ClipboardPort for NoClipboard {
     fn pause(&self, _: u32) {}
 }
 
-/// What Windows reports about the clipboard: the `owner` window (0 for none) and the `sequence`
-/// number, read while the clipboard is open for the host (`opened`). `None` when it cannot be
-/// read: another process holds the clipboard open, or the sequence number is 0, Windows' answer
-/// to a process that may not read it.
+/// The `owner` window and the `sequence` number as the policy compares them. `None` when they
+/// cannot be trusted: the clipboard is not open for the host, or the number is 0, which Windows
+/// gives a process that may not read it.
 ///
-/// `opened` is `OpenClipboard`'s answer, and for a [`ClipboardStep::RenderText`] it is true: the
-/// app that pastes holds the clipboard open for the render, and the host makes no
-/// `OpenClipboard` of its own there. At `WM_RENDERALLFORMATS` no app does, so there the host
-/// opens the clipboard itself.
+/// During `WM_RENDERFORMAT` the pasting app holds the clipboard open, so `opened` is true there.
 pub(crate) fn ownership(opened: bool, owner: isize, sequence: u32) -> Option<ClipOwnership> {
     (opened && sequence != 0).then(|| ClipOwnership {
         owner: window_token(owner),
@@ -297,47 +262,38 @@ pub(crate) fn ownership(opened: bool, owner: isize, sequence: u32) -> Option<Cli
     })
 }
 
-/// A window handle as the policy's owner token.
 const fn window_token(window: isize) -> u64 {
     window.cast_unsigned() as u64
 }
 
-/// Whether the host may keep a copy it just put on the clipboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Copied {
-    /// It stays, and a cut may delete its text.
     Kept,
-    /// The host empties the clipboard in the same open and does not confirm the copy: it is
-    /// sensitive, and no later clear could tell it from another app's.
+    /// It is sensitive and Windows does not name us as its owner, so no later clear could tell it
+    /// from another app's. The host empties the clipboard and does not confirm the copy.
     Refused,
 }
 
-/// What a clipboard message asks of the host.
+/// What the host does for a clipboard message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ClipboardStep {
-    /// Another app pastes our sensitive clip: render its text now, then pass the new ownership
-    /// to [`ClipPolicy::rendered`].
+    /// Another app pastes our sensitive clip.
     RenderText,
-    /// A format we did not promise, or a clip that is gone: render nothing.
     RenderNothing,
-    /// The window is going with formats not rendered: render none of them, since a sensitive
-    /// clip does not outlive the app, and clear the clip through [`ClipPolicy::exiting`].
+    /// The window goes with a format not rendered. A sensitive clip does not outlive the app, so
+    /// nothing is rendered and the clip is cleared.
     Close,
-    /// The clipboard was emptied, by us or another app: wipe the host's copy.
+    /// The clipboard was emptied, by us or by another app: wipe the host's copy.
     Lost,
 }
 
-/// The clipboard as the host's window knows it.
 #[derive(Debug)]
 pub(crate) struct Clipboard {
     window: u64,
-    /// The clear's decisions and its deadline: the host calls it for its timer, core's clear
-    /// request, the return to the front and the close, with [`ownership`]'s answer.
     pub(crate) policy: ClipPolicy,
 }
 
 impl Clipboard {
-    /// The clipboard of the host's window `window`, with no clip of ours on it.
     pub(crate) const fn new(window: isize) -> Clipboard {
         Clipboard {
             window: window_token(window),
@@ -345,9 +301,9 @@ impl Clipboard {
         }
     }
 
-    /// The host put the copy `serial` on the clipboard at `now_ns`, and Windows then reported
-    /// `report`, in the same open of the clipboard. Not called when the open failed. A sensitive copy is kept only when the report names our window: a clip recorded
-    /// under another window's would be cleared while it is that app's.
+    /// The copy `serial` is on the clipboard, and Windows gave `report` in the same open. A
+    /// sensitive copy is kept only if the report names our window: otherwise its clear could hit
+    /// another app's clip.
     pub(crate) fn copied(
         &mut self,
         serial: u64,
@@ -358,7 +314,7 @@ impl Clipboard {
         let ours = report.filter(|report| report.owner == self.window);
         match ours {
             Some(ours) => self.policy.copied(serial, sensitive, ours, now_ns),
-            // The copy before it is gone from the clipboard either way.
+            // The copy before it is gone either way.
             None => self.policy.replaced(),
         }
         if sensitive && ours.is_none() {
@@ -368,13 +324,9 @@ impl Clipboard {
         }
     }
 
-    /// Our sensitive copy's clipboard was closed, and Windows then reported `report`. The clip is
-    /// recorded under the number it has from then on, while the owner is still our window: the
-    /// number read inside the copy's own open did not match at the deadline on Windows, which
-    /// points to the number moving at `CloseClipboard` (the runs there: the timer's empty and
-    /// close moved it by 1, a render inside `WM_RENDERFORMAT` by 0). The owner changes only at another `EmptyClipboard`, so another owner means
-    /// another copy came after ours: nothing of ours waits any more. An unreadable report changes
-    /// nothing.
+    /// Records a sensitive clip again after `CloseClipboard`, which can change the sequence number.
+    /// Another owner means that another copy came after ours, so nothing waits for a clear any
+    /// more.
     pub(crate) fn closed(&mut self, report: Option<ClipOwnership>) {
         match report {
             Some(report) if report.owner == self.window => self.policy.rendered(report),
@@ -383,8 +335,7 @@ impl Clipboard {
         }
     }
 
-    /// Decodes one clipboard message; `None` for any other. The message comes from inside the
-    /// host's own `EmptyClipboard` too, so the host holds no borrow of this while it calls it.
+    /// Decodes a clipboard message. It also arrives from inside our own `EmptyClipboard`.
     pub(crate) fn message(&mut self, msg: u32, wparam: usize) -> Option<ClipboardStep> {
         Some(match msg {
             WM_RENDERFORMAT if wparam == CF_UNICODETEXT as usize && self.policy.is_pending() => {

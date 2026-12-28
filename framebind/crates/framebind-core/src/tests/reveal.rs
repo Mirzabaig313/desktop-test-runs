@@ -13,23 +13,21 @@ use crate::{
     TextInputConfig, Transform, Visual, reveal_focus_again, signal,
 };
 
-/// A 200 dp tall scroll viewport at the top whose content holds a one-line field at
-/// `field_top` (dp, in the content), and the reveals the viewport is asked for.
+/// A 200 dp tall viewport over a one-line field at `field_top`, and the reveals it is asked for.
 struct Revealing {
     app: App,
     asks: Rc<RefCell<Vec<(f32, f32)>>>,
-    /// Whether the viewport's reveal handler scrolls (it refuses, as during a drag, when not).
+    /// A handler that does not scroll refuses, as during a drag.
     obeys: Rc<Cell<bool>>,
     offset: Signal<f32>,
     field_top: Signal<f32>,
-    /// The field's `bind_reveal_below` value, 0 at the start.
+    /// The field's `bind_reveal_below` value.
     below: Signal<f32>,
     focus: Signal<Option<ElementId>>,
     field: ElementId,
 }
 
-/// A one-line text input "hello" at (20, `top`) in its parent, 300 × 40 dp, whose reveal
-/// reaches `below` dp further down (`BuildCx::bind_reveal_below`).
+/// A one-line text input "hello", 300 × 40 dp, with `BuildCx::bind_reveal_below` on `below`.
 fn text_input_at(cx: &mut BuildCx, top: Signal<f32>, below: Signal<f32>) -> ElementId {
     let buffer = signal(EditBuffer::new("hello"));
     let text = cx.text(String::new, body);
@@ -146,7 +144,7 @@ impl Revealing {
 
 #[test]
 fn a_culled_fields_retry_gets_a_frame_of_its_own() {
-    // Culled: 500 dp down a 200 dp viewport. The viewport refuses (a finger drags it).
+    // 500 dp down a 200 dp viewport, so the field is culled.
     let mut r = revealing(500.0);
     r.obeys.set(false);
     r.focus_field();
@@ -173,7 +171,7 @@ fn a_retry_is_dropped_once_something_else_moved_the_scroller() {
     r.focus_field();
     r.app.frame(FRAME_NS).expect("frame");
     assert_eq!(r.asks().len(), 1);
-    // The app jumps the scroller before the retry's frame: the retry would undo it.
+    // The retry would undo the app's own jump.
     let offset = r.offset;
     r.app.update(|| offset.set(40.0));
     r.app.frame(2 * FRAME_NS).expect("the jump's frame");
@@ -189,7 +187,7 @@ fn reveal_focus_again_asks_for_where_the_field_is_now() {
     r.app.frame(FRAME_NS).expect("frame");
     assert_eq!(r.asks().len(), 1, "focusing it reveals its caret");
     let first = r.asks()[0];
-    // The field moves inside the content with no change to its text: nothing asks.
+    // The text does not change, so nothing asks.
     let top = r.field_top;
     r.app.update(|| top.set(120.0));
     let mut t = 2;
@@ -197,7 +195,7 @@ fn reveal_focus_again_asks_for_where_the_field_is_now() {
         t += 1;
     }
     assert_eq!(r.asks().len(), 1);
-    // A scroller that refused a reveal during a drag asks for one at the release.
+    // As a scroller does at the end of a drag.
     r.app.update(reveal_focus_again);
     assert!(
         r.app.frame((t + 1) * FRAME_NS).is_some(),
@@ -213,8 +211,7 @@ fn reveal_focus_again_asks_for_where_the_field_is_now() {
     assert_eq!(asks[1].1 - first.1, 70.0);
 }
 
-/// The field's own room below the caret (`BuildCx::bind_reveal_below`, for its error line) is added
-/// to the bottom of the reveal it asks for, and a bad value counts as 0.
+/// A bad value counts as 0.
 #[test]
 fn a_reveal_reaches_the_room_the_field_asks_for_below_its_caret() {
     let ask = |below: f32| {
@@ -232,13 +229,10 @@ fn a_reveal_reaches_the_room_the_field_asks_for_below_its_caret() {
     assert_eq!(ask(f32::NAN), (top, bottom), "so does NaN");
 }
 
-/// The reveals a viewport is asked for.
 type Asks = Rc<RefCell<Vec<(f32, f32)>>>;
 
-/// A viewport 400 × 200 dp at the top that is the reveal target, and in its content a wrapper
-/// bound to `transform` (400 × 800 dp at (0, 100), top-left pivot) that holds the field at
-/// (20, 40) of the wrapper. Returns the app, the field and the reveals the viewport is asked
-/// for.
+/// A 400 × 200 dp viewport whose content is a wrapper at (0, 100), bound to `transform` with its
+/// pivot at the top left, that holds the field at (20, 40).
 fn reveal_in_wrapper(transform: Transform) -> (App, ElementId, Asks) {
     let asks: Asks = Rc::default();
     let a = asks.clone();
@@ -280,9 +274,8 @@ fn a_scaled_reveal_aims_at_the_drawn_caret() {
     let margin = crate::app::REVEAL_MARGIN_DP;
     let (app, field, asks) = reveal_in_wrapper(Transform::scale_about(0.5, (0.0, 0.0)));
     let (top, bottom) = asks.borrow()[0];
-    // The field is laid out at (20, 40) in the wrapper and drawn at (10, 120): half its offset
-    // in the wrapper, which is itself at 100. Its caret, 4 dp down and 20 dp tall as laid out,
-    // is drawn 2 dp down and 10 dp tall.
+    // The field is drawn at (10, 120): half its offset in the wrapper, which is at 100. Its caret,
+    // 4 dp down and 20 dp tall, is drawn 2 dp down and 10 dp tall.
     let (_, drawn_top, _, drawn_height) = app.hit_box(field).expect("painted");
     assert_eq!((drawn_top, drawn_height), (120.0, 20.0));
     assert_eq!(top + margin, drawn_top + 2.0);
@@ -305,9 +298,8 @@ fn an_unscaled_reveal_aims_where_it_did() {
 #[test]
 fn a_scaled_reveal_follows_pivot_and_translation() {
     let margin = crate::app::REVEAL_MARGIN_DP;
-    // Half size about a point 80 dp down the wrapper (a tenth of its height), then 12 dp down:
-    // the field laid out at (20, 40) goes to 80 + 0.5 * (40 - 80) + 12 in the wrapper, which is
-    // at 100.
+    // The pivot is 80 dp down the wrapper, a tenth of its height. The field at 40 goes to 80 + 0.5
+    // * (40 - 80) + 12 in the wrapper, which is at 100.
     let transform = Transform::scale_about(0.5, (0.5, 0.1)).then_translate(0.0, 12.0);
     let (app, field, asks) = reveal_in_wrapper(transform);
     let (top, bottom) = asks.borrow()[0];
@@ -317,8 +309,7 @@ fn a_scaled_reveal_follows_pivot_and_translation() {
     assert_eq!(bottom - margin, drawn_top + 2.0 + 10.0);
 }
 
-/// What covers the window is drawn at the window's corner, so scrolling the page it is built in moves
-/// none of it: a field in it asks that page's scroller for nothing.
+/// Scrolling the page around a window cover moves none of it.
 #[test]
 fn a_field_in_a_window_cover_reveals_nothing() {
     let asks: Rc<Cell<u32>> = Rc::default();

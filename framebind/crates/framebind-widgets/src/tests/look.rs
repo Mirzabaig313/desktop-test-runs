@@ -24,7 +24,6 @@ const ACCENT_DARK: Rgba = Rgba(120, 240, 180, 255);
 const CONTRAST_OUTLINE: Rgba = Rgba(250, 0, 250, 255);
 const SAVING_SURFACE: Rgba = Rgba(0, 250, 250, 255);
 
-/// A blur of 20 dp and a lens of 8 dp.
 const MODEL: GlassModel = GlassModel::IDENTITY
     .with_blur_dp(20.0)
     .with_lens((0.5, 16.0), (0.25, 8.0));
@@ -37,9 +36,8 @@ fn glass(alpha: u8) -> GlassTokens {
     GlassTokens::new(style)
 }
 
-/// A look whose accent roles are `TEST_PRIMARY`, whose controls follow the density, whose bar is
-/// glass until the user asks for less transparency, whose outline changes with stronger contrast
-/// and whose surface changes with power saving.
+/// A look with one token for each input it follows: the accent, the density, less transparency,
+/// stronger contrast and power saving.
 fn test_theme(input: LookInput) -> Theme {
     let base = default_theme(input.dark);
     let compact = input.density == Density::Compact;
@@ -75,7 +73,6 @@ fn test_theme(input: LookInput) -> Theme {
         themed.colors = themed
             .colors
             .with_role(ColorRole::Outline, CONTRAST_OUTLINE)
-            // The divider draws `Separator`.
             .with_role(ColorRole::Separator, CONTRAST_OUTLINE);
     }
     if input.power_saving {
@@ -158,7 +155,6 @@ fn default_look_draws_what_theme_drew() {
         plain.settle();
         set.settle();
         assert_eq!(dump(&plain), dump(&set), "dark {dark}");
-        // The page is Soft's: the colours are `default_theme(dark)`'s, not only equal to each other.
         let t = default_theme(dark);
         let c = t.colors;
         let fills = scene_quad_fills(&set);
@@ -233,7 +229,7 @@ fn with_accent_reaches_every_accent_role() {
         assert_eq!(themed.primary, color, "primary, dark {dark}");
         assert_eq!(themed.primary_fill, color, "primary_fill, dark {dark}");
         assert_eq!(themed.focus, color, "focus, dark {dark}");
-        // The label follows the accent too: black on the light dark-theme green.
+        // Black on the light dark-theme green.
         assert_eq!(themed.on_primary, crate::on_accent(color), "dark {dark}");
         let rest = [ColorRole::Surface, ColorRole::Outline];
         for role in rest {
@@ -417,7 +413,7 @@ fn a_material_gives_the_fill_it_paints() {
     assert_eq!(glass.fill(&colors), GLASS_FALLBACK, "a glass's fallback");
 }
 
-/// A bar on a page: the page's own background is the clear colour, so the bar is the one quad.
+/// The page's own background is the clear colour, so the bar is the one quad.
 fn bar_page() -> impl View {
     column((column((text("Bar"),)).material(MaterialRole::Bar),)).background(ColorRole::Background)
 }
@@ -435,17 +431,14 @@ fn sourced_app() -> (TestApp, Rc<Cell<Option<ThemeSource>>>) {
     (app, slot)
 }
 
-/// The heap operations of `set_look` on a page of a button and a text, warm: the theme memo's new
-/// value. The look signal's write reuses its box and the bindings the memo reruns touch no heap
-/// (42 before they kept their lists' room, 2026-12-17, then 4 before a set reused its box,
-/// 2026-12-18; 38 before the button's hit-outset binding, which reads the theme and reruns).
+/// `set_look` on a page of a button and a text, warm: the theme memo's value.
 const SWITCH_OPS: u64 = 2;
 
 #[test]
 fn theme_source_get_allocates_nothing() {
     let (mut app, slot) = sourced_app();
     let source = slot.get().expect("built");
-    // Warm: each look is installed once, so what a rerun reuses is set up.
+    // Each look is installed once, so what a rerun reuses is set up.
     for look in [TEST_LOOK, DEFAULT_LOOK, TEST_LOOK] {
         app.update(|| set_look(look));
         app.settle();
@@ -518,7 +511,6 @@ fn equal_theme_after_an_env_change_reruns_nothing() {
     assert_eq!(reruns.get(), built + 1, "a different theme reruns once");
 }
 
-/// The two signals that show the first and the second button.
 type Flags = (Signal<bool>, Signal<bool>);
 
 #[test]

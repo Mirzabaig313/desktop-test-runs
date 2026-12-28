@@ -1,8 +1,7 @@
-//! Text a program types for the user, as a password manager does: `SendInput` with
-//! `KEYEVENTF_UNICODE` sends one key message of `VK_PACKET` for each UTF-16 unit, and
-//! `TranslateMessage` makes its character message
-//! (<https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-keybdinput>). It reaches a
-//! password field whole, whatever the user still holds, and is wiped.
+//! Text a program types for the user, as a password manager does. `SendInput` with
+//! `KEYEVENTF_UNICODE` sends a `VK_PACKET` key message for each UTF-16 unit, and `TranslateMessage`
+//! makes its character message:
+//! <https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-keybdinput>
 
 use framebind_core::Modifiers;
 use framebind_test::free_spy::watch;
@@ -23,11 +22,10 @@ const NONE: Modifiers = Modifiers {
 };
 const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
 
-/// A password no other test holds, with letters past ASCII and one past U+FFFF, which comes as
-/// two units.
+/// Unique, so the free spy finds no other test's text. Its emoji comes as two units.
 const PASSWORD: &str = "sentpasswordWN-\u{e4}\u{20ac}\u{1f600}-7";
 
-/// Sends `text` as Windows hands it on, unit by unit, with `mods` held.
+/// Sends `text` as Windows does.
 fn send(window: &mut Window, text: &str, mods: Modifiers) {
     for unit in text.encode_utf16() {
         let down = window.key(WM_KEYDOWN, PACKET, mods);
@@ -59,8 +57,8 @@ fn sent_text_is_wiped() {
 
 #[test]
 fn a_held_ctrl_makes_no_shortcut_of_sent_text() {
-    // The user still holds the keys that told the password manager to type. An `a` with Ctrl
-    // would select what is there, and a `v` would paste over it.
+    // The user may still hold the keys that started the password manager. Ctrl+A would select the
+    // text and Ctrl+V paste over it.
     let mut window = password_window();
     send(&mut window, "java", CTRL);
     assert_eq!(window.text(), "java");
@@ -70,7 +68,7 @@ fn a_held_ctrl_makes_no_shortcut_of_sent_text() {
 fn a_tab_between_does_not_stop_sent_text() {
     let mut window = password_window();
     let _ = window.key(WM_KEYDOWN, TAB, NONE);
-    // The Tab's own character is dropped with it.
+    // The Tab's own character, which is dropped.
     window.character(WM_CHAR, 0x09, NONE);
     window.focus_field();
     send(&mut window, "ab", NONE);

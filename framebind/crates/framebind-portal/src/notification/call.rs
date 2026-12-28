@@ -1,16 +1,16 @@
-//! The method calls to the portal, sent apart from the wait for their answers: a post that its show
-//! gave up on can still be heard, and no text is kept for that ([`Answers`] holds numbers).
+//! Method calls to the portal. Sending is separate from waiting, so an answer can still be heard
+//! after its show gave up. [`Answers`] keeps serial numbers only, no text.
 
 use std::num::NonZeroU32;
 
 use futures_lite::StreamExt;
+use zbus::MessageStream;
 use zbus::message::{Builder, Message, Type};
-use zbus::{Connection, MessageStream};
 
 use super::slots::Link;
-use crate::connection::{NO_REPLY, PORTAL, PORTAL_PATH};
+use crate::connection::{Connection, NO_REPLY, PORTAL, PORTAL_PATH, error_name};
 
-/// The bus's and the portal's answers where there is no portal, or none with notifications.
+/// The answers when there is no portal, or none with notifications.
 const NO_NOTIFICATIONS: [&str; 5] = [
     "org.freedesktop.DBus.Error.ServiceUnknown",
     "org.freedesktop.DBus.Error.NameHasNoOwner",
@@ -19,43 +19,34 @@ const NO_NOTIFICATIONS: [&str; 5] = [
     "org.freedesktop.DBus.Error.UnknownMethod",
 ];
 
-/// How the errors start that the bus answers when it cannot start the portal, by itself or through
-/// systemd.
+/// The start of the bus's errors when it cannot start the portal, by itself or through systemd.
 const CANNOT_START: [&str; 2] = [
     "org.freedesktop.DBus.Error.Spawn.",
     "org.freedesktop.systemd1.",
 ];
 
-/// The portal's answer where the user turned the app's notifications off, and the bus's where a
-/// sandbox keeps the app from the portal.
+/// The user turned the app's notifications off, or a sandbox keeps the app from the portal.
 const REFUSALS: [&str; 2] = [
     "org.freedesktop.portal.Error.NotAllowed",
     "org.freedesktop.DBus.Error.AccessDenied",
 ];
 
-/// The portal's answer for a key or a value that it does not know.
 const INVALID_ARGUMENT: &str = "org.freedesktop.portal.Error.InvalidArgument";
 
-/// Why a call has no good answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Failure {
-    /// There is no bus, no portal, or none with notifications for this app.
     NoNotifications,
-    /// There is a portal, and it did not start. What it posted before can be on screen.
     CannotStart,
-    /// The portal does not know a key or a value of the notification.
     InvalidArgument,
-    /// The connection ended.
     Disconnected,
-    /// The portal left the bus with the call unanswered. It may have carried it out.
+    /// The portal left the bus without an answer. It may have carried the call out.
     PortalLeft,
-    /// Any other error.
     Failed,
 }
 
 impl Failure {
     fn of(error: &zbus::Error) -> Failure {
-        let zbus::Error::MethodError(name, _, _) = error else {
+        let Some(name) = error_name(error) else {
             return Failure::Failed;
         };
         let name = name.as_str();
@@ -72,31 +63,32 @@ impl Failure {
         }
     }
 
-    /// Whether the portal took no post for it.
+    /// Whether the portal certainly took no post.
     pub(super) fn is_refusal(self) -> bool {
         !matches!(self, Failure::Disconnected | Failure::PortalLeft)
     }
 }
 
-/// The answers that sent calls wait for. They come only while something drives the connection.
+/// The answers that sent calls wait for. They arrive only while the connection is driven.
 ///
-/// All come over one stream: `zbus` stops reading the socket when any stream of a connection is
-/// full, so a second one that nobody reads could hold every answer back.
+/// All come over one stream. `zbus` stops reading the socket when any stream is full, so a second
+/// one that nobody reads could hold every answer back.
 pub(super) struct Answers {
+    connection: Connection,
     messages: MessageStream,
     awaited: Vec<NonZeroU32>,
 }
 
 impl Answers {
-    /// Made before the calls are sent, so that no answer is missed.
+    /// Call it before sending, so that no answer is missed.
     pub(super) fn of(connection: &Connection) -> Answers {
         Answers {
+            connection: connection.clone(),
             messages: MessageStream::from(connection),
             awaited: Vec::new(),
         }
     }
 
-    /// Sends `message`. The portal gets one connection's calls in the order they were sent.
     pub(super) async fn send<const SLOTS: usize>(
         &mut self,
         link: &Link<SLOTS>,
@@ -117,12 +109,11 @@ impl Answers {
         Ok(())
     }
 
-    /// Whether a call was sent that has no answer.
     pub(super) fn is_awaited(&self) -> bool {
         !self.awaited.is_empty()
     }
 
-    /// Waits until every call has its answer, or one has an error: the last answer.
+    /// Waits until every call is answered or one fails. Returns the last answer.
     pub(super) async fn wait(&mut self) -> Result<Option<Message>, Failure> {
         let mut last = None;
         while !self.awaited.is_empty() {
@@ -141,24 +132,19 @@ impl Answers {
         Ok(last)
     }
 
-    /// The connection that the answers come over.
     pub(super) fn connection(&self) -> Connection {
-        Connection::from(&self.messages)
+        self.connection.clone()
     }
 }
 
-/// The start of a call of the portal's `method`.
-pub(super) fn method(
-    interface: &'static str,
-    method: &'static str,
-) -> zbus::Result<Builder<'static>> {
-    Message::method_call(PORTAL_PATH, method)?
-        .destination(PORTAL)?
+pub(super) fn method(interface: &'static str, method: &'static str) -> Builder<'static> {
+    Message::method_call(PORTAL_PATH, method)
+        .destination(PORTAL)
         .interface(interface)
 }
 
-/// A message on its way to the socket. One that is dropped may be written in part, and the bus
-/// reads what comes next as the rest of it, so the connection takes no other.
+/// Guards a message on its way to the socket. If the send is dropped part-way, the bus would read
+/// the next message as the rest of this one, so the connection is given up.
 struct Sending<'a, const SLOTS: usize> {
     link: &'a Link<SLOTS>,
     connection: &'a Connection,

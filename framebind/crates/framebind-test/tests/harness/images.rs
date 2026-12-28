@@ -1,5 +1,3 @@
-//! The fake image ports and `with_decoder`.
-
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
@@ -13,7 +11,7 @@ use framebind_core::plugin::CancelToken;
 use framebind_test::TestApp;
 use framebind_test::images::{FakeAssets, FakeDecoder};
 
-/// The hang guard of every wait on another thread here.
+/// How long a test waits before it fails instead of hanging.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
 const ASK: DecodeAsk = DecodeAsk::new(512, 512);
@@ -54,7 +52,7 @@ fn the_fake_decoder_reads_headers_apart() {
         .expect("a test-format header");
     assert_eq!((header.width_px(), header.height_px()), (1_200, 800));
     assert_eq!(decoder.decodes(), 0, "a header read decodes nothing");
-    // A header past the caps is refused from its sides alone: no buffer of its size is made.
+    // Refused by its sides alone, before a buffer of its size is made.
     let huge = FakeDecoder::encode(MAX_SOURCE_SIDE_PX + 1, 1, [0, 0, 0, 255]);
     assert_eq!(decoder.header(&huge, &live), Err(ImageError::TooManyPixels));
     assert_eq!(decoder.header(b"FBTI", &live), Err(ImageError::Malformed));
@@ -204,7 +202,7 @@ fn a_cancelled_token_stops_each_fake_port() {
         (decoder.headers(), decoder.decodes(), assets.reads()),
         (1, 1, 1)
     );
-    // A cancelled call uses no scripted error: the next live calls still meet them.
+    // A cancelled call leaves the scripted errors in place.
     let live = CancelToken::new();
     assert_eq!(decoder.header(&encoded, &live), Err(ImageError::Platform));
     assert_eq!(

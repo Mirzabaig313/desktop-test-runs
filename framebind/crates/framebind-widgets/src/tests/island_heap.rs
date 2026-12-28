@@ -1,17 +1,8 @@
-//! The dialog's island motion on the Poco (1268 by 2756 px, density 3.25, 120 Hz): what its
-//! frames cost in heap operations, which frames rebuild the accessibility tree under a service,
-//! and that nothing is asked for once it has ended. The dialog is S3's (its title, its body and
-//! one "Close" action), over a page of text, as `framebind-gallery`'s `dialog_motion` tests pin
-//! the platform motion on S3's page; the island is chosen with `Dialog::motion`.
+//! What the frames of the dialog's island motion cost in heap operations, and which of them rebuild
+//! the accessibility tree under a service. A phone's window at 120 Hz, over a page of text.
 //!
-//! A frame's count is pinned by what the frame does, as phases of frames that do the same: the
-//! motion's own frames (the shape alone, or the shape and the content's fade) and the frames on
-//! which a flag of the island flips (the latch, the fade's end, the handover). The phases'
-//! lengths follow the spring and the fade times. Phases of equal counts next to each other read
-//! as one run of frames, so the frames are compared one by one. Most frames make no heap
-//! operation, so a count does not show that a frame moved anything: `dialog_island.rs` checks
-//! what each frame draws (`the_enter_grows_a_pill_into_the_card`,
-//! `the_shape_fades_over_a_third_of_travel`, `a_close_fades_the_content_then_shrinks`).
+//! A frame's count is pinned by what the frame does. Most frames make no heap operation, so a count
+//! does not show that a frame moved anything: `dialog_island.rs` checks what each frame draws.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -24,31 +15,28 @@ use crate::{DialogMotion, TypeRole, column, dialog, text};
 
 /// One frame at 120 Hz. `TestApp::frame` steps 60 Hz, so the clock here is the test's own.
 const FRAME_NS: i64 = 8_333_333;
-/// The platform motion's frame (`MOTION_FRAME_OPS` in the gallery's `dialog_motion` tests).
+/// A frame of `DialogMotion::Platform`.
 const PLATFORM_FRAME_OPS: u64 = 0;
-/// A frame that only moves the shape: the morph written in place and the canvas repainted. The
-/// counts here were recorded again on 2026-12-17, when effect reruns stopped allocating (8, 12,
-/// 16, 30, 14 and 18 before, in this order, for the enter).
+/// A frame that only moves the shape.
 const SHAPE_FRAME_OPS: u64 = 0;
-/// A frame in which the content also fades: the card's opacity binding re-runs on the morph.
+/// A frame in which the content also fades.
 const CONTENT_FRAME_OPS: u64 = 0;
-/// The first frame of the enter, which also puts the dialog's elements on screen.
+/// Also puts the dialog's elements on screen.
 const ENTER_FIRST_FRAME_OPS: u64 = 15;
-/// The frame on which the latch sets: the actions are enabled and the shield lets touches in.
+/// The latch enables the actions and lets touches in.
 const LATCH_FRAME_OPS: u64 = 2;
 /// The frame on which the content's fade ends, in an enter.
 const FADE_END_FRAME_OPS: u64 = 0;
-/// The last frame of the enter: the scrim and the card take over their own look.
+/// The scrim and the card take over their own look.
 const ENTER_LAST_FRAME_OPS: u64 = 0;
-/// The first frame of the exit: the canvas takes over the look again.
+/// The canvas takes over the look again.
 const EXIT_FIRST_FRAME_OPS: u64 = 14;
-/// The frame on which the content's fade out ends in an exit, and the latch clears.
+/// The frame on which the content's fade out ends, and the latch clears.
 const LATCH_CLEAR_FRAME_OPS: u64 = 2;
-/// The last frame of the exit, which also takes the dialog's elements off the screen.
+/// Also takes the dialog's elements off the screen.
 const EXIT_LAST_FRAME_OPS: u64 = 12;
-/// An enter at 120 Hz as phases of (heap operations, frames): the first frame, the shape alone up
-/// to the latch, the latch, the fade in, its end, the shape settling, its last frame drawn at
-/// the card (the spring settled, `p` exactly 1), and the handover.
+/// (heap operations, frames): the first frame, the shape alone up to the latch, the latch, the fade
+/// in, its end, the shape settling with its last frame at the card, and the handover.
 const ENTER: [(u64, usize); 7] = [
     (ENTER_FIRST_FRAME_OPS, 1),
     (SHAPE_FRAME_OPS, 46),
@@ -58,8 +46,8 @@ const ENTER: [(u64, usize); 7] = [
     (SHAPE_FRAME_OPS, 47),
     (ENTER_LAST_FRAME_OPS, 1),
 ];
-/// An exit at 120 Hz as phases: the first frame, the fade out, its end with the latch cleared,
-/// the shrink, and the last frame.
+/// (heap operations, frames): the first frame, the fade out, its end with the latch cleared, the
+/// shrink, and the last frame.
 const EXIT: [(u64, usize); 5] = [
     (EXIT_FIRST_FRAME_OPS, 1),
     (CONTENT_FRAME_OPS, 17),
@@ -67,12 +55,9 @@ const EXIT: [(u64, usize); 5] = [
     (SHAPE_FRAME_OPS, 49),
     (EXIT_LAST_FRAME_OPS, 1),
 ];
-// A shape-only frame, and a frame of the content's fade, make as many heap operations as the
-// platform motion's frame: none.
 const _: () = assert!(SHAPE_FRAME_OPS == PLATFORM_FRAME_OPS);
 const _: () = assert!(CONTENT_FRAME_OPS == PLATFORM_FRAME_OPS);
-/// Time for the warm-up open's announcement to expire (it is kept 1,000 ms), in ms: its expiry
-/// is a tree change of its own.
+/// The warm-up open's announcement is kept for 1,000 ms, and its expiry changes the tree.
 const ANNOUNCEMENT_GONE_MS: u32 = 2_000;
 
 /// One drawn frame: its heap operations, and whether a service rebuilt the tree after it.
@@ -82,7 +67,6 @@ struct Frame {
     rebuilt: bool,
 }
 
-/// A page with S3's dialog in island mode on the Poco's window, and its clock.
 struct Page {
     app: TestApp,
     open: Signal<bool>,
@@ -94,7 +78,6 @@ impl Page {
         Page::with_spring(None)
     }
 
-    /// The page with `spring` set on the dialog when given.
     fn with_spring(spring: Option<SpringConfig>) -> Page {
         let slot = Rc::new(Cell::new(None));
         let in_root = Rc::clone(&slot);
@@ -130,12 +113,10 @@ impl Page {
         }
     }
 
-    /// Opens or closes the dialog and draws 120 Hz frames until none is drawn; each drawn
-    /// frame, and the heap operations of the one after them, which draws nothing. With
-    /// `service`, each drawn frame is followed by what a host does while an accessibility service
-    /// is active: take the change and build the tree. The frames are the app's own, so the
-    /// harness's scene stays the one it drew last through [`TestApp::frame`]; the clock is the
-    /// later of this page's and the harness's.
+    /// Opens or closes the dialog and draws 120 Hz frames until none is drawn. Returns each drawn
+    /// frame, and the heap operations of the one after them, which draws nothing. With `service`,
+    /// each drawn frame is followed by [`Page::serve`]. The clock starts at the later of this
+    /// page's and the harness's.
     fn play(&mut self, open: bool, service: bool) -> (Vec<Frame>, u64) {
         let signal = self.open;
         self.app.update(|| signal.set(open));
@@ -170,9 +151,8 @@ impl Page {
         }
     }
 
-    /// One open and close to build the dialog's text and warm the scene pool, drawn through
-    /// [`TestApp::frame`], with `service`. The harness's clock moves with it, and this page's
-    /// follows at the next [`Page::play`].
+    /// One open and close to build the dialog's text and warm the scene pool. Moves the harness's
+    /// clock, which [`Page::play`] then follows.
     fn warm_up(&mut self, service: bool) {
         for open in [true, false] {
             let signal = self.open;
@@ -189,8 +169,8 @@ impl Page {
         self.serve(service);
     }
 
-    /// Brings the harness's clock to this page's, which the frames of [`Page::play`] moved on
-    /// without it, so that a check that draws frames goes forward from the app's last frame.
+    /// Brings the harness's clock to this page's, so that a check that draws frames goes forward
+    /// from the app's last frame.
     fn sync_clock(&mut self) {
         let behind = self.now_ns - self.app.now_ns();
         if behind > 0 {
@@ -203,13 +183,11 @@ impl Page {
         );
     }
 
-    /// [`TestApp::assert_at_rest`] from the app's last frame.
     fn assert_at_rest(&mut self) {
         self.sync_clock();
         self.app.assert_at_rest();
     }
 
-    /// [`TestApp::assert_steady`] from the app's last frame.
     fn assert_steady(&mut self) {
         self.sync_clock();
         self.app.assert_steady();
@@ -236,7 +214,6 @@ fn frames_of(phases: &[(u64, usize)]) -> Vec<u64> {
         .collect()
 }
 
-/// The heap operations of each of `frames`.
 fn ops(frames: &[Frame]) -> Vec<u64> {
     frames.iter().map(|f| f.ops).collect()
 }
@@ -264,8 +241,6 @@ fn island_frames_make_their_pinned_heap_operations() {
     );
 }
 
-/// After the warm-up, the open and the close, the page asks for nothing and a repainted frame
-/// makes nothing.
 fn assert_quiet_after_each_step(mut p: Page) {
     p.warm_up(false);
     p.assert_at_rest();
@@ -289,18 +264,15 @@ fn a_service_rebuilds_the_tree_on_seven_frames() {
     p.app.app_mut().set_accessibility_active(true);
     p.warm_up(true);
     let (open, _) = p.play(true, true);
-    // The enter: its first frame (the dialog's nodes), the latch (the actions' `disabled`) and
-    // its last (the card's shadow). The exit: its first frame (the overlay hidden, the shadow
-    // gone), the latch clearing after the fade out, and its last (the nodes gone).
+    // The enter: its first frame (the dialog's nodes), the latch (the actions' `disabled`) and its
+    // last (the card's shadow). The exit: its first frame (the overlay hidden, the shadow gone),
+    // the latch clearing, and its last (the nodes gone).
     let latch = 1 + ENTER[1].1;
     let latch_clear = 1 + EXIT[1].1;
     let enter_last = ENTER.iter().map(|run| run.1).sum::<usize>() - 1;
     assert_eq!(rebuilt(&open), [0, latch, enter_last], "{open:?}");
-    // The open's announcement is a timer of 1,000 ms (`ANNOUNCE_KEEP_MS`), counted from the
-    // first frame after its hand-over, that asks for no frame before it is due. The enter's last
-    // frame is the last one drawn, and the expiry draws nothing but changes the tree: the
-    // seventh rebuild. An enter slower than the timer would still run when it expires, and the
-    // rebuild would fall inside it.
+    // The open's announcement expires after 1,000 ms (`ANNOUNCE_KEEP_MS`), later than the enter's
+    // last frame. The expiry draws nothing but changes the tree: the seventh rebuild.
     assert_eq!(open.len(), enter_last + 1, "no frame after the enter");
     let expiry = p
         .app
@@ -323,7 +295,6 @@ fn a_service_rebuilds_the_tree_on_seven_frames() {
         [0, latch_clear, close.len() - 1],
         "{close:?}"
     );
-    // Every other frame makes what it makes without a service.
     let quiet = |frames: &[Frame]| {
         let kept: Vec<Frame> = frames.iter().copied().filter(|f| !f.rebuilt).collect();
         ops(&kept)
@@ -353,8 +324,7 @@ fn phase_run_ops(phases: &[(u64, usize)]) -> Vec<u64> {
 
 #[test]
 fn a_custom_spring_makes_the_same_frames() {
-    // A spring slower than the default keeps the order of the default's runs (the shape alone,
-    // the latch, the content's fade, its end, the shape settling): only the lengths differ.
+    // A slower spring keeps the order of the default's runs. Only the lengths differ.
     let mut p = Page::with_spring(Some(SpringConfig::new(25.0, 0.7)));
     p.warm_up(false);
     let (open, after_open) = p.play(true, false);

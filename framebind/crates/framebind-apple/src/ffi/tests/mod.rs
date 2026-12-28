@@ -51,6 +51,7 @@ mod insets;
 mod keys;
 mod lab;
 mod menu;
+mod new_layer;
 mod platform_halves;
 mod pointer;
 mod queries;

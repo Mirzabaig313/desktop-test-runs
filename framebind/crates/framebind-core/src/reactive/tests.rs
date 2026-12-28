@@ -1,5 +1,4 @@
-//! The reactive core as an [`App`] uses it: the scopes handlers run in, the scopes children are
-//! built in, and runtimes nested inside a handler.
+//! The reactive core inside an [`App`].
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,7 +18,7 @@ fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// An app whose 100 × 100 dp root calls `on_tap` when tapped. The first frame, at 0, is drawn.
+/// An app whose 100 × 100 dp root calls `on_tap`, with its first frame drawn.
 fn tap_app(on_tap: impl FnMut() + 'static) -> App {
     let mut app = App::new(painter(), move || {
         move |cx: &mut BuildCx| {
@@ -48,8 +47,6 @@ fn tap(app: &mut App, down_ns: i64, up_ns: i64) {
     ));
     app.pointer(PointerEvent::touch(PointerPhase::Up, 0, 50.0, 50.0, up_ns));
 }
-
-// ---- O-I9: what a handler call creates ----
 
 #[test]
 fn a_handler_that_creates_per_call_leaves_live_count_flat() {
@@ -81,11 +78,8 @@ fn a_handler_that_creates_per_call_leaves_live_count_flat() {
     );
 }
 
-// ---- what a timer callback creates ----
-
 #[test]
 fn what_timer_callbacks_create_does_not_pile_up() {
-    // Each tap sets a timer whose callback makes a signal and an effect.
     let made: Rc<Cell<Option<Signal<u32>>>> = Rc::default();
     let m = made.clone();
     let mut app = tap_app(move || {
@@ -121,7 +115,6 @@ fn what_timer_callbacks_create_does_not_pile_up() {
 
 #[test]
 fn a_timer_that_sets_itself_again_keeps_going_and_stays_flat() {
-    // A blink: each run makes a signal and sets the next timer.
     fn blink(runs: Rc<Cell<u32>>) {
         after(10, move || {
             signal(runs.get());
@@ -179,9 +172,8 @@ fn a_handler_is_not_called_once_its_scope_is_gone() {
     assert_eq!(calls.get(), 1, "not called once its scope is gone");
 }
 
-/// An app whose root holds a child built in a scope that the caller may dispose. The child's
-/// tap handler is registered with no current scope, and makes a signal per call. Returns the
-/// app and that scope; the first frame is drawn.
+/// An app whose root holds a child built in the returned scope. The child's tap handler is
+/// registered with no current scope and makes a signal per call. The first frame is drawn.
 fn unowned_handler_app() -> (App, crate::Scope) {
     let short_slot = Rc::new(Cell::new(None));
     let slot = short_slot.clone();
@@ -199,7 +191,6 @@ fn unowned_handler_app() -> (App, crate::Scope) {
             cx.bind_layout(root, full);
             cx.bind_layout(child, full);
             cx.set_children(root, &[child]);
-            // No current scope while it registers.
             super::runtime::with_runtime(|rt| {
                 rt.with_context(None, None, || {
                     cx.on_tap(child, || {
@@ -233,8 +224,6 @@ fn an_unowned_handlers_last_call_goes_with_the_handler() {
         "the handler went with its element, and its last call's scope with it"
     );
 }
-
-// ---- children live with their parent ----
 
 #[test]
 fn bound_children_update_after_the_caller_scope_goes() {
@@ -286,8 +275,6 @@ fn keyed_bindings_update_after_the_caller_scope_goes() {
 
 #[test]
 fn children_go_with_their_parent() {
-    // The other way round: a parent shorter-lived than the caller takes its children's
-    // bindings with it.
     let parent_scope = Rc::new(Cell::new(None));
     let p = parent_scope.clone();
     let mut app = App::new(painter(), move || {
@@ -383,8 +370,6 @@ fn a_second_keyed_binding_replaces_the_first() {
     assert_eq!(app.live_elements(), 4);
 }
 
-// ---- a runtime inside another ----
-
 #[test]
 fn a_second_app_runs_inside_a_handler_of_the_first() {
     let outer_count: Rc<Cell<Option<Signal<u32>>>> = Rc::default();
@@ -399,7 +384,6 @@ fn a_second_app_runs_inside_a_handler_of_the_first() {
         tap(&mut inner, 20 * MS, 21 * MS);
         assert_eq!(it.get(), 2, "the inner app's handler ran");
         drop(inner);
-        // The outer runtime is current again.
         if let Some(count) = oc.get() {
             count.set(count.get_untracked() + 1);
         }

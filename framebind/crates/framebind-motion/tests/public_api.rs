@@ -1,5 +1,4 @@
-//! The recorded public surface of `framebind-motion`, as `framebind-core`'s `public_api` test
-//! records that crate's: a later change to it is a conscious one.
+//! Checks the crate's public API against its recorded copy.
 
 #[path = "../../framebind-core/tests/surface/mod.rs"]
 mod surface;

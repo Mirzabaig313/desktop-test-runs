@@ -21,8 +21,7 @@ fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// A painted app with one tappable box (and its env), its first tree taken, a service
-/// active.
+/// A painted app with one tappable box, its first tree taken and a service active.
 fn app_with_env() -> (App, Env) {
     let out = Rc::new(Cell::new(None));
     let o = Rc::clone(&out);
@@ -51,7 +50,7 @@ fn app() -> App {
     app_with_env().0
 }
 
-/// The live nodes of `update`: the announcements.
+/// The announcements in `update`.
 fn live(update: &TreeUpdate) -> Vec<(NodeId, &Node)> {
     update
         .nodes
@@ -65,11 +64,9 @@ fn texts(update: &TreeUpdate) -> Vec<&str> {
     live(update).iter().filter_map(|(_, n)| n.value()).collect()
 }
 
-/// What Android's adapter turns into a live-region event, by its own rule (`node_added`,
-/// `node_updated` in `vendor/accesskit_android/src/adapter.rs`): an included node that is
-/// live and has a content description (a label's value), when added, or when its
-/// description or politeness changed or it was filtered out before. Also counts every
-/// update of a live node, changed or not.
+/// What Android's adapter speaks, by the rule of `node_added` and `node_updated` in
+/// `vendor/accesskit_android/src/adapter.rs`: a live node with a description, when it is added or
+/// its description or politeness changed. Also counts every update of a live node.
 #[derive(Default)]
 struct Spoken {
     said: Vec<(String, Live)>,
@@ -77,8 +74,7 @@ struct Spoken {
 }
 
 impl Spoken {
-    /// What was said, by text: the consumer reports changed nodes in no fixed order (it
-    /// walks a hash map), so tests compare this, never `said` as it came.
+    /// The consumer reports changed nodes in no fixed order.
     fn sorted(&self) -> Vec<(String, Live)> {
         let mut said = self.said.clone();
         said.sort_by(|a, b| a.0.cmp(&b.0));
@@ -114,7 +110,7 @@ impl TreeChangeHandler for Spoken {
     fn node_removed(&mut self, _: &NodeRef) {}
 }
 
-/// Applies the app's next tree to `consumer`, as the adapter does, and says what it raised.
+/// Applies the app's next tree to `consumer`, as the adapter does.
 fn replay(app: &mut App, consumer: &mut accesskit_consumer::Tree) -> (TreeUpdate, Spoken) {
     let update = app.accessibility_tree();
     let mut spoken = Spoken::default();
@@ -148,7 +144,6 @@ fn an_announcement_appears_in_the_next_tree_update_as_a_live_change() {
     assert_eq!(node.role(), Role::Label);
     assert_eq!(node.value(), Some("Copied"));
     assert_eq!(node.live(), Some(Live::Polite));
-    // Nothing to touch, focus or click: no size, no action.
     assert_eq!(node.bounds(), Some(Rect::ZERO));
     assert!(node.is_touch_transparent());
     for action in [Action::Click, Action::Focus] {
@@ -159,7 +154,6 @@ fn an_announcement_appears_in_the_next_tree_update_as_a_live_change() {
         Some(&id),
         "under the root"
     );
-    // Not the app's to act on.
     assert_eq!(app.a11y_key(id), None);
     assert!(!app.accessibility_action(ActionRequest {
         action: Action::Click,
@@ -167,10 +161,8 @@ fn an_announcement_appears_in_the_next_tree_update_as_a_live_change() {
         target_node: id,
         data: None,
     }));
-    // The adapter's view of it: one node added that is included, live and described.
     assert_eq!(spoken.sorted(), [polite("Copied")]);
 
-    // The same text again is heard again, on a fresh node; the first one stays as it was.
     app.update(|| announce("Copied", Urgency::Assertive));
     let (update, spoken) = replay(&mut app, &mut consumer);
     let found = live(&update);
@@ -180,7 +172,6 @@ fn an_announcement_appears_in_the_next_tree_update_as_a_live_change() {
     assert_eq!(found[1].1.live(), Some(Live::Assertive));
     assert_eq!(spoken.sorted(), [("Copied".to_owned(), Live::Assertive)]);
 
-    // An empty text says nothing.
     app.update(|| announce("", Urgency::Polite));
     assert_eq!(app.pending_announcements(), 0);
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::None);
@@ -196,9 +187,7 @@ fn a_shown_announcement_survives_an_immediate_urgent_update_and_is_not_spoken_tw
     let (id, node) = live(&first)[0];
     let node = node.clone();
 
-    // An urgent change in the same frame (the focus moves): a new update at once, before
-    // a screen reader may have fetched the node. It is still there, unchanged, so it
-    // raises nothing again.
+    // The focus moves in the same frame, before a screen reader may have fetched the node.
     let root = app
         .a11y_key(first.nodes[0].1.children()[0])
         .expect("the box")
@@ -213,7 +202,6 @@ fn a_shown_announcement_survives_an_immediate_urgent_update_and_is_not_spoken_tw
     assert!(spoken.said.is_empty(), "not spoken twice");
     assert_eq!(spoken.live_updates, 0, "not even reported as updated");
 
-    // Another announcement next to it: only the new one is spoken.
     app.update(|| announce("Saved", Urgency::Polite));
     let (third, spoken) = replay(&mut app, &mut consumer);
     assert_eq!(texts(&third), ["Copied", "Saved"]);
@@ -229,11 +217,9 @@ fn a_shown_announcement_leaves_after_a_second_and_is_wiped_then() {
     let (first, _) = replay(&mut app, &mut consumer);
     let id = live(&first)[0].0;
     assert_eq!(wipes(), before, "not wiped at the hand-over");
-    // Its time counts from the next frame.
     assert!(app.frame(FRAME_NS).is_none());
     let expiry = FRAME_NS + KEEP_NS;
     assert_eq!(app.next_deadline_ns(), Some(expiry));
-    // Every build until then keeps it.
     drop(app.frame(expiry - 1));
     assert!(!app.update(|| announcer().has_expired()), "not yet");
     let (kept, spoken) = replay(&mut app, &mut consumer);
@@ -241,7 +227,6 @@ fn a_shown_announcement_leaves_after_a_second_and_is_wiped_then() {
     assert!(spoken.said.is_empty());
     assert_eq!(wipes(), before);
 
-    // At expiry: the next build leaves it out, and its text is wiped then.
     drop(app.frame(expiry));
     assert_ne!(app.accessibility_urgency(), AccessibilityChange::None);
     assert_eq!(wipes(), before, "not before the build that drops it");
@@ -257,7 +242,7 @@ fn the_expiry_update_is_routine_and_requests_nothing_more() {
     assert_eq!(app.next_deadline_ns(), None, "idle");
     app.update(|| announce("Copied", Urgency::Polite));
     drop(app.accessibility_tree());
-    // One extra frame: the timer, armed outside a frame, counts from the next one.
+    // The timer is armed outside a frame and counts from the next one.
     assert_eq!(
         app.next_deadline_ns(),
         Some(0),
@@ -270,15 +255,12 @@ fn the_expiry_update_is_routine_and_requests_nothing_more() {
         Some(expiry),
         "then idle until expiry"
     );
-    // Builds in between arm nothing more.
     drop(app.accessibility_tree());
     assert_eq!(app.next_deadline_ns(), Some(expiry));
-    // The expiry frame: a routine change (a platform may hold it for its interval).
     assert!(app.frame(expiry).is_none());
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::Routine);
     assert!(app.take_accessibility_change());
     assert!(live(&app.accessibility_tree()).is_empty());
-    // And nothing after it.
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::None);
     assert_eq!(
         app.next_deadline_ns(),
@@ -296,13 +278,13 @@ fn the_expiry_draws_no_frame_before_due() {
     drop(app.accessibility_tree());
     assert!(app.frame(FRAME_NS).is_none(), "the timer counts from here");
     let expiry = FRAME_NS + KEEP_NS;
-    // Inside the lead (one 60 Hz frame) that a plain timer gets, a frame would draw nothing.
+    // A plain timer asks for a frame up to one 60 Hz frame early.
     for before in [2 * FRAME_NS, FRAME_NS, 8_000_000] {
         let now = expiry - before;
         assert!(app.frame(now).is_none(), "no frame {before} ns early");
         assert_eq!(app.next_deadline_ns(), Some(expiry), "{before} ns early");
     }
-    // Due: the frame runs the timer, which only marks the tree changed, so it draws nothing.
+    // The timer only marks the tree changed.
     assert!(app.frame(expiry).is_none());
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::Routine);
 }
@@ -310,11 +292,10 @@ fn the_expiry_draws_no_frame_before_due() {
 #[test]
 fn an_announcement_waits_for_a_due_paint_and_takes_a_held_change_along() {
     let mut app = app();
-    // A routine change, held back by the platform (not taken).
+    // The platform holds a routine change back.
     app.set_viewport(300, 400, 1.0);
     drop(app.frame(FRAME_NS));
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::Routine);
-    // An announcement makes it urgent: both go in one build.
     app.update(|| announce("Saved", Urgency::Polite));
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::Urgent);
     assert!(app.take_accessibility_change());
@@ -327,7 +308,6 @@ fn an_announcement_waits_for_a_due_paint_and_takes_a_held_change_along() {
         "taken"
     );
 
-    // While a paint is due, it waits for it, like any change.
     app.set_viewport(200, 400, 1.0);
     app.update(|| announce("Done", Urgency::Polite));
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::None);
@@ -350,7 +330,6 @@ fn nothing_is_kept_while_accessibility_is_off() {
     assert!(!app.take_accessibility_change());
     assert!(texts(&app.accessibility_tree()).is_empty(), "nothing built");
 
-    // Turning it off drops what waits and what is shown, wiped.
     app.set_accessibility_active(true);
     app.update(|| announce("one", Urgency::Polite));
     drop(app.accessibility_tree());
@@ -361,7 +340,6 @@ fn nothing_is_kept_while_accessibility_is_off() {
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::None);
     assert!(texts(&app.accessibility_tree()).is_empty());
     assert_eq!(app.next_deadline_ns(), None, "its timer cancelled");
-    // And on again, the next one is heard.
     app.set_accessibility_active(true);
     app.update(|| announce("three", Urgency::Polite));
     assert_eq!(texts(&app.accessibility_tree()), ["three"]);
@@ -384,10 +362,9 @@ fn a_burst_keeps_the_latest_four() {
     assert_eq!(texts(&update), four, "oldest first");
     let ids: Vec<_> = live(&update).iter().map(|(id, _)| *id).collect();
     assert_eq!(update.nodes[0].1.children()[1..], ids[..], "in order");
-    // The adapter is told of each: four events (in no fixed order).
     assert_eq!(spoken.sorted(), four.map(polite));
 
-    // Shown and waiting share the cap: two more push the two oldest shown out.
+    // Shown and waiting announcements share the cap.
     let before = wipes();
     app.update(|| {
         announce("a", Urgency::Polite);
@@ -411,10 +388,9 @@ fn long_texts_are_cut_at_a_char_boundary() {
     let before = wipes();
     app.update(|| announce("x".repeat(2_500), Urgency::Polite));
     assert_eq!(wipes(), before + 1, "the long original is wiped");
-    // A multi-byte character at the boundary is kept whole; the one after it goes.
+    // The character at the limit has several bytes.
     let edge = format!("{}日本", "a".repeat(MAX_ANNOUNCE_CHARS - 1));
     app.update(|| announce(edge, Urgency::Polite));
-    // Exactly at the limit: kept as it is, nothing wiped.
     let exact = "b".repeat(MAX_ANNOUNCE_CHARS);
     let before = wipes();
     app.update(|| announce(exact.clone(), Urgency::Polite));
@@ -465,7 +441,6 @@ fn an_effect_on_backgrounding_cannot_leave_an_announcement() {
     assert_eq!(app.pending_announcements(), 0, "nothing kept");
     assert!(texts(&app.accessibility_tree()).is_empty(), "nothing shown");
     assert_eq!(app.next_deadline_ns(), None, "no timer that could not fire");
-    // Back in the foreground: nothing stale is spoken.
     app.set_foreground(true);
     drop(app.frame(FRAME_NS));
     assert!(texts(&app.accessibility_tree()).is_empty());
@@ -478,7 +453,7 @@ fn announce_in_the_background_is_dropped_and_wiped() {
     drop(app.frame(FRAME_NS));
     app.take_accessibility_change();
     drop(app.accessibility_tree());
-    // A plugin reply delivered while backgrounded (its callback runs through the runtime).
+    // A plugin's reply can arrive in the background.
     let before = wipes();
     app.update(|| announce("Reply", Urgency::Assertive));
     assert_eq!(wipes(), before + 1, "dropped and wiped at once");
@@ -486,7 +461,6 @@ fn announce_in_the_background_is_dropped_and_wiped() {
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::None);
     assert!(texts(&app.accessibility_tree()).is_empty());
     assert_eq!(app.next_deadline_ns(), None);
-    // Back in the foreground: nothing stale, and a new one is heard again.
     app.set_foreground(true);
     drop(app.frame(2 * FRAME_NS));
     assert!(texts(&app.accessibility_tree()).is_empty(), "nothing stale");
@@ -508,7 +482,6 @@ fn lock_and_background_drop_every_announcement() {
         drop_them(&mut app);
         assert!(wipes() >= before + 2, "{name}: both wiped");
         assert_eq!(app.pending_announcements(), 0, "{name}");
-        // The shown one's node leaves with the next update (after the paint, if one is due).
         drop(app.frame(FRAME_NS));
         assert_ne!(
             app.accessibility_urgency(),
@@ -523,8 +496,6 @@ fn lock_and_background_drop_every_announcement() {
 
 #[test]
 fn announcement_text_is_wiped_after_the_update_and_when_dropped() {
-    // A handed-over text is wiped when its node
-    // leaves the tree (see the expiry test), not right after its first build.
     let mut app = app();
     app.update(|| {
         announce("first", Urgency::Polite);
@@ -535,13 +506,11 @@ fn announcement_text_is_wiped_after_the_update_and_when_dropped() {
     assert_eq!(wipes(), before, "kept while shown");
     assert_eq!(texts(&update), ["first", "second"], "the tree has its own");
 
-    // Dropped: the app goes, and every copy with it, shown or waiting.
     app.update(|| announce("third", Urgency::Polite));
     let before = wipes();
     drop(app);
     assert_eq!(wipes(), before + 3);
 
-    // One dropped on its own.
     let before = wipes();
     drop(Announcement::new("fourth".to_owned(), Urgency::Polite));
     assert_eq!(wipes(), before + 1);

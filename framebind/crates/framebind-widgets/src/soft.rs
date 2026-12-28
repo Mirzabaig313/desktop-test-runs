@@ -1,13 +1,5 @@
-//! The Soft look, the default look: Tailwind's zinc for every neutral, one indigo accent, 1 dp
-//! hairlines, 600 titles, radii tied to size, solid materials.
-//! [`DEFAULT_LOOK`](crate::DEFAULT_LOOK) and [`SOFT`](crate::SOFT) make their themes with
-//! [`soft_theme`].
-//!
-//! The widgets read its levels, radii, tonal fill, field border, danger roles and sheet material.
-//! A part the design draws that no token carries is left out: the hover steps of the primary fill
-//! and the accent on controls (a filled button goes half way to its pressed fill in their place, an
-//! on switch does not change), a secondary button's lift shadow and its text-coloured label, and a
-//! snackbar's own fill and label colours in the dark theme, each need a token for one widget.
+//! The Soft look, the default look: Tailwind's zinc for the neutrals, one indigo accent, thin lines
+//! and solid surfaces.
 
 use framebind_core::{Density, Rgba, ShadowStyle};
 
@@ -17,7 +9,7 @@ use crate::control_styles::{
 };
 use crate::controls::{ButtonShape, Controls, FOCUS_RING_DP, SegmentedStyle, TOUCH_CONTROLS};
 use crate::level::{Level, Levels};
-use crate::look::{Accent, LookInput};
+use crate::look::{Accent, LookInput, on_accent, pressed_accent};
 use crate::material::{Material, Materials};
 use crate::theme::{ColorRole, Colors, Radius, SPACE, Theme, TypeScale, TypeStyle, faded};
 
@@ -34,7 +26,7 @@ const ZINC_800: Rgba = Rgba(39, 39, 42, 255);
 const ZINC_900: Rgba = Rgba(24, 24, 27, 255);
 const ZINC_950: Rgba = Rgba(9, 9, 11, 255);
 
-// Tailwind's indigo and red steps the look uses.
+// Tailwind's indigo and red.
 const INDIGO_400: Rgba = Rgba(129, 140, 248, 255);
 const INDIGO_500: Rgba = Rgba(99, 102, 241, 255);
 const INDIGO_600: Rgba = Rgba(79, 70, 229, 255);
@@ -51,16 +43,8 @@ const RED_950: Rgba = Rgba(69, 10, 10, 255);
 
 const WHITE: Rgba = Rgba(255, 255, 255, 255);
 
-/// The light theme. `primary` is the accent as text, `primary_fill` the button's fill; `fill`,
-/// `hover` and `surface_pressed` are the quiet fill (zinc 100); `outline` is the secondary
-/// button's hairline border (zinc 300), `separator` the line of cards and rows (zinc 200) and
-/// `field_border` a text field's border (zinc 500, 3:1). The danger button is red 600, 700 and 800
-/// with a white label (4.83:1), the same in both themes. The roles of the switch, list, chip and tab bar:
-/// the accent on controls and the on track are indigo 600, the tiles are `Fill` with zinc 700
-/// symbols, the accent tints are indigo 600 at 0.08 and 0.14, faint text is zinc 400, the chip
-/// is zinc 900 with a zinc 50 label, a pressed fill is zinc 200 and the off track is zinc 500
-/// (600 on hover). A notice's danger container is red 100 with red 900 text (8.20:1). The window
-/// chrome is zinc 100 with zinc 600 text (7.03:1), and a sidebar's selected row is the surface.
+/// The light theme. The field border has a contrast of 3:1, and the label of the danger button
+/// 4.83:1.
 const LIGHT: Colors = Colors {
     background: ZINC_50,
     surface: WHITE,
@@ -115,13 +99,9 @@ const LIGHT: Colors = Colors {
     sidebar_icon: ZINC_600,
 };
 
-/// The dark theme. Surfaces lift by lightness (950, 900, 800), the accent text and the ring move
-/// to indigo 400, and the button keeps indigo 600 for its white label. The accent on controls
-/// and the on track are indigo 500 (3.97:1 on the surface, where indigo 600 is 2.82:1), the
-/// accent tints are indigo 400 at 0.12 and 0.20, faint text is zinc 500, the chip is zinc 50 with
-/// a zinc 950 label, a pressed fill is zinc 700 and the off track is zinc 500 (400 on hover).
-/// A notice's danger container is red 950 with red 200 text (11.16:1). The window chrome is the
-/// page's zinc 950 with zinc 400 text (7.76:1), and a sidebar's selected row is `Fill`.
+/// The dark theme. Raised surfaces are lighter. The accent as text is lighter than in the light
+/// theme, but the button keeps indigo 600 for its white label. The accent on controls is indigo
+/// 500, as indigo 600 has only 2.82:1 on the surface.
 const DARK: Colors = Colors {
     background: ZINC_950,
     surface: ZINC_900,
@@ -176,15 +156,13 @@ const DARK: Colors = Colors {
     sidebar_icon: ZINC_400,
 };
 
-/// A role of the type scale: size and line height in dp, and weight.
+/// `line_dp` is the line height in dp.
 const fn style(size: f32, line_dp: f32, weight: u16) -> TypeStyle {
     TypeStyle::new(size, line_dp / size).with_weight(weight)
 }
 
-/// A page's large title and a large figure, `Touch`: 28 / 34 and 32 / 36 at 600.
 const DISPLAY_TOUCH: TypeStyle = style(28.0, 34.0, 600);
 const NUMBER_TOUCH: TypeStyle = style(32.0, 36.0, 600);
-/// `Compact`: both 22 / 28 at 600.
 const DISPLAY_COMPACT: TypeStyle = style(22.0, 28.0, 600);
 const NUMBER_COMPACT: TypeStyle = style(22.0, 28.0, 600);
 
@@ -208,53 +186,40 @@ const TYPE_COMPACT: TypeScale = TypeScale::new(
 .with_display(DISPLAY_COMPACT)
 .with_number(NUMBER_COMPACT);
 
-/// Menu items 8, button and field 12, card 16.
+/// For menu items, for buttons and fields, and for cards.
 const RADIUS_TOUCH: Radius = Radius::new(8.0, 12.0, 16.0, 999.0);
-/// Menu items 6, button and field 8, card 12.
 const RADIUS_COMPACT: Radius = Radius::new(6.0, 8.0, 12.0, 999.0);
 
-/// A 30 dp segmented track with a 24 dp thumb.
 const SEGMENTED_COMPACT: SegmentedStyle =
     SegmentedStyle::new(30.0, 2.0, 2.0, 10.0).with_track_line(1.0, ColorRole::Separator);
 
-/// A 32 x 18 switch with a 14 dp knob.
 const SWITCH_COMPACT: SwitchStyle =
     SwitchStyle::new(32.0, 18.0, 14.0, 2.0, 4.0, TOUCH_SWITCH.knob_shadow);
 
-/// Rows of 32 and 44 dp, 10 dp of padding and a 22 dp tile or avatar.
 const LIST_COMPACT: ListStyle = ListStyle::new(32.0, 44.0, 10.0, 22.0, 22.0, 10.0, 16.0)
     .with_leading_gap(10.0)
     .with_tile(6.0, Some((1.0, ColorRole::Separator)));
 
-/// A 24 dp chip.
 const CHIP_COMPACT: ChipStyle = ChipStyle::new(24.0, 9.0, 6.0, 12.0);
 
-/// The panel header, 48 dp, with 28 dp icon buttons.
 const TOP_BAR_COMPACT: TopBarStyle = TopBarStyle::new(48.0, 48.0, 28.0, 28.0);
 
-/// A 16 dp box of radius 4 with the `Touch` border and its mark 2 dp inside it
-/// (proposed).
 const CHECKBOX_COMPACT: CheckboxStyle = CheckboxStyle::new(16.0, 4.0, 1.5, 2.0);
 
-/// A 16 dp ring with a 6 dp centre (proposed).
 const RADIO_COMPACT: RadioStyle = RadioStyle::new(16.0, 1.5, 6.0);
 
-/// A 4 dp track and a 14 dp thumb that is 16 while pressed (proposed: the design draws no slider).
 const SLIDER_COMPACT: SliderStyle = SliderStyle::new(4.0, 14.0, 16.0);
 
-/// A bar that stays (proposed: the design draws no scroll bar): an 8 dp `Outline` thumb 2 dp from
-/// the edges, at least 24 dp long, with no track.
+/// A bar that stays.
 const SCROLL_BAR_COMPACT: ScrollBarStyle = ScrollBarStyle::new(8.0, 2.0, 24.0)
     .with_fades(false)
     .with_thumb_role(ColorRole::Outline);
 
-/// `Hover` at `Compact` as a share of `SurfacePressed`. A button with no fill of its own presses to
-/// `SurfacePressed`, so its hover is a step weaker. `Touch`, which no pointer hovers, keeps the two
-/// equal.
+/// `Hover` at `Compact` as a share of `SurfacePressed`, which a button without a fill presses to.
+/// At `Touch` the two are equal, as no pointer hovers there.
 const HOVER_SHARE: f32 = 0.6;
 
-/// 24 dp targets, 32 dp controls and rows. A narrow `Compact` window shows the bottom bar, at
-/// `Touch`'s sizes; the search field is `Touch`'s too.
+/// A narrow `Compact` window shows the bottom bar, which has the sizes of `Touch`.
 const CONTROLS_COMPACT: Controls =
     Controls::new(24.0, 32.0, 32.0, 1.0, 1.0, FOCUS_RING_DP, FOCUS_RING_DP)
         .with_focus_ring_gap(true)
@@ -271,8 +236,7 @@ const CONTROLS_COMPACT: Controls =
         .with_slider(SLIDER_COMPACT)
         .with_scroll_bar(SCROLL_BAR_COMPACT);
 
-/// The shadow of a raised surface: zinc 950 at `light_alpha` in the light theme, black at
-/// `dark_alpha` in the dark one.
+/// Zinc 950 at `light_alpha` in the light theme, and black at `dark_alpha` in the dark one.
 const fn shadow_of(
     dy: f32,
     sigma: f32,
@@ -287,15 +251,12 @@ const fn shadow_of(
     }
 }
 
-/// The shadow of a menu and a snackbar: 6 dp down, sigma 10.
+/// For a menu and a snackbar.
 pub(crate) const fn menu_shadow(dark: bool) -> ShadowStyle {
     shadow_of(6.0, 10.0, dark, 26, 128)
 }
 
-/// The edges of the depth levels, and the control lift: a card has a 1 dp line and no shadow;
-/// a menu, a snackbar and a dialog have a 1 dp line (zinc 200, and 700 in the dark theme)
-/// and one shadow each, the snackbar without the line because its fill is the inverse colour.
-/// The shadow's sigma is half the CSS blur of the design.
+/// A snackbar has no line, as its fill is the inverse colour.
 pub(crate) const fn levels(dark: bool, compact: bool) -> Levels {
     let raised_line = if dark {
         ColorRole::Outline
@@ -325,8 +286,7 @@ pub(crate) const fn levels(dark: bool, compact: bool) -> Levels {
     )
 }
 
-/// Every material is solid. A menu, a sheet and a dialog are white in the light theme and zinc
-/// 800 (`Fill`) in the dark one, one step above the card's zinc 900.
+/// Sheets are one step lighter than cards in the dark theme.
 fn materials(dark: bool) -> Materials {
     let surface = Material::Solid(ColorRole::Surface);
     let sheet = if dark {
@@ -337,8 +297,6 @@ fn materials(dark: bool) -> Materials {
     Materials::new(surface, surface, sheet, surface)
 }
 
-/// The secondary button rests on white in the light theme and on `Fill` in the dark one, with a
-/// hairline border.
 fn tonal_fill(dark: bool) -> ColorRole {
     if dark {
         ColorRole::Fill
@@ -347,58 +305,45 @@ fn tonal_fill(dark: bool) -> ColorRole {
     }
 }
 
-/// `colors` for a user who asked for stronger contrast: the separators at zinc 500, and secondary
-/// text one step darker in light and lighter in dark. `Outline` keeps its value: it is also the
-/// pressed tonal button's fill under a `Primary` label and the progress track under the bar, and
-/// no zinc step serves those and a field border at once.
+/// `colors` for a user who asked for more contrast. `Outline` stays, as it is also a fill under
+/// text, and no zinc step serves both.
 fn stronger(colors: Colors, dark: bool) -> Colors {
     let muted = if dark { ZINC_300 } else { ZINC_600 };
     colors
-        .with_role(crate::ColorRole::Separator, ZINC_500)
-        .with_role(crate::ColorRole::OnSurfaceMuted, muted)
+        .with_role(ColorRole::Separator, ZINC_500)
+        .with_role(ColorRole::OnSurfaceMuted, muted)
 }
 
-/// `colors` with the app's accent as the accent text, the button fill, the focus ring, the accent
-/// on controls, the on track and the accent tints. The label on the button is
-/// [`on_accent`](crate::on_accent) of it, and the pressed fill moves away from that label
-/// ([`pressed_accent`](crate::pressed_accent)). The marks on the accent take the label through
-/// [`marks_on_accent`]; the knob on the off track keeps `SwitchKnob`.
+/// `colors` with the app's accent in every accent role.
 fn accented(colors: Colors, accent: Accent, dark: bool) -> Colors {
     let color = if dark { accent.dark } else { accent.light };
-    let label = crate::look::on_accent(color);
-    // The tints are the accent at 0.08 and 0.14 in light, 0.12 and 0.20 in dark.
+    let label = on_accent(color);
+    // The same strengths as in `LIGHT` and `DARK`.
     let (tint, strong) = if dark { (0.12, 0.20) } else { (0.08, 0.14) };
     colors
-        .with_role(crate::ColorRole::Primary, color)
-        .with_role(crate::ColorRole::PrimaryFill, color)
-        .with_role(crate::ColorRole::Focus, color)
-        .with_role(crate::ColorRole::ControlAccent, color)
-        .with_role(crate::ColorRole::SwitchOn, color)
-        .with_role(crate::ColorRole::AccentTint, faded(color, tint))
-        .with_role(crate::ColorRole::AccentTintStrong, faded(color, strong))
-        .with_role(crate::ColorRole::OnPrimary, label)
-        .with_role(
-            crate::ColorRole::PrimaryPressed,
-            crate::look::pressed_accent(color),
-        )
+        .with_role(ColorRole::Primary, color)
+        .with_role(ColorRole::PrimaryFill, color)
+        .with_role(ColorRole::Focus, color)
+        .with_role(ColorRole::ControlAccent, color)
+        .with_role(ColorRole::SwitchOn, color)
+        .with_role(ColorRole::AccentTint, faded(color, tint))
+        .with_role(ColorRole::AccentTintStrong, faded(color, strong))
+        .with_role(ColorRole::OnPrimary, label)
+        .with_role(ColorRole::PrimaryPressed, pressed_accent(color))
 }
 
-/// `controls` with the marks drawn on the accent in `OnPrimary`, the accent's label: the knob on
-/// the on track, the check and the dot. With an app's accent they follow the label, as Material
-/// 3's selected switch handle takes the on-primary colour; the knob on the off track keeps
-/// `SwitchKnob`, white, since that track is not the accent.
+/// Draws the marks on the accent (the knob of a switch that is on, the check, the dot) in the
+/// accent's label colour, as Material 3 does.
 fn marks_on_accent(controls: Controls) -> Controls {
-    let role = crate::ColorRole::OnPrimary;
+    let role = ColorRole::OnPrimary;
     controls
         .with_switch(controls.switch.with_on_knob_role(role))
         .with_checkbox(controls.checkbox.with_mark_role(role))
         .with_radio(controls.radio.with_mark_role(role))
 }
 
-/// The Soft look's theme for `input`: the density picks the type scale, the radii, the controls and
-/// the strength of `Hover`, the theme picks the colours, stronger contrast darkens the separators
-/// and the secondary text, and the accent replaces the indigo roles. Every material is solid, so reduced
-/// transparency and power saving change nothing.
+/// The Soft look's theme for `input`. All its materials are solid, so reduced transparency and
+/// power saving change nothing.
 pub(crate) fn soft_theme(input: LookInput) -> Theme {
     let compact = input.density == Density::Compact;
     let mut colors = if input.dark { DARK } else { LIGHT };

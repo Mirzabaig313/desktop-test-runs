@@ -1,10 +1,8 @@
-//! A box of whole pixels on a glyph's canvas: what a clip lets through, what a layer holds, and
-//! what has been painted on it. Every pass over pixels is held to one.
+//! A box of whole pixels on a glyph's canvas. Every pass over pixels is held to one.
 
 use std::ops::Range;
 
-/// The pixels in columns `left..right` of rows `top..bottom`, counted from the canvas's top left
-/// corner. Every box without a pixel is [`Area::EMPTY`].
+/// Counted from the canvas's top left corner. Every box without a pixel is [`Area::EMPTY`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Area {
     left: u32,
@@ -61,7 +59,6 @@ impl Area {
         self.width() as usize * self.height() as usize
     }
 
-    /// The pixels in both.
     pub(super) fn within(self, other: Area) -> Area {
         Area::new(
             self.left.max(other.left)..self.right.min(other.right),
@@ -69,7 +66,6 @@ impl Area {
         )
     }
 
-    /// The smallest box around both.
     pub(super) fn around(self, other: Area) -> Area {
         if self.is_empty() {
             return other;
@@ -85,8 +81,8 @@ impl Area {
         }
     }
 
-    /// Where the pixels of `part` in row `y` lie in a list that holds this box's pixels row by
-    /// row. `part` lies within this box, and `y` is one of its rows.
+    /// Where row `y` of `part` lies in a list that holds this box's pixels row by row. `part` must
+    /// lie within this box and `y` within `part`.
     pub(super) fn span(self, y: u32, part: Area) -> Range<usize> {
         let row = (y - self.top) as usize * self.width() as usize;
         let start = row + (part.left - self.left) as usize;

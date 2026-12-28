@@ -1,28 +1,19 @@
 # framebind-host
 
-The host code every platform shares, for Framebind, a Rust GPU UI framework. A platform host
-crate (`framebind-android`, `framebind-apple`, `framebind-linux`, `framebind-windows`) builds on
-it and adds its own entry points, input codes and accessibility adapter. An app does not depend
-on it directly.
+The host code that the platforms of Framebind, a Rust GPU UI framework, share. The host crates
+`framebind-android`, `framebind-apple`, `framebind-linux` and `framebind-windows` build on it. An
+app depends on one of those, not on this crate.
 
 ## What it holds
 
-- The app's config (`AppConfig`) and the platform-neutral core of the UI-thread host
-  (`HostCore`).
-- The render thread, the surface slot and the plugin queue.
-- The router and threads of plugins' platform halves written in Rust.
-- Mapped font files and strict UTF-16 decoding.
-- The handle table, the panic hook's and the page lock's neutral parts, and the `ZeroOnFree`
-  allocator, which wipes memory when it is freed.
-- The accessibility pacing.
-- For the desktop hosts: the arming of the frame source, the checked step from a window's size
-  and scale to the viewport, the guard around every callback from the OS, the window's title
-  and app id, and the desktop driver.
-
-## Repository-only tests
-
-The package leaves out `tests/half_secrets.rs`, which reads the full test font from outside this
-crate. It runs in the Framebind repository.
+- The app's config (`AppConfig`) and the core of the UI-thread host (`HostCore`).
+- The render thread.
+- The plugin queue, and the threads of plugins' platform halves written in Rust.
+- Memory helpers: mapped font files, locked pages for secrets, and `ZeroOnFree`, an allocator that
+  zeroes memory when it is freed.
+- Readers for picture files and an app's assets.
+- For desktops: the driver between a window and the app, frame scheduling, key codes, and the
+  clearing of sensitive clips.
 
 ## Licence
 

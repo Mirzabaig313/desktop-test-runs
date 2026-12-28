@@ -1,5 +1,5 @@
-//! `Button::enabled`: a disabled button runs nothing by touch, keyboard or accessibility
-//! action, leaves the focus order, is dimmed, and changes with no rebuild.
+//! `Button::enabled`: a disabled button runs nothing on any path, leaves the focus order and is
+//! dimmed.
 
 use framebind_core::testing;
 use std::cell::Cell;
@@ -7,25 +7,16 @@ use std::rc::Rc;
 
 use accesskit::{Action, NodeId, Role};
 use framebind_core::{
-    App, BuildCx, ElementId, Env, Key, KeyEvent, Modifiers, PointerEvent, PointerPhase, Rgba,
-    Signal, View, memo, signal,
+    App, BuildCx, ElementId, Env, Key, KeyEvent, PointerEvent, PointerPhase, Signal, View, memo,
+    signal,
 };
 use framebind_render::color::to_linear_premul;
 
-use super::{app_at, assert_steady, bounds, middle, tap};
-use crate::button::DISABLED_OPACITY;
+use super::{NONE, app_at, assert_steady, bounds, dimmed, middle, tap};
 use crate::tests::accessibility::{act, labelled, tree};
 use crate::tests::{Slot, probe};
 use crate::{ButtonVariant, button, column, default_theme};
 
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
-
-/// Handles made inside the root's build, handed out to the test.
 type Made<T> = Rc<Cell<Option<T>>>;
 
 fn label(s: &'static str) -> impl Fn() -> String + 'static {
@@ -36,14 +27,7 @@ fn key(app: &mut App, k: Key) -> bool {
     app.key_event(KeyEvent::new(k, NONE))
 }
 
-/// `c` with its alpha scaled as the paint walk scales it for an opacity of
-/// [`DISABLED_OPACITY`].
-fn dimmed(c: Rgba) -> Rgba {
-    let alpha = (f32::from(c.3) * DISABLED_OPACITY).round() as u8;
-    Rgba(c.0, c.1, c.2, alpha)
-}
-
-/// The fills of a frame drawn now (after a `repaint_all`, so it always draws).
+/// Repaints first, so a frame is always drawn.
 fn fills(app: &mut App) -> Vec<[f32; 4]> {
     app.repaint_all();
     let f = app.frame(0).expect("drawn");
@@ -54,8 +38,8 @@ fn fills(app: &mut App) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// Three buttons in a column, "Before", "Send" and "After"; "Send" counts its taps and is
-/// enabled while `on` is true. Everything is in dp at a scale of 2.
+/// Three buttons in a column, "Before", "Send" and "After". "Send" counts its taps and is enabled
+/// while `on` is true.
 struct Form {
     app: App,
     on: Signal<bool>,
@@ -113,14 +97,12 @@ impl Form {
         tree(&mut self.app).focus
     }
 
-    /// Puts the keyboard focus on "Send", as an app does through `Env::focus`.
     fn focus_send(&mut self) {
         let (focus, send) = (self.env.focus, self.send);
         self.app.update(move || focus.set(Some(send)));
         self.app.frame(0);
     }
 
-    /// A touch on the middle of "Send", in pixels.
     fn send_middle(&mut self) -> (f32, f32) {
         let u = tree(&mut self.app);
         let (x, y) = middle(bounds(&u, labelled(&u, Role::Button, "Send").0));
@@ -273,8 +255,7 @@ fn disabled_button_keeps_height_and_follows_text_scale() {
     assert_eq!(height(&f), 44.0, "44 dp, whatever the scale");
     let glyph = tallest_glyph(&mut f.app);
 
-    // A one-line label at font scale 2 (14 dp × 1.3 × 2 ≈ 36 dp) still fits in the 44 dp
-    // control height, so the button keeps its height while its label grows.
+    // A one-line label at font scale 2 (about 36 dp) still fits in the 44 dp control height.
     f.app.set_font_scale(2.0);
     f.app.frame(0).expect("font scale relayout");
     let grown = tallest_glyph(&mut f.app);
@@ -300,7 +281,6 @@ fn disabled_button_keeps_height_and_follows_text_scale() {
 fn a_button_at_rest_allocates_nothing_while_disabled() {
     let mut f = Form::new(false);
     assert_steady(&mut f.app);
-    // A refused touch leaves nothing behind.
     let (x, y) = f.send_middle();
     tap(&mut f.app, x, y);
     assert_steady(&mut f.app);
@@ -330,7 +310,6 @@ fn a_button_without_enabled_is_unchanged() {
     assert_eq!(taps.get(), 1);
 }
 
-/// The glyph tints of a frame drawn now: the labels' text, in order.
 fn glyph_tints(app: &mut App) -> Vec<[f32; 4]> {
     app.repaint_all();
     let f = app.frame(0).expect("drawn");

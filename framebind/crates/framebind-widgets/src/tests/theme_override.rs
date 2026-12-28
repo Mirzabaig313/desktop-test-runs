@@ -1,7 +1,4 @@
-//! `theme_override`: a subtree, or one widget, under a theme adjusted from the one above it. What
-//! the subtree reads and what its siblings keep, how overrides nest, how the app's look, dark mode
-//! and density reach it with no rebuild, the touch-target floor under it, the component contract
-//! on a themed button, where children built later and overlays look from, and what it costs.
+//! `theme_override`: a subtree, or one widget, under a theme adjusted from the one above it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,8 +11,8 @@ use framebind_core::{
 };
 use framebind_test::{Finder, TestApp, heap};
 
-use super::target_reach::{CASES, Case, GLASS_LIKE, MARGIN, SCALE, config};
-use super::{Slot, frame_of, premul, probe};
+use super::target_reach::{CASES, Case, GLASS_LIKE, MARGIN, SCALE};
+use super::{Slot, frame_of, glyph_colors, phone_config, premul, probe};
 use crate::look::{app_theme_memo, theme_memo};
 use crate::{
     Accent, ColorRole, DEFAULT_LOOK, Look, LookInput, Navigator, SPACE, Theme, ThemeSource, button,
@@ -25,7 +22,6 @@ use crate::{
 
 type SourceSlot = Rc<Cell<Option<ThemeSource>>>;
 
-/// Filled buttons in the theme's danger fill.
 fn danger_fill(_: LookInput, base: Theme) -> Theme {
     let mut themed = base;
     themed.colors = base
@@ -34,8 +30,8 @@ fn danger_fill(_: LookInput, base: Theme) -> Theme {
     themed
 }
 
-/// Filled buttons in ink: the theme's text colour, with labels in its surface colour, so they
-/// differ in light and dark.
+/// Filled buttons in the theme's text colour, with labels in its surface colour, so they differ in
+/// light and dark.
 fn ink_fill(_: LookInput, base: Theme) -> Theme {
     let mut themed = base;
     themed.colors = base
@@ -64,14 +60,13 @@ fn surface_from_accent(input: LookInput, base: Theme) -> Theme {
     themed
 }
 
-/// A smallest touch target of 10 dp, under the floor of every density.
+/// Under the floor of every density.
 fn tiny_target(_: LookInput, base: Theme) -> Theme {
     let mut controls = base.controls;
     controls.min_target = 10.0;
     base.with_controls(controls)
 }
 
-/// A smallest touch target that is not a number.
 fn nan_target(_: LookInput, base: Theme) -> Theme {
     let mut controls = base.controls;
     controls.min_target = f32::NAN;
@@ -91,7 +86,6 @@ fn reader(slot: &SourceSlot) -> impl View + use<> {
     }
 }
 
-/// The theme the source in `slot` gives now.
 fn read(app: &mut TestApp, slot: &SourceSlot) -> Theme {
     let source = slot.get().expect("the reader was built");
     app.update(|| source.get())
@@ -105,8 +99,8 @@ fn fills(app: &TestApp) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// The app's own source (`outside`) and one under an `ink_fill` override (`inside`), with a
-/// plain button and a themed one, and the count of the root's builds.
+/// The app's own source (`outside`) and one under an `ink_fill` override (`inside`), with a plain
+/// button and a themed one.
 struct Themed {
     app: TestApp,
     outside: SourceSlot,
@@ -166,7 +160,6 @@ fn a_themed_subtree_reads_its_theme() {
     );
 }
 
-/// Siblings before and after the override, and the views around it, keep the app's theme.
 #[test]
 fn a_sibling_keeps_the_app_theme() {
     let slots: [SourceSlot; 4] = Default::default();
@@ -258,7 +251,6 @@ fn set_look_reaches_a_themed_subtree() {
     assert_eq!(t.builds.get(), 1, "no rebuild");
 }
 
-/// The adjust function gets the input a look's own adjust function gets: with the look's accent.
 #[test]
 fn an_override_gets_the_looks_accent() {
     let slots: [SourceSlot; 2] = Default::default();
@@ -297,7 +289,7 @@ fn the_target_floor_holds_under_an_override() {
     // A control 34.5 dp tall takes a tap 4.75 dp past its box, half the way to the floor of 44.
     let taps = Rc::new(Cell::new(0));
     let t = Rc::clone(&taps);
-    let mut app = TestApp::from_config(config(), move || {
+    let mut app = TestApp::from_config(phone_config(SCALE), move || {
         let t = Rc::clone(&t);
         column((theme_override(
             tiny_target,
@@ -318,13 +310,12 @@ fn the_target_floor_holds_under_an_override() {
     assert_eq!(taps.get(), 1, "a tap past it misses");
 }
 
-/// The contract's rules on a themed button, in each look and density: its theme's role, an
-/// accessibility role and label, the keyboard, the target, dark mode and font scale with no
-/// rebuild, and rest.
+/// A themed button takes its theme's role, keeps its accessibility role and label, the keyboard and
+/// the target, and follows dark mode and font scale with no rebuild.
 fn check_contract(case: &Case) {
     let (taps, builds) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
     let (t, b) = (Rc::clone(&taps), Rc::clone(&builds));
-    let mut app = TestApp::from_config(config(), move || {
+    let mut app = TestApp::from_config(phone_config(SCALE), move || {
         move |cx: &mut BuildCx| -> ElementId {
             b.set(b.get() + 1);
             let t = Rc::clone(&t);
@@ -420,7 +411,6 @@ fn a_later_child_finds_the_override() {
     assert_eq!(read(&mut app, &slot), danger_fill(any_input(), root));
 }
 
-/// A row a list builds after a scroll takes the override around the list.
 #[test]
 fn a_list_row_built_later_finds_the_override() {
     const LATE_ROW: usize = 200;
@@ -455,7 +445,6 @@ fn a_list_row_built_later_finds_the_override() {
     assert_eq!(read(&mut app, &slot), danger_fill(any_input(), root));
 }
 
-/// A dialog's body looks from the dialog, so an override around the dialog reaches it.
 #[test]
 fn a_dialog_inside_takes_the_override() {
     let slots: [SourceSlot; 2] = Default::default();
@@ -471,9 +460,8 @@ fn a_dialog_inside_takes_the_override() {
     assert_eq!(body, danger_fill(any_input(), root));
 }
 
-/// A screen pushed from a themed button looks from where the navigator was built, as any
-/// inherited value does: an override around the navigator reaches its screens, one around the
-/// button does not.
+/// An override around the navigator reaches its screens, one around the button that pushes does
+/// not.
 #[test]
 fn a_pushed_screen_looks_from_the_navigator() {
     let slots: [SourceSlot; 3] = Default::default();
@@ -509,17 +497,8 @@ fn a_pushed_screen_looks_from_the_navigator() {
     );
 }
 
-/// The colours of the glyphs of the app's last frame.
-fn glyph_colors(app: &TestApp) -> Vec<[f32; 4]> {
-    testing::instances(app.scene())
-        .glyphs
-        .iter()
-        .map(|g| g.color)
-        .collect()
-}
-
-/// A snackbar's message, which draws in `Surface`, after a tap on "Show" with the host around
-/// the override (`host_outside`) or inside it.
+/// A snackbar's message, which draws in `Surface`, after a tap on "Show" with the host around the
+/// override (`host_outside`) or inside it.
 fn snackbar_message_colors(host_outside: bool) -> (Theme, Vec<[f32; 4]>) {
     let slot = SourceSlot::default();
     let s = Rc::clone(&slot);
@@ -543,7 +522,6 @@ fn snackbar_message_colors(host_outside: bool) -> (Theme, Vec<[f32; 4]>) {
     (read(&mut app, &slot), glyph_colors(&app))
 }
 
-/// A snackbar shown from a themed button draws in the theme where its host was built.
 #[test]
 fn a_snackbar_takes_its_hosts_theme() {
     let app_surface = premul(default_theme(false).colors.surface);
@@ -574,8 +552,7 @@ fn app_theme(app: &mut TestApp) -> Theme {
     })
 }
 
-/// Each row of a list in its own override: a row built after a scroll reads it, and the rows
-/// that scroll out leave no reactive node behind.
+/// The rows that scroll out leave no reactive node behind.
 #[test]
 fn an_override_in_each_row_survives_a_scroll() {
     const LATE_ROW: usize = 200;
@@ -616,7 +593,6 @@ fn an_override_in_each_row_survives_a_scroll() {
     }
 }
 
-/// An override inside a pushed screen themes that screen while it shows, and goes with it.
 #[test]
 fn an_override_in_a_pushed_screen_goes_with_it() {
     let slot = SourceSlot::default();
@@ -648,7 +624,6 @@ thread_local! {
     static ADJUST_RUNS: Cell<u32> = const { Cell::new(0) };
 }
 
-/// `danger_fill`, counting its runs in `ADJUST_RUNS`.
 fn counted_fill(input: LookInput, base: Theme) -> Theme {
     ADJUST_RUNS.with(|runs| runs.set(runs.get() + 1));
     danger_fill(input, base)
@@ -695,7 +670,7 @@ fn adjust_runs_only_when_its_inputs_change() {
     assert_eq!(adjust_runs(), 2, "exactly once on a dark switch");
 }
 
-/// The raised level's shadow, in a red no look uses.
+/// In a red no look uses.
 fn red_raised_shadow(_: LookInput, base: Theme) -> Theme {
     let mut levels = base.levels;
     levels.raised = levels
@@ -712,8 +687,6 @@ fn shadow_colors(app: &TestApp) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// `Flex::shadow` draws the raised level's shadow of the theme around it: the look's, or an
-/// override's.
 #[test]
 fn a_flex_shadow_follows_the_look_and_override() {
     let red = premul(Rgba(200, 0, 0, 128));
@@ -779,7 +752,6 @@ fn a_themed_subtree_at_rest_wants_no_frame() {
     t.app.assert_at_rest();
 }
 
-/// A lookup of the source three overrides deep, and a read of its theme once made, touch no heap.
 #[test]
 fn reading_a_themed_source_allocates_nothing() {
     let lookups = Rc::new(Cell::new(None));
@@ -806,18 +778,15 @@ fn reading_a_themed_source_allocates_nothing() {
     assert_eq!(ops, control, "a read allocates nothing of its own");
 }
 
-/// The heap operations a look or dark-mode switch costs a page of a button and a text with no
-/// override: the app memo's new value (`SWITCH_OPS` in the look tests).
+/// A look or dark-mode switch on a page of a button and a text: the app memo's value.
 const PAGE_SWITCH_OPS: u64 = 2;
-/// What the same switch costs that page under one override, over the page with none: the
-/// override memo's new value.
+/// What one override adds to it: the override memo's value.
 const OVERRIDE_SWITCH_OPS: u64 = 2;
 
 /// The default look with another accent: a switch to it changes colours and no size.
 const ACCENTED: Look =
     DEFAULT_LOOK.with_accent(Accent::new(Rgba(0, 120, 60, 255), Rgba(120, 240, 180, 255)));
 
-/// A button and a text, under an `ink_fill` override when `themed`.
 fn switch_page(themed: bool) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let page = column((button("Go"), text("Hello")));
@@ -870,9 +839,8 @@ fn a_dark_switch_costs_the_override_its_memo() {
     assert_eq!((plain.1, themed.1), (0, 0), "the frame after it");
 }
 
-/// How deep the timed lookup sits, in scopes below the root's build.
+/// In scopes below the root's build.
 const TIMED_DEPTH: u32 = 30;
-/// How many lookups each timed run makes.
 const TIMED_CALLS: u32 = 200_000;
 
 /// The nanoseconds a call of `lookup` takes, on average over `TIMED_CALLS`.
@@ -884,9 +852,8 @@ fn ns_per_call(mut lookup: impl FnMut() -> Memo<Theme>) -> f64 {
     start.elapsed().as_nanos() as f64 / f64::from(TIMED_CALLS)
 }
 
-/// `theme_source`'s walk against the single lookup it replaced, for a widget `TIMED_DEPTH`
-/// scopes deep: with no override (the walk goes to the root) and under one at the top. It reads
-/// the clock, so it is ignored by default; run it in release with `--ignored --nocapture`.
+/// `theme_source`'s walk against a single lookup. It reads the clock, so it is ignored by default:
+/// run it in release with `--ignored --nocapture`.
 #[test]
 #[ignore = "measures time: cargo test --release -p framebind-widgets --lib theme_source_walk_time -- --ignored --nocapture"]
 fn theme_source_walk_time() {

@@ -1,5 +1,3 @@
-//! The window's title, the process's app id and the lab channel's backend.
-
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
@@ -48,8 +46,7 @@ fn a_program_with_no_name_gets_the_fallback() {
     assert_eq!(window_title(None, Some(Path::new("/"))), "Framebind");
 }
 
-/// The ids [`name_process`] handed over for the app id `app_id`, and its lines. `taken` is what
-/// Windows answers.
+/// The ids given to Windows and the lines logged. `taken` is Windows' answer.
 fn named(app_id: Option<&'static str>, taken: bool) -> (Vec<String>, Vec<String>) {
     let (recorded, log) = recording_log();
     let log: Log = Arc::new(log);
@@ -99,7 +96,7 @@ fn a_refused_app_id_leaves_one_fixed_line() {
     assert_eq!(logged, ["warning=AppId"], "without the id");
 }
 
-/// The steps of the start in the order they are written: only Windows runs them.
+/// Reads the source, since only Windows runs these steps.
 #[test]
 fn the_start_names_the_process_first() {
     let source = include_str!("../win32.rs");

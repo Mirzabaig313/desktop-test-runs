@@ -89,10 +89,10 @@ printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
 # The gallery's Apple halves: their manifests name the frameworks the app links.
 mkdir -p "$fb/crates/framebind-gallery-apple"
 cp "$here/../crates/framebind-gallery-apple/Cargo.toml" "$fb/crates/framebind-gallery-apple/"
-for half in https connectivity file-picker demo live-update; do
+while read -r half; do
   mkdir -p "$fb/plugins/$half/apple"
   cp "$here/../plugins/$half/apple/Cargo.toml" "$fb/plugins/$half/apple/"
-done
+done < <(sed -n 's/^framebind-plugin-\([a-z0-9-]*\)-apple .*/\1/p' "$here/../crates/framebind-gallery-apple/Cargo.toml")
 live="$fb/plugins/live-update/apple"
 mkdir -p "$live/swift/Tests" "$live/extension" "$live/include"
 cp "$here/../plugins/live-update/apple/swift/build-live-activity.sh" "$live/swift/"

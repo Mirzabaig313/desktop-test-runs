@@ -1,5 +1,5 @@
-//! How much of a page's text the Glass look lets through, drawn by the CPU reference: under a large
-//! Regular surface no more than Apple's glass does, and never more as the slider rises.
+//! How much of a page's text the Glass look lets through, drawn by the CPU reference and compared
+//! with captures of Apple's glass.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -17,7 +17,6 @@ use framebind_test::{TestApp, TestAppConfig};
 use framebind_widgets::{LookInput, Material};
 
 const SCALE: f32 = 2.0;
-/// The page's side, dp, and how far in the glass begins.
 const PAGE_DP: f32 = 236.0;
 const INSET_DP: f32 = 28.0;
 const LINE_DP: f32 = 25.0;
@@ -36,7 +35,7 @@ fn placed(x: f32, y: f32, w: f32, h: f32) -> LayoutStyle {
     }
 }
 
-/// The page's ground and its text's colour: those of the page Apple's glass was captured over.
+/// The page's background and text, as in the captures.
 fn colors(dark: bool) -> (Rgba, Rgba) {
     if dark {
         (Rgba(28, 28, 30, 255), Rgba(255, 255, 255, 255))
@@ -45,8 +44,8 @@ fn colors(dark: bool) -> (Rgba, Rgba) {
     }
 }
 
-/// A page of lines of 13 dp text 25 dp apart with a heading of 17 dp every fifth, as Apple's glass was
-/// captured over, and a glass surface `height` dp tall over its middle.
+/// The page of the captures, 13 dp text with a 17 dp heading on every fifth line, under a glass
+/// surface `height` dp tall.
 fn page(dark: bool, height: f32, style: Option<GlassStyle>) -> (TestApp, Vec<TextureUpload>) {
     let side = (PAGE_DP * SCALE) as u32;
     let config = TestAppConfig {
@@ -88,7 +87,7 @@ fn page(dark: bool, height: f32, style: Option<GlassStyle>) -> (TestApp, Vec<Tex
     (app, uploads)
 }
 
-/// The page of `style`'s glass drawn by the CPU reference, or with `None` the page alone.
+/// Draws the page under `style`, or alone without one.
 fn drawn(dark: bool, height: f32, style: Option<GlassStyle>) -> Image {
     let (app, uploads) = page(dark, height, style);
     let mut atlases = ReferenceAtlases::new();
@@ -106,8 +105,8 @@ fn drawn(dark: bool, height: f32, style: Option<GlassStyle>) -> Image {
     }
 }
 
-/// The text's contrast in the middle of the page, `inset` dp inside a surface `height` dp tall: the
-/// spread of the luma (0 to 255) once what is wider than letters (a Gaussian of 12 px) is taken out.
+/// The text's contrast `inset` dp inside a surface `height` dp tall: the standard deviation of the
+/// luma (0 to 255), less a wide blur that leaves only details the size of letters.
 fn contrast(image: &Image, height: f32, inset: f32) -> f32 {
     let (left, top) = (INSET_DP + inset, (PAGE_DP - height) / 2.0 + inset);
     let px = |dp: f32| (dp * SCALE) as usize;
@@ -129,8 +128,8 @@ fn contrast(image: &Image, height: f32, inset: f32) -> f32 {
     (square / detail.len() as f32).sqrt()
 }
 
-/// `luma` (`w` by `h`) blurred by a Gaussian of 12 px along the axis whose neighbours lie `step` apart,
-/// `side` of them, the edge repeated.
+/// Blurs `luma` by a Gaussian of 12 px along one axis. Neighbours lie `step` apart, `side` of them,
+/// and the edge repeats.
 fn blurred(luma: &[f32], w: usize, h: usize, step: usize, side: usize) -> Vec<f32> {
     const SIGMA: f32 = 12.0;
     let weights: Vec<f32> = (0..=36)
@@ -151,8 +150,8 @@ fn blurred(luma: &[f32], w: usize, h: usize, step: usize, side: usize) -> Vec<f3
         .collect()
 }
 
-/// The part of the text's contrast, in percent, that is left under glass of `material` at `slider` on a
-/// surface `height` dp tall. The page alone is drawn once for each mode and height.
+/// The percentage of the text's contrast that is left under glass. Keeps the contrast of the bare
+/// page for each theme and height.
 struct Shares {
     bare: Rc<RefCell<Vec<(bool, f32, f32)>>>,
 }
@@ -190,14 +189,12 @@ impl Shares {
     }
 }
 
-/// The percent of the text's contrast Apple's glass leaves under a surface 180 dp tall at the slider's
-/// 0, 0.5 and 1, measured in captures of macOS 27.3 (the anchors between them were not captured: the
-/// middle of the two beside them).
+/// The percentage that Apple's glass leaves under a surface 180 dp tall, captured at the slider's
+/// 0, 0.5 and 1. The two values between are means.
 const APPLE_DARK: [f32; 5] = [5.5, 4.2, 2.9, 1.75, 0.6];
 const APPLE_LIGHT: [f32; 5] = [3.1, 2.2, 1.3, 0.85, 0.4];
 
-/// How many points of contrast more than Apple's our glass may leave. The text here is another font's;
-/// the largest difference on it is 0.25 points.
+/// How many points above Apple's are allowed. The text here is in another font.
 const MARGIN: f32 = 0.5;
 
 #[test]
@@ -219,8 +216,7 @@ fn large_glass_hides_text_as_apples_does() {
 
 #[test]
 fn the_slider_never_shows_more_text() {
-    // Every tenth of the slider, under a control 44 dp tall and a card 180 dp tall. A fifth of a point
-    // covers the rounding to 8 bits.
+    // A fifth of a point covers the rounding to 8 bits.
     let shares = Shares::new();
     let mut rises = Vec::new();
     for dark in [true, false] {

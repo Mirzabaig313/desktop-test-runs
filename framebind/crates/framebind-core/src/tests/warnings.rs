@@ -1,5 +1,3 @@
-//! The warnings channel: `warn` and `App::take_warnings`.
-
 use super::one_child;
 use crate::{Warning, warn};
 

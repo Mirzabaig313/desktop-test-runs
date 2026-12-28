@@ -3,12 +3,10 @@ use super::*;
 const THUMB_MEDIUM: &str = "\u{1F44D}\u{1F3FD}";
 const FAMILY: &str = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
 
-/// What a keyboard sees: the text, the selection and the composing range, in UTF-16.
+/// The text, the selection and the composing range, in UTF-16.
 fn state(b: &EditBuffer) -> (&str, (usize, usize), Option<(usize, usize)>) {
     (b.text(), b.selection_utf16(), b.composing_utf16())
 }
-
-// Plain typing and composition.
 
 #[test]
 fn gboard_word_typing() {
@@ -38,18 +36,15 @@ fn set_composing_region_on_existing_word() {
     assert_eq!(state(&b), ("hello world", (11, 11), Some((6, 11))));
     b.set_composing_text("earth", 1);
     assert_eq!(state(&b), ("hello earth", (11, 11), Some((6, 11))));
-    // Reversed ends are swapped.
     b.set_composing_region_utf16(5, 0);
     assert_eq!(b.composing_utf16(), Some((0, 5)));
-    // Equal ends end the composition.
     b.set_composing_region_utf16(3, 3);
     assert_eq!(b.composing_utf16(), None);
 }
 
 #[test]
 fn new_cursor_position_rules() {
-    // "X" replaces the caret at 5 in "helloworld": it spans 5..6 in the new text of 11 units.
-    // AOSP: positive n puts the caret at end + n - 1, otherwise at start + n, clamped.
+    // "X" replaces the caret at 5 in "helloworld", so it spans 5..6 of 11 units.
     let cases: [(i32, usize); 9] = [
         (0, 5),
         (1, 6),
@@ -80,7 +75,7 @@ fn new_cursor_position_rules() {
             "compose n = {n}"
         );
     }
-    // Measured in UTF-16 against the new text: 👍 is two units.
+    // 👍 is two units.
     let mut b = EditBuffer::new("ab");
     b.set_caret(1);
     b.commit_text("\u{1F44D}", 2);
@@ -101,14 +96,12 @@ fn empty_composing_text_ends_composition() {
     assert_eq!(state(&b), ("hello", (5, 5), None));
 }
 
-// Deleting around the caret.
-
 #[test]
 fn delete_surrounding_skips_selection_and_composition() {
     let mut b = EditBuffer::new("abcdefgh");
     b.set_composing_region_utf16(2, 4);
     b.set_selection_utf16(5, 6);
-    // Deletes one unit before the composing start ("b") and one after the selection end ("g").
+    // Deletes "b" before the composing start and "g" after the selection end.
     b.delete_surrounding_utf16(1, 1);
     assert_eq!(state(&b), ("acdefh", (4, 5), Some((1, 3))));
     assert_eq!(b.selected_text(), "f");
@@ -119,7 +112,7 @@ fn delete_surrounding_skips_selection_and_composition() {
     b.delete_surrounding_code_points(1, 1);
     assert_eq!(state(&b), ("acdefh", (4, 5), Some((1, 3))));
 
-    // Code points, not units: one code point before the caret is the whole 👍.
+    // One code point before the caret is the whole 👍.
     let mut b = EditBuffer::new("a\u{1F44D}b");
     b.set_caret(5);
     b.delete_surrounding_code_points(1, 0);
@@ -132,7 +125,7 @@ fn backspace_after_emoji_sequences() {
     for before in [2, 1] {
         let mut b = EditBuffer::new(&text);
         b.delete_surrounding_utf16(before, 0);
-        // The skin tone is a surrogate pair; one unit rounds out to the whole pair.
+        // One unit rounds out to the whole surrogate pair.
         assert_eq!(b.text(), "a\u{1F44D}", "before = {before}");
         assert!(b.text().is_char_boundary(b.focus()));
         assert_eq!(b.selection(), 5..5);
@@ -151,18 +144,14 @@ fn backspace_after_emoji_sequences() {
     b.delete_forward();
     assert_eq!(state(&b), ("x", (0, 0), None));
 
-    // Nothing before the caret: nothing happens.
     let mut b = EditBuffer::new("ab");
     b.set_caret(0);
     b.backspace();
     assert_eq!(state(&b), ("ab", (0, 0), None));
-    // A selection is deleted whole.
     b.select(0, 1);
     b.delete_forward();
     assert_eq!(state(&b), ("b", (0, 0), None));
 }
-
-// Scripts and length.
 
 #[test]
 fn pinyin_composition_commit() {
@@ -191,7 +180,6 @@ fn max_len_truncates_on_a_grapheme() {
     b.set_composing_text(&input, 1);
     assert_eq!(state(&b), ("ab", (2, 2), Some((0, 2))));
 
-    // A replaced selection makes room.
     let mut b = EditBuffer::new("abcde").with_max_len(5);
     b.insert("x");
     assert_eq!(b.text(), "abcde");
@@ -199,14 +187,11 @@ fn max_len_truncates_on_a_grapheme() {
     b.insert("xyzw");
     assert_eq!(state(&b), ("axyze", (4, 4), None));
 
-    // A shorter limit cuts existing text on a grapheme too.
     let b = EditBuffer::new(&input).with_max_len(9);
     assert_eq!(state(&b), ("ab", (2, 2), None));
     assert_eq!(EditBuffer::new("").text().len(), 0);
     assert_eq!(DEFAULT_MAX_LEN_BYTES, 1 << 20);
 }
-
-// Offsets and selection.
 
 #[test]
 fn ime_calls_with_stale_offsets_clamp() {
@@ -227,7 +212,7 @@ fn ime_calls_with_stale_offsets_clamp() {
     b.delete_surrounding_code_points(1000, 1000);
     assert_eq!(state(&b), ("o w", (0, 3), None));
 
-    // 👍 is units 1..3; an offset of 2 sits inside it and rounds down to 1.
+    // 👍 is units 1..3, so an offset of 2 rounds down to 1.
     let mut b = EditBuffer::new("a\u{1F44D}b");
     b.set_selection_utf16(2, 2);
     assert_eq!(b.selection_utf16(), (1, 1));
@@ -242,7 +227,7 @@ fn ime_calls_with_stale_offsets_clamp() {
     assert_eq!(b.selection_utf16(), (1, 4));
     assert_eq!(b.len_utf16(), 4);
 
-    // A caret never lands inside a grapheme: between 👍 and its skin tone rounds down.
+    // Between 👍 and its skin tone rounds down.
     let mut b = EditBuffer::new(THUMB_MEDIUM);
     b.set_selection_utf16(2, 2);
     assert_eq!(b.selection_utf16(), (0, 0));
@@ -259,7 +244,6 @@ fn utf16_maps_round_trip() {
         assert_eq!(from16(&text, units), byte, "unit {units}");
         units += c.len_utf16();
     }
-    // Inside a surrogate pair rounds down; past the end clamps.
     let thumb = text.find('\u{1F44D}').expect("thumb");
     assert_eq!(from16(&text, byte_to16(&text, thumb) + 1), thumb);
     assert_eq!(from16(&text, 10_000), text.len());
@@ -276,7 +260,7 @@ fn word_motions_and_select_word() {
         b.move_caret(CaretMotion::WordRight, false);
         stops.push(b.focus());
     }
-    // Punctuation is skipped like whitespace, as Android's `WordIterator` does on Ctrl+arrow.
+    // As Android's `WordIterator` does on Ctrl+arrow.
     assert_eq!(stops, [5, 11, 17, 17, 17]);
 
     let mut stops = Vec::new();
@@ -286,7 +270,6 @@ fn word_motions_and_select_word() {
     }
     assert_eq!(stops, [12, 8, 0, 0, 0]);
 
-    // From inside a word, a word motion goes to that word's edge.
     b.set_caret(9);
     b.move_caret(CaretMotion::WordLeft, false);
     assert_eq!(b.focus(), 8);
@@ -295,7 +278,6 @@ fn word_motions_and_select_word() {
     assert_eq!((b.anchor(), b.focus()), (9, 11));
     assert_eq!(b.selected_text(), "ig");
 
-    // Left and Right collapse a selection, and step one grapheme otherwise.
     b.move_caret(CaretMotion::Left, false);
     assert_eq!(b.selection(), 9..9);
     b.select(9, 11);
@@ -308,7 +290,6 @@ fn word_motions_and_select_word() {
     b.move_caret(CaretMotion::End, false);
     assert_eq!(b.selection(), 17..17);
 
-    // With no word to go to, a word motion runs to the edge of the text.
     let mut b = EditBuffer::new("a -- !!");
     b.set_caret(1);
     b.move_caret(CaretMotion::WordRight, false);
@@ -328,11 +309,9 @@ fn word_motions_and_select_word() {
     for (at, word) in [
         (0, "hello"),
         (2, "hello"),
-        // Right after a word (here before its ",") selects that word.
         (5, "hello"),
         (11, "big"),
         (17, "world"),
-        // Whitespace and punctuation away from any word select one grapheme.
         (6, " "),
         (7, " "),
         (9, "big"),
@@ -372,7 +351,6 @@ fn select_all_then_insert_replaces() {
     assert_eq!(state(&b), ("c", (0, 0), None));
     assert_eq!(*b.cut(), "");
 
-    // An editing command ends the composition first.
     let mut b = EditBuffer::new("ab");
     b.set_composing_region_utf16(0, 2);
     b.insert("c");
@@ -400,7 +378,6 @@ fn revision_bumps_only_on_text_change() {
     b.cut();
     assert_eq!(b.revision(), r0);
 
-    // Each text change gives a new, larger revision.
     let mut last = r0;
     let mut changed = |b: &EditBuffer| {
         assert!(b.revision() > last, "{} after {last}", b.revision());
@@ -423,7 +400,6 @@ fn revisions_are_unique_across_buffers() {
     let a = EditBuffer::new("same");
     let b = EditBuffer::new("same");
     assert_ne!(a.revision(), b.revision(), "two new buffers");
-    // A clone keeps the revision while its text is the same, then they part.
     let mut c = a.clone();
     assert_eq!(c.revision(), a.revision());
     let mut a = a;
@@ -431,8 +407,6 @@ fn revisions_are_unique_across_buffers() {
     c.insert("y");
     assert_ne!(a.revision(), c.revision());
 }
-
-// Secrets.
 
 #[test]
 fn secret_queries_return_bullets() {
@@ -447,10 +421,8 @@ fn secret_queries_return_bullets() {
     assert_eq!(b.text_after_utf16(10), "•••");
     b.select_all();
     assert_eq!(b.selected_text_for_ime(), "•••");
-    // Copy while revealed takes the real text.
     assert_eq!(b.selected_text(), "p\u{1F44D}");
 
-    // A plain buffer hands back the real text, never half a surrogate pair.
     let mut b = EditBuffer::new("ab\u{1F44D}cd");
     b.set_selection_utf16(4, 5);
     assert_eq!(b.text_before_utf16(10), "ab\u{1F44D}");
@@ -461,7 +433,6 @@ fn secret_queries_return_bullets() {
     assert_eq!(b.selected_text_for_ime(), "c");
 }
 
-/// What `make_secret` keeps: everything but the flag and the place of the bytes.
 #[test]
 fn make_secret_moves_the_text_and_sets_the_flag() {
     let mut b = EditBuffer::new("hunter2");
@@ -478,7 +449,6 @@ fn make_secret_moves_the_text_and_sets_the_flag() {
     assert_eq!(b.revision(), revision, "the text did not change");
     assert_ne!(b.text().as_ptr(), place, "a new `String` holds it");
     assert_eq!(format!("{b:?}"), "EditBuffer { secret: true, .. }");
-    // It is a secret now: the keyboard sees bullets.
     assert_eq!(b.selected_text_for_ime(), "•••");
     b.insert("!");
     assert_eq!(b.text(), "h!er2");
@@ -513,13 +483,11 @@ fn make_secret_wipes_the_old_text() {
 
 #[test]
 fn debug_prints_no_text_and_no_position() {
-    // A secret buffer prints only that it is one: not even its length.
     let mut b = EditBuffer::new_secret();
     b.insert("hunter2");
     b.set_composing_region_utf16(0, 3);
     assert_eq!(format!("{b:?}"), "EditBuffer { secret: true, .. }");
 
-    // A plain buffer cannot know whether its field is a secret one: no length either.
     let mut b = EditBuffer::new("plain words");
     b.select(2, 7);
     b.set_composing_region_utf16(1, 4);
@@ -559,7 +527,6 @@ fn masked_maps_by_grapheme() {
         assert_eq!(b.masked_of_byte(byte), masked, "byte {byte}");
         assert_eq!(b.byte_of_masked(masked), byte, "masked {masked}");
     }
-    // Inside a grapheme or a bullet rounds down; past the end clamps.
     assert_eq!(b.masked_of_byte(5), bullet);
     assert_eq!(b.byte_of_masked(bullet + 1), 1);
     assert_eq!(b.byte_of_masked(100), 10);
@@ -581,10 +548,8 @@ fn graphemes_and_word_starts_follow_the_motions() {
             (12, "c")
         ]
     );
-    // One grapheme per bullet, so the two count alike.
     assert_eq!(graphemes.len(), b.masked().chars().count());
 
-    // Where WordLeft stops, from the end back.
     let text = "hello,  big world";
     let mut b = EditBuffer::new(text);
     let starts: Vec<usize> = b.word_starts().collect();
@@ -602,16 +567,13 @@ fn graphemes_and_word_starts_follow_the_motions() {
     assert_eq!(EditBuffer::new("-- !!").word_starts().count(), 0);
 }
 
-// T2: grapheme steps near the end of a long text.
-
-/// A text of about `bytes` bytes mixing ASCII, Japanese, combining marks and emoji.
+/// About `bytes` bytes of ASCII, Japanese, combining marks and emoji.
 fn long_text(bytes: usize) -> String {
     let piece = format!("Note 日本語 e\u{301} {THUMB_MEDIUM} {FAMILY} \u{1F1E9}\u{1F1EA}.\n");
     piece.repeat(bytes / piece.len() + 1)
 }
 
-/// Prints how long the grapheme-stepping calls take at the end of a 1 MiB text (run with
-/// `--ignored --nocapture`; there is no timed assertion). Recorded in the task report.
+/// Prints how long the grapheme steps take at the end of a 1 MiB text.
 #[test]
 #[ignore = "a timing printout, not a check"]
 fn grapheme_steps_at_the_end_of_a_long_text() {
@@ -639,8 +601,6 @@ fn grapheme_steps_at_the_end_of_a_long_text() {
     b.set_caret(end);
 }
 
-/// Every grapheme step at the end of a 1 MiB text hands the cursor a few windows of it, not
-/// the text (T2: a scan from the start took 200 ms there). Counted, not timed.
 #[test]
 fn grapheme_steps_at_the_end_of_a_long_text_read_little_of_it() {
     let text = long_text(DEFAULT_MAX_LEN_BYTES - 64);
@@ -669,15 +629,13 @@ fn grapheme_steps_at_the_end_of_a_long_text_read_little_of_it() {
     ];
     for (label, step) in steps {
         let bytes = walked(step);
-        // Some steps take no grapheme step at all; none reads more than a few windows.
+        // Some steps take no grapheme step at all.
         assert!(bytes <= 2048, "{label}: {bytes} bytes");
     }
-    // The steps do run through the cursor (the count is not of nothing).
+    // The count is not of nothing.
     assert!(walked(&mut || b.clone().move_caret(CaretMotion::Left, false)) > 0);
 }
 
-/// The grapheme helpers find the same boundaries as a scan from the start of the text, at
-/// every byte (char boundaries or not) and past the end.
 #[test]
 fn grapheme_steps_match_a_scan_from_the_start() {
     let texts = [
@@ -686,9 +644,8 @@ fn grapheme_steps_match_a_scan_from_the_start() {
         format!("a{THUMB_MEDIUM}b\r\nc"),
         format!("{FAMILY}e\u{301}\u{1F1E9}\u{1F1EA}\u{1F1EB}\u{1F1F7}\u{1F1EC}x"),
         "\u{1100}\u{1161}\u{11A8}か\u{3099}日本".to_owned(),
-        // Clusters and runs longer than the cursor's window (see `with_cursor`), so it asks
-        // for the text before and after: 41 regional indicators (an odd run), a letter with 60
-        // accents, and a chain of joined emoji.
+        // Clusters longer than the cursor's window, so that it asks for more text: an odd run of
+        // regional indicators, a letter with 60 accents and a chain of joined emoji.
         format!("ab{}c", "\u{1F1E9}".repeat(41)),
         format!("x{}y", "\u{301}".repeat(60)),
         format!("q{}r", [FAMILY; 6].join("\u{200D}")),
@@ -749,7 +706,6 @@ fn masked_count_follows_the_text() {
     let all = b.masked_of_byte(b.text().len());
     assert_eq!(all, 3 * BULLET.len_utf8());
     assert_eq!(b.byte_of_masked(all), b.text().len());
-    // A copy shares the count; an edit changes the revision and so the count.
     let copy = b.clone();
     b.backspace();
     assert_eq!(b.masked(), "\u{2022}".repeat(2));
@@ -767,8 +723,6 @@ fn edit_buffer_is_send_and_sync() {
     assert_sync::<EditBuffer>();
 }
 
-// UTF-16 ranges and offsets, for a keyboard that names text by them.
-
 #[test]
 fn text_utf16_takes_a_range() {
     let b = EditBuffer::new("ab\u{1F44D}cd");
@@ -777,7 +731,6 @@ fn text_utf16_takes_a_range() {
     assert_eq!(b.text_utf16(4, 6), "cd");
     assert_eq!(b.text_utf16(0, 6), "ab\u{1F44D}cd");
     assert_eq!(b.text_utf16(3, 3), "");
-    // Past the text, each end is held to it.
     assert_eq!(b.text_utf16(4, 100), "cd");
     assert_eq!(b.text_utf16(100, 200), "");
 }
@@ -785,7 +738,7 @@ fn text_utf16_takes_a_range() {
 #[test]
 fn text_utf16_rounds_off_a_half_pair() {
     let b = EditBuffer::new("ab\u{1F44D}cd");
-    // 3 is inside the pair: it rounds down to the pair's start (2), at either end.
+    // 3 is inside the pair and rounds down to 2.
     assert_eq!(b.text_utf16(0, 3), "ab");
     assert_eq!(b.text_utf16(3, 6), "\u{1F44D}cd");
     assert_eq!(b.text_utf16(3, 3), "");
@@ -804,7 +757,6 @@ fn a_reversed_range_is_empty() {
 fn a_secret_range_is_bullets() {
     let mut b = EditBuffer::new_secret();
     b.insert("p\u{1F44D}x");
-    // One bullet per UTF-16 unit, so offsets still line up.
     assert_eq!(b.text_utf16(0, 4), "\u{2022}\u{2022}\u{2022}\u{2022}");
     assert_eq!(b.text_utf16(1, 3), "\u{2022}\u{2022}");
     assert_eq!(b.text_utf16(3, 100), "\u{2022}");
@@ -819,9 +771,7 @@ fn utf16_offsets_round_trip() {
         assert_eq!(b.utf16_of_byte(byte), units);
         assert_eq!(b.byte_of_utf16(units), byte);
     }
-    // Inside a pair: rounds down to the pair's start.
     assert_eq!(b.byte_of_utf16(2), 1);
-    // Past the text: clamped to its end.
     assert_eq!(b.byte_of_utf16(99), 9);
     assert_eq!(b.utf16_of_byte(99), 5);
 }

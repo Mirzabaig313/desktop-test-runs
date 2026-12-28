@@ -1,6 +1,3 @@
-//! The plugin checks: the manifest contract, the channel limit, the sent calls, a delivered
-//! reply, the announcing native side, the bounded delivery and the no-logging scan.
-
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,10 +18,10 @@ use crate::support::panic_message;
 const PLAIN: Channel = Channel::plain("app.harness_plugin").max_message(64);
 const SECRET: Channel = Channel::secret("app.harness_secret").max_message(128);
 
-/// How long a test waits for the announcing side before it fails instead of hanging.
+/// How long a test waits before it fails instead of hanging.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
-/// A manifest whose table declares `PLAIN`, with a comment and a following table.
+/// A manifest that declares `PLAIN`, with a comment and a following table.
 const MANIFEST: &str = "\
 [package]
 name = \"harness-plugin\"
@@ -46,7 +43,7 @@ fn changed(from: &str, to: &str) -> String {
     MANIFEST.replacen(from, to, 1)
 }
 
-/// What the old weak checks of a plugin crate asked: each value somewhere in the text.
+/// A looser check: each value is somewhere in the text.
 fn weak_check_passes(manifest: &str, channel: Channel) -> bool {
     manifest.contains(&format!("channel = \"{}\"", channel.name()))
         && manifest.contains(&format!("sensitive = {}", channel.is_sensitive()))
@@ -60,8 +57,7 @@ fn the_contract_holds_for_a_matching_table() {
 
 #[test]
 fn the_contract_catches_what_contains_missed() {
-    // A limit with a digit more, a flag only in a comment, and the value in another table:
-    // each passes the old `contains` checks and fails the strict one.
+    // A limit with one digit more, a flag only in a comment, and a value in another table.
     let cases = [
         (
             changed("max-message = 64", "max-message = 640"),
@@ -129,13 +125,12 @@ fn the_handle_limit_holds_for_its_channel() {
     assert_blocking_limit(&mut app, handle, SECRET, 2);
 }
 
-/// A channel with `PLAIN`'s limit and flag under another name.
+/// As `PLAIN`, under another name.
 const NEIGHBOUR: Channel = Channel::plain("app.harness_neighbour").max_message(64);
 
 #[test]
 fn a_handle_of_another_channel_fails_the_check() {
-    // Same limit and flag, so only the name differs; the check fails as the call reaches the
-    // native side, not at the call's timeout.
+    // The check fails as soon as the call reaches the native side, not at the call's timeout.
     let message = panic_message(|| {
         let mut app = TestApp::bare();
         let handle = app.update(|| NEIGHBOUR.blocking());
@@ -258,8 +253,8 @@ fn the_announcing_side_needs_a_quiet_app() {
     assert!(message.contains("no held call"), "{message}");
 }
 
-/// An app whose `ui_channel` runs values 1 to `last`, each sent by the one before it, so
-/// each takes a delivery of its own; value 1 is sent. The values run so far are in the list.
+/// An app whose `ui_channel` runs the values 1 to `last`. Each value sends the next, so each takes
+/// a delivery of its own. Returns the app and the values run so far.
 fn chain_of(last: u32) -> (TestApp, Rc<RefCell<Vec<u32>>>) {
     let mut app = TestApp::bare();
     let seen = Rc::new(RefCell::new(Vec::new()));
@@ -305,7 +300,7 @@ fn deliver_plugins_fails_on_an_endless_chain() {
     assert!(message.contains("still waiting"), "{message}");
 }
 
-/// A crate's `src` folder in the test's own temporary folder, with `files` written in it.
+/// A crate's `src` folder with `files` in it, in the test's temporary folder.
 fn source_tree(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let src = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("no-logging")

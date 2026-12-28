@@ -1,27 +1,11 @@
-//! Custom drawing: the canvas element ([`BuildCx::canvas`](crate::BuildCx::canvas)) and the
-//! [`Painter`] its paint callback draws with.
+//! The canvas element ([`BuildCx::canvas`](crate::BuildCx::canvas)) and the [`Painter`] its
+//! callback draws with.
 //!
-//! A canvas is an element whose content is drawn by a callback instead of a background or a
-//! text: a chart, a meter, a spinner. The callback runs inside the paint walk each time the
-//! element is painted, with a painter that maps its shapes onto the scene's primitives
-//! (rounded rects, strokes, lines, shadows, glyphs, icons, pictures and clips).
-//!
-//! # Reactivity
-//!
-//! The callback is tracked like a binding: every signal or memo it reads is noted, and a later
-//! change to one of them asks for a repaint (never a relayout, a rebuild or an accessibility
-//! update). Because it must draw into the scene, it cannot run in the flush as an effect does:
-//! a [`Tracker`] (an effect whose reads are collected outside its runs) holds the reads made
-//! during the paint, and its own run only marks the tree for a repaint, whose walk runs the
-//! callback again and collects exactly the reads it makes this time (reads of the last paint
-//! that this one did not make are dropped). A canvas that reads nothing is painted with the
-//! frames that paint anyway, and nothing else makes it run.
-//!
-//! A canvas that is not painted (outside its clip, or with an empty or fully faded box) keeps
-//! the reads of its last paint. The first change to one of them asks for one frame, whose
-//! walk skips the canvas again, and drops them all (the tracker's run forgets its reads, as an
-//! effect run does): later changes ask for nothing until the canvas is painted again, and
-//! that paint collects its reads afresh.
+//! The callback runs inside the paint walk, where no effect may run. A [`Tracker`] collects the
+//! signals it reads, and a change to one of them marks the tree for a repaint, never for a layout.
+//! A canvas that is skipped because it is clipped or faded out keeps the reads of its last paint
+//! until one of them changes. That asks for one frame, and nothing more until the canvas is painted
+//! again.
 
 use framebind_layout::LayoutFrame;
 use framebind_render::color::Rgba;
@@ -38,70 +22,58 @@ use crate::style::{ShadowStyle, fade, length, offset};
 use crate::view::{Image, ImageFit, fit_picture};
 use crate::warnings::{Warnings, warn};
 
-/// The most points [`Painter::polyline`] draws; the points after them are ignored.
+/// The most points [`Painter::polyline`] draws. It ignores the rest.
 pub const MAX_POLYLINE_POINTS: usize = 4096;
 
-/// The most `char`s [`Painter::text`] draws and [`Painter::measure_text`] measures of one text;
-/// the rest are ignored (cut on a `char` boundary).
+/// The most `char`s [`Painter::text`] and [`Painter::measure_text`] use of one text. They ignore
+/// the rest.
 pub const MAX_PAINTER_TEXT_CHARS: usize = 4096;
 
-/// The most [`Painter::text`] and [`Painter::measure_text`] calls one paint of a canvas keeps a
-/// layout for. Later calls in the same paint draw nothing and measure `(0.0, 0.0)`, and the
-/// canvas raises one `CanvasTextsCut` [warning](crate::App::take_warnings), once in its life.
+/// The most [`Painter::text`] and [`Painter::measure_text`] calls in one paint of a canvas. Later
+/// calls draw nothing and measure `(0.0, 0.0)`, and the canvas raises one `CanvasTextsCut`
+/// [warning](crate::App::take_warnings).
 pub const MAX_PAINTER_TEXTS: usize = 256;
 
-/// The warning raised once by a canvas whose paint makes more than [`MAX_PAINTER_TEXTS`] text
-/// calls.
 const TEXTS_CUT: &str = "CanvasTextsCut";
 
-/// The most [`Painter::image`] calls one paint of a canvas draws. Later calls in the same
-/// paint draw nothing, and the canvas raises one `CanvasImagesCut`
-/// [warning](crate::App::take_warnings), once in its life.
+/// The most [`Painter::image`] calls in one paint of a canvas. Later calls draw nothing, and the
+/// canvas raises one `CanvasImagesCut` [warning](crate::App::take_warnings).
 pub const MAX_PAINTER_IMAGES: usize = 64;
 
-/// The warning raised once by a canvas whose paint makes more than [`MAX_PAINTER_IMAGES`]
-/// image calls.
 const IMAGES_CUT: &str = "CanvasImagesCut";
 
-/// How many earlier text calls of the same paint a [`Painter::text`] or
-/// [`Painter::measure_text`] call looks back through for the same text and style, to share its
-/// layout (a label measured, then drawn).
+/// How many earlier text calls of the same paint are searched for a layout to share, such as that
+/// of a label measured and then drawn.
 const TEXT_LOOK_BACK: usize = 8;
 
 const TRANSPARENT: Rgba = Rgba(0, 0, 0, 0);
 
-/// What the debug check calls the code that may only read signals.
 const PAINT_CALLBACK: &str = "a canvas's paint callback (it runs inside the paint walk)";
 
-/// An axis-aligned rectangle in dp for the [`Painter`], in the canvas's own coordinates:
-/// `(x, y)` is its top-left corner, from the canvas box's top-left, and `w` × `h` its size.
-///
-/// Build one with [`PaintRect::new`] (or from a [`LayoutFrame`](crate::LayoutFrame)).
+/// A rectangle in dp for the [`Painter`], measured from the canvas's top-left corner.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct PaintRect {
-    /// Left edge, in dp from the canvas's left.
+    /// Left edge.
     pub x: f32,
-    /// Top edge, in dp from the canvas's top.
+    /// Top edge.
     pub y: f32,
-    /// Width in dp.
+    /// Width.
     pub w: f32,
-    /// Height in dp.
+    /// Height.
     pub h: f32,
 }
 
 impl PaintRect {
-    /// The rectangle at `(x, y)`, `w` wide and `h` tall, in dp.
+    /// A rectangle at `(x, y)`, `w` wide and `h` tall.
     #[must_use]
     pub const fn new(x: f32, y: f32, w: f32, h: f32) -> PaintRect {
         PaintRect { x, y, w, h }
     }
 }
 
-/// A layout frame as a paint rectangle: the same `x`, `y`, `w` and `h`, unchanged. A canvas
-/// keeps no children, so a frame drawn in one is another element's, in that element's parent's
-/// coordinates: move it by where the canvas's box sits in the same coordinates first, or it is
-/// drawn off by that much.
+/// Takes the numbers over unchanged. A layout frame is measured from its parent, so move it by the
+/// canvas's position to draw it where that element is.
 impl From<LayoutFrame> for PaintRect {
     fn from(f: LayoutFrame) -> PaintRect {
         PaintRect::new(f.x, f.y, f.w, f.h)
@@ -110,26 +82,19 @@ impl From<LayoutFrame> for PaintRect {
 
 /// Draws into a canvas element's box (see [`BuildCx::canvas`](crate::BuildCx::canvas)).
 ///
-/// Coordinates and sizes are dp, with (0, 0) at the box's top-left corner (its border box:
-/// padding does not move it). The painter converts to physical px, applies the opacity and
-/// the paint transform the element is drawn with (its own [`Visual::opacity`] and its
-/// ancestors' opacities and [transforms](crate::BuildCx::bind_transform)), and clips to the
-/// box: nothing drawn shows outside it. Under an ancestor's scale the painter maps dp with the
-/// scaled factor, so shapes land where the box is drawn; its text is laid out and its icons
-/// are made at the scaled size. Later calls draw over earlier ones.
+/// Coordinates and sizes are in dp from the top-left corner of the border box. Padding does not
+/// move them. Drawing is clipped to the box and follows the element's [`Visual::opacity`] and the
+/// opacities and [transforms](crate::BuildCx::bind_transform) of its ancestors. Later calls draw
+/// over earlier ones.
 ///
-/// Colours are final: resolve theme roles inside the paint callback (reading
-/// [`Env::dark`](crate::Env::dark) there), so a theme switch repaints the canvas.
+/// Resolve theme colours inside the callback, by reading [`Env::dark`](crate::Env::dark) there, so
+/// that a theme switch repaints the canvas.
 ///
-/// Every method drops geometry it cannot draw instead of panicking: a coordinate, size, radius
-/// or width that is not finite, a negative size, radius or blur, a width of 0 or less. A shape
-/// whose colour ends up with an alpha of 0 draws nothing. Finite values are held to
-/// ±[`MAX_DP`](crate::MAX_DP) dp, as element styles are, and so are the positions they make
-/// with the box's own: what reaches the scene is finite and within ±`MAX_DP` × the scale. A
-/// steady canvas draws each frame without touching the heap: a text is laid out once and kept
-/// until it, its style or the user's text settings change, and a picture's cache entry is made
-/// at its first draw and kept while it is drawn. Those first steps, and a picture's arrival,
-/// are events that may allocate; a frame that repeats the last paint allocates nothing.
+/// No method panics on bad geometry. A value that is not finite, a negative size, radius or blur, a
+/// line width of 0 or less and a fully transparent colour draw nothing. Finite values are limited
+/// to ±[`MAX_DP`](crate::MAX_DP).
+///
+/// A paint that repeats the last one does not allocate: text layouts and pictures are kept.
 ///
 /// [`Visual::opacity`]: crate::Visual::opacity
 ///
@@ -158,35 +123,26 @@ pub struct Painter<'a> {
     scene: &'a mut Scene,
     text: &'a mut TextPainter,
     texts: &'a mut Texts,
-    /// The app's image cache, which [`Painter::image`] asks through no signal, and the warnings
-    /// its draws count.
     images: &'a mut ImageCache,
     warnings: &'a Warnings,
-    /// This paint's [`Painter::image`] calls so far, against [`MAX_PAINTER_IMAGES`]: a count
-    /// of this paint only, so the painter holds it.
+    /// The [`Painter::image`] calls of this paint.
     pictures: u8,
-    /// Whether the canvas has raised its [`IMAGES_CUT`] warning (kept for its life).
     pictures_warned: &'a mut bool,
     adjust: TextAdjust,
-    /// The box's top-left in dp as `scale` maps it: where the box is drawn, divided by the zoom
-    /// of the transforms above it (1 without one), so that `(origin + local) * scale` is
-    /// where a local point is drawn.
+    /// The box's top-left divided by the zoom, so that `(origin + local) * scale` is where a point
+    /// is drawn.
     origin: (f32, f32),
-    /// The box's size in dp.
     size: (f32, f32),
-    /// Physical px per dp of the box's own lengths: the viewport's, times the zoom of the
-    /// transforms above the box.
+    /// Physical px per dp, the zoom of the ancestors' transforms included.
     scale: f32,
-    /// Multiplied into every colour's alpha, in 0..=1.
     opacity: f32,
-    /// The canvas, or a box it lies in, is marked as a secret, and so is each picture drawn on it.
+    /// The canvas is marked as a secret or lies in one, and so do its pictures.
     secret: bool,
-    /// Sensitive text is laid out and not drawn, so no letter of it is rasterised
-    /// ([`Env::secrets_hidden`](crate::Env::secrets_hidden)). The caller takes the rest back.
+    /// Sensitive text is laid out but not drawn, so none of its glyphs reaches the atlas.
     hide_secrets: bool,
 }
 
-/// Shows the box and the scale only: never what is drawn.
+/// Leaves out what is drawn, which can be a secret.
 impl std::fmt::Debug for Painter<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Painter")
@@ -197,14 +153,14 @@ impl std::fmt::Debug for Painter<'_> {
 }
 
 impl Painter<'_> {
-    /// The box's size in dp, `(width, height)`: the area that shows.
+    /// The box's size in dp, `(width, height)`.
     #[must_use]
     pub fn size(&self) -> (f32, f32) {
         self.size
     }
 
-    /// Fills `rect` with `color`, its corners rounded by `radii` (top-left, top-right,
-    /// bottom-right, bottom-left, in dp).
+    /// Fills `rect`. `radii` are the corner radii in dp: top-left, top-right, bottom-right,
+    /// bottom-left.
     pub fn fill_rect(&mut self, rect: PaintRect, radii: [f32; 4], color: Rgba) {
         let (Some(bounds), Some(radii), Some(fill)) =
             (self.rect(rect), self.radii(radii), self.color(color))
@@ -220,8 +176,8 @@ impl Painter<'_> {
         });
     }
 
-    /// Strokes the outline of `rect` with a line `width` dp wide, drawn inside the rectangle
-    /// (as an element's border is), its corners rounded by `radii`. The inside is not filled.
+    /// Strokes the outline of `rect` with a line `width` dp wide, drawn inside the rectangle like
+    /// an element's border.
     pub fn stroke_rect(&mut self, rect: PaintRect, radii: [f32; 4], width: f32, color: Rgba) {
         let (Some(bounds), Some(radii), Some(width), Some(border)) = (
             self.rect(rect),
@@ -240,8 +196,7 @@ impl Painter<'_> {
         });
     }
 
-    /// A straight line from `from` to `to`, `width` dp wide, with round caps: every point
-    /// within `width / 2` of the segment. A line of zero length is a dot `width` across.
+    /// Draws a straight line `width` dp wide with round caps. A line of zero length is a dot.
     pub fn line(&mut self, from: (f32, f32), to: (f32, f32), width: f32, color: Rgba) {
         let (Some(from), Some(to), Some(width), Some(color)) = (
             self.point(from),
@@ -259,10 +214,9 @@ impl Painter<'_> {
         });
     }
 
-    /// Lines joining `points` in order, each as [`Painter::line`] draws it, so the joins are
-    /// round. At most [`MAX_POLYLINE_POINTS`] points are drawn; the rest are ignored. Fewer
-    /// than two draw nothing, and a segment with an end that is not finite is left out. With a
-    /// translucent colour the joins, drawn twice, show darker.
+    /// Joins `points` in order with round joins, up to [`MAX_POLYLINE_POINTS`] points. A segment
+    /// with an end that is not finite is left out. In a translucent colour the joins show darker,
+    /// because they are drawn twice.
     pub fn polyline(&mut self, points: &[(f32, f32)], width: f32, color: Rgba) {
         let (Some(width), Some(color)) = (self.width(width), self.color(color)) else {
             return;
@@ -280,13 +234,9 @@ impl Painter<'_> {
         }
     }
 
-    /// A drop shadow of `rect`, moved down by `style.dy` and blurred by `style.blur` (dp), as
-    /// an element's [`Visual::shadow`](crate::Visual::shadow). `radius` is the corner radius
-    /// of the shadow's shape in dp, the same at every corner. Nothing is drawn when `rect` is
-    /// not finite or has a negative size, `radius` is not finite or is negative, `style.dy` or
-    /// `style.blur` is not finite, `style.blur` is negative, or the colour (faded by the
-    /// canvas's opacity) is fully transparent. Shadows draw under the shapes drawn before them
-    /// only where they do not overlap; draw the shadow first.
+    /// Draws a drop shadow of `rect`, like an element's [`Visual::shadow`](crate::Visual::shadow).
+    /// `radius` is the radius of all four corners in dp. Draw the shadow before the shape it
+    /// belongs to.
     pub fn shadow(&mut self, rect: PaintRect, radius: f32, style: ShadowStyle) {
         let (Some(bounds), Some(radius), Some(color)) = (
             self.rect(rect),
@@ -310,22 +260,15 @@ impl Painter<'_> {
         });
     }
 
-    /// Draws `text` on one line with the top-left corner of its line box at `at`. There is no
-    /// wrapping, and a line break cuts the text there with an ellipsis. `style.size` is in dp
-    /// and the text follows the user's text settings as text elements do: it is laid out at
-    /// dp × the scale × [`Env::font_scale`](crate::Env::font_scale), at its weight plus the
-    /// bold-text adjustment. A [`TextStyle::sensitive`] text is never cached by the text
-    /// painter, and the canvas's own copy of it is wiped when it is replaced or dropped. At
-    /// most [`MAX_PAINTER_TEXT_CHARS`] `char`s are drawn; the rest are ignored.
+    /// Draws `text` on one line, with the top-left corner of the line box at `at`. A line break
+    /// ends the text with an ellipsis. The text follows the user's font scale and bold-text
+    /// setting. At most [`MAX_PAINTER_TEXT_CHARS`] `char`s are drawn.
     ///
-    /// Each call keeps its layout in the canvas, by call order, even while it draws nothing
-    /// (a label faded to alpha 0, a position that is not finite): a steady canvas lays nothing
-    /// out. A call with the same text and style as one of the few calls just before it in the
-    /// same paint (see [`Painter::measure_text`]) shares that call's layout. At most
-    /// [`MAX_PAINTER_TEXTS`] `text` and `measure_text` calls of one paint keep a layout; a
-    /// later call draws nothing (and the canvas warns once).
+    /// The canvas keeps the layout for the next paint, by call order, for the first
+    /// [`MAX_PAINTER_TEXTS`] text calls. Its copy of a [`TextStyle::sensitive`] text is wiped when
+    /// it is replaced or dropped, and the text painter caches none of it.
     pub fn text(&mut self, text: &str, at: (f32, f32), style: &TextStyle, color: Rgba) {
-        // The slot first, so whether this call shows does not move the later calls' slots.
+        // Taken first, so that a call that draws nothing does not shift the slots of later calls.
         let Some(slot) = self.texts.take_slot() else {
             return;
         };
@@ -343,19 +286,12 @@ impl Painter<'_> {
         self.texts.slots[slot].1 = turn;
     }
 
-    /// The size [`Painter::text`] draws `text` at with `style`, `(width, line height)` in dp,
-    /// so a label can be centred or right-aligned: draw it at `x - width` to end at `x`, or at
-    /// `x - width / 2.0` to centre it on `x`. One line, laid out as `text` lays it out (the
-    /// user's font scale and bold-text setting included, a line break cut with an ellipsis).
+    /// The size in dp that [`Painter::text`] draws `text` at: `(width, line height)`. Draw at `x -
+    /// width / 2.0` to centre a label on `x`.
     ///
-    /// It shares `text`'s cache, one kept layout per call in call order: a steady canvas
-    /// measures without laying anything out again. A text measured and then drawn with the
-    /// same style shares one layout, when the drawing call comes at most 8 text calls after
-    /// the measuring one (measure two labels, then draw both, say). At most
-    /// [`MAX_PAINTER_TEXT_CHARS`] `char`s are measured. An empty text or a size that is not
-    /// finite and positive measures `(0.0, 0.0)`, and so does a call past the first
-    /// [`MAX_PAINTER_TEXTS`] `text` and `measure_text` calls of one paint (the canvas warns
-    /// once).
+    /// A text drawn with the same style within the next 8 text calls shares the layout made here.
+    /// An empty text and a font size that is not positive and finite measure `(0.0, 0.0)`, and so
+    /// do calls past [`MAX_PAINTER_TEXTS`].
     pub fn measure_text(&mut self, text: &str, style: &TextStyle) -> (f32, f32) {
         let Some(slot) = self.texts.take_slot() else {
             return (0.0, 0.0);
@@ -366,11 +302,9 @@ impl Painter<'_> {
         }
     }
 
-    /// Draws `icon` tinted with `color`, as large as `rect`'s shorter side and centred in it,
-    /// as an [icon element](crate::BuildCx::icon) draws it: the outline is rasterised once per
-    /// icon and pixel size into the glyph atlas, and drawn from there after that. An icon that
-    /// cannot be drawn (too big for the atlas, or malformed path data) draws nothing and raises
-    /// one [warning](crate::App::take_warnings).
+    /// Draws `icon` in `color`, centred in `rect` and as large as its shorter side. An icon that is
+    /// too large for the glyph atlas or has malformed path data draws nothing and raises one
+    /// [warning](crate::App::take_warnings).
     pub fn icon(&mut self, icon: IconData, rect: PaintRect, color: Rgba) {
         let (Some(bounds), Some(color)) = (self.rect(rect), self.color(color)) else {
             return;
@@ -378,23 +312,19 @@ impl Painter<'_> {
         crate::icon::draw(self.scene, self.text, &icon, bounds, 1.0, color);
     }
 
-    /// Draws `image` fitted into `rect` by `fit`, its corners rounded by `radii` (in dp), as an
-    /// [image element](crate::BuildCx::image) draws it: through the app's image cache, which
-    /// decodes it off the UI thread at about `rect`'s size in px the first time it is drawn.
-    /// Until its picture is on the GPU, and when it fails, it draws nothing; the canvas is
-    /// painted again when the picture arrives. A `rect` with no area, or that cannot be drawn,
-    /// draws nothing and asks the cache for nothing. A canvas faded to opacity 0 does not run
-    /// its paint callback, so its pictures are not asked for, nor decoded, until it fades in
-    /// (an image element asks even while it is faded out).
+    /// Draws `image` fitted into `rect`, with corner `radii` in dp.
     ///
-    /// Glass over it shows it, blurred; mark the canvas of a secret one with
+    /// The first draw decodes the image off the UI thread, at about the size of `rect` in px. Until
+    /// the picture is ready, and when it fails, nothing is drawn. The canvas is painted again when
+    /// it arrives. At opacity 0 the callback does not run, so a canvas that is faded out loads no
+    /// pictures.
+    ///
+    /// Glass over the canvas shows the picture blurred. Mark the canvas of a secret picture with
     /// [`mark_secret`](crate::BuildCx::mark_secret).
     ///
-    /// At most [`MAX_PAINTER_IMAGES`] `image` calls of one paint draw; a later call draws
-    /// nothing (and the canvas warns once). The call reads no signal and sets none: a canvas
-    /// whose pictures are all shown asks for no frame.
+    /// At most [`MAX_PAINTER_IMAGES`] calls of one paint draw.
     pub fn image(&mut self, image: &Image, rect: PaintRect, radii: [f32; 4], fit: ImageFit) {
-        // Counted first, so whether this call shows does not move the bound.
+        // Counted first, so that a call that draws nothing counts too.
         if !self.take_picture() {
             return;
         }
@@ -428,8 +358,7 @@ impl Painter<'_> {
         });
     }
 
-    /// Counts one [`Painter::image`] call: false past [`MAX_PAINTER_IMAGES`] in this paint
-    /// (warned once per canvas).
+    /// False past [`MAX_PAINTER_IMAGES`].
     fn take_picture(&mut self) -> bool {
         if usize::from(self.pictures) >= MAX_PAINTER_IMAGES {
             if !*self.pictures_warned {
@@ -442,9 +371,8 @@ impl Painter<'_> {
         true
     }
 
-    /// Runs `f` with what it draws clipped to `rect` (and still to the box). Coordinates
-    /// inside stay the canvas's. A `rect` that cannot be drawn shows nothing, so `f` is not
-    /// run.
+    /// Runs `f` with its drawing clipped to `rect`. Coordinates stay those of the canvas. `f` does
+    /// not run when `rect` has a value that is not finite or a negative size.
     pub fn with_clip(&mut self, rect: PaintRect, f: impl FnOnce(&mut Painter<'_>)) {
         let Some(clip) = self.rect(rect) else {
             return;
@@ -454,7 +382,8 @@ impl Painter<'_> {
         self.scene.pop_clip();
     }
 
-    /// `r` in physical px, absolute; `None` when not finite or of negative size.
+    /// To physical px in the window, as the next methods do. `None` for a value that cannot be
+    /// drawn.
     fn rect(&self, r: PaintRect) -> Option<Rect> {
         let finite = [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite());
         if !finite || r.w < 0.0 || r.h < 0.0 {
@@ -469,7 +398,6 @@ impl Painter<'_> {
         })
     }
 
-    /// `(x, y)` in physical px, absolute; `None` when not finite.
     fn point(&self, (x, y): (f32, f32)) -> Option<[f32; 2]> {
         if !x.is_finite() || !y.is_finite() {
             return None;
@@ -481,7 +409,6 @@ impl Painter<'_> {
         ])
     }
 
-    /// Corner radii in physical px; `None` when one is not finite or negative.
     fn radii(&self, radii: [f32; 4]) -> Option<[f32; 4]> {
         radii
             .iter()
@@ -489,61 +416,51 @@ impl Painter<'_> {
             .then(|| radii.map(|r| length(r) * self.scale))
     }
 
-    /// One corner radius in physical px; `None` when not finite or negative.
     fn radius(&self, radius: f32) -> Option<f32> {
         (radius.is_finite() && radius >= 0.0).then(|| length(radius) * self.scale)
     }
 
-    /// A stroke width in physical px; `None` when not finite or not positive.
     fn width(&self, width: f32) -> Option<f32> {
         (width.is_finite() && width > 0.0).then(|| length(width) * self.scale)
     }
 
-    /// `c` faded by the opacity; `None` when nothing of it shows.
+    /// `c` with the opacity applied. `None` when it is fully transparent.
     fn color(&self, c: Rgba) -> Option<Rgba> {
         let c = fade(c, self.opacity);
         (c.3 > 0).then_some(c)
     }
 }
 
-/// The paint callback of a canvas element, a boxed `Fn(&mut Painter)`.
 pub(crate) type PaintFn = Box<dyn Fn(&mut Painter<'_>)>;
 
-/// A canvas element's callback and what it needs between paints.
 pub(crate) struct Canvas {
     paint: PaintFn,
-    /// Holds the reads of the last paint; `None` when the element had no live scope.
+    /// `None` when the element had no live scope.
     tracker: Option<Tracker>,
-    /// The scope the tracker belongs to (inside the element's): it owns what a callback
-    /// creates (which debug builds refuse), and makes `reads_below` see the element's scope
-    /// as outliving it.
+    /// Owns the tracker and what the callback creates. It lies inside the element's scope.
     binding: Option<Scope>,
-    /// The element's scope, for the debug check that the callback reads nothing it outlives.
+    /// For the check that the callback reads no signal the element outlives.
     #[cfg(debug_assertions)]
     scope: Option<Scope>,
     texts: Texts,
-    /// Whether this canvas has raised its [`IMAGES_CUT`] warning.
     pictures_warned: bool,
 }
 
-/// Where and how a canvas is painted this time.
 pub(crate) struct Place {
-    /// The box's top-left in dp, divided by the zoom it is drawn at (see `Painter::origin`).
+    /// The box's top-left in dp, divided by its zoom.
     pub origin: (f32, f32),
-    /// The box's size in dp as laid out.
+    /// The laid-out size in dp.
     pub size: (f32, f32),
     /// Physical px per dp, times the zoom.
     pub scale: f32,
     pub opacity: f32,
     pub adjust: TextAdjust,
-    /// See `Painter::secret`.
     pub secret: bool,
-    /// See `Painter::hide_secrets`.
     pub hide_secrets: bool,
 }
 
 impl Canvas {
-    /// `scope` is the element's; `tracking` the tracker made for it and the scope that owns it.
+    /// `scope` is the element's. `tracking` is the tracker and the scope that owns it.
     pub fn new(paint: PaintFn, scope: Option<Scope>, tracking: Option<(Scope, Tracker)>) -> Self {
         #[cfg(not(debug_assertions))]
         let _ = scope;
@@ -558,9 +475,7 @@ impl Canvas {
         }
     }
 
-    /// Runs the callback into `scene`, clipped by the caller to the box, drawing pictures
-    /// through `images` and counting its warnings in `warnings`. Must run inside the runtime
-    /// (the paint walk is entered in it).
+    /// Runs the callback. The caller clips to the box. Must run inside the runtime.
     pub fn paint(
         &mut self,
         scene: &mut Scene,
@@ -593,8 +508,7 @@ impl Canvas {
         match tracker {
             Some(t) => t.track(binding, || {
                 run();
-                // As for semantics bindings: what the callback reads must live as long as the
-                // element, or its next paint reads a disposed signal and panics.
+                // Otherwise the next paint reads a disposed signal and panics.
                 #[cfg(debug_assertions)]
                 debug_assert!(
                     !scope.is_some_and(|s| s.is_alive() && reads_below(s)),
@@ -614,46 +528,37 @@ impl Canvas {
         });
     }
 
-    /// Whether the last paint drew or measured text in a
-    /// [sensitive](TextStyle::sensitive) style.
+    /// Whether the last paint drew or measured [sensitive](TextStyle::sensitive) text.
     pub fn shows_secret(&self) -> bool {
         self.texts.hold_secret()
     }
 
-    /// Drops the kept text layouts (wiping the copies of secrets): the fonts, the text
-    /// settings or the lock path cleared every text cache.
+    /// Drops the kept layouts and wipes the secrets among them.
     pub fn clear_texts(&mut self) {
         self.texts.clear();
     }
 }
 
-/// The text layouts a canvas keeps between paints, one slot per [`Painter::text`] or
-/// [`Painter::measure_text`] call in call order: a call whose text, style and text settings
-/// are those of the same call last time reuses its layout, so a steady canvas lays nothing out.
-/// A call that matches one of the [`TEXT_LOOK_BACK`] calls before it in the same paint points
-/// at that call's layout instead of keeping its own. At most [`MAX_PAINTER_TEXTS`] slots.
+/// The layouts a canvas keeps between paints, one slot per text call in call order.
 #[derive(Default)]
 pub(crate) struct Texts {
-    /// Each with what became of its text in the last paint, for the text painter: a label whose
-    /// text changes keeps that.
+    /// The [`TextTurn`] stays with the slot when its text changes.
     slots: Vec<(Slot, TextTurn)>,
-    /// The next call's index in this paint.
+    /// The next call's slot.
     next: usize,
-    /// Whether this canvas has raised its [`TEXTS_CUT`] warning.
     warned: bool,
 }
 
 enum Slot {
-    /// A call that had nothing to lay out.
     Empty,
     Own(KeptText),
-    /// The layout of an earlier call of the same paint, by index.
+    /// The layout is in this earlier slot.
     Same(usize),
 }
 
 struct KeptText {
     text: String,
-    /// As given, `px` in dp.
+    /// As given, before `adjust`.
     style: TextStyle,
     adjust: TextAdjust,
     layout: TextLayout,
@@ -673,9 +578,8 @@ impl Drop for KeptText {
     }
 }
 
-/// `text` cut to its first [`MAX_PAINTER_TEXT_CHARS`] `char`s.
 fn capped(text: &str) -> &str {
-    // A text of at most that many bytes has at most that many chars: no walk.
+    // A `char` has at least one byte.
     if text.len() <= MAX_PAINTER_TEXT_CHARS {
         return text;
     }
@@ -689,8 +593,7 @@ impl Texts {
         self.next = 0;
     }
 
-    /// This paint's next text call's slot, whether or not it lays anything out; `None` past
-    /// [`MAX_PAINTER_TEXTS`] calls in this paint (warned once per canvas).
+    /// The slot of the next text call. `None` past [`MAX_PAINTER_TEXTS`].
     fn take_slot(&mut self) -> Option<usize> {
         let i = self.next;
         if i >= MAX_PAINTER_TEXTS {
@@ -707,9 +610,8 @@ impl Texts {
         Some(i)
     }
 
-    /// The layout for the call in `slot`: kept, shared with an earlier call, or laid out now.
-    /// `None` when there is nothing to lay out (an empty text, a size that is not finite and
-    /// positive); the slot then keeps what it had.
+    /// The layout for the call in `slot`: kept, shared or new. `None` when there is nothing to lay
+    /// out, which leaves the slot as it is.
     fn layout(
         &mut self,
         slot: usize,
@@ -735,7 +637,6 @@ impl Texts {
             Some(at) => at,
             None => {
                 let earlier = slot.saturating_sub(TEXT_LOOK_BACK)..slot;
-                // The one replaced drops here (and is wiped if it was a secret).
                 if let Some(j) = earlier.rev().find(|&j| own(&self.slots[j])) {
                     self.slots[slot].0 = Slot::Same(j);
                     j
@@ -766,35 +667,30 @@ impl Texts {
         }
     }
 
-    /// Whether a kept text is a secret's. A slot that shares an earlier call's layout needs no
-    /// look: the earlier one is kept too.
+    /// A shared layout needs no check, because its owner is in the list too.
     fn hold_secret(&self) -> bool {
         self.slots
             .iter()
             .any(|(slot, _)| matches!(slot, Slot::Own(kept) if kept.style.sensitive))
     }
 
-    /// Drops the layouts of calls this paint did not make.
+    /// Drops the slots that this paint did not use.
     fn finish(&mut self) {
         self.slots.truncate(self.next);
     }
 
-    /// Drops every kept layout (wiping the copies of secrets).
     fn clear(&mut self) {
         self.slots.clear();
     }
 }
 
-/// What the canvases on this thread did, for the tests that pin a steady canvas to no work
-/// that would touch the heap.
+/// Work done by this thread's canvases, for the tests of a steady canvas.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Stats {
-    /// Paint callbacks run.
     pub paints: usize,
-    /// Texts laid out (not reused).
     pub text_layouts: usize,
-    /// The sources the last canvas painted is subscribed to.
+    /// Sources the last painted canvas is subscribed to.
     pub subscriptions: usize,
 }
 

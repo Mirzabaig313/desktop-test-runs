@@ -91,7 +91,7 @@ fn runs_app(set_answers: impl FnOnce(&TestNative)) -> (TestApp, Arc<TestNative>)
 }
 
 /// Sets a wake hook that tells the test of each value sent to the UI thread.
-pub(super) fn wake_channel(app: &mut TestApp) -> Receiver<()> {
+pub(in crate::tests) fn wake_channel(app: &mut TestApp) -> Receiver<()> {
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
     app.app_mut().set_wake(Arc::new(move || {
@@ -104,7 +104,7 @@ pub(super) fn wake_channel(app: &mut TestApp) -> Receiver<()> {
 
 /// Waits until `read` gives something other than `pending`, settling after each wake, and
 /// returns it. The worker may have finished before the wait starts: `read` is looked at first.
-pub(super) fn wait_until_changed(
+pub(in crate::tests) fn wait_until_changed(
     app: &mut TestApp,
     woken: &Receiver<()>,
     pending: &str,

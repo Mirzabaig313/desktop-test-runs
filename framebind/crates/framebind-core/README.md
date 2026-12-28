@@ -1,10 +1,10 @@
 # framebind-core
 
-The core of Framebind, a Rust GPU UI framework: the fine-grained reactive runtime and the element
-tree built on it, with layout, paint, hit testing and pointer input.
+The core of Framebind, a Rust GPU UI framework: the reactive runtime and the element tree built on
+it, with layout, paint, hit testing and input. A component function runs once. Later changes reach
+only the effects that read the changed signal.
 
-A component function runs once. A later change reaches only the effects that read the changed
-signal.
+Most apps use it through `framebind-widgets`.
 
 ## What it holds
 
@@ -17,9 +17,8 @@ signal.
 
 ## Units
 
-Layout and styles are logical pixels (dp). Paint multiplies them by the viewport scale into the
-physical pixels of the scene, and pointer events arrive in physical pixels. Text sizes are dp too,
-also scaled by the user's font scale.
+Layout, styles and text sizes are in logical pixels (dp). Paint multiplies them by the viewport
+scale, and text also by the user's font scale. The scene and pointer events are in physical pixels.
 
 ## Features
 

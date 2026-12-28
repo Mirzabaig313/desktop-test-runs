@@ -1,19 +1,13 @@
-//! Locked pages for secret buffers: a secret [`EditBuffer`](crate::EditBuffer) asks a host port
-//! to keep the pages that hold its bytes in RAM, so a phone that swaps memory to flash never
-//! writes a password there.
+//! Locks the pages of secret [`EditBuffer`](crate::EditBuffer)s in RAM, so that a password is not
+//! written to swap.
 //!
-//! This crate forbids `unsafe` code and names no platform, so it cannot call `mlock` itself. A
-//! host that can lock pages installs a [`PageLock`] once, before any buffer exists
-//! ([`install_page_lock`]); a host that cannot installs none, and every buffer works as it
-//! did. Addresses cross the port as numbers. The allocator puts a buffer's bytes wherever it
-//! likes, so the port locks the pages under the address range, and several buffers can share a
-//! page: counting those locks is the host's job.
+//! This crate forbids `unsafe` code and cannot call `mlock`. A host that can lock pages installs a
+//! [`PageLock`] before any buffer exists.
 //!
-//! What a lock covers: the `String` allocation of a secret buffer, taken before the secret is
-//! written into it. A buffer grows into a new allocation, which is locked first, and the old
-//! one is wiped, then unlocked, then freed. What it does not cover: a copy another type makes
-//! (a keyboard's text, a clip, a layout), which has its own wipe, and an app's own buffers,
-//! which this crate gives no way to lock.
+//! The lock covers the buffer's own `String` and is taken before the secret is written into it. A
+//! buffer that grows locks its new allocation first, then wipes, unlocks and frees the old one.
+//! Copies made by other types (a keyboard's text, the clipboard, a layout) and an app's own buffers
+//! are not covered.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -23,35 +17,32 @@ use zeroize::Zeroize;
 #[cfg(test)]
 pub(crate) mod seam;
 
-/// Keeps pages in RAM, out of swap, for a host that can. Installed once with
-/// [`install_page_lock`].
+/// Keeps pages in RAM, out of swap. Installed once with [`install_page_lock`].
 ///
-/// An address can carry a tag in its top byte (arm64 heap pointers do, and MTE puts a random
-/// one in bits 56 to 59): this crate passes the pointer as it is, so the host strips the tag
-/// before it works out which pages the range touches.
+/// An address can carry a tag in its top byte (arm64 heap pointers and MTE do that). The host
+/// strips it before it works out the pages.
 ///
-/// Both methods run on whatever thread a secret buffer is edited or dropped on, and may be
-/// called from several threads at once. They must not panic, and they log nothing per call.
+/// Both methods can be called from several threads at once. They must not panic.
 pub trait PageLock: Send + Sync {
-    /// Locks the pages under `start..start + len`; false when it cannot, in which case no page
-    /// of this call stays locked. The same page can be locked by several calls at once, so a
-    /// host counts them (`mlock` itself does not nest).
+    /// Locks the pages under `start..start + len`. Returns false when it cannot, and then no page
+    /// of this call stays locked. Buffers can share a page and `mlock` does not nest, so the host
+    /// counts the locks of each page.
     fn lock(&self, start: usize, len: usize) -> bool;
     /// Undoes one successful [`Self::lock`] of exactly this range.
     fn unlock(&self, start: usize, len: usize);
 }
 
-/// Whether secret buffers are kept in RAM, as [`locked_memory`] reports it.
+/// Whether secret buffers are kept in RAM. See [`locked_memory`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum LockedMemory {
-    /// No page lock is installed, so no secret buffer is locked.
+    /// No page lock is installed.
     NotAvailable,
-    /// A page lock is installed and every secret buffer made since the install is locked. A
-    /// buffer made before the install made no call and is not counted.
+    /// Every live secret buffer made since the install is locked. Buffers made earlier are not
+    /// counted.
     Locked,
-    /// A page lock is installed and refused at least one live secret buffer made since the
-    /// install, which works unlocked: its pages can be written to swap.
+    /// At least one live secret buffer could not be locked. It works, but its pages can be written
+    /// to swap.
     Partial,
 }
 
@@ -61,7 +52,6 @@ struct Port {
     refused: AtomicUsize,
 }
 
-/// The process's page lock. Tests never read it (see [`seam`]); each test thread has its own.
 static PORT: OnceLock<Port> = OnceLock::new();
 
 #[cfg(not(test))]
@@ -69,15 +59,14 @@ fn port() -> Option<&'static Port> {
     PORT.get()
 }
 
-// Under test the thread's own port replaces the process's wholesale, so tests on parallel
-// threads stay apart; `tests/page_lock_port.rs` runs the shipped `PORT.get()` path.
+// Each test thread has its own port. `tests/page_lock_port.rs` tests the real one.
 #[cfg(test)]
 fn port() -> Option<&'static Port> {
     seam::port_of_this_thread()
 }
 
-/// Installs the process's page lock; false when one is installed already, and then the first
-/// stays. A buffer made before the call is not locked.
+/// Installs the process's page lock. Returns false when there is one already, which then stays. A
+/// buffer made before the call is not locked.
 pub fn install_page_lock(lock: &'static dyn PageLock) -> bool {
     PORT.set(Port::new(lock)).is_ok()
 }
@@ -91,10 +80,8 @@ impl Port {
     }
 }
 
-/// Whether secret buffers are kept in RAM right now: [`LockedMemory::NotAvailable`] with no
-/// page lock installed, [`LockedMemory::Partial`] while the lock of a live secret buffer made
-/// since the install was refused, otherwise [`LockedMemory::Locked`] (also when no secret buffer
-/// exists). A buffer made before the install makes no call and changes nothing here.
+/// Whether secret buffers are kept in RAM right now. A buffer made before the page lock was
+/// installed is not counted, and with no secret buffer the answer is [`LockedMemory::Locked`].
 pub fn locked_memory() -> LockedMemory {
     match port() {
         None => LockedMemory::NotAvailable,
@@ -103,30 +90,29 @@ pub fn locked_memory() -> LockedMemory {
     }
 }
 
-/// How one allocation stands with the port.
 #[derive(Clone, Copy, Default)]
 enum Held {
-    /// No call was made: no port, or an allocation with no capacity.
+    /// No port, or an allocation with no capacity.
     #[default]
     Nothing,
-    /// [`PageLock::lock`] said yes for this range.
-    Locked { start: usize, len: usize },
-    /// [`PageLock::lock`] said no, and [`Port::refused`] counts it until this block is released.
+    Locked {
+        start: usize,
+        len: usize,
+    },
+    /// Counted in [`Port::refused`] until this block is released.
     Refused,
 }
 
-/// The lock on the allocation of one secret `String`. Dropping it lets go; a buffer calls
-/// [`Self::wipe`] first, so the bytes are zero before the pages are unlocked and before the
-/// allocator takes the block back.
+/// The lock on the allocation of one secret `String`. Dropping it unlocks the pages, so call
+/// [`Self::wipe`] first.
 #[derive(Default)]
 pub(crate) struct SecretBlock {
     held: Held,
 }
 
 impl SecretBlock {
-    /// Locks `text`'s allocation (all its capacity) when the buffer is `secret`. Called on a
-    /// `String` that holds nothing yet: the pointer stays put while the text is pushed inside
-    /// the capacity, so no secret byte is ever in a page that is not locked.
+    /// Call this on an empty `String`: the pointer stays put while text is pushed within the
+    /// capacity, so no secret byte is ever in an unlocked page.
     pub(crate) fn lock_if_secret(secret: bool, text: &String) -> SecretBlock {
         if secret {
             SecretBlock::lock(text)
@@ -135,8 +121,7 @@ impl SecretBlock {
         }
     }
 
-    /// Locks `text`'s allocation (all its capacity); [`Self::default`] when there is no port or
-    /// no capacity.
+    /// Locks all of `text`'s capacity. Does nothing without a port or without capacity.
     pub(crate) fn lock(text: &String) -> SecretBlock {
         #[cfg(test)]
         seam::note_lock_target(text.len());
@@ -158,8 +143,7 @@ impl SecretBlock {
         }
     }
 
-    /// Wipes all of `text`'s capacity, then lets go of this lock: the order a freed secret
-    /// needs, since an unlocked page may be written to swap at once.
+    /// Wipes `text`, then unlocks it. An unlocked page may be written to swap at once.
     pub(crate) fn wipe(self, text: &mut String) {
         wipe_text(text);
         drop(self);
@@ -188,8 +172,7 @@ impl Drop for SecretBlock {
     }
 }
 
-/// Zeroes the text and the spare capacity after it. A `String` that never allocated has
-/// nothing to zero.
+/// Zeroes the text and its spare capacity.
 pub(crate) fn wipe_text(text: &mut String) {
     if text.capacity() == 0 {
         return;

@@ -1,6 +1,3 @@
-//! The scroll handle (`ScrollHandle`): jumps, animated scrolls and row jumps asked for by app
-//! code, through a real view.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -17,18 +14,16 @@ use crate::{ScrollHandle, ScrollPhase, scroll_view, virtual_list};
 
 use ScrollPhase::{Animating, Dragging, Flinging, Idle};
 
-/// The viewport of a `TestApp` made with the defaults: 2,400 px at 2.75 px a dp.
+/// 2,400 px at 2.75 px per dp.
 const VIEWPORT_DP: f32 = 2_400.0 / 2.75;
 
-/// The heap operations of a frame in the middle of an animated scroll that builds no row: the
-/// offset signal and the offset shown are written, as on a fling frame.
+/// The heap operations of a frame in the middle of an animated scroll that builds no row.
 const ANIMATED_FRAME_OPS: u64 = 0;
 
-/// A value the root's build hands out to the test.
+/// A value that the root's build hands out to the test.
 type Slot<T> = Rc<Cell<Option<T>>>;
 
-/// A view bound to a handle, its offset, what its listener heard, its taps and the rows a list
-/// built.
+/// A view bound to a handle, and what it reported.
 struct Handled {
     app: TestApp,
     handle: ScrollHandle,
@@ -38,8 +33,7 @@ struct Handled {
     built: Rc<Cell<usize>>,
 }
 
-/// What a [`Handled`] view is built from: the handle, the offset, the listener's log, the tap
-/// log and the count of rows built.
+/// What a [`Handled`] view is built from.
 struct Parts {
     handle: ScrollHandle,
     offset: Signal<f32>,
@@ -49,7 +43,6 @@ struct Parts {
 }
 
 impl Parts {
-    /// The listener that logs what it hears.
     fn listener(&self) -> impl FnMut(ScrollPhase) + 'static {
         let heard = self.heard.clone();
         move |p| heard.borrow_mut().push(p)
@@ -57,8 +50,7 @@ impl Parts {
 }
 
 impl Handled {
-    /// The view `build` makes, built in the root's scope with a handle and an offset made there,
-    /// flinging on `curve`.
+    /// Builds the view in the root's scope, with a handle and an offset made there.
     fn new<V: View + 'static>(
         curve: FlingCurve,
         build: impl FnOnce(&Parts) -> V + 'static,
@@ -90,7 +82,6 @@ impl Handled {
         }
     }
 
-    /// A scroll view over `rows` rows of 100 dp, bound to the handle and listening.
     fn rows(rows: usize) -> Self {
         Handled::new(FlingCurve::Spline, move |p| {
             let rows: Vec<_> = (0..rows).map(|i| list_row(i, &p.log, false)).collect();
@@ -101,8 +92,7 @@ impl Handled {
         })
     }
 
-    /// A virtual list of `len()` empty rows `row_height` dp tall, bound to the handle and
-    /// listening, counting the rows it builds.
+    /// Counts the rows it builds.
     fn list(len: impl Fn() -> usize + 'static, row_height: f32) -> Self {
         Handled::new(FlingCurve::Spline, move |p| {
             let built = Rc::clone(&p.built);
@@ -125,14 +115,12 @@ impl Handled {
         self.app.update(|| offset.get_untracked())
     }
 
-    /// Calls the handle in the app's runtime, as a handler would, and flushes.
     fn call(&mut self, f: impl FnOnce(ScrollHandle)) {
         let handle = self.handle;
         self.app.update(|| f(handle));
     }
 
-    /// The end of the scroll range, read by a jump past it, then back to the start. Clears what
-    /// the listener heard (a jump at rest tells nothing).
+    /// The end of the scroll range, read with a jump past it. Goes back to the start.
     fn end(&mut self) -> f32 {
         self.call(|h| h.jump_to(1e9));
         let end = self.offset();
@@ -142,7 +130,7 @@ impl Handled {
         end
     }
 
-    /// The offset after each frame until no frame is wanted (at most 600).
+    /// The offset after each frame until no frame is wanted.
     fn run(&mut self) -> Vec<f32> {
         let mut offsets = Vec::new();
         for _ in 0..600 {
@@ -158,7 +146,7 @@ impl Handled {
 
 #[test]
 fn animate_to_settles_on_the_clamped_target() {
-    // 3,000 dp of rows: the end is within three viewports of the start.
+    // The end is within three viewports of the start.
     let mut v = Handled::rows(30);
     let end = v.end();
     v.call(|h| h.animate_to(1e9));
@@ -185,8 +173,6 @@ fn animate_to_reports_animating_then_idle() {
     v.app.assert_at_rest();
 }
 
-/// A target 9,000 rows down is jumped to three viewports short of it, then animated: the list
-/// builds the rows of those viewports and of the screen it lands on, not thousands.
 #[test]
 fn far_target_jumps_then_animates_three_viewports() {
     let mut v = Handled::list(|| 10_000, 100.0);
@@ -201,7 +187,7 @@ fn far_target_jumps_then_animates_three_viewports() {
     v.app.settle();
     assert_eq!(v.offset(), 900_000.0);
     assert_eq!(v.heard(), [Animating, Idle]);
-    // Four viewports of 100 dp rows and the buffers either side.
+    // Four viewports of rows and the buffers on both sides.
     let built = v.built.get();
     assert!(built <= 50, "{built} rows built");
 }
@@ -212,14 +198,11 @@ fn reduce_motion_turns_animate_into_jump() {
     v.app.app_mut().set_reduce_motion(true);
     v.call(|h| h.animate_to(1_000.0));
     assert_eq!(v.offset(), 1_000.0, "there at once");
-    // One frame paints the jump.
     assert!(v.app.frame());
     assert_eq!(v.heard(), [], "a jump at rest tells nothing");
     v.app.assert_at_rest();
 }
 
-/// A finger on an animated scroll stops it and holds the content, as on a fling: `Dragging` at
-/// the down, `Idle` at the lift, and no tap.
 #[test]
 fn a_touch_stops_an_animated_scroll() {
     let mut v = Handled::rows(30);
@@ -252,8 +235,7 @@ fn jump_to_row_puts_row_at_top() {
     assert_eq!(v.heard(), [Animating, Idle]);
 }
 
-/// Rows taller than the viewport, so the last row's top lies inside the range: an index past
-/// the end is the last row. An empty list takes no row call.
+/// Rows taller than the viewport, so the last row's top lies in the range.
 #[test]
 fn row_index_past_end_clamps_to_last() {
     let mut v = Handled::list(|| 10, 1_000.0);
@@ -271,7 +253,6 @@ fn row_index_past_end_clamps_to_last() {
     empty.app.assert_at_rest();
 }
 
-/// A plain scroll view has no rows: the row calls change nothing, not even a fling.
 #[test]
 fn row_calls_on_scroll_view_do_nothing() {
     let mut v = Handled::rows(40);
@@ -285,8 +266,6 @@ fn row_calls_on_scroll_view_do_nothing() {
     assert!(v.offset() > 300.0, "the fling's end, not row 3");
 }
 
-/// A handle whose view was dropped does nothing; a handle a later view bound moves only that
-/// view, even when the earlier view goes after the later one bound it.
 #[test]
 fn handle_of_a_dropped_view_does_nothing() {
     let slot: Slot<(ScrollHandle, Signal<u8>, [Signal<f32>; 2])> = Rc::default();
@@ -332,8 +311,6 @@ fn handle_of_a_dropped_view_does_nothing() {
     app.assert_at_rest();
 }
 
-/// A handle made in a scope that is gone does nothing: its calls neither panic nor move the
-/// view it was bound to, which was built outside that scope and lives on.
 #[test]
 fn handle_of_a_gone_scope_does_nothing() {
     type Gone = (Slot<ScrollHandle>, Signal<bool>, Signal<f32>);
@@ -345,7 +322,7 @@ fn handle_of_a_gone_scope_does_nothing() {
         let (handle_slot, made, offset) = (Slot::default(), signal(true), signal(0.0_f32));
         keep.set(Some((Rc::clone(&handle_slot), made, offset)));
         let handle_slot_for_view = Rc::clone(&handle_slot);
-        // The handle lives in this scope, which `made` drops; the view does not.
+        // The scope that `made` drops owns the handle, but not the view.
         let maker = move |cx: &mut BuildCx| {
             let holder = cx.element();
             let handle_slot = Rc::clone(&handle_slot);
@@ -357,7 +334,6 @@ fn handle_of_a_gone_scope_does_nothing() {
             });
             holder
         };
-        // Built after the maker, outside its scope, bound to the handle it made.
         let view = move |cx: &mut BuildCx| {
             let handle = handle_slot_for_view.get().expect("the maker ran first");
             let rows: Vec<_> = (0..40).map(|i| list_row(i, &log, false)).collect();
@@ -384,8 +360,6 @@ fn handle_of_a_gone_scope_does_nothing() {
     app.assert_at_rest();
 }
 
-/// A handle whose own scope is gone, bound to a view: binding it does nothing, and nor do its
-/// calls. The view scrolls on as one without a handle.
 #[test]
 fn a_gone_handle_bound_to_a_view_does_nothing() {
     let slot: Slot<(Signal<bool>, Signal<f32>, Slot<ScrollHandle>)> = Rc::default();
@@ -399,8 +373,7 @@ fn a_gone_handle_bound_to_a_view_does_nothing() {
             let handle_slot = Rc::clone(&handle_slot);
             let log = log.clone();
             cx.bind_children(root, move |cx| -> Vec<ElementId> {
-                // Rebuilt when `made` flips: the handle of the first build is gone then, and
-                // the second build binds that dead handle to a new view.
+                // The second build binds the dead handle of the first to a new view.
                 let handle = if made.get() {
                     let h = ScrollHandle::new();
                     handle_slot.set(Some(h));
@@ -433,8 +406,6 @@ fn a_gone_handle_bound_to_a_view_does_nothing() {
     );
 }
 
-/// `animate_to` with a target that is not finite leaves a fling exactly as it is: its offsets
-/// frame by frame and its phases match a fling with no call.
 #[test]
 fn a_non_finite_target_leaves_a_fling_alone() {
     let mut runs = Vec::new();
@@ -455,8 +426,6 @@ fn a_non_finite_target_leaves_a_fling_alone() {
     assert_eq!(runs[1].1, [Dragging, Flinging, Idle]);
 }
 
-/// Two views bound to one handle: the handle moves the one bound last, and keeps it when the
-/// view bound first goes.
 #[test]
 fn a_handle_bound_twice_keeps_the_last() {
     type Bound = (ScrollHandle, Signal<bool>, Signal<f32>, Signal<f32>);
@@ -475,7 +444,7 @@ fn a_handle_bound_twice_keeps_the_last() {
                 .handle(handle)
         };
         let early = log.clone();
-        // The first view, built first, in a scope of its own that `shown` drops.
+        // In a scope of its own, which `shown` drops.
         let maybe_first = move |cx: &mut BuildCx| {
             let holder = cx.element();
             let log = early.clone();
@@ -499,8 +468,6 @@ fn a_handle_bound_twice_keeps_the_last() {
     assert_eq!(app.update(offsets), (0.0, 600.0), "still bound");
 }
 
-/// A mid-animation frame that builds no row costs what a mid-fling frame of the same view
-/// costs, and both are pinned.
 #[test]
 fn animated_scroll_frames_cost_their_pinned_count() {
     let mut flung = Handled::rows(40);
@@ -529,9 +496,7 @@ fn animated_scroll_ends_at_rest() {
     v.app.assert_steady();
 }
 
-/// A listener that animates on `Idle` and jumps on `Animating` changes the phase each time it
-/// hears one: the tell stops at its bound and warns once. The animation it left running goes
-/// on at the next frame, which tells the bound again and warns no more.
+/// The listener animates on `Idle` and jumps on `Animating`.
 #[test]
 fn an_animate_and_jump_listener_is_bounded() {
     let mut v = Handled::new(FlingCurve::Spline, |p| {
@@ -566,8 +531,6 @@ fn an_animate_and_jump_listener_is_bounded() {
     assert!(v.app.app_mut().take_warnings().is_empty(), "warned once");
 }
 
-/// A listener that starts an animated scroll when a fling ends gets it run to its end: the
-/// frame that ended the fling keeps the frames coming.
 #[test]
 fn an_idle_listener_can_start_an_animation() {
     let mut v = Handled::new(FlingCurve::Spline, |p| {
@@ -591,8 +554,6 @@ fn an_idle_listener_can_start_an_animation() {
     v.app.assert_at_rest();
 }
 
-/// A listener that jumps when a frame tells it `Bouncing` stops the motion inside that frame,
-/// which then paints the jump and asks for no frame more.
 #[test]
 fn a_jump_in_a_frames_tell_ends_the_frames() {
     let mut v = Handled::new(FlingCurve::Spline, |p| {
@@ -617,8 +578,6 @@ fn a_jump_in_a_frames_tell_ends_the_frames() {
     v.app.assert_at_rest();
 }
 
-/// A wheel step, an accessibility page, a write of the offset and a jump each stop an animated
-/// scroll where they put it, and tell `Idle`.
 #[test]
 fn wheel_page_or_jump_stops_an_animation() {
     use framebind_test::accesskit::{Action, ActionRequest, Role, TreeId};
@@ -661,8 +620,6 @@ fn wheel_page_or_jump_stops_an_animation() {
     }
 }
 
-/// A focused field's caret, animated out of view, is revealed when the field asks: the reveal
-/// stops the animated scroll and tells `Idle`.
 #[test]
 fn a_reveal_stops_an_animation() {
     let mut v = Handled::new(FlingCurve::Spline, |p| {
@@ -686,8 +643,6 @@ fn a_reveal_stops_an_animation() {
     assert!(v.offset() < 100.0, "revealed");
 }
 
-/// Under `FlingCurve::Host` an animated scroll that replaces a host glide stops the host's
-/// fling.
 #[test]
 fn animate_to_stops_a_host_glide() {
     let mut v = Handled::new(FlingCurve::Host, |p| {
@@ -713,8 +668,6 @@ fn animate_to_stops_a_host_glide() {
     assert_eq!(v.offset(), 0.0);
 }
 
-/// Rows removed under an animated scroll move its target into the new range: it lands on the
-/// new end.
 #[test]
 fn content_shrinking_mid_animation_retargets_it() {
     let len = Rc::new(Cell::new(None::<Signal<usize>>));
@@ -739,8 +692,7 @@ fn content_shrinking_mid_animation_retargets_it() {
     assert!(landed < 2_000.0);
 }
 
-/// Rows removed while an animated scroll is fast and near the new end: the content never shows
-/// past that end on the way to it (a spring retargeted at its speed would overshoot it).
+/// A spring that kept its speed would overshoot the new end.
 #[test]
 fn retargeted_animation_never_passes_the_end() {
     for frames in 3..=5 {
@@ -772,8 +724,6 @@ fn retargeted_animation_never_passes_the_end() {
     }
 }
 
-/// A call that has nowhere to go moves nothing and asks for no frame: an animated scroll to
-/// where the content is, and a target that is not finite.
 #[test]
 fn animate_to_where_it_is_wants_no_frame() {
     let mut v = Handled::rows(30);
@@ -789,8 +739,6 @@ fn animate_to_where_it_is_wants_no_frame() {
     v.app.assert_at_rest();
 }
 
-/// An animated scroll asked for during a drag ends the drag, as a jump does: the finger's
-/// next moves move nothing, and the content lands on the target.
 #[test]
 fn animate_to_during_a_drag_ends_it() {
     let mut v = Handled::rows(30);
@@ -806,7 +754,6 @@ fn animate_to_during_a_drag_ends_it() {
     assert_eq!(v.heard(), [Dragging, Animating, Idle]);
 }
 
-/// `jump_to` jumps as a write of the offset does: during a fling it stops the fling there.
 #[test]
 fn jump_to_stops_a_fling() {
     let mut v = Handled::rows(40);
@@ -820,7 +767,6 @@ fn jump_to_stops_a_fling() {
     assert_eq!(v.offset(), 500.0);
 }
 
-/// A view at rest asks for nothing whether or not a handle is bound.
 #[test]
 fn a_bound_view_at_rest_asks_for_nothing() {
     let mut v = Handled::new(FlingCurve::Spline, |p| {
@@ -833,8 +779,6 @@ fn a_bound_view_at_rest_asks_for_nothing() {
     v.app.assert_at_rest();
 }
 
-/// A view bound later goes, as a pinned copy of a list's header does: the handle moves the view
-/// bound before it again.
 #[test]
 fn a_handle_goes_back_to_the_view_before() {
     let made: Slot<(ScrollHandle, Signal<f32>, Signal<bool>)> = Rc::default();

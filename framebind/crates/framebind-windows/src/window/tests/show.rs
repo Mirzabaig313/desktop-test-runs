@@ -1,11 +1,8 @@
-//! The `ShowWindow` command for each way to show a window.
-
 use super::super::*;
 
 #[test]
 fn a_shown_window_keeps_its_size() {
-    // `SW_SHOW` leaves a maximised window maximised; `SW_RESTORE` takes a minimised one back to
-    // what it was, maximised too.
+    // `SW_SHOW` and `SW_RESTORE`, which both keep a maximised window maximised.
     assert_eq!(show_command(ShowAs::Shown, false), 5);
     assert_eq!(show_command(ShowAs::Shown, true), 9);
 }

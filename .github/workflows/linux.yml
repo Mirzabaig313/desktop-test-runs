@@ -166,5 +166,5 @@ jobs:
           cargo clippy
           -p framebind-render -p framebind-text -p framebind-core -p framebind-layout
           -p framebind-widgets -p framebind-host -p framebind-desktop -p framebind-linux
-          -p framebind-gallery-desktop
+          -p framebind-gallery-desktop -p framebind-windows
           --all-targets -- -D warnings

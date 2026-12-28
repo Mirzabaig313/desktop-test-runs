@@ -1,33 +1,28 @@
-//! The windows of one thread and their states: what a window procedure finds its state by.
+//! Finds the state of a window by its handle.
 //!
-//! The window's own number for a program (`GWLP_USERDATA`) is not used for it: any process of the
-//! session can write that number with `SetWindowLongPtrW`, and a procedure that followed it as an
-//! address would read where that process says. Here the window's handle is only a key, and what a
-//! key finds is a state this thread put there.
+//! `GWLP_USERDATA` is not used for this: any process of the session can write it with
+//! `SetWindowLongPtrW`, and the window procedure would follow it as a pointer.
 //!
-//! The table is borrowed only to find, add or take out an entry, never while a state's code runs: a
-//! window procedure runs again inside the calls it makes, and finds the table free then. A state
-//! taken out is handed back, so its last drop runs after the table is let go of.
+//! The table is borrowed only to find, add or remove an entry, since the window procedure can run
+//! again inside the calls it makes. A removed state is returned, so it is dropped after the borrow
+//! has ended.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// The states of the windows of one thread, by their handles' numbers. One entry for each open
-/// window: it is added when the window has its state and taken out at the window's last message.
+/// The states of one thread's windows. An entry goes at its window's last message.
 pub(crate) struct WindowTable<T> {
     entries: RefCell<Vec<(isize, Rc<T>)>>,
 }
 
 impl<T> WindowTable<T> {
-    /// An empty table.
     pub(crate) const fn new() -> WindowTable<T> {
         WindowTable {
             entries: RefCell::new(Vec::new()),
         }
     }
 
-    /// Gives the window `key` its `state`; the state it had before, which no window has after
-    /// its last message, comes back to be dropped by the caller.
+    /// Returns the state `key` had before, for the caller to drop.
     pub(crate) fn insert(&self, key: isize, state: Rc<T>) -> Option<Rc<T>> {
         let mut entries = self.entries.borrow_mut();
         match entries.iter_mut().find(|(at, _)| *at == key) {
@@ -39,8 +34,7 @@ impl<T> WindowTable<T> {
         }
     }
 
-    /// The state of the window `key`, or `None` before it has one and after its last message. No
-    /// heap operation.
+    /// `None` before the window has a state and after its last message.
     pub(crate) fn get(&self, key: isize) -> Option<Rc<T>> {
         let entries = self.entries.borrow();
         entries
@@ -49,8 +43,8 @@ impl<T> WindowTable<T> {
             .map(|(_, state)| Rc::clone(state))
     }
 
-    /// Takes out the entry of the window `key` when it holds the state at `state`, and hands it
-    /// back: a number Windows gave a newer window again keeps that window's state.
+    /// Removes the entry only if it still holds `state`: Windows may have given the handle to a
+    /// newer window.
     pub(crate) fn remove(&self, key: isize, state: *const T) -> Option<Rc<T>> {
         let mut entries = self.entries.borrow_mut();
         let at = entries

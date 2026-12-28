@@ -1,31 +1,17 @@
-//! Plugins' platform halves written in Rust
-//! ([`PlatformHalf`]), and the native side that routes
-//! each message by its channel's name: to the channel's half when the app registered one
-//! ([`AppConfig::platform_half`](crate::AppConfig::platform_half)), else where
-//! [`ShellPlugins`] says. Hosts reach it through
-//! [`HostCore::with_shell_plugins`](crate::host::HostCore::with_shell_plugins).
+//! Runs plugins' platform halves written in Rust ([`PlatformHalf`]).
 //!
-//! Each half has its own pool of `framebind-plugin` threads (`pool.rs`), and one
-//! `framebind-plugin-control` thread per host runs every half's cancel, listen, unlisten and
-//! close (`control.rs`). The router's own work in [`NativeSide::send`], on whichever thread made
-//! the call, is host code only: a check, a push, or an answer to the bridge.
+//! A router sends each message to the half of its channel, or where [`ShellPlugins`] says if there
+//! is none. Each half has its own pool of threads (`pool.rs`), and one control thread runs every
+//! half's other hooks (`control.rs`). Messages are checked against the half's own channel first,
+//! and every payload that is refused gets wiped.
 //!
-//! Every message is checked against the half's own channel before the half sees it: a flag that
-//! differs from its own is refused `BadMessage`, a payload over its limit `TooLarge`, a full
-//! queue `Busy`, each payload wiped. A reply over the half's limit becomes `TooLarge`, a plugin
-//! error message is cut to `MAX_ERROR_MESSAGE_CHARS`, and an event over the limit is dropped.
+//! A reply or event wakes the host once: `owed` is set after the bridge has queued the value, and
+//! the hook runs only if it was not set already. A delivery clears `owed` before it empties the
+//! bridge's inbox. A value is therefore either delivered with that inbox or causes a new wake, and
+//! none is lost.
 //!
-//! The wake. A reply or event that leaves a UI callback waiting asks the host's wake hook for
-//! one delivery: `owed` is swapped to true after the bridge queued the value (under the
-//! bridge's lock), and the hook runs only when it was false, on the replying thread, with no
-//! lock held. A delivery stores false before it takes the bridge's inbox (under the same
-//! lock). So a value queued after a take is followed by a swap after the store, which sees
-//! false and wakes, and a value queued before the take is delivered by it: no wake is lost,
-//! and at worst one is spare. The flag and the bridge's inbox are not changed in one critical
-//! section, since the inbox is the bridge's; the two orders above stand in for it.
-//!
-//! Locks: each pool's lock, the control thread's lock and the wake slot's lock are never held
-//! together, nor with the bridge's lock or a token's lock.
+//! The locks of the pools, the control thread and the wake are never held together, nor with a lock
+//! of the bridge or of a token.
 
 mod control;
 mod pool;
@@ -51,52 +37,45 @@ use control::{Control, Job};
 pub use pool::HALF_KEEP_ALIVE_MS;
 use pool::{Cancelled, Pool};
 
-/// Where a channel with no platform half goes.
+/// Where the messages of a channel without a platform half go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ShellPlugins {
-    /// To the plugin queue, which the shell's pump drains (Android's Kotlin plugins).
+    /// To the plugin queue, which the shell drains (Android's Kotlin plugins).
     Queue,
-    /// Nowhere: a call is answered [`PluginError::Missing`] at once, its payload wiped; a
-    /// cancel, listen or unlisten is dropped.
+    /// Nowhere. A call is answered [`PluginError::Missing`], and anything else is dropped.
     None,
 }
 
-/// The longest a host's close waits for the platform halves' `close()` to have run, in
-/// milliseconds ([`HostCore::close_plugins`](crate::host::HostCore::close_plugins)). It covers a
-/// half that takes something of its own off the screen, and holds a quit no longer.
+/// The longest that a host's close waits for the halves' `close()`, in milliseconds. Long enough
+/// for a half to take something off the screen, short enough not to delay a quit.
 pub const MAX_HALF_CLOSE_WAIT_MS: u32 = 500;
 
-/// The fixed log line of a close that did not see the control thread end in time.
 pub(crate) const CLOSE_LATE_LINE: &str = "plugin_half_close=late";
 
-/// The fixed log line of a close whose control thread the OS refused.
 pub(crate) const CLOSE_REFUSED_LINE: &str = "plugin_half_close=refused";
 
-/// The fixed log lines of a refused half: no channel name, no count.
 const REFUSED_DUPLICATE: &str = "plugin_half_refused=duplicate";
 const REFUSED_CONCURRENCY: &str = "plugin_half_refused=concurrency";
 const REFUSED_TOO_MANY: &str = "plugin_half_refused=too_many";
 const REFUSED_PANICKED: &str = "plugin_half_refused=panicked";
 
-/// The native side of an app with platform halves: routes each message by its channel's name.
+/// Routes the messages of an app with platform halves.
 pub(crate) struct Halves {
     link: Arc<Link>,
-    /// The plugin queue a channel with no half goes to, with [`ShellPlugins::Queue`].
+    /// For channels without a half. `None` with [`ShellPlugins::None`].
     queue: Option<Arc<QueueNative>>,
-    /// At most `MAX_PLATFORM_HALVES`, one per channel name, fixed at start.
+    /// At most `MAX_PLATFORM_HALVES`, one per channel.
     entries: Vec<Entry>,
     control: Control,
 }
 
-/// One registered half: the channel it declared and its pool.
 struct Entry {
     channel: Channel,
     pool: Pool,
 }
 
-/// What the replies and events of every half reach: the bridge, the wake, and whether the
-/// host closed. Holds no half.
+/// What replies and events of the halves reach. It holds no half.
 struct Link {
     bridge: PluginBridge,
     closed: AtomicBool,
@@ -105,7 +84,6 @@ struct Link {
     after_reply: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
-/// The host's wake hook and whether a wake is owed (see the module docs).
 struct WakeSlot {
     /// Locked only to clone or replace the `Arc`.
     hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -113,11 +91,9 @@ struct WakeSlot {
 }
 
 impl Halves {
-    /// The router for `bridge`'s app: `registered`'s halves after the start checks (each
-    /// refusal logged as a fixed line, then one `plugin_halves=<n>` line; no line for
-    /// an app that registered none), and `queue` for the
-    /// channels with no half when the shell has a plugin queue (`None`: answered `Missing`).
-    /// Each pool's and the control thread's idle threads end after `keep_alive`.
+    /// Checks the `registered` halves and starts the router. Each refusal is logged as a fixed
+    /// line, then the number of halves. `queue` takes the channels without a half. Idle threads end
+    /// after `keep_alive`.
     pub(crate) fn new(
         bridge: PluginBridge,
         queue: Option<Arc<QueueNative>>,
@@ -171,20 +147,17 @@ impl Halves {
         }
     }
 
-    /// The half registered for `channel`, by a scan of at most `MAX_PLATFORM_HALVES` names
-    /// with no heap operation.
+    /// Does not allocate.
     fn entry(&self, channel: &str) -> Option<&Entry> {
         self.entries.iter().find(|e| e.channel.name() == channel)
     }
 
-    /// UI thread, before the app takes the bridge's inbox: a later reply asks a wake again.
+    /// Call it on the UI thread before the app takes the bridge's inbox.
     pub(crate) fn clear_owed(&self) {
         self.link.wake.owed.store(false, Ordering::SeqCst);
     }
 
-    /// UI thread: sets the wake hook of the halves' replies and events, replacing any earlier
-    /// one, and calls it at once when a wake is owed (a reply or a `Missing` that came before
-    /// any hook was set).
+    /// Sets the wake hook. If a wake is owed already, the hook runs at once.
     pub(crate) fn set_wake(&self, hook: Arc<dyn Fn() + Send + Sync>) {
         let old = lock(&self.link.wake.hook).replace(Arc::clone(&hook));
         drop(old);
@@ -193,12 +166,9 @@ impl Halves {
         }
     }
 
-    /// The host closed (after the bridge, which ended every pending call `HostGone`): later
-    /// replies and events are wiped and dropped, the wake hook goes, each pool sets the flags of
-    /// its running and its queued calls, and the control thread gets each running call's
-    /// `cancel(id)`, then each queued call for its half's `unrun(call)`, then each half's
-    /// `close()`, and ends once they ran.
-    /// Waits for no thread. Idempotent.
+    /// Closes the halves after the bridge has closed. Later replies and events are wiped and
+    /// dropped. The control thread runs `cancel` for each running call, `unrun` for each queued one
+    /// and then every half's `close`. This waits for no thread.
     pub(crate) fn close(&self) {
         if self.link.closed.swap(true, Ordering::SeqCst) {
             return;
@@ -215,7 +185,8 @@ impl Halves {
             let queued = closed.queued.into_iter();
             unrun.extend(queued.map(|call| Job::Unrun(Box::new(pool.hand_over_unrun(call)))));
         }
-        // Before the first close: a slow one keeps no half from what its app asked for last.
+        // Before the first close, since a slow one must not delay what another half's app asked for
+        // last.
         last.extend(unrun);
         let closes = self
             .entries
@@ -225,19 +196,17 @@ impl Halves {
         self.control.close(last);
     }
 
-    /// [`Halves::close`], then a wait of at most `bound` until the control thread ran its last
-    /// job, each half's `close()` among them; no wait with no half. After [`CloseEnd::Late`] the
-    /// thread is left to end on its own. A half's running calls are not waited for.
+    /// [`Halves::close`], then waits up to `bound` until the control thread has run every job. It
+    /// does not wait for running calls.
     pub(crate) fn close_and_wait(&self, bound: Duration) -> CloseEnd {
         self.close();
         self.control.wait_until_ended(bound)
     }
 
-    /// A call on a channel with a half: checked against the half's channel, then queued on
-    /// its pool. A refusal wipes the payload, whatever the flags say.
+    /// Checks a call against the half's channel and queues it. A refused payload is wiped.
     fn call(&self, entry: &Entry, id: u64, method: u32, sensitive: bool, payload: &mut Vec<u8>) {
-        // The flag first, as in the Kotlin bridge: no other answer says anything about a call
-        // whose two halves disagree.
+        // The flag comes first, as in the Kotlin bridge: if the two sides disagree on it, no other
+        // error may say anything about the call.
         let refusal = if sensitive != entry.channel.is_sensitive() {
             Some(PluginError::BadMessage)
         } else if payload.len() > entry.channel.message_limit() {
@@ -253,8 +222,8 @@ impl Halves {
         entry.pool.push(id, method, std::mem::take(payload));
     }
 
-    /// A cancel on a channel with a half: a queued call never reaches it; a running one's
-    /// `cancel(id)` goes to the control thread.
+    /// Cancels a call. A queued one never reaches the half. For a running one the control thread
+    /// runs `cancel`.
     fn cancel(&self, entry: &Entry, id: u64) {
         match entry.pool.cancel(id) {
             Cancelled::Running => self
@@ -264,7 +233,6 @@ impl Halves {
         }
     }
 
-    /// The first listener on a channel with a half: its `listen` gets the events' sender.
     fn listen(&self, entry: &Entry) {
         let link = Arc::clone(&self.link);
         let channel = entry.channel;
@@ -275,14 +243,12 @@ impl Halves {
         self.control.push(Job::Listen(half, events));
     }
 
-    /// A message on a channel with no half: forwarded to the plugin queue, or, with no queue,
-    /// a call answered `Missing` (its payload wiped) and anything else dropped.
-    fn without_half(&self, message: Outgoing) {
+    /// Handles a message for a channel without a half.
+    fn without_half(&self, mut message: Outgoing) {
         if let Some(queue) = &self.queue {
             queue.send(message);
             return;
         }
-        let mut message = message;
         if let Outgoing::Call { id, payload, .. } = &mut message {
             let id = *id;
             payload.zeroize();
@@ -293,10 +259,7 @@ impl Halves {
 }
 
 impl NativeSide for Halves {
-    /// Routes `message` by its channel's name (see the module docs). Runs on the calling
-    /// thread, host code only: it never blocks on a half and never runs one.
-    fn send(&self, message: Outgoing) {
-        let mut message = message;
+    fn send(&self, mut message: Outgoing) {
         let entry = match &message {
             Outgoing::Call { channel, .. }
             | Outgoing::Cancel { channel, .. }
@@ -327,13 +290,11 @@ impl NativeSide for Halves {
 }
 
 impl Drop for Halves {
-    /// Closes, if the host did not.
     fn drop(&mut self) {
         self.close();
     }
 }
 
-/// Counts only: no channel name, no payload.
 impl fmt::Debug for Halves {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Halves")
@@ -346,18 +307,16 @@ impl fmt::Debug for Halves {
 }
 
 impl Link {
-    /// Answers call `id` now, and asks a wake when a UI callback waits for it.
+    /// Answers a call, and wakes the UI thread if a callback waits.
     fn reply(&self, id: u64, result: Result<Vec<u8>, PluginError>) {
         if self.bridge.reply(id, result) {
             self.ask_wake();
         }
     }
 
-    /// A half's reply to call `id`, whose half declares `limit`: wiped once the host closed;
-    /// a payload over `limit` becomes `TooLarge` (wiped); a plugin error message is cut to
-    /// `MAX_ERROR_MESSAGE_CHARS`. The bridge checks the app's own channel again.
-    fn answer(&self, id: u64, result: Result<Vec<u8>, PluginError>, limit: usize) {
-        let mut result = result;
+    /// Passes a half's reply on. After the close it is wiped. One over `limit` becomes `TooLarge`,
+    /// and a long error message is cut. The bridge checks it against the app's own channel again.
+    fn answer(&self, id: u64, mut result: Result<Vec<u8>, PluginError>, limit: usize) {
         if self.closed.load(Ordering::SeqCst) {
             wipe_result(&mut result);
             return;
@@ -376,10 +335,8 @@ impl Link {
         }
     }
 
-    /// A half's event on `channel`: dropped (and wiped) once the host closed or when over the
-    /// half's limit; the bridge drops it (wiped) when nobody listens.
-    fn emit(&self, channel: Channel, event: u32, payload: Vec<u8>) {
-        let mut payload = payload;
+    /// Passes a half's event on. It is wiped after the close or if it is over the half's limit.
+    fn emit(&self, channel: Channel, event: u32, mut payload: Vec<u8>) {
         if self.closed.load(Ordering::SeqCst) || payload.len() > channel.message_limit() {
             payload.zeroize();
             return;
@@ -389,8 +346,7 @@ impl Link {
         }
     }
 
-    /// Calls the hook when no wake is owed yet; see the module docs. Never under a lock: the
-    /// hook's `Arc` is cloned under the slot's lock, which is let go before the call.
+    /// Runs the hook if no wake is owed yet. The hook runs without the slot's lock.
     fn ask_wake(&self) {
         if self.wake.owed.swap(true, Ordering::SeqCst) {
             return;
@@ -402,9 +358,7 @@ impl Link {
     }
 }
 
-/// The half's channel and concurrency, each read once, here, on the UI thread when the host
-/// starts. The half's code runs in `catch_unwind`: a panic in either read gives `None` (the
-/// half is refused), its payload dropped inside a second `catch_unwind`.
+/// Reads the half's channel and concurrency once. `None` if that panics.
 fn declared(half: &dyn PlatformHalf) -> Option<(Channel, usize)> {
     match catch_unwind(AssertUnwindSafe(|| (half.channel(), half.concurrency()))) {
         Ok(declared) => Some(declared),
@@ -415,28 +369,26 @@ fn declared(half: &dyn PlatformHalf) -> Option<(Channel, usize)> {
     }
 }
 
-/// Drops a refused half, its `Drop` (the plugin's code) caught as its reads are.
+/// The half's `Drop` is plugin code, so a panic is caught.
 fn drop_half(half: Arc<dyn PlatformHalf>) {
     if let Err(panic) = catch_unwind(AssertUnwindSafe(move || drop(half))) {
         drop_panic_payload(panic);
     }
 }
 
-/// Wipes a refused or late reply's bytes, whatever the channel.
 fn wipe_result(result: &mut Result<Vec<u8>, PluginError>) {
     if let Ok(bytes) = result {
         bytes.zeroize();
     }
 }
 
-/// A poisoned lock is taken over: no half code and no hook runs under these locks.
+/// A poisoned lock is safe to use: no plugin code runs under these locks.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
 impl Link {
-    /// Runs the test's seam between a reply's queueing and its wake.
     fn at_seam(&self) {
         let seam = lock(&self.after_reply).clone();
         if let Some(seam) = seam {
@@ -447,7 +399,6 @@ impl Link {
 
 #[cfg(test)]
 impl Halves {
-    /// The pool of the half on `channel`.
     fn pool(&self, channel: &str) -> &Pool {
         &self.entry(channel).expect("a half on the channel").pool
     }
@@ -456,12 +407,12 @@ impl Halves {
         &self.control
     }
 
-    /// Runs `seam` each time a close finds the control thread live, before it waits for its end.
+    /// Runs `seam` when a close finds the control thread live, before it waits.
     pub(crate) fn seam_in_close_wait(&self, seam: impl Fn() + Send + Sync + 'static) {
         self.control.seam_in_close_wait(seam);
     }
 
-    /// Runs `seam` after a half's reply is queued for the UI thread and before its wake.
+    /// Runs `seam` after a half's reply is queued and before its wake.
     fn seam_after_reply(&self, seam: impl Fn() + Send + Sync + 'static) {
         *lock(&self.link.after_reply) = Some(Arc::new(seam));
     }

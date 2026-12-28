@@ -1,14 +1,11 @@
 //! The session-bus connection to the Linux desktop portal that Framebind's plugin halves and its
-//! Linux host share: made to a Unix socket only, driven by the thread that uses it, and ended so
-//! that nothing of it stays. The module `notification` has what the halves that post a notification
-//! share.
+//! Linux host share. The module `notification` is for the halves that post notifications.
 //!
 //! # What is promised
 //!
 //! Nothing here is: the crate is for the halves of Framebind's own plugins and for
-//! `framebind-linux`, outside the version promise that `framebind-core`'s crate doc states, and may
-//! change in any release. It holds only what more than one of them needs. The types of `zbus` in its
-//! signatures are theirs too.
+//! `framebind-linux`. It is outside the version promise that `framebind-core`'s crate doc states
+//! and may change in any release, as may the version of `zbus` whose types are in its signatures.
 //!
 //! # Example
 //!
@@ -22,14 +19,14 @@
 //!
 //! const BOUND_MS: u32 = 2_000;
 //!
-//! zbus::block_on(async {
+//! framebind_portal::block_on(async {
 //!     let connection = within(BOUND_MS, connect(&Bus::Session)).await??;
 //!     let ask = async {
 //!         let path = framebind_portal::PORTAL_PATH;
 //!         let portal = portal_object(&connection, path, "org.example.Interface").await?;
 //!         portal.call_method("Method", &()).await.ok()
 //!     };
-//!     // Raced with `drive`, which runs the connection. All of `ask` is dropped with this line.
+//!     // `drive` runs the connection. All of `ask` is dropped with this line.
 //!     let answer = within(BOUND_MS, ask.or(drive(&connection))).await.flatten();
 //!     end_connection(connection).await;
 //!     Some(answer.is_some())
@@ -37,8 +34,8 @@
 //! # }
 //! ```
 //!
-//! The host names the app once with [`set_app_id`], and every connection of [`connect`]'s tells the
-//! portal that id ([`register`]).
+//! The host names the app once with [`set_app_id`]. [`connect`] tells the portal that id on every
+//! connection ([`register`]).
 //!
 //! On any system but Linux the crate is empty.
 #![forbid(unsafe_code)]
@@ -52,8 +49,12 @@ mod connection;
 mod identity;
 #[cfg(target_os = "linux")]
 pub mod notification;
+#[cfg(target_os = "linux")]
+mod runtime;
+#[cfg(target_os = "linux")]
+mod socket;
 
-// The private bus in `tests/` names this crate, and unit tests include it too.
+// The fixture in `tests/` names this crate, and the unit tests include it too.
 #[cfg(all(test, target_os = "linux"))]
 extern crate self as framebind_portal;
 
@@ -61,8 +62,8 @@ extern crate self as framebind_portal;
 pub use activation::{MAX_ACTIVATION_TOKEN_BYTES, keep_activation_token, take_activation_token};
 #[cfg(target_os = "linux")]
 pub use connection::{
-    Bus, PORTAL, PORTAL_PATH, connect, connect_without_portal, drive, end_connection,
-    portal_object, within,
+    Bus, Connection, PORTAL, PORTAL_PATH, block_on, connect, connect_without_portal, drive,
+    end_connection, error_name, portal_object, within,
 };
 #[cfg(target_os = "linux")]
 pub use identity::{AppIdError, MAX_APP_ID_BYTES, app_id, register, set_app_id, wait_for_app_id};

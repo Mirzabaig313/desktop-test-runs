@@ -1,16 +1,14 @@
-//! Windows' scan codes (set 1) as [`KeyCode`]s: what `WM_KEYDOWN` carries in its `lparam`, a byte
-//! and the extended bit. The numbers and their keys are Chromium's, and the second codes of one
-//! key (Alt with Print Screen, Ctrl with Pause, a Korean keyboard's two language keys) are Tao's.
+//! Windows' scan codes (set 1), as in the `lparam` of `WM_KEYDOWN`: a byte and the extended bit.
+//! The mapping is Chromium's. The second codes of some keys (Alt with Print Screen, Ctrl with
+//! Pause, a Korean keyboard's language keys) are from Tao.
 
 use framebind_core::KeyCode;
 
 use super::{look_up, table};
 
-/// How many scan codes each of the two tables covers, from 0 to the highest one a key has.
 pub(super) const WINDOWS_SCAN_CODES: usize = 243;
 
-/// The key of each scan code without the extended bit; [`KeyCode::UNKNOWN`] in the gaps.
-/// 0x45 is Pause: Windows gives Num Lock, which has the same scan code, the extended bit.
+/// Without the extended bit. 0x45 is Pause, since Windows sets the extended bit for Num Lock.
 pub(super) static KEYS: [KeyCode; WINDOWS_SCAN_CODES] = table(&[
     (0x01, KeyCode::ESCAPE),
     (0x02, KeyCode::DIGIT_1),
@@ -124,8 +122,8 @@ pub(super) static KEYS: [KeyCode; WINDOWS_SCAN_CODES] = table(&[
     (0x7E, KeyCode::NUMPAD_COMMA),
 ]);
 
-/// The key of each scan code with the extended bit; [`KeyCode::UNKNOWN`] in the gaps, among them
-/// the Shifts (0x2A, 0x36) that a keyboard sends around an arrow and nobody pressed.
+/// With the extended bit. The Shifts that a keyboard sends around an arrow key (0x2A, 0x36) are
+/// left out, since nobody pressed them.
 pub(super) static EXTENDED_KEYS: [KeyCode; WINDOWS_SCAN_CODES] = table(&[
     (0x08, KeyCode::UNDO),
     (0x0A, KeyCode::PASTE),
@@ -160,9 +158,8 @@ pub(super) static EXTENDED_KEYS: [KeyCode; WINDOWS_SCAN_CODES] = table(&[
     (0xF2, KeyCode::LANG_1),
 ]);
 
-/// The place of the key with `scan_code`, where `extended` is the message's extended bit, or
-/// [`KeyCode::UNKNOWN`] for a scan code with no key on the keyboard page, media keys among them.
-/// A message a program made up may carry the scan code 0, which is none.
+/// The physical key of `scan_code`. `extended` is the message's extended bit. [`KeyCode::UNKNOWN`]
+/// for one with no key on the USB keyboard page, and for 0, which synthetic messages may carry.
 #[must_use]
 pub fn windows_key_code(scan_code: u8, extended: bool) -> KeyCode {
     let keys = if extended { &EXTENDED_KEYS } else { &KEYS };

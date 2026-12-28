@@ -1,6 +1,3 @@
-//! `drop_panic_payload`: a payload whose `Drop` panics, once or twice over, does not unwind out
-//! of it; a plain payload is dropped.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -8,7 +5,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::drop_panic_payload;
 use crate::test_support::Bomb;
 
-/// Counts its drops.
 struct Counted(Arc<AtomicUsize>);
 
 impl Drop for Counted {

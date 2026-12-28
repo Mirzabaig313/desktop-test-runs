@@ -1,5 +1,5 @@
-//! What new glyphs take, beside what is counted for them. Measurements, not tests: they read a
-//! clock, and some the fonts of the machine.
+//! Prints what new glyphs take beside what is counted for them. Some of it needs the fonts of
+//! macOS.
 
 use std::time::Instant;
 
@@ -9,8 +9,8 @@ use crate::raster::png::tests::encode::{Deflate, Spec, png};
 use crate::raster::png::tests::spec;
 use crate::raster::png::{Checksums, decode_with};
 
-/// Prints the units counted for `what` and the best time of nine runs of `run`, each on what
-/// `make` gives.
+/// Prints the units counted for `what` and the best time of nine runs of `run`, each on a new
+/// `make()`.
 fn compare<S>(what: &str, mut make: impl FnMut() -> S, mut run: impl FnMut(&mut S) -> u64) {
     let (mut best, mut units) = (u64::MAX, 0);
     for _ in 0..9 {
@@ -79,8 +79,7 @@ fn atlas_that_repacks() -> GlyphAtlas {
     atlas
 }
 
-/// `cargo test -p framebind-text --release --lib first_draws -- --ignored --nocapture
-/// --test-threads=1`.
+/// Run with `--test-threads=1`.
 #[test]
 #[ignore = "a measurement: run in release with --nocapture"]
 fn bitmap_and_atlas_times() {
@@ -143,7 +142,7 @@ fn bitmap_and_atlas_times() {
     );
 }
 
-/// Prints the frames that the page of `make` takes with each budget, and the longest of them.
+/// Prints the frames that a page takes with each budget, and the longest of them.
 fn print_frames(mut make: impl FnMut() -> (TextPainter, TextLayout)) {
     for draws in [FirstDraws::Frame, FirstDraws::Window] {
         let (mut painter, layout) = make();
@@ -164,7 +163,6 @@ fn print_frames(mut make: impl FnMut() -> (TextPainter, TextLayout)) {
     }
 }
 
-/// The first draw of pages of real text and of hostile glyphs, and of an icon.
 #[test]
 #[ignore = "a measurement over the fonts of macOS: run in release with --nocapture"]
 fn page_times() {

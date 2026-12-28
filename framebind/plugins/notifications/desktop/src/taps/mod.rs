@@ -41,7 +41,7 @@ use std::time::Duration;
 use framebind_plugin_notifications::platform::TapSink;
 use framebind_plugin_notifications::{NotificationId, Place};
 use framebind_portal::notification::TapAction;
-use framebind_portal::{Bus, end_connection, wait_for_app_id, within};
+use framebind_portal::{Bus, block_on, end_connection, wait_for_app_id, within};
 use framebind_text::unwind::drop_panic_payload;
 use futures_lite::FutureExt;
 use futures_lite::future::{pending, poll_fn};
@@ -83,7 +83,7 @@ const FIRST_RETURN_WAIT_MS: u32 = 1_000;
 
 /// How often the thread looks for a lost bus in a row, with no connection between that had the app's
 /// name. After that it ends, and the next post starts it again. One that had the name begins the
-/// count again: any program can end the connection with one message that `zbus` does not read.
+/// count again: the bus was there.
 const MAX_RETURNS: u32 = 6;
 
 /// The app's taps. Dropped, it ends the thread.
@@ -395,7 +395,7 @@ impl Shared {
         let served = self.until_stopped(line::serve(&connection, app_id, self, &mut relay));
         // The sink keeps it for the next listener.
         relay.tell_waiting();
-        let _ = caught(|| zbus::block_on(end_connection(connection)));
+        let _ = caught(|| block_on(end_connection(connection)));
         served.unwrap_or_else(|end| end)
     }
 
@@ -407,7 +407,7 @@ impl Shared {
         };
         // Asked first each time, so that no flood of calls keeps the thread from its end.
         let work = stopped.or(async { Ok(work.await) });
-        caught(|| zbus::block_on(work)).unwrap_or(Err(End::Lost))
+        caught(|| block_on(work)).unwrap_or(Err(End::Lost))
     }
 
     /// Ready once the name is not to be held. What was known of it is over then.

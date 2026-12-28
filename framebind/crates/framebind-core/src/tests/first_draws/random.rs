@@ -1,5 +1,5 @@
-//! Random steps through an [`App`]: when the frames stop, a bounded one shows what one without a
-//! bound shows, and what is missing has no room in the atlas.
+//! Random steps through an [`App`]: once the frames stop, a bounded one shows what an unbounded one
+//! shows, and what is missing has no room in the atlas.
 
 use std::collections::BTreeMap;
 use std::sync::mpsc;
@@ -11,13 +11,12 @@ use super::super::placed;
 use super::*;
 use crate::{ElementId, LayoutStyle, Transform, Visual};
 
-/// The sizes of the grey atlas: about 360 kanji of 51 px fit the larger one.
+/// The first and the largest size of the grey atlas. The larger one fits about 360 kanji of 51 px.
 const ATLAS_PX: (u32, u32) = (512, 1_024);
 
 /// More letters of 51 px than fit side by side in the atlas.
 const ROW: usize = 24;
 
-/// The window, in px at a scale of 1.
 const WINDOW: (u32, u32) = (1_200, 1_600);
 
 /// xorshift64: a seed gives the same steps on every run.
@@ -36,16 +35,15 @@ impl Random {
     }
 }
 
-/// What the app shows.
 #[derive(Clone)]
 struct Shown {
     /// One long text, and its size.
     page: (String, f32),
     /// Short texts, painted after it.
     list: [String; 6],
-    /// Painted after those: a label, and its weight.
+    /// Painted after those, with its weight.
     label: (String, u16),
-    /// The texts of a dialog, painted last; empty when there is none.
+    /// Painted last; empty when there is no dialog.
     dialog: [String; 3],
     /// Where all but the label is drawn, in dp.
     at: (f32, f32),
@@ -62,15 +60,13 @@ struct Run {
     shown: Signal<Shown>,
     now: i64,
     scale: f32,
-    /// What the last frame showed.
     last: Picture,
-    /// Its kanji arrive late.
     is_late: bool,
     /// Lets the font of the kanji arrive, and tells that it has.
     late: Option<(Release, Answers)>,
 }
 
-/// A painter whose kanji come from a font that its thread reads once it is let.
+/// A painter whose thread reads the font of the kanji once it is let.
 fn late_painter() -> (TextPainter, Release, Answers) {
     const LATIN: &[u8] =
         include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Latin.ttf");
@@ -94,7 +90,6 @@ fn late_painter() -> (TextPainter, Release, Answers) {
     (TextPainter::with_collection(fonts), release, answers)
 }
 
-/// A text element at `place` that shows `text` in `style`.
 fn text_at(
     cx: &mut BuildCx,
     place: LayoutStyle,
@@ -109,7 +104,7 @@ fn text_at(
     element
 }
 
-/// The tree: a window that clips a holder, which moves, and the label beside it.
+/// A window that clips a holder, which moves, and the label beside it.
 fn build(cx: &mut BuildCx, shown: Signal<Shown>) -> ElementId {
     let root = cx.element();
     let holder = cx.element();
@@ -156,7 +151,7 @@ fn build(cx: &mut BuildCx, shown: Signal<Shown>) -> ElementId {
 }
 
 impl Run {
-    /// An app whose atlas starts and ends at the sizes `atlas`, or whose kanji arrive late.
+    /// `atlas` is the size at which the atlas starts and ends. Without it, the kanji arrive late.
     fn new(is_bounded: bool, atlas: Option<(u32, u32)>, first: &Shown) -> Run {
         let made = slot::<Signal<Shown>>();
         let (m, first) = (made.clone(), first.clone());
@@ -187,7 +182,7 @@ impl Run {
         }
     }
 
-    /// Draws the next frame. False at rest.
+    /// False at rest.
     fn frame(&mut self) -> bool {
         self.now += FRAME_NS;
         let Some(frame) = self.app.frame(self.now) else {
@@ -201,7 +196,7 @@ impl Run {
         true
     }
 
-    /// Frames until none is wanted; the number of them.
+    /// The number of frames until none is wanted.
     fn rest(&mut self) -> usize {
         for count in 0..400 {
             if !self.frame() {
@@ -211,15 +206,14 @@ impl Run {
         panic!("the frames end");
     }
 
-    /// What another frame shows when nothing has changed.
     fn repaint(&mut self) -> Picture {
         self.app.repaint_all();
         assert!(self.frame());
         self.last.clone()
     }
 
-    /// What is there after frames enough to try each letter again, without a bound: a page can be
-    /// short of letters at rest that have room by then, for lack of a frame.
+    /// Draws without a bound, and long enough to try each letter again: a page at rest can be short
+    /// of letters that have room by then.
     fn settle(&mut self) -> Picture {
         self.app.set_first_draws_bounded(false);
         for _ in 0..6 {
@@ -229,7 +223,6 @@ impl Run {
     }
 }
 
-/// One thing that happens to both apps.
 #[derive(Clone, Debug)]
 enum Step {
     Page(usize, f32),
@@ -264,7 +257,7 @@ fn step(random: &mut Random) -> Step {
     }
 }
 
-/// Six pages: three that fit the atlas, one that does with little else, two that do not.
+/// Three pages that fit the atlas, one that does with little else, and two that do not.
 fn page(which: usize) -> String {
     let (from, count) = [
         (0, 90),
@@ -302,7 +295,6 @@ fn dialog(is_open: bool) -> [String; 3] {
     })
 }
 
-/// Does `step` to `run`.
 fn apply(run: &mut Run, step: &Step) {
     let shown = run.shown;
     match *step {
@@ -324,7 +316,7 @@ fn apply(run: &mut Run, step: &Step) {
                 run.frame();
             }
         }
-        // What a caret or a spinner elsewhere asks for.
+        // As a caret or a spinner elsewhere does.
         Step::Frames(frames) => {
             for _ in 0..frames {
                 run.app.repaint_all();
@@ -358,14 +350,13 @@ fn apply(run: &mut Run, step: &Step) {
     }
 }
 
-/// The glyphs of `all` that `some` does not have.
 fn missing(all: &Picture, some: &Picture) -> usize {
     let lack = |(at, count): (&[u32; 4], &usize)| count.saturating_sub(*some.get(at).unwrap_or(&0));
     all.iter().map(lack).sum()
 }
 
-/// How many of `all` are not in `some`, nor another sub-pixel position of them, less than a pixel
-/// away: a letter without room for its own is drawn from one the atlas has.
+/// How many of `all` are not in `some`, nor another sub-pixel position of them. A letter without
+/// room for its own is drawn from one that the atlas has.
 fn away(all: &Picture, some: &Picture) -> usize {
     let left_over = |a: &Picture, b: &Picture| -> Vec<[f32; 4]> {
         let more = |(at, count): (&[u32; 4], &usize)| {
@@ -388,7 +379,6 @@ fn away(all: &Picture, some: &Picture) -> usize {
     count
 }
 
-/// What the steps of `seed` end in.
 fn check(seed: u64) {
     let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let atlas = (random.below(4) > 0).then_some(ATLAS_PX);
@@ -441,7 +431,7 @@ fn check(seed: u64) {
         "seed {seed}: {count} frames, {} glyphs, {lost} missing, {without} without a bound, {short} settled",
         complete.values().sum::<usize>()
     );
-    // What is missing has no room: a painter without a bound tries every letter again here.
+    // An unbounded painter tries every letter again here, so what is missing has no room.
     let settled = bounded.settle();
     if lost == missing(&complete, &shown) {
         assert_eq!(
@@ -450,9 +440,9 @@ fn check(seed: u64) {
             "{what}: letters that had room"
         );
     } else {
-        // Letters drawn from another sub-pixel position keep the atlas from taking their own: the
-        // painter without a bound draws them all anew, and has others of those just inside and
-        // just outside the clip. On a page that fits, no more than a row of them.
+        // Letters drawn from another sub-pixel position keep the atlas from taking their own. The
+        // unbounded painter draws them all anew, and has others of those at the edge of the clip.
+        // On a page that fits, that is at most a row.
         let had_room = lost.saturating_sub(away(&complete, &settled));
         let fits = needed_share(&complete, &bounded) < 1.0;
         assert!(
@@ -460,18 +450,18 @@ fn check(seed: u64) {
             "{what}: {had_room} letters that had room"
         );
     }
-    // A page that fits is all there. Where not all of it does, the letters that came first have the
-    // room, and those are not the same ones in both runs. An atlas that is nearly full holds a few
-    // letters more or less with the order they came in.
+    // A page that fits is all there. Otherwise the letters that came first have the room, and they
+    // differ between the runs. An atlas that is nearly full holds a few letters more or less with
+    // their order.
     let is_nearly_full = needed_share(&complete, &bounded) > 0.6;
-    // Letters just outside the clip take room too, and are in no picture: a page that seems to fit
-    // may not, and then the painter without a bound lacks letters as well.
+    // Letters just outside the clip take room too, and are in no picture, so the unbounded painter
+    // may lack letters as well.
     let most = if is_nearly_full { ROW + without } else { 0 };
     assert!(short > 0 || lost <= most, "{what}: {lost} missing");
 }
 
-/// How much of the atlas of `run` at its largest side the glyphs of `picture` take, each with the
-/// empty row and column beside it.
+/// How much of the largest atlas the glyphs of `picture` take, each with the empty row and column
+/// beside it.
 fn needed_share(picture: &Picture, run: &Run) -> f32 {
     let side = if run.is_late { 2_048 } else { ATLAS_PX.1 } - 1;
     let cell = |[_, _, w, h]: &[u32; 4]| (f32::from_bits(*w) + 1.0) * (f32::from_bits(*h) + 1.0);
@@ -485,7 +475,7 @@ fn random_steps_end_as_without_a_bound() {
     }
 }
 
-/// `FIRST_DRAW_SEEDS=2000 cargo test -p framebind-core --release --lib many_random -- --ignored`.
+/// `FIRST_DRAW_SEEDS=2000 cargo test -p framebind-core --release --lib many_random -- --ignored`
 #[test]
 #[ignore = "minutes of the test above: run in release"]
 fn many_random_steps_end_as_without_a_bound() {

@@ -1,5 +1,4 @@
-//! `scaffold`: a screen's bar above its body, with the body optionally scrolling, overlays
-//! outside the scroll view and the snackbar host around it all.
+//! `scaffold`: a screen's bar above its body, with the body optionally scrolling.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,7 +12,7 @@ use super::{assert_follows_theme_without_rebuild, height_of};
 use crate::tests::snackbar::shows;
 use crate::{SPACE, TypeRole, button, column, dialog, scaffold, show_snackbar, text, text_field};
 
-/// A phone 400 × 800 dp at scale 1, so a layout number is dp and a pixel.
+/// A phone of 400 × 800 dp at scale 1, so a pixel is a dp.
 fn phone(safe_area: Edges) -> TestAppConfig {
     TestAppConfig {
         width_px: 400,
@@ -29,7 +28,6 @@ const LABELS: [&str; 24] = [
     "R13", "R14", "R15", "R16", "R17", "R18", "R19", "R20", "R21", "R22", "R23",
 ];
 
-/// A column of buttons far taller than the phone.
 fn tall_body() -> Vec<Box<dyn View>> {
     LABELS
         .iter()
@@ -37,12 +35,10 @@ fn tall_body() -> Vec<Box<dyn View>> {
         .collect()
 }
 
-/// The top of the node labelled `label`, in dp.
 fn top_of(app: &mut TestApp, label: &str) -> f64 {
     app.node(&Finder::label(label)).bounds_dp.y0
 }
 
-/// A scrolled scaffold whose offset signal is stored in the returned slot.
 fn scrolled() -> (TestApp, Rc<Cell<Option<Signal<f32>>>>) {
     let offset = Rc::new(Cell::new(None));
     let slot = offset.clone();
@@ -57,8 +53,7 @@ fn scrolled() -> (TestApp, Rc<Cell<Option<Signal<f32>>>>) {
     (app, offset)
 }
 
-/// A slow drag of 60 dp up the body, and the fling it leaves, settled. Rows far below stay in
-/// the tree and the ones up the page leave it, so a test reads a row in the middle.
+/// A slow drag of 60 dp up the body, and the fling it leaves, settled.
 fn drag_up(app: &mut TestApp) {
     app.drag((200.0, 600.0), (200.0, 540.0), 40);
     app.settle();
@@ -131,7 +126,6 @@ fn the_offset_follows_both_ways() {
         (moved - f64::from(after_drag)).abs() < 0.01,
         "the body moved by the offset: {moved} against {after_drag}"
     );
-    // Written from outside, the view jumps there.
     app.update(|| offset.set(40.0));
     app.frame();
     let jumped = start - top_of(&mut app, "R10");
@@ -157,7 +151,6 @@ fn an_offset_without_scroll_does_nothing() {
     assert_eq!(top_of(&mut app, "Body"), before, "nothing scrolls");
 }
 
-/// A scaffold with a bar button that counts its taps, and a dialog over it.
 fn with_dialog() -> (TestApp, Signal<bool>, Rc<Cell<u32>>) {
     let made = Rc::new(Cell::new(None));
     let taps = Rc::new(Cell::new(0));
@@ -240,7 +233,6 @@ fn a_scrolled_field_stays_above_the_keyboard() {
         app.node(&field).bounds_dp.y1 > f64::from(800.0 - KEYBOARD_DP),
         "it would sit under the keyboard"
     );
-    // The keyboard comes up: the bottom inset grows by its height.
     app.app_mut().set_safe_area(Edges {
         bottom: KEYBOARD_DP,
         ..Edges::default()
@@ -264,8 +256,6 @@ fn a_scaffold_at_rest_allocates_nothing() {
             .snackbars()
             .overlay(dialog(signal(false), "Confirm", text("Sure?")).button("Close", || {}))
     });
-    // `assert_steady` counts the heap operations of ten repainted frames (0 each, as this test
-    // binary installs the counting allocator) and that no frame is wanted after them.
     app.assert_steady();
 }
 

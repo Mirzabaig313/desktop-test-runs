@@ -37,15 +37,14 @@ fn sized(w: f32, h: f32) -> LayoutStyle {
     }
 }
 
-/// The app's tree, checked the way a platform adapter takes it: building a consumer tree
-/// from it panics when it is malformed.
+/// The app's tree. Building a consumer tree from it panics when it is malformed.
 fn tree_of(app: &mut App) -> TreeUpdate {
     let update = app.accessibility_tree();
     drop(accesskit_consumer::Tree::new(update.clone(), false));
     update
 }
 
-/// Ignores every change: [`Consumer`] only checks that the updates apply.
+/// Ignores every change.
 struct Quiet;
 
 impl TreeChangeHandler for Quiet {
@@ -55,8 +54,7 @@ impl TreeChangeHandler for Quiet {
     fn node_removed(&mut self, _: &NodeRef) {}
 }
 
-/// A consumer tree kept across updates, as the adapter keeps one: each later full update
-/// is applied to it, which panics when it does not fit.
+/// A consumer tree kept across updates, like an adapter's. An update that does not fit panics.
 #[derive(Default)]
 struct Consumer(Option<accesskit_consumer::Tree>);
 
@@ -65,7 +63,7 @@ impl Consumer {
         self.take_with(app, &mut Quiet)
     }
 
-    /// [`Consumer::take`], telling `handler` what changed.
+    /// [`Consumer::take`] that tells `handler` what changed.
     fn take_with(&mut self, app: &mut App, handler: &mut impl TreeChangeHandler) -> TreeUpdate {
         let update = tree_of(app);
         match &mut self.0 {
@@ -76,8 +74,8 @@ impl Consumer {
     }
 }
 
-/// Records the text a platform adapter reads from every updated node, as Android's does
-/// to send `TextChanged` (old and new value, and the text of a node with text ranges).
+/// The texts that Android's adapter reads from updated nodes for its `TextChanged` event: the old
+/// and the new value, and the text of a node with text ranges.
 #[derive(Default)]
 struct Updated(Vec<String>);
 
@@ -104,19 +102,18 @@ fn node(update: &TreeUpdate, id: NodeId) -> &Node {
         .1
 }
 
-/// `e`'s node in `update`; panics when it has none.
+/// `e`'s node in `update`.
 fn node_of<'u>(app: &App, update: &'u TreeUpdate, e: ElementId) -> (NodeId, &'u Node) {
     let id = app.a11y_node(e).expect("the element has a node id");
     (id, node(update, id))
 }
 
-/// Whether `e` has a node in `update`.
 fn has_node(app: &App, update: &TreeUpdate, e: ElementId) -> bool {
     app.a11y_node(e)
         .is_some_and(|id| update.nodes.iter().any(|(n, _)| *n == id))
 }
 
-/// `e`'s painted box as a node's bounds (absolute dp).
+/// `e`'s painted box in window dp.
 fn painted(app: &App, e: ElementId) -> Rect {
     let (x, y, w, h) = app.hit_box(e).expect("the element was painted");
     Rect {
@@ -202,7 +199,6 @@ fn tree_has_root_and_labels() {
         assert!(!n.supports_action(Action::Focus));
     }
     assert_eq!(tap_node.role(), AkRole::Button);
-    // What a click reaches, a service may also focus.
     assert!(tap_node.supports_action(Action::Click));
     assert!(tap_node.supports_action(Action::Focus));
     let tap_box = painted(&app, tap);
@@ -296,8 +292,7 @@ fn semantics_become_node_properties() {
     assert_eq!(n.value(), Some("Saved"));
     assert_eq!(n.live(), Some(accesskit::Live::Polite));
 
-    // `on_activate` is what a click runs, so it makes the node clickable; a press handler
-    // alone (a pressed look) gives a button with nothing for a click to run.
+    // A click runs `on_activate`. A press handler alone makes a button with nothing to click.
     let (_, n) = node_of(&app, &update, activated);
     assert!(n.supports_action(Action::Click) && n.supports_action(Action::Focus));
     let (_, n) = node_of(&app, &update, pressed);
@@ -331,7 +326,7 @@ fn hidden_and_culled_are_absent() {
             });
             cx.bind_transform(scroller, || Transform::translate(0.0, -50.0));
             let content = cx.element();
-            // Its full height, as a scroll view's content keeps.
+            // Overflows, like the content of a scroll view.
             cx.bind_layout(content, || LayoutStyle {
                 shrink: 0.0,
                 ..LayoutStyle::default()
@@ -340,8 +335,7 @@ fn hidden_and_culled_are_absent() {
             cx.bind_layout(top, || sized(100.0, 50.0));
             let bottom = cx.text(|| "bottom".into(), style);
             cx.bind_layout(bottom, || sized(100.0, 50.0));
-            // Just below the clip, with a shadow that reaches into it: painted (to cull by
-            // what it draws), but its box is clipped to nothing.
+            // Just below the clip, with a shadow that reaches into it.
             let below = cx.text(|| "below".into(), style);
             cx.bind_layout(below, || sized(100.0, 50.0));
             cx.bind_visual(below, || {
@@ -361,11 +355,9 @@ fn hidden_and_culled_are_absent() {
     let [group, inside, scroller, content, top, bottom, below] = out.get().expect("built");
     app.set_viewport(400, 600, 1.0);
     assert!(app.frame(0).is_some());
-    // Hidden is not culled: both were painted.
     assert!(app.hit_box(group).is_some() && app.hit_box(inside).is_some());
-    // Scrolled wholly out of the clip: not painted.
     assert!(app.hit_box(top).is_none());
-    // Painted for its shadow, with nothing of its own box showing.
+    // Painted for its shadow only.
     assert_eq!(app.hit_box(below).map(|(.., h)| h), Some(0.0));
     let update = tree_of(&mut app);
 
@@ -391,7 +383,6 @@ fn hidden_and_culled_are_absent() {
     assert_eq!(node_of(&app, &update, content).1.children(), [bottom_id]);
     assert_eq!(bottom_node.bounds(), Some(painted(&app, bottom)));
 
-    // Shown again: back in the tree.
     app.with_cx(|cx| {
         cx.bind_semantics(group, Semantics::default);
     });
@@ -436,7 +427,6 @@ fn ids_are_stable_and_never_reused() {
     let (mut row, row_id) = row_of(&app);
     let mut row_id = row_id.expect("the row has an id");
 
-    // Another frame and another build: the same ids.
     app.repaint_all();
     assert!(app.frame(SECOND_NS).is_some());
     let again = consumer.take(&mut app);
@@ -450,8 +440,7 @@ fn ids_are_stable_and_never_reused() {
         let (new_row, _) = row_of(&app);
         assert_ne!(new_row, row, "the row is a new element");
 
-        // Built before the frame: the old row is gone and the new one is not painted
-        // yet, so neither has a node, and the tree is still well formed.
+        // The new row is not painted yet.
         let before = consumer.take(&mut app);
         assert!(!before.nodes.iter().any(|(id, _)| *id == row_id));
         assert_eq!(
@@ -552,13 +541,11 @@ fn extra_actions_are_buttons_after_the_children() {
         .filter(|(_, n)| n.class_name().is_some());
     assert_eq!(marked.count(), 2, "no other node carries a class name");
 
-    // Built again: the same ids.
     let update = tree_of(&mut app);
     assert_eq!(node(&update, row_id).children(), children);
 }
 
-/// An action whose label is empty is not in the tree, so a request for it, or for one a service
-/// read before, runs nothing; the others keep their ids.
+/// A request for an action that a service read before its label became empty runs nothing.
 #[test]
 fn unnamed_extra_actions_are_left_out() {
     let ran = Rc::new(Cell::new(0));
@@ -620,7 +607,7 @@ fn focus_maps_to_the_focused_node() {
                 hidden: true,
                 ..Semantics::default()
             });
-            // Never attached under the root: never painted.
+            // Never attached to the root.
             let detached = cx.element();
             cx.set_children(root, &[button, hidden]);
             o.set(Some((cx.env(), [button, hidden, detached])));
@@ -633,7 +620,6 @@ fn focus_maps_to_the_focused_node() {
     assert!(app.take_accessibility_change());
     assert_eq!(tree_of(&mut app).focus, ROOT);
 
-    // A focus change alone wants no frame, but the tree is out of date.
     app.update(|| env.focus.set(Some(button)));
     assert_eq!(app.input_target(), None, "a button is no keyboard target");
     assert!(app.frame(SECOND_NS).is_none());
@@ -642,7 +628,6 @@ fn focus_maps_to_the_focused_node() {
     let update = tree_of(&mut app);
     assert_eq!(update.focus, node_of(&app, &update, button).0);
 
-    // Focused but not in the tree: the root.
     for e in [hidden, detached] {
         app.update(|| env.focus.set(Some(e)));
         assert!(app.take_accessibility_change());
@@ -663,7 +648,7 @@ fn text_input_has_focus_action_and_no_text() {
             let field = cx.text(String::new, style);
             cx.bind_layout(field, || sized(200.0, 40.0));
             let buffer = signal(EditBuffer::new("hunter2"));
-            // The editor shows the text itself: only the config masks it.
+            // Only the config masks the text.
             let editable = cx.editable(field, buffer, || false, || false, colors);
             let focus = cx.env().focus;
             cx.on_tap(field, move || focus.set(Some(field)));
@@ -737,8 +722,8 @@ struct Field {
     kind: Signal<InputKind>,
 }
 
-/// `layout` sizes the field. Its editor shows bullets while `mask` is set and `kind` is a
-/// masked secret, as the field widget does; without `mask` only the config masks it.
+/// With `mask`, the editor shows bullets for a masked secret, as the field widget does. Without it,
+/// only the config masks.
 fn field(text: EditBuffer, kind: InputKind, mask: bool, layout: LayoutStyle) -> Field {
     let out = Rc::new(Cell::new(None));
     let o = out.clone();
@@ -793,8 +778,7 @@ fn find<'a>(n: NodeRef<'a>, id: NodeId) -> Option<NodeRef<'a>> {
     n.children().find_map(|c| find(c, id))
 }
 
-/// What a consumer makes of the text input `id`: its value, its whole text and its
-/// selected text. Its text ranges must work.
+/// The value, the whole text and the selected text that a consumer reads from the text input `id`.
 fn read_back(update: &TreeUpdate, id: NodeId) -> (Option<String>, String, Option<String>) {
     let tree = accesskit_consumer::Tree::new(update.clone(), false);
     let n = find(tree.state().root(), id).expect("in the consumer's tree");
@@ -855,7 +839,7 @@ fn field_node_has_role_value_runs_and_selection() {
         assert!(run.transform().is_none());
         assert!(run.next_on_line().is_none() && run.previous_on_line().is_none());
     }
-    // Each run is its line's box: 20 dp lines, one under the other, inside the field.
+    // Lines of 20 dp.
     let field_box = painted(&f.app, f.e);
     let (r0, r1) = (runs[0].1.bounds().unwrap(), runs[1].1.bounds().unwrap());
     assert_eq!(
@@ -869,7 +853,6 @@ fn field_node_has_role_value_runs_and_selection() {
     assert!(r0.x1 > r0.x0 && r0.x1 <= field_box.x1);
     assert_eq!(field_box.y1, r1.y1, "the field is its two lines tall");
 
-    // "world" is the whole second run.
     assert_eq!(
         n.text_selection().copied(),
         Some(TextSelection {
@@ -882,7 +865,6 @@ fn field_node_has_role_value_runs_and_selection() {
     assert_eq!(text, "hello world");
     assert_eq!(selected.as_deref(), Some("world"));
 
-    // A backward selection keeps its ends: the anchor stays where it started.
     f.app.update(|| f.buffer.update(|b| b.select(8, 2)));
     assert!(f.app.frame(2 * SECOND_NS).is_some());
     let update = tree_of(&mut f.app);
@@ -902,19 +884,18 @@ fn masked_secret_never_holds_text() {
     let masked = InputKind::Secret { revealed: false };
     for (buffer, kind, mask, graphemes) in [
         (secret("hunter2"), masked, true, 7),
-        // A secret buffer is masked whatever its config says.
         (secret("hunter2"), InputKind::Text, true, 7),
-        // All alike, or already bullets: AccessKit would pass these through unmasked.
+        // AccessKit would pass these through unmasked, because all their characters are the same or
+        // already bullets.
         (secret("aaaa"), masked, true, 4),
         (secret("••••"), masked, true, 4),
-        // A plain buffer in a masked config, its editor showing the text.
+        // A plain buffer whose editor shows the text.
         (EditBuffer::new("aaaa"), masked, false, 4),
         (EditBuffer::new("hunter2"), masked, false, 7),
         (secret("a\u{1F44D}\u{1F3FD}a"), masked, true, 3),
     ] {
         let what = format!("{graphemes} graphemes, {kind:?}, mask {mask}");
         let mut f = field(buffer, kind, mask, wide(200.0));
-        // The second grapheme.
         f.app.update(|| {
             f.buffer.update(|b| {
                 let g: Vec<usize> = b.grapheme_indices().map(|(i, _)| i).collect();
@@ -977,11 +958,9 @@ fn revealed_secret_is_readable_then_masked_again() {
 
     let run_ids: Vec<NodeId> = runs.iter().map(|(r, _)| *r).collect();
 
-    // Masked again: the next tree has bullets only, its runs too.
     f.app
         .update(|| f.kind.set(InputKind::Secret { revealed: false }));
-    // Built before the frame that repaints it, as an adapter may ask at any time: bullets
-    // already, on new nodes.
+    // An adapter can ask for the tree before the frame that repaints the field.
     let mut updated = Updated::default();
     let early = consumer.take_with(&mut f.app, &mut updated);
     let (early_id, n) = node_of(&f.app, &early, f.e);
@@ -1000,8 +979,8 @@ fn revealed_secret_is_readable_then_masked_again() {
     assert_eq!(run_values(&runs), ["•••••••"]);
     assert!(!format!("{update:?}").contains("hunter2"));
     assert_eq!(read_back(&update, new_id).0.as_deref(), Some("•••••••"));
-    // A node that changed from the text to bullets would be reported with both, the text
-    // as the old value: the field and its runs are new nodes instead, and the old ones go.
+    // A changed node would be reported with its old text, so the field and its runs must be new
+    // nodes.
     assert_ne!(new_id, id);
     assert!(runs.iter().all(|(r, _)| !run_ids.contains(r)));
     assert!(
@@ -1014,12 +993,10 @@ fn revealed_secret_is_readable_then_masked_again() {
         assert!(!click(&mut f.app, old), "the old node is gone");
         assert_eq!(f.app.a11y_key(old), None);
     }
-    // Masked still: no new ids at each build.
     let again = consumer.take(&mut f.app);
     assert_eq!(node_of(&f.app, &again, f.e).0, new_id);
 
-    // A reveal that repaints nothing (the editor never masks this plain buffer) still
-    // changes the tree: its role and value.
+    // Nothing is repainted, because the editor never masks this plain buffer.
     let mut g = field(
         EditBuffer::new("hunter2"),
         InputKind::Secret { revealed: false },
@@ -1039,7 +1016,6 @@ fn revealed_secret_is_readable_then_masked_again() {
     let (revealed_id, n) = node_of(&g.app, &update, g.e);
     assert_eq!((n.role(), n.value()), (AkRole::TextInput, Some("hunter2")));
     assert_eq!(revealed_id, masked_id, "a reveal keeps the node");
-    // The copy of a revealed secret is wiped, a plain buffer's under a secret kind too.
     let shown = g.app.a11y_field(g.e).expect("a live text input");
     assert!(!shown.masked && shown.secret);
     drop(shown);
@@ -1058,14 +1034,13 @@ fn revealed_secret_is_readable_then_masked_again() {
     );
     assert!(!click(&mut g.app, revealed_id));
     assert!(!format!("{update:?}").contains("hunter2"));
-    // The kind alone, with no secret in it, changes the role.
     g.app.update(|| g.kind.set(InputKind::Email));
     assert!(g.app.take_accessibility_change(), "a kind");
     let update = tree_of(&mut g.app);
     assert_eq!(node_of(&g.app, &update, g.e).1.role(), AkRole::EmailInput);
     assert!(!g.app.a11y_field(g.e).expect("a live text input").secret);
 
-    // Masked while off the tree (hidden): it comes back on new nodes all the same.
+    // It turns masked while it is hidden and not in the tree.
     let mut h = field(
         secret("hunter2"),
         InputKind::Secret { revealed: true },
@@ -1146,7 +1121,7 @@ fn font_scale_three_relayouts_runs() {
     let after = runs_of(&update, n);
     assert!(after.len() > before, "{} runs", after.len());
     assert_eq!(run_values(&after).concat(), text);
-    // 60 dp lines now (16 × 1.25 × 3), one per run, filling the field.
+    // 60 dp lines (16 × 1.25 × 3), one per run.
     let field_box = painted(&f.app, f.e);
     for (i, (_, run)) in after.iter().enumerate() {
         let r = run.bounds().unwrap();
@@ -1162,7 +1137,7 @@ fn font_scale_three_relayouts_runs() {
 #[test]
 fn emoji_and_long_graphemes_fit_u8() {
     const THUMB: &str = "\u{1F44D}\u{1F3FD}";
-    // One grapheme of 301 bytes: too long for one `u8` length.
+    // One grapheme of 301 bytes, too long for a `u8` length.
     let long = format!("e{}", "\u{301}".repeat(150));
     assert_eq!(EditBuffer::new(&long).grapheme_indices().count(), 1);
     let text = format!("{THUMB}x{long}y");
@@ -1180,7 +1155,6 @@ fn emoji_and_long_graphemes_fit_u8() {
         lengths.iter().map(|&l| usize::from(l)).sum::<usize>(),
         text.len()
     );
-    // The caret at the end is after all 154 characters.
     assert_eq!(
         n.text_selection().map(|s| s.focus),
         Some(at(runs[0].0, 154))
@@ -1188,7 +1162,6 @@ fn emoji_and_long_graphemes_fit_u8() {
     let (_, all, _) = read_back(&update, id);
     assert_eq!(all, text);
 
-    // Masked, the long grapheme is one bullet like any other.
     let mut f = field(
         secret(&text),
         InputKind::Secret { revealed: false },
@@ -1214,8 +1187,8 @@ fn hard_breaks_end_their_runs() {
     let update = tree_of(&mut f.app);
     let (id, n) = node_of(&f.app, &update, f.e);
     let runs = runs_of(&update, n);
-    // A break ends its line's run, as one character; a caret after the last break has an
-    // empty line of its own.
+    // A break belongs to the run of its line, as one character. After the last break comes an empty
+    // line.
     assert_eq!(run_values(&runs), ["ab\n", "cd\r\n", ""]);
     assert_eq!(runs[1].1.character_lengths(), [1, 1, 2]);
     assert!(runs[2].1.character_lengths().is_empty());
@@ -1227,7 +1200,6 @@ fn hard_breaks_end_their_runs() {
         let n = node_of(&f.app, &update, f.e).1;
         n.text_selection().expect("a selection").focus
     };
-    // Before a break the caret is on it; after it, at the next line's start.
     assert_eq!(caret(&mut f, 2, SECOND_NS), at(runs[0].0, 2));
     assert_eq!(caret(&mut f, 3, 2 * SECOND_NS), at(runs[1].0, 0));
     assert_eq!(caret(&mut f, 5, 3 * SECOND_NS), at(runs[1].0, 2));
@@ -1247,7 +1219,6 @@ fn empty_field_has_one_empty_run() {
     let update = tree_of(&mut f.app);
     let (id, n) = node_of(&f.app, &update, f.e);
     assert_eq!(n.role(), AkRole::EmailInput);
-    // A text input's label is its placeholder, and its name too.
     assert_eq!((n.label(), n.placeholder()), (Some("Email"), Some("Email")));
     assert_eq!(n.value(), Some(""));
     let runs = runs_of(&update, n);
@@ -1273,7 +1244,7 @@ fn long_line_runs_share_a_line() {
     let update = tree_of(&mut app);
     let (id, n) = node_of(&app, &update, field);
     let runs = runs_of(&update, n);
-    // 600 characters on one line: cut at 255, so every index fits a word start's `u8`.
+    // 600 characters on one line, cut at 255 so that every index fits a `u8`.
     let counts: Vec<usize> = runs
         .iter()
         .map(|(_, r)| r.character_lengths().len())
@@ -1293,7 +1264,7 @@ fn long_line_runs_share_a_line() {
     assert_eq!(n.text_selection().map(|s| s.focus), Some(at(runs[2].0, 90)));
     assert_eq!(app.a11y_key(runs[2].0), Some((field, Part::TextLine(2))));
 
-    // One line to a consumer: its end is the text's end.
+    // A consumer sees one line.
     let tree = accesskit_consumer::Tree::new(update.clone(), false);
     let node = find(tree.state().root(), id).expect("in the tree");
     let start = node.document_range().start();
@@ -1303,7 +1274,7 @@ fn long_line_runs_share_a_line() {
 
 #[test]
 fn long_line_cut_mid_word_keeps_its_words() {
-    // Words of 8 characters: the cut at 255 falls inside the word that starts at 248.
+    // The words have 8 characters, so the cut at 255 falls inside the one that starts at 248.
     let text = "abcdefg ".repeat(80);
     let mut f = field(
         EditBuffer::new(&text),
@@ -1316,7 +1287,7 @@ fn long_line_cut_mid_word_keeps_its_words() {
     let runs = runs_of(&update, n);
     assert_eq!(runs.len(), 3);
     assert_eq!(runs[0].1.word_starts().last(), Some(&248));
-    // The cut is no word start: the next word starts at 256, character 1 of run 1.
+    // The next word starts at 256, character 1 of run 1.
     assert_eq!(runs[1].1.word_starts().first(), Some(&1));
     assert!(!runs[1].1.word_starts().contains(&0));
 
@@ -1348,7 +1319,7 @@ fn edit_before_its_paint_gives_one_whole_run() {
     );
     f.app
         .update(|| f.buffer.update(|b| b.set_text("hello there world")));
-    // Asked before the frame: the paint's lines are of the old text.
+    // The last paint has the lines of the old text.
     assert!(!f.app.take_accessibility_change(), "waits for the paint");
     let update = tree_of(&mut f.app);
     let (id, n) = node_of(&f.app, &update, f.e);
@@ -1377,7 +1348,7 @@ fn positions_map_both_ways() {
             InputKind::Secret { revealed: false },
             true,
         ),
-        // Masked by its config only: the paint's lines are of the text itself.
+        // The last paint has the lines of the text and not of the bullets.
         (
             wrapped.as_str(),
             InputKind::Secret { revealed: false },
@@ -1419,7 +1390,7 @@ fn text_change_behind_same_bullets_marks_the_tree() {
             let e = cx.text(String::new, style);
             cx.bind_layout(e, || wide(200.0));
             let buffer = signal(EditBuffer::new("abc"));
-            // The editor always paints bullets, the config says the text shows.
+            // The editor paints bullets, but the config shows the text.
             let editable = cx.editable(e, buffer, || true, || false, colors);
             cx.text_input(
                 e,
@@ -1462,11 +1433,9 @@ fn an_unchanged_text_is_not_read_again() {
     );
     let first = tree_of(&mut f.app);
     let n = cuts();
-    // Built again with nothing changed: the same tree, from the kept runs.
     let again = tree_of(&mut f.app);
     assert_eq!(cuts(), n, "no second read");
     assert_eq!(format!("{first:?}"), format!("{again:?}"));
-    // A caret move alone keeps the runs too; the selection follows.
     f.app.update(|| f.buffer.update(|b| b.set_caret(5)));
     assert!(f.app.frame(SECOND_NS).is_some());
     let moved = tree_of(&mut f.app);
@@ -1480,7 +1449,6 @@ fn an_unchanged_text_is_not_read_again() {
             character_index: 5
         })
     );
-    // An edit is read again, once.
     f.app.update(|| f.buffer.update(|b| b.insert("!")));
     assert!(f.app.frame(2 * SECOND_NS).is_some());
     let edited = tree_of(&mut f.app);
@@ -1492,7 +1460,6 @@ fn an_unchanged_text_is_not_read_again() {
     tree_of(&mut f.app);
     assert_eq!(cuts(), n + 1);
 
-    // A shown secret is never kept: it is read each time, and wiped after.
     let mut g = field(
         secret("hunter2"),
         InputKind::Secret { revealed: true },
@@ -1515,7 +1482,7 @@ fn dead_buffer_of_revealed_secret_leaves_no_text() {
             let root = cx.element();
             let e = cx.text(String::new, style);
             cx.bind_layout(e, || wide(200.0));
-            // The buffer lives in a scope of its own, which goes before the element does.
+            // The scope owns the buffer and goes before the element does.
             let owner = crate::create_scope(None);
             let buffer = owner.run(|| signal(secret("hunter2")));
             let editable = cx.editable(e, buffer, || false, || false, colors);
@@ -1538,8 +1505,8 @@ fn dead_buffer_of_revealed_secret_leaves_no_text() {
     let (shown, n) = node_of(&app, &update, e);
     assert_eq!((n.role(), n.value()), (AkRole::TextInput, Some("hunter2")));
 
-    // The buffer goes while the element stays painted: the node it had, which held the
-    // text, goes too, so no update reports that text as an old value.
+    // The node held the text, so it has to go. Otherwise an update would report the text as its old
+    // value.
     app.update(|| owner.dispose());
     app.repaint_all();
     assert!(app.frame(SECOND_NS).is_some());
@@ -1568,12 +1535,12 @@ fn text_input_watches_from_its_elements_scope() {
             let editable = cx.editable(e, buffer, || false, || false, colors);
             let config =
                 |editable| TextInputConfig::new(editable, buffer, move || config(kind.get()));
-            // Registered from a scope that goes before the element does.
+            // The scope goes before the element does.
             let brief = crate::create_scope(None);
             brief.run(|| cx.text_input(e, config(editable)));
             brief.dispose();
             cx.set_children(root, &[e]);
-            // And on an element that is gone: nothing is left watching.
+            // The element is gone too.
             let gone = crate::create_scope(None);
             let dead = gone.run(|| cx.text(String::new, style));
             gone.dispose();
@@ -1603,9 +1570,8 @@ fn text_input_watches_from_its_elements_scope() {
     );
 }
 
-/// A field built as the field widget builds one: the text input on an outer box, the
-/// editor inside a clipping viewport that scrolls it by `scroll` (down, or sideways in one
-/// line).
+/// Built like the field widget: the text input is an outer box, and the editor lies in a clipping
+/// viewport that scrolls it by `scroll`, down or, for one line, sideways.
 fn scrolled_field(text: &str, multiline: bool, scroll: f32) -> (App, [ElementId; 3], Editable) {
     let out = Rc::new(Cell::new(None));
     let o = out.clone();
@@ -1616,7 +1582,7 @@ fn scrolled_field(text: &str, multiline: bool, scroll: f32) -> (App, [ElementId;
             let field = cx.element();
             cx.bind_layout(field, || sized(60.0, 40.0));
             let viewport = cx.element();
-            // A row never limits its child's width, so one line never wraps.
+            // A row does not limit the width of its child, so one line never wraps.
             cx.bind_layout(viewport, move || LayoutStyle {
                 direction: if multiline {
                     Direction::Column
@@ -1672,31 +1638,30 @@ fn scrolled_out_lines_stay_with_an_empty_box() {
     let update = tree_of(&mut app);
     let (id, n) = node_of(&app, &update, field);
     assert_eq!(n.role(), AkRole::MultilineTextInput);
-    // The editor's node is the runs: it has none of its own.
+    // The runs stand for the editor.
     assert!(!has_node(&app, &update, editor));
     assert!(has_node(&app, &update, viewport));
     let runs = runs_of(&update, n);
     assert!(runs.len() >= 4, "{:?}", run_values(&runs));
     assert_eq!(run_values(&runs).concat(), text);
     let view = painted(&app, field);
-    // Line 0 is scrolled out above: still there, with an empty box at the view's top.
+    // Scrolled out above: an empty box at the top of the view.
     let r0 = runs[0].1.bounds().unwrap();
     assert_eq!((r0.y0, r0.y1), (view.y0, view.y0));
-    // Lines 1 and 2 show, 20 dp each.
+    // 20 dp each.
     let r1 = runs[1].1.bounds().unwrap();
     let r2 = runs[2].1.bounds().unwrap();
     assert_eq!(
         (r1.y0, r1.y1, r2.y0, r2.y1),
         (view.y0, view.y0 + 20.0, view.y0 + 20.0, view.y1)
     );
-    // The rest is below the view: empty boxes at its bottom.
+    // Below the view: empty boxes at its bottom.
     for (_, run) in &runs[3..] {
         let r = run.bounds().unwrap();
         assert_eq!((r.y0, r.y1), (view.y1, view.y1));
     }
     assert_eq!(read_back(&update, id).1, text);
 
-    // One line, scrolled 30 dp sideways: its box is what shows of it.
     let (mut app, [field, ..], editable) = scrolled_field("hello wor", false, 30.0);
     let width = app.update(|| editable.geometry().get_untracked().content_width);
     assert!(width > 30.0 && width < 90.0, "{width}");
@@ -1741,11 +1706,9 @@ fn changed_only_after_a_change() {
     assert!(app.take_accessibility_change(), "the first tree");
     assert!(!app.take_accessibility_change(), "reported once");
 
-    // Nothing changed.
     assert!(app.frame(SECOND_NS).is_none());
     assert!(!app.take_accessibility_change());
 
-    // A semantics change runs no frame: it is reported at once.
     app.update(|| on.set(true));
     assert!(app.frame(2 * SECOND_NS).is_none());
     assert!(app.take_accessibility_change());
@@ -1756,7 +1719,6 @@ fn changed_only_after_a_change() {
         Some(Toggled::True)
     );
 
-    // A layout change waits for its paint.
     app.update(|| words.set("a much longer line"));
     assert!(
         !app.take_accessibility_change(),
@@ -1767,8 +1729,7 @@ fn changed_only_after_a_change() {
     assert!(!app.take_accessibility_change());
     assert!(values(&tree_of(&mut app)).contains(&"a much longer line"));
 
-    // The theme's clear colour alone (no binding here reads `dark`) is a repaint with
-    // nothing a service sees.
+    // Nothing here reads `dark`, so only the clear colour changes.
     app.set_system_dark(true);
     assert!(app.frame(4 * SECOND_NS).is_some());
     assert!(!app.take_accessibility_change());
@@ -1842,7 +1803,6 @@ fn repaints_that_move_nothing_are_no_change() {
         assert!(app.frame(now).is_some(), "a repaint");
     };
 
-    // Repaints a service cannot see: a caret blink, a caret colour, a background.
     for _ in 0..2 {
         app.update(|| blink.set(!blink.get_untracked()));
         frame(&mut app);
@@ -1854,20 +1814,17 @@ fn repaints_that_move_nothing_are_no_change() {
     app.update(|| shade.set(Rgba(0, 0, 255, 255)));
     frame(&mut app);
     assert!(!app.take_accessibility_change(), "a background");
-    // A theme switch or a colour animation recolours shadows every frame.
     app.update(|| shadow_ink.set(Rgba(0, 0, 0, 128)));
     frame(&mut app);
     assert!(!app.take_accessibility_change(), "a shadow's colour");
 
-    // Changes it can: the selection, a scroll (bounds move), a clip.
     app.update(|| buffer.update(|b| b.select(0, 5)));
     frame(&mut app);
     assert!(app.take_accessibility_change(), "a selection");
-    // The same range, the other way round: the caret (the selection's moving end) moves.
     app.update(|| buffer.update(|b| b.select(5, 0)));
     frame(&mut app);
     assert!(app.take_accessibility_change(), "a reversed selection");
-    // A wider shadow reaches further, which can change what is culled.
+    // A wider shadow can change what is culled.
     app.update(|| blur.set(40.0));
     frame(&mut app);
     assert!(app.take_accessibility_change(), "a shadow's reach");
@@ -1915,14 +1872,13 @@ fn faded_out_is_hidden() {
         assert!(app.frame(now).is_some(), "a repaint");
     };
 
-    // Half faded: still seen, and no change.
     app.update(|| faded.set(0.5));
     frame(&mut app);
     assert!(!app.take_accessibility_change(), "1 to 0.5");
     let update = tree_of(&mut app);
     assert!(has_node(&app, &update, child));
 
-    // Faded out: still painted (and hit), but no service may reach it.
+    // Still painted and hit, but no service may reach it.
     app.update(|| faded.set(0.0));
     frame(&mut app);
     assert!(app.take_accessibility_change(), "0.5 to 0");
@@ -1937,7 +1893,6 @@ fn faded_out_is_hidden() {
     let update = tree_of(&mut app);
     assert!(has_node(&app, &update, child));
 
-    // An ancestor faded out takes its subtree with it.
     app.update(|| parent_fade.set(0.0));
     frame(&mut app);
     assert!(app.take_accessibility_change());
@@ -1949,9 +1904,7 @@ fn faded_out_is_hidden() {
     assert!(has_node(&app, &update, child));
 }
 
-// ---- actions ------------------------------------------------------------------------
-
-/// Sends `action` on `node`, as a platform adapter does.
+/// Sends `action` to `node`, as an adapter does.
 fn act(app: &mut App, action: Action, node: NodeId, data: Option<ActionData>) -> bool {
     app.accessibility_action(ActionRequest {
         action,
@@ -1965,18 +1918,16 @@ fn click(app: &mut App, node: NodeId) -> bool {
     act(app, Action::Click, node, None)
 }
 
-/// Clicks `e`'s node from the last build.
+/// Clicks `e`'s node of the last build.
 fn click_on(app: &mut App, e: ElementId) -> bool {
     let id = id_of(app, e);
     click(app, id)
 }
 
-/// `e`'s node id from the last build; panics when it has none.
 fn id_of(app: &App, e: ElementId) -> NodeId {
     app.a11y_node(e).expect("the element has a node id")
 }
 
-/// A log the handlers below write to.
 type Log = Rc<RefCell<Vec<String>>>;
 
 fn says(log: &Log, s: &'static str) -> impl FnMut() + 'static {
@@ -1988,7 +1939,6 @@ fn take(log: &Log) -> Vec<String> {
     std::mem::take(&mut *log.borrow_mut())
 }
 
-/// A one-line text input of `text`, 200 × 40 dp, that is its own editor.
 fn text_field(cx: &mut BuildCx, text: EditBuffer) -> (ElementId, Signal<EditBuffer>) {
     let e = cx.text(String::new, style);
     cx.bind_layout(e, || sized(200.0, 40.0));
@@ -2067,7 +2017,6 @@ fn click_runs_tap_or_activate() {
 
     assert!(click_on(&mut app, tap));
     assert_eq!(take(&log), ["tap"]);
-    // A point handler gets the middle of the box, in its local dp.
     assert!(click_on(&mut app, tap_at));
     assert_eq!(take(&log), ["tap at 20 10"]);
     assert!(click_on(&mut app, both));
@@ -2077,7 +2026,6 @@ fn click_runs_tap_or_activate() {
         "on_activate instead of the tap"
     );
 
-    // An extra action is its own button; the row has nothing a click could run.
     let (row_id, row_node) = node_of(&app, &update, row);
     let archive = row_node.children()[0];
     assert!(click(&mut app, archive));
@@ -2087,13 +2035,11 @@ fn click_runs_tap_or_activate() {
     assert!(take(&log).is_empty());
     assert!(app.take_requests().is_empty());
 
-    // A text input with no `on_activate` takes the focus and starts the keyboard, with
-    // its caret where it was (a tap at its middle would move it).
+    // The caret stays where it was. A tap in the middle would move it.
     assert!(click_on(&mut app, plain));
     assert_eq!(app.update(|| focus.get()), Some(plain));
     assert_eq!(kinds(&app.take_requests()), ["StartInput", "ShowKeyboard"]);
     assert_eq!(selection(&mut app, plain_buffer), (1, 1));
-    // With one, that runs instead.
     assert!(click_on(&mut app, activated));
     assert_eq!(take(&log), ["field: activate"]);
     assert_eq!(app.update(|| focus.get()), Some(plain));
@@ -2135,16 +2081,14 @@ fn focus_action_focuses_a_button_and_a_field() {
     assert_eq!(app.input_target(), Some(field));
     assert_eq!(kinds(&app.take_requests()), ["StartInput", "ShowKeyboard"]);
     assert_eq!(tree_of(&mut app).focus, id_of(&app, field));
-    // Focused already: the keyboard may have been closed, so it is shown again.
+    // The user may have closed the keyboard.
     assert!(focus_on(&mut app, field));
     assert_eq!(kinds(&app.take_requests()), ["ShowKeyboard"]);
 
-    // Back to the button: the keyboard goes.
     assert!(focus_on(&mut app, button));
     assert_eq!(app.input_target(), None);
     assert_eq!(kinds(&app.take_requests()), ["HideKeyboard"]);
 
-    // A text run is no element to focus, nor is a label: neither declares it.
     let run = runs_of(&update, node_of(&app, &update, field).1)[0].0;
     assert!(!act(&mut app, Action::Focus, run, None));
     let (label_id, n) = node_of(&app, &update, label);
@@ -2175,7 +2119,6 @@ fn scroll_action_reaches_nearest_scroller() {
                 true
             });
             let inner = cx.element();
-            // A sideways scroller: its pan says which way it goes.
             cx.on_pan(inner, Axis::Horizontal, |_| {});
             let (il, at_end) = (l.clone(), signal(false));
             cx.on_scroll_page(inner, move |step| {
@@ -2197,7 +2140,6 @@ fn scroll_action_reaches_nearest_scroller() {
     assert!(app.frame(0).is_some());
     let update = tree_of(&mut app);
 
-    // The scrollers say which ways they go, so a service offers to scroll them.
     let (_, n) = node_of(&app, &update, outer);
     assert!(n.supports_action(Action::ScrollUp) && n.supports_action(Action::ScrollDown));
     assert!(!n.supports_action(Action::ScrollLeft) && !n.supports_action(Action::ScrollRight));
@@ -2227,21 +2169,17 @@ fn scroll_action_reaches_nearest_scroller() {
     assert!(scroll(&mut app, Action::ScrollDown, other));
     assert!(scroll(&mut app, Action::ScrollUp, outer));
     assert_eq!(take(&log), ["outer Forward", "outer Back"]);
-    // No data is a page too.
     let inner_id = id_of(&app, inner);
     assert!(act(&mut app, Action::ScrollDown, inner_id, None));
     assert_eq!(take(&log), ["inner Forward"]);
 
-    // At its end the scroller does not move: nothing happened.
     app.update(|| at_end.set(true));
     assert!(!scroll(&mut app, Action::ScrollDown, leaf));
     assert_eq!(take(&log), ["inner Forward"]);
 
-    // Only pages: an item's scroll is left to the platform.
     let item = Some(ActionData::ScrollUnit(ScrollUnit::Item));
     let leaf_id = id_of(&app, leaf);
     assert!(!act(&mut app, Action::ScrollDown, leaf_id, item));
-    // No scroller above it.
     assert!(!scroll(&mut app, Action::ScrollDown, outside));
     assert!(take(&log).is_empty());
 }
@@ -2253,14 +2191,13 @@ fn set_selection_selects_text() {
         let id = id_of(app, field);
         act(app, Action::SetTextSelection, id, Some(data))
     };
-    // The runs of `field`'s node.
     let runs = |app: &mut App, field| {
         let update = tree_of(app);
         let runs = runs_of(&update, node_of(app, &update, field).1);
         runs.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
     };
 
-    // Two wrapped lines, "hello " and "world": positions across both, either way round.
+    // Two wrapped lines, "hello " and "world".
     let mut f = field(
         EditBuffer::new("hello world"),
         InputKind::Multiline,
@@ -2273,12 +2210,10 @@ fn set_selection_selects_text() {
     assert_eq!(selection(&mut f.app, f.buffer), (2, 9));
     assert!(select(&mut f.app, f.e, at(r[1], 5), at(r[0], 0)));
     assert_eq!(selection(&mut f.app, f.buffer), (11, 0));
-    // An index past its run's end is the run's end.
     assert!(select(&mut f.app, f.e, at(r[0], 99), at(r[1], 9_999)));
     assert_eq!(selection(&mut f.app, f.buffer), (6, 11));
 
-    // Refused, changing nothing: a position on the field's own node, on no node, and a
-    // request with no selection or with other data.
+    // On the field's own node, on no node, without a selection and with other data.
     let own = id_of(&f.app, f.e);
     assert!(!select(&mut f.app, f.e, at(own, 0), at(r[0], 1)));
     assert!(!select(
@@ -2292,26 +2227,24 @@ fn set_selection_selects_text() {
     assert!(!act(&mut f.app, Action::SetTextSelection, own, page));
     assert_eq!(selection(&mut f.app, f.buffer), (6, 11));
 
-    // Positions name the runs of the tree the service holds: a relayout since (bigger
-    // text, other lines) does not move where they land.
+    // Bigger text wraps differently, but positions name the runs of the tree that the service
+    // holds.
     f.app.set_font_scale(2.0);
     assert!(f.app.frame(SECOND_NS).is_some());
     let now = f.app.a11y_field(f.e).expect("a live text input");
     assert_ne!(now.runs.runs.len(), r.len(), "the lines changed");
     assert!(select(&mut f.app, f.e, at(r[0], 2), at(r[1], 3)));
     assert_eq!(selection(&mut f.app, f.buffer), (2, 9));
-    // An edit since the build: they name text that is gone.
     f.app
         .update(|| f.buffer.update(|b| b.set_text("hello there world")));
     let edited = selection(&mut f.app, f.buffer);
     assert!(!select(&mut f.app, f.e, at(r[0], 1), at(r[0], 2)));
     assert_eq!(selection(&mut f.app, f.buffer), edited);
-    // Built again, they work.
     let r = runs(&mut f.app, f.e);
     assert!(select(&mut f.app, f.e, at(r[0], 1), at(r[0], 2)));
     assert_eq!(selection(&mut f.app, f.buffer), (1, 2));
 
-    // A masked secret: a bullet per grapheme, mapped back to the graphemes' bytes.
+    // A bullet per grapheme, mapped back to the grapheme's bytes.
     let mut f = field(
         secret("a\u{e9}\u{1F44D}\u{1F3FD}b"),
         InputKind::Secret { revealed: false },
@@ -2324,7 +2257,7 @@ fn set_selection_selects_text() {
     assert!(select(&mut f.app, f.e, at(r[0], 2), at(r[0], 9)));
     assert_eq!(selection(&mut f.app, f.buffer), (3, 12));
 
-    // A line cut into runs of 255 characters: positions in different runs of one line.
+    // One line cut into runs of 255 characters.
     let text = "word ".repeat(120);
     let mut f = field(
         EditBuffer::new(&text),
@@ -2339,7 +2272,6 @@ fn set_selection_selects_text() {
     assert!(select(&mut f.app, f.e, at(r[2], 90), at(r[2], 300)));
     assert_eq!(selection(&mut f.app, f.buffer), (600, 600));
 
-    // Another field's run is refused.
     let out = Rc::new(Cell::new(None));
     let o = out.clone();
     let mut app = App::new(painter(), move || {
@@ -2418,7 +2350,7 @@ fn stale_or_unknown_target_returns_false() {
         assert!(app.frame(now).is_some());
     };
 
-    // Removed, with the tree not built since: the screen reader still has its node.
+    // The screen reader still has the node.
     app.update(|| shown.set(false));
     assert!(!click(&mut app, gone_id));
     frame(&mut app);
@@ -2426,7 +2358,7 @@ fn stale_or_unknown_target_returns_false() {
     assert!(!click(&mut app, gone_id));
     assert!(!act(&mut app, Action::Focus, gone_id, None));
 
-    // Never handed out, the window, and another tree.
+    // An id never handed out, the window, and another tree.
     assert!(!click(&mut app, NodeId(999_999)));
     assert!(!click(&mut app, ROOT));
     let row_id = id_of(&app, row);
@@ -2436,11 +2368,9 @@ fn stale_or_unknown_target_returns_false() {
         target_node: row_id,
         data: None,
     }));
-    // An action nothing carries out.
     assert!(!act(&mut app, Action::Expand, row_id, None));
 
-    // Hidden since the last build; then built hidden and shown again, but not built since:
-    // what the screen reader holds is the tree it was given.
+    // A service holds the tree it was given, so changes since the last build do not count.
     let hidden_id = id_of(&app, hidden);
     app.update(|| hide.set(true));
     assert!(!click(&mut app, hidden_id));
@@ -2449,14 +2379,12 @@ fn stale_or_unknown_target_returns_false() {
     assert!(!click(&mut app, hidden_id));
     tree_of(&mut app);
 
-    // Scrolled away and repainted, not built since.
     app.update(|| offset.set(60.0));
     frame(&mut app);
     assert!(!click(&mut app, row_id));
     assert!(take(&log).is_empty(), "no handler ran");
     assert!(app.take_requests().is_empty());
 
-    // In the tree again: they work.
     app.update(|| offset.set(0.0));
     frame(&mut app);
     tree_of(&mut app);
@@ -2488,7 +2416,6 @@ fn a_scroll_action_that_moves_is_a_press() {
     let id = node_of(&app, &update, down).0;
     assert!(act(&mut app, Action::ScrollDown, id, None));
     assert_eq!(app.update(move || press.get_untracked()), Some(down));
-    // One that did not move presses nothing.
     app.update(|| press.set(None));
     app.update(|| room.set(false));
     assert!(!act(&mut app, Action::ScrollDown, id, None));
@@ -2521,7 +2448,6 @@ fn a_later_scroll_position_binding_replaces_the_earlier_one() {
         node_of(app, &update, down).1.scroll_y()
     };
     assert_eq!(scroll_y(&mut app), Some(30.0));
-    // The first binding never runs again: what it read changing changes nothing.
     app.update(|| offset.set(120.0));
     assert_eq!(scroll_y(&mut app), Some(30.0));
 }
@@ -2575,31 +2501,25 @@ fn scroll_actions_follow_the_room_left() {
         (n.scroll_y(), n.scroll_y_min(), n.scroll_y_max())
     };
 
-    // At the top: only forward.
     assert_eq!(ways(&mut app, down), [Action::ScrollDown]);
     assert_eq!(y(&mut app, down), (Some(0.0), Some(0.0), Some(300.0)));
-    // A move is a change to the tree, with or without a frame.
     app.update(|| offset.set(150.0));
     assert!(app.take_accessibility_change(), "a scroll position");
     assert_eq!(ways(&mut app, down), [Action::ScrollUp, Action::ScrollDown]);
     assert_eq!(y(&mut app, down).0, Some(150.0));
     app.update(|| offset.set(150.0));
     assert!(!app.take_accessibility_change(), "the same position");
-    // At the end, give or take float noise: only back.
     app.update(|| offset.set(299.9));
     assert!(app.take_accessibility_change());
     assert_eq!(ways(&mut app, down), [Action::ScrollUp]);
-    // Past the end is the end; content that fits has nowhere to go.
     app.update(|| offset.set(400.0));
     assert_eq!(y(&mut app, down).0, Some(300.0));
     app.update(|| max.set(0.0));
     assert!(ways(&mut app, down).is_empty());
-    // A position that is no number is none.
     app.update(|| offset.set(f32::NAN));
     assert_eq!(ways(&mut app, down), [Action::ScrollUp, Action::ScrollDown]);
     assert_eq!(y(&mut app, down), (None, None, None));
 
-    // Sideways, along x.
     assert_eq!(ways(&mut app, across), [Action::ScrollRight]);
     let update = tree_of(&mut app);
     let n = node_of(&app, &update, across).1;
@@ -2612,7 +2532,6 @@ fn scroll_actions_follow_the_room_left() {
         ),
         (Some(0.0), Some(0.0), Some(100.0), None)
     );
-    // No position: both ways, as a service cannot tell.
     assert_eq!(
         ways(&mut app, unknown),
         [Action::ScrollUp, Action::ScrollDown]
@@ -2732,7 +2651,6 @@ fn field_with_a_dead_buffer_refuses_focus() {
     assert!(!click(&mut app, id));
     assert_eq!(app.update(|| focus.get()), None);
     assert!(app.take_requests().is_empty());
-    // Built again, it offers neither.
     let update = tree_of(&mut app);
     let n = node_of(&app, &update, field).1;
     assert!(!n.supports_action(Action::Click) && !n.supports_action(Action::Focus));
@@ -2751,8 +2669,7 @@ fn refusals_change_nothing() {
             cx.bind_layout(faded, || sized(40.0, 20.0));
             cx.bind_visual(faded, move || Visual::default().opacity(fade.get()));
             cx.on_tap(faded, says(&l, "faded"));
-            // Scrolled so `below` shows; scrolled back, it is just under the clip, painted
-            // for its shadow alone.
+            // At 50, `below` shows. At 0 it is just under the clip and painted for its shadow only.
             let offset = signal(50.0_f32);
             let scroller = cx.element();
             cx.bind_layout(scroller, || sized(100.0, 50.0));
@@ -2814,7 +2731,6 @@ fn refusals_change_nothing() {
         out.get().expect("built");
     app.set_viewport(400, 600, 1.0);
     assert!(app.frame(0).is_some());
-    // Focus somewhere first, so a change to it would show.
     app.update(|| focus.set(Some(button)));
     let update = tree_of(&mut app);
     let id = |e| id_of(&app, e);
@@ -2826,7 +2742,6 @@ fn refusals_change_nothing() {
     assert_eq!(app.a11y_key(archive), Some((row, Part::Action(0))));
     app.take_requests();
 
-    // Since the build: faded out, scrolled so `below` is clipped to nothing, the row gone.
     app.update(|| {
         fade.set(0.0);
         offset.set(0.0);
@@ -2869,7 +2784,6 @@ fn refusals_change_nothing() {
         assert_eq!(app.update(|| focus.get()), Some(button), "{what}: focus");
         assert_eq!(selection(&mut app, buffer), (5, 5), "{what}: selection");
     }
-    // The same requests that reach live, fitting targets still work.
     assert!(click(&mut app, refresh));
     let scroller_id = id_of(&app, scroller);
     assert!(act(&mut app, Action::ScrollDown, scroller_id, None));
@@ -2881,7 +2795,7 @@ fn panicking_action_handlers_are_kept() {
     let calls = Rc::new(Cell::new(0));
     let out = Rc::new(Cell::new(None));
     let (o, c) = (out.clone(), calls.clone());
-    // Each handler fails the first time it runs.
+    // Each handler panics the first time it runs.
     let fails_once = move || {
         let calls = Rc::new(Cell::new(0));
         let c = c.clone();
@@ -2938,8 +2852,6 @@ fn panicking_action_handlers_are_kept() {
     }
     assert_eq!(calls.get(), 8);
 }
-
-// ---- keyboard focus ----------------------------------------------------------------
 
 mod error;
 mod expanded;

@@ -1,31 +1,29 @@
-//! Following a fling the host runs with its platform's scroller (D-ANIM-06): the
-//! content goes where the host's reports say, moves on at the last speed through a frame with
-//! no report, and hands its speed to the bounce at an edge.
+//! Follows a fling that the host runs with its platform's scroller. The content goes where the host
+//! reports, moves on at the last speed in a frame without a report, and hands its speed to the
+//! bounce at an edge.
 //!
-//! The reports come from the platform's clock, not only from frame and event times: a late
-//! frame shows where the platform's scroller is by then, as a platform list does.
+//! The reports use the platform's clock, so a late frame shows where the platform's scroller is by
+//! then.
 
 use framebind_core::{FlingSample, FlingState};
 
 use super::physics::{Motion, Scroll, StartHost};
 
-/// A fling the host runs, as the content follows it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Glide {
-    /// The offset at the start.
     from: f32,
-    /// The direction along the axis: ±1.
+    /// 1 or -1.
     dir: f32,
-    /// dp along the fling that the content shows: it never goes back.
+    /// How far along the fling the content is, in dp. It never goes back.
     travelled: f32,
-    /// The latest speed known, in dp/s: the start speed until the first report.
+    /// The last known speed, in dp/s.
     speed: f32,
-    /// The latest report followed: seen again, it is no new report.
+    /// The last report, to tell a new one from it.
     last: Option<FlingSample>,
 }
 
 impl Glide {
-    /// A glide from the offset `from` at `v` dp/s (the sign is the direction).
+    /// From the offset `from` at `v` dp/s, whose sign is the direction.
     pub(super) fn new(from: f32, v: f32) -> Glide {
         Glide {
             from,
@@ -36,8 +34,7 @@ impl Glide {
         }
     }
 
-    /// The glide with its base moved by `delta` dp: the distance along it, its speed and the
-    /// last report stay, so it goes on from the moved base as the host's fling does.
+    /// The same glide from a start moved by `delta` dp.
     pub(super) fn shifted(self, delta: f32) -> Glide {
         Glide {
             from: self.from + delta,
@@ -47,10 +44,8 @@ impl Glide {
 }
 
 impl Scroll {
-    /// One frame of the glide `g`, `dt_ms` after the last: to the host's `report` when it is
-    /// new; with none, on at the last speed for the frame's time. A `Finished` report ends it at
-    /// its distance (its speed, near 0, goes nowhere); a `Dropped` one, or a state this view does
-    /// not know, ends it where it shows. Returns whether it is still moving.
+    /// One frame of the glide. Without a new `report` it goes on at the last speed. Returns whether
+    /// it still moves.
     pub(super) fn follow(
         &mut self,
         g: Glide,
@@ -80,9 +75,8 @@ impl Scroll {
         }
     }
 
-    /// Shows the glide `g` at `travelled` dp along it (or where it shows, if that is further),
-    /// moving at `speed` dp/s, `dt_ms` after the point it showed. Past an edge, the bounce takes
-    /// over. Returns whether it is still moving.
+    /// Shows the glide at `travelled` dp, but never further back than it is, or hands over to the
+    /// bounce past an edge. Returns whether it still moves.
     fn glide_to(
         &mut self,
         g: Glide,
@@ -105,10 +99,8 @@ impl Scroll {
         true
     }
 
-    /// The glide crossed an edge between the point it showed (`g`) and `travelled` dp at
-    /// `speed`: the crossing is placed between the two by linear interpolation, the
-    /// content goes to the edge, and the spring takes the speed there for the rest of the
-    /// frame. The view stops the host's fling, as the content no longer glides.
+    /// The glide crossed an edge in this frame. The time and the speed of the crossing are
+    /// interpolated, and the bounce takes over there for the rest of the frame.
     fn glide_into_edge(
         &mut self,
         g: Glide,
@@ -132,10 +124,9 @@ impl Scroll {
     }
 }
 
-/// How long the glide took to travel `span` dp, going from `v0` to `v1` dp/s: the frame's
-/// `dt_ms`, or less when the distance and the mean speed say so. The first report after a
-/// release counts from the platform's start, which comes a few ms after the `Up`,
-/// while the frame's time counts from the `Up`.
+/// How long the glide took for `span` dp between the speeds `v0` and `v1`: the frame's `dt_ms` or
+/// less. The first report counts from the platform's start, a few ms after the release from which
+/// the frame counts.
 fn segment_ms(span: f32, v0: f32, v1: f32, dt_ms: f32) -> f32 {
     let mean = (v0 + v1) / 2.0;
     if mean > 0.0 {

@@ -1,7 +1,6 @@
-//! `ButtonVariant::Danger` draws the four danger roles of the installed look: the fill, a line in
-//! the pressed colour, the label, and the pressed fill. The tests install a look whose danger
-//! roles differ from every other role and from each other, so a button that reads another role
-//! draws a colour no test expects.
+//! `ButtonVariant::Danger` draws the four danger roles of the installed look. The test look's
+//! danger roles differ from every other role, so a button that reads the wrong one draws a colour
+//! no test expects.
 
 use framebind_core::testing;
 use framebind_core::{App, Density, PointerEvent, PointerPhase, Rgba};
@@ -82,7 +81,6 @@ fn danger_button_uses_the_danger_roles() {
         glyph_colors_at(&mut app, 2_100 * MS).contains(&premul(LABEL)),
         "the label reads the danger label role"
     );
-    // Pressed, the container is the pressed role.
     let at = danger[0].bounds;
     app.pointer(PointerEvent::touch(
         PointerPhase::Down,

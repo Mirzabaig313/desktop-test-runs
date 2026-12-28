@@ -1,6 +1,5 @@
-//! The driver's test fixture: a window that writes what it saw when it drops, the gallery or
-//! another app in a driver over the fake backend, an app of pictures ([`pictures`]), and the input
-//! of a shell with no input (`TestInput`, in this crate's tests).
+//! Test fixtures for the desktop hosts: a driver over a fake backend, a window that logs its drop,
+//! and an app with pictures ([`pictures`]).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,20 +26,17 @@ use framebind_text::FontCollection;
 use super::drop_requests;
 use super::{Configure, Driver, ShellInput, start_core};
 
-/// One frame of a 60 Hz display, in ns: the step the tests' clock takes from frame to frame.
+/// A frame of a 60 Hz display, in ns.
 pub const FRAME_NS: i64 = 16_666_667;
-/// The most frames a test draws to bring the gallery to rest.
+/// The most frames until the app has to rest.
 const MAX_SETTLE_FRAMES: u32 = 200;
-/// The most wakes a test waits for until its pictures are shown or refused: each picture sends a
-/// few.
+/// The most wakes until all pictures have to be decoded.
 const MAX_PICTURE_WAKES: usize = 64;
-/// The field keys of the fixture's driver: the clipboard keys and Alt shortcuts, as both desktop
-/// shells give.
+/// The field keys of both desktop shells.
 pub const FIELD_KEYS: FieldKeyRules = FieldKeyRules::new()
     .with_clipboard_keys(true)
     .with_alt_shortcuts(true);
-/// The shell's window as the tests see it: when it drops, it writes one line to the log saying
-/// whether the backend and the plugin queue were gone first.
+/// A window that logs on drop whether the backend and the plugin queue were gone first.
 pub struct TestWindow {
     pub(crate) id: u32,
     pub(crate) backend_dropped: Arc<AtomicBool>,
@@ -49,8 +45,7 @@ pub struct TestWindow {
 }
 
 impl TestWindow {
-    /// The window `id`, which reads `backend_dropped` and `queue` when it drops and writes its
-    /// line to `log`.
+    /// A window that checks `backend_dropped` and `queue` when it drops.
     pub fn new(
         id: u32,
         backend_dropped: Arc<AtomicBool>,
@@ -74,8 +69,8 @@ impl SurfaceWindow for TestWindow {
 
 impl Drop for TestWindow {
     fn drop(&mut self) {
-        // A closed queue refuses the wake and `wait` returns `None`; an open one returns the
-        // wake at once, so this never blocks.
+        // A closed queue refuses the wake and `wait` returns `None`. An open one returns the wake
+        // at once, so this never blocks.
         self.queue.wake();
         let queue_closed = self.queue.wait().is_none();
         let backend_dropped = self.backend_dropped.load(Ordering::SeqCst);
@@ -85,7 +80,6 @@ impl Drop for TestWindow {
     }
 }
 
-/// A shown window's configure of `width` by `height`, unscaled.
 pub(crate) fn sized(width: i32, height: i32) -> Configure {
     Configure {
         width,
@@ -94,7 +88,7 @@ pub(crate) fn sized(width: i32, height: i32) -> Configure {
     }
 }
 
-/// A configure that keeps the size and suspends the window, or shows it again.
+/// Suspends the window or shows it again, at the same size.
 pub fn suspended(suspended: bool) -> Configure {
     Configure {
         suspended,
@@ -102,8 +96,6 @@ pub fn suspended(suspended: bool) -> Configure {
     }
 }
 
-/// A driver of `config`'s app, its log, and the window the shell hands it at the first
-/// configure.
 #[cfg_attr(
     not(test),
     expect(
@@ -112,20 +104,17 @@ pub fn suspended(suspended: bool) -> Configure {
     )
 )]
 pub struct Fixture<I: ShellInput> {
-    /// The driver, with the window attached and the app at rest.
     pub driver: Driver<TestWindow, I>,
     lines: Arc<Mutex<Vec<String>>>,
     pub(crate) window: Option<TestWindow>,
     pub(crate) probe: Option<Probe>,
 }
 
-/// A driver of `config`'s app over the fake backend with `fonts` and the shell's `input`, with
-/// [`FIELD_KEYS`], its window attached by the first configure and the app brought to rest.
+/// A driver of `config`'s app over a fake backend, configured once and at rest.
 pub fn fixture_of<I: ShellInput>(fonts: FontCollection, config: AppConfig, input: I) -> Fixture<I> {
     fixture_with(fonts, config, FIELD_KEYS, input)
 }
 
-/// [`fixture_of`] with the field keys `field_keys`.
 pub fn fixture_with<I: ShellInput>(
     fonts: FontCollection,
     config: AppConfig,
@@ -158,8 +147,8 @@ pub fn fixture_with<I: ShellInput>(
     fixture
 }
 
-/// A driver of an app that shows `images`, 64 dp each, with `adjust` applied to its config: at
-/// rest, with the state each picture ended in.
+/// A driver of an app that shows `images`, at rest, and the final state of each picture. `adjust`
+/// changes the app's config.
 pub fn pictures<I: ShellInput>(
     fonts: FontCollection,
     images: Vec<Image>,
@@ -210,7 +199,7 @@ pub fn pictures<I: ShellInput>(
 }
 
 impl<I: ShellInput> Fixture<I> {
-    /// Answers each tick the driver asks for until it asks for none.
+    /// Answers the driver's ticks until it asks for no more.
     pub fn settle(&mut self, mut next: NextWake, mut now_ns: i64) {
         for _ in 0..MAX_SETTLE_FRAMES {
             if next != NextWake::Vsync {
@@ -222,25 +211,21 @@ impl<I: ShellInput> Fixture<I> {
         panic!("the app did not come to rest");
     }
 
-    /// A configure of the attached window.
     pub fn configure(&mut self, asked: Configure, now_ns: i64) -> NextWake {
         self.driver
             .configure(asked, now_ns, &mut None, never)
             .expect("no backend is made")
     }
 
-    /// How many frames the app handed to the renderer.
     pub fn submitted(&self) -> u64 {
         self.driver.core.submitted_frames()
     }
 
-    /// The log's lines so far.
     pub fn lines(&self) -> Vec<String> {
         lines(&self.lines)
     }
 }
 
-/// A backend factory a configure of a known size never calls.
 pub(crate) fn never(
     _: &TestWindow,
     _: Size,
@@ -249,14 +234,12 @@ pub(crate) fn never(
     unreachable!("an attached driver makes no second backend")
 }
 
-/// The input of a shell with no input: nothing is ever open, and the app's platform requests are
-/// let go.
 #[cfg(test)]
 pub(crate) struct TestInput;
 
 #[cfg(test)]
 thread_local! {
-    /// Whether [`TestInput::end`] panics, as an app's own code can when its open input ends.
+    /// Makes [`TestInput::end`] panic, as app code can.
     pub(crate) static PANIC_AS_INPUT_ENDS: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }

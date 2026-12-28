@@ -1,5 +1,3 @@
-//! The limits by build, the display affinity and the title bar's rule.
-
 use super::{
     AFFINITY_REFUSED_LINE, ALLOW_SCREENSHOTS, DARK_TITLE_BAR_BUILD, EXCLUDE_FROM_CAPTURE_BUILD,
     Limit, SCREENSHOTS_ALLOWED_LINE, SESSION_UNWATCHED_LINE, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR,
@@ -13,7 +11,7 @@ const CURRENT_BUILD: u32 = 26100;
 
 #[test]
 fn each_limit_is_logged_below_its_build() {
-    // The minimums are Microsoft's documented ones.
+    // From Microsoft's documentation.
     assert_eq!(Limit::CaptureMonitor.minimum_build(), 19041, "2004");
     assert_eq!(Limit::LightTitleBar.minimum_build(), 22000, "Windows 11");
     for limit in Limit::ALL {

@@ -1,5 +1,4 @@
-//! Core-local fakes of the image ports, for this crate's unit tests, which cannot use
-//! `framebind-test` (guideline 22 of `AGENTS.md`).
+//! Fakes of the image ports for this crate's unit tests, which cannot use `framebind-test`.
 
 use zeroize::Zeroizing;
 
@@ -9,7 +8,6 @@ use super::{
 };
 use crate::plugin::CancelToken;
 
-/// `Err(Cancelled)` once `cancel` is cancelled: the check each fake makes before its work.
 fn check(cancel: &CancelToken) -> Result<(), ImageError> {
     if cancel.is_cancelled() {
         return Err(ImageError::Cancelled);
@@ -17,8 +15,7 @@ fn check(cancel: &CancelToken) -> Result<(), ImageError> {
     Ok(())
 }
 
-/// Decodes any non-empty bytes as one solid grey picture of the sides it was made with,
-/// scaled down to fit the ask. A cancelled token answers `Cancelled` before any work.
+/// Decodes any non-empty bytes as a solid grey picture of the given sides, cut to the ask.
 pub(crate) struct FakeDecoder {
     header: ImageHeader,
     opaque: bool,
@@ -59,8 +56,7 @@ impl ImageDecoder for FakeDecoder {
     }
 }
 
-/// One stored file, read through both the asset port and the file port, with the cap. A
-/// cancelled token answers `Cancelled` before the read.
+/// One stored file, read through both the asset port and the file port.
 pub(crate) struct FakeReader {
     bytes: Zeroizing<Vec<u8>>,
 }

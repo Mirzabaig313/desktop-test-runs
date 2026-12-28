@@ -57,18 +57,16 @@ fn joined(outer: &[String], inner: &[String]) -> Vec<String> {
     out
 }
 
-/// A line of the record.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Entry {
     /// `module::Type::method`, from the crate's root.
     pub path: String,
     pub text: String,
     pub standing: Standing,
-    /// Whether a public path leads to it, and not only a signature that names it.
+    /// Whether a public path leads to it, and not only a signature.
     pub has_path: bool,
 }
 
-/// The entries of the crate with these modules.
 pub fn entries(modules: &[Module]) -> BTreeSet<Entry> {
     let mut walk = Walk {
         modules,
@@ -89,7 +87,6 @@ struct Walk<'a> {
     open: Vec<usize>,
 }
 
-/// What a path leads to.
 #[derive(Debug, Default)]
 struct Found {
     items: Vec<Id>,
@@ -126,8 +123,8 @@ impl Walk<'_> {
         }
         for import in here.imports.iter().filter(|i| i.public) {
             let mut found = resolve(modules, module, &import.path, &mut Vec::new());
-            // A `pub use` exports what is `pub` under the name and passes over the rest, as a
-            // private module of the same name; a glob reads a private module too.
+            // A `pub use` passes over a private item of the same name. A glob reads a private
+            // module too.
             found.items.retain(|id| modules[id.0].items[id.1].public);
             found
                 .modules
@@ -208,7 +205,7 @@ impl Walk<'_> {
         });
     }
 
-    /// Prints every item with a path, then every item only a printed signature names, until no
+    /// Prints every item with a path, then every item that only a printed signature names, until no
     /// new one turns up.
     fn reached(mut self) -> BTreeSet<Entry> {
         let modules = self.modules;
@@ -343,8 +340,8 @@ impl Walk<'_> {
     }
 }
 
-/// The `impl`s of each item, with the module each is written in. One of a trait of this crate for
-/// a type that is not is the trait's.
+/// The `impl`s of each item, with the module each is written in. An `impl` of a trait of this crate
+/// for a type of another one is the trait's.
 fn blocks(modules: &[Module]) -> BTreeMap<Id, Vec<(usize, &Implementation)>> {
     let mut out: BTreeMap<Id, Vec<(usize, &Implementation)>> = BTreeMap::new();
     for (number, module) in modules.iter().enumerate() {

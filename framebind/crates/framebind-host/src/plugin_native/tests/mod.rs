@@ -22,7 +22,6 @@ fn app() -> App {
     App::new(text, || button(|| "x".to_owned()))
 }
 
-/// The `Outgoing`s an app sends while `f` runs in it, as a native side gets them.
 fn sent(f: impl FnOnce(&mut App)) -> Vec<Outgoing> {
     let mut app = app();
     let native = TestNative::install(&mut app);
@@ -78,7 +77,6 @@ fn call_id_reads_only_calls() {
     assert_eq!(call_id(&[]), None);
 }
 
-/// An app whose bridge talks to a `QueueNative`, as the host sets it up.
 fn native_app() -> (App, Arc<QueueNative>) {
     let app = app();
     let native = QueueNative::new(app.plugin_bridge());
@@ -87,7 +85,6 @@ fn native_app() -> (App, Arc<QueueNative>) {
     (app, native)
 }
 
-/// The bytes `PLAIN.call(method, payload)` with call id `id` encodes to.
 fn call_bytes(id: u64, method: u32, payload: &[u8]) -> Vec<u8> {
     let mut w = Writer::new();
     w.u8(0)
@@ -125,8 +122,7 @@ fn wait_returns_messages_in_order_then_none_after_close() {
     assert!(rx.try_recv().is_err(), "nothing after the two");
 }
 
-/// A pump thread that makes one `wait()` and sends its result; returns once the pump is blocked
-/// inside the condvar's wait, so a message sent next must wake it.
+/// Returns once the pump waits on the condvar, so that the next message has to wake it.
 fn blocked_pump(native: &Arc<QueueNative>) -> mpsc::Receiver<Option<Vec<u8>>> {
     let (tx, rx) = mpsc::channel();
     let pump = Arc::clone(native);
@@ -181,8 +177,7 @@ fn discard_drops_what_is_queued_and_everything_sent_later() {
         "the pending call ended with the bridge"
     );
 
-    // The closed bridge sends nothing more, so a message from another app stands in for
-    // one a second bridge would send.
+    // The closed bridge sends nothing, so this message comes from another app.
     let late = sent(|app| {
         app.update(|| {
             SECRET.call(1, vec![8; 32], |_| {});
@@ -245,7 +240,6 @@ fn a_full_queue_answers_new_calls_busy() {
     );
 }
 
-/// Spawns a worker that makes one blocking `PLAIN` call with `token`.
 fn call_with_on_a_worker(
     blocking: &BlockingChannel,
     token: &CancelToken,
@@ -262,16 +256,15 @@ fn cancelling_a_token_makes_no_heap_operation_on_the_ui_thread() {
     let bridge = app.plugin_bridge();
     let blocking = app.update(|| PLAIN.blocking());
     let token = CancelToken::new();
-    // Used once, so the token remembers the bridge and its cancel walks the pending calls.
+    // Used once, so that the token knows the bridge and its cancel looks at the pending calls.
     let first = call_with_on_a_worker(&blocking, &token, 1);
     let first_id = call_id(&native.wait().expect("the first call")).expect("a call");
     assert!(!bridge.reply(first_id, Ok(vec![2])));
     assert!(first.join().expect("answered").is_ok());
-    // In flight: registered, and its `Call` taken off the queue by the "pump".
     let in_flight = call_with_on_a_worker(&blocking, &token, 2);
     let id = call_id(&native.wait().expect("the second call")).expect("a call");
     let never_used = CancelToken::new();
-    // The test thread made the app: it is the UI thread. The worker is not marked.
+    // The worker is not marked, so only this thread's operations count.
     heap::mark(heap::Role::Ui);
     let (ui, _) = heap::measure(|| token.cancel());
     assert_eq!(
@@ -296,10 +289,8 @@ fn cancelling_a_token_makes_no_heap_operation_on_the_ui_thread() {
     );
 }
 
-/// The wake message: kind 4, one byte, no body.
 const WAKE: [u8; 1] = [4];
 
-/// A pump thread that forwards every `wait()` result until the queue closes, as Kotlin's does.
 fn pump(native: &Arc<QueueNative>) -> (thread::JoinHandle<()>, mpsc::Receiver<Vec<u8>>) {
     let (tx, rx) = mpsc::channel();
     let native = Arc::clone(native);
@@ -393,13 +384,10 @@ fn a_wake_after_close_is_dropped() {
 #[test]
 fn a_wake_makes_no_heap_operation_on_the_calling_thread() {
     let (_app, native) = native_app();
-    // Warm-up. On macOS, where these tests run, std's `Mutex` and `Condvar` are pthread-based
-    // and box their pthread object on first use: one heap operation each, once per queue. On
-    // Android and Linux they are futex-based and box nothing.
+    // Std's `Mutex` and `Condvar` allocate on first use on macOS.
     native.wake();
     assert_eq!(native.wait(), Some(WAKE.to_vec().into()));
 
-    // `ops_here` counts the calling thread only: the pump's one-byte `Vec` is not counted.
     assert_eq!(heap::ops_here(|| native.wake()), 0, "a wake");
     assert_eq!(heap::ops_here(|| native.wake()), 0, "a wake already owed");
     assert_eq!(native.wait(), Some(WAKE.to_vec().into()));
@@ -449,12 +437,10 @@ fn reply_result_maps_every_status() {
     );
     assert_eq!(reply_result(4, 0, None, None), Err(PluginError::Missing));
     assert_eq!(reply_result(5, 0, None, None), Err(PluginError::HostGone));
-    // Kotlin refused a reply (or the call) over the plugin's limit: its payload is wiped.
     assert_eq!(
         reply_result(6, 0, None, Some(vec![1; 4])),
         Err(PluginError::TooLarge)
     );
-    // A queue on the way to the plugin was full; a payload sent with it is wiped.
     assert_eq!(
         reply_result(7, 0, None, Some(vec![1; 4])),
         Err(PluginError::Busy)
@@ -477,18 +463,13 @@ fn reply_result_maps_every_status() {
     assert_eq!(message, "é".repeat(256));
 }
 
-/// How many blocking calls the round trip below makes, one after another, as the HTTPS lab's
-/// run does.
+/// The HTTPS lab makes as many.
 const ROUND_TRIPS: usize = 10;
 
-/// The size of each reply below: the HTTPS lab's small body.
 const MIB: usize = 1 << 20;
 
-/// The Android path of a blocking call without JNI: a worker's calls on a sensitive channel go
-/// through the queue to a pump thread, which hands each call's id to a plugin thread, which
-/// answers 1 MiB through the bridge (as `nativePluginReply` does from `plugin-bg`). This thread,
-/// the UI thread, runs no delivery and no frame until the worker is done: each reply reaches
-/// its caller from the replying thread and leaves nothing for a delivery to run.
+/// The path of a blocking call on Android, without JNI: through the queue to a pump thread, then to
+/// a plugin thread that answers. The UI thread does nothing until the worker is done.
 #[test]
 fn blocking_replies_reach_their_caller_from_the_replying_thread_with_no_delivery() {
     let (mut app, native) = native_app();

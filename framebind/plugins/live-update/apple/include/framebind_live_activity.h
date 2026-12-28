@@ -60,10 +60,12 @@ extern "C" {
 #define FRAMEBIND_LIVE_ACCESS_ON 2
 
 /* A completion's answer; each function says when it gives which. Rust takes any other number, and
- * REMOVED from an end, as FAILED. */
+ * REMOVED or UNAVAILABLE from an end, as FAILED. 3 is not used again: an older version had it. */
 #define FRAMEBIND_LIVE_ANSWER_FAILED 0
 #define FRAMEBIND_LIVE_ANSWER_DONE 1
 #define FRAMEBIND_LIVE_ANSWER_REMOVED 2
+#define FRAMEBIND_LIVE_ANSWER_UNAVAILABLE 4
+#define FRAMEBIND_LIVE_ANSWER_OUT_OF_TIME 5
 
 /* FramebindLiveContent.progress_kind. DETERMINATE is at progress_value of progress_max. JOURNEY is
  * the same, with segments that fill the bar from its start, in order, and points on it. Swift shows
@@ -150,10 +152,12 @@ static_assert(offsetof(FramebindLiveContent, lock_screen_is_public_form) == 116,
 
 typedef void (*framebind_live_completion)(uint64_t call, int32_t answer);
 
-/* Whether the app may start a Live Activity now: UNSUPPORTED before iOS 16.2; else OFF when
- * ActivityAuthorizationInfo().areActivitiesEnabled is false (the user turned them off, or the app's
- * Info.plist has no NSSupportsLiveActivities), and ON when it is true. It answers at once: Rust has
- * no bound for it. */
+/* Whether the app may start a Live Activity now: UNSUPPORTED before iOS 16.2, and for an app that
+ * is not built for them: its Info.plist has no NSSupportsLiveActivities, or it has no WidgetKit
+ * extension whose Info.plist has FramebindLiveUpdates. That is read once from the app's bundle, with no call into ActivityKit, which takes an
+ * activity that no extension can draw. Else OFF when
+ * ActivityAuthorizationInfo().areActivitiesEnabled is false (the user turned them off), and ON when
+ * it is true. It answers at once: Rust has no bound for it. */
 int32_t framebind_live_activity_access(void);
 
 /* Shows content as the Live Activity of slot, 0 to 3.
@@ -170,9 +174,12 @@ int32_t framebind_live_activity_access(void);
  * REMOVED: nothing was posted and no activity was started, because is_first is false and the slot
  *   has no activity, or the user or the system ended or dismissed it; or because an end of the slot,
  *   or an end_all, was called after this show and before it was given to ActivityKit.
- * FAILED: nothing was posted: ActivityKit refused it, the encoded attributes and state are over 4 KB
- *   together, what the slot held is not dismissed after 5 seconds, or the system is older than iOS
- *   16.2.
+ * UNAVAILABLE: nothing was posted, and a later try would be refused too: ActivityKit said
+ *   unsupported, unsupportedTarget, unentitled or denied, or access answers UNSUPPORTED. Rust shows
+ *   the live update as a notification then.
+ * FAILED: nothing was posted: ActivityKit refused it for another reason (too many activities, the app
+ *   is not in front), the encoded attributes and state are over 4 KB together, or what the slot held
+ *   is not dismissed after 5 seconds.
  *
  * An end that is called while ActivityKit works on this show does not stop it: answer DONE when it
  * lands, and Rust ends it again. With no answer in 10 seconds the show has failed for the app. The
@@ -190,13 +197,19 @@ void framebind_live_activity_show(uint32_t slot, bool is_first,
  * earlier run of the app started, so an activity's attributes hold its slot, and also one that is in
  * the state ended, which can still be on the Lock Screen.
  *
- * It starts at once (ORDER, above). It holds a background task (UIApplication.beginBackgroundTask)
- * from the call to the completion: an app that locks as it leaves the screen is suspended soon after.
+ * It starts at once (ORDER, above). With holds_app it holds a background task
+ * (UIApplication.beginBackgroundTask) from the call to the completion: an app that locks as it leaves
+ * the screen is suspended soon after. Rust passes false for 10 seconds after the system took such a
+ * task back: one that begins then is never told of its end, and the system kills the app for it.
+ * One that begins with less than 10 seconds of the app's time left is let go at once.
  * The answer ends the waiting and not the asking: an activity that is found later is asked to end too.
  *
- * DONE: each of them is in the state dismissed, or there was none. Before iOS 16.2: always.
- * FAILED: one is not dismissed 5 seconds after the call, the list of activities was not read by then,
- *   or the system took the background task back.
+ * DONE: each of them is in the state dismissed, or there was none. Always before iOS 16.2.
+ *   An app that is not built for activities any more can have some of its older version, so its ends
+ *   look all the same.
+ * FAILED: one is not dismissed 5 seconds after the call, or the list of activities was not read by
+ *   then.
+ * OUT_OF_TIME: as FAILED, since the system took the background task back.
  *
  * What DONE proves. An activity that this process started, or that ActivityKit listed once, counts
  * until it is dismissed, whatever the list says later. For one of an earlier run there is only the
@@ -205,20 +218,20 @@ void framebind_live_activity_show(uint32_t slot, bool is_first,
  * first end of a run with nothing to end takes that long. An activity that ActivityKit never lists
  * stays unknown, and the end is DONE.
  *
- * On FAILED, and with no answer in 10 seconds, Rust calls it again by itself, after 1 second at first
- * and at most a minute later, until it answers DONE or the app closes. A later answer of the call
- * that got none does nothing. */
-void framebind_live_activity_end(uint32_t slot, uint64_t call,
-                                 FRAMEBIND_LIVE_SENDABLE framebind_live_completion
-                                     FRAMEBIND_LIVE_NONNULL completion);
+ * On FAILED and OUT_OF_TIME, and with no answer in 10 seconds, Rust calls it again by itself, after 1
+ * second at first and at most a minute later, until it answers DONE or the app closes. A later answer
+ * of the call that got none does nothing. */
+void framebind_live_activity_end_slot(uint32_t slot, bool holds_app, uint64_t call,
+                                      FRAMEBIND_LIVE_SENDABLE framebind_live_completion
+                                          FRAMEBIND_LIVE_NONNULL completion);
 
 /* Ends every activity of these attributes, those of an earlier run of the app included, all at the
  * same time: one that hangs holds up no other. The rest is as for end. Rust calls it at the app's
  * lock and sign-out, at its close, also while another function has not answered, and once before
  * the first call of a run. */
-void framebind_live_activity_end_all(uint64_t call,
-                                     FRAMEBIND_LIVE_SENDABLE framebind_live_completion
-                                         FRAMEBIND_LIVE_NONNULL completion);
+void framebind_live_activity_end_every(bool holds_app, uint64_t call,
+                                       FRAMEBIND_LIVE_SENDABLE framebind_live_completion
+                                           FRAMEBIND_LIVE_NONNULL completion);
 
 /* Opens the app's page in Settings (UIApplication.openSettingsURLString) from a task on the main
  * actor. It answers nothing: Rust tells the app that the page opens. */

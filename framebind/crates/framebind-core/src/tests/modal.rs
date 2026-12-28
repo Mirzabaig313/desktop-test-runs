@@ -1,5 +1,4 @@
-//! Modal elements ([`Semantics::modal`]) and the progress role, which the first
-//! widget group (a dialog, a spinner and a progress bar) needs.
+//! Modal elements ([`Semantics::modal`]) and the progress role.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,7 +10,7 @@ use crate::{
     App, BuildCx, ElementId, Env, Key, KeyEvent, Modifiers, Role, Semantics, Signal, signal,
 };
 
-/// A 100 × 40 dp tappable box named `name`, counting its taps in `taps`.
+/// A 100 × 40 dp box that counts its taps.
 fn tappable(cx: &mut BuildCx, name: &'static str, taps: &Rc<Cell<u32>>) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, || sized(100.0, 40.0));
@@ -33,8 +32,8 @@ struct Built {
     ids: [ElementId; 4],
 }
 
-/// A column of `Behind`, a box holding `In 1` and `In 2` that is modal while `modal` (and
-/// hidden while `hidden`), and `After`. The taps of `Behind` count in the returned cell.
+/// `Behind`, a box of `In 1` and `In 2` that is modal while `modal`, and `After`. The count is of
+/// the taps of `Behind`.
 fn app() -> (App, Built, Rc<Cell<u32>>) {
     let taps = Rc::new(Cell::new(0));
     let t = Rc::clone(&taps);
@@ -95,7 +94,7 @@ fn node(u: &TreeUpdate, label: &str) -> NodeId {
         .expect("in the tree")
 }
 
-/// Where Tab takes the focus from where it is, `n` times.
+/// Where the focus is after each of `n` presses of Tab.
 fn tabs(app: &mut App, env: Env, n: usize) -> Vec<Option<ElementId>> {
     (0..n)
         .map(|_| {
@@ -128,7 +127,7 @@ fn a_shown_modal_leaves_everything_behind_it_out_of_the_tree_and_the_focus_order
         u.nodes[0].1.children().contains(&dialog),
         "hangs under the root, its ancestors being behind it"
     );
-    // From `After` (behind, still focused) Tab goes in, and then never leaves.
+    // `After` is behind the modal and still focused.
     assert_eq!(
         tabs(&mut app, b.env, 4),
         [Some(one), Some(two), Some(one), Some(two)]
@@ -141,19 +140,18 @@ fn a_shown_modal_leaves_everything_behind_it_out_of_the_tree_and_the_focus_order
         }
     )));
     assert_eq!(app.update(|| b.env.focus.get_untracked()), Some(one));
-    // A service cannot act on what it was given before.
+    // A service acts on the tree it was given before.
     assert!(!app.accessibility_action(ActionRequest {
         action: Action::Click,
         target_tree: TreeId::ROOT,
         target_node: behind_node,
         data: None,
     }));
-    // Nor can a key click reach it.
     app.update(|| b.env.focus.set(Some(behind)));
     assert!(!app.key_event(KeyEvent::new(Key::Enter, Modifiers::default())));
     assert_eq!(taps.get(), 0);
 
-    // A hidden modal is not shown, so it holds nothing back.
+    // A hidden modal holds nothing back.
     app.update(|| b.hidden.set(true));
     app.frame(0);
     let u = app.accessibility_tree();
@@ -161,7 +159,6 @@ fn a_shown_modal_leaves_everything_behind_it_out_of_the_tree_and_the_focus_order
     assert!(app.key_event(KeyEvent::new(Key::Enter, Modifiers::default())));
     assert_eq!(taps.get(), 1);
 
-    // Off again: everything is back.
     app.update(|| {
         b.hidden.set(false);
         b.modal.set(false);
@@ -199,9 +196,6 @@ fn the_progress_role_reaches_the_platform() {
     assert_eq!(found, [(Some("Loading"), Some("40%"))]);
 }
 
-/// The focus left on a row of a pageable scroller behind a modal
-/// that has just shown. Tab (and an arrow) go into the modal; the scroller behind it does not
-/// page.
 #[test]
 fn tab_from_a_pageable_scroller_behind_a_modal_enters_it() {
     let pages = Rc::new(Cell::new(0));
@@ -255,8 +249,8 @@ fn tab_from_a_pageable_scroller_behind_a_modal_enters_it() {
     }
 }
 
-/// `Behind`, then a modal box per entry of `names` (its label and its one button), built as
-/// siblings, or (`nested`) each inside the one before it. Also the env and the two buttons.
+/// `Behind`, then two modals of a label and a button, as siblings or, when `nested`, one in the
+/// other.
 fn modals(names: [(&'static str, &'static str); 2], nested: bool) -> (App, Env, [ElementId; 2]) {
     let out = slot::<(Env, [ElementId; 2])>();
     let o = out.clone();
@@ -294,8 +288,6 @@ fn modals(names: [(&'static str, &'static str); 2], nested: bool) -> (App, Env, 
     (app, env, boxes)
 }
 
-/// Of two modals shown at once, the one painted last counts; inside a
-/// modal, a nested one narrows it to itself.
 #[test]
 fn the_last_painted_of_two_modals_counts_and_a_nested_one_narrows_it() {
     for nested in [false, true] {
@@ -321,11 +313,8 @@ fn the_last_painted_of_two_modals_counts_and_a_nested_one_narrows_it() {
     }
 }
 
-/// A modal removed, or taken out of the tree, after the paint and
-/// before the next build holds nothing back in that build.
 #[test]
 fn modal_gone_since_paint_holds_nothing_back() {
-    /// A modal box holding the button "In".
     fn modal_box(cx: &mut BuildCx) -> ElementId {
         let b = cx.element();
         let inner = tappable(cx, "In", &Rc::new(Cell::new(0)));
@@ -347,8 +336,8 @@ fn modal_gone_since_paint_holds_nothing_back() {
                 let root = cx.element();
                 let behind = tappable(cx, "Behind", &Rc::new(Cell::new(0)));
                 let holder = cx.element();
-                // Removed: built in the children binding's run, so it goes with the next
-                // run. Detached: built here, so it stays alive out of the tree.
+                // The children binding's next run removes it.
+                // Detached, it is built out here and stays alive out of the tree.
                 if removed {
                     cx.bind_children(holder, move |cx| {
                         if shown.get() {
@@ -380,9 +369,8 @@ fn modal_gone_since_paint_holds_nothing_back() {
         );
         let shown = take(&out);
         app.update(|| shown.set(false));
-        // No frame: the last paint still had the modal.
-        // (A box taken out since the paint is still read until the next paint, as any
-        // element is; what matters is that it no longer hides `Behind`.)
+        // No frame yet: the last paint still had the modal. A detached box is read until the next
+        // paint, as any element is, but no longer hides `Behind`.
         let u = app.accessibility_tree();
         assert!(
             buttons(&u).contains(&"Behind"),
@@ -392,8 +380,7 @@ fn modal_gone_since_paint_holds_nothing_back() {
     }
 }
 
-/// What [`BuildCx::behind_modal`] says of an element beside the modal one, of one inside it and of
-/// the modal one itself, as it is marked, hidden and shown again.
+/// Of an element beside the modal one, of one inside it, and of the modal one itself.
 #[test]
 fn behind_modal_follows_the_shown_one() {
     type Asks = [Box<dyn Fn() -> bool>; 3];

@@ -1,6 +1,4 @@
-//! `TestApp`'s pointer input: one finger or a mouse's secondary button, positions in dp, times
-//! from the fake clock, the hover of a mouse that is not pressed, and the wheel and trackpad
-//! scrolling that is not pointer input.
+//! Pointer and scroll input of [`TestApp`], with positions in dp.
 
 use framebind_core::{
     DOUBLE_TAP_NS, LONG_PRESS_MS, PointerButton, PointerEvent, PointerKind, PointerPhase,
@@ -10,20 +8,18 @@ use framebind_core::{
 use crate::app::{FRAME_NS, NS_PER_MS, TestApp};
 use crate::finder::Finder;
 
-/// How long a tap's finger rests on the screen, and a click's button stays down, in ms.
+/// How long a tap or a click stays down.
 const TAP_HOLD_MS: u32 = 30;
 
-/// The time from a double tap's first `Up` to its second `Down`, in ms: inside the double-tap
-/// time ([`DOUBLE_TAP_NS`]).
+/// From the first lift of a double tap to the second press, within [`DOUBLE_TAP_NS`].
 const DOUBLE_TAP_GAP_MS: u32 = 100;
 
 impl TestApp {
-    /// Taps the middle of the one node the finder matches: the finger goes down, rests 30 ms and
-    /// lifts, and the tap's handler runs at the lift. It draws no frame.
+    /// Taps the middle of the one node the finder matches: down, 30 ms, up. The tap's handler runs
+    /// at the lift. Draws no frame.
     ///
-    /// When the previous tap lifted less than [`DOUBLE_TAP_NS`] ago, the clock first moves past
-    /// that time, so two taps on an element with a double-tap handler stay two taps; use
-    /// [`double_tap`](Self::double_tap) for a double tap.
+    /// If the last tap was less than [`DOUBLE_TAP_NS`] ago, the clock first moves past that time,
+    /// so two taps never make a double tap. Use [`double_tap`](Self::double_tap) for one.
     ///
     /// # Panics
     ///
@@ -33,14 +29,13 @@ impl TestApp {
         self.tap_at(x, y);
     }
 
-    /// [`tap`](Self::tap) at a point, in dp from the viewport's top left.
+    /// [`tap`](Self::tap) at a point in dp from the viewport's top left.
     pub fn tap_at(&mut self, x_dp: f32, y_dp: f32) {
         self.wait_out_double_tap();
         self.press_and_lift(x_dp, y_dp);
     }
 
-    /// Two taps at the middle of the one node the finder matches, the second 100 ms after the
-    /// first lifted. An element with a double-tap handler gets it on the second tap.
+    /// Taps the middle of the one node the finder matches twice, 100 ms apart.
     ///
     /// # Panics
     ///
@@ -53,10 +48,9 @@ impl TestApp {
         self.press_and_lift(x, y);
     }
 
-    /// Right-clicks the middle of the one node the finder matches: the mouse's secondary button
-    /// goes down, stays down 30 ms and lifts, and the handler of
-    /// [`BuildCx::on_secondary_click_at`](framebind_core::BuildCx::on_secondary_click_at) runs at the
-    /// lift. It draws no frame.
+    /// Right-clicks the middle of the one node the finder matches: down, 30 ms, up. The handler of
+    /// [`BuildCx::on_secondary_click_at`](framebind_core::BuildCx::on_secondary_click_at) runs at
+    /// the lift. Draws no frame.
     ///
     /// # Panics
     ///
@@ -68,25 +62,23 @@ impl TestApp {
         self.secondary_button(PointerPhase::Up, x, y);
     }
 
-    /// Moves a mouse pointer that is not pressed to a point, in dp from the viewport's top left:
-    /// [`App::hover`](framebind_core::App::hover) at the clock. The handler of
-    /// [`BuildCx::on_hover_change`](framebind_core::BuildCx::on_hover_change) runs in it for an
-    /// element the pointer comes over or leaves, and
-    /// [`App::cursor`](framebind_core::App::cursor) then answers for the point. It draws no frame:
-    /// a hover fill is drawn by the frames that follow ([`settle`](Self::settle) goes to its end).
+    /// Moves a mouse that is not pressed to a point in dp from the viewport's top left. The
+    /// handlers of [`BuildCx::on_hover_change`](framebind_core::BuildCx::on_hover_change) run at
+    /// once, and [`App::cursor`](framebind_core::App::cursor) answers for the new point. Draws no
+    /// frame: call [`settle`](Self::settle) to see a hover fill.
     pub fn hover(&mut self, x_dp: f32, y_dp: f32) {
         self.app
             .hover(x_dp * self.scale, y_dp * self.scale, self.now_ns);
     }
 
-    /// The mouse pointer leaves the window: [`App::hover_end`](framebind_core::App::hover_end). The
-    /// element under it gets its leave, and it draws no frame.
+    /// Moves the mouse out of the window. The element under it is told that the hover ended. Draws
+    /// no frame.
     pub fn hover_end(&mut self) {
         self.app.hover_end();
     }
 
-    /// Moves one finger from `from_dp` to `to_dp` (dp) in `steps` moves, one frame apart, with a frame
-    /// drawn after each, then lifts. A pan sees its start, its updates and its end.
+    /// Drags one finger from `from_dp` to `to_dp` in `steps` moves, drawing a frame after each,
+    /// then lifts.
     ///
     /// # Panics
     ///
@@ -108,9 +100,8 @@ impl TestApp {
         self.pointer(PointerPhase::Up, x, y);
     }
 
-    /// Presses the middle of the one node the finder matches and holds it until a long press
-    /// has fired, drawing frames meanwhile (the long press is a timer that fires from a frame),
-    /// then lifts and draws one frame.
+    /// Presses the middle of the one node the finder matches, draws frames until the long press has
+    /// fired, then lifts and draws one more.
     ///
     /// # Panics
     ///
@@ -127,20 +118,21 @@ impl TestApp {
         self.frame();
     }
 
-    /// One wheel notch at `at_dp` (dp from the viewport's top left), moving the content by
-    /// `delta_dp` (dp, x then y; a negative y moves it up, as a drag upwards does): one
-    /// [`ScrollInputPhase::Step`], then a frame. The handler of the innermost scroll view under the
-    /// point gets it; a view at its edge passes it outwards.
+    /// Turns the mouse wheel by one notch at `at_dp` and draws a frame. The content moves by
+    /// `delta_dp` (x, y): a negative y moves it up.
+    ///
+    /// The innermost scroll view under the point gets the step first and passes it outwards at its
+    /// edge.
     pub fn wheel(&mut self, at_dp: (f32, f32), delta_dp: (f32, f32)) {
         self.scroll_input(ScrollInputPhase::Step, at_dp, delta_dp);
         self.frame();
     }
 
-    /// A two-finger trackpad scroll at `at_dp`: a [`ScrollInputPhase::Begin`] with the first delta
-    /// (the delta that picks the axis), then one [`ScrollInputPhase::Update`] per entry of
-    /// `deltas_dp` (dp, x then y), a frame drawn after each and one frame apart, then a
-    /// [`ScrollInputPhase::End`] with `release_dp`, the release velocity in dp/s (x then y). It
-    /// draws no frame after the end: a fling the end starts runs in the frames the test draws.
+    /// Scrolls with two fingers on a trackpad at `at_dp`, by each of `deltas_dp` (x, y) in turn
+    /// with a frame after each, then lets go at a speed of `release_dp` in dp/s.
+    ///
+    /// The first delta also picks the axis. A fling after the end runs in the frames that the test
+    /// draws.
     ///
     /// # Panics
     ///
@@ -164,7 +156,6 @@ impl TestApp {
         self.scroll_input(ScrollInputPhase::End { velocity }, at_dp, (0.0, 0.0));
     }
 
-    /// One scroll input at the clock, at a point and with a delta in dp.
     fn scroll_input(&mut self, phase: ScrollInputPhase, at_dp: (f32, f32), delta_dp: (f32, f32)) {
         let s = self.scale;
         self.app.scroll_input(ScrollInput::new(
@@ -177,7 +168,6 @@ impl TestApp {
         ));
     }
 
-    /// The middle of the one node the finder matches, in dp.
     fn target(&mut self, find: &Finder) -> (f32, f32) {
         let node = self.node(find);
         let b = node.bounds_dp;
@@ -189,10 +179,9 @@ impl TestApp {
         node.middle_dp()
     }
 
-    /// Moves the clock past the double-tap time after the last tap's lift.
     fn wait_out_double_tap(&mut self) {
         if let Some(up_ns) = self.last_tap_up_ns {
-            // The arena's check is inclusive: one ns more is a different tap.
+            // The gesture arena's limit is inclusive.
             self.now_ns = self.now_ns.max(up_ns + DOUBLE_TAP_NS + 1);
         }
     }
@@ -204,13 +193,11 @@ impl TestApp {
         self.last_tap_up_ns = Some(self.now_ns);
     }
 
-    /// One finger event at the clock, at a point in dp.
     fn pointer(&mut self, phase: PointerPhase, x_dp: f32, y_dp: f32) {
         let event = self.pointer_event(phase, x_dp, y_dp);
         self.app.pointer(event);
     }
 
-    /// One press or release of a mouse's secondary button at the clock, at a point in dp.
     fn secondary_button(&mut self, phase: PointerPhase, x_dp: f32, y_dp: f32) {
         let event = self
             .pointer_event(phase, x_dp, y_dp)
@@ -219,7 +206,6 @@ impl TestApp {
         self.app.pointer(event);
     }
 
-    /// An event of pointer 0 at the clock, at a point in dp.
     fn pointer_event(&self, phase: PointerPhase, x_dp: f32, y_dp: f32) -> PointerEvent {
         let (x, y) = (x_dp * self.scale, y_dp * self.scale);
         PointerEvent::touch(phase, 0, x, y, self.now_ns)

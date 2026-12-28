@@ -1,23 +1,21 @@
-//! The plugin message codec: a small binary format both sides of a plugin channel speak.
+//! The binary message format of plugin channels, little-endian throughout.
 //!
-//! Wire layout, little-endian throughout:
-//! - `u8`, `u32`, `u64`, `i64` and `f64` (IEEE 754 bits) are fixed width;
-//! - `bool` is one byte, 0 or 1; any other byte is [`DecodeError::BadBool`];
-//! - `bytes` and `str` are a `u32` length, then the data; `str` is UTF-8;
-//! - a list is a `u32` count, then the items;
-//! - an option is one byte, 0 (none) or 1 (some, the value follows); any other byte is
-//!   [`DecodeError::BadTag`].
+//! - `u8`, `u32`, `u64`, `i64` and `f64` (IEEE 754 bits) have a fixed width.
+//! - `bool` is one byte, 0 or 1.
+//! - `bytes` and `str` are a `u32` length and the data. `str` is UTF-8.
+//! - A list is a `u32` count and the items.
+//! - An option is one byte, 0 for none or 1 for some, and then the value.
 //!
-//! The message carries no types: a reader reads the fields in the order the writer wrote them.
-//! The Kotlin twin is tested against the same vectors, `plugins/codec-vectors.txt`.
+//! A message carries no types, so a reader has to read the fields in the order they were written.
+//! The Kotlin side is tested with the same vectors, `plugins/codec-vectors.txt`.
 //!
-//! Native input is hostile: decoding never panics and never trusts a length. A length is
-//! checked against the bytes left before anything is sliced, and a list count against the
-//! smallest size its items can have, so a forged count cannot make the caller allocate.
+//! Input from the native side is not trusted. Decoding never panics, and each length is checked
+//! against the bytes left before it is used. [`Reader::list_len`] refuses a count that the message
+//! cannot hold, so that a forged one cannot make the caller allocate.
 
 use std::fmt;
 
-use zeroize::Zeroize;
+use super::bridge::wipe;
 
 /// Why a message could not be decoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -25,13 +23,13 @@ use zeroize::Zeroize;
 pub enum DecodeError {
     /// The message ends inside a value.
     Truncated,
-    /// A `bool` byte other than 0 or 1.
+    /// A `bool` that is not 0 or 1.
     BadBool,
-    /// An option tag other than 0 or 1.
+    /// An option tag that is not 0 or 1.
     BadTag,
-    /// A `str` that is not valid UTF-8.
+    /// A `str` that is not UTF-8.
     BadUtf8,
-    /// A list count larger than the bytes left could hold.
+    /// A list count that is larger than the bytes left can hold.
     TooLong,
     /// Bytes are left after the last value.
     Trailing,
@@ -52,16 +50,16 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-/// Builds one message. The write methods chain: `w.u32(1).str("a")`. `Debug` never shows the
-/// bytes, and shows the length only of a message that is not sensitive.
+/// Builds a message. The methods chain: `w.u32(1).str("a")`. `Debug` never prints the bytes, and
+/// prints the length only when the message is not sensitive.
 pub struct Writer {
     buf: Vec<u8>,
-    /// Zeroize every copy of the buffer this writer lets go of.
+    /// Wipe the buffer when it grows or drops.
     sensitive: bool,
 }
 
 impl Writer {
-    /// An empty, non-sensitive message.
+    /// An empty message.
     pub fn new() -> Writer {
         Writer {
             buf: Vec::new(),
@@ -69,7 +67,7 @@ impl Writer {
         }
     }
 
-    /// The buffer is zeroized on drop and when it regrows.
+    /// An empty message for secrets. Its buffer is wiped when it grows and when it drops.
     pub fn sensitive() -> Writer {
         Writer {
             buf: Vec::new(),
@@ -77,81 +75,79 @@ impl Writer {
         }
     }
 
-    /// One byte.
+    /// Writes one byte.
     pub fn u8(&mut self, v: u8) -> &mut Writer {
         self.put(&[v])
     }
 
-    /// A `u32`, little-endian.
+    /// Writes a `u32`.
     pub fn u32(&mut self, v: u32) -> &mut Writer {
         self.put(&v.to_le_bytes())
     }
 
-    /// A `u64`, little-endian.
+    /// Writes a `u64`.
     pub fn u64(&mut self, v: u64) -> &mut Writer {
         self.put(&v.to_le_bytes())
     }
 
-    /// An `i64`, little-endian.
+    /// Writes an `i64`.
     pub fn i64(&mut self, v: i64) -> &mut Writer {
         self.put(&v.to_le_bytes())
     }
 
-    /// An `f64`'s bits, little-endian.
+    /// Writes the bits of an `f64`.
     pub fn f64(&mut self, v: f64) -> &mut Writer {
         self.put(&v.to_bits().to_le_bytes())
     }
 
-    /// One byte, 0 or 1.
+    /// Writes one byte, 0 or 1.
     pub fn bool(&mut self, v: bool) -> &mut Writer {
         self.put(&[u8::from(v)])
     }
 
-    /// A `u32` length, then the bytes.
+    /// Writes a `u32` length and the bytes.
     ///
     /// # Panics
-    /// When `v` is longer than `u32::MAX` bytes; a message that size breaks any limit.
+    ///
+    /// When `v` is longer than `u32::MAX` bytes.
     pub fn bytes(&mut self, v: &[u8]) -> &mut Writer {
         let len = u32::try_from(v.len()).expect("plugin message field over 4 GiB");
-        // One regrowth for the length and the data, so a sensitive buffer is copied once.
+        // Room for both at once, so that a sensitive buffer is copied only once.
         self.reserve(4 + v.len());
         self.u32(len).put(v)
     }
 
-    /// A `u32` length, then the UTF-8 bytes.
+    /// Writes a `u32` length and the UTF-8 bytes.
     ///
     /// # Panics
+    ///
     /// When `v` is longer than `u32::MAX` bytes.
     pub fn str(&mut self, v: &str) -> &mut Writer {
         self.bytes(v.as_bytes())
     }
 
-    /// A list's count; the caller writes the `n` items after it.
+    /// Writes the count of a list. Write the `n` items after it.
     pub fn list_len(&mut self, n: u32) -> &mut Writer {
         self.u32(n)
     }
 
-    /// An absent option.
+    /// Writes an option without a value.
     pub fn none(&mut self) -> &mut Writer {
         self.put(&[0])
     }
 
-    /// A present option; the caller writes the value after it.
+    /// Writes the tag of an option with a value. Write the value after it.
     pub fn some(&mut self) -> &mut Writer {
         self.put(&[1])
     }
 
-    /// The message, in a plain `Vec` for [`Channel::call`](crate::plugin::Channel::call),
-    /// `call_signal`, [`BlockingChannel::call`](crate::plugin::BlockingChannel::call) or
-    /// [`HalfCall::reply`](crate::plugin::HalfCall::reply). On a channel made with
-    /// [`Channel::secret`](crate::plugin::Channel::secret) the framework wipes it from there on,
-    /// sent or refused.
+    /// The message, for a [`Channel`](crate::plugin::Channel) call or
+    /// [`HalfCall::reply`](crate::plugin::HalfCall::reply). A channel made with
+    /// [`Channel::secret`](crate::plugin::Channel::secret) wipes it from there on.
     ///
-    /// One that is never handed over is wiped by nobody, even when it came from
-    /// [`Writer::sensitive`]: its bytes are freed as they are, and only the app's `ZeroOnFree`
-    /// allocator, where it is installed, clears them. So finish a secret message in the call
-    /// that sends it, or hold it in a [`Zeroizing`](crate::plugin::Zeroizing) until then. A
-    /// sensitive `Writer` dropped without `finish` wipes its buffer.
+    /// Until then nothing wipes the returned `Vec`, not even one from [`Writer::sensitive`]. Finish
+    /// a secret message in the call that sends it, or keep it in a
+    /// [`Zeroizing`](crate::plugin::Zeroizing).
     pub fn finish(mut self) -> Vec<u8> {
         std::mem::take(&mut self.buf)
     }
@@ -162,8 +158,7 @@ impl Writer {
         self
     }
 
-    /// Room for `more` bytes. A sensitive buffer grows by hand: a `Vec` that reallocates
-    /// frees the old copy unwiped.
+    /// Grows a sensitive buffer by hand, because `Vec` would free the old one without wiping it.
     fn reserve(&mut self, more: usize) {
         if self.sensitive && self.buf.capacity() - self.buf.len() < more {
             let need = self.buf.len() + more;
@@ -189,9 +184,7 @@ impl Drop for Writer {
     }
 }
 
-/// The length only: a payload is never printed.
 impl fmt::Debug for Writer {
-    /// Never the bytes; the length only of a message that is not sensitive.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut s = f.debug_struct("Writer");
         if self.sensitive {
@@ -203,19 +196,19 @@ impl fmt::Debug for Writer {
     }
 }
 
-/// Reads one message, field by field. A failed read leaves the reader where it was.
+/// Reads a message field by field. A failed read leaves the reader where it was.
 pub struct Reader<'a> {
     bytes: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Reader<'a> {
-    /// A reader at the start of `bytes`.
+    /// Starts at the beginning of `bytes`.
     pub fn new(bytes: &'a [u8]) -> Reader<'a> {
         Reader { bytes, pos: 0 }
     }
 
-    /// One byte.
+    /// Reads one byte.
     ///
     /// # Errors
     ///
@@ -224,7 +217,7 @@ impl<'a> Reader<'a> {
         Ok(self.array::<1>()?[0])
     }
 
-    /// A little-endian `u32`.
+    /// Reads a `u32`.
     ///
     /// # Errors
     ///
@@ -233,7 +226,7 @@ impl<'a> Reader<'a> {
         self.array().map(u32::from_le_bytes)
     }
 
-    /// A little-endian `u64`.
+    /// Reads a `u64`.
     ///
     /// # Errors
     ///
@@ -242,7 +235,7 @@ impl<'a> Reader<'a> {
         self.array().map(u64::from_le_bytes)
     }
 
-    /// A little-endian `i64`.
+    /// Reads an `i64`.
     ///
     /// # Errors
     ///
@@ -251,7 +244,7 @@ impl<'a> Reader<'a> {
         self.array().map(i64::from_le_bytes)
     }
 
-    /// A little-endian `f64`.
+    /// Reads an `f64`.
     ///
     /// # Errors
     ///
@@ -260,16 +253,17 @@ impl<'a> Reader<'a> {
         self.array().map(|b| f64::from_bits(u64::from_le_bytes(b)))
     }
 
-    /// One byte, 0 or 1.
+    /// Reads one byte, 0 or 1.
     ///
     /// # Errors
     ///
-    /// [`DecodeError::BadBool`] for any other byte, and [`DecodeError::Truncated`] when the message ends first.
+    /// [`DecodeError::BadBool`] for any other byte, and [`DecodeError::Truncated`] when the message
+    /// ends first.
     pub fn bool(&mut self) -> Result<bool, DecodeError> {
         self.tag(DecodeError::BadBool)
     }
 
-    /// A `u32` length, then that many bytes, borrowed from the message.
+    /// Reads a `u32` length and that many bytes, borrowed from the message.
     ///
     /// # Errors
     ///
@@ -277,7 +271,6 @@ impl<'a> Reader<'a> {
     pub fn bytes(&mut self) -> Result<&'a [u8], DecodeError> {
         let start = self.pos;
         let len = self.u32()?;
-        // A length `usize` cannot hold is longer than any slice: the message ends first.
         let len = usize::try_from(len).map_err(|_| {
             self.pos = start;
             DecodeError::Truncated
@@ -291,12 +284,12 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// A `u32` length, then that many bytes of UTF-8, borrowed from the message.
+    /// Reads a `u32` length and that many bytes of UTF-8, borrowed from the message.
     ///
     /// # Errors
     ///
-    /// [`DecodeError::BadUtf8`] when the bytes are not UTF-8, and [`DecodeError::Truncated`] when the
-    /// message ends first.
+    /// [`DecodeError::BadUtf8`] when the bytes are not UTF-8, and [`DecodeError::Truncated`] when
+    /// the message ends first.
     pub fn str(&mut self) -> Result<&'a str, DecodeError> {
         let start = self.pos;
         let data = self.bytes()?;
@@ -306,22 +299,21 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// The count, refused when `count * min_item_bytes` exceeds what is left.
+    /// Reads the count of a list and checks that `count * min_item_bytes` fits in what is left.
     ///
-    /// `min_item_bytes` must be the real smallest encoded size of one item, which is at least
-    /// 1 for every kind (a `u8`, `bool` or option tag is 1 byte; a `bytes` or `str` is 4).
-    /// It is what keeps a forged count from making the caller allocate: 0 checks nothing.
+    /// `min_item_bytes` is the smallest encoded size of an item, for example 1 for a `u8`, a `bool`
+    /// or an option and 4 for `bytes` or a `str`. With 0 nothing is checked, and a forged count can
+    /// make the caller allocate.
     ///
     /// # Errors
     ///
-    /// [`DecodeError::TooLong`] for a count that cannot fit in what is left, and
-    /// [`DecodeError::Truncated`] when the message ends inside the count.
+    /// [`DecodeError::TooLong`] for a count that does not fit, and [`DecodeError::Truncated`] when
+    /// the message ends inside the count.
     pub fn list_len(&mut self, min_item_bytes: usize) -> Result<u32, DecodeError> {
         let start = self.pos;
         let count = self.u32()?;
         let left = self.bytes.len() - self.pos;
-        // Checked: a count `usize` cannot hold, or an overflowing product, is longer than any
-        // message.
+        // `None` when the product overflows, which is longer than any message.
         let need = usize::try_from(count)
             .ok()
             .and_then(|count| count.checked_mul(min_item_bytes));
@@ -334,7 +326,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Whether a value follows.
+    /// Reads the tag of an option: whether a value follows.
     ///
     /// # Errors
     ///
@@ -344,7 +336,7 @@ impl<'a> Reader<'a> {
         self.tag(DecodeError::BadTag)
     }
 
-    /// Ends the read: the whole message was read.
+    /// Checks that the whole message was read.
     ///
     /// # Errors
     ///
@@ -357,7 +349,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// A 0 / 1 byte; anything else is `bad`.
+    /// Reads a byte that must be 0 or 1. Any other is `bad`.
     fn tag(&mut self, bad: DecodeError) -> Result<bool, DecodeError> {
         match self.bytes.get(self.pos) {
             None => Err(DecodeError::Truncated),
@@ -380,7 +372,6 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
-    /// The next `n` bytes, checked against what is left before slicing.
     fn take(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
         let left = self.bytes.len() - self.pos;
         if n > left {
@@ -392,7 +383,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The position and length only: a payload is never printed.
+/// Leaves out the bytes, which can be a secret.
 impl fmt::Debug for Reader<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Reader")
@@ -400,28 +391,6 @@ impl fmt::Debug for Reader<'_> {
             .field("len", &self.bytes.len())
             .finish()
     }
-}
-
-/// Zeroes a buffer that held a sensitive payload before it is freed or replaced.
-fn wipe(buf: &mut Vec<u8>) {
-    #[cfg(test)]
-    WIPED.with(|w| w.set(w.get() + buf.len()));
-    // `Vec::zeroize` zeroes the whole allocation, spare capacity too, and clears it.
-    buf.zeroize();
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Bytes [`wipe`] has zeroed on this thread, for tests that each copy is wiped.
-    static WIPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The bytes [`wipe`] zeroes on this thread while `f` runs.
-#[cfg(test)]
-fn wiped_by(f: impl FnOnce()) -> usize {
-    WIPED.with(|w| w.set(0));
-    f();
-    WIPED.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]

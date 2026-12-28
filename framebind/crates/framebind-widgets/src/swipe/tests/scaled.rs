@@ -1,5 +1,4 @@
-//! A swipe row inside a scaled subtree follows the finger: the pan's distances are in screen dp,
-//! and the row divides them by the scale it is drawn at.
+//! The pan's distances are in screen dp, and the row divides them by the scale it is drawn at.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,8 +13,7 @@ use framebind_render::color::to_linear_premul;
 use super::{MS, ROW_FILL, painter};
 use crate::{SwipeEdge, swipe_row};
 
-/// A 400 × 100 dp holder at the window's top-left, bound to `transform`, that holds a swipe row
-/// with an action towards the start, and whether that action has run.
+/// A swipe row in a 400 x 100 dp holder with `transform`, and whether its action ran.
 fn app_in(transform: Transform) -> (App, Rc<Cell<bool>>) {
     let swiped = Rc::new(Cell::new(false));
     let done = swiped.clone();
@@ -59,8 +57,8 @@ fn app_in(transform: Transform) -> (App, Rc<Cell<bool>>) {
     (app, swiped)
 }
 
-/// The content's drawn x (screen dp) after a finger goes down at `from`, moves to `claim` (past
-/// the slop, so the swipe claims it) and then to `to`, all at y = 20.
+/// The content's drawn x, in screen dp, after a drag from `from` to `to`. The move to `claim`
+/// passes the slop.
 fn content_x(transform: Transform, from: f32, claim: f32, to: f32) -> f32 {
     let (mut app, _) = app_in(transform);
     let mut at = |phase, x: f32, ms: i64| {
@@ -83,8 +81,7 @@ fn content_x(transform: Transform, from: f32, claim: f32, to: f32) -> f32 {
 
 #[test]
 fn a_swipe_row_follows_the_finger_when_scaled() {
-    // Down at 150, claimed at 140, now at 100: 40 dp of screen since the claim. The content
-    // is drawn from the left edge of its holder, which a half scale about the top-left keeps.
+    // 40 dp of screen since the claim.
     let half = Transform::scale_about(0.5, (0.0, 0.0));
     assert_eq!(content_x(half, 150.0, 140.0, 100.0), -40.0);
 }
@@ -102,8 +99,7 @@ fn a_swipe_row_follows_the_finger_when_enlarged() {
     assert_eq!(content_x(double, 150.0, 140.0, 100.0), -40.0);
 }
 
-/// Whether a flick of the finger, going left at about 700 dp/s on the screen for 40 dp, commits
-/// the swipe, in a holder bound to `transform`. The row's commit speed is 1,000 dp/s of its own.
+/// Whether a flick at about 700 dp/s of screen commits. The row commits at 1,000 dp/s of its own.
 fn flick_commits(transform: Transform) -> bool {
     let (mut app, swiped) = app_in(transform);
     let mut at = |phase, x: f32, ms: i64| {
@@ -122,7 +118,7 @@ fn flick_commits(transform: Transform) -> bool {
 
 #[test]
 fn a_scaled_swipe_flick_is_judged_in_the_rows_dp() {
-    // The same finger is 700 dp/s on the screen, which is 1,400 dp/s of a row drawn at half size.
+    // 700 dp/s on the screen is 1,400 dp/s of a row drawn at half size.
     let half = Transform::scale_about(0.5, (0.0, 0.0));
     assert!(flick_commits(half), "fast in the row's own dp");
     assert!(!flick_commits(Transform::IDENTITY), "too slow unscaled");

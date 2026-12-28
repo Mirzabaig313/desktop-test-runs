@@ -1,5 +1,3 @@
-//! The fixture font of this crate's tests, and a picture format with its decoder.
-
 use framebind_core::image::{DecodeAsk, DecodedImage, ImageDecoder, ImageError, ImageHeader};
 use framebind_core::plugin::CancelToken;
 use framebind_text::{Font, FontCollection};
@@ -11,16 +9,13 @@ pub fn font() -> Font {
     Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses")
 }
 
-/// The fixture font as the one font of a collection.
 pub(crate) fn fonts() -> FontCollection {
     FontCollection::single(font())
 }
 
-/// The side of the test picture, in px.
 const SIDE_PX: u32 = 8;
 
-/// A decoder of the tests' own format: the width and height as two little-endian `u32`s, then
-/// the RGBA bytes.
+/// Decodes a format of the tests' own: width and height as little-endian `u32`s, then RGBA bytes.
 pub(crate) struct TinyDecoder;
 
 impl ImageDecoder for TinyDecoder {
@@ -44,7 +39,6 @@ impl ImageDecoder for TinyDecoder {
     }
 }
 
-/// The test picture in [`TinyDecoder`]'s format.
 pub(crate) fn encoded() -> Zeroizing<Vec<u8>> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&SIDE_PX.to_le_bytes());

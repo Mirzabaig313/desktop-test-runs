@@ -1,4 +1,4 @@
-//! `animated_show`: the fade, the height, the exit's child, and reduce motion.
+//! Tests of `animated_show`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{AnimatedShow, animated_show};
 
-/// Panel A in an `animated_show` with `options`, above the yellow box.
+/// Panel A in an `animated_show`, above the yellow box.
 struct Shown {
     app: TestApp,
     on: Signal<bool>,
@@ -76,19 +76,19 @@ impl Shown {
         after_helper(&self.app).1
     }
 
-    /// The top and the height of the panel as drawn, whole, before the clip.
+    /// The top and the height of the panel before the clip.
     fn panel(&self) -> (f32, f32) {
         let [_, y, _, h] = boxes(&self.app, RED)[0].1;
         (y, h)
     }
 }
 
-/// A tween of [`TWEEN_MS`] along a straight line, for the tests that count frames.
+/// A linear tween of [`TWEEN_MS`], for the tests that count frames.
 fn linear(show: AnimatedShow) -> AnimatedShow {
     show.easing(Easing::Linear).duration_ms(TWEEN_MS)
 }
 
-/// [`linear`] with the opacity alone, for the tests of the fade.
+/// [`linear`] for the opacity alone.
 fn fade_only(show: AnimatedShow) -> AnimatedShow {
     linear(show).expand(false)
 }
@@ -109,7 +109,7 @@ fn showing_fades_the_child_in() {
     assert_eq!(*s.log.built.borrow(), ["A"]);
 }
 
-/// Draws frames until one draws nothing, and gives how many were drawn.
+/// Draws frames until one draws nothing and returns how many were drawn.
 fn frames_until_rest(s: &mut Shown) -> u32 {
     let mut drawn = 0;
     while s.app.frame() {
@@ -127,7 +127,6 @@ fn the_default_fade_is_composes_spring() {
     // 150 ms of a critically damped spring of stiffness 400: 1 - (1 + 20 t) e^(-20 t).
     s.app.frames(9);
     assert_close(s.opacity(), 0.800_85);
-    // Within 0.01 of its end at 332 ms, which is where Compose ends it.
     assert_eq!(10 + frames_until_rest(&mut s), SPRING_FRAMES);
     assert_eq!(s.opacity(), 1.0);
 }
@@ -156,7 +155,7 @@ fn the_default_size_is_composes_spring() {
     s.app.frames(9);
     assert_close(s.opacity(), 0.800_85);
     assert_close(s.height(), 80.085);
-    // It ends 1 px from its size, later than the fade ends 0.01 from 1.
+    // The height ends later than the fade.
     assert_eq!(10 + frames_until_rest(&mut s), SIZE_SPRING_FRAMES);
     assert_eq!((s.opacity(), s.height()), (1.0, 100.0));
     s.turn(false, 1);
@@ -181,8 +180,7 @@ fn a_default_motion_turned_round_keeps_its_speed() {
     s.turn(false, 9);
     let (before, height) = (s.opacity(), s.height());
     assert_close(before, 0.255);
-    // The spring keeps its velocity: one frame after the turn it is still going down, where a
-    // tween would already be going up.
+    // The spring keeps its velocity and still goes down for a frame. A tween would go up.
     s.turn(true, 1);
     assert!(
         s.opacity() < before,
@@ -209,7 +207,7 @@ fn a_default_hiding_child_keeps_focus() {
     let mut s = Shown::new(true, |show| show);
     let (focus, panel) = (s.env.focus, s.log.newest.get());
     s.app.update(|| focus.set(panel));
-    // The box is still on its way after the fade, and the child goes with the later of the two.
+    // The height moves on after the fade, and the child goes when both have ended.
     s.turn(false, SIZE_SPRING_FRAMES - 1);
     assert_eq!(s.opacity(), 0.0);
     assert_eq!(s.app.update(|| focus.get_untracked()), panel);
@@ -220,7 +218,7 @@ fn a_default_hiding_child_keeps_focus() {
 
 #[test]
 fn an_app_duration_or_curve_makes_the_motion_a_tween() {
-    // 300 ms is Compose's own length for a tween.
+    // A tween is 300 ms long by default.
     let mut s = Shown::new(false, |show| show.easing(Easing::Linear));
     s.turn(true, 10);
     assert_close(s.opacity(), 9.0 / 18.0);
@@ -231,7 +229,7 @@ fn an_app_duration_or_curve_makes_the_motion_a_tween() {
 
 #[test]
 fn duration_and_easing_shape_the_fade() {
-    // Frame 16 shows 250 ms: half of 500.
+    // Frame 16 shows 250 ms, half of 500.
     let mut s = Shown::new(false, |show| fade_only(show).duration_ms(500));
     s.turn(true, TWEEN_FRAMES);
     assert_close(s.opacity(), 0.5);
@@ -264,7 +262,7 @@ fn hiding_keeps_the_child_until_the_fade_ends() {
 fn a_stalled_frame_does_not_cut_the_fade() {
     let mut s = Shown::new(true, fade_only);
     s.turn(false, 1);
-    // One frame moves an animation by 64 ms at most, whatever time passed.
+    // One frame moves an animation by at most 64 ms.
     s.app.advance_ms(400);
     s.app.frame();
     assert_close(s.opacity(), 1.0 - 64.0 / 250.0);
@@ -318,7 +316,7 @@ fn showing_during_a_hide_reverses_with_one_child() {
     s.turn(false, 9);
     let (before, height) = (s.opacity(), s.height());
     assert!(before > 0.3 && before < 0.6, "{before}");
-    // The clock already runs, so the first frame moves: one of the 15 steps to the end.
+    // The clock already runs, so the first frame moves one of 15 steps.
     s.turn(true, 1);
     assert_close(s.opacity(), before + (1.0 - before) / 15.0);
     assert_close(s.height(), height + (100.0 - height) / 15.0);
@@ -346,7 +344,7 @@ fn expand_grows_the_height_from_zero() {
         let at = f32::from(n) / 15.0;
         assert_close(s.height(), 100.0 * at);
         assert_close(s.opacity(), at);
-        // Whole, its bottom edge at the bottom of the box.
+        // The child is whole, with its bottom edge at the bottom of the box.
         assert_close(s.panel().0, s.height() - 100.0);
         assert_close(s.panel().1, 100.0);
     }
@@ -378,7 +376,7 @@ fn expand_clips_the_child_to_the_height() {
     s.turn(false, 11);
     let height = s.height() - 60.0;
     assert!(height > 10.0 && height < 50.0, "{height}");
-    // The child is whole, so its upper part lies above the box.
+    // The upper part of the child lies above the box.
     assert_close(s.panel().0, 60.0 + height - 100.0);
     s.app.tap_at(5.0, 50.0);
     assert!(s.log.tapped.borrow().is_empty(), "above the clip");
@@ -392,7 +390,7 @@ fn the_bottom_edge_shows_first() {
     s.turn(true, 7);
     assert_close(s.height(), 40.0);
     assert_close(s.panel().0, -60.0);
-    // Found where it is drawn: the tap lands in the part that shows.
+    // Its bounds are those of the part that shows.
     let found = s.app.node(&Finder::label("A")).bounds_dp;
     assert_close(found.y0 as f32, 0.0);
     assert_close(found.y1 as f32, 40.0);
@@ -402,7 +400,7 @@ fn the_bottom_edge_shows_first() {
 
 #[test]
 fn a_low_childs_space_stays_gone() {
-    // 8 dp are 22 px: the box ends before the fade does, and the child is not there again.
+    // The height of 8 dp ends before the fade does, and must not come back.
     let mut s = Shown::new(true, |show| show);
     s.resize((100, 8), 1);
     s.turn(false, SPRING_FRAMES - 1);
@@ -420,7 +418,6 @@ fn a_shown_child_changes_its_height_at_once() {
         assert_eq!(s.height(), height as f32);
         s.app.assert_at_rest();
     }
-    // After a motion too.
     s.turn(false, SIZE_SPRING_FRAMES);
     s.turn(true, SIZE_SPRING_FRAMES);
     s.resize((100, 70), 1);
@@ -450,7 +447,7 @@ fn timed(show: AnimatedShow, duration_ms: Option<u32>) -> AnimatedShow {
     }
 }
 
-/// An absolutely placed child has no height in the flow and is drawn over what follows it.
+/// An absolutely placed child has no height in the flow.
 #[test]
 fn a_child_out_of_the_flow_shows() {
     for (duration_ms, reduce) in WAYS {
@@ -526,7 +523,7 @@ fn a_child_after_an_empty_one_grows() {
     assert_close(s.height(), 10.0);
 }
 
-/// A child its parent had shrunk leaves as it was shown, and does not jump to its whole height.
+/// The child does not jump to its whole height.
 #[test]
 fn a_shrunk_child_leaves_at_its_height() {
     let low = LayoutStyle {
@@ -573,7 +570,6 @@ fn without_expand_the_height_stays() {
     assert_eq!((s.height(), s.panel()), (100.0, (0.0, 100.0)));
 }
 
-/// At rest a child in a parent that is too low shrinks, as a child with no helper does.
 #[test]
 fn a_shown_child_shrinks_with_its_parent() {
     let low = LayoutStyle {

@@ -1,5 +1,5 @@
-//! The scroll physics: the content's motion (drag, fling, bounce) as a state machine with no
-//! signals and no runtime, fed events, frames and the host's fling reports by the view.
+//! The scroll physics: the content's motion as a state machine without signals. The view feeds it
+//! events, frames and the host's fling reports.
 
 use framebind_core::{FlingConfig, FlingCurve, FlingSample, ScrollStep, SpringConfig};
 
@@ -10,40 +10,33 @@ use super::phase::ScrollPhase;
 use super::spline::{fling_extent, spline, spline_time_at};
 use crate::settle::{RestFrame, spring_toward, valid_scale};
 
-/// The furthest the content goes past an edge, as a share of the viewport.
+/// As a share of the viewport.
 const MAX_OVERSCROLL: f32 = 0.25;
-/// How much of the finger's movement past an edge the content follows at first.
+/// The share of the finger's move that the content follows just past an edge.
 const RESISTANCE: f32 = 0.55;
-/// The spring that brings the content back to an edge.
+/// Brings the content back to an edge.
 const BOUNCE: SpringConfig = SpringConfig::SNAPPY;
-/// An accessibility page keeps this much (dp) of what showed in view, so the reader keeps
-/// its place.
+/// How much of a page stays in view on the next one, in dp.
 const PAGE_OVERLAP: f32 = 48.0;
-/// The spring of an animated scroll ([`Scroll::animate_to`]): Compose's default for
-/// `ScrollState.animateScrollTo` and `LazyListState.animateScrollBy`, `spring()`, which is
-/// critically damped (`DampingRatioNoBouncy`) at `StiffnessMedium`, 1,500.
+/// Compose's default `spring()`, which `ScrollState.animateScrollTo` uses.
 const ANIMATED_SCROLL: SpringConfig = SpringConfig::new(1_500.0, 1.0);
-/// The most viewports an animated scroll moves through. A target further away is jumped to
-/// this far short of it first, so a scroll to the far end of a long list builds the rows of
-/// these viewports and of the one it lands on, not every row on the way.
+/// The most viewports that an animated scroll moves through. It jumps the rest, so a long list does
+/// not build every row on the way.
 pub(super) const MAX_ANIMATED_VIEWPORTS: u32 = 3;
 
-/// The speed, in dp/s, at which a decay is over. Under it the content moves less than a
-/// hundredth of a dp in a frame, and what a decay has left to run is under half a dp
-/// (0.4995 times this speed).
+/// The speed in dp/s at which a decay ends. It then has less than half a dp left to go.
 pub(super) const DECAY_STOP_SPEED: f32 = 0.5;
 
-/// The motion a fling in the framework follows.
+/// The curve of a fling that the framework runs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Curve {
-    /// Android's `OverScroller` spline (`spline.rs`).
+    /// Android's `OverScroller` (`spline.rs`).
     Spline,
     /// UIKit's deceleration (`decay.rs`).
     Decay,
 }
 
-/// A fling in the framework along its curve from `from`, in direction `dir` (±1), released at
-/// `speed` dp/s. It covers `distance` dp in `duration_ms`.
+/// A fling along its curve from `from`, in the direction `dir` (1 or -1), released at `speed` dp/s.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Fling {
     from: f32,
@@ -56,7 +49,7 @@ pub(super) struct Fling {
 }
 
 impl Fling {
-    /// How far along the fling the content is `elapsed_ms` after the release, in dp.
+    /// In dp after `elapsed_ms`.
     fn travelled(&self, elapsed_ms: f32) -> f32 {
         match self.curve {
             Curve::Spline => self.distance * spline(elapsed_ms / self.duration_ms).0,
@@ -64,8 +57,8 @@ impl Fling {
         }
     }
 
-    /// When the content has gone `distance_dp` along the fling, in ms after the release, and
-    /// how fast it moves then, in dp/s.
+    /// When the content has gone `distance_dp`, in ms after the release, and its speed then in
+    /// dp/s.
     fn crossing(&self, distance_dp: f32) -> (f32, f32) {
         match self.curve {
             Curve::Spline => {
@@ -80,17 +73,13 @@ impl Fling {
     }
 }
 
-/// What moves the content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Motion {
     Idle,
-    /// Following the finger: the unresisted offset is `from − (finger − at)`, where `from` is
-    /// the offset at the claim (or at the down that stopped a fling, until the pan claims) and
-    /// `at` the finger's position along the axis then (dp from its `Down`). `caught` is how far
-    /// past the start and past the end the content was when it was grabbed: that much
-    /// overscroll follows the finger 1:1, the rest is resisted.
-    /// `finger` is where the finger is now, so the drag can be grabbed again from there when
-    /// the sizes change under it.
+    /// Follows the finger: without resistance the offset is `from - (finger - at)`. `from` and `at`
+    /// are the offset and the finger's position when the drag began. `caught` is how far past the
+    /// start and the end the content was then: that much follows the finger 1:1, and the rest is
+    /// resisted. `finger` is where the finger is now.
     Dragging {
         from: f32,
         at: f32,
@@ -98,76 +87,64 @@ pub(super) enum Motion {
         finger: f32,
     },
     Flinging(Fling),
-    /// Following a fling the host runs, from its reports (see `glide.rs`).
+    /// Follows a fling that the host runs (`glide.rs`).
     Gliding(Glide),
-    /// A spring towards `edge`, from the `side` of it the content is on (−1 before the start,
-    /// +1 past the end).
+    /// Springs towards `edge`. `side` is -1 before the start and 1 past the end.
     Settling {
         edge: f32,
         side: f32,
         v: f32,
     },
-    /// An animated scroll the app asked for: [`ANIMATED_SCROLL`] towards `to`, in the range,
-    /// at `v` dp/s. After a shift ([`Scroll::shift`]) `to` can lie out of the range until the
-    /// rest of [`Scroll::correct`] clamps it.
+    /// Springs to `to` with [`ANIMATED_SCROLL`]. After [`Scroll::shift`] the target can lie out of
+    /// the range until [`Scroll::correct`] clamps it.
     Animating {
         to: f32,
         v: f32,
     },
 }
 
-/// What moved the content last, for a list that keeps its rows still.
+/// What moved the content last, for a measured list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum LastMove {
-    /// A handle's row call: the content goes to a list's row, or rests there.
+    /// A handle's row call.
     RowCall,
-    /// An accessibility page.
+    /// A screen reader's page.
     Page,
-    /// Anything else.
     Other,
 }
 
-/// The scroll physics, with no signals: the view feeds it events and frames.
+/// See the module docs.
 #[derive(Debug)]
 pub(super) struct Scroll {
-    /// The offset shown, in dp (beyond `0..=max` while overscrolled).
+    /// In dp. Out of `0..=max` while overscrolled.
     pub(super) offset: f32,
-    /// The end of the scroll range: content length − viewport length, at least 0.
+    /// The content's length less the viewport's, at least 0.
     pub(super) max: f32,
     viewport: f32,
-    /// The content inset at the viewport's start and end, in dp (see `ContentInset`): the bars
-    /// that lie over the content there. A reveal and a page use the box between them.
+    /// The content inset at the viewport's start and end, in dp.
     lead: f32,
     trail: f32,
-    /// The sizes came from a layout (before that, nothing is clamped from above).
+    /// Whether the sizes come from a layout.
     known: bool,
     pub(super) motion: Motion,
-    /// What moved the content last, as a measured list has to know it.
     last_move: LastMove,
-    /// The fling limits of the last release (checked), which the bounce's throw-back keeps;
-    /// the default's before one.
+    /// The limits of the last release. A bounce that is thrown back into the content uses them too.
     fling_config: FlingConfig,
-    /// Physical pixels per dp, for the bounce's rest rule ([`Scroll::set_scale`]); 1 until the
-    /// view says.
+    /// Physical pixels per dp.
     scale: f32,
-    /// The frames the bounce's rest is judged by (see [`Scroll::advance`]).
     frame: RestFrame,
-    /// The frame, in ms, that the rest of the step in progress is judged by: not the part of
-    /// it a hand-over to the bounce has left (see [`Scroll::advance_by`]).
+    /// The frame length by which this step's rest is judged, in ms (see [`Scroll::advance_by`]).
     rest_ms: f32,
-    /// A drag down at the start is a pull (the view has a refresh): the content stays there.
+    /// Whether a drag down at the start is a pull to refresh, which holds the content.
     pulls: bool,
-    /// How far the finger pulled past the start in this drag, in dp; read it through
-    /// [`Scroll::pull`], as only a drag has one.
+    /// How far this drag has pulled, in dp. Read it through [`Scroll::pull`].
     pulled: f32,
 }
 
-/// Asks the host to run a fling at a speed (dp/s, above 0) along the view's axis, and says
-/// whether it will (see `HostFling::start`). The physics alone has none: `|_| false`.
+/// Asks the host to run a fling at a speed in dp/s, and returns whether it will.
 pub(super) type StartHost<'a> = dyn FnMut(f32) -> bool + 'a;
 
-/// `x` dp past an edge, resisted: starts at [`RESISTANCE`] of the finger and never reaches
-/// `cap`.
+/// What shows for `x` dp past an edge: [`RESISTANCE`] of it at first, and never as much as `cap`.
 pub(crate) fn rubber(x: f32, cap: f32) -> f32 {
     if cap <= 0.0 || x <= 0.0 {
         return 0.0;
@@ -175,7 +152,7 @@ pub(crate) fn rubber(x: f32, cap: f32) -> f32 {
     cap * RESISTANCE * x / (cap + RESISTANCE * x)
 }
 
-/// The inverse of [`rubber`]: the finger distance that shows `r` past the edge.
+/// The inverse of [`rubber`].
 pub(crate) fn unrubber(r: f32, cap: f32) -> f32 {
     if cap <= 0.0 || r <= 0.0 {
         return 0.0;
@@ -184,8 +161,7 @@ pub(crate) fn unrubber(r: f32, cap: f32) -> f32 {
     cap * r / (RESISTANCE * (cap - r))
 }
 
-/// What shows `x` dp (unresisted) past an edge when `caught` dp of it were grabbed there:
-/// 1:1 up to `caught`, then resisted, continuing from it.
+/// What shows for `x` dp past an edge when the drag began `caught` dp past it.
 fn past(x: f32, caught: f32, cap: f32) -> f32 {
     if x <= caught {
         x
@@ -214,32 +190,29 @@ impl Scroll {
         }
     }
 
-    /// Makes a drag down at the start a pull, which holds the content there, instead of a
-    /// stretch past the edge. A fling into the start bounces as before.
+    /// Makes a drag down at the start a pull, which holds the content.
     pub(super) fn hold_pulls(&mut self) {
         self.pulls = true;
     }
 
-    /// How far the finger holds the content pulled past the start, in dp of the finger's own
-    /// move; 0 with no drag.
+    /// How far the finger pulls the content past the start, in dp of its own move. 0 without a
+    /// drag.
     pub(super) fn pull(&self) -> f32 {
         if self.dragging() { self.pulled } else { 0.0 }
     }
 
-    /// The physical pixels per dp the content is drawn at (1 when it is not a positive number).
     pub(super) fn set_scale(&mut self, scale: f32) {
         self.scale = valid_scale(scale);
     }
 
-    /// The content inset at the viewport's start and end, in dp (finite and at least 0, as
-    /// `ContentInset` keeps them).
+    /// In dp.
     pub(super) fn set_insets(&mut self, lead: f32, trail: f32) {
         self.lead = finite(lead).max(0.0);
         self.trail = finite(trail).max(0.0);
     }
 
-    /// The part of the viewport no bar covers, `lo..hi` in dp from its start: the viewport less
-    /// the insets, or the whole viewport when the insets leave nothing between them.
+    /// The part of the viewport between the insets, `lo..hi` in dp, or all of it when they leave
+    /// nothing.
     fn visible(&self) -> (f32, f32) {
         let (lo, hi) = (self.lead, self.viewport - self.trail);
         if hi > lo {
@@ -257,7 +230,7 @@ impl Scroll {
         (0.0..=self.max).contains(&o)
     }
 
-    /// The offset shown for an unresisted offset `raw` of a drag that caught `caught`.
+    /// The offset shown for an unresisted offset `raw`.
     fn band(&self, raw: f32, caught: (f32, f32)) -> f32 {
         let cap = self.cap();
         if raw < 0.0 {
@@ -269,10 +242,8 @@ impl Scroll {
         }
     }
 
-    /// A touch went down. Returns whether it is swallowed (no tap): while the content moves.
-    /// A fling, a bounce or an animated scroll stops and the finger holds the content where it
-    /// shows: a drag with no movement, as a trackpad scroll's begin starts (past an edge, the
-    /// overscroll it caught follows the finger 1:1 back towards the edge).
+    /// A touch went down. It stops a moving content and holds it. Returns whether to swallow the
+    /// tap, which is when the content moved.
     pub(super) fn down(&mut self) -> bool {
         if self.moves_by_itself() {
             self.drag_start(0.0);
@@ -282,14 +253,12 @@ impl Scroll {
         }
     }
 
-    /// Whether the content moves with no finger on it: a fling, a glide, a bounce or an
-    /// animated scroll.
+    /// Whether the content moves without a finger.
     pub(super) fn moves_by_itself(&self) -> bool {
         !matches!(self.motion, Motion::Idle | Motion::Dragging { .. })
     }
 
-    /// The pan claimed with the finger at `at`. Grabbed past an edge, the content stays where
-    /// it is shown and follows the finger 1:1 back towards the edge.
+    /// A drag began with the finger at `at`.
     pub(super) fn drag_start(&mut self, at: f32) {
         let at = finite(at);
         let caught = ((-self.offset).max(0.0), (self.offset - self.max).max(0.0));
@@ -303,12 +272,11 @@ impl Scroll {
         };
     }
 
-    /// Whether a finger is dragging the content.
     pub(super) fn dragging(&self) -> bool {
         matches!(self.motion, Motion::Dragging { .. })
     }
 
-    /// The finger moved to `at`. Not finite: ignored.
+    /// The finger moved to `at`. Ignored if it is not finite.
     pub(super) fn drag_to(&mut self, at: f32) {
         if !at.is_finite() {
             return;
@@ -322,8 +290,8 @@ impl Scroll {
         {
             let mut raw = from - (at - start);
             if self.pulls {
-                // Past the start by more than it was grabbed at: a pull, given back first when
-                // the finger goes back up.
+                // The part past the start is a pull. It is given back first when the finger goes
+                // back up.
                 self.pulled = (-raw - caught.0).max(0.0);
                 raw = raw.max(-caught.0);
             }
@@ -337,24 +305,19 @@ impl Scroll {
         }
     }
 
-    /// The finger moved by `delta` dp since its last position (a trackpad scroll's update).
-    /// Ignored unless dragging.
+    /// The finger moved by `delta` dp, as in a trackpad scroll.
     pub(super) fn drag_by(&mut self, delta: f32) {
         if let Motion::Dragging { finger, .. } = self.motion {
             self.drag_to(finger + delta);
         }
     }
 
-    /// Whether there is content to scroll to: the sizes are known and it is longer than the
-    /// viewport.
     pub(super) fn scrollable(&self) -> bool {
         self.known && self.max > 0.0
     }
 
-    /// Where the content would be after a move of `delta` dp (a drag of that length: a positive
-    /// delta shows content from before the start), clamped to the range, when that is not where
-    /// it is now. `None` at the edge the move points at, before the sizes are known and for a
-    /// delta that is not finite.
+    /// Where a move of `delta` dp takes the content, or `None` when it cannot move that way. A
+    /// positive `delta` goes towards the start.
     fn moved_by(&self, delta: f32) -> Option<f32> {
         if !self.known || !delta.is_finite() {
             return None;
@@ -363,9 +326,8 @@ impl Scroll {
         (to != self.offset).then_some(to)
     }
 
-    /// A wheel notch moves the content by `delta` dp, clamped to the range: no rubber band, no
-    /// fling. It stops any motion, as a jump does. Returns whether the content moved: not at the
-    /// edge the step points at (see [`Scroll::moved_by`]).
+    /// Moves the content by `delta` dp, clamped to the range, and stops any motion. Returns whether
+    /// it moved.
     pub(super) fn wheel_step(&mut self, delta: f32) -> bool {
         let Some(to) = self.moved_by(delta) else {
             return false;
@@ -376,12 +338,12 @@ impl Scroll {
         true
     }
 
-    /// Whether a trackpad scroll whose first move is `delta` dp is the view's: when it can move
-    /// that way, so a view at its edge passes the scroll outwards. A `delta` of 0 has no
-    /// direction (the begin had none, or it is the second offer of a begin no view took with its
-    /// move): the view takes it when it has content to scroll, so a list stretches at its edge
-    /// when nothing around it can move. A view with a refresh takes a move down at its start
-    /// too, however short its content: it is a pull.
+    /// Whether the view takes a trackpad scroll that starts with a move of `delta` dp: only if it
+    /// can move that way, so that a view at its edge leaves the scroll to the one around it.
+    ///
+    /// A `delta` of 0 has no direction. It is also the second offer of a scroll that no view took,
+    /// and any view with something to scroll takes it, to stretch at its edge. A move down at the
+    /// start of a view with a refresh is a pull.
     pub(super) fn takes_begin(&self, delta: f32) -> bool {
         if self.pulls && self.known && delta >= 0.0 && self.offset <= 0.0 {
             return true;
@@ -393,8 +355,6 @@ impl Scroll {
         }
     }
 
-    /// The phase the motion is in: a fling on the framework's curve and one the host runs are
-    /// both `Flinging`.
     pub(super) fn phase(&self) -> ScrollPhase {
         match self.motion {
             Motion::Idle => ScrollPhase::Idle,
@@ -405,16 +365,14 @@ impl Scroll {
         }
     }
 
-    /// Whether the content follows a fling the host runs.
+    /// Whether the content follows a fling that the host runs.
     pub(super) fn gliding(&self) -> bool {
         matches!(self.motion, Motion::Gliding(_))
     }
 
-    /// The finger lifted, moving at `finger_v` dp/s along the axis, under the host's `config`
-    /// (checked here: an app can write bad limits into `Env::fling`). In range it flings, on
-    /// the host's fling when `start_host` takes it; past an edge it springs back. Returns
-    /// whether the content moves on (a frame ticker is needed). Ignored unless dragging (a jump
-    /// during the drag ended it).
+    /// The finger lifted at `finger_v` dp/s. In range the content flings, and past an edge it
+    /// springs back. Returns whether it moves on. `config` is checked here, as an app can write bad
+    /// limits into `Env::fling`.
     pub(super) fn release_with(
         &mut self,
         finger_v: f32,
@@ -427,7 +385,7 @@ impl Scroll {
         self.fling_config = config.checked();
         let max = self.fling_config.max_speed;
         let v = (-finite(finger_v)).clamp(-max, max);
-        // The release of a pull still going down ends there: it is no fling into the start.
+        // The release of a pull is no fling into the start.
         let v = if self.pulled > 0.0 { v.max(0.0) } else { v };
         if self.in_range(self.offset) {
             self.fling_with(v, start_host)
@@ -436,19 +394,16 @@ impl Scroll {
         }
     }
 
-    /// [`Scroll::release_with`] for the physics alone: no host, the limits it has.
     #[cfg(test)]
     pub(super) fn release(&mut self, finger_v: f32) -> bool {
         self.release_with(finger_v, self.fling_config, &mut |_| false)
     }
 
-    /// Flings from the current offset at `v` dp/s: on a fling the host runs when `start_host`
-    /// takes it, or else on the config's curve (the decay for [`FlingCurve::Decay`], the
-    /// spline for any other). Returns whether it moves.
+    /// Flings from the current offset at `v` dp/s, on the host if `start_host` takes it. Returns
+    /// whether the content moves.
     ///
-    /// The host is asked for at most the config's `max_speed`: a release is capped already,
-    /// a bounce's throw-back may be faster. The decay is capped the same way; the spline keeps
-    /// the speed as given, as it always has.
+    /// The host and the decay are held to `max_speed`, which a bounce that is thrown back can
+    /// exceed. The spline is not.
     pub(super) fn fling_with(&mut self, v: f32, start_host: &mut StartHost<'_>) -> bool {
         let speed = v.abs().min(self.fling_config.max_speed);
         if v.abs() >= self.fling_config.min_speed && start_host(speed) {
@@ -461,13 +416,13 @@ impl Scroll {
         }
     }
 
-    /// [`Scroll::fling_with`] for the physics alone: on the spline.
+    /// On the spline.
     #[cfg(test)]
     pub(super) fn fling(&mut self, v: f32) -> bool {
         self.fling_on_spline(v)
     }
 
-    /// Flings from the current offset at `v` dp/s along the spline. Returns whether it moves.
+    /// Returns whether the content moves.
     fn fling_on_spline(&mut self, v: f32) -> bool {
         let (distance, duration_ms) = fling_extent(v);
         if v.abs() < self.fling_config.min_speed || !(distance > 0.0 && duration_ms > 0.0) {
@@ -486,7 +441,7 @@ impl Scroll {
         true
     }
 
-    /// Flings from the current offset at `v` dp/s on the decay. Returns whether it moves.
+    /// Returns whether the content moves.
     fn fling_on_decay(&mut self, v: f32) -> bool {
         let speed = v.abs();
         let duration_ms = decay_duration_ms(speed, DECAY_STOP_SPEED);
@@ -506,8 +461,8 @@ impl Scroll {
         true
     }
 
-    /// Springs to the nearest edge from the current offset with velocity `v`. Returns whether
-    /// it moves.
+    /// Springs to the nearest edge from the current offset, starting at `v`. Returns whether the
+    /// content moves.
     pub(super) fn settle(&mut self, v: f32) -> bool {
         let edge = self.offset.clamp(0.0, self.max);
         let d = self.offset - edge;
@@ -516,8 +471,8 @@ impl Scroll {
             return false;
         }
         let side = if d != 0.0 { d.signum() } else { v.signum() };
-        // A critically damped spring leaving its target at v₀ peaks v₀ / (ω·e) away from it:
-        // limit an outward velocity so the bounce stays within the cap.
+        // A critically damped spring that leaves its target at v₀ peaks v₀ / (ω·e) away from it.
+        // Limits the speed so the bounce stays within the cap.
         let outward = self.cap() * BOUNCE.angular_frequency() * std::f32::consts::E;
         let v = if v * side > 0.0 {
             side * v.abs().min(outward)
@@ -528,23 +483,17 @@ impl Scroll {
         true
     }
 
-    /// [`Scroll::advance`] with no host: no report (a glide moves on at its last speed) and no
-    /// host to ask (a bounce thrown back into the content flings on the spline). The physics
-    /// tests step this way. Returns whether it is still moving. (The name predates host flings;
-    /// `scroll/tests/mod.rs` calls it.)
+    /// [`Scroll::advance`] without a host.
     #[cfg(test)]
     pub(super) fn step(&mut self, dt_ms: f32) -> bool {
         self.advance(dt_ms, None, &mut |_| false)
     }
 
-    /// Moves on by one frame of `dt_ms`, a glide following `report` (the host's latest on its
-    /// fling; `None` before the first). A bounce thrown back into the content flings on, on the
-    /// host's fling when `start_host` takes it. Returns whether it is still moving.
+    /// Moves on by a frame of `dt_ms` and returns whether the content still moves. A glide follows
+    /// the host's latest `report`.
     ///
-    /// `dt_ms` is the time since the last call: the display's frame interval, except on the
-    /// first call after a start, which gets the time since the start. A bounce is at rest by
-    /// the half-pixel rule, which asks what a frame moves it by, so it is judged by the longer
-    /// of this call's time and the one before it (see [`RestFrame`]).
+    /// The first call after a start gets the time since the start, which can be very short, so a
+    /// bounce's rest is judged through [`RestFrame`].
     pub(super) fn advance(
         &mut self,
         dt_ms: f32,
@@ -555,10 +504,9 @@ impl Scroll {
         self.advance_by(dt_ms, report, start_host)
     }
 
-    /// Moves on by `dt_ms` of the frame `advance` began: all of it, or what is left of it
-    /// when the content hands over to the bounce at an edge partway through. The bounce still
-    /// judges its rest by the whole frame, never by the leftover: a fling that reaches an edge
-    /// late in a frame would look slow, and snap to the edge with no bounce.
+    /// Moves on by `dt_ms`, which can be the rest of a frame after the content reached an edge. The
+    /// bounce's rest is still judged by the whole frame. By the rest of it a fling that arrives
+    /// late would look slow and not bounce.
     pub(super) fn advance_by(
         &mut self,
         dt_ms: f32,
@@ -577,8 +525,7 @@ impl Scroll {
         }
     }
 
-    /// Steps the animated scroll towards `to` by `dt_ms`. It ends on `to` by [`spring_toward`]'s
-    /// half-pixel rule over the whole frame, as a bounce does. Returns whether it still moves.
+    /// Returns whether it still moves.
     fn step_animation(&mut self, to: f32, v: f32, dt_ms: f32) -> bool {
         let (mut offset, mut v) = (self.offset, v);
         let moving = spring_toward(
@@ -598,12 +545,8 @@ impl Scroll {
         moving
     }
 
-    /// Springs the content to `to`, clamped into the range, from where it shows. A target more
-    /// than [`MAX_ANIMATED_VIEWPORTS`] viewports away is jumped to that far short of it first.
-    /// It replaces any motion: a drag ends, a fling stops, a bounce springs to the target
-    /// instead, and an animated scroll on its way starts again from rest towards the new target.
-    /// Before the sizes are known it jumps, and a target where the content rests already moves
-    /// nothing. Refused when not finite. Returns whether the content moves on by itself.
+    /// Springs the content to `to`, clamped into the range, in place of any other motion. Before
+    /// the sizes are known it jumps. Returns whether the content moves on by itself.
     pub(super) fn animate_to(&mut self, to: f32) -> bool {
         if !to.is_finite() {
             return self.moves_by_itself();
@@ -622,17 +565,12 @@ impl Scroll {
             self.motion = Motion::Idle;
             return false;
         }
-        // From rest, as Compose's does: a critically damped spring that starts still never
-        // passes its target, so the content stays between where it was and the target.
+        // From rest, as Compose does. The spring then never passes its target.
         self.motion = Motion::Animating { to, v: 0.0 };
         true
     }
 
-    /// Steps the spring towards `edge` (see [`Motion::Settling`]) by `dt_ms`. It is at rest, and
-    /// snaps to the edge, by [`spring_toward`]'s half-pixel rule over the whole frame (see
-    /// [`Scroll::advance_by`]): a bounce under half a pixel out, moving under half a pixel a
-    /// frame and not about to move further out, ends where it would show nothing more. A step
-    /// of no time leaves the bounce as it is. Returns whether it is still moving.
+    /// Returns whether it still moves. A step of no time changes nothing.
     fn step_bounce(
         &mut self,
         edge: f32,
@@ -654,7 +592,7 @@ impl Scroll {
             self.scale,
         );
         if d * side < 0.0 {
-            // Thrown back over the edge into the content: fling on from there.
+            // Thrown back over the edge into the content: flings on from there.
             self.offset = edge + d;
             return if self.in_range(self.offset) {
                 self.fling_with(v, start_host)
@@ -676,8 +614,8 @@ impl Scroll {
         let elapsed_ms = f.elapsed_ms + dt_ms;
         let at = f.from + f.dir * f.travelled(elapsed_ms);
         if !self.in_range(at) {
-            // It crossed an edge during this step: from the moment it did, the spring takes
-            // the velocity it had then, for the rest of the step.
+            // It crossed an edge in this step. The spring takes over at the speed it had there, for
+            // the rest of the step.
             let edge = at.clamp(0.0, self.max);
             let (time_ms, speed) = f.crossing((edge - f.from) * f.dir);
             let v = f.dir * speed;
@@ -694,10 +632,8 @@ impl Scroll {
         true
     }
 
-    /// New sizes along the axis, in dp. At rest or flinging, an offset out of the new range is
-    /// clamped into it (a fling then stops); a bounce retargets its edge; a drag is grabbed
-    /// again where the finger is (see [`Scroll::regrab`]). Returns whether the content stopped
-    /// moving.
+    /// Takes new sizes along the axis, in dp. An offset out of the new range is clamped, which
+    /// stops a fling. Returns whether the content stopped moving.
     pub(super) fn set_sizes(&mut self, viewport: f32, content: f32) -> bool {
         let (viewport, content) = (finite(viewport).max(0.0), finite(content).max(0.0));
         let (old_viewport, old_max) = (self.viewport, self.max);
@@ -731,11 +667,9 @@ impl Scroll {
         }
     }
 
-    /// The range changed under an animated scroll to `to` at `v` dp/s: the target moves into
-    /// the new range, and an offset out of it is clamped into it, as at rest. A target that
-    /// moved is sprung to from rest: at its old speed the spring would pass a target that came
-    /// nearer, past the new end. Returns whether the content stopped moving: it shows the target
-    /// already.
+    /// The range changed under an animated scroll. A target that had to move is sprung to from
+    /// rest, as the spring could pass it at its old speed. Returns whether the content stopped
+    /// moving.
     fn retarget(&mut self, to: f32, v: f32) -> bool {
         let clamped = to.clamp(0.0, self.max);
         let (to, v) = if clamped == to {
@@ -754,13 +688,11 @@ impl Scroll {
         false
     }
 
-    /// The sizes changed under a finger at `finger` (the end of the range was `old_max`): the
-    /// content stays where it shows, except that past the new end it shows no further out than
-    /// it did past the old one (at most the overscroll cap), and the drag goes on from there as
-    /// if just grabbed. Without it, rows removed under the finger leave the offset far past the
-    /// new end until the release, and a list shows nothing.
+    /// The sizes changed under a finger. The content stays where it is, except that past the new
+    /// end it shows no further out than it did past the old one. Without this, rows removed under
+    /// the finger would leave the list blank until the release.
     ///
-    /// A pull stays as far as it is: a refresh that puts rows in does not take it back.
+    /// A pull keeps its length, so a refresh that inserts rows does not take it back.
     fn regrab(&mut self, finger: f32, old_max: f32) {
         let pulled = self.pulled;
         let cap = self.cap();
@@ -780,34 +712,29 @@ impl Scroll {
         }
     }
 
-    /// What moved the content last.
     pub(super) fn last_move(&self) -> LastMove {
         self.last_move
     }
 
-    /// The length of the viewport in dp; 0 until the sizes are known.
+    /// In dp. 0 until the sizes are known.
     pub(super) fn viewport(&self) -> f32 {
         self.viewport
     }
 
-    /// The jump or the animated scroll that just started goes to a list's row: the list keeps
-    /// the target on the row's top ([`Scroll::correct`]) until something else moves the content
-    /// (a drag, a wheel step, a jump, another animated scroll).
+    /// The jump or the animated scroll that just started goes to a list's row. The list keeps the
+    /// target on that row until something else moves the content.
     pub(super) fn bring_row(&mut self) {
         self.last_move = LastMove::RowCall;
     }
 
-    /// The rows of a list changed height above the ones in view: the content moves by `by` dp
-    /// with them, and its length is `content` dp from now on. Every motion goes on as if nothing
-    /// moved ([`Scroll::shift`]), and an overscroll stays as far out as it is. An offset in the
-    /// range stays in the new one.
+    /// Rows above the ones in view changed their height. The content moves by `by` dp with them and
+    /// is now `content` dp long. Every motion goes on, and an overscroll stays as it is.
     ///
-    /// `row_top` is where the top of the row a row call asked for lies now: an animated scroll
-    /// goes on to it at its speed, and content at rest is put there, as near as the range allows.
+    /// `row_top` is where the row of a row call lies now. An animated scroll goes on to it, and a
+    /// content at rest is put there.
     ///
-    /// It comes before the layout's new sizes ([`Scroll::set_sizes`]), which then find the range
-    /// they expect: after them a fling past the old end would have stopped, and a drag past it
-    /// would count the move as overscroll.
+    /// Call it before [`Scroll::set_sizes`] gets the new sizes, which would otherwise stop a fling
+    /// past the old end.
     pub(super) fn correct(&mut self, by: f32, content: f32, row_top: Option<f32>) {
         if !by.is_finite() || !content.is_finite() || row_top.is_some_and(|top| !top.is_finite()) {
             return;
@@ -820,7 +747,7 @@ impl Scroll {
             return;
         }
         let max = (content - self.viewport).max(0.0);
-        // Where the old end lies once it moved with the content, and how far past it the view is.
+        // Where the old end lies after the move, and how far past it the view is.
         let old_end = self.max + by;
         let past = (self.offset - self.max).max(0.0);
         if self.in_range(self.offset) {
@@ -838,8 +765,7 @@ impl Scroll {
             }
             Motion::Dragging { finger, .. } if max != old_end => self.regrab(finger, old_end),
             Motion::Settling { side, v, .. } if side > 0.0 => {
-                // A grid's new width can shorten the content by more than the view moves: the bounce
-                // goes on no further out than it was.
+                // A grid's new width can shorten the content by more than the view moves.
                 self.offset = self.offset.min(max + past);
                 self.motion = Motion::Settling { edge: max, side, v };
             }
@@ -850,10 +776,9 @@ impl Scroll {
         }
     }
 
-    /// Sends an animated scroll moving at `v` dp/s on to `to`. A target that came nearer is not
-    /// passed: the critically damped spring reaches a target `d` dp ahead without passing it up
-    /// to a speed of `d` times its angular frequency, so a faster one is slowed to that, and one
-    /// whose target is behind it now starts again from rest.
+    /// Sends an animated scroll on to `to`. Up to a speed of its angular frequency times the
+    /// distance, a critically damped spring does not pass its target, so a faster one is slowed
+    /// down.
     fn aim(&mut self, to: f32, v: f32) {
         let ahead = to - self.offset;
         let most = ahead * ANIMATED_SCROLL.angular_frequency();
@@ -863,14 +788,9 @@ impl Scroll {
         };
     }
 
-    /// Moves the offset by `delta` dp and every motion's reference with it, so the motion goes
-    /// on as if nothing moved: a drag's start offset (the finger keeps the content it holds), a
-    /// fling's start, a glide's base (the host's distance is the same), an animated scroll's
-    /// target past the content (the rows that took the change lie before it), and a bounce's edge
-    /// at the end (the end moves with the content). A target before the content, and the edge of a
-    /// bounce at the start, stay: what changed lies after them. Nothing stops and the phase
-    /// stays. It clamps nothing and does not move the end of the range: [`Scroll::correct`]
-    /// does. Refused when not finite.
+    /// Moves the offset and the reference of every motion by `delta` dp, so the motion goes on as
+    /// if nothing had moved. A target before the content and the start edge stay, as the change
+    /// lies after them. Clamps nothing: [`Scroll::correct`] does.
     pub(super) fn shift(&mut self, delta: f32) {
         if !delta.is_finite() {
             return;
@@ -907,8 +827,8 @@ impl Scroll {
         };
     }
 
-    /// Jumps to `to` (clamped once the sizes are known), stopping any motion, even when it is
-    /// where the content already is. Refused when not finite. Returns whether it jumped.
+    /// Jumps to `to` and stops any motion. Returns whether it jumped: not to a value that is not
+    /// finite.
     pub(super) fn jump(&mut self, to: f32) -> bool {
         if !to.is_finite() {
             return false;
@@ -923,23 +843,21 @@ impl Scroll {
         true
     }
 
-    /// Jumps a page towards `step` from where the content shows (clamped into the range): a
-    /// viewport less [`PAGE_OVERLAP`], or half a viewport when that is more, clamped to the
-    /// range. It stops any motion. Returns whether it moved: not when it is at that end
-    /// already, nor before the sizes are known.
+    /// Jumps by a page: the visible part less [`PAGE_OVERLAP`], but at least half of it. Returns
+    /// whether the content moved.
     pub(super) fn page(&mut self, step: ScrollStep) -> bool {
         if !self.known {
             return false;
         }
         let from = self.offset.clamp(0.0, self.max);
-        // The box between the bars is the page: what a bar covers is not read.
+        // What a bar covers has not been read.
         let (lo, hi) = self.visible();
         let span = hi - lo;
         let length = (span - PAGE_OVERLAP).max(span / 2.0);
         let to = match step {
             ScrollStep::Back => from - length,
             ScrollStep::Forward => from + length,
-            // A step this view does not know moves nothing.
+            // A step added later.
             _ => return false,
         }
         .clamp(0.0, self.max);
@@ -951,11 +869,8 @@ impl Scroll {
         true
     }
 
-    /// Shows `top..bottom` (dp in the viewport, where the content is painted now) between the
-    /// insets with the least move: nothing when it already shows there, its top at the top
-    /// inset when it is longer than the box between the insets. Refused while dragging (the
-    /// user's scroll wins; the view asks again at the release), before the sizes are known, and
-    /// for a rect that is not finite. Returns whether it jumped.
+    /// Scrolls the least it can to show `top..bottom`, in dp of the viewport, between the insets.
+    /// Refused during a drag: the view asks again after it. Returns whether it jumped.
     pub(super) fn reveal(&mut self, top: f32, bottom: f32) -> bool {
         if !self.known || !(top.is_finite() && bottom.is_finite()) || self.dragging() {
             return false;

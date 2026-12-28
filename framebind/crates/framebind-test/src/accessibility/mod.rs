@@ -1,40 +1,35 @@
-//! `TestApp`'s view of the accessibility tree: finders, and actions as a screen reader sends
-//! them.
-
 use accesskit::{Action, ActionRequest, NodeId, TreeId, TreeUpdate};
 
 use crate::app::TestApp;
 use crate::finder::{Finder, FoundNode};
 
-/// The most labels a failure message lists, so a large tree cannot flood a test log.
+/// The most labels a failure message lists.
 const MAX_LISTED_LABELS: usize = 12;
 
 #[cfg(test)]
 mod tests;
 
-/// Builds the platform side's tree from `update`, which panics on a malformed one, as a
-/// platform adapter would.
+/// Panics on a malformed tree, as a platform's accessibility adapter would.
 fn assert_well_formed(update: &TreeUpdate) {
     drop(accesskit_consumer::Tree::new(update.clone(), false));
 }
 
 impl TestApp {
-    /// The accessibility tree, built the first time it is asked for and again whenever the app
-    /// reports a change of it, as a host does ([`App::take_accessibility_change`](framebind_core::App::take_accessibility_change)), and kept
-    /// until then. A change of semantics is reported at once; one of layout, text or scroll
-    /// position waits for the frame that paints it, so a test that changed state calls
-    /// [`frame`](Self::frame) or [`settle`](Self::settle) first.
+    /// The accessibility tree, rebuilt when the app reports a change
+    /// ([`App::take_accessibility_change`](framebind_core::App::take_accessibility_change)).
     ///
-    /// Building the tree hands the waiting [announcements](framebind_core::announce) over, as it
-    /// does on a phone: a test of announcements reads
-    /// `AppCounts::of(app).pending_announcements` before any finder builds the tree. Each build
-    /// is also checked as a platform adapter would take it.
+    /// A change of semantics shows at once. A change of layout, text or scroll position shows after
+    /// the next frame, so call [`frame`](Self::frame) or [`settle`](Self::settle) first.
+    ///
+    /// Building the tree takes the waiting [announcements](framebind_core::announce), and every
+    /// finder builds it. A test of announcements reads `AppCounts::of(app).pending_announcements`
+    /// before that.
     ///
     /// # Panics
     ///
     /// When the tree is malformed.
     pub fn tree(&mut self) -> &TreeUpdate {
-        // Asked on every call, as a host does after a frame: it takes the app's note of a change.
+        // Called every time, because it also clears the app's note of a change.
         let changed = self.app.take_accessibility_change();
         let update = match self.tree.take() {
             Some(update) if !changed => update,
@@ -61,9 +56,7 @@ impl TestApp {
     ///
     /// # Panics
     ///
-    /// When no node matches (the message lists the labels or the nodes of that role the tree
-    /// has), or more than one does (the message says so; a role picks one when the nodes differ
-    /// in it).
+    /// When no node matches or more than one does. The message lists what the tree has instead.
     pub fn node(&mut self, find: &Finder) -> FoundNode {
         let found = self.nodes(find);
         let count = found.len();
@@ -79,8 +72,7 @@ impl TestApp {
         !self.nodes(find).is_empty()
     }
 
-    /// The value of the one node the finder matches, as a screen reader reads it with the label.
-    /// A failure message never prints it.
+    /// The value of the one node the finder matches. A failure message never prints it.
     ///
     /// # Panics
     ///
@@ -94,12 +86,12 @@ impl TestApp {
             .and_then(|(_, node)| node.value().map(str::to_owned))
     }
 
-    /// Sends `Action::Click` to the one node the finder matches, as a screen reader does.
+    /// Clicks the one node the finder matches, as a screen reader does.
     ///
     /// # Panics
     ///
-    /// As [`node`](Self::node), and when the app refuses the click (a disabled element, or one
-    /// that is not clickable).
+    /// As [`node`](Self::node), and when the app refuses the click because the element is disabled
+    /// or not clickable.
     pub fn accessibility_click(&mut self, find: &Finder) {
         let id = self.node(find).id;
         assert!(
@@ -109,8 +101,8 @@ impl TestApp {
         );
     }
 
-    /// Sends `action` to the one node the finder matches and returns the app's answer: false
-    /// when it refuses, for the negative tests of a rejected action.
+    /// Sends `action` to the one node the finder matches, as a screen reader does. Returns false
+    /// when the app refuses it.
     ///
     /// # Panics
     ///
@@ -129,7 +121,6 @@ impl TestApp {
         })
     }
 
-    /// The failure message for a finder that matched nothing, with what the tree has instead.
     fn missing(&mut self, find: &Finder) -> String {
         let head = format!("no node with {}", find.describe());
         let nodes = &self.tree().nodes;
@@ -137,7 +128,6 @@ impl TestApp {
             if find.wanted_label().is_none() {
                 return head;
             }
-            // The labels of the nodes of that role: what the test may have meant.
             let same: Vec<_> = nodes.iter().filter(|(_, n)| n.role() == role).collect();
             if same.is_empty() {
                 return format!("{head}; no node has role {role:?}");
@@ -155,7 +145,6 @@ impl TestApp {
     }
 }
 
-/// The failure message for a finder that matched `count` nodes.
 fn ambiguous(find: &Finder, count: usize) -> String {
     let head = format!("{count} nodes with {}", find.describe());
     if find.wanted_role().is_some() {
@@ -165,7 +154,6 @@ fn ambiguous(find: &Finder, count: usize) -> String {
     }
 }
 
-/// The labels as `"a", "b"`, at most `MAX_LISTED_LABELS`, then how many more.
 fn listed<'a>(labels: impl Iterator<Item = Option<&'a str>>) -> String {
     let labels: Vec<_> = labels.flatten().collect();
     let shown: Vec<_> = labels

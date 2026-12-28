@@ -1,5 +1,5 @@
-//! The field a waiting [`clipboard_cut`](crate::clipboard_cut) belongs to: named by the flush
-//! after the cut, and the cut dropped once that field could no longer take a tap or a key.
+//! The field a waiting [`clipboard_cut`](crate::clipboard_cut) belongs to. The cut is dropped once
+//! that field could no longer take a tap or a key.
 
 use framebind_text::EditBuffer;
 
@@ -10,12 +10,9 @@ use crate::reactive::{Signal, untrack};
 use crate::text_input::TextInputSlot;
 
 impl App {
-    /// After a flush: names the field of a cut that waits for its confirmation (the focused
-    /// field whose buffer is the cut's), or drops the cut when no such field has the focus,
-    /// or when its field lost the focus or was disabled since (see [`App::cut_field_usable`]).
-    /// A cut dropped once stays dropped, so a field that is focused or enabled again deletes
-    /// nothing at a late confirmation. A cut of a text a secret field shows is refused whole,
-    /// its queued copy withdrawn (`Outbox::refuse_cut`).
+    /// After a flush: names the field of a cut that waits for its confirmation, or drops the cut
+    /// when that field can no longer be edited. A dropped cut stays dropped. A cut of text that a
+    /// secret field shows is refused, and its queued copy withdrawn.
     pub(super) fn sync_cut(&self) {
         let Some((buffer, element)) = self.outbox.waiting_cut() else {
             return;
@@ -35,9 +32,7 @@ impl App {
         }
     }
 
-    /// Whether a field of a secret kind, or one over a secret buffer, shows `buffer`
-    /// ([`App::is_secret_input`]): the kind decides, not the buffer alone, so a plain buffer in a
-    /// secret field counts. Only a waiting cut asks, so the scan of the tree costs nothing at rest.
+    /// Whether a secret field shows `buffer`. A plain buffer in a field of a secret kind counts.
     fn is_shown_in_secret_input(&self, buffer: Signal<EditBuffer>) -> bool {
         let inputs: Vec<TextInputSlot> = {
             let tree = self.tree.borrow();
@@ -53,10 +48,8 @@ impl App {
             .any(|input| self.is_secret_input(input))
     }
 
-    /// Whether the cut from `buffer` in field `e` may still delete: `e` has the focus, its
-    /// text input edits `buffer`, and it is neither [disabled](crate::Semantics::disabled)
-    /// nor its [enabled value](crate::BuildCx::bind_enabled) false, and its config is not
-    /// [read-only](crate::InputConfig::read_only).
+    /// Whether the cut from `buffer` in field `e` may still delete: `e` has the focus, edits
+    /// `buffer`, and is neither disabled nor read-only.
     pub(super) fn cut_field_usable(&self, e: ElementId, buffer: Signal<EditBuffer>) -> bool {
         let Some((focused, input)) = self.focused_input() else {
             return false;
@@ -78,9 +71,8 @@ impl App {
     }
 }
 
-/// Whether `a` and `b` are one signal. `Signal` has no equality of its own; each signal's
-/// value is its own allocation, so two handles read the same value only when they are one
-/// signal. False when either is disposed. Call inside [`Runtime::enter`](crate::Runtime::enter).
+/// Whether `a` and `b` are the same signal. Each signal's value is its own allocation, so comparing
+/// addresses is enough. False when either is disposed.
 fn same_buffer(a: Signal<EditBuffer>, b: Signal<EditBuffer>) -> bool {
     untrack(|| a.try_with(|x| b.try_with(|y| std::ptr::eq(x, y))))
         .flatten()

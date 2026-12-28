@@ -1,5 +1,5 @@
-//! The attributes above an item: which of them a record keeps, and whether they take the item out
-//! of a shipped build.
+//! The attributes above an item: which of them a record keeps, and whether a shipped build has the
+//! item.
 
 use super::lexer::{Token, line};
 use super::parser::{Cursor, split_commas};
@@ -15,20 +15,19 @@ pub enum Standing {
     Hidden,
 }
 
-/// What the attributes above one item say.
 #[derive(Clone, Debug, Default)]
 pub struct Attributes {
     pub standing: Standing,
     /// `#[macro_export]`.
     pub exported: bool,
-    /// The file `#[path = "..."]` names.
+    /// The file that `#[path = "..."]` names.
     pub path: Option<String>,
-    /// Under a `cfg` that no shipped build meets: a test's, or cargo-fuzz's (D-TEST-11).
+    /// Under a `cfg` that no shipped build meets: a test's, or cargo-fuzz's.
     pub unshipped: bool,
     /// The other `cfg` attributes, as written.
     pub cfgs: Vec<String>,
-    /// The attributes that are part of the promise: `non_exhaustive`, `repr`, the derives (in
-    /// alphabetical order, as their order means nothing) and an enum's `default` variant.
+    /// `non_exhaustive`, `repr`, the derives in alphabetical order, and an enum's `default`
+    /// variant.
     pub kept: Vec<String>,
 }
 
@@ -38,7 +37,7 @@ impl Attributes {
         let mut out = Attributes::default();
         while cursor.at("#") {
             cursor.advance();
-            // `#![...]`, a module's own attribute, says nothing the record keeps.
+            // A module's own attribute, `#![...]`, is not recorded.
             let inner = cursor.eat("!");
             let body = cursor.group();
             if !inner {
@@ -93,8 +92,8 @@ impl Attributes {
     }
 }
 
-/// Whether a shipped build meets the `cfg` condition: `None` when it depends on the target or on
-/// a feature.
+/// Whether a shipped build meets the `cfg` condition: `None` when it depends on the target or on a
+/// feature.
 fn shipped(condition: &[Token]) -> Option<bool> {
     let name = condition.first()?.text.as_str();
     let argument = condition.get(2..condition.len().max(3) - 1).unwrap_or(&[]);

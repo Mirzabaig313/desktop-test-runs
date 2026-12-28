@@ -1,5 +1,3 @@
-//! The paths of an app's folders on both desktop systems, and which folders an app reads.
-
 use std::cell::RefCell;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -18,12 +16,10 @@ use crate::testing::{lines, recording_log};
 
 const APP: &str = "dev.example.Notes";
 
-/// An absolute path on every system the tests run on. Nothing is made there.
 fn absolute(name: &str) -> PathBuf {
     std::env::temp_dir().join(name)
 }
 
-/// The XDG folders of [`APP`] with these variables set and no other.
 fn xdg(set: &[(&str, PathBuf)]) -> Option<AppFolders> {
     xdg_folders(APP, |name| {
         let (_, value) = set.iter().find(|(set, _)| *set == name)?;
@@ -31,7 +27,6 @@ fn xdg(set: &[(&str, PathBuf)]) -> Option<AppFolders> {
     })
 }
 
-/// The app's files in the folder `data` of the user's programs.
 fn data_files(data: &Path) -> PathBuf {
     data.join(APP).join("files")
 }
@@ -131,7 +126,6 @@ fn some_folders(name: &str) -> AppFolders {
     AppFolders::new(at.join("files"), at.join("cache"), at.join("no_backup")).expect("absolute")
 }
 
-/// What the root of `config`'s app reads while it is built, and the lines of the step.
 fn read_by_the_root(
     adjust: impl FnOnce(AppConfig) -> AppConfig,
     find: impl FnOnce(&str) -> Option<AppFolders>,

@@ -1,5 +1,3 @@
-//! Making an app, time, frames and settling.
-
 use framebind_core::testing;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,8 +9,8 @@ use crate::support::{first_quad_width, width_app, width_box};
 
 const MS: i64 = 1_000_000;
 
-/// An app whose box widens by one dp on each of the first `ticks` frames, then stays; with
-/// `ticks` of `None` it never stops. Returns the app and how many times the ticker ran.
+/// An app whose box widens by one dp on each of the first `ticks` frames, or on every frame for
+/// `None`. Returns the app and how many times the ticker ran.
 fn ticking_app(ticks: Option<u32>) -> (TestApp, Rc<Cell<u32>>) {
     let runs = Rc::new(Cell::new(0));
     let counted = runs.clone();

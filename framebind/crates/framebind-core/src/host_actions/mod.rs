@@ -1,23 +1,12 @@
-//! One-shot actions the platform carries out for the app: open a link ([`open_url`]), share a
-//! text ([`share_text`]), play a haptic ([`haptic`]) and open the app's own settings page
-//! ([`open_app_settings`]). Each queues a [`PlatformRequest`], which the host takes with
-//! [`App::take_requests`](crate::App::take_requests) and carries out; none answers with a
-//! result, so a link that nothing on the device opens fails without an error to the app.
+//! Actions the platform carries out for the app: open a link ([`open_url`]), share a text
+//! ([`share_text`]), play a haptic ([`haptic`]) and open the app's settings page
+//! ([`open_app_settings`]).
 //!
-//! The checks that decide what may leave the app are here, so every host applies one rule. All
-//! four read [`Env::foreground`](crate::Env::foreground) untracked: in the background the host
-//! cannot start another app or show a sheet, so a link, a share and the settings page are
-//! refused there ([`ActionError::Background`]) and a haptic is dropped. `Ok` says the request was
-//! queued, not that it was carried out: the Apple hosts drop a link, a share or the settings page
-//! they take while the app is shown but not active (on the iPhone under a system alert or Control
-//! Center, on the Mac behind another app), and the app is not told.
-//!
-//! The outbox keeps at most one pending request of each of these four kinds: a newer one
-//! replaces the older, and a replaced link or text is wiped before it drops. Going to the
-//! background drops those still waiting (wiped the same way), so a host never gets one there.
-//!
-//! Neither a link nor a shared text is ever logged, and their requests' `Debug` prints lengths
-//! only.
+//! Each queues a [`PlatformRequest`] that the host takes with
+//! [`App::take_requests`](crate::App::take_requests). The checks on what may leave the app are
+//! here, so that all hosts apply the same ones. At most one request of each kind waits, and a newer
+//! one replaces it. A link or text that is replaced, or dropped because the app goes to the
+//! background, is wiped.
 
 #[cfg(test)]
 mod tests;
@@ -26,25 +15,20 @@ use std::fmt;
 
 use crate::text_input::{Outbox, PlatformRequest, outbox, wipe_request};
 
-/// The longest link [`open_url`] takes, in bytes (8 KiB). A longer one is refused with
-/// [`ActionError::TooLong`].
+/// The longest link [`open_url`] takes, in bytes.
 pub const MAX_URL_BYTES: usize = 8_192;
 
-/// The longest text [`share_text`] takes, in bytes (64 KiB, UTF-8). A longer one is refused
-/// with [`ActionError::TooLong`].
+/// The longest text [`share_text`] takes, in bytes.
 pub const MAX_SHARE_TEXT_BYTES: usize = 65_536;
 
-/// How many requests of one host action's kind wait in the outbox at most: a newer one
-/// replaces the older ([`Outbox::replace_kind`]).
+/// A newer request of a kind replaces the waiting one ([`Outbox::replace_kind`]).
 pub(crate) const MAX_PENDING_PER_KIND: usize = 1;
 
-/// The link schemes [`open_url`] takes, compared without case. Public so that every host
-/// repeats the same list before it opens a link.
+/// The link schemes [`open_url`] takes, in any letter case. Hosts check them again before they open
+/// a link.
 pub const URL_SCHEMES: [&str; 4] = ["https", "http", "mailto", "tel"];
 
-/// A haptic, named by what it means; the host picks the platform's own feedback for it.
-///
-/// Exhaustive: it travels in [`PlatformRequest::Haptic`], and a host must handle a new kind.
+/// A haptic, named by its meaning. The host picks the platform's feedback for it.
 ///
 /// Exhaustive: a new variant may come in any release ([what is promised](crate#what-is-promised)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,17 +37,17 @@ pub enum Haptic {
     Tap,
     /// A long press was recognised.
     LongPress,
-    /// The selection moved to another item (a picker's step, a segment).
+    /// The selection moved to another item, for example in a picker.
     Selection,
-    /// A switch or check box turned on.
+    /// A switch or checkbox turned on.
     ToggleOn,
-    /// A switch or check box turned off.
+    /// A switch or checkbox turned off.
     ToggleOff,
-    /// An action finished as asked.
+    /// An action succeeded.
     Confirm,
     /// An action was refused or failed.
     Reject,
-    /// A drag crossed the point where its action fires (a swipe's or a pull's threshold).
+    /// A drag crossed the point at which its action fires.
     Threshold,
 }
 
@@ -71,16 +55,15 @@ pub enum Haptic {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ActionError {
-    /// The app is in the background ([`Env::foreground`](crate::Env::foreground) is false),
-    /// where the host cannot carry the action out. Also the answer in a runtime with no app.
+    /// The app is in the background ([`Env::foreground`](crate::Env::foreground) is false), or the
+    /// runtime has no app.
     Background,
     /// The link or the text is empty.
     Empty,
-    /// The link is past [`MAX_URL_BYTES`] or the text past [`MAX_SHARE_TEXT_BYTES`].
+    /// The link is longer than [`MAX_URL_BYTES`] or the text longer than [`MAX_SHARE_TEXT_BYTES`].
     TooLong,
-    /// The link holds a byte outside printable ASCII (a space, a control byte, any non-ASCII
-    /// byte) or a `\`, or is an `https` or `http` link without `//` and a host; or the text holds
-    /// NUL.
+    /// The link holds a `\` or a byte outside printable ASCII, or is an `https` or `http` link
+    /// without a host. Or the text holds a NUL.
     BadText,
     /// The link's scheme is not one of [`URL_SCHEMES`], or it has none.
     SchemeNotAllowed,
@@ -100,28 +83,16 @@ impl fmt::Display for ActionError {
 
 impl std::error::Error for ActionError {}
 
-/// Asks the platform to open `url` with the app that handles it (a browser, a mail or phone
-/// app): queues a [`PlatformRequest::OpenUrl`], its scheme in lower case and the rest as
-/// written. The whole link, its query and fragment
-/// included, goes to that app, so never put a token or a secret in it. A newer link replaces
-/// one the host has not taken yet.
+/// Asks the platform to open `url` in the app that handles it, such as a browser or a mail app.
+/// That app gets the whole link, so never put a token or a secret in it.
 ///
-/// Refused with [`ActionError::Background`] in the background; [`ActionError::Empty`] for an
-/// empty link; [`ActionError::TooLong`] past [`MAX_URL_BYTES`]; [`ActionError::BadText`] for a
-/// byte outside printable ASCII (0x21 to 0x7E: no space, no control byte, nothing beyond
-/// ASCII), for a `\` (no character of a link, and parsers read it apart: `https://a.b\@evil.org/`
-/// names `a.b` to one and `evil.org` to another), and for an `https` or `http` link without `//`
-/// and a host; and
-/// [`ActionError::SchemeNotAllowed`] when the bytes before the first `:`, compared without
-/// case, are not one of [`URL_SCHEMES`].
+/// A newer link replaces one that the host has not taken yet. `Ok` means that the link was queued.
+/// The app is not told when nothing opens it. The Apple hosts drop it while the app is shown but
+/// not active, for example under a system alert.
 ///
-/// Percent-encode every character a link may not hold raw. The Apple hosts open only a link that
-/// `URL` keeps as written, so a raw `"`, `<`, `>`, `[`, `]`, `^`, backtick, `{`, `|` or `}` after
-/// the host, a second `@` before the host, a second `#`, or a `%` without two hex digits is refused
-/// there with the platform's refusal feedback.
-///
-/// `Ok` says the link was queued. The Apple hosts drop it while the app is shown but not active
-/// (under a system alert, behind another app's window), and the app is not told.
+/// Percent-encode every character that a link may not hold as it is. The Apple hosts refuse a link
+/// that `URL` would change, such as one with a raw `"`, `<`, `[` or `|` after the host, a second
+/// `#`, or a `%` without two hex digits.
 ///
 /// ```
 /// use framebind_core::{ActionError, open_url};
@@ -135,7 +106,13 @@ impl std::error::Error for ActionError {}
 ///
 /// # Errors
 ///
-/// [`ActionError`], as above. Nothing is queued then.
+/// - [`ActionError::Background`] in the background.
+/// - [`ActionError::Empty`] for an empty link.
+/// - [`ActionError::TooLong`] past [`MAX_URL_BYTES`].
+/// - [`ActionError::BadText`] for a byte outside 0x21 to 0x7E, for a `\`, and for an `https` or
+///   `http` link without `//` and a host. Parsers disagree on a `\`: in `https://a.b\@evil.org/`
+///   one reads the host `a.b` and another `evil.org`.
+/// - [`ActionError::SchemeNotAllowed`] for a scheme that is not one of [`URL_SCHEMES`].
 ///
 /// # Panics
 ///
@@ -147,29 +124,26 @@ pub fn open_url(url: &str) -> Result<(), ActionError> {
     }
     let scheme_len = check_url(url)?;
     let mut url = url.to_owned();
-    // Lower case for every host: a platform may match a scheme by case.
+    // Some platforms match a scheme by case.
     url[..scheme_len].make_ascii_lowercase();
     queue(&out, PlatformRequest::OpenUrl { url });
     Ok(())
 }
 
-/// Asks the platform to show its share sheet with `text`: queues a
-/// [`PlatformRequest::ShareText`]. The text goes to the app the user picks, and the sheet's
-/// preview shows its start; no platform marks a share sensitive, so share a secret only on the
-/// user's explicit action. A newer text replaces one the host has not taken yet, and the
-/// replaced text is wiped.
+/// Asks the platform to show its share sheet with `text`. The app that the user picks gets the
+/// text, and the sheet shows the start of it. No platform treats a share as sensitive, so share a
+/// secret only when the user asks for it.
 ///
-/// Refused with [`ActionError::Background`] in the background; [`ActionError::Empty`] for an
-/// empty text; [`ActionError::TooLong`] past [`MAX_SHARE_TEXT_BYTES`]; and
-/// [`ActionError::BadText`] for a text that holds NUL.
-///
-/// `Ok` says the text was queued. The Apple hosts drop it while the app is shown but not active
-/// (under a system alert, behind another app's window) or while a share is already opening; the app
-/// is not told.
+/// A newer text replaces one that the host has not taken yet, which is wiped. `Ok` means that the
+/// text was queued. The Apple hosts drop it while the app is shown but not active or while another
+/// share is opening.
 ///
 /// # Errors
 ///
-/// [`ActionError`], as above. Nothing is queued then.
+/// - [`ActionError::Background`] in the background.
+/// - [`ActionError::Empty`] for an empty text.
+/// - [`ActionError::TooLong`] past [`MAX_SHARE_TEXT_BYTES`].
+/// - [`ActionError::BadText`] for a text with a NUL.
 ///
 /// # Panics
 ///
@@ -197,9 +171,8 @@ pub fn share_text(text: &str) -> Result<(), ActionError> {
     Ok(())
 }
 
-/// Asks the platform to play the haptic `kind`: queues a [`PlatformRequest::Haptic`]. Dropped
-/// without an error in the background, where nothing is felt. A newer haptic replaces one the
-/// host has not taken yet.
+/// Asks the platform to play the haptic `kind`. Does nothing in the background. A newer haptic
+/// replaces one that the host has not taken yet.
 ///
 /// # Panics
 ///
@@ -211,17 +184,15 @@ pub fn haptic(kind: Haptic) {
     }
 }
 
-/// Asks the platform to open this app's own page of the system settings, where the user
-/// changes what the app may do (a permission refused for good among them): queues a
-/// [`PlatformRequest::OpenAppSettings`], at most one at a time.
+/// Asks the platform to open the app's page in the system settings, where the user can grant a
+/// permission that was refused for good.
 ///
-/// `Ok` says the request was queued. The iPhone's host drops it while the app is shown but not
-/// active (under a system alert), and the Mac's always, since macOS has no such page; the app is
-/// not told.
+/// `Ok` means that the request was queued. The iPhone's host drops it while the app is shown but
+/// not active. The Mac's host always drops it, because macOS has no such page.
 ///
 /// # Errors
 ///
-/// [`ActionError::Background`] in the background. Nothing is queued then.
+/// [`ActionError::Background`] in the background.
 ///
 /// # Panics
 ///
@@ -235,16 +206,14 @@ pub fn open_app_settings() -> Result<(), ActionError> {
     Ok(())
 }
 
-/// Queues `request` in place of the pending request of its kind; the replaced link or text is
-/// wiped before it drops.
+/// Queues `request` and wipes the one of its kind that it replaces.
 fn queue(out: &Outbox, request: PlatformRequest) {
     if let Some(replaced) = out.replace_kind(request) {
         wipe_request(replaced);
     }
 }
 
-/// Drops the host actions still waiting in `out`, a link's and a share's text wiped: the app
-/// went to the background, where the host can carry none out.
+/// Drops the waiting host actions and wipes their texts. For an app that goes to the background.
 pub(crate) fn drop_pending(out: &Outbox) {
     out.drop_where(|r| {
         matches!(
@@ -257,7 +226,7 @@ pub(crate) fn drop_pending(out: &Outbox) {
     });
 }
 
-/// [`open_url`]'s checks of `url`, in its order; the length of its scheme in bytes.
+/// The checks of [`open_url`]. Returns the length of the scheme in bytes.
 fn check_url(url: &str) -> Result<usize, ActionError> {
     if url.is_empty() {
         return Err(ActionError::Empty);
@@ -286,9 +255,8 @@ fn check_url(url: &str) -> Result<usize, ActionError> {
     Ok(scheme.len())
 }
 
-/// Whether `rest`, what follows a web link's `scheme:`, is `//` and a host: the authority (up
-/// to the first `/`, `?` or `#`), after any user part (up to its last `@`) and before any port,
-/// is not empty. An IPv6 host is what lies between `[` and its closing `]`.
+/// Whether `rest`, the part of a web link after `scheme:`, is `//` and a host. A user part before
+/// an `@` and a port do not count as one. An IPv6 host is in brackets.
 fn has_host(rest: &str) -> bool {
     let Some(after) = rest.strip_prefix("//") else {
         return false;

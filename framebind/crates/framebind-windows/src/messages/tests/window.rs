@@ -1,5 +1,3 @@
-//! Size and DPI messages.
-
 use framebind_host::host::viewport::viewport_from_window;
 
 use super::super::window::*;
@@ -16,7 +14,7 @@ fn a_size_message_decodes_both_sides() {
         width_px: 1_280,
         height_px: 720,
     });
-    // SIZE_RESTORED and SIZE_MAXIMIZED.
+    // `SIZE_RESTORED` and `SIZE_MAXIMIZED`.
     for kind in [0, 2] {
         assert_eq!(size(WM_SIZE, kind, sides(1_280, 720)), sized);
     }
@@ -29,7 +27,7 @@ fn a_minimised_window_has_no_size() {
 
 #[test]
 fn an_unknown_size_kind_is_refused() {
-    // SIZE_MAXSHOW and SIZE_MAXHIDE are about another window.
+    // `SIZE_MAXSHOW` and `SIZE_MAXHIDE` are about another window.
     for kind in [3, 4, 5, 0x1_0000, usize::MAX] {
         assert_eq!(size(WM_SIZE, kind, sides(800, 600)), None);
     }
@@ -38,8 +36,7 @@ fn an_unknown_size_kind_is_refused() {
 
 #[test]
 fn a_side_past_the_bound_is_refused_later() {
-    // The sides are unsigned, so the largest is 65,535 and never negative; the viewport step
-    // refuses it.
+    // The sides are unsigned. The viewport refuses one this large.
     let Some(SizeChange::Sized {
         width_px,
         height_px,
@@ -118,14 +115,14 @@ fn another_message_is_no_dpi_change() {
 fn losing_the_focus_or_activation_ends_the_input() {
     assert!(input_lost(WM_KILLFOCUS, 0));
     assert!(input_lost(WM_CANCELMODE, 0));
-    // WA_INACTIVE, with the minimised flag in the high word or not.
+    // `WA_INACTIVE`, also with the minimised flag in the high word.
     assert!(input_lost(WM_ACTIVATE, 0));
     assert!(input_lost(WM_ACTIVATE, words(0, 1)));
 }
 
 #[test]
 fn an_activation_keeps_the_input() {
-    // WA_ACTIVE and WA_CLICKACTIVE.
+    // `WA_ACTIVE` and `WA_CLICKACTIVE`.
     assert!(!input_lost(WM_ACTIVATE, 1));
     assert!(!input_lost(WM_ACTIVATE, 2));
     assert!(!input_lost(WM_SIZE, 0));
@@ -139,7 +136,7 @@ fn the_sessions_end_is_in_the_second_message() {
         assert_eq!(asked, Some(SessionEnd::Asked), "wparam {wparam}");
     }
     assert_eq!(session_end(WM_ENDSESSION, 0), Some(SessionEnd::GoesOn));
-    // Any value but 0 is Windows' TRUE.
+    // Windows' `TRUE` is any value but 0.
     for wparam in [1, 2, usize::MAX] {
         assert_eq!(session_end(WM_ENDSESSION, wparam), Some(SessionEnd::Ends));
     }

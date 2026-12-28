@@ -1,5 +1,5 @@
-//! The arrows a container takes ([`BuildCx::on_arrow_key`]), the places [`move_focus`] knows, a
-//! pinned element's place in the order, and a handle bound twice.
+//! The arrows a container takes ([`BuildCx::on_arrow_key`]), the places [`move_focus`] knows,
+//! pinned elements, and a handle bound twice.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -10,7 +10,6 @@ use crate::{
     Signal, Visual, move_focus, move_focus_or_else, signal,
 };
 
-/// A tappable box 100 x 40 dp.
 fn tappable(cx: &mut BuildCx) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, || sized(100.0, 40.0));
@@ -34,7 +33,6 @@ struct Ids {
 struct Rig {
     app: App,
     ids: Ids,
-    /// What the container was asked, and whether it takes the keys.
     log: Rc<RefCell<Vec<(Key, ElementId)>>>,
     takes: Rc<Cell<bool>>,
 }
@@ -111,7 +109,6 @@ impl Rig {
         std::mem::take(&mut *self.log.borrow_mut())
     }
 
-    /// Where the focus is after a request for `to`.
     fn moved(&mut self, to: FocusTo) -> Option<ElementId> {
         self.app.update(|| move_focus(to));
         self.focused()
@@ -127,7 +124,7 @@ fn a_container_hears_arrows_with_its_child() {
         assert_eq!(r.key(key), [(key, cells[1])]);
         assert_eq!(r.focused(), Some(boxes[3]), "taken: it moves nothing");
     }
-    // Refused, the focus moves on in its order. Tab never comes.
+    // Tab never comes to the container.
     r.takes.set(false);
     assert_eq!(r.key(Key::Up).len(), 1);
     assert_eq!(r.focused(), Some(boxes[2]));
@@ -139,7 +136,6 @@ fn a_container_hears_arrows_with_its_child() {
 fn arrows_outside_or_in_a_group_stay_away() {
     let mut r = rig();
     let Ids { boxes, before, .. } = r.ids;
-    // A focus group in a child keeps its arrows.
     r.focus(boxes[4]);
     assert!(r.key(Key::Right).is_empty());
     assert_eq!(r.focused(), Some(boxes[5]));
@@ -165,13 +161,11 @@ fn move_focus_finds_each_place() {
     assert_eq!(r.moved(FocusTo::PreviousIn(container)), Some(boxes[1]));
     assert_eq!(r.moved(FocusTo::After(container)), Some(after));
     assert_eq!(r.moved(FocusTo::Before(container)), Some(before));
-    // Round an end, as Tab goes.
     assert_eq!(r.moved(FocusTo::After(after)), Some(before));
     assert_eq!(
         r.moved(FocusTo::FirstIn(vec![cells[1], cells[0]])),
         Some(boxes[2])
     );
-    // Nothing there: the focus stays.
     assert_eq!(r.moved(FocusTo::FirstIn(Vec::new())), Some(boxes[2]));
     let update = r.ids.hidden;
     r.app.update(|| update.set(true));
@@ -189,13 +183,12 @@ fn a_request_that_finds_nothing_falls_back() {
     let Ids { cells, boxes, .. } = r.ids;
     r.focus(boxes[1]);
     let ran = Rc::new(Cell::new(0));
-    // Found: the fallback never runs.
     let n = ran.clone();
     r.app.update(move || {
         move_focus_or_else(FocusTo::FirstIn(vec![cells[1]]), move || n.set(n.get() + 1));
     });
     assert_eq!((r.focused(), ran.get()), (Some(boxes[2]), 0));
-    // Nothing there, five times over: more than the rounds a flush gives a bad focus.
+    // Five misses in a row: more than the rounds a flush gives a bad focus.
     fn after(times: u32, ran: Rc<Cell<u32>>, last: ElementId) {
         move_focus_or_else(FocusTo::FirstIn(Vec::new()), move || {
             ran.set(ran.get() + 1);
@@ -209,7 +202,6 @@ fn a_request_that_finds_nothing_falls_back() {
     let n = ran.clone();
     r.app.update(move || after(5, n, cells[0]));
     assert_eq!((r.focused(), ran.get()), (Some(boxes[0]), 5));
-    // One that never ends does, for this flush.
     fn forever(ran: Rc<Cell<u32>>) {
         move_focus_or_else(FocusTo::FirstIn(Vec::new()), move || {
             ran.set(ran.get() + 1);
@@ -220,15 +212,12 @@ fn a_request_that_finds_nothing_falls_back() {
     let n = ran.clone();
     r.app.update(move || forever(n));
     assert!((32..=40).contains(&ran.get()), "{}", ran.get());
-    // Replaced: neither runs.
     ran.set(100);
     r.app
         .update(|| move_focus(FocusTo::FirstIn(vec![cells[1]])));
     assert_eq!((r.focused(), ran.get()), (Some(boxes[2]), 100));
 }
 
-/// Three boxes in a row, the last pinned: it is first in the order and in the tree, and going back
-/// from it leaves it.
 #[test]
 fn a_pinned_element_is_read_first() {
     let made = slot::<([ElementId; 3], Env)>();

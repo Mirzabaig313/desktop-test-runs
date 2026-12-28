@@ -1,10 +1,7 @@
-//! The checked step from a window's size and scale to `App::set_viewport`.
-
 use crate::host::viewport::{
     MAX_DISPLAY_SCALE, MAX_SURFACE_SIDE_PX, MIN_DISPLAY_SCALE, Viewport, viewport_from_window,
 };
 
-/// The largest side, as the window size an OS reports it.
 const MAX_SIDE: i32 = MAX_SURFACE_SIDE_PX as i32;
 
 #[test]
@@ -17,7 +14,6 @@ fn a_window_within_the_bounds_passes() {
             scale: 1.5,
         })
     );
-    // The bounds themselves pass.
     assert_eq!(
         viewport_from_window(1, MAX_SIDE, MIN_DISPLAY_SCALE),
         Some(Viewport {

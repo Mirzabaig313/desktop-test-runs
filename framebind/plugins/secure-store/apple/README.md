@@ -5,7 +5,9 @@ over the **data protection keychain**, and over no other. It answers the Rust ha
 `framebind-plugin-secure-store` on the same channel and wire as the other platforms' halves.
 
 **A Mac app needs a signature with a provisioning profile.** An unsigned app, and one signed ad hoc,
-gets `NotSigned` from every call; the login keychain is never used in its place.
+gets `NotSigned` from every call; the login keychain is never used in its place. **`framebind build
+mac` makes no such signature,** also not with `--sign`, which passes no profile and no entitlements:
+sign the app that it built yourself, as the end of "What only a real device shows" says.
 
 ## Registering the half in an Apple app
 

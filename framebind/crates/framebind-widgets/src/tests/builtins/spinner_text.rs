@@ -10,10 +10,8 @@ use framebind_test::{Finder, TestApp, heap};
 use super::{assert_follows_theme_without_rebuild, glyph_box, glyph_height, phone_app};
 use crate::{SPACE, column, show_when, spinner};
 
-/// The spinner's own square, in dp.
 const SIDE: f64 = 24.0;
 
-/// The nodes with `role` in the tree, as (label, value).
 fn named(app: &mut TestApp, role: Role) -> Vec<(Option<String>, Option<String>)> {
     app.tree()
         .nodes
@@ -23,7 +21,6 @@ fn named(app: &mut TestApp, role: Role) -> Vec<(Option<String>, Option<String>)>
         .collect()
 }
 
-/// How many nodes say `words`, as their label or their value.
 fn saying(app: &mut TestApp, words: &str) -> usize {
     app.tree()
         .nodes
@@ -76,8 +73,8 @@ fn the_text_scales_and_the_spinner_keeps_size() {
     let name = Finder::label("Signing in");
     let before = app.node(&name).bounds_dp;
     assert_eq!((before.x1 - before.x0, before.y1 - before.y0), (SIDE, SIDE));
-    // The canvas gains one reactive node on its first repaint after a theme change (a plain
-    // spinner and a measured progress bar do too). Pass that once, so the check sees a rebuild.
+    // The canvas takes one reactive node on its first repaint after a theme change. Pass that once,
+    // so the check sees only a rebuild.
     app.app_mut().set_system_dark(true);
     app.frame();
     app.app_mut().set_system_dark(false);
@@ -106,7 +103,7 @@ fn a_spinner_without_text_is_unchanged() {
         [(Some("Loading".to_owned()), None)]
     );
     assert_eq!(saying(&mut app, "Loading"), 1);
-    // The canvas alone: the words add a row and their text element, and nothing else.
+    // The words add a row and their text element, and nothing else.
     let with_words = phone_app(|| column((spinner().text("Loading"),)));
     assert_eq!(
         with_words.counts().live_elements,
@@ -118,7 +115,7 @@ fn a_spinner_without_text_is_unchanged() {
 #[test]
 fn a_spinning_spinner_with_text_allocates_nothing() {
     let mut app = phone_app(|| column((spinner().text("Signing in"),)));
-    // Warm up: the first frames lay the words out and start the spinner's clock.
+    // The first frames lay the words out and start the spinner's clock.
     app.frames(16);
     // 512 display frames are about 68 steps of the spinner (8 a second).
     let (drawn, ops) = heap::count(|| {

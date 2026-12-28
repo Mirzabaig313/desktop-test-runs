@@ -1,6 +1,3 @@
-//! What only the Unix half has: the two ways of reading a size, pipes, devices and the kernel's
-//! folders.
-
 use std::process::Command;
 use std::sync::mpsc;
 
@@ -8,8 +5,7 @@ use super::super::tests::{Scratch, read, write_file};
 use super::*;
 use crate::testing::WAIT;
 
-/// Both ways of reading a size, on the open file at `path`: `fstat` (Android, Linux, the
-/// native Mac) and the seek (iOS targets).
+/// The size from `fstat` and from a seek, which iOS uses.
 fn both_sizes(path: &Path) -> [Result<u64, ImageError>; 2] {
     let mut file = open_without_waiting(path).expect("opened");
     let by_metadata = size_by_metadata(&file, &NO_KERNEL_DEVICES);
@@ -34,7 +30,6 @@ fn a_folder_has_no_size() {
     );
 }
 
-/// `FilePath` takes a Windows drive path; here it is a name below the working folder.
 #[test]
 fn a_drive_path_is_refused_here() {
     for path in [r"C:\x.png", "C:/x.png", r"C:\..\x.png"] {
@@ -43,8 +38,6 @@ fn a_drive_path_is_refused_here() {
     }
 }
 
-/// A FIFO with no writer: the open does not wait for one, and the reader refuses it at once,
-/// on either way of reading the size.
 #[test]
 fn the_file_reader_refuses_a_fifo_without_blocking() {
     let scratch = Scratch::new("fifo");
@@ -59,13 +52,11 @@ fn the_file_reader_refuses_a_fifo_without_blocking() {
     std::thread::spawn(move || {
         let _ = tx.send((read(&fifo, 1024), both_sizes(&fifo)));
     });
-    // A hang guard: an open or a read that waits for a writer never answers.
     let (result, sizes) = rx.recv_timeout(WAIT).expect("the reader did not block");
     assert_eq!(result, Err(ImageError::Io));
     assert_eq!(sizes, [Err(ImageError::Io), Err(ImageError::Io)]);
 }
 
-/// Character devices: not regular to `fstat`, and a size of 0 to the seek.
 #[test]
 fn the_file_reader_refuses_a_device() {
     for device in ["/dev/null", "/dev/zero"] {
@@ -77,8 +68,6 @@ fn the_file_reader_refuses_a_device() {
     }
 }
 
-/// Paths under `/proc/` and `/sys/` are refused before the open: `Io`, never `NotFound`, also
-/// where neither folder exists (a Mac).
 #[test]
 fn the_file_reader_refuses_proc() {
     for path in [
@@ -91,8 +80,7 @@ fn the_file_reader_refuses_proc() {
     ] {
         assert_eq!(read(Path::new(path), 1024), Err(ImageError::Io), "{path}");
     }
-    // The path check alone, as written, on every host: where `/proc` exists its files are also
-    // refused by their size, so only these asserts fail when the check goes.
+    // The path check alone. Where `/proc` exists its files are also refused by their size.
     for path in [
         "/proc",
         "/proc/self/status",
@@ -115,8 +103,6 @@ fn the_file_reader_refuses_proc() {
     }
 }
 
-/// A path with a `..` component is refused before the open, wherever it leads: `..` could climb
-/// into `/proc` or `/sys` past the path check.
 #[test]
 fn a_parent_component_is_refused() {
     let scratch = Scratch::new("parent");
@@ -130,15 +116,13 @@ fn a_parent_component_is_refused() {
     assert_eq!(read(&climbing, 1024), Err(ImageError::Io));
 }
 
-/// The device of `path`, as `fstat` reports it.
 #[cfg(not(target_os = "ios"))]
 fn device_of(path: &Path) -> u64 {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path).expect("metadata").dev()
 }
 
-/// A file on the device of `/proc` or `/sys` is refused after the open, so a symbolic link into
-/// either folder is: here a scratch folder's device stands in for `/proc`'s, as a Mac has none.
+/// The scratch folder's device stands in for `/proc`, which a Mac does not have.
 #[cfg(not(target_os = "ios"))]
 #[test]
 fn a_file_on_a_kernel_device_is_refused() {
@@ -179,8 +163,7 @@ fn a_file_on_a_kernel_device_is_refused() {
     );
 }
 
-/// Where `/proc` or `/sys` exists (Linux, Android), a symbolic link to one of their files is
-/// refused. On a Mac neither exists and the seam test above stands in.
+/// A Mac has neither folder. The test above covers it there.
 #[cfg(not(target_os = "ios"))]
 #[test]
 fn a_link_into_proc_or_sys_is_refused() {

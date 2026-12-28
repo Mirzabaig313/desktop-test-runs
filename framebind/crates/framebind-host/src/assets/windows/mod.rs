@@ -1,8 +1,7 @@
-//! The Windows half: no link is followed, and a name has to be the file's own, in its case.
+//! No link is followed, and a name has to match the file's own, including its case.
 //!
-//! The folder comes resolved, in its `\\?\` form, and a path is joined to that. Windows takes such
-//! a path as it is written: it drops no dot or space and looks for no device in it. The names are
-//! checked all the same (`names`, on plain strings, so every machine tests it).
+//! The folder is resolved to its `\\?\` form. Windows takes such a path literally, so a trailing
+//! dot or a device name has no special meaning, but `names` refuses them all the same.
 
 mod names;
 
@@ -21,15 +20,14 @@ use super::{joined, missing_or_io, resolved};
 #[cfg(windows)]
 use crate::files::HostFiles;
 
-/// Whether a program's assets `folder` may be followed to where it leads: not when it is a link or
-/// a junction, or cannot be looked at. It is opened as itself, so a link to a share is not
-/// followed to find out.
+/// Whether `folder` is no link or junction. It is opened as itself, so a link to a share is not
+/// followed.
 #[cfg(windows)]
 pub(super) fn may_follow(folder: &Path) -> bool {
     std::fs::symlink_metadata(folder).is_ok_and(|folder| !folder.file_type().is_symlink())
 }
 
-/// The asset at `path` below `root`, when that is the name the disk has for it.
+/// Resolves the asset at `path`. Refused if the disk has another name for it.
 #[cfg(windows)]
 pub(super) fn resolve_in(root: &str, path: &str) -> Result<Zeroizing<String>, ImageError> {
     names::check_asked(path)?;
@@ -40,7 +38,7 @@ pub(super) fn resolve_in(root: &str, path: &str) -> Result<Zeroizing<String>, Im
     Ok(resolved)
 }
 
-/// The bytes of the file at `resolved`, which [`resolve_in`] gave.
+/// Reads the file at `resolved`, a result of [`resolve_in`].
 #[cfg(windows)]
 pub(super) fn read_resolved(
     files: &HostFiles,
@@ -51,8 +49,8 @@ pub(super) fn read_resolved(
     files.read_resolved(Path::new(resolved), max_bytes, cancel)
 }
 
-/// Refuses a link or a junction at any part of `path` below its first `root_len` bytes. Each part
-/// is opened as itself, so a link to another machine is not followed to find out where it leads.
+/// Refuses a link or junction in any part of `path` after `root_len` bytes. Each part is opened as
+/// itself, so none is followed.
 #[cfg(windows)]
 fn refuse_links(path: &str, root_len: usize) -> Result<(), ImageError> {
     let ends = path.match_indices('\\').map(|(at, _)| at);

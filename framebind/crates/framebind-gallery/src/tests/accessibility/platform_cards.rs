@@ -517,7 +517,7 @@ fn the_platform_cards_follow_the_live_update_card() {
                 headings.push(label.to_owned());
             }
         }
-        if headings.iter().any(|h| h == "File") {
+        if headings.iter().any(|h| h == "Notifications") {
             break;
         }
         super::scroll_through(&mut p, "Plugins", 1);
@@ -534,7 +534,8 @@ fn the_platform_cards_follow_the_live_update_card() {
             "Platform values",
             "Permission",
             "Connectivity",
-            "File"
+            "File",
+            "Notifications"
         ],
         "{headings:?}"
     );

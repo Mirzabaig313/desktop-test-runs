@@ -1,6 +1,3 @@
-//! A scroll back past the rows built above the viewport: the row that was at the top keeps its
-//! place while the rows it brings in are laid out, then the row at the new top takes over.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -13,11 +10,10 @@ use super::anchor::{
 use super::measured::mixed;
 use crate::settle::spring_toward;
 
-/// What a page keeps of the old view: it moves the content by an 800 dp viewport less 48 dp.
+/// The 800 dp viewport less the 48 dp that a page keeps.
 const PAGE_DP: f32 = 752.0;
 
-/// Six rows of 300 dp, then four of 40: the 4 rows built above row 5,000 are 160 dp tall, so a
-/// step of 500 dp goes past them, into rows three times the estimate.
+/// The 4 rows built above row 5,000 are 160 dp tall, so a step of 500 dp goes past them.
 fn tall_past_the_buffer(i: usize) -> f32 {
     if i % 10 < 6 { 300.0 } else { 40.0 }
 }
@@ -47,7 +43,7 @@ fn page_back_keeps_the_row_that_showed() {
     assert_eq!(r.capped, 0);
 }
 
-/// Rows measured before whose heights changed since: they are laid out again as they are built.
+/// The rows were measured before, and their heights changed since.
 #[test]
 fn page_back_over_old_heights_keeps_the_row() {
     let factor = Rc::new(Cell::new(1.0));
@@ -64,7 +60,6 @@ fn page_back_over_old_heights_keeps_the_row() {
     r.rest();
     assert_eq!(r.top(5_000), PAGE_DP);
 
-    // Text, after a change of the font scale.
     let (mut app, handle, _) = text_rows();
     let mut ms = 0;
     for row in (470..=500).step_by(5).chain([0]) {
@@ -79,7 +74,6 @@ fn page_back_over_old_heights_keeps_the_row() {
     assert_eq!(text_tops(&mut app, ms).get(&500), Some(&PAGE_DP));
 }
 
-/// Rows 0 to 2 of 300 dp and the others of 50 dp, opened on row 7.
 fn opened_on_row_seven() -> Rig {
     let height = |i| if i < 3 { 300.0 } else { 50.0 };
     let mut r = undrawn(100, ROW, Rc::new(height));
@@ -90,8 +84,6 @@ fn opened_on_row_seven() -> Rig {
     r
 }
 
-/// A page back that reaches the start keeps the row too, so no row between the two views goes
-/// unheard; one more page is at the start. A jump to 0 is there at once.
 #[test]
 fn page_back_to_the_start_keeps_the_row() {
     let mut r = opened_on_row_seven();
@@ -108,8 +100,6 @@ fn page_back_to_the_start_keeps_the_row() {
     assert_eq!((first(&mut r), r.offset()), ((0, 0.0), 0.0));
 }
 
-/// A fling up by more than the rows built above the viewport in a frame goes where it goes in a
-/// list whose rows were all measured.
 #[test]
 fn fast_fling_up_keeps_the_rows_still() {
     for curve in CURVES {
@@ -169,8 +159,6 @@ fn fast_drag_up_keeps_finger_content() {
     }
 }
 
-/// The rows above are far shorter than the estimate: the viewport fills, with the row in its
-/// place in every frame of it.
 #[test]
 fn short_rows_above_fill_after_a_page() {
     let guessed_wrong = |i| {
@@ -200,8 +188,7 @@ fn short_rows_above_fill_after_a_page() {
     }
 }
 
-/// A list paged back from row 5,000, at rest: rows 4,995 to 5,000 show. With `seen`, over rows
-/// shown before, whose heights are the ones the list holds, so the page writes none.
+/// Paged back from row 5,000 and at rest. With `seen`, over rows that were measured before.
 fn paged_back(seen: bool) -> Rig {
     let mut r = rig(10_000, ROW, mixed);
     if seen {
@@ -215,8 +202,6 @@ fn paged_back(seen: bool) -> Rig {
     r
 }
 
-/// At rest the anchor is the row at the top again: what changes above the row the page kept moves
-/// only what is below the change.
 #[test]
 fn kept_row_hands_over_at_rest() {
     let before = paged_back(false).shown();
@@ -247,8 +232,6 @@ fn kept_row_hands_over_at_rest() {
     assert_eq!(r.offset(), offset);
 }
 
-/// Rows built for a place the list left before they were laid out do not keep the row at the top
-/// from taking over.
 #[test]
 fn rows_gone_before_their_layout_are_not_awaited() {
     let mut r = rig(10_000, ROW, mixed);
@@ -265,8 +248,6 @@ fn rows_gone_before_their_layout_are_not_awaited() {
     assert_eq!(r.offset(), offset);
 }
 
-/// Rows of 1 dp above the one a page keeps: all that show are built for the page's first layout,
-/// not a few for it and the rest for a second one.
 #[test]
 fn short_rows_above_are_built_at_once() {
     let mut r = rig(10_000, ROW, |_| 1.0);
@@ -280,9 +261,7 @@ fn short_rows_above_are_built_at_once() {
     assert_eq!((r.top(5_000), r.capped), (PAGE_DP, 0));
 }
 
-/// Up to row 0 through rows not built: the rows that show move by the spring's own step in every
-/// frame, and by nothing else. (They always move as one, since they lie end to end.) The target
-/// is 0, so the offset is the distance left, whatever the rows take.
+/// The target is 0, so the offset is the distance left.
 #[test]
 fn animate_to_row_back_up_moves_no_row_alone() {
     let mut r = undrawn(1_000, ROW, Rc::new(tall_past_the_buffer));
@@ -319,8 +298,6 @@ fn animate_to_row_back_up_moves_no_row_alone() {
     assert_eq!((r.top(0), r.offset()), (0.0, 0.0));
 }
 
-/// A font-scale change and a row above the page's kept row: both rules at once keep the text
-/// still, so a service reads on from where it was.
 #[test]
 fn page_back_then_font_change_keeps_the_top_row() {
     let (mut app, handle, _) = text_rows();

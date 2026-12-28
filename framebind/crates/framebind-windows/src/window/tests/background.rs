@@ -1,5 +1,3 @@
-//! The window's background colour as GDI takes it.
-
 use framebind_render::color::Rgba;
 
 use super::super::colorref;

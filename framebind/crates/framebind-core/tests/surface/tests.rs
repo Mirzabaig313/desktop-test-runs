@@ -7,7 +7,7 @@ struct Tree(PathBuf);
 
 impl Tree {
     fn new(name: &str) -> Tree {
-        // The `public_api` binary of every recorded crate runs these tests at the same time.
+        // Every recorded crate's `public_api` runs these tests, at the same time.
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("surface-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -21,7 +21,7 @@ impl Tree {
         fs::write(path, text).expect("write a source file");
     }
 
-    /// The record's lines, a part's heading among them, without the notes at its top.
+    /// The record's lines, headings included, without the notes at its top.
     fn lines(&self) -> Vec<String> {
         let record = record(&self.0, "a-crate");
         let items = record.lines().skip(4).filter(|l| !l.is_empty());

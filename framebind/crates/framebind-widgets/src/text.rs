@@ -14,7 +14,7 @@ pub struct Text {
     content: TextValue,
     role: TypeRole,
     color: ColorRole,
-    /// `None`: the type role's own weight.
+    /// `None` is the type role's own weight.
     weight: Option<u16>,
     max_lines: Option<u32>,
     sensitive: bool,
@@ -22,12 +22,10 @@ pub struct Text {
     name: Option<Rc<dyn Fn() -> String>>,
 }
 
-/// A text leaf. `content` is a [`TextValue`]: a fixed text (`"Save"`), or a closure whose text
-/// follows the signals it reads. Body type, `OnSurface` color by default.
+/// A text, fixed or following signals. [`TypeRole::Body`] in [`ColorRole::OnSurface`] by default.
 ///
-/// To accessibility services it is a label holding the text, or a heading named by it in the
-/// `Display`, `Title` and `Headline` styles (a screen reader can move from heading to heading); see
-/// [`Text::live`] and [`Text::name`] for the two ways to change that.
+/// Screen readers read it as a label, or as a heading in the `Display`, `Title` and `Headline`
+/// styles. [`Text::live`] and [`Text::name`] change that.
 ///
 /// ```
 /// use framebind_core::{View, signal};
@@ -36,9 +34,7 @@ pub struct Text {
 /// fn app() -> impl View {
 ///     let unread = signal(3_u32);
 ///     column((
-///         // A fixed text.
 ///         text("Inbox").style(TypeRole::Title),
-///         // A text that follows a signal.
 ///         text(move || format!("{} unread", unread.get())),
 ///     ))
 /// }
@@ -49,7 +45,6 @@ pub fn text(content: impl Into<TextValue>) -> Text {
 }
 
 impl Text {
-    /// A text leaf over `content`, in the defaults of [`text`].
     pub(crate) fn from_value(content: TextValue) -> Text {
         Text {
             content,
@@ -63,21 +58,20 @@ impl Text {
         }
     }
 
-    /// The text style; [`TypeRole::Body`] by default.
+    /// The text style. [`TypeRole::Body`] by default.
     pub fn style(mut self, role: TypeRole) -> Self {
         self.role = role;
         self
     }
 
-    /// The text color; [`ColorRole::OnSurface`] by default.
+    /// The text colour. [`ColorRole::OnSurface`] by default.
     pub fn color(mut self, role: ColorRole) -> Self {
         self.color = role;
         self
     }
 
-    /// The font weight, in place of the one of the [style](Text::style): 400 is regular and 700
-    /// bold, held to 1..=1000. The user's bold text setting still adds to it, so the text
-    /// follows that setting with no rebuild. The size and line height stay the role's.
+    /// The font weight, in place of the [style](Text::style)'s: 400 is regular and 700 bold, within
+    /// 1 to 1000. The user's bold text setting adds to it.
     pub fn weight(mut self, weight: u16) -> Self {
         self.weight = Some(weight);
         self
@@ -89,42 +83,33 @@ impl Text {
         self
     }
 
-    /// Marks the text as a secret the app shows, such as a recovery code or a decrypted note: its
-    /// layout is kept in no cache and is wiped when it goes, as is the element's copy of the
-    /// words ([`TextStyle::sensitive`](framebind_core::TextStyle)), and a glass surface over it
-    /// draws solid ([`Visual::glass`](framebind_core::Visual)).
+    /// Marks the text as a secret, such as a recovery code. Its layout and its copy of the text are
+    /// wiped when it goes and are never cached, and glass over it is drawn solid.
     ///
-    /// Give such a text as a closure that reads it where it is kept. A fixed text stays in memory
-    /// as long as the widget does and is not wiped. Accessibility services still read the
-    /// words out; a value that nobody should hear belongs in a
-    /// [`secret_field`](fn@crate::secret_field).
+    /// Pass such a text as a closure that reads it from where it is kept: a fixed text is not
+    /// wiped. Screen readers still read it out. Use a [`secret_field`](fn@crate::secret_field) for
+    /// what nobody should hear.
     pub fn sensitive(mut self) -> Self {
         self.sensitive = true;
         self
     }
 
-    /// Whether accessibility services announce the text when it changes without the user
-    /// moving to it ([`LiveRegion::Off`] by default). The text keeps the role its style gives
-    /// it: a live `Title` is still a heading, announced when it changes, and any other live text
-    /// is a label whose value is the text. It is one node, with no hidden copy of the words.
+    /// Whether screen readers announce the text when it changes. [`LiveRegion::Off`] by default.
     pub fn live(mut self, live: LiveRegion) -> Self {
         self.live = live;
         self
     }
 
-    /// What accessibility services call the text, following what `name` reads, while its words
-    /// stay its value ("Unread notes" for the text "3"). A named text is one label whose value
-    /// is the text, whatever its [style](Text::style): a named `Title` is not a heading. Android
-    /// speaks it as "name, value".
+    /// A name for screen readers, with the text as its value: "Unread notes" for the text "3". A
+    /// text with a name is not a heading.
     pub fn name(mut self, name: impl Into<TextValue>) -> Self {
         self.name = Some(name.into().into_reader());
         self
     }
 }
 
-/// Small text in the muted colour, for a line under a title: [`TypeRole::Caption`] in
-/// [`ColorRole::OnSurfaceMuted`]. It is a [`Text`], so [`Text::max_lines`], [`Text::live`] and
-/// the rest apply; a later [`Text::style`] or [`Text::color`] overrides its type or colour.
+/// Small text in the muted colour, for a line under a title: [`text`] with [`TypeRole::Caption`]
+/// and [`ColorRole::OnSurfaceMuted`].
 pub fn caption(content: impl Into<TextValue>) -> Text {
     text(content)
         .style(TypeRole::Caption)
@@ -166,10 +151,7 @@ impl View for Text {
     }
 }
 
-/// Binds the text's one accessibility node. A name makes it a label whose value is the text,
-/// whatever the type role; without one the `Display`, `Title` and `Headline` styles are headings named by
-/// the text and the others are labels, as an element's default. `live` is set on whichever node
-/// that is, and a text with no name, no live level and a plain style keeps the default.
+/// A text with none of these keeps the element's default semantics, a label.
 fn bind_text_semantics(
     cx: &mut BuildCx,
     e: ElementId,

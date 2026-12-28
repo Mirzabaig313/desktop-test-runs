@@ -1,5 +1,3 @@
-//! What moves the app to the background and back.
-
 use super::*;
 use crate::messages::window::WM_SIZE;
 
@@ -8,7 +6,6 @@ const MINIMIZED: usize = 1;
 const LOCK: usize = 7;
 const UNLOCK: usize = 8;
 
-/// What each message of `sequence` does, in order.
 fn moves<const N: usize>(sequence: [(u32, usize); N]) -> [Option<AppMove>; N] {
     moves_of(Background::new(), sequence)
 }
@@ -66,13 +63,13 @@ fn both_reasons_must_end() {
 
 #[test]
 fn losing_the_focus_moves_nothing() {
-    // WM_ACTIVATE with WA_INACTIVE, and WM_KILLFOCUS.
+    // `WM_ACTIVATE` with `WA_INACTIVE`, and `WM_KILLFOCUS`.
     assert_eq!(moves([(0x0006, 0), (0x0008, 0)]), [None, None]);
 }
 
 #[test]
 fn an_unknown_change_moves_nothing() {
-    // SIZE_MAXHIDE, a logon, and numbers Windows never sends.
+    // `SIZE_MAXHIDE`, a logon, and numbers Windows never sends.
     assert_eq!(
         moves([
             (WM_SIZE, 4),

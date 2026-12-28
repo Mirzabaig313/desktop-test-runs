@@ -11,12 +11,11 @@ use super::runtime::{
 
 /// A writable reactive value.
 ///
-/// `Copy` and cheap: a generational id into the runtime's arena. It belongs to the scope (or
-/// effect run) that created it and dies with it; [`Signal::is_alive`] says whether it still
-/// exists, and the `try_` methods do nothing on a dead one. It works only while the runtime that
-/// made it is the current one: every method panics inside another runtime's
-/// [`enter`](super::Runtime::enter). It is `!Send`, because the runtime lives on the UI thread
-/// only:
+/// A `Copy` id into the runtime's arena. The signal belongs to the scope or effect run that created
+/// it and dies with it. The `try_` methods return `None` on a dead signal, the others panic. Every
+/// method panics inside another runtime's [`enter`](super::Runtime::enter).
+///
+/// It is `!Send`, because the runtime lives on the UI thread:
 ///
 /// ```compile_fail,E0277
 /// // signal_is_not_send
@@ -25,7 +24,7 @@ use super::runtime::{
 /// rt.enter(|| assert_send(framebind_core::signal(1)));
 /// ```
 ///
-/// The same code with a `Copy` bound compiles, so the failure above is the `Send` bound:
+/// The same code with a `Copy` bound compiles:
 ///
 /// ```
 /// fn assert_copy<T: Copy>(_: T) {}
@@ -53,8 +52,7 @@ impl<T> std::fmt::Debug for Signal<T> {
 
 /// Creates a signal owned by the current scope or effect run.
 ///
-/// If the current owner was already disposed (code still running in an effect that disposed its
-/// own scope), the signal is freed at once: the handle is dead.
+/// If the current scope was already disposed, the signal is dead from the start.
 ///
 /// ```
 /// use framebind_core::{Runtime, signal};
@@ -85,7 +83,8 @@ impl<T: 'static> Signal<T> {
     ///
     /// # Panics
     ///
-    /// When the signal was disposed, or outside [`Runtime::enter`](super::Runtime::enter).
+    /// When the signal was disposed, inside its own [`Signal::update`], outside
+    /// [`Runtime::enter`](super::Runtime::enter), or inside another runtime than the signal's.
     pub fn get(&self) -> T
     where
         T: Clone,
@@ -95,18 +94,17 @@ impl<T: 'static> Signal<T> {
 
     /// Calls `f` with a reference to the value and subscribes the running effect or memo.
     ///
-    /// `f` may read this signal again; it sees the same value. Writing to this signal inside
-    /// `f` is allowed with [`Signal::set`] (`f` keeps seeing the old value) but not with
-    /// [`Signal::update`], which panics.
+    /// `f` may read this signal again. It may also [`set`](Signal::set) it, and keeps seeing the
+    /// old value then. [`Signal::update`] panics there.
     ///
     /// # Panics
     ///
-    /// When the signal was disposed, or outside [`Runtime::enter`](super::Runtime::enter).
+    /// As [`Signal::get`].
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         self.try_with(f).expect(SIGNAL_DISPOSED)
     }
 
-    /// Returns a clone of the value without subscribing anyone.
+    /// [`Signal::get`] without subscribing.
     ///
     /// # Panics
     ///
@@ -132,13 +130,13 @@ impl<T: 'static> Signal<T> {
 
     /// Replaces the value and marks every dependant dirty. Effects run at the next flush.
     ///
-    /// The new value takes the old one's place in its box, so a set allocates nothing, unless a
-    /// [`Signal::with`] further up the stack holds the old value: then it gets a new box and the
-    /// reader keeps the old one. The old value is dropped before `set` returns.
+    /// Reuses the old value's allocation, except inside a [`Signal::with`] of the same signal. The
+    /// old value is dropped before `set` returns.
     ///
     /// # Panics
     ///
-    /// When the signal was disposed, or outside [`Runtime::enter`](super::Runtime::enter).
+    /// When the signal was disposed, outside [`Runtime::enter`](super::Runtime::enter), or inside
+    /// another runtime than the signal's.
     pub fn set(&self, value: T) {
         self.try_set(value).expect(SIGNAL_DISPOSED);
     }
@@ -147,20 +145,19 @@ impl<T: 'static> Signal<T> {
     ///
     /// # Panics
     ///
-    /// When the signal was disposed, when `f` reads this signal, when it is called inside this
-    /// signal's own [`Signal::with`], or outside [`Runtime::enter`](super::Runtime::enter).
+    /// When the signal was disposed, when `f` reads this signal, inside its own [`Signal::with`],
+    /// outside [`Runtime::enter`](super::Runtime::enter), or inside another runtime than the
+    /// signal's.
     pub fn update(&self, f: impl FnOnce(&mut T)) {
         self.try_update(f).expect(SIGNAL_DISPOSED);
     }
 
     /// [`Signal::get`], or `None` when the signal was disposed. For code that may outlive the
-    /// signal's scope (a handler, a timer) and should then do nothing.
+    /// signal's scope, such as a handler or a timer.
     ///
     /// # Panics
     ///
-    /// Outside [`Runtime::enter`](super::Runtime::enter), inside another runtime than the one
-    /// that made the signal (a dead signal answers `None`, a foreign one panics), and as
-    /// [`Signal::with`] for the other misuses.
+    /// As [`Signal::get`], except for a disposed signal.
     pub fn try_get(&self) -> Option<T>
     where
         T: Clone,
@@ -168,59 +165,56 @@ impl<T: 'static> Signal<T> {
         self.try_with(T::clone)
     }
 
-    /// [`Signal::with`], or `None` (and `f` not called) when the signal was disposed.
+    /// [`Signal::with`], or `None` without calling `f` when the signal was disposed.
     ///
     /// # Panics
     ///
     /// As [`Signal::try_get`].
     pub fn try_with<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
         with_runtime_of(self.id, |rt| {
-            // The value is an `Rc` clone, so no runtime borrow is held while `f` runs.
+            // An `Rc` clone, so no runtime borrow is held while `f` runs.
             let value = rt.signal_value(self.id)?;
             rt.track(self.id);
             Some(f(downcast(&*value)))
         })
     }
 
-    /// [`Signal::set`], or `None` when the signal was disposed (then `value` is dropped).
+    /// [`Signal::set`], or `None` when the signal was disposed. `value` is dropped then.
     ///
     /// # Panics
     ///
-    /// As [`Signal::try_get`].
+    /// As [`Signal::set`], except for a disposed signal.
     pub fn try_set(&self, value: T) -> Option<()> {
         let refused = with_runtime_of(self.id, |rt| rt.set_signal(self.id, value));
-        // A refused value is dropped here, with no runtime borrow held (its `Drop` is user code).
+        // A refused value drops here, with no runtime borrow held: `Drop` is user code.
         refused.ok()
     }
 
-    /// [`Signal::update`], giving what `f` returns, or `None` (and `f` not called) when the
+    /// [`Signal::update`] that returns what `f` returns, or `None` without calling `f` when the
     /// signal was disposed.
     ///
     /// # Panics
     ///
-    /// As [`Signal::update`], except for a disposed signal, and inside another runtime than the
-    /// one that made the signal.
+    /// As [`Signal::update`], except for a disposed signal.
     pub fn try_update<R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
         with_runtime_of(self.id, |rt| {
             rt.update_signal(self.id, |value| f(downcast_mut(value)))
         })
     }
 
-    /// Whether the signal still exists (its scope has not been disposed).
+    /// Whether the signal still exists.
     ///
     /// # Panics
     ///
-    /// Outside [`Runtime::enter`](super::Runtime::enter), or inside another runtime than the one
-    /// that made the signal: a signal of another app is not "not alive", it is a caller's
-    /// mistake.
+    /// Outside [`Runtime::enter`](super::Runtime::enter), or inside another runtime than the
+    /// signal's.
     pub fn is_alive(&self) -> bool {
         with_runtime_of(self.id, |rt| rt.is_alive(self.id))
     }
 
-    /// The value with no subscription, or `None` when the signal was disposed, outside the
-    /// runtime that made it, or while the thread is torn down, where the other reads panic:
-    /// for `Debug` output, which may be asked for anywhere. Like every read, it panics inside
-    /// the signal's own [`Signal::update`].
+    /// The value without subscribing, for `Debug` output. `None` also outside the signal's runtime
+    /// and during thread teardown, where other reads panic. Still panics inside the signal's own
+    /// [`Signal::update`].
     pub(crate) fn peek(&self) -> Option<T>
     where
         T: Clone,

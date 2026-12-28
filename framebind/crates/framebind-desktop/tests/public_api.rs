@@ -1,12 +1,9 @@
-//! The recorded public API of `framebind-desktop`, as `framebind-core`'s `public_api` test records
-//! that crate's: a later change to it is a conscious one. The list is a scan of the source text, so
-//! it is the same on every host.
+//! Compares the crate's public API with the recorded list in `docs/public-api`.
 
 #[path = "../../framebind-core/tests/surface/mod.rs"]
 mod surface;
 
-/// Every path an app or `app!` names. A removed or renamed item fails to compile here; `surface`
-/// records the signatures.
+/// Every path that an app or `app!` names. A removed or renamed item fails to compile here.
 #[expect(
     unused_imports,
     reason = "a compile-time check that each public path still exists"

@@ -49,13 +49,10 @@ fn newest_packet_replaces_pending_one() {
     assert!(probe.drawn.try_recv().is_err(), "packet 2 was never drawn");
 }
 
-/// `HostActivity` reports the window drawn once the frame it handed over is on screen.
-/// The count goes on across render threads (a new surface), never counts a frame that was
-/// skipped or failed, and names the newest packet presented.
 #[test]
 fn presented_names_the_newest_packet_on_screen_across_surfaces() {
     let progress = Arc::new(FrameProgress::default());
-    // The first surface: its one frame is skipped (no image in time).
+    // Skipped: no image in time.
     let (mut fake, probe) = FakeBackend::new();
     fake.unpresented = 1;
     let (_, log) = recording_log();
@@ -66,7 +63,6 @@ fn presented_names_the_newest_packet_on_screen_across_surfaces() {
     rt.stop();
     assert_eq!(progress.submitted(), 1);
     assert_eq!(progress.presented(), 0, "a skipped frame is not on screen");
-    // The next surface: packet 2 is presented; packet 3's draw fails.
     let (mut fake, probe) = FakeBackend::new();
     fake.results = vec![Ok(()), Err(RenderError::OutOfDate)];
     let (_, log) = recording_log();
@@ -85,7 +81,6 @@ fn presented_names_the_newest_packet_on_screen_across_surfaces() {
     );
 }
 
-/// A stale frame that a redraw presents is the packet it was drawn from.
 #[test]
 fn a_presented_redraw_counts_for_its_packet() {
     let progress = Arc::new(FrameProgress::default());
@@ -101,8 +96,7 @@ fn a_presented_redraw_counts_for_its_packet() {
     assert_eq!(progress.presented(), 1);
 }
 
-/// A packet the thread will never draw (it stopped drawing) is not numbered, so nobody
-/// waits for it.
+/// Nobody may wait for a packet that is never drawn.
 #[test]
 fn a_packet_after_a_failure_is_not_numbered() {
     let progress = Arc::new(FrameProgress::default());
@@ -138,9 +132,7 @@ fn replaced_packet_keeps_its_uploads() {
     rt.stop();
 }
 
-/// Seen on a phone (2026-11-10): after a rotation the gallery stayed stretched,
-/// because the one frame drawn went to a swapchain of the old size and nothing else was
-/// drawn while idle.
+/// After a rotation, a single frame drawn at the old size would stay on the screen of an idle app.
 #[test]
 fn stale_frame_is_redrawn_until_it_matches() {
     let (mut fake, probe) = FakeBackend::new();
@@ -199,7 +191,6 @@ fn surface_lost_stops_render_thread() {
     let rt = RenderThread::spawn(Box::new(fake), Box::new(log));
     rt.submit(packet(1));
     probe.drawn.recv_timeout(WAIT).expect("draw 1");
-    // The backend is dropped by the render thread itself, before stop().
     assert_eq!(
         probe.dropped.recv_timeout(WAIT).expect("backend dropped"),
         "framebind-render"
@@ -226,7 +217,7 @@ fn device_error_drops_backend_and_logs_the_kind() {
         probe.drawn.try_recv().is_err(),
         "no draw after a device error"
     );
-    // The fixed word only: the device's code stays out of the log.
+    // The device's code must not be in the log.
     assert_eq!(lines(&log_lines), ["render_error=Device"]);
 }
 
@@ -281,7 +272,7 @@ fn out_of_date_resize_still_draws_the_packet() {
     fake.resize_results = vec![Err(RenderError::OutOfDate)];
     let (log_lines, log) = recording_log();
     let rt = RenderThread::spawn(Box::new(fake.gated()), Box::new(log));
-    // Hold the thread in draw 1 so the resize and packet 2 arrive together.
+    // Draw 1 holds the thread, so the resize and packet 2 arrive together.
     rt.submit(packet(1));
     probe.entered.recv_timeout(WAIT).expect("draw 1 started");
     rt.resize(Size { w: 10, h: 20 });
@@ -336,7 +327,6 @@ fn a_replay_line_is_logged_as_given() {
     rt.submit(packet(2));
     probe.drawn.recv_timeout(WAIT).expect("draw 2");
     rt.stop();
-    // Once: the fake has one line, and the second draw has none due.
     assert_eq!(lines(&log_lines), [line]);
 }
 
@@ -352,7 +342,6 @@ fn an_identity_line_is_logged_as_given() {
     rt.submit(packet(2));
     probe.drawn.recv_timeout(WAIT).expect("draw 2");
     rt.stop();
-    // Once: the fake has one line, and the second draw has none due.
     assert_eq!(lines(&log_lines), [line]);
 }
 
@@ -368,7 +357,6 @@ fn a_retention_line_is_logged_as_given() {
     rt.submit(packet(2));
     probe.drawn.recv_timeout(WAIT).expect("draw 2");
     rt.stop();
-    // Once: the fake has one line, and the second draw has none due.
     assert_eq!(lines(&log_lines), [line]);
 }
 
@@ -392,14 +380,13 @@ fn reports_the_last_render_time() {
     rt.submit(packet(1));
     probe.drawn.recv_timeout(WAIT).expect("draw 1");
     rt.submit(packet(2));
-    // Draws run in order, so draw 1's time is stored once draw 2 starts.
+    // Draw 1's time is stored before draw 2 starts.
     probe.drawn.recv_timeout(WAIT).expect("draw 2");
     assert_eq!(rt.last_render_us(), Some(7));
     rt.stop();
 }
 
-/// A fake that gives `report`, and hands each `Drawn` over only after the render thread has
-/// published the frame's report (the recycling mode sends it with the warnings).
+/// Sends each `Drawn` only after the frame's report was published (`recycles`).
 fn reporting_fake(report: Option<FrameReport>) -> (FakeBackend, crate::testing::Probe) {
     let (mut fake, probe) = FakeBackend::new();
     fake.recycles = true;
@@ -415,7 +402,7 @@ fn a_drawn_frame_publishes_a_report_when_on() {
     assert_eq!(rt.last_frame_report(), None, "before any draw");
     rt.submit(packet(1));
     probe.drawn.recv_timeout(WAIT).expect("draw 1");
-    // The fake adds the frames it presented (1) to `render_ns`.
+    // The fake adds the number of presented frames.
     let mut want = sample_report();
     want.render_ns += 1;
     assert_eq!(rt.last_frame_report(), Some(want));
@@ -452,19 +439,18 @@ fn a_failed_draw_publishes_no_report() {
     rt.stop();
 }
 
-/// Frames a [`Recycler`] has finished, signalled once the render thread is done with them.
+/// Counts the frames that a [`Recycler`] has finished.
 type Finished = Arc<(Mutex<u32>, Condvar)>;
 
-/// Holds the render thread at one point until the test opens it.
+/// Holds the render thread until the test opens it.
 #[derive(Default)]
 struct Gate {
-    /// (entered, open)
+    /// `(entered, open)`
     state: Mutex<(bool, bool)>,
     cv: Condvar,
 }
 
 impl Gate {
-    /// Called by the render thread: signals that it got here, then waits to be let on.
     fn pass(&self) {
         let mut state = lock(&self.state);
         state.0 = true;
@@ -490,33 +476,26 @@ impl Gate {
     }
 }
 
-/// Where a [`Recycler`] stops at its gate.
 enum Hold {
-    /// In its draw with this number (from 1).
     Draw(u32),
     Redraw,
 }
 
-/// Keeps the last scene and hands the one before it back, as `VulkanBackend` does.
+/// Keeps the last scene and hands back the one before, as `VulkanBackend` does.
 struct Recycler {
     last: Option<Scene>,
     spare: Option<Scene>,
     warnings: Vec<Warning>,
-    /// Returned by `flush_warnings`.
     unreported: Vec<Warning>,
     finished: Finished,
-    /// Marks the render thread for [`heap::measure`].
     track: bool,
-    /// Gives a report with the last scene's cost, as the Vulkan backend does when it is on.
     report: bool,
     draws: u32,
     gate: Option<(Hold, Arc<Gate>)>,
-    /// From this draw on, `stale` holds until `redraws` redraws have run.
+    /// From this draw on, `stale` is true until `redraws` redraws have run.
     stale_from: u32,
     redraws: u32,
-    /// Hands the scene before the last back as it was, instances and all, as a backend that
-    /// does not empty its spare would: what empties a scene freed after `drop_spare_scenes` is
-    /// then the wipe alone.
+    /// Hands scenes back without emptying them, so that only the wipe can empty a freed scene.
     keeps_spares_full: bool,
 }
 
@@ -538,8 +517,7 @@ impl Recycler {
         }
     }
 
-    /// The render thread takes warnings last in a frame, so a frame counts as finished
-    /// here.
+    /// The render thread takes the warnings last, so the frame is finished here.
     fn finish(&self) {
         let (count, cv) = &*self.finished;
         *lock(count) += 1;
@@ -566,14 +544,12 @@ impl Backend for Recycler {
             if !self.keeps_spares_full {
                 old.clear();
             }
-            // A spare the render thread did not take is freed here.
             self.spare = Some(old);
         }
         Ok(FrameStats::default())
     }
 
     fn purge(&mut self, purge: Purge) -> Result<(), RenderError> {
-        // A test backend: no GPU memory, and its scenes are test data; nothing to wipe.
         drop(purge);
         Ok(())
     }
@@ -628,7 +604,6 @@ fn wait_finished(finished: &Finished, n: u32) {
     assert!(*count >= n, "frame {n} finished");
 }
 
-/// A list screen: 50 rows of a quad and a short line of text.
 fn fill(scene: &mut Scene) {
     use framebind_render::geometry::Rect;
     use framebind_render::scene::{Glyph, Quad};
@@ -682,9 +657,6 @@ fn the_scene_before_the_last_comes_back_emptied() {
     rt.stop();
 }
 
-/// On the lock path the spares go, and so does every scene drawn before it once the
-/// renderer is done with it, the one on screen and one still waiting to be drawn too: their
-/// memory holds the glyph instances of what was shown. Scenes drawn after come back again.
 #[test]
 fn scenes_drawn_before_the_spares_were_dropped_never_come_back() {
     let finished = Finished::default();
@@ -696,10 +668,8 @@ fn scenes_drawn_before_the_spares_were_dropped_never_come_back() {
         rt.submit(list_packet(new_list()));
         wait_finished(&finished, n);
     }
-    // Scene 1 waits for the UI thread.
     rt.drop_spare_scenes();
     assert!(rt.take_spare_scene().is_none(), "the waiting spare went");
-    // Again while scene 3 is being drawn and scene 4 waits to be.
     rt.submit(list_packet(new_list()));
     gate.wait_entered();
     rt.submit(list_packet(new_list()));
@@ -710,8 +680,7 @@ fn scenes_drawn_before_the_spares_were_dropped_never_come_back() {
         rt.take_spare_scene().is_none(),
         "scenes 2 and 3 are freed, not handed back"
     );
-    // Scene 5 is the first drawn after: scene 4, from before, is freed when it replaces
-    // it, and scene 5 comes back when scene 6 does.
+    // Scene 4 is from before and is freed. Scene 5 comes back when scene 6 replaces it.
     for n in 5..=6 {
         rt.submit(list_packet(new_list()));
         wait_finished(&finished, n);
@@ -721,9 +690,6 @@ fn scenes_drawn_before_the_spares_were_dropped_never_come_back() {
     rt.stop();
 }
 
-/// A host that builds each frame in the scene the renderer gave back touches the
-/// heap on neither thread once warm, and one that builds a new scene every frame (the host
-/// today) frees the old ones on the UI thread, never on the render thread.
 #[test]
 fn steady_frames_leave_the_render_thread_off_the_heap() {
     let _serial = heap::exclusive();
@@ -732,7 +698,7 @@ fn steady_frames_leave_the_render_thread_off_the_heap() {
     backend.track = true;
     let rt = RenderThread::spawn(Box::new(backend), Box::new(|_: &str| {}));
     heap::mark(heap::Role::Ui);
-    // Warm up: the second frame makes the first scene a spare.
+    // The second frame makes the first scene a spare.
     for n in 1..=2 {
         rt.submit(list_packet(new_list()));
         wait_finished(&finished, n);
@@ -760,8 +726,6 @@ fn steady_frames_leave_the_render_thread_off_the_heap() {
     rt.stop();
 }
 
-/// The same steady frames with the frame report on: the cost walk and the published report
-/// add no heap operation on either thread, and the report is the list screen's.
 #[test]
 fn steady_reported_frames_leave_render_thread_off_heap() {
     let _serial = heap::exclusive();
@@ -793,7 +757,6 @@ fn steady_reported_frames_leave_render_thread_off_heap() {
     rt.stop();
 }
 
-/// A warning that keeps happening is reported now and then with its count.
 #[test]
 fn counted_warnings_are_logged_with_their_count() {
     let finished = Finished::default();
@@ -813,9 +776,7 @@ fn counted_warnings_are_logged_with_their_count() {
     );
 }
 
-/// The UI thread is busy while the render thread finishes one draw and then
-/// draws the packet that was waiting, so two spares come back with no submit in between.
-/// Neither may be freed on the render thread.
+/// Two draws finish without a submit in between, so two spares come back at once.
 #[test]
 fn overlapping_draws_never_free_a_scene_on_the_render_thread() {
     let _serial = heap::exclusive();
@@ -831,12 +792,12 @@ fn overlapping_draws_never_free_a_scene_on_the_render_thread() {
         wait_finished(&finished, n);
     }
     let (three, four) = (list_packet(new_list()), list_packet(new_list()));
-    // The gate's lock and condvar may allocate on first use; not on the render thread.
+    // The gate's lock and condvar may allocate on first use, which must not happen while measuring.
     drop(gate.cv.wait_timeout(lock(&gate.state), Duration::ZERO));
     let (_, render) = heap::measure(|| {
         rt.submit(three);
         gate.wait_entered();
-        // Waits while draw 3 runs; draw 4 follows with no submit in between.
+        // Waits while draw 3 runs. Draw 4 follows without a submit in between.
         rt.submit(four);
         gate.open();
         wait_finished(&finished, 4);
@@ -850,8 +811,7 @@ fn overlapping_draws_never_free_a_scene_on_the_render_thread() {
     rt.stop();
 }
 
-/// Redraws of a stale frame can take up to 6 × 16 ms; the scene drawn before
-/// it is the UI thread's from the moment the draw returns.
+/// Redraws can take up to 6 × 16 ms, and the UI thread needs the spare before that.
 #[test]
 fn the_spare_is_handed_over_before_the_redraws() {
     let finished = Finished::default();
@@ -874,8 +834,6 @@ fn the_spare_is_handed_over_before_the_redraws() {
     rt.stop();
 }
 
-/// A frame that stayed out of date after a fresh swapchain reached nothing;
-/// it is redrawn like any stale frame.
 #[test]
 fn an_out_of_date_frame_is_redrawn() {
     let (mut fake, probe) = FakeBackend::new();
@@ -890,7 +848,6 @@ fn an_out_of_date_frame_is_redrawn() {
     assert!(lines(&log_lines).is_empty());
 }
 
-/// Counts not yet due when the backend goes are logged, not lost.
 #[test]
 fn final_warning_counts_are_logged_on_stop() {
     let finished = Finished::default();
@@ -905,8 +862,7 @@ fn final_warning_counts_are_logged_on_stop() {
     assert_eq!(lines(&log_lines), ["warning=RingOverflow count=5"]);
 }
 
-/// A backend whose draw reports that it started, then panics with a [`Bomb`] whose drop
-/// panics with another.
+/// Panics in every draw, with a payload whose drop panics too.
 struct PanickingBackend(std::sync::mpsc::Sender<()>);
 
 impl Backend for PanickingBackend {
@@ -920,7 +876,6 @@ impl Backend for PanickingBackend {
     }
 
     fn purge(&mut self, purge: Purge) -> Result<(), RenderError> {
-        // Keeps nothing: it panics in every draw.
         drop(purge);
         Ok(())
     }
@@ -951,8 +906,7 @@ fn a_backend_panic_whose_payload_panics_on_drop_is_logged_and_stop_returns() {
     let rt = RenderThread::spawn(Box::new(PanickingBackend(drew)), Box::new(log));
     rt.submit(packet(1));
     drawing.recv_timeout(WAIT).expect("the draw starts");
-    // Left to drop with the thread's own frame, the payload would end the thread by a panic
-    // whose payload panics again when `stop` drops the join's result on this thread.
+    // An uncaught payload would panic again when `stop` drops the result of the join.
     let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.stop()));
     assert!(stopped.is_ok(), "stop returns");
     assert_eq!(lines(&lines_seen), ["render_error=Panic"]);
@@ -961,8 +915,8 @@ fn a_backend_panic_whose_payload_panics_on_drop_is_logged_and_stop_returns() {
 #[test]
 fn a_log_sink_panic_whose_payload_panics_on_drop_does_not_reach_stop() {
     let (drew, drawing) = std::sync::mpsc::channel();
-    // The sink panics on the render thread after the backend's panic was caught: the thread
-    // ends by that panic, and `stop` gets its payload from the join.
+    // The sink panics after the backend's panic was caught, so `stop` gets that payload from the
+    // join.
     let log: LogSink = Box::new(|_| std::panic::panic_any(Bomb::new()));
     let rt = RenderThread::spawn(Box::new(PanickingBackend(drew)), log);
     rt.submit(packet(1));

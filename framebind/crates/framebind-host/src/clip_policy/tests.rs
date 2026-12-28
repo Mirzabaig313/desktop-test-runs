@@ -2,19 +2,15 @@ use super::{ClipDecision, ClipOwnership, ClipPolicy, SENSITIVE_CLIP_NS};
 
 const SERIAL: u64 = 7;
 
-/// The clock when the clipboard took the copy.
 const COPIED_NS: i64 = 5_000_000_000;
 
-/// When the clip of a copy at `COPIED_NS` expires.
 const DEADLINE_NS: i64 = COPIED_NS + SENSITIVE_CLIP_NS;
 
-/// The clipboard as the OS reports it right after our sensitive copy.
 const OURS: ClipOwnership = ClipOwnership {
     owner: 0x2a,
     sequence: 100,
 };
 
-/// A sensitive copy with `SERIAL` that the clipboard took at `COPIED_NS`, as `OURS`.
 fn copied() -> ClipPolicy {
     let mut policy = ClipPolicy::new();
     policy.copied(SERIAL, true, OURS, COPIED_NS);
@@ -58,8 +54,8 @@ fn an_expired_clip_another_took_is_left() {
 
 #[test]
 fn the_timer_and_the_request_clear_once() {
-    // The timer first, then core's request; then core's request first (core's 60 s start
-    // before the host's `copied`, so it may come before the deadline), then the timer.
+    // In both orders. Core's 60 s start before the host's `copied`, so its request can come before
+    // the deadline.
     let mut policy = copied();
     assert_eq!(policy.expired(DEADLINE_NS, Some(OURS)), ClipDecision::Clear);
     assert_eq!(
@@ -109,8 +105,7 @@ fn no_deadline_with_nothing_pending() {
 
 #[test]
 fn an_unreadable_expiry_waits_without_a_deadline() {
-    // The timer fired while the owner could not be read: the clip is due, and no deadline is
-    // left to re-arm (it would fire again at once); the return or the close decides it.
+    // No deadline is left, since the timer would fire again at once.
     let mut policy = copied();
     assert_eq!(policy.expired(DEADLINE_NS, None), ClipDecision::Leave);
     assert!(policy.is_pending());
@@ -120,7 +115,7 @@ fn an_unreadable_expiry_waits_without_a_deadline() {
 
 #[test]
 fn a_render_of_our_clip_keeps_it_ours() {
-    // Windows' delayed render (`WM_RENDERFORMAT`) may move the sequence number.
+    // Windows' delayed render can change the sequence number.
     let rendered = ClipOwnership {
         sequence: OURS.sequence + 1,
         ..OURS
@@ -157,7 +152,6 @@ fn a_clear_request_for_our_clip_clears_it() {
 
 #[test]
 fn a_clip_no_longer_ours_is_left_alone() {
-    // Another app copied after us: the owner, or the sequence number alone, moved on.
     let other_owner = ClipOwnership {
         owner: 0x99,
         ..OURS
@@ -235,8 +229,6 @@ fn an_unreadable_clipboard_is_never_cleared_blind() {
 
 #[test]
 fn the_return_clears_a_clip_due_while_away() {
-    // The clear came while the owner could not be read (the clipboard held open by another
-    // process): the return to the front clears it once it reads as ours.
     let mut policy = copied();
     assert_eq!(policy.clear_requested(SERIAL, None), ClipDecision::Leave);
     assert_eq!(policy.returned(Some(OURS)), ClipDecision::Clear);
@@ -307,7 +299,7 @@ fn another_apps_copy_ends_the_pending_clear() {
     policy.replaced();
     assert!(!policy.is_pending());
     assert_eq!(policy.deadline_ns(), None);
-    // An owner that reads as ours again (a reused token) is not taken for our clip.
+    // An owner token can be reused.
     assert_eq!(
         policy.clear_requested(SERIAL, Some(OURS)),
         ClipDecision::Leave

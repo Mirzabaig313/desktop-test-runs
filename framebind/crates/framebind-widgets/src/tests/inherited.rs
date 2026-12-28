@@ -1,6 +1,5 @@
-//! `provide` and `inherited` as an app writes them, in functions that return views; through the
-//! navigator, the dialog and the snackbar; and their heap counts, since core's own tests do not
-//! have the counting allocator.
+//! `provide` and `inherited` in functions that return views, and through the navigator, the dialog
+//! and the snackbar.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -194,9 +193,8 @@ fn an_inherited_read_costs_nothing() {
     assert_eq!(counts.get(), Some(((Some(1), 0), (false, 0))));
 }
 
-/// The value's `Rc` and the list of its scope are one block each. The scope itself costs none
-/// once the runtime and the scope around it have room for one more, which the first call makes
-/// here: their lists double as they fill, for whatever is made in them.
+/// The value's `Rc` and the list of its scope are one block each. The first call makes room in the
+/// runtime's lists, which double as they fill.
 #[test]
 fn a_provide_costs_two_heap_operations() {
     let counts = Rc::new(Cell::new(None));

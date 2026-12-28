@@ -7,7 +7,7 @@
 //! ([`Driver::finish`]). A panic is the exception: the app's state is not trusted after it, so
 //! the window closes with no further call into the app.
 
-use framebind_host::host::{AccentHold, AccessibilitySync, HostCore, PointerSample};
+use framebind_host::host::{AccentHold, HostCore, PointerSample};
 use framebind_host::surface::SurfaceWindow;
 use framebind_host::vsync_arm::NextWake;
 
@@ -73,7 +73,7 @@ pub(crate) trait SeatEvents {
     fn hold_cursor(&mut self, shape: Option<u32>) -> Option<CursorChange>;
 }
 
-impl<W: SurfaceWindow, A: AccessibilitySync> SeatEvents for Driver<W, LinuxInput, A> {
+impl<W: SurfaceWindow> SeatEvents for Driver<W, LinuxInput> {
     fn pointer(&mut self, signal: PointerSignal, now_ns: i64) -> Option<NextWake> {
         let moment = moment(self, self.shell_input.seat.touches.is_pressed(), now_ns)?;
         let mut wanted = None;
@@ -142,8 +142,8 @@ impl<W: SurfaceWindow, A: AccessibilitySync> SeatEvents for Driver<W, LinuxInput
 
 /// What the decoders know of `driver`'s window at `now_ns`, or `None` when it takes no input: it
 /// has no size yet, or is closed.
-fn moment<W: SurfaceWindow, A: AccessibilitySync>(
-    driver: &Driver<W, LinuxInput, A>,
+fn moment<W: SurfaceWindow>(
+    driver: &Driver<W, LinuxInput>,
     others_pressed: bool,
     now_ns: i64,
 ) -> Option<Moment> {

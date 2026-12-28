@@ -15,14 +15,13 @@ fn lab() -> RendererConfig {
     RendererConfig::new().with_lab_override(true)
 }
 
-/// The renderer half of [`super::merge`]: its config and its count. It shadows the glob import
-/// so the tests of the renderer keys stay as they are; the `open` tests call `merge_screen`.
+/// [`super::merge`] with only the renderer config and the count.
 fn merge(config: RendererConfig, value: &[u8]) -> (RendererConfig, u32) {
     let merged = super::merge(config, value);
     (merged.renderer, merged.ignored)
 }
 
-/// [`super::merge`] as the `open` tests read it: the config, the screen and the count.
+/// [`super::merge`] with only the config, the screen and the count.
 fn merge_screen(config: RendererConfig, value: &[u8]) -> (RendererConfig, Option<LabScreen>, u32) {
     let merged = super::merge(config, value);
     (merged.renderer, merged.screen, merged.ignored)
@@ -67,7 +66,7 @@ fn an_unknown_key_is_ignored_and_counted() {
     let parsed = parse(b"bogus=1,coordinates=1,Report=1,=1,coordinates");
     assert_eq!(parsed.coordinates, Some(true));
     assert_eq!(parsed.report, None);
-    // `bogus`, `Report` (keys are case sensitive), the empty key and the pair with no `=`.
+    // `bogus`, `Report` (keys are case-sensitive), the empty key and the pair without `=`.
     assert_eq!(parsed.ignored, 4);
     let (config, ignored) = merge(lab(), b"bogus=1");
     assert_eq!(config, lab());
@@ -108,7 +107,6 @@ fn a_bad_value_is_ignored_and_counted() {
         );
         assert_eq!(parsed.ignored, 1, "{}", bad.escape_ascii());
     }
-    // A bad pair does not hold the key: a later good one sets it.
     let parsed = parse(b"coordinates=2,coordinates=1");
     assert_eq!(parsed.coordinates, Some(true));
     assert_eq!(parsed.ignored, 1);
@@ -117,7 +115,6 @@ fn a_bad_value_is_ignored_and_counted() {
 #[test]
 fn a_repeated_key_is_ignored_and_counted() {
     let parsed = parse(b"report=1,report=0,replay=3,replay=4");
-    // The first value of a key stays.
     assert_eq!(parsed.report, Some(true));
     assert_eq!(parsed.replay, Some(3));
     assert_eq!(parsed.ignored, 2);
@@ -133,17 +130,15 @@ fn an_empty_pair_is_ignored_and_counted() {
 
 #[test]
 fn a_value_past_the_maximum_is_refused() {
-    // Bionic's longest value is `MAX_PROP_VALUE_BYTES - 1` bytes before its NUL.
     let longest = MAX_PROP_VALUE_BYTES - 1;
     let mut value = b"coordinates=1,report=1".to_vec();
     value.resize(longest, b',');
     let parsed = parse(&value);
     assert_eq!(parsed.coordinates, Some(true));
-    // The padding is empty pairs, each counted; the point is that the value was read.
+    // The padding consists of empty pairs, which count as ignored.
     assert!(parsed.ignored > 0);
     value.push(b',');
     let parsed = parse(&value);
-    // Past the maximum, the whole value is refused as one: nothing in it is read.
     assert_eq!(
         parsed,
         LabProperty {
@@ -167,7 +162,6 @@ fn bytes_outside_ascii_are_refused() {
         b"coordinates=1,\xff",
     ] {
         let parsed = parse(bad);
-        // The whole value is refused as one, even the valid pair before the bad byte.
         assert_eq!(
             parsed,
             LabProperty {
@@ -178,7 +172,6 @@ fn bytes_outside_ascii_are_refused() {
             bad.escape_ascii()
         );
     }
-    // A space is printable ASCII, and a key with one is just unknown.
     assert_eq!(parse(b"coordinates=1, report=1").ignored, 1);
 }
 
@@ -192,7 +185,6 @@ fn the_property_is_ignored_without_lab_override() {
         b"\xff",
         b"report=1,report=1",
     ] {
-        // Nothing changes and nothing is counted: the value is not read at all.
         assert_eq!(merge(config, value), (config, 0));
     }
     let off = RendererConfig::new().with_lab_override(false);
@@ -205,7 +197,6 @@ fn replay_reaches_the_config() {
         merge(lab(), b"replay=32"),
         (lab().with_replay_passes(32), 0)
     );
-    // A later `replay` of an earlier merge is replaced; the other keys stay.
     let (config, ignored) = merge(
         lab().with_replay_passes(8).with_frame_report(true),
         b"replay=64,coordinates=1",
@@ -215,7 +206,6 @@ fn replay_reaches_the_config() {
         .with_frame_report(true)
         .with_stage(POSITION, StageChoice::On);
     assert_eq!((config, ignored), (want, 0));
-    // A bad count is ignored, counted, and leaves the config's own count.
     for bad in [&b"replay=0"[..], b"replay=65", b"replay=x"] {
         let start = lab().with_replay_passes(8);
         assert_eq!(merge(start, bad), (start, 1));
@@ -226,19 +216,16 @@ fn replay_reaches_the_config() {
 fn identity_reaches_the_config() {
     let coordinates = lab().with_identity_check(IdentityCheck::Coordinates);
     assert_eq!(merge(lab(), b"identity=coordinates"), (coordinates, 0));
-    // The other keys are applied as before.
     let want = lab()
         .with_identity_check(IdentityCheck::SelfCheck)
         .with_replay_passes(4);
     assert_eq!(merge(lab(), b"identity=self,replay=4"), (want, 0));
-    // A later `identity` replaces an earlier merge's; a key that is not given leaves it.
     let start = lab().with_identity_check(IdentityCheck::SelfCheck);
     assert_eq!(merge(start, b"identity=coordinates"), (coordinates, 0));
     assert_eq!(
         merge(start, b"report=1"),
         (start.with_frame_report(true), 0)
     );
-    // A bad value is ignored, counted, and leaves the config's own check.
     assert_eq!(merge(start, b"identity=other"), (start, 1));
 }
 
@@ -248,16 +235,13 @@ fn retain_reaches_the_config() {
     assert_eq!(merge(lab(), b"retain=1"), (bytes, 0));
     let look = lab().with_retention_check(RetentionCheck::Look);
     assert_eq!(merge(lab(), b"retain=look"), (look, 0));
-    // The other keys are applied as before, and a key not given leaves the check.
     let want = bytes.with_replay_passes(4);
     assert_eq!(merge(lab(), b"retain=1,replay=4"), (want, 0));
     assert_eq!(
         merge(bytes, b"report=1"),
         (bytes.with_frame_report(true), 0)
     );
-    // A bad value is ignored, counted, and leaves the config's own check.
     assert_eq!(merge(bytes, b"retain=other"), (bytes, 1));
-    // A repeated key is ignored and counted.
     assert_eq!(merge(lab(), b"retain=1,retain=look"), (bytes, 1));
 }
 
@@ -266,13 +250,11 @@ fn the_clamp_key_sets_the_stage() {
     assert_eq!(parse(b"clamp=1").clamp, Some(true));
     assert_eq!(parse(b"clamp=0").clamp, Some(false));
     assert_eq!(parse(b"clamp=1").ignored, 0);
-    // The key sets its own stage and leaves 0b's alone.
     let (config, ignored) = merge(lab(), b"clamp=1");
     assert_eq!(config.stage_choice(CLAMPED), StageChoice::On);
     assert!(config.is_stage_on(CLAMPED));
     assert_eq!(config.stage_choice(POSITION), StageChoice::Default);
     assert_eq!(ignored, 0);
-    // The property replaces the app's own choice, and a key not given leaves it.
     let (config, _) = merge(lab().with_stage(CLAMPED, StageChoice::On), b"clamp=0");
     assert_eq!(config.stage_choice(CLAMPED), StageChoice::Off);
     let start = lab().with_stage(CLAMPED, StageChoice::On);
@@ -290,9 +272,7 @@ fn identity_clamp_names_the_clamped_set() {
     assert_eq!(parse(b"identity=clamp").ignored, 0);
     let want = lab().with_identity_check(IdentityCheck::Clamp);
     assert_eq!(merge(lab(), b"identity=clamp"), (want, 0));
-    // The check is its own key: it records no stage choice.
     assert_eq!(want.stage_choice(CLAMPED), StageChoice::Default);
-    // The name is exact, and the key keeps one value.
     for bad in [
         &b"identity=Clamp"[..],
         b"identity=clamped",
@@ -317,11 +297,9 @@ fn a_bad_clamp_value_is_counted() {
         let parsed = parse(bad);
         assert_eq!(parsed.clamp, None, "{}", bad.escape_ascii());
         assert_eq!(parsed.ignored, 1, "{}", bad.escape_ascii());
-        // Nothing changes: the config keeps its own choice.
         let start = lab().with_stage(CLAMPED, StageChoice::Off);
         assert_eq!(merge(start, bad), (start, 1), "{}", bad.escape_ascii());
     }
-    // A bad pair does not hold the key, and a repeated one is counted.
     assert_eq!(parse(b"clamp=2,clamp=1").clamp, Some(true));
     assert_eq!(parse(b"clamp=2,clamp=1").ignored, 1);
     assert_eq!(parse(b"clamp=1,clamp=0").clamp, Some(true));
@@ -340,14 +318,12 @@ fn the_partial_key_sets_the_stage() {
     assert_eq!(parse(b"partial=1").partial, Some(true));
     assert_eq!(parse(b"partial=0").partial, Some(false));
     assert_eq!(parse(b"partial=1").ignored, 0);
-    // The key sets its own stage and leaves the other two alone.
     let (config, ignored) = merge(lab(), b"partial=1");
     assert_eq!(config.stage_choice(PARTIAL), StageChoice::On);
     assert!(config.is_stage_on(PARTIAL));
     assert_eq!(config.stage_choice(POSITION), StageChoice::Default);
     assert_eq!(config.stage_choice(CLAMPED), StageChoice::Default);
     assert_eq!(ignored, 0);
-    // The property replaces the app's own choice, and a key not given leaves it.
     let start = lab().with_stage(PARTIAL, StageChoice::On);
     let (config, _) = merge(start, b"partial=0");
     assert_eq!(config.stage_choice(PARTIAL), StageChoice::Off);
@@ -369,11 +345,9 @@ fn a_bad_partial_value_is_counted() {
         let parsed = parse(bad);
         assert_eq!(parsed.partial, None, "{}", bad.escape_ascii());
         assert_eq!(parsed.ignored, 1, "{}", bad.escape_ascii());
-        // Nothing changes: the config keeps its own choice.
         let start = lab().with_stage(PARTIAL, StageChoice::Off);
         assert_eq!(merge(start, bad), (start, 1), "{}", bad.escape_ascii());
     }
-    // A bad pair does not hold the key, and a repeated one is counted.
     assert_eq!(parse(b"partial=2,partial=1").partial, Some(true));
     assert_eq!(parse(b"partial=1,partial=0").partial, Some(true));
     assert_eq!(parse(b"partial=1,partial=0").ignored, 1);
@@ -388,9 +362,7 @@ fn identity_partial_names_the_partial_check() {
     assert_eq!(parse(b"identity=partial").ignored, 0);
     let want = lab().with_identity_check(IdentityCheck::Partial);
     assert_eq!(merge(lab(), b"identity=partial"), (want, 0));
-    // The check is its own key: it turns no stage on.
     assert!(!want.is_stage_on(PARTIAL));
-    // The name is exact.
     for bad in [&b"identity=Partial"[..], b"identity=partial=1"] {
         assert_eq!(parse(bad).identity, None, "{}", bad.escape_ascii());
         assert_eq!(parse(bad).ignored, 1, "{}", bad.escape_ascii());
@@ -402,7 +374,6 @@ fn the_opaque_key_sets_the_stage() {
     assert_eq!(parse(b"opaque=1").opaque, Some(true));
     assert_eq!(parse(b"opaque=0").opaque, Some(false));
     assert_eq!(parse(b"opaque=1").ignored, 0);
-    // The key sets its own stage and leaves the other stages alone.
     let (config, ignored) = merge(lab(), b"opaque=1");
     assert_eq!(config.stage_choice(OPAQUE), StageChoice::On);
     assert!(config.is_stage_on(OPAQUE));
@@ -414,7 +385,6 @@ fn the_opaque_key_sets_the_stage() {
         );
     }
     assert_eq!(ignored, 0);
-    // The property replaces the app's own choice, and a key not given leaves it.
     let start = lab().with_stage(OPAQUE, StageChoice::On);
     let (config, _) = merge(start, b"opaque=0");
     assert_eq!(config.stage_choice(OPAQUE), StageChoice::Off);
@@ -451,12 +421,10 @@ fn the_depth_key_reaches_the_config() {
     assert_eq!(parse(b"depth=1").ignored, 0);
     assert_eq!(merge(lab(), b"depth=0"), (lab().with_depth(false), 0));
     assert_eq!(merge(lab(), b"depth=1"), (lab().with_depth(true), 0));
-    // The key is its own: it records no stage choice, and `opaque` turns no depth choice on.
     let (config, _) = merge(lab(), b"depth=0");
     assert_eq!(config.stage_choice(OPAQUE), StageChoice::Default);
     let (config, _) = merge(lab(), b"opaque=1");
     assert_eq!(config, lab().with_stage(OPAQUE, StageChoice::On));
-    // The property replaces the app's own choice, and a key not given leaves it.
     let start = lab().with_depth(true);
     assert_eq!(merge(start, b"depth=0").0, lab().with_depth(false));
     assert_eq!(
@@ -497,14 +465,12 @@ fn the_present_key_reaches_the_config() {
         (lab().with_incremental_present(true), 0)
     );
     assert!(merge(lab(), b"present=1").0.allows_lab_override());
-    // `present=0` clears what the app asked, and a key not given leaves it.
     let start = lab().with_incremental_present(true);
     assert_eq!(
         merge(start, b"present=0"),
         (lab().with_incremental_present(false), 0)
     );
     assert_eq!(merge(start, b"report=1").0.with_frame_report(false), start);
-    // The key is its own: it turns no stage on, and `partial` turns no present on.
     let (config, _) = merge(lab(), b"present=1");
     assert!(!config.is_stage_on(PARTIAL));
     let (config, _) = merge(lab(), b"partial=1");
@@ -526,8 +492,8 @@ fn a_bad_present_value_is_ignored_and_counted() {
         assert_eq!(parsed.ignored, 1, "{}", bad.escape_ascii());
         assert_eq!(merge(lab(), bad), (lab(), 1), "{}", bad.escape_ascii());
     }
-    // A bad value does not use the key up, and the key is known: a good value after it is read.
-    // Without the key's arm this reads `None`, as an unknown key would.
+    // An unknown key would read as `None` here too, so check that a good value after a bad one is
+    // taken.
     let parsed = parse(b"present=2,present=1");
     assert_eq!(parsed.present, Some(true));
     assert_eq!(parsed.ignored, 1);
@@ -558,9 +524,7 @@ fn identity_opaque_is_parsed_and_carried() {
     assert_eq!(parse(b"identity=opaque").ignored, 0);
     let want = lab().with_identity_check(IdentityCheck::Opaque);
     assert_eq!(merge(lab(), b"identity=opaque"), (want, 0));
-    // The check is its own key: it records no stage choice.
     assert_eq!(want.stage_choice(OPAQUE), StageChoice::Default);
-    // The name is exact.
     for bad in [
         &b"identity=Opaque"[..],
         b"identity=opaque=1",
@@ -643,7 +607,6 @@ fn open_s2_sets_the_card_feed() {
     let parsed = parse(b"open=s2");
     assert_eq!(parsed.open, Some(LabScreen::CardFeed));
     assert_eq!(parsed.ignored, 0);
-    // The other screen keeps its own value.
     assert_eq!(parse(b"open=s6").open, Some(LabScreen::SmallChangeAtRest));
 }
 
@@ -666,7 +629,6 @@ fn open_s9_sets_the_island_dialog() {
     let parsed = parse(b"open=s9");
     assert_eq!(parsed.open, Some(LabScreen::IslandDialog));
     assert_eq!(parsed.ignored, 0);
-    // Its neighbours keep their own screens.
     assert_eq!(parse(b"open=s3").open, Some(LabScreen::StackedSheets));
     assert_eq!(parse(b"open=s7").open, Some(LabScreen::Transition));
 }
@@ -706,7 +668,6 @@ fn open_s9_keeps_the_config() {
         merge_screen(lab(), b"open=s9"),
         (lab(), Some(LabScreen::IslandDialog), 0)
     );
-    // Without the lab override the value is not read.
     let config = RendererConfig::new();
     assert_eq!(merge_screen(config, b"open=s9"), (config, None, 0));
 }
@@ -745,7 +706,6 @@ fn open_images_parses() {
         merge_screen(lab(), b"open=images"),
         (lab(), Some(LabScreen::Images), 0)
     );
-    // Another spelling is not the screen, and is counted.
     for bad in [&b"open=Images"[..], b"open=image", b"open=images1"] {
         let parsed = parse(bad);
         assert_eq!(parsed.open, None, "{}", bad.escape_ascii());
@@ -840,7 +800,6 @@ fn open_s3_and_s7_keep_the_config() {
             "{}",
             value.escape_ascii()
         );
-        // Without the lab override the value is not read.
         let config = RendererConfig::new();
         assert_eq!(merge_screen(config, value), (config, None, 0));
     }
@@ -901,7 +860,6 @@ fn a_repeated_open_key_is_ignored_and_counted() {
     let parsed = parse(b"open=s6,open=s6");
     assert_eq!(parsed.open, Some(LabScreen::SmallChangeAtRest));
     assert_eq!(parsed.ignored, 1);
-    // A bad pair does not hold the key: a later good one sets it.
     let parsed = parse(b"open=s8,open=s6");
     assert_eq!(parsed.open, Some(LabScreen::SmallChangeAtRest));
     assert_eq!(parsed.ignored, 1);
@@ -929,7 +887,6 @@ fn open_leaves_the_renderer_config_alone() {
 fn open_is_ignored_without_lab_override() {
     let config = RendererConfig::new();
     for value in [&b"open=s6"[..], b"open=s8", b"open=s6,open=s6"] {
-        // No screen and no count: the value is not read at all.
         assert_eq!(merge_screen(config, value), (config, None, 0));
     }
 }
@@ -958,7 +915,6 @@ fn fling_spline_sets_the_curve() {
     let merged = super::merge(lab(), b"fling=spline");
     assert_eq!(merged.fling, Some(FlingCurve::Spline));
     assert_eq!(merged.ignored, 0);
-    // The key changes no renderer setting.
     assert_eq!(merged.renderer, lab());
 }
 
@@ -991,7 +947,6 @@ fn another_fling_value_is_ignored_and_counted() {
         let merged = super::merge(lab(), bad);
         assert_eq!((merged.fling, merged.ignored), (None, 1));
     }
-    // A repeated key is counted once, as the other keys are.
     let parsed = parse(b"fling=spline,fling=spline");
     assert_eq!(parsed.fling, Some(FlingCurve::Spline));
     assert_eq!(parsed.ignored, 1);
@@ -1040,7 +995,6 @@ fn another_dim_value_is_ignored_and_counted() {
         assert_eq!(parsed.dim, None, "{}", bad.escape_ascii());
         assert_eq!(parsed.ignored, 1, "{}", bad.escape_ascii());
     }
-    // A repeated key is counted once, as the other keys are.
     let parsed = parse(b"dim=blend,dim=blend");
     assert_eq!(parsed.dim, Some(DimDraw::Blend));
     assert_eq!(parsed.ignored, 1);
@@ -1062,7 +1016,6 @@ fn dim_blend_on_s7_opens_the_blended_transition() {
         );
         assert_eq!(merged.ignored, 0, "{}", value.escape_ascii());
     }
-    // The key changes no renderer setting.
     assert_eq!(super::merge(lab(), b"open=s7,dim=blend").renderer, lab());
 }
 
@@ -1128,14 +1081,12 @@ fn the_timing_key_sets_the_stage() {
     assert_eq!(parse(b"timing=1").timing, Some(true));
     assert_eq!(parse(b"timing=0").timing, Some(false));
     assert_eq!(parse(b"timing=0").ignored, 0);
-    // `timing=0` turns the stage off, which is the switch that matters: it is on by default.
     let (config, ignored) = merge(lab(), b"timing=0");
     assert_eq!(config.stage_choice(TIMING), StageChoice::Off);
     assert!(!config.is_stage_on(TIMING));
     assert_eq!(ignored, 0);
     let (config, _) = merge(lab(), b"timing=1");
     assert_eq!(config.stage_choice(TIMING), StageChoice::On);
-    // The key sets its own stage and leaves the others alone.
     for other in [POSITION, CLAMPED, PARTIAL, OPAQUE] {
         assert_eq!(
             merge(lab(), b"timing=0").0.stage_choice(other),
@@ -1143,7 +1094,6 @@ fn the_timing_key_sets_the_stage() {
             "{other:?}"
         );
     }
-    // The property replaces the app's own choice, and a key not given leaves it.
     let start = lab().with_stage(TIMING, StageChoice::Off);
     assert_eq!(
         merge(start, b"timing=1").0.stage_choice(TIMING),
@@ -1185,7 +1135,6 @@ fn picture_srgb_parses_and_bad_values_are_ignored() {
     assert_eq!(parse(b"picture_srgb=1").picture_srgb, Some(true));
     assert_eq!(parse(b"picture_srgb=0").picture_srgb, Some(false));
     assert_eq!(parse(b"picture_srgb=1").ignored, 0);
-    // `picture_srgb=1` turns the stage on, which is the switch that matters: it is off by default.
     let (config, ignored) = merge(lab(), b"picture_srgb=1");
     assert_eq!(config.stage_choice(SRGB), StageChoice::On);
     assert!(config.is_stage_on(SRGB));
@@ -1194,7 +1143,6 @@ fn picture_srgb_parses_and_bad_values_are_ignored() {
         merge(lab(), b"picture_srgb=0").0.stage_choice(SRGB),
         StageChoice::Off
     );
-    // The key sets its own stage and leaves the others alone.
     for other in [POSITION, CLAMPED, PARTIAL, OPAQUE, TIMING] {
         assert_eq!(
             merge(lab(), b"picture_srgb=1").0.stage_choice(other),
@@ -1219,7 +1167,6 @@ fn picture_srgb_parses_and_bad_values_are_ignored() {
         Some(true)
     );
     assert_eq!(parse(b"picture_srgb=1,picture_srgb=0").ignored, 1);
-    // Without the lab override the property changes nothing.
     let config = RendererConfig::new();
     assert_eq!(merge(config, b"picture_srgb=1"), (config, 0));
     assert!(!merge(config, b"picture_srgb=1").0.is_stage_on(SRGB));
@@ -1227,7 +1174,7 @@ fn picture_srgb_parses_and_bad_values_are_ignored() {
 
 #[test]
 fn glass_again_parses_and_bad_values_are_ignored() {
-    // The value the glass weight is measured with fits a property and is taken whole.
+    // The value used to measure glass has to fit in a property.
     let value = b"clamp=0,opaque=0,replay=32,glass=again,open=glass_weight";
     let (config, screen, ignored) = merge_screen(lab(), value);
     assert_eq!((screen, ignored), (Some(LabScreen::GlassWeight), 0));
@@ -1245,7 +1192,6 @@ fn glass_again_parses_and_bad_values_are_ignored() {
         assert_eq!(parsed.ignored, 1, "{}", bad.escape_ascii());
     }
     assert_eq!(parse(b"glass=again,glass=again").ignored, 1);
-    // Without the lab override the property changes nothing.
     let config = RendererConfig::new();
     assert_eq!(merge(config, b"glass=again"), (config, 0));
 }
@@ -1262,10 +1208,8 @@ fn the_backend_key_parses() {
         assert_eq!(parsed.ignored, 0, "{}", value.escape_ascii());
         let merged = super::merge(lab(), value);
         assert_eq!(merged.backend, Some(backend));
-        // Not a renderer setting: the config stays as it was.
         assert_eq!((merged.renderer, merged.ignored), (lab(), 0));
     }
-    // The first value of the key stays.
     let parsed = parse(b"backend=warp,backend=vulkan");
     assert_eq!(parsed.backend, Some(BackendChoice::Warp));
     assert_eq!(parsed.ignored, 1);
@@ -1286,7 +1230,6 @@ fn an_unknown_backend_value_counts_as_ignored() {
         assert_eq!(parsed.backend, None, "{}", bad.escape_ascii());
         assert_eq!(parsed.ignored, 1, "{}", bad.escape_ascii());
     }
-    // A bad value does not hold the key: a later good one sets it.
     let parsed = parse(b"backend=gl,backend=vulkan");
     assert_eq!(parsed.backend, Some(BackendChoice::Vulkan));
     assert_eq!(parsed.ignored, 1);

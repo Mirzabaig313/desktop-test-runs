@@ -1,18 +1,15 @@
-//! The wipes of lists that held shaped or laid-out text, and their counts for the tests.
+//! Wipes lists that held shaped or laid-out text.
 
 #[cfg(test)]
 use super::{Wiped, count_wipe, wipes};
 
-/// Overwrites `v` with `zero` up to its capacity and leaves it that long, so no element it held
-/// and no slot of its room past the end keeps a value. Allocates nothing: the length never
-/// passes the capacity. The list's capacity, and so the size of the block it frees, is left as
-/// it was.
+/// Overwrites `v` with `zero` up to its capacity and leaves it at that length. Allocates nothing.
+/// The size of the block it later frees still shows how long the list was.
 ///
-/// Every list of shaped or laid-out text is wiped here, not with `zeroize`'s own wipe for
-/// `Vec`: one function counts every list for the tests, and it leaves the list at its full
-/// capacity, so a test reads that the room past the old length is zero too.
+/// Used instead of `zeroize`'s wipe for `Vec` so that tests can count the wipes and read the zeros
+/// in the spare room.
 pub(crate) fn wipe_vec<T: Copy>(v: &mut Vec<T>, zero: T) {
-    // A list of a zero-sized type has a capacity of `usize::MAX`: refused when compiled.
+    // A zero-sized type has a capacity of `usize::MAX`.
     const { assert!(size_of::<T>() > 0, "wipe_vec of a zero-sized type") };
     v.clear();
     v.resize(v.capacity(), zero);
@@ -22,14 +19,11 @@ pub(crate) fn wipe_vec<T: Copy>(v: &mut Vec<T>, zero: T) {
     count_list_wipe(size_of_val(v.as_slice()));
 }
 
-/// The least room, in items, [`reserve_wiped`] gives a list: lists of glyph shapes start big
-/// enough that most outlines never grow them.
+/// The least room, in items, that [`reserve_wiped`] gives a list. Most outlines never outgrow it.
 const MIN_WIPED_ROOM: usize = 64;
 
-/// Makes room in `v` for `more` more items. A list that is full moves to a block of its own and
-/// the old block is wiped ([`wipe_vec`]) before it is freed, so growing leaves no block of glyph
-/// shapes, which tell what text was drawn, to the allocator. `Vec`'s own growth would free the
-/// old block as it is. The new room is at least double the old and [`MIN_WIPED_ROOM`] items.
+/// Makes room in `v` for `more` more items. `Vec`'s own growth would free the old block with glyph
+/// shapes in it, so this copies to a new block and wipes the old one.
 pub(crate) fn reserve_wiped<T: Copy>(v: &mut Vec<T>, more: usize, zero: T) {
     if v.capacity() - v.len() >= more {
         return;
@@ -48,11 +42,8 @@ pub(crate) fn reserve_wiped<T: Copy>(v: &mut Vec<T>, more: usize, zero: T) {
     *v = bigger;
 }
 
-/// Zeroes the room of `v` past its length: the slots a `retain` moved entries down from, or an
-/// `append` moved them out of, still hold bitwise copies of entries that are alive elsewhere or
-/// were dropped (and wiped) in place. The entries are not `Copy`, so [`wipe_vec`] cannot reach
-/// them: each slot is overwritten with zero bytes (`MaybeUninit::zeroed`, no `unsafe`), and the
-/// barrier keeps the writes from being removed as dead stores before the block is freed.
+/// Zeroes the room of `v` past its length. After a `retain` or an `append` those slots still hold
+/// bitwise copies of entries. The entries are not `Copy`, so [`wipe_vec`] cannot be used.
 fn wipe_spare<T>(v: &mut Vec<T>) {
     let spare = v.spare_capacity_mut();
     if spare.is_empty() {
@@ -66,8 +57,7 @@ fn wipe_spare<T>(v: &mut Vec<T>) {
     count_list_wipe(std::mem::size_of_val(&*spare));
 }
 
-/// `v.retain(keep)`, then the room it leaves is zeroed when anything was removed
-/// ([`wipe_spare`]).
+/// `v.retain(keep)`, then zeroes the room it leaves.
 pub(super) fn retain_wiping<T>(v: &mut Vec<T>, keep: impl FnMut(&T) -> bool) {
     let before = v.len();
     v.retain(keep);
@@ -76,9 +66,8 @@ pub(super) fn retain_wiping<T>(v: &mut Vec<T>, keep: impl FnMut(&T) -> bool) {
     }
 }
 
-/// Makes room in `v` for `more` more entries that are not `Copy`: when it has none the
-/// entries move to a larger block and the room the old block keeps is zeroed ([`wipe_spare`])
-/// before it is freed, where `Vec`'s growth would free it with the entries' bytes in it.
+/// Makes room in `v` for `more` more entries. As [`reserve_wiped`], for entries that are not
+/// `Copy`.
 pub(super) fn reserve_entries<T>(v: &mut Vec<T>, more: usize) {
     if v.capacity() - v.len() >= more {
         return;
@@ -96,19 +85,18 @@ pub(super) fn reserve_entries<T>(v: &mut Vec<T>, more: usize) {
 
 #[cfg(test)]
 thread_local! {
-    /// The bytes [`wipe_vec`] overwrote on this thread, spare room included.
+    /// The bytes that list wipes overwrote on this thread, spare room included.
     static LIST_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Counts one list wiped (test builds only): `bytes` is its whole block.
+/// `bytes` is the size of the whole block.
 #[cfg(test)]
 fn count_list_wipe(bytes: usize) {
     count_wipe(Wiped::List);
     let _ = LIST_BYTES.try_with(|b| b.set(b.get() + bytes));
 }
 
-/// The lists [`wipe_vec`] wiped on this thread so far and the bytes of their blocks, for the
-/// tests of the rasteriser's lists.
+/// The lists wiped on this thread so far and the bytes of their blocks.
 #[cfg(test)]
 pub(crate) fn list_wipes() -> (usize, usize) {
     (

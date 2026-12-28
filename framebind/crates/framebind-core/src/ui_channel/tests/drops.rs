@@ -1,7 +1,3 @@
-//! Where each value ends, counted: delivered, handed back, or dropped once on the UI thread
-//! (never in a scope's cleanup, never on a sender's thread unless it was handed back), with
-//! its bytes wiped by its own `Drop`; and senders racing a delivery or the app's drop.
-
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
@@ -16,16 +12,14 @@ use crate::test_support::Bomb;
 use crate::ui_channel::{UI_CHANNEL_CAPACITY, UiSendError, ui_channel};
 use crate::{Scope, create_scope};
 
-/// A value's secret bytes, shared so a test can read them after the value is gone.
+/// A value's secret bytes, shared so that a test can read them after the value is gone.
 type Secret = Arc<Mutex<Vec<u8>>>;
 
-/// Makes [`Counted`] values and counts their drops, the threads they drop on, and whether
-/// each one's bytes were wiped.
+/// Makes [`Counted`] values and records their drops.
 #[derive(Clone, Default)]
 pub(super) struct Counter {
     drops: Arc<AtomicUsize>,
     threads: Arc<Mutex<Vec<ThreadId>>>,
-    /// Each value's secret bytes.
     secrets: Arc<Mutex<Vec<Secret>>>,
 }
 
@@ -47,7 +41,6 @@ impl Counter {
         lock(&self.threads).iter().filter(|t| **t == thread).count()
     }
 
-    /// Whether every value made so far had its bytes wiped.
     fn all_wiped(&self) -> bool {
         lock(&self.secrets)
             .iter()
@@ -59,7 +52,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A value that wipes its bytes, counts and records the thread it drops on.
+/// A value that wipes its bytes, and counts and records the thread it drops on.
 pub(super) struct Counted {
     bytes: Secret,
     counter: Counter,
@@ -167,18 +160,15 @@ fn a_send_racing_a_delivery_is_delivered_exactly_once() {
     }
 }
 
-/// What a sender racing the app's drop saw: values queued, values handed back, its thread.
+/// What a sender racing the app's drop saw.
 struct RaceSeen {
     queued: usize,
     back: usize,
     thread: ThreadId,
 }
 
-/// Sends `Counted` values from `counter` until `send` refuses one, at most one more than a
-/// receiver's capacity, so the loop ends even if the app's drop never closed the inbox. A
-/// value refused as `Full` (the queue filled before the drop) is handed back; the sender then
-/// waits, bounded, for the drop and expects its next send to be `Closed`. A value handed back
-/// drops here, on the sender's thread.
+/// Sends `Counted` values until `send` refuses one. After a `Full` it waits for the app's drop and
+/// expects the next send to be `Closed`.
 fn send_until_closed(
     tx: &crate::UiSender<Counted>,
     counter: &Counter,
@@ -231,7 +221,7 @@ fn a_send_racing_the_app_drop_is_handed_back_or_dropped_once() {
         });
         start.wait();
         drop(app);
-        // The sender may have seen `Closed` already and stopped listening.
+        // The sender may have stopped listening.
         was_dropped.send(()).ok();
         let seen = sender.join().expect("the sender ends");
         let sent = seen.queued + seen.back;
@@ -274,7 +264,7 @@ fn a_send_between_its_checks_and_its_push_holds_off_the_close() {
     assert_eq!(counter.drops(), 0);
     go_tx.send(()).expect("the sender waits");
     drop(shared);
-    // The close takes the lock only after the push: the value is in the queue it takes.
+    // The close takes the lock only after the push.
     drop(app);
     assert!(
         sender.join().expect("the sender ends"),

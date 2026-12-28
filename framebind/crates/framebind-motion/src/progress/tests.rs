@@ -1,12 +1,10 @@
-//! Where a spring of the helpers ends.
-
 use framebind_core::SpringConfig;
 
 use super::{DEFAULT_SPRING, stays_within};
 
 #[test]
 fn a_spring_closing_in_ends_by_its_distance() {
-    // From rest it is never faster than its frequency (20 per second) times its distance.
+    // From rest a spring is never faster than its frequency, 20 per second, times its distance.
     assert!(stays_within(DEFAULT_SPRING, -0.9, 17.0, 1.0));
     assert!(!stays_within(DEFAULT_SPRING, -1.1, 17.0, 1.0));
     assert!(stays_within(DEFAULT_SPRING, 0.0, 0.0, 1.0));
@@ -19,7 +17,6 @@ fn a_spring_passing_its_target_has_not_ended() {
     assert!(!stays_within(DEFAULT_SPRING, 0.5, 400.0, 1.0), "leaving");
 }
 
-/// Whatever the start, a spring said to stay within 1 stays within 1.
 #[test]
 fn an_ended_spring_stays_near_its_target() {
     for ratio in [0.2, 0.6, 1.0, 3.0] {

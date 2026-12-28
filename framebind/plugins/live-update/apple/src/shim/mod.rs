@@ -14,10 +14,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use framebind_notice_center::wait::Done;
 use framebind_text::unwind::drop_panic_payload;
 
 use crate::activity::{Activities, ActivityContent, Forget, Mark};
-use crate::wait::Done;
 
 #[cfg(test)]
 mod tests;
@@ -88,8 +88,8 @@ type Completion = extern "C" fn(call: u64, answer: i32);
 struct Functions {
     access: unsafe extern "C" fn() -> i32,
     show: unsafe extern "C" fn(u32, bool, *const Content, u64, Completion),
-    end: unsafe extern "C" fn(u32, u64, Completion),
-    end_all: unsafe extern "C" fn(u64, Completion),
+    end: unsafe extern "C" fn(u32, bool, u64, Completion),
+    end_all: unsafe extern "C" fn(bool, u64, Completion),
     open_settings: unsafe extern "C" fn(),
 }
 
@@ -103,8 +103,13 @@ unsafe extern "C" {
         call: u64,
         completion: Completion,
     );
-    fn framebind_live_activity_end(slot: u32, call: u64, completion: Completion);
-    fn framebind_live_activity_end_all(call: u64, completion: Completion);
+    fn framebind_live_activity_end_slot(
+        slot: u32,
+        holds_app: bool,
+        call: u64,
+        completion: Completion,
+    );
+    fn framebind_live_activity_end_every(holds_app: bool, call: u64, completion: Completion);
     fn framebind_live_activity_open_settings();
 }
 
@@ -120,8 +125,8 @@ impl SwiftActivities {
             functions: Functions {
                 access: framebind_live_activity_access,
                 show: framebind_live_activity_show,
-                end: framebind_live_activity_end,
-                end_all: framebind_live_activity_end_all,
+                end: framebind_live_activity_end_slot,
+                end_all: framebind_live_activity_end_every,
                 open_settings: framebind_live_activity_open_settings,
             },
         }
@@ -147,17 +152,17 @@ impl Activities for SwiftActivities {
         }
     }
 
-    fn end(&self, slot: usize, done: Done<i32>) -> Forget {
+    fn end(&self, slot: usize, holds_app: bool, done: Done<i32>) -> Forget {
         let call = CALLS.add_end(done);
-        // SAFETY: a function of the table, which takes numbers and the completion.
-        unsafe { (self.functions.end)(number(slot), call, completed) }
+        // SAFETY: a function of the table, which takes numbers, a flag and the completion.
+        unsafe { (self.functions.end)(number(slot), holds_app, call, completed) }
         Box::new(move || drop(CALLS.take(call)))
     }
 
-    fn end_all(&self, done: Done<i32>) -> Forget {
+    fn end_all(&self, holds_app: bool, done: Done<i32>) -> Forget {
         let call = CALLS.add_end(done);
-        // SAFETY: a function of the table, which takes a number and the completion.
-        unsafe { (self.functions.end_all)(call, completed) }
+        // SAFETY: a function of the table, which takes a flag, a number and the completion.
+        unsafe { (self.functions.end_all)(holds_app, call, completed) }
         Box::new(move || drop(CALLS.take(call)))
     }
 

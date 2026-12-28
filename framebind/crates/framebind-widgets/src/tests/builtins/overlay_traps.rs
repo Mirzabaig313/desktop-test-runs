@@ -1,14 +1,12 @@
-//! The three overlay traps (no window-level overlay layer) each raise a
-//! warning for the host's log when they happen: a dialog built inside a scroll view, a
-//! snackbar shown while a dialog is open, and a dialog that opens while another is open (the
-//! chained dialog built before its opener, which leaves the focus on nothing).
+//! The overlay mistakes that raise a warning: a dialog built inside a scroll view, a snackbar shown
+//! while a dialog is open, and a dialog that opens while another is open.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{App, Signal, Warning, signal};
 
-use super::{FRAME_NS, app_at};
+use super::{FRAME, app_at};
 use crate::{column, dialog, scroll_view, show_snackbar, snackbar_host, spacer, text};
 
 /// The warnings of `kind` drained from `app`, as a count.
@@ -39,7 +37,6 @@ fn a_dialog_built_in_a_scroll_view_warns() {
     );
 }
 
-/// An app with a snackbar host around a dialog, and the dialog's `open` signal.
 pub(super) fn host_with_dialog() -> (App, Signal<bool>) {
     let made: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
     let m = made.clone();
@@ -55,19 +52,19 @@ pub(super) fn host_with_dialog() -> (App, Signal<bool>) {
 fn a_snackbar_shown_while_a_dialog_is_open_warns() {
     let (mut app, open) = host_with_dialog();
     app.update(|| show_snackbar("Saved"));
-    app.frame(FRAME_NS);
+    app.frame(FRAME);
     assert_eq!(warned(&mut app, "SnackbarUnderDialog"), 0, "no dialog open");
     app.update(move || open.set(true));
-    app.frame(2 * FRAME_NS);
+    app.frame(2 * FRAME);
     app.update(|| show_snackbar("Saved"));
-    app.frame(3 * FRAME_NS);
+    app.frame(3 * FRAME);
     assert_eq!(warned(&mut app, "SnackbarUnderDialog"), 1);
     // Closed by the same handler that shows the snackbar, as a dialog's action does.
     app.update(move || {
         open.set(false);
         show_snackbar("Saved");
     });
-    app.frame(4 * FRAME_NS);
+    app.frame(4 * FRAME);
     assert_eq!(
         warned(&mut app, "SnackbarUnderDialog"),
         0,
@@ -75,7 +72,7 @@ fn a_snackbar_shown_while_a_dialog_is_open_warns() {
     );
 }
 
-/// An app with dialog A, whose action opens dialog B, built in the given order; A's `open`.
+/// An app with dialog A, whose action opens dialog B, built in the given order. Returns A's `open`.
 fn chained(b_first: bool) -> (App, Signal<bool>) {
     let made: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
     let m = made.clone();
@@ -93,10 +90,9 @@ fn chained(b_first: bool) -> (App, Signal<bool>) {
     (app, made.get().expect("built"))
 }
 
-/// Opens A, then runs its action (A closes, B opens), as a tap on "Next" does.
 fn open_a_then_b(app: &mut App, a: Signal<bool>) {
     app.update(move || a.set(true));
-    app.frame(FRAME_NS);
+    app.frame(FRAME);
     let u = crate::tests::accessibility::tree(app);
     let next = crate::tests::accessibility::labelled(&u, accesskit::Role::Button, "Next").0;
     assert!(crate::tests::accessibility::act(
@@ -104,7 +100,7 @@ fn open_a_then_b(app: &mut App, a: Signal<bool>) {
         next,
         accesskit::Action::Click
     ));
-    app.frame(2 * FRAME_NS);
+    app.frame(2 * FRAME);
 }
 
 #[test]
@@ -121,16 +117,15 @@ fn a_chained_dialog_built_before_its_opener_warns() {
     assert_eq!(warned(&mut app, "DialogOverDialog"), 1);
 }
 
-/// A new app on the same UI thread (an activity made again) starts from no open dialog,
-/// whatever the app before it left open.
+/// A second app on the same UI thread, as when an activity is made again.
 #[test]
 fn a_dialog_left_open_by_a_dropped_app_is_not_counted() {
     let (mut old, open) = host_with_dialog();
     old.update(move || open.set(true));
-    old.frame(FRAME_NS);
+    old.frame(FRAME);
     drop(old);
     let (mut app, _) = host_with_dialog();
     app.update(|| show_snackbar("Saved"));
-    app.frame(FRAME_NS);
+    app.frame(FRAME);
     assert_eq!(warned(&mut app, "SnackbarUnderDialog"), 0);
 }

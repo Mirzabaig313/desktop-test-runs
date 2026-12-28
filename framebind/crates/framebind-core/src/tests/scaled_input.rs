@@ -1,6 +1,5 @@
-//! Pointer input inside a scaled subtree: a child is hit where it is drawn, a handler gets its
-//! position in the element's own (laid out) dp, a pan's distances stay in screen dp, and a tree
-//! with no scale hands handlers the same numbers as before a scale existed.
+//! Pointer input in a scaled subtree: a child is hit where it is drawn, positions are in the
+//! element's own dp, and a pan's distances are in screen dp.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,7 +17,7 @@ const SCALE: f32 = 2.0;
 
 type Log<T> = Rc<RefCell<Vec<T>>>;
 
-/// A 100 × 100 dp child at (0, 0) of the 200 × 200 dp holder, with `bind` run on it.
+/// A 100 × 100 dp child at (0, 0) of the holder.
 fn child_with(
     bind: impl Fn(&mut BuildCx, ElementId) + 'static,
 ) -> impl Fn(&mut BuildCx) -> Vec<ElementId> {
@@ -30,7 +29,7 @@ fn child_with(
     }
 }
 
-/// An app whose holder is scaled by `transform`, and the positions its child's `on_tap_at` got.
+/// The positions are what the child's `on_tap_at` got.
 fn tap_app(transform: Transform, scale: f32) -> (App, Log<(f32, f32)>) {
     let got: Log<(f32, f32)> = Rc::default();
     let g = got.clone();
@@ -43,7 +42,6 @@ fn tap_app(transform: Transform, scale: f32) -> (App, Log<(f32, f32)>) {
     (app, got)
 }
 
-/// A tap at (`x`, `y`) dp, in the viewport at `scale` px per dp.
 fn tap(app: &mut App, scale: f32, x: f32, y: f32) {
     app.pointer(down(0, x * scale, y * scale));
     app.pointer(up(0, x * scale, y * scale));
@@ -52,7 +50,7 @@ fn tap(app: &mut App, scale: f32, x: f32, y: f32) {
 #[test]
 fn a_tap_where_a_child_is_drawn_reaches_it() {
     let (mut app, got) = tap_app(Transform::scale(0.5), SCALE);
-    // Laid out at (0, 0, 100, 100); drawn at (50, 50, 50, 50) about the holder's centre.
+    // Drawn at (50, 50, 50, 50), about the holder's centre.
     tap(&mut app, SCALE, 75.0, 75.0);
     assert_eq!(got.borrow().len(), 1);
 }
@@ -60,10 +58,10 @@ fn a_tap_where_a_child_is_drawn_reaches_it() {
 #[test]
 fn a_tap_on_laid_out_space_misses_it() {
     let (mut app, got) = tap_app(Transform::scale(0.5), SCALE);
-    // Inside the laid-out box, outside the drawn one.
+    // Inside the box as laid out, outside it as drawn.
     tap(&mut app, SCALE, 25.0, 25.0);
     assert!(got.borrow().is_empty(), "{:?}", got.borrow());
-    // Past the drawn edge, inside the width it is laid out with.
+    // Past the drawn edge, inside the width as laid out.
     tap(&mut app, SCALE, 120.0, 75.0);
     assert!(got.borrow().is_empty(), "{:?}", got.borrow());
 }
@@ -72,7 +70,7 @@ fn a_tap_on_laid_out_space_misses_it() {
 fn a_tap_handler_gets_the_position_in_layout_dp() {
     let (mut app, got) = tap_app(Transform::scale(0.5), SCALE);
     tap(&mut app, SCALE, 75.0, 90.0);
-    // The child is drawn at (50, 50) at half size: 25 dp from its edge is 50 dp of its own.
+    // 25 dp from the drawn edge is 50 dp of its own.
     assert_eq!(*got.borrow(), [(50.0, 80.0)]);
 }
 
@@ -92,7 +90,7 @@ fn a_nested_scale_divides_by_both() {
         vec![middle]
     });
     app.frame(0).expect("a frame");
-    // The middle box is drawn at (50, 50, 50, 50); its leaf at a quarter size from (50, 50).
+    // The leaf is drawn at a quarter size from (50, 50).
     tap(&mut app, SCALE, 62.5, 70.0);
     assert_eq!(*got.borrow(), [(50.0, 80.0)]);
 }
@@ -100,7 +98,7 @@ fn a_nested_scale_divides_by_both() {
 #[test]
 fn a_translation_under_a_scale_still_hits_where_drawn() {
     let (mut app, got) = tap_app(Transform::scale(0.5).then_translate(40.0, 0.0), SCALE);
-    // Drawn at (50 + 40, 50, 50, 50): the translation is the holder's own, not scaled by it.
+    // Drawn at (50 + 40, 50, 50, 50): the scale does not apply to the holder's own translation.
     tap(&mut app, SCALE, 65.0, 75.0);
     assert!(got.borrow().is_empty(), "left of the drawn box");
     tap(&mut app, SCALE, 115.0, 75.0);
@@ -123,8 +121,7 @@ fn a_long_press_gets_layout_dp() {
     assert_eq!(*got.borrow(), [(50.0, 80.0)]);
 }
 
-/// A text of one line in an editor, in the holder: its caret offset after a tap at (`x`, `y`)
-/// dp (the point of a `transform`ed holder, which the caller maps).
+/// The caret offset after a tap at `at` dp in a one-line editor.
 fn tapped_caret(transform: Transform, at: (f32, f32)) -> usize {
     let buffer = super::slot::<Signal<EditBuffer>>();
     let made = buffer.clone();
@@ -155,19 +152,18 @@ fn tapped_caret(transform: Transform, at: (f32, f32)) -> usize {
 
 #[test]
 fn a_scaled_field_tap_sets_the_caret() {
-    // A point 40 dp into the text, on its line, as laid out.
+    // 40 dp into the text, on its line.
     let unscaled = tapped_caret(Transform::IDENTITY, (50.0, 32.0));
     assert!(
         (1..18).contains(&unscaled),
         "the caret is inside the text: {unscaled}"
     );
-    // The same point drawn at half size about the holder's centre (100, 100).
+    // The same point, drawn at half size about (100, 100).
     let scaled = tapped_caret(Transform::scale(0.5), (75.0, 66.0));
     assert_eq!(scaled, unscaled);
 }
 
-/// The pan events a child of a holder bound to `transform` got, for a finger that goes down at
-/// (`from`) and moves to (`to`), both in dp.
+/// The pan events of a finger that goes down at `from` and moves to `to`, both in dp.
 fn pans(transform: Transform, from: (f32, f32), to: (f32, f32)) -> Vec<PanEvent> {
     let got: Log<PanEvent> = Rc::default();
     let g = got.clone();
@@ -195,11 +191,10 @@ fn a_scaled_pan_keeps_screen_distances() {
         .rev()
         .find(|e| e.phase == crate::PanPhase::Update)
         .expect("an update");
-    // The finger moved 40 dp on the screen; the distances are not divided by the scale.
+    // 40 dp on the screen, not divided by the scale.
     assert_eq!((update.dx, update.dy), (40.0, 0.0));
-    // Its position is where it is on the child, in the child's own dp: (100 - 50) / 0.5.
+    // In the child's own dp: (100 - 50) / 0.5.
     assert_eq!((update.x, update.y), (100.0, 20.0));
-    // What a widget divides the distances by to follow the finger.
     assert_eq!(update.zoom, 0.5);
 }
 
@@ -216,8 +211,7 @@ fn at_zoom_one_a_pan_is_what_it_was() {
 
 #[test]
 fn at_zoom_one_positions_are_pointer_minus_origin() {
-    // A frame whose origin is not exact in `f32`, at a density that is not a whole number: the
-    // position is the pointer's dp minus 5.3, in that arithmetic.
+    // The position is the pointer's dp minus 5.3, which is not exact in `f32`.
     let scale = 3.25;
     for transform in [Transform::IDENTITY, Transform::scale(1.0)] {
         let got: Log<(f32, f32)> = Rc::default();
@@ -238,8 +232,7 @@ fn at_zoom_one_positions_are_pointer_minus_origin() {
 
 #[test]
 fn at_zoom_one_hit_boxes_are_unchanged() {
-    // The holder's centre is (100, 100): the child's box moves there and back under a scale of
-    // 1, which must not move its hit box by a bit.
+    // The box moves there and back under a scale of 1, which must not move its hit box by a bit.
     for transform in [Transform::IDENTITY, Transform::scale(1.0)] {
         let id = super::slot::<ElementId>();
         let made = id.clone();
@@ -255,8 +248,8 @@ fn at_zoom_one_hit_boxes_are_unchanged() {
     }
 }
 
-/// The geometry an editor with 4 dp of padding at (10, 20) in the holder publishes with "hello"
-/// selected, and its border box as drawn, when the holder is bound to `transform`.
+/// The published geometry of an editor with "hello" selected, at (20, 10) in the holder with 4 dp
+/// of padding, and its border box as drawn.
 fn editor_geometry(transform: Transform) -> (EditGeometry, (f32, f32, f32, f32)) {
     let made = super::slot::<(crate::Editable, ElementId)>();
     let m = made.clone();
@@ -292,11 +285,10 @@ fn a_scaled_editors_geometry_says_where_drawn() {
     let (scaled, scaled_box) = editor_geometry(Transform::scale(0.5));
     assert_eq!(plain.zoom, 1.0);
     assert_eq!(plain.window_origin, (plain_box.0, plain_box.1));
-    // The caret and the selection stay in the editor's own dp.
     assert_eq!(scaled.caret, plain.caret);
     assert_eq!(scaled.selection_bounds, plain.selection_bounds);
     assert_eq!(scaled.line_height, plain.line_height);
-    // Where the border box is drawn, with the padding as drawn, not as laid out.
+    // The border box as drawn, not as laid out.
     assert_eq!(scaled.zoom, 0.5);
     assert_eq!(scaled.window_origin, (scaled_box.0, scaled_box.1));
     assert_eq!(scaled.window_origin, (55.0, 60.0));

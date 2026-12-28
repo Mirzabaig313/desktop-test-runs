@@ -16,9 +16,9 @@
 # Simulator makes, comes from neither phone (2026-12-27). The tests take pictures about 0.1 s apart.
 # The results hold hundreds of full-size pictures: `xcresulttool export attachments`, then the readers in
 # apple/Gallery/lab/cover/ (ocr.swift, read-cover.py, read-returns.py, read-times.py, read-turns.py,
-# read-turn-time.py), on the rented Mac.
+# read-turn-time.py), on a Mac.
 # DEVELOPER_DIR is the environment's, else Xcode-beta's. Paths under the home folder are not looked for:
-# build on a rented Mac, whose user name names no person.
+# build as a user whose name names no person.
 # Exit: 0 done, 1 a build step failed, 2 bad arguments.
 set -euo pipefail
 

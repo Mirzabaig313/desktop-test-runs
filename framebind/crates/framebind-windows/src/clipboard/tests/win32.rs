@@ -1,9 +1,5 @@
-//! The clipboard on a real window and the machine's clipboard: the formats of a sensitive copy,
-//! the delayed render and what it does to the sequence number, the clear after it (core's and the
-//! timer's), another app's copy, the 60 s clear through the loop's own timer, and the wipe of a
-//! block Windows refused. The test thread plays the other app.
-//! These tests make real windows and share the machine's one clipboard, so each holds the real
-//! window lock (`crate::window::one_at_a_time::real_window`) for its whole life.
+//! The clipboard of the machine and a real window, with the test thread as the other app. The tests
+//! share both, so each one holds the lock of `crate::window::one_at_a_time`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -33,14 +29,14 @@ use crate::wake::WakeLatch;
 use crate::window::win32::{Window, declare_dpi_awareness, post_close, post_timer};
 use crate::window::{Answer, WindowAsk, WindowClient, WindowEvent};
 
-/// The hang guard of the 60 s clear.
+/// Only reached if the 60 s clear does not come.
 const CLEAR_GUARD: Duration = Duration::from_secs(75);
-/// The hang guard of a clear the clock offset brings near.
+/// Only reached if a clear near its deadline does not come.
 const NEAR_GUARD: Duration = Duration::from_secs(10);
-/// How far the clock offset moves the clipboard's clock: half a second before the deadline.
+/// Half a second before the deadline.
 const NEAR_DEADLINE_NS: i64 = 59_500_000_000;
 
-/// What the client hands the window, and what it was told.
+/// What the client hands to the window, and what it is told.
 #[derive(Default)]
 struct Script {
     requests: ClipRequests,
@@ -83,9 +79,9 @@ struct Rig {
     window: Window,
     waits: Rc<Waits>,
     script: Rc<RefCell<Script>>,
-    /// The thread's COM apartment, as the start enters it: ended after the window is gone.
+    /// Ended after the window is gone.
     _apartment: Option<crate::start::win32::Apartment>,
-    /// Dropped last: the window is gone before another test makes one.
+    /// Has to be the last field: another test may make a window once it drops.
     _alone: MutexGuard<'static, ()>,
 }
 
@@ -112,7 +108,7 @@ fn open() -> Rig {
 }
 
 impl Rig {
-    /// Hands the window `request`, which it carries out after the client returned.
+    /// The window carries `request` out after its client has returned.
     fn ask(&self, request: PlatformRequest) {
         let kept = self.script.borrow_mut().requests.take(request, None);
         assert!(kept.is_none());
@@ -128,7 +124,7 @@ impl Rig {
         });
         let confirmed = self.script.borrow().copied.last() == Some(&serial);
         if !confirmed {
-            // The step that failed and `GetLastError` after it; numbers and names only.
+            // Numbers and names only.
             let failed = super::super::FAILED_STEP.with(std::cell::Cell::take);
             eprintln!("copy_failed_step={failed:?}");
         }
@@ -136,14 +132,14 @@ impl Rig {
     }
 }
 
-/// Opens the clipboard for no window, as another app's read does.
+/// Opens the clipboard without a window, as another app does.
 fn other_app() -> OpenBoard {
-    // SAFETY: no window: the clipboard is opened for this thread.
+    // SAFETY: without a window the clipboard is opened for this thread.
     unsafe { OpenClipboard(None) }.expect("the clipboard opens");
     OpenBoard
 }
 
-/// The clipboard opened by [`other_app`], closed on drop.
+/// Closes the clipboard on drop.
 struct OpenBoard;
 
 impl OpenBoard {
@@ -152,35 +148,34 @@ impl OpenBoard {
         unsafe { IsClipboardFormatAvailable(format) }.is_ok()
     }
 
-    /// The `DWORD` of a registered format, `None` without it.
+    /// The `DWORD` of a registered format.
     fn dword(&self, name: PCWSTR) -> Option<u32> {
-        // SAFETY: a NUL-terminated literal.
+        // SAFETY: `name` is a NUL-terminated literal.
         let id = unsafe { RegisterClipboardFormatW(name) };
-        // SAFETY: the clipboard is open; the block is the clipboard's until it closes.
+        // SAFETY: the clipboard is open, and the block is valid until it closes.
         let handle = unsafe { GetClipboardData(id) }.ok()?;
         let block = HGLOBAL(handle.0);
-        // SAFETY: as above; at least 4 bytes is checked before the read.
+        // SAFETY: as above. Null is checked before the read.
         let at = unsafe { GlobalLock(block) }.cast::<u32>();
         // SAFETY: as above.
         let value = (!at.is_null() && unsafe { GlobalSize(block) } >= 4)
-            // SAFETY: locked, 4 bytes, aligned for any type.
+            // SAFETY: the block is locked, has at least 4 bytes, and is aligned for any type.
             .then(|| unsafe { at.read() });
         // SAFETY: locked once above.
         let _ = unsafe { GlobalUnlock(block) };
         value
     }
 
-    /// The text, read as a paste reads it: its length in units. Reading our clip makes the
-    /// window render it.
+    /// The text's length in units. Reading our clip makes the window render it.
     fn text_len(&self) -> Option<usize> {
         // SAFETY: the clipboard is open.
         let handle = unsafe { GetClipboardData(CF_UNICODETEXT) }.ok()?;
         let block = HGLOBAL(handle.0);
-        // SAFETY: the clipboard's block, valid while it stays open.
+        // SAFETY: the block is the clipboard's and valid while it stays open.
         let count = paste_units(unsafe { GlobalSize(block) })?;
         // SAFETY: as above.
         let at = unsafe { GlobalLock(block) }.cast::<u16>().cast_const();
-        // SAFETY: locked, `count` units within the block.
+        // SAFETY: the block is locked and holds `count` units.
         let text =
             (!at.is_null()).then(|| paste_text(unsafe { std::slice::from_raw_parts(at, count) }));
         // SAFETY: locked once above.
@@ -201,8 +196,8 @@ impl Drop for OpenBoard {
     }
 }
 
-/// Runs the window's loop until the clipboard holds no text, and answers how long that took. A
-/// clear that never comes closes the window after `guard`, which fails the test.
+/// Runs the loop until the clipboard holds no text, and returns how long that took. The window
+/// closes after `guard`, which fails the test.
 fn run_until_cleared(rig: &Rig, guard: Duration) -> Duration {
     let latch = WakeLatch::new(rig.waits.wake_signal());
     let at = rig.window.window_ref();
@@ -216,7 +211,6 @@ fn run_until_cleared(rig: &Rig, guard: Duration) -> Duration {
     while other_app().has(CF_UNICODETEXT) {
         let ran = run_turn(&rig.window, &rig.waits, &latch);
         if !ran {
-            // The clear's steps: the timer, the open, the owner and number, the empty.
             let trace = super::super::CLEAR_TRACE.with(|trace| trace.take());
             eprintln!("clear_trace={trace:?}");
         }
@@ -228,12 +222,11 @@ fn run_until_cleared(rig: &Rig, guard: Duration) -> Duration {
     waited
 }
 
-/// Moves the clipboard's clock on this thread near the clip's deadline, back at drop.
+/// Moves this thread's clipboard clock close to the clip's deadline, until it is dropped.
 struct NearDeadline;
 
 impl NearDeadline {
-    /// Moves the clock and fires the clear's timer early, as Windows' would: the window sets it
-    /// again for the half second left, and the real timer clears.
+    /// Fires the clear's timer early. The window sets it again for the half second left.
     fn fire(rig: &Rig) -> NearDeadline {
         CLOCK_OFFSET_NS.with(|offset| offset.set(NEAR_DEADLINE_NS));
         assert!(post_timer(rig.window.window_ref(), CLIP_TIMER_ID));
@@ -283,8 +276,7 @@ fn a_delayed_render_keeps_the_clip_clearable() {
     let board = other_app();
     assert_eq!(board.text_len(), Some(7), "rendered for the reader");
     drop(board);
-    // The must-check: whether `SetClipboardData` inside `WM_RENDERFORMAT` moves the number.
-    // Numbers only, never the text.
+    // Shows whether a render moves the sequence number.
     eprintln!("render_sequence before={before} after={}", sequence());
     rig.ask(PlatformRequest::ClearClipboard { serial: 1 });
     assert!(!other_app().has(CF_UNICODETEXT), "cleared after the render");
@@ -335,7 +327,7 @@ fn the_timer_clears_a_rendered_clip() {
     let near = NearDeadline::fire(&rig);
     run_until_cleared(&rig, NEAR_GUARD);
     drop(near);
-    // The must-check, cleared by the timer and not core's request. Numbers only, never the text.
+    // Shows whether the timer's clear moves the sequence number.
     eprintln!(
         "timer_clear_sequence before={before} rendered={rendered} cleared={}",
         sequence()
@@ -374,10 +366,10 @@ fn a_refused_block_is_wiped() {
     // SAFETY: the block is ours and unlocked.
     let bytes = unsafe { GlobalSize(block) };
     assert!(bytes >= 6);
-    // SAFETY: as above; a null answer fails below.
+    // SAFETY: as above. Null is checked below.
     let at = unsafe { GlobalLock(block) }.cast::<u8>().cast_const();
     assert!(!at.is_null());
-    // SAFETY: locked, `bytes` bytes.
+    // SAFETY: the block is locked and has `bytes` bytes.
     let all = unsafe { std::slice::from_raw_parts(at, bytes) };
     assert!(all.iter().all(|&byte| byte == 0), "every byte, slack too");
     // SAFETY: locked once above, then freed once.

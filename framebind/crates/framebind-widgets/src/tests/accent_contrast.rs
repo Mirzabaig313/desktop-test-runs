@@ -1,5 +1,4 @@
-//! The label on an accent fill reads against whatever accent the platform gives (the phone's
-//! dynamic accent made white labels on a light peach in the dark theme, 2026-12-20).
+//! The label on an accent fill stays readable whatever accent the platform gives.
 
 use framebind_core::{Density, Rgba, SystemAccent, signal, testing};
 use framebind_render::instances::QuadInstance;
@@ -11,8 +10,8 @@ use crate::{
     radio_group, set_look, switch,
 };
 
-/// The phone's dynamic accent (#8F4C36 for light, #FFB59E for dark), and two mid-greys on each
-/// side of where white stops reaching 4.5:1: white on #767676 is 4.54:1, on #777777 4.48:1.
+/// A dynamic accent of a phone, light and dark, then the two greys around the point where white
+/// stops reaching 4.5:1 (4.54 on #767676, 4.48 on #777777).
 const HARD_ACCENTS: [Rgba; 4] = [
     Rgba(0x8F, 0x4C, 0x36, 255),
     Rgba(0xFF, 0xB5, 0x9E, 255),
@@ -20,7 +19,7 @@ const HARD_ACCENTS: [Rgba; 4] = [
     Rgba(0x77, 0x77, 0x77, 255),
 ];
 
-/// The least contrast of a mark on what it is drawn on (WCAG 1.4.11, non-text contrast).
+/// WCAG 1.4.11, non-text contrast.
 const MIN_MARK_CONTRAST: f32 = 3.0;
 
 const SCALE: f32 = 2.0;
@@ -32,8 +31,6 @@ fn input(dark: bool, density: Density) -> LookInput {
     LookInput::new(dark, density)
 }
 
-/// Each accent in both themes (it is given as the light and the dark colour at once), at both
-/// densities: the label on the filled button, at rest and pressed, holds 4.5:1.
 #[test]
 fn accent_labels_meet_the_contrast_bar() {
     let mut failures = Vec::new();
@@ -65,8 +62,6 @@ fn accent_labels_meet_the_contrast_bar() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// The label is white while white reaches 4.5:1 and black from there on, so the flip sits
-/// between the two greys.
 #[test]
 fn label_flips_to_black_where_white_stops_reading() {
     for (color, label) in [
@@ -83,7 +78,6 @@ fn label_flips_to_black_where_white_stops_reading() {
     }
 }
 
-/// With no accent the look keeps its own label, knob and pressed fill.
 #[test]
 fn no_accent_keeps_the_looks_own_roles() {
     for dark in [false, true] {
@@ -95,8 +89,7 @@ fn no_accent_keeps_the_looks_own_roles() {
     }
 }
 
-/// A switch that is on above one that is off, a checked checkbox and a chosen radio, all enabled
-/// (one with no change handler draws faded), with `color` as the accent in both themes.
+/// One of each accented control. All have a change handler, as one without it draws faded.
 fn marks_app(color: Rgba, dark: bool, density: Density) -> TestApp {
     let mut app = TestApp::from_config(
         TestAppConfig {
@@ -126,7 +119,6 @@ fn marks_app(color: Rgba, dark: bool, density: Density) -> TestApp {
     app
 }
 
-/// The quads `width` by `height` dp, top to bottom.
 fn quads_sized(app: &TestApp, width: f32, height: f32) -> Vec<QuadInstance> {
     let mut found: Vec<_> = testing::instances(app.scene())
         .quads
@@ -137,7 +129,6 @@ fn quads_sized(app: &TestApp, width: f32, height: f32) -> Vec<QuadInstance> {
     found
 }
 
-/// The colour of the one glyph inside `outer`: the check in its box.
 fn glyph_inside(app: &TestApp, outer: &QuadInstance) -> [f32; 4] {
     let b = outer.bounds;
     testing::instances(app.scene())
@@ -151,9 +142,6 @@ fn glyph_inside(app: &TestApp, outer: &QuadInstance) -> [f32; 4] {
         .color
 }
 
-/// The marks drawn on the accent reach 3:1 against it: the knob on the on track, the check in
-/// the filled box and the dot in the chosen ring. The knob on the off track, which is not the
-/// accent, stays the look's own knob.
 #[test]
 fn accent_marks_read_and_the_off_knob_stays() {
     let mut failures = Vec::new();

@@ -1,7 +1,5 @@
-//! The sidebar of a wide window: a pane of rows at the leading side, one of them selected, and a
-//! content panel beside it. [`sidebar`] builds it from [`Sidebar::row`] calls. In a window with no room
-//! for both, the pane is hidden and shows over the content: [`SidebarPane`] holds whether it shows, and
-//! [`sidebar_button`] flips it. [`sidebar_fits`] says whether a window has the room.
+//! The sidebar of a wide window: a pane of rows beside the content. In a narrow window the pane is
+//! hidden and can be shown over the content.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -24,64 +22,50 @@ use crate::scroll::scroll_view_over;
 use crate::theme::{ColorRole, SPACE, Theme, TypeRole, faded};
 use crate::{IconButton, Level, SidebarStyle, TextValue, icon_button, icons};
 
-/// The narrowest window that shows a [`sidebar`]'s pane beside its content, in dp: a pane of 236 and
-/// about 400 for the content.
+/// The narrowest window, in dp, that shows a [`sidebar`]'s pane beside its content.
 pub const MIN_WIDTH_WITH_SIDEBAR_DP: f32 = 640.0;
 
-/// The size a row's icon is made at, in dp. It is drawn as tall as a line of the row's label.
+/// In dp. A row draws it as tall as a line of its label.
 const ICON_DP: f32 = 20.0;
 
 type Reader = Rc<dyn Fn() -> String>;
 type OpenHandler = Box<dyn FnMut(usize)>;
 
-/// Whether the window has room for a [`sidebar`]: true while [`Env::density`] is
-/// [`Density::Compact`] and [`Env::window_size`] is at least [`MIN_WIDTH_WITH_SIDEBAR_DP`] wide.
+/// Whether the window has room for a [`sidebar`]: [`Density::Compact`] and at least
+/// [`MIN_WIDTH_WITH_SIDEBAR_DP`] wide.
 ///
-/// An app builds one tree with a sidebar at every width: the sidebar hides its own pane in a narrow
-/// window and keeps the content as it is. This is for what else depends on the room.
-///
-/// The window's size is 0 while the app's root is first built, so that build reads false. The
-/// host sets the size before the first frame.
-///
-/// [`Env::density`]: framebind_core::Env::density
-/// [`Env::window_size`]: framebind_core::Env::window_size
+/// A sidebar hides its own pane in a narrow window, so build the same tree at every width. Use this
+/// for what else depends on the room. It reads false while the app's root is first built, as the
+/// window has no size yet.
 pub fn sidebar_fits(cx: &mut BuildCx) -> Memo<bool> {
     let (density, window) = (cx.env().density, cx.env().window_size);
     memo(move || density.get() == Density::Compact && has_room(window.get()))
 }
 
-/// Whether a window shows the pane beside the content.
+/// Whether the pane fits beside the content.
 fn has_room(window: WindowSize) -> bool {
     window.width >= MIN_WIDTH_WITH_SIDEBAR_DP
 }
 
-/// Whether a [`sidebar`]'s pane shows, and the calls that hide and show it. Give the same one to
-/// [`sidebar`] and to the [`sidebar_button`] in its content; one handle is for one sidebar, which a
-/// debug build asserts, so make it where the page that holds the sidebar is made. `Copy`; it lives as
-/// long as the scope that makes it.
+/// Whether a [`sidebar`]'s pane shows, with a call to hide and show it. Pass the same one to
+/// [`sidebar`] and to its [`sidebar_button`]. Each sidebar needs its own, which debug builds check.
 ///
-/// Three facts decide:
-/// - **What the person wants**: the app's signal, given to [`SidebarPane::new`]. It says whether the
-///   pane shows beside the content in a window of [`MIN_WIDTH_WITH_SIDEBAR_DP`] or wider. The app may
-///   store it: a narrow window never writes it.
-/// - **Whether it fits.** In a narrower window the pane is hidden, whatever the person wants, and the
-///   content has the whole width. It is not built again, so what is typed, the focus, the scroll
-///   position and an open dialog stay. Once the window is wide again the pane shows as before.
-/// - **Whether it lies over the content.** In a narrow window [`SidebarPane::toggle`] shows the pane
-///   over the content, which does not move. A change of the window past the width ends that.
+/// In a window of [`MIN_WIDTH_WITH_SIDEBAR_DP`] or wider the app's signal decides. The app may
+/// store it, as a narrow window never writes it. In a narrower window the pane is hidden, and
+/// [`SidebarPane::toggle`] shows it over the content until the window gets wide again. Nothing is
+/// rebuilt, so the content keeps its state.
 #[derive(Clone, Copy, Debug)]
 pub struct SidebarPane {
     wanted: Signal<bool>,
     fits: Memo<bool>,
     over: Signal<bool>,
     place: Memo<Place>,
-    /// Whether the pane lies over the content: what most of its parts read of the place.
+    /// Whether the pane lies over the content.
     covers: Memo<bool>,
-    /// Whether a sidebar that is built now has this handle.
+    /// Whether a live sidebar has this handle.
     bound: Signal<bool>,
 }
 
-/// Where a pane is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Place {
     Beside,
@@ -90,8 +74,7 @@ enum Place {
 }
 
 impl SidebarPane {
-    /// The pane of one sidebar, shown beside the content while `wanted` reads true and the window has
-    /// the room.
+    /// The pane shows beside the content while `wanted` is true and the window has room.
     pub fn new(cx: &mut BuildCx, wanted: Signal<bool>) -> Self {
         let window = cx.env().window_size;
         let (fits, over) = (memo(move || has_room(window.get())), signal(false));
@@ -120,13 +103,13 @@ impl SidebarPane {
         pane
     }
 
-    /// Whether the pane shows now, beside the content or over it. Subscribes the running binding.
+    /// Whether the pane shows, beside the content or over it. Tracked.
     pub fn is_shown(self) -> bool {
         self.place.get() != Place::Hidden
     }
 
-    /// Hides the pane if it shows and shows it if it is hidden: beside the content in a window with
-    /// the room, where it writes the app's signal, and else over the content.
+    /// Hides or shows the pane: beside the content if the window has room, where it writes the
+    /// app's signal, and otherwise over it.
     pub fn toggle(self) {
         let shows = if self.fits.get_untracked() {
             self.wanted
@@ -136,7 +119,7 @@ impl SidebarPane {
         shows.set(!shows.get_untracked());
     }
 
-    /// Makes this the handle of the sidebar being built, for as long as that lives.
+    /// Claims the handle for the sidebar being built.
     fn bind(self) {
         debug_assert!(
             !self.bound.get_untracked(),
@@ -149,7 +132,7 @@ impl SidebarPane {
         });
     }
 
-    /// Takes away a pane that lies over the content.
+    /// Hides a pane that lies over the content.
     fn close(self) {
         if self.over.get_untracked() {
             self.over.set(false);
@@ -157,12 +140,11 @@ impl SidebarPane {
     }
 }
 
-/// An icon button named `label` that hides and shows a [`sidebar`]'s pane: a tap calls
-/// [`SidebarPane::toggle`]. Accessibility services read it as pressed while the pane shows. Its icon
-/// is as tall as a row's and in the look's [`Icon`](ColorRole::Icon) colour. Put it in the bar of the
-/// page beside the pane. While a dialog that does not hold it shows, it does nothing, as a row does.
+/// An icon button that hides and shows a [`sidebar`]'s pane. Put it in the bar of the page beside
+/// the pane. Screen readers read it as pressed while the pane shows. It does nothing while a dialog
+/// of the page shows.
 ///
-/// A tap on a button whose `pane` no sidebar has fails a debug assertion: it would move nothing.
+/// A debug build panics on a tap if no sidebar has `pane`.
 pub fn sidebar_button(label: impl Into<TextValue>, pane: SidebarPane) -> IconButton {
     icon_button(icons::PANEL_LEFT, label)
         .of_window()
@@ -176,22 +158,20 @@ pub fn sidebar_button(label: impl Into<TextValue>, pane: SidebarPane) -> IconBut
         })
 }
 
-/// One row's settings: see [`Sidebar::row`], which makes it.
+/// The settings of a row: see [`Sidebar::row`].
 #[must_use]
 pub struct SidebarRow {
     icon: Option<IconData>,
 }
 
 impl SidebarRow {
-    /// The icon before the label, as tall as a line of it, in the look's
-    /// [`SidebarIcon`](ColorRole::SidebarIcon) colour.
+    /// The icon before the label.
     pub fn icon(mut self, icon: IconData) -> Self {
         self.icon = Some(icon);
         self
     }
 }
 
-/// A row as the sidebar keeps it.
 struct Row {
     label: Reader,
     icon: Option<IconData>,
@@ -209,45 +189,24 @@ pub struct Sidebar {
     button: TextValue,
 }
 
-/// A pane of rows under `title` at the leading side of a window, and `content` in a panel beside
-/// it. Add rows with [`Sidebar::row`]; `selected` is the index of the selected one, and an index
-/// past the last selects none. The app decides what `content` shows for it.
+/// A window with a pane of rows under `title`, and `content` beside it. Add rows with
+/// [`Sidebar::row`]. `selected` is the index of the selected row, and the app shows the content for
+/// it. Give the sidebar the window's whole height, inside the safe area.
 ///
-/// `pane` says whether the pane shows ([`SidebarPane`]), and `button` is the name of the button in its
-/// header. A hidden pane is not drawn, takes no touch, and its rows are not in the accessibility tree
-/// or the Tab order. It stays built, so hiding and showing it builds nothing.
+/// A tap, a screen reader's click, Enter or Space on a row writes its index to `selected` and calls
+/// [`Sidebar::on_open`]. Rows do nothing while a dialog of the content shows.
 ///
-/// In a window narrower than [`MIN_WIDTH_WITH_SIDEBAR_DP`] the pane is hidden and the content has the
-/// whole width; nothing is built again, so the content keeps its state. A [`sidebar_button`] and the key
-/// S with Control and Meta ([`Modifiers`], bound here with [`BuildCx::on_shortcut`]) show it over
-/// the content, with a shadow and with the focus on its selected row. A row, a click outside, Back,
-/// Escape, the key and the button in the pane's header close it, and the focus goes back to where it
-/// was. In a wider window the same button and key hide and show the pane beside the content. The pane
-/// comes and goes at once. See [`SidebarPane`].
+/// In a window narrower than [`MIN_WIDTH_WITH_SIDEBAR_DP`] the pane is hidden, and its
+/// [`SidebarPane`] shows it over the content. A row, a click outside, Back, Escape and the button
+/// in the pane's header, named `button`, close it again, and the focus goes back to where it was.
+/// Control, Meta and S together toggle the pane at every width.
 ///
-/// A tap, a screen reader's click, or Enter or Space on a row writes its index to `selected`, then
-/// calls [`Sidebar::on_open`], also for the row already selected. A pointer over a row opens
-/// nothing. The sidebar reads `selected` per row, so a choice repaints the two rows that change
-/// and nothing else. The rows scroll in a window too short for them. While a dialog of the content
-/// shows, a row opens nothing: the dialog covers the content alone, and holds the person until it is
-/// closed. A sidebar inside the dialog is not held.
+/// The rows are one Tab stop, entered at the selected row. The arrow keys move the focus between
+/// them without opening one. Screen readers get a list with the name `title`, and each row with its
+/// position and whether it is selected. Over the content the pane is modal.
 ///
-/// The rows are one Tab stop: Tab enters at the selected row and leaves in one step into the
-/// content, and the arrow keys move the focus between the rows, with no row opened, and stop at
-/// the ends. The focus ring is drawn inside the row, in the style's
-/// [`focus_role`](SidebarStyle::focus_role), and in the label's colour on the selected one.
-///
-/// The look's [`SidebarStyle`] (`Controls::sidebar`) sets the sizes. The pane is filled with the
-/// look's `Sidebar` material and its title is in [`OnChromeMuted`](ColorRole::OnChromeMuted). A
-/// raised panel is the look's card, standing on [`Chrome`](ColorRole::Chrome); a flat one shows the
-/// page's [`Background`](ColorRole::Background) ([`SidebarStyle::ground`]). The card's line is drawn over the content, which is not
-/// cut to the card's round corners: a content box with a fill of its own has square ones under it.
-///
-/// To accessibility services it is a list named `title` with the number of rows, holding a list
-/// item per row with its place, each marked selected or not; the title and the icons are not read
-/// again. Over the content the pane itself is a modal group named `title`, and the list in it has no
-/// name of its own, so the title is still read once. The content follows it. Give the sidebar the window's whole height, inside the safe
-/// area.
+/// The look's [`SidebarStyle`] sets the sizes. A raised panel draws its line over the content but
+/// does not cut the content to its round corners.
 ///
 /// ```
 /// use framebind_core::{BuildCx, ElementId, View, signal};
@@ -285,8 +244,8 @@ pub fn sidebar(
 }
 
 impl Sidebar {
-    /// Adds a row named `label`. `row` is called once, now, with a new [`SidebarRow`] and returns
-    /// it with its settings (`|r| r.icon(icons::HOUSE)`; `|r| r` for none).
+    /// Adds a row. `row` gets a new [`SidebarRow`] and returns it with its settings: `|r|
+    /// r.icon(icons::HOUSE)`, or `|r| r` for none.
     pub fn row(
         mut self,
         label: impl Into<TextValue>,
@@ -300,22 +259,19 @@ impl Sidebar {
         self
     }
 
-    /// Called with the index of a row that is tapped, clicked by a screen reader or activated with
-    /// Enter or Space, after `selected` is written. It is also called for the row already
-    /// selected, so a page can pop to its root.
+    /// Called with the index of an opened row, after `selected` is written. Also called for the row
+    /// that is already selected, so a page can go back to its first screen.
     pub fn on_open(mut self, f: impl FnMut(usize) + 'static) -> Self {
         self.on_open = Some(Box::new(f));
         self
     }
 }
 
-/// What the parts of one sidebar share.
 struct Shared {
     source: ThemeSource,
     selected: Signal<usize>,
     on_open: RefCell<Option<OpenHandler>>,
     pane: SidebarPane,
-    /// The rows, in their order.
     rows: RefCell<Vec<ElementId>>,
     /// The focused element while it is in the pane.
     focused: Signal<Option<ElementId>>,
@@ -365,13 +321,12 @@ impl View for Sidebar {
             let ground = theme.controls.sidebar.ground();
             Visual::default().background(theme.colors.get(ground))
         });
-        // On the root, which stays painted while the pane is hidden.
+        // On the root, which is painted while the pane is hidden.
         bind_key(cx, root, pane);
         root
     }
 }
 
-/// Binds the key that hides and shows `pane` while `e` shows.
 fn bind_key(cx: &mut BuildCx, e: ElementId, pane: SidebarPane) {
     let keys = Modifiers {
         ctrl: true,
@@ -381,22 +336,21 @@ fn bind_key(cx: &mut BuildCx, e: ElementId, pane: SidebarPane) {
     cx.on_shortcut(e, Key::Char('s'), keys, move || pane.toggle());
 }
 
-/// The content around a pane that lies over it: it takes every touch, and a tap closes the pane. It
-/// lets them through while the pane is elsewhere.
+/// Covers the content while the pane lies over it. A tap closes the pane.
 fn outside(cx: &mut BuildCx, pane: SidebarPane) -> ElementId {
     let outside = cx.element();
     cx.bind_layout(outside, fill_parent);
     cx.set_on_top(outside, true);
     cx.bind_pass_through(outside, move || !pane.covers.get());
     cx.on_tap(outside, move || pane.close());
-    // A drag or a wheel scrolls nothing under it.
+    // A drag or a wheel must not scroll what is under it.
     cx.on_pan(outside, Axis::Both, |_| {});
     cx.bind_semantics(outside, hidden);
     outside
 }
 
-/// The focused element while it is inside `e`. A signal that an effect writes, and not a memo: a memo
-/// has each of its readers, one for a row, look again on every focus move anywhere on the page.
+/// The focused element while it is inside `e`. With a memo in place of the signal, every row would
+/// check again on each move of the focus.
 fn focus_inside(cx: &BuildCx, e: ElementId) -> Signal<Option<ElementId>> {
     let (focus, inside) = (cx.env().focus, cx.within(e));
     let focused = signal(None);
@@ -409,10 +363,9 @@ fn focus_inside(cx: &BuildCx, e: ElementId) -> Signal<Option<ElementId>> {
     focused
 }
 
-/// The pane's place in the window. It has no width while the pane is hidden, and cuts off the
-/// pane, which keeps its own width and height: nothing inside is laid out or built again. What a
-/// clip leaves nothing of is not painted, so it takes no touch and no focus and has no node. Over
-/// the content it takes no room in the window's row.
+/// The slot that holds the pane. While the pane is hidden the slot has no width and clips all of
+/// it. Nothing inside is laid out again, and what is clipped away takes no touch and no focus and
+/// has no accessibility node.
 fn pane_slot(
     cx: &mut BuildCx,
     shared: &Rc<Shared>,
@@ -420,8 +373,8 @@ fn pane_slot(
     parts: (Reader, TextValue, Vec<Row>),
 ) -> ElementId {
     let slot = cx.element();
-    // Before the pane's own bindings, so on a close the focus goes back while what had it is still
-    // in the pane.
+    // Before the pane's own bindings, so that the focus goes back while its old holder is still in
+    // the pane.
     bind_place(cx, shared, slot, pane);
     build_pane(cx, shared, pane, parts);
     let place = Rc::clone(shared);
@@ -465,9 +418,8 @@ fn pane_slot(
     slot
 }
 
-/// Puts `slot` above the content while the pane lies over it, with the focus on the selected row and
-/// a Back handler of its own for each showing, as the last one made is the one that runs. When the
-/// pane closes, the focus goes back.
+/// Shows the pane over the content, moves the focus into it and binds Back. The Back handler is
+/// made anew each time, as the last one made is the one that runs.
 fn bind_place(cx: &mut BuildCx, shared: &Rc<Shared>, slot: ElementId, pane: ElementId) {
     let (shared, focus) = (Rc::clone(shared), cx.env().focus);
     let (shown, selected) = (shared.pane, shared.selected);
@@ -486,7 +438,7 @@ fn bind_place(cx: &mut BuildCx, shared: &Rc<Shared>, slot: ElementId, pane: Elem
                     focus.set(at.copied());
                 }
                 Place::Hidden => give_focus_back(cx, focus, &mut before, &in_pane),
-                // The window has room again: the focus stays in the pane, which still shows.
+                // The window has room again, and the pane still shows.
                 Place::Beside => before = None,
             });
         }
@@ -498,8 +450,7 @@ fn bind_place(cx: &mut BuildCx, shared: &Rc<Shared>, slot: ElementId, pane: Elem
     });
 }
 
-/// The pane: the title over the rows, which are one Tab stop. While it lies over the content it is
-/// all there is for the keyboard and for accessibility services.
+/// The pane: the title over the rows. Over the content it is modal.
 fn build_pane(
     cx: &mut BuildCx,
     shared: &Rc<Shared>,
@@ -523,9 +474,9 @@ fn build_pane(
     .build(cx);
     cx.set_children(pane, &[header, list]);
     cx.set_focus_group(list, true);
-    // The root's own is behind the pane while this is over the content.
+    // The root's binding is behind the pane while it lies over the content.
     bind_key(cx, pane, shown);
-    // For a host that does not send Escape as Back.
+    // For a platform that does not send Escape as Back.
     cx.on_key(pane, move |e| {
         let closes = e.key == Key::Escape && shown.covers.get_untracked();
         if closes {
@@ -562,8 +513,8 @@ fn build_pane(
     });
 }
 
-/// The title, which starts where the rows' labels do, and while the pane lies over the content the
-/// button that closes it. It has the button's height in both places, so the rows stay where they are.
+/// The title, and over the content also the button that closes the pane. Both have the same height,
+/// so the rows do not move.
 fn header(cx: &mut BuildCx, shared: &Rc<Shared>, title: &Reader, button: TextValue) -> ElementId {
     let (source, shown) = (shared.source, shared.pane);
     let read = Rc::clone(title);
@@ -577,7 +528,7 @@ fn header(cx: &mut BuildCx, shared: &Rc<Shared>, title: &Reader, button: TextVal
             )
         },
     );
-    // The list's name says it.
+    // The list already has it as its name.
     cx.bind_semantics(text, hidden);
     let button = sidebar_button(button, shown).build(cx);
     let header = cx.element();
@@ -609,7 +560,6 @@ fn header(cx: &mut BuildCx, shared: &Rc<Shared>, title: &Reader, button: TextVal
     header
 }
 
-/// The rows, edge to edge.
 fn row_stack(cx: &mut BuildCx, shared: &Rc<Shared>, rows: Vec<Row>) -> ElementId {
     let source = shared.source;
     let stack = cx.element();
@@ -635,7 +585,7 @@ fn row_stack(cx: &mut BuildCx, shared: &Rc<Shared>, rows: Vec<Row>) -> ElementId
     stack
 }
 
-/// The colour of a part of a row: `rest`, or the one on the selected row's fill.
+/// `rest`, or the ink of the selected row.
 fn ink(theme: &Theme, chosen: bool, rest: ColorRole) -> Rgba {
     let role = if chosen {
         ColorRole::OnSidebarSelected
@@ -645,9 +595,8 @@ fn ink(theme: &Theme, chosen: bool, rest: ColorRole) -> Rgba {
     theme.colors.get(role)
 }
 
-/// A row: a slot that draws its fill, and the row itself in the slot's whole box. The slot cuts off
-/// what the row draws past it, so the focus ring, for which there is no room around a row that
-/// touches its neighbours, is drawn over the row's own edge.
+/// A row in a slot that draws its fill and clips it. Rows touch each other, so the focus ring is
+/// drawn inside the row's edge.
 fn build_row(cx: &mut BuildCx, shared: &Rc<Shared>, index: usize, row: Row) -> ElementId {
     let Row { label, icon } = row;
     let (source, selected) = (shared.source, shared.selected);
@@ -714,17 +663,15 @@ fn build_row(cx: &mut BuildCx, shared: &Rc<Shared>, index: usize, row: Row) -> E
     slot
 }
 
-/// What a row's fill depends on.
 #[derive(Clone, Copy, PartialEq)]
 enum RowState {
     Chosen,
-    /// The keys moved the focus here: no hover fill, which would lie under the ring.
+    /// Reached with the keys. It shows no hover fill, which would lie under the ring.
     Focused,
     Plain,
 }
 
-/// A row's look: the selected one keeps its fill under a pointer and a press; another shows the
-/// style's hover fill, and the pressed one in its place.
+/// The selected row keeps its fill under the pointer and while it is pressed.
 fn row_visual(theme: &Theme, state: RowState, pressed: bool, hover: Hover) -> Visual {
     let (style, colors) = (theme.controls.sidebar, theme.colors);
     let visual = if state == RowState::Chosen {
@@ -744,9 +691,8 @@ fn row_visual(theme: &Theme, state: RowState, pressed: bool, hover: Hover) -> Vi
     visual.radii([style.row_radius; 4])
 }
 
-/// A row's focus ring: the look's, in the colour the style gives it on the pane, and on the selected
-/// row in the colour of its label, since the row's fill may be the accent that the ring is drawn in.
-/// A look that draws no ring now ([`ColorRole::Focus`] see-through) gets none here either.
+/// The focus ring. On the selected row it has the label's colour, because the row's fill can be the
+/// accent. A look that draws no ring gets none here.
 fn row_ring(theme: &Theme, chosen: bool) -> Visual {
     let style = theme.controls.sidebar;
     let role = if theme.colors.focus.3 == 0 {
@@ -778,7 +724,6 @@ fn row_icon(
     glyph
 }
 
-/// The label: it wraps in the room the icon leaves, and the row grows with it.
 fn row_label(
     cx: &mut BuildCx,
     source: ThemeSource,
@@ -800,10 +745,9 @@ fn row_label(
     text
 }
 
-/// The content's panel: the look's card in a raised style, with the content inside its line, and
-/// the bare content in a flat one. The line is a box of its own over the content, so a page with
-/// square corners does not cut the line's round ones. What the content draws past it is cut off, so
-/// a page that slides in or out stays out of the pane.
+/// The content's panel. Its line is a box over the content, or a page with square corners would
+/// cover the line's round ones. The panel clips the content, so a page that slides stays out of the
+/// pane.
 fn panel(cx: &mut BuildCx, shared: &Rc<Shared>, content: Box<dyn View>) -> ElementId {
     let source = shared.source;
     let panel = cx.element();
@@ -834,12 +778,7 @@ fn panel(cx: &mut BuildCx, shared: &Rc<Shared>, content: Box<dyn View>) -> Eleme
                 end: inset,
                 bottom: inset,
             },
-            padding: Edges {
-                start: line,
-                top: line,
-                end: line,
-                bottom: line,
-            },
+            padding: Edges::all(line),
             ..LayoutStyle::default()
         }
     });
@@ -855,7 +794,6 @@ fn panel(cx: &mut BuildCx, shared: &Rc<Shared>, content: Box<dyn View>) -> Eleme
     panel
 }
 
-/// The line of a raised panel, over its content: no box for input or for accessibility services.
 fn card_edge(cx: &mut BuildCx, source: ThemeSource) -> ElementId {
     let edge = cx.element();
     cx.bind_layout(edge, fill_parent);
@@ -872,7 +810,6 @@ fn card_edge(cx: &mut BuildCx, source: ThemeSource) -> ElementId {
     edge
 }
 
-/// The look's card at the sidebar's own radius, and its line.
 fn card(source: ThemeSource, theme: &Theme) -> (Visual, Option<(f32, Rgba)>) {
     let surface = source.surface(theme, MaterialRole::Card);
     let level = Level {

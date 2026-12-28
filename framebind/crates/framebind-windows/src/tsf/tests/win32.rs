@@ -1,13 +1,8 @@
-//! The Text Services Framework for real, on a real window of the test app, for GitHub's Windows
-//! machine. No input method is known to be installed there, so each test acts as a text service
-//! does, through the framework's own interfaces: an edit session of the test's, in which it
-//! inserts, composes or reads. The framework then calls the store as it would for an input
-//! method: its locks, its sink, its methods. A composition is started as a text service starts
-//! one: in a session of a client id of its own (`ITfClientId::GetClientId`), not the app's, with a
-//! composition sink of its own.
+//! The real Text Services Framework on a real window. The test machine has no input method, so the
+//! tests act as a text service: they run edit sessions, and they start compositions with a client
+//! id and a sink of their own.
 //!
-//! Each test holds the one real window of the process (`real_window`), enters the thread's COM
-//! apartment before its window, as the start does, and bounds every pump.
+//! Each test holds the lock of `real_window` and limits every wait.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -46,35 +41,34 @@ use crate::wake::WakeLatch;
 use crate::window::WindowEvent;
 use crate::window::win32::{Window, declare_dpi_awareness};
 
-/// The most turns a pump takes, each ended by the deadline timer 10 ms on: no wait is for ever.
+/// Most turns of a pump. The deadline timer ends each one after 10 ms.
 const TURNS: u32 = 100;
 
-/// The CLSID the test's text service asks its client id for (`ITfClientId::GetClientId`).
+/// The CLSID for which the tests ask a client id.
 const TEST_SERVICE: GUID = GUID::from_u128(0x5b0e_2a6c_93d4_4f1e_8a27_c4d1_7e90_3b61);
 
 const VK_A: u16 = 0x41;
 const VK_B: u16 = 0x42;
 
-/// A real window of the test app with its first field of `kind`, the thread manager the test's
-/// edit sessions go through, and its client id.
+/// The first field is of the kind under test.
 struct Rig {
     window: Window,
     waits: Rc<Waits>,
     typist: Rc<RefCell<Typist>>,
     thread: ITfThreadMgr,
     client: u32,
-    /// The client id of the test's text service, its own as a text service's is.
+    /// The tests' text service has an id of its own, as a real one does.
     service: u32,
     lines: Arc<std::sync::Mutex<Vec<String>>>,
     log: Log,
-    /// Ends after every object above: fields drop in their order.
+    /// Dropped after every COM object above.
     _apartment: Option<Apartment>,
     _alone: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Drop for Rig {
     fn drop(&mut self) {
-        // SAFETY: the one `Activate` of `rig`, on this thread.
+        // SAFETY: matches the `Activate` in `rig`, on this thread.
         let _ = unsafe { self.thread.Deactivate() };
     }
 }
@@ -98,18 +92,17 @@ fn rig(kind: InputKind, text: &str) -> Rig {
     })
     .unwrap_or_else(|failure| panic!("no window: {failure:?}"));
     window.start();
-    // SAFETY: no outer object; the thread is the apartment entered above.
+    // SAFETY: no outer object. The thread is in the apartment entered above.
     let thread: ITfThreadMgr =
         unsafe { CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER) }
             .unwrap_or_else(|error| panic!("no thread manager: {error}"));
-    // SAFETY: this thread's thread manager; `Rig`'s drop deactivates it.
+    // SAFETY: the thread manager is this thread's. `Rig`'s drop deactivates it.
     let client = unsafe { thread.Activate() }.unwrap_or_else(|error| panic!("{error}"));
-    // The app has its client id from `Activate`, a text service from its activation, and another
-    // object one of its own from `ITfClientId::GetClientId` (Microsoft Learn, its remarks): the
-    // test's compositions are a text service's, not the app's.
+    // The app has its client id from `Activate`. With an id of their own, the compositions are not
+    // taken for the app's.
     let service = thread
         .cast::<ITfClientId>()
-        // SAFETY: the thread manager of this thread; the CLSID is a constant.
+        // SAFETY: the thread manager is this thread's, and the CLSID outlives the call.
         .and_then(|ids| unsafe { ids.GetClientId(&TEST_SERVICE) })
         .unwrap_or_else(|error| panic!("no client id: {error}"));
     Rig {
@@ -127,7 +120,7 @@ fn rig(kind: InputKind, text: &str) -> Rig {
 }
 
 impl Rig {
-    /// Runs turns of the loop until `done` holds, [`TURNS`] at most.
+    /// Runs the loop until `done` is true, for at most [`TURNS`] turns.
     fn pump_until(&self, done: impl Fn(&Rig) -> bool) {
         let latch = WakeLatch::new(|| {});
         for _ in 0..TURNS {
@@ -143,12 +136,11 @@ impl Rig {
         }
     }
 
-    /// The window in front with the keyboard's focus, where the framework's focus follows it;
-    /// the test fails here otherwise.
+    /// Brings the window to the front, and fails the test if it does not get the keyboard focus.
     fn in_front(&self) {
         let at = self.window.window_ref();
         let corner = client_origin(at.hwnd()).expect("the client area's place");
-        // Well inside the client area, which opens far larger.
+        // Well inside the client area.
         let inside = POINT {
             x: corner.x_px + 50,
             y: corner.y_px + 50,
@@ -164,15 +156,14 @@ impl Rig {
         assert_eq!(focus, at.hwnd(), "the window has the keyboard's focus");
     }
 
-    /// The app's code gives the first field the focus; the window's turn tells the framework.
+    /// The app focuses the first field, and the window tells TSF.
     fn focus_first(&self) {
         self.typist.borrow_mut().focus_first();
         self.window.deliver(WindowEvent::Wake);
         self.pump_until(|_| false);
     }
 
-    /// The app's code gives the second field, a plain one, the focus; the window's turn tells the
-    /// framework.
+    /// The app focuses the second field, and the window tells TSF.
     fn focus_second(&self) {
         self.typist.borrow_mut().focus_second();
         self.window.deliver(WindowEvent::Wake);
@@ -183,23 +174,22 @@ impl Rig {
         self.typist.borrow_mut().second_text()
     }
 
-    /// A store of this window, as its text services make one, through the crate's interface.
+    /// Another store for this window.
     fn store(&self) -> ITextStoreACP {
         object::new(self.window.window_ref().hwnd(), self.log.clone())
             .cast()
             .unwrap_or_else(|error| panic!("no ITextStoreACP: {error}"))
     }
 
-    /// The context of the framework's focus, `None` when its document manager holds none.
+    /// The context that has TSF's focus.
     fn focused_context(&self) -> Option<ITfContext> {
-        // SAFETY: this thread's activated thread manager.
+        // SAFETY: the thread manager is this thread's and active.
         let manager = unsafe { self.thread.GetFocus() }.ok()?;
-        // SAFETY: a document manager of this thread.
+        // SAFETY: the document manager is this thread's.
         unsafe { manager.GetTop() }.ok()
     }
 
-    /// Runs `body` in a synchronous edit session of `flags` on `context`, as a text service
-    /// does; the session's own result.
+    /// Runs `body` in a synchronous edit session and returns the session's result.
     fn edit(
         &self,
         context: &ITfContext,
@@ -210,7 +200,7 @@ impl Rig {
             .unwrap_or_else(|error| panic!("no edit session: {error}"))
     }
 
-    /// [`Rig::edit`], with the framework's refusal of the session given back.
+    /// As [`Rig::edit`], but returns a refusal by TSF.
     fn try_edit(
         &self,
         context: &ITfContext,
@@ -220,7 +210,7 @@ impl Rig {
         self.try_edit_as(self.client, context, flags, body)
     }
 
-    /// [`Rig::edit`] as the test's text service, with its own client id.
+    /// As [`Rig::edit`], with the text service's client id.
     fn edit_as_service(
         &self,
         context: &ITfContext,
@@ -231,7 +221,7 @@ impl Rig {
             .unwrap_or_else(|error| panic!("no edit session: {error}"))
     }
 
-    /// A synchronous edit session of `client` with `flags`, printed for the run's log.
+    /// Runs a synchronous edit session for `client` and prints its result.
     fn try_edit_as(
         &self,
         client: u32,
@@ -242,7 +232,7 @@ impl Rig {
         let session = session(body);
         let flags = TF_CONTEXT_EDIT_CONTEXT_FLAGS(flags.0 | TF_ES_SYNC.0);
         println!("edit_session: client={client} flags={:#x}", flags.0);
-        // SAFETY: a client id of this thread; the session is held through the call.
+        // SAFETY: the client id is this thread's, and the session is held through the call.
         unsafe { context.RequestEditSession(client, Some(&session), flags) }
     }
 
@@ -250,7 +240,6 @@ impl Rig {
         self.typist.borrow_mut().first_text()
     }
 
-    /// The first field's composing range.
     fn composing(&self) -> Option<(usize, usize)> {
         let typist = self.typist.borrow();
         let app = typist.fixture.driver.core.app();
@@ -258,7 +247,7 @@ impl Rig {
             .and_then(|(selection, _)| selection.composing)
     }
 
-    /// The lines that say something went wrong with the text services: a panic, or no framework.
+    /// The log lines about a panic or a missing framework.
     fn trouble(&self) -> Vec<String> {
         let mut lines = framebind_host::testing::lines(&self.lines);
         lines.retain(|line| line.starts_with("panic=") || line == "limit=text_services");
@@ -270,8 +259,7 @@ fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-/// The selected text of `context`, read in a session as reconversion reads it; `None` when the
-/// framework refuses a step.
+/// Reads the selected text in a session, as reconversion does.
 fn read_selection(rig: &Rig, context: &ITfContext) -> Option<String> {
     let read = context.clone();
     let text = Rc::new(RefCell::new(None));
@@ -279,20 +267,20 @@ fn read_selection(rig: &Rig, context: &ITfContext) -> Option<String> {
     let tried = rig.try_edit(context, TF_ES_READ, move |cookie| {
         let mut selection = [TF_SELECTION::default()];
         let mut fetched = 0;
-        // SAFETY: the session's read cookie, inside the session; one place for one selection.
+        // SAFETY: the cookie is this session's, and there is room for one selection.
         let found = unsafe {
             read.GetSelection(cookie, TF_DEFAULT_SELECTION, &mut selection, &mut fetched)
         };
         if found.is_err() || fetched != 1 {
             return code(&found);
         }
-        // SAFETY: the framework wrote the range with a reference of its own, taken once here.
+        // SAFETY: TSF wrote the range with a reference of its own, which is taken once here.
         let Some(range) = (unsafe { ManuallyDrop::take(&mut selection[0].range) }) else {
             return E_FAIL;
         };
         let mut units = [0_u16; 32];
         let mut count = 0;
-        // SAFETY: the read cookie, and a buffer of 32 units with its count's place.
+        // SAFETY: the cookie is this session's. The buffer and the count outlive the call.
         let got = unsafe { range.GetText(cookie, 0, &mut units, &mut count) };
         if got.is_err() {
             return code(&got);
@@ -305,18 +293,16 @@ fn read_selection(rig: &Rig, context: &ITfContext) -> Option<String> {
     text.take()
 }
 
-/// The steps of a session, each named with its result, for a run to print.
+/// The steps of a session with their results, for the log.
 type Steps = Rc<RefCell<Vec<(&'static str, HRESULT)>>>;
 
-/// The result of a call of the framework, for the steps.
 fn code<T>(result: &windows::core::Result<T>) -> HRESULT {
     result
         .as_ref()
         .map_or_else(windows::core::Error::code, |_| S_OK)
 }
 
-/// Starts a composition at the selection of `context` and composes `text` in it, as an input
-/// method does, inside the session of `cookie`; each step goes to `steps`.
+/// Composes `text` at the selection, as an input method does.
 fn compose(
     context: &ITfContext,
     cookie: u32,
@@ -335,11 +321,11 @@ fn compose(
     let (Ok(insert), Ok(composer)) = (insert, composer) else {
         return Err(E_NOINTERFACE);
     };
-    // SAFETY: the session's cookie, inside the session, for each call below.
+    // SAFETY: the cookie is this session's.
     let range = unsafe { insert.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, &[]) };
     step("insert_query", code(&range))?;
     let range = range.map_err(|error| error.code())?;
-    // SAFETY: a range the framework gave, held.
+    // SAFETY: TSF gave the range, and it is held.
     let owner = unsafe { range.GetContext() };
     let same = owner
         .as_ref()
@@ -355,7 +341,7 @@ fn compose(
     Ok((composition, range))
 }
 
-/// Whether `a` and `b` are one COM object: the same `IUnknown`.
+/// Compares by `IUnknown`, as COM asks.
 fn same_object(a: &impl Interface, b: &impl Interface) -> bool {
     match (a.cast::<IUnknown>(), b.cast::<IUnknown>()) {
         (Ok(a), Ok(b)) => a.as_raw() == b.as_raw(),
@@ -363,9 +349,8 @@ fn same_object(a: &impl Interface, b: &impl Interface) -> bool {
     }
 }
 
-/// Prints what the framework and the store answered other than `S_OK` since the last print, for
-/// the run's log: the steps of a session, the store's refusals by their method's line, and the
-/// focus's calls.
+/// Prints every result other than `S_OK` since the last print: the session's steps, the store's
+/// refusals by line, and the calls that move the focus.
 fn print_answers(test: &str, steps: &Steps) {
     for (name, result) in steps.borrow().iter() {
         println!("{test}: step={name} result={:#010x}", result.0);
@@ -383,7 +368,6 @@ fn print_answers(test: &str, steps: &Steps) {
     }
 }
 
-/// The focus's calls and their answers since the last take (`FOCUS_CALLS`).
 fn take_focus_calls() -> Vec<(&'static str, i32)> {
     std::mem::take(
         &mut *super::super::win32::FOCUS_CALLS
@@ -392,11 +376,10 @@ fn take_focus_calls() -> Vec<(&'static str, i32)> {
     )
 }
 
-/// What a session runs, with its edit cookie.
+/// Gets the session's edit cookie.
 type Body = Box<dyn FnOnce(u32) -> HRESULT>;
 
-/// An edit session of the test's own (`ITfEditSession`), written out by hand: `body` runs once,
-/// with the session's edit cookie.
+/// An `ITfEditSession`, written by hand. `body` runs once.
 #[repr(C)]
 struct Session {
     methods: &'static ITfEditSession_Vtbl,
@@ -419,13 +402,13 @@ fn session(body: impl FnOnce(u32) -> HRESULT + 'static) -> ITfEditSession {
         references: AtomicU32::new(1),
         body: RefCell::new(Some(Box::new(body))),
     });
-    // SAFETY: the block starts with the method table, and its one reference goes to the value made
+    // SAFETY: the block starts with the method table. Its one reference goes to the value made
     // here, whose drop calls `session_release`.
     unsafe { ITfEditSession::from_raw(Box::into_raw(object).cast()) }
 }
 
 /// # Safety
-/// COM's: `this` is a held session; `iid` may be read and `found` written.
+/// `this` is a held session. `iid` is valid for reads and `found` for writes.
 unsafe extern "system" fn session_query_interface(
     this: *mut c_void,
     iid: *const GUID,
@@ -434,7 +417,7 @@ unsafe extern "system" fn session_query_interface(
     if iid.is_null() || found.is_null() {
         return E_POINTER;
     }
-    // SAFETY: neither is null (the caller's duty for the rest).
+    // SAFETY: the caller upholds the contract.
     unsafe {
         if ![ITfEditSession::IID, IUnknown::IID].contains(&*iid) {
             found.write(ptr::null_mut());
@@ -447,31 +430,31 @@ unsafe extern "system" fn session_query_interface(
 }
 
 /// # Safety
-/// COM's: `this` is a held session.
+/// `this` is a held session.
 unsafe extern "system" fn session_add_ref(this: *mut c_void) -> u32 {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let references = unsafe { &(*this.cast::<Session>()).references };
     references.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }
 
 /// # Safety
-/// COM's: `this` is a held session, and the caller gives up one reference.
+/// `this` is a held session, and the caller gives up one reference.
 unsafe extern "system" fn session_release(this: *mut c_void) -> u32 {
     let block = this.cast::<Session>();
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let left = unsafe { &(*block).references }.fetch_sub(1, Ordering::Release) - 1;
     if left == 0 {
         fence(Ordering::Acquire);
-        // SAFETY: the last reference, of a block `session` made with `Box::into_raw`.
+        // SAFETY: that was the last reference, and `session` made the block with `Box::into_raw`.
         drop(unsafe { Box::from_raw(block) });
     }
     left
 }
 
 /// # Safety
-/// COM's: `this` is a held session.
+/// `this` is a held session.
 unsafe extern "system" fn do_edit_session(this: *mut c_void, cookie: u32) -> HRESULT {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let session = unsafe { &*this.cast::<Session>() };
     let body = session.body.borrow_mut().take();
     body.map_or(E_FAIL, |body| body(cookie))
@@ -493,12 +476,11 @@ fn a_secret_field_is_invisible_to_text_services() {
         "the framework took the empty document manager: {focus_calls:?}"
     );
     let calls = STORE_CALLS.load(Ordering::Relaxed);
-    // The empty document manager's context has no text store: a session on it reads nothing,
-    // and the window's store is not called.
+    // The context of the empty document manager has no text store, so a session reads nothing.
     match rig.focused_context() {
         Some(context) => {
             let read = read_selection(&rig, &context);
-            // Only the length: a test prints no text of a field (rule 7).
+            // The length only: a test prints no text of a field.
             let length = read.as_ref().map(String::len);
             println!("secret: focus_context=yes read_length={length:?}");
             assert!(
@@ -546,7 +528,7 @@ fn a_text_service_edit_reaches_the_field() {
         let Ok(insert) = inserted.cast::<ITfInsertAtSelection>() else {
             return E_NOINTERFACE;
         };
-        // SAFETY: the session's write cookie, inside the session.
+        // SAFETY: the write cookie is this session's.
         match unsafe { insert.InsertTextAtSelection(cookie, Default::default(), &units("abc")) } {
             Ok(_) => S_OK,
             Err(error) => error.code(),
@@ -582,7 +564,7 @@ fn a_composition_through_the_framework_composes() {
             let app = typist.fixture.driver.core.app();
             seen_inside.set(app.ime_selection().and_then(|(s, _)| s.composing));
         }
-        // SAFETY: the session's write cookie, inside the session.
+        // SAFETY: the write cookie is this session's.
         let ended = unsafe { composition.EndComposition(cookie) };
         steps_inside
             .borrow_mut()
@@ -638,20 +620,17 @@ fn a_key_is_offered_to_the_keystroke_manager() {
     assert!(now - offered >= 2, "the press and the release were offered");
 }
 
-/// `AdviseSink` while another sink is advised, and `UnadviseSink` of one that is not.
+/// Another sink is advised already, or the given one is not.
 const CONNECT_E_ADVISELIMIT: HRESULT = HRESULT(0x8004_0201_u32.cast_signed());
 const CONNECT_E_NOCONNECTION: HRESULT = HRESULT(0x8004_0200_u32.cast_signed());
 
-/// A sink of the test's own, of the interface of its method table `V`, that answers every call
-/// `S_OK`: the store's (`ITextStoreACPSink`), or a text service's for its compositions
-/// (`ITfCompositionSink`).
+/// A sink with the method table `V` that answers every call with `S_OK`.
 #[repr(C)]
 struct Sink<V: 'static> {
     methods: &'static V,
     references: AtomicU32,
 }
 
-/// A method table of a sink, with its interface's id.
 trait SinkTable: 'static {
     const IID: GUID;
 }
@@ -739,7 +718,7 @@ fn sink() -> ITextStoreACPSink {
     new_sink(&SINK_METHODS)
 }
 
-/// A text service's sink for its compositions, as `StartComposition` takes one.
+/// What `StartComposition` takes.
 fn composition_sink() -> ITfCompositionSink {
     new_sink(&COMPOSITION_SINK_METHODS)
 }
@@ -749,13 +728,13 @@ fn new_sink<V: SinkTable, I: Interface>(methods: &'static V) -> I {
         methods,
         references: AtomicU32::new(1),
     });
-    // SAFETY: the block starts with the method table of `I`, and its one reference goes to the
-    // value made here, whose drop calls `sink_release`.
+    // SAFETY: the block starts with the method table of `I`. Its one reference goes to the value
+    // made here, whose drop calls `sink_release`.
     unsafe { I::from_raw(Box::into_raw(object).cast()) }
 }
 
 /// # Safety
-/// COM's: `this` is a held sink; `iid` may be read and `found` written.
+/// `this` is a held sink. `iid` is valid for reads and `found` for writes.
 unsafe extern "system" fn sink_query_interface<V: SinkTable>(
     this: *mut c_void,
     iid: *const GUID,
@@ -764,7 +743,7 @@ unsafe extern "system" fn sink_query_interface<V: SinkTable>(
     if iid.is_null() || found.is_null() {
         return E_POINTER;
     }
-    // SAFETY: neither is null (the caller's duty for the rest).
+    // SAFETY: the caller upholds the contract.
     unsafe {
         if ![V::IID, IUnknown::IID].contains(&*iid) {
             found.write(ptr::null_mut());
@@ -777,22 +756,22 @@ unsafe extern "system" fn sink_query_interface<V: SinkTable>(
 }
 
 /// # Safety
-/// COM's: `this` is a held sink.
+/// `this` is a held sink.
 unsafe extern "system" fn sink_add_ref<V: SinkTable>(this: *mut c_void) -> u32 {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let references = unsafe { &(*this.cast::<Sink<V>>()).references };
     references.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }
 
 /// # Safety
-/// COM's: `this` is a held sink, and the caller gives up one reference.
+/// `this` is a held sink, and the caller gives up one reference.
 unsafe extern "system" fn sink_release<V: SinkTable>(this: *mut c_void) -> u32 {
     let block = this.cast::<Sink<V>>();
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     let left = unsafe { &(*block).references }.fetch_sub(1, Ordering::Release) - 1;
     if left == 0 {
         fence(Ordering::Acquire);
-        // SAFETY: the last reference, of a block `sink` made with `Box::into_raw`.
+        // SAFETY: that was the last reference, and `new_sink` made the block with `Box::into_raw`.
         drop(unsafe { Box::from_raw(block) });
     }
     left
@@ -805,7 +784,7 @@ fn the_store_takes_one_sink_at_a_time() {
     let table = Interface::vtable(&store);
     let (first, second) = (sink(), sink());
     let advise = |sink: *mut c_void, iid: &GUID, mask: u32| {
-        // SAFETY: the store and the sinks are held; the iid is a value on this stack.
+        // SAFETY: the store and the sinks are held, and `iid` outlives the call.
         unsafe { (table.AdviseSink)(store.as_raw(), iid, sink, mask) }
     };
     let unadvise = |sink: *mut c_void| {
@@ -841,7 +820,7 @@ fn the_store_refuses_places_it_cannot_write() {
     let mut change = TS_TEXTCHANGE::default();
     let mut count = 0_u32;
     let count = ptr::addr_of_mut!(count);
-    // SAFETY: the store is held; each call hands it null places, which it must refuse.
+    // SAFETY: the store is held. It has to refuse the null addresses.
     let answers = unsafe {
         [
             (table.GetText)(
@@ -907,9 +886,9 @@ fn a_move_to_a_secret_mid_composition_reaches_nothing_of_it() {
     });
     print_answers("secret_mid_composition", &steps);
     assert_eq!(started, S_OK);
-    // The plain field holds "other" (`Typist`), and the composition goes in at its caret.
+    // The field holds "other", and the composition goes in at its caret.
     assert_eq!(rig.second_text(), "otherka");
-    // The app moves the focus into the secret while the composition runs.
+    // The app moves the focus into the secret field while the composition runs.
     rig.focus_first();
     print_answers("secret_mid_composition", &Steps::default());
     let focused = rig.focused_context();
@@ -925,7 +904,7 @@ fn a_move_to_a_secret_mid_composition_reaches_nothing_of_it() {
         panic!("the composition was kept");
     };
     let tried = rig.try_edit_as(rig.service, &context, TF_ES_READWRITE, move |cookie| {
-        // SAFETY: the session's write cookie, inside the session.
+        // SAFETY: the write cookie is this session's.
         let wrote = unsafe { range.SetText(cookie, 0, &units("pw")) };
         // SAFETY: as above.
         let ended = unsafe { composition.EndComposition(cookie) };

@@ -1,5 +1,5 @@
-//! On Windows: a UI Automation client, on a thread of its own, reads an app in a real window as a
-//! screen reader does. Narrator's speech and Accessibility Insights' rules are not run here.
+//! A UI Automation client on its own thread reads an app in a real window, as a screen reader does.
+//! Narrator itself is not run.
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
@@ -27,10 +27,9 @@ use crate::start::win32::run_window;
 
 /// How long the client looks for the window and its elements.
 const LOOK: Duration = Duration::from_secs(20);
-/// How long the test waits for the client's answer once the window has closed.
+/// How long the test waits for the client after the window has closed.
 const ANSWER: Duration = Duration::from_secs(5);
 
-/// One element as the client read it.
 #[derive(Debug)]
 struct Seen {
     name: String,
@@ -40,9 +39,8 @@ struct Seen {
     text: Option<String>,
 }
 
-/// Every element under the window titled `title`, read on a client thread in the
-/// multithreaded apartment. Empty when none came in time. Whatever was read, the client then
-/// closes the window (`close_window`), so the test never waits for ever.
+/// Reads every element of the window with this title on a thread in the multithreaded apartment.
+/// The client then closes the window, so the test always ends.
 fn read_window(title: &'static str) -> (Receiver<Vec<Seen>>, JoinHandle<()>) {
     let (sent, got) = channel();
     let client = std::thread::spawn(move || {
@@ -51,7 +49,7 @@ fn read_window(title: &'static str) -> (Receiver<Vec<Seen>>, JoinHandle<()>) {
         let entered = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
         let seen = if entered { look(title) } else { Vec::new() };
         if entered {
-            // SAFETY: the apartment this thread entered above.
+            // SAFETY: ends the apartment entered above.
             unsafe { CoUninitialize() };
         }
         let _ = sent.send(seen);
@@ -60,26 +58,24 @@ fn read_window(title: &'static str) -> (Receiver<Vec<Seen>>, JoinHandle<()>) {
     (got, client)
 }
 
-/// Posts `WM_CLOSE` to this test's window, found by its own title (each test has one, so no
-/// other test's window is closed), until it is gone or `LOOK + ANSWER` after `start`. A window
-/// that never came needs no close: `run_window` returned without one. The test joins this
-/// thread, so no client of an earlier test is still closing windows when the next one starts.
+/// Posts `WM_CLOSE` until the window is gone. Each test has its own title, so no other test's
+/// window is closed.
 fn close_window(title: &str, start: Instant) {
     while start.elapsed() < LOOK + ANSWER {
-        // SAFETY: a title that lives through the call, and no class.
+        // SAFETY: the title outlives the call, and no class is given.
         let Ok(hwnd) = (unsafe { FindWindowW(None, &HSTRING::from(title)) }) else {
             return;
         };
-        // SAFETY: the message carries nothing; a window that is gone is refused.
+        // SAFETY: the message carries nothing, and a window that is gone is refused.
         let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         std::thread::sleep(Duration::from_millis(200));
     }
 }
 
-/// The window's elements, polled until some are found or [`LOOK`] is over.
+/// Polls until some elements are found or [`LOOK`] is over.
 fn look(title: &str) -> Vec<Seen> {
     let start = Instant::now();
-    // SAFETY: an in-process server of Windows' own; the apartment is entered.
+    // SAFETY: an in-process server of Windows' own, in the apartment entered above.
     let automation: Option<IUIAutomation> =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok();
     let Some(automation) = automation else {
@@ -87,7 +83,7 @@ fn look(title: &str) -> Vec<Seen> {
         return Vec::new();
     };
     while start.elapsed() < LOOK {
-        // SAFETY: a class we leave out and a title that lives through the call.
+        // SAFETY: the title outlives the call, and no class is given.
         if let Ok(window) = unsafe { FindWindowW(None, &HSTRING::from(title)) } {
             let seen = elements(&automation, window);
             if seen.len() > 1 {
@@ -100,9 +96,8 @@ fn look(title: &str) -> Vec<Seen> {
     Vec::new()
 }
 
-/// The window's descendants, read through UI Automation.
 fn elements(automation: &IUIAutomation, hwnd: HWND) -> Vec<Seen> {
-    // SAFETY: COM calls on interfaces we hold, in this thread's apartment.
+    // SAFETY: every interface is held, in this thread's apartment.
     unsafe {
         let Ok(root) = automation.ElementFromHandle(hwnd) else {
             return Vec::new();
@@ -121,12 +116,10 @@ fn elements(automation: &IUIAutomation, hwnd: HWND) -> Vec<Seen> {
     }
 }
 
-/// What a screen reader reads of `e`.
-///
 /// # Safety
-/// `e` is live, in this thread's apartment.
+/// `e` is live and belongs to this thread's apartment.
 unsafe fn read(e: &IUIAutomationElement) -> Seen {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     unsafe {
         let value = e
             .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
@@ -149,8 +142,7 @@ unsafe fn read(e: &IUIAutomationElement) -> Seen {
     }
 }
 
-/// Runs `config` in a real window titled `title` while the client reads it, and gives what it
-/// read.
+/// Runs `config` in a real window and returns what the client read.
 fn run_and_read(config: AppConfig, title: &'static str) -> Vec<Seen> {
     let _alone = crate::window::one_at_a_time::real_window();
     let (_, log) = recording_log();
@@ -176,8 +168,7 @@ fn a_client_finds_the_gallerys_controls_by_name_and_role() {
     assert!(buttons.count() > 0, "named buttons are found by role");
 }
 
-/// The field holds [`SECRET`]: masked or revealed, a client reads one bullet per character as its
-/// value and text, and never the text.
+/// A client reads one bullet per character and never the text.
 fn a_password_reads_as_bullets(revealed: bool, title: &'static str) {
     let made = std::rc::Rc::default();
     let config = secret_app(InputKind::Secret { revealed }, &made);

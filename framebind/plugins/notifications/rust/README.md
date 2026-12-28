@@ -1,8 +1,7 @@
 # framebind-plugin-notifications
 
-**Android, Linux and Windows have a platform half; an iPhone and a Mac have none yet, and each call
-answers `NotificationError::Unavailable` there. So does each post on Windows of an app with no app id,
-or with one over 128 characters.**
+**Android, the iPhone, the Mac, Linux and Windows have a platform half. Each post on Windows of an app
+with no app id, or with one over 128 characters, answers `NotificationError::Unavailable`.**
 
 The API of local notifications for Framebind apps: post, replace, remove and schedule them, and learn
 which one the user tapped.
@@ -23,13 +22,14 @@ clear(|_| {});
 ```
 
 This crate is the Rust half of the plugin. A platform half answers on its channel,
-`framebind.notifications`. Android's is Kotlin: the app adds the Gradle module
-`:plugin-notifications` (`plugins/notifications/android`), lists `NotificationsPlugin()` in its
-activity's `plugins` and allows `POST_NOTIFICATIONS`. The one for Linux and Windows is the crate
-`framebind-plugin-notifications-desktop`: the app registers its `NotificationsHalf` with
-`AppConfig::platform_half`. With none registered every call answers
-`NotificationError::Unavailable`. The module `platform` is for a half written in Rust: it holds what
-every one of them needs, and an app does not use it.
+`framebind.notifications`. Android's is the Kotlin class
+`dev.framebind.plugin.notifications.NotificationsPlugin`, published as
+`dev.framebind:plugin-notifications`. The one for the iPhone and the Mac is the crate
+`framebind-plugin-notifications-apple`, the one for Linux and Windows
+`framebind-plugin-notifications-desktop`. **An app registers each half itself:** see "Registering the
+plugin" below. With none registered every call answers `NotificationError::Unavailable`. The module
+`platform` is for a half written in Rust: it holds what every one of them needs, and an app does not
+use it.
 
 ## Text leaves the app
 
@@ -70,6 +70,74 @@ can make one. It opens no lock.
 
 24 ids for shown and scheduled notifications together, titles of 96 bytes, texts of 192, 8 channels,
 one show every 1.25 seconds with at most 8 waiting, and schedules of at most 30 days.
+
+## Registering the plugin in an Android app
+
+1. The app's Rust crate that holds its views depends on `framebind-plugin-notifications`.
+2. The app module depends on the Kotlin half: the published artifact with
+   `implementation("dev.framebind:plugin-notifications:<version>")`, or the Gradle module
+   `:plugin-notifications` in the same build with
+   `implementation(project(":plugin-notifications"))` and `include` and `projectDir` in its settings.
+3. `framebind-app.properties` names the plugin and the permission:
+
+   ```properties
+   plugin.framebind-plugin-notifications.module = dev.framebind:plugin-notifications
+   plugin.framebind-plugin-notifications.class = dev.framebind.plugin.notifications.NotificationsPlugin
+   permission.android.permission.POST_NOTIFICATIONS = true
+   ```
+
+   For the published artifact, `.module` names its `group:name` with no version; the version
+   stays in the app module's own dependency line. For a module in the same Gradle build,
+   `.module` names its Gradle path, `:plugin-notifications`.
+
+   The module's manifest declares `POST_NOTIFICATIONS`, so the build refuses an app without the
+   permission key.
+4. The activity's `plugins` list holds `NotificationsPlugin()`.
+5. **The app asks the user.** From Android 13 on nothing shows until the user allowed it, and the
+   plugin does not ask by itself: a `show` answers `NotificationsOff`. The app calls
+   `request_access` from a tap of the user's, on a screen that says what the notifications are for.
+6. The small icon is a ring around a dot until the app names its own, a drawable of which Android
+   uses the shape alone. This goes inside `<application>` of the app's `AndroidManifest.xml`:
+
+   ```xml
+   <meta-data
+       android:name="dev.framebind.plugin.notifications.icon"
+       android:resource="@drawable/ic_notification" />
+   ```
+
+The Gradle plugin then checks that the plugin entry matches this crate, and its generated unit
+test compares the channel, the message limit and the sensitive flag of `NotificationsPlugin` with
+this crate's `[package.metadata.framebind]`.
+
+## Registering the plugin in an app for the iPhone and the Mac
+
+The app's Apple crate (`crates/<name>-apple` in an app of `framebind create`) depends on
+`framebind-plugin-notifications-apple`, and its `app!` line registers the half:
+
+```rust,ignore
+framebind_apple::app!(|| {
+    framebind_apple::AppConfig::new(my_app::app)
+        .platform_half(framebind_plugin_notifications_apple::NotificationsHalf::new())
+});
+```
+
+Nothing shows until the user allowed it: the app calls `request_access`, as on Android. What a locked
+screen shows, and what stays after a `clear`, is in that crate's README.
+
+## Registering the plugin in an app for Linux and Windows
+
+The app's desktop crate (`crates/<name>-desktop` in an app of `framebind create`) depends on
+`framebind-plugin-notifications-desktop`, and its `app!` line registers the half:
+
+```rust,ignore
+framebind_desktop::app!(|| {
+    framebind_desktop::AppConfig::new(my_app::app)
+        .platform_half(framebind_plugin_notifications_desktop::NotificationsHalf::new())
+});
+```
+
+What else the app installs with its program on Linux, and what holds on Windows, is in that crate's
+README.
 
 ## Repository-only tests
 

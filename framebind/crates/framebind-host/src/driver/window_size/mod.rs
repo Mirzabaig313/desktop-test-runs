@@ -1,33 +1,30 @@
-//! The checked step from a window's configure to its size: the two sides and the scale the shell
-//! reads from the OS, each side 0 when the OS leaves it to the app, become the viewport through
-//! `framebind_host::host::viewport::viewport_from_window`, which refuses a negative side, a side
-//! past `MAX_SURFACE_SIDE_PX` and a bad scale (guideline 38).
+//! Turns a window's configure into a checked viewport.
 
 use super::UNSCALED;
 use crate::host::viewport::{Viewport, viewport_from_window};
 
-/// The width a window opens at when the OS leaves it to the app.
+/// The width of a new window when the OS leaves it to the app.
 pub const DEFAULT_WIDTH_DP: i32 = 1024;
 
-/// The height a window opens at when the OS leaves it to the app.
+/// The height of a new window when the OS leaves it to the app.
 pub const DEFAULT_HEIGHT_DP: i32 = 720;
 
-/// What one configure of the window asks for, as the driver takes it: Wayland's
-/// `xdg_toplevel.configure`, or the size, scale and state a Windows window has.
+/// A window's size, scale and state: Wayland's `xdg_toplevel.configure`, or the values of a Windows
+/// window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Configure {
-    /// The width in surface pixels, 0 when the OS leaves it to the app.
+    /// The width in surface pixels. 0 leaves it to the app.
     pub width: i32,
-    /// The height, as the width.
+    /// The height in surface pixels. 0 leaves it to the app.
     pub height: i32,
-    /// Physical pixels per dp; a value `viewport_from_window` refuses keeps the window's size.
+    /// Physical pixels per dp. The window keeps its size if this is invalid.
     pub scale: f32,
-    /// The window is suspended: nothing repaints it, so it draws nothing and asks for no tick.
+    /// The window is suspended, so it draws nothing and asks for no tick.
     pub suspended: bool,
 }
 
 impl Default for Configure {
-    /// Both sides left to the app, [`UNSCALED`], shown.
+    /// Leaves both sides to the app, at [`UNSCALED`].
     fn default() -> Configure {
         Configure {
             width: 0,
@@ -38,32 +35,26 @@ impl Default for Configure {
     }
 }
 
-/// What a configure did to the window's size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Configured {
-    /// The size the window has: nothing to change.
     Same,
-    /// A new size, checked.
     Resized(Viewport),
-    /// A side or the scale is out of range: the window keeps its size.
+    /// A side or the scale is out of range. The window keeps its size.
     Refused,
 }
 
-/// The window's last accepted size.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WindowSize {
     last: Option<Viewport>,
 }
 
 impl WindowSize {
-    /// The last size accepted, `None` before any.
     pub(crate) fn last(&self) -> Option<Viewport> {
         self.last
     }
 
-    /// The size for a configure of `width` by `height` surface pixels at `scale` physical
-    /// pixels per dp. A side of 0 keeps that side of the last size, or takes the default's
-    /// before any. No heap operation.
+    /// Applies a configure in surface pixels. A side of 0 keeps the last size, or takes the
+    /// default. Does not allocate.
     pub(crate) fn configure(&mut self, width: i32, height: i32, scale: f32) -> Configured {
         let side = |given: i32, last: Option<u32>, default_dp: i32| {
             if given != 0 {
@@ -85,10 +76,9 @@ impl WindowSize {
     }
 }
 
-/// `dp` at `scale`, in whole pixels; a scale that is not a number gives a size the viewport
-/// step refuses.
+/// A scale that is not a number gives a size that `viewport_from_window` refuses.
 fn default_px(dp: i32, scale: f32) -> i32 {
-    // `as` saturates, and NaN becomes 0, which the viewport step refuses.
+    // Saturates, and NaN becomes 0.
     (dp as f32 * scale).round() as i32
 }
 

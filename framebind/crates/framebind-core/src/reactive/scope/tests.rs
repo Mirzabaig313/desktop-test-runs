@@ -37,8 +37,6 @@ fn disposed_scope_frees_signals_and_effects() {
     );
     assert_eq!(runs.get(), 1);
 
-    // A freed slot is reused (the arena does not grow), and the old handles still report
-    // dead because the slot's generation moved on.
     let slots = rt.slot_count();
     rt.enter(|| {
         let reused = signal(2);
@@ -90,7 +88,6 @@ fn disposing_a_child_leaves_the_parent() {
         child.dispose();
         assert!(parent.is_alive());
         assert!(kept.is_alive());
-        // Disposing again, or the parent after the child, is fine.
         child.dispose();
         parent.dispose();
         parent.dispose();
@@ -230,7 +227,6 @@ fn on_cleanup_runs_on_dispose_and_before_rerun() {
     assert_eq!(*log.borrow(), vec!["effect run 0"]);
 
     rt.enter(|| scope.dispose());
-    // Children before parents; the scope's signals are still readable in its cleanups.
     assert_eq!(
         *log.borrow(),
         vec!["effect run 0", "effect run 1", "scope: still readable"]
@@ -274,7 +270,6 @@ fn a_panicking_run_restores_the_context() {
                 assert!(panicked.is_err());
                 assert!(inner.is_alive(), "a panic disposes nothing");
                 assert_eq!(Scope::current(), before);
-                // Read after the panic: the effect observes again.
                 tracked.get();
             });
         });
@@ -321,7 +316,6 @@ fn a_call_after_its_owner_went_is_skipped() {
             assert_eq!(made, Some(n));
         }
         assert_eq!(*cleaned.borrow(), [1], "a call frees the one before it");
-        // The owner goes during a call: that call ends as usual, the next one is skipped.
         assert_eq!(calls.run(|| owner.dispose()), Some(()));
         assert_eq!(*cleaned.borrow(), [1, 2]);
         assert_eq!(calls.run(|| panic!("called without an owner")), None::<()>);
@@ -336,7 +330,7 @@ fn a_scope_run_in_another_runtime_panics() {
     let second = Runtime::new();
     let scope = first.enter(create_root_scope);
     second.enter(|| {
-        // Slot 0 of the second runtime is alive too: without the check, `scope` would be it.
+        // Slot 0 of the second runtime is alive: without the check, `scope` would name it.
         create_root_scope();
         scope.run(|| ());
     });

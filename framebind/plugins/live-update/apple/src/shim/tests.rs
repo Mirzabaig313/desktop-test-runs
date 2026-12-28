@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 use framebind_core::Rgba;
 use framebind_core::plugin::Writer;
+use framebind_notice_center::testing::{self, FakeCenter};
+use framebind_notice_center::wait::{Bound, ask};
 use framebind_plugin_live_update::platform::{PostedContent, PostedLockScreen, SHOW};
 use framebind_plugin_live_update::{Point, Progress, Segment};
 use framebind_test::plugin::half::HalfDriver;
@@ -19,11 +21,9 @@ use framebind_test::plugin::half::HalfDriver;
 use super::{Calls, Completion, Content, Functions, MAX_WAITING_SHOWS, SwiftActivities, Text};
 use crate::activity::{ANSWER_DONE, Activities, ActivityContent, Mark};
 use crate::half::LiveUpdateHalf;
-use crate::notifier::{Notifier, Posts};
+use crate::notice::{LiveOwner, NAMES};
 use crate::surface::AppleSurface;
-use crate::tests::fake::FakeCenter;
-use crate::tests::{LONG, RUN};
-use crate::wait::{Bound, ask};
+use crate::tests::LONG;
 
 /// What the test's functions were given, on the test's own thread.
 #[derive(Default)]
@@ -101,12 +101,12 @@ unsafe extern "C" fn show(
     });
 }
 
-unsafe extern "C" fn end(slot: u32, call: u64, completion: Completion) {
+unsafe extern "C" fn end(slot: u32, _holds_app: bool, call: u64, completion: Completion) {
     note(format!("end {slot}"));
     completion(call, 0);
 }
 
-unsafe extern "C" fn end_all(call: u64, completion: Completion) {
+unsafe extern "C" fn end_all(_holds_app: bool, call: u64, completion: Completion) {
     note("end all".to_owned());
     completion(call, ANSWER_DONE);
 }
@@ -212,9 +212,9 @@ fn each_call_reaches_its_function() {
     assert_eq!(activities.access(), 2);
     activities.open_settings();
     let bound = Bound::of(LONG);
-    let end = ask(|done| drop(activities.end(2, done)));
+    let end = ask(|done| drop(activities.end(2, true, done)));
     assert_eq!(end.wait(&bound), Some(0));
-    let end_all = ask(|done| drop(activities.end_all(done)));
+    let end_all = ask(|done| drop(activities.end_all(true, done)));
     assert_eq!(end_all.wait(&bound), Some(ANSWER_DONE));
     let calls = GIVEN.with_borrow(|given| given.calls.clone());
     assert_eq!(calls, ["settings", "end 2", "end all"]);
@@ -258,7 +258,12 @@ fn an_unknown_call_does_nothing() {
 fn a_forgotten_end_tells_nothing() {
     let runs = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&runs);
-    unsafe extern "C" fn silent_end(_slot: u32, call: u64, completion: Completion) {
+    unsafe extern "C" fn silent_end(
+        _slot: u32,
+        _holds_app: bool,
+        call: u64,
+        completion: Completion,
+    ) {
         GIVEN.with_borrow_mut(|given| given.kept.push((call, completion)));
     }
     let mut activities = activities();
@@ -266,7 +271,7 @@ fn a_forgotten_end_tells_nothing() {
     let done = move |_| {
         counted.fetch_add(1, Ordering::SeqCst);
     };
-    let forget = activities.end(1, Box::new(done));
+    let forget = activities.end(1, true, Box::new(done));
     assert_ne!(kept_number(), 0, "a number of its own");
     forget();
     complete(kept(), ANSWER_DONE);
@@ -281,8 +286,11 @@ fn kept_number() -> u64 {
 /// A half whose show gave up is dropped, and Swift completes the show then, twice.
 #[test]
 fn a_completion_outlives_the_half() {
-    let notifier = Notifier::new(Arc::new(FakeCenter::new()), Arc::new(Posts::new(RUN)));
-    let surface = AppleSurface::new(notifier, Some(Arc::new(keeping_activities())))
+    let center = Arc::new(FakeCenter::new());
+    let owner = Arc::new(LiveOwner);
+    let notices = testing::notices(&center, NAMES, owner, LONG);
+    let notices = notices.expect("the center's one plugin");
+    let surface = AppleSurface::new(notices, Some(Arc::new(keeping_activities())))
         .with_shim_wait(Duration::ZERO);
     let half = Arc::new(LiveUpdateHalf::with_surface(Some(surface)));
     let gone = Arc::downgrade(&half);
@@ -335,11 +343,11 @@ fn keeping_activities() -> SwiftActivities {
             .expect("no panic")
             .push((call, completion));
     }
-    unsafe extern "C" fn end(_slot: u32, call: u64, completion: Completion) {
+    unsafe extern "C" fn end(_slot: u32, _holds_app: bool, call: u64, completion: Completion) {
         ENDS.fetch_add(1, Ordering::SeqCst);
         completion(call, ANSWER_DONE);
     }
-    unsafe extern "C" fn end_all(call: u64, completion: Completion) {
+    unsafe extern "C" fn end_all(_holds_app: bool, call: u64, completion: Completion) {
         ENDS.fetch_add(1, Ordering::SeqCst);
         completion(call, ANSWER_DONE);
     }

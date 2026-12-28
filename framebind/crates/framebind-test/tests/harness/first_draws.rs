@@ -1,12 +1,12 @@
-//! [`TestAppConfig::first_draws_bounded`]: a test draws all of a page in one frame, or, when it asks
-//! for it, over several as on a host.
+//! [`TestAppConfig::first_draws_bounded`]: a page of new glyphs takes one frame, or several as on a
+//! host.
 
 use framebind_core::{BuildCx, Rgba, Signal, TextStyle, signal};
 use framebind_test::{TestApp, TestAppConfig};
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// Each printable character of the fixture font, so large that they take several frames.
+/// So large that the printable characters of the fixture font take several frames.
 const PX: f32 = 160.0;
 
 /// An app that shows a text, "a" at first, and that text's signal.
@@ -30,7 +30,7 @@ fn shown(first_draws_bounded: bool) -> (TestApp, Signal<String>) {
     (app, made.get().expect("built"))
 }
 
-/// The frames a page of 95 letters takes, and the app rests after them.
+/// How many frames a page of 95 characters takes.
 fn frames_of_a_page(first_draws_bounded: bool) -> u32 {
     let (mut app, text) = shown(first_draws_bounded);
     app.update(|| text.set((' '..='~').collect()));

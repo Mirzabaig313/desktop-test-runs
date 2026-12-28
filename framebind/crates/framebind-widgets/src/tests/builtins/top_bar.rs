@@ -15,10 +15,9 @@ use crate::{
     default_theme, icon, icons, navigator, scaffold, scroll_view, set_look, text, top_bar,
 };
 
-/// Which icon button was tapped, in order.
 type Taps = Rc<RefCell<Vec<&'static str>>>;
 
-/// A phone 400 × 800 dp at scale 1, so a layout number is dp and a pixel.
+/// A phone of 400 × 800 dp at scale 1, so a pixel is a dp.
 fn phone() -> TestAppConfig {
     TestAppConfig {
         width_px: 400,
@@ -29,7 +28,7 @@ fn phone() -> TestAppConfig {
     }
 }
 
-/// An app whose root screen has pushed a screen under `make`'s bar, settled; the navigator.
+/// An app whose root screen has pushed a screen under `make`'s bar, settled.
 fn app_with(make: impl FnOnce(Navigator, Taps) -> TopBar + 'static) -> (TestApp, Navigator, Taps) {
     let (taps, slot) = (Taps::default(), Rc::new(Cell::new(None)));
     let (shared, made) = (Rc::clone(&taps), slot.clone());
@@ -45,7 +44,6 @@ fn app_with(make: impl FnOnce(Navigator, Taps) -> TopBar + 'static) -> (TestApp,
     (app, slot.get().expect("built"), taps)
 }
 
-/// A bar with a title, Back and two icon buttons that record their taps.
 fn full_bar(nav: Navigator, taps: Taps) -> TopBar {
     let (a, b) = (Rc::clone(&taps), taps);
     top_bar("Details")
@@ -282,15 +280,11 @@ fn back_is_disabled_on_the_root_screen() {
 #[test]
 fn a_top_bar_at_rest_allocates_nothing() {
     let (mut app, ..) = app_with(|nav, taps| full_bar(nav, taps).subtitle("Updated today"));
-    // Ten repainted frames count 0 heap operations each (the counting allocator is this test
-    // binary's) and leave no frame wanted.
     app.assert_steady();
 }
 
-// ---- the large form ----
-
-/// A look that is Soft with a top bar whose two heights, inset and buttons all differ, so a
-/// number read from the wrong field shows.
+/// Soft with a top bar whose heights, inset and buttons all differ, so a number read from the wrong
+/// field shows.
 fn tall_bars(input: LookInput) -> Theme {
     let t = soft_theme(input);
     t.with_controls(
@@ -420,7 +414,7 @@ fn back_is_a_plain_accent_symbol() {
     );
 }
 
-/// The top of the tallest glyph the app drew, in dp at scale 1: the large title's.
+/// The top of the tallest glyph: the large title's.
 fn title_top(app: &TestApp) -> f32 {
     let glyphs = testing::instances(app.scene()).glyphs;
     let tallest = glyphs
@@ -494,8 +488,8 @@ fn large_bar_steady_frame_allocates_nothing() {
     app.assert_steady();
 }
 
-/// The heap operations of each frame from a push of a plain screen to the settled frame, under
-/// a root screen whose bar is `bar`.
+/// The heap operations of each frame from a push of a plain screen to the settled frame, under a
+/// root screen whose bar is `bar`.
 fn push_frames(bar: impl FnOnce(Navigator) -> TopBar + 'static) -> Vec<u64> {
     let slot = Rc::new(Cell::new(None));
     let made = slot.clone();
@@ -518,20 +512,7 @@ fn push_frames(bar: impl FnOnce(Navigator) -> TopBar + 'static) -> Vec<u64> {
     }
 }
 
-/// What a push costs, frame by frame, under a root screen with a large bar and Back, which the
-/// push enables. The same push under a bar with no Back and no large title makes the
-/// operations of `PLAIN_PUSH_OPS`.
-///
-/// History: the plain push's first frame was 103 and is 102 since `Env` gained the
-/// `keyboard_inset` signal (2026-12-11), the only change since the last pass that runs in this
-/// test; the one-operation step is not traced further. `LARGE_PUSH_OPS` did not move. On
-/// harfrust (2026-12-12) each first frame is 16 fewer, 85 and 86: it lays out one text and
-/// shapes one run, 10 and 6 fewer operations with the Latin fixture font. Since each font keeps
-/// its shape plans (2026-12-15) the run finds its plan: each first frame is 27 fewer, 58 and 59.
-/// Since a run's glyphs go straight into the paragraph's list (2026-12-15), 2 fewer again.
-/// Since effect and memo reruns keep their lists' room (2026-12-17), each frame after the first
-/// is 38 fewer. Since the letters of a line that are far outside the window are not drawn at their
-/// new positions (2026-12-23), the eighth frame is 1 fewer and the eleventh 2.
+/// A push under a root screen with a large bar and Back, which the push enables.
 const LARGE_PUSH_OPS: [u64; 22] = [
     56, 24, 12, 8, 14, 6, 4, 7, 7, 5, 4, 4, 6, 4, 6, 4, 4, 4, 4, 4, 4, 4,
 ];

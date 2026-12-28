@@ -1,5 +1,4 @@
-//! The decoders of the window's messages: each with the numbers Windows sends, and with the
-//! numbers it never sends.
+//! The decoders, with numbers Windows sends and numbers it never sends.
 
 use framebind_host::testing::heap;
 
@@ -22,7 +21,6 @@ mod pointer;
 mod wheel;
 mod window;
 
-/// A `wparam` of a low and a high word.
 fn words(low: u16, high: u16) -> usize {
     usize::from(low) | usize::from(high) << 16
 }

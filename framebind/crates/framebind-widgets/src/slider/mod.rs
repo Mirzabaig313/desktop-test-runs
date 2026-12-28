@@ -1,4 +1,4 @@
-//! The slider: one thumb on a horizontal track, for a value between two ends.
+//! The slider: a thumb on a horizontal track.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -19,27 +19,24 @@ mod track;
 
 use track::{ThumbState, overhang, paint_thumb, paint_track, travel};
 
-/// A disabled slider's opacity, as a disabled switch's.
 const DISABLED_OPACITY: f32 = 0.45;
 
-/// How many key or service steps cross the range of a slider with no step: one step is a
-/// twentieth of it, the common seek bar default.
+/// How many key steps cross the range of a slider without a step.
 const KEY_STEPS_PER_RANGE: f32 = 20.0;
 
-/// How many page keys cross the range, as core's Page Up and Page Down move a tenth of it.
+/// The core's Page Up and Page Down move by a tenth of the range.
 const PAGES_PER_RANGE: f32 = 10.0;
 
-/// The panic message of [`Slider::range`] given ends that are not finite, a min not below its
-/// max, or ends so far apart that `max - min` is not finite.
+/// The panic message of [`Slider::range`].
 pub(crate) const BAD_RANGE: &str =
     "slider range needs finite ends with min below max and a finite length";
 
-/// The panic message of [`Slider::step`] given a step that is not finite or not above 0.
+/// The panic message of [`Slider::step`].
 pub(crate) const BAD_STEP: &str = "slider step needs a finite step above 0";
 
 type Reader<T> = Rc<dyn Fn() -> T>;
 
-/// An app's handler of a value, shared by the paths that call it.
+/// An app's handler, shared by the inputs that call it.
 type ValueHandler = Rc<RefCell<Box<dyn FnMut(f32)>>>;
 
 /// A slider: see [`slider`].
@@ -54,28 +51,17 @@ pub struct Slider {
     enabled: Option<EnabledValue>,
 }
 
-/// A slider named `label`: a thumb on a horizontal track, as wide as its parent gives it (a
-/// column stretches it), for a value from 0 to 1, or between the ends of [`Slider::range`]. The
-/// track up to the thumb is `ControlAccent`; the look's [`SliderStyle`](crate::SliderStyle) sizes
-/// and colours the rest. The slider draws no text: `label` is its name for accessibility
-/// services, and an app that shows a caption or the value writes its own text.
+/// A slider for a value from 0 to 1, or between the ends of [`Slider::range`]. It is as wide as its
+/// parent makes it and draws no text. `label` is its name for screen readers.
 ///
-/// It keeps no value of its own: [`Slider::value`] gives it, and [`Slider::on_change`] is where
-/// the app writes the new one. Without `on_change` it is disabled.
+/// It keeps no state: [`Slider::value`] reads the app's value, and [`Slider::on_change`] writes it.
+/// Without `on_change` it is disabled.
 ///
-/// - **Touch.** A tap on the track moves the value there; a drag that starts sideways moves it
-///   with the finger, and a drag that starts more up or down than sideways is left to the scroll
-///   view around it. The point is clamped to the track's ends first. The thumb grows while it is
-///   pressed or dragged, and a pointer over the slider shows a halo around it.
-/// - **Keys**, while it has the focus (it is a Tab stop): Right and Up move one step up, Left and
-///   Down one step down, Home and End go to the ends, and Page Up and Page Down move a tenth of
-///   the range. A step is [`Slider::step`], or a twentieth of the range without one.
-/// - **Accessibility services** read one slider named by `label`, with its value as
-///   [`Slider::value_text`] says it and its range and step as numbers, and may increment,
-///   decrement and set it. Enter, Space and a service's click do nothing.
-///
-/// Every new value is clamped into the range and snapped to the step before
-/// [`Slider::on_change`] sees it.
+/// - **Touch:** a tap on the track or a sideways drag moves the value. A drag that starts up or
+///   down scrolls the view around it.
+/// - **Keys:** the arrows move by one [step](Slider::step), or by a twentieth of the range without
+///   one. Page Up and Page Down move by a tenth, and Home and End go to the ends.
+/// - **Screen readers** read the value as [`Slider::value_text`] gives it, and can change it.
 ///
 /// ```
 /// use framebind_core::{View, signal};
@@ -109,36 +95,32 @@ pub fn slider(label: impl Into<TextValue>) -> Slider {
 }
 
 impl Slider {
-    /// The value, following what `f` reads. It is clamped into the range and snapped to the
-    /// step; a value that is not finite reads as the minimum. At the minimum without it.
+    /// The value. It is clamped into the range and snapped to the step. A value that is not finite
+    /// counts as the minimum, and so does leaving this out.
     pub fn value(mut self, f: impl Fn() -> f32 + 'static) -> Self {
         self.value = Some(Rc::new(f));
         self
     }
 
-    /// Called with each new value while the value moves: by a drag (once for each snapped value
-    /// it reaches, not for each move), a tap, a key or a service. The app writes the value here.
+    /// Called with each new value, also during a drag. The value is within the range and on a step.
     pub fn on_change(mut self, f: impl FnMut(f32) + 'static) -> Self {
         self.on_change = Some(Box::new(f));
         self
     }
 
-    /// Called once when a move ends, with the last value [`Slider::on_change`] was given (or the
-    /// value as it was, for a move that changed nothing): at the release or the cancel of a drag,
-    /// after a tap, and after each key and each service action. A drag the slider is disabled
-    /// during stops with no call. For work that waits for the value to settle, such as saving
-    /// it.
+    /// Called once at the end of a drag, a tap or a key press, with the last value. Use it for work
+    /// that should wait until the value settles, such as saving it. Not called for a drag during
+    /// which the slider is disabled.
     pub fn on_change_end(mut self, f: impl FnMut(f32) + 'static) -> Self {
         self.on_change_end = Some(Box::new(f));
         self
     }
 
-    /// The ends of the value: `min` to `max`. 0 to 1 without it.
+    /// The ends of the value. 0 to 1 by default.
     ///
     /// # Panics
     ///
-    /// When either end is not finite, `min` is not below `max`, or `max - min` is too large for
-    /// an `f32`.
+    /// When an end is not finite, `min` is not below `max`, or `max - min` is not finite.
     pub fn range(mut self, min: f32, max: f32) -> Self {
         assert!(
             min.is_finite() && max.is_finite() && min < max && (max - min).is_finite(),
@@ -149,8 +131,8 @@ impl Slider {
         self
     }
 
-    /// Snaps every value to `min + k * step` for a whole `k`, or to the maximum where that is
-    /// nearer; a key or a service moves it one step. Continuous without it.
+    /// Snaps the value to `min + k * step`, or to the maximum where that is nearer. Without it
+    /// every value is possible.
     ///
     /// # Panics
     ///
@@ -161,16 +143,13 @@ impl Slider {
         self
     }
 
-    /// What accessibility services say for the value: `f` of the value. A whole percent of the
-    /// range without it ("40%").
+    /// The value in words for screen readers. By default a percentage of the range, such as "40%".
     pub fn value_text(mut self, f: impl Fn(f32) -> String + 'static) -> Self {
         self.value_text = Some(Rc::new(f));
         self
     }
 
-    /// Enabled while `enabled` reads true; always enabled without it, given an
-    /// [`on_change`](Slider::on_change). As [`Button::enabled`](crate::Button::enabled): while
-    /// it is false a touch, the keys and a service do nothing, and the slider is drawn at 45 %
+    /// Enabled while `enabled` reads true. A disabled slider ignores all input and is drawn at 45 %
     /// opacity.
     pub fn enabled(mut self, enabled: impl Into<EnabledValue>) -> Self {
         self.enabled = Some(enabled.into());
@@ -178,7 +157,6 @@ impl Slider {
     }
 }
 
-/// The ends and the step of a slider's value, and the rules that put a value in them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Scale {
     min: f32,
@@ -187,7 +165,7 @@ struct Scale {
 }
 
 impl Scale {
-    /// `v` as the slider holds it: the minimum when it is not finite, else clamped and snapped.
+    /// Clamps and snaps. The minimum if `v` is not finite.
     fn settle(self, v: f32) -> f32 {
         if !v.is_finite() {
             return self.min;
@@ -195,12 +173,11 @@ impl Scale {
         self.snap(self.clamp(v))
     }
 
-    /// `v` (finite) inside the range, with no snap.
     fn clamp(self, v: f32) -> f32 {
         v.clamp(self.min, self.max)
     }
 
-    /// `v` (inside the range) on the nearest of the steps and the maximum.
+    /// The nearest of the steps and the maximum.
     fn snap(self, v: f32) -> f32 {
         let Some(step) = self.step else {
             return v;
@@ -213,13 +190,12 @@ impl Scale {
         }
     }
 
-    /// One key or service step: the step, or a twentieth of the range.
     fn key_step(self) -> f32 {
         self.step
             .unwrap_or((self.max - self.min) / KEY_STEPS_PER_RANGE)
     }
 
-    /// The value one step above `current`: the next of the steps, or the maximum past the last.
+    /// The next step, or the maximum past the last one.
     fn next_up(self, current: f32) -> f32 {
         let Some(step) = self.step else {
             return self.settle(current + self.key_step());
@@ -234,8 +210,7 @@ impl Scale {
         self.clamp(next)
     }
 
-    /// The value one step below `current`: the step before it, so the maximum, when it is not on
-    /// a step, goes down to the last step.
+    /// The step before. The maximum goes down to the last step if it is not on one.
     fn next_down(self, current: f32) -> f32 {
         let Some(step) = self.step else {
             return self.settle(current - self.key_step());
@@ -250,13 +225,12 @@ impl Scale {
         self.clamp(next)
     }
 
-    /// The number of the step nearest to `v`, counted from the minimum. A value on a step gives
-    /// that step's number however fine the step is, since the value was made from it.
+    /// The number of the step nearest to `v`, counted from the minimum.
     fn nearest_step(self, v: f32, step: f32) -> f32 {
         ((v - self.min) / step).round()
     }
 
-    /// The value at `fraction` of the range, clamped to 0 to 1 first.
+    /// `fraction` is clamped to 0 to 1.
     fn at_fraction(self, fraction: f32) -> f32 {
         let fraction = if fraction.is_finite() {
             fraction.clamp(0.0, 1.0)
@@ -266,16 +240,13 @@ impl Scale {
         self.settle(self.min + fraction * (self.max - self.min))
     }
 
-    /// Where `v` sits in the range, from 0 to 1.
+    /// From 0 to 1.
     fn fraction(self, v: f32) -> f32 {
         ((v - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
     }
 
-    /// The value `request` asks for from `current`. A `Set` a page or more away that snaps back
-    /// to `current` (a page key on a slider whose step is wider than a page) moves one step toward
-    /// what it asked, so every key moves the value while there is room; a nearer `Set` (a
-    /// service's value inside half a step) snaps. Where a page is smaller than the gap between
-    /// `f32` values, core asks for `current` itself, and a page key moves nothing.
+    /// The value after `request`. A page key on a slider whose steps are wider than a page would
+    /// snap back to `current`, so it moves by one step instead.
     fn adjust(self, current: f32, request: Adjust) -> f32 {
         match request {
             Adjust::Increment => self.next_up(current),
@@ -283,9 +254,8 @@ impl Scale {
             Adjust::Set(asked) => {
                 let next = self.settle(asked);
                 let page = (self.max - self.min) / PAGES_PER_RANGE;
-                // Compared with the sums core makes for a page key, so a page's rounding is the
-                // same on both sides. The direction is checked too: on ends so large that a
-                // page is lost in the sum, `current` is a page away from itself.
+                // The same sums as the core makes for a page key, so the rounding is the same. The
+                // direction is checked too: on a huge range a page can be lost in the sum.
                 if next != current {
                     next
                 } else if asked > current && asked >= current + page {
@@ -296,28 +266,24 @@ impl Scale {
                     current
                 }
             }
-            // A request added later moves nothing.
+            // A request added later.
             _ => current,
         }
     }
 
-    /// The range as the tree gives it, with the step a key moves.
     fn range_value(self, v: f32) -> RangeValue {
         RangeValue::new(v, self.min, self.max).with_step(self.key_step())
     }
 
-    /// A whole percent of the range: what services say without a `value_text`.
     fn percent(self, v: f32) -> String {
         format!("{}%", (self.fraction(v) * 100.0).round())
     }
 }
 
-/// What the drawing, the input and the node of one slider share.
 #[derive(Clone)]
 struct Shared {
     scale: Scale,
-    /// The value as the slider holds it (clamped and snapped): a memo, so a value that snaps to
-    /// the same step reruns nothing.
+    /// Clamped and snapped. A memo, so a value that snaps to the same step runs nothing.
     value: Memo<f32>,
     on_change: Option<ValueHandler>,
     on_change_end: Option<ValueHandler>,
@@ -327,7 +293,7 @@ struct Shared {
     pressed: Signal<bool>,
     dragging: Signal<bool>,
     hover: Hover,
-    /// The last value reported in this move, so a drag reports each snapped value once.
+    /// The last value reported in this move, so each value is reported once.
     last: Rc<Cell<f32>>,
 }
 
@@ -348,12 +314,10 @@ impl Shared {
         }
     }
 
-    /// Starts a move from the value as it is now.
     fn begin(&self) {
         self.last.set(self.value.get_untracked());
     }
 
-    /// Reports `next` to `on_change` when it differs from the last value reported.
     fn report(&self, next: f32) {
         if next == self.last.get() {
             return;
@@ -364,15 +328,14 @@ impl Shared {
         }
     }
 
-    /// Ends a move: `on_change_end` with the last value reported.
     fn end(&self) {
         if let Some(f) = &self.on_change_end {
             (f.borrow_mut())(self.last.get());
         }
     }
 
-    /// The value under `x`, in the slider's local dp: the thumb's centre travels from half a
-    /// thumb in from the start to half a thumb in from the end, and a point past either is the end.
+    /// The value under `x`, in the slider's local dp. The thumb's centre stays half a thumb away
+    /// from both ends.
     fn value_at(&self, x: f32) -> f32 {
         let width = self.frame.get_untracked().w;
         let style = untrack(|| self.source.get()).controls.slider;
@@ -422,8 +385,7 @@ impl View for Slider {
     }
 }
 
-/// The canvas that draws the track. It only draws (its box must not take touches) and reads the
-/// value in its paint, so a move or a look change rebuilds nothing.
+/// The canvas reads the value while it paints, so a move rebuilds nothing.
 fn build_track(cx: &mut BuildCx, shared: &Shared) -> ElementId {
     let sh = shared.clone();
     let canvas = cx.canvas(fill_parent(), move |p| {
@@ -433,17 +395,14 @@ fn build_track(cx: &mut BuildCx, shared: &Shared) -> ElementId {
     canvas
 }
 
-/// The canvas that draws the thumb with its halo and its shadow. A canvas shows nothing past its
-/// own box, and the halo, the shadow and a pressed thumb reach past the slider's, so this box is
-/// the thumb with room for them on every side. It sits at the top start corner of a holder that
-/// fills the slider, and the holder's translation moves it (a transform moves an element's
-/// children, not the element), since the thumb at either end needs a place past the slider's
-/// edge, which no inset gives. Returns the holder.
+/// The thumb's canvas is larger than the thumb, since a canvas draws nothing outside its box and
+/// the halo and the shadow need room. A transform on a holder around it moves it, because it has to
+/// reach past the slider's edges. Returns the holder.
 fn build_thumb(cx: &mut BuildCx, shared: &Shared) -> ElementId {
     let sh = shared.clone();
     let canvas = cx.canvas(LayoutStyle::default(), move |p| {
         let theme = sh.source.get();
-        // A slider that takes no input shows neither a press nor a hover.
+        // An unusable slider shows neither a press nor a hover.
         let usable = sh.is_usable();
         let state = ThumbState {
             pressed: usable && (sh.pressed.get() || sh.dragging.get()),
@@ -484,9 +443,8 @@ fn build_thumb(cx: &mut BuildCx, shared: &Shared) -> ElementId {
     holder
 }
 
-/// The box that takes the touches: the slider's own box with a hit outset that makes the look's
-/// smallest target around the thumb at either end, and around a track drawn shorter than the
-/// target. Hidden from services: the slider's node says everything, and its tap is not a click.
+/// The box that takes the touches, over the look's smallest target around the thumb at either end.
+/// Hidden from screen readers, as its tap is not a click.
 fn build_input(cx: &mut BuildCx, shared: &Shared) -> ElementId {
     let input = cx.element();
     cx.bind_layout(input, fill_parent);
@@ -512,14 +470,12 @@ fn build_input(cx: &mut BuildCx, shared: &Shared) -> ElementId {
         sh.end();
     });
     let sh = shared.clone();
-    // Horizontal: core's axis rule leaves a drag that starts more vertical than sideways to the
-    // scroll view around the slider.
+    // A drag that starts more up or down than sideways goes to the scroll view around the slider.
     cx.on_pan(input, Axis::Horizontal, move |e| drag(&sh, e));
     input
 }
 
-/// How far the touch area reaches past the slider's box: up to the look's smallest target around
-/// the thumb at either end, and above and below a slider drawn shorter than the target.
+/// How far the touch area reaches past the slider's box.
 fn reach(source: ThemeSource) -> Edges {
     let controls = source.get().controls;
     let style = controls.slider;
@@ -534,7 +490,7 @@ fn reach(source: ThemeSource) -> Edges {
     }
 }
 
-/// The height a slider draws at: the style's, or the smallest target for a style of 0.
+/// 0 in the style is the smallest target.
 fn slider_height(min_target: f32, style_height: f32) -> f32 {
     if style_height > 0.0 {
         style_height
@@ -543,9 +499,7 @@ fn slider_height(min_target: f32, style_height: f32) -> f32 {
     }
 }
 
-/// One step of a drag: the value follows the finger from the start, the press look holds until
-/// the release, and the release or a cancel ends the move. A drag that started while the slider
-/// took no input does nothing to its end, and one the slider is disabled during stops there.
+/// A drag that began while the slider was disabled does nothing.
 fn drag(shared: &Shared, e: PanEvent) {
     match e.phase {
         PanPhase::Start => {
@@ -556,7 +510,7 @@ fn drag(shared: &Shared, e: PanEvent) {
             shared.begin();
             shared.report(shared.value_at(e.x));
         }
-        // A slider disabled during the drag stops it: no more values and no end.
+        // Disabled during the drag: no more values and no end.
         _ if shared.dragging.get_untracked() && !shared.is_usable_untracked() => {
             shared.dragging.set(false);
         }
@@ -576,8 +530,8 @@ fn drag(shared: &Shared, e: PanEvent) {
     }
 }
 
-/// The keys and a service's actions: each moves the value as the scale says and ends the move.
-/// Core reaches `on_adjust` only while the node is enabled and has its range.
+/// The keys and a screen reader's changes. The core calls `on_adjust` only while the slider is
+/// enabled.
 fn wire_adjust(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
     if let Some(value) = shared.enabled {
         cx.bind_enabled(root, value);
@@ -593,8 +547,6 @@ fn wire_adjust(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
     });
 }
 
-/// The slider's height and its smallest width, the focus ring and the opacity of a disabled
-/// slider.
 fn bind_root_look(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
     let source = shared.source;
     cx.bind_layout(root, move || {
@@ -615,8 +567,6 @@ fn bind_root_look(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
     });
 }
 
-/// The one node services read: a slider named by the label, with the spoken value, the range and
-/// the key step.
 fn bind_node(
     cx: &mut BuildCx,
     root: ElementId,

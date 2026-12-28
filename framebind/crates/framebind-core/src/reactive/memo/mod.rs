@@ -11,10 +11,10 @@ use super::runtime::{
 
 /// A derived reactive value.
 ///
-/// Lazy: the function runs on the first read, and again on a read after a dependency changed.
-/// A memo that something depends on is also brought up to date during
+/// Its function runs on the first read, and again on a read after a dependency changed. A memo that
+/// an effect depends on is also brought up to date during
 /// [`Runtime::flush`](super::Runtime::flush), and its dependants run only when the new value
-/// differs (`PartialEq`) from the old one. `Copy`, `!Send` and tied to its runtime, like
+/// differs from the old one. `Copy`, `!Send` and tied to its runtime, like
 /// [`Signal`](super::Signal).
 pub struct Memo<T: 'static> {
     id: NodeId,
@@ -35,11 +35,9 @@ impl<T> std::fmt::Debug for Memo<T> {
     }
 }
 
-/// Creates a memo owned by the current scope or effect run. `f` does not run until the memo is
-/// read.
+/// Creates a memo owned by the current scope or effect run. `f` first runs when the memo is read.
 ///
-/// If the current owner was already disposed (code still running in an effect that disposed its
-/// own scope), the memo is freed at once: the handle is dead.
+/// If the current scope was already disposed, the memo is dead from the start.
 ///
 /// ```
 /// use framebind_core::{Runtime, memo, signal};
@@ -64,8 +62,7 @@ pub fn memo<T: PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Memo<T> {
     }
 }
 
-/// Makes the memo's node. Apart from [`memo`], which is compiled for every closure, so that an app
-/// holds it once.
+/// The part of [`memo`] that does not depend on the closure type, compiled once.
 #[inline(never)]
 fn add_memo(compute: Rc<dyn Fn() -> Value>, eq: fn(&dyn Any, &dyn Any) -> bool) -> NodeId {
     let kind = Kind::Memo {
@@ -77,7 +74,7 @@ fn add_memo(compute: Rc<dyn Fn() -> Value>, eq: fn(&dyn Any, &dyn Any) -> bool) 
     with_runtime(|rt| rt.create(kind, rt.current_owner()))
 }
 
-/// Type-erased `PartialEq` for the stored values, so the runtime can compare without knowing `T`.
+/// `PartialEq` for type-erased values.
 fn eq_any<T: PartialEq + 'static>(a: &dyn Any, b: &dyn Any) -> bool {
     match (a.downcast_ref::<T>(), b.downcast_ref::<T>()) {
         (Some(a), Some(b)) => a == b,
@@ -86,14 +83,14 @@ fn eq_any<T: PartialEq + 'static>(a: &dyn Any, b: &dyn Any) -> bool {
 }
 
 impl<T: 'static> Memo<T> {
-    /// Returns a clone of the current value (recomputing it first if a dependency changed) and
-    /// subscribes the running effect or memo.
+    /// Returns a clone of the value and subscribes the running effect or memo. Recomputes first if
+    /// a dependency changed.
     ///
     /// # Panics
     ///
-    /// When the memo was disposed, when it is read by its own function, outside
-    /// [`Runtime::enter`](super::Runtime::enter), or inside another runtime than the one that
-    /// made the memo.
+    /// When the memo was disposed, is read by its own function, or its function panicked. Also
+    /// outside [`Runtime::enter`](super::Runtime::enter) and inside another runtime than the
+    /// memo's.
     pub fn get(&self) -> T
     where
         T: Clone,
@@ -101,7 +98,7 @@ impl<T: 'static> Memo<T> {
         self.with(T::clone)
     }
 
-    /// Calls `f` with a reference to the current value and subscribes the running effect or memo.
+    /// Calls `f` with a reference to the value and subscribes the running effect or memo.
     ///
     /// # Panics
     ///
@@ -110,14 +107,12 @@ impl<T: 'static> Memo<T> {
         self.try_with(f).expect(MEMO_DISPOSED)
     }
 
-    /// [`Memo::get`], or `None` when the memo was disposed (before the read, or by its own
-    /// function). For code that may outlive the memo's scope and should then do nothing.
+    /// [`Memo::get`], or `None` when the memo was disposed. For code that may outlive the memo's
+    /// scope.
     ///
     /// # Panics
     ///
-    /// When the memo is read by its own function, when its function panicked, outside
-    /// [`Runtime::enter`](super::Runtime::enter), or inside another runtime than the one that
-    /// made the memo (a dead memo answers `None`, a foreign one panics).
+    /// As [`Memo::get`], except for a disposed memo.
     pub fn try_get(&self) -> Option<T>
     where
         T: Clone,
@@ -125,7 +120,7 @@ impl<T: 'static> Memo<T> {
         self.try_with(T::clone)
     }
 
-    /// [`Memo::with`], or `None` (and `f` not called) when the memo was disposed.
+    /// [`Memo::with`], or `None` without calling `f` when the memo was disposed.
     ///
     /// # Panics
     ///
@@ -137,8 +132,7 @@ impl<T: 'static> Memo<T> {
         })
     }
 
-    /// Returns a clone of the current value (recomputing it first if a dependency changed)
-    /// without subscribing anyone.
+    /// [`Memo::get`] without subscribing.
     ///
     /// # Panics
     ///
@@ -150,12 +144,12 @@ impl<T: 'static> Memo<T> {
         untrack(|| self.get())
     }
 
-    /// Whether the memo still exists (its scope has not been disposed).
+    /// Whether the memo still exists.
     ///
     /// # Panics
     ///
-    /// Outside [`Runtime::enter`](super::Runtime::enter), or inside another runtime than the one
-    /// that made the memo.
+    /// Outside [`Runtime::enter`](super::Runtime::enter), or inside another runtime than the
+    /// memo's.
     pub fn is_alive(&self) -> bool {
         with_runtime_of(self.id, |rt| rt.is_alive(self.id))
     }

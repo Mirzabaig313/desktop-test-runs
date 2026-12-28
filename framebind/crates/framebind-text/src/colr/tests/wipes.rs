@@ -1,5 +1,4 @@
-//! No copy of an outline's coverage is left to the allocator: each block that held one is wiped, to
-//! the byte.
+//! Every block that held an outline's coverage is wiped, to the byte.
 
 use super::kept::{KeptMasks, MIN_PAINTS, MaskKey};
 use super::*;
@@ -46,13 +45,11 @@ fn a_copied_mask_is_wiped() {
         .with_paints(MIN_PAINTS)
         .with_outlines(&mut glyphs);
     r.fill_glyph(gid(1), None, solid(255, 0, 0, 255));
-    // Its 2 x 2 px, and no outline.
+    // Its 2 x 2 px of coverage. The outline is not read again.
     let again = wiped_by(|| r.fill_glyph(gid(1), None, solid(255, 0, 0, 255)));
     assert_eq!(again, 4);
 }
 
-/// The paths and the clips of a glyph draw in the blocks of the ones before them. A small one wipes
-/// what it wrote itself, however long the block is.
 #[test]
 fn a_block_used_again_is_not_wiped_whole() {
     // A comb of 4,000 points over the canvas, and a square of 2 px.
@@ -65,7 +62,7 @@ fn a_block_used_again_is_not_wiped_whole() {
     assert!(list >= 4_000 * 12 && r.zeros.capacity() >= 9_900);
     let small = wiped_by(|| r.fill_glyph(gid(1), None, solid(255, 0, 0, 255)));
     assert_eq!(small, 4, "the coverage of its 2 x 2 px");
-    // The transform is finite and the points it gives are not: the outline is not usable.
+    // The transform is finite, but the points it gives are not.
     r.push_transform(scale(f32::MAX, f32::MAX));
     let broken = wiped_by(|| {
         for _ in 0..2 {
@@ -79,11 +76,9 @@ fn a_block_used_again_is_not_wiped_whole() {
     assert!(wiped_by(|| drop(r)) <= list + canvas);
 }
 
-/// A fill that the budget ends part way: what it drew is wiped at once, and is neither the clip nor
-/// kept.
 #[test]
 fn a_stopped_fill_leaves_no_shape() {
-    // A box of 4 x 5 px on the canvas takes 88 units: 36 up a side, 16 along the top, 36 down.
+    // A box of 4 x 5 px costs 88 units: 36 up a side, 16 along the top, 36 down.
     let push = |units| {
         let mut glyphs = Shapes::rects(&[(1.0, 1.0, 5.0, 6.0)]);
         let work = ColorWork::new(units, u64::MAX);
@@ -105,7 +100,6 @@ fn a_stopped_fill_leaves_no_shape() {
 #[test]
 fn a_mask_is_wiped_when_its_clip_panics() {
     let around = Clip::new(Area::new(0..1, 0..1), WipedBytes::copy_of(&[255]), None);
-    // A box that is not within the clip around it.
     let area = Area::new(0..4, 0..4);
     let clip = || Clip::new(area, WipedBytes::copy_of(&[255; 16]), Some(&around));
     let wiped = wiped_by(|| {
@@ -115,7 +109,6 @@ fn a_mask_is_wiped_when_its_clip_panics() {
     assert_eq!(wiped, 16);
 }
 
-/// Two outlines whose keys mix to the same: the one kept under the other's key has another box.
 #[test]
 fn a_mask_of_another_box_is_not_taken() {
     let draw = |planted: Option<Area>| {

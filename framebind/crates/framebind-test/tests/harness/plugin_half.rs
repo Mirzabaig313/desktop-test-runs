@@ -1,6 +1,3 @@
-//! The driver of a platform half: the threads and the order a host gives, the answers, the
-//! cancels, the events and the close, on a scripted half.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,7 +24,7 @@ const PARK: u32 = 3;
 const PANIC: u32 = 4;
 const LONG_REPLY: u32 = 5;
 
-/// A half that notes each entry with its thread's name, and does what the method says.
+/// A half that notes each entry with its thread's name, then does what the method says.
 struct Scripted {
     concurrency: usize,
     entries: Mutex<Sender<(String, String)>>,
@@ -48,7 +45,7 @@ impl Scripted {
         let _ = lock(&self.entries).send((entry.to_owned(), name));
     }
 
-    /// Sends one event through the sender of listen number `at`.
+    /// Sends an event through the sender of listen number `at`.
     fn emit(&self, at: usize, event: u32, payload: &[u8]) {
         let events = lock(&self.events)[at].clone();
         events.emit(event, payload.to_vec());
@@ -109,7 +106,7 @@ impl PlatformHalf for Scripted {
     }
 }
 
-/// A scripted half under a driver, what it noted, and the sender that lets a `PARK` call go.
+/// A scripted half under a driver, what it noted, and the sender that releases a `PARK` call.
 struct Rig {
     half: Arc<Scripted>,
     driver: HalfDriver,
@@ -138,7 +135,7 @@ fn rig(concurrency: usize) -> Rig {
 }
 
 impl Rig {
-    /// The half's next entry, waited for.
+    /// Waits for the half's next entry.
     fn entry(&self) -> String {
         self.entries
             .recv_timeout(HANG_GUARD)
@@ -245,9 +242,9 @@ fn calls_and_hooks_run_on_their_threads() {
 #[test]
 fn the_concurrency_bounds_the_running_calls() {
     let rig = rig(2);
-    // Each thread holds the half from the driver's start: two for calls and the control thread.
+    // Two call threads and the control thread hold the half from the start.
     assert_eq!(Arc::strong_count(&rig.half), 1 + 2 + 1);
-    // Only one `PARK` call can hold the receiver; the other waits for it inside its call.
+    // One `PARK` call holds the receiver; the other waits for it inside its call.
     let calls: Vec<_> = (0..3).map(|_| rig.driver.call(PARK, Vec::new())).collect();
     assert_eq!(
         (rig.entry(), rig.entry()),
@@ -304,14 +301,14 @@ fn events_arrive_while_the_driver_listens() {
     rig.driver.unlisten();
     rig.half.emit(0, 8, &[4]);
     assert_eq!(first.take(), Vec::new(), "nobody listens");
-    // A host sends an event of any sender while the app listens, an earlier listen's too.
+    // As on a host, an earlier listen's sender still works while the app listens.
     let second = rig.driver.listen();
     rig.half.emit(0, 9, &[5]);
     assert_eq!(second.wait_next().event, 9);
     assert_eq!(first.take(), Vec::new());
 }
 
-/// A net for a race that no seam forces: many rounds, the reply sent on another thread.
+/// Nothing can force this race, so it is tried many times.
 #[test]
 fn no_answer_arrives_after_its_cancel_returned() {
     let rig = rig(1);
@@ -329,7 +326,7 @@ fn no_answer_arrives_after_its_cancel_returned() {
             while !sends.load(Ordering::SeqCst) {
                 std::hint::spin_loop();
             }
-            // Each round cancels at another point of the send.
+            // Cancels at a different point of the send in each round.
             for _ in 0..round % 128 {
                 std::hint::spin_loop();
             }
@@ -340,7 +337,7 @@ fn no_answer_arrives_after_its_cancel_returned() {
     }
 }
 
-/// A net for a race that no seam forces: many rounds, while another thread sends without a pause.
+/// Nothing can force this race, so it is tried many times.
 #[test]
 fn no_event_arrives_after_its_unlisten_returned() {
     let rig = rig(1);
@@ -426,7 +423,7 @@ fn a_dropped_driver_closes_its_half() {
     drop(driver);
     let (entry, _) = entries.recv_timeout(HANG_GUARD).expect("the half closes");
     assert_eq!(entry, "close");
-    // The driver's threads end and let go of the half, whose sender ends the entries.
+    // The driver's threads let go of the half, and its sender ends the entries.
     let ended = entries.recv_timeout(HANG_GUARD);
     assert_eq!(ended, Err(mpsc::RecvTimeoutError::Disconnected));
 }

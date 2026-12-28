@@ -1,5 +1,3 @@
-//! `Text::sensitive`: a text that shows a secret.
-
 use accesskit::Role;
 use framebind_core::testing::instances;
 use framebind_core::{
@@ -10,7 +8,6 @@ use framebind_test::{Finder, TestApp};
 
 use crate::{Text, text};
 
-/// A merged card of a title and `code`.
 fn merged_card(code: fn() -> Text) -> TestApp {
     let mut app = TestApp::new(move || {
         move |cx: &mut BuildCx| -> ElementId {
@@ -39,7 +36,7 @@ fn a_sensitive_text_joins_no_merged_name() {
     );
 }
 
-/// Whether a glass bar over `code` is drawn as its solid fallback. `None` in a build of the core
+/// Whether a glass bar over `code` is drawn as its solid fallback. `None` when the core is built
 /// without its `glass` feature, where every glass is.
 fn bar_over_is_solid(code: fn() -> Text) -> Option<bool> {
     let mut app = TestApp::new(move || {

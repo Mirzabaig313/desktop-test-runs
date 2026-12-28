@@ -1,5 +1,3 @@
-//! The window identity's checks, and its refusal at a desktop host's start.
-
 use std::sync::Arc;
 
 use super::super::{AppConfig, START_REFUSED_EXIT_CODE, ZeroOnFreeChoice, start_declared_app};
@@ -10,10 +8,9 @@ use super::{
 use crate::host::Log;
 use crate::testing::{lines, recording_log};
 
-/// The code [`event_loop`] returns, which no start-up step returns.
+/// Returned by no start-up step.
 const LOOP_CODE: i32 = 7;
 
-/// A stand-in event loop: it writes the identity of the config it got, or `identity=none`.
 fn event_loop(config: AppConfig, errors: &Log) -> i32 {
     match config.window_identity() {
         Some(identity) => errors(&format!(
@@ -26,7 +23,6 @@ fn event_loop(config: AppConfig, errors: &Log) -> i32 {
     LOOP_CODE
 }
 
-/// The code `start_declared_app` returns for `config`, and its info and error lines.
 fn started(config: fn() -> AppConfig) -> (i32, Vec<String>, Vec<String>) {
     let (info_lines, info) = recording_log();
     let (error_lines, errors) = recording_log();
@@ -40,7 +36,6 @@ fn with_identity(title: &'static str, app_id: &'static str) -> AppConfig {
         .with_window_identity(WindowIdentity::new(title, app_id))
 }
 
-/// The outcome of a start the identity refused.
 fn refused() -> (i32, Vec<String>, Vec<String>) {
     (
         START_REFUSED_EXIT_CODE,
@@ -64,7 +59,6 @@ fn a_good_identity_starts_the_app() {
 
 #[test]
 fn no_identity_keeps_the_file_name() {
-    // No identity reaches the loop, so each host names the window after its program file.
     let plain = || AppConfig::new(framebind_gallery::gallery);
     assert_eq!(
         started(plain),

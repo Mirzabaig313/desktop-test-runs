@@ -1,6 +1,5 @@
-//! The adjustable element ([`BuildCx::on_adjust`](crate::BuildCx::on_adjust)): a service's
-//! Increment, Decrement and SetValue, and the adjustable keys, the step of
-//! [`App::key_event`] after the claimed keys and before the arrows' focus moves.
+//! The adjustable element ([`BuildCx::on_adjust`](crate::BuildCx::on_adjust)): an accessibility
+//! service's requests and the keys that change its value.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -13,15 +12,13 @@ use crate::element::ElementId;
 use crate::semantics::{Adjust, RangeValue};
 use crate::text_input::Key;
 
-/// Page Up and Page Down move the value by the range's length over this many.
+/// Page Up and Page Down move the value by this fraction of the range.
 const PAGES_PER_RANGE: f32 = 10.0;
 
 impl App {
-    /// A service's `Increment`, `Decrement` or `SetValue` on `e`, which
-    /// [`App::accessibility_action`] has found shown and not disabled. True when `e`'s handler
-    /// ran. Refused: an `Increment` or `Decrement` with data, a `SetValue` without a number or
-    /// with one that is not finite, an element that is not adjustable or has no usable range,
-    /// and one whose enabled value reads false.
+    /// Runs a service's `Increment`, `Decrement` or `SetValue` on `e`. Returns whether `e`'s
+    /// handler ran. Refuses malformed data, a value that is not finite, and an element that is not
+    /// adjustable now.
     pub(super) fn a11y_adjust(
         &self,
         e: ElementId,
@@ -43,11 +40,8 @@ impl App {
         self.run_adjust(e, adjust)
     }
 
-    /// The adjustable keys for the focused element (see
-    /// [`BuildCx::on_adjust`](crate::BuildCx::on_adjust)): Unhandled when nothing is focused,
-    /// the focused element is not shown, not adjustable or has no usable range, `key` is not
-    /// one of them, or the handler did not run. Allocates nothing, and returns before any
-    /// flush when the focus is not on an adjustable element with a range.
+    /// Handles the adjustable keys for the focused element. Returns before any flush when the focus
+    /// is not on an adjustable element.
     pub(super) fn adjust_key(&self, key: Key) -> Routed {
         let focus = self.env.focus;
         let Some(e) = self.rt.enter(|| focus.get_untracked()) else {
@@ -73,8 +67,7 @@ impl App {
         tree.elements.get(e).and_then(accessibility::adjust_range)
     }
 
-    /// Calls `e`'s adjust handler with `adjust` while its enabled value reads true (read with
-    /// no borrow held: a memo may run app code). True when the handler ran.
+    /// Calls `e`'s adjust handler while its enabled value reads true. Returns whether it ran.
     fn run_adjust(&self, e: ElementId, adjust: Adjust) -> bool {
         if !self.activation_open(e) {
             return false;
@@ -83,19 +76,17 @@ impl App {
     }
 }
 
-/// `v` clamped into `range` and narrowed to `f32`; `None` when it is not finite. Clamped as
-/// `f64` first, so a value past `f32::MAX` becomes the end, not infinity.
+/// `v` clamped into `range`, or `None` when it is not finite. Clamped as `f64`, so that a value
+/// past `f32::MAX` becomes the end of the range and not infinity.
 fn clamped(v: f64, range: RangeValue) -> Option<f32> {
     if !v.is_finite() {
         return None;
     }
-    // Inside `min..=max`, two `f32`s, so the narrowing loses only precision.
     let narrowed = v.clamp(f64::from(range.min), f64::from(range.max)) as f32;
     Some(narrowed)
 }
 
-/// What an unmodified `key` asks of an adjustable element at `range`, or `None` for a key that
-/// is not an adjustable key. Page Up and Page Down go a tenth of the range, clamped.
+/// What an unmodified `key` asks of an adjustable element at `range`.
 fn key_adjust(key: Key, range: RangeValue) -> Option<Adjust> {
     let page = (range.max - range.min) / PAGES_PER_RANGE;
     Some(match key {

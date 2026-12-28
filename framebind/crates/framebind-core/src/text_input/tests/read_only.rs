@@ -1,6 +1,5 @@
-//! A text input whose config says `read_only`: it takes the focus and keeps its selection,
-//! moves, Copy and Select all, and its Enter action, but starts no keyboard and refuses every
-//! edit from the keyboard and from hardware keys. Its accessibility node says so.
+//! A read-only text input. It takes the focus and lets the user select and copy, but starts no
+//! keyboard and refuses every edit.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -15,7 +14,7 @@ use crate::{
     clipboard_cut, signal,
 };
 
-/// Field a follows `read_only`; field b is an ordinary one below it.
+/// Field a follows `read_only`. Field b is an ordinary one below it.
 struct Pair {
     app: App,
     a: ElementId,
@@ -29,7 +28,7 @@ struct Pair {
     log: Log,
 }
 
-/// One field of the pair: a 300 x 100 dp editable at `top`.
+/// A field of 300 x 100 dp at `top`.
 fn input(
     cx: &mut BuildCx,
     buffer: Signal<EditBuffer>,
@@ -75,7 +74,7 @@ fn input(
         })
         .with_on_menu(move |m| {
             l_menu.borrow_mut().push(format!("{m:?}"));
-            // What the widget does for Cut, which it refuses in a read-only field.
+            // As the field widget does.
             if m == MenuAction::Cut {
                 clipboard_cut(buffer);
             }
@@ -152,7 +151,6 @@ impl Pair {
         std::mem::take(&mut *self.log.borrow_mut())
     }
 
-    /// Whether field a's node says read-only in the accessibility tree.
     fn node_is_read_only(&mut self) -> bool {
         let update = self.app.accessibility_tree();
         let inputs: Vec<_> = update
@@ -161,7 +159,6 @@ impl Pair {
             .filter(|(_, n)| n.role() == accesskit::Role::TextInput)
             .collect();
         assert_eq!(inputs.len(), 2, "both fields are text inputs");
-        // Field a is painted above field b.
         let by_top = inputs
             .iter()
             .min_by(|(_, x), (_, y)| {
@@ -182,7 +179,6 @@ fn a_read_only_input_takes_the_focus_and_starts_no_keyboard() {
     let focus = p.focus;
     assert_eq!(p.app.update(|| focus.get_untracked()), Some(p.a));
     assert_eq!(p.app.take_requests(), [], "no StartInput, no ShowKeyboard");
-    // A second tap asks for no keyboard either.
     p.tap(TOP_A);
     assert_eq!(p.app.take_requests(), []);
 }
@@ -223,7 +219,6 @@ fn a_read_only_input_refuses_every_keyboard_edit() {
         assert!(!p.app.ime_edit(edit), "refused");
     }
     assert_eq!(p.a_text(), "hello");
-    // What does not change the text still works.
     assert!(p.app.ime_edit(ImeEdit::SetSelection { start: 1, end: 3 }));
     assert_eq!(p.a_selection(), (1, 3));
     assert_eq!(p.app.take_requests(), []);
@@ -237,13 +232,11 @@ fn a_read_only_input_refuses_edit_keys_and_keeps_moves_and_actions() {
         assert!(!p.key(key), "refused");
     }
     assert_eq!(p.a_text(), "hello");
-    // Moves and selection by keys work.
     assert!(p.key(Key::Home));
     assert_eq!(p.a_selection(), (0, 0));
     assert!(p.app.key_event(KeyEvent::new(Key::Right, SHIFT)));
     assert_eq!(p.a_selection(), (0, 1));
-    // Copy, Select all and the field's Enter action reach the widget's handlers (core gates
-    // only what it edits itself, so Cut and Paste are the widget's to refuse).
+    // The widget has to refuse Cut and Paste itself.
     assert!(p.app.key_event(KeyEvent::new(Key::Char('c'), CTRL)));
     assert!(p.app.key_event(KeyEvent::new(Key::Char('a'), CTRL)));
     assert!(p.key(Key::Enter));
@@ -281,7 +274,6 @@ fn moving_the_focus_to_a_read_only_input_hides_the_keyboard_once() {
     p.app.take_requests();
     p.tap(TOP_A);
     assert_eq!(p.app.take_requests(), [PlatformRequest::HideKeyboard]);
-    // Leaving it asks for nothing: no keyboard is up.
     let focus = p.focus;
     p.app.update(|| focus.set(None));
     assert_eq!(p.app.take_requests(), []);
@@ -304,7 +296,6 @@ fn turning_read_only_on_while_focused_hides_the_keyboard_and_ends_the_compositio
     assert_eq!(p.app.update(|| buffer.with(|b| b.composing())), None);
     assert!(!p.key(Key::Char('x')), "and it takes no more");
 
-    // Back to editable: input starts again, and keys edit.
     p.set_read_only(false);
     assert!(matches!(
         p.app.take_requests()[..],
@@ -323,7 +314,6 @@ fn a_reset_does_not_start_a_keyboard_for_a_read_only_input() {
     p.tap(TOP_A);
     assert_eq!(p.app.take_requests(), []);
     assert!(p.app.ime_edit(ImeEdit::Reset));
-    // Still no keyboard to hide: nothing was started.
     let focus = p.focus;
     p.app.update(|| focus.set(None));
     assert_eq!(p.app.take_requests(), []);
@@ -334,7 +324,6 @@ fn the_accessibility_node_says_read_only() {
     let mut p = pair("hello", InputKind::Text, true);
     assert!(p.node_is_read_only());
     assert!(p.app.take_accessibility_change());
-    // A change is reported once, and the flip back and forth is a change each time.
     assert!(!p.app.take_accessibility_change());
     p.set_read_only(false);
     assert!(p.app.take_accessibility_change(), "the flip is reported");
@@ -348,8 +337,7 @@ fn the_accessibility_node_says_read_only() {
     assert!(!plain.node_is_read_only());
 }
 
-/// Taps field a, then asks again to show its keyboard the two ways other than a tap, and
-/// returns the requests.
+/// Taps field a, then asks for its keyboard in the two other ways, and returns the requests.
 fn second_asks(read_only: bool) -> Vec<PlatformRequest> {
     let mut p = pair("hello", InputKind::Text, read_only);
     p.tap(TOP_A);
@@ -387,7 +375,6 @@ fn a_read_only_input_takes_no_paste() {
     p.tap(TOP_A);
     assert!(!p.app.paste("pasted"), "refused");
     assert_eq!(p.a_text(), "hello");
-    // An editable one takes it.
     let mut q = pair("hello", InputKind::Text, false);
     q.tap(TOP_A);
     assert!(q.app.paste("!"));

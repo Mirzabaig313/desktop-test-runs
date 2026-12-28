@@ -1,17 +1,16 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]
-//! Theme tokens and the basic widgets of Framebind: text, row, column, card,
-//! button, spacer, divider, text fields, the scroll view, the virtual list, the grids and swipe rows;
-//! the icon and icon button, the spinner and progress bar, the dialog and the snackbar; and
-//! the bundled icons ([`icons`]).
+//! The widgets of Framebind and the theme they draw with.
+//!
+//! A screen is built from functions such as [`column()`], [`text()`] and [`button()`], and its
+//! state lives in signals of `framebind_core`:
 //!
 //! ```
 //! use framebind_core::{Align, View, signal};
 //! use framebind_widgets::{SPACE, TypeRole, button, column, text};
 //!
-//! /// A screen that counts taps. The function runs once; the closure in `text` runs again when
-//! /// `count` changes.
+//! /// The function runs once. The closure in `text` runs again when `count` changes.
 //! fn app() -> impl View {
 //!     let count = signal(0_u32);
 //!     column((
@@ -23,7 +22,7 @@
 //!     .safe_area()
 //! }
 //!
-//! // Its test finds what the screen shows as a screen reader does.
+//! // A test finds elements as a screen reader does.
 //! use framebind_test::{Finder, TestApp};
 //!
 //! let mut screen = TestApp::new(app);
@@ -32,14 +31,13 @@
 //! assert_eq!(screen.value_of(&Finder::label("Count")).as_deref(), Some("1"));
 //! ```
 //!
-//! Widgets are built with chained methods and take theme roles, never raw values. Colors are
-//! resolved inside bindings from a [`ThemeSource`], which reads the installed look
-//! ([`set_look`]) and the app's dark setting, density and display settings, so a theme or look
-//! switch repaints without rebuilding the tree.
+//! Widgets are built with chained methods and take theme roles in place of raw values. They read
+//! the theme from a [`ThemeSource`], which follows the installed look ([`set_look`]), dark mode,
+//! the density and the user's display settings, so a change of any of them repaints without a
+//! rebuild. The bundled icons are in [`icons`].
 
-// Clippy flags every `thread_local!` on Android as "can be made `const`", even one already
-// `const { .. }`: the macro expands to the OS-key implementation there and the lint misreads
-// it. The host's clippy still runs the lint on the same code.
+// The lint also fires on a `thread_local!` that is already `const { .. }`, because the macro
+// expands to another implementation on Android.
 #![cfg_attr(
     target_os = "android",
     allow(

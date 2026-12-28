@@ -8,16 +8,14 @@ use super::*;
 const KIB: u64 = 1024;
 const BASE: usize = 0x10_0000;
 
-/// One call the lock made to the kernel.
 #[derive(Debug, PartialEq, Eq)]
 enum Call {
     Lock(usize, usize),
     Unlock(usize, usize),
 }
 
-/// A kernel that writes down what it is asked and refuses `mlock` when told to. Once a test
-/// gives it the book's lock (`watched_locks`), it also writes down, for each call, whether that
-/// lock was held.
+/// Records its calls and can refuse `mlock`. With `watched_locks` it also records whether the
+/// book's lock was held during each call.
 #[derive(Default)]
 struct FakeKernel {
     calls: Mutex<Vec<Call>>,
@@ -31,13 +29,11 @@ impl FakeKernel {
         std::mem::take(&mut *self.calls.lock().expect("the tests do not panic here"))
     }
 
-    /// For each call since the last read: whether the book's lock was held while it ran.
     fn book_held(&self) -> Vec<bool> {
         std::mem::take(&mut *self.book_held.lock().expect("the tests do not panic here"))
     }
 
-    /// Called by the fake's two methods on the thread that made the call: `try_lock` on a mutex
-    /// this thread holds reports `WouldBlock`.
+    /// `try_lock` on a mutex that this thread holds gives `WouldBlock`.
     fn note_book_state(&self) {
         let Some(book) = self.book.get() else {
             return;
@@ -73,7 +69,7 @@ fn locks(page: usize, limit: u64) -> PageLocks<FakeKernel> {
     PageLocks::new(FakeKernel::default(), page, limit)
 }
 
-/// Locks whose kernel sees the book's lock. Leaked, as the kernel holds a reference to the book.
+/// Leaked, since the kernel holds a reference to the book.
 fn watched_locks(page: usize, limit: u64) -> &'static PageLocks<FakeKernel> {
     let locks: &'static PageLocks<FakeKernel> = Box::leak(Box::new(locks(page, limit)));
     assert!(
@@ -83,8 +79,7 @@ fn watched_locks(page: usize, limit: u64) -> &'static PageLocks<FakeKernel> {
     locks
 }
 
-/// Two tags as scudo with MTE (bits 56 to 59) and the top byte of Android's tagged heap
-/// pointers (bits 56 to 63) put on a pointer.
+/// Tags in the top byte of a pointer, as scudo with MTE and Android's tagged pointers use them.
 const TAG_A: usize = 0x0b << 56;
 const TAG_B: usize = 0xb4 << 56;
 
@@ -279,8 +274,6 @@ fn the_windows_limit_is_the_raise_of_the_working_set() {
     );
 }
 
-/// On the PC: the Windows page lock raises the working set once, logs its limit once, and a
-/// book of that limit locks `MAX_LOCKED_PAGES` pages, each lock refused by none.
 #[cfg(target_os = "windows")]
 #[test]
 fn virtual_lock_logs_its_limit() {

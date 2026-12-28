@@ -1,6 +1,5 @@
-//! Who gets a key: the text service first, then the app, then
-//! Windows. The characters Windows makes of a key the app took are dropped, so Backspace and
-//! Enter never act twice.
+//! Who gets a key: the text service first, then the app, then Windows. The characters of a key that
+//! was taken are dropped, so Backspace and Enter do not act twice.
 
 use framebind_core::{Key, KeyEvent, Modifiers};
 
@@ -10,25 +9,22 @@ use crate::messages::character::{
 };
 use crate::messages::key::KeyMessage;
 
-/// What the shell does with a key or character message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeyStep {
-    /// It goes no further: the text service took it, or it is a character of a key already
-    /// handled.
+    /// Taken by the text service, or a character of a key that was already handled.
     Stop,
-    /// The app gets it first. When `App::key_event` answers true the message goes no further,
-    /// and for a key message the shell calls [`KeyRoute::taken`]; otherwise it is passed on.
+    /// The app gets it first. If it takes a key message, the shell calls [`KeyRoute::taken`].
+    /// Otherwise the message goes on to Windows.
     App(KeyEvent),
-    /// Not the app's: to `DefWindowProcW`.
+    /// To `DefWindowProcW`.
     PassOn,
 }
 
-/// Whether the characters of the last key are dropped, and the characters' kept half. A dropped
-/// character drops the kept half with it.
+/// `drops` says that the characters of the last key are dropped.
 #[derive(Debug)]
 pub(crate) struct KeyRoute {
     drops: bool,
-    /// The last key pressed was `VK_PACKET`: its character is text a program sent.
+    /// The last key was `VK_PACKET`: its character is text a program sent.
     sent: bool,
     characters: Characters,
 }
@@ -42,15 +38,13 @@ impl KeyRoute {
         }
     }
 
-    /// The step of `message` with `mods` held. `base` is the key's own character
-    /// ([`super::base_character`] of what the keyboard layout answers), and `eaten` says whether
-    /// the text service took the key (`ITfKeystrokeMgr::KeyDown` or `KeyUp`; false where no text
-    /// service is asked, as in a secret field).
+    /// The step for a key message. `base` is the key's [`super::base_character`], and `eaten` says
+    /// that the text service took the key.
     ///
-    /// Every key message decides the characters after it afresh: those of a key the text
-    /// service or the app took are dropped, and a release ends the drop, since a character with
-    /// no key of its own may follow. A key that goes to the app as its character (Ctrl+Space)
-    /// drops them too, taken or not: the app hears of one press once.
+    /// Each key message decides anew whether the characters after it are dropped. A release ends
+    /// the drop, since a character without a key may follow. A key that reaches the app as its
+    /// character (Ctrl+Space) drops them even if the app does not take it, so the app hears of a
+    /// press once.
     pub(crate) fn step(
         &mut self,
         message: KeyMessage,
@@ -69,7 +63,7 @@ impl KeyRoute {
             return KeyStep::PassOn;
         }
         if self.sent {
-            // No key: Windows makes its character next.
+            // It has no key. Its character comes next.
             return KeyStep::PassOn;
         }
         match key_of(message.virtual_key, mods, base) {
@@ -86,16 +80,14 @@ impl KeyRoute {
         self.drops = true;
     }
 
-    /// The step of a character message with `mods` held. `None` for another message, and for a
-    /// dead key's, whose character comes later: both go to `DefWindowProcW`.
+    /// The step for a character message. `None` for any other message and for a dead key's, which
+    /// go to `DefWindowProcW`.
     ///
-    /// A character typed with Alt goes to the app first, a field's focus or not: the Windows
-    /// driver's field keys make it a shortcut there and no text (`crate::input::FIELD_KEYS`), so
-    /// when no shortcut takes it, `App::key_event` answers false and it goes to Windows, where
-    /// Alt+Space opens the window menu.
+    /// A character typed with Alt goes to the app as a shortcut. If the app does not take it,
+    /// Windows gets it, and Alt+Space opens the window menu.
     ///
-    /// A character a program sent is text with no modifier. The user may still hold the keys that
-    /// started a password manager, and Ctrl with an `a` or a `v` would select or paste.
+    /// A character a program sent gets no modifiers: the user may still hold the keys that started
+    /// a password manager, and Ctrl+A or Ctrl+V would select or paste.
     pub(crate) fn character(
         &mut self,
         msg: u32,
@@ -130,14 +122,13 @@ impl KeyRoute {
         })
     }
 
-    /// The focus went to another field, or left one: a kept half does not join what is typed
-    /// there. The shell calls it whenever the focused field changes ([`Characters::forget`]).
+    /// Half a surrogate pair must not join what is typed into another field.
     pub(crate) fn field_changed(&mut self) {
         self.characters.forget();
     }
 
-    /// Forgets the last key and a kept half: the window lost the focus, so neither the key's
-    /// release nor the half's partner is coming.
+    /// The window lost the focus, so neither the key's release nor the pair's second half will
+    /// come.
     pub(crate) fn clear(&mut self) {
         self.drops = false;
         self.sent = false;

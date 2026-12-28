@@ -1,12 +1,11 @@
-//! Every platform half that wraps its plugin's engine passes on each method of `PlatformHalf` that
-//! the engine has. The trait gives a method a body that does nothing, so a wrapper that forgets one
-//! compiles. A scan of the sources in the repository.
+//! A platform half that wraps its plugin's engine must pass on every method of `PlatformHalf` that
+//! the engine has. The trait's methods have empty default bodies, so a wrapper that forgets one
+//! compiles. This scans the sources in the repository.
 
 use std::fs;
 use std::path::Path;
 
-/// The methods in the `impl PlatformHalf for` of the file at `path`; `None` with no such file or
-/// `impl`.
+/// The methods in the file's `impl PlatformHalf for`. `None` without the file or the `impl`.
 fn methods(path: &Path) -> Option<Vec<String>> {
     let source = fs::read_to_string(path).ok()?;
     let body = source.split_once(" PlatformHalf for ")?.1;

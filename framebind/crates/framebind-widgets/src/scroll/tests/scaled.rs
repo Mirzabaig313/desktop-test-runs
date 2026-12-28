@@ -1,5 +1,4 @@
-//! A scroll view inside a scaled subtree follows the finger: the pan's distances are in screen
-//! dp, and the view divides them by the scale it is drawn at.
+//! The pan's distances are in screen dp, and the view divides them by the scale it is drawn at.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,8 +13,7 @@ use framebind_render::color::to_linear_premul;
 use super::{Log, MS, ROW_FILL, list_row, painter};
 use crate::scroll_view;
 
-/// A 400 × 800 dp holder at the window's top-left bound to `transform`, with a scroll view over
-/// twenty rows of 100 dp, and the view's offset.
+/// A scroll view over twenty rows in a 400 x 800 dp holder with `transform`.
 fn app_in(transform: Transform) -> (App, Signal<f32>) {
     let log: Log = Log::default();
     let slot: Rc<Cell<Option<Signal<f32>>>> = Rc::default();
@@ -50,8 +48,8 @@ fn app_in(transform: Transform) -> (App, Signal<f32>) {
     (app, slot.get().expect("built"))
 }
 
-/// The drawn y (screen dp) of the topmost row that shows after a finger goes down at y = 300, is
-/// claimed at 290 and moves to 200.
+/// The top of the first visible row, in screen dp, after a drag from 300 to 200 that is claimed at
+/// 290.
 fn first_row_top(transform: Transform) -> f32 {
     let (mut app, _) = app_in(transform);
     let mut at = |phase, y: f32, ms: i64| {
@@ -74,8 +72,7 @@ fn first_row_top(transform: Transform) -> f32 {
 
 #[test]
 fn a_scroll_view_follows_the_finger_when_scaled() {
-    // The finger moved 90 dp since the claim; half size about the top-left, the rows follow it:
-    // row 0 (drawn 50 dp tall) is wholly above the view, and row 1 starts at 50 - 90.
+    // Row 0, drawn 50 dp tall, is above the view, and row 1 starts at 50 - 90.
     let half = Transform::scale_about(0.5, (0.0, 0.0));
     assert_eq!(first_row_top(half), -40.0);
 }
@@ -87,9 +84,8 @@ fn an_unscaled_scroll_follows_the_finger() {
     }
 }
 
-/// The offset (the view's own dp) a drag that ends in a flick settles at, in a holder bound to
-/// `transform`: the finger goes down at `from`, is claimed 10 dp on, and moves 20 dp every 10 ms
-/// times `stretch` for four steps, then lifts.
+/// The offset at which a flick settles, in the view's own dp. The finger moves 20 dp in every 10 ms
+/// × `stretch`.
 fn flung_offset(transform: Transform, from: f32, stretch: f32) -> f32 {
     let (mut app, offset) = app_in(transform);
     let mut at = |phase, y: f32, ms: i64| {
@@ -117,8 +113,7 @@ fn flung_offset(transform: Transform, from: f32, stretch: f32) -> f32 {
 
 #[test]
 fn a_scaled_scroll_flings_by_its_own_dp() {
-    // The same finger as one that moves twice as far and twice as fast on an unscaled view:
-    // the view's own dp, which a half scale draws half as long, are those of the unscaled one.
+    // The same as a finger that moves twice as far and twice as fast on an unscaled view.
     let half = Transform::scale_about(0.5, (0.0, 0.0));
     let scaled = flung_offset(half, 300.0, 1.0);
     let doubled = flung_offset(Transform::IDENTITY, 600.0, 2.0);

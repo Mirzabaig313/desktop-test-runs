@@ -1,5 +1,4 @@
-//! [`App::scroll_input`]: wheel and trackpad scrolling, routed to the handlers of
-//! [`BuildCx::on_scroll_input`].
+//! Wheel and trackpad scrolling, routed to the handlers of [`BuildCx::on_scroll_input`].
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -9,68 +8,53 @@ use super::hit_path::hit_path_into;
 use crate::element::ElementId;
 use crate::gesture::Axis;
 use crate::scroll_input::{AxisScroll, Held, ScrollInput, ScrollInputPhase};
-// `BuildCx` is named only by the doc links.
 #[cfg(doc)]
 use crate::view::BuildCx;
 
 impl App {
-    /// Handles one scroll input (physical px): a wheel notch or a trackpad scroll. Returns true
-    /// when a frame is wanted, as [`App::pointer`] does.
+    /// Handles a wheel notch or a trackpad scroll, in physical px. Returns whether a frame is
+    /// wanted.
     ///
-    /// An input with a position, delta or velocity that is not finite, or not finite once
-    /// converted to dp with the app's scale, is refused: false, and no handler runs.
+    /// An input with a position, delta or velocity that is not finite, in px or in dp, is refused:
+    /// false, and no handler runs.
     ///
-    /// **Routing.** The hit path at the position is walked from the innermost element out.
-    /// The first element with an [`on_scroll_input`](BuildCx::on_scroll_input) handler along
-    /// the axis the delta is larger on (vertical when equal) whose handler returns true takes
-    /// the input. A handler that returns false, because its view is at its edge, passes the
-    /// input to the element around it (scroll chaining). An input nothing takes does nothing.
+    /// **Routing.** The hit path at the position is walked from the innermost element out. The
+    /// input goes to the [`on_scroll_input`](BuildCx::on_scroll_input) handlers along the axis with
+    /// the larger delta (vertical when equal) until one returns true. A view at its edge returns
+    /// false and so passes the input outwards.
     ///
-    /// **A trackpad scroll** starts with [`ScrollInputPhase::Begin`], which is routed as above,
-    /// with [`AxisScroll::Begin`] and the first move's delta along the handler's axis, so a view
-    /// at its edge can refuse a move towards it and pass the scroll outwards. Its deltas are those
-    /// of the first move: they pick the axis and with it the handler, and are not applied (a delta
-    /// of (0, 0) picks the vertical axis, so a host sends the first non-zero delta). If no handler
-    /// takes the begin with its delta, it is offered once more, with a `delta_dp` of 0 ("no
-    /// direction"), to the handlers on the path along the axis, outermost first and moving
-    /// inwards until one takes it: a view at its edge with nothing around it that can scroll
-    /// then takes it and stretches. A begin of delta 0 is offered once. [`App::offer_scroll_begin`] runs the first pass alone. The element that returns
-    /// true holds the scroll until its [`ScrollInputPhase::End`]. Each `Update` and the `End` go to
-    /// that element only, whatever lies under the pointer by then, and their handlers' results are
-    /// not asked. A `Begin` while one is held first ends the held scroll with
-    /// `End { velocity_dp: 0.0 }`. An `Update` or `End` with nothing held does nothing. A held
-    /// element that was removed gets nothing.
+    /// **A trackpad scroll** starts with [`ScrollInputPhase::Begin`], which carries the first
+    /// move's delta. The delta picks the axis and the handler and is not applied. A host sends the
+    /// first delta that is not zero. If no handler takes the begin, it is offered once more with a
+    /// `delta_dp` of 0, outermost first, so that a view at its edge can take it and stretch.
     ///
-    /// **A scroll input is not a pointer event.** It never enters the gesture arena, never
-    /// presses or taps, and leaves the focus mode as it is. It does not check an element's
-    /// [enabled value](BuildCx::bind_enabled): a scroll view is not an activation.
+    /// The element that took the begin holds the scroll until [`ScrollInputPhase::End`] and gets
+    /// every `Update` and the `End`, whatever lies under the pointer by then. A `Begin` while a
+    /// scroll is held first ends that one with a velocity of 0. An `Update` or `End` with nothing
+    /// held does nothing.
     ///
-    /// Timers set by the handlers count from the event's time under the rule of
-    /// [`App::pointer`]. A handler that panics stops the routing; the effects it woke run, then
-    /// the panic is re-raised (the handler is kept).
+    /// A scroll input never enters the gesture arena, never presses or taps, and leaves the focus
+    /// mode as it is. It ignores an element's [enabled value](BuildCx::bind_enabled).
+    ///
+    /// Timers set by the handlers count from the event's time under the rule of [`App::pointer`]. A
+    /// handler that panics stops the routing. The effects it woke run, then the panic is raised
+    /// again.
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn scroll_input(&mut self, input: ScrollInput) -> bool {
         self.run_scroll(input, true) && self.wants_frame()
     }
 
-    /// Offers a trackpad [`ScrollInputPhase::Begin`] to the scroll views along its larger axis,
-    /// with the first pass of [`App::scroll_input`] only. Returns true when a handler took it
-    /// with the begin's own direction: it then holds the scroll, and the `Update`s and the `End`
-    /// go through [`App::scroll_input`].
+    /// Offers a trackpad [`ScrollInputPhase::Begin`] to the scroll views as [`App::scroll_input`]
+    /// does, but without the second offer. Returns whether a handler took it. That handler then
+    /// holds the scroll, and the `Update`s and the `End` go through [`App::scroll_input`].
     ///
-    /// Returns false when no handler took it. Nothing is held then, and no handler got the
-    /// second pass's offer with a `delta_dp` of 0, so a view at its edge that would have taken
-    /// that offer and stretched has not. A host that wants the gesture for something else when
-    /// no view scrolls that way (Back, as Safari does at a page's edge) asks here first. It also
-    /// returns false, with no handler run, for an input of another phase and for one
-    /// [`App::scroll_input`] refuses (a value that is not finite, or not finite in dp). A
-    /// `Begin` while a scroll is held first ends that scroll, as [`App::scroll_input`] does.
+    /// For a host that uses the gesture for something else when no view scrolls that way, such as
+    /// Back at a page's edge. Returns false with no handler run for another phase and for an input
+    /// [`App::scroll_input`] refuses. A `Begin` while a scroll is held first ends that scroll.
     ///
-    /// The answer is "taken", not "frame wanted": a host that got true asks for a frame itself,
-    /// as a handler that took the begin may have stopped what moved or changed what is drawn,
-    /// and it does not send the same `Begin` to [`App::scroll_input`], which would end the hold
-    /// and route it again.
+    /// After true the host asks for a frame itself, and must not send the same `Begin` to
+    /// [`App::scroll_input`].
     ///
     /// For Framebind's own hosts, [outside the version promise](crate#what-is-promised).
     pub fn offer_scroll_begin(&mut self, input: ScrollInput) -> bool {
@@ -80,8 +64,8 @@ impl App {
         self.run_scroll(input, false) && self.scroll.held.is_some()
     }
 
-    /// Routes `input` with the clock, the effects' flush and the wipe around it. False when the
-    /// input is refused and no handler ran. `second_pass` is [`App::take_scroll`]'s.
+    /// Routes `input` with the clock, the flush and the wipe around it. False when the input is
+    /// refused and no handler ran.
     fn run_scroll(&mut self, input: ScrollInput, second_pass: bool) -> bool {
         let scale = self.tree.borrow().scale;
         if !input.is_usable(scale) {
@@ -120,7 +104,7 @@ impl App {
         }
     }
 
-    /// Ends the held scroll, if any, as a release that does not move.
+    /// Ends the held scroll, if any, with no velocity.
     fn end_held_scroll(&mut self) {
         if let Some(held) = self.scroll.held.take() {
             self.send_held_scroll(held, AxisScroll::End { velocity_dp: 0.0 });
@@ -133,13 +117,12 @@ impl App {
         });
     }
 
-    /// Offers `input` to the handlers on the hit path at its position, innermost first, and,
-    /// when `second_pass` is set, a begin none took once more with no direction. Returns the
-    /// element that took it, with the axis it took it along.
+    /// Offers `input` to the handlers on the hit path, innermost first. With `second_pass`, a begin
+    /// none took is offered once more with no direction.
     fn take_scroll(&mut self, input: &ScrollInput, scale: f32, second_pass: bool) -> Option<Held> {
         let axis = input.larger_axis();
         let event = input.along(axis, scale);
-        // Taken out so the handlers run with no borrow of `self`; put back with its room kept.
+        // Taken out so that the handlers run with no borrow of `self`. Put back to keep its room.
         let mut path = std::mem::take(&mut self.scroll.path);
         {
             let tree = self.tree.borrow();
@@ -166,10 +149,8 @@ impl App {
         taken
     }
 
-    /// The second pass of a begin no handler took with its delta: the handlers on `path` along
-    /// the axis get it once more with a `delta_dp` of 0, which means no direction, outermost
-    /// first and moving inwards until one takes it. A begin that had no direction is not offered
-    /// again.
+    /// The second pass of a begin no handler took: offers it with a `delta_dp` of 0, outermost
+    /// first. A begin that had no direction is not offered again.
     fn offer_without_direction(
         &mut self,
         event: AxisScroll,
@@ -197,7 +178,6 @@ impl App {
         None
     }
 
-    /// Whether `e` has a scroll handler that follows `axis`: its own axis, or both.
     fn follows_scroll(&self, e: ElementId, axis: Axis) -> bool {
         let tree = self.tree.borrow();
         tree.elements.get(e).is_some_and(|el| {

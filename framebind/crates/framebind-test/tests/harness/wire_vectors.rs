@@ -1,6 +1,3 @@
-//! `wire_vectors`: the sections, the hex readers, the text field and the pairs, with every
-//! refusal.
-
 use framebind_test::wire_vectors::{
     Vector, VectorError, hex_bytes, hex_field, hex_text, pairs, sections, text_field,
 };

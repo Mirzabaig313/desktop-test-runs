@@ -1,9 +1,5 @@
-//! The host's drop with calls queued, running and kept: nothing waits, nothing is stranded. And
-//! the close that waits a bounded time for the halves' `close`.
-
 use super::*;
 
-/// The control thread's and every pool's join handles.
 fn every_thread(halves: &Halves) -> Vec<thread::JoinHandle<()>> {
     let mut handles = halves.control().take_handles();
     for entry in &halves.entries {
@@ -12,7 +8,6 @@ fn every_thread(halves: &Halves) -> Vec<thread::JoinHandle<()>> {
     handles
 }
 
-/// What the half sees until it drops.
 fn until_dropped(fake: &Fake) -> Vec<Seen> {
     let mut seen = Vec::new();
     while seen.last() != Some(&Seen::Dropped) {
@@ -49,7 +44,7 @@ fn close_ends_queued_calls_without_the_half() {
     );
 }
 
-/// A half that has call 1 on its thread and `queued` calls behind it.
+/// Call 1 is on the half's thread, and `queued` waits behind it.
 fn with_queued(half: FakeHalf, fake: &Fake, queued: &[&[u8]]) -> (Host, Vec<Replies>) {
     let channel = half.channel;
     let mut host = host(with_half(half), ShellPlugins::None);
@@ -189,7 +184,7 @@ fn every_thread_ends_after_close() {
     host.call(SECOND, ECHO, &[]);
     fake.calls(2);
     second_fake.next();
-    // Kept by the test across the close: a reply must not keep its half alive.
+    // A kept reply must not keep its half alive.
     let kept_reply = fake.take_kept();
     let halves = router(&host);
     drop(host.core);
@@ -235,7 +230,7 @@ fn a_reply_after_the_router_closed_is_dropped() {
     let replies = host.call(HALF, KEEP, &[]);
     fake.next();
     host.halves().close();
-    // The bridge is still open and still has the call pending.
+    // The bridge is still open, with the call pending.
     host.halves()
         .link
         .answer(1, Ok(vec![1]), HALF.message_limit());
@@ -278,7 +273,7 @@ fn a_half_whose_drop_panics_ends_its_thread() {
     join_all(halves.control().take_handles());
     let pool_threads = halves.pool(HALF.name()).take_handles();
     drop(halves);
-    // The parked call's thread now holds the half's last reference.
+    // The parked call's thread now holds the last reference to the half.
     fake.open();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -296,8 +291,7 @@ fn a_half_whose_drop_panics_ends_its_thread() {
     assert_eq!(fake.next(), Seen::Dropped);
 }
 
-/// `close_and_wait` on a thread of its own with a bound past the hang guard: what it answered.
-/// Fails when only the bound would end it.
+/// Fails if the close only ends at its time limit.
 fn close_ends_before_its_bound(halves: Arc<Halves>) -> CloseEnd {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -307,7 +301,6 @@ fn close_ends_before_its_bound(halves: Arc<Halves>) -> CloseEnd {
         .expect("the thread's end ends the wait, not the bound")
 }
 
-/// Counts the closes of `halves` that waited.
 fn count_waits(halves: &Halves) -> Arc<AtomicUsize> {
     let waits = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&waits);
@@ -323,7 +316,7 @@ fn a_slow_close_has_run_when_the_wait_ends() {
     let host = host(with_half(half), ShellPlugins::None);
     fake.state.park_in_close.store(true, Ordering::SeqCst);
     let state = Arc::clone(&fake.state);
-    // The half's `close` cannot return before the closing thread reached its wait.
+    // The half's `close` cannot return before the closing thread waits for it.
     host.halves().seam_in_close_wait(move || state.gate.open());
     assert_eq!(close_ends_before_its_bound(router(&host)), CloseEnd::Ran);
     assert!(fake.state.closed.load(Ordering::SeqCst));
@@ -386,8 +379,7 @@ fn a_refused_thread_costs_the_close_no_wait() {
     );
 }
 
-/// Another thread's push is starting the control thread while the host closes, and the OS then
-/// refuses it.
+/// Another thread starts the control thread while the host closes, and the OS refuses it.
 #[test]
 fn a_refusal_during_the_wait_ends_it() {
     let (half, fake) = fake(HALF, 1);

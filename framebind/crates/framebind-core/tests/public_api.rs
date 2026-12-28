@@ -1,5 +1,4 @@
-//! The app API a host or widget crate uses, exercised from outside the crate, and the recorded
-//! public surface (`surface`): a later change to it is a conscious one.
+//! The app API as a host or widget crate uses it, and the recorded public surface (`surface`).
 
 use framebind_core::testing;
 use std::cell::Cell;
@@ -17,8 +16,7 @@ use framebind_text::Font;
 
 mod surface;
 
-/// Every path the crate root and its public modules export. A removed or renamed item fails to
-/// compile here; `surface` records the signatures.
+/// A removed or renamed item fails to compile here. `surface` records the signatures.
 #[expect(
     unused_imports,
     reason = "a compile-time check that each public path still exists"
@@ -63,22 +61,21 @@ mod paths {
         AccessibilityChange, Align, Animated, App, Axis, AxisScroll, BackEdge, BackEvent, BuildCx,
         Capitalize, CaretMotion, ClassCost, DEFAULT_MAX_LEN_BYTES, DOUBLE_TAP_NS, Dimension,
         Direction, Easing, Edges, EditBuffer, EditColors, EditFilter, EditGeometry, Editable,
-        ElementId, EnabledValue, EnterAction, Env, FillRule, FlexWrap, FlingAxis, FlingConfig,
-        FlingCurve, FlingId, FlingSample, FlingState, FocusHandle, FocusTo, FrameCost, FrameOutput,
+        ElementId, EnabledValue, EnterAction, Env, FlexWrap, FlingAxis, FlingConfig, FlingCurve,
+        FlingId, FlingSample, FlingState, FocusHandle, FocusTo, FrameCost, FrameOutput,
         FrameReport, GlassLevel, GlassMaterial, HostFling, IconData, IconProblem, ImeEdit,
         ImeSelection, ImeText, InputConfig, InputKind, Justify, Key, KeyEvent, LONG_PRESS_MS,
         LayoutFrame, LayoutStyle, LiveRegion, LockedMemory, MAX_DP, MAX_HOST_FLINGS,
-        MAX_INBOX_VALUES, MAX_PAINTER_TEXT_CHARS, MAX_PAINTER_TEXTS, MAX_PATH_POINTS,
-        MAX_PATH_VERBS, MAX_POLYLINE_POINTS, MAX_TRANSFORM_SCALE, MIN_TRANSFORM_SCALE, MenuAction,
-        Modifiers, Offsets, PaintRect, Painter, PanEvent, PanPhase, Path, PlatformRequest,
-        PointerEvent, PointerKind, PointerPhase, Position, RendererConfig, RendererStage, Rgba,
-        Role, SPAWN_QUEUE_CAPACITY, SPAWN_THREADS, Scene, ScrollInput, ScrollInputPhase,
-        ScrollStep, Semantics, ShadowStyle, SpringConfig, StageChoice, TextInputConfig,
-        TextPainter, TextStyle, Ticker, Timer, Transform, Tween, UI_CHANNEL_CAPACITY, UiSendError,
-        UiSender, Urgency, View, Visual, Warning, WindowSize, after, announce, clipboard_copy,
-        clipboard_cut, clipboard_paste, frame_time, host_fling, locked_memory, move_focus,
-        move_focus_or_else, provide, reveal_focus_again, show_keyboard, spawn, spring, ticker,
-        tween, ui_channel, warn, wipe_sensitive,
+        MAX_INBOX_VALUES, MAX_PAINTER_TEXT_CHARS, MAX_PAINTER_TEXTS, MAX_POLYLINE_POINTS,
+        MAX_TRANSFORM_SCALE, MIN_TRANSFORM_SCALE, MenuAction, Modifiers, Offsets, PaintRect,
+        Painter, PanEvent, PanPhase, PlatformRequest, PointerEvent, PointerKind, PointerPhase,
+        Position, RendererConfig, RendererStage, Rgba, Role, SPAWN_QUEUE_CAPACITY, SPAWN_THREADS,
+        Scene, ScrollInput, ScrollInputPhase, ScrollStep, Semantics, ShadowStyle, SpringConfig,
+        StageChoice, TextInputConfig, TextPainter, TextStyle, Ticker, Timer, Transform, Tween,
+        UI_CHANNEL_CAPACITY, UiSendError, UiSender, Urgency, View, Visual, Warning, WindowSize,
+        after, announce, clipboard_copy, clipboard_cut, clipboard_paste, frame_time, host_fling,
+        locked_memory, move_focus, move_focus_or_else, provide, reveal_focus_again, show_keyboard,
+        spawn, spring, ticker, tween, ui_channel, warn, wipe_sensitive,
     };
     use framebind_core::{
         ActionError, Haptic, MAX_SHARE_TEXT_BYTES, MAX_URL_BYTES, URL_SCHEMES, haptic,
@@ -102,7 +99,7 @@ fn the_public_surface_is_recorded() {
     surface::check(env!("CARGO_MANIFEST_DIR"), "framebind-core");
 }
 
-/// The folders of the workspace's packages, by the manifests in `crates`, `plugins` and `vendor`.
+/// The folders of the workspace's packages.
 fn package_folders() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let inside = |folder: &Path| -> Vec<PathBuf> {
@@ -120,8 +117,7 @@ fn package_folders() -> Vec<PathBuf> {
     folders
 }
 
-/// A crate with a library and no `publish` key goes to crates.io, so its API is recorded, by a
-/// test its package leaves out.
+/// A crate with a library and no `publish` key goes to crates.io.
 #[test]
 fn every_published_library_has_a_record() {
     let mut published = 0;
@@ -200,7 +196,6 @@ fn update_pushes_values_from_the_host() {
     assert_eq!(returned, 7);
     let after = app.frame(0).expect("the update changed the text");
     assert!(testing::instances(&after.scene).glyphs.len() > before);
-    // An update that changes nothing asks for no frame.
     app.update(|| footer.set(String::from("frames=60 ui=0.3ms")));
     assert!(app.frame(0).is_none());
 }
@@ -241,7 +236,7 @@ fn layout_of_gives_frame_relative_to_parent() {
     app.frame(0).expect("frame");
     let (outer, inner, gone, child_scope): (_, _, _, Scope) = built.get().expect("built");
     let frame = |x, y, w, h| Some(LayoutFrame { x, y, w, h });
-    // dp, not physical px, even at scale 2.
+    // In dp, not in physical px, at scale 2.
     assert_eq!(app.layout_of(outer), frame(10.0, 20.0, 40.0, 50.0));
     assert_eq!(app.layout_of(inner), frame(5.0, 5.0, 30.0, 40.0));
     app.update(|| child_scope.dispose());
@@ -257,7 +252,7 @@ fn frame_reports_capped_flushes_once() {
         c.set(Some(n));
         move |cx: &mut BuildCx| {
             let root = cx.element();
-            // Re-triggers itself on every run: each flush gives up after its round cap.
+            // Triggers itself on every run, so each flush gives up after its round cap.
             effect(move || {
                 let v = n.get();
                 n.set(v.wrapping_add(1));
@@ -288,8 +283,7 @@ fn frame_reports_capped_flushes_once() {
 
 #[test]
 fn dynamic_children_and_frame_signals_from_outside() {
-    // A list sized to its own measured height: keyed rows below a header whose frame drives
-    // how many rows there are (the shape a virtualised list takes).
+    // Keyed rows below a header whose frame drives how many there are, as in a virtualised list.
     let keys = Rc::new(Cell::new(None::<Signal<Vec<String>>>));
     let k = keys.clone();
     let mut app = App::new(painter(), move || {
@@ -314,7 +308,7 @@ fn dynamic_children_and_frame_signals_from_outside() {
             );
             let footer = cx.element();
             cx.bind_children(footer, move |cx| {
-                // One spacer per 10 dp of header height.
+                // One spacer for each 10 dp of the header.
                 let n = (header_frame.get().h / 10.0) as usize;
                 (0..n).map(|_| cx.element()).collect()
             });
@@ -334,7 +328,7 @@ fn dynamic_children_and_frame_signals_from_outside() {
 
 #[test]
 fn a_scroll_container_pans_from_outside() {
-    // A widget crate's scroll view: a scrollable root with a vertical pan, moved by a drag.
+    // A widget crate's scroll view, moved by a drag.
     let offset = Rc::new(Cell::new(None::<Signal<f32>>));
     let o = offset.clone();
     let mut app = App::new(painter(), move || {
@@ -370,7 +364,7 @@ fn a_scroll_container_pans_from_outside() {
 
 #[test]
 fn a_scroll_container_scrolls_from_outside() {
-    // A widget crate's scroll view: a vertical handler, moved by a wheel notch and a trackpad.
+    // A widget crate's scroll view, moved by a wheel notch and a trackpad.
     let seen = Rc::new(Cell::new(0.0_f32));
     let s = seen.clone();
     let mut app = App::new(painter(), move || {
@@ -423,7 +417,6 @@ fn visual_and_transform_build_from_outside() {
     assert_eq!(v.border, Some((1.0, Rgba(4, 5, 6, 255))));
     assert_eq!(v.shadow, Some(shadow));
     assert_eq!((v.opacity, v.clip), (0.5, true));
-    // `None` clears an optional property.
     assert_eq!(v.background(None).background, None);
     let plain = Visual::default();
     assert_eq!(
@@ -435,7 +428,7 @@ fn visual_and_transform_build_from_outside() {
     assert_eq!((t.dx, t.dy), (3.0, -4.0));
     assert_eq!(Transform::default(), Transform::translate(0.0, 0.0));
 
-    // The scale: about the centre, or about a pivot in fractions of the box.
+    // About the centre, or about a pivot in fractions of the box.
     let s = Transform::scale_about(0.9, (0.0, 1.0)).then_translate(1.0, 2.0);
     assert_eq!((s.scale, s.pivot, s.dx, s.dy), (0.9, (0.0, 1.0), 1.0, 2.0));
     assert_eq!(Transform::scale(0.5).pivot, (0.5, 0.5));
@@ -446,8 +439,7 @@ fn visual_and_transform_build_from_outside() {
     );
 }
 
-/// A widget crate reads `Env::fling`, which an app may write directly, through
-/// `FlingConfig::checked`: limits it can clamp with, whatever was written.
+/// An app may write `Env::fling` directly. A widget crate reads it through `FlingConfig::checked`.
 #[test]
 fn a_fling_config_is_checked_from_outside() {
     use framebind_core::{FlingConfig, FlingCurve};
@@ -460,7 +452,7 @@ fn a_fling_config_is_checked_from_outside() {
     );
     let good = FlingConfig::new(FlingCurve::Spline, 50.0, 6_000.0);
     assert_eq!(good.checked(), good);
-    // Usable with `f32::clamp`, which panics on NaN or reversed bounds.
+    // `f32::clamp` panics on NaN or reversed bounds.
     assert_eq!(
         9_000.0_f32.clamp(checked.min_speed, checked.max_speed),
         8_000.0

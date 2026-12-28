@@ -1,5 +1,5 @@
-//! The snackbar's texts take a `TextValue`: a closure is read once, when the snackbar shows,
-//! and is not followed while the bar is up.
+//! The snackbar's texts take a `TextValue`: a closure is read once, when the snackbar shows, and is
+//! not followed while the bar is up.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -13,7 +13,6 @@ use super::snackbar::{shows, snackbar_app};
 use super::{FRAME, MS};
 use crate::{show_snackbar, snackbar};
 
-/// A message closure that counts its reads and gives the text `word` holds.
 fn counted(reads: &Rc<Cell<u32>>, word: Signal<&'static str>) -> impl Fn() -> String + 'static {
     let reads = Rc::clone(reads);
     move || {

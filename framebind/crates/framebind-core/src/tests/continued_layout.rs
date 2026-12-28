@@ -1,9 +1,5 @@
-//! A frame whose layout still moves after its 3 rounds asks for the next one, which goes on
-//! from there: at most 8 such frames for one change from outside, then rest.
-//!
-//! `layout_feedback_is_bounded` counts the frames from the first one, all at one time; these
-//! tests count them after other changes, 16 ms apart, and also beside a layout that reads the
-//! frame time, which every frame changes.
+//! A layout that still moves after its 3 rounds goes on in the next frame: at most 8 such frames
+//! for one change from outside.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,27 +7,24 @@ use std::rc::Rc;
 use super::{painter, sized, slot, take};
 use crate::{Align, App, BuildCx, LayoutStyle, Signal, after, frame_time, signal, ui_channel};
 
-/// How many frames one change from outside may buy a layout that never settles.
+/// The most frames that one change from outside gives a layout that never settles.
 const CONTINUED: u32 = 8;
 
-/// The time from one frame to the next.
 const STEP_NS: i64 = 16_000_000;
 
-/// What the box below the bar reads in its layout besides the height a test sets.
+/// What the box below the bar reads in its layout, besides its height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Reads {
     Nothing,
-    /// [`frame_time`]: each frame changes the box's width, and so the layout.
+    /// [`frame_time`], which every frame changes.
     FrameTime,
 }
 
-/// An app with a bar 10 dp wider than its last layout (up to `widest`) and, below it, a box
-/// whose height a test sets.
+/// A bar 10 dp wider than its last layout, up to `widest`, above a box whose height a test sets.
 struct Feedback {
     app: App,
-    /// The time of the last frame.
     now: i64,
-    /// How often the bar's layout binding ran: once for each round that moved it.
+    /// One for each round that moved the bar.
     runs: Rc<Cell<u32>>,
     other: Signal<f32>,
     reads: Reads,
@@ -77,27 +70,23 @@ fn feedback(widest: f32, reads: Reads) -> Feedback {
 }
 
 impl Feedback {
-    /// Changes the layout from outside the feedback.
     fn change(&mut self, height: f32) {
         let other = self.other;
         self.app.update(|| other.set(height));
     }
 
-    /// The frame [`STEP_NS`] after the last one, if one is drawn: whether it was cut, and
-    /// whether it asks for the next.
+    /// Whether the next frame was cut and whether it asks for another; `None` when none is drawn.
     fn next(&mut self) -> Option<(bool, bool)> {
         self.now += STEP_NS;
         let drawn = self.app.frame(self.now)?;
         Some((drawn.effects_capped, drawn.wants_next))
     }
 
-    /// [`Feedback::next`], which must be drawn.
     fn frame(&mut self) -> (bool, bool) {
         self.next().expect("a frame is drawn")
     }
 
-    /// Draws from here until no frame is wanted and returns how many were drawn. Fails past 40,
-    /// so an app that never rests does not hang the test.
+    /// The number of frames until none is wanted.
     fn frames_to_rest(&mut self) -> u32 {
         for drawn in 1..=40 {
             if !self.frame().1 {
@@ -108,8 +97,7 @@ impl Feedback {
         panic!("the layout keeps the app awake");
     }
 
-    /// No later frame is asked for either, and one that comes anyway draws nothing, unless the
-    /// layout reads the frame time, which that frame changes.
+    /// A frame that comes anyway draws nothing, unless the layout reads the frame time.
     fn assert_rests(&mut self) {
         assert_eq!(self.app.next_deadline_ns(), None);
         if self.reads == Reads::Nothing {
@@ -121,12 +109,12 @@ impl Feedback {
 #[test]
 fn slow_layout_settles_in_continued_frames() {
     for reads in [Reads::Nothing, Reads::FrameTime] {
-        // 15 rounds to reach 160 dp: the first layout gives 10, so 5 frames of 3 rounds.
+        // 15 rounds to reach 160 dp, as the first layout gives 10: 5 frames of 3 rounds.
         let mut f = feedback(160.0, reads);
         for k in 1..=5 {
             assert_eq!(f.frame(), (true, true), "{reads:?}: frame {k} goes on");
         }
-        // The sixth finds the last layout's frame and settles on it.
+        // The sixth settles.
         assert_eq!(f.frame(), (false, false), "{reads:?}");
         f.assert_rests();
     }
@@ -134,8 +122,8 @@ fn slow_layout_settles_in_continued_frames() {
 
 #[test]
 fn frame_time_reader_starts_no_fresh_count() {
-    // Each continued frame writes the frame time, so the reader dirties the layout in it: no
-    // change from outside, or the layout draws forever.
+    // The frame time dirties the layout in each continued frame. If that counted as a change from
+    // outside, the layout would draw forever.
     let mut f = feedback(f32::MAX, Reads::FrameTime);
     assert_eq!(f.frames_to_rest(), 1 + CONTINUED);
 }
@@ -145,12 +133,11 @@ fn outside_change_starts_a_fresh_count() {
     for reads in [Reads::Nothing, Reads::FrameTime] {
         let mut f = feedback(f32::MAX, reads);
         assert_eq!(f.frames_to_rest(), 1 + CONTINUED, "{reads:?}");
-        // After the limit, and again after that one's.
         for height in [20.0, 30.0] {
             f.change(height);
             assert_eq!(f.frames_to_rest(), 1 + CONTINUED, "{reads:?}");
         }
-        // Part of the way through, too: 3 of the 8 are used up then, and the count starts again.
+        // With 3 of the 8 used up, the count starts again.
         f.change(40.0);
         for _ in 0..4 {
             assert_eq!(f.frame(), (true, true), "{reads:?}");
@@ -163,7 +150,7 @@ fn outside_change_starts_a_fresh_count() {
 #[test]
 fn outside_changes_use_up_no_continued_frames() {
     for reads in [Reads::Nothing, Reads::FrameTime] {
-        // As a long fling does: something else changes the layout in each of 20 frames.
+        // As a long fling does.
         let mut f = feedback(f32::MAX, reads);
         for k in 0..20_u8 {
             f.change(20.0 + f32::from(k));
@@ -175,7 +162,7 @@ fn outside_changes_use_up_no_continued_frames() {
 
 #[test]
 fn due_timer_starts_a_fresh_count() {
-    // The timer fires inside a continued frame, which nothing dirtied before it.
+    // The timer fires inside a continued frame.
     let mut f = feedback(f32::MAX, Reads::Nothing);
     for _ in 0..4 {
         assert_eq!(f.frame(), (true, true));
@@ -189,7 +176,7 @@ fn due_timer_starts_a_fresh_count() {
 
 #[test]
 fn delivered_value_starts_a_fresh_count() {
-    // The value waits for the next frame's delivery: nothing else asks for that frame.
+    // Only the value asks for the next frame.
     let mut f = feedback(f32::MAX, Reads::Nothing);
     for _ in 0..4 {
         assert_eq!(f.frame(), (true, true));

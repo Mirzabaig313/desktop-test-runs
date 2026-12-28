@@ -1,5 +1,5 @@
-//! The grouped list: a section's tree and drawing, a row's accessibility, taps and keys, the
-//! row height function, and rule 11 at rest and on a press and a change of selection.
+//! The grouped list: a section's tree and drawing, its rows' taps and keys, and the row height
+//! function.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -7,25 +7,22 @@ use std::rc::Rc;
 use accesskit::{Action, Node, Role};
 use framebind_core::testing;
 use framebind_core::{
-    BuildCx, Density, ElementId, Key, KeyEvent, Modifiers, PointerEvent, PointerPhase, Signal,
-    View, memo, signal,
+    BuildCx, Density, ElementId, Key, PointerEvent, PointerPhase, Signal, View, memo, signal,
 };
 use framebind_render::instances::QuadInstance;
-use framebind_test::{Finder, TestApp, TestAppConfig, heap};
+use framebind_test::{Finder, TestApp, heap};
 
-use super::{premul, quads};
+use super::{glyph_colors, key, phone_config, premul, quads, theme_at};
 use crate::{
-    ColorRole, DEFAULT_LOOK, ListRow, LookInput, Theme, column, default_theme, icons, list_row,
-    list_row_height, list_section, switch_row, virtual_list,
+    ColorRole, ListRow, column, default_theme, icons, list_row, list_row_height, list_section,
+    switch_row, virtual_list,
 };
 
 const SCALE: f32 = 2.0;
 const MARGIN: f32 = 16.0;
 
-/// The choice and the enabled flag of the fixture.
 type Signals = (Signal<usize>, Signal<bool>);
 
-/// The state, the counters and the build count of the fixture.
 struct Fixture {
     app: TestApp,
     chosen: Signal<usize>,
@@ -33,15 +30,6 @@ struct Fixture {
     taps: Rc<RefCell<Vec<usize>>>,
     builds: Rc<Cell<u32>>,
     evals: Rc<[Cell<u32>; 4]>,
-}
-
-fn config() -> TestAppConfig {
-    TestAppConfig {
-        width_px: 800,
-        height_px: 1600,
-        scale: SCALE,
-        ..TestAppConfig::default()
-    }
 }
 
 /// A section "Pages" of four rows: List and Fields with a tile, a subtitle and a chevron (List with
@@ -52,12 +40,11 @@ fn fixture() -> Fixture {
     let evals: Rc<[Cell<u32>; 4]> = Rc::new(Default::default());
     let slot: Rc<Cell<Option<Signals>>> = Rc::new(Cell::new(None));
     let (log, count, counts, keep) = (taps.clone(), builds.clone(), evals.clone(), slot.clone());
-    let app = TestApp::from_config(config(), move || {
+    let app = TestApp::from_config(phone_config(SCALE), move || {
         let (chosen, enabled) = (signal(usize::MAX), signal(true));
         keep.set(Some((chosen, enabled)));
         move |cx: &mut BuildCx| -> ElementId {
             count.set(count.get() + 1);
-            // A memo of `chosen == index`, so a change of the choice runs two rows.
             let pick = |i: usize| {
                 let (same, counts) = (memo(move || chosen.get() == i), counts.clone());
                 move || {
@@ -105,16 +92,10 @@ fn fixture() -> Fixture {
     }
 }
 
-fn key(app: &mut TestApp, key: Key) -> bool {
-    app.app_mut()
-        .key_event(KeyEvent::new(key, Modifiers::default()))
-}
-
 fn row(name: &str) -> Finder {
     Finder::label(name).and_role(Role::ListItem)
 }
 
-/// The accessibility node the finder matches.
 fn node_of(app: &mut TestApp, find: &Finder) -> Node {
     let id = app.node(find).id;
     let tree = app.tree().clone();
@@ -125,22 +106,13 @@ fn node_of(app: &mut TestApp, find: &Finder) -> Node {
         .1
 }
 
-fn glass_colors(app: &TestApp) -> Vec<[f32; 4]> {
-    testing::instances(app.scene())
-        .glyphs
-        .iter()
-        .map(|g| g.color)
-        .collect()
-}
-
-/// The quads in the colour of `role`, light theme.
 fn quads_of(app: &TestApp, role: ColorRole) -> Vec<QuadInstance> {
     let want = premul(default_theme(false).colors.get(role));
     quads(app).into_iter().filter(|q| q.fill == want).collect()
 }
 
-/// The row-sized quads in the colour of `role`: not the 1 dp lines, which `Separator` shares with
-/// `FillPressed` in Soft.
+/// The row-sized quads in the colour of `role`, without the 1 dp lines: `Separator` and
+/// `FillPressed` share a colour in Soft.
 fn row_fills(app: &TestApp, role: ColorRole) -> Vec<QuadInstance> {
     quads_of(app, role)
         .into_iter()
@@ -148,7 +120,6 @@ fn row_fills(app: &TestApp, role: ColorRole) -> Vec<QuadInstance> {
         .collect()
 }
 
-/// The group's quad: the section's card.
 fn group(app: &TestApp) -> QuadInstance {
     quads_of(app, ColorRole::Surface)
         .into_iter()
@@ -156,7 +127,7 @@ fn group(app: &TestApp) -> QuadInstance {
         .expect("the group")
 }
 
-/// The separator quads, top to bottom: the 1 dp lines in the `Separator` colour.
+/// The 1 dp lines in the `Separator` colour, top to bottom.
 fn separators(app: &TestApp) -> Vec<QuadInstance> {
     let mut lines: Vec<_> = quads_of(app, ColorRole::Separator)
         .into_iter()
@@ -166,7 +137,6 @@ fn separators(app: &TestApp) -> Vec<QuadInstance> {
     lines
 }
 
-/// The middle of the row, in dp.
 fn middle(f: &mut Fixture, name: &str) -> (f32, f32) {
     f.app.node(&row(name)).middle_dp()
 }
@@ -200,8 +170,6 @@ fn lift(f: &mut Fixture, at: (f32, f32)) {
         now,
     ));
 }
-
-// ---- the tree ----
 
 #[test]
 fn section_is_a_list_with_its_count() {
@@ -257,7 +225,7 @@ fn leading_and_value_are_not_nodes_of_their_own() {
 
 #[test]
 fn label_replaces_the_name_and_keeps_position_and_set_size() {
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         column((list_section(
             "Frames",
             vec![
@@ -297,8 +265,6 @@ fn row_without_on_tap_is_a_label() {
     assert!(list.supports_action(Action::Click));
     assert_eq!(list.role(), Role::ListItem, "a tappable row keeps the role");
 }
-
-// ---- taps and keys ----
 
 #[test]
 fn rows_open_by_tap_enter_and_space() {
@@ -355,8 +321,6 @@ fn a_disabled_row_ignores_taps_and_keys() {
     assert_eq!(*f.taps.borrow(), [3]);
 }
 
-// ---- the drawing ----
-
 #[test]
 fn soft_section_draws_the_card_level() {
     let f = fixture();
@@ -400,7 +364,7 @@ fn a_separator_starts_at_the_text_of_the_row_below() {
 
 #[test]
 fn a_switch_row_in_a_section_gets_the_default_separator() {
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         column((list_section(
             "Settings",
             (
@@ -434,7 +398,9 @@ fn soft_tile_is_neutral_for_every_role() {
         .iter()
         .map(|role| list_row("Page").icon_tile(icons::LIST, *role))
         .collect();
-    let mut app = TestApp::from_config(config(), move || column((list_section("Pages", rows),)));
+    let mut app = TestApp::from_config(phone_config(SCALE), move || {
+        column((list_section("Pages", rows),))
+    });
     app.settle();
     let c = default_theme(false).colors;
     let tiles: Vec<_> = quads(&app)
@@ -458,7 +424,7 @@ fn selected_row_draws_the_tint_and_check() {
     let (c, chosen) = (default_theme(false).colors, f.chosen);
     let tinted = |f: &Fixture| row_fills(&f.app, ColorRole::AccentTint).len();
     let checks = |f: &Fixture| {
-        glass_colors(&f.app)
+        glyph_colors(&f.app)
             .iter()
             .filter(|g| **g == premul(c.primary))
             .count()
@@ -488,7 +454,7 @@ fn selected_row_draws_the_tint_and_check() {
 fn end_check_fixture() -> (TestApp, Signal<bool>) {
     let slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
     let keep = slot.clone();
-    let app = TestApp::from_config(config(), move || {
+    let app = TestApp::from_config(phone_config(SCALE), move || {
         let on = signal(false);
         keep.set(Some(on));
         move |cx: &mut BuildCx| -> ElementId {
@@ -530,7 +496,7 @@ fn a_row_without_an_end_check_draws_none_and_keeps_no_room() {
     app.update(|| on.set(true));
     app.settle();
     let primary = premul(default_theme(false).colors.primary);
-    let checks = glass_colors(&app).iter().filter(|g| **g == primary).count();
+    let checks = glyph_colors(&app).iter().filter(|g| **g == primary).count();
     assert_eq!(checks, 1, "only the row with the default end check");
     assert_eq!(
         row_fills(&app, ColorRole::AccentTint).len(),
@@ -597,8 +563,8 @@ fn first_and_last_rows_follow_the_group_corners() {
 
 #[test]
 fn a_row_outside_a_section_has_square_corners() {
-    // A row in no section, as in a virtual list, has no group corners to follow.
-    let mut app = TestApp::from_config(config(), || {
+    // A row in no section has no group corners to follow.
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         column((list_row("Alone").selected(|| true).on_tap(|| {}),)).padding(MARGIN)
     });
     app.settle();
@@ -635,12 +601,12 @@ fn focused_row_draws_the_inset_ring() {
 
 #[test]
 fn count_and_value_are_muted_text() {
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         column((list_section("Pages", vec![list_row("A").value("9").on_tap(|| {})]).count("9"),))
     });
     app.settle();
     let c = default_theme(false).colors;
-    let colors = glass_colors(&app);
+    let colors = glyph_colors(&app);
     assert!(colors.contains(&premul(c.on_surface_muted)));
     assert!(
         !colors.contains(&premul(c.on_surface_faint)),
@@ -648,17 +614,11 @@ fn count_and_value_are_muted_text() {
     );
 }
 
-// ---- the row height ----
-
-fn theme_at(density: Density) -> Theme {
-    DEFAULT_LOOK.theme(LookInput::new(false, density))
-}
-
 #[test]
 fn row_height_function_matches_the_drawn_row() {
     for density in [Density::Touch, Density::Compact] {
         for font_scale in [1.0, 1.3, 2.0, 3.0] {
-            let mut app = TestApp::from_config(config(), || {
+            let mut app = TestApp::from_config(phone_config(SCALE), || {
                 column((
                     list_row("One line").truncate(),
                     list_row("Two lines").subtitle("Below").truncate(),
@@ -670,7 +630,7 @@ fn row_height_function_matches_the_drawn_row() {
             for (name, lines) in [("One line", 1), ("Two lines", 2)] {
                 let b = app.node(&Finder::label(name)).bounds_dp;
                 let drawn = (b.y1 - b.y0) as f32;
-                let want = list_row_height(&theme_at(density), font_scale, lines);
+                let want = list_row_height(&theme_at(false, density), font_scale, lines);
                 assert!(
                     (drawn - want).abs() < 0.75,
                     "{density:?} at {font_scale}, {lines} lines: {drawn} against {want}"
@@ -682,7 +642,7 @@ fn row_height_function_matches_the_drawn_row() {
 
 #[test]
 fn the_row_height_follows_the_look_and_the_target() {
-    let t = theme_at(Density::Touch);
+    let t = theme_at(false, Density::Touch);
     assert_eq!(list_row_height(&t, 1.0, 1), t.controls.list.one_line_height);
     assert_eq!(list_row_height(&t, 1.0, 2), t.controls.list.two_line_height);
     assert!(list_row_height(&t, 3.0, 2) > list_row_height(&t, 2.0, 2));
@@ -690,7 +650,7 @@ fn the_row_height_follows_the_look_and_the_target() {
         list_row_height(&t, f32::NAN, 1),
         list_row_height(&t, 1.0, 1)
     );
-    let c = theme_at(Density::Compact);
+    let c = theme_at(false, Density::Compact);
     assert_eq!(list_row_height(&c, 1.0, 2), c.controls.list.two_line_height);
 }
 
@@ -699,7 +659,7 @@ fn truncate_cuts_each_text_to_one_line() {
     let long = "A title that is long enough to wrap onto several lines in a row of 400 dp, \
                 and then wrap again and again";
     let height = |truncate: bool| {
-        let mut app = TestApp::from_config(config(), move || {
+        let mut app = TestApp::from_config(phone_config(SCALE), move || {
             let row = list_row(long);
             column((if truncate { row.truncate() } else { row },))
         });
@@ -711,8 +671,6 @@ fn truncate_cuts_each_text_to_one_line() {
     assert!(height(false) > height(true), "it wraps without");
 }
 
-// ---- rule 11 ----
-
 #[test]
 fn list_at_rest_wants_no_frame() {
     let mut f = fixture();
@@ -721,10 +679,7 @@ fn list_at_rest_wants_no_frame() {
     f.app.assert_at_rest();
 }
 
-/// The heap operations of a finger going down on a row and the frame after it, and of the lift and
-/// its frame. Found by running the test once. They were 36 and 11 before the fill's binding
-/// read the row's hover strength (2026-12-16), and 37 and 12 before effect and memo reruns kept
-/// their lists' room (2026-12-17).
+/// A finger going down on a row and the frame after it, and the lift and its frame.
 const PRESS_OPS: u64 = 24;
 const RELEASE_OPS: u64 = 1;
 
@@ -751,8 +706,7 @@ fn row_press_costs_its_pinned_count() {
     f.app.assert_steady();
 }
 
-/// How many times a row reads its `selected` when its choice changes: the fill, the check and
-/// the accessibility node. Found by running the test once.
+/// The fill, the check and the accessibility node.
 const READS_PER_CHANGED_ROW: u32 = 3;
 
 #[test]
@@ -830,7 +784,7 @@ fn rows_follow_bold_text_without_rebuild() {
 
 #[test]
 fn tile_list_at_rest_allocates_nothing() {
-    let mut app = TestApp::from_config(config(), || {
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
         let height = list_row_height(&default_theme(false), 1.0, 2);
         virtual_list(
             || 200,

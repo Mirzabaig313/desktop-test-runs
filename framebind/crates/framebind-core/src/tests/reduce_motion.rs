@@ -1,35 +1,15 @@
-//! [`Env::reduce_motion`] as the effective value: the app's choice
-//! ([`Env::reduce_motion_override`]) wins over the platform's setting
-//! ([`Env::system_reduce_motion`], written by [`App::set_reduce_motion`]), as the theme's
-//! override does for `dark`.
+//! [`Env::reduce_motion`]: the app's choice ([`Env::reduce_motion_override`]) wins over the
+//! platform's setting ([`Env::system_reduce_motion`]).
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use super::{CARD, FRAME_NS, PAGE, filled, painter};
-use crate::{App, BuildCx, Env};
+use super::FRAME_NS;
+use super::density::app_following;
+use crate::{App, Env};
 
-/// A first frame drawn and a root whose visual follows the effective value; the count of
-/// the visual's runs and the env are returned.
 fn app_following_reduce_motion() -> (App, Env, Rc<Cell<u32>>) {
-    let runs = Rc::new(Cell::new(0));
-    let made = Rc::new(Cell::new(None));
-    let (r, m) = (Rc::clone(&runs), Rc::clone(&made));
-    let mut app = App::new(painter(), move || {
-        move |cx: &mut BuildCx| {
-            let env = cx.env();
-            m.set(Some(env));
-            let root = cx.element();
-            cx.bind_visual(root, move || {
-                r.set(r.get() + 1);
-                filled(if env.reduce_motion.get() { CARD } else { PAGE })
-            });
-            root
-        }
-    });
-    app.set_viewport(400, 800, 1.0);
-    assert!(app.frame(FRAME_NS).is_some(), "the first frame");
-    (app, made.get().expect("built"), runs)
+    app_following(|env| env.reduce_motion.get())
 }
 
 fn effective(app: &mut App, env: Env) -> bool {

@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
 
 use framebind_plugin_secure_store::platform::testing::Bench;
+use framebind_portal::Connection;
 use zbus::message::{Header, Message};
-use zbus::zvariant::{DynamicType, ObjectPath, OwnedValue, Value};
-use zbus::{Address, Connection};
+use zbus::{Address, DynamicType, ObjectPath, OwnedVariant, Variant};
 
 use super::fixture::{LONG, PortalService, bounded, lock};
 use crate::service::items::SERVICE_PATH;
@@ -17,6 +17,7 @@ const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 const SESSION_COLLECTION: &str = "/org/freedesktop/secrets/collection/session";
 const NO_SUCH_OBJECT: &str = "org.freedesktop.Secret.Error.NoSuchObject";
 const IS_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
+const INVALID_ARGUMENTS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 const NO_SESSION: &str = "org.freedesktop.Secret.Error.NoSession";
 const NOT_SUPPORTED: &str = "org.freedesktop.DBus.Error.NotSupported";
 
@@ -387,11 +388,11 @@ fn path(path: &str) -> ObjectPath<'_> {
 
 fn completed(prompt: &str, is_dismissed: bool, made: Option<String>) -> Message {
     let made = made.map_or_else(
-        || Value::from(""),
-        |made| Value::from(ObjectPath::try_from(made).expect("a path")),
+        || Variant::from(""),
+        |made| Variant::from(ObjectPath::try_from(made).expect("a path")),
     );
     Message::signal(prompt, PROMPT, "Completed")
-        .and_then(|signal| signal.build(&(is_dismissed, made)))
+        .build(&(is_dismissed, made))
         .expect("the signal builds")
 }
 
@@ -405,7 +406,7 @@ struct Call<'a> {
 
 impl Call<'_> {
     fn reply<B: zbus::export::serde::Serialize + DynamicType>(&self, body: &B) -> Reply {
-        let reply = Message::method_return(&self.header).and_then(|reply| reply.build(body));
+        let reply = Message::method_return(&self.header).build(body);
         Ok(reply.expect("the answer builds"))
     }
 }
@@ -458,7 +459,7 @@ impl Ring {
         }
         let error = |name| {
             Message::error(&call.header, name)
-                .and_then(|error| error.build(&("a text of the service's",)))
+                .build(&("a text of the service's",))
                 .expect("the error builds")
         };
         answered.answer = Some(reply.unwrap_or_else(error));
@@ -503,13 +504,13 @@ impl Ring {
 
     fn open_session(&mut self, call: &Call<'_>) -> Reply {
         let body = call.message.body();
-        let (way, _): (&str, OwnedValue) = body.deserialize().expect("the arguments");
+        let (way, _): (&str, OwnedVariant) = body.deserialize().expect("the arguments");
         if way != "plain" || !self.takes_plain {
             return Err(NOT_SUPPORTED);
         }
         let session = self.new_path("/org/freedesktop/secrets/session");
         self.sessions.push((call.caller.clone(), session.clone()));
-        call.reply(&(Value::from(""), path(&session)))
+        call.reply(&(Variant::from(""), path(&session)))
     }
 
     fn property(&mut self, call: &Call<'_>) -> Reply {
@@ -524,24 +525,24 @@ impl Ring {
             if self.has_session_collection {
                 all.push(SESSION_COLLECTION.to_owned());
             }
-            return call.reply(&Value::from(paths(&all)));
+            return call.reply(&Variant::from(paths(&all)));
         }
         if name == "Locked" && call.object == SESSION_COLLECTION && self.has_session_collection {
-            return call.reply(&Value::from(false));
+            return call.reply(&Variant::from(false));
         }
         if name == "Locked" {
             let mut collections = self.collections.iter();
             let found = collections.find(|one| one.path == call.object);
             let is_locked = found.ok_or(NO_SUCH_OBJECT)?.is_locked;
-            return call.reply(&Value::from(is_locked));
+            return call.reply(&Variant::from(is_locked));
         }
         let found = self.items().find(|item| item.path == call.object);
         let item = found.ok_or(NO_SUCH_OBJECT)?;
         match name {
-            "Modified" => call.reply(&Value::from(item.modified)),
+            "Modified" => call.reply(&Variant::from(item.modified)),
             "Attributes" => {
                 let attributes: HashMap<_, _> = item.attributes.clone().into_iter().collect();
-                call.reply(&Value::from(attributes))
+                call.reply(&Variant::from(attributes))
             }
             _ => Err("org.freedesktop.DBus.Error.UnknownProperty"),
         }
@@ -594,7 +595,7 @@ impl Ring {
     fn create(&mut self, call: &Call<'_>) -> Reply {
         type Sent<'a> = (ObjectPath<'a>, Vec<u8>, Vec<u8>, String);
         let body = call.message.body();
-        let (properties, sent, replaces): (HashMap<String, OwnedValue>, Sent<'_>, bool) =
+        let (properties, sent, replaces): (HashMap<String, OwnedVariant>, Sent<'_>, bool) =
             body.deserialize().expect("the arguments");
         self.check_session(call, sent.0.as_str())?;
         let mut collections = self.collections.iter();
@@ -683,6 +684,9 @@ impl Ring {
             return call.reply(&());
         }
         can_write?;
+        if self.refuses(&sent.2) {
+            return Err(INVALID_ARGUMENTS);
+        }
         let now = self.clock;
         self.change(&call.object, |item| {
             item.secret = sent.2;
@@ -713,6 +717,12 @@ impl Ring {
 
     fn prompt(&mut self, call: &Call<'_>, answered: &mut Answered) -> Reply {
         self.shown.push(call.object.clone());
+        if let Some(Pending::MakeItem { item, .. }) = self.prompts.get(&call.object)
+            && self.refuses(&item.secret)
+        {
+            self.leave_an_empty_item(call, answered)?;
+            return call.reply(&());
+        }
         match self.prompting {
             Prompting::Accepted if self.never_ends(&call.object) => {}
             Prompting::Accepted => {
@@ -727,17 +737,31 @@ impl Ring {
             }
             Prompting::Leaving => answered.leaves = true,
             Prompting::LeavingAnEmptyItem => {
-                let mut pending = self.prompts.remove(&call.object).ok_or(NO_SUCH_OBJECT)?;
-                if let Pending::MakeItem { item, .. } = &mut pending {
-                    item.secret.clear();
-                    item.content_type = "text/plain".to_owned();
-                }
-                self.accept(pending, &call.caller);
-                answered.signals.push(completed(&call.object, true, None));
+                self.leave_an_empty_item(call, answered)?;
             }
             Prompting::Waiting | Prompting::AcceptedAtTheDismissal => {}
         }
         call.reply(&())
+    }
+
+    /// Whether KeePassXC finds one of its references in a secret.
+    fn refuses(&self, secret: &[u8]) -> bool {
+        self.prompts_always && secret.windows(5).any(|part| part == b"{REF:")
+    }
+
+    fn leave_an_empty_item(
+        &mut self,
+        call: &Call<'_>,
+        answered: &mut Answered,
+    ) -> Result<(), &'static str> {
+        let mut pending = self.prompts.remove(&call.object).ok_or(NO_SUCH_OBJECT)?;
+        if let Pending::MakeItem { item, .. } = &mut pending {
+            item.secret.clear();
+            item.content_type = "text/plain".to_owned();
+        }
+        self.accept(pending, &call.caller);
+        answered.signals.push(completed(&call.object, true, None));
+        Ok(())
     }
 
     /// KeePassXC opens the window of one database alone, and waits for the others too.
@@ -787,7 +811,7 @@ impl FakeKeyring {
                 let _ = connection.send(&signal).await;
             }
             if answered.leaves {
-                let _ = connection.clone().close().await;
+                let _ = zbus::Connection::clone(connection).close().await;
             } else if let Some(answer) = answered.answer {
                 let _ = connection.send(&answer).await;
             }
@@ -850,7 +874,7 @@ impl FakeKeyring {
     pub(super) fn tell_everybody(&self) {
         let shown = self.with(|ring| ring.shown.clone());
         let changed = Message::signal(SERVICE_PATH, "org.freedesktop.Secret.Service", "Changed")
-            .and_then(|signal| signal.build(&()))
+            .build(&())
             .expect("the signal builds");
         let ends = shown.iter().map(|prompt| completed(prompt, false, None));
         for signal in ends.chain([changed]) {

@@ -1,6 +1,5 @@
-//! A field's menu by keyboard: the context-menu key opens it with its first item highlighted, the
-//! arrows move the highlight, Return and Space choose, Escape and Tab close, and the field keeps
-//! the focus and its selection.
+//! A field's menu by keyboard: the context-menu key opens it, the arrows move the highlight, Return
+//! and Space choose, Escape and Tab close.
 
 use framebind_core::{
     BuildCx, EditBuffer, ImeEdit, Key, KeyEvent, Modifiers, PlatformRequest, PointerButton,
@@ -36,7 +35,7 @@ impl Harness {
             .filter(|(_, node)| node.live().is_some())
             .filter_map(|(_, node)| node.label().or(node.value()).map(str::to_owned))
             .collect();
-        // Past the time a text is kept for, it leaves with the next trees.
+        // A text leaves with the next trees once its time is past.
         for _ in 0..3 {
             self.now += 4_000;
             self.frames(2);
@@ -57,7 +56,6 @@ impl Harness {
             .map(|(label, _)| label)
     }
 
-    /// The boxes of the items drawn with a border in the focus colour, in dp.
     fn highlight_boxes(&mut self) -> Vec<[f32; 4]> {
         let focus = super::to_linear_premul(crate::default_theme(false).colors.focus);
         let menu = self.menu_box_of();
@@ -78,7 +76,6 @@ impl Harness {
             .collect()
     }
 
-    /// The menu's box, or `None` while it is hidden.
     fn menu_box_of(&mut self) -> Option<[f32; 4]> {
         (!self.labels().is_empty()).then(|| self.menu_box())
     }
@@ -269,7 +266,6 @@ fn the_menus_keys_are_free_at_rest() {
     assert!(!h.app.menu_keys_wanted());
 }
 
-/// The sheet a menu is drawn on and the highlight's colour, in each built-in look and theme.
 #[test]
 fn the_highlight_stands_out_from_the_menu() {
     for (name, look) in [("default", DEFAULT_LOOK), ("soft", SOFT)] {

@@ -1,7 +1,4 @@
-//! The wipe on the move to the background and the purges the host sends its render thread
-//! (`App::wipe_text`, `App::release_pictures`, `App::wipe_sensitive`, `RenderThread::purge`).
-//! The sequence of the move is [`HostCore::foreground`]'s; these are its steps, and the purge
-//! after a lock in app code.
+//! The steps of the move to the background ([`HostCore::foreground`]), and the purge after a lock.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
@@ -10,18 +7,18 @@ use framebind_render::backend::{MAX_PURGE_PRESENTS, Purge};
 use framebind_text::unwind::drop_panic_payload;
 
 use super::{AccessibilitySync, HostCore};
-use crate::render_thread::RenderThread;
 
 impl HostCore {
-    /// Whether frames come: a render thread draws, and the app is not in the background.
+    /// Whether frames are drawn: there is a drawing render thread and the app is not in the
+    /// background.
     pub fn frames_come(&self) -> bool {
-        !self.in_background && self.render.as_ref().is_some_and(RenderThread::is_drawing)
+        !self.in_background && self.is_drawing()
     }
 
-    /// Waits until the render thread has run every purge sent to it, at most `timeout`
-    /// ([`RenderThread::wait_for_purges`]): for a platform that refuses GPU work once the shell's call
-    /// for the move to the background has returned. True at once without a render thread. A purge that
-    /// is later is logged as `background_purge=late`; it still runs, unless the surface goes first.
+    /// Waits up to `timeout` until the render thread has run every purge
+    /// ([`wait_for_purges`](crate::render_thread::RenderThread::wait_for_purges)). For a platform
+    /// that refuses GPU work once the shell's call has returned. A late purge is logged, and still
+    /// runs unless the surface goes first.
     pub fn wait_for_purges(&self, timeout: Duration) -> bool {
         let ran = self
             .render
@@ -33,24 +30,20 @@ impl HostCore {
         ran
     }
 
-    /// The surface is let go at `at` at the latest: the renderer's waits end by then.
+    /// Ends the renderer's waits by `at`, when the surface is released.
     pub(crate) fn end_renderer_by(&self, at: Instant) {
         if let Some(render) = &self.render {
             render.end_by(at);
         }
     }
 
-    /// After the move to the background, before the surface goes
-    /// ([`SurfaceSlot::leave_screen`](crate::surface::SurfaceSlot::leave_screen)): waits at most
-    /// `timeout` until the masked frame and the purge have run, and returns whether that frame, the
-    /// last one handed over, was committed and the GPU has completed it. False too when the renderer
-    /// stopped, which may have been before it took the masked frame. A frame not completed though the
-    /// wait ended in time is logged as `background_frame=not_completed`. True with no render thread,
-    /// which drew nothing. Whether the frame was displayed is not known here.
+    /// Waits up to `timeout` for the masked frame and the purge, before the surface is released
+    /// ([`SurfaceSlot::leave_screen`](crate::surface::SurfaceSlot::leave_screen)). True if the GPU
+    /// completed the masked frame, or if there is no renderer. That does not mean that the frame
+    /// was displayed.
     ///
-    /// An app that keeps its text gets a purge here, as its move sends none that would wait for the
-    /// frame: a detach drops a frame that still waits. It draws the frame again, so the surface's
-    /// other images hold no earlier one.
+    /// An app that keeps its text gets its purge here, so that the frame is not dropped with the
+    /// surface and no other swapchain image keeps an older one.
     pub(crate) fn finish_masked_frame(&mut self, timeout: Duration) -> bool {
         if self.keep_text_in_background {
             self.purge_renderer(MAX_PURGE_PRESENTS, true);
@@ -65,9 +58,8 @@ impl HostCore {
         completed
     }
 
-    /// The steps of the move to the background that run app code, each whatever the one before did:
-    /// the app told, the masked frame drawn, and the tree handed over when the frame did not. The
-    /// first panic is returned, for the caller to raise once it has wiped.
+    /// The steps of the move that run app code. Each runs even if an earlier one panicked. Returns
+    /// the first panic, to be raised after the wipe.
     pub(super) fn mask_for_background(
         &mut self,
         accessibility: &mut impl AccessibilitySync,
@@ -89,16 +81,10 @@ impl HostCore {
         first_panic([told, drawn, handed_over])
     }
 
-    /// The steps of the move to the background after the masked frame: the text wipe, the
-    /// pictures taken off the GPU (their encoded bytes kept when the app keeps its pictures), a
-    /// fresh accessibility adapter, the render thread's spare scenes dropped, one purge that
-    /// carries the atlas clear and the picture releases, and the frame block. The purge takes
-    /// the place of any a wipe asked for (this one, or one an app effect asked for as the app
-    /// left the screen), so one purge goes per move. Without a drawing render thread no purge is
-    /// sent: the backend's drop wiped what it held, and the atlas clear stays queued for the
-    /// next surface.
+    /// The wipe after the masked frame. One purge carries everything. Without a drawing render
+    /// thread none is needed, since the backend's drop wiped what it held.
     pub(super) fn wipe_for_background(&mut self, accessibility: &mut impl AccessibilitySync) {
-        // First: whatever follows, no frame fills the caches again.
+        // First, so that no frame can fill the caches again.
         self.in_background = true;
         self.wipe_step(|host| host.app.wipe_text());
         self.wipe_step(|host| {
@@ -109,8 +95,7 @@ impl HostCore {
         self.wipe_step(|host| host.purge_renderer(MAX_PURGE_PRESENTS, false));
     }
 
-    /// Runs one step of the wipe. A panic in it ends here, logged as `background_wipe=panicked`, so the
-    /// steps after it still run.
+    /// Runs one step of the wipe. A panic is logged and the next steps still run.
     fn wipe_step(&mut self, step: impl FnOnce(&mut Self)) {
         if let Err(payload) = catch_unwind(AssertUnwindSafe(|| step(self))) {
             drop_panic_payload(payload);
@@ -118,12 +103,9 @@ impl HostCore {
         }
     }
 
-    /// Draws the masked frame of the background once more and wipes again, for a host whose
-    /// window did not show it at the move ([`HostCore::foreground`]) or has more buffers with an
-    /// older frame. The app hears nothing: it stays in the background. An app that keeps its text
-    /// ([`AppConfig::keep_text_in_background`](crate::AppConfig::keep_text_in_background)) draws
-    /// only a masked frame its window never showed. A panic of app code in the frame goes on once
-    /// the wipe is done.
+    /// Draws the masked frame again and wipes again, for a window that did not show it or that has
+    /// more buffers. The app is not told. If the app keeps its text, this only draws a masked frame
+    /// that was never shown. A panic of app code goes on after the wipe.
     pub fn show_masked_frame(&mut self, accessibility: &mut impl AccessibilitySync) {
         let drawn = if std::mem::take(&mut self.in_background) {
             // The wipe dropped every layout, so this is a whole frame.
@@ -141,39 +123,31 @@ impl HostCore {
         }
     }
 
-    /// Makes the next frame a whole one when the last one handed over never reached the window (a
-    /// backend may let go of a frame nobody is shown): the app counts it as drawn, and would
-    /// otherwise draw nothing until something changes. Nothing after the background's wipe, which
-    /// does the same.
+    /// Makes the next frame a full one if the last one never reached the window. The app counts
+    /// that one as drawn and would otherwise draw nothing until something changes.
     pub fn repaint_unseen_frame(&mut self) {
         if self.in_background || !self.last_frame_unseen() {
             return;
         }
-        // A lock's own request goes on waiting for its frame.
+        // A lock's own request keeps waiting for its frame.
         self.lock_purge_owed |= self.app.take_purge_request();
         self.app.wipe_text();
         let _ = self.app.take_purge_request();
     }
 
-    /// Whether the last frame handed to the renderer is not on screen, or not yet.
     fn last_frame_unseen(&self) -> bool {
         self.presented_frames() < self.submitted_frames()
     }
 
-    /// The move to the background of an app that keeps its text: the text, the scenes and the
-    /// frames stay, and the pictures still leave the GPU (their encoded bytes kept when the app
-    /// keeps its pictures). When the release queued any step, one purge carries the releases,
-    /// presents nothing and keeps the last scene, so staging and the instance ring are wiped and
-    /// the next draw of the kept scene finds the pictures' places empty. No purge without a
-    /// picture.
+    /// The move to the background for an app that keeps its text: only the pictures leave the GPU.
+    /// One purge without presents carries their releases and wipes the staging memory.
     ///
-    /// A lock's purge request that still waits (its frame was not handed over) keeps its own
-    /// purge: no 0-present purge goes in its place, the releases ride the lock screen's packet,
-    /// and [`HostCore::send_lock_purge`] sends the lock's purge after that frame.
+    /// If a lock's purge still waits for its frame, the releases go with that frame, and
+    /// [`HostCore::send_lock_purge`] sends the lock's purge after it.
     pub(super) fn release_pictures_for_background(&mut self) {
         let lock_waiting = self.app.take_purge_request();
         self.app.release_pictures(self.keep_pictures_in_background);
-        // Taken here, so the next frame's lock step does not send a lock purge for the release.
+        // Taken here, or the next frame would send a lock's purge for it.
         let released = self.app.take_purge_request();
         if lock_waiting {
             self.lock_purge_owed = true;
@@ -189,35 +163,24 @@ impl HostCore {
         }
     }
 
-    /// Ends the frame block of the background. A purge a wipe asked for while there is not
-    /// sent: nothing was drawn since the background's purge, and the adapter is a fresh one.
+    /// A purge requested in the background is dropped, as nothing was drawn there.
     pub(super) fn leave_background(&mut self) {
         if std::mem::take(&mut self.in_background) {
             let _ = self.app.take_purge_request();
         }
     }
 
-    /// After a frame: when a wipe in app code (a lock) asked for a purge
-    /// ([`App::take_purge_request`](framebind_core::App::take_purge_request)), or one waited
-    /// through the text-kept move ([`HostCore::release_pictures_for_background`]), and the frame
-    /// after the wipe was `handed_over` (the lock screen, whose packet carries the atlas
-    /// clear, the picture releases and then its own glyphs), the accessibility adapter is
-    /// replaced by a fresh one, the render thread's spare scenes are dropped, and a purge is
-    /// sent that presents the lock screen again into up to [`MAX_PURGE_PRESENTS`] more
-    /// swapchain images, so no earlier frame of the app stays in one, and keeps its scene.
-    /// Without a drawing render thread no purge is sent; the adapter is replaced.
+    /// Sends the purge that a wipe in app code (a lock) asked for, once the frame after the wipe
+    /// was handed over. It presents the lock screen into the other swapchain images too, so that
+    /// none keeps an older frame. The accessibility adapter is replaced as well.
     ///
-    /// The wait for a handed-over frame is defensive: after a wipe the next frame always
-    /// repaints, as every text is laid out again, so a request found with no frame handed over
-    /// is not expected. It waits for the next frame rather than keep a scene drawn before the
-    /// wipe.
+    /// If no frame was handed over it waits, so as not to keep a scene from before the wipe.
     pub(super) fn send_lock_purge(
         &mut self,
         handed_over: bool,
         accessibility: &mut impl AccessibilitySync,
     ) {
-        let drawing = self.render.as_ref().is_some_and(RenderThread::is_drawing);
-        if drawing && !handed_over {
+        if self.is_drawing() && !handed_over {
             return;
         }
         let asked = self.app.take_purge_request();
@@ -226,14 +189,9 @@ impl HostCore {
             return;
         }
         accessibility.forget_tree();
-        // The lock screen goes into the other swapchain images too, where an older frame of the
-        // app would otherwise stay.
         self.purge_renderer(MAX_PURGE_PRESENTS, true);
     }
 
-    /// When a render thread draws: drops its spare scenes, and sends it a purge of `presents`
-    /// that keeps the last scene or not, with the uploads waiting (the atlas clear of a wipe
-    /// whose frame was not drawn, and the picture releases).
     fn purge_renderer(&mut self, presents: u32, keep_last: bool) {
         self.send_purge(
             Purge {
@@ -245,10 +203,9 @@ impl HostCore {
         );
     }
 
-    /// When a render thread draws: drops its spare scenes when `drop_spares`, and sends it
-    /// `purge` with the uploads waiting in the painter and the image cache put in.
+    /// Sends `purge` with all waiting uploads, if a render thread draws.
     fn send_purge(&mut self, purge: Purge, drop_spares: bool) {
-        if !self.render.as_ref().is_some_and(RenderThread::is_drawing) {
+        if !self.is_drawing() {
             return;
         }
         let uploads = self.uploads_to_send();
@@ -262,7 +219,7 @@ impl HostCore {
     }
 }
 
-/// The first panic of `steps`; the others' payloads are dropped, one whose `Drop` panics leaked.
+/// Returns the first panic and drops the payloads of the others.
 fn first_panic<const N: usize>(steps: [std::thread::Result<()>; N]) -> std::thread::Result<()> {
     let mut first = Ok(());
     for step in steps {

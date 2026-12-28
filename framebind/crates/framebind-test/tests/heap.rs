@@ -1,64 +1,49 @@
-//! The counting allocator, installed as this test binary's global allocator. It is its
-//! own binary: a binary holds one global allocator, and the harness's other tests run on the
-//! system's.
+//! The counting allocator, in a binary that installs it.
 
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use framebind_core::{BuildCx, Dimension, LayoutStyle, PaintRect, Rgba};
+use framebind_core::{BuildCx, Dimension, LayoutStyle, PaintRect, Painter, Rgba};
 use framebind_test::heap::{CountingAllocator, MUTEX_BOX_OPS, count, is_installed};
 use framebind_test::{FRAME_NS, TestApp};
 
 #[global_allocator]
 static HEAP: CountingAllocator = CountingAllocator;
 
-/// A screen with one filled box, which does nothing between frames.
+/// A screen with one canvas that `paint` draws.
+fn canvas_app(paint: impl Fn(&mut Painter) + 'static) -> TestApp {
+    TestApp::new(|| {
+        |cx: &mut BuildCx| {
+            let root = cx.element();
+            let canvas = cx.canvas(
+                LayoutStyle {
+                    width: Dimension::Dp(100.0),
+                    height: Dimension::Dp(50.0),
+                    ..LayoutStyle::default()
+                },
+                paint,
+            );
+            cx.set_children(root, &[canvas]);
+            root
+        }
+    })
+}
+
 fn quiet_app() -> TestApp {
-    TestApp::new(|| {
-        |cx: &mut BuildCx| {
-            let root = cx.element();
-            let canvas = cx.canvas(
-                LayoutStyle {
-                    width: Dimension::Dp(100.0),
-                    height: Dimension::Dp(50.0),
-                    ..LayoutStyle::default()
-                },
-                |p| {
-                    let (w, h) = p.size();
-                    p.fill_rect(PaintRect::new(0.0, 0.0, w, h), [0.0; 4], Rgba(0, 0, 0, 255));
-                },
-            );
-            cx.set_children(root, &[canvas]);
-            root
-        }
+    canvas_app(|p| {
+        let (w, h) = p.size();
+        p.fill_rect(PaintRect::new(0.0, 0.0, w, h), [0.0; 4], Rgba(0, 0, 0, 255));
     })
 }
 
-/// A screen whose canvas allocates in its paint callback, as a callback that builds a `Vec` or
-/// a `String` every paint would.
+/// Allocates every time it paints.
 fn allocating_app() -> TestApp {
-    TestApp::new(|| {
-        |cx: &mut BuildCx| {
-            let root = cx.element();
-            let canvas = cx.canvas(
-                LayoutStyle {
-                    width: Dimension::Dp(100.0),
-                    height: Dimension::Dp(50.0),
-                    ..LayoutStyle::default()
-                },
-                |_| {
-                    black_box(Vec::<u8>::with_capacity(8));
-                },
-            );
-            cx.set_children(root, &[canvas]);
-            root
-        }
+    canvas_app(|_| {
+        black_box(Vec::<u8>::with_capacity(8));
     })
 }
 
-/// The constant the exact counts of other tests are built with, measured on the system the test
-/// runs on: a `Mutex` costs it at its first lock, nothing at the next, and again at its drop.
 #[test]
 fn a_mutex_costs_its_box() {
     let (mutex, made) = count(|| Mutex::new(0_u32));
@@ -119,12 +104,11 @@ fn nothing_to_do_counts_nothing() {
     assert_eq!((n, ops), (4, 0));
 }
 
-/// How far the other thread's allocations get: 0 before it starts, 1 to let it allocate, 2 when
-/// it is done.
+/// 0 at the start, 1 to let the other thread allocate, 2 when it is done.
 static STAGE: AtomicU32 = AtomicU32::new(0);
 
-/// Yields until `STAGE` reaches `stage`, a bounded number of times (a hang guard, not a wait on
-/// a clock). Atomics and yields allocate nothing, which a lock or a channel may on first use.
+/// Waits without allocating, which a lock or a channel may do at first use. The number of yields is
+/// limited, so a failure does not hang.
 fn wait_for_stage(stage: u32) {
     for _ in 0..100_000_000_u32 {
         if STAGE.load(Ordering::Acquire) >= stage {
@@ -144,7 +128,6 @@ fn counting_is_per_thread() {
         }
         STAGE.store(2, Ordering::Release);
     });
-    // The worker allocates 100 times while this thread's window is open.
     let ((), ops) = count(|| {
         STAGE.store(1, Ordering::Release);
         wait_for_stage(2);
@@ -156,8 +139,7 @@ fn counting_is_per_thread() {
 #[test]
 fn a_steady_frame_counts_nothing() {
     let mut app = quiet_app();
-    // Each repainted frame goes through `TestApp::frame`, which hands the old scene back to
-    // the app, so the measured frame is built in a kept scene, as a host's is.
+    // `TestApp::frame` hands the old scene back, so the counted frame is built in a kept scene.
     for _ in 0..3 {
         app.app_mut().repaint_all();
         assert!(app.frame(), "the repainted frame is drawn");

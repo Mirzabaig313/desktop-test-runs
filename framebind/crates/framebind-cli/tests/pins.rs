@@ -7,9 +7,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The tool's own list, which has no other way out of a program.
+#[path = "../src/add/plugins.rs"]
+mod plugins;
 mod support;
 mod version;
 
+use plugins::{PLUGINS, Plugin};
 use support::TempFolder;
 use version::pin;
 
@@ -245,12 +249,9 @@ fn version_matches_the_workspace() {
 
 /// The dependencies whose exact version was checked for something a newer one can change
 /// (D-PROC-19): any other exact version would keep an app from building beside a crate that needs a
-/// newer patch. Each reason stands beside its line in `Cargo.toml`: `accesskit_unix` and
-/// `accesskit_windows` are the releases built against the hosts' `accesskit_consumer`.
-const EXACT: [&str; 8] = [
-    "accesskit_unix",
+/// newer patch.
+const EXACT: [&str; 6] = [
     "accesskit_windows",
-    "blocking",
     "harfrust",
     "image-webp",
     "naga",
@@ -889,4 +890,101 @@ fn the_privacy_manifest_holds_the_gallerys_entries() {
         "the template's framework entries differ from apple/Gallery/PrivacyInfo.xcprivacy: copy \
          them into crates/framebind-cli/src/create/templates/apple/App/PrivacyInfo.xcprivacy"
     );
+}
+
+/// The folders of `plugins/` that the workspace names as members, each with its crate's name, but
+/// for the crates that are not published.
+fn published_plugin_crates() -> BTreeMap<String, String> {
+    let workspace = source("Cargo.toml");
+    let mut found = BTreeMap::new();
+    for member in workspace
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix('"')?.strip_suffix("\","))
+        .filter(|member| member.starts_with("plugins/"))
+    {
+        let file = format!("{member}/Cargo.toml");
+        let package = section(&file, &source(&file), "[package]")
+            .unwrap_or_else(|message| panic!("{message}"));
+        if package.iter().any(|line| line.starts_with("publish")) {
+            continue;
+        }
+        let name = package
+            .iter()
+            .find_map(|line| line.strip_prefix("name = \"")?.strip_suffix('"'))
+            .unwrap_or_else(|| panic!("{file}: no name"));
+        found.insert(name.to_owned(), member.to_owned());
+    }
+    found
+}
+
+/// The crates `add` knows a plugin by.
+fn crates_of(plugin: &Plugin) -> Vec<String> {
+    let mut crates = vec![plugin.rust.to_owned()];
+    for (half, suffix) in [(&plugin.apple, "apple"), (&plugin.desktop, "desktop")] {
+        if let Some(half) = half {
+            let name = format!("{}-{suffix}", plugin.rust);
+            assert!(
+                half.value
+                    .starts_with(&format!("{}::", name.replace('-', "_"))),
+                "{name}: its line registers a half of another crate"
+            );
+            assert!(half.note.is_empty() || half.note.ends_with('\n'), "{name}");
+            crates.push(name);
+        }
+    }
+    crates
+}
+
+#[test]
+fn add_knows_every_published_plugin_and_no_other() {
+    let published: Vec<String> = published_plugin_crates().into_keys().collect();
+    assert!(published.len() >= 14, "{published:?}");
+    let mut known: Vec<String> = PLUGINS.iter().flat_map(crates_of).collect();
+    known.sort();
+    assert_eq!(
+        known, published,
+        "left what crates/framebind-cli/src/add/plugins.rs has, right the published plugins of the \
+         workspace: give each its row, with the lines its README shows"
+    );
+}
+
+#[test]
+fn add_names_each_kotlin_half_as_its_module_and_readme_do() {
+    let folders = published_plugin_crates();
+    for plugin in &PLUGINS {
+        let rust = plugin.rust;
+        let half = &plugin.kotlin;
+        let folder = folders[rust].strip_suffix("/rust").expect("a Rust half");
+        source(&format!(
+            "{folder}/android/src/main/java/{}.kt",
+            half.class.replace('.', "/")
+        ));
+        let manifest = source(&format!("{folder}/android/src/main/AndroidManifest.xml"));
+        let requested: Vec<&str> = manifest
+            .split("<uses-permission")
+            .skip(1)
+            .map(|rest| rest.split('"').nth(1).expect("a permission's name"))
+            .collect();
+        assert_eq!(half.permissions, requested, "{rust}: its permissions");
+        assert!(half.note.is_empty() || half.note.ends_with('\n'), "{rust}");
+        // Not through `source`: a heading's `#` is no comment here.
+        let readme = fs::read_to_string(framework_root().join(format!("{folder}/rust/README.md")))
+            .expect("the plugin's README is read");
+        let library = rust.strip_prefix("framebind-").expect("our own name");
+        let simple = half.class.rsplit('.').next().expect("a class name");
+        let mut lines = vec![
+            format!("implementation(\"dev.framebind:{library}:<version>\")"),
+            format!("plugin.{rust}.module = dev.framebind:{library}"),
+            format!("plugin.{rust}.class = {}", half.class),
+            format!("`{simple}{}`", half.arguments),
+        ];
+        lines.extend(
+            half.permissions
+                .iter()
+                .map(|name| format!("permission.{name} = true")),
+        );
+        for line in lines {
+            assert!(readme.contains(&line), "{rust}: its README lacks {line}");
+        }
+    }
 }

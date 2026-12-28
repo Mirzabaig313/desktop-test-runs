@@ -1,5 +1,4 @@
-//! What accessibility services see of a measured list of a million rows: the rows that show, the
-//! list's whole size, and pages that bring in the next rows.
+//! What accessibility services see of a measured list of a million rows.
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -9,16 +8,15 @@ use accesskit::{Action, NodeId, Role, TreeUpdate};
 use framebind_core::{App, BuildCx, Dimension, LayoutStyle, View, on_cleanup};
 
 use super::accessibility::{act, all, only, tree};
-use super::painter;
+use super::{MS, painter};
 use crate::{ScrollHandle, virtual_list};
 
-const MS: i64 = 1_000_000;
-/// The rows of the list. Their estimate is at most 8 dp: the content is at most `MAX_DP`
-/// (8,388,608 dp) tall, and a taller estimate would cut some.
+/// Their estimate is at most 8 dp: the content is at most `MAX_DP` (8,388,608 dp) tall, and a
+/// taller estimate would cut some.
 const ROWS: usize = 1_000_000;
 const ESTIMATE_DP: f32 = 8.0;
 
-/// Row `i` is 4, 8 or 12 dp tall: the estimate on average.
+/// 4, 8 or 12 dp: the estimate on average.
 fn height(i: usize) -> f32 {
     4.0 + (i % 3) as f32 * 4.0
 }
@@ -38,8 +36,7 @@ fn row(i: usize, built: Rc<Cell<usize>>) -> impl View {
     }
 }
 
-/// A 400 x 800 dp screen filled by the list, its first frame drawn, the count of its rows
-/// built now, and its handle.
+/// A 400 x 800 dp screen filled by the list, the count of its rows built now, and its handle.
 fn huge_list() -> (App, Rc<Cell<usize>>, ScrollHandle) {
     let built: Rc<Cell<usize>> = Rc::default();
     let handle: Rc<Cell<Option<ScrollHandle>>> = Rc::default();
@@ -90,16 +87,15 @@ fn huge_list_tells_size_and_positions() {
     let positions: Vec<usize> = items(&u).into_iter().map(|(_, i)| i).collect();
     let in_order: Vec<usize> = (0..positions.len()).collect();
     assert_eq!(positions, in_order);
-    // The end of the range is the index's total less the viewport: each row measured at its
-    // height, the rest at the estimate.
+    // The index's total less the viewport: each row measured at its height, the rest at the
+    // estimate.
     let (_, at, end) = scrolled(&u);
     assert_eq!(at, 0.0);
     let content = ROWS as f64 * f64::from(ESTIMATE_DP);
     assert!((end - (content - 800.0)).abs() < 64.0, "{end}");
 }
 
-/// Pages forward and back, the last one back into rows never built: each builds the rows it brings in, keeps 48 dp of what showed, and is
-/// told as the new position.
+/// The last page back goes into rows never built. Each page keeps 48 dp of what showed.
 #[test]
 fn huge_list_pages_build_the_next_rows() {
     let (mut app, _, handle) = huge_list();

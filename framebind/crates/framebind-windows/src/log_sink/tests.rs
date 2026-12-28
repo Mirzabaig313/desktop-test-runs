@@ -1,6 +1,3 @@
-//! The log sink's line builder: each line reaches the debugger's output whole, as NUL-ended
-//! UTF-16 chunks, and standard error only when there is one.
-
 use std::cell::RefCell;
 
 use framebind_host::panic_hook::panic_line;
@@ -8,14 +5,13 @@ use framebind_host::testing::heap;
 
 use super::{MAX_DEBUG_CHUNK_UNITS, debug_chunks, is_handle, panic_text, write_line_to};
 
-/// The chunks `line` is handed over in.
 fn chunks(line: &str) -> Vec<Vec<u16>> {
     let mut chunks = Vec::new();
     debug_chunks(line, |chunk| chunks.push(chunk.to_vec()));
     chunks
 }
 
-/// The text of `chunks`, each without its NUL.
+/// Without the NULs.
 fn joined(chunks: &[Vec<u16>]) -> String {
     let units: Vec<u16> = chunks
         .iter()

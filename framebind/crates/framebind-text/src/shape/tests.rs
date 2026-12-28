@@ -1,7 +1,7 @@
 use super::*;
 use crate::test_support::font;
 
-/// `text` shaped as a whole paragraph in `font`, with a buffer of its own.
+/// Shapes `text` as a whole paragraph with a buffer of its own.
 fn run(font: &Font, text: &str, px: f32, weight: u16, ltr: bool) -> Run {
     let config = ShapeConfig::paragraph(px, weight, ltr);
     shape_run(&mut Shaper::new(), font, 0, text, config)
@@ -33,8 +33,8 @@ fn variable_face_advances_widen_with_the_weight() {
     use crate::weight::{BOLD, MAX, REGULAR};
     let vf = Font::from_bytes(variable_latin_bytes(), 0).expect("font");
     let at = |f: &Font, w: u16| run(f, "Network", 32.0, w, false).advance;
-    // 700 is 0.6 of the way from the default (400) to 900: each of the seven glyphs gains
-    // 0.6 of the delta, in units of 1/1000 em at 32 px.
+    // 700 is 0.6 of the way from the default (400) to 900, so each of the seven glyphs gains 0.6 of
+    // the delta.
     let upem = f32::from(
         vf.call(crate::font::units_per_em)
             .flatten()
@@ -47,21 +47,19 @@ fn variable_face_advances_widen_with_the_weight() {
         at(&vf, MAX) > at(&vf, BOLD),
         "1000 reaches the axis's end, 900"
     );
-    // 900 is the axis's end: every advance gains the whole delta.
+    // 900 is the axis's end, so every advance gains the whole delta.
     let gain_900 = 7.0 * f32::from(ADVANCE_AT_900) * 32.0 / upem;
     let widened_900 = at(&vf, 900) - at(&vf, REGULAR);
     assert!(
         (widened_900 - gain_900).abs() < 0.01,
         "{widened_900} {gain_900}"
     );
-    // A static face keeps its advances at any weight.
     assert_eq!(at(&font(), BOLD), at(&font(), REGULAR));
 }
 
-/// SFNS, the Mac's variable system font (`wght` with `HVAR` and `avar`), at 400, 700 and 900:
-/// each text's advance in font units equals HarfBuzz 15.2.0's (the sum of
-/// `hb-shape --variations=wght=<w> --font-size=2048` advances on macOS 27.3). Shaped at 2,048
-/// px, SFNS's units per em, so a pixel is a unit. Ignored: the font is the system's.
+/// Advances of macOS's variable system font (SFNS) equal HarfBuzz 15.2.0's: the sum of `hb-shape
+/// --variations=wght=<w> --font-size=2048` on macOS 27.3. At 2,048 px, SFNS's units per em, a pixel
+/// is a unit.
 #[test]
 #[ignore = "reads this Mac's system font"]
 fn sfns_weights_advance_as_harfbuzz_does() {
@@ -93,11 +91,8 @@ fn sfns_weights_advance_as_harfbuzz_does() {
     assert!(differ.is_empty(), "{differ:#?}");
 }
 
-/// The shaping corpus: ten kinds of text (Latin ligatures and
-/// kerning pairs, Cyrillic and Greek, digits, Japanese, mixed Latin and Cyrillic, Arabic,
-/// Devanagari conjuncts, Hebrew, emoji sequences, combining marks), each with its name. The
-/// Arabic and Hebrew carry vowel marks and the combining text has sequences with no
-/// precomposed form, so mark offsets (x and y) are in the corpus.
+/// The shaping corpus. The Arabic and Hebrew texts have vowel marks, and the combining text has
+/// sequences without a precomposed form, so mark offsets are covered.
 const CORPUS: [(&str, &str); 10] = [
     ("latin", "office fluffy AVATAR Type Wave To"),
     ("cyrillic_greek", "Привет, мир! Καλημέρα κόσμε"),
@@ -117,11 +112,9 @@ const CORPUS: [(&str, &str); 10] = [
     ),
 ];
 
-/// The corpus size in pixels per em.
 const CORPUS_PX: f32 = 17.0;
 
-/// The four cases of each text, in the order of a pin row: (weight, direction forced left to
-/// right).
+/// The columns of a pin row: (weight, forced left to right).
 const CORPUS_CASES: [(u16, bool); 4] = [(400, false), (400, true), (700, false), (700, true)];
 
 /// FNV-1a over `bytes`, continuing from `h`.
@@ -133,8 +126,8 @@ fn fnv1a(h: u64, bytes: &[u8]) -> u64 {
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 
-/// One hash of a shaped run: per glyph its id, cluster, pen x (so its advance) and drawn x and
-/// y (so its offsets), then the run's advance, each float by its exact bits.
+/// Hashes each glyph's id, cluster, pen x and drawn x and y, then the run's advance, by their exact
+/// bits.
 fn run_hash(run: &Run) -> u64 {
     let mut h = FNV_OFFSET;
     for g in &run.glyphs {
@@ -147,19 +140,13 @@ fn run_hash(run: &Run) -> u64 {
     fnv1a(h, &run.advance.to_bits().to_le_bytes())
 }
 
-/// `text` shaped as a whole paragraph as layout shapes it: itemised into runs by script (one
-/// font, so no font run splits it), each run shaped with its script.
+/// Shapes `text` as layout does: itemised into runs by script.
 fn paragraph(fonts: &mut FontCollection, text: &str, weight: u16, ltr: bool) -> Run {
     let config = ShapeConfig::paragraph(CORPUS_PX, weight, ltr);
     shape_text(fonts, &mut Shaper::new(), text, config)
 }
 
-/// The corpus shaped with `font` alone, as layout shapes a paragraph ([`paragraph`]): a row per
-/// text, a column per [`CORPUS_CASES`] entry.
-///
-/// The `cyrillic_greek` and `mixed` texts are several runs each, one per script, so their x
-/// positions are sums over runs, which differ from those of the text shaped as one run in their
-/// last bits (at most 2e-5 px); their glyph ids, clusters and offsets are the same.
+/// The corpus shaped with `font` alone: a row per text, a column per [`CORPUS_CASES`] entry.
 fn corpus_hashes(font: Font) -> [[u64; 4]; 10] {
     let mut fonts = FontCollection::single(font);
     CORPUS.map(|(_, text)| {
@@ -167,8 +154,8 @@ fn corpus_hashes(font: Font) -> [[u64; 4]; 10] {
     })
 }
 
-/// Names every case of `font` whose hash differs from its pin, and prints the rows as found,
-/// ready to paste when a change is meant.
+/// Names every case whose hash differs from its pin, and prints the rows as found, ready to paste
+/// when a change is meant.
 fn corpus_differences(name: &str, font: Font, pins: &[[u64; 4]; 10]) -> Vec<String> {
     let found = corpus_hashes(font);
     let mut differ = Vec::new();
@@ -253,11 +240,8 @@ const LATIN_PINS: [[u64; 4]; 10] = [
         0xec574f421ac83ee6,
     ],
 ];
-/// The emoji subset has no glyph for the Arabic, Devanagari, Hebrew and combining texts, so
-/// their marks are `.notdef`. harfrust places those marks as HarfBuzz 15.2.0 does (`hb-shape`
-/// on the fixture): Arabic marks 10.58 px right and 1.06 px up, Devanagari ones 10.59 px left,
-/// Hebrew and combining ones 1.06 px up or down. rustybuzz 0.20.1 placed them 21.17 px left
-/// (Devanagari, combining) or not at all. Ids, clusters and advances are unchanged.
+/// The emoji subset has no glyph for the Arabic, Devanagari, Hebrew and combining texts, so their
+/// marks are `.notdef`. They are placed as HarfBuzz 15.2.0 places them.
 const NOTO_PINS: [[u64; 4]; 10] = [
     [
         0x1a5e27b8bebd4cbb,
@@ -473,10 +457,8 @@ fn scripts_hash(tags: &[u32]) -> (u64, Vec<String>) {
     (h, text)
 }
 
-/// The script [`shape_run`] shapes each run with, read through its test seam: once per run of
-/// each text with one font, and once per run of [`shape_text`] with the fixture collection,
-/// where a text in several fonts is several runs. Both give one run per script: the font runs
-/// of the collection split at script changes too, so the two lists are the same.
+/// With one font, and with the fixture collection, whose font runs split at script changes too, so
+/// both lists are the same.
 #[test]
 fn corpus_run_scripts_match_their_pins() {
     let mut one = FontCollection::single(font());
@@ -495,16 +477,8 @@ fn corpus_run_scripts_match_their_pins() {
     assert_eq!(h, 0x6b5f_95cb_674b_ed8c, "collection: {tags:?}");
 }
 
-/// The Mac fonts, read where this machine has them: Arabic, Devanagari, Hebrew
-/// and the variable system font. Pinned on harfrust 0.16.2 and macOS 27.3. Two rows differ
-/// from rustybuzz 0.20.1's: Kohinoor's Hebrew, whose `.notdef` marks harfrust moves 12.95 px
-/// up or down as HarfBuzz 15.2.0 does; and SFNS's Cyrillic and Greek and digits at 700,
-/// whose advances now equal HarfBuzz 15.2.0's (`hb-shape --variations=wght=700`), where
-/// rustybuzz applied the varied `GPOS` adjustments differently (the unshaped advances and the
-/// normalised coordinates of both crates are equal).
-/// Geeza's `cyrillic_greek`, `japanese` and `mixed` rows and Kohinoor's `cyrillic_greek` and
-/// `mixed` rows are recorded with runs split by script (see [`corpus_hashes`]): ids, clusters
-/// and offsets as one run gives them, x positions within 2e-5 px.
+/// Pins for macOS fonts: Arabic, Devanagari, Hebrew and the variable system font. Recorded with
+/// harfrust 0.16.2 on macOS 27.3.
 const MAC_FONTS: [(&str, &str, [[u64; 4]; 10]); 4] = [
     (
         "geeza",
@@ -772,8 +746,7 @@ const MAC_FONTS: [(&str, &str, [[u64; 4]; 10]); 4] = [
     ),
 ];
 
-/// The corpus on the Mac fonts. Ignored: the fonts are the system's, and change with it.
-/// Run with `cargo test -p framebind-text mac_fonts -- --ignored`.
+/// The system's fonts change with macOS.
 #[test]
 #[ignore = "reads this Mac's system fonts"]
 fn mac_fonts_shape_the_corpus_as_pinned() {
@@ -790,9 +763,6 @@ fn mac_fonts_shape_the_corpus_as_pinned() {
     assert!(differ.is_empty(), "shaping changed: {differ:?}");
 }
 
-/// One kept buffer shapes every corpus case as a new buffer does, with the paragraph flags
-/// set on some runs and not on others: what a run sets (text, flags, direction, script)
-/// does not reach the next.
 #[test]
 fn a_kept_buffer_shapes_as_a_fresh_one() {
     use crate::test_support::{full_bytes, noto_colrv1_bytes, variable_latin_bytes};
@@ -817,9 +787,8 @@ fn a_kept_buffer_shapes_as_a_fresh_one() {
     }
 }
 
-/// A combining mark that starts a paragraph is drawn on a dotted circle (U+25CC), as HarfBuzz
-/// draws it with `BEGINNING_OF_TEXT`; the same mark at the start of a later run of the
-/// paragraph is not.
+/// HarfBuzz draws it so with `BEGINNING_OF_TEXT`. The same mark at the start of a later run gets
+/// none.
 #[test]
 fn a_leading_mark_gets_a_dotted_circle() {
     use crate::test_support::full_bytes;
@@ -838,14 +807,11 @@ fn a_leading_mark_gets_a_dotted_circle() {
         ..paragraph
     };
     assert_ne!(first(later_run), circle);
-    // A painter's layout shapes a paragraph as a paragraph.
     let mut painter = crate::TextPainter::new(Font::from_bytes(full_bytes(), 0).expect("font"));
     let layout = painter.layout("\u{301}a", &TextStyle::default(), None);
     assert_eq!(layout.lines[0].glyphs[0].id, circle);
 }
 
-/// A run whose shaping panics with its text in the buffer retires its font and comes back
-/// empty; the kept buffer then shapes the next run, in another font, as a new buffer does.
 #[test]
 fn a_kept_buffer_is_reusable_after_a_panic() {
     use crate::test_support::{full_bytes, latin_bytes};
@@ -871,8 +837,6 @@ fn a_kept_buffer_is_reusable_after_a_panic() {
     assert_eq!(run_hash(&in_kept), run_hash(&in_new));
 }
 
-/// Of a paragraph shaped in several font runs, the first run starts it and the last ends it;
-/// the runs between do neither.
 #[test]
 fn only_outer_runs_start_or_end_a_paragraph() {
     let (mut fonts, _) = crate::test_support::fixture_collection(None);
@@ -888,7 +852,6 @@ fn only_outer_runs_start_or_end_a_paragraph() {
     assert_eq!(take_run_edges(), want);
 }
 
-/// A paragraph shaped in chunks starts with its first chunk and ends with its last.
 #[test]
 fn a_chunked_paragraph_starts_and_ends_once() {
     let mut painter = crate::TextPainter::new(font());
@@ -904,8 +867,6 @@ fn a_chunked_paragraph_starts_and_ends_once() {
     }
 }
 
-/// A sensitive layout shapes in a buffer of its own: the painter's kept buffer still holds
-/// what the last plain layout left there, and none of the secret's glyphs.
 #[test]
 fn a_sensitive_layout_leaves_the_kept_buffer_alone() {
     use crate::wrap::TextStyle;
@@ -921,8 +882,6 @@ fn a_sensitive_layout_leaves_the_kept_buffer_alone() {
     assert_eq!(painter.kept_shaper().glyph_ids(), before);
 }
 
-/// A wipe drops the kept buffer: nothing of the last plain run (its glyph ids, which the
-/// font's `cmap` maps back to the text) is left in the painter after a lock.
 #[test]
 fn a_wipe_leaves_the_kept_buffer_empty() {
     use crate::wrap::TextStyle;
@@ -933,8 +892,8 @@ fn a_wipe_leaves_the_kept_buffer_empty() {
     assert!(painter.kept_shaper().glyph_ids().is_empty());
 }
 
-/// What a shaper's wipe leaves: every item the buffer held reads zero, and it shows as many
-/// as the most it held (the text's characters, which a ligature makes more than its glyphs).
+/// As many items as the buffer held at most: the text's characters, of which a ligature makes fewer
+/// glyphs.
 #[test]
 fn a_wiped_shaper_holds_only_zeros() {
     let mut shaper = Shaper::sensitive();
@@ -954,7 +913,6 @@ fn a_wiped_shaper_holds_only_zeros() {
     assert!(items.iter().all(|&id| id == 0));
 }
 
-/// A sensitive layout shapes in a buffer of its own, which is zeroed when the layout returns.
 #[test]
 fn a_sensitive_layout_leaves_a_zero_buffer() {
     use crate::wrap::TextStyle;
@@ -972,8 +930,7 @@ fn a_sensitive_layout_leaves_a_zero_buffer() {
     assert!(longest >= Some(text.chars().count()), "{wiped:?}");
 }
 
-/// A longer run grows harfrust's lists, which frees the blocks they had: the buffer is wiped
-/// between runs, before the new run's text is pushed in.
+/// A longer run grows harfrust's lists, which frees the blocks they had.
 #[test]
 fn a_sensitive_shaper_wipes_before_each_run() {
     let mut shaper = Shaper::sensitive();
@@ -995,8 +952,6 @@ fn a_sensitive_shaper_wipes_before_each_run() {
     );
 }
 
-/// A panic that unwinds through a layout skips any call made after the shaping: the buffer wipes
-/// itself when it drops.
 #[test]
 fn a_sensitive_shaper_is_wiped_on_unwind() {
     use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -1018,9 +973,6 @@ fn a_sensitive_shaper_is_wiped_on_unwind() {
     );
 }
 
-/// A sensitive run's buffer is made with room for twice its text and a little more before the
-/// text is pushed in, so harfrust's own growth while it shapes rarely frees a block that holds
-/// the run; the wipe zeroes all of that room. A plain run is not given any.
 #[test]
 fn a_sensitive_run_has_room_before_shaping() {
     let config = ShapeConfig::paragraph(CORPUS_PX, 400, true);
@@ -1038,7 +990,6 @@ fn a_sensitive_run_has_room_before_shaping() {
     assert_eq!(wiped, [(room, 0)]);
 }
 
-/// The painter's kept buffer, which holds the last plain run, is wiped before it is dropped.
 #[test]
 fn clearing_the_text_caches_wipes_the_kept_buffer() {
     use crate::wrap::TextStyle;
@@ -1056,9 +1007,7 @@ fn clearing_the_text_caches_wipes_the_kept_buffer() {
     );
 }
 
-/// Emoji take the script of the text before them (they are Common), so an emoji font's run
-/// may be shaped as Latin, Devanagari or Arabic: each gives the glyphs the shaper's own guess
-/// (no script) gives.
+/// Emoji are Common, so they take the script of the text before them.
 #[test]
 fn emoji_shape_the_same_under_any_script() {
     use crate::test_support::noto_colrv1_bytes;
@@ -1098,8 +1047,6 @@ fn emoji_shape_the_same_under_any_script() {
     }
 }
 
-/// The shaper's buffer holds no context once a run is shaped: a kept buffer would hold the
-/// text around the last run, and a sensitive layout's own buffer is dropped with it.
 #[test]
 fn a_shaped_run_leaves_no_context_behind() {
     let font = crate::test_support::full_bytes();
@@ -1119,9 +1066,7 @@ fn a_shaped_run_leaves_no_context_behind() {
     assert!(shaper.buffer.post_context_codepoints().is_empty());
 }
 
-/// A run takes the script the itemiser's rule gives, not the shaper's guess: digits after a
-/// chunk cut that followed Cyrillic are shaped as Cyrillic, where the shaper alone finds no
-/// script in them.
+/// The digits follow a cut after Cyrillic text. The shaper alone finds no script in them.
 #[test]
 fn a_run_is_shaped_with_the_rule_script() {
     let font = crate::test_support::full_bytes();
@@ -1145,11 +1090,9 @@ fn a_run_is_shaped_with_the_rule_script() {
     assert_eq!(tags, ["Cyrl"]);
 }
 
-/// A note line in Japanese, many runs of Han, Hiragana and Katakana by turns.
+/// Many runs of Han, Hiragana and Katakana by turns.
 const JAPANESE_LINE: &str = "日本語のテキストです。これはメモの文章で、毎日書きます。";
 
-/// A font builds one shape plan per script it shapes, not one per run: a Japanese line is many
-/// runs of three scripts, and shaping it again builds none.
 #[test]
 fn a_paragraph_builds_one_plan_per_script() {
     let font = Font::from_bytes(crate::test_support::full_bytes(), 0).expect("M+ 1p parses");
@@ -1168,8 +1111,6 @@ fn a_paragraph_builds_one_plan_per_script() {
     assert_eq!(plan_builds() - before, scripts.len() as u64, "none again");
 }
 
-/// A font keeps at most [`plans::MAX_SHAPE_PLANS`] plans: one more replaces the oldest, which
-/// is built again when its script comes back, while the others are found.
 #[test]
 fn plans_past_the_bound_replace_the_oldest() {
     use harfrust::{Direction, Script};
@@ -1206,7 +1147,6 @@ fn plans_past_the_bound_replace_the_oldest() {
     assert_eq!(kept.len(), MAX_SHAPE_PLANS);
 }
 
-/// The painter's wipe drops every font's shape plans, and so does a font's retirement.
 #[test]
 fn wipe_and_retirement_drop_the_plans() {
     let font = Font::from_bytes(crate::test_support::full_bytes(), 0).expect("M+ 1p parses");
@@ -1224,8 +1164,6 @@ fn wipe_and_retirement_drop_the_plans() {
     assert_eq!(primary.shape_plans().len(), 0);
 }
 
-/// A panic while a run is shaped leaves no context in the buffer: the wipe runs after the
-/// call into the font, outside its panic boundary.
 #[test]
 fn a_panic_leaves_no_context_behind() {
     let font = Font::from_bytes(crate::test_support::full_bytes(), 0).expect("M+ 1p parses");
@@ -1239,8 +1177,6 @@ fn a_panic_leaves_no_context_behind() {
     assert!(shaper.buffer.post_context_codepoints().is_empty());
 }
 
-/// A fallback font that a panic retires in one group of runs draws nothing in its later
-/// groups of the same text, and the runs of other fonts between them still draw.
 #[test]
 fn a_retired_fallback_skips_its_later_runs() {
     let (mut fonts, _) = crate::test_support::fixture_collection(None);
@@ -1263,8 +1199,6 @@ fn a_retired_fallback_skips_its_later_runs() {
     );
 }
 
-/// A plan found again becomes the one used last, so a plan the font keeps using outlives
-/// plans built after it and not used since.
 #[test]
 fn a_used_plan_outlives_older_ones() {
     use harfrust::{Direction, Script};

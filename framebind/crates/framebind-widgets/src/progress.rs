@@ -1,16 +1,10 @@
-//! Progress indicators: the [`spinner`] and the [`progress_bar`], drawn on the canvas.
+//! Progress indicators: [`spinner`] and [`progress_bar`].
 //!
-//! Their motion asks for frames only while they are painted and the app is in the foreground:
-//! each paint starts a ticker ([`framebind_core::Ticker::start`] sets a flag, no signal), and the
-//! ticker stops itself at its first call after one that was not followed by a paint (culled
-//! outside a scroll view, parked under another screen, removed). Both move in steps of the
-//! frame clock, and their ticker [sleeps](framebind_core::Ticker::sleep_until) between steps,
-//! so the app asks for a frame only when the picture changes: 8 a second for the spinner, 32
-//! a second for the bar's sweep (`SWEEP_FPS`; 16 while the host asks to save power, read
-//! from [`Env::power_saving`](framebind_core::Env::power_saving) at each step), not one per
-//! display frame. Once one leaves the screen, its drawn frames stop within a step; the ticker's last
-//! wake, which draws nothing, can come up to one step later, and then the app goes idle. The
-//! framework does not know the system's "remove animations" setting yet, so they always move.
+//! They move in steps of the frame clock, and the ticker
+//! [sleeps](framebind_core::Ticker::sleep_until) between steps, so the app draws a frame only when
+//! the picture changes. Each paint starts the ticker, which stops itself at its first call after no
+//! paint: outside a scroll view, under another screen, or once removed. The system setting that
+//! removes animations has no effect on them.
 
 use std::cell::Cell;
 use std::f32::consts::TAU;
@@ -21,45 +15,35 @@ use framebind_core::{
     Signal, Ticker, View, frame_time, ticker,
 };
 
-use crate::icon::ICON_SIZE;
+use crate::containers::hidden;
+use crate::icon::{ICON_SIZE, square};
 use crate::look::theme_source;
 use crate::theme::{RADIUS, SPACE, TypeRole, faded};
 use crate::{TextValue, row, text};
 
-/// The spinner's dots.
 const DOTS: u8 = 8;
-/// One turn of the spinner, in ms: its lead dot steps round once a second.
+/// The lead dot goes round once in this time.
 const SPIN_MS: f32 = 1_000.0;
 /// A dot's diameter as a share of the spinner's side.
 const DOT_SHARE: f32 = 0.2;
-/// The faintest dot's opacity; the lead dot's is 1, and each one behind it is fainter.
+/// The opacity of the last dot. The lead dot has 1.
 const TAIL_OPACITY: f32 = 0.2;
-/// A progress bar's thickness, in dp: a thin line, as Android's linear indicator.
+/// In dp.
 const BAR_HEIGHT: f32 = 4.0;
-/// One sweep of an indeterminate bar's segment across the track, in ms.
+/// One sweep of an indeterminate bar's segment across the track.
 const SWEEP_MS: f32 = 1_500.0;
-/// How many times a second an indeterminate bar's sweep is drawn. A battery trade-off: the
-/// segment of a 4 dp bar moves in even steps (about 10.5 dp on a 360 dp bar), and the
-/// display's own rate would cost about half a CPU core on a 120 Hz phone. 32 rather than 30:
-/// its step is an exact 31.25 ms, so each of the spinner's 125 ms steps falls on a bar step,
-/// and a bar and a spinner on screen together draw 32 frames a second, not 36 or 37. 64 is
-/// the smoother alternative that keeps that alignment. Change it here only (the assertions
-/// below say what a new value must keep).
+/// How often a second the sweep is drawn. Drawing it at 120 Hz would cost about half a CPU core on
+/// a phone. At 32 its steps are 31.25 ms, so the spinner's steps of 125 ms fall on them, and both
+/// on one screen share their frames.
 const SWEEP_FPS: u32 = 32;
-/// The sweep's rate while the host asks to save power ([`Env::power_saving`]): half of
-/// [`SWEEP_FPS`], 62.5 ms steps (about 21 dp on a 360 dp bar), still on the spinner's steps.
-///
-/// [`Env::power_saving`]: framebind_core::Env::power_saving
+/// The rate while the host asks to save power
+/// ([`Env::power_saving`](framebind_core::Env::power_saving)).
 const SLOW_SWEEP_FPS: u32 = 16;
-/// The sweep's steps per sweep, at [`SWEEP_FPS`].
 const SWEEP_STEPS: u32 = steps_per_sweep(SWEEP_FPS);
-/// The sweep's steps per sweep, at [`SLOW_SWEEP_FPS`].
 const SLOW_SWEEP_STEPS: u32 = steps_per_sweep(SLOW_SWEEP_FPS);
 
-/// The steps of one sweep at `fps`, checked when the crate is built: the sweep is a whole
-/// number of steps, each a whole number of ns (a rate that does not divide the period would
-/// cut the last step short silently), and every spinner step (`SPIN_MS / DOTS`) lands on a
-/// sweep step, so a bar and a spinner share their frames.
+/// The steps of one sweep at `fps`. It checks at compile time that a sweep is a whole number of
+/// steps of whole nanoseconds, and that each step of the spinner falls on one of them.
 const fn steps_per_sweep(fps: u32) -> u32 {
     assert!((SWEEP_MS as u32 * fps).is_multiple_of(1_000));
     let steps = SWEEP_MS as u32 * fps / 1_000;
@@ -70,15 +54,12 @@ const fn steps_per_sweep(fps: u32) -> u32 {
     );
     steps
 }
-/// An indeterminate bar's segment, as a share of the track's width.
+/// As a share of the track's width.
 const SEGMENT_SHARE: f32 = 0.4;
 
-/// The steps of a [`PaintedClock`]: per turn, `count` steps of `step_ns`, or while the host
-/// asks to save power `slow_count` steps of `slow_step_ns`, counted on the frame clock itself,
-/// so every clock of the app steps together, a late frame does not shift the steps after it,
-/// and a long pause gives one step (no catching up). The slow steps are whole multiples of
-/// the normal ones, so a switch of mode never moves the phase back: it goes on in larger
-/// steps from the next one.
+/// The steps of a [`PaintedClock`], counted on the frame clock. All clocks of the app step
+/// together, and a late frame does not shift the later steps. The slow steps are multiples of the
+/// normal ones, so a change of mode never moves the phase back.
 #[derive(Clone, Copy)]
 struct Steps {
     now: Signal<i64>,
@@ -90,7 +71,7 @@ struct Steps {
 }
 
 impl Steps {
-    /// `count` steps per `period_ms`, and `slow_count` while power saving.
+    /// `count` steps per `period_ms`, and `slow_count` while saving power.
     fn new(cx: &BuildCx, period_ms: f32, count: u32, slow_count: u32) -> Steps {
         let step = |n: u32| ((f64::from(period_ms) * 1e6 / f64::from(n.max(1))) as i64).max(1);
         Steps {
@@ -103,10 +84,8 @@ impl Steps {
         }
     }
 
-    /// The phase (0..1, a whole number of steps) at frame time `t`, and the frame time of the
-    /// next step, in the mode the host asks for now (read untracked, so neither a paint nor
-    /// the ticker subscribes to it: a change applies from the next step). The ticker sleeps
-    /// until that exact time ([`Ticker::sleep_until`]), so it never wakes before a boundary.
+    /// The phase (0 to 1) at frame time `t`, and the time of the next step. Untracked, so a change
+    /// of the power mode applies from the next step.
     fn at(self, t: i64) -> (f32, i64) {
         let (step_ns, count) = if self.saving.get_untracked() {
             (self.slow_step_ns, self.slow_count)
@@ -120,17 +99,14 @@ impl Steps {
     }
 }
 
-/// A motion clock that runs only while its owner is painted (see the module docs): `phase`
-/// goes from 0 to 1 once per turn in equal steps, then round again, and the ticker sleeps
-/// between steps, so the owner is drawn only when its picture changes.
+/// A clock that runs only while its owner is painted. `phase` goes from 0 to 1 in equal steps,
+/// again and again.
 ///
-/// The phase is a plain cell, not a signal: a frame in which the ticker runs is drawn whole
-/// (though its ticker then sleeps), so the owner's paint reads each new phase anyway, and
-/// a signal would only add a walk of its readers on every step. The steps touch no heap
-/// (`a_spinning_spinner_does_no_ui_heap_operations` in `framebind-android`).
+/// The phase is a plain cell. A frame in which the ticker runs is painted whole, so the owner reads
+/// the new phase without a signal.
 #[derive(Clone)]
 struct PaintedClock {
-    /// Set by each paint, taken by each ticker call.
+    /// Set by each paint and taken by each call of the ticker.
     painted: Rc<Cell<bool>>,
     motion: Ticker,
     foreground: Signal<bool>,
@@ -139,8 +115,7 @@ struct PaintedClock {
 }
 
 impl PaintedClock {
-    /// A stopped clock of `count` steps per `period_ms` (`slow_count` while the host asks to
-    /// save power), in the current scope (the widget's), so it goes with the widget.
+    /// A stopped clock in the current scope.
     fn new(cx: &BuildCx, period_ms: f32, count: u32, slow_count: u32) -> PaintedClock {
         let painted = Rc::new(Cell::new(false));
         let foreground = cx.env().foreground;
@@ -150,7 +125,7 @@ impl PaintedClock {
         let me: Rc<Cell<Option<Ticker>>> = Rc::default();
         let handle = Rc::clone(&me);
         let motion = ticker(move |_| {
-            // Not painted since the last call, or in the background: stop asking for frames.
+            // Not painted since the last call, or in the background.
             if !seen.replace(false) || !foreground.get_untracked() {
                 return false;
             }
@@ -171,12 +146,8 @@ impl PaintedClock {
         }
     }
 
-    /// Called by every paint of the owner, before it reads the phase: notes the paint, and
-    /// starts the motion while the app is in the foreground. A clock that starts takes the
-    /// frame clock's step at once and sleeps to the next one, so this paint shows the right
-    /// step and no frame comes outside the step rate; a running clock (asleep or not) is left
-    /// as it is. Allowed in a paint callback: it reads signals (the frame time untracked), sets
-    /// plain cells and a ticker's flags, and makes nothing.
+    /// Call it in every paint of the owner, before it reads the phase. It starts a stopped clock at
+    /// the frame clock's current step.
     fn painted(&self) {
         self.painted.set(true);
         if self.foreground.get() && !self.motion.is_running() {
@@ -188,7 +159,7 @@ impl PaintedClock {
     }
 }
 
-/// A spinner: see [`spinner`].
+/// See [`spinner`].
 #[must_use]
 pub struct Spinner {
     size: f32,
@@ -196,17 +167,14 @@ pub struct Spinner {
     words: Option<TextValue>,
 }
 
-/// An indeterminate progress indicator: eight `Primary` dots on a circle, 24 dp across, whose
-/// lead dot steps round once a second with the others fading behind it.
+/// Eight dots on a circle, for work of unknown length. It is 24 dp wide and does not grow with the
+/// font scale.
 ///
-/// Its picture changes eight times a second, and it asks for a frame only then (not every
-/// display frame); it keeps that rate while the host asks to save power
-/// ([`Env::power_saving`](framebind_core::Env::power_saving)), as a slower spinner would read as
-/// stuck. It moves only while it is painted and the app is in the foreground; once
-/// it is not, its drawn frames stop within a step, and its last wake (which draws nothing) can
-/// come up to one step later (see the module docs). To accessibility services it is a progress
-/// indicator named "Loading" (see [`Spinner::label`]), or named by the words beside it (see
-/// [`Spinner::text`]). It keeps its size whatever the font scale.
+/// It draws eight frames a second, and none while it is off the screen or the app is in the
+/// background.
+///
+/// Screen readers read it as a progress indicator with the name "Loading", or with its
+/// [text](Spinner::text) as the name.
 pub fn spinner() -> Spinner {
     Spinner {
         size: ICON_SIZE,
@@ -216,25 +184,21 @@ pub fn spinner() -> Spinner {
 }
 
 impl Spinner {
-    /// The side of its square, in dp; 24 by default.
+    /// The side of its square, in dp. 24 by default.
     pub fn size(mut self, dp: f32) -> Self {
         self.size = dp;
         self
     }
 
-    /// What accessibility services call it, following what `label` reads; "Loading" by
-    /// default, or the words of [`text`](Spinner::text) when it has them. Say what is loading
-    /// when the screen shows more than one. A label set here wins over the words as the name.
+    /// The name for screen readers. It wins over the [text](Spinner::text). Say what is loading
+    /// when the screen shows more than one spinner.
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
         self.label = Some(label.into().into_reader());
         self
     }
 
-    /// Words beside the spinner, in `Label` type, following what `t` reads ("Signing in"). The
-    /// spinner and its words are a row [`SPACE.s`](SPACE) apart, centred on the cross axis. The
-    /// words are the spinner's accessible name unless [`label`](Spinner::label) sets another, so
-    /// a screen reader reads one name, on the progress indicator, and the words' own node is
-    /// hidden. The spinner keeps its size at any font scale, and the words follow it.
+    /// Words beside the spinner, such as "Signing in". They are also its name for screen readers
+    /// unless [`label`](Spinner::label) sets another.
     pub fn text(mut self, t: impl Into<TextValue>) -> Self {
         self.words = Some(t.into());
         self
@@ -252,11 +216,8 @@ impl View for Spinner {
             move |cx: &mut BuildCx| build_dots(cx, size, name),
             move |cx: &mut BuildCx| {
                 let e = text(words).style(TypeRole::Label).build(cx);
-                // The progress indicator carries the words.
-                cx.bind_semantics(e, || Semantics {
-                    hidden: true,
-                    ..Semantics::default()
-                });
+                // The progress indicator already has the words as its name.
+                cx.bind_semantics(e, hidden);
                 e
             },
         ))
@@ -266,26 +227,18 @@ impl View for Spinner {
     }
 }
 
-/// The name of a spinner that has neither a label nor words.
 fn default_label() -> Rc<dyn Fn() -> String> {
     Rc::new(|| "Loading".to_owned())
 }
 
-/// The spinner's canvas of dots, named `label`, `size` dp square.
 fn build_dots(cx: &mut BuildCx, size: f32, label: Rc<dyn Fn() -> String>) -> ElementId {
     let source = theme_source(cx);
-    // Eight steps a second in either mode: a slower spinner would read as stuck.
+    // The same when saving power, as a slower spinner would look stuck.
     let clock = PaintedClock::new(cx, SPIN_MS, u32::from(DOTS), u32::from(DOTS));
-    let style = LayoutStyle {
-        width: Dimension::Dp(size),
-        height: Dimension::Dp(size),
-        shrink: 0.0,
-        ..LayoutStyle::default()
-    };
-    let e = cx.canvas(style, move |p| {
+    let e = cx.canvas(square(size), move |p| {
         clock.painted();
         let ink = source.get().colors.primary;
-        // The phase's step: which dot leads.
+        // Which dot leads.
         let lead = (clock.phase.get() * f32::from(DOTS)) as u8 % DOTS;
         dots(p, ink, lead);
     });
@@ -297,7 +250,7 @@ fn build_dots(cx: &mut BuildCx, size: f32, label: Rc<dyn Fn() -> String>) -> Ele
     e
 }
 
-/// The spinner's dots, clockwise from the top, `lead` the most opaque.
+/// Clockwise from the top. `lead` is the most opaque.
 fn dots(p: &mut Painter<'_>, ink: Rgba, lead: u8) {
     let (w, h) = p.size();
     let side = w.min(h);
@@ -307,7 +260,6 @@ fn dots(p: &mut Painter<'_>, ink: Rgba, lead: u8) {
     for i in 0..DOTS {
         let angle = TAU * f32::from(i) / f32::from(DOTS);
         let (x, y) = (cx + radius * angle.sin(), cy - radius * angle.cos());
-        // How many steps this dot is behind the lead one.
         let behind = (lead + DOTS - i) % DOTS;
         let opacity = 1.0 - (1.0 - TAIL_OPACITY) * f32::from(behind) / f32::from(DOTS - 1);
         let rect = PaintRect::new(x - dot / 2.0, y - dot / 2.0, dot, dot);
@@ -322,19 +274,14 @@ pub struct ProgressBar {
     label: Rc<dyn Fn() -> String>,
 }
 
-/// A 4 dp bar across its parent's width: an `Outline` track with a `Primary` fill.
+/// A thin bar across its parent's width. `value` returns the share that is done, from 0 to 1, or
+/// `None` for work of unknown length, which shows a segment that sweeps across the track.
 ///
-/// `value` gives how far the work has got: `Some(0.0..=1.0)` fills that share of the track
-/// (a value outside is clamped, NaN is 0), and `None` shows that work is under way without a
-/// measure, as a segment sweeping across the track. Only that sweep moves, and only while
-/// the bar is painted and the app is in the foreground (see the module docs). The sweep is
-/// drawn 32 times a second, in even steps, not at the display's rate, and 16 times a second
-/// while the host asks to save power ([`Env::power_saving`](framebind_core::Env::power_saving)): a
-/// change applies from the next step, and the segment goes on from where it is.
+/// The sweep draws 32 frames a second, or 16 while the host asks to save power, and none while the
+/// bar is off the screen or the app is in the background.
 ///
-/// To accessibility services it is a progress indicator named "Progress" (see
-/// [`ProgressBar::label`]) whose value is the percentage ("40%"), or none while it has no
-/// measure: a screen reader reads the value where it is, and nothing is announced.
+/// Screen readers read it as a progress indicator with the name "Progress" ([`ProgressBar::label`])
+/// and the percentage as its value. Changes are not announced.
 ///
 /// ```
 /// use framebind_core::{View, signal};
@@ -355,17 +302,16 @@ pub fn progress_bar(value: impl Fn() -> Option<f32> + 'static) -> ProgressBar {
 }
 
 impl ProgressBar {
-    /// What accessibility services call it, following what `label` reads; "Progress" by
-    /// default. Say what it measures ("Upload").
+    /// The name for screen readers. Say what the bar measures, such as "Upload".
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
         self.label = label.into().into_reader();
         self
     }
 }
 
-/// `v` clamped into 0..=1, NaN as 0.
+/// NaN is 0.
 fn clamp_share(v: f32) -> f32 {
-    // `<= 0.0` holds for -0.0 too, which `clamp` keeps (and would read "-0%").
+    // `<= 0.0` also catches -0.0, which would be read out as "-0%".
     if v.is_nan() || v <= 0.0 {
         0.0
     } else {
@@ -377,7 +323,6 @@ impl View for ProgressBar {
     fn build(self, cx: &mut BuildCx) -> ElementId {
         let ProgressBar { value, label } = self;
         let source = theme_source(cx);
-        // Stepped at SWEEP_FPS (SLOW_SWEEP_FPS while power saving): equal steps per sweep.
         let clock = PaintedClock::new(cx, SWEEP_MS, SWEEP_STEPS, SLOW_SWEEP_STEPS);
         let style = LayoutStyle {
             width: Dimension::Percent(100.0),
@@ -395,18 +340,16 @@ impl View for ProgressBar {
             p.fill_rect(PaintRect::new(0.0, 0.0, w, h), round, c.outline);
             match read() {
                 Some(v) => {
-                    // Measured: the sweep stops now, not a step later (a ticker's flag, which
-                    // a paint may set).
+                    // Stops the sweep now and not a step later.
                     clock.motion.stop();
                     let filled = w * clamp_share(v);
                     p.fill_rect(PaintRect::new(0.0, 0.0, filled, h), round, accent);
                 }
                 None => {
-                    // Only the sweep moves; a measured bar asks for no frames.
                     clock.painted();
                     let segment = w * SEGMENT_SHARE;
                     let x = -segment + (w + segment) * clock.phase.get();
-                    // The canvas clips to its box: the segment slides in and out at the ends.
+                    // The canvas clips to its box, so the segment slides in and out at the ends.
                     p.fill_rect(PaintRect::new(x, 0.0, segment, h), round, accent);
                 }
             }

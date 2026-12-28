@@ -7,7 +7,6 @@ const _: () = {
     send_sync::<MappedFile>();
 };
 
-/// A fresh directory under the system's temporary directory, removed on drop.
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -35,13 +34,11 @@ impl Drop for TempDir {
     }
 }
 
-/// [`MappedFile::open_in`] on a test's own file, at most 1 MiB.
 fn open_in(path: &Path, folders: &[&str]) -> Option<MappedFile> {
     // SAFETY: only the test that made the file has it, and none writes it while it is mapped.
     unsafe { MappedFile::open_in(path, 1 << 20, folders) }
 }
 
-/// [`MappedFile::open_root_owned_in`], at most 1 MiB.
 #[cfg(not(target_os = "ios"))]
 fn open_root_owned_in(path: &Path, folders: &[&str]) -> Option<MappedFile> {
     // SAFETY: a test's own file, as above, or `/etc/passwd`, which the system's tools replace by a
@@ -49,7 +46,7 @@ fn open_root_owned_in(path: &Path, folders: &[&str]) -> Option<MappedFile> {
     unsafe { MappedFile::open_root_owned_in(path, 1 << 20, folders) }
 }
 
-/// A few pages and an odd tail, every byte different from its neighbours.
+/// Every byte differs from its neighbours.
 fn sample() -> Vec<u8> {
     (0..3 * 16384 + 1234)
         .map(|i: u32| (i * 7 % 251) as u8)
@@ -63,7 +60,6 @@ fn mapped_bytes_are_the_files_bytes() {
     let path = dir.file("font.ttf", &bytes);
     let mapped = map_file(&path, 1 << 20).expect("mapped");
     assert_eq!(mapped.as_ref(), bytes.as_slice());
-    // Exactly at the cap is allowed.
     assert!(map_file(&path, bytes.len() as u64).is_some());
 }
 
@@ -93,11 +89,10 @@ fn the_mapping_outlives_the_file_handle_and_the_name() {
     let dir = TempDir::new();
     let bytes = sample();
     let path = dir.file("font.ttf", &bytes);
-    // `map_file` closes its handle before returning; unlinking the name leaves the pages.
+    // Unlinking the name leaves the mapped pages.
     let mapped = map_file(&path, 1 << 20).expect("mapped");
     std::fs::remove_file(&path).expect("unlink");
     assert_eq!(mapped.as_ref(), bytes.as_slice());
-    // Usable from another thread, and unmapped there.
     let len = std::thread::spawn(move || mapped.as_ref().len())
         .join()
         .expect("thread");
@@ -127,12 +122,9 @@ fn only_read_only_system_locations_count() {
     ] {
         assert!(!under_system_dirs(Path::new(path)), "{path}");
     }
-    // Resolved first: a relative path, a missing one and one whose `..` leaves the system
-    // partition are not system paths.
     for path in ["fonts/x.ttf", "/system/../data/x", "/data/local/tmp/x.ttf"] {
         assert!(system_path(Path::new(path)).is_none(), "{path}");
     }
-    // A temporary file is not a system font, so `open` does not map it.
     let dir = TempDir::new();
     let path = dir.file("font.ttf", &sample());
     assert!(system_path(&path).is_none());
@@ -141,7 +133,6 @@ fn only_read_only_system_locations_count() {
 
 #[test]
 fn links_are_judged_and_mapped_by_their_target() {
-    // A link to a temporary file is not a system path, and maps the file it names.
     let dir = TempDir::new();
     let target = dir.file("font.ttf", &sample());
     let link = dir.0.join("link.ttf");
@@ -165,8 +156,7 @@ fn a_file_len_matches_its_bytes() {
 
 #[test]
 fn open_in_takes_the_folders_it_is_given() {
-    // A mapped copy of a temporary file is refused by the Android list and taken by a list that
-    // names its folder (resolved: the temporary folder can itself sit behind a link).
+    // The folder is resolved, since the temporary folder can itself be behind a link.
     let dir = TempDir::new();
     let path = dir.file("font.ttf", &sample());
     let real = std::fs::canonicalize(&dir.0).expect("canonical");
@@ -235,7 +225,7 @@ fn a_file_others_can_write_is_not_mapped() {
     use std::os::unix::fs::PermissionsExt;
     let dir = TempDir::new();
     let path = dir.file("font.ttf", &sample());
-    // Everyone may write it, so it is refused when the tests run as root too.
+    // Writable by everyone, so it is refused even if the tests run as root.
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).expect("chmod");
     let real = std::fs::canonicalize(&dir.0).expect("canonical");
     let folder = real.to_str().expect("utf-8 temp folder");
@@ -246,7 +236,7 @@ fn a_file_others_can_write_is_not_mapped() {
 #[test]
 #[cfg(not(target_os = "ios"))]
 fn a_root_owned_file_is_mapped() {
-    // A root-owned 644 file every Unix has; `/etc` is itself a link on a Mac.
+    // Every Unix has this file, owned by root with mode 644. `/etc` is a link on a Mac.
     let path = std::fs::canonicalize("/etc/passwd").expect("a Unix has one");
     let folder = path.parent().and_then(Path::to_str).expect("its folder");
     let bytes = std::fs::read(&path).expect("readable");
@@ -258,12 +248,11 @@ fn a_root_owned_file_is_mapped() {
     );
 }
 
-/// A hang guard for an open that must not wait.
 #[cfg(not(target_os = "ios"))]
 const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// What `open` answers for `pipe`, a pipe nobody writes to, or `None` when it still waits after
-/// [`WAIT`]. Then the pipe gets a writer, so the waiting thread ends.
+/// The result of `open` on a pipe without a writer, or `None` if it still waits after [`WAIT`]. The
+/// pipe then gets a writer, so that the thread ends.
 #[cfg(not(target_os = "ios"))]
 fn opened_in_time(pipe: &Path, open: impl FnOnce(&Path) -> bool + Send + 'static) -> Option<bool> {
     let (answer, answers) = std::sync::mpsc::channel();
@@ -271,7 +260,7 @@ fn opened_in_time(pipe: &Path, open: impl FnOnce(&Path) -> bool + Send + 'static
     let opener = std::thread::spawn(move || answer.send(open(&path)));
     let opened = answers.recv_timeout(WAIT).ok();
     if opened.is_none() {
-        // Opened for both, which never waits for another end of the pipe.
+        // Opening a pipe for both directions never waits.
         let both = File::options().read(true).write(true).open(pipe);
         let _ = opener.join();
         drop(both);
@@ -296,14 +285,13 @@ fn opening_a_pipe_never_waits() {
     let roots = opened_in_time(&pipe, move |path| {
         open_root_owned_in(path, &[&root_folder]).is_some()
     });
-    // `None`: the open waited for a writer. A pipe is no font either way.
     assert_eq!([read, mapped, roots], [Some(false); 3]);
 }
 
 #[test]
 #[cfg(not(target_os = "ios"))]
 fn a_root_owned_files_link_is_refused() {
-    // A link put at the resolved path after it was resolved, to a file that passes the check.
+    // A link put at the path after it was resolved.
     let target = std::fs::canonicalize("/etc/passwd").expect("a Unix has one");
     let dir = TempDir::new();
     let link = dir.0.join("font.ttf");

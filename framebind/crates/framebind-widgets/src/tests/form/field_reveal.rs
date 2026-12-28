@@ -1,5 +1,5 @@
-//! The field's reveal reaches its error line (`BuildCx::bind_reveal_below`): a focused field asks
-//! its `on_reveal` ancestor to show the line under the box, so the keyboard does not cover it.
+//! A focused field asks its `on_reveal` ancestor to show the error line under the box too, so the
+//! keyboard does not cover it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -22,7 +22,6 @@ struct Revealing {
     asks: Rc<RefCell<Vec<(f32, f32)>>>,
 }
 
-/// The env and the message signal, made inside the root's build.
 type Made = Rc<RefCell<Option<(Env, Signal<Option<&'static str>>)>>>;
 
 fn revealing(error: Option<&'static str>) -> Revealing {
@@ -90,8 +89,6 @@ fn without_an_error_the_reveal_is_the_caret_plus_its_margin() {
     );
 }
 
-/// The usual order: the field has the focus (and the keyboard) when its error appears. The
-/// field asks for its reveal again, so the new line is shown too.
 #[test]
 fn an_error_that_appears_under_a_focused_field_is_revealed() {
     let mut r = revealing(None);

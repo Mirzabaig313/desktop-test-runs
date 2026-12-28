@@ -1,23 +1,12 @@
-//! The text store's bookkeeping, kept in the shell's input beside the driver: the locks and the
-//! composing range of `crate::tsf_map`, where the app's requests point the text services, the
-//! field's text as they know it, and the work owed to the window.
+//! The text store's bookkeeping: its locks, its composing range, and what the text services have
+//! yet to be told.
 //!
-//! **The app's requests.** `StartInput` names the field and its kind ([`TsfFocus::of`]); one with
-//! `focus_moved`, or one that changes the document manager, is a new field: its context starts
-//! again, and what was owed of the old one is dropped. Until the window takes that work the store
-//! serves no field ([`TextStore::serves_field`]): the text services still have the old context,
-//! and a call through it is about the field before. A `StartInput` on the field that had the
-//! focus says its text or config changed other than by the text services: the whole text and
-//! the selection are owed, and their composition ends. `HideKeyboard` leaves the fields;
-//! `SelectionChanged` owes the selection and the text's place, and, when the app's composing
-//! range is gone while a text service composes, ends the composition. `ShowKeyboard` changes
-//! nothing: the touch keyboard follows the focus.
+//! A change of the field's text counts as the text service's own while one of its calls runs
+//! ([`TextStore::service_call`]). Any other change is owed to it as a notice. Nothing about a
+//! secret field is ever owed.
 //!
-//! **The text as the text services know it** is the field's revision and length after the last
-//! notice or edit of theirs. After every call into the app a new revision is a change of the
-//! app's own, owed as the whole text; inside a call of a text service
-//! ([`TextStore::service_call`]) it is the service's, owed nothing. A secret field is never
-//! read: nothing of it is owed.
+//! A new field starts with nothing: what was owed for the old one is dropped, and the store serves
+//! no field until the window has made the new context.
 
 use std::fmt;
 
@@ -33,30 +22,28 @@ use crate::input::WindowsInput;
 use crate::tsf_map::composition::CompositionMap;
 use crate::tsf_map::lock::{Change, LockBook, Notices};
 
-/// The field's text as the text services know it.
+/// The text as the text services know it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Known {
     /// `App::ime_revision`.
     revision: u64,
-    /// Its length in UTF-16 units.
+    /// In UTF-16 units.
     len: usize,
 }
 
-/// The text store's bookkeeping (module docs).
-///
-/// Its `Debug` prints no length and no range.
+/// `Debug` prints no length and no range.
 pub(crate) struct TextStore {
     pub(crate) locks: LockBook,
     pub(crate) composition: CompositionMap,
-    /// Where the app's last requests point the text services.
+    /// Where the app wants the text services.
     focus: TsfFocus,
-    /// The focus the window is not told yet.
+    /// Not yet told to the window.
     focus_owed: Option<FocusChange>,
-    /// The app ended a composition the text services run.
+    /// The app ended a composition that the text services still run.
     end_owed: bool,
-    /// `None` while no field is served, and for a new field until it is read.
+    /// `None` without a field, and for a new one until it is read.
     known: Option<Known>,
-    /// A method of the store runs: what the app changes now is the text service's own.
+    /// A method of the store runs.
     service_call: bool,
 }
 
@@ -70,7 +57,6 @@ impl fmt::Debug for TextStore {
 }
 
 impl TextStore {
-    /// No field, nothing owed.
     pub(crate) fn new() -> TextStore {
         TextStore {
             locks: LockBook::default(),
@@ -83,8 +69,8 @@ impl TextStore {
         }
     }
 
-    /// Where the app's requests point the text services, for a key: nothing while a new field
-    /// waits for its context, since the key would go through the context of the field before.
+    /// The focus for a key. It is [`TsfFocus::Nothing`] while a new field waits for its context,
+    /// since the key would go through the old one.
     pub(crate) fn key_focus(&self) -> TsfFocus {
         if self.awaits_context() {
             return TsfFocus::Nothing;
@@ -92,31 +78,28 @@ impl TextStore {
         self.focus
     }
 
-    /// Whether the store may serve the focused field: the app's requests point the text services
-    /// at one, and it is not a new one that waits for its context.
     pub(crate) fn serves_field(&self) -> bool {
         self.focus.is_field() && !self.awaits_context()
     }
 
-    /// Whether a new field waits for its context, which the window's next step can give it: no
-    /// lock is held. The old field's context goes first.
+    /// Whether the window can now replace the old field's context. It has to wait while a lock is
+    /// held.
     pub(crate) fn leaves_field(&self) -> bool {
         self.locks.held().is_none() && self.awaits_context()
     }
 
-    /// Whether the app's focus is on a new field the window has not told the text services of:
-    /// a call that comes now comes through the context of the field before.
+    /// Whether a new field has the focus and the window has not made its context.
     fn awaits_context(&self) -> bool {
         self.focus_owed.is_some_and(|owed| owed.fresh)
     }
 
-    /// A method of the store starts (`true`) or returned (`false`).
+    /// Marks the start (`true`) and the end of a store method.
     pub(crate) fn service_call(&mut self, running: bool) {
         self.service_call = running;
     }
 
-    /// Takes one of the app's requests (module docs); one that is not the text input's comes
-    /// back.
+    /// Handles the text input's requests and hands any other back. The touch keyboard follows the
+    /// focus, so `ShowKeyboard` needs nothing.
     pub(crate) fn request(&mut self, request: PlatformRequest) -> Option<PlatformRequest> {
         match request {
             PlatformRequest::StartInput {
@@ -141,8 +124,7 @@ impl TextStore {
         None
     }
 
-    /// After every call into the app: a new revision of the served field is a change the text
-    /// services are owed, unless one of them made it. No heap operation.
+    /// Records what the last call into the app changed in the field's text.
     pub(crate) fn after_app_call(&mut self, app: &App) {
         if !self.focus.is_field() {
             return;
@@ -161,16 +143,14 @@ impl TextStore {
         self.known = Some(now);
     }
 
-    /// The window moved on the screen: the field's place is owed.
+    /// The window moved, and the field with it.
     pub(crate) fn moved(&mut self) {
         if self.focus.is_field() {
             self.locks.app_changed(Change::Layout);
         }
     }
 
-    /// The work for the window (module docs of `tsf`), taken, with the field `core` serves now.
-    /// Nothing while a text service holds a lock: it waits for the lock's end. The notices of a
-    /// field the window leaves are dropped. No heap operation.
+    /// Takes the work for the window. There is none while a text service holds a lock.
     pub(crate) fn take_work(&mut self, core: &HostCore) -> TextWork {
         if self.locks.held().is_some() {
             return TextWork::default();
@@ -185,22 +165,19 @@ impl TextStore {
         }
     }
 
-    /// The notices a lock's end owes, for a field of `len` units: none while a new field waits
-    /// for its focus, which the next [`TextStore::take_work`] gives.
+    /// The notices for the end of a lock.
     pub(crate) fn lock_notices(&mut self, len: usize) -> Option<Notices> {
         self.take_notices(len, self.focus_owed)
     }
 
-    /// The notices owed, taken; dropped when the text services move to a new field (`focus`),
-    /// since they are about the field they leave. Nothing of a field not served is owed.
+    /// Drops the notices when a new field has the focus, since they are about the old one.
     fn take_notices(&mut self, len: usize, focus: Option<FocusChange>) -> Option<Notices> {
         let notices = self.locks.take_notices(len);
         notices.filter(|_| !focus.is_some_and(|change| change.fresh))
     }
 
-    /// The app asked for `focus`: a new field (`moved`, or another document manager) starts
-    /// again; the field that had it owes its whole text, `len` units now, and its selection, and
-    /// a composition of the text services' ends.
+    /// Handles the app's `focus`. If the same field starts its input again, its text or config
+    /// changed: all of its text is owed, `len` units now, and a composition ends.
     fn start(&mut self, focus: TsfFocus, moved: bool, len: usize) {
         let fresh = moved || focus.changes_manager(self.focus);
         if fresh || focus != self.focus {
@@ -214,8 +191,8 @@ impl TextStore {
             return;
         }
         if focus.is_field() {
-            // Inside a call of a text service, the service knows the length its edit gave it,
-            // the one the field has now; else the one it was last told.
+            // Inside its own call a text service knows the field's present length. Otherwise it
+            // knows the one it was last told.
             let old_len = match self.known {
                 Some(known) if !self.service_call => known.len,
                 _ => len,
@@ -226,7 +203,6 @@ impl TextStore {
         }
     }
 
-    /// The app's composition ended, or its input started again: the text services' ends too.
     fn end_composition(&mut self) {
         if self.composition.is_composing() {
             self.composition.forget();
@@ -235,20 +211,17 @@ impl TextStore {
     }
 }
 
-/// The text store's calls on the driver, as the window's client makes them.
+/// The text store's calls on the driver.
 pub(crate) trait StoreCalls {
-    /// Runs `body`, one method of the store, on the core and the bookkeeping as a call of the
-    /// text service's own: what the app changes in it is not owed back. `body` says whether a
-    /// frame is wanted; the answer is what wakes the app next. A panic in `body` leaves the call
-    /// marked running, and the window closes after it (`WindowState::store_method`).
+    /// Runs a store method as the text service's own call. `body` returns whether a frame is
+    /// wanted. A panic leaves the call marked as running, but the window closes after it.
     fn store_call(
         &mut self,
         body: &mut dyn FnMut(&mut HostCore, &mut TextStore) -> bool,
         now_ns: i64,
     ) -> NextWake;
 
-    /// The work for the window, taken (`TextStore::take_work`); `moved` says the window moved
-    /// on the screen since the last take.
+    /// Takes the work for the window. `moved` says that the window has moved since the last call.
     fn text_work(&mut self, moved: bool) -> TextWork;
 }
 

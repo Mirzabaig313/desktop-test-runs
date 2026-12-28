@@ -1,6 +1,5 @@
-//! The loop's handles on Windows: the wake event, the deadline timer, the wait over them and the
-//! thread's messages, and the frame clock; the close's wait for the render thread
-//! ([`ReleaseEvent`]); and the process's CPU time.
+//! The loop's handles, its wait and its clock, and the event the close waits on for the render
+//! thread ([`ReleaseEvent`]).
 
 use std::cell::Cell;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -24,22 +23,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::{MemoryWatch, Ready, TimerSetting, Woken};
 use crate::messages::pointer::counter_ns;
 
-/// The wake event and the deadline timer. Both reset themselves when a wait takes them.
+/// Both the event and the timer reset when a wait takes them.
 pub(crate) struct Waits {
-    /// Shared with the wake hook, which can outlive the loop on a sender's thread.
+    /// Shared with the wake hook, which can outlive the loop on another thread.
     wake: Arc<OwnedHandle>,
     timer: OwnedHandle,
-    /// Whether the timer was set since it was last cancelled or taken: a frame that wants another
-    /// one cancels it every time, and most have no timer to cancel.
+    /// Saves a call to Windows for each frame that cancels a timer that is not set.
     timer_set: Cell<bool>,
-    /// The low and the high memory notifications, in that order; an event never set in place of
-    /// one Windows refused, so the wait's places stay the same and that one never fires.
+    /// The low notification, then the high one. If Windows refuses one, an event that is never set
+    /// takes its place.
     memory: [OwnedHandle; 2],
     watch: Cell<MemoryWatch>,
 }
 
 impl Waits {
-    /// The two handles, unnamed and of this process alone, or `None` when Windows has none left.
+    /// `None` when Windows gives no handle.
     pub(crate) fn new() -> Option<Waits> {
         // SAFETY: no attributes and no name are allowed.
         let wake = unsafe { CreateEventW(None, false, false, None) };
@@ -52,8 +50,8 @@ impl Waits {
                 TIMER_ALL_ACCESS.0,
             )
         };
-        // Both are owned before either is looked at, so one is closed when the other failed.
-        // SAFETY: each was made by the call above and given to nobody else.
+        // Both are owned before either is checked, so one is closed when the other failed.
+        // SAFETY: each handle was made above and has no other owner.
         let own =
             |made: windows::core::Result<HANDLE>| made.ok().map(|made| unsafe { owned(made) });
         let (wake, timer) = (own(wake), own(timer));
@@ -70,9 +68,7 @@ impl Waits {
         })
     }
 
-    /// The signal that wakes the loop, from any thread. It is the wake latch's: one `SetEvent`,
-    /// which sends no message. A wait that has not begun finds the event set. The handle is open
-    /// and an event, so the call does not fail.
+    /// Wakes the loop, from any thread. If the loop is not waiting yet, its next wait ends at once.
     pub(crate) fn wake_signal(&self) -> impl Fn() + Send + Sync + 'static {
         let wake = Arc::clone(&self.wake);
         move || {
@@ -81,8 +77,8 @@ impl Waits {
         }
     }
 
-    /// Sets, cancels or keeps the timer; false when Windows refuses. A cancelled timer that has
-    /// fired loses its signal too, so it ends no wait.
+    /// False when Windows refuses. Cancelling also takes the signal of a timer that has already
+    /// fired.
     pub(crate) fn set_timer(&self, setting: TimerSetting) -> bool {
         let timer = handle(&self.timer);
         match setting {
@@ -96,15 +92,15 @@ impl Waits {
             }
             TimerSetting::Fire { due_100ns } => {
                 self.timer_set.set(true);
-                // SAFETY: the timer is open and `due_100ns` outlives the call. A period of 0 is
-                // one shot, and no routine is called.
+                // SAFETY: the timer is open and `due_100ns` outlives the call. No callback is
+                // passed, and a period of 0 fires once.
                 unsafe { SetWaitableTimer(timer, &due_100ns, 0, None, None, false) }.is_ok()
             }
         }
     }
 
-    /// Waits, with no timeout, until the event or the timer is set or the thread has a message,
-    /// one that came before the wait too. `None` when the wait failed.
+    /// Waits for the next thing to do. Messages that came before the wait end it too. `None` when
+    /// the wait failed.
     pub(crate) fn wait(&self) -> Option<Ready> {
         let watch = self.watch.get();
         let memory = &self.memory[usize::from(watch == MemoryWatch::High)];
@@ -127,13 +123,11 @@ impl Waits {
         Some(ready)
     }
 
-    /// Hands every message of this thread's queue to its window, until none is left.
-    ///
-    /// **This runs window procedures.** Nothing of a window is borrowed when it is called.
+    /// Runs the thread's messages until none is left. This calls window procedures, so the caller
+    /// holds no borrow of a window's state.
     pub(crate) fn run_messages(&self) {
         let mut message = MSG::default();
-        // SAFETY: `message` takes one message and outlives each call. `DispatchMessageW` calls the
-        // procedure of the window the message names, with what Windows put in it.
+        // SAFETY: `message` outlives each call. `DispatchMessageW` gets what Windows wrote into it.
         unsafe {
             while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
                 let _ = TranslateMessage(&message);
@@ -142,70 +136,67 @@ impl Waits {
         }
     }
 
-    /// Whether the timer has fired, taking its signal.
+    /// Whether the timer has fired. Takes its signal.
     fn take_timer(&self) -> bool {
-        // SAFETY: the timer is open; a wait of 0 ms only looks.
+        // SAFETY: the timer is open. A wait of 0 ms only looks.
         unsafe { WaitForSingleObject(handle(&self.timer), 0) == WAIT_OBJECT_0 }
     }
 }
 
-/// The memory notification of `kind`, or an event never set when Windows refuses one: the wait
-/// then never wakes for it. `None` when Windows has no handle left at all.
+/// Falls back to an event that is never set when Windows refuses the notification. `None` when it
+/// gives no handle at all.
 fn memory_notification(
     kind: windows::Win32::System::Memory::MEMORY_RESOURCE_NOTIFICATION_TYPE,
 ) -> Option<OwnedHandle> {
     // SAFETY: the type is one of the two Windows defines.
     let made = unsafe { CreateMemoryResourceNotification(kind) }
-        // SAFETY: no attributes and no name; a manual-reset event that is never set.
+        // SAFETY: no attributes and no name are allowed.
         .or_else(|_| unsafe { CreateEventW(None, true, false, None) });
-    // SAFETY: made by the call above and given to nobody else. The notification's handle is
-    // closed with `CloseHandle`, as `OwnedHandle` does.
+    // SAFETY: made above, with no other owner. `CloseHandle`, which `OwnedHandle` calls, closes
+    // both kinds.
     made.ok().map(|made| unsafe { owned(made) })
 }
 
-/// The frame clock: `QueryPerformanceCounter` in ns, the clock of every time a client is given
-/// and of a pointer's own times ([`counter_ns`]).
+/// The frame clock in ns, from the performance counter. Pointer times use the same clock
+/// ([`counter_ns`]).
 pub(crate) fn now_ns() -> i64 {
     let mut count = 0;
-    // SAFETY: `count` takes one number. It does not fail on any Windows this host runs on.
+    // SAFETY: `count` outlives the call, which never fails on a supported Windows.
     let _ = unsafe { QueryPerformanceCounter(&mut count) };
     counter_ns(u64::try_from(count).unwrap_or(0), counter_frequency())
 }
 
-/// The ticks a second of the performance counter, read once; 0, which gives the time 0, when
-/// Windows refuses.
+/// Ticks per second of the performance counter, or 0 if Windows refuses.
 pub(crate) fn counter_frequency() -> u64 {
     static FREQUENCY: OnceLock<u64> = OnceLock::new();
     *FREQUENCY.get_or_init(|| {
         let mut frequency = 0;
-        // SAFETY: `frequency` takes one number. It does not fail on any Windows this host runs on,
-        // and a 0 would give the time 0.
+        // SAFETY: `frequency` outlives the call, which never fails on a supported Windows.
         let _ = unsafe { QueryPerformanceFrequency(&mut frequency) };
         u64::try_from(frequency).unwrap_or(0)
     })
 }
 
-/// The event a backend's release sets, from the thread that dropped it, and the close's wait for
-/// it on the UI thread. It resets itself when a wait takes it, so a set left by an earlier
-/// backend ends one wait only; the caller looks at its release after each.
+/// Set by the thread that dropped a render backend, and waited for on the UI thread by the close.
+/// An earlier backend may have left it set, so the caller checks its release after each wait.
 pub(crate) struct ReleaseEvent {
     /// Shared with the signals, which can outlive the window on the render thread.
     event: Arc<OwnedHandle>,
 }
 
 impl ReleaseEvent {
-    /// An unnamed event of this process, not set, or `None` when Windows has none left.
+    /// `None` when Windows gives no handle.
     pub(crate) fn new() -> Option<ReleaseEvent> {
-        // SAFETY: no attributes and no name; an auto-reset event that starts not set.
+        // SAFETY: no attributes and no name are allowed.
         let made = unsafe { CreateEventW(None, false, false, None) }.ok()?;
-        // SAFETY: made by the call above and given to nobody else.
+        // SAFETY: made above, with no other owner.
         let event = unsafe { owned(made) };
         Some(ReleaseEvent {
             event: Arc::new(event),
         })
     }
 
-    /// The signal a release calls: one `SetEvent`, from any thread, which sends no message.
+    /// Sets the event, from any thread.
     pub(crate) fn signal(&self) -> Box<dyn Fn() + Send + Sync> {
         let event = Arc::clone(&self.event);
         Box::new(move || {
@@ -214,13 +205,11 @@ impl ReleaseEvent {
         })
     }
 
-    /// Waits until the event is set, and while it waits lets each message another thread sends
-    /// this one run (`PeekMessageW` with `PM_QS_SENDMESSAGE`, which runs the sent messages and
-    /// leaves the posted ones in the queue): a render thread whose graphics driver sends the
-    /// window a message gets its answer. False when the wait failed.
+    /// Waits until the event is set. Messages that other threads send meanwhile are handled, since
+    /// a graphics driver on the render thread may send the window one and wait for the answer.
+    /// Posted messages stay in the queue. False when the wait failed.
     ///
-    /// **This runs window procedures,** for sent messages only. Nothing of a window is borrowed
-    /// when it is called: the closing client is out of its window's state.
+    /// This calls window procedures, so the caller holds no borrow of a window's state.
     pub(crate) fn wait_sent(&self) -> bool {
         let handles = [handle(&self.event)];
         loop {
@@ -230,7 +219,7 @@ impl ReleaseEvent {
                     Some(&handles),
                     INFINITE,
                     QS_SENDMESSAGE,
-                    // A sent message that came before the wait ends it too.
+                    // A message sent before the wait ends it too.
                     MWMO_INPUTAVAILABLE,
                 )
             };
@@ -238,9 +227,8 @@ impl ReleaseEvent {
                 0 => return true,
                 1 => {
                     let mut message = MSG::default();
-                    // SAFETY: `message` takes one message and outlives the call; with
-                    // `PM_NOREMOVE` and `PM_QS_SENDMESSAGE` the call runs the sent messages and
-                    // takes nothing out of the queue.
+                    // SAFETY: `message` outlives the call. With these flags the call runs the sent
+                    // messages and takes nothing out of the queue.
                     let _ = unsafe {
                         PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE)
                     };
@@ -251,8 +239,7 @@ impl ReleaseEvent {
     }
 }
 
-/// The process's kernel and user time so far, each in units of 100 ns, or `None` when Windows
-/// does not answer.
+/// The process's kernel and user time, each in units of 100 ns.
 pub(crate) fn process_times() -> Option<(u64, u64)> {
     let (mut created, mut exited) = (FILETIME::default(), FILETIME::default());
     let (mut kernel, mut user) = (FILETIME::default(), FILETIME::default());
@@ -272,16 +259,15 @@ pub(crate) fn process_times() -> Option<(u64, u64)> {
     Some((units(kernel), units(user)))
 }
 
-/// Takes over `handle`, which is closed on drop.
+/// Takes ownership of `handle`.
 ///
 /// # Safety
-/// `handle` is open, is owned by nothing else, and is one that `CloseHandle` closes.
+/// `handle` is open, has no other owner, and is one that `CloseHandle` closes.
 unsafe fn owned(handle: HANDLE) -> OwnedHandle {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller upholds the contract.
     unsafe { OwnedHandle::from_raw_handle(handle.0) }
 }
 
-/// The handle for a call, which the owner keeps open.
 fn handle(owner: &OwnedHandle) -> HANDLE {
     HANDLE(owner.as_raw_handle())
 }

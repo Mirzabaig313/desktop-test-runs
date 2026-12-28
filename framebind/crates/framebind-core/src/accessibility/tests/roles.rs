@@ -1,7 +1,5 @@
-//! The roles of standard controls and their states in the tree: each [`Role`] of a choice,
-//! a slider, a tab, a menu or a list box maps to its AccessKit role, a checkbox can be
-//! [mixed](crate::Semantics::mixed), and a [range](crate::Semantics::range) gives the node its
-//! numeric value, ends and step, or nothing when it makes no sense.
+//! The mapping of [`Role`]s, [mixed](crate::Semantics::mixed) checkboxes and
+//! [ranges](crate::Semantics::range) to AccessKit.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,7 +9,6 @@ use accesskit::{Node, Orientation, Role as AkRole, Toggled};
 use super::{Consumer, find, node_of, painter, sized};
 use crate::{App, BuildCx, ElementId, RangeValue, Role, Semantics};
 
-/// The node of one element bound to `semantics`, from a tree a consumer accepts.
 fn node_with(semantics: Semantics) -> Node {
     let out = Rc::new(Cell::new(None));
     let o = out.clone();
@@ -40,7 +37,6 @@ fn slider(range: RangeValue) -> Node {
     })
 }
 
-/// Whether `node` carries none of a range's numbers.
 fn has_no_range(node: &Node) -> bool {
     node.numeric_value().is_none()
         && node.min_numeric_value().is_none()
@@ -84,7 +80,6 @@ fn a_mixed_checkbox_is_toggled_mixed() {
         });
         assert_eq!(node.toggled(), Some(Toggled::Mixed), "toggled {toggled}");
     }
-    // Not mixed: on and off as before.
     let node = node_with(Semantics {
         role: Role::Checkbox,
         toggled: Some(true),
@@ -126,7 +121,6 @@ fn a_bad_step_is_left_off() {
     for step in [0.0, -0.1, f32::NAN, f32::INFINITY] {
         let node = slider(RangeValue::new(0.5, 0.0, 1.0).with_step(step));
         assert_eq!(node.numeric_value_step(), None, "step {step}");
-        // The rest of the range stays.
         assert_eq!(node.numeric_value(), Some(0.5), "step {step}");
     }
 }
@@ -145,7 +139,7 @@ fn a_value_past_the_range_is_clamped() {
 
 #[test]
 fn a_non_finite_range_sets_no_numbers() {
-    // Each of these has its min below its max: only the finiteness check refuses them.
+    // The min is below the max, so only the check for finite numbers refuses these.
     for range in [
         RangeValue::new(f32::NAN, 0.0, 1.0),
         RangeValue::new(f32::INFINITY, 0.0, 1.0),
@@ -178,7 +172,7 @@ fn a_tab_list_is_horizontal() {
         ..Semantics::default()
     });
     assert_eq!(node.orientation(), Some(Orientation::Horizontal));
-    // Other sets keep no orientation (vertical to an adapter).
+    // Adapters take these as vertical.
     for role in [Role::List, Role::RadioGroup, Role::ListBox, Role::Menu] {
         assert_eq!(
             node_with(Semantics {

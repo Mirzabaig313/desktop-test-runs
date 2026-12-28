@@ -1,4 +1,4 @@
-//! What an app gives the host: its root view, declared once with `app!`.
+//! What an app gives the host.
 
 use std::fmt;
 use std::sync::Arc;
@@ -22,8 +22,7 @@ use self::lab::LabRootBuild;
 #[cfg(any(test, feature = "lab"))]
 pub use self::lab::{LabScreen, LabStarted};
 
-/// What an app gives the host. Build it with [`AppConfig::new`]; it is `#[non_exhaustive]`, so
-/// fields can be added without a break.
+/// What an app gives the host: its root view and its choices. Make one with [`AppConfig::new`].
 ///
 /// ```
 /// use framebind_core::{BuildCx, ElementId, View};
@@ -39,56 +38,26 @@ pub use self::lab::{LabScreen, LabStarted};
 /// ```
 #[non_exhaustive]
 pub struct AppConfig {
-    /// Builds the app's [`App`] around its root view, with the host's text painter and the
-    /// host's values.
     root: Box<dyn FnOnce(TextPainter, HostValues) -> App>,
-    /// Builds the app's [`App`] around the root the app gave for a lab screen, set by
-    /// [`AppConfig::with_lab_root`]. The host uses it in place of `root` when the lab property
-    /// names a screen.
+    /// Used in place of `root` when the lab property names a screen.
     #[cfg(any(test, feature = "lab"))]
     lab_root: Option<LabRootBuild>,
-    /// Which allocator `app!` installed, as the `app!` line wrote it.
     zero_on_free: ZeroOnFreeChoice,
-    /// What the app asks of the renderer; [`RendererConfig::new`] unless the app set it.
     renderer: RendererConfig,
-    /// The fling curve the app chose; [`FlingCurve::Host`] unless the app set it.
     fling: FlingCurve,
-    /// The app keeps its laid-out text on the move to the background
-    /// ([`AppConfig::keep_text_in_background`]); false unless it said so.
     keep_text_in_background: bool,
-    /// The app keeps its pictures' encoded bytes through the background
-    /// ([`AppConfig::keep_pictures_in_background`]); false unless it said so.
     keep_pictures_in_background: bool,
-    /// The app accepts touches another app's window covers
-    /// ([`AppConfig::accept_obscured_touches`]); false unless it said so.
     accept_obscured_touches: bool,
-    /// The desktop hosts move the app to the background when its window loses the focus
-    /// ([`AppConfig::mask_on_focus_loss`]); false unless it said so.
     mask_on_focus_loss: bool,
-    /// The app copies a revealed secret even where the desktop keeps a copy of its own
-    /// ([`AppConfig::accept_secret_copies_the_desktop_keeps`]); false unless it said so.
     accept_kept_secret_copies: bool,
-    /// The app lets a crash write its memory to disk ([`AppConfig::allow_core_dumps`]); false
-    /// unless it said so.
     allow_core_dumps: bool,
-    /// What the app hides in a capture ([`AppConfig::hide_in_capture`]); the secrets unless it said so.
     hide_in_capture: CaptureHiding,
-    /// The page colour of each theme, set by [`AppConfig::with_page_colors`].
     page_colors: Option<fn(bool, Density) -> Rgba>,
-    /// The plugins' platform halves written in Rust ([`AppConfig::platform_half`]), in the
-    /// order given, at most [`MAX_PLATFORM_HALVES`].
     platform_halves: Vec<Arc<dyn PlatformHalf>>,
-    /// The halves given past [`MAX_PLATFORM_HALVES`], dropped as they came; the host logs one
-    /// refusal line for each when it starts.
+    /// Halves past [`MAX_PLATFORM_HALVES`], dropped at once. Each is logged when the host starts.
     halves_past_bound: usize,
-    /// What the host knows at start ([`AppConfig::with_host_values`]); [`HostValues::new`]
-    /// unless the host set them.
     host_values: HostValues,
-    /// The window's title and app id ([`AppConfig::with_window_identity`]); the desktop hosts
-    /// name the window after the program's file when there is none.
     window_identity: Option<WindowIdentity>,
-    /// The decoder of the app's picture files, set by a host that brings one
-    /// ([`AppConfig::__with_image_decoder`]).
     image_decoder: Option<Arc<dyn ImageDecoder>>,
 }
 
@@ -97,36 +66,36 @@ pub struct AppConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CaptureHiding {
-    /// The secrets: a secret field is masked and cannot be revealed, and a solid shape is drawn in
-    /// place of what the app marked ([`BuildCx::mark_secret`](framebind_core::BuildCx::mark_secret))
-    /// and of sensitive text. All else shows, a note's plain text too, and the app can be used.
+    /// The secrets: a secret field stays masked and cannot be revealed, and a solid shape covers
+    /// sensitive text and what the app marked with
+    /// [`BuildCx::mark_secret`](framebind_core::BuildCx::mark_secret). Everything else shows, and
+    /// the app can be used.
     #[default]
     Secrets,
-    /// The whole app: the iPhone's privacy cover is over it. Where the shell has no cover (Mac
-    /// Catalyst, an iPhone app on a Mac) the secrets are hidden.
+    /// The whole app, under the iPhone's privacy cover. Where the shell has no cover (Mac Catalyst,
+    /// an iPhone app on a Mac) only the secrets are hidden.
     App,
-    /// Nothing. [`Env::screen_captured`](framebind_core::Env::screen_captured) still tells the app.
+    /// Nothing. The app can still read
+    /// [`Env::screen_captured`](framebind_core::Env::screen_captured).
     Nothing,
 }
 
-/// The most platform halves one app registers ([`AppConfig::platform_half`]). Past it a half
-/// is refused at start, with the fixed log line `plugin_half_refused=too_many`; its channel
-/// answers as one with no half.
+/// The most platform halves of one app ([`AppConfig::platform_half`]). Another one is refused with
+/// the log line `plugin_half_refused=too_many`.
 pub const MAX_PLATFORM_HALVES: usize = 32;
 
-/// The platform halves an app registered, taken out of its config when the host starts.
+/// The platform halves, taken out of the config when the host starts.
 pub(crate) struct PlatformHalves {
-    /// At most [`MAX_PLATFORM_HALVES`], in the order given.
+    /// In the order given.
     pub(crate) halves: Vec<Arc<dyn PlatformHalf>>,
-    /// How many were given past the bound.
+    /// How many were given past [`MAX_PLATFORM_HALVES`].
     pub(crate) past_bound: usize,
 }
 
 impl AppConfig {
-    /// An app whose root view `root()` makes. The host calls it once, when it starts.
+    /// An app with the root view that `root()` makes. The host calls it once, at the start.
     ///
-    /// A config built here reads [`ZeroOnFreeChoice::NotDeclared`]; the function that
-    /// `app!` emits replaces that with the choice its line wrote.
+    /// [`AppConfig::zero_on_free`] is [`ZeroOnFreeChoice::NotDeclared`] until `app!` sets it.
     pub fn new<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> AppConfig {
         AppConfig {
             root: Box::new(move |text, values| App::with_host_values(text, values, root)),
@@ -151,9 +120,7 @@ impl AppConfig {
         }
     }
 
-    /// With what the app asks of the renderer: stage choices and the frame report. A config without this call asks for
-    /// [`RendererConfig::new`], which changes nothing about how a frame is drawn. The Android
-    /// host passes the config to the Vulkan backend each time a surface is created.
+    /// Sets the renderer's options. The default is [`RendererConfig::new`].
     ///
     /// ```
     /// use framebind_host::AppConfig;
@@ -169,15 +136,10 @@ impl AppConfig {
         self
     }
 
-    /// With the fling curve the app wants (D-ANIM-06). A config without this call, or with
-    /// [`FlingCurve::Host`], runs flings with the phone's own scroller (`OverScroller`), so lists
-    /// glide as the phone's own lists do, tuning by the phone's maker included. With
-    /// [`FlingCurve::Spline`] the framework runs its own copy of stock Android's `OverScroller`
-    /// formula on every phone, the curve Jetpack Compose follows, and the phone's scroller is not
-    /// used; the platform's minimum and maximum fling speeds still apply. On a phone whose
-    /// scroller glides longer than the stock formula (the test phone's does on slow swipes), the
-    /// spline stops sooner and draws fewer frames. A curve this host does not know (the enum is
-    /// `#[non_exhaustive]`) counts as the default, [`FlingCurve::Host`].
+    /// Sets the fling curve. With the default, [`FlingCurve::Host`], lists glide like the phone's
+    /// own (`OverScroller`), including its maker's tuning. [`FlingCurve::Spline`] is stock
+    /// Android's curve on every phone, as in Jetpack Compose. The platform's minimum and maximum
+    /// fling speeds apply to both.
     ///
     /// ```
     /// use framebind_host::AppConfig;
@@ -193,23 +155,16 @@ impl AppConfig {
         self
     }
 
-    /// Keeps what the app has shown when it moves to the background, for an app that shows
-    /// nothing sensitive and wants the fastest return.
+    /// Keeps laid-out text when the app moves to the background, for an app that shows nothing
+    /// sensitive and wants the fastest return.
     ///
-    /// By default the Android host wipes on every move to the background (`onStop`): after
-    /// the frame that masks revealed secrets, it runs
-    /// [`App::wipe_sensitive`](framebind_core::App::wipe_sensitive) (laid-out text, glyph
-    /// atlases, accessibility copies, recycled scenes), gives the accessibility service's
-    /// adapter a fresh, empty tree, sends the renderer a purge (the masked frame presented into
-    /// up to two more swapchain images, then its instance ring, staging bytes and scenes
-    /// overwritten), and draws no frame until the app returns (`onStart`). The first frame
-    /// after the return lays out and rasterises every text it shows again.
+    /// By default the move to the background wipes everything the app has shown, after a frame that
+    /// masks revealed secrets: laid-out text, glyph atlases, the accessibility tree and the
+    /// renderer's buffers. Nothing is drawn until the return, whose first frame lays all text out
+    /// again.
     ///
-    /// With this call the move to the background masks revealed secrets and draws that frame,
-    /// as before, and does none of the rest: frames go on while the surface lives, and the
-    /// caches keep the text. A wipe the app asks for itself
-    /// ([`wipe_sensitive`](framebind_core::wipe_sensitive), a lock) still runs and still
-    /// purges the renderer.
+    /// With this call only the masked frame is drawn. A wipe that the app asks for itself
+    /// ([`wipe_sensitive`](framebind_core::wipe_sensitive)) still runs.
     ///
     /// ```
     /// use framebind_host::AppConfig;
@@ -223,24 +178,19 @@ impl AppConfig {
         self
     }
 
-    /// Whether the app keeps its text on the move to the background.
     pub(crate) fn keeps_text_in_background(&self) -> bool {
         self.keep_text_in_background
     }
 
-    /// Keeps the encoded bytes of the pictures on screen through the move to the background, so
-    /// they come back on the return without being read again (a file, an asset, a network
-    /// fetch through the app's loader).
+    /// Keeps the encoded bytes of the pictures on screen while the app is in the background, so
+    /// that the return does not read them again.
     ///
-    /// By default the move to the background takes every picture off the GPU and drops it with
-    /// its key, its pixels and its encoded bytes, wiped; the return reads and decodes each
-    /// picture on screen again from its source. With this call the textures and pixels still
-    /// go, and the pictures drawn in the last two frames keep their encoded bytes, wiped when
-    /// they drop and at most `MAX_KEPT_ENCODED_BYTES` in all
+    /// By default the move to the background drops every picture and wipes its bytes. With this
+    /// call the textures and pixels still go, but the pictures of the last two frames keep their
+    /// encoded bytes, at most `MAX_KEPT_ENCODED_BYTES` in all
     /// ([`App::set_keep_pictures_in_background`](framebind_core::App::set_keep_pictures_in_background)).
-    /// A lock ([`wipe_sensitive`](framebind_core::wipe_sensitive)) drops them whatever this
-    /// says. [`AppConfig::keep_text_in_background`] does not keep pictures; the two switches are
-    /// apart.
+    /// A lock ([`wipe_sensitive`](framebind_core::wipe_sensitive)) drops them anyway.
+    /// [`AppConfig::keep_text_in_background`] does not include pictures.
     ///
     /// ```
     /// use framebind_host::AppConfig;
@@ -254,23 +204,20 @@ impl AppConfig {
         self
     }
 
-    /// Whether the app keeps its pictures' encoded bytes through the background.
     pub(crate) fn keeps_pictures_in_background(&self) -> bool {
         self.keep_pictures_in_background
     }
 
-    /// Turns off the Android host's drop of obscured touches, for an app whose users rely on a
-    /// screen dimmer or a chat bubble that sits over it.
+    /// Accepts touches while another app's window covers this one, for users with a screen dimmer
+    /// or a chat bubble. Android only.
     ///
-    /// By default the host drops a touch whose window another app's window covers where the
-    /// finger landed (`MotionEvent.FLAG_WINDOW_IS_OBSCURED`), so an overlay cannot tap through
-    /// to the app. A finger that lands clean and is covered later has its gesture cancelled
-    /// (the app gets a `Cancel`), and a finger that lands covered starts no gesture. A touch
-    /// that is covered elsewhere on screen (`FLAG_WINDOW_IS_PARTIALLY_OBSCURED`) passes.
+    /// By default the host drops a touch where another app's window covers the finger
+    /// (`MotionEvent.FLAG_WINDOW_IS_OBSCURED`), so that an overlay cannot trick the user into a
+    /// tap. A gesture that gets covered later is cancelled. A touch passes if the window is only
+    /// covered elsewhere (`FLAG_WINDOW_IS_PARTIALLY_OBSCURED`).
     ///
-    /// With this call every touch reaches the app as it did before the filter. The app can
-    /// still hide other apps' overlays on Android 12 and later by declaring the
-    /// `HIDE_OVERLAY_WINDOWS` permission (see the guide "Building an app").
+    /// With this call, an app can still hide overlays on Android 12 and later with the
+    /// `HIDE_OVERLAY_WINDOWS` permission.
     ///
     /// ```
     /// use framebind_host::AppConfig;
@@ -284,17 +231,16 @@ impl AppConfig {
         self
     }
 
-    /// Whether the app accepts touches another app's window covers.
     pub(crate) fn accepts_obscured_touches(&self) -> bool {
         self.accept_obscured_touches
     }
 
-    /// Moves the app to the background whenever its window loses the focus, on the desktop
-    /// hosts: masked, its text wiped and the renderer purged, as when the window is minimised or
-    /// the session locked. By default a window that lost the focus stays as it is, since a
-    /// covered window is one click away. A picker or a dialog of the desktop takes the focus too.
-    /// On Linux the focus is the keyboard's, so a machine without a keyboard never loses it.
-    /// Android and Apple have no such state and ignore it.
+    /// Moves the app to the background whenever its window loses the focus: masked, with its text
+    /// wiped. Desktops only. By default this happens only when the window is minimised or the
+    /// session is locked.
+    ///
+    /// A picker or dialog of the desktop takes the focus too. On Linux the focus is the keyboard's,
+    /// so a machine without a keyboard never loses it.
     ///
     /// ```
     /// use framebind_host::AppConfig;
@@ -308,29 +254,24 @@ impl AppConfig {
         self
     }
 
-    /// Whether the app asked for [`AppConfig::mask_on_focus_loss`]; a desktop host reads it
-    /// before the config is handed to the core.
+    /// Whether the app called [`AppConfig::mask_on_focus_loss`].
     pub fn masks_on_focus_loss(&self) -> bool {
         self.mask_on_focus_loss
     }
 
-    /// Copies a revealed secret also on a Linux desktop that keeps a copy of every clip for
-    /// itself, where the 60 s clear is late and can fail. GNOME is the one most people have.
+    /// Allows copying a revealed secret on a Linux desktop that keeps its own copy of every clip,
+    /// such as GNOME. By default the Linux host refuses such a copy there: a field offers no Copy
+    /// for a revealed secret ([`Env::secret_copies`](framebind_core::Env::secret_copies)), and one
+    /// the app asks for is dropped.
     ///
-    /// GNOME reads each new clip at once and offers its own copy when the app's goes, the
-    /// `x-kde-passwordManagerHint` notwithstanding. So by default the Linux host refuses such a
-    /// copy there, as the Mac host does: a field offers no Copy of a revealed secret
-    /// ([`Env::secret_copies`](framebind_core::Env::secret_copies)), and one the app asks for is
-    /// dropped and wiped.
+    /// GNOME offers its copy when the app's own goes, even with `x-kde-passwordManagerHint`. With
+    /// this call the app accepts that:
     ///
-    /// With this call the copy goes to the clipboard, and this is what the app accepts:
-    /// - after 60 s nobody can paste the secret while the app runs, but the desktop still holds
-    ///   its copy until the app's window has the keyboard again. Then the host replaces it;
-    /// - when the app ends without the keyboard (closed from another window, killed, crashed), the
-    ///   desktop offers the secret again, until something else is copied or the session ends;
-    /// - a clipboard history that does not know the hint keeps the secret, as anywhere on Linux.
-    ///
-    /// Every other desktop and platform ignores it.
+    /// - the clear after 60 s stops pasting while the app runs, but the desktop holds its copy
+    ///   until the app's window has the keyboard again;
+    /// - if the app ends without the keyboard focus, the desktop offers the secret again until
+    ///   something else is copied or the session ends;
+    /// - a clipboard history that ignores the hint keeps the secret, as anywhere on Linux.
     ///
     /// ```
     /// use framebind_host::AppConfig;
@@ -345,19 +286,17 @@ impl AppConfig {
         self
     }
 
-    /// Whether the app asked for [`AppConfig::accept_secret_copies_the_desktop_keeps`]; the Linux
-    /// host reads it before the config is handed to the core.
+    /// Whether the app called [`AppConfig::accept_secret_copies_the_desktop_keeps`].
     pub fn accepts_secret_copies_the_desktop_keeps(&self) -> bool {
         self.accept_kept_secret_copies
     }
 
-    /// Lets a crash of a release build write the app's memory to disk on Linux, for looking into
-    /// a crash with a debugger. Never for an app people use: the file holds whatever the
-    /// app has in memory, passwords and keys among them, and other programs of the user can read it.
+    /// Allows core dumps of a release build on Linux, to debug a crash. Never use it in an app for
+    /// users: the file holds everything in the app's memory, including passwords and keys, and
+    /// other programs of the user can read it.
     ///
-    /// By default the Linux host turns core dumps off at the start of a build without debug
-    /// assertions, before the app is built. A build with them leaves the system's setting alone.
-    /// Windows and the other platforms ignore the call.
+    /// By default the Linux host turns core dumps off at the start, except in builds with debug
+    /// assertions.
     ///
     /// ```
     /// use framebind_host::AppConfig;
@@ -371,19 +310,18 @@ impl AppConfig {
         self
     }
 
-    /// Whether the app asked for [`AppConfig::allow_core_dumps`]; the Linux host reads it before
-    /// the config is handed to the core.
+    /// Whether the app called [`AppConfig::allow_core_dumps`].
     pub fn allows_core_dumps(&self) -> bool {
         self.allow_core_dumps
     }
 
-    /// Chooses what the app hides while the system says that its screen is recorded, mirrored or shared:
-    /// [`CaptureHiding::Secrets`] without this call.
+    /// Chooses what the app hides while its screen is recorded, mirrored or shared. The default is
+    /// [`CaptureHiding::Secrets`].
     ///
-    /// The iPhone's host reads it, as iOS tells of a capture and blocks none. It can be late, it misses
-    /// some captures, and a screenshot is told of only once it is taken. It loosens nothing elsewhere:
-    /// Android and Windows keep the whole window out of a capture whatever is chosen here, with a switch
-    /// of their own for test builds; the native Mac and Linux are told of no capture and hide nothing.
+    /// Only the iPhone's host uses it. iOS reports a capture but does not block it: the report can
+    /// be late, some captures are missed, and a screenshot is reported after it was taken. Android
+    /// and Windows keep the whole window out of a capture whatever is chosen here. The native Mac
+    /// and Linux hear of no capture and hide nothing.
     ///
     /// ```
     /// use framebind_host::{AppConfig, CaptureHiding};
@@ -397,21 +335,14 @@ impl AppConfig {
         self
     }
 
-    /// What the app hides in a capture.
     pub(crate) fn hides_in_capture(&self) -> CaptureHiding {
         self.hide_in_capture
     }
 
-    /// With the page colour the platform shows before the app has drawn a frame, for each theme
-    /// and density: `page_colors(dark, density)` is the colour of the page behind everything,
-    /// normally the installed look's background, which can differ between `Touch` and `Compact`.
-    /// The host asks for it, with the density the platform last set, to colour the surface before
-    /// a frame covers it (the Apple host's layer at start, and behind a resize), so the window does
-    /// not flash another colour. A config without this call gives white, and black in the dark theme,
-    /// which is what the app draws when its root sets no background. Once a frame has been drawn
-    /// the host answers with that frame's own page colour instead ([`HostCore::page_color`]).
-    ///
-    /// The colour is opaque in practice, and its alpha is passed on as given.
+    /// Sets the page colour to show before the app has drawn a frame: `page_colors(dark, density)`,
+    /// normally the background of the app's look. It keeps the window from flashing another colour
+    /// at the start and behind a resize. The default is white, or black in the dark theme. After
+    /// the first frame the host uses that frame's colour ([`HostCore::page_color`]).
     ///
     /// ```
     /// use framebind_core::Rgba;
@@ -430,22 +361,21 @@ impl AppConfig {
         self
     }
 
-    /// The page colour function the app chose, if it chose one.
     pub(crate) fn page_colors(&self) -> Option<fn(bool, Density) -> Rgba> {
         self.page_colors
     }
 
-    /// Adds a plugin's platform half written in Rust. The host routes its channel's calls,
-    /// cancels, listens and unlistens to it, on threads of its own, and every other channel
-    /// where it did before (the Android host's Kotlin plugins).
+    /// Adds a plugin's platform half written in Rust. The host runs it on threads of its own and
+    /// sends it every message of its channel.
     ///
-    /// When the host starts it refuses, with one fixed log line each and no channel name, a
-    /// half whose `channel` or `concurrency` panics (`plugin_half_refused=panicked`), a
-    /// second half for one channel name (`plugin_half_refused=duplicate`), a half whose
-    /// [`concurrency`](PlatformHalf::concurrency) is outside 1 to
-    /// [`MAX_HALF_THREADS`](framebind_core::plugin::MAX_HALF_THREADS)
-    /// (`plugin_half_refused=concurrency`), and a half past [`MAX_PLATFORM_HALVES`]
-    /// (`plugin_half_refused=too_many`). A refused half's channel answers as one with no half.
+    /// When the host starts, it refuses a half with one of these log lines, and the channel then
+    /// answers as if it had none:
+    ///
+    /// - `plugin_half_refused=panicked`: its `channel` or `concurrency` panicked;
+    /// - `plugin_half_refused=duplicate`: the channel already has a half;
+    /// - `plugin_half_refused=concurrency`: its [`concurrency`](PlatformHalf::concurrency) is
+    ///   outside 1 to [`MAX_HALF_THREADS`](framebind_core::plugin::MAX_HALF_THREADS);
+    /// - `plugin_half_refused=too_many`: the app has more than [`MAX_PLATFORM_HALVES`].
     ///
     /// ```
     /// use framebind_core::plugin::{Channel, HalfCall, PlatformHalf};
@@ -477,16 +407,14 @@ impl AppConfig {
         self
     }
 
-    /// With what the host knows when it starts: the app's folders, the device and the app's
-    /// version ([`HostValues`]). A platform host calls it on the app's config before
-    /// [`HostCore::new`], which hands the values to the app before its root view is built, so
-    /// [`app_folders`](framebind_core::app_folders),
-    /// [`device_info`](framebind_core::device_info) and
-    /// [`app_version`](framebind_core::app_version) answer from them in the root's build. A config without this call gives the app [`HostValues::new`], and
-    /// those readers answer `None`. A later call replaces the values of an earlier one.
+    /// Sets what the host knows at the start: the app's folders, the device and the app's version
+    /// ([`HostValues`]). A platform host calls it before [`HostCore::new`], so that
+    /// [`app_folders`](framebind_core::app_folders), [`device_info`](framebind_core::device_info)
+    /// and [`app_version`](framebind_core::app_version) work while the root view is built. A later
+    /// call replaces the earlier values.
     ///
-    /// An app has no reason to call it: the host fills the values from the platform. The Linux and
-    /// Windows hosts fill the folders alone, and only when these values have none.
+    /// An app has no reason to call it. The Linux and Windows hosts only add folders, if there are
+    /// none yet.
     ///
     /// ```
     /// use framebind_core::{AppVersion, HostValues};
@@ -505,16 +433,12 @@ impl AppConfig {
         self
     }
 
-    /// With the title the desktop hosts give the app's window, and the app id: the Wayland
-    /// toplevel's on Linux, in place of the program's file name, the process's on Windows, and the
-    /// name of the app's own folders on both. A later call
-    /// replaces an earlier one. The Android and Apple hosts do not read it.
+    /// Sets the window title and the app id on desktops (see [`WindowIdentity`]). A later call
+    /// replaces the earlier one. An app made by `framebind create` gets them from
+    /// `framebind-desktop.properties`, and a call here wins over that.
     ///
-    /// The host checks both values when it starts ([`WindowIdentity`] gives the rules) and
-    /// refuses a bad one with the fixed line `start_error=BadWindowIdentity` and
-    /// [`START_REFUSED_EXIT_CODE`], naming no value. An app made by `framebind create` gets its
-    /// identity from `framebind-desktop.properties` through `framebind_desktop::app!`; one set
-    /// here wins over that one.
+    /// The host refuses an invalid identity at the start, with the log line
+    /// `start_error=BadWindowIdentity` and [`START_REFUSED_EXIT_CODE`].
     ///
     /// ```
     /// use framebind_host::AppConfig;
@@ -530,13 +454,12 @@ impl AppConfig {
         self
     }
 
-    /// The window's title and app id the app named, if it named them.
+    /// The window title and app id, if the app set them.
     pub fn window_identity(&self) -> Option<WindowIdentity> {
         self.window_identity
     }
 
-    /// With `declared`, the identity an `app!` line read at compile time, when the app named
-    /// none itself. Called only by the function `framebind_desktop::app!` emits.
+    /// The identity that `framebind_desktop::app!` read at compile time. Used if the app set none.
     #[doc(hidden)]
     #[must_use]
     pub fn __with_declared_identity(mut self, declared: Option<WindowIdentity>) -> AppConfig {
@@ -546,9 +469,6 @@ impl AppConfig {
         self
     }
 
-    /// With the decoder of the app's picture files, which [`start_core`](crate::driver::start_core)
-    /// installs. Called only by the Linux and Windows hosts: an app has the decoder of the system
-    /// it runs on.
     #[doc(hidden)]
     #[must_use]
     pub fn __with_image_decoder(mut self, decoder: Arc<dyn ImageDecoder>) -> AppConfig {
@@ -556,23 +476,20 @@ impl AppConfig {
         self
     }
 
-    /// The picture decoder, taken out before the app is built.
     pub(crate) fn take_image_decoder(&mut self) -> Option<Arc<dyn ImageDecoder>> {
         self.image_decoder.take()
     }
 
-    /// Whether the app's own code named its folders ([`AppConfig::with_host_values`]).
+    /// Whether the app set its folders itself.
     pub(crate) fn has_folders(&self) -> bool {
         self.host_values.folders().is_some()
     }
 
-    /// With `folders` beside the other host values, which stay.
     pub(crate) fn with_folders(mut self, folders: AppFolders) -> AppConfig {
         self.host_values = self.host_values.with_folders(folders);
         self
     }
 
-    /// The registered halves, taken out before the app is built.
     pub(crate) fn take_platform_halves(&mut self) -> PlatformHalves {
         PlatformHalves {
             halves: std::mem::take(&mut self.platform_halves),
@@ -580,23 +497,18 @@ impl AppConfig {
         }
     }
 
-    /// The fling curve the app chose.
     #[doc(hidden)]
     pub fn fling_curve(&self) -> FlingCurve {
         self.fling
     }
 
-    /// What the app asks of the renderer.
     #[doc(hidden)]
     pub fn renderer(&self) -> RendererConfig {
         self.renderer
     }
 
-    /// Whether the app's `app!` line installed `ZeroOnFree`
-    /// as the global allocator. It reports what the `app!` line wrote, not which allocator the
-    /// process runs: with `zero_on_free = off` the app may declare an allocator of its own, even
-    /// a `ZeroOnFree`, and this still reads [`ZeroOnFreeChoice::Off`]. The Android host reads it
-    /// in `nativeCreate` ([`ZeroOnFreeChoice`]).
+    /// Which allocator the `app!` line says it installed. With `zero_on_free = off` this is
+    /// [`ZeroOnFreeChoice::Off`] even if the app installs a `ZeroOnFree` itself.
     ///
     /// ```
     /// use framebind_host::{AppConfig, ZeroOnFreeChoice};
@@ -608,18 +520,16 @@ impl AppConfig {
         self.zero_on_free
     }
 
-    /// Records the choice an `app!` line wrote. Called only by the function `app!` emits; an
-    /// app has no reason to call it, and a call by hand changes only what
-    /// [`AppConfig::zero_on_free`] reports, never the allocator.
+    /// Called by `app!`. It changes only what [`AppConfig::zero_on_free`] reports, never the
+    /// allocator.
     #[doc(hidden)]
     pub fn __declared_by_app(mut self, zero_on_free: ZeroOnFreeChoice) -> AppConfig {
         self.zero_on_free = zero_on_free;
         self
     }
 
-    /// Builds the app around its root view.
-    /// The start values of `Env::locale` and `Env::system_accent` the app is built with: the
-    /// host values' (`with_host_values`), else `Locale::UNDETERMINED` and no accent.
+    /// The locale and the accent colour that the app is built with. Without a host value they are
+    /// `Locale::UNDETERMINED` and no accent.
     pub(crate) fn start_env(&self) -> (Locale, Option<SystemAccent>) {
         let locale = self.host_values.locale().unwrap_or(Locale::UNDETERMINED);
         (locale, self.host_values.system_accent())
@@ -643,33 +553,27 @@ impl fmt::Debug for AppConfig {
     }
 }
 
-/// Which allocator the app's `app!` line installed. `app!` emits it as the
-/// constant `FRAMEBIND_ZERO_ON_FREE`, in the module where the line is written, and records it
-/// in the [`AppConfig`] it hands the host ([`AppConfig::zero_on_free`]), so an app and the host can
-/// both read it at run time.
+/// Which allocator the app's `app!` line installed. `app!` also emits it as the constant
+/// `FRAMEBIND_ZERO_ON_FREE`.
 ///
-/// At start the Android host writes the fixed line `zero_on_free=off` to the log for `Off`,
-/// and refuses to start for `NotDeclared` (an app that writes the exported function by hand
-/// instead of using `app!`): it logs `render_error=AppNotDeclared` and returns no host, so the
-/// shell shows its start-up error message.
+/// A host logs `zero_on_free=off` for `Off` and refuses to start for `NotDeclared`, with the log
+/// line `render_error=AppNotDeclared`.
 ///
-/// The enum is exhaustive on purpose: the host decides on each case, and a new case must not
-/// compile until the host handles it (D-SEC-09).
+/// The enum is exhaustive on purpose, so that a new case does not compile until every host handles
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ZeroOnFreeChoice {
-    /// `app!` installed `ZeroOnFree`, over the system allocator or over
-    /// the allocator the line named: every block Rust frees through the global allocator is
-    /// zeroed first.
+    /// `app!` installed `ZeroOnFree`: every block freed through the global allocator is zeroed
+    /// first.
     On,
-    /// The line wrote `zero_on_free = off`: `app!` installed no allocator, and freed memory
-    /// keeps its bytes unless the app's own allocator wipes them.
+    /// The line has `zero_on_free = off`. Freed memory keeps its bytes, unless the app's own
+    /// allocator wipes them.
     Off,
-    /// The config was built with [`AppConfig::new`] outside an `app!` line (a host test, for
-    /// example), so it does not know which allocator runs.
+    /// The config was not made by `app!`, so the allocator is unknown.
     NotDeclared,
 }
 
-/// The log line the host writes at start when the app turned zeroing on free off.
+/// Logged at the start for [`ZeroOnFreeChoice::Off`].
 pub(crate) const ZERO_ON_FREE_OFF_LINE: &str = "zero_on_free=off";
 
 mod identity;
@@ -677,16 +581,15 @@ mod identity;
 use identity::BAD_WINDOW_IDENTITY_LINE;
 pub use identity::{MAX_APP_ID_BYTES, MAX_WINDOW_TITLE_BYTES, MIN_APP_ID_BYTES, WindowIdentity};
 
-/// Why the host refuses to start an app before building it.
+/// Why the host refuses to start an app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartRefusal {
-    /// The config does not come from an `app!` line
-    /// ([`ZeroOnFreeChoice::NotDeclared`]), so the host cannot know which allocator runs.
+    /// The config does not come from an `app!` line ([`ZeroOnFreeChoice::NotDeclared`]).
     NotDeclaredByApp,
 }
 
 impl StartRefusal {
-    /// The fixed error line the host logs for this refusal.
+    /// The log line for this refusal.
     pub fn log_line(self) -> &'static str {
         match self {
             StartRefusal::NotDeclaredByApp => "render_error=AppNotDeclared",
@@ -694,11 +597,8 @@ impl StartRefusal {
     }
 }
 
-/// The host's start-up check of the app's allocator choice, before the app is built: `On`
-/// passes silently, `Off` passes and writes `ZERO_ON_FREE_OFF_LINE` to `info`, `NotDeclared`
-/// is refused. Android's `nativeCreate`, Apple's `framebind_host_create` and the desktop hosts'
-/// [`declared_config`] call it; specs built with [`AppConfig::new`] in host tests never pass
-/// through it.
+/// Checks the app's allocator choice before the app is built. `Off` is logged to `info`, and
+/// `NotDeclared` is refused.
 pub fn check_zero_on_free(
     config: AppConfig,
     info: &dyn Fn(&str),
@@ -713,26 +613,22 @@ pub fn check_zero_on_free(
     }
 }
 
-/// The exit code of a desktop app whose window closed: the process ended normally.
+/// The exit code after the window was closed.
 pub const CLOSED_EXIT_CODE: i32 = 0;
 
-/// The exit code of a desktop app the host refused before building it: its config panicked
-/// (`render_error=AppInit`), does not come from an `app!` line (`render_error=AppNotDeclared`)
-/// or names a bad [`WindowIdentity`] (`start_error=BadWindowIdentity`). A desktop host returns it
-/// too when the system gives it no font (`start_error=NoFonts`).
+/// The exit code when a desktop host refuses to start: the config panicked, does not come from an
+/// `app!` line, or has an invalid [`WindowIdentity`], or the system has no font. The log says
+/// which.
 pub const START_REFUSED_EXIT_CODE: i32 = 2;
 
-/// The exit code of a desktop app built for a target with no desktop host (macOS, through
-/// `framebind-desktop`): it starts nothing and writes [`UNSUPPORTED_PLATFORM_LINE`].
+/// The exit code on a target without a desktop host, such as macOS through `framebind-desktop`.
 pub const UNSUPPORTED_PLATFORM_EXIT_CODE: i32 = 5;
 
-/// The error line written with [`UNSUPPORTED_PLATFORM_EXIT_CODE`].
+/// Logged with [`UNSUPPORTED_PLATFORM_EXIT_CODE`].
 pub const UNSUPPORTED_PLATFORM_LINE: &str = "start_error=UnsupportedPlatform";
 
-/// A desktop host's first step: calls the function an `app!` line wrote, inside
-/// [`init_guarded`], records the line's `choice` in the config, and runs [`check_zero_on_free`].
-/// It returns the config to build, or `None` after one fixed line on `errors`:
-/// `render_error=AppInit` when `config` panics, or the [`StartRefusal`]'s line.
+/// The first step of a desktop host: builds the config that an `app!` line declared and checks it
+/// with [`check_zero_on_free`]. `None` if it panics or is refused, after a line on `errors`.
 pub fn declared_config(
     config: fn() -> AppConfig,
     choice: ZeroOnFreeChoice,
@@ -749,11 +645,9 @@ pub fn declared_config(
     }
 }
 
-/// A desktop host's start, after its panic hook: [`declared_config`], the check of the config's
-/// [`WindowIdentity`] when it has one (a bad one writes `start_error=BadWindowIdentity` on
-/// `errors`), then `event_loop` with the config. It returns the event loop's exit code, or
-/// [`START_REFUSED_EXIT_CODE`] when the config is refused, in which case the event loop never
-/// runs.
+/// Starts a desktop host after its panic hook: checks the config ([`declared_config`]) and its
+/// [`WindowIdentity`], then runs `event_loop`. Returns the loop's exit code, or
+/// [`START_REFUSED_EXIT_CODE`] if the config is refused.
 pub fn start_declared_app(
     config: fn() -> AppConfig,
     choice: ZeroOnFreeChoice,
@@ -774,16 +668,14 @@ pub fn start_declared_app(
     event_loop(config, errors)
 }
 
-/// Writes one fixed line to standard error: the desktop hosts' log sink. A failed write has
-/// nowhere to be reported, so it is dropped. A Windows release build linked for the `windows`
-/// subsystem has no standard error, so its lines are lost (`docs/host-contract.md` §1).
+/// Writes a log line to standard error. A Windows release build for the `windows` subsystem has
+/// none, so its lines are lost.
 pub fn write_stderr_line(line: &str) {
     write_line_to(&mut std::io::stderr().lock(), line.as_bytes());
 }
 
-/// Sets the host's panic hook once per process: each panic writes its `panic_at=` line where
-/// [`write_stderr_line`] writes. A host's tests set none, since it would hide a failing test's
-/// message.
+/// Installs the panic hook, which writes to standard error. Only the first call has an effect. Do
+/// not call it in tests, where it would hide the messages of failures.
 pub fn install_stderr_panic_hook() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     crate::panic_hook::install_in(&INSTALLED, |line| {
@@ -791,7 +683,7 @@ pub fn install_stderr_panic_hook() {
     });
 }
 
-/// Writes `line` and one `\n` to `out`, dropping a failed write.
+/// Ignores errors, which could not be reported anywhere.
 fn write_line_to(out: &mut impl std::io::Write, line: &[u8]) {
     let _ = out.write_all(line);
     let _ = out.write_all(b"\n");

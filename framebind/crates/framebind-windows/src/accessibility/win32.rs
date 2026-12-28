@@ -1,6 +1,7 @@
-//! The window's adapter on Windows: `accesskit_windows::Adapter`, borrowed for one call of its
-//! own at a time. Its answer to `WM_GETOBJECT` and its events go to UI Automation only after
-//! the borrow ended, since both can send the window `WM_GETOBJECT` again.
+//! The window's `accesskit_windows::Adapter`.
+//!
+//! Its events are raised after the borrow has ended: they can send the window `WM_GETOBJECT`, which
+//! borrows the adapter again.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -9,32 +10,26 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use accesskit::{ActionRequest, TreeUpdate};
 use accesskit_windows::Adapter;
 use framebind_host::host::Log;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use super::{AccessibilityPort, ActionQueue, QueuedActions, WM_ACCESSIBILITY_ACTION};
+use crate::window::win32::hwnd_of;
 
-/// The window's adapter (module docs), `None` once ended.
 pub(crate) struct Win32Accessibility {
-    /// The window, as a number: the action handler posts to it from UI Automation's threads.
+    /// The `HWND` as a number, since the action handler posts to it from other threads.
     hwnd: isize,
     adapter: RefCell<Option<Adapter>>,
     queue: ActionQueue,
-    /// Cleared by `end`, before the window is destroyed: a provider's action on UI Automation's
-    /// thread posts nothing after it, so no other window that gets this handle is posted to.
+    /// Cleared by `end`, before the window is destroyed. A late action then does not post to a
+    /// window that got the same handle.
     open: Arc<AtomicBool>,
     errors: Log,
 }
 
-fn hwnd_of(key: isize) -> HWND {
-    HWND(std::ptr::with_exposed_provenance_mut(key.cast_unsigned()))
-}
-
 impl Win32Accessibility {
-    /// The adapter of the window `hwnd` (its key), made before the window handles any
-    /// `WM_GETOBJECT`, as AccessKit requires. It loads UI Automation's core and asks for no
-    /// tree.
+    /// Call this before the window handles any `WM_GETOBJECT`, as AccessKit requires.
     pub(crate) fn new(hwnd: isize, errors: &Log) -> Win32Accessibility {
         let a11y = Win32Accessibility {
             hwnd,
@@ -54,10 +49,9 @@ impl Win32Accessibility {
             if !open.load(Ordering::Acquire) {
                 return;
             }
-            // SAFETY: the message carries nothing. The window is not yet destroyed: `end` clears
-            // `open` before it is, though a post already past this check can still reach a
-            // destroyed window, which refuses it, or one that got its handle since, which takes
-            // a `WM_APP + 2` it does not know.
+            // SAFETY: the message carries no pointer. A post that passed the check just before
+            // `end` may reach a destroyed window, which refuses it, or a new one with the same
+            // handle, which gets a `WM_APP + 2` it does not know.
             let _ = unsafe {
                 PostMessageW(
                     Some(hwnd_of(key)),
@@ -72,7 +66,7 @@ impl Win32Accessibility {
             nudge,
             errors: Arc::clone(&self.errors),
         };
-        // SAFETY: no argument; it reads this thread's focus.
+        // SAFETY: no argument. It reads this thread's focus.
         let focused = unsafe { GetFocus() } == hwnd_of(self.hwnd);
         Adapter::new(hwnd_of(self.hwnd), focused, actions)
     }
@@ -147,7 +141,6 @@ impl AccessibilityPort for Win32Accessibility {
     }
 }
 
-/// The first tree, from the window's client.
 struct Activation<'a>(&'a mut dyn FnMut() -> Option<TreeUpdate>);
 
 impl accesskit::ActivationHandler for Activation<'_> {

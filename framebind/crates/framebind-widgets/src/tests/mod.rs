@@ -1,26 +1,26 @@
 //! The widgets driven through an `App`, checked at the `Scene` level (no GPU).
 
 use framebind_core::testing;
+use framebind_core::testing::AppCounts;
 use std::cell::Cell;
 use std::rc::Rc;
 
 use accesskit::{NodeId, Rect, TreeUpdate};
 use framebind_core::{
-    App, BuildCx, ElementId, LayoutFrame, Modifiers, PointerEvent, PointerPhase, Rgba, TextPainter,
-    View,
+    App, BuildCx, Density, ElementId, Key, KeyEvent, LayoutFrame, Modifiers, PointerEvent,
+    PointerPhase, Rgba, TextPainter, View,
 };
 use framebind_render::color::to_linear_premul;
 use framebind_render::instances::QuadInstance;
-use framebind_test::TestApp;
+use framebind_test::{TestApp, TestAppConfig};
 use framebind_text::Font;
 
 use crate::{
-    ButtonVariant, ColorRole, TypeRole, button, card, column, default_theme, divider, row, spacer,
-    text,
+    ButtonVariant, ColorRole, DEFAULT_LOOK, LookInput, Theme, TypeRole, button, card, column,
+    default_theme, divider, row, spacer, text,
 };
 
-/// The test binary's allocator: it counts the heap operations a test thread makes inside
-/// `framebind_test::heap::count`, and passes every call on to the system allocator.
+/// Counts the heap operations a test thread makes inside `framebind_test::heap::count`.
 #[global_allocator]
 static HEAP: framebind_test::heap::CountingAllocator = framebind_test::heap::CountingAllocator;
 
@@ -30,18 +30,16 @@ fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// The most frames an island test draws for one motion at 120 Hz before it gives up, so a
-/// motion that never ends fails instead of hanging: 2 s, where an enter is 137 frames and an
-/// exit 51.
+/// 2 s at 120 Hz, so a motion that never ends fails instead of hanging. An enter is 137 frames and
+/// an exit 51.
 pub(crate) const MAX_FRAMES: usize = 240;
 
-/// Whether `a` and `b` differ by at most `tolerance`.
 pub(crate) fn close_to(a: f32, b: f32, tolerance: f32) -> bool {
     (a - b).abs() <= tolerance
 }
 
-/// The step, at 120 Hz, on which an underdamped spring from rest first reaches its target: the
-/// closed form `t = (pi - acos(ratio)) / (omega * sqrt(1 - ratio^2))`, `omega = sqrt(stiffness)`.
+/// The step, at 120 Hz, on which an underdamped spring from rest first reaches its target: `t = (pi
+/// - acos(ratio)) / (omega * sqrt(1 - ratio^2))`, `omega = sqrt(stiffness)`.
 pub(crate) fn first_reach_step(stiffness: f32, ratio: f32) -> u32 {
     let omega = f64::from(stiffness).sqrt();
     let ratio = f64::from(ratio);
@@ -49,9 +47,8 @@ pub(crate) fn first_reach_step(stiffness: f32, ratio: f32) -> u32 {
     (t * 120.0).ceil() as u32
 }
 
-/// Whether `fill` (linear premultiplied) is the colour of a dialog's card, the sheet material's,
-/// light or `dark`, at some alpha above 0. In Soft that is `Surface` in the light theme and `Fill`
-/// in the dark one.
+/// Whether `fill` (linear premultiplied) is the sheet material's colour at some alpha above 0. In
+/// Soft that is `Surface` in the light theme and `Fill` in the dark one.
 pub(crate) fn is_sheet(fill: &[f32; 4], dark: bool) -> bool {
     let t = default_theme(dark);
     let base = premul(match t.materials.sheet {
@@ -61,8 +58,8 @@ pub(crate) fn is_sheet(fill: &[f32; 4], dark: bool) -> bool {
     fill[3] > 0.0 && (0..3).all(|i| (fill[i] / fill[3] - base[i]).abs() < 0.002)
 }
 
-/// The alpha of the most opaque of `fills` in the theme's scrim colour (light or `dark`), as a
-/// share of that colour's alpha; 0 for none.
+/// The alpha of the most opaque of `fills` in the theme's scrim colour, as a share of that colour's
+/// alpha.
 pub(crate) fn scrim_share(fills: impl Iterator<Item = [f32; 4]>, dark: bool) -> f32 {
     let scrim = premul(default_theme(dark).colors.scrim);
     fills
@@ -72,17 +69,14 @@ pub(crate) fn scrim_share(fills: impl Iterator<Item = [f32; 4]>, dark: bool) -> 
         .fold(0.0, f32::max)
 }
 
-/// The node of the one button named `label`, from a tree built now.
 pub(crate) fn button_node(app: &mut App, label: &str) -> NodeId {
     accessibility::labelled(&accessibility::tree(app), accesskit::Role::Button, label).0
 }
 
-/// Nodes a warmed app makes and frees before its first frame: far more than any fixture here
-/// holds, so the reactive arena never grows after it.
+/// Far more than any fixture here holds.
 const WARM_NODES: usize = 4_096;
 
-/// Grows the reactive arena by [`WARM_NODES`] and frees them again: their slots stay, so a later
-/// node takes a free one and no frame pays for the arena's growth, wherever it falls.
+/// Grows the reactive arena and frees the nodes again, so no later frame pays for its growth.
 pub(crate) fn warm_arena() {
     let scope = framebind_core::create_root_scope();
     scope.run(|| {
@@ -109,12 +103,11 @@ fn frame_of(app: &App, slot: &Slot) -> LayoutFrame {
     app.layout_of(slot.get().expect("built")).expect("alive")
 }
 
-/// The quads of the last frame a `TestApp` drew.
 fn quads(app: &TestApp) -> Vec<QuadInstance> {
     testing::instances(app.scene()).quads
 }
 
-/// A filled box of the last frame: a quad, or a glass surface as the fallback it stands in for.
+/// A quad, or a glass surface as the fallback it stands in for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct FilledBox {
     bounds: [f32; 4],
@@ -124,8 +117,8 @@ struct FilledBox {
     border_width: f32,
 }
 
-/// The filled boxes of the last frame: a surface of glass is a quad with core's `glass` feature
-/// off and a glass surface with it on, and a test of the widgets holds both ways.
+/// The filled boxes of the last frame. A surface of glass is a quad with core's `glass` feature off
+/// and a glass surface with it on.
 fn boxes(app: &TestApp) -> Vec<FilledBox> {
     let i = testing::instances(app.scene());
     let quads = i.quads.iter().map(|q| FilledBox {
@@ -171,7 +164,6 @@ fn label(s: &'static str) -> impl Fn() -> String + 'static {
     move || s.to_owned()
 }
 
-/// An app `w` × 800 dp at `scale` over `root`, painted once.
 fn app_at<V: View + 'static>(w: u32, scale: f32, root: impl FnOnce() -> V + 'static) -> App {
     let mut app = App::new(painter(), root);
     app.set_viewport((w as f32 * scale) as u32, (800.0 * scale) as u32, scale);
@@ -179,7 +171,78 @@ fn app_at<V: View + 'static>(w: u32, scale: f32, root: impl FnOnce() -> V + 'sta
     app
 }
 
-/// Counts the builds of `view`'s root closure in `builds`.
+/// A phone of 400 × 800 dp.
+fn phone_config(scale: f32) -> TestAppConfig {
+    TestAppConfig {
+        width_px: (400.0 * scale) as u32,
+        height_px: (800.0 * scale) as u32,
+        scale,
+        ..TestAppConfig::default()
+    }
+}
+
+fn key(app: &mut TestApp, key: Key) -> bool {
+    app.app_mut()
+        .key_event(KeyEvent::new(key, Modifiers::default()))
+}
+
+fn theme_at(dark: bool, density: Density) -> Theme {
+    DEFAULT_LOOK.theme(LookInput::new(dark, density))
+}
+
+fn glyph_colors(app: &TestApp) -> Vec<[f32; 4]> {
+    testing::instances(app.scene())
+        .glyphs
+        .iter()
+        .map(|g| g.color)
+        .collect()
+}
+
+/// Asserts that steady frames make no reactive node, measure and lay out nothing, and draw the same
+/// scene in the same room, and that the app asks for no frame at rest.
+fn assert_steady(app: &mut App) {
+    let mut now = 0;
+    let mut frame = |app: &mut App| {
+        now += FRAME;
+        app.repaint_all();
+        let drawn = app.frame(now).expect("invalidated");
+        assert!(!drawn.wants_next, "asks for no next frame");
+        let seen = (
+            drawn.scene.instance_counts(),
+            drawn.scene.instance_capacities(),
+        );
+        app.recycle_scene(drawn.scene);
+        seen
+    };
+    // The first frames lay the text out, subscribe the reads and grow the scene.
+    frame(app);
+    let seen = frame(app);
+    let nodes = AppCounts::of(app).live_reactive_nodes;
+    let (measures, layouts) = (
+        AppCounts::of(app).measure_calls,
+        AppCounts::of(app).layout_passes,
+    );
+    for _ in 0..10 {
+        assert_eq!(frame(app), seen, "the same scene, in the same room");
+    }
+    assert_eq!(
+        AppCounts::of(app).live_reactive_nodes,
+        nodes,
+        "no reactive node made"
+    );
+    assert_eq!(
+        AppCounts::of(app).measure_calls,
+        measures,
+        "nothing measured again"
+    );
+    assert_eq!(
+        AppCounts::of(app).layout_passes,
+        layouts,
+        "nothing laid out again"
+    );
+    assert!(app.frame(now + FRAME).is_none(), "no frame at rest");
+}
+
 fn counted<V: View + 'static>(
     builds: &Rc<Cell<u32>>,
     view: impl Fn() -> V + 'static,
@@ -197,7 +260,7 @@ fn premul(c: Rgba) -> [f32; 4] {
     to_linear_premul(c)
 }
 
-/// The fills of a frame drawn at `ns` (after a `repaint_all`, so it always draws).
+/// Repaints first, so a frame is always drawn.
 fn fills_at(app: &mut App, ns: i64) -> Vec<[f32; 4]> {
     app.repaint_all();
     let f = app.frame(ns).expect("drawn");
@@ -219,7 +282,6 @@ fn glyph_colors_at(app: &mut App, ns: i64) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// A node's bounds.
 fn bounds(u: &TreeUpdate, id: NodeId) -> Rect {
     u.nodes
         .iter()
@@ -237,8 +299,8 @@ fn middle(r: Rect) -> (f32, f32) {
     (((r.x0 + r.x1) / 2.0) as f32, ((r.y0 + r.y1) / 2.0) as f32)
 }
 
-/// Draws frames from `*ns` on, one every 16.7 ms, until one is not drawn (`None`) or `max`
-/// were; returns how many were drawn, and whether the last drawn one wanted another.
+/// Draws frames from `*ns` on, one every 16.7 ms, until one is not drawn or `max` were. Returns how
+/// many were drawn, and whether the last one wanted another.
 fn run_frames(app: &mut App, ns: &mut i64, max: usize) -> (usize, bool) {
     let mut drawn = 0;
     let mut wants = false;
@@ -254,8 +316,6 @@ fn run_frames(app: &mut App, ns: &mut i64, max: usize) -> (usize, bool) {
     }
     (drawn, wants)
 }
-
-// ---- contrast ----
 
 /// The crate's [`contrast_ratio`](crate::contrast_ratio) as the `f64` the tests' thresholds are
 /// written in.
@@ -294,9 +354,8 @@ fn text_pairs_meet_wcag_aa_in_both_themes() {
                 c.background,
                 4.5,
             ),
-            // Secondary text on the quiet fill is not a pair of Soft's roles: the design sets it in
-            // zinc 600 there, because zinc 500 on zinc 100 is 4.40:1.
-            // Pressed tonal: transient, so the 3:1 large-text bar.
+            // Secondary text on the quiet fill is left out: the design sets it in zinc 600 there.
+            // The pressed tonal label is transient, so it takes the 3:1 of large text.
             ("primary/outline", c.primary, c.outline, 3.0),
             ("danger/surface", c.danger, c.surface, 4.5),
         ];
@@ -310,7 +369,7 @@ fn text_pairs_meet_wcag_aa_in_both_themes() {
 #[test]
 fn type_scale_matches_the_spec() {
     let t = default_theme(false);
-    // Soft's Touch scale: size, line height in dp and weight.
+    // Size, line height in dp and weight.
     let scale = t.type_scale;
     for (role, size, line, weight) in [
         (TypeRole::Title, 20.0, 26.0, 600),
@@ -335,8 +394,6 @@ fn type_scale_matches_the_spec() {
     assert_ne!(default_theme(false).colors, default_theme(true).colors);
 }
 
-// ---- widgets ----
-
 #[test]
 fn button_press_color_and_tap() {
     let taps = Rc::new(Cell::new(0));
@@ -357,7 +414,6 @@ fn button_press_color_and_tap() {
     assert_eq!(taps.get(), 1);
     assert_eq!(quad_fills(&mut app), vec![at(c.primary)]);
 
-    // A press that is cancelled shows the color and ends without a tap.
     app.pointer(PointerEvent::touch(PointerPhase::Down, 0, 200.0, 24.0, 0));
     app.pointer(PointerEvent::cancel(0));
     assert_eq!(taps.get(), 1);
@@ -438,7 +494,6 @@ fn dark_theme_switch_changes_colors_without_rebuild() {
         .iter()
         .map(|q| q.fill)
         .collect();
-    // The background is the clear colour with nothing under it: no quad (`set_clear_color`).
     assert_eq!(fills, vec![to_linear_premul(dark.primary_fill)]);
     let glyph_dark = testing::instances(&frame.scene)
         .glyphs
@@ -524,7 +579,6 @@ fn row_and_column_children_tuple_and_vec() {
     let (a, b, c) = (slots[0].clone(), slots[1].clone(), slots[2].clone());
     let mut app = App::new(painter(), move || {
         let o = order.clone();
-        // A tuple of different view types in a row, built in order.
         let tracked = move |cx: &mut BuildCx| {
             o.set(o.get() + 1);
             text(|| "x".to_string()).build(cx)
@@ -549,7 +603,6 @@ fn row_and_column_children_tuple_and_vec() {
     assert!(fb.w > 100.0, "the spacer takes the free space: {fb:?}");
     assert_eq!(fc.w, 0.0);
 
-    // A vec of one view type in a column, stacked top to bottom.
     let slot = Slot::default();
     let s = slot.clone();
     let mut app = App::new(painter(), move || {
@@ -583,8 +636,7 @@ fn divider_is_one_dp_in_the_separator_color() {
     assert_eq!(frame_of(&app, &slot).h, 1.0);
 }
 
-/// Seen on a phone (2026-11-10): in the gallery's counter row the "+1" button came out
-/// narrower than its own label plus padding, so the label was cut to "…".
+/// The label would be cut to "…" if the button were narrower than its content.
 #[test]
 fn button_in_a_row_with_a_spacer_keeps_its_content_width() {
     let alone = Slot::default();
@@ -612,8 +664,7 @@ fn button_in_a_row_with_a_spacer_keeps_its_content_width() {
     );
 }
 
-/// The label of a button that is exactly as wide as its content is painted whole (two glyphs
-/// for "+1", not an ellipsis), whatever the density and the user's font scale.
+/// Two glyphs for "+1", not an ellipsis.
 #[test]
 fn snug_button_label_is_not_ellipsised() {
     let mut bad = Vec::new();
@@ -647,19 +698,12 @@ fn padding_xy_sets_sides_and_ends_separately() {
     assert_eq!((inner.x, inner.y), (16.0, 4.0));
 }
 
-// ---- text fields ----
-
 mod fields;
 
-/// The roles a look may take from the accent: what is drawn on a tint, and a fill that is no text.
 mod accent_roles;
 
-/// The widgets' accessibility semantics, read from the tree a platform adapter is given.
 pub(crate) mod accessibility;
 
-// ---- keyboard focus ----
-
-/// Keyboard and D-pad focus traversal through the widgets, and the focus ring.
 mod keys;
 
 mod accent_contrast;

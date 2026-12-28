@@ -1,10 +1,8 @@
-//! The heap operations of drawing a colour glyph the colour atlas lacks, and of the frame after
-//! it, which shows the same glyph from the atlas: a COLRv1 emoji of the Noto COLRv1 subset, a
-//! glyph of `COLR` version 0 layers of the Latin fixture's version 0 build, and a strike bitmap
-//! of its `CBDT` build, at its strike's size and scaled. A glyph shown from
-//! the first frame makes the colour atlas before any count. A text laid out
-//! while culled is shown, so the counted frames shape nothing. The counting allocator is this
-//! binary's global allocator, so it is its own test binary.
+//! The heap operations of drawing a colour glyph for the first time, and of the next frame, which
+//! takes it from the atlas. One glyph for each font format: `COLR` version 1 and 0, `CBDT` and
+//! `sbix`.
+//!
+//! The texts are laid out while culled, so the counted frames shape nothing.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -24,75 +22,50 @@ const INK: Rgba = Rgba(20, 30, 40, 255);
 const NOTO: &[u8] =
     include_bytes!("../../framebind-text/tests/fixtures/NotoColorEmoji-COLRv1-subset.ttf");
 
-/// The Latin fixture with `COLR` version 0 layers: "O" is four overlapping layers, "I" one.
+/// "O" is four overlapping layers, "I" one.
 const LAYERED: &[u8] =
     include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Latin-COLRv0.ttf");
 
-/// The Latin fixture with a `CBDT` strike at 32 ppem: "I" and "O" are a red disc of 32 px.
+/// One strike at 32 ppem, in which "I" and "O" are a red disc.
 const STRIKE: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Latin-CBDT.ttf");
 
-/// The same disc in an `sbix` strike at 32 ppem, origin offset 0, in a font whose family name is
-/// "Apple Color Emoji", so the misses take the `sbix` path with Apple's placement rule.
+/// The same disc in an `sbix` strike. The font's family name is "Apple Color Emoji", which selects
+/// Apple's placement rule.
 const SBIX: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Latin-sbix.ttf");
 
-/// Shown from the first frame: the colour atlas exists before any count.
+/// Shown from the first frame, so the colour atlas exists before any count.
 const DRAWN: &str = "\u{1F600}";
 
-/// The emoji the counted frames show: the rocket, a glyph of gradient fills.
+/// The rocket, a glyph of gradient fills.
 const SHOWN: &str = "\u{1F680}";
 
-/// The frame that first shows [`SHOWN`] at 32 px: the repaint, its quad, the emoji painted on
-/// the CPU and its atlas upload. The counts here were recorded again on 2026-12-17, when effect
-/// reruns came to keep their lists' room (344 and 11 before, the 8 of the clip's binding), and on
-/// 2026-12-18, when a set came to reuse its box (336 and 3 before, the 2 of the reveal's write),
-/// and on 2026-12-19 (334 before), when the lists a clip is flattened in and the outline's
-/// commands came to start with room for 64 items and wipe the block they leave when they grow:
-/// one block where `Vec` grew through 4, 8, 16 and 32. And on 2026-12-22 (250 before): the paths
-/// are filled in one grid made for the glyph, where zeno's two lists grew with the first paths. And
-/// on 2026-12-23 (247 before): that grid is the one the painter keeps, each outline's commands and
-/// each clip's mask take the block of the one before, and the paints are counted without tables.
+/// Shows [`SHOWN`] for the first time at 32 px: the repaint, the emoji painted on the CPU and its
+/// upload.
 const FIRST_COLOR_MISS_OPS: u64 = 37;
 
-/// The frame after it, which shows [`SHOWN`] again in another place: an atlas hit.
+/// Shows [`SHOWN`] again, from the atlas.
 const CACHED_COLOR_OPS: u64 = 1;
 
-/// The frame that first shows "O" of [`LAYERED`] at 32 px: the repaint, its quad, the four
-/// layers painted on the CPU (the canvas, a coverage mask and a path, the bounds
-/// pass's list) and the atlas upload. 57 before 2026-12-19, when each layer's path began to
-/// start with room for 64 commands, and 44 before 2026-12-22, when the paths came to be filled in
-/// one grid made for the glyph, where zeno's two lists grew. 40 before 2026-12-23, when the grid came
-/// to be the one the painter keeps and the layers to share one mask and one path.
+/// Shows "O" of [`LAYERED`] for the first time at 32 px.
 const FIRST_LAYERED_MISS_OPS: u64 = 26;
 
-/// The frame after it, which shows "O" again: an atlas hit.
 const CACHED_LAYERED_OPS: u64 = 1;
 
-/// The frame that first shows "O" of [`STRIKE`] at 32 px, its strike's size: the repaint, its
-/// quad, the PNG decoded (its rows lose their filter bytes in place and are the bitmap) and the
-/// atlas upload. swash drew it in 8, its context's buffers kept from the frame before; the
-/// decoder's first version in 10 (a second buffer for the RGBA).
+/// Shows "O" of [`STRIKE`] for the first time at the strike's own size: the PNG is decoded and
+/// uploaded.
 const FIRST_STRIKE_MISS_OPS: u64 = 8;
 
-/// The frame after it, which shows "O" again: an atlas hit.
 const CACHED_STRIKE_OPS: u64 = 1;
 
-/// The frame that first shows "O" of [`STRIKE`] at 16 px: as [`FIRST_STRIKE_MISS_OPS`], and the
-/// decoded image, the rows between the scaling's passes and the filter's two lists (what each
-/// pixel reads, and the weights with their sums), each made and freed (the scaled image is the
-/// bitmap); two lists more for one that is not square.
-/// swash drew it in 8; the decoder's first version in 14. 12 before 2026-12-23, when the weights came
-/// to be kept in lists.
+/// Shows "O" of [`STRIKE`] for the first time at 16 px. Scaling adds the decoded image, the rows
+/// between its passes and the filter's lists.
 const FIRST_SCALED_STRIKE_MISS_OPS: u64 = 16;
 
-/// The frame after it, which shows "O" at 16 px again: an atlas hit.
 const CACHED_SCALED_STRIKE_OPS: u64 = 1;
 
-/// The frames of [`FIRST_STRIKE_MISS_OPS`] to [`CACHED_SCALED_STRIKE_OPS`] for [`SBIX`]: the
-/// same, as the font's family name is read once, when "I" is first drawn, with no allocation
-/// (the decoder's first version read it on every `sbix` miss, into a new list).
+/// The four counts of [`STRIKE`], for [`SBIX`].
 const SBIX_OPS: [u64; 4] = [8, 1, 16, 1];
 
-/// Placed at `(x, y)` dp, `w` dp wide and `height` high.
 fn placed(x: f32, y: f32, w: f32, height: Dimension) -> LayoutStyle {
     LayoutStyle {
         position: Position::Absolute,
@@ -107,9 +80,8 @@ fn placed(x: f32, y: f32, w: f32, height: Dimension) -> LayoutStyle {
     }
 }
 
-/// A painter of `font`, `drawn` at the top, and below it one box per `hidden` text that clips
-/// while its `shown` is false: laid out from the first frame, drawn once its `shown` is set.
-/// Every text is `px` high.
+/// An app that shows `drawn`, and below it a box for each of `hidden` that clips its text away
+/// until its signal is set. Every text is `px` high.
 fn app_with_hidden(
     font: &[u8],
     px: f32,
@@ -153,7 +125,7 @@ fn app_with_hidden(
     (app, shown)
 }
 
-/// Sets `shown` and draws one frame: its heap operations and the glyph regions it uploaded.
+/// Sets `shown` and draws one frame. Returns its heap operations and the glyph regions it uploaded.
 fn reveal(app: &mut TestApp, shown: Signal<bool>) -> (u64, usize) {
     drop(app.app_mut().text_painter_mut().take_uploads());
     let paragraphs = app.app_mut().text_painter_mut().cached_paragraphs();

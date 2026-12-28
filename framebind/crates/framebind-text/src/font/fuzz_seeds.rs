@@ -1,10 +1,9 @@
-//! The seed files of the font fuzz targets (`fuzz/fuzz_targets/{font_open,shape,outline,colr,
-//! strike_png}.rs`): the fonts and PNGs the tests build, each with the tail its target reads
-//! (`docs/guides/testing.md`, "Fuzzing"). `FONT_FUZZ_SEEDS=<folder>` makes the test write them to
-//! `<folder>/<target>/<name>`; `fuzz/seed-font-targets.sh` does that and copies the committed
-//! fixtures beside them. Without the variable the test checks each seed against what it is
-//! for: a font that must open opens, one the pre-pass must refuse is refused, and each seed
-//! fits the `-max_len` its target runs with, so libFuzzer does not cut its tail off.
+//! The seed files of the font fuzz targets: the fonts and PNGs the tests build, each with the tail
+//! its target reads.
+//!
+//! With `FONT_FUZZ_SEEDS=<folder>` set, the test writes them to `<folder>/<target>/<name>`, which
+//! `fuzz/seed-font-targets.sh` uses. Without it the test checks that each seed opens or is refused
+//! as intended and fits its target's `-max_len`.
 
 use super::tests::{
     cff2_font, collection_21, collection_21_shared, colr_v1_table_cases, compact_blend_bomb_font,
@@ -20,7 +19,7 @@ use crate::test_support::{
     variable_latin_bytes, with_cmap, with_table,
 };
 
-/// The `-max_len` each target runs with, the same numbers as the testing guide's run lines.
+/// The `-max_len` each target runs with.
 const MAX_LENS: [(&str, usize); 5] = [
     ("font_open", 262_144),
     ("shape", 65_536),
@@ -29,11 +28,11 @@ const MAX_LENS: [(&str, usize); 5] = [
     ("strike_png", 65_536),
 ];
 
-/// The pixel size 32 as a target's `px_of` reads it: (63 % 2047 + 1) / 2.
+/// The pixel size 32 as a target's `px_of` reads it.
 const PX_32: u16 = 63;
 
-/// One seed: the input is `body` then `tail`. `opens` says whether the font in `body` (face 0, or
-/// the face the tail names) must open, for the font targets; a PNG seed's body must decode.
+/// The input is `body` then `tail`. `opens` says whether the font in `body` must open, or the PNG
+/// decode.
 struct Seed {
     target: &'static str,
     name: String,
@@ -58,29 +57,27 @@ fn le16(v: u16) -> [u8; 2] {
     v.to_le_bytes()
 }
 
-/// `font_open`'s tail: the face index.
+/// The face index.
 fn open_tail(index: u8) -> Vec<u8> {
     vec![index]
 }
 
-/// `outline`'s tail: size, weight, sub-pixel bucket, first glyph.
+/// Size, weight, sub-pixel bucket, first glyph.
 fn outline_tail(weight: u16, start: u16) -> Vec<u8> {
     [&le16(PX_32)[..], &le16(weight), &[2], &le16(start)].concat()
 }
 
-/// `colr`'s tail: size and first glyph.
+/// Size and first glyph.
 fn colr_tail() -> Vec<u8> {
     [&le16(PX_32)[..], &le16(0)].concat()
 }
 
-/// `shape`'s whole tail for `text`: the text, then its length, the size and the weight.
+/// The text, then its length, the size and the weight.
 fn shape_tail(text: &str, weight: u16) -> Vec<u8> {
     let len = u16::try_from(text.len()).expect("a short text");
     [text.as_bytes(), &le16(len), &le16(PX_32), &le16(weight)].concat()
 }
 
-/// The fonts of the pre-pass tests, for `font_open`: each refused one is a seed that stops at a
-/// check, each accepted one a seed that goes on to the parsers.
 fn open_seeds() -> Vec<Seed> {
     let mut seeds = Vec::new();
     let mut add = |name: &str, body: Vec<u8>, opens: bool| {
@@ -120,8 +117,6 @@ fn open_seeds() -> Vec<Seed> {
     seeds
 }
 
-/// Fonts whose counts run past their tables (the pre-pass's `cmap` and `COLR` checks), each with
-/// its well-formed twin.
 fn count_seeds(add: &mut impl FnMut(&str, Vec<u8>, bool)) {
     for format in [12, 13] {
         let at = |count| with_cmap(&latin_bytes(), format, count, &[(0x41, 0x5A, 34)]);
@@ -166,8 +161,8 @@ fn count_seeds(add: &mut impl FnMut(&str, Vec<u8>, bool)) {
     );
 }
 
-/// 2.1 collections whose two offset lists name faces that agree or not, and a tag repeated past
-/// the pre-pass's bound.
+/// 2.1 collections whose two offset lists name the same faces or not, and a tag repeated past the
+/// bound.
 fn collection_seeds(add: &mut impl FnMut(&str, Vec<u8>, bool)) {
     use crate::test_support::with_table;
     let (fvar, fine, bad) = fvar_and_two_hvars();
@@ -206,8 +201,6 @@ fn collection_seeds(add: &mut impl FnMut(&str, Vec<u8>, bool)) {
     );
 }
 
-/// The `shape` seeds: faces the shaper reads variation and layout tables of, at weights across
-/// the `wght` axis, and the worst accepted `CFF2` glyph.
 fn shape_seeds() -> Vec<Seed> {
     let mut seeds = Vec::new();
     let mut add = |name: &str, body: Vec<u8>, text: &str, weight: u16| {
@@ -261,7 +254,7 @@ fn shape_seeds() -> Vec<Seed> {
     let (n, count) = (latin_glyph('N'), latin_num_glyphs());
     let past = font_with_lookup(b"GSUB", n, n, (count - n) as i16);
     add("gsub past the count", past, "Network", 400);
-    // Strike glyphs ("I" and "O" have bitmaps in the strike fixtures, "H" a paint graph).
+    // "I" and "O" have bitmaps in the strike fixtures, "H" a paint graph.
     add(
         "strike with a graph",
         strike_font_with_graph_bytes(),
@@ -278,10 +271,9 @@ fn shape_seeds() -> Vec<Seed> {
     seeds
 }
 
-/// The `outline` seeds: the worst accepted `CFF2` glyph, variable faces at the ends of their
-/// axis, the static Latin face at weights that embolden it, and for each step that can make a glyph
-/// slow the font that takes as many of them as a glyph may, so that a mutation of one starts at the
-/// limit.
+/// For each step that can make a glyph slow, the font that takes as many of them as a glyph may, so
+/// that a mutation starts at the limit. Also variable faces at the ends of their axis, and the
+/// static face at weights that embolden it.
 fn outline_seeds() -> Vec<Seed> {
     let mut seeds = Vec::new();
     let mut add = |name: &str, body: Vec<u8>, weight: u16| {
@@ -317,19 +309,18 @@ fn outline_seeds() -> Vec<Seed> {
         }
     }
     for hostile in hostile_outlines() {
-        // Fewer where the font would be cut to the `-max_len` of the target.
+        // Fewer where the font would be longer than the target's `-max_len`.
         let mut most = hostile.most();
         while (hostile.font)(most).len() > 260_000 {
             most /= 2;
         }
-        // Between two peaks of the fonts that vary, so scalars are worked out in full.
+        // Between two peaks of the variable fonts, so scalars are computed in full.
         add(hostile.what, (hostile.font)(most), 800);
     }
     add("dense lines", dense_font(4_000), 400);
     seeds
 }
 
-/// The `colr` seeds the tests build, beside the committed fixtures the script copies.
 fn colr_seeds() -> Vec<Seed> {
     let mut seeds = Vec::new();
     let mut add = |name: &str, body: Vec<u8>| {
@@ -344,9 +335,7 @@ fn colr_seeds() -> Vec<Seed> {
     seeds
 }
 
-/// `strike_png`'s tails: (pixels per em, size raw, mode). Unscaled, scaled down, scaled up,
-/// scaled past the colour limit, a strike of 0 ppem, and the unscaled one with the checksums
-/// skipped.
+/// (name, pixels per em, raw size, mode)
 const PNG_TAILS: [(&str, u16, u16, u8); 6] = [
     ("same", 32, PX_32, 0),
     ("down", 109, PX_32, 0),
@@ -356,8 +345,8 @@ const PNG_TAILS: [(&str, u16, u16, u8); 6] = [
     ("skip", 32, PX_32, 1),
 ];
 
-/// The PNGs of the decoder's tests and the Noto strikes, one seed for each tail, and two more
-/// images: one past the side bound and one that scales past the colour limit.
+/// The decoder's test PNGs with each tail, an image past the side bound and one that scales past
+/// the colour limit.
 fn png_seeds() -> Vec<Seed> {
     use crate::raster::png::tests::{encode, seed_pngs, spec};
     let wide_row = vec![0x55u8; 513];
@@ -388,8 +377,7 @@ fn png_seeds() -> Vec<Seed> {
     seeds
 }
 
-/// Uncompressed 32-bit bitmaps for `strike_png`'s mode 2 (a width byte, a height byte, then the
-/// pixels): two the right size and one a pixel short, each with the tails that scale it.
+/// Uncompressed bitmaps for `strike_png`'s mode 2: a width byte, a height byte, then the pixels.
 fn bgra_seeds() -> Vec<Seed> {
     let pixels = |w: u8, h: u8, short: usize| {
         let count = usize::from(w) * usize::from(h) * 4 - short;
@@ -417,7 +405,6 @@ fn bgra_seeds() -> Vec<Seed> {
     seeds
 }
 
-/// Every seed of the five targets, in no order that matters.
 fn all_seeds() -> Vec<Seed> {
     let mut seeds = open_seeds();
     seeds.extend(shape_seeds());
@@ -427,8 +414,6 @@ fn all_seeds() -> Vec<Seed> {
     seeds
 }
 
-/// Each seed is what it is for, and fits its target's `-max_len`; with `FONT_FUZZ_SEEDS` set,
-/// the files are written.
 #[test]
 fn font_fuzz_seeds_hold_and_are_written() {
     let seeds = all_seeds();
@@ -460,7 +445,6 @@ fn font_fuzz_seeds_hold_and_are_written() {
             let size =
                 |at: usize| u32::from_be_bytes(seed.body[at..at + 4].try_into().expect("4 bytes"));
             let decoded = crate::raster::png::decode(&seed.body, size(16), size(20));
-            // The image past the side bound is the one a decoder refuses.
             assert_eq!(
                 decoded.is_ok(),
                 !seed.name.starts_with("side-513"),
@@ -489,7 +473,6 @@ fn font_fuzz_seeds_hold_and_are_written() {
     }
 }
 
-/// The names a target's seeds have are unique, or one file would replace another.
 #[test]
 fn font_fuzz_seed_names_are_unique() {
     let mut names: Vec<String> = all_seeds()

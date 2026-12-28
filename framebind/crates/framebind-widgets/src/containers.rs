@@ -1,17 +1,18 @@
-//! Row, column, card, spacer, divider, and the [`Children`] they take.
+//! Row, column, card, spacer and divider, and the [`Children`] they take.
+
+use std::rc::Rc;
 
 use framebind_core::{
     Align, BuildCx, Dimension, Direction, Edges, ElementId, FlexWrap, Justify, LayoutStyle,
-    Offsets, Position, Semantics, ShadowStyle, View, Visual,
+    Offsets, Position, Role, Semantics, ShadowStyle, View, Visual,
 };
 
 use crate::look::{ThemeSource, theme_source};
 use crate::material::{MaterialRole, Surface};
 use crate::theme::{ColorRole, SPACE, Theme};
 
-/// A group of views, built in order: a tuple of 1 to 12 views, of any types, or a `Vec` of
-/// one view type. More children go in a nested [`column()`] or [`row()`], or in a
-/// `Vec<Box<dyn View>>`, which holds views of different types.
+/// A group of views, built in order: a tuple of 1 to 12 views of any type, or a `Vec` of one type.
+/// For more children, nest a [`column()`] or a [`row()`], or use a `Vec<Box<dyn View>>`.
 pub trait Children {
     /// Builds every view, in order, and returns their root elements.
     fn build_all(self, cx: &mut BuildCx) -> Vec<ElementId>;
@@ -51,9 +52,8 @@ tuple_children!(A, B, C, D, E, F, G, H, I, J);
 tuple_children!(A, B, C, D, E, F, G, H, I, J, K);
 tuple_children!(A, B, C, D, E, F, G, H, I, J, K, L);
 
-/// The look of a raised sheet that floats over a screen (a row's context sheet, a field's
-/// selection menu): the look's sheet material and its raised level. Call it inside a binding
-/// that reads the theme source.
+/// The visual of a sheet that floats over a screen, such as a selection menu. Call it inside a
+/// binding.
 pub(crate) fn raised_sheet(source: ThemeSource) -> Visual {
     let theme = source.get();
     let sheet = source.surface(&theme, MaterialRole::Sheet);
@@ -91,7 +91,7 @@ pub struct Flex {
     material: Option<MaterialRole>,
     radius: f32,
     shadow: bool,
-    /// Set by [`card`]: the card's material and level, read from the look.
+    /// Built by [`card`]: takes its material and level from the look.
     card: bool,
     safe_area: bool,
     children: BuildChildren,
@@ -153,12 +153,11 @@ impl Flex {
         self
     }
 
-    /// Lets a [`row`]'s children wrap onto further lines when they do not fit its width, in
-    /// order, as words do. The [`gap`](Self::gap) applies between the children on a line and
-    /// between lines; each line is as tall as its tallest child, and [`align`](Self::align)
-    /// and [`justify`](Self::justify) place the children within their own line. The row grows
-    /// as tall as its lines, so what follows it moves down. A child wider than the row has a
-    /// line of its own. A [`column`](fn@column) does not wrap: this does nothing there.
+    /// Lets a [`row`]'s children wrap onto more lines when they do not fit its width.
+    ///
+    /// The [`gap`](Self::gap) also applies between lines, and [`align`](Self::align) and
+    /// [`justify`](Self::justify) work within each line. A child wider than the row gets its own
+    /// line. This does nothing on a [`column`](fn@column).
     pub fn wrap(mut self) -> Self {
         self.wrap = FlexWrap::Wrap;
         self
@@ -170,53 +169,47 @@ impl Flex {
         self
     }
 
-    /// Sizes the box by `ratio`, its width over its height (`16.0 / 9.0` for a 16:9 box): when
-    /// one side is set by the layout (the width a column stretches it to, the width a row
-    /// grows it to), the other follows. A box with a ratio is not stretched across its
-    /// parent's cross axis: that side follows the ratio too. A ratio that is not finite or
-    /// not above 0 is ignored. See
-    /// [`LayoutStyle::aspect_ratio`](framebind_core::LayoutStyle::aspect_ratio) for the whole rule.
+    /// Sizes the box by `ratio`, its width over its height (`16.0 / 9.0`). When the layout sets one
+    /// side, the other follows. The box is then not stretched across its parent.
+    ///
+    /// A ratio that is not finite or not above 0 is ignored. See
+    /// [`LayoutStyle::aspect_ratio`](framebind_core::LayoutStyle::aspect_ratio).
     pub fn aspect_ratio(mut self, ratio: f32) -> Self {
         self.aspect_ratio = Some(ratio);
         self
     }
 
-    /// Fills the box with a theme color.
+    /// Fills the box with a theme colour.
     pub fn background(mut self, role: ColorRole) -> Self {
         self.background = Some(role);
         self
     }
 
-    /// Makes the box of what the look makes `role` of: a solid fill, or glass, which shows what was
-    /// painted before it. It takes the place of [`background`](Self::background), which it
-    /// overrides, and follows a look or display-setting change with no rebuild.
+    /// Fills the box with the look's material for `role`, a solid fill or glass. It overrides
+    /// [`background`](Self::background).
     pub fn material(mut self, role: MaterialRole) -> Self {
         self.material = Some(role);
         self
     }
 
-    /// Corner radius in dp (use the `RADIUS` tokens).
+    /// Corner radius in dp. Use the [`RADIUS`](crate::RADIUS) tokens.
     pub fn radius(mut self, dp: f32) -> Self {
         self.radius = dp;
         self
     }
 
-    /// A drop shadow: the raised level's of the theme around the box
-    /// ([`Levels::raised`](crate::Levels::raised)), so it follows the look and a
-    /// [`theme_override`](crate::theme_override). Under the default look it is the menu's
-    /// shadow; a look whose raised level has no shadow draws none.
+    /// Adds the shadow of the theme's raised level ([`Levels::raised`](crate::Levels::raised)). A
+    /// look whose raised level has no shadow draws none.
     pub fn shadow(mut self) -> Self {
         self.shadow = true;
         self
     }
 
-    /// Pads the box by [`Env::safe_area`](framebind_core::Env::safe_area), the space the
-    /// system bars and the keyboard cover on each side, on top of its own
-    /// [`padding`](Self::padding). A change of the bars or the keyboard lays the box out again
-    /// without a rebuild. Paints nothing of its own; a [`background`](Self::background) fills
-    /// the padded part under the bars too. The area includes the keyboard, so no second inset
-    /// is needed. Apply it once, at the app's root: each box that has it adds the whole area,
-    /// so a nested one counts the bars twice.
+    /// Adds the space that the system bars and the keyboard cover to the box's
+    /// [`padding`](Self::padding), and follows it as it changes. A [`background`](Self::background)
+    /// still fills the part under the bars.
+    ///
+    /// Use it once, at the app's root: a nested box with it would add the same space again.
     pub fn safe_area(mut self) -> Self {
         self.safe_area = true;
         self
@@ -240,7 +233,7 @@ impl View for Flex {
             aspect_ratio: self.aspect_ratio,
             ..LayoutStyle::default()
         };
-        // Read only when asked for, so a box without it never relays out for the bars.
+        // Read only when asked for: other boxes need no new layout when the bars change.
         let area = self.safe_area.then(|| cx.env().safe_area);
         cx.bind_layout(root, move || match area {
             Some(area) => LayoutStyle {
@@ -274,7 +267,7 @@ impl View for Flex {
     }
 }
 
-/// What a caller set on a card with the [`Flex`] options, which win over the look's.
+/// What the caller set on a card. It wins over the look.
 struct Explicit {
     background: Option<ColorRole>,
     material: Option<MaterialRole>,
@@ -283,9 +276,7 @@ struct Explicit {
     shadow: Option<ShadowStyle>,
 }
 
-/// A card's look: the look's card material (unless the caller set a background or a material)
-/// at its card level. An explicit radius replaces the level's, and an explicit shadow replaces
-/// the level's, or stands where the level has none.
+/// The look's card material and level, with the caller's options in their place where set.
 fn card_visual(source: ThemeSource, explicit: Explicit) -> Visual {
     let theme = source.get();
     let level = theme.levels.card;
@@ -303,7 +294,6 @@ fn card_visual(source: ThemeSource, explicit: Explicit) -> Visual {
     }
 }
 
-/// The shadow of a box that asked for one (`Flex::shadow`): the raised level's of `theme`.
 fn raised_shadow(theme: &Theme, has_shadow: bool) -> Option<ShadowStyle> {
     if has_shadow {
         theme.levels.raised.shadow
@@ -312,7 +302,7 @@ fn raised_shadow(theme: &Theme, has_shadow: bool) -> Option<ShadowStyle> {
     }
 }
 
-/// What a box is drawn with: its material when it has one, else its background role.
+/// The material when there is one, else the background.
 fn surface_of(
     source: ThemeSource,
     theme: &Theme,
@@ -325,7 +315,6 @@ fn surface_of(
     }
 }
 
-/// `a` and `b` added side by side.
 fn add_edges(a: Edges, b: Edges) -> Edges {
     Edges {
         top: a.top + b.top,
@@ -362,17 +351,16 @@ pub fn column<C: Children + 'static>(c: C) -> Flex {
     Flex::new(Direction::Column, c)
 }
 
-/// A card: the look's card material and card level (in the default look `Surface`, a 16 dp
-/// radius, a 1 dp `Separator` line and no shadow), padding `l`, and its children `SPACE.s` apart ([`Flex::gap`] changes it). A [`Flex::background`], [`Flex::material`],
-/// [`Flex::radius`] or [`Flex::shadow`] set on it replaces the look's.
+/// A card: children in a column on the look's card surface, padded by [`SPACE.l`](SPACE) and
+/// [`SPACE.s`](SPACE) apart. [`Flex::background`], [`Flex::material`], [`Flex::radius`] and
+/// [`Flex::shadow`] replace the look's.
 pub fn card<C: Children + 'static>(c: C) -> Flex {
     let mut card = column(c).padding(SPACE.l).gap(SPACE.s);
     card.card = true;
     card
 }
 
-/// Hidden from accessibility services: decoration says nothing, and what another node already
-/// says is not read twice.
+/// Semantics of an element that screen readers skip.
 pub(crate) fn hidden() -> Semantics {
     Semantics {
         hidden: true,
@@ -380,7 +368,19 @@ pub(crate) fn hidden() -> Semantics {
     }
 }
 
-/// Empty space that takes what the siblings leave. Accessibility services skip it.
+/// Makes `e` an image with the name `label`, or hides it from screen readers without one.
+pub(crate) fn name_image(cx: &mut BuildCx, e: ElementId, label: Option<Rc<dyn Fn() -> String>>) {
+    match label {
+        Some(label) => cx.bind_semantics(e, move || Semantics {
+            role: Role::Image,
+            label: Some(label()),
+            ..Semantics::default()
+        }),
+        None => cx.bind_semantics(e, hidden),
+    }
+}
+
+/// Empty space that takes what the siblings leave. Screen readers skip it.
 pub fn spacer() -> impl View {
     |cx: &mut BuildCx| {
         let e = cx.element();
@@ -393,8 +393,8 @@ pub fn spacer() -> impl View {
     }
 }
 
-/// A line in the `Separator` color, as wide as the look's `Controls::separator_width` (1 dp in
-/// the default look). Accessibility services skip it.
+/// A horizontal line in the `Separator` colour, as thick as `Controls::separator_width`. Screen
+/// readers skip it.
 pub fn divider() -> impl View {
     |cx: &mut BuildCx| {
         let source = theme_source(cx);

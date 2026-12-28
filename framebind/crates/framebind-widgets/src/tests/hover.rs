@@ -1,8 +1,6 @@
-//! The hover fill and the focus-ring tokens of every widget that can be tapped: which colour each
-//! one shows under the pointer, how the fill starts, ends and gives way to a press, the cursor of a
-//! text field, and what a hover costs. The tests install a look whose hover, press and ring tokens
-//! differ from every other colour and from each other, so a widget that reads another token draws a
-//! colour no test expects.
+//! The hover fill, the focus ring and the text cursor of every widget that can be tapped. The test
+//! look's hover, press and ring tokens differ from every other colour, so a widget that reads
+//! another token draws a colour no test expects.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -65,7 +63,7 @@ fn marked_theme(input: LookInput) -> Theme {
         .with_levels(base.levels)
 }
 
-/// `view` in a column with room around it for a focus ring, at rest in the look above.
+/// `view` in a column with room around it for a focus ring.
 fn app<V: View + 'static>(view: impl FnOnce() -> V + 'static) -> TestApp {
     let config = TestAppConfig {
         width_px: 800,
@@ -79,7 +77,6 @@ fn app<V: View + 'static>(view: impl FnOnce() -> V + 'static) -> TestApp {
     app
 }
 
-/// How many quads are filled with exactly `color`.
 fn filled(app: &TestApp, color: Rgba) -> usize {
     quads(app)
         .iter()
@@ -98,7 +95,6 @@ fn hover(app: &mut TestApp, find: &Finder) {
     app.settle();
 }
 
-/// The mouse's primary button at the node's middle.
 fn mouse(app: &mut TestApp, find: &Finder, phase: PointerPhase) {
     let (x, y) = middle(app, find);
     let now = app.now_ns();
@@ -158,8 +154,7 @@ fn each_button_variant_has_its_hover_fill() {
     }
 }
 
-/// The default look's dark tonal button rests on `Fill`, which that look draws in the colour of
-/// `Hover`: the hover is still seen there, and is not the press.
+/// The default look draws `Fill`, on which a dark tonal button rests, in the colour of `Hover`.
 #[test]
 fn a_tonal_button_on_fill_shows_its_hover() {
     let mut app = app(|| button("Go").variant(ButtonVariant::Tonal).on_tap(|| {}));
@@ -180,7 +175,6 @@ fn hover_ends_when_the_pointer_leaves() {
     let rest = quads(&app);
     hover(&mut app, &go());
     assert_eq!(filled(&app, HOVER), 1);
-    // Off the button, on nothing.
     app.hover(1.0, 1.0);
     assert!(app.frame(), "the fill fades out");
     assert_eq!(filled(&app, HOVER), 0, "already weaker");
@@ -230,7 +224,6 @@ fn a_disabled_button_shows_no_hover() {
     });
     hover(&mut app, &go());
     assert_eq!(visible_fills(&app), 0, "disabled");
-    // The pointer is still over it when it is enabled.
     let on = keep.get().expect("built");
     app.update(|| on.set(true));
     app.settle();
@@ -241,7 +234,6 @@ fn a_disabled_button_shows_no_hover() {
     assert_eq!(visible_fills(&app), 0, "no tap");
 }
 
-/// The quads with a fill that is not clear.
 fn visible_fills(app: &TestApp) -> usize {
     quads(app).iter().filter(|q| q.fill[3] > 0.0).count()
 }
@@ -364,7 +356,6 @@ fn field_sets_the_text_cursor() {
     assert_eq!(cursor(&mut app, &name), Cursor::Text);
     let secret = Finder::label("Password");
     assert_eq!(cursor(&mut app, &secret), Cursor::Text, "secret field");
-    // The buttons inside a field are no text.
     let eye = Finder::label("Show password");
     assert_eq!(cursor(&mut app, &eye), Cursor::Default, "the eye");
     let clear = Finder::label("Clear search");
@@ -401,20 +392,14 @@ fn a_hovered_field_strengthens_its_border() {
     assert_eq!(edges(&app, FIELD_BORDER_HOVER), 0, "focused");
 }
 
-/// The heap operations of a button's whole hover fill: the event that enters it and every frame
-/// until the fill rests, 8 writes of a signal that rerun one binding: none, what any such write
-/// costs (`hover_heap.rs` in `framebind-test`): each write reuses its box and the rerun touches
-/// no heap. Found by running the test once; 80 before effect reruns kept their lists' room
-/// (2026-12-17), then 16 before a set reused its box (2026-12-18). Another widget's fill is
-/// compared with this one, and the test checks that the fill is drawn.
+/// A button's whole hover fill, from the event that enters it to the frame it rests in.
 const BUTTON_HOVER_OPS: u64 = 0;
 
-/// The frames of one 120 ms fill that draw, one every 16.7 ms. The eighth frame brings the strength
-/// from 0.99998 to 1, which is the same colour, so it draws nothing.
+/// The frames of one 120 ms fill that draw, one every 16.7 ms. The eighth brings the strength from
+/// 0.99998 to 1, which is the same colour, so it draws nothing.
 const FILL_FRAMES: u32 = 7;
 
-/// Draws frames until one does not draw, and shows `seen` each one that did. A fill that never ends
-/// fails here in place of hanging.
+/// Draws frames until one does not draw, and shows `seen` each one that did.
 pub(super) fn draw_to_rest(app: &mut TestApp, mut seen: impl FnMut(&TestApp)) {
     for _ in 0..=2 * FILL_FRAMES {
         if !app.frame() {
@@ -429,7 +414,7 @@ pub(super) fn draw_to_rest(app: &mut TestApp, mut seen: impl FnMut(&TestApp)) {
 fn hover_states_allocate_nothing_at_rest() {
     let mut app = app(plain);
     let (x, y) = middle(&mut app, &go());
-    // Once there and back: the first fill makes what every later one uses again.
+    // The first fill makes what every later one uses again.
     app.hover(x, y);
     app.settle();
     app.hover_end();
@@ -511,7 +496,7 @@ fn removing_a_hovered_button_ends_its_fill() {
     app.assert_at_rest();
 }
 
-/// The ring and the gap the app draws now, as (bounds, border width) in px.
+/// The ring and the gap the app draws now.
 fn ring_and_gap(app: &TestApp, gap: Rgba) -> (Vec<QuadInstance>, Vec<QuadInstance>) {
     let edge = |color: Rgba| -> Vec<QuadInstance> {
         quads(app)
@@ -543,7 +528,6 @@ fn press_key(app: &mut TestApp, key: Key) {
     app.settle();
 }
 
-/// Presses Tab until the node has the focus.
 fn focus(app: &mut TestApp, find: &Finder) {
     for _ in 0..6 {
         press_key(app, Key::Tab);
@@ -602,7 +586,6 @@ fn a_focused_scroll_view_draws_the_look_ring() {
     );
 }
 
-/// The gap of a focus ring is the colour the control sits on.
 #[test]
 fn a_ring_gap_takes_the_containers_colour() {
     let c = default_theme(false).colors;
@@ -637,7 +620,6 @@ fn the_snackbar_ring_takes_the_bars_colours() {
     assert!(ring_and_gap(&app, bar).0.is_empty(), "none in `Focus`");
 }
 
-/// A tab bar of two tabs, the first chosen.
 fn tabs() -> impl View + 'static {
     |cx: &mut BuildCx| -> ElementId {
         tab_bar(signal(0_usize))
@@ -647,7 +629,6 @@ fn tabs() -> impl View + 'static {
     }
 }
 
-/// An open dialog with the one action "Go", at rest.
 fn dialog_app() -> TestApp {
     let keep: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
     let slot = keep.clone();
@@ -666,10 +647,7 @@ fn dialog_app() -> TestApp {
     app
 }
 
-// ---- menus and dialogs ----
-
-/// A plain button on a sheet goes half way to `FillPressed`: a look may draw the sheet in the
-/// colour of `Hover`.
+/// A look may draw the sheet in the colour of `Hover`, so the hover goes half way to `FillPressed`.
 #[test]
 fn a_button_on_a_sheet_shows_its_hover() {
     let want = half_way(None, FILL_PRESSED);
@@ -685,7 +663,7 @@ fn a_button_on_a_sheet_shows_its_hover() {
     });
     focus(&mut swiped, &Finder::label("Row"));
     press_key(&mut swiped, Key::ContextMenu);
-    // The row offers the edge as an action of the same name; the menu's button has the focus.
+    // The row offers the edge as an action of the same name. The menu's button has the focus.
     let tree = swiped.tree().clone();
     let (x, y) = super::middle(super::bounds(&tree, tree.focus));
     swiped.hover(x, y);
@@ -720,8 +698,6 @@ fn the_selection_menu_hovers_with_the_default_cursor() {
     assert_eq!(filled(&app, half_way(None, FILL_PRESSED)), 1, "the hover");
     assert_eq!(app.app().cursor(), Cursor::Default, "a button, not text");
 }
-
-// ---- what a hover leaves alone ----
 
 /// Builds the view over an enabled value, which the test holds.
 type Gated = fn(&mut BuildCx, Signal<bool>) -> ElementId;
@@ -784,12 +760,11 @@ const GATED: [(&str, &str, Gated); 12] = [
     }),
 ];
 
-/// What the app draws, less its order: the fill and the border of every quad.
+/// The fill and the border of every quad, less their order.
 fn looks(app: &TestApp) -> Vec<([f32; 4], [f32; 4])> {
     quads(app).iter().map(|q| (q.fill, q.border)).collect()
 }
 
-/// The app of one gated widget, and its enabled value, `on` at the start.
 fn gated(make: Gated, on: bool) -> (TestApp, Signal<bool>) {
     let keep: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
     let slot = keep.clone();
@@ -1000,8 +975,6 @@ fn a_hover_changes_no_accessibility_node() {
         assert_eq!(*app.tree(), before, "{what}");
     }
 }
-
-// ---- the colours ----
 
 #[test]
 fn a_blend_is_exact_at_both_ends() {

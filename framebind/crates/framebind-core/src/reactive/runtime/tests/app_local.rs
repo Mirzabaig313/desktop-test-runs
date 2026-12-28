@@ -1,7 +1,3 @@
-//! `app_local`: one value per type per app, made on first use, dropped with its app's runtime.
-//! The heap counts of a read are in `framebind-android/src/host/tests/app_local.rs`, where the
-//! counting allocator is.
-
 use std::cell::{Cell, RefCell};
 use std::panic::{self, AssertUnwindSafe};
 use std::rc::{Rc, Weak};
@@ -21,7 +17,6 @@ fn two_apps_on_one_thread_each_see_their_own_value() {
 }
 
 thread_local! {
-    /// How many times [`Counted`]'s `Default` ran on this thread.
     static MADE: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -43,10 +38,9 @@ fn app_local_makes_the_value_once() {
     assert_eq!(MADE.with(Cell::get), made_before + 1, "made once");
 }
 
-/// What [`ReadsOnDrop`]'s `Drop` read: `None` until it ran.
+/// What [`ReadsOnDrop`]'s `Drop` read, `None` until it ran.
 type Seen = Rc<Cell<Option<Option<u8>>>>;
 
-/// A value whose `Drop` reads a signal of its own runtime and records what it saw.
 #[derive(Default)]
 struct ReadsOnDrop {
     signal: Cell<Option<Signal<u8>>>,
@@ -101,7 +95,6 @@ fn a_nested_app_sees_its_own_value_and_the_outer_app_its_own_after() {
     assert_eq!(inner.enter(|| app_local::<Probe>().0.get()), 2);
 }
 
-/// A value whose `Default` makes a signal.
 struct MakesSignal(Signal<u32>);
 
 impl Default for MakesSignal {
@@ -124,7 +117,6 @@ fn a_signal_made_by_an_app_local_default_lives_as_long_as_the_app() {
     });
 }
 
-/// A value whose `Default` reads the signal of another app-local value.
 struct ReadsSignal;
 
 impl Default for ReadsSignal {
@@ -153,7 +145,6 @@ fn an_app_local_default_subscribes_no_effect_to_what_it_reads() {
     assert_eq!(runs.get(), 1, "the effect read nothing itself");
 }
 
-/// A value whose `Drop` asks for another app-local value: the runtime is dropping its list.
 #[derive(Default)]
 struct AsksOnDrop;
 
@@ -163,8 +154,6 @@ impl Drop for AsksOnDrop {
     }
 }
 
-/// In every build: a value made then would drop after the runtime is left, with no runtime or
-/// another app's current.
 #[test]
 #[should_panic(expected = "app_local called while its runtime drops its app-local values")]
 fn app_local_in_the_drop_of_an_app_local_value_panics() {
@@ -176,11 +165,9 @@ fn app_local_in_the_drop_of_an_app_local_value_panics() {
 }
 
 thread_local! {
-    /// How many times [`FailsFirst`]'s `Default` ran on this thread.
     static TRIES: Cell<u32> = const { Cell::new(0) };
 }
 
-/// A value whose first `Default` on a thread panics, and whose later ones succeed.
 struct FailsFirst;
 
 impl Default for FailsFirst {
@@ -210,7 +197,7 @@ fn a_panicking_default_stores_nothing_and_restores_the_observer_and_owner() {
             assert!(made.is_err(), "the first `Default` panicked");
             assert_eq!(inner.extensions.borrow().len(), entries, "nothing stored");
             assert_eq!(Scope::current(), owner, "the owner is back");
-            // Read after the panic: the effect subscribes only if its observer is back.
+            // The effect subscribes only if its observer is back.
             let _ = read.get();
         });
         read

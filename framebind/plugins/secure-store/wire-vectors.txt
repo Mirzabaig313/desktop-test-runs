@@ -71,7 +71,9 @@
 # and an unlock pass check 6, and a put makes the key after check 7 and answers NoHardware then.
 # Where the system can close the whole store and the half asks for that first (Android, before the
 # user's first unlock), Locked is judged after check 4 and before 6 and 7. Elsewhere it is what the
-# system says to check 7 or 8, and NoHardware comes before it.
+# system says to check 7 or 8, and NoHardware comes before it. So before a phone's first unlock
+# Android says Locked and an iPhone says Io: its half cannot read the file by which it knows a new
+# install. An app takes both as "later".
 # `security` with a switch it does not know answers for the ones it knows. The app's half makes
 # checks 3 and 4 before it sends anything.
 #

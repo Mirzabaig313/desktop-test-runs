@@ -1,6 +1,5 @@
-//! A field of a secret kind turns a plain buffer secret ([`EditBuffer::make_secret`]): when it
-//! takes the keyboard, when the app puts a plain value in later, and before each edit the
-//! keyboard, a key or a paste makes, so the bytes are wiped as they change and when they drop.
+//! A field of a secret kind makes a plain buffer secret ([`EditBuffer::make_secret`]): on focus,
+//! when the app writes a plain value, and before each edit.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -15,15 +14,14 @@ use crate::{
 const HIDDEN: InputKind = InputKind::Secret { revealed: false };
 const REVEALED: InputKind = InputKind::Secret { revealed: true };
 
-/// Whether field a's buffer is secret; `b` asks about field b's.
+/// Field a's buffer, or b's when `b` is true.
 fn is_secret(f: &mut Fields, b: bool) -> bool {
     let buffer = if b { f.b.buffer } else { f.a.buffer };
     f.app.update(|| buffer.with(EditBuffer::is_secret))
 }
 
-/// What an effect on field a's buffer saw of `is_secret`. Effects
-/// run in a flush before the keyboard is told what changed, so a buffer made secret only then
-/// (by `App::report`) is seen plain by the effect that the edit woke.
+/// What `is_secret` was each time an effect on field a's buffer ran. Effects run before
+/// `App::report`, so a buffer made secret only there would be seen plain.
 struct Seen(Rc<RefCell<Vec<bool>>>);
 
 impl Seen {
@@ -41,15 +39,15 @@ impl Seen {
         Seen(seen)
     }
 
-    /// Whether the effect ran, and every time it ran the buffer was secret.
+    /// False when the effect never ran.
     fn all_secret(&self) -> bool {
         let seen = self.0.borrow();
         !seen.is_empty() && seen.iter().all(|&secret| secret)
     }
 }
 
-/// A focused secret field whose buffer the app has replaced with a plain "abc", with no flush
-/// after the write (a flush would make it secret before any edit could see it plain).
+/// The app has replaced the buffer of the focused secret field with a plain "abc". There was no
+/// flush since, which would make it secret.
 fn focused_with_a_fresh_plain_value() -> (Fields, Seen) {
     let mut f = fields(EditBuffer::new("hunter2"), HIDDEN);
     f.focus_a();
@@ -127,8 +125,7 @@ fn a_text_field_over_a_plain_buffer_stays_plain() {
     }
 }
 
-/// A plain "hunter2", all selected, written with no flush after it (so the field has not
-/// secured it yet), and a cut of it queued by the app. Returns the buffer.
+/// The app has written a plain "hunter2", selected it all and cut it, without a flush in between.
 fn queue_a_cut_of_a_plain_value(f: &mut Fields) -> Signal<EditBuffer> {
     let buffer = f.a.buffer;
     let mut plain = EditBuffer::new("hunter2");
@@ -140,7 +137,6 @@ fn queue_a_cut_of_a_plain_value(f: &mut Fields) -> Signal<EditBuffer> {
     buffer
 }
 
-/// The `Copy` requests among `requests`.
 fn copies(requests: &[PlatformRequest]) -> Vec<&PlatformRequest> {
     requests
         .iter()
@@ -191,8 +187,8 @@ fn a_plain_field_still_copies_its_cut() {
     );
 }
 
-/// A focused revealed secret field (the one a copy may leave) whose plain value, all selected,
-/// the app wrote with no flush after it.
+/// Revealed, because only then may a copy leave. The app wrote the plain, selected value without a
+/// flush.
 fn focused_with_a_plain_selection() -> Fields {
     let mut f = fields(EditBuffer::new("hunter2"), REVEALED);
     f.focus_a();

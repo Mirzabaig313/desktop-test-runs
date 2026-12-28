@@ -1,5 +1,4 @@
-//! The switch and the switch row: the tree, taps and keys, targets, the look's tokens, the knob's
-//! motion, and rule 11 at rest and on a change.
+//! The switch and the switch row: taps and keys, targets, the look's tokens, and the knob's motion.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -7,13 +6,12 @@ use std::rc::Rc;
 use accesskit::{Role, Toggled};
 use framebind_core::testing;
 use framebind_core::{
-    BuildCx, Density, ElementId, Env, Key, KeyEvent, Modifiers, PointerEvent, PointerPhase, Rgba,
-    Signal, View, signal,
+    BuildCx, Density, ElementId, Env, Key, PointerEvent, PointerPhase, Rgba, Signal, View, signal,
 };
 use framebind_render::instances::QuadInstance;
-use framebind_test::{Finder, TestApp, TestAppConfig, heap};
+use framebind_test::{Finder, TestApp, heap};
 
-use super::{premul, quads};
+use super::{key, phone_config, premul, quads, theme_at};
 use crate::{
     ColorRole, DEFAULT_LOOK, Look, LookInput, SwitchStyle, Theme, ToggleShape, column,
     default_theme, set_look, switch, switch_row,
@@ -27,7 +25,6 @@ const SWITCH_NAME: &str = "Wi-Fi";
 const ROW_NAME: &str = "Reduce motion";
 const SUBTITLE: &str = "Shorter, simpler transitions";
 
-/// Which of the two widgets a fixture builds.
 #[derive(Clone, Copy, Debug)]
 enum Kind {
     Switch,
@@ -47,11 +44,9 @@ impl Kind {
     }
 }
 
-/// The state, the enabled flag and the environment of the fixture.
 type Signals = (Signal<bool>, Signal<bool>, Env);
 
-/// The app of one switch or switch row, its state, the values `on_change` was given and the
-/// count of its builds.
+/// The app of one switch or switch row, and the values `on_change` was given.
 struct Fixture {
     app: TestApp,
     kind: Kind,
@@ -60,15 +55,6 @@ struct Fixture {
     env: Env,
     changes: Rc<RefCell<Vec<bool>>>,
     builds: Rc<Cell<u32>>,
-}
-
-fn config() -> TestAppConfig {
-    TestAppConfig {
-        width_px: 800,
-        height_px: 1600,
-        scale: SCALE,
-        ..TestAppConfig::default()
-    }
 }
 
 fn fixture(kind: Kind) -> Fixture {
@@ -80,7 +66,7 @@ fn fixture_in(kind: Kind, look: Look) -> Fixture {
     let builds = Rc::new(Cell::new(0));
     let slot: Rc<Cell<Option<Signals>>> = Rc::new(Cell::new(None));
     let (log, count, keep) = (changes.clone(), builds.clone(), slot.clone());
-    let mut app = TestApp::from_config(config(), move || {
+    let mut app = TestApp::from_config(phone_config(SCALE), move || {
         let (on, enabled) = (signal(false), signal(true));
         move |cx: &mut BuildCx| -> ElementId {
             keep.set(Some((on, enabled, cx.env())));
@@ -121,24 +107,18 @@ fn fixture_in(kind: Kind, look: Look) -> Fixture {
     }
 }
 
-fn key(app: &mut TestApp, key: Key) -> bool {
-    app.app_mut()
-        .key_event(KeyEvent::new(key, Modifiers::default()))
-}
-
-/// The track's quad: the one in `fill`.
 fn quad_of(app: &TestApp, fill: ColorRole, dark: bool) -> Option<QuadInstance> {
     let want = premul(default_theme(dark).colors.get(fill));
     quads(app).into_iter().find(|q| q.fill == want)
 }
 
-/// The knob's left edge in dp, from the quad in the knob's colour; `None` while none is drawn.
+/// The knob's left edge in dp, from the quad in the knob's colour.
 fn knob_x(app: &TestApp) -> Option<f32> {
     quad_of(app, ColorRole::SwitchKnob, false).map(|q| q.bounds[0] / SCALE)
 }
 
-/// Draws frames until none is wanted; the knob's left edge in dp after each, and the time the
-/// motion took in ms.
+/// Draws frames until none is wanted. Returns the knob's left edge in dp after each, and the time
+/// the motion took in ms.
 fn play(app: &mut TestApp) -> (Vec<f32>, f32) {
     let mut xs = Vec::new();
     let start = app.now_ns();
@@ -159,8 +139,6 @@ fn toggled(f: &mut Fixture) -> Option<Toggled> {
         .expect("in tree");
     n.toggled()
 }
-
-// ---- the tree, taps and keys ----
 
 #[test]
 fn switch_is_a_switch_with_its_state() {
@@ -250,13 +228,15 @@ fn a_disabled_switch_is_drawn_at_45_percent() {
 
 #[test]
 fn a_switch_without_on_change_is_disabled() {
-    let mut app = TestApp::from_config(config(), || column((switch("Alone"),)));
+    let mut app = TestApp::from_config(phone_config(SCALE), || column((switch("Alone"),)));
     assert!(app.node(&Finder::label("Alone")).disabled);
 }
 
 #[test]
 fn a_switch_without_on_change_shows_no_press() {
-    let mut app = TestApp::from_config(config(), || column((switch("Alone"),)).padding(MARGIN));
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
+        column((switch("Alone"),)).padding(MARGIN)
+    });
     let b = app.node(&Finder::label("Alone")).bounds_dp;
     let (x, y) = (((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
     let now = app.now_ns();
@@ -277,10 +257,8 @@ fn a_switch_without_on_change_shows_no_press() {
     );
 }
 
-// ---- targets ----
-
-/// A tap `dx` dp right of and `dy` dp under the middle of the control's right-bottom corner, so
-/// the column's margin takes the miss. True when it toggles the switch.
+/// Whether a tap `dx` dp right of and `dy` dp under the middle of the control's right-bottom corner
+/// toggles the switch. The column's margin takes the miss.
 fn tap_beyond(f: &mut Fixture, dx: f32, dy: f32) -> bool {
     let b = f.app.node(&f.kind.find()).bounds_dp;
     let before = f.changes.borrow().len();
@@ -306,7 +284,7 @@ fn touch_switch_meets_the_touch_target() {
 
 #[test]
 fn compact_switch_meets_the_compact_target() {
-    // Soft at Compact: a 32 x 18 track in a 24 dp target: 3 dp over and under, none beside.
+    // Soft at Compact: a 32 x 18 track in a 24 dp target, 3 dp over and under, none beside.
     let mut f = fixture(Kind::Switch);
     f.app.app_mut().set_density(Density::Compact);
     f.app.settle();
@@ -319,8 +297,6 @@ fn compact_switch_meets_the_compact_target() {
         "no reach beside a 32 dp track"
     );
 }
-
-// ---- the look's tokens ----
 
 #[test]
 fn soft_draws_the_track_the_knob_and_the_shadow() {
@@ -454,9 +430,7 @@ fn pressed_knob_widens_toward_the_travel() {
     );
 }
 
-// ---- looks that differ from Soft's ----
-
-/// A look with Glass's iPhone switch: a 61 x 28 track and a 38 dp pill knob that does not widen.
+/// A 61 x 28 track and a 38 dp pill knob that does not widen, as Glass has on the iPhone.
 fn wide_pill(_: LookInput, base: Theme) -> Theme {
     let style = base.controls.switch;
     let pill = SwitchStyle::new(61.0, 28.0, 38.0, 2.0, 0.0, style.knob_shadow);
@@ -477,7 +451,7 @@ fn the_style_sets_the_size_and_the_knob() {
     assert!((end - want).abs() < 0.5, "{end} against {want}");
 }
 
-/// A look that draws a checkbox, as Glass does at `Compact`: a 16 x 16 box.
+/// A switch drawn as a 16 x 16 checkbox, as Glass has at `Compact`.
 fn checkbox_look(_: LookInput, base: Theme) -> Theme {
     let style = SwitchStyle::new(16.0, 16.0, 16.0, 0.0, 0.0, base.controls.switch.knob_shadow);
     base.with_controls(
@@ -526,8 +500,6 @@ fn a_checkbox_appears_at_once() {
     assert!(f.app.frame(), "the change is drawn");
     assert!(!f.app.frame(), "and nothing animates after it");
 }
-
-// ---- motion ----
 
 #[test]
 fn the_knob_springs_to_the_end_in_about_220_ms() {
@@ -620,7 +592,7 @@ fn the_row_is_as_tall_as_the_list_row_tokens() {
     };
     let list = default_theme(false).controls.list;
     assert_eq!(height(&mut f), list.two_line_height, "Touch, two lines");
-    let mut plain = TestApp::from_config(config(), || {
+    let mut plain = TestApp::from_config(phone_config(SCALE), || {
         column((switch_row("Plain").toggled(|| false).on_change(|_| {}),))
     });
     let b = plain.node(&Finder::label("Plain")).bounds_dp;
@@ -633,15 +605,12 @@ fn the_row_is_as_tall_as_the_list_row_tokens() {
     f.app.settle();
     assert_eq!(
         height(&mut f),
-        theme_at(Density::Compact).controls.list.two_line_height
+        theme_at(false, Density::Compact)
+            .controls
+            .list
+            .two_line_height
     );
 }
-
-fn theme_at(density: Density) -> Theme {
-    DEFAULT_LOOK.theme(LookInput::new(false, density))
-}
-
-// ---- rule 11 ----
 
 #[test]
 fn switch_at_rest_wants_no_frame() {
@@ -653,8 +622,7 @@ fn switch_at_rest_wants_no_frame() {
     }
 }
 
-/// The knob's left and right edges and the track's, in dp, from the quads in `track`'s colour and
-/// the knob's.
+/// The knob's left and right edges and the track's, in dp.
 fn ends(app: &TestApp, track: ColorRole) -> ((f32, f32), (f32, f32)) {
     let edges = |q: QuadInstance| (q.bounds[0] / SCALE, (q.bounds[0] + q.bounds[2]) / SCALE);
     let track = quad_of(app, track, false).expect("the track");
@@ -691,10 +659,8 @@ fn toggle_spring_settles_then_wants_no_frame() {
     }
 }
 
-/// The heap operations of the frame that follows a toggle (the colours change), of each frame of
-/// the knob's slide, and of the frames of the 120 ms slide with reduce motion. Found by running
-/// the test once (10, 5, 12 and 12 before effect and memo reruns kept their lists' room,
-/// 2026-12-17).
+/// The frame that follows a toggle, each frame of the knob's slide, and the frames of the 120 ms
+/// slide with reduce motion.
 const TOGGLE_FRAME_OPS: u64 = 7;
 const REDUCED_TOGGLE_FRAME_OPS: u64 = 2;
 const SLIDE_FRAME_OPS: u64 = 2;
@@ -748,8 +714,6 @@ fn a_press_and_a_release_cost_nothing_at_rest_after() {
     f.app.assert_steady();
 }
 
-// ---- theme, font and bold ----
-
 #[test]
 fn dark_mode_repaints_the_switch_without_rebuild() {
     for kind in [Kind::Switch, Kind::Row] {
@@ -762,8 +726,7 @@ fn dark_mode_repaints_the_switch_without_rebuild() {
             quad_of(&f.app, ColorRole::SwitchOff, true).is_some(),
             "{kind:?}"
         );
-        // The canvas's tracker takes one node at its first repaint after a change; every change
-        // after it takes none.
+        // The canvas's tracker takes one node at its first repaint after a change, and none later.
         let nodes = f.app.counts().live_reactive_nodes;
         f.app.app_mut().set_density(Density::Compact);
         f.app.settle();

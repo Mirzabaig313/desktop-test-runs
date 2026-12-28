@@ -1,31 +1,21 @@
-//! A scale in `bind_transform`, checked on the scene the paint walk makes: boxes, lengths, text,
-//! icons, canvases, clips and the focus ring follow it, and a tree with no scale is drawn as it
-//! always was.
+//! A scale in `bind_transform`, checked on the scene the paint makes.
 
-use super::{INK, ROOT_BG, body, filled, painter, placed};
+use super::{EDGE, INK, ROOT_BG, SHADE, body, filled, painter, placed};
+use crate::test_support::NO_KEYS;
 use crate::testing;
 use crate::{
-    App, BuildCx, EditBuffer, EditColors, ElementId, IconData, Key, KeyEvent, Modifiers, PaintRect,
+    App, BuildCx, EditBuffer, EditColors, ElementId, IconData, Key, KeyEvent, PaintRect,
     ShadowStyle, Signal, Transform, Visual, signal,
 };
 use framebind_render::color::Rgba;
 use framebind_render::instances::GlyphInstance;
 
 const BOX: Rgba = Rgba(200, 100, 50, 255);
-const EDGE: Rgba = Rgba(50, 60, 70, 255);
-const SHADE: Rgba = Rgba(0, 0, 0, 128);
-const CARET: Rgba = Rgba(10, 200, 10, 255);
-const SELECTION: Rgba = Rgba(30, 90, 200, 120);
-const COMPOSING: Rgba = Rgba(200, 30, 90, 255);
-const NO_KEYS: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
+pub(super) const CARET: Rgba = Rgba(10, 200, 10, 255);
+pub(super) const SELECTION: Rgba = Rgba(30, 90, 200, 120);
+pub(super) const COMPOSING: Rgba = Rgba(200, 30, 90, 255);
 
-/// A 400 × 800 dp window at `scale`: a root, and in it a 200 × 200 dp holder at (0, 0) that
-/// `bind` may bind a transform to and that holds `children(cx)`.
+/// A 200 × 200 dp holder at (0, 0) that `bind` may bind a transform to and that holds `children`.
 pub(super) fn build_app(
     scale: f32,
     bind: impl Fn(&mut BuildCx, ElementId) + 'static,
@@ -48,7 +38,6 @@ pub(super) fn build_app(
     app
 }
 
-/// `build_app` with the holder bound to `transform`, or to nothing.
 pub(super) fn app_with(
     scale: f32,
     transform: Option<Transform>,
@@ -85,8 +74,8 @@ fn a_scaled_box_is_drawn_halved_about_the_centre() {
     let mut app = app_with(2.0, Some(Transform::scale(0.5)), one_box);
     let i = testing::instances(&app.frame(0).expect("a frame").scene);
     let (q, sh) = (i.quads.last().expect("the box"), &i.shadows[0]);
-    // The holder is (0, 0, 200, 200); its centre (100, 100) stays; the child at (0, 0) of
-    // 100 × 100 is drawn at (50, 50) of 50 × 50 dp, which is twice that in px.
+    // The holder's centre (100, 100) stays, so the child is drawn at (50, 50) of 50 × 50 dp, which
+    // is twice that in px.
     assert_eq!(q.bounds, [100.0, 100.0, 100.0, 100.0]);
     assert_eq!(q.radii, [10.0, 12.0, 14.0, 16.0], "halved dp, doubled px");
     assert_eq!(q.border_width, 4.0);
@@ -122,15 +111,14 @@ fn a_scale_then_translation_moves_the_box() {
 fn a_scale_above_one_enlarges_about_the_pivot() {
     let mut app = app_with(1.0, Some(Transform::scale_about(2.0, (1.0, 1.0))), one_box);
     let i = testing::instances(&app.frame(0).expect("a frame").scene);
-    // The holder's bottom-right corner (200, 200) stays; the box's corner (0, 0) goes to
-    // (200 - 2 * 200, 200 - 2 * 200) = (-200, -200).
+    // The holder's corner (200, 200) stays, so the box's corner goes to 200 - 2 * 200.
     assert_eq!(
         i.quads.last().expect("the box").bounds,
         [-200.0, -200.0, 200.0, 200.0]
     );
 }
 
-/// A holder inside the holder, 100 × 100 dp at (0, 0), that binds `inner`, with a box in it.
+/// A 100 × 100 dp box at (0, 0) that binds `inner`, with a box in it.
 fn nested(inner: Transform) -> impl Fn(&mut BuildCx) -> Vec<ElementId> {
     move |cx| {
         let middle = cx.element();
@@ -150,9 +138,8 @@ fn nested_scales_compose_about_each_pivot_as_drawn() {
         nested(Transform::scale(0.5)),
     );
     let i = testing::instances(&app.frame(0).expect("a frame").scene);
-    // The outer scale draws the middle box at (50, 50, 50, 50), centre (75, 75). The inner
-    // scale then halves the 100 × 100 leaf (drawn at 0.5, so 50 × 50) about that centre:
-    // 25 × 25, at (62.5, 62.5).
+    // The outer scale draws the middle box at (50, 50, 50, 50). The inner one halves the leaf about
+    // its centre, (75, 75): 25 × 25 at (62.5, 62.5).
     assert_eq!(
         i.quads.last().expect("the leaf").bounds,
         [62.5, 62.5, 25.0, 25.0]
@@ -167,7 +154,7 @@ fn a_translation_under_a_scale_scales_with_it() {
         nested(Transform::translate(40.0, 20.0)),
     );
     let i = testing::instances(&app.frame(0).expect("a frame").scene);
-    // 40 dp of the inner translation are 20 dp drawn; the leaf is 50 × 50.
+    // 40 dp of the inner translation are 20 dp drawn.
     assert_eq!(
         i.quads.last().expect("the leaf").bounds,
         [20.0, 10.0, 50.0, 50.0]
@@ -180,14 +167,13 @@ fn scale_zero_paints_and_hits_none_of_the_subtree() {
     let i = testing::instances(&app.frame(0).expect("a frame").scene);
     assert!(i.quads.is_empty(), "{:?}", i.quads);
     assert!(i.shadows.is_empty());
-    // The root and the holder are painted; the box under the zero scale is not.
+    // The root and the holder.
     assert_eq!(app.painted_count(), 2);
 }
 
 #[test]
 fn scales_that_multiply_to_zero_stop_the_walk() {
-    // Each scale is above 0; their product underflows `f32` to 0, and a zoom of 0 would be
-    // divided by (a canvas's origin) and handed to input.
+    // Each scale is above 0, but their product underflows to 0. A zoom of 0 would be divided by.
     let tiny = Transform::scale(1e-30);
     let mut app = app_with(1.0, Some(tiny), move |cx| {
         let middle = cx.element();
@@ -202,7 +188,7 @@ fn scales_that_multiply_to_zero_stop_the_walk() {
     });
     let i = testing::instances(&app.frame(0).expect("a frame").scene);
     assert!(i.quads.is_empty() && i.shadows.is_empty(), "{:?}", i.quads);
-    // The root, the holder and the middle element; nothing below it.
+    // The root, the holder and the middle element.
     assert_eq!(app.painted_count(), 3);
 }
 
@@ -213,7 +199,7 @@ fn a_clip_is_the_box_as_drawn() {
         cx.bind_layout(clipper, || placed(0.0, 0.0, 100.0, 100.0));
         cx.bind_visual(clipper, || Visual::default().clip(true));
         let leaf = styled_box(cx);
-        // Laid out at x = 120, drawn at 50 + 0.5 * 120 = 110: past the clipper's drawn edge.
+        // Drawn at 50 + 0.5 * 120 = 110, past the clipper's drawn edge.
         let outside = cx.element();
         cx.bind_layout(outside, || placed(120.0, 0.0, 20.0, 20.0));
         cx.bind_visual(outside, || filled(EDGE));
@@ -221,10 +207,10 @@ fn a_clip_is_the_box_as_drawn() {
         vec![clipper]
     });
     let i = testing::instances(&app.frame(0).expect("a frame").scene);
-    // The clipper is drawn at (50, 50, 50, 50); what it holds is cut to that box.
+    // The clipper as drawn.
     let leaf = i.quads.last().expect("the leaf");
     assert_eq!(leaf.clip, [50.0, 50.0, 50.0, 50.0]);
-    // The root, the holder, the clipper and the leaf: the box past the drawn edge is culled.
+    // The root, the holder, the clipper and the leaf.
     assert_eq!(app.painted_count(), 4);
 }
 
@@ -242,7 +228,7 @@ fn a_child_scaled_into_the_clip_shows() {
         vec![clipper]
     });
     let i = testing::instances(&app.frame(0).expect("a frame").scene);
-    // Laid out at x = 150, outside the 100 dp clip; drawn at 75, inside it.
+    // Laid out at x = 150, outside the 100 dp clip, and drawn at 75, inside it.
     let far = i.quads.last().expect("the far box");
     assert_eq!(far.bounds, [75.0, 0.0, 20.0, 20.0]);
     assert_eq!(far.clip, [0.0, 0.0, 100.0, 100.0]);
@@ -257,14 +243,13 @@ fn a_scaled_canvas_draws_where_the_box_is_drawn() {
         vec![canvas]
     });
     let i = testing::instances(&app.frame(0).expect("a frame").scene);
-    // The canvas at (20, 10) in the holder is drawn at (60, 55); its rect at (10, 5), 40 × 20,
-    // at (65, 57.5), 20 × 10, with its radii halved.
+    // The canvas is drawn at (60, 55), and its 40 × 20 rect at (10, 5) in it at (65, 57.5).
     let q = i.quads.last().expect("the rect");
     assert_eq!(q.bounds, [65.0, 57.5, 20.0, 10.0]);
     assert_eq!(q.radii, [2.0; 4]);
 }
 
-const DOT: IconData = IconData::new("dot", 24.0, &["M4 4h16v16H4z"], None);
+pub(super) const DOT: IconData = IconData::new("dot", 24.0, &["M4 4h16v16H4z"], None);
 
 /// A wrapping text in a 70 dp box, and an icon.
 fn text_and_icon(cx: &mut BuildCx) -> (ElementId, Vec<ElementId>) {
@@ -289,7 +274,7 @@ fn scaled_glyphs_and_icons_keep_their_atlas_rects() {
         i.glyphs.len()
     );
     for g in &i.glyphs {
-        // Drawn half as large as its raster, which is sampled whole.
+        // Half as large as its raster.
         assert_eq!(g.bounds[2], 0.5 * g.uv[2], "{g:?}");
         assert_eq!(g.bounds[3], 0.5 * g.uv[3], "{g:?}");
         // Inside the holder as drawn: (50, 50) to (150, 150).
@@ -342,8 +327,8 @@ fn an_animated_scale_makes_no_new_layout() {
     );
 }
 
-/// The scene of `app`'s next frame as text, every instance field. A glyph's own `Debug` leaves
-/// its bounds and its place in the atlas out, so its fields are written here.
+/// Every instance field as text. A glyph's `Debug` leaves out its bounds and its place in the
+/// atlas, so they are written here.
 fn scene_text(app: &mut App) -> String {
     let i = testing::instances(&app.frame(16).expect("a frame").scene);
     assert!(i.color_glyphs.is_empty(), "their fields are not written");
@@ -363,17 +348,15 @@ fn scene_text(app: &mut App) -> String {
     )
 }
 
-/// FNV-1a over `text`: a hash to pin the scene by.
+/// FNV-1a.
 fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     })
 }
 
-/// A tree with every kind of paint: shadow, border, radii, text, an icon, a canvas, a clip, an
-/// editor with a selection and a composing underline, and a focus ring (after a Tab), at a
-/// viewport scale that is not a whole number. `transform` goes on the clipping element, whose
-/// frame is one where the pivot arithmetic is not exact in `f32`.
+/// A tree with every kind of paint, at a scale that is not a whole number. `transform` goes on the
+/// clipping element, in whose frame the pivot arithmetic is not exact in `f32`.
 fn everything(transform: Option<Transform>) -> String {
     let field = super::slot::<Signal<EditBuffer>>();
     let made = field.clone();
@@ -418,10 +401,7 @@ fn everything(transform: Option<Transform>) -> String {
     scene_text(&mut app)
 }
 
-/// `everything(None)` hashed: every shadow, quad, line and glyph of the tree below as the paint
-/// walk made it before a scale existed, with the glyph atlas as it packs now (its first entry at
-/// (1, 1)), and the shadow's clip cut to its visible reach (`Scene::push_shadow`). Moving a mark
-/// by 0.01 dp, or drawing one glyph a pixel off, changes it.
+/// The hash of `everything(None)`. Moving a mark by 0.01 dp, or one glyph by a pixel, changes it.
 const UNSCALED_SCENE_HASH: u64 = 14_620_892_232_965_627_592;
 
 #[test]
@@ -449,8 +429,8 @@ fn a_unit_scale_draws_the_same_scene() {
 
 #[test]
 fn a_unit_scale_keeps_the_arithmetic_of_no_scale() {
-    // A frame whose pivot arithmetic is not exact in `f32`: 5.3 + (5.3 - P) is not 5.3 for the
-    // pivot P in the middle of a 149.7 dp box.
+    // The pivot arithmetic is not exact in `f32`: 5.3 + (5.3 - P) is not 5.3 for the pivot P in the
+    // middle of a 149.7 dp box.
     for transform in [Transform::IDENTITY, Transform::scale(1.0)] {
         let mut app = app_with(3.25, None, move |cx| {
             let clipper = cx.element();
@@ -488,10 +468,10 @@ fn the_focus_ring_scales_with_its_element() {
     };
     let whole = ring_at(1.0);
     let half = ring_at(0.5);
-    // A 100 × 60 box at (40, 40) in a 200 × 200 holder; the ring is 2 dp wide, 2 dp out.
+    // The ring of a 100 × 60 box at (40, 40), 2 dp wide and 2 dp out.
     assert_eq!(whole.bounds, [36.0, 36.0, 108.0, 68.0]);
     assert_eq!(whole.border_width, 2.0);
-    // Halved about (100, 100): the box is (70, 70, 50, 30), the ring 1 dp wide, 1 dp out (2 dp from the box).
+    // The box is drawn at (70, 70, 50, 30) with the ring 1 dp wide and 1 dp out.
     assert_eq!(half.bounds, [68.0, 68.0, 54.0, 34.0]);
     assert_eq!(half.border_width, 1.0);
     assert_eq!(half.radii, [5.0; 4], "the box's 3 and the ring's 2 outside");

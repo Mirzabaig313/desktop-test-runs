@@ -1,6 +1,3 @@
-//! What the loop makes of a wait's answer and of the app's next wake, and on Windows the wait
-//! itself (`waits`).
-
 use framebind_host::vsync_arm::{MAX_DEADLINE_DELAY_MS, NextWake, VsyncArm};
 
 use super::{MemoryWatch, Ready, TimerSetting, Woken};
@@ -10,7 +7,7 @@ mod waits;
 
 #[test]
 fn a_deadline_now_still_fires() {
-    // A due time of 0 is a date, not a wait: it has to be below 0.
+    // `SetWaitableTimer` takes 0 as a date, so the time has to be below 0.
     let now = TimerSetting::of(NextWake::Deadline { delay_ms: 0 });
     assert_eq!(now, TimerSetting::Fire { due_100ns: -1 });
 }
@@ -61,7 +58,7 @@ fn each_answer_of_the_wait_is_read() {
 
 #[test]
 fn a_wake_never_hides_a_fired_timer() {
-    // The wait names the first handle only, so the second is looked at after it.
+    // The wait reports only the first handle, so the timer is checked after it.
     let both = Ready {
         wake: true,
         timer: true,

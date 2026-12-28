@@ -1,21 +1,20 @@
-//! The window's size in dp, as the host reports it, and its width class.
+//! The window's size and its width class.
 
-/// The narrowest window, in dp, that is [`WidthClass::Medium`]: Material 3's edge between the
-/// compact and medium window size classes.
+/// The narrowest [`WidthClass::Medium`] window, in dp. The edges are those of Material 3's window
+/// size classes.
 pub const MIN_MEDIUM_WIDTH_DP: f32 = 600.0;
 
-/// The narrowest window, in dp, that is [`WidthClass::Expanded`] (Material 3's edge).
+/// The narrowest [`WidthClass::Expanded`] window, in dp.
 pub const MIN_EXPANDED_WIDTH_DP: f32 = 840.0;
 
-/// The narrowest window, in dp, that is [`WidthClass::Large`] (Material 3's edge).
+/// The narrowest [`WidthClass::Large`] window, in dp.
 pub const MIN_LARGE_WIDTH_DP: f32 = 1200.0;
 
-/// The narrowest window, in dp, that is [`WidthClass::ExtraLarge`] (Material 3's edge).
+/// The narrowest [`WidthClass::ExtraLarge`] window, in dp.
 pub const MIN_EXTRA_LARGE_WIDTH_DP: f32 = 1600.0;
 
-/// The window's size in dp: what [`Env::window_size`](crate::Env::window_size) holds. It is the
-/// viewport in physical px divided by the display scale, so a window that moves to a display of
-/// another density changes it without changing its px.
+/// The window's size in dp, as [`Env::window_size`](crate::Env::window_size) holds it. Moving the
+/// window to a display of another density changes it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct WindowSize {
@@ -26,14 +25,12 @@ pub struct WindowSize {
 }
 
 impl WindowSize {
-    /// A window `width` by `height` dp.
+    /// A window of `width` by `height` dp.
     pub const fn new(width: f32, height: f32) -> WindowSize {
         WindowSize { width, height }
     }
 
-    /// The window's width class, by Material 3's window size classes: each class starts at its
-    /// `MIN_*_WIDTH_DP` edge, inclusive. A width that is NaN or under [`MIN_MEDIUM_WIDTH_DP`]
-    /// is [`WidthClass::Compact`].
+    /// The window's width class. A width of NaN is [`WidthClass::Compact`].
     pub fn width_class(&self) -> WidthClass {
         let w = self.width;
         if w >= MIN_EXTRA_LARGE_WIDTH_DP {
@@ -50,9 +47,9 @@ impl WindowSize {
     }
 }
 
-/// A window's width class ([`WindowSize::width_class`]): a layout picks its form by class, so
-/// a resize within one class leaves the form as it is. The classes are ordered from narrow to
-/// wide, so `class >= WidthClass::Expanded` reads "expanded or wider".
+/// A window's width class ([`WindowSize::width_class`]), ordered from narrow to wide. A layout that
+/// depends on the class and not on the width stays the same while the window is resized within one
+/// class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum WidthClass {

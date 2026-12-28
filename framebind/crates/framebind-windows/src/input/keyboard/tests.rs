@@ -1,5 +1,4 @@
-//! The key and character messages through the driver to an app with a field: what the app takes,
-//! what goes on to Windows, and the key's place on the keyboard.
+//! Key and character messages through the driver to an app with a field.
 
 use framebind_core::Modifiers;
 

@@ -1,12 +1,12 @@
-//! What is worked out for several pixels side by side is, to the bit, what each of them gives by
-//! itself: the arithmetic as the `COLR` chapter states it, one pixel at a time, is written out here.
+//! Several pixels computed side by side give, to the bit, what each gives by itself. The reference
+//! here follows the `COLR` spec one pixel at a time.
 
 use super::*;
 use crate::colr::canvas::{Canvas, Clip, Pixel};
 use crate::colr::gradient::BESIDE;
 use crate::raster::wiped::WipedBytes;
 
-/// xorshift64: a fixed seed gives the same shapes on every run.
+/// xorshift64, with a fixed seed.
 struct Rng(u64);
 
 impl Rng {
@@ -17,8 +17,8 @@ impl Rng {
         (self.0 >> 33) as u32 % n
     }
 
-    /// A whole number from -20 to 20, or now and then a fraction of one, or one so large or so small
-    /// that what is worked out from it overflows to infinity, is not a number or comes to nothing.
+    /// A whole number from -20 to 20, or now and then a fraction, or a value whose results
+    /// overflow, are NaN or vanish.
     fn number(&mut self) -> f32 {
         if self.below(20) == 0 {
             let far = [0.0, 1e-45, 1e18, 1e30, f32::MAX][self.below(5) as usize];
@@ -47,7 +47,7 @@ impl Rng {
         canvas::premultiply([channels[0], channels[1], channels[2], alpha])
     }
 
-    /// Mostly whole coverage or none, in runs, as a shape gives.
+    /// Mostly whole coverage or none, in runs, as in a shape.
     fn coverage(&mut self, len: usize) -> Vec<u8> {
         let mut bytes = Vec::new();
         while bytes.len() < len {
@@ -73,7 +73,7 @@ impl Rng {
                 p1: self.point(),
             },
             2 => {
-                // One centre, as most radial gradients have.
+                // One shared centre, as in most radial gradients.
                 let c0 = self.point();
                 let (r0, r1) = (radius(self), radius(self));
                 Geometry::Radial { c0, r0, c1: c0, r1 }
@@ -100,7 +100,6 @@ impl Rng {
     }
 }
 
-/// `src` over `dst`, for a pixel covered as `c` says.
 fn over(dst: Pixel, src: Pixel, c: u8) -> Pixel {
     let coverage = f32::from(c) / 255.0;
     let keep = 1.0 - src[3] * coverage;
@@ -111,7 +110,6 @@ fn bits(pixels: &[Pixel]) -> Vec<[u32; 4]> {
     pixels.iter().map(|p| p.map(f32::to_bits)).collect()
 }
 
-/// The largest t with a radius of 0 or more whose circle the point lies on.
 fn radial_place(p: (f64, f64), c0: (f64, f64), cd: (f64, f64), r0: f64, dr: f64) -> Option<f64> {
     let pd = (p.0 - c0.0, p.1 - c0.1);
     let cd2 = cd.0 * cd.0 + cd.1 * cd.1;
@@ -134,7 +132,6 @@ fn radial_place(p: (f64, f64), c0: (f64, f64), cd: (f64, f64), r0: f64, dr: f64)
     [hi, lo].into_iter().find(|t| r(*t) >= 0.0)
 }
 
-/// Where the font-space point `p` lies along the color line of a linear or a radial gradient.
 fn place(geometry: Geometry, p: (f32, f32)) -> Option<f64> {
     let wide = |p: (f32, f32)| (f64::from(p.0), f64::from(p.1));
     let p = wide(p);
@@ -158,8 +155,8 @@ fn place(geometry: Geometry, p: (f32, f32)) -> Option<f64> {
 fn places_side_by_side_are_each_ones() {
     let mut rng = Rng(0x2026_1223);
     let mut compared = [0; 2];
-    // The eights with a place for some of their pixels alone, and for none; the points and the
-    // places that are infinite or not a number.
+    // Counts that show the cases were met: eights with a place for some pixels or none, and points
+    // and places that are not finite.
     let (mut some, mut none) = (0, 0);
     let (mut far_points, mut far_places) = (0, 0);
     for _ in 0..40_000 {
@@ -217,7 +214,6 @@ fn places_side_by_side_are_each_ones() {
     );
 }
 
-/// A row painted over with a solid and with a gradient, whatever the clip covers of it.
 #[test]
 fn a_covered_row_is_painted_pixel_by_pixel() {
     let mut rng = Rng(7);
@@ -257,7 +253,6 @@ fn a_covered_row_is_painted_pixel_by_pixel() {
     }
 }
 
-/// The coverage of a large clip is counted in parts, none of which may lose any.
 #[test]
 fn every_covered_pixel_is_counted() {
     for (width, height) in [(1, 1), (255, 1), (256, 1), (511, 3), (1_023, 700)] {

@@ -1,5 +1,3 @@
-//! Wheel messages as scroll steps.
-
 use framebind_core::{ScrollInput, ScrollInputPhase};
 
 use super::super::ScreenPoint;
@@ -12,8 +10,7 @@ const THREE_LINES: WheelSettings = WheelSettings {
     scale: 2.0,
 };
 
-/// The scroll of one wheel message of `delta` at (110, 220) on the screen, over a client area
-/// whose corner is at (10, 20).
+/// The pointer is at (110, 220) on the screen, and the client area's corner at (10, 20).
 fn scroll(msg: u32, delta: i16, settings: WheelSettings) -> Option<ScrollInput> {
     let origin = ScreenPoint { x_px: 10, y_px: 20 };
     wheel(msg, words(0, delta.cast_unsigned()), position(110, 220))?.scroll(settings, origin, 99)
@@ -21,7 +18,7 @@ fn scroll(msg: u32, delta: i16, settings: WheelSettings) -> Option<ScrollInput> 
 
 #[test]
 fn a_notch_up_moves_the_content_down() {
-    // Three lines of 16 dp at two pixels a dp.
+    // Three lines of 16 dp at a scale of 2.
     let expected = ScrollInput::new(100.0, 200.0, 0.0, 96.0, 99, ScrollInputPhase::Step);
     assert_eq!(scroll(WM_MOUSEWHEEL, 120, THREE_LINES), Some(expected));
 }

@@ -4,7 +4,7 @@ use super::seam::{self, Event, PortGuard};
 use super::*;
 use crate::EditBuffer;
 
-/// A page lock that writes each call to the thread's log, and refuses when told to.
+/// Logs each call, and refuses when told to.
 struct Recorder {
     refuse: AtomicBool,
 }
@@ -20,7 +20,6 @@ impl PageLock for Recorder {
     }
 }
 
-/// This thread's page lock for the test, accepting or refusing every request.
 fn port(refuse: bool) -> PortGuard {
     let recorder: &'static Recorder = Box::leak(Box::new(Recorder {
         refuse: AtomicBool::new(refuse),
@@ -32,7 +31,7 @@ fn start_of(b: &EditBuffer) -> usize {
     b.text().as_ptr() as usize
 }
 
-/// The range of the one `Lock` event in `events`, which must be the only one.
+/// The range of the one `Lock` event, which must be the only event.
 fn only_lock(events: &[Event]) -> (usize, usize) {
     let [Event::Lock { start, len }] = events else {
         panic!("expected one lock, got {events:?}");

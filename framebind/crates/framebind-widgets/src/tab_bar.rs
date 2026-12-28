@@ -1,5 +1,4 @@
-//! The bottom tab bar: a few icons with labels, one of them chosen. [`tab_bar`] builds it from
-//! [`TabBar::tab`] calls.
+//! The bottom tab bar.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -19,33 +18,28 @@ use crate::material::MaterialRole;
 use crate::overlay_warnings::held_by_dialog;
 use crate::theme::{ColorRole, RADIUS, Theme, TypeRole};
 
-/// The most tabs a [`tab_bar`] shows. Tabs past it are left out: a bar with more than five items
-/// has no room for their labels, and the rest belong in a menu.
+/// The most tabs a [`tab_bar`] shows. It leaves out any past this number, as there is no room for
+/// their labels.
 pub const MAX_TABS: usize = 5;
 
-/// The space above the items of an attached bar (the look draws the items from the bar's top),
-/// in dp.
+/// The space above the items of an attached bar.
 const ATTACHED_TOP_DP: f32 = 10.0;
 
-/// The space between a tab's pill and its label, in dp.
+/// Between a pill and the label below it.
 const LABEL_GAP_DP: f32 = 4.0;
 
-/// The width a floating bar gives each tab, in dp, when the window has room: the bar hugs its
-/// tabs at this width each (four tabs fill a phone's width between the margins) and is centred
-/// in a wider window, as Apple's floating tab bar is. It grows with the text size
-/// (`Env::font_scale` above 1), so a large accessibility size leaves the labels room.
+/// The width of a tab in a floating bar. It grows with the text size.
 const FLOATING_TAB_DP: f32 = 90.0;
 
-/// The widest a floating bar grows, in dp, however wide the window.
 const MAX_FLOATING_BAR_DP: f32 = 480.0;
 
-/// The space between a tab's icon and its label inside a pill, in dp.
+/// Between an icon and a label in the same pill.
 const IN_PILL_GAP_DP: f32 = 2.0;
 
 type Reader = Rc<dyn Fn() -> String>;
 type OpenHandler = Box<dyn FnMut(usize)>;
 
-/// One tab's settings: see [`TabBar::tab`].
+/// The settings of a tab: see [`TabBar::tab`].
 #[derive(Clone, Copy, Default)]
 #[must_use]
 pub struct TabItem {
@@ -53,14 +47,13 @@ pub struct TabItem {
 }
 
 impl TabItem {
-    /// The icon drawn above the label.
+    /// The icon above the label.
     pub fn icon(mut self, icon: IconData) -> Self {
         self.icon = Some(icon);
         self
     }
 }
 
-/// A tab as the bar keeps it.
 #[derive(Clone)]
 struct Tab {
     label: Reader,
@@ -77,32 +70,20 @@ pub struct TabBar {
     hidden: Option<Box<dyn Fn() -> bool>>,
 }
 
-/// A bottom tab bar over `selected`, the index of the chosen tab. Add tabs with
-/// [`TabBar::tab`]; at most [`MAX_TABS`] are shown.
+/// A bottom tab bar. Add up to [`MAX_TABS`] tabs with [`TabBar::tab`]. `selected` is the index of
+/// the chosen one.
 ///
-/// A tap, a screen reader's click or Enter or Space on a tab writes its index to `selected`, then
-/// calls [`TabBar::on_open`], also for the tab already chosen. The bar reads `selected` per tab,
-/// so a choice repaints the two tabs that change and nothing else.
+/// A tap, a screen reader's click, Enter or Space on a tab writes its index to `selected` and calls
+/// [`TabBar::on_open`].
 ///
-/// The look's [`TabBarStyle`](crate::TabBarStyle) (`Controls::tab_bar`) decides the shape. A bar
-/// with no side inset is attached to the screen's bottom edge: `Surface` with a `Separator` line on
-/// top, the chosen tab's icon in an [`AccentTint`](ColorRole::AccentTint) pill (a 56 x 30 pill and
-/// 22 dp icons in the default look). A bar with a side inset floats as a capsule on the look's
-/// `Bar` material, with the label inside the chosen tab's pill: centred, 90 dp wide a tab (times
-/// the text scale when it is above 1), at least the side inset from each side and at most 480 dp
-/// wide. That pill is opaque, and glass under the other tabs is held to a tone their labels can be
-/// read on, at rest and under the pointer, so in the Glass look labels and icons keep 3:1 over any
-/// page. An app's own label colour does too, unless it is a middle grey that reads on neither dark nor
-/// light glass, or the app's own `Hover` hides it. Either way the bar keeps
-/// [`Env::safe_area`](framebind_core::Env::safe_area)'s bottom edge clear: an attached bar grows
-/// to draw under it, a floating one rests above it. Put the bar outside any box that pads the safe
-/// area itself. The same sizes hold at both densities.
+/// The look's [`TabBarStyle`](crate::TabBarStyle) decides whether the bar is attached to the bottom
+/// edge or floats as a capsule. It keeps clear of the bottom of the safe area, so put it outside
+/// any box that pads for that. On glass the labels keep a contrast of 3:1 over any page, unless an
+/// app's own label colour is a middle grey.
 ///
-/// To accessibility services it is a tab list named "Tabs" ([`TabBar::label`]), with the number of
-/// tabs, holding one tab per tab of the bar, each marked selected or not and with its position in
-/// the set. The tabs are one Tab stop (a focus group): Tab enters at the chosen tab and leaves in
-/// one step, the arrow keys move between the tabs and stop at the ends, and Enter or Space chooses
-/// the one that has the focus.
+/// Screen readers get a tab list with the name "Tabs" ([`TabBar::label`]), and each tab with its
+/// position and whether it is selected. The bar is one Tab stop, entered at the chosen tab, and the
+/// arrow keys move between the tabs.
 ///
 /// ```
 /// use framebind_core::{View, signal};
@@ -131,8 +112,8 @@ pub fn tab_bar(selected: Signal<usize>) -> TabBar {
 }
 
 impl TabBar {
-    /// Adds a tab named `label`. `tab` is called once, now, with a new [`TabItem`] and returns it
-    /// with its settings (`|t| t.icon(icons::HOUSE)`; `|t| t` for none).
+    /// Adds a tab. `tab` gets a new [`TabItem`] and returns it with its settings: `|t|
+    /// t.icon(icons::HOUSE)`, or `|t| t` for none.
     pub fn tab(
         mut self,
         label: impl Into<TextValue>,
@@ -148,32 +129,30 @@ impl TabBar {
         self
     }
 
-    /// Called with the index of a tab that is tapped, clicked by a screen reader or activated
-    /// with Enter or Space, after `selected` is written. It is also called for the tab that is
-    /// already chosen, so a page can pop to its root.
+    /// Called with the index of an opened tab, after `selected` is written. Also called for the tab
+    /// that is already chosen, so a page can go back to its first screen.
     pub fn on_open(mut self, f: impl FnMut(usize) + 'static) -> Self {
         self.on_open = Some(Box::new(f));
         self
     }
 
-    /// The name of the whole bar for accessibility services, in place of "Tabs".
+    /// The name of the bar for screen readers. "Tabs" by default.
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
         self.label = Some(label.into().into_reader());
         self
     }
 
-    /// Hides the bar while `f` reads true: it takes no room, draws nothing, takes no touch, and
-    /// is not in the accessibility tree or the Tab order. Showing it builds it again, so a tab
-    /// that has the focus loses it. The app owns the condition; for a bar that goes while the
-    /// soft keyboard is up, read `Env::keyboard_inset` (above 0 while it shows), not the safe
-    /// area's bottom edge, which holds the keyboard and the system bars together.
+    /// Hides the bar while `f` reads true. It then takes no room and is not in the accessibility
+    /// tree. Showing it builds it again.
+    ///
+    /// To hide it while the soft keyboard is up, check `Env::keyboard_inset` for a value above 0.
+    /// The safe area's bottom also holds the system bars.
     pub fn hidden(mut self, f: impl Fn() -> bool + 'static) -> Self {
         self.hidden = Some(Box::new(f));
         self
     }
 }
 
-/// What the bar's parts share.
 struct Shared {
     selected: Signal<usize>,
     tabs: Vec<Tab>,
@@ -199,12 +178,11 @@ impl View for TabBar {
         let Some(hidden) = hidden else {
             return build_bar(cx, &shared);
         };
-        // A wrapper that holds the bar while it shows, and an empty box no layout counts while
-        // it does not.
+        // Holds the bar while it shows. While hidden it is an empty box that the layout does not
+        // count.
         let hide = memo(hidden);
         let slot = cx.element();
-        // The bar's own box takes touches: the margin a floating bar keeps around it in the slot
-        // lets them through to what lies under it.
+        // The margin around a floating bar lets touches through.
         cx.set_pass_through(slot, true);
         cx.bind_layout(slot, move || {
             if hide.get() {
@@ -215,7 +193,7 @@ impl View for TabBar {
                     ..LayoutStyle::default()
                 }
             } else {
-                // A column, so a floating bar centres itself across it.
+                // A column, so that a floating bar can centre itself.
                 LayoutStyle {
                     direction: Direction::Column,
                     ..LayoutStyle::default()
@@ -232,12 +210,11 @@ impl View for TabBar {
     }
 }
 
-/// Whether the look floats the bar as a capsule.
 fn floats(theme: &Theme) -> bool {
     theme.controls.tab_bar.side_inset > 0.0
 }
 
-/// The bar: a column of the separator line (attached bars) and the row of tabs, one focus group.
+/// The separator line and the row of tabs, as one focus group.
 fn build_bar(cx: &mut BuildCx, shared: &Rc<Shared>) -> ElementId {
     let source = theme_source(cx);
     let safe_area = cx.env().safe_area;
@@ -262,9 +239,8 @@ fn build_bar(cx: &mut BuildCx, shared: &Rc<Shared>) -> ElementId {
     root
 }
 
-/// The bar's box: the look's `Bar` material (`Surface` in the default look), a capsule when it
-/// floats, its height and the bottom edge it keeps clear. Glass is held to what the labels of the
-/// tabs not chosen can be read on ([`legible`]); the chosen tab has its pill for that.
+/// The bar's box. Its glass is kept legible for the labels of the tabs that are not chosen. The
+/// chosen one has its pill.
 fn bind_root(
     cx: &mut BuildCx,
     root: ElementId,
@@ -277,8 +253,6 @@ fn bind_root(
         let style = theme.controls.tab_bar;
         let inset = safe_area.get().bottom;
         if floats(&theme) {
-            // As wide as its tabs at `FLOATING_TAB_DP` each, grown with the text size, within the
-            // window's width less the margins and within `MAX_FLOATING_BAR_DP`.
             let room = window.get().width - 2.0 * style.side_inset;
             let grown = font_scale.get();
             let grown = if grown.is_finite() {
@@ -300,7 +274,7 @@ fn bind_root(
                 },
                 min_height: Dimension::Dp(style.height),
                 width: Dimension::Dp(width),
-                // Centred and as wide as its tabs, not stretched over a wide window.
+                // Not stretched over a wide window.
                 align_self: Some(Align::Center),
                 shrink: 0.0,
                 ..LayoutStyle::default()
@@ -331,7 +305,7 @@ fn bind_root(
     });
 }
 
-/// The line on top of an attached bar: the look's separator width, none in a floating bar.
+/// Only an attached bar has a line.
 fn separator_line(cx: &mut BuildCx, source: ThemeSource) -> ElementId {
     let line = cx.element();
     cx.bind_semantics(line, hidden);
@@ -353,8 +327,6 @@ fn separator_line(cx: &mut BuildCx, source: ThemeSource) -> ElementId {
     line
 }
 
-/// The row of tabs: spread over the bar, from its top in an attached bar, centred in a floating
-/// one.
 fn bind_row(cx: &mut BuildCx, row: ElementId, source: ThemeSource) {
     cx.bind_layout(row, move || {
         let theme = source.get();
@@ -374,7 +346,6 @@ fn bind_row(cx: &mut BuildCx, row: ElementId, source: ThemeSource) {
     });
 }
 
-/// The colour of a tab's icon and label: the chosen one's accent, the others' rest colour.
 fn tab_color(theme: &Theme, chosen: bool, label: bool) -> Rgba {
     let style = theme.controls.tab_bar;
     let role = match (chosen, label) {
@@ -386,10 +357,8 @@ fn tab_color(theme: &Theme, chosen: bool, label: bool) -> Rgba {
     theme.colors.get(role)
 }
 
-/// The fill of the chosen tab's pill, and while it is `pressed`. A pill that holds the label is
-/// opaque, the look's pill colour as it is on a card: the accent on it reads the same whatever lies
-/// under the bar. A press shows the card's own colour, a step away from the accent. A pill under the
-/// icon alone lies on a solid bar, and a press shows the strong tint.
+/// The fill of the chosen tab's pill. A pill that holds the label is opaque, so the label reads the
+/// same over any page. While pressed it takes the card's colour, which contrasts with the accent.
 fn chosen_fill(theme: &Theme, pressed: bool) -> Rgba {
     let style = theme.controls.tab_bar;
     let pill = theme.colors.get(style.pill_role);
@@ -401,8 +370,7 @@ fn chosen_fill(theme: &Theme, pressed: bool) -> Rgba {
     }
 }
 
-/// One tab: a tab element holding its pill (the icon, and the label in a bar that puts it there) and
-/// the label below the pill otherwise.
+/// A pill with the icon, and the label inside or below it.
 fn build_tab(
     cx: &mut BuildCx,
     shared: &Rc<Shared>,
@@ -455,8 +423,6 @@ fn build_tab(
     root
 }
 
-/// The label: one line at the bar's label size and weight, in the label type's line height, in
-/// the colour of its tab.
 fn tab_label(
     cx: &mut BuildCx,
     label: &Reader,
@@ -479,11 +445,9 @@ fn tab_label(
     )
 }
 
-/// A tab's layout: a column that takes an equal share of the row, or is as wide as its label
-/// needs and at least the look's item width, so a large font scale never cuts a label. In a
-/// bar whose pill holds the label the tab is the pill's height and the icon and label sit in it;
-/// otherwise the pill is the icon's own box of the look's size, and the label hangs under it. Both
-/// forms are the same elements, so a look change lays them out again and rebuilds nothing.
+/// The tab is at least as wide as its label, so a large font scale cuts nothing. A label "in the
+/// pill" is not a child of it: the tab itself is then drawn as the pill. Both forms have the same
+/// elements, so a new look rebuilds nothing.
 fn bind_tab_layout(cx: &mut BuildCx, root: ElementId, pill: ElementId, source: ThemeSource) {
     cx.bind_layout(root, move || {
         let style = source.get().controls.tab_bar;
@@ -536,10 +500,7 @@ fn bind_tab_layout(cx: &mut BuildCx, root: ElementId, pill: ElementId, source: T
     });
 }
 
-/// A tab's look: the fill of the chosen tab's pill ([`chosen_fill`]; the strong tint while a finger
-/// is on another tab) on the icon's box, or on the whole tab where the pill holds the label, the
-/// same shape in `Hover` under the pointer for a tab that is not chosen, and the focus ring around
-/// the tab, its gap in the bar's colour.
+/// The fill goes on the icon's box, or on the whole tab where the pill holds the label.
 fn bind_tab_look(
     cx: &mut BuildCx,
     root: ElementId,

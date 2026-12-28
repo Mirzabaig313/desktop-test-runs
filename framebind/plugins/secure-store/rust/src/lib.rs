@@ -11,8 +11,7 @@
 //! | iPhone | the Keychain | no |
 //! | Mac, signed with a provisioning profile | the data protection keychain | no |
 //! | Mac, signed ad hoc | none: every call is [`NotSigned`](SecureStoreError::NotSigned) | |
-//! | Windows, basic | a file of the app, encrypted by Windows for the signed-in user (DPAPI) | **yes, silently** |
-//! | Windows, basic plus the security chip | the same, and under a key in the PC's chip (TPM) | **yes, silently.** The chip stops a copy of the disk, not a program |
+//! | Windows | a file of the app, encrypted by Windows for the signed-in user (DPAPI) | **yes, silently** |
 //! | Linux | the user's keyring (GNOME Keyring, KWallet and others) | **yes, silently, while the keyring is unlocked** |
 //!
 //! So an app names the strength it accepts when it makes its store, and there is no store without a
@@ -64,7 +63,7 @@
 //! | --- | --- |
 //! | [`Unavailable`], [`Locked`], [`Busy`], [`TimedOut`], [`Io`] | tries again later; the secret may be fine. If it lasts, the app lets the user sign in without the stored secret. It makes no new key for old data |
 //! | [`KeyLost`], [`Corrupt`] | cannot use the secret now, and asks the user again. **It does not overwrite a secret that has no other copy:** a restored password or profile can make it readable again |
-//! | [`KeyLost`] from a **put** (Windows with the chip only) | the chip's key cannot be used on this PC, and old secrets still hang on it. The app deletes only the names whose value it can get again, as in the example below. A secret with no other copy stays until the user decides: a disk that was moved can be read again in its old PC. Not `clear`, which takes everything |
+//! | [`KeyLost`] from a **put** (Windows with the chip only, which 0.1.0 does not have) | the chip's key cannot be used on this PC, and old secrets still hang on it. The app deletes only the names whose value it can get again, as in the example below. A secret with no other copy stays until the user decides: a disk that was moved can be read again in its old PC. Not `clear`, which takes everything |
 //! | [`UnknownVersion`] | keeps the secret and makes no new key for old data: the app is older than what it found. It asks the user to update the app. `delete` gives the secret up |
 //! | [`NoHardware`] | decides by itself: it keeps the secret the basic way with a second line of code, or keeps nothing and asks for the password |
 //! | [`TooWeak`] | with `app_only()`: this platform cannot do it, so the app keeps nothing. With `in_hardware()`: the secret is there and is kept in a weaker way; the app moves it, as in the example below |
@@ -111,7 +110,8 @@
 //! // Basic: Windows' encryption for the signed-in user.
 //! let basic = SecureStore::any_strength();
 //!
-//! // Basic plus the PC's security chip. Refused with `NoHardware` where there is none.
+//! // Basic plus the PC's security chip. This version has no such protection: `NoHardware` on every
+//! // PC, with a chip or without.
 //! let chip = SecureStore::any_strength().in_hardware();
 //! ```
 //!

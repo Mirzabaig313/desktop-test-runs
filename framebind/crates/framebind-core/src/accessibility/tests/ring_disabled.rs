@@ -1,7 +1,3 @@
-//! The focus ring shows only on an element a user could focus: a focused element whose
-//! semantics turn [disabled](crate::Semantics::disabled) loses its ring until it is enabled
-//! again.
-
 use crate::testing;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -9,16 +5,10 @@ use std::rc::Rc;
 use framebind_render::instances::QuadInstance;
 
 use super::{SECOND_NS, painter, sized};
-use crate::{App, BuildCx, ElementId, Key, KeyEvent, Modifiers, Semantics, Signal, signal};
+use crate::test_support::NO_KEYS as NONE;
+use crate::{App, BuildCx, ElementId, Key, KeyEvent, Semantics, Signal, signal};
 
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    meta: false,
-};
-
-/// The quads that look like a focus ring at scale 1: no fill, a border 2 dp wide.
+/// The quads that look like a focus ring at scale 1: no fill and a border of 2 dp.
 fn rings(app: &mut App, now: i64) -> Option<Vec<QuadInstance>> {
     let frame = app.frame(now)?;
     Some(
@@ -56,12 +46,10 @@ fn a_focused_element_that_turns_disabled_shows_no_ring() {
     assert_eq!(app.update(move || focus.get_untracked()), Some(e));
     assert_eq!(rings(&mut app, SECOND_NS).expect("a frame").len(), 1);
 
-    // Disabled while it has the focus: the ring goes, in a repaint.
     app.update(move || disabled.set(true));
     let ring = rings(&mut app, 2 * SECOND_NS).expect("the ring's removal repaints");
     assert!(ring.is_empty(), "no ring on a disabled element");
 
-    // Enabled again, still focused and still in key mode: the ring comes back.
     app.update(move || disabled.set(false));
     assert_eq!(app.update(move || focus.get_untracked()), Some(e));
     let ring = rings(&mut app, 3 * SECOND_NS).expect("the ring's return repaints");

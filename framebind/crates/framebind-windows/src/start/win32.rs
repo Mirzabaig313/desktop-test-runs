@@ -1,6 +1,3 @@
-//! The start on Windows (module docs of `start`), and the calls the app's client makes of
-//! Windows.
-
 use std::cell::Cell;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -43,29 +40,27 @@ use crate::window::adapter::{ClientCalls, DriverClient};
 use crate::window::win32::{Window, WindowRef, declare_dpi_awareness, tell_start_failure};
 use crate::window::{LOOP_FAILED_EXIT_CODE, LOOP_FAILED_LINE, WindowClient};
 
-/// This Windows refused per-monitor awareness (version 2): every display is drawn at the scale
-/// Windows gives the process, and Windows stretches the window on the others.
+/// Windows refused per-monitor awareness, so it stretches the window on displays with another
+/// scale.
 const DPI_UNAWARE_LINE: &str = "limit=dpi_awareness";
 
-/// The line when Windows refuses the mouse as a pointer: the mouse then reaches no app.
+/// Windows refused to send the mouse as a pointer, so the app gets no mouse input.
 const MOUSE_NOT_POINTER_LINE: &str = "limit=mouse_in_pointer";
 
-/// The UI thread could not be made a single-threaded COM apartment: it is one of another kind.
+/// The UI thread is already in a COM apartment of another kind.
 const COM_APARTMENT_LINE: &str = "warning=ComApartment";
 
-/// The line when the close's wait for the render thread failed: the close goes on, and its join
-/// may wait for a message nobody runs.
+/// The close could not wait for the render thread. Its join may then wait for a message that nobody
+/// handles.
 const RELEASE_WAIT_FAILED_LINE: &str = "close_error=ReleaseWait";
 
-/// Opens the window for `config`'s app and runs it until it closes; returns the exit code. Each
-/// failure writes one fixed line on `errors` and returns its code (module docs of `start`).
+/// Runs the app's window until it closes and returns the exit code. Each failure logs one line.
 pub(crate) fn start(config: AppConfig, errors: &Log) -> i32 {
-    // The process's first call of Windows' window functions, before the calls of the shell below
-    // and before the apartment: a single-threaded apartment makes a hidden window of its own.
+    // Has to be the first call of Windows' window functions.
     if !declare_dpi_awareness() {
         errors(DPI_UNAWARE_LINE);
     }
-    // At once, since the notifications wait for it, and before any window, as Windows asks.
+    // Before any window, as Windows asks.
     name_process(config.window_identity(), set_process_app_id, errors);
     let config = prepared(config, errors);
     let check = check_requested(std::env::args_os()).then(CheckRun::new);
@@ -75,21 +70,19 @@ pub(crate) fn start(config: AppConfig, errors: &Log) -> i32 {
         std::env::current_exe().ok().as_deref(),
     );
     let ended = run_window(config, errors, &title, check);
-    // A box in a check run would wait for a click that never comes.
+    // Nobody would click a message box away in a check run.
     if ended.no_backend && !checking {
         tell_start_failure(&title);
     }
     ended.code
 }
 
-/// Gives the process its app id; false when Windows refuses it.
 pub(crate) fn set_process_app_id(app_id: &str) -> bool {
-    // SAFETY: the id is a text with an ending zero that lives past the call, which copies it.
+    // SAFETY: the id is NUL-terminated and outlives the call, which copies it.
     unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(app_id)) }.is_ok()
 }
 
-/// `config` with what this host gives the app before it is built: its own folders, and the decoder
-/// of its picture files in a build with the crate's `pictures` feature.
+/// `config` with the app's folders and the decoder of its picture files.
 pub(crate) fn prepared(config: AppConfig, errors: &Log) -> AppConfig {
     let config = with_app_folders(config, own_folders, errors);
     #[cfg(any(test, feature = "pictures"))]
@@ -97,35 +90,33 @@ pub(crate) fn prepared(config: AppConfig, errors: &Log) -> AppConfig {
     config
 }
 
-/// How the window's run ended.
 pub(crate) struct Ended {
     /// The process's exit code.
     pub(crate) code: i32,
-    /// Whether the window closed because no backend started.
+    /// The window closed because no backend started.
     pub(crate) no_backend: bool,
 }
 
-/// [`start`] with the window's `title` and the check run given: steps 4 to 10 of the module docs
-/// but the message box. The caller declared the DPI awareness.
+/// [`start`] after the DPI awareness and without the message box.
 pub(crate) fn run_window(
     config: AppConfig,
     errors: &Log,
     title: &str,
     check: Option<CheckRun>,
 ) -> Ended {
-    // Before any window, as the awareness: the process has one answer.
+    // Before any window.
     if !take_mouse_as_pointer() {
         errors(MOUSE_NOT_POINTER_LINE);
     }
     for line in start_lines(os_build(), ALLOW_SCREENSHOTS) {
         errors(line);
     }
-    // Before the app is built, so every secret buffer is locked and no crash dump has the heap.
+    // Before the app is built, so its secret buffers are locked and no crash dump has the heap.
     framebind_host::page_lock::install(&**errors);
     if !leave_heap_out_of_crash_dumps() {
         errors(CRASH_HEAP_LINE);
     }
-    // The first value here, so it ends after everything else.
+    // Declared first, so it is dropped last.
     let _apartment = Apartment::enter(errors);
     let failed = |code| Ended {
         code,
@@ -165,9 +156,9 @@ pub(crate) fn run_window(
     let client = |at: WindowRef| -> Box<dyn WindowClient> {
         Box::new(DriverClient::new(driver, at, calls, order, check))
     };
-    // The process's one window. Before a second: two Vulkan backends alive at once can crash in the
-    // Vulkan loader before 1.4.345, and the lock against it can stop this thread for ever when it
-    // waits without answering sent messages.
+    // Do not open a second window. Two live Vulkan backends can crash in Vulkan loaders before
+    // 1.4.345, and the lock against that can block this thread while it does not answer sent
+    // messages.
     let Ok(window) = Window::open(title, &waits, errors, client) else {
         errors(LOOP_FAILED_LINE);
         return failed(LOOP_FAILED_EXIT_CODE);
@@ -184,15 +175,14 @@ pub(crate) fn run_window(
     }
 }
 
-/// The UI thread's COM apartment, single-threaded, from its entry to its drop on the same thread.
+/// The thread's single-threaded COM apartment, until it is dropped.
 pub(crate) struct Apartment(PhantomData<*const ()>);
 
 impl Apartment {
-    /// Makes the calling thread a single-threaded apartment, or writes [`COM_APARTMENT_LINE`]
-    /// on `errors` when it is an apartment of another kind.
+    /// `None` when the thread is in an apartment of another kind.
     pub(crate) fn enter(errors: &Log) -> Option<Apartment> {
-        // SAFETY: no reserved pointer is passed. The apartment is this thread's, and its drop
-        // ends it on this thread: `Apartment` is not `Send`.
+        // SAFETY: the reserved pointer is not passed. `Apartment` is not `Send`, so its drop ends
+        // the apartment on this thread.
         let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if apartment_entered(result.0) {
             Some(Apartment(PhantomData))
@@ -204,17 +194,14 @@ impl Apartment {
 }
 
 impl Drop for Apartment {
-    /// Ends the apartment, after every COM object of the thread was released: the window, the
-    /// client and the fonts' DirectWrite objects go before it.
+    /// Every COM object of the thread has to be released before this.
     fn drop(&mut self) {
-        // SAFETY: one `CoUninitialize` for the one successful `CoInitializeEx` of `enter`, on its
-        // thread.
+        // SAFETY: one call for the one successful `CoInitializeEx` in `enter`, on the same thread.
         unsafe { CoUninitialize() };
     }
 }
 
-/// Waits until `release`'s backend is gone, through `event`, letting the messages sent to this
-/// thread run; a failed wait writes its line on `errors` and returns.
+/// Waits until the backend is gone and answers the messages sent to this thread meanwhile.
 pub(crate) fn wait_for_release(event: &ReleaseEvent, release: &Release, errors: &Log) {
     while !release.is_released() {
         if !event.wait_sent() {
@@ -224,12 +211,11 @@ pub(crate) fn wait_for_release(event: &ReleaseEvent, release: &Release, errors: 
     }
 }
 
-/// What the app's client asks of Windows.
 struct Win32Calls {
-    /// Set once by each backend's release.
+    /// Set by the release of each backend.
     release: ReleaseEvent,
     errors: Log,
-    /// Whether no backend started, which `start` tells the user of.
+    /// Read by `start` after the window has closed.
     no_backend: Rc<Cell<bool>>,
 }
 
@@ -241,12 +227,10 @@ impl ClientCalls<WindowRef> for Win32Calls {
         size: Size,
         config: &RendererConfig,
     ) -> Result<Box<dyn RenderBackend>, Refusal> {
-        // SAFETY: the window outlives every backend made with its surface: the client hands each
-        // backend to its `Release`, and its `WindowClient::close` waits until the backend is
-        // dropped before it returns; the window is destroyed only after that (`state`'s close
-        // path), and the module is the program's own.
+        // SAFETY: the window outlives the backend: the client's `close` waits until its backend is
+        // dropped, and the window is destroyed only after that. The module is the program's own.
         let surface = unsafe { window.surface() };
-        make_backend(choice, &surface, size, config)
+        make_backend(choice, &surface, size, config, &*self.errors)
     }
 
     fn release_signal(&self) -> Box<dyn Fn() + Send + Sync> {
@@ -271,8 +255,8 @@ impl ClientCalls<WindowRef> for Win32Calls {
     }
 }
 
-/// The lab variable's bytes, `None` when it is unset. A value that is not UTF-16 text is read with
-/// its bad units replaced, which the parser refuses outside printable ASCII.
+/// `None` when the variable is unset. Units that are not UTF-16 are replaced, and the parser
+/// refuses the replacement.
 #[cfg(any(test, feature = "lab"))]
 pub(crate) fn read_lab_variable() -> Option<Vec<u8>> {
     std::env::var_os(LAB_VARIABLE).map(|value| value.to_string_lossy().into_owned().into_bytes())

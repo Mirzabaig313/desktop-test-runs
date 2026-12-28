@@ -1,26 +1,24 @@
-//! The physical position of a key ([`KeyCode`]), one numbering for every platform.
+//! The physical position of a key, numbered alike on every platform.
 
 use std::fmt;
 
-/// The lowest usage of the keyboard page that names a key; the ones below it are the keyboard's
-/// error codes.
+/// The usages below it are the keyboard's error codes.
 const FIRST_USAGE: u16 = 0x04;
-/// The highest usage of the keyboard page that names a key (the right Meta key).
+/// The right Meta key.
 const LAST_USAGE: u16 = 0xE7;
-/// The page's second usage for the key beside Enter: an ISO keyboard sends it where a US one
-/// sends [`KeyCode::BACKSLASH`].
+/// An ISO keyboard sends this for the key beside Enter, where a US one sends
+/// [`KeyCode::BACKSLASH`].
 const ISO_BACKSLASH_USAGE: u16 = 0x32;
 
-/// Where a key is on the keyboard, whatever the layout types with it: [`KeyCode::A`] is the key
-/// at the place of A on a US keyboard, which types Q on a French one. It is for what depends on
-/// the place and not on the letter, such as a game's movement keys or a setting that gives a key
-/// another job. [`Key`](crate::Key) is what the key types or does, and is what most shortcuts
-/// want.
+/// Where a key is on the keyboard, whatever the layout types with it: [`KeyCode::A`] is the key at
+/// the place of A on a US keyboard, which types Q on a French one. Use it for what depends on the
+/// place, such as a game's movement keys. Most shortcuts want [`Key`](crate::Key), which is what
+/// the key types or does.
 ///
 /// The number is the key's usage on the USB HID keyboard page, and the constants are named after
-/// the W3C UI Events `code` values (`KeyA` is [`KeyCode::A`]). A key with no constant keeps its
-/// number: compare two codes, or store [`KeyCode::usage`]. Check for [`KeyCode::UNKNOWN`] before
-/// you save or compare a code, because every key with no place on the page has it.
+/// the W3C UI Events `code` values. A key without a constant keeps its number, which you can store
+/// with [`KeyCode::usage`]. Check for [`KeyCode::UNKNOWN`] before you save or compare a code: every
+/// key without a place on the page has it.
 ///
 /// A [claim](crate::BuildCx::on_key) reads it from [`KeyEvent::code`](crate::KeyEvent::code):
 ///
@@ -43,8 +41,7 @@ const ISO_BACKSLASH_USAGE: u16 = 0x32;
 /// # assert_eq!(step(KeyEvent::new(Key::Char('a'), Modifiers::default())), None);
 /// ```
 ///
-/// A code tells what was typed as well as the character does, so its `Debug` prints
-/// `KeyCode(_)`. The number of a key pressed in a password field must stay out of logs too.
+/// A code gives away what was typed, so `Debug` prints `KeyCode(_)`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyCode(u16);
 
@@ -55,11 +52,9 @@ impl fmt::Debug for KeyCode {
 }
 
 impl KeyCode {
-    /// The code of `usage`, a number of the USB HID keyboard page: 0x04 to 0xE7, or
-    /// [`KeyCode::UNKNOWN`] for any other.
-    ///
-    /// 0x32, the key beside Enter on an ISO keyboard, gives [`KeyCode::BACKSLASH`] (0x31): not
-    /// every platform tells the two apart, and one key keeps one code on all of them.
+    /// The code of a usage of the USB HID keyboard page, 0x04 to 0xE7. Any other number gives
+    /// [`KeyCode::UNKNOWN`]. 0x32, the key beside Enter on an ISO keyboard, gives
+    /// [`KeyCode::BACKSLASH`], because not every platform tells the two apart.
     #[must_use]
     pub const fn from_usage(usage: u16) -> KeyCode {
         if usage < FIRST_USAGE || usage > LAST_USAGE {
@@ -71,16 +66,14 @@ impl KeyCode {
         KeyCode(usage)
     }
 
-    /// The key's usage on the USB HID keyboard page, the same on every platform, so a saved one
-    /// names the same key on each; 0 for [`KeyCode::UNKNOWN`].
-    ///
-    /// The number tells what was typed as well as the character does: keep it out of logs.
+    /// The key's usage on the USB HID keyboard page, or 0 for [`KeyCode::UNKNOWN`]. It is the same
+    /// on every platform. Keep it out of logs, since it gives away what was typed.
     #[must_use]
     pub const fn usage(self) -> u16 {
         self.0
     }
 
-    /// No position: the platform gave none, or one that no key of the keyboard page has.
+    /// The platform gave no position, or one that is not on the keyboard page.
     pub const UNKNOWN: KeyCode = KeyCode(0);
     /// The A key.
     pub const A: KeyCode = KeyCode(0x04);

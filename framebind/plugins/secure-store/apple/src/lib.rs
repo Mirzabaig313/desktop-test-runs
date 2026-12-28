@@ -90,7 +90,7 @@ mod keeper;
 #[cfg(target_vendor = "apple")]
 #[expect(
     unsafe_code,
-    reason = "the keychain's functions, declared by hand; the crate's only unsafe code"
+    reason = "the keychain's functions, declared by hand; beside them only `first_run::make_one`"
 )]
 mod keychain;
 

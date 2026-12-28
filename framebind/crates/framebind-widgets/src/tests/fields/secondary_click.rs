@@ -14,8 +14,8 @@ const TEXT: &str = "hello brave world";
 const MIDDLE: f32 = 24.0;
 
 impl Harness {
-    /// A right click at (`x`, `y`) dp, 400 ms after the last event, then two frames (the menu
-    /// waits for the geometry of the new selection).
+    /// A right click at (`x`, `y`) dp, 400 ms after the last event, then two frames, as the menu
+    /// waits for the geometry of the new selection.
     fn right_click(&mut self, x: f32, y: f32) {
         self.now += 400;
         for phase in [PointerPhase::Down, PointerPhase::Up] {
@@ -53,7 +53,6 @@ fn the_menu_opens_at_the_pointer() {
     let [left, top, ..] = h.menu_box();
     assert!((left - x).abs() < 1.0, "left {left}, clicked {x}");
     assert!((top - MIDDLE).abs() < 1.0, "top {top}");
-    // A second click moves it.
     let x = at(TEXT, 2);
     h.right_click(x, MIDDLE + 4.0);
     let [left, top, ..] = h.menu_box();
@@ -81,7 +80,7 @@ fn a_right_click_in_the_selection_keeps_it() {
     h.right_click(at(TEXT, 8), MIDDLE);
     assert_eq!(h.selection(), 6..17);
     assert_eq!(h.labels().len(), 4);
-    // Left of the menu that is open, which covers what is right of the click.
+    // Left of the open menu, which covers what is right of the click.
     h.right_click(at(TEXT, 2), MIDDLE);
     assert_eq!(h.selection(), 0..5, "beside it, the word there");
 }
@@ -219,8 +218,8 @@ fn the_menu_stays_inside_what_shows_of_a_scroller() {
     assert!(left >= 0.0 && left + width <= 400.5, "{left} + {width}");
 }
 
-/// A scroller at (`left`, `top`) dp, `width` by `height`, over a wide and tall content that holds
-/// a 400 dp field at its own (200, 300), scrolled so the field starts outside it.
+/// A scroller at (`left`, `top`) dp, `width` by `height`, over a content that holds a 400 dp field
+/// at its own (200, 300), scrolled so the field starts outside it.
 fn field_in_a_small_scroller(left: f32, top: f32, width: f32, height: f32) -> Harness {
     harness(800.0, EditBuffer::new(TEXT), move |b| {
         move |cx: &mut BuildCx| {

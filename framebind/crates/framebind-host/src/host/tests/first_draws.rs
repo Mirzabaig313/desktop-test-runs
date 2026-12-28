@@ -1,18 +1,14 @@
-//! A host bounds what a frame draws of new letters: the page comes over the next frames, not in
-//! the background, and in full once there is a surface again.
-
 use super::*;
 use framebind_core::{Rgba, TextStyle};
 
 const INK: Rgba = Rgba(0, 0, 0, 255);
 
-/// 300 different characters, most of them kanji of the fixture font: more than a frame draws.
+/// More glyphs than one frame draws.
 fn kanji() -> String {
     let all = (0x4E00..).step_by(7).filter_map(char::from_u32);
     all.take(300).collect()
 }
 
-/// A host that shows a text, "a" at first, and has drawn it.
 fn shown(is_bounded: bool) -> (TestHost, Probe, Signal<String>) {
     let made: Rc<Cell<Option<Signal<String>>>> = Rc::default();
     let m = Rc::clone(&made);
@@ -38,7 +34,7 @@ fn shown(is_bounded: bool) -> (TestHost, Probe, Signal<String>) {
     (host, probe, text)
 }
 
-/// The glyphs of the frames from number `n` on, until none is wanted.
+/// The number of glyphs in each frame from `n` on, until none is wanted.
 fn glyphs(host: &mut TestHost, probe: &Probe, n: i64) -> Vec<usize> {
     let mut all = Vec::new();
     loop {
@@ -52,7 +48,6 @@ fn glyphs(host: &mut TestHost, probe: &Probe, n: i64) -> Vec<usize> {
     }
 }
 
-/// How many glyphs the whole page has.
 fn whole_page() -> usize {
     let (mut host, probe, _) = shown(false);
     let all = glyphs(&mut host, &probe, 1);
@@ -68,7 +63,6 @@ fn a_host_bounds_first_draws() {
     assert_eq!(all.last(), Some(&whole_page()));
 }
 
-/// The background asks for no frame while lines wait, and the return shows them all.
 #[test]
 fn the_background_leaves_waiting_lines() {
     let (mut host, probe, _) = shown(true);
@@ -83,7 +77,6 @@ fn the_background_leaves_waiting_lines() {
     assert_eq!(all.last(), Some(&whole_page()));
 }
 
-/// The surface goes while lines wait: a new one gets the letters drawn so far and the rest.
 #[test]
 fn a_new_surface_completes_the_text() {
     let (mut host, probe, _) = shown(true);

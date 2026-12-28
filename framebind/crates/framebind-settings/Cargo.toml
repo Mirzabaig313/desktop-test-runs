@@ -3,23 +3,19 @@ name = "framebind-settings"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
-# only the crates that inherit it.
 license.workspace = true
 description = "Small app settings for Framebind in one plain file, saved in the background. Never for secrets."
 repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "settings", "preferences", "storage"]
 categories = ["config", "gui"]
-# Left out of the package: tests that read files outside this crate. They run in the
-# repository.
+# Reads files outside this crate, so it runs only in the repository.
 exclude = ["tests/public_api.rs"]
 
 [dependencies]
 framebind-core = { path = "../framebind-core", version = "=0.1.0" }
 
 [dev-dependencies]
-# The tests open settings in a `TestApp` that has folders, and read `file-vectors.txt`.
 framebind-test = { path = "../framebind-test" }
 
 [lints]

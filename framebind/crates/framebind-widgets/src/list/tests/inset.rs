@@ -1,6 +1,3 @@
-//! A measured list under a top bar: its anchor is the first row at or below the bar's edge,
-//! so a row under the bar that changes height moves none of the rows that show.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -12,15 +9,13 @@ use framebind_test::{Finder, TestApp};
 
 use crate::{ContentInset, ScrollHandle, VirtualList, bars_inset, column, virtual_list};
 
-/// The rows' height, in dp, which is also the list's estimate.
+/// In dp, and also the list's estimate.
 const ROW_DP: f32 = 100.0;
-/// The top bar's height, in dp.
 const TOP_DP: f32 = 300.0;
 
 type Made = Rc<Cell<Option<(Signal<f32>, ScrollHandle)>>>;
 
-/// A measured list of 60 rows [`ROW_DP`] tall, row 4 as tall as the signal says, under a top
-/// bar of [`TOP_DP`].
+/// 60 rows, with row 4 as tall as the signal says.
 fn under_top_bar() -> (TestApp, Signal<f32>, ScrollHandle) {
     let made: Made = Rc::default();
     let out = Rc::clone(&made);
@@ -40,7 +35,6 @@ fn under_top_bar() -> (TestApp, Signal<f32>, ScrollHandle) {
     (app, tall, handle)
 }
 
-/// A row named "Row i", [`ROW_DP`] tall; row 4 as tall as `tall`.
 fn row(i: usize, tall: Signal<f32>) -> impl View + 'static {
     move |cx: &mut BuildCx| -> ElementId {
         let e = cx.element();
@@ -69,8 +63,7 @@ fn top_of(app: &mut TestApp, i: usize) -> f32 {
 #[test]
 fn a_row_under_the_top_bar_moves_nothing() {
     let (mut app, tall, handle) = under_top_bar();
-    // At 600 the bar's edge is the rows' 600: rows 3 to 5 lie under the bar, row 6 starts at
-    // its edge.
+    // Rows 3 to 5 lie under the bar, and row 6 starts at its edge.
     app.update(|| handle.jump_to(600.0));
     app.settle();
     let before: Vec<f32> = (6..12).map(|i| top_of(&mut app, i)).collect();
@@ -81,11 +74,10 @@ fn a_row_under_the_top_bar_moves_nothing() {
     assert_eq!(after, before, "the rows between the bars stay");
 }
 
-/// Row 52's height, and the list's offset.
 type TallAndOffset = (Signal<f32>, Signal<f32>);
 
-/// A measured list of 60 rows [`ROW_DP`] tall, shaped by `bars`, scrolled to its end. Row 52,
-/// built above the bar's edge there, is as tall as the signal given back.
+/// 60 rows scrolled to the end, with row 52, above the bar's edge there, as tall as the signal
+/// says.
 fn at_the_end(
     bars: impl Fn(VirtualList) -> VirtualList + 'static,
 ) -> (TestApp, Signal<f32>, Signal<f32>) {
@@ -94,7 +86,7 @@ fn at_the_end(
     let mut app = TestApp::new(move || {
         let (tall, offset) = (signal(ROW_DP), signal(0.0));
         out.set(Some((tall, offset)));
-        // `row` gives the signal's height to its row 4: here that is the list's row 52.
+        // `row` gives the signal's height to its row 4.
         let named = move |i: usize| if i == 52 { 4 } else { 100 + i };
         let list = move || virtual_list(|| 60, ROW_DP, move |i| row(named(i), tall));
         let inset = signal(ContentInset::new(TOP_DP, 0.0));
@@ -128,7 +120,6 @@ fn row_above_the_end_keeps_the_last_in_place() {
     }
 }
 
-/// A finger holds the list past its end when a row above grows: it stays as far out as it was.
 #[test]
 fn drag_past_the_end_under_a_bar_stays_out() {
     let (mut app, tall, offset) = at_the_end(VirtualList::under_bars);

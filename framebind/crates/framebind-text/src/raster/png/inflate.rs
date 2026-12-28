@@ -1,10 +1,7 @@
-//! The zlib stream of a PNG's image data (RFC 1950) and its DEFLATE blocks (RFC 1951): stored,
-//! fixed Huffman and dynamic Huffman blocks, written from the RFCs. The output is the image's
-//! rows, whose size the header fixes: the inflater writes into a buffer of exactly that size
-//! and stops at the first byte past it, so a stream that would inflate further does no more
-//! work than the image needs. Within a block each step reads input or writes output; a block
-//! can cost ten bits of input and make its codes anew, so the count of blocks is bounded too
-//! (`MAX_STRIKE_DEFLATE_BLOCKS` and one more per `EXTRA_BLOCK_EVERY_BYTES` of rows). The work is bounded by the input, the output and that count.
+//! Inflates the zlib stream of a PNG's image data (RFC 1950 and RFC 1951).
+//!
+//! The header fixes the output's size, and the inflater stops at the first byte past it. The input,
+//! the output and the bounded count of blocks bound the work.
 
 use std::sync::OnceLock;
 
@@ -17,14 +14,14 @@ use super::huffman::{
 use super::{Checksums, PngError};
 use crate::raster::work::Work;
 
-/// Making the codes of one dynamic block, in the units of [`crate::raster::work`].
+/// Building the codes of one dynamic block, in units of [`crate::raster::work`].
 const DYNAMIC_BLOCK_WORK: u64 = 3_000;
 
-/// The inflated bytes: a buffer of the image's exact size, filled from its start.
+/// A buffer of the image's exact size, filled from its start.
 pub(super) struct Output<'a> {
     bytes: &'a mut [u8],
     written: usize,
-    /// The farthest a match may reach back: the window the zlib header names.
+    /// The farthest a match may reach back, from the zlib header.
     window: usize,
 }
 
@@ -37,7 +34,7 @@ impl<'a> Output<'a> {
         }
     }
 
-    /// Writes `byte`; [`PngError::Long`] when the buffer is full.
+    /// [`PngError::Long`] when the buffer is full.
     fn byte(&mut self, byte: u8) -> Result<(), PngError> {
         let slot = self.bytes.get_mut(self.written).ok_or(PngError::Long)?;
         *slot = byte;
@@ -45,7 +42,7 @@ impl<'a> Output<'a> {
         Ok(())
     }
 
-    /// Writes `bytes`; [`PngError::Long`], and nothing written, when they do not fit.
+    /// [`PngError::Long`], and nothing written, when they do not fit.
     fn bytes(&mut self, bytes: &[u8]) -> Result<(), PngError> {
         let end = self.written + bytes.len();
         let slots = self
@@ -57,7 +54,6 @@ impl<'a> Output<'a> {
         Ok(())
     }
 
-    /// Writes `len` bytes copied from `distance` back ([`copy_match`]).
     fn copy(&mut self, distance: usize, len: usize) -> Result<(), PngError> {
         copy_match(self.bytes, self.written, distance, len, self.window)?;
         self.written += len;
@@ -69,15 +65,12 @@ impl<'a> Output<'a> {
     }
 }
 
-/// The most bytes a match's copy may write past its end ([`copy_pieces`]).
+/// Most bytes a match's copy may write past its end.
 const COPY_OVERRUN: usize = 15;
 
-/// The bytes from `at` to `end` copied from `distance` back in pieces of `N` bytes, `distance`
-/// at least `N`: a piece never reads a byte at or past the one it writes first, so each reads
-/// only bytes already written, as the byte-at-a-time copy does. The last piece may write up to
-/// `N - 1` bytes past `end`, which the buffer has room for; those bytes are written again before
-/// they are output (the inflater fills the buffer in order, and a stream that stops short of
-/// filling it is refused).
+/// Copies up to `end` from `distance` back in pieces of `N` bytes. `distance` must be at least `N`,
+/// so that a piece reads only bytes already written. The last piece may write up to `N - 1` bytes
+/// past `end`. The inflater overwrites those later, or refuses the stream for ending short.
 #[inline(always)]
 fn copy_pieces<const N: usize>(bytes: &mut [u8], mut at: usize, distance: usize, end: usize) {
     while at < end {
@@ -87,17 +80,17 @@ fn copy_pieces<const N: usize>(bytes: &mut [u8], mut at: usize, distance: usize,
     }
 }
 
-/// For each distance under 16, a multiple of it that is at least 16: past the first bytes, a
-/// match repeats at that distance too.
+/// For each distance under 16, a multiple of it that is at least 16. A match repeats at that
+/// distance too.
 const FAR: [u8; 16] = [
     16, 16, 16, 18, 16, 20, 18, 21, 16, 18, 20, 22, 24, 26, 28, 30,
 ];
 
-/// Writes `len` bytes into `bytes` at `written`, copied from `distance` back:
-/// [`PngError::Deflate`] when that is before the start or past `window`, [`PngError::Long`] when
-/// they do not fit. In pieces of 16 bytes ([`copy_pieces`]; a call to copy a few bytes costs more,
-/// and keeps the values of the loop around it out of registers), after the first few of a match that
-/// repeats closer than that ([`FAR`]), or of 8 where they do; byte by byte at the end of the buffer.
+/// Copies a match of `len` bytes from `distance` back. [`PngError::Deflate`] when that is before
+/// the start or past `window`, [`PngError::Long`] when it does not fit.
+///
+/// Pieces of 16 or 8 bytes are faster than a `memcpy` call for such short copies. The end of the
+/// buffer, which has no room for an overrun, goes byte by byte.
 #[inline(always)]
 fn copy_match(
     bytes: &mut [u8],
@@ -128,7 +121,7 @@ fn copy_match(
     Ok(())
 }
 
-/// The bits of the image data, read from the lowest bit of each byte up, across its chunks.
+/// Reads the image data across its chunks, from the lowest bit of each byte up.
 pub(super) struct Bits<'a> {
     data: ImageData<'a>,
     part: &'a [u8],
@@ -146,7 +139,6 @@ impl<'a> Bits<'a> {
         }
     }
 
-    /// The next byte of the data, across chunks.
     fn next_byte(&mut self) -> Option<u8> {
         loop {
             if let Some((&byte, rest)) = self.part.split_first() {
@@ -157,8 +149,7 @@ impl<'a> Bits<'a> {
         }
     }
 
-    /// Holds at least 56 bits, or every bit left: whole bytes, 8 at a time while a chunk has
-    /// them.
+    /// Holds at least 56 bits, or every bit left.
     #[inline]
     fn refill(&mut self) {
         if let Some(word) = self.part.first_chunk::<8>() {
@@ -178,7 +169,7 @@ impl<'a> Bits<'a> {
         }
     }
 
-    /// The next `n` bits (at most 32) without reading them, zeros past the end of the data.
+    /// The next `n` bits (at most 32) without consuming them, zeros past the end of the data.
     #[inline]
     pub(super) fn peek(&mut self, n: u32) -> u32 {
         if self.count < n {
@@ -187,7 +178,7 @@ impl<'a> Bits<'a> {
         (self.held & ((1u64 << n) - 1)) as u32
     }
 
-    /// Reads `n` bits (at most 32) that were peeked; [`PngError::Truncated`] past the end.
+    /// Consumes `n` bits (at most 32). [`PngError::Truncated`] past the end.
     #[inline]
     pub(super) fn skip(&mut self, n: u32) -> Result<(), PngError> {
         if self.count < n {
@@ -209,16 +200,13 @@ impl<'a> Bits<'a> {
         Ok(value)
     }
 
-    /// Drops the bits up to the next byte boundary.
     fn align(&mut self) {
         let partial = self.count % 8;
         self.held >>= partial;
         self.count -= partial;
     }
 
-    /// Appends the next `len` bytes, after [`Bits::align`], to `out`: those held, then straight
-    /// from the chunks. [`PngError::Long`] when they do not fit, [`PngError::Truncated`] past the
-    /// end of the data.
+    /// Appends the next `len` bytes to `out`. Call [`Bits::align`] first.
     fn copy_bytes(&mut self, mut len: usize, out: &mut Output<'_>) -> Result<(), PngError> {
         while len > 0 && self.count >= 8 {
             out.byte(self.take(8)? as u8)?;
@@ -238,12 +226,8 @@ impl<'a> Bits<'a> {
     }
 }
 
-/// Inflates the zlib stream of `data` into `out`, which must end exactly full, in at most
-/// `blocks` blocks: a block can cost ten bits of input and make its codes anew, so the count
-/// bounds that work. The header must name DEFLATE with a window of at most 32 KiB and no preset
-/// dictionary, and no match reaches past the window it names; with [`Checksums::Verify`] its
-/// check bits and the Adler-32 of the output are checked too. Each block's codes are counted in
-/// `work`; the input and the output are the caller's to count.
+/// Inflates `data` into `out`, which must end exactly full, in at most `blocks` blocks. The codes
+/// of each dynamic block are counted in `work`. The caller counts the input and the output.
 pub(super) fn inflate(
     data: ImageData<'_>,
     out: &mut Output<'_>,
@@ -252,7 +236,7 @@ pub(super) fn inflate(
     work: &Work,
 ) -> Result<(), PngError> {
     let mut bits = Bits::new(data);
-    // A dynamic block's codes, made again in place for each such block.
+    // Rebuilt in place for each dynamic block.
     let mut lit = Literals::empty(Meaning::Literal);
     let mut dist = Distances::empty(Meaning::Distance);
     let (cmf, flg) = (bits.take(8)?, bits.take(8)?);
@@ -260,7 +244,7 @@ pub(super) fn inflate(
     if cmf & 0x0F != 8 || cmf >> 4 > 7 || flg & 0x20 != 0 || check_fails {
         return Err(PngError::Deflate);
     }
-    // The window the header names, 2^(CINFO + 8) bytes: as zlib, no match reaches further.
+    // 2^(CINFO + 8) bytes. No match may reach further, as in zlib.
     out.window = 1 << ((cmf >> 4) + 8);
     for block in 1.. {
         if block > blocks {
@@ -299,7 +283,7 @@ pub(super) fn inflate(
     Ok(())
 }
 
-/// A stored block: its length and the length's complement, then that many bytes.
+/// A stored block: its length, the length's complement, and the bytes.
 fn stored(bits: &mut Bits<'_>, out: &mut Output<'_>) -> Result<(), PngError> {
     bits.align();
     let len = bits.take(16)?;
@@ -309,7 +293,7 @@ fn stored(bits: &mut Bits<'_>, out: &mut Output<'_>) -> Result<(), PngError> {
     bits.copy_bytes(len as usize, out)
 }
 
-/// The first length of each length symbol 257 to 285, and its extra bits.
+/// The base length of each length symbol 257 to 285, and its extra bits.
 const LENGTH_BASE: [u16; 29] = [
     3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
     163, 195, 227, 258,
@@ -317,7 +301,7 @@ const LENGTH_BASE: [u16; 29] = [
 const LENGTH_EXTRA: [u8; 29] = [
     0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
 ];
-/// The first distance of each distance symbol 0 to 29, and its extra bits.
+/// The base distance of each distance symbol 0 to 29, and its extra bits.
 const DISTANCE_BASE: [u16; 30] = [
     1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
     2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
@@ -327,8 +311,7 @@ const DISTANCE_EXTRA: [u8; 30] = [
     13,
 ];
 
-/// What a literal and length symbol means: a byte (0 to 255), the end of the block (256), a
-/// length with its base and extra bits (257 to 285), nothing (286 and 287).
+/// A byte (0 to 255), the end of the block (256), a length (257 to 285) or nothing (286 and 287).
 #[inline]
 pub(super) fn literal_meaning(symbol: u16) -> Entry {
     let at = usize::from(symbol.wrapping_sub(257));
@@ -342,8 +325,7 @@ pub(super) fn literal_meaning(symbol: u16) -> Entry {
     }
 }
 
-/// What a distance symbol means: a distance with its base and extra bits (0 to 29), nothing (30
-/// and 31).
+/// A distance (0 to 29) or nothing (30 and 31).
 #[inline]
 pub(super) fn distance_meaning(symbol: u16) -> Entry {
     let at = usize::from(symbol);
@@ -353,16 +335,13 @@ pub(super) fn distance_meaning(symbol: u16) -> Entry {
     }
 }
 
-/// The literal and length code, and the distance code, with their lookup tables' sizes.
 type Literals = Huffman<LITERAL_TABLE>;
 type Distances = Huffman<DISTANCE_TABLE>;
 
-/// The longest match DEFLATE has.
 const MAX_MATCH: usize = 258;
 
-/// A block's symbols, read with `lit` and `dist` until its end: literal bytes, and matches
-/// copied from the output written so far. Most are read by [`codes_fast`]; near the end of the
-/// data or of the image, one at a time with every read checked.
+/// Reads a block's symbols to its end. [`codes_fast`] reads most of them. Near the end of the data
+/// or the image they are read one at a time with every read checked.
 fn codes(
     bits: &mut Bits<'_>,
     out: &mut Output<'_>,
@@ -396,17 +375,16 @@ fn codes(
     }
 }
 
-/// The most bytes one turn of [`codes_fast`] writes: three pairs of literals, or two and the
-/// longest match, with what its copy writes past its end.
+/// Most bytes one turn of [`codes_fast`] writes: three pairs of literals, or two pairs and the
+/// longest match with its overrun.
 const TURN: usize = 4 + MAX_MATCH + COPY_OVERRUN;
 
-/// Symbols while the current chunk holds 16 more bytes and the output has room for a turn
-/// ([`TURN`]), zlib's `inflate_fast`: each refill gives 56 bits, enough for three codes, or for
-/// a length's extra bits and a distance's code and extra bits (5 + 15 + 13), so the reads
-/// between are not checked; 16 bytes in the chunk cover the turn's two refills. The bit reader's
-/// state and the output's position are kept in locals for the loop and written back after it, so
-/// they stay in registers. `true` at the end of the block, `false` when the checked reads must
-/// go on.
+/// Reads symbols unchecked while the chunk holds 16 more bytes and the output has room for a
+/// [`TURN`], like zlib's `inflate_fast`. A refill gives 56 bits, enough for three codes, or for a
+/// length's extra bits with a distance's code and extra bits (5 + 15 + 13).
+///
+/// The state is kept in locals so that it stays in registers. Returns true at the end of the block,
+/// and false when the checked reads must go on.
 fn codes_fast(
     bits: &mut Bits<'_>,
     out: &mut Output<'_>,
@@ -423,7 +401,7 @@ fn codes_fast(
         if fast.part.len() < 16 || out.bytes.len() - written < TURN {
             break Ok(false);
         }
-        // Up to three codes from one refill (at most 45 bits): literals while they come.
+        // Up to three codes from one refill, at most 45 bits.
         fast.refill();
         let mut symbol = fast.code(lit);
         let mut codes_left = 2;
@@ -455,16 +433,15 @@ fn codes_fast(
         }
     };
     (bits.part, bits.held, bits.count) = (fast.part, fast.held, fast.count);
-    // The bits past the count are of bytes still in `part` ([`Fast::refill`]). A stored block moves
-    // `part` past them, and the next refill would read them on top of its own.
+    // [`Fast::refill`] leaves bits above the count that belong to bytes still in `part`. A stored
+    // block moves `part` past them, and the next refill would OR its own bits onto them.
     bits.held &= (1u64 << bits.count) - 1;
     out.written = written;
     result
 }
 
-/// Writes the literal of `entry` at `at` in `bytes`, and the second of a [`PAIR`] after it: how
-/// many it wrote. Without a branch, as which entries are pairs comes in no order one learns: the
-/// byte after a single literal is written too, and again before it is output. [`codes_fast`]
+/// Writes the literal of `entry`, and the second of a [`PAIR`], and returns how many. Without a
+/// branch, so the byte after a single literal is written too and overwritten later. [`codes_fast`]
 /// leaves room for both.
 #[inline(always)]
 fn put_literals(bytes: &mut [u8], at: usize, entry: Entry) -> usize {
@@ -472,7 +449,6 @@ fn put_literals(bytes: &mut [u8], at: usize, entry: Entry) -> usize {
     1 + usize::from(entry & PAIR != 0)
 }
 
-/// The bit reader's state while [`codes_fast`] runs.
 struct Fast<'a> {
     part: &'a [u8],
     held: u64,
@@ -480,9 +456,8 @@ struct Fast<'a> {
 }
 
 impl<'a> Fast<'a> {
-    /// Tops the bits held up to at least 56 from the next 8 bytes of the chunk, without a
-    /// branch: the bits it puts above the count are the stream's next bits, which the next
-    /// refill puts there again, so holding them changes nothing.
+    /// Refills to at least 56 bits without a branch. The bits above the count are the stream's next
+    /// bits, which the next refill ORs in again unchanged.
     #[inline(always)]
     fn refill(&mut self) {
         let Some(word) = self.part.first_chunk::<8>() else {
@@ -494,7 +469,7 @@ impl<'a> Fast<'a> {
         self.part = &self.part[bytes as usize..];
     }
 
-    /// Reads `n` bits of those held, which the loop knows are there.
+    /// Reads `n` bits, which must be held.
     #[inline(always)]
     fn take(&mut self, n: u32) -> u32 {
         debug_assert!(n <= self.count, "a read past the bits held");
@@ -504,23 +479,22 @@ impl<'a> Fast<'a> {
         value
     }
 
-    /// The next code's [`Entry`], of the 15 bits or more held; one of no kind the caller takes
-    /// ([`UNUSED`]) for bits that are no code.
+    /// The next code's [`Entry`], or [`UNUSED`] for bits that are no code. At least 15 bits must be
+    /// held.
     #[inline(always)]
     fn code<const N: usize>(&mut self, code: &Huffman<N>) -> Entry {
         let entry = code.lookup(self.held);
         if entry == 0 {
             return UNUSED;
         }
-        // The entry's low 6 bits are its code's length (bits 4 and 5 are 0).
+        // A shift reads the entry's low 6 bits, which are the code's length.
         self.held = self.held.wrapping_shr(entry);
         self.count -= entry & 15;
         entry
     }
 }
 
-/// The fixed codes (RFC 1951, 3.2.6): literals and lengths of 8, 9, 7 and 8 bits, and 30
-/// distance codes of 5 bits (32 lengths, as the RFC gives them). Made once for the process.
+/// The fixed codes (RFC 1951, 3.2.6), built once per process.
 fn fixed_codes() -> Result<&'static (Literals, Distances), PngError> {
     static FIXED: OnceLock<Option<(Literals, Distances)>> = OnceLock::new();
     let made = FIXED.get_or_init(|| {
@@ -534,15 +508,14 @@ fn fixed_codes() -> Result<&'static (Literals, Distances), PngError> {
     made.as_ref().ok_or(PngError::Deflate)
 }
 
-/// The order the code length code's lengths are sent in (RFC 1951, 3.2.7).
+/// The order in which the code length code's lengths are sent (RFC 1951, 3.2.7).
 const CODE_LENGTH_ORDER: [usize; 19] = [
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
 ];
 
-/// A dynamic block's header: the counts, the code length code, then the literal, length and
-/// distance code lengths, run-length coded. Refused as zlib refuses them: more than 286
-/// literal and length codes or 30 distance codes, a repeat with nothing before it, runs past
-/// the counts, a code with no end of block, and codes over-subscribed or incomplete.
+/// Reads a dynamic block's header and builds its codes. Refuses what zlib refuses: more than 286
+/// literal and length codes or 30 distance codes, a repeat with nothing before it or past the
+/// counts, and no code for the end of the block.
 fn dynamic_codes(
     bits: &mut Bits<'_>,
     lit: &mut Literals,
@@ -578,7 +551,7 @@ fn dynamic_codes(
         run.ok_or(PngError::Deflate)?.fill(length);
         at = end;
     }
-    // The end of block, symbol 256, needs a code.
+    // The end of a block needs a code.
     if lengths[256] == 0 {
         return Err(PngError::Deflate);
     }
@@ -586,15 +559,12 @@ fn dynamic_codes(
     dist.build(&lengths[literals..total], Gaps::OneBitCode)
 }
 
-/// The Adler-32 of `bytes` (RFC 1950, 8.2), 8 bytes at a time in plain 64-bit sums (no vector
-/// unit needed, so every compiler keeps them in registers). Within each block of 5,552 bytes
-/// (the most whose sums stay in 32 bits before they are reduced), `sums[k]` holds two lanes of
-/// 32 bits, the bytes at places `k` and `k + 4` of each 8-byte word, and `before[k]` what they
-/// held before each word. Runs of [`ADLER_RUN`] words add up in lanes of 16 bits first (the
-/// even and the odd places), half the work a word, and are widened into those lanes at the
-/// run's end. At the block's end they give the same `a` and `b` as the byte-by-byte sums: `a`
-/// gains every byte, and `b` gains 8 times `a` for each word, 8 times the bytes of all earlier
-/// words, and each byte weighted 8 down to 1 by its place.
+/// The Adler-32 of `bytes` (RFC 1950, 8.2), 8 bytes at a time in 64-bit integers.
+///
+/// 5,552 bytes is the longest block whose sums stay within 32 bits. `sums[k]` holds two 32-bit
+/// lanes, the bytes at places `k` and `k + 4` of each word, and `before[k]` sums what the lanes
+/// held before each word. Per word, `b` gains 8 times `a`, 8 times the bytes of all earlier words,
+/// and each byte weighted 8 down to 1 by its place.
 pub(super) fn adler32(bytes: &[u8]) -> u32 {
     const MODULUS: u64 = 65_521;
     let (mut a, mut b) = (1u64, 0u64);
@@ -617,14 +587,12 @@ pub(super) fn adler32(bytes: &[u8]) -> u32 {
     ((b << 16) | a) as u32
 }
 
-/// The words of one run of [`adler32`]: at most 16, so that its sums in lanes of 16 bits stay
-/// under 2^16 (a place's sum is at most 16 * 255, and what it held before each word at most
-/// 255 * (0 + 1 + ... + 15) = 30,600).
+/// Words whose sums fit 16-bit lanes: at most 16 * 255 per place, and 255 * (0 + 1 + ... + 15) =
+/// 30,600 for what the lanes held before each word.
 const ADLER_RUN: usize = 16;
 
-/// Adds one run of at most [`ADLER_RUN`] words to [`adler32`]'s lanes: each of the run's words
-/// in 16-bit lanes (the even places in `even`, the odd in `odd`), then the run's totals widened
-/// into `sums` and `before`, where each word of the run also held all of `sums` before it.
+/// Adds up to [`ADLER_RUN`] words in 16-bit lanes and widens the totals into `sums` and `before`.
+/// Each of these words also had all of `sums` before it.
 #[inline(always)]
 fn add_run(run: &[[u8; 8]], sums: &mut [u64; 4], before: &mut [u64; 4]) {
     /// The low byte of each 16-bit lane.
@@ -639,7 +607,7 @@ fn add_run(run: &[[u8; 8]], sums: &mut [u64; 4], before: &mut [u64; 4]) {
         even += x & BYTES;
         odd += (x >> 8) & BYTES;
     }
-    // Places 0 and 4, 1 and 5, 2 and 6, 3 and 7, as `sums` holds them.
+    // Places 0 and 4, 1 and 5, 2 and 6, 3 and 7, as in `sums`.
     let widen = |even: u64, odd: u64| {
         [
             even & HALVES,
@@ -656,9 +624,8 @@ fn add_run(run: &[[u8; 8]], sums: &mut [u64; 4], before: &mut [u64; 4]) {
     }
 }
 
-/// The totals of [`adler32`]'s lanes: the bytes, what the lanes held before each word, and the
-/// bytes weighted 8 down to 1 by their place in the word (lane `k` of `sums[k]` is place `k`,
-/// its high lane place `k + 4`).
+/// The sum of the bytes, of what the lanes held before each word, and of the bytes weighted 8 down
+/// to 1 by their place.
 fn lane_totals(sums: [u64; 4], before: [u64; 4]) -> (u64, u64, u64) {
     let (mut sum, mut earlier, mut weighted) = (0, 0, 0);
     for k in 0..4 {

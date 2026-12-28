@@ -1,6 +1,5 @@
 use super::*;
 
-/// The buffer `PR_GET_NAME` fills: the name, then NUL bytes.
 fn comm(name: &[u8]) -> [u8; MAX_THREAD_NAME_BYTES + 1] {
     let mut buffer = [0u8; MAX_THREAD_NAME_BYTES + 1];
     buffer[..name.len()].copy_from_slice(name);
@@ -37,7 +36,7 @@ fn long_name_is_cut_to_fifteen_bytes() {
 
 #[test]
 fn cut_never_splits_a_character() {
-    // 14 bytes of ASCII, then a 3-byte character that would end at byte 17.
+    // 14 ASCII bytes, then a 3-byte character that does not fit.
     let kernel = KernelName::of("0123456789abcd\u{20ac}");
     assert_eq!(kernel.text(), b"0123456789abcd");
     assert!(std::str::from_utf8(kernel.text()).is_ok());

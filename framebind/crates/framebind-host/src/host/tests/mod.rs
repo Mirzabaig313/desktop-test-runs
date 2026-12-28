@@ -1,7 +1,3 @@
-//! The core's tests that need no platform: what it asks of the accessibility seam, and the
-//! touch, back, purge and frame-report tests, which drive the core with no adapter and no dead
-//! keys.
-
 use std::sync::Arc;
 
 use std::cell::RefCell;
@@ -33,6 +29,7 @@ mod ime_replace;
 mod key_input;
 mod keyboard;
 mod lost_frame;
+mod new_surface;
 mod pictures;
 mod present_time;
 mod purge;
@@ -43,7 +40,6 @@ const SIZE: Size = Size { w: 1080, h: 2400 };
 const DENSITY: f32 = 2.75;
 const FRAME_NS: i64 = 16_666_667;
 
-/// An adapter that records the calls the core makes.
 #[derive(Default)]
 struct CountingSync {
     syncs: Vec<Option<i64>>,
@@ -126,7 +122,6 @@ fn a_core_without_dead_keys_takes_a_touch() {
     assert_eq!(phases, [PointerPhase::Cancel, PointerPhase::Down]);
 }
 
-/// An adapter whose build runs app code that panics.
 #[derive(Default)]
 struct PanickingSync {
     forgets: u32,
@@ -152,7 +147,6 @@ impl AccessibilitySync for PanickingSync {
     }
 }
 
-/// The app counts the frame as drawn once it has returned it, so what runs after must not take it.
 #[test]
 fn a_panic_after_the_app_s_frame_does_not_lose_it() {
     let mut core = attached_core();
@@ -163,7 +157,6 @@ fn a_panic_after_the_app_s_frame_does_not_lose_it() {
     assert_eq!(core.submitted_frames(), 1);
 }
 
-/// An app whose effects write `font` and `dark` to `order` when those settings change.
 fn recording_app(order: &Rc<RefCell<Vec<&'static str>>>) -> AppConfig {
     let order = Rc::clone(order);
     AppConfig::new(move || {
@@ -202,10 +195,7 @@ fn config_runs_the_density_step_before_font_and_dark() {
     assert_eq!(*order.borrow(), ["density", "font", "dark"]);
 }
 
-// ---- what the moved tests drive ----
-
-/// The core with no accessibility adapter and no dead keys: the object the touch, back, purge
-/// and frame-report tests drive.
+/// A host without an accessibility adapter and without dead keys.
 struct TestHost {
     core: HostCore,
 }
@@ -273,7 +263,6 @@ impl TestHost {
     }
 }
 
-/// The app the tests run: the widget gallery.
 fn gallery() -> AppConfig {
     AppConfig::new(framebind_gallery::gallery)
 }
@@ -286,12 +275,10 @@ fn host_with(config: AppConfig) -> (TestHost, Arc<Mutex<Vec<String>>>) {
     )
 }
 
-/// A host as the platform sets it up: configured, then given a surface.
 fn attached() -> (TestHost, Probe, Arc<Mutex<Vec<String>>>) {
     attached_with(gallery())
 }
 
-/// [`attached`] with `config`'s app instead of the gallery.
 fn attached_with(config: AppConfig) -> (TestHost, Probe, Arc<Mutex<Vec<String>>>) {
     let (mut host, log_lines) = host_with(config);
     assert!(host.config(DENSITY, 1.0, 0, false));
@@ -300,14 +287,12 @@ fn attached_with(config: AppConfig) -> (TestHost, Probe, Arc<Mutex<Vec<String>>>
     (host, probe, log_lines)
 }
 
-/// Frame `n` and what was drawn. Waits for the draw: a packet submitted while another is
-/// pending replaces it, so back-to-back frames may be merged.
+/// Draws frame `n`. It waits for the draw, since a later packet would replace a waiting one.
 fn draw(host: &mut TestHost, probe: &Probe, n: i64) -> (bool, Drawn) {
     let wanted = host.frame(n * FRAME_NS);
     (wanted, probe.drawn.recv_timeout(WAIT).expect("frame drawn"))
 }
 
-/// Bounds of the quads filled with `role(theme)`, in paint order.
 fn filled(d: &Drawn, c: framebind_core::Rgba) -> Vec<[f32; 4]> {
     let fill = to_linear_premul(c);
     d.quads
@@ -317,10 +302,8 @@ fn filled(d: &Drawn, c: framebind_core::Rgba) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// The middle of the Dark segment of the home screen's theme control. The control's track is
-/// the widest quad on `SegmentTrack`: the pages' icon tiles in the list below it paint with the
-/// same role but are small squares, whatever their number and order. The three segments are
-/// equal, so the last one's middle is five sixths of the way along the track.
+/// The middle of the last of the theme control's three segments. The track is the widest quad with
+/// the role `SegmentTrack`, which small icon tiles use too.
 fn dark_segment(d: &Drawn) -> (f32, f32) {
     let track = filled(d, default_theme(false).colors.segment_track)
         .into_iter()
@@ -329,12 +312,11 @@ fn dark_segment(d: &Drawn) -> (f32, f32) {
     (track[0] + track[2] * 5.0 / 6.0, track[1] + track[3] / 2.0)
 }
 
-/// A finger event at time 1 ns.
 fn touch(host: &mut TestHost, action: i32, id: i32, x: f32, y: f32) -> bool {
     host.touch(PointerSample::new(action, id, TOOL_TYPE_FINGER, x, y, 1))
 }
 
-/// Starts an animation that runs until stopped, so every frame wants the next.
+/// Every frame wants the next until it is stopped.
 fn animate(host: &mut TestHost) -> framebind_core::Ticker {
     host.core.app.update(|| {
         let t = framebind_core::ticker(|_| true);

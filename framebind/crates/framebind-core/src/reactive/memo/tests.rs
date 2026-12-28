@@ -24,7 +24,7 @@ fn memo_skips_unchanged_values() {
     });
     assert_eq!((computed.get(), runs.get()), (1, 1));
 
-    // 1 -> 3 keeps the parity: the memo recomputes, its dependant does not run.
+    // 1 -> 3 keeps the parity.
     rt.enter(|| n.set(3));
     assert_eq!(rt.flush().effects_run, 0);
     assert_eq!((computed.get(), runs.get()), (2, 1));
@@ -56,7 +56,6 @@ fn memo_is_lazy() {
         assert_eq!(double.get(), 12);
         assert_eq!(computed.get(), 2);
     });
-    // Nothing depends on the memo, so a flush does not recompute it.
     assert_eq!(rt.flush().effects_run, 0);
     assert_eq!(computed.get(), 2);
 }
@@ -172,7 +171,7 @@ fn effect_reading_a_panicking_memo_stays_subscribed_to_it() {
         });
         (n, s)
     });
-    // The effect itself re-runs (s changed) and reads the memo directly, which panics.
+    // `s` changed, so the effect runs again and reads the memo, which panics.
     rt.enter(|| {
         n.set(1);
         s.set(1);
@@ -231,7 +230,6 @@ fn try_accessors_on_a_live_memo() {
         });
         n
     });
-    // `try_get` subscribes like `get`.
     rt.enter(|| n.set(3));
     assert_eq!(rt.flush().effects_run, 1);
     assert_eq!(runs.get(), 2);
@@ -296,7 +294,7 @@ fn panicking_eq_leaves_the_memo_dirty() {
 }
 
 /// A memo of `s` whose cleanup panics while `fail` is set, read by an effect through `depth`
-/// further memos (each adds 1); the effect records what it reads.
+/// further memos that each add 1.
 fn memo_with_failing_cleanup(
     rt: &Runtime,
     fail: &Rc<Cell<bool>>,

@@ -1,6 +1,4 @@
-//! The switch and the switch row: an on and off control that slides a knob along a track.
-//! [`switch`] is the control alone, [`switch_row`] a list row with a title, an optional subtitle
-//! and the control at its end.
+//! The switch, and the list row with a switch at its end.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,25 +18,23 @@ use crate::look::{ThemeSource, theme_source};
 use crate::theme::{ColorRole, SPACE, Theme, TypeRole};
 use crate::toggle_box::{BoxState, box_visual, draw_check};
 
-/// A disabled control's opacity, track and knob together; a disabled row dims its text too.
+/// The track and the knob together, or the whole row.
 const DISABLED_OPACITY: f32 = 0.45;
 
-/// The spring that slides the knob: damping 0.85, and a stiffness that brings it to rest in about
-/// 220 ms by the animation clock's own measure of rest.
+/// Comes to rest in about 220 ms.
 const SLIDE: SpringConfig = SpringConfig::new(900.0, 0.85);
 
-/// The slide while the user asked for less motion: 120 ms, no overshoot.
+/// For reduce motion.
 const REDUCED_SLIDE: Tween = Tween::new(120, Easing::EaseOut);
 
-/// The weight of a row's title.
 const TITLE_WEIGHT: u16 = 500;
 
 type Reader<T> = Rc<dyn Fn() -> T>;
 
-/// The app's change handler, shared by the parts that can toggle.
+/// Shared by the parts that can toggle.
 type ChangeHandler = Rc<RefCell<Box<dyn FnMut(bool)>>>;
 
-/// What the options of a [`Switch`] and a [`SwitchRow`] hold.
+/// Of a [`Switch`] and of a [`SwitchRow`].
 struct Options {
     toggled: Reader<bool>,
     on_change: Option<Box<dyn FnMut(bool)>>,
@@ -62,19 +58,14 @@ pub struct Switch {
     options: Options,
 }
 
-/// An on and off control: a track with a knob that slides to the end while it is on (a spring,
-/// or 120 ms without overshoot while
-/// [`Env::reduce_motion`](framebind_core::Env::reduce_motion) is true). The look sizes it
-/// ([`SwitchStyle`](crate::SwitchStyle)), and a look whose
-/// [`toggle_shape`](crate::Controls::toggle_shape) is [`ToggleShape::Checkbox`] draws a box with
-/// a check in its place, which appears at once.
+/// An on/off control: a track with a knob that slides, or a box with a check in a look whose
+/// [`toggle_shape`](crate::Controls::toggle_shape) is [`ToggleShape::Checkbox`].
 ///
-/// It keeps no state of its own: [`Switch::toggled`] gives the value and [`Switch::on_change`] is
-/// where the app writes the new one. Without `on_change` it is disabled.
+/// It keeps no state: [`Switch::toggled`] reads the app's value, and [`Switch::on_change`] writes
+/// it. Without `on_change` it is disabled. Space and Enter toggle it.
 ///
-/// To accessibility services it is one switch named by `label`, on or off. It is a Tab stop, and
-/// Space and Enter toggle it. A control smaller than the look's smallest target is tapped over
-/// that target.
+/// It draws no text. `label` is its name for screen readers, which read it as a switch that is on
+/// or off.
 pub fn switch(label: impl Into<TextValue>) -> Switch {
     Switch {
         label: label.into().into_reader(),
@@ -83,23 +74,20 @@ pub fn switch(label: impl Into<TextValue>) -> Switch {
 }
 
 impl Switch {
-    /// Whether the switch is on, following what `f` reads. Off without it.
+    /// Whether the switch is on. Off by default.
     pub fn toggled(mut self, f: impl Fn() -> bool + 'static) -> Self {
         self.options.toggled = Rc::new(f);
         self
     }
 
-    /// Called with the new value when the switch is tapped, clicked by a screen reader, or
-    /// activated with Enter or Space.
+    /// Called with the new value on a tap, a screen reader's click, Enter or Space.
     pub fn on_change(mut self, f: impl FnMut(bool) + 'static) -> Self {
         self.options.on_change = Some(Box::new(f));
         self
     }
 
-    /// Enabled while `enabled` reads true; always enabled without it, given an
-    /// [`on_change`](Switch::enabled). As [`Button::enabled`](crate::Button::enabled): while it
-    /// is false a touch, Enter and Space and an accessibility click do nothing, and the switch is
-    /// drawn at 45 % opacity.
+    /// Enabled while `enabled` reads true. A disabled switch ignores all input and is drawn at 45 %
+    /// opacity.
     pub fn enabled(mut self, enabled: impl Into<EnabledValue>) -> Self {
         self.options.enabled = Some(enabled.into());
         self
@@ -114,14 +102,11 @@ pub struct SwitchRow {
     options: Options,
 }
 
-/// A row of the list's height with a title, an optional subtitle and a switch at its end. The
-/// whole row is the control: a tap anywhere on it toggles, and it has one focus stop and one
-/// accessibility node. Alone it draws flat, with no fill and no line, as on a card; the pressed
-/// row takes the look's `FillPressed`.
+/// A list row with a title, an optional subtitle and a switch at its end. A tap anywhere on the row
+/// toggles it. It grows with its text and keeps no state, as [`switch`].
 ///
-/// To accessibility services it is one switch named by the title and on or off, with the
-/// subtitle as its value (read after the name). The row grows with its text at a large font
-/// scale. It keeps no state of its own, as [`switch`] keeps none.
+/// Screen readers read the row as one switch with the title as its name and the subtitle as its
+/// value.
 ///
 /// ```
 /// use framebind_core::{View, signal};
@@ -145,33 +130,31 @@ pub fn switch_row(title: impl Into<TextValue>) -> SwitchRow {
 }
 
 impl SwitchRow {
-    /// A second line under the title, in the muted caption type.
+    /// A second line under the title.
     pub fn subtitle(mut self, subtitle: impl Into<TextValue>) -> Self {
         self.subtitle = Some(subtitle.into().into_reader());
         self
     }
 
-    /// Whether the switch is on, as [`Switch::toggled`].
+    /// Whether the switch is on. See [`Switch::toggled`].
     pub fn toggled(mut self, f: impl Fn() -> bool + 'static) -> Self {
         self.options.toggled = Rc::new(f);
         self
     }
 
-    /// Called with the new value, as [`Switch::on_change`].
+    /// Called with the new value. See [`Switch::on_change`].
     pub fn on_change(mut self, f: impl FnMut(bool) + 'static) -> Self {
         self.options.on_change = Some(Box::new(f));
         self
     }
 
-    /// Enabled while `enabled` reads true, as [`Switch::enabled`]; the whole row is drawn at 45 %
-    /// opacity while it is false.
+    /// Enabled while `enabled` reads true. See [`Switch::enabled`].
     pub fn enabled(mut self, enabled: impl Into<EnabledValue>) -> Self {
         self.options.enabled = Some(enabled.into());
         self
     }
 }
 
-/// What the track, the knob and the input of one control share.
 #[derive(Clone)]
 struct Shared {
     toggled: Reader<bool>,
@@ -180,7 +163,7 @@ struct Shared {
     source: ThemeSource,
     pressed: Signal<bool>,
     hover: Hover,
-    /// The control is a row: the row shows the pointer, not its track.
+    /// The control is a row, which shows the hover in place of the track.
     in_row: bool,
 }
 
@@ -201,7 +184,7 @@ impl Shared {
         self.on_change.is_some() && self.enabled.is_none_or(EnabledValue::get)
     }
 
-    /// Whether the pointer shows on the control: an on track keeps its fill.
+    /// A track that is on keeps its fill under the pointer.
     fn shows_hover(&self) -> bool {
         self.is_usable() && (self.in_row || !(self.toggled)())
     }
@@ -262,9 +245,7 @@ impl View for SwitchRow {
     }
 }
 
-/// The tap that toggles `e`, its press and hover states, and the gate of the enabled value. A
-/// control without an `on_change` has no tap and neither state, so it is no focus stop and never
-/// looks pressed or hovered.
+/// A control without `on_change` gets no tap handler and so is no focus stop.
 fn wire_input(cx: &mut BuildCx, e: ElementId, shared: &Shared) {
     if let Some(value) = shared.enabled {
         cx.bind_enabled(e, value);
@@ -285,9 +266,8 @@ fn wire_input(cx: &mut BuildCx, e: ElementId, shared: &Shared) {
     });
 }
 
-/// The track: the box the look sizes, its fill and focus ring, and the canvas that draws the knob
-/// or the check over it. `alone` is whether it is the whole control, so it dims itself while
-/// disabled; in a row the row does.
+/// `alone` says that the track is the whole control. In a row, the row dims itself and shows the
+/// hover.
 fn build_track(cx: &mut BuildCx, shared: &Shared, alone: bool) -> ElementId {
     let track = cx.element();
     let mark = build_mark(cx, shared);
@@ -307,9 +287,7 @@ fn build_track(cx: &mut BuildCx, shared: &Shared, alone: bool) -> ElementId {
     track
 }
 
-/// The track's or the box's look: the fill by state, the shape's corners, the focus ring and the
-/// opacity. Under the pointer an off track goes to `SwitchOffHover`; an on one keeps its fill, as
-/// no role holds a hover step of `SwitchOn`. In a row the row shows the hover, not the track.
+/// A track that is on has no hover colour, as no role holds one.
 fn track_visual(shared: &Shared, alone: bool) -> Visual {
     let theme = shared.source.get();
     let (c, controls) = (theme.colors, theme.controls);
@@ -335,8 +313,7 @@ fn track_visual(shared: &Shared, alone: bool) -> Visual {
         .radii([controls.switch.track_height / 2.0; 4])
 }
 
-/// The tap area: the track reaches the look's smallest target through a hit outset, on the sides
-/// where it is smaller. The accessibility bounds and the ring stay the drawn track.
+/// Extends the tap area to the look's smallest target.
 fn bind_target_reach(cx: &mut BuildCx, track: ElementId, source: ThemeSource) {
     cx.bind_hit_outset(track, move || {
         let controls = source.get().controls;
@@ -354,8 +331,8 @@ fn bind_target_reach(cx: &mut BuildCx, track: ElementId, source: ThemeSource) {
     });
 }
 
-/// The knob's position along the track, 0 to 1: a spring, or a 120 ms tween while reduce motion
-/// is on. The one not in use follows its target at once, so it asks for no frames.
+/// The knob's position, 0 to 1. The animation that is not in use follows its target at once and
+/// asks for no frames.
 #[derive(Clone, Copy)]
 struct Slide {
     spring: Animated,
@@ -376,11 +353,11 @@ impl Slide {
             tween: tween(move || for_tween(), REDUCED_SLIDE),
             reduce_motion: cx.env().reduce_motion,
         };
-        // A memo, so a change of colours or density does not run the effect again.
+        // A memo, so a change of the colours does not run the effect.
         let shape = memo(move || source.get().controls.toggle_shape);
         effect(move || {
             follow();
-            // A checkbox shows no slide, so neither animation runs for it.
+            // A checkbox shows no slide.
             let boxed = shape.get() == ToggleShape::Checkbox;
             let reduced = slide.reduce_motion.get();
             if reduced || boxed {
@@ -402,9 +379,8 @@ impl Slide {
     }
 }
 
-/// The canvas over the track that draws the knob, or the check of a checkbox. It only draws: its
-/// box must not take the touches the track's hit area reaches. It reads the state in its paint,
-/// so neither a toggle nor a look change rebuilds anything, and a settled knob asks for no frame.
+/// The canvas over the track with the knob or the check. It reads the state while it paints, so a
+/// toggle rebuilds nothing.
 fn build_mark(cx: &mut BuildCx, shared: &Shared) -> ElementId {
     let slide = Slide::new(cx, shared.source, &shared.toggled);
     let (source, toggled, pressed) = (shared.source, Rc::clone(&shared.toggled), shared.pressed);
@@ -422,10 +398,8 @@ fn build_mark(cx: &mut BuildCx, shared: &Shared) -> ElementId {
     canvas
 }
 
-/// The knob at `at` (0 off, 1 on): the shadow, then the fill, in the style's `on_knob_role` while
-/// the switch is on (its track is then `SwitchOn`) and in `SwitchKnob` while it is off. While
-/// pressed it is wider by the style's `press_widen`, toward where it is going: the edge it is
-/// leaving stays.
+/// Draws the knob at `at`, 0 for off and 1 for on. A pressed knob gets wider toward where it is
+/// going.
 fn draw_knob(p: &mut Painter<'_>, theme: &Theme, at: f32, pressed: bool, toggled: bool) {
     let style = theme.controls.switch;
     let (width, height) = p.size();
@@ -452,8 +426,7 @@ fn draw_knob(p: &mut Painter<'_>, theme: &Theme, at: f32, pressed: bool, toggled
     p.fill_rect(rect, [radius; 4], theme.colors.get(role));
 }
 
-/// The row's title and subtitle in a column that takes what the track leaves. Their semantics are
-/// hidden: the row's node says them.
+/// The texts, hidden from screen readers since the row already has them.
 fn build_words(
     cx: &mut BuildCx,
     shared: &Shared,
@@ -475,8 +448,6 @@ fn build_words(
     words
 }
 
-/// One line of the row's text in `role`: the title in the text colour at `weight`, the subtitle
-/// in the muted one.
 fn word(
     cx: &mut BuildCx,
     shared: &Shared,
@@ -505,9 +476,6 @@ fn word(
     text
 }
 
-/// The row's layout (the list's row height, padding at the sides, the track at the end), and its
-/// look: no fill at rest, `Hover` under the pointer, `FillPressed` while pressed, the focus ring
-/// hugging the row, and the opacity of a disabled control.
 fn bind_row_look(cx: &mut BuildCx, root: ElementId, shared: &Shared, two_lines: bool) {
     let source = shared.source;
     cx.bind_layout(root, move || {

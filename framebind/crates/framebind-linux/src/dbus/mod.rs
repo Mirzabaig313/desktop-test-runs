@@ -5,12 +5,13 @@
 //! The thread (Linux only, `portal`) connects to the session bus, reads the portal's keys
 //! ([`settings::PORTAL_KEYS`]) and the power-saver property, then follows `SettingChanged` and
 //! the property's changes. Beside that it follows who says that the session is locked ([`locks`]),
-//! on the session bus and on a connection to the system bus (Linux only, `session`). It runs `zbus` on its own executor inside `zbus::block_on`, with no
-//! executor thread of `zbus`'s, and every wait but the end of its connection races the host's
+//! on the session bus and on a connection to the system bus (Linux only, `session`). It runs its connections
+//! itself, inside `framebind_portal::block_on`, with no thread of `zbus`'s, and every wait but the end of its connection races the host's
 //! [`Stop`], so the close ends it wherever it waits, a bus that never answers included. The end of
 //! the connection takes at most 250 ms. A start that has no answer within its
 //! bound, or no bus or portal at all, logs [`DEFAULTS_LINE`] once: the app
-//! keeps the defaults. The thread ends by itself once neither bus is left.
+//! keeps the defaults. A bus that is lost or not there is looked for again and again until the close
+//! (Linux only, `following`), so the thread lives as long as the host.
 //!
 //! What the thread hands the UI thread is one [`SettingsSlot`]: the latest value of each setting,
 //! the last word on the session's lock and a wake owed, under one lock. A value replaces the one before it, so the slot is bounded
@@ -18,11 +19,6 @@
 //! wake hook once (rule 52). The UI thread takes the slot after a wake and writes it into
 //! `HostCore` ([`SystemSettings::apply`]), and the button layout into the window's frame. The
 //! close closes the slot first, so a value that comes after it reaches nothing.
-//!
-//! On the session bus the thread also follows whether a screen reader is on (Linux only,
-//! `a11y_status`): `org.a11y.Status`'s `IsEnabled`, read at start and followed by its
-//! `PropertiesChanged`. The slot keeps the last word and wakes the UI thread when it changes,
-//! and the host makes AccessKit's adapter only while it is true (`crate::accessibility`).
 //!
 //! Each value is decoded inside the boundary guard (`guard_callback`, `panic=dbus`): a panic
 //! there loses that value only. The thread's body runs inside the same guard, and the payload is
@@ -49,7 +45,7 @@ use locks::{LockSource, SessionLocks};
 use settings::{Decoded, PortalValue, SystemSettings, decode};
 
 #[cfg(target_os = "linux")]
-mod a11y_status;
+mod following;
 #[cfg(target_os = "linux")]
 mod portal;
 #[cfg(target_os = "linux")]
@@ -60,6 +56,17 @@ pub(crate) const THREAD_NAME: &str = "framebind-dbus";
 /// The line of a start with no settings from the bus: no bus, no portal, no answer in time, or
 /// no thread.
 pub(crate) const DEFAULTS_LINE: &str = "settings=defaults";
+/// The line of a system bus that is not there, did not answer in time or ended: until it is back the
+/// host hears no lock from `systemd-logind`. Once for a thread, as the two below.
+#[cfg(target_os = "linux")]
+pub(crate) const SYSTEM_BUS_LINE: &str = "dbus_error=SystemBusLost";
+/// The same of the session bus: no change of the settings, and no lock from a screen saver.
+#[cfg(target_os = "linux")]
+pub(crate) const SESSION_BUS_LINE: &str = "dbus_error=SessionBusLost";
+/// The line of a system bus with no `systemd-logind`, or with none that knows this process's session.
+/// It is asked again once a minute.
+#[cfg(target_os = "linux")]
+pub(crate) const NO_LOGIND_LINE: &str = "dbus_error=NoLogind";
 /// The line of a value of the wrong type: once per key and thread.
 pub(crate) const REFUSED_LINE: &str = "warning=DbusValueRefused";
 /// The line of a close that did not see the thread end in time: the thread is left to end on its
@@ -69,7 +76,7 @@ pub(crate) const CLOSE_LATE_LINE: &str = "dbus_error=CloseLate";
 const GUARD_ENTRY: &str = "dbus";
 /// How long the host's close waits for the thread to end. The thread's every wait races the
 /// stop but the end of its connection, which is bounded within this wait
-/// (`portal::END_BOUND_MS`); the bound keeps a fault in `zbus` from holding the UI thread.
+/// (`following::END_BOUND_MS`); the bound keeps a fault in `zbus` from holding the UI thread.
 #[cfg(target_os = "linux")]
 const CLOSE_WAIT: Duration = Duration::from_millis(500);
 /// How long the UI thread waits at start, before the first configure draws, for the first read
@@ -108,11 +115,6 @@ struct SlotState {
     /// The session was locked or unlocked since the UI thread last asked
     /// ([`SettingsSlot::take_session_lock`]): the last word on it.
     session_lock: Option<bool>,
-    /// Whether the bus says that a screen reader is on (`a11y_status`): off until it says so.
-    screen_reader: bool,
-    /// The screen reader came on or went off since the UI thread last asked
-    /// ([`SettingsSlot::take_screen_reader`]).
-    screen_reader_moved: bool,
     /// The wake hook was called since the UI thread last took the slot.
     wake_owed: bool,
     /// The thread's first read is done, or there is none to wait for.
@@ -166,31 +168,6 @@ impl SettingsSlot {
         if wake {
             (self.wake)();
         }
-    }
-
-    /// The bus says that a screen reader is `on` or not: calls the wake hook when none is owed. A
-    /// word the slot already holds, and any word after the close, does nothing, so a peer that
-    /// repeats itself wakes nothing. Any thread; no heap operation.
-    fn send_screen_reader(&self, on: bool) {
-        let wake = {
-            let mut state = lock(&self.state);
-            if state.closed || state.screen_reader == on {
-                return;
-            }
-            state.screen_reader = on;
-            state.screen_reader_moved = true;
-            !std::mem::replace(&mut state.wake_owed, true)
-        };
-        if wake {
-            (self.wake)();
-        }
-    }
-
-    /// Whether a screen reader is on, when that changed since the last call. The UI thread, after
-    /// [`SettingsSlot::take`] at the same wake.
-    pub(crate) fn take_screen_reader(&self) -> Option<bool> {
-        let mut state = lock(&self.state);
-        std::mem::take(&mut state.screen_reader_moved).then_some(state.screen_reader)
     }
 
     /// Whether the session was locked or unlocked since the last call, the last word on it. The UI
@@ -309,9 +286,10 @@ pub(crate) struct Client {
     defaults_logged: AtomicBool,
     /// The keys whose refused value was logged, one bit each (`settings::key_bit`).
     refused_keys: AtomicU16,
-    /// The screen reader's refused value was logged.
-    screen_reader_refused: AtomicBool,
     session_locks: Mutex<SessionLocks>,
+    /// The lines of a lost bus that were logged (`following`).
+    #[cfg(target_os = "linux")]
+    lost_lines: Mutex<Vec<&'static str>>,
 }
 
 impl Client {
@@ -321,8 +299,9 @@ impl Client {
             errors,
             defaults_logged: AtomicBool::new(false),
             refused_keys: AtomicU16::new(0),
-            screen_reader_refused: AtomicBool::new(false),
             session_locks: Mutex::new(SessionLocks::default()),
+            #[cfg(target_os = "linux")]
+            lost_lines: Mutex::default(),
         }
     }
 
@@ -335,20 +314,6 @@ impl Client {
             Decoded::Unknown => {}
             Decoded::Refused => self.refused(namespace, key),
         });
-    }
-
-    /// `org.a11y.Status`'s `IsEnabled`, as the bus gave it: a boolean, in at most one variant,
-    /// reaches the slot; any other value is refused, [`REFUSED_LINE`] the first time only, and
-    /// changes nothing. The bus code calls it inside [`Client::guarded`].
-    pub(crate) fn screen_reader(&self, value: &PortalValue) {
-        match screen_reader_value(value) {
-            Some(on) => self.slot.send_screen_reader(on),
-            None => {
-                if !self.screen_reader_refused.swap(true, Ordering::AcqRel) {
-                    (self.errors)(REFUSED_LINE);
-                }
-            }
-        }
     }
 
     /// `source` says that the session is `locked` or not. The bus code calls it inside
@@ -389,19 +354,6 @@ impl Client {
     /// carried further.
     pub(crate) fn guarded(&self, body: impl FnOnce()) {
         guard_callback(&*self.errors, GUARD_ENTRY, (), body);
-    }
-}
-
-/// The boolean of `IsEnabled`'s value, in at most one variant (a `Get` answer's `v`, as
-/// `portal::portal_value` keeps it); `None` for any other value.
-fn screen_reader_value(value: &PortalValue) -> Option<bool> {
-    match value {
-        PortalValue::Bool(on) => Some(*on),
-        PortalValue::Variant(inner) => match **inner {
-            PortalValue::Bool(on) => Some(on),
-            _ => None,
-        },
-        _ => None,
     }
 }
 
@@ -469,18 +421,6 @@ impl DbusThread {
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (self.errors)(CLOSE_LATE_LINE),
         }
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-impl DbusThread {
-    /// Whether the thread left its body on its own within `bound`, a hang guard; the close then
-    /// only collects it.
-    fn ended_within(&self, bound: Duration) -> bool {
-        matches!(
-            self.ended.recv_timeout(bound),
-            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
-        )
     }
 }
 

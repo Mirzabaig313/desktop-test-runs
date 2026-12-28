@@ -1,12 +1,9 @@
-//! `ListenHandle::stop`: from outside, from inside the listener, by another listener or a reply, and after the
-//! scope went.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
 use crate::on_cleanup;
 
-/// A handle kept in state that the listener and its owner share.
+/// A handle that the listener and its owner share.
 type Kept = Rc<RefCell<Option<ListenHandle>>>;
 
 const LISTEN: Outgoing = Outgoing::Listen {
@@ -16,7 +13,7 @@ const UNLISTEN: Outgoing = Outgoing::Unlisten {
     channel: "test.secret",
 };
 
-/// Stops what `kept` holds, if anything, with no borrow of it held meanwhile.
+/// Takes the handle out first, so that nothing is borrowed during the stop.
 fn stop_kept(kept: &Kept) {
     let handle = kept.borrow_mut().take();
     if let Some(handle) = handle {
@@ -24,7 +21,7 @@ fn stop_kept(kept: &Kept) {
     }
 }
 
-/// How many listeners the UI side keeps, on every channel.
+/// The listeners on every channel.
 fn kept_listeners(app: &mut App) -> usize {
     app.update(|| plugin_ui().listener_count())
 }
@@ -40,7 +37,6 @@ fn stop_tells_the_native_side_as_a_scope_end_does() {
         let h = Rc::clone(&heard);
         let sc = scope(&mut app);
         let handle = app.update(|| sc.run(|| SECRET.listen(move |_, _| h.set(h.get() + 1))));
-        // One event waits for the delivery when the listener goes.
         assert!(bridge.event("test.secret", 1, vec![1; 4]));
         app.update(|| end(handle, sc));
         assert_eq!(native.take(), [LISTEN, UNLISTEN]);
@@ -100,7 +96,6 @@ fn a_listener_may_stop_itself() {
     assert_eq!(native.take(), [LISTEN, UNLISTEN]);
     assert_eq!(Rc::strong_count(&heard), 1, "the listener was dropped");
     assert_eq!(kept_listeners(&mut app), 0);
-    // Its scope ends after the stop: nothing more is sent.
     app.update(|| sc.dispose());
     assert_eq!(native.take(), []);
 }
@@ -121,7 +116,7 @@ fn stop_after_the_scope_ended_does_nothing() {
     assert!(bridge.event("test.secret", 1, vec![1]));
     assert!(app.deliver_plugin());
     assert_eq!(heard.get(), 1);
-    // One never made, in a scope that is gone already.
+    // The scope is disposed already.
     let sc = scope(&mut app);
     app.update(|| {
         sc.run(|| {

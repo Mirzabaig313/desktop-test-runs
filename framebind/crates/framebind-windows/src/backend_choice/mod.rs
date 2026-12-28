@@ -1,22 +1,10 @@
-//! Which backend the window draws with: the order the host tries them in, and the lines it logs
-//! on the way.
+//! The order in which the host tries the render backends.
 //!
-//! The order is hardware Direct3D 11, then Vulkan, then WARP (Direct3D 11 on the CPU); no
-//! measurement of the two backends has set it. An app's [`BackendPreference::Vulkan`]
-//! puts Vulkan first. In a build with the lab, the lab override's `backend` key names the one backend a run draws with,
-//! so a measuring run never reports another backend's numbers.
+//! Direct3D 11 on the GPU comes first, then Vulkan, then WARP (Direct3D 11 on the CPU). An app can
+//! put Vulkan first with [`BackendPreference::Vulkan`]. In a lab build the lab value can name a
+//! single backend, which then has no fallback.
 //!
-//! Each backend given up logs `render_fallback=<backend> reason=<kind>` when another follows it,
-//! and the one that starts logs `render_backend=<backend>`. The last refusal is no fallback: it
-//! is handed back for the caller's `render_error=<kind>` line. A kind is a fixed word, never the
-//! error's text or code.
-//!
-//! [`StartOrder`] keeps its place, so a backend whose first frame fails is given up with
-//! [`StartOrder::fall_back`], which drops it before it makes the next one: a window takes one swap
-//! chain at a time, and Direct3D's flip model refuses a second. A backend is made by
-//! [`make_backend`]: on Windows the Direct3D 11 backend on the GPU's adapter or on WARP, each its own
-//! entry of the order, and Vulkan. Off Windows, where nothing makes a window, both Direct3D kinds
-//! answer [`Refusal::NotBuilt`].
+//! Log lines name a refusal by a fixed word, never by the error's text.
 
 use framebind_host::driver::BackendChoice;
 use framebind_host::render_thread::error_kind;
@@ -29,24 +17,22 @@ use crate::surface::Win32Surface;
 #[cfg(test)]
 mod tests;
 
-/// The platform's order, and the one an app that prefers Direct3D gets.
 const DIRECT3D_FIRST: &[BackendChoice] = &[
     BackendChoice::Direct3D11,
     BackendChoice::Vulkan,
     BackendChoice::Warp,
 ];
 
-/// The order of an app that prefers Vulkan: the GPU before the CPU still.
+/// The GPU still comes before the CPU.
 const VULKAN_FIRST: &[BackendChoice] = &[
     BackendChoice::Vulkan,
     BackendChoice::Direct3D11,
     BackendChoice::Warp,
 ];
 
-/// Why a backend did not start.
 #[derive(Debug)]
 pub(crate) enum Refusal {
-    /// The backend is not in this build: Direct3D 11 and WARP off Windows.
+    /// Direct3D 11 and WARP off Windows.
     #[cfg_attr(
         all(target_os = "windows", not(test)),
         expect(
@@ -55,25 +41,21 @@ pub(crate) enum Refusal {
         )
     )]
     NotBuilt,
-    /// Every backend of the order was tried already.
     NoneLeft,
-    /// The backend's own error.
     Render(RenderError),
 }
 
 impl Refusal {
-    /// The fixed word a line names the refusal by.
+    /// The word a log line uses.
     pub(crate) fn kind(&self) -> &'static str {
         match self {
             Refusal::NotBuilt => "NotBuilt",
             Refusal::NoneLeft => "NoneLeft",
-            // The one mapping both desktop hosts use for `render_error=` too.
             Refusal::Render(error) => error_kind(error),
         }
     }
 }
 
-/// A backend that started, and which one it is.
 pub(crate) struct Started<B> {
     pub(crate) backend: B,
     #[cfg_attr(
@@ -86,34 +68,32 @@ pub(crate) struct Started<B> {
     pub(crate) choice: BackendChoice,
 }
 
-/// The backends to try for one window, and how far the host got.
+/// The backends to try for one window.
 #[derive(Clone, Debug)]
 pub(crate) struct StartOrder {
     backends: &'static [BackendChoice],
-    /// The index of the next backend to try.
+    /// Index of the next one.
     next: usize,
 }
 
 impl StartOrder {
-    /// The order for an app's `preference`, or the `lab` key's one backend when it names one.
-    /// `lab` is the `backend` of the host's one `lab_property::merge` of the lab value
-    /// (`Merged::backend`), which is `None` when the app does not allow the lab override and in a
-    /// build without the lab.
+    /// `lab` is the backend the lab value names. It is `None` in a build without the lab and for an
+    /// app that does not allow the override.
     pub(crate) fn new(preference: BackendPreference, lab: Option<BackendChoice>) -> StartOrder {
         let backends = match (lab, preference) {
             (Some(BackendChoice::Direct3D11), _) => &[BackendChoice::Direct3D11][..],
             (Some(BackendChoice::Vulkan), _) => &[BackendChoice::Vulkan][..],
             (Some(BackendChoice::Warp), _) => &[BackendChoice::Warp][..],
             (None, BackendPreference::Vulkan) => VULKAN_FIRST,
-            // `Default`, `Direct3D` and any preference not named above start with Direct3D.
+            // `BackendPreference` can grow. A new value starts with Direct3D.
             (None, _) => DIRECT3D_FIRST,
         };
         StartOrder { backends, next: 0 }
     }
 
-    /// Makes the backends left in order with `make` until one starts, logging each one given up
-    /// on `log`. The last refusal comes back unlogged; [`Refusal::NoneLeft`] when nothing was
-    /// left to try.
+    /// Tries the remaining backends in order until one starts. Logs `render_backend=` for that one
+    /// and `render_fallback=` for each that another one follows. The last refusal is returned and
+    /// not logged.
     pub(crate) fn start<B>(
         &mut self,
         mut make: impl FnMut(BackendChoice) -> Result<B, Refusal>,
@@ -133,9 +113,8 @@ impl StartOrder {
         Err(refused)
     }
 
-    /// Gives up `started`, which failed later with `refusal` (its first frame, say): drops it,
-    /// then starts the backends after it as [`StartOrder::start`] does. With none after it,
-    /// `refusal` comes back unlogged.
+    /// Gives up `started`, which failed after its start, and starts the next one as
+    /// [`StartOrder::start`] does.
     #[cfg_attr(
         not(test),
         expect(
@@ -151,14 +130,14 @@ impl StartOrder {
         log: &dyn Fn(&str),
     ) -> Result<Started<B>, Refusal> {
         let Started { backend, choice } = started;
-        // Before the next is made: the window takes one swap chain at a time.
+        // First, because a window takes one swap chain at a time.
         drop(backend);
         self.given_up(choice, refusal, log)?;
         self.start(make, log)
     }
 
-    /// Logs the fallback from `choice` when another backend follows it and hands `refusal` back
-    /// as `Ok`; with none left, hands it back as the error.
+    /// Logs the fallback and returns the refusal as `Ok` when another backend follows, else returns
+    /// it as the error.
     fn given_up(
         &self,
         choice: BackendChoice,
@@ -177,7 +156,6 @@ impl StartOrder {
     }
 }
 
-/// The fixed name a line gives a backend.
 const fn name(choice: BackendChoice) -> &'static str {
     match choice {
         BackendChoice::Direct3D11 => "Direct3D11",
@@ -186,15 +164,27 @@ const fn name(choice: BackendChoice) -> &'static str {
     }
 }
 
-/// The backend `choice` for the window of `surface`, at `size`, with what the app asked of the
-/// renderer: `Direct3D11` is the Direct3D 11 backend on the GPU's adapter (`D3dDevice::Hardware`),
-/// `Warp` the same backend on WARP (`D3dDevice::Warp`); neither falls back to the other. Off
-/// Windows both are [`Refusal::NotBuilt`] and never touch the surface.
+/// The line a window logs when its Direct3D device draws on the CPU: WARP, or a `Hardware` device on
+/// the Basic Render Driver of a machine with no GPU driver. The `render_backend=` line alone cannot
+/// tell the second from a GPU, so a report of a slow frame says where it was drawn.
+pub(crate) const RENDER_CPU_LINE: &str = "render_cpu=1";
+
+/// Makes one backend for the window, without a fallback, and logs [`RENDER_CPU_LINE`] on `log` for
+/// a Direct3D device that draws on the CPU. Off Windows both Direct3D choices are
+/// [`Refusal::NotBuilt`].
 pub(crate) fn make_backend(
     choice: BackendChoice,
     surface: &Win32Surface,
     size: Size,
     config: &RendererConfig,
+    #[cfg_attr(
+        not(target_os = "windows"),
+        expect(
+            unused_variables,
+            reason = "only the Direct3D kinds log, and they are not built off Windows"
+        )
+    )]
+    log: &dyn Fn(&str),
 ) -> Result<Box<dyn RenderBackend>, Refusal> {
     let made: Result<Box<dyn RenderBackend>, RenderError> = match choice {
         BackendChoice::Vulkan => surface
@@ -206,9 +196,12 @@ pub(crate) fn make_backend(
                 BackendChoice::Warp => framebind_render::d3d::D3dDevice::Warp,
                 _ => framebind_render::d3d::D3dDevice::Hardware,
             };
-            surface
-                .d3d_backend(device, size, config)
-                .map(|backend| Box::new(backend) as Box<dyn RenderBackend>)
+            surface.d3d_backend(device, size, config).map(|backend| {
+                if backend.is_software() {
+                    log(RENDER_CPU_LINE);
+                }
+                Box::new(backend) as Box<dyn RenderBackend>
+            })
         }
         #[cfg(not(target_os = "windows"))]
         BackendChoice::Direct3D11 | BackendChoice::Warp => return Err(Refusal::NotBuilt),

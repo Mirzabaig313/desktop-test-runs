@@ -1,11 +1,8 @@
-//! Pull to refresh: what a scroll view or a list is given to refresh its content ([`refresh`]),
-//! and the pull itself ([`Pull`]): how far down the indicator hangs, when a release asks for a
-//! refresh, and the spring that brings the indicator to rest. The form is Material 3's
-//! `PullToRefreshBox`: the content stays still at the top and the indicator comes down over it.
+//! Pull to refresh, in the form of Material 3's `PullToRefreshBox`: the content stays still and an
+//! indicator comes down over it.
 //!
-//! The scroll view holds the content still and tells the pull how far the finger went
-//! (`scroll/physics.rs`: `Scroll::pull`); everything else is here, so any scroller built on the
-//! scroll view gets it by handing its [`Refresh`] on.
+//! The scroll view holds the content and reports how far the finger went (`Scroll::pull` in
+//! `scroll/physics.rs`). Everything else is here.
 
 mod indicator;
 
@@ -19,19 +16,17 @@ use framebind_core::{
 use crate::settle::{RestFrame, spring_toward, valid_scale};
 use crate::text_value::TextValue;
 
-/// How far down the indicator hangs, in dp, when a release refreshes, and where it rests while
-/// the refresh runs. Material 3's `PullToRefreshDefaults.PositionalThreshold`.
+/// Where a release refreshes and where the indicator rests while the refresh runs, in dp. Material
+/// 3's `PullToRefreshDefaults.PositionalThreshold`.
 pub(crate) const REFRESH_TRIGGER_DP: f32 = 80.0;
-/// The furthest down the indicator hangs, in dp, however far the finger goes: Material 3's
-/// overshoot past the threshold ends at the threshold's own length.
+/// The furthest down the indicator goes. As in Material 3.
 pub(crate) const MAX_PULL_DP: f32 = 160.0;
-/// How much of the finger's move the indicator follows: Material 3's `DragMultiplier`.
+/// The share of the finger's move that the indicator follows. Material 3's `DragMultiplier`.
 const PULL_SHARE: f32 = 0.5;
-/// The spring that brings the indicator to its resting place or away: Compose's default
-/// `spring()`, which Material 3's state animates with (critically damped, stiffness 1,500).
+/// Compose's default `spring()`, which Material 3 uses here.
 const RETURN: SpringConfig = SpringConfig::new(1_500.0, 1.0);
 
-/// How a scroll view or a list refreshes its content: see [`refresh`].
+/// How a view refreshes its content: see [`refresh`].
 #[must_use]
 pub struct Refresh {
     on_refresh: Box<dyn FnMut()>,
@@ -41,8 +36,8 @@ pub struct Refresh {
 
 /// Pull to refresh, for [`ScrollView::refresh`](crate::ScrollView::refresh),
 /// [`VirtualList::refresh`](crate::VirtualList::refresh) and
-/// [`VirtualGrid::refresh`](crate::VirtualGrid::refresh): a drag down at the top of the content
-/// brings an indicator down over it, and a release far enough calls `on_refresh`.
+/// [`VirtualGrid::refresh`](crate::VirtualGrid::refresh). A drag down at the top of the content
+/// brings down an indicator, and a release after about 160 dp calls `on_refresh`.
 ///
 /// ```
 /// use framebind_core::{Signal, signal};
@@ -57,23 +52,14 @@ pub struct Refresh {
 /// # }
 /// ```
 ///
-/// - The app says whether a refresh runs, with [`Refresh::refreshing`]: the indicator turns while
-///   it does, whether a pull or the app started it, and goes when it ends. Without it the
-///   indicator goes as soon as the finger lifts.
-/// - The content stays still while it is pulled. The indicator follows half of the finger's move,
-///   and less past 80 dp, where a release refreshes: 160 dp of the finger. A drag back up takes
-///   the pull back first, then scrolls. A trackpad scroll pulls as a finger does.
-/// - `on_refresh` is called once for a release, and not while a refresh runs. A fling that
-///   reaches the top bounces, a mouse wheel's steps stop there, and a drag that another
-///   gesture takes away springs back: none of them refreshes. What `on_refresh` creates (a
-///   signal, a timer) lives until its next call, or until the view goes.
-/// - To accessibility services the view has an action named by [`Refresh::label`] that calls
-///   `on_refresh`; it is not there while a refresh runs. A pull made then does nothing. No key refreshes: where a keyboard is
-///   expected, give the screen a refresh button too.
-/// - The indicator is a circle in the look's sheet material and raised level, just under the
-///   [content inset](crate::ScrollView::content_inset) at the top. With
-///   [`Env::reduce_motion`](framebind_core::Env::reduce_motion) it comes and goes at once. It
-///   takes no touch, and nothing of it is built while it does not show.
+/// - Say whether a refresh runs with [`Refresh::refreshing`]. The indicator then turns until it
+///   ends, also for a refresh that no pull started. Without it the indicator goes when the finger
+///   lifts.
+/// - `on_refresh` is not called while a refresh runs. Flings and mouse wheels never call it. A
+///   trackpad pulls as a finger does.
+/// - What `on_refresh` creates, such as a signal or a timer, lives until its next call.
+/// - Screen readers get an action with the name [`Refresh::label`]. There is no key for it, so add
+///   a refresh button where a keyboard is expected.
 pub fn refresh(on_refresh: impl FnMut() + 'static) -> Refresh {
     Refresh {
         on_refresh: Box::new(on_refresh),
@@ -83,23 +69,22 @@ pub fn refresh(on_refresh: impl FnMut() + 'static) -> Refresh {
 }
 
 impl Refresh {
-    /// Whether a refresh runs, following what `f` reads. The indicator shows while it is true,
-    /// also for a refresh no pull started.
+    /// Whether a refresh runs. The indicator shows while `f` reads true.
     pub fn refreshing(mut self, f: impl Fn() -> bool + 'static) -> Self {
         self.refreshing = Box::new(f);
         self
     }
 
-    /// What accessibility services call the action and the indicator that turns, following what
-    /// `label` reads; "Refresh" by default. While it reads empty there is no action.
+    /// The name of the action and of the turning indicator for screen readers. "Refresh" by
+    /// default. An empty name removes the action.
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
         self.label = label.into().into_reader();
         self
     }
 }
 
-/// How far down the indicator hangs, in dp, for a finger `pulled` dp past the top: half the way
-/// up to [`REFRESH_TRIGGER_DP`], then less and less, up to [`MAX_PULL_DP`].
+/// Where the indicator hangs for a finger `pulled` dp past the top: half the way, and less and less
+/// past [`REFRESH_TRIGGER_DP`].
 fn place_of(pulled: f32) -> f32 {
     let followed = pulled.max(0.0) * PULL_SHARE;
     if followed <= REFRESH_TRIGGER_DP {
@@ -109,36 +94,32 @@ fn place_of(pulled: f32) -> f32 {
     REFRESH_TRIGGER_DP + (MAX_PULL_DP - REFRESH_TRIGGER_DP) * (past - past * past / 4.0)
 }
 
-/// The pull of one scroll view: what its drags and the app's refresh do to the indicator.
+/// The pull of one scroll view.
 pub(crate) struct Pull {
-    /// Whether the app says a refresh runs.
     refreshing: Memo<bool>,
     label: Rc<dyn Fn() -> String>,
-    /// Asks for a refresh: each write runs the app's `on_refresh` in the flush, in a scope of its
-    /// own, not in the scope of the drag's handler, which the next touch disposes of.
+    /// Each write runs the app's `on_refresh` in the flush, in a scope of its own. The scope of the
+    /// drag's handler would go with the next touch.
     asked: Signal<u32>,
-    /// How far the finger holds the content pulled, in dp of the finger's move.
+    /// How far the finger pulls the content, in dp of its own move.
     pulled: Cell<f32>,
-    /// The part of `pulled` the finger moved while a refresh ran, which does not count: Material 3
-    /// ignores a pull then.
+    /// The part of `pulled` that came while a refresh ran. It does not count, as in Material 3.
     ignored: Cell<f32>,
-    /// How far down the indicator hangs, in dp from the top inset to its lower edge; 0 hidden.
+    /// How far below the top inset the indicator's lower edge hangs, in dp. 0 is hidden.
     place: Signal<f32>,
-    /// The indicator shows: `place` is above 0. A signal, not a memo of `place`, whose run on
-    /// each frame of a pull would touch the heap.
+    /// Whether `place` is above 0. A memo would allocate on each frame of a pull.
     showing: Signal<bool>,
-    /// The spring's speed in dp/s, and the frames its rest is judged by.
+    /// In dp per second.
     speed: Cell<f32>,
     frame: RefCell<RestFrame>,
     scale: Signal<f32>,
     reduce_motion: Signal<bool>,
-    /// Springs the indicator to [`Pull::target`]; while the spring runs, a pull moves the target.
+    /// Springs the indicator to [`Pull::target`].
     spring: Ticker,
 }
 
 impl Pull {
-    /// The pull for `refresh`, in the scope the view is built in. A refresh that runs already
-    /// shows at once.
+    /// Made in the scope the view is built in. A refresh that already runs shows at once.
     pub(crate) fn new(cx: &BuildCx, refresh: Refresh) -> Rc<Pull> {
         let Refresh {
             mut on_refresh,
@@ -180,7 +161,7 @@ impl Pull {
         pull
     }
 
-    /// The finger holds the content `pulled` dp past the top now; 0 once no drag does.
+    /// `pulled` is 0 once no drag holds the content.
     pub(crate) fn follow(&self, pulled: f32) {
         let before = self.pulled.replace(pulled);
         if before.to_bits() == pulled.to_bits() {
@@ -198,16 +179,15 @@ impl Pull {
         }
     }
 
-    /// The finger lets go `pulled` dp past the top: far enough, and with no refresh running, it
-    /// asks for one.
+    /// Asks for a refresh when the finger lets go far enough down.
     pub(crate) fn let_go(&self, pulled: f32) {
         if place_of(pulled - self.ignored.get()) >= REFRESH_TRIGGER_DP {
             self.ask();
         }
     }
 
-    /// Gives the view's element `viewport` the refresh action, for services with no gesture. It
-    /// goes while a refresh runs: an action with no name is not in the tree.
+    /// Adds the refresh action for screen readers. An action with an empty name is not in the tree,
+    /// so it goes while a refresh runs.
     pub(crate) fn offer_action(self: &Rc<Self>, cx: &mut BuildCx, viewport: ElementId) {
         let (refreshing, label) = (self.refreshing, Rc::clone(&self.label));
         let name = move || {
@@ -228,8 +208,7 @@ impl Pull {
         }
     }
 
-    /// Where the indicator belongs now: its resting place while a refresh runs, whatever the
-    /// finger does.
+    /// Where the indicator belongs now.
     fn target(&self) -> f32 {
         if self.refreshing.get_untracked() {
             return REFRESH_TRIGGER_DP;
@@ -237,7 +216,6 @@ impl Pull {
         place_of(self.pulled.get() - self.ignored.get())
     }
 
-    /// Springs the indicator to its target; with reduced motion it is there at once.
     fn go_to_target(&self) {
         let target = self.target();
         if self.reduce_motion.get_untracked() {
@@ -249,7 +227,7 @@ impl Pull {
         }
     }
 
-    /// One frame of the spring. Whether it still moves.
+    /// Returns whether it still moves.
     fn step(&self, dt_ms: f32) -> bool {
         let (mut place, mut speed) = (self.place.get_untracked(), self.speed.get());
         let rest_ms = self.frame.borrow_mut().judge_by(dt_ms);
@@ -262,7 +240,7 @@ impl Pull {
             valid_scale(self.scale.get_untracked()),
         );
         self.speed.set(speed);
-        // A target that came nearer under a fast spring is not passed upwards out of the view.
+        // The target can come nearer under a fast spring.
         self.hang_at(place.max(0.0));
         moves
     }

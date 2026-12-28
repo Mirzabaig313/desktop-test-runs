@@ -1,6 +1,5 @@
-//! The room the graph keeps between writes and runs, and what bounds it. The heap counts of a
-//! write are pinned in `framebind-test`'s `reactive_heap.rs` (core cannot count); these tests
-//! read the lists' room itself.
+//! The heap counts of a write are pinned in `framebind-test`, which has a counting allocator. These
+//! tests read the room of the lists.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -8,11 +7,9 @@ use std::rc::Rc;
 use super::super::room::{MAX_ROOM_PER_NEED, MIN_KEPT_ROOM};
 use crate::{Runtime, create_scope, effect, memo, on_cleanup, signal};
 
-/// The reads of the spike: far past `MIN_KEPT_ROOM` and the queue's and stack's usual sizes.
 const SPIKE: usize = 10_000;
 
-/// The most room a list has after it shrank for a use of no more than `MIN_KEPT_ROOM` entries
-/// (a set rounds its room up to its table's size, below twice what it is asked for).
+/// The most room a small use leaves. A set rounds its room up to its table's size.
 const SMALL_ROOM: usize = 4 * MIN_KEPT_ROOM;
 
 #[test]
@@ -38,12 +35,11 @@ fn a_spike_of_reads_leaves_no_lasting_room() {
         "the wide run needed the room"
     );
 
-    // A run of the same size keeps it: no reallocation from one run to the next.
     rt.enter(|| signals[SPIKE - 1].set(1));
     assert_eq!(rt.flush().effects_run, 1);
     assert_eq!(rt.largest_reader_room(), (sources, set));
 
-    // A small run gives it back at once, though the effect may never run again.
+    // A small run gives it back.
     rt.enter(|| wide.set(false));
     assert_eq!(rt.flush().effects_run, 1);
     let (sources, set) = rt.largest_reader_room();
@@ -61,8 +57,8 @@ fn a_write_spike_leaves_no_lasting_room() {
         let s = signal(0u32);
         let spike = create_scope(None);
         spike.run(|| {
-            // A walk through `SPIKE` memos to one reader, which pulls them all, and `SPIKE`
-            // effects queued by one write.
+            // `SPIKE` memos to one reader, which pulls them all, and `SPIKE` effects queued by one
+            // write.
             let memos: Vec<_> = (0..SPIKE)
                 .map(|i| memo(move || s.get() + i as u32))
                 .collect();
@@ -87,7 +83,7 @@ fn a_write_spike_leaves_no_lasting_room() {
     });
     rt.enter(|| s.set(1));
     assert_eq!(rt.flush().effects_run, SPIKE as u32 + 1);
-    // The queue and the round trade their lists each round, so one of the two holds the room.
+    // The queue and the round trade their lists, so either may hold the room.
     let [stack, visited, pending, round, pull] = rt.working_room();
     assert!(
         [stack, visited, pending.max(round), pull]
@@ -109,8 +105,6 @@ fn a_write_spike_leaves_no_lasting_room() {
 
 #[test]
 fn room_within_the_bound_is_kept() {
-    // The rule itself: kept up to `MAX_ROOM_PER_NEED` times the need (counted as at least
-    // `MIN_KEPT_ROOM`), and shrunk to twice the need past it.
     use super::super::room::kept_room;
     let least = MIN_KEPT_ROOM * MAX_ROOM_PER_NEED;
     assert_eq!(kept_room(least, 0), None, "a small list never shrinks");
@@ -139,7 +133,6 @@ fn disposed_queued_effects_do_not_pile_up() {
                     });
                 }
             });
-            // Queued by the write, then disposed before any flush.
             s.update(|v| *v += 1);
             rows.dispose();
         });
@@ -163,7 +156,7 @@ fn an_effect_disposed_mid_round_does_not_run() {
         let s = signal(0u32);
         let later = create_scope(None);
         let l = log.clone();
-        // Made first, so it runs first in the round, and disposes the other one's scope.
+        // Made first, so it runs first and disposes the other one's scope.
         effect(move || {
             if s.get() > 0 {
                 later.dispose();
@@ -197,10 +190,8 @@ fn a_stale_entry_never_runs_a_reused_slot() {
                 s.get();
             })
         });
-        // Queued, then disposed: its entry stays in the queue, dead.
         s.set(1);
         gone.dispose();
-        // Made in the freed slots, read by nothing the write reached.
         let r = runs.clone();
         effect(move || r.set(r.get() + 1));
         s
@@ -224,7 +215,7 @@ fn a_panicking_pull_leaves_no_copies() {
         });
         let second = memo(move || first.get() + 1);
         let out = seen.clone();
-        // Reads `second` only, so a write of `s` leaves it `Check`, and the flush pulls.
+        // Reads only `second`, so a write of `s` leaves it `Check` and the flush pulls.
         effect(move || out.set(second.get()));
         s
     });
@@ -262,8 +253,6 @@ fn a_panicking_cleanup_keeps_room_and_reruns() {
     rt.enter(|| s.set(1));
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.flush()));
     assert!(failed.is_err(), "the cleanup's panic is re-raised");
-    // The failed rerun queued the effect again, so the flush's next round ran it, into the list
-    // whose room came back on unwind.
     assert_eq!(runs.get(), 2, "the effect ran in the next round");
     assert_eq!(rt.effect_owned_rooms(), [4], "the list kept its room");
     fail.set(false);

@@ -1,5 +1,4 @@
-//! The clipboard's decisions, with the numbers Windows reports; the formats, the paste's
-//! checks and the timer's wait; the requests the input keeps.
+//! The clipboard's decisions, with the numbers Windows reports.
 
 use framebind_core::{PlatformRequest, SENSITIVE_CLIP_MS};
 use framebind_host::clip_policy::ClipDecision;
@@ -20,7 +19,7 @@ const OTHER: isize = 0x9999;
 const COPIED_NS: i64 = 1_000;
 const EXPIRY_NS: i64 = COPIED_NS + SENSITIVE_CLIP_MS as i64 * 1_000_000;
 
-/// A clipboard with our sensitive clip of serial 1, reported as sequence number 7.
+/// Our sensitive clip has the serial 1 and the sequence number 7.
 fn with_a_secret() -> Clipboard {
     let mut clipboard = Clipboard::new(OURS);
     let copied = clipboard.copied(1, true, ownership(true, OURS, 7), COPIED_NS);
@@ -31,7 +30,7 @@ fn with_a_secret() -> Clipboard {
 #[test]
 fn a_closed_clipboard_has_no_owner() {
     assert_eq!(ownership(false, OURS, 7), None);
-    // GetClipboardSequenceNumber answers 0 when it may not read the clipboard.
+    // `GetClipboardSequenceNumber` answers 0 to a process that may not read the clipboard.
     assert_eq!(ownership(true, OURS, 0), None);
     assert!(ownership(true, 0, 7).is_some(), "no owner is an answer");
 }
@@ -65,8 +64,7 @@ fn another_windows_clip_is_left() {
 
 #[test]
 fn a_secret_we_cannot_recognise_is_refused() {
-    // Another window took the clipboard, or its number could not be read: no later clear could
-    // tell the clip from another app's.
+    // Another window took the clipboard, or its number could not be read.
     for report in [ownership(true, OTHER, 7), ownership(true, OURS, 0)] {
         let mut clipboard = with_a_secret();
         let copied = clipboard.copied(2, true, report, COPIED_NS);
@@ -99,7 +97,7 @@ fn a_paste_elsewhere_renders_only_text() {
         clipboard.message(WM_RENDERFORMAT, 13),
         Some(ClipboardStep::RenderText)
     );
-    // CF_TEXT, CF_BITMAP, no format, and a number no format has.
+    // `CF_TEXT`, `CF_BITMAP`, no format, and a number that no format has.
     for format in [1, 2, 0, 0x1_000D, usize::MAX] {
         assert_eq!(
             clipboard.message(WM_RENDERFORMAT, format),
@@ -172,7 +170,7 @@ fn an_oversized_block_is_not_read() {
 
 #[test]
 fn a_full_block_with_globalsize_s_slack_is_read() {
-    // `GlobalSize` may report more than the block was asked for.
+    // `GlobalSize` may report more than was asked for.
     let slack = MAX_PASTE_BLOCK_BYTES + BLOCK_SLACK_BYTES;
     assert_eq!(paste_units(slack), Some(slack / 2));
     let mut units = vec![0x61_u16; MAX_TEXT_UNITS];
@@ -183,7 +181,7 @@ fn a_full_block_with_globalsize_s_slack_is_read() {
 
 #[test]
 fn a_failed_globalsize_is_a_failed_read() {
-    // `GlobalSize` answers 0 when it fails: no paste at all, not an empty one.
+    // `GlobalSize` answers 0 when it fails. That is no paste, not an empty one.
     assert_eq!(paste_units(0), None);
 }
 
@@ -191,10 +189,10 @@ fn a_failed_globalsize_is_a_failed_read() {
 fn only_a_sent_destroy_is_windows_own() {
     assert!(destroy_is_real(true, 0), "inside our own empty");
     assert!(destroy_is_real(false, ISMEX_SEND), "another thread's empty");
-    // ISMEX_SEND with ISMEX_REPLIED (8): the sender is still the other thread's empty.
+    // `ISMEX_SEND` with `ISMEX_REPLIED` (8).
     assert!(destroy_is_real(false, ISMEX_SEND | 8));
     assert!(!destroy_is_real(false, 0), "posted");
-    // ISMEX_NOTIFY (2) and ISMEX_CALLBACK (4) without ISMEX_SEND.
+    // `ISMEX_NOTIFY` (2) and `ISMEX_CALLBACK` (4) without `ISMEX_SEND`.
     assert!(!destroy_is_real(false, 2));
     assert!(!destroy_is_real(false, 4));
 }
@@ -249,7 +247,7 @@ fn copy_request(text: &str, serial: u64) -> PlatformRequest {
 fn a_newer_copy_wipes_the_older() {
     const MARKER: &str = "older-copy-marker";
     let mut requests = ClipRequests::default();
-    // The app's request is made inside the watch: keeping it must free no unwiped copy.
+    // Made inside the watch, so an unwiped copy freed on the way is found.
     let (kept, freed) = watch(MARKER, || {
         assert!(requests.take(copy_request(MARKER, 1), None).is_none());
         requests.take(copy_request("newer", 2), None)

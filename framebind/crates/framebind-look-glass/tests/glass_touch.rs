@@ -1,6 +1,4 @@
-//! A floating button of the Glass look answers the pointer on the glass itself: the drawn surface
-//! changes under a hover and more under a press, what lies under it still shows, and it rests as it
-//! was after.
+//! A floating button of the Glass look under a hover and a press.
 
 use framebind_core::{
     Density, Env, GlassLevel, GlassMaterial, PointerEvent, PointerPhase, View, testing,
@@ -16,7 +14,7 @@ use framebind_widgets::{button, column, set_look};
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// The time a pointer event carries: the app's clock.
+/// Sends one touch event at the app's current time.
 fn touch(app: &mut TestApp, phase: PointerPhase, (x, y): (f32, f32)) {
     let now = app.now_ns();
     app.app_mut()
@@ -24,10 +22,10 @@ fn touch(app: &mut TestApp, phase: PointerPhase, (x, y): (f32, f32)) {
     app.settle();
 }
 
-/// The page's size, px.
+/// In px.
 const PAGE: Size = Size { w: 400, h: 200 };
 
-/// A page with one floating button, at scale 1, and the app's `Env`.
+/// A page with one floating button at scale 1, and the app's `Env`.
 fn floating_button(dark: bool, density: Density) -> (TestApp, Env) {
     let kept: Rc<Cell<Option<Env>>> = Rc::default();
     let slot = Rc::clone(&kept);
@@ -51,18 +49,17 @@ fn floating_button(dark: bool, density: Density) -> (TestApp, Env) {
     (app, env)
 }
 
-/// The one glass surface of the page.
 fn glass(app: &TestApp) -> GlassInstance {
     let glass = testing::instances(app.scene()).glass;
     assert_eq!(glass.len(), 1, "the button");
     glass[0]
 }
 
-/// The greys under the button.
+/// The greys drawn under the button.
 const GROUNDS: [u8; 3] = [0, 128, 255];
 
-/// The level the middle of the button is drawn at over each of [`GROUNDS`], as the shader clamps and
-/// rounds it: a pixel of the CPU reference, whose empty atlases draw no label over it.
+/// The level of the button's middle over each of [`GROUNDS`]. The atlases are empty, so no label
+/// covers it.
 fn drawn(app: &TestApp) -> [f32; 3] {
     let [x, y, w, h] = glass(app).bounds;
     let (x, y) = ((x + w / 2.0) as u32, (y + h / 2.0) as u32);
@@ -73,19 +70,18 @@ fn drawn(app: &TestApp) -> [f32; 3] {
     })
 }
 
-/// How far apart a black and a white ground are drawn through the glass.
+/// The difference between a black and a white ground, seen through the glass.
 fn shown(levels: [f32; 3]) -> f32 {
     levels[2] - levels[0]
 }
 
-/// The least step of a hover over the page of the mode, in levels.
+/// The least change of a hover over the theme's page, in levels.
 const HOVER_STEP: f32 = 18.0;
-/// The least step of a press past a hover's, in levels.
+/// How much further a press goes than a hover, in levels.
 const PRESS_PAST_HOVER: f32 = 12.0;
-/// The least part of what the glass shows at rest that it shows while pressed.
+/// The least share of what shows at rest that shows while pressed.
 const SHOWN_PRESSED: f32 = 0.45;
 
-/// Checks one button at rest, under the pointer and pressed.
 fn check(app: &mut TestApp, dark: bool, what: &str) {
     let rest = glass(app);
     let at = (
@@ -105,7 +101,7 @@ fn check(app: &mut TestApp, dark: bool, what: &str) {
     assert_eq!(format!("{:?}", glass(app)), format!("{rest:?}"), "{what}");
 
     println!("{what}: rest {at_rest:?} hover {hovered:?} press {pressed:?}");
-    // Over the page of the mode: black in dark, white in light.
+    // The theme's page is black in dark and white in light.
     let page = if dark { 0 } else { 2 };
     let step = |levels: [f32; 3]| (levels[page] - at_rest[page]).abs();
     let (hover, press) = (step(hovered), step(pressed));

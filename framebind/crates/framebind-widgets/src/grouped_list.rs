@@ -1,7 +1,5 @@
-//! The grouped list: [`list_section`] is a labelled group of rows on the card level, and
-//! [`list_row`] is a row with a title, an optional subtitle and value, a leading icon tile or
-//! view, and a chevron. A row works alone too, and in a [`virtual_list`](crate::virtual_list)
-//! at the height [`list_row_height`] gives.
+//! The grouped list: sections of rows, and the rows, which also work alone or in a
+//! [`virtual_list`](crate::virtual_list).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -14,49 +12,43 @@ use framebind_core::{
 use crate::containers::{Children, hidden};
 use crate::focus_ring::hugging_focus_ring;
 use crate::hover::{Hover, blended};
+use crate::icon::square;
 use crate::look::{ThemeSource, theme_source};
 use crate::material::MaterialRole;
 use crate::theme::{ColorRole, SPACE, Theme, TypeRole};
 use crate::{TextValue, icons};
 
-/// The weight of a row's title and of a section's label.
 const MEDIUM_WEIGHT: u16 = 500;
 
-/// How far a section's label and count sit in from the group's edge, in dp.
+/// How far a section's label and count are inset from the group's edges, in dp.
 const HEADER_INSET_DP: f32 = 4.0;
 
-/// The space between a section's label and its group, in dp.
 const HEADER_GAP_DP: f32 = 8.0;
 
-/// The side of a row's chevron and check, in dp.
 const TRAILING_ICON_DP: f32 = 16.0;
 
-/// The side of the icon in a tile of 28 dp or more, and in a smaller one, in dp.
+/// Icon sizes in dp. Tiles below `SMALL_TILE_BELOW_DP` use the small one.
 const TILE_ICON_DP: f32 = 18.0;
 const SMALL_TILE_ICON_DP: f32 = 13.0;
 const SMALL_TILE_BELOW_DP: f32 = 28.0;
 
-/// The opacity of a disabled row's leading tile or view.
 const DISABLED_LEADING_OPACITY: f32 = 0.5;
 
 type Reader<T> = Rc<dyn Fn() -> T>;
 
-/// A section's rows, built when the section is.
 type BuildRows = Box<dyn FnOnce(&mut BuildCx) -> Vec<ElementId>>;
 
-/// What sits at the start of a row.
 enum Leading {
-    /// An icon in a tile coloured by a role.
     Tile(IconData, ColorRole),
-    /// Any view, in a square slot of the look's avatar size.
+    /// A view in a square of the look's avatar size.
     View(Box<dyn View>),
 }
 
-/// Where a row stands in its section, for its corners, its separator and its accessibility.
+/// Where a row stands in its section.
 #[derive(Clone, Copy, PartialEq)]
 struct Place {
     index: usize,
-    /// The number of children in the section; 0 for a row that is in none.
+    /// The number of rows in the section, or 0 for a row outside one.
     count: usize,
 }
 
@@ -64,7 +56,7 @@ impl Place {
     const ALONE: Place = Place { index: 0, count: 0 };
 }
 
-/// How wide the leading part of a row is, which sets where its separator starts.
+/// What a row starts with, which decides where its separator starts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LeadingKind {
     None,
@@ -72,9 +64,8 @@ enum LeadingKind {
     Slot,
 }
 
-/// A row built while a section builds its children, so the section can tell it its place and
-/// draw the separator at its text. Kept in the app, because a row finds the section it is built
-/// by only through this window.
+/// A row that was built while its section builds, so the section can tell it its place. Rows find
+/// their section through the app-local [`Window`] only.
 struct Slot {
     id: ElementId,
     place: Signal<Place>,
@@ -95,18 +86,12 @@ pub struct ListSection {
     rows: BuildRows,
 }
 
-/// A labelled group of rows on the look's card level: the label and an optional count above it,
-/// the rows inside, a separator between two rows that starts at the text of the row below it
-/// (the row's padding, its leading part and the gap after it) and stops short of the end. The
-/// group clips its rows, and the first and last row take the group's corners when they are
-/// pressed or selected.
+/// A labelled group of rows on the look's card surface, with separators between them.
 ///
-/// Rows are [`list_row`]s or any other view (a [`switch_row`](crate::switch_row)): a view that is
-/// not a row has its separator at the look's `ListStyle::separator_inset`. The rows are built
-/// with the section and not later.
+/// A row is a [`list_row`] or any other view, such as a [`switch_row`](crate::switch_row). All rows
+/// are built with the section: use a [`virtual_list`](crate::virtual_list) for long lists.
 ///
-/// To accessibility services it is a list named by the label with as many items as it has rows;
-/// the visible label and count are not read again.
+/// Screen readers get a list with the name `label` and the number of rows.
 ///
 /// ```
 /// use framebind_core::View;
@@ -132,7 +117,7 @@ pub fn list_section(label: impl Into<TextValue>, rows: impl Children + 'static) 
 }
 
 impl ListSection {
-    /// A count at the end of the label's line, in the muted text colour ("9").
+    /// A count at the end of the label's line, such as "9".
     pub fn count(mut self, count: impl Into<TextValue>) -> Self {
         self.count = Some(count.into().into_reader());
         self
@@ -181,9 +166,8 @@ impl View for ListSection {
     }
 }
 
-/// Builds the section's rows with the window open, and returns them with the rows that took a
-/// place. A section inside a row's leading view would have its own window: the outer one is put
-/// back.
+/// Builds the rows with the window open. A section inside a row has a window of its own, after
+/// which the outer one is put back.
 fn build_rows(cx: &mut BuildCx, rows: BuildRows) -> (Vec<ElementId>, Vec<Slot>) {
     let window = app_local::<Window>();
     let outer = (window.open.replace(true), window.slots.take());
@@ -200,15 +184,13 @@ fn leading_of(slots: &[Slot], id: ElementId) -> LeadingKind {
         .map_or(LeadingKind::None, |slot| slot.leading)
 }
 
-/// The group's look: the card material at the card level, clipped to its box.
 fn group_visual(source: ThemeSource) -> Visual {
     let theme = source.get();
     let card = source.surface(&theme, MaterialRole::Card);
     theme.levels.card.visual(&theme.colors, card).clip(true)
 }
 
-/// The label line: the section's label in the caption type at weight 500 and the count at the
-/// end, both muted, with the space above that separates a section from the one before it.
+/// The label and the count, with the space that separates the section from the one above.
 fn build_header(
     cx: &mut BuildCx,
     source: ThemeSource,
@@ -245,7 +227,6 @@ fn build_header(
     header
 }
 
-/// A caption line in the muted colour, at `weight` when given.
 fn caption_text(
     cx: &mut BuildCx,
     source: ThemeSource,
@@ -266,8 +247,7 @@ fn caption_text(
     )
 }
 
-/// The line between two rows, `separator_width` tall, starting where the row below's text
-/// starts.
+/// The line above a row, starting where that row's text starts.
 fn build_separator(cx: &mut BuildCx, source: ThemeSource, below: LeadingKind) -> ElementId {
     let line = cx.element();
     cx.bind_layout(line, move || {
@@ -289,7 +269,7 @@ fn build_separator(cx: &mut BuildCx, source: ThemeSource, below: LeadingKind) ->
     line
 }
 
-/// Where a row's text starts, in dp from its edge.
+/// In dp from the row's edge.
 fn text_start(list: &crate::ListStyle, leading: LeadingKind) -> f32 {
     let slot = match leading {
         LeadingKind::None => return list.separator_inset,
@@ -315,22 +295,15 @@ pub struct ListRow {
     end_check: bool,
 }
 
-/// A row with a title. A row grows with its text at a large font scale, and is
-/// [`list_row_height`] tall at least: 56 dp with one line and 68 with a subtitle in the default
-/// look at `Touch`. Its parts are the leading icon tile or view ([`ListRow::icon_tile`],
-/// [`ListRow::leading`]), the title in the body type at weight 500, the subtitle under it in the
-/// caption type, a value ([`ListRow::value`]), a chevron ([`ListRow::chevron`]) and, for a row
-/// that can be selected, a check ([`ListRow::selected`]).
+/// A row with a title, and optionally a subtitle, a value, a leading icon or view, a chevron and a
+/// check. It is at least [`list_row_height`] tall and grows with its text.
 ///
-/// With [`ListRow::on_tap`] it is a button-like row: a tap, Enter and Space run it, it is a Tab
-/// stop, and it fills with `FillPressed` while pressed. Without it the row is plain text and
-/// takes no touch and no focus.
+/// With [`ListRow::on_tap`] a tap, Enter and Space run it and it is a Tab stop. Without it the row
+/// takes no input.
 ///
-/// To accessibility services it is a list item named by its title (or by [`ListRow::label`]),
-/// with its position and the set size when it is in a [`list_section`], its subtitle and value
-/// as its value ("10,000 rows, 10,000"), and `selected` when it can be selected. The leading
-/// part, the texts, the chevron and the check are not nodes of their own. A tap is its click
-/// action.
+/// Screen readers get one list item with the title as its name and the subtitle and value as its
+/// value ("10,000 rows, 10,000"). In a [`list_section`] it also has its position. Its parts are not
+/// read on their own.
 pub fn list_row(title: impl Into<TextValue>) -> ListRow {
     ListRow {
         title: title.into().into_reader(),
@@ -348,99 +321,90 @@ pub fn list_row(title: impl Into<TextValue>) -> ListRow {
 }
 
 impl ListRow {
-    /// A second line under the title, in the muted caption type.
+    /// A second line under the title.
     pub fn subtitle(mut self, subtitle: impl Into<TextValue>) -> Self {
         self.subtitle = Some(subtitle.into().into_reader());
         self
     }
 
-    /// A value at the end, before the chevron: a count, a time. Caption type, muted.
+    /// A value at the end, before the chevron, such as a count or a time.
     pub fn value(mut self, value: impl Into<TextValue>) -> Self {
         self.value = Some(value.into().into_reader());
         self
     }
 
-    /// A chevron at the end, which says the row opens something.
+    /// A chevron at the end, for a row that opens something.
     pub fn chevron(mut self) -> Self {
         self.chevron = true;
         self
     }
 
-    /// An icon tile at the start: `icon` in the `OnTile` colour on a tile filled with `tile`,
-    /// one of the tile roles (`TileBlue`, `TileOrange`, `TilePurple`, `TileIndigo` and
-    /// `TileGreen`). A look that does not colour its tiles draws every tile role the same.
+    /// An icon at the start, on a tile in the colour `tile` (`TileBlue`, `TileOrange`,
+    /// `TilePurple`, `TileIndigo` or `TileGreen`). Some looks draw all tiles in one colour.
     pub fn icon_tile(mut self, icon: IconData, tile: ColorRole) -> Self {
         self.leading = Some(Leading::Tile(icon, tile));
         self
     }
 
-    /// Any view at the start, such as an avatar, in a square slot of the look's avatar size. It
-    /// is not read by accessibility services. It replaces [`ListRow::icon_tile`].
+    /// A view at the start, such as an avatar, in a square of the look's avatar size. Screen
+    /// readers skip it. It replaces [`ListRow::icon_tile`].
     pub fn leading(mut self, view: impl View + 'static) -> Self {
         self.leading = Some(Leading::View(Box::new(view)));
         self
     }
 
-    /// Makes the row one that can be selected, and says whether it is while `f` reads true: the
-    /// accent tint fills it and a check shows at its end ([`ListRow::end_check`] turns it off).
-    /// Make `f` read a memo of `chosen == index`, so a change of the choice runs two rows and not
-    /// all of them.
+    /// Makes the row selectable. While `f` reads true, it has a tinted fill and a check at its end.
+    ///
+    /// In a long list, let `f` read a memo of `chosen == index`. A new choice then updates two rows
+    /// and not all of them.
     pub fn selected(mut self, f: impl Fn() -> bool + 'static) -> Self {
         self.selected = Some(Rc::new(f));
         self
     }
 
-    /// Whether a selectable row draws a check at its end while it is selected, and keeps room for
-    /// it on every row (on by default). `end_check(false)` draws none and keeps no room, so the
-    /// value and the chevron sit at the row's padding: for a row whose leading view shows the
-    /// choice itself, such as an avatar with a check. The tint and the accessibility state stay.
+    /// Whether a selectable row keeps room for a check at its end. On by default. Turn it off when
+    /// the leading view shows the choice, such as an avatar with a check.
     pub fn end_check(mut self, on: bool) -> Self {
         self.end_check = on;
         self
     }
 
-    /// Called when the row is tapped, clicked by a screen reader, or activated with Enter or
-    /// Space.
+    /// Called on a tap, a screen reader's click, Enter or Space.
     pub fn on_tap(mut self, f: impl FnMut() + 'static) -> Self {
         self.on_tap = Some(Box::new(f));
         self
     }
 
-    /// Enabled while `enabled` reads true, as [`Button::enabled`](crate::Button::enabled): while
-    /// it is false a touch, Enter and Space and an accessibility click do nothing, and the
-    /// row's texts are drawn in the faint colour.
+    /// Enabled while `enabled` reads true. A disabled row ignores all input and its texts are
+    /// faint.
     pub fn enabled(mut self, enabled: impl Into<EnabledValue>) -> Self {
         self.enabled = Some(enabled.into());
         self
     }
 
-    /// The name accessibility services read, in place of the title, for a row whose shown text
-    /// is shorter than what it says ("top" for "S2 Card feed: top"). The row keeps its role, its
-    /// position and the set size.
+    /// The name for screen readers in place of the title, for a row whose title is short for what
+    /// it means ("S2 Card feed: top" for "top").
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
         self.label = Some(label.into().into_reader());
         self
     }
 
-    /// Cuts the title and the subtitle to one line each, with an ellipsis, so the row is as
-    /// tall as [`list_row_height`] says whatever the text. For a row of a
-    /// [`virtual_list`](crate::virtual_list), whose rows have one height.
+    /// Cuts the title and the subtitle to one line each, so the row is exactly [`list_row_height`]
+    /// tall. For the rows of a [`virtual_list`](crate::virtual_list).
     pub fn truncate(mut self) -> Self {
         self.truncate = true;
         self
     }
 }
 
-/// The vertical space above and below a row's text, in dp: what keeps text from touching the
-/// row's edge at a large font scale. The look's row height is a minimum over it.
+/// The space above and below a row's text, in dp. It keeps large text off the row's edge.
 const ROW_PAD_Y_DP: f32 = SPACE.xs;
 
 /// The height of a row with `lines` lines of text (1 or 2) at `font_scale`, in dp: the look's row
-/// height (`ListStyle::one_line_height` or `two_line_height`, and never under the smallest
-/// target), or the title's and the subtitle's lines at the font scale and the row's vertical
-/// space, whichever is more. A [`virtual_list`](crate::virtual_list) of [`truncated`](
-/// ListRow::truncate) rows gives this as its row height and builds the list again when the font
-/// scale changes, so no row clips. The font scale is `Env::font_scale`.
+/// height, or more when the text needs it.
+///
+/// Use it as the row height of a [`virtual_list`](crate::virtual_list) of
+/// [truncated](ListRow::truncate) rows, and build that list again when `Env::font_scale` changes.
 pub fn list_row_height(theme: &Theme, font_scale: f32, lines: usize) -> f32 {
     let scale = if font_scale.is_finite() {
         font_scale.max(0.1)
@@ -460,7 +424,6 @@ pub fn list_row_height(theme: &Theme, font_scale: f32, lines: usize) -> f32 {
     (text + 2.0 * ROW_PAD_Y_DP).max(minimum_height(theme, lines))
 }
 
-/// The row height the look gives with no font scale.
 fn minimum_height(theme: &Theme, lines: usize) -> f32 {
     let list = theme.controls.list;
     let tokens = if lines >= 2 {
@@ -471,7 +434,6 @@ fn minimum_height(theme: &Theme, lines: usize) -> f32 {
     tokens.max(theme.controls.min_target)
 }
 
-/// What the parts of one row share.
 #[derive(Clone)]
 struct Shared {
     source: ThemeSource,
@@ -574,7 +536,7 @@ impl View for ListRow {
     }
 }
 
-/// The texts a row says to accessibility services.
+/// The texts a row gives to screen readers.
 struct Words {
     title: Reader<String>,
     label: Option<Reader<String>>,
@@ -605,8 +567,7 @@ fn bind_row_semantics(cx: &mut BuildCx, root: ElementId, shared: &Shared, words:
     });
 }
 
-/// The tap, the press and hover states and the enabled gate. A row without a tap takes no touch and
-/// shows no hover.
+/// A row without a tap takes no touch and shows no hover.
 fn wire_input(
     cx: &mut BuildCx,
     root: ElementId,
@@ -628,7 +589,6 @@ fn wire_input(
     cx.on_tap(root, on_tap);
 }
 
-/// The row's layout: the list's height as a minimum, padding at the sides, its parts in a row.
 fn bind_row_layout(cx: &mut BuildCx, root: ElementId, shared: &Shared, two_lines: bool) {
     let source = shared.source;
     cx.bind_layout(root, move || {
@@ -650,8 +610,7 @@ fn bind_row_layout(cx: &mut BuildCx, root: ElementId, shared: &Shared, two_lines
     });
 }
 
-/// The row's look: the fill by state, the group's corners on the first and last row, and a focus
-/// ring that hugs the row.
+/// The fill by state, the group's corners on the first and last row, and the focus ring.
 fn bind_row_visual(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
     let shared = shared.clone();
     cx.bind_visual(root, move || {
@@ -673,7 +632,7 @@ fn bind_row_visual(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
             blended(rest, lit, hover)
         };
         let place = shared.place.get();
-        // A row in no section (count 0), as in a virtual list, has no group corners to follow.
+        // A row in no section, as in a virtual list, has no group corners to follow.
         let edge = if place.count == 0 {
             0.0
         } else {
@@ -694,7 +653,6 @@ fn bind_row_visual(cx: &mut BuildCx, root: ElementId, shared: &Shared) {
     });
 }
 
-/// The leading tile, or the slot of a view.
 fn build_leading(cx: &mut BuildCx, shared: &Shared, leading: Leading) -> ElementId {
     let source = shared.source;
     let slot = cx.element();
@@ -752,22 +710,15 @@ fn build_leading(cx: &mut BuildCx, shared: &Shared, leading: Leading) -> Element
     slot
 }
 
-/// The size of a tile's icon: the large one in a tile of 28 dp or more.
 fn icon_layout(list: &crate::ListStyle) -> LayoutStyle {
     let side = if list.leading_size < SMALL_TILE_BELOW_DP {
         SMALL_TILE_ICON_DP
     } else {
         TILE_ICON_DP
     };
-    LayoutStyle {
-        width: Dimension::Dp(side),
-        height: Dimension::Dp(side),
-        shrink: 0.0,
-        ..LayoutStyle::default()
-    }
+    square(side)
 }
 
-/// The title and the subtitle in a column that takes what the trailing parts leave.
 fn build_words(
     cx: &mut BuildCx,
     shared: &Shared,
@@ -791,8 +742,6 @@ fn build_words(
     words
 }
 
-/// One line of the row's text: the title (the body type at weight 500) in the text colour, the
-/// subtitle (the caption type) muted; both faint while the row is disabled.
 fn word(
     cx: &mut BuildCx,
     shared: &Shared,
@@ -823,7 +772,6 @@ fn word(
     )
 }
 
-/// The value at the end: one line of caption type, muted.
 fn trailing_text(cx: &mut BuildCx, shared: &Shared, read: &Reader<String>) -> ElementId {
     let (shared, read) = (shared.clone(), Rc::clone(read));
     let text = cx.text(
@@ -849,7 +797,6 @@ fn trailing_text(cx: &mut BuildCx, shared: &Shared, read: &Reader<String>) -> El
     text
 }
 
-/// A chevron or a check at the end, drawn in the colour `color` gives.
 fn trailing_icon(
     cx: &mut BuildCx,
     shared: &Shared,

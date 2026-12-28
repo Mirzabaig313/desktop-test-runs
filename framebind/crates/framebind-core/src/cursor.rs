@@ -1,23 +1,21 @@
-//! The mouse cursor an element asks for while the pointer is over it.
+//! The mouse cursor.
 
-/// The shape of the mouse cursor. An element asks for one with
-/// [`BuildCx::set_cursor`](crate::BuildCx::set_cursor); the host reads the one in force with
-/// [`App::cursor`](crate::App::cursor) after each hover and draws it in the platform's own
-/// form. A platform with no such shape draws its nearest one.
+/// The shape of the mouse cursor, set with [`BuildCx::set_cursor`](crate::BuildCx::set_cursor). A
+/// platform without the shape shows its nearest one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Cursor {
-    /// The platform's ordinary arrow. The value when nothing under the pointer asks for another.
+    /// The platform's arrow.
     #[default]
     Default,
-    /// A beam over text that can be selected or edited.
+    /// A beam, for text that can be selected or edited.
     Text,
-    /// A pointing hand, for a link the platform draws that way.
+    /// A pointing hand, for links.
     Pointer,
-    /// Left and right arrows, over a vertical edge that resizes what is beside it.
+    /// Left and right arrows, for a vertical edge that can be dragged.
     ResizeHorizontal,
-    /// Up and down arrows, over a horizontal edge that resizes what is above it.
+    /// Up and down arrows, for a horizontal edge that can be dragged.
     ResizeVertical,
-    /// A barred circle, over what cannot be used now.
+    /// A barred circle, for what cannot be used now.
     NotAllowed,
 }

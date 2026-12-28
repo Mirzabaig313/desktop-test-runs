@@ -1,4 +1,4 @@
-//! The field's box and its viewport: the placeholder, the layout, the border and the clip.
+//! The layout and the look of the field's box and its viewport.
 
 use framebind_core::{
     Align, BuildCx, Cursor, Dimension, Direction, Edges, ElementId, EnabledValue, LayoutFrame,
@@ -16,7 +16,6 @@ use crate::hover::{Hover, blended};
 use crate::look::ThemeSource;
 use crate::theme::{ColorRole, Colors, RADIUS, SPACE, Theme, TypeRole};
 
-/// The viewport's children: the placeholder (if the app gave one), then the text.
 pub(super) fn fill_viewport(cx: &mut BuildCx, p: Parts, placeholder: Option<Reader>) {
     let Parts {
         viewport,
@@ -26,7 +25,7 @@ pub(super) fn fill_viewport(cx: &mut BuildCx, p: Parts, placeholder: Option<Read
         multiline,
         ..
     } = p;
-    // The placeholder paints first, so the caret shows over it.
+    // Below the text, so the caret shows over it.
     let mut kids = Vec::new();
     if let Some(read) = placeholder {
         let hint = cx.text(
@@ -53,7 +52,7 @@ pub(super) fn fill_viewport(cx: &mut BuildCx, p: Parts, placeholder: Option<Read
             },
             ..LayoutStyle::default()
         });
-        // It is the field's label already.
+        // The box already has it as its name.
         cx.bind_semantics(hint, hidden);
         kids.push(hint);
     }
@@ -61,25 +60,21 @@ pub(super) fn fill_viewport(cx: &mut BuildCx, p: Parts, placeholder: Option<Read
     cx.set_children(viewport, &kids);
 }
 
-/// The room the box keeps at its end for the eye, in dp: the eye's width as last laid out, and
-/// at least `min_target`, the look's smallest touch target. Read inside the box's layout
-/// binding.
+/// The room at the box's end for the eye, in dp. Read it inside the box's layout binding.
 fn eye_room(eye_frame: Option<Signal<LayoutFrame>>, min_target: f32) -> f32 {
     eye_frame.map_or(min_target, |frame| frame.get().w.max(min_target))
 }
 
-/// The padding above and below the text, in dp: what centres one body line in the look's
-/// control height, at most `SPACE.m`. It reads the type scale, not the laid-out line, so a
-/// larger font scale grows the box instead of squeezing the text.
+/// Centres one line in the look's control height. It reads the type scale and not the laid-out
+/// line, so a larger font scale grows the box and does not squeeze the text.
 fn vertical_padding(theme: &Theme) -> f32 {
     let body = theme.type_scale.body;
     let line = body.size * body.line_height;
     ((theme.controls.control_height - line) / 2.0).clamp(0.0, SPACE.m)
 }
 
-/// A cover over the field's text, under its buttons, that a disabled field puts under the pointer,
-/// so the cursor there is the default one: the field's own is set once, at the build. Input passes
-/// through it while the field is enabled, and a disabled field takes none.
+/// Shows the default cursor over a disabled field. The field's own cursor is set once, at the
+/// build, so a cover goes over the text. While the field is enabled, input passes through it.
 pub(super) fn build_cursor_cover(
     cx: &mut BuildCx,
     enabled: EnabledValue,
@@ -90,13 +85,12 @@ pub(super) fn build_cursor_cover(
     cx.bind_semantics(cover, hidden);
     cx.set_cursor(cover, Cursor::Default);
     cx.bind_pass_through(cover, move || enabled.get());
-    // The field is hit this far past its box, and so is the cover over it.
+    // As far as the field itself is hit.
     bind_target_reach(cx, cover, source, Reach::Vertical);
     cover
 }
 
-/// The colour of an unfocused box's border in `role`: a field's own goes to `FieldBorderHover` at the
-/// strength `hover`, and another role keeps its colour.
+/// The border's colour without the focus. Only a `FieldBorder` reacts to the pointer.
 fn border_color(c: &Colors, role: ColorRole, hover: f32) -> Rgba {
     let rest = c.get(role);
     if role != ColorRole::FieldBorder {
@@ -105,9 +99,6 @@ fn border_color(c: &Colors, role: ColorRole, hover: f32) -> Rgba {
     blended(Some(rest), c.field_border_hover, hover).unwrap_or(rest)
 }
 
-/// The box's layout (with the room its error line takes below it), border (1 dp `FieldBorder`,
-/// 2 dp `Primary` while focused) and opacity (dimmed while disabled), the text's, and the viewport's clip and
-/// scroll.
 pub(super) fn style_box(cx: &mut BuildCx, p: Parts) {
     let Parts {
         field,
@@ -133,7 +124,7 @@ pub(super) fn style_box(cx: &mut BuildCx, p: Parts) {
         LayoutStyle {
             direction: Direction::Row,
             align_items: Align::Center,
-            // A search field's magnifier sits before the text, its clear button after it.
+            // Between the text and the magnifier.
             gap: if search { SPACE.s } else { 0.0 },
             padding: Edges {
                 top: pad,
@@ -148,7 +139,7 @@ pub(super) fn style_box(cx: &mut BuildCx, p: Parts) {
                 start: if search { SPACE.m } else { SPACE.l },
             },
             min_height: Dimension::Dp(controls.control_height),
-            // Room for the error line, which is placed outside the box.
+            // The error line is placed outside the box.
             margin: Edges {
                 bottom: room_below(error_line),
                 ..Edges::ZERO
@@ -165,7 +156,7 @@ pub(super) fn style_box(cx: &mut BuildCx, p: Parts) {
     let shows_hover = move || is_enabled(enabled) && !focused.get();
     hover.follow_while(cx, field, shows_hover);
     cx.set_cursor(field, Cursor::Text);
-    // The mark of the focus goes with the keys, as AppKit's ring does.
+    // As AppKit's focus ring, it shows only in a window that has the keyboard.
     let lit = move || focused.get() && has_keyboard(env);
     cx.bind_visual(field, move || {
         let theme = source.get();
@@ -191,7 +182,6 @@ pub(super) fn style_box(cx: &mut BuildCx, p: Parts) {
             };
             (c.surface, theme.radius.m, Some(border))
         };
-        // Over everything in the box: the text, the placeholder, the eye, the error line.
         Visual::default()
             .background(tinted(fill, &c, filled))
             .radii([radius; 4])

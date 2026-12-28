@@ -1,11 +1,12 @@
 // The lab's HTTPS measure server: one Bun TLS server on 127.0.0.1:8443 for the two HTTPS
 // measures of compare.sh, reached from the phone through `adb reverse tcp:8443 tcp:8443`.
 //   GET /1mib, GET /32mib    1 MiB and 32 MiB of a fixed byte pattern (page:https)
-//   GET /images/<file>       a photo of the gallery's assets/images/ folder (page:images and the
-//                            network card of the gallery's and the Compose twin's Images pages)
+//   GET /images/<file>       a photo of the gallery's assets/images/ folder, or of the desktop
+//                            gallery's own (page:images and the network card of the gallery's and
+//                            the Compose twin's Images pages)
 // Every other path is a 404, every other method Bun knows a 405 and a Host that makes no address a
 // 400, each with an empty body (Bun itself answers an unknown method 501). The picture route
-// serves only the regular picture files the folder holds when the server starts, read into memory
+// serves only the regular picture files the two folders hold when the server starts, read into memory
 // then, by exact name; no request opens a file. Bun resolves `.` and `..` (`%2e` too) in the path
 // before the server sees it, so a climb is answered as the path it comes to: one of the routes
 // above, or a 404. An absolute path, an encoded slash, a symbolic link, a folder or any other
@@ -23,6 +24,8 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync } from "node:fs";
 import { extname, join } from "node:path";
 
+/** The desktop gallery's copies of the HEIF photos, which the picture route serves too. */
+export const DESKTOP_IMAGES = join(import.meta.dir, "../crates/framebind-gallery-desktop/assets/images");
 /** The gallery's photos, which the picture route serves. */
 export const GALLERY_IMAGES = join(import.meta.dir, "../android/gallery/src/main/assets/images");
 
@@ -92,7 +95,8 @@ export type LabServer = { port: number; stop: () => void };
 export type LabOptions = {
   cert: string;
   key: string;
-  images: string;
+  /** The folders the picture route serves; no two hold a file of one name. */
+  images: string[];
   port: number;
   log: (line: string) => void;
 };
@@ -108,7 +112,7 @@ export function startLabServer(options: LabOptions): LabServer {
     ["/1mib", { body: patternBody(SMALL_BYTES), type: "application/octet-stream" }],
     ["/32mib", { body: patternBody(LARGE_BYTES), type: "application/octet-stream" }],
   ]);
-  for (const [name, body] of pictureFiles(options.images)) {
+  for (const [name, body] of options.images.flatMap((folder) => [...pictureFiles(folder)])) {
     routes.set(`/images/${name}`, { body, type: TYPES[extname(name)] });
   }
   const server = Bun.serve({
@@ -145,6 +149,6 @@ if (import.meta.main) {
     console.error("usage: bun scripts/lab-https-server.ts <cert.pem> <key.pem>");
     process.exit(64);
   }
-  startLabServer({ cert, key, images: GALLERY_IMAGES, port: PORT, log: (line) => console.log(line) });
+  startLabServer({ cert, key, images: [GALLERY_IMAGES, DESKTOP_IMAGES], port: PORT, log: (line) => console.log(line) });
   console.log(`listening on https://localhost:${PORT}`);
 }

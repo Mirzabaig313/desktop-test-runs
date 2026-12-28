@@ -6,7 +6,7 @@ use std::time::Instant;
 use framebind_plugin_secure_store::platform::testing::Bench;
 use framebind_plugin_secure_store::platform::{ErrorCode, Kept, SecretKeeper};
 use zbus::message::Message;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use super::fake::{FakeKeyring, Prompting, Ring, Wrong};
 use super::fixture::{LONG, Peer, TestBus, bounded, lock};
@@ -228,7 +228,7 @@ fn another_programs_signal_ends_no_prompt() {
         prompt,
         "org.freedesktop.Secret.Prompt",
         "Completed",
-        &(false, Value::from("")),
+        &(false, Variant::from("")),
     ));
     peer.wait_for_bus();
     // Were the signal taken, the `unlock` would go on and never send this.
@@ -294,12 +294,14 @@ fn only_the_services_own_word_ends_a_prompt() {
     const PROMPT: &str = "org.freedesktop.Secret.Prompt";
     let signal = |sender: &'static str, path: &'static str, interface: &'static str| {
         Message::signal(path, interface, "Completed")
-            .and_then(|signal| signal.sender(sender)?.build(&(false, Value::from(""))))
+            .sender(sender)
+            .build(&(false, Variant::from("")))
             .expect("the signal builds")
     };
     let left = |sender: &'static str, name: &str, now: &str| {
         Message::signal("/org/freedesktop/DBus", BUS, "NameOwnerChanged")
-            .and_then(|signal| signal.sender(sender)?.build(&(name, OWNER, now)))
+            .sender(sender)
+            .build(&(name, OWNER, now))
             .expect("the signal builds")
     };
     let ends = |message: &Message| {

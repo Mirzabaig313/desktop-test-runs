@@ -1,9 +1,8 @@
 //! The test harness for apps, widgets and plugins built on Framebind.
 //!
-//! Add it under `[dev-dependencies]`, never `[dependencies]`: it carries a fixture font and test
-//! code that an app does not need. [`TestApp`] owns one `App`, a fake clock and a font; it draws
-//! frames, settles with a bound, and finds what an app shows by reading its accessibility tree.
-//! It uses `framebind-core`, `framebind-text`, `accesskit` and `accesskit_consumer` only.
+//! Add it under `[dev-dependencies]` only: it carries a fixture font and test code that an app does
+//! not need. [`TestApp`] runs an app with a fake clock and a font, draws its frames, and finds what
+//! it shows by reading its accessibility tree.
 //!
 //! ```
 //! use framebind_core::{BuildCx, Dimension, ElementId, LayoutStyle, Role, Semantics, View, signal};
@@ -36,10 +35,9 @@
 //! assert!(app.shows(&Finder::label("Taps: 1")));
 //! ```
 //!
-//! The `src/` unit tests of `framebind-core`, `framebind-text`, `framebind-layout` and
-//! `framebind-render` cannot use it: a crate's unit tests are a second build of that crate, so
-//! the harness's `App` is a different type from theirs. Their integration tests under `tests/`
-//! can.
+//! The unit tests of `framebind-core`, `framebind-text`, `framebind-layout` and `framebind-render`
+//! cannot use this crate: they are a second build of their crate, so its `App` is another type than
+//! theirs. Their integration tests can.
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
@@ -66,7 +64,7 @@ mod pointer;
 mod steady;
 pub mod wire_vectors;
 
-/// The tree's types, so a test needs no `accesskit` dependency of its own.
+/// Re-exported, so a test needs no `accesskit` dependency of its own.
 pub use accesskit;
 pub use app::{FRAME_NS, MAX_SETTLE_FRAMES, TestApp, TestAppConfig};
 pub use finder::{Finder, FoundNode};

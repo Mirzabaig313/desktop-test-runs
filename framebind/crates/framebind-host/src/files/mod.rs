@@ -1,59 +1,28 @@
-//! The file reader the hosts install ([`App::set_file_reader`]): it reads the file an
-//! [`Image::from_file`] names, so that no file of another kind can block or flood the image
-//! pool's thread, and on Windows no name can reach another machine.
+//! Reads the files that [`Image::from_file`] names. The path is the app's choice, and any regular
+//! file the process can read is allowed.
 //!
-//! The path is the app's choice: the reader reads any regular file the process can read, and adds
-//! no folder rule.
+//! On every system it refuses a file that is not regular, one that reports a size of 0, one larger
+//! than the caller's cap (before a byte is read), and one whose size changes during the read. The
+//! bytes go into one [`Zeroizing`] buffer that never grows, so no copy is left behind.
 //!
-//! # On Unix systems (`unix`)
+//! # Unix
 //!
-//! What it refuses, in order:
-//! - before the open, a path that holds a `..` component (it could climb into any folder), one
-//!   that does not start with `/` (a Windows drive path), and a path that, as written, lies under
-//!   `/proc/` or `/sys/` or is either folder: their files report a size unrelated to their
-//!   content;
-//! - a file it cannot open; the open never waits (`O_NONBLOCK`, so a FIFO with no writer does not
-//!   block), never makes a terminal the process's (`O_NOCTTY`), and closes on `exec` (std's
-//!   `O_CLOEXEC`);
-//! - a file that is not regular. Android, Linux and the native Mac ask the open descriptor
-//!   (`fstat`, through std's `File::metadata`): a FIFO, a socket, a device or a folder is
-//!   refused. An iPhone and Mac Catalyst never call `fstat` (a required-reason API there; the
-//!   iPhone build refuses a new caller of it): the size comes from a seek to the end, as for a
-//!   mapped font, so a FIFO fails the seek, a character device reads a size of 0 and a folder
-//!   fails the read. A block device of some size, which only root can open there, is read up
-//!   to the cap;
-//! - on Android, Linux and the native Mac, a file on the device of `/proc` or of `/sys` (their
-//!   device ids read once by [`HostFiles::new`]), asked of the open descriptor, so a symbolic link
-//!   into either folder is refused with no gap between the check and the open. A folder mounted
-//!   below them with a device of its own (`/sys/kernel/debug`, a cgroup tree, parts of `/proc` in
-//!   a container) is caught by the path the kernel keeps for the descriptor (Android and Linux).
-//!   An iPhone and Mac Catalyst have neither folder;
-//! - then what both halves refuse, below.
+//! - A path with a `..` part, one that does not start with `/`, and one below `/proc` or `/sys` are
+//!   refused before the open, since files there report sizes unrelated to their content.
+//! - The open never waits for a pipe's writer and never takes a terminal.
+//! - Links into `/proc` and `/sys` are found by the open file's device and, on Linux and Android,
+//!   its real path.
+//! - On iOS targets `fstat` is a required-reason API, so the size comes from a seek to the end.
+//!   Pipes and folders still fail, but a block device would be read up to the cap.
 //!
-//! # On Windows (`windows`)
+//! # Windows
 //!
-//! - before the open, every path but a plain one on a drive (`C:\x`, `C:/x`). Refused are a
-//!   network share, `\\?\` and `\\.\` paths and a path from the root of the current drive (its
-//!   working folder may be on a share): opening a share makes Windows sign in to that machine, so
-//!   a name from outside could send the user's sign-in proof to a stranger. Refused too are a
-//!   second `:` (an NTFS stream), a part that names a device (`NUL.txt`) or ends in a dot or a
-//!   space (`..` among them), and a character no file name holds;
-//! - a file it cannot open, and one that is not regular, asked of the open file.
+//! - Only plain paths on a drive (`C:\x`) are opened. Opening a network share makes Windows sign in
+//!   to that machine, so a name from outside could send the user's credentials to a stranger.
+//! - NTFS streams, device names, and parts that end in a dot or a space are refused.
+//! - A drive letter mapped to a share, and a link on the disk that leads to one, are followed: the
+//!   user set those up.
 //!
-//! A drive letter the user joined to a share is a drive here, and a link on the disk is followed,
-//! also one that points to a share: both were set up on this machine, not by the name.
-//!
-//! # On both
-//!
-//! - a size of 0, which a regular file of `/proc` or a device reports;
-//! - a size past the caller's cap, before any byte is read;
-//! - a file whose size changed while it was read.
-//!
-//! The bytes go into a [`Zeroizing`] buffer of the file's size and one byte more, made once, so
-//! no copy of them is left behind by a buffer that grew. The file closes when the `File` drops,
-//! on every path. No `unsafe`: every call is std's.
-//!
-//! [`App::set_file_reader`]: framebind_core::App::set_file_reader
 //! [`Image::from_file`]: framebind_core::Image::from_file
 
 use std::fs::File;
@@ -74,25 +43,21 @@ use self::unix as system;
 #[cfg(windows)]
 use self::windows as system;
 
-/// Reads the files [`Image::from_file`](framebind_core::Image::from_file) names: the
-/// [`FileReader`] of every host. The module's doc lists what it refuses.
+/// The [`FileReader`] of every host. The module's doc lists what it refuses.
 #[derive(Debug, Clone, Copy)]
 pub struct HostFiles {
     opener: system::Opener,
 }
 
 impl HostFiles {
-    /// A reader. On the targets that ask the open descriptor (Android, Linux, the native Mac) it
-    /// reads the device ids of `/proc` and `/sys` here, once, where each exists; an iPhone, Mac
-    /// Catalyst and Windows read none.
+    /// Reads the device ids of `/proc` and `/sys`, where the system has them.
     pub fn new() -> HostFiles {
         HostFiles {
             opener: system::Opener::new(),
         }
     }
 
-    /// The bytes of the file at `path`, which the caller already resolved and checked: no check of
-    /// the name is made.
+    /// Reads the file at `path`, which the caller has resolved and checked.
     #[cfg(windows)]
     pub(crate) fn read_resolved(
         &self,
@@ -128,8 +93,7 @@ impl FileReader for HostFiles {
     }
 }
 
-/// The bytes of the file `path` names, opened with `open` unless `is_refused` refuses the name:
-/// then nothing is opened.
+/// Reads the file at `path` with `open`, unless `is_refused` refuses the name.
 fn read_named(
     path: &str,
     is_refused: fn(&str) -> bool,
@@ -143,7 +107,6 @@ fn read_named(
     read_opened(|| open(Path::new(path)), max_bytes, cancel)
 }
 
-/// The bytes of the file that `open` opens and gives the size of, at most `max_bytes` of them.
 fn read_opened(
     open: impl FnOnce() -> Result<(File, u64), ImageError>,
     max_bytes: usize,
@@ -162,7 +125,6 @@ fn read_opened(
     read_exactly(&mut file, len, max_bytes, cancel)
 }
 
-/// `Cancelled` once `cancel` is.
 fn not_cancelled(cancel: &CancelToken) -> Result<(), ImageError> {
     if cancel.is_cancelled() {
         Err(ImageError::Cancelled)
@@ -171,7 +133,6 @@ fn not_cancelled(cancel: &CancelToken) -> Result<(), ImageError> {
     }
 }
 
-/// What a failed open answers.
 fn open_error(error: &io::Error) -> ImageError {
     match error.kind() {
         io::ErrorKind::NotFound => ImageError::NotFound,
@@ -179,10 +140,8 @@ fn open_error(error: &io::Error) -> ImageError {
     }
 }
 
-/// The `len` bytes of `source`, into one buffer of `len + 1` bytes: a source that holds more
-/// than `len` grew after its size was read, and is refused `TooLarge` when that passes
-/// `max_bytes`, `Io` otherwise; one that holds fewer shrank, `Io`. `cancel` is checked between
-/// reads. Every buffer that is not returned is wiped as it drops.
+/// Reads exactly `len` bytes of `source`. The buffer has one byte more, to notice a file that grew:
+/// that is `TooLarge` past `max_bytes` and `Io` otherwise. A file that shrank is `Io`.
 fn read_exactly(
     source: &mut impl Read,
     len: usize,
@@ -210,7 +169,7 @@ fn read_exactly(
     if filled < len {
         return Err(ImageError::Io);
     }
-    // Shortens the buffer, which keeps its block: the wipe on drop covers the spare byte too.
+    // `truncate` keeps the block, so the wipe on drop covers the spare byte too.
     bytes.truncate(len);
     Ok(bytes)
 }

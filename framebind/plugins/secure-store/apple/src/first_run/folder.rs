@@ -45,7 +45,12 @@ impl<P: Fn() -> Option<PathBuf> + Send + Sync + 'static> Folder for MarkerFolder
     }
 
     fn make_folder(&self) -> FileAnswer {
-        self.with_path(fs::create_dir)
+        #[cfg(target_vendor = "apple")]
+        use super::make_one::make_one_folder;
+        #[cfg(not(target_vendor = "apple"))]
+        use fs::create_dir as make_one_folder;
+
+        self.with_path(|path| make_one_folder(&path))
     }
 
     fn make_pending(&self) -> FileAnswer {

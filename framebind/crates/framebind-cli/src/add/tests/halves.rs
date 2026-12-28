@@ -93,6 +93,27 @@ fn a_half_goes_to_its_platforms_crate_and_its_line_is_printed() {
              framebind_plugin_https_desktop::DEFAULT_CONCURRENCY)\
              .expect(\"each host is a name, or a name and a port\"))",
         ),
+        (
+            "framebind-plugin-notifications-apple",
+            "hello-apple",
+            ".platform_half(framebind_plugin_notifications_apple::NotificationsHalf::new())",
+        ),
+        (
+            "framebind-plugin-notifications-desktop",
+            "hello-desktop",
+            ".platform_half(framebind_plugin_notifications_desktop::NotificationsHalf::new())",
+        ),
+        (
+            "framebind-plugin-secure-store-apple",
+            "hello-apple",
+            ".platform_half(framebind_plugin_secure_store_apple::SecureStoreHalf::new())",
+        ),
+        (
+            "framebind-plugin-secure-store-desktop",
+            "hello-desktop",
+            ".platform_half(framebind_plugin_secure_store_desktop::SecureStoreHalf::new(\
+             \"com.example.notes\").expect(\"the id is the window's\"))",
+        ),
     ] {
         let mut project = project();
         let printed = add(&mut project, name).expect("added");
@@ -133,9 +154,28 @@ fn an_app_with_no_apple_half_finds_its_desktop_crate() {
     assert_eq!(project.runs(), only_run("hello-desktop", name));
 }
 
+/// What `add` prints for the Rust half of the connectivity plugin in an app with an Android half.
+fn connectivity_on_android() -> String {
+    format!(
+        "Added the plugin's Rust half to the app's views crate. An Android app needs its Kotlin \
+         half too, which framebind add does not write:\n\
+         In the dependencies of the app module's build.gradle.kts:\n    \
+         implementation(\"dev.framebind:plugin-connectivity:{FRAMEWORK_VERSION}\")\n\
+         In framebind-app.properties:\n    \
+         plugin.framebind-plugin-connectivity.module = dev.framebind:plugin-connectivity\n    \
+         plugin.framebind-plugin-connectivity.class = \
+         dev.framebind.plugin.connectivity.ConnectivityPlugin\n    \
+         permission.android.permission.ACCESS_NETWORK_STATE = true\n\
+         In the plugins list of MainActivity.kt:\n    \
+         dev.framebind.plugin.connectivity.ConnectivityPlugin()\n\
+         The permission key is your consent: the build fails without it.\n"
+    )
+}
+
 #[test]
 fn the_rust_half_names_the_halves_the_app_needs() {
     let name = "framebind-plugin-connectivity";
+    let kotlin = connectivity_on_android();
     let apple = "The app's Apple crate needs the plugin's half too: framebind add \
                  framebind-plugin-connectivity-apple\n";
     let desktop = "The app's desktop crate needs the plugin's half too: framebind add \
@@ -143,18 +183,75 @@ fn the_rust_half_names_the_halves_the_app_needs() {
     let mut both = project();
     assert_eq!(
         add(&mut both, name).expect("added"),
-        format!("{PLUGIN_HINT}{apple}{desktop}")
+        format!("{kotlin}{apple}{desktop}")
     );
     let mut without_desktop = project();
     remove(&mut without_desktop, "crates/hello-desktop/Cargo.toml");
     assert_eq!(
         add(&mut without_desktop, name).expect("added"),
-        format!("{PLUGIN_HINT}{apple}")
+        format!("{kotlin}{apple}")
     );
     let mut android_only = Project::new();
-    assert_eq!(add(&mut android_only, name).expect("added"), PLUGIN_HINT);
+    assert_eq!(add(&mut android_only, name).expect("added"), kotlin);
     let mut other = project();
     assert_eq!(add(&mut other, "serde").expect("added"), PLUGIN_HINT);
+}
+
+#[test]
+fn the_kotlin_half_of_each_new_plugin_is_named() {
+    let printed = add(&mut Project::new(), "framebind-plugin-notifications").expect("added");
+    for line in [
+        &*format!("implementation(\"dev.framebind:plugin-notifications:{FRAMEWORK_VERSION}\")"),
+        "plugin.framebind-plugin-notifications.module = dev.framebind:plugin-notifications",
+        "plugin.framebind-plugin-notifications.class = \
+         dev.framebind.plugin.notifications.NotificationsPlugin",
+        "permission.android.permission.POST_NOTIFICATIONS = true",
+        "dev.framebind.plugin.notifications.NotificationsPlugin()",
+    ] {
+        assert!(printed.contains(&format!("    {line}\n")), "{printed}");
+    }
+    assert!(printed.contains("call request_access from a tap of the user's"));
+    let printed = add(&mut Project::new(), "framebind-plugin-secure-store").expect("added");
+    for line in [
+        "plugin.framebind-plugin-secure-store.class = \
+         dev.framebind.plugin.securestore.SecureStorePlugin",
+        "dev.framebind.plugin.securestore.SecureStorePlugin()",
+    ] {
+        assert!(printed.contains(&format!("    {line}\n")), "{printed}");
+    }
+    assert!(!printed.contains("permission"), "{printed}");
+}
+
+/// The Rust half names both of its others, and says of no system that it has none.
+#[test]
+fn the_notifications_have_a_half_for_each_system() {
+    let printed = add(&mut project(), "framebind-plugin-notifications").expect("added");
+    for half in ["apple", "desktop"] {
+        let line = format!("framebind add framebind-plugin-notifications-{half}\n");
+        assert!(printed.contains(&line), "{printed}");
+    }
+    assert!(!printed.contains("has no half"), "{printed}");
+}
+
+#[test]
+fn the_new_halves_say_what_a_line_cannot() {
+    for (half, says) in [
+        ("notifications-desktop", ".desktop file is installed"),
+        ("notifications-apple", "call request_access from a tap"),
+        ("secure-store-apple", "every call answers NotSigned"),
+        (
+            "secure-store-desktop",
+            "write the value of desktop.id in framebind-desktop.properties",
+        ),
+        (
+            "secure-store-desktop",
+            "SecureStore::app_only() stores nothing there",
+        ),
+        ("secure-store-desktop", "with no keyring there is no store"),
+    ] {
+        let printed = add(&mut project(), &format!("framebind-plugin-{half}")).expect("added");
+        assert!(printed.contains(says), "{printed}");
+    }
 }
 
 /// `add` of `name` is refused as a setup fault with `message`, and no tool ran.

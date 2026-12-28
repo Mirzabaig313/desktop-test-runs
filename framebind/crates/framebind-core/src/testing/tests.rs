@@ -4,7 +4,6 @@ use crate::{App, BuildCx, Dimension, LayoutStyle, Urgency, announce, signal};
 
 const FRAME_NS: i64 = 16_666_667;
 
-/// A painted app with one box and one text.
 fn app() -> App {
     let mut app = App::new(painter(), || {
         |cx: &mut BuildCx| {

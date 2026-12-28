@@ -1,11 +1,8 @@
-//! The decoders of the window's messages: each takes the numbers of one message as the window
-//! procedure gets them (`msg`, `wparam`, `lparam`) and gives what it says, or `None` for another
-//! message and for a value Windows never sends. Any process of the user's session can post a
-//! message to the window, so every value is hostile input (guideline 38). No decoder follows a
-//! pointer, calls Windows or makes a heap operation.
+//! Decoders for the window's messages. Any process of the session can post one, so no value is
+//! trusted: a decoder follows no pointer and returns `None` for a value Windows never sends.
 //!
-//! The Win32 constants are written out here, each under its Win32 name, because the
-//! decoders build on every target and the Windows bindings on Windows alone.
+//! The Win32 constants are repeated here because the decoders build on every target and the
+//! bindings on Windows only.
 
 pub(crate) mod buttons;
 pub(crate) mod character;
@@ -18,8 +15,8 @@ pub(crate) mod window;
 #[cfg(test)]
 mod tests;
 
-/// A position on the screen in physical pixels, as pointer and wheel messages carry it. A
-/// monitor left of or above the primary one has negative positions.
+/// A position on the screen in physical pixels. It is negative on a monitor to the left of the
+/// primary one or above it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ScreenPoint {
     pub(crate) x_px: i32,
@@ -27,8 +24,7 @@ pub(crate) struct ScreenPoint {
 }
 
 impl ScreenPoint {
-    /// The position an `lparam` carries: x in its low word and y in its high word, each signed
-    /// (`GET_X_LPARAM`, `GET_Y_LPARAM`).
+    /// x is the low word and y the high word, both signed.
     fn from_lparam(lparam: isize) -> ScreenPoint {
         let words = lparam.cast_unsigned();
         ScreenPoint {
@@ -37,8 +33,7 @@ impl ScreenPoint {
         }
     }
 
-    /// The position in pixels from the top left of the client area, whose corner is at `origin`
-    /// on the screen (`ClientToScreen` of (0, 0)). Always finite.
+    /// Relative to the client area, whose corner is at `origin` on the screen.
     pub(crate) fn in_client(self, origin: ScreenPoint) -> (f32, f32) {
         (
             self.x_px.saturating_sub(origin.x_px) as f32,
@@ -47,12 +42,12 @@ impl ScreenPoint {
     }
 }
 
-/// Bits 0 to 15 (`LOWORD`).
+/// `LOWORD`.
 fn low_word(value: usize) -> u16 {
     (value & 0xFFFF) as u16
 }
 
-/// Bits 16 to 31 (`HIWORD`).
+/// `HIWORD`.
 fn high_word(value: usize) -> u16 {
     (value >> 16 & 0xFFFF) as u16
 }

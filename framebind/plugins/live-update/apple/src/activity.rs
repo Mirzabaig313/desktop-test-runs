@@ -5,10 +5,11 @@
 
 use framebind_core::Rgba;
 use framebind_core::plugin::PluginError;
+use framebind_notice_center::wait::Done;
 use framebind_plugin_live_update::platform::{Outcome, PostedContent, PostedLockScreen, Removal};
 use framebind_plugin_live_update::{Progress, Promotion, PromotionAccess};
 
-use crate::wait::{Done, failed};
+use crate::failure::failed;
 
 /// Live Activities are off for the app. Any number but this one and [`ACCESS_ON`] says that the system
 /// has none.
@@ -21,6 +22,12 @@ pub(crate) const ACCESS_ON: i32 = 2;
 pub(crate) const ANSWER_DONE: i32 = 1;
 /// A show: the user or the system ended the activity before, and nothing was posted.
 pub(crate) const ANSWER_REMOVED: i32 = 2;
+/// A show: this app can start no Live Activity, and a later try would say the same. Nothing was
+/// posted. 3 was an answer of an older Swift side.
+pub(crate) const ANSWER_UNAVAILABLE: i32 = 4;
+/// An end: the system took its background task back. It failed, and no other task may begin for a
+/// while.
+pub(crate) const ANSWER_OUT_OF_TIME: i32 = 5;
 
 pub(crate) const PROGRESS_NONE: i32 = 0;
 pub(crate) const PROGRESS_INDETERMINATE: i32 = 1;
@@ -37,9 +44,10 @@ pub(crate) trait Activities: Send + Sync {
     /// Starts the activity of `slot` with a first show, and updates it with a later one.
     fn show(&self, slot: usize, is_first: bool, content: &ActivityContent<'_>, done: Done<i32>);
     /// Ends the activity of `slot`. What it gives forgets the call: `done` is then not called.
-    fn end(&self, slot: usize, done: Done<i32>) -> Forget;
+    /// `holds_app` says whether a background task may begin for it.
+    fn end(&self, slot: usize, holds_app: bool, done: Done<i32>) -> Forget;
     /// Ends every activity of the app's live updates, those of an earlier run too.
-    fn end_all(&self, done: Done<i32>) -> Forget;
+    fn end_all(&self, holds_app: bool, done: Done<i32>) -> Forget;
     /// Opens the app's page in Settings, and does not wait for it.
     fn open_settings(&self);
 }

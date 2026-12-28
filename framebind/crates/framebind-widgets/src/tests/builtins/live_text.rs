@@ -1,6 +1,3 @@
-//! `Text::live` and `Text::name`: a text an accessibility service announces when it changes, and
-//! a text named apart from its words.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -8,20 +5,9 @@ use accesskit::{Live, Node, Role};
 use framebind_core::{BuildCx, LiveRegion, Signal, View, signal};
 use framebind_test::{Finder, TestApp};
 
-use super::{assert_follows_theme_without_rebuild, height_of, phone_app};
+use super::{assert_follows_theme_without_rebuild, height_of, phone_app, saying};
 use crate::{TypeRole, column, text};
 
-/// The nodes of the tree that say `words`, as their label or their value.
-fn saying(app: &mut TestApp, words: &str) -> Vec<Node> {
-    app.tree()
-        .nodes
-        .iter()
-        .filter(|(_, n)| n.label() == Some(words) || n.value() == Some(words))
-        .map(|(_, n)| n.clone())
-        .collect()
-}
-
-/// The one node that says `words`.
 fn only_saying(app: &mut TestApp, words: &str) -> Node {
     let mut found = saying(app, words);
     assert_eq!(found.len(), 1, "one node says {words:?}");
@@ -114,7 +100,6 @@ fn a_live_text_is_read_once() {
     assert_eq!(app.nodes(&Finder::label("Status")).len(), 1, "and one name");
 }
 
-/// An app over a live text that follows a signal, the signal, and the count of root builds.
 fn live_over_signal() -> (TestApp, Signal<String>, Rc<Cell<u32>>) {
     let builds = Rc::new(Cell::new(0));
     let slot = Rc::new(Cell::new(None));

@@ -1,5 +1,3 @@
-//! A mouse's other buttons from a pointer message's flags, and what changed between two messages.
-
 use framebind_core::PointerButton;
 
 use super::super::buttons::OtherButtons;
@@ -61,6 +59,6 @@ fn unchanged_buttons_change_nothing() {
 
 #[test]
 fn bits_past_the_fifth_button_are_ignored() {
-    // Bit 9 and up are other flags (`PRIMARY`, `CONFIDENCE`, `CANCELED`), not buttons.
+    // Bits 9 and up are other flags.
     assert!(buttons(0xFE00).is_empty());
 }

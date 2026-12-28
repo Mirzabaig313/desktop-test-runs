@@ -11,11 +11,11 @@ mod charges;
 mod pixels;
 mod wipes;
 
-/// Glyph outlines for tests: glyph `n` is the `n`th list of closed polygons, in font units.
+/// Glyph `n` is the `n`th list of closed polygons, in font units.
 struct Shapes(Vec<Vec<Vec<(f32, f32)>>>);
 
 impl Shapes {
-    /// Each glyph one axis-aligned rectangle `(x0, y0, x1, y1)`; glyph 0 has no outline.
+    /// Each glyph is one rectangle `(x0, y0, x1, y1)`. Glyph 0 has no outline.
     fn rects(rects: &[(f32, f32, f32, f32)]) -> Self {
         let mut glyphs = vec![Vec::new()];
         glyphs.extend(
@@ -50,7 +50,7 @@ impl GlyphOutlines for Shapes {
     }
 }
 
-/// An outline source whose every outline needs more working memory than it may have.
+/// Every outline needs more working memory than it may have.
 struct Refusing;
 
 impl GlyphOutlines for Refusing {
@@ -63,7 +63,6 @@ fn gid(n: u32) -> GlyphId {
     GlyphId::new(n)
 }
 
-/// The straight sRGB colors the painter tests paint with, as palette 0.
 const PALETTE: &[Color] = &[
     rgba(255, 0, 0, 255),
     rgba(0, 255, 0, 128),
@@ -86,7 +85,6 @@ const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Color {
     }
 }
 
-/// A raster over [`PALETTE`].
 fn raster<'f>(width: u32, height: u32, font_to_px: Affine) -> ColrRaster<'f> {
     ColrRaster::new(width, height, font_to_px).with_palette(PALETTE)
 }
@@ -114,7 +112,6 @@ fn near(got: [u8; 4], want: [u8; 4], tolerance: u8) -> bool {
         .all(|(&g, w)| g.abs_diff(w) <= tolerance)
 }
 
-/// A solid fill with a color of [`PALETTE`].
 fn solid(r: u8, g: u8, b: u8, a: u8) -> Brush<'static> {
     let palette_index = PALETTE
         .iter()
@@ -142,8 +139,7 @@ fn scale(xx: f32, yy: f32) -> Matrix<f32> {
     }
 }
 
-/// A rotation by `turns` half turns (the `COLR` angle unit), counter-clockwise, as read-fonts
-/// computes it.
+/// A rotation by `turns` half turns (the `COLR` angle unit), counter-clockwise.
 fn rotate(turns: f32) -> Matrix<f32> {
     let (sin, cos) = (
         (turns * 180.0).to_radians().sin(),
@@ -158,7 +154,7 @@ fn rotate(turns: f32) -> Matrix<f32> {
     }
 }
 
-/// A skew by `x_turns` and `y_turns` half turns, as read-fonts computes it.
+/// A skew by `x_turns` and `y_turns` half turns.
 fn skew(x_turns: f32, y_turns: f32) -> Matrix<f32> {
     Matrix {
         xy: -(x_turns * 180.0).to_radians().tan(),
@@ -187,12 +183,10 @@ fn clip_box(x_min: f32, y_min: f32, x_max: f32, y_max: f32) -> BoundingBox<f32> 
     }
 }
 
-/// A gradient stop: its offset and its straight RGBA color, premultiplied.
 fn stop(offset: f32, r: u8, g: u8, b: u8, a: u8) -> (f32, canvas::Pixel) {
     (offset, canvas::premultiply([r, g, b, a]))
 }
 
-/// Black at 0 to white at 1, opaque.
 fn black_to_white(extend: Extend) -> ColorLine {
     ColorLine::new(
         [stop(0.0, 0, 0, 0, 255), stop(1.0, 255, 255, 255, 255)],
@@ -200,14 +194,14 @@ fn black_to_white(extend: Extend) -> ColorLine {
     )
 }
 
-/// A canvas filled by one gradient (no outline, no clip), as RGBA8.
+/// A canvas filled by one gradient, as RGBA8.
 fn gradient_canvas(w: u32, h: u32, geometry: Geometry, line: ColorLine) -> Vec<u8> {
     let mut r = raster(w, h, flip(h));
     r.paint_gradient(&Gradient { geometry, line });
     r.finish()
 }
 
-/// The grey a black-to-white gradient gives at `t` (already extended into 0..=1).
+/// The grey a black-to-white gradient gives at `t`.
 fn grey(t: f32) -> [u8; 4] {
     let v = (t.clamp(0.0, 1.0) * 255.0).round() as u8;
     [v, v, v, 255]
@@ -221,7 +215,6 @@ fn centre(x: u32, y: u32, h: u32) -> (f32, f32) {
 #[test]
 fn solid_square_fills_exact_pixels() {
     let mut glyphs = Shapes::rects(&[(2.0, 2.0, 6.0, 5.0)]);
-    // A glyph filled whole (a version 0 layer, or a PaintGlyph over a solid).
     let mut r = raster(8, 8, flip(8)).with_outlines(&mut glyphs);
     r.fill_glyph(gid(1), None, solid(255, 0, 0, 255));
     let out = r.finish();
@@ -234,7 +227,6 @@ fn solid_square_fills_exact_pixels() {
             assert_eq!(px(&out, 8, x, y), want, "pixel {x},{y}");
         }
     }
-    // The outline as a clip, and a fill of the clip. The output is premultiplied.
     let mut r = raster(8, 8, flip(8)).with_outlines(&mut glyphs);
     r.push_clip_glyph(gid(1));
     r.fill(solid(0, 255, 0, 128));
@@ -244,7 +236,6 @@ fn solid_square_fills_exact_pixels() {
     assert_eq!(px(&out, 8, 5, 5), [0, 128, 0, 128]);
     assert_eq!(px(&out, 8, 6, 5), [0; 4]);
     assert_eq!(px(&out, 8, 2, 2), [0; 4]);
-    // A fill with no clip fills the canvas.
     let mut r = raster(3, 2, flip(2));
     r.fill(solid(10, 20, 30, 255));
     assert!(r.finish().chunks(4).all(|p| p == [10, 20, 30, 255]));
@@ -258,8 +249,7 @@ fn palette_alpha_truncates_and_foreground_is_black() {
         r.fill(brush);
         (r.degraded(), r.finish())
     };
-    // Palette 0's color, its alpha times the paint's, truncated to a whole 8-bit value:
-    // 255 × 0.5 is 127, then premultiplied.
+    // The palette's alpha times the paint's, truncated: 255 × 0.5 is 127.
     let (degraded, out) = fill(Brush::Solid {
         palette_index: 0,
         alpha: 0.5,
@@ -271,7 +261,7 @@ fn palette_alpha_truncates_and_foreground_is_black() {
         alpha: 1.0,
     });
     assert_eq!(out, [0, 0, 200, 200]);
-    // Index 0xFFFF is the foreground: opaque black, with the paint's alpha.
+    // Index 0xFFFF is the text colour.
     let (degraded, out) = fill(Brush::Solid {
         palette_index: 0xFFFF,
         alpha: 1.0,
@@ -283,14 +273,13 @@ fn palette_alpha_truncates_and_foreground_is_black() {
         alpha: 0.25,
     });
     assert_eq!(out, [0, 0, 0, 63]);
-    // An index past the palette paints nothing and degrades the drawing.
+    // An index past the palette.
     let (degraded, out) = fill(Brush::Solid {
         palette_index: 2,
         alpha: 1.0,
     });
     assert!(degraded);
     assert_eq!(out, [0; 4]);
-    // So does a gradient with such a stop, or an extend mode the format does not define.
     let stops = [
         read_fonts::model::glyph::color::ColorStop {
             offset: 0.0,
@@ -315,9 +304,8 @@ fn palette_alpha_truncates_and_foreground_is_black() {
     let (degraded, out) = fill(linear(&stops[..1], Extend::Pad));
     assert!(!degraded);
     assert_eq!(out, [200, 100, 50, 255]);
-    // An extend mode the format does not define is pad, as the `COLR` chapter asks
-    // ("applications should use EXTEND_PAD by default"): past the last stop (t = 2 at the
-    // pixel's centre) the last stop's color, where repeat gives the first's.
+    // The spec asks to treat an undefined extend mode as pad. At t = 2 pad gives the last stop's
+    // colour, where repeat gives the first's.
     let two = [
         read_fonts::model::glyph::color::ColorStop {
             offset: 0.0,
@@ -347,13 +335,13 @@ fn palette_alpha_truncates_and_foreground_is_black() {
 fn scratch_canvases_and_masks_are_wiped() {
     use crate::atlas::wiped_by;
     let mut glyphs = Shapes::rects(&[(0.0, 0.0, 2.0, 2.0)]);
-    // The outline covers 2 x 2 px: 4 coverage bytes per mask, 4 x 16 bytes of each f32 canvas,
-    // whose other pixels are never written.
+    // The outline covers 2 x 2 px: 4 coverage bytes per mask and 4 x 16 bytes of each canvas.
+    // Pixels that were never written are not counted.
     let (mask, canvas) = (4, 4 * 16);
     let mut r = raster(4, 4, flip(4))
         .with_paints(kept::MIN_PAINTS)
         .with_outlines(&mut glyphs);
-    // The list of a clip glyph's commands is kept for the next outline.
+    // The commands are kept for the next outline.
     assert_eq!(wiped_by(|| r.push_clip_glyph(gid(1))), 0);
     let outline = r.commands.room_bytes();
     assert!(outline > 0, "the list is there");
@@ -381,7 +369,7 @@ fn scratch_canvases_and_masks_are_wiped() {
         4 * 4 * 4,
         "the pixels themselves go to the atlas"
     );
-    // Dropped unfinished (a degraded glyph): the open clip and layer go too.
+    // Dropped unfinished, with an open clip and layer.
     let mut r = raster(4, 4, flip(4))
         .with_paints(kept::MIN_PAINTS)
         .with_outlines(&mut glyphs);
@@ -395,7 +383,6 @@ fn scratch_canvases_and_masks_are_wiped() {
 
 #[test]
 fn transform_translate_scale_rotate_skew_compose() {
-    // Affine algebra: `outer.compose(inner)` applies `inner` first.
     let t = Affine::from(translate(3.0, -2.0));
     let s = Affine::from(scale(2.0, 0.5));
     let ts = t.compose(s);
@@ -427,7 +414,6 @@ fn transform_translate_scale_rotate_skew_compose() {
     let (x, y) = m.compose(inv).apply(9.0, 4.0);
     assert!((x - 9.0).abs() < 1e-4 && (y - 4.0).abs() < 1e-4);
     assert_eq!(Affine::from(scale(0.0, 1.0)).invert(), None);
-    // read-fonts' matrix fields map to the affine's (xx, yx, xy, yy, dx, dy).
     let m = Affine::from(matrix(1.0, 2.0, 3.0, 4.0, 5.0, 6.0));
     assert_eq!(m.apply(1.0, 0.0), (6.0, 8.0));
     assert_eq!(m.apply(0.0, 1.0), (8.0, 10.0));
@@ -437,12 +423,12 @@ fn transform_translate_scale_rotate_skew_compose() {
         (8.0, 8.0, 12.0, 10.0),
         (8.0, 0.0, 10.0, 2.0),
     ]);
-    // A 90° rotation in f32 has cos = -4e-8, not 0: allow one level at the edges.
+    // A 90° rotation in `f32` has cos = -4e-8, not 0, so allow one level at the edges.
     let on = |out: &[u8], x, y| px(out, 16, x, y)[3] >= 254;
     let off = |out: &[u8], x, y| px(out, 16, x, y)[3] <= 1;
     let white = || solid(255, 255, 255, 255);
 
-    // Translate then scale: the inner scale applies first. Font (4..8, 4..8).
+    // The inner scale applies first: font (4..8, 4..8).
     let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
     r.push_transform(translate(4.0, 4.0));
     r.push_transform(scale(2.0, 2.0));
@@ -453,8 +439,7 @@ fn transform_translate_scale_rotate_skew_compose() {
     assert!(on(&out, 4, 8) && on(&out, 7, 11));
     assert!(off(&out, 3, 9) && off(&out, 8, 9) && off(&out, 5, 7) && off(&out, 5, 12));
 
-    // Rotation by 90° about (8, 8): font (8..12, 8..10) turns into (6..8, 8..12), pixel
-    // rows 4..8.
+    // Rotation by 90° about (8, 8): font (8..12, 8..10) turns into (6..8, 8..12), pixel rows 4..8.
     let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
     r.push_transform(translate(8.0, 8.0));
     r.push_transform(rotate(0.5));
@@ -467,8 +452,8 @@ fn transform_translate_scale_rotate_skew_compose() {
     assert!(on(&out, 6, 4) && on(&out, 7, 7));
     assert!(off(&out, 5, 5) && off(&out, 8, 5) && off(&out, 9, 7) && off(&out, 7, 8));
 
-    // Skew by 45° in x: x' = x - y, so font (8..10, 0..2) leans left. At font y 1..2
-    // (pixel row 14) it spans x 6..9 at the least, 7..8 always.
+    // Skew by 45° in x: x' = x - y, so font (8..10, 0..2) leans left. In pixel row 14 it always
+    // covers x 7..8 and at most 6..9.
     let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
     r.push_transform(skew(0.25, 0.0));
     r.fill_glyph(gid(3), None, white());
@@ -477,7 +462,6 @@ fn transform_translate_scale_rotate_skew_compose() {
     assert!(on(&out, 7, 14));
     assert!(off(&out, 9, 14) && off(&out, 5, 14));
 
-    // After the pops the transform is the plain font-to-pixel one again.
     let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
     r.push_transform(scale(4.0, 4.0));
     r.pop_transform();
@@ -488,7 +472,7 @@ fn transform_translate_scale_rotate_skew_compose() {
 
 #[test]
 fn y_axis_is_flipped() {
-    // The upper half in font units (y up) is the top rows in pixels (y down).
+    // The upper half in font units is the top rows in pixels.
     let mut glyphs = Shapes::rects(&[(0.0, 2.0, 4.0, 4.0)]);
     let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
     r.fill_glyph(gid(1), None, solid(0, 0, 255, 255));
@@ -503,8 +487,7 @@ fn y_axis_is_flipped() {
 
 #[test]
 fn linear_gradient_runs_from_p0_to_p1() {
-    // read-fonts hands a linear gradient over as two points, p1 already projected: t is the
-    // position along p0p1, so colors are constant at right angles to it. Here t = (x - y)/4.
+    // t = (x - y) / 4.
     let geometry = Geometry::Linear {
         p0: (0.0, 0.0),
         p1: (2.0, -2.0),
@@ -521,7 +504,7 @@ fn linear_gradient_runs_from_p0_to_p1() {
             );
         }
     }
-    // Degenerate: p0 = p1. Nothing is drawn.
+    // p0 = p1 draws nothing.
     let geometry = Geometry::Linear {
         p0: (1.0, 1.0),
         p1: (1.0, 1.0),
@@ -558,7 +541,7 @@ fn linear_extend_pad_repeat_reflect() {
             );
         }
     }
-    // Negative t too: p0 at the right edge, p1 to its left.
+    // p0 at the right edge, p1 to its left, so t is negative too.
     let geometry = Geometry::Linear {
         p0: (16.0, 0.0),
         p1: (12.0, 0.0),
@@ -570,8 +553,8 @@ fn linear_extend_pad_repeat_reflect() {
     }
 }
 
-/// The largest t with |p - c(t)| = r(t) and r(t) >= 0, found by scanning and bisection
-/// (independent of the closed form under test).
+/// The largest t with |p - c(t)| = r(t) and r(t) >= 0, found by scanning and bisection instead of
+/// the closed form under test.
 fn radial_t(p: (f32, f32), c0: (f32, f32), r0: f32, c1: (f32, f32), r1: f32) -> Option<f32> {
     let f = |t: f64| {
         let cx = f64::from(c0.0) + t * f64::from(c1.0 - c0.0);
@@ -611,15 +594,15 @@ fn radial_t(p: (f32, f32), c0: (f32, f32), r0: f32, c1: (f32, f32), r1: f32) -> 
 #[test]
 fn radial_two_circle_including_contained_and_r0_zero() {
     let cases = [
-        // r0 = 0 at the shared centre: t is the distance over r1.
+        // A shared centre.
         ((8.0, 8.0), 0.0, (8.0, 8.0), 8.0),
-        // A focal point inside the end circle (r0 = 0, off-centre).
+        // A focal point inside the end circle.
         ((10.0, 8.0), 0.0, (8.0, 8.0), 7.0),
         // The start circle inside the end circle.
         ((9.0, 7.0), 2.0, (8.0, 8.0), 7.0),
-        // The end circle inside the start circle (t grows inwards).
+        // The end circle inside the start circle.
         ((8.0, 8.0), 7.0, (9.0, 9.0), 1.0),
-        // Neither inside the other: a cone, with nothing outside it.
+        // Neither inside the other: a cone.
         ((4.0, 8.0), 1.0, (12.0, 8.0), 2.0),
     ];
     for (c0, r0, c1, r1) in cases {
@@ -655,7 +638,7 @@ fn radial_two_circle_including_contained_and_r0_zero() {
     let (fx, fy) = centre(14, 8, 16);
     let t = ((fx - 8.0).hypot(fy - 8.0)) / 4.0;
     assert!(near(px(&out, 16, 14, 8), grey(t - t.floor()), 2));
-    // Degenerate: equal circles, or both radii zero. Nothing is drawn.
+    // Equal circles, or both radii zero, draw nothing.
     for (c1, r0, r1) in [((8.0, 8.0), 3.0, 3.0), ((12.0, 8.0), 0.0, 0.0)] {
         let geometry = Geometry::Radial {
             c0: (8.0, 8.0),
@@ -685,12 +668,12 @@ fn sweep_counter_clockwise_in_font_space() {
             assert!(near(px(&out, 16, x, y), grey(angle_t(x, y)), 1), "{x},{y}");
         }
     }
-    // Up and to the right on screen is a small angle (counter-clockwise from +x in font
-    // space); down and to the right is close to 360°.
+    // Angles grow counter-clockwise from +x in font space, so up and to the right on screen is a
+    // small one, and down and to the right is close to 360°.
     assert!(px(&out, 16, 12, 6)[0] < 40);
     assert!(px(&out, 16, 12, 9)[0] > 215);
 
-    // Start larger than end: the color line runs clockwise. 90° → 0°: at 45°, t = 0.5.
+    // With start larger than end the colour line runs clockwise. At 45°, t = 0.5.
     let geometry = Geometry::Sweep {
         center: (8.0, 8.0),
         start: 90.0,
@@ -698,10 +681,10 @@ fn sweep_counter_clockwise_in_font_space() {
     };
     let out = gradient_canvas(16, 16, geometry, black_to_white(Extend::Pad));
     assert!(near(px(&out, 16, 11, 4), grey(0.5), 1));
-    // Pad: straight down (about 274°) is t = (274 - 90) / (0 - 90) < 0, the start color.
+    // Straight down (about 274°), t < 0 pads to the start colour.
     assert!(near(px(&out, 16, 8, 14), grey(0.0), 1));
 
-    // Equal angles with repeat or reflect are ill-formed: nothing is drawn.
+    // Equal angles with repeat or reflect are ill-formed.
     for extend in [Extend::Repeat, Extend::Reflect] {
         let geometry = Geometry::Sweep {
             center: (8.0, 8.0),
@@ -714,8 +697,8 @@ fn sweep_counter_clockwise_in_font_space() {
                 .all(|&b| b == 0)
         );
     }
-    // With pad (read-fonts hands equal angles over with the stops reversed): the last stop
-    // below that angle, the first at and above it.
+    // With pad, the last stop applies below the angle and the first from it on, because read-fonts
+    // reverses the stops.
     let geometry = Geometry::Sweep {
         center: (8.0, 8.0),
         start: 90.0,
@@ -724,8 +707,7 @@ fn sweep_counter_clockwise_in_font_space() {
     let out = gradient_canvas(16, 16, geometry, black_to_white(Extend::Pad));
     assert_eq!(px(&out, 16, 12, 6), [255, 255, 255, 255]);
     assert_eq!(px(&out, 16, 4, 6), [0, 0, 0, 255]);
-    // On the angle itself (straight up from a centre at x = 8.5): the first stop, as the font's
-    // last stop applies there.
+    // Exactly on the angle: straight up from a centre at x = 8.5.
     let geometry = Geometry::Sweep {
         center: (8.5, 8.0),
         start: 90.0,
@@ -738,7 +720,7 @@ fn sweep_counter_clockwise_in_font_space() {
 
 #[test]
 fn stops_with_equal_offsets_and_outside_unit_range() {
-    // t = (x + 0.5) / 4 across a 16 px row.
+    // t = (x + 0.5) / 4.
     let geometry = Geometry::Linear {
         p0: (0.0, 0.0),
         p1: (4.0, 0.0),
@@ -747,8 +729,7 @@ fn stops_with_equal_offsets_and_outside_unit_range() {
     let green = (0, 255, 0, 255);
     let blue = (0, 0, 255, 255);
     let s = |o: f32, (r, g, b, a): (u8, u8, u8, u8)| stop(o, r, g, b, a);
-    // Unsorted input; three stops at 0.5: the first applies below 0.5, the last at and
-    // above it, the middle one never.
+    // Three stops at 0.5: the first applies below it, the last from it on, the middle one never.
     let line = ColorLine::new(
         [
             s(1.0, blue),
@@ -767,8 +748,7 @@ fn stops_with_equal_offsets_and_outside_unit_range() {
         "the middle stop is ignored"
     );
 
-    // Stops at -1 and 2: t in -1..2 interpolates; outside it the extend mode applies to
-    // that interval (period 3).
+    // Stops at -1 and 2: outside them the extend mode applies to that interval, with a period of 3.
     let bw = |extend| {
         ColorLine::new(
             [stop(-1.0, 0, 0, 0, 255), stop(2.0, 255, 255, 255, 255)],
@@ -790,7 +770,7 @@ fn stops_with_equal_offsets_and_outside_unit_range() {
         "reflected"
     );
 
-    // All stops at one offset: pad splits there; repeat and reflect draw nothing.
+    // All stops at one offset: pad splits there, repeat and reflect draw nothing.
     let split = |extend| ColorLine::new([s(0.5, red), s(0.5, blue)], extend);
     let out = gradient_canvas(16, 1, geometry, split(Extend::Pad));
     assert_eq!(px(&out, 16, 1, 0), [255, 0, 0, 255]);
@@ -801,7 +781,6 @@ fn stops_with_equal_offsets_and_outside_unit_range() {
             .all(|&b| b == 0)
     );
 
-    // One stop is a solid color; no stops paint nothing.
     let out = gradient_canvas(
         16,
         1,
@@ -812,11 +791,10 @@ fn stops_with_equal_offsets_and_outside_unit_range() {
     let out = gradient_canvas(16, 1, geometry, ColorLine::new([], Extend::Pad));
     assert!(out.iter().all(|&b| b == 0));
 
-    // Interpolation is in premultiplied color: from opaque red to transparent, the color
-    // does not darken towards black, it only fades.
+    // From opaque red to transparent the colour fades and does not darken.
     let fade = ColorLine::new([s(0.0, red), stop(1.0, 0, 0, 255, 0)], Extend::Pad);
     let out = gradient_canvas(16, 1, geometry, fade);
-    let mid = px(&out, 16, 1, 0); // t 0.375
+    let mid = px(&out, 16, 1, 0); // t = 0.375
     assert!(near(mid, [159, 0, 0, 159], 1), "{mid:?}");
 }
 
@@ -829,11 +807,10 @@ fn clip_glyph_and_clip_box_intersect() {
     r.push_clip_glyph(gid(2));
     r.fill(solid(255, 0, 0, 255));
     r.pop_clip();
-    // Glyph 1 within the box.
     r.fill(solid(0, 255, 0, 255));
     r.pop_clip();
     r.pop_clip();
-    // No clips left: this fills everything that is still empty (below the others).
+    // Without clips this fills everything that is still empty, below the others.
     r.push_layer(CompositeMode::DestOver);
     r.fill(solid(0, 0, 255, 255));
     r.pop_layer();
@@ -850,7 +827,6 @@ fn clip_glyph_and_clip_box_intersect() {
         }
     }
 
-    // The red fill is clipped by both glyphs and the box.
     let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
     r.push_clip_box(clip_box(0.0, 4.0, 16.0, 12.0));
     r.push_clip_glyph(gid(1));
@@ -865,8 +841,7 @@ fn clip_glyph_and_clip_box_intersect() {
         }
     }
 
-    // A clip pushed inside a layer is popped before the layer composites, and the layer's
-    // content keeps its clip.
+    // The layer's content keeps its clip, which is popped before the layer composites.
     let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
     r.push_layer(CompositeMode::SrcOver);
     r.push_clip_glyph(gid(1));
@@ -880,9 +855,8 @@ fn clip_glyph_and_clip_box_intersect() {
 
 #[test]
 fn layers_composite_with_every_mode() {
-    // Source (204, 102, 51) at alpha 153 onto backdrop (51, 179, 230) at alpha 128, both
-    // straight sRGB. Expected premultiplied RGBA8 values computed separately from the W3C
-    // Compositing and Blending Level 1 formulas (in f64, rounded).
+    // Source (204, 102, 51) at alpha 153 onto backdrop (51, 179, 230) at alpha 128, straight sRGB.
+    // The expected values come from the W3C formulas, computed separately in `f64`.
     let expected = [
         (CompositeMode::Clear, [0, 0, 0, 0]),
         (CompositeMode::Src, [122, 61, 31, 153]),
@@ -932,9 +906,7 @@ fn layers_composite_with_every_mode() {
             assert!(near(got, want, 1), "{mode:?}: {got:?} vs {want:?}");
         }
     }
-    // A mode the format does not define is Clear, as the `COLR` chapter asks ("If an
-    // unrecognized value is encountered, COMPOSITE_CLEAR must be used"): the backdrop and the
-    // source both go, and the drawing is not degraded.
+    // The spec asks to treat an unrecognised mode as Clear.
     let mut r = raster(2, 2, flip(2));
     r.fill(solid(0, 0, 255, 255));
     r.push_layer(CompositeMode::Unknown);
@@ -959,13 +931,13 @@ fn antialiased_edges_partial_coverage() {
     );
     assert_eq!(px(&out, 4, 3, 0), [0; 4]);
 
-    // Coverage multiplies: half a clip edge times half an outline edge is a quarter.
+    // Half a clip edge times half an outline edge is a quarter.
     let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
     r.push_clip_glyph(gid(1));
     r.fill_glyph(gid(2), None, white());
     r.pop_clip();
     let out = r.finish();
-    // Pixel (2, 1) is font x 2..3, y 2..3: half inside each rectangle.
+    // Pixel (2, 1) is font x 2..3, y 2..3, half inside each rectangle.
     assert!(
         near(px(&out, 4, 2, 1), [64; 4], 1),
         "{:?}",
@@ -975,7 +947,6 @@ fn antialiased_edges_partial_coverage() {
     assert!(near(px(&out, 4, 2, 2), [128; 4], 1));
     assert_eq!(px(&out, 4, 1, 2), [255; 4]);
 
-    // A diagonal edge gives graded coverage.
     let mut tri = Shapes(vec![
         Vec::new(),
         vec![vec![(0.0, 0.0), (8.0, 0.0), (0.0, 8.0)]],
@@ -983,7 +954,6 @@ fn antialiased_edges_partial_coverage() {
     let mut r = raster(8, 8, flip(8)).with_outlines(&mut tri);
     r.fill_glyph(gid(1), None, white());
     let out = r.finish();
-    // On the diagonal each pixel is half covered.
     for x in 0..8 {
         assert!(
             near(px(&out, 8, x, x), [128; 4], 2),
@@ -1003,7 +973,6 @@ fn nan_and_huge_inputs_never_panic() {
     let white = || solid(255, 255, 255, 255);
     let filled = |out: &[u8]| out.chunks(4).filter(|p| p[3] > 0).count();
 
-    // A NaN in the font-to-pixel transform: nothing can be placed, nothing is drawn.
     let mut bad = flip(8);
     bad.a = f32::NAN;
     let mut r = raster(8, 8, bad).with_outlines(&mut glyphs);
@@ -1018,7 +987,6 @@ fn nan_and_huge_inputs_never_panic() {
     });
     assert_eq!(filled(&r.finish()), 0);
 
-    // NaN and infinite transforms are skipped with their pops, and draw nothing inside.
     for t in [
         matrix(f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0),
         matrix(f32::INFINITY, 0.0, 0.0, 1.0, 0.0, 0.0),
@@ -1035,7 +1003,6 @@ fn nan_and_huge_inputs_never_panic() {
         assert!(out.chunks(4).all(|p| p == [255, 0, 0, 255]), "{t:?}");
     }
 
-    // Huge but finite geometry: a rectangle far larger than the canvas covers it.
     let mut r = raster(8, 8, flip(8)).with_outlines(&mut glyphs);
     r.fill_glyph(gid(2), None, white());
     assert_eq!(filled(&r.finish()), 64);
@@ -1049,20 +1016,17 @@ fn nan_and_huge_inputs_never_panic() {
     r.pop_transform();
     let _ = r.finish();
 
-    // An outline with a NaN point fills nothing, as a clip too.
     let mut r = raster(8, 8, flip(8)).with_outlines(&mut nan_glyph);
     r.fill_glyph(gid(1), None, white());
     r.push_clip_glyph(gid(1));
     r.fill(white());
     r.pop_clip();
-    // Glyphs with no outline, or unknown, likewise.
     r.fill_glyph(gid(0), None, white());
     r.push_clip_glyph(gid(500));
     r.fill(white());
     r.pop_clip();
     assert_eq!(filled(&r.finish()), 0);
 
-    // NaN and infinite clip boxes.
     let mut r = raster(8, 8, flip(8));
     r.push_clip_box(clip_box(f32::NAN, 0.0, 4.0, 4.0));
     r.fill(white());
@@ -1072,7 +1036,6 @@ fn nan_and_huge_inputs_never_panic() {
     r.pop_clip();
     assert_eq!(filled(&r.finish()), 0);
 
-    // NaN and huge gradient geometry.
     for geometry in [
         Geometry::Linear {
             p0: (f32::NAN, 0.0),
@@ -1128,7 +1091,6 @@ fn nan_and_huge_inputs_never_panic() {
     );
     assert_eq!(filled(&gradient_canvas(8, 8, geometry, nan_stops)), 0);
 
-    // Zero-size and oversized canvases are no-ops with an empty result.
     for (w, h) in [
         (0, 8),
         (8, 0),
@@ -1145,7 +1107,6 @@ fn nan_and_huge_inputs_never_panic() {
         assert!(r.finish().is_empty(), "{w}x{h}");
     }
 
-    // Pops with nothing pushed, and pushes never popped.
     let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
     r.pop_clip();
     r.pop_layer();
@@ -1185,7 +1146,7 @@ fn deep_nesting_is_capped() {
     assert!(r.layers.len() <= MAX_DEPTH, "{}", r.layers.len());
     assert!(r.clips.len() <= MAX_DEPTH);
     assert!(r.transforms.len() <= MAX_DEPTH + 1);
-    // Below the cap nothing is drawn (the graph is too deep to trust).
+    // Too deep to trust, so nothing is drawn.
     r.fill(solid(255, 0, 0, 255));
     for _ in 0..1000 {
         r.pop_transform();
@@ -1193,13 +1154,11 @@ fn deep_nesting_is_capped() {
         r.pop_layer();
     }
     assert!(r.layers.is_empty() && r.clips.is_empty() && r.transforms.len() == 1);
-    // Balanced again: drawing works.
     r.fill(solid(0, 255, 0, 255));
     let out = r.finish();
     assert!(out.chunks(4).all(|p| p == [0, 255, 0, 255]));
 
-    // The offscreen memory is bounded as well as the depth: at the largest canvas only a
-    // few layers fit the budget.
+    // At the largest canvas only a few layers fit the memory cap.
     let mut r = raster(MAX_SIDE, MAX_SIDE, flip(MAX_SIDE));
     for _ in 0..MAX_DEPTH {
         r.push_layer(CompositeMode::SrcOver);
@@ -1212,8 +1171,8 @@ fn deep_nesting_is_capped() {
 fn pushes_nested_in_an_ignored_push_stay_ignored() {
     let mut glyphs = Shapes::rects(&[(0.0, 0.0, 4.0, 4.0)]);
     let red = || solid(255, 0, 0, 255);
-    // Transform: the translate nested in a NaN transform is ignored too, so the fill after
-    // its pop is still inside the NaN subtree.
+    // The translate nested in a NaN transform is ignored too, so the fill after its pop is still
+    // inside the NaN subtree.
     let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
     r.push_transform(matrix(f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0));
     r.push_transform(translate(1.0, 0.0));
@@ -1223,8 +1182,7 @@ fn pushes_nested_in_an_ignored_push_stay_ignored() {
     r.pop_transform();
     assert!(r.finish().iter().all(|&b| b == 0), "transform");
 
-    // Clip: a layer nested under a clip past the depth cap is ignored too, so its Clear
-    // never reaches the canvas.
+    // A layer nested under an ignored clip is ignored too, so its Clear never reaches the canvas.
     let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
     r.fill(solid(0, 0, 255, 255));
     for _ in 0..=MAX_DEPTH {
@@ -1239,8 +1197,7 @@ fn pushes_nested_in_an_ignored_push_stay_ignored() {
     }
     assert!(r.finish().chunks(4).all(|p| p == [0, 0, 255, 255]), "clip");
 
-    // Layer: past the depth cap, nested layers and the fills between their pops are
-    // ignored with it.
+    // Nested layers, and the fills between their pops, are ignored with the first one.
     let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
     for _ in 0..=MAX_DEPTH {
         r.push_layer(CompositeMode::SrcOver);
@@ -1262,7 +1219,7 @@ fn degraded_reports_what_could_not_be_drawn() {
         Vec::new(),
         vec![vec![(0.0, 0.0), (f32::NAN, 3.0), (0.0, 4.0)]],
     ]);
-    // A faithful draw is not degraded, even with a gradient the spec says not to draw.
+    // A gradient that the spec says not to draw does not degrade.
     let mut r = raster(4, 4, flip(4)).with_outlines(&mut glyphs);
     r.push_clip_glyph(gid(1));
     r.fill(solid(255, 0, 0, 255));
@@ -1329,29 +1286,24 @@ fn degraded_reports_what_could_not_be_drawn() {
         step(&mut r);
         assert!(r.degraded(), "{name}");
     }
-    // A fill skipped inside an ignored subtree.
     let mut r = raster(4, 4, flip(4));
     for _ in 0..MAX_DEPTH {
         r.push_layer(CompositeMode::SrcOver);
     }
     assert!(!r.degraded(), "at the cap, not past it");
-    // A layer dropped by the memory budget.
     let mut r = raster(MAX_SIDE, MAX_SIDE, flip(MAX_SIDE));
     for _ in 0..5 {
         r.push_layer(CompositeMode::SrcOver);
     }
     assert!(r.layers.len() < 5 && r.degraded(), "budget");
-    // An outline with a NaN point.
     let mut r = raster(4, 4, flip(4)).with_outlines(&mut nan_glyph);
     r.push_clip_glyph(gid(1));
     assert!(r.degraded(), "NaN outline");
-    // An outline that needs more working memory than the painter grants.
     let mut refusing = Refusing;
     let mut r = raster(4, 4, flip(4)).with_outlines(&mut refusing);
     r.fill_glyph(gid(1), None, solid(255, 0, 0, 255));
     assert!(r.degraded(), "refused memory");
     assert!(r.finish().iter().all(|&b| b == 0));
-    // A canvas that cannot be drawn at all.
     for (w, h, to_px) in [
         (0, 4, flip(4)),
         (MAX_SIDE + 1, 4, flip(4)),
@@ -1381,13 +1333,11 @@ fn outlines_past_the_point_bound_degrade() {
             .collect();
         Shapes(vec![Vec::new(), vec![points]])
     };
-    // At the bound the outline is drawn.
     let mut glyphs = ring(MAX_OUTLINE_POINTS);
     let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
     r.fill_glyph(gid(1), None, solid(255, 0, 0, 255));
     assert!(!r.degraded());
     assert_eq!(px(&r.finish(), 16, 8, 8), [255, 0, 0, 255]);
-    // One point more and it is not kept: nothing is drawn, and the drawing is degraded.
     let mut glyphs = ring(MAX_OUTLINE_POINTS + 1);
     let mut r = raster(16, 16, flip(16)).with_outlines(&mut glyphs);
     r.fill_glyph(gid(1), None, solid(255, 0, 0, 255));
@@ -1395,8 +1345,7 @@ fn outlines_past_the_point_bound_degrade() {
     assert!(r.finish().iter().all(|&b| b == 0));
 }
 
-/// Glyph 1: one contour of this many quadratic curves swinging between font x -1 and 1 through
-/// y 1 and -1.
+/// Glyph 1 is one contour of this many quadratic curves that all cross the canvas.
 struct Swinging(usize);
 
 impl GlyphOutlines for Swinging {
@@ -1413,8 +1362,8 @@ impl GlyphOutlines for Swinging {
 
 #[test]
 fn flattening_is_taken_from_the_budget() {
-    // At 2^20 px per unit every curve crosses the 16 px canvas and takes 256 segments: one
-    // clip of 1,000 curves flattens into 256,002 points.
+    // At 2^20 px per unit every curve takes 256 segments, so 1,000 of them flatten into 256,002
+    // points.
     let s = 1_048_576.0;
     let to_px = Affine {
         a: s,
@@ -1434,18 +1383,18 @@ fn flattening_is_taken_from_the_budget() {
     let plenty = ColorWork::new(u64::MAX, u64::MAX);
     let (degraded, points) = clip(&plenty, &mut curves);
     assert!(!degraded && points > 250_000);
-    // What is left after it does not pay for the points of another: none is made.
+    // What is left does not pay for the points of another, so none is made.
     let one = u64::MAX - plenty.outlines.left();
     let work = ColorWork::new(one + 1_000_000, u64::MAX);
     assert!(!clip(&work, &mut curves).0);
     assert_eq!(clip(&work, &mut curves), (true, 0));
-    // A clip past the bound of one path is refused whatever the budget.
+    // Refused whatever the budget.
     assert!(clip(&plenty, &mut Swinging(1_100)).0);
 }
 
 #[test]
 fn a_glyph_past_its_work_paints_no_more() {
-    // A clip of 16 x 8 px, then solid fills: each takes the clip's box and what it covers of it.
+    // A clip of 16 x 8 px, then solid fills.
     let mut glyphs = Shapes::rects(&[(0.0, 0.0, 16.0, 8.0)]);
     let red = || solid(255, 0, 0, 255);
     let cost = |fills: usize, glyphs: &mut Shapes| {
@@ -1464,8 +1413,7 @@ fn a_glyph_past_its_work_paints_no_more() {
         ten - none,
         10 * (128 * (px_work::PAINT + px_work::SOLID) + 8 * px_work::ROW) / px_work::QUARTERS
     );
-    // A budget of exactly that much draws; one unit less degrades the drawing at the last fill,
-    // and every call after it does nothing.
+    // One unit less degrades the drawing at the last fill, and every later call does nothing.
     for (units, over) in [(ten, false), (ten - 1, true)] {
         let work = ColorWork::new(u64::MAX, units);
         let mut r = raster(16, 16, flip(16))
@@ -1487,9 +1435,8 @@ fn a_glyph_past_its_work_paints_no_more() {
 
 #[test]
 fn far_geometry_is_clipped_not_bent() {
-    // The edge (-100000, 0) to (500, 1000) crosses y = 990 near x = -502, so on that row
-    // the shape to its left covers nothing at x >= 0. Clamping each axis to ±4096 px (as
-    // before) moved the far end to (-4096, 0) and bent the edge right across x 0..454.
+    // The edge from (-100000, 0) to (500, 1000) crosses y = 990 near x = -502, so on that row
+    // nothing at x >= 0 is covered. Clamping the far end would bend the edge onto the canvas.
     let mut shape = Shapes(vec![
         Vec::new(),
         vec![vec![
@@ -1505,13 +1452,13 @@ fn far_geometry_is_clipped_not_bent() {
     for x in 0..=454 {
         assert_eq!(px(&out, 512, x, 990), [0; 4], "x {x}");
     }
-    // Where the edge is on the canvas (row 999: x from 399.5 to 500) it is drawn in place.
+    // On row 999 the edge is at x from 399.5 to 500.
     assert_eq!(px(&out, 512, 300, 999), [255; 4]);
     assert_eq!(px(&out, 512, 505, 999), [0; 4]);
 }
 
-/// A version 1 `COLR` table whose base glyph list maps each `(glyph, paint bytes)`; paint
-/// offsets inside the bytes are relative to their own paint, as in the font format.
+/// A version 1 `COLR` table of these (glyph, paint bytes). Offsets inside the bytes are relative to
+/// their own paint.
 fn colr_v1(bases: &[(u16, Vec<u8>)]) -> Vec<u8> {
     let mut t = Vec::new();
     t.extend(1u16.to_be_bytes());
@@ -1519,7 +1466,7 @@ fn colr_v1(bases: &[(u16, Vec<u8>)]) -> Vec<u8> {
     t.extend(0u32.to_be_bytes());
     t.extend(0u32.to_be_bytes());
     t.extend(0u16.to_be_bytes());
-    // baseGlyphListOffset; no layer list, clip list or variations.
+    // baseGlyphListOffset. No layer list, clip list or variations.
     t.extend(34u32.to_be_bytes());
     t.extend([0u8; 16]);
     let list_len = 4 + 6 * bases.len();
@@ -1540,7 +1487,7 @@ fn f2dot14(v: f32) -> [u8; 2] {
     ((v * 16384.0) as i16).to_be_bytes()
 }
 
-/// A ColorLine: extend, then (offset, palette index, alpha) stops.
+/// A ColorLine of (offset, palette index, alpha) stops.
 fn color_line(extend: u8, stops: &[(f32, u16, f32)]) -> Vec<u8> {
     let mut t = vec![extend];
     t.extend((stops.len() as u16).to_be_bytes());
@@ -1552,8 +1499,7 @@ fn color_line(extend: u8, stops: &[(f32, u16, f32)]) -> Vec<u8> {
     t
 }
 
-/// A gradient paint of `format` whose color line follows its `fields` (the geometry, after
-/// the format byte and the color line's Offset24).
+/// A gradient paint whose colour line follows its `fields`, the geometry.
 fn gradient_paint(format: u8, fields: &[i16], line: &[u8]) -> Vec<u8> {
     let at = 4 + 2 * fields.len() as u32;
     let mut p = vec![format];
@@ -1572,8 +1518,8 @@ fn colr_font(bases: &[(u16, Vec<u8>)], colors: &[[u8; 4]]) -> Vec<u8> {
     with_table(&colr, b"CPAL", &cpal_table(colors))
 }
 
-/// Glyph `glyph` of `bytes` painted by read-fonts into a `w` x `h` raster at `to_px`, with
-/// palette 0 and the font's own outlines: the pixels, and whether the drawing is degraded.
+/// Paints `glyph` of `bytes` through read-fonts and returns the pixels and whether the drawing is
+/// degraded.
 fn paint_from_font(bytes: &[u8], glyph: u16, w: u32, h: u32, to_px: Affine) -> (Vec<u8>, bool) {
     let model = read_fonts::model::Font::new(bytes.to_vec(), 0).expect("model");
     let palette = model.palettes().get(0).expect("palette 0").colors();
@@ -1593,13 +1539,12 @@ fn paint_from_font(bytes: &[u8], glyph: u16, w: u32, h: u32, to_px: Affine) -> (
     (r.finish(), degraded)
 }
 
-/// Black (palette 0) at offset 0 to white (palette 1) at 1, with `extend`.
 const BW: [[u8; 4]; 2] = [[0, 0, 0, 255], [255, 255, 255, 255]];
 
 #[test]
 fn three_point_linear_gradients_are_projected() {
-    // p0p2 at 45°: colors are constant along lines parallel to it, and p1 is projected onto
-    // the perpendicular through p0, at (2, -2). So t = (x - y) / 4, not x / 4.
+    // With p0p2 at 45°, p1 is projected onto the perpendicular through p0, at (2, -2). So t = (x -
+    // y) / 4 and not x / 4.
     let line = color_line(0, &[(0.0, 0, 1.0), (1.0, 1, 1.0)]);
     let linear =
         |p1: (i16, i16), p2: (i16, i16)| gradient_paint(4, &[0, 0, p1.0, p1.1, p2.0, p2.1], &line);
@@ -1617,8 +1562,8 @@ fn three_point_linear_gradients_are_projected() {
             );
         }
     }
-    // Ill-formed: p0 = p1, p0 = p2, or p1 on the line p0p2. read-fonts hands each over as a
-    // solid fill of the first stop's color.
+    // p0 = p1, p0 = p2, or p1 on the line p0p2. read-fonts gives a solid fill of the first stop's
+    // colour.
     for (p1, p2) in [((0, 0), (4, 4)), ((4, 0), (0, 0)), ((2, 2), (4, 4))] {
         let bytes = colr_font(&[(1, linear(p1, p2))], &BW);
         let (out, _) = paint_from_font(&bytes, 1, 4, 4, flip(4));
@@ -1632,15 +1577,14 @@ fn sweep_angles_from_a_font_keep_their_direction() {
         let mut p = vec![8, 0, 0, 12];
         p.extend(8i16.to_be_bytes());
         p.extend(8i16.to_be_bytes());
-        // The stored angles have a bias of 1.0: -1.0 is 0°, 1.0 is 360°.
+        // The stored angles have a bias of 1.0: -1.0 is 0° and 1.0 is 360°.
         p.extend(f2dot14(start / 180.0 - 1.0));
         p.extend(f2dot14(end / 180.0 - 1.0));
         p.extend(color_line(extend, &[(0.0, 0, 1.0), (1.0, 1, 1.0)]));
         p
     };
     let paint = |p: Vec<u8>| paint_from_font(&colr_font(&[(1, p)], &BW), 1, 16, 16, flip(16)).0;
-    // 0° to 360°, counter-clockwise in font space: small angles (up and to the right on
-    // screen) are dark, angles near 360° (down and to the right) light.
+    // Small angles (up and to the right on screen) are dark, angles near 360° light.
     let out = paint(sweep(0.0, 360.0, 0));
     let angle_t = |x, y| {
         let (fx, fy) = centre(x, y, 16);
@@ -1651,13 +1595,12 @@ fn sweep_angles_from_a_font_keep_their_direction() {
             assert!(near(px(&out, 16, x, y), grey(angle_t(x, y)), 1), "{x},{y}");
         }
     }
-    // Start larger than end: the color line runs clockwise. 90° → 0°: at 45°, t = 0.5, and
-    // straight down pads to the start color.
+    // Clockwise from 90° to 0°: at 45°, t = 0.5, and straight down pads to the start colour.
     let out = paint(sweep(90.0, 0.0, 0));
     assert!(near(px(&out, 16, 11, 4), grey(0.5), 1));
     assert!(near(px(&out, 16, 8, 14), grey(0.0), 1));
-    // Equal angles: with repeat nothing is drawn; with pad the start color below that
-    // angle and the end color above it.
+    // Equal angles: repeat draws nothing. Pad gives the start colour below the angle and the end
+    // colour above it.
     assert!(paint(sweep(90.0, 90.0, 1)).iter().all(|&b| b == 0));
     let out = paint(sweep(90.0, 90.0, 0));
     assert_eq!(px(&out, 16, 12, 6), [0, 0, 0, 255]);
@@ -1667,9 +1610,8 @@ fn sweep_angles_from_a_font_keep_their_direction() {
 #[test]
 fn paints_a_colrv1_graph_from_a_font() {
     use crate::test_support::latin_glyph;
-    // Glyph 1: a sweep gradient around (16, 16) from 0° (red) to 360° (blue), stored
-    // with the angle bias (-1.0 and 1.0). Glyph 2: the outline of "I" in palette red at
-    // half alpha.
+    // Glyph 1: a sweep around (16, 16) from 0° (red) to 360° (blue). Glyph 2: the outline of "I" in
+    // red at half alpha.
     let mut sweep = vec![8, 0, 0, 12];
     sweep.extend(16i16.to_be_bytes());
     sweep.extend(16i16.to_be_bytes());
@@ -1689,8 +1631,7 @@ fn paints_a_colrv1_graph_from_a_font() {
 
     let (out, degraded) = paint_from_font(&bytes, 1, 32, 32, flip(32));
     assert!(!degraded);
-    // Just above +x (screen: right, a little up) is the start: red. Just below it is the
-    // end: blue. Straight left (180°) is halfway: premultiplied purple.
+    // Just above +x is red, just below it blue, and straight left halfway.
     assert!(
         near(px(&out, 32, 30, 15), [255, 0, 0, 255], 12),
         "{:?}",
@@ -1707,7 +1648,7 @@ fn paints_a_colrv1_graph_from_a_font() {
         px(&out, 32, 1, 15)
     );
 
-    // The glyph clip comes from the font's real outline, scaled to 32 px per 1000 units.
+    // The font's real outline, scaled to 32 px per 1000 units.
     let upem = read_fonts::model::Font::new(bytes.clone(), 0)
         .expect("model")
         .units_per_em();

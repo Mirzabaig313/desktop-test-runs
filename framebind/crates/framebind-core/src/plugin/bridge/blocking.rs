@@ -1,9 +1,5 @@
-//! A blocking call: the caller's thread parks until the reply, its timeout, `close`, or the
-//! cancel of its `CancelToken`; and that cancel's walk of the pending table.
-//!
-//! The token's half and the lock order are described in `plugin/blocking.rs`. Here the
-//! bridge's lock is never held while a native side runs or while the thread parks (the
-//! condition variable lets go of it).
+//! Blocking calls, and the part of a `CancelToken`'s cancel that marks them. `plugin/blocking.rs`
+//! describes the lock order.
 
 use std::panic::resume_unwind;
 use std::sync::{Arc, MutexGuard, PoisonError};
@@ -18,17 +14,15 @@ use crate::plugin::channel::Channel;
 use crate::plugin::payload::Payload;
 
 impl PluginBridge {
-    /// The bridge over `shared`, its lock and condition variable used once. On Apple targets
-    /// std boxes a pthread mutex and condvar on first use; a `cancel` on the UI thread must not
-    /// be that first use.
+    /// Uses the lock and the condition variable once. On Apple targets std allocates them at their
+    /// first use, and that must not be a `cancel` on the UI thread.
     pub(super) fn with_locks_made(shared: Arc<Shared>) -> PluginBridge {
         drop(shared.state.lock().unwrap_or_else(PoisonError::into_inner));
         shared.answered.notify_all();
         PluginBridge { shared }
     }
 
-    /// Parks the calling thread until the reply, `timeout`, or `close`; on timeout the native
-    /// side gets `Cancel`.
+    /// See [`BlockingChannel::call`](crate::plugin::BlockingChannel::call).
     pub(crate) fn call_blocking(
         &self,
         channel: &Channel,
@@ -49,12 +43,8 @@ impl PluginBridge {
         );
     }
 
-    /// Registers a blocking call (with the number of its `CancelToken`, if any) under the
-    /// bridge's lock, then sends its `Call` outside it. Returns its id, or the refusal: closed
-    /// `HostGone`, over the limit `TooLarge`, no native side `Missing`, [`MAX_PENDING_CALLS`]
-    /// pending `Busy` (a sensitive payload wiped, nothing registered or sent).
-    ///
-    /// [`MAX_PENDING_CALLS`]: super::MAX_PENDING_CALLS
+    /// Registers a blocking call, sends it and returns its id. `token` is the number of its
+    /// `CancelToken`. When the call is refused, nothing is registered or sent.
     pub(crate) fn send_blocking(
         &self,
         channel: &Channel,
@@ -76,7 +66,6 @@ impl PluginBridge {
             let mut pending = Pending::new(channel, Waiter::Blocking(None));
             pending.token = token;
             state.pending.insert(id, pending);
-            // `refusal` checked there is one.
             (id, state.native.clone())
         };
         if let Some(native) = native {
@@ -94,21 +83,20 @@ impl PluginBridge {
         Ok(id)
     }
 
-    /// Parks until the call `id` is answered (its reply, `close`, a replaced native side, or
-    /// its token's cancel) or `timeout` passes, and takes the answer. A cancelled call sends
-    /// the `Cancel` it owes, as a timed-out one does, after letting go of the lock.
+    /// Parks until the call `id` is answered or `timeout` passes. Sends the `Cancel` of a call that
+    /// timed out or was cancelled.
     pub(crate) fn wait_for_answer(
         &self,
         channel: &Channel,
         id: u64,
         timeout: Duration,
     ) -> Result<Payload, PluginError> {
-        // `None` when the timeout is too long to add: then it waits for an answer only.
+        // `None` for a timeout that is too long to add. The call then waits without one.
         let deadline = Instant::now().checked_add(timeout);
         let mut state = self.lock();
         loop {
             let Some(pending) = state.pending.get_mut(&id) else {
-                // Only this thread removes a blocking entry: not reached.
+                // Not reached: only this thread removes the entry.
                 return Err(PluginError::HostGone);
             };
             let cancel_owed = pending.cancel_owed;
@@ -131,7 +119,7 @@ impl PluginBridge {
         }
     }
 
-    /// Waits on `answered` (at most `left`, when given), letting go of the lock meanwhile.
+    /// Waits on `answered`, which lets go of the lock meanwhile.
     fn park<'a>(
         &'a self,
         state: MutexGuard<'a, State>,
@@ -156,10 +144,8 @@ impl PluginBridge {
         state
     }
 
-    /// Ends every unanswered blocking call made with token `token`: its slot gets `Cancelled`
-    /// and a `Cancel` owed, and the parked callers are woken. A call whose slot already holds
-    /// an answer keeps it. Builds no message, calls no native side, allocates nothing on
-    /// the calling thread (the lock and condvar were used in `with_locks_made`).
+    /// Ends the waiting calls of a token with `Cancelled`. A call that has its answer keeps it.
+    /// Runs on the UI thread, so it does not allocate or call a native side.
     pub(crate) fn cancel_token_calls(&self, token: u64) {
         let mut state = self.lock();
         let mut woke = false;
@@ -178,22 +164,18 @@ impl PluginBridge {
         }
     }
 
-    /// Whether [`close`](PluginBridge::close) has run: from then on every call is refused.
     pub(crate) fn is_closed(&self) -> bool {
         self.lock().closed
     }
 
-    /// Blocking callers parked on this bridge now. A caller counted here holds the lock or
-    /// waits on `answered`, so once the test sees it, the next taker of the lock finds it
-    /// waiting.
+    /// The callers parked on this bridge. A caller counted here holds the lock or waits on
+    /// `answered`.
     #[cfg(test)]
     pub(crate) fn parked_callers(&self) -> usize {
         self.shared.parked.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Calls in the pending table now, UI and blocking: what [`MAX_PENDING_CALLS`] counts.
-    ///
-    /// [`MAX_PENDING_CALLS`]: super::MAX_PENDING_CALLS
+    /// What [`MAX_PENDING_CALLS`](super::MAX_PENDING_CALLS) counts.
     #[cfg(test)]
     pub(crate) fn pending_calls(&self) -> usize {
         self.lock().pending.len()
@@ -201,14 +183,13 @@ impl PluginBridge {
 }
 
 impl WeakBridge {
-    /// Whether this is a handle of `bridge`, alive or not: compares addresses, which stay
-    /// taken while this handle exists.
+    /// Whether this is a handle of `bridge`. The address stays taken while the handle exists.
     pub(crate) fn is(&self, bridge: &PluginBridge) -> bool {
         std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(&bridge.shared))
     }
 }
 
-/// Tells the current native side, if any, to stop the call `id`, after letting go of the lock.
+/// Lets go of the lock, then tells the native side to stop the call `id`.
 fn send_cancel(state: MutexGuard<'_, State>, id: u64, channel: &Channel) {
     let native: Option<Arc<dyn NativeSide>> = state.native.clone();
     drop(state);

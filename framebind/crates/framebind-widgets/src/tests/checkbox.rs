@@ -1,5 +1,4 @@
-//! The checkbox: the tree and its three states, taps and keys and the three disabled paths, the
-//! target, the box and its marks by state, and rule 11 at rest and on a change.
+//! The checkbox: its three states, taps and keys, the target, and the box with its marks.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -7,13 +6,12 @@ use std::rc::Rc;
 use accesskit::{Action, Role, Toggled};
 use framebind_core::testing;
 use framebind_core::{
-    BuildCx, Density, ElementId, Env, Key, KeyEvent, Modifiers, PointerEvent, PointerPhase, Signal,
-    View, signal,
+    BuildCx, Density, ElementId, Env, Key, PointerEvent, PointerPhase, Signal, View, signal,
 };
 use framebind_render::instances::QuadInstance;
 use framebind_test::{Finder, TestApp, TestAppConfig, heap};
 
-use super::{premul, quads};
+use super::{key, phone_config, premul, quads, theme_at};
 use crate::{
     CheckboxStyle, DEFAULT_LOOK, Look, LookInput, Theme, checkbox, column, default_theme, set_look,
 };
@@ -24,7 +22,6 @@ const SCALE: f32 = 2.0;
 const MARGIN: f32 = 20.0;
 const NAME: &str = "Remember me";
 
-/// Which form a fixture builds: the box and its label on one line, or the box alone.
 #[derive(Clone, Copy, Debug)]
 enum Kind {
     Line,
@@ -35,11 +32,8 @@ fn find() -> Finder {
     Finder::label(NAME).and_role(Role::CheckBox)
 }
 
-/// The checked, mixed and enabled flags and the environment of the fixture.
 type Signals = (Signal<bool>, Signal<bool>, Signal<bool>, Env);
 
-/// The app of one checkbox, its state, the values `on_change` was given and the count of its
-/// builds.
 struct Fixture {
     app: TestApp,
     on: Signal<bool>,
@@ -49,17 +43,8 @@ struct Fixture {
     builds: Rc<Cell<u32>>,
 }
 
-fn config() -> TestAppConfig {
-    TestAppConfig {
-        width_px: 800,
-        height_px: 1600,
-        scale: SCALE,
-        ..TestAppConfig::default()
-    }
-}
-
 fn fixture(kind: Kind) -> Fixture {
-    fixture_in(kind, DEFAULT_LOOK, config())
+    fixture_in(kind, DEFAULT_LOOK, phone_config(SCALE))
 }
 
 fn fixture_in(kind: Kind, look: Look, config: TestAppConfig) -> Fixture {
@@ -103,11 +88,6 @@ fn fixture_in(kind: Kind, look: Look, config: TestAppConfig) -> Fixture {
     }
 }
 
-fn key(app: &mut TestApp, key: Key) -> bool {
-    app.app_mut()
-        .key_event(KeyEvent::new(key, Modifiers::default()))
-}
-
 fn glyphs(app: &TestApp) -> Vec<[f32; 4]> {
     testing::instances(app.scene())
         .glyphs
@@ -120,11 +100,6 @@ fn style_at(density: Density) -> CheckboxStyle {
     theme_at(false, density).controls.checkbox
 }
 
-fn theme_at(dark: bool, density: Density) -> Theme {
-    DEFAULT_LOOK.theme(LookInput::new(dark, density))
-}
-
-/// The box: the quad of the style's side.
 fn box_quad(app: &TestApp, density: Density) -> QuadInstance {
     let side = style_at(density).box_size * SCALE;
     quads(app)
@@ -163,8 +138,6 @@ fn set_density(f: &mut Fixture, density: Density) {
     f.app.app_mut().set_density(density);
     f.app.settle();
 }
-
-// ---- the tree, taps and keys ----
 
 #[test]
 fn checkbox_is_a_checkbox_with_its_state() {
@@ -267,7 +240,7 @@ fn enabling_again_needs_no_rebuild() {
 
 #[test]
 fn a_checkbox_without_on_change_is_disabled() {
-    let mut app = TestApp::from_config(config(), || column((checkbox("Alone"),)));
+    let mut app = TestApp::from_config(phone_config(SCALE), || column((checkbox("Alone"),)));
     assert!(app.node(&Finder::label("Alone")).disabled);
 }
 
@@ -281,9 +254,7 @@ fn the_label_is_read_once() {
     }
 }
 
-// ---- the target ----
-
-/// A tap at `(x, y)` dp; true when it toggles the checkbox. The state goes back to off after.
+/// Whether a tap at `(x, y)` dp toggles the checkbox. The state goes back to off after.
 fn tap_hits(f: &mut Fixture, x: f64, y: f64) -> bool {
     let before = f.changes.borrow().len();
     f.app.tap_at(x as f32, y as f32);
@@ -314,8 +285,6 @@ fn the_line_is_one_target_in_each_density() {
         assert!(!tap_hits(&mut f, b.x1 + reach + 1.0, mid), "{density:?}");
     }
 }
-
-// ---- the box and its marks ----
 
 #[test]
 fn soft_draws_the_box_fill_and_check() {
@@ -405,7 +374,9 @@ fn a_pressed_box_takes_the_pressed_fills() {
 
 #[test]
 fn a_box_without_on_change_shows_no_press() {
-    let mut app = TestApp::from_config(config(), || column((checkbox("Alone"),)).padding(MARGIN));
+    let mut app = TestApp::from_config(phone_config(SCALE), || {
+        column((checkbox("Alone"),)).padding(MARGIN)
+    });
     let rest = box_quad(&app, Density::Touch).fill;
     let b = app.node(&Finder::label("Alone")).bounds_dp;
     let (x, y) = (((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
@@ -434,7 +405,6 @@ fn a_disabled_checkbox_is_drawn_at_45_percent() {
     assert!((alpha - 0.45).abs() < 0.01, "{alpha}");
 }
 
-/// Moves the pointer, with no button down, to `(x, y)` dp.
 fn hover(f: &mut Fixture, x: f64, y: f64) {
     f.app.hover(x as f32, y as f32);
 }
@@ -474,7 +444,7 @@ fn a_disabled_box_draws_no_hover() {
     assert_eq!((hovered.fill, hovered.border), (rest.fill, rest.border));
 }
 
-/// A look whose checkbox has no line: a 20 dp box with a 0 dp border.
+/// A checkbox with no line.
 fn lineless(_: LookInput, base: Theme) -> Theme {
     let style = CheckboxStyle::new(20.0, 6.0, 0.0, 2.0);
     base.with_controls(base.controls.with_checkbox(style))
@@ -482,7 +452,11 @@ fn lineless(_: LookInput, base: Theme) -> Theme {
 
 #[test]
 fn a_zero_line_draws_no_border() {
-    let mut f = fixture_in(Kind::Line, DEFAULT_LOOK.with_adjust(lineless), config());
+    let mut f = fixture_in(
+        Kind::Line,
+        DEFAULT_LOOK.with_adjust(lineless),
+        phone_config(SCALE),
+    );
     // At rest the empty box is the page's colour with no line, so the scene drops it.
     assert!(
         quads(&f.app).iter().all(|q| q.border_width == 0.0),
@@ -530,7 +504,7 @@ fn focused_box_draws_the_look_ring() {
 fn the_label_wraps_at_font_scale_two() {
     let narrow = || TestAppConfig {
         width_px: 400,
-        ..config()
+        ..phone_config(SCALE)
     };
     let mut f = fixture_in(Kind::Line, DEFAULT_LOOK, narrow());
     let mut short = TestApp::from_config(narrow(), || {
@@ -553,8 +527,6 @@ fn the_label_wraps_at_font_scale_two() {
     assert_eq!(f.builds.get(), 1);
 }
 
-// ---- rule 11 ----
-
 #[test]
 fn checkbox_at_rest_wants_no_frame() {
     for kind in [Kind::Line, Kind::BoxOnly] {
@@ -569,13 +541,8 @@ fn checkbox_at_rest_wants_no_frame() {
     }
 }
 
-/// The heap operations of a press and a release that toggle the box (the signal writes, and the
-/// node's semantics with its label `String`; the bindings the writes rerun touch no heap), and
-/// of the frame that draws the change, once a first toggle has drawn each mark: none, as the
-/// mark canvas's repaint keeps its read list. Found by running the test once. 47 before the box
-/// read its hover strength only while it is empty, then 46 and 1 before effect and memo reruns
-/// kept their lists' room (2026-12-17; the frame's 1 was the mark canvas's read list, dropped
-/// by the canvas's rerun and grown again by its paint).
+/// A press and a release that toggle the box: the signal writes, and the node's semantics with its
+/// label. The frame after them makes none.
 const TOGGLE_EVENT_OPS: u64 = 8;
 const TOGGLE_FRAME_OPS: u64 = 0;
 
@@ -587,7 +554,7 @@ fn a_toggle_costs_its_pinned_count() {
         (b.x0 as f32 + 4.0) * SCALE,
         ((b.y0 + b.y1) / 2.0) as f32 * SCALE,
     );
-    // One toggle there and back first: the first press grows the app's kept lists once.
+    // The first press grows the app's kept lists.
     for _ in 0..2 {
         f.app.tap(&find());
         f.app.settle();
@@ -634,8 +601,7 @@ fn dark_mode_repaints_without_rebuild() {
     f.app.app_mut().set_system_dark(true);
     f.app.settle();
     assert_eq!(box_quad(&f.app, Density::Touch).fill, surface(true));
-    // The canvas's tracker takes one node at its first repaint after a change; every change
-    // after it takes none.
+    // The canvas's tracker takes one node at its first repaint after a change, and none later.
     let nodes = f.app.counts().live_reactive_nodes;
     set_density(&mut f, Density::Compact);
     f.app.app_mut().set_system_dark(false);

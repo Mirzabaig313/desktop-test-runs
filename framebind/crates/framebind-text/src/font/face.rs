@@ -1,28 +1,19 @@
-//! Finding the face of a font file that has a given PostScript name.
-//!
-//! A platform that lists its fonts by name (Apple's CoreText) does not know where a face sits
-//! inside a collection file. The scan reads each face's `name` table and its `fvar` named
-//! instances, so a chain entry can say "the face called `.PingFangUITextSC-Regular`".
+//! Finds the face of a font file that has a given PostScript name, for platforms such as CoreText
+//! that list fonts by name and do not say where a face sits in a collection.
 
 use read_fonts::tables::name::{Name, NameRecord};
 use read_fonts::types::{NameId, Tag};
 use read_fonts::{FileRef, FontRead, FontRef};
 
-/// The most faces of one font file read for a PostScript name. The largest collection read on
-/// the Mac this was written on, `PingFangUI.ttc`, has 32. A file that claims more has its first
-/// 256 faces scanned and the rest left alone.
+/// Most faces of one file that are searched for a PostScript name. Later faces are ignored.
 pub const MAX_COLLECTION_FACES: u32 = 256;
 
-/// The index of the face of `data` called `name`, or `None` when no face within
-/// [`MAX_COLLECTION_FACES`] carries it.
+/// The index of the face of `data` called `name`, within the first [`MAX_COLLECTION_FACES`].
 ///
-/// The first face whose `name` table gives `name` as its PostScript name (name id 6) wins; else
-/// the first face with a variation named instance (`fvar`) whose PostScript name is `name`.
-/// A match on an instance gives its face and applies none of the instance's axis values: the
-/// weight axis is set per text style.
+/// The first face with that PostScript name wins, else the first with a variation named instance of
+/// that name. The instance's axis values are not applied: the weight comes from the text style.
 ///
-/// No font model guards these reads (the scan runs before a face is chosen), so they run in
-/// their own `catch_unwind` ([`super::catch_read`]): a panic finds no face.
+/// `None` also when a read panics, since no font model guards these reads.
 pub(crate) fn find_postscript(data: &[u8], name: &str) -> Option<u32> {
     if !super::collection_fits(data) {
         return None;
@@ -30,8 +21,8 @@ pub(crate) fn find_postscript(data: &[u8], name: &str) -> Option<u32> {
     super::catch_read(|| scan(data, name))?
 }
 
-/// [`find_postscript`]'s scan. read-fonts counts a collection's faces from the list it reads
-/// them from: the first offset list, or the extended one of a version 1.1 or 2.1 collection.
+/// `len` counts the faces of the list they are read from, which in a 2.1 collection can be the
+/// extended one.
 fn scan(data: &[u8], name: &str) -> Option<u32> {
     let file = FileRef::new(data).ok()?;
     let faces = match &file {
@@ -69,7 +60,7 @@ fn scan(data: &[u8], name: &str) -> Option<u32> {
     by_instance
 }
 
-/// Whether a family name record (name id 1) of `names` reads `family`. It allocates nothing.
+/// Whether a family name (name id 1) reads `family`. Allocates nothing.
 pub(crate) fn has_family_name(names: &Name<'_>, family: &str) -> bool {
     let strings = names.string_data().as_bytes();
     names.name_record().iter().any(|record| {
@@ -77,13 +68,11 @@ pub(crate) fn has_family_name(names: &Name<'_>, family: &str) -> bool {
     })
 }
 
-/// The bytes of `face`'s table `tag`, if it has one.
 fn table<'a>(face: &FontRef<'a>, tag: &[u8; 4]) -> Option<&'a [u8]> {
     face.table_data(Tag::new(tag)).map(|data| data.as_bytes())
 }
 
-/// The sorted, distinct name ids of the records whose string is `name`. A record whose string
-/// runs past the table names nothing.
+/// The sorted, distinct ids of the records that read `name`.
 fn matching_ids(names: &Name<'_>, name: &str) -> Vec<u16> {
     let strings = names.string_data().as_bytes();
     let mut ids: Vec<u16> = names
@@ -97,15 +86,14 @@ fn matching_ids(names: &Name<'_>, name: &str) -> Vec<u16> {
     ids
 }
 
-/// Whether `record`'s string in the table's `strings` is `name`. A record whose string runs past
-/// the table reads nothing.
+/// False for a record whose string runs past the table.
 fn record_reads(strings: &[u8], record: &NameRecord, name: &str) -> bool {
     let at = record.string_offset().to_u32() as usize;
     let Some(text) = strings.get(at..at + usize::from(record.length())) else {
         return false;
     };
     match (record.platform_id(), record.encoding_id()) {
-        // Unicode, and Windows' symbol and BMP encodings: UTF-16BE.
+        // Unicode, and Windows' symbol and BMP encodings.
         (0, _) | (3, 0 | 1) => utf16_be_is(text, name),
         // PostScript names are ASCII, which Mac Roman shares.
         (1, _) => text == name.as_bytes(),
@@ -113,7 +101,6 @@ fn record_reads(strings: &[u8], record: &NameRecord, name: &str) -> bool {
     }
 }
 
-/// Whether the UTF-16BE `bytes` spell `name`.
 fn utf16_be_is(bytes: &[u8], name: &str) -> bool {
     let (pairs, rest) = bytes.as_chunks::<2>();
     rest.is_empty()
@@ -123,9 +110,8 @@ fn utf16_be_is(bytes: &[u8], name: &str) -> bool {
             .eq(name.encode_utf16())
 }
 
-/// Whether the `fvar` table has a named instance whose PostScript name id is in `ids`
-/// (sorted). Instances without the optional PostScript name id have none to match, and a table
-/// whose axes or instances run past its end is read as far as it goes.
+/// Whether `fvar` has a named instance whose PostScript name id is in the sorted `ids`. A cut-off
+/// table is read as far as it goes.
 fn has_instance_named(fvar: &[u8], ids: &[u16]) -> bool {
     let u16_at = |at: usize| -> Option<usize> {
         let bytes = fvar.get(at..at.checked_add(2)?)?;

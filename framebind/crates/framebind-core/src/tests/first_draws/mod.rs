@@ -1,5 +1,5 @@
-//! [`App::set_first_draws_bounded`]: a page of new letters comes over several frames, which are asked
-//! for until the last line is there, and a window whose text is all new gets more of a frame.
+//! [`App::set_first_draws_bounded`]: a page of new letters comes over several frames, and a window
+//! whose text is all new gets more of a frame.
 
 mod random;
 mod turns;
@@ -13,7 +13,7 @@ use crate::{App, BuildCx, EditColors, Scene, Signal, signal, testing};
 use framebind_render::color::Rgba;
 use framebind_text::TextStyle;
 
-/// A page's text size, in dp at a scale of 1.
+/// A page's text size, in dp.
 const PX: f32 = 100.0;
 
 /// `count` kanji of the fixture font, every `step`th from the `from`th on.
@@ -27,7 +27,7 @@ fn kanji_from(from: usize, step: usize, count: usize) -> String {
     all.iter().skip(from).step_by(step).take(count).collect()
 }
 
-/// 300 kanji, from the `from`th on: about 2.5 budgets of a frame, and less than a window's.
+/// About 2.5 budgets of a frame, and less than a window's.
 fn kanji(from: usize) -> String {
     kanji_from(from, 7, 300)
 }
@@ -36,7 +36,7 @@ fn style() -> (TextStyle, Rgba) {
     (TextStyle::new(PX), INK)
 }
 
-/// An app of 2,200 by 2,000 px that shows a text, "a" at first, drawn once.
+/// A 2,200 × 2,000 px window that shows a text, "a" at first, drawn once.
 fn shown(is_bounded: bool) -> (App, Signal<String>) {
     let made = slot::<Signal<String>>();
     let m = made.clone();
@@ -63,13 +63,14 @@ fn glyphs(scene: &Scene) -> Vec<([f32; 4], [f32; 4])> {
     glyphs.iter().map(|g| (g.bounds, g.uv)).collect()
 }
 
-/// The glyphs of each frame from the time `now` on, until none is wanted.
+/// The glyphs of each frame from `now` on, until none is wanted.
 fn frames(app: &mut App, now: &mut i64) -> Vec<Vec<([f32; 4], [f32; 4])>> {
     let mut all = Vec::new();
     loop {
         *now += FRAME_NS;
         let frame = app.frame(*now).expect("a frame that was wanted");
-        // As a host does: a queue nobody takes is made one upload, which costs new glyphs their turn.
+        // As a host does. A queue that nobody takes becomes one upload, which costs new glyphs
+        // their turn.
         app.text_painter_mut().take_uploads();
         all.push(glyphs(&frame.scene));
         if !frame.wants_next {
@@ -97,7 +98,6 @@ fn waiting_lines_want_frames_and_then_none() {
     assert_eq!(bounded.last(), whole.last());
 }
 
-/// All of a window's text is new in its first frame.
 #[test]
 fn the_first_frame_has_the_windows_budget() {
     let page = kanji(0);
@@ -114,7 +114,6 @@ fn the_first_frame_has_the_windows_budget() {
     assert_eq!((glyphs(&first.scene).len(), first.wants_next), (300, false));
 }
 
-/// Each thing that makes all of the window's text new gives one frame the larger budget.
 #[test]
 fn a_renewed_window_gets_its_budget_once() {
     type Renewal = (&'static str, fn(&mut App));
@@ -128,7 +127,7 @@ fn a_renewed_window_gets_its_budget_once() {
     for (what, renew) in renewals {
         let (mut app, text) = shown(true);
         let mut now = 0;
-        // Few enough that the atlas holds them at two sizes, and more than a frame's budget.
+        // More than a frame's budget, and few enough for the atlas to hold at two sizes.
         app.update(|| text.set(kanji_from(0, 7, 200)));
         assert!(frames(&mut app, &mut now).len() > 1, "{what}");
         renew(&mut app);
@@ -139,7 +138,7 @@ fn a_renewed_window_gets_its_budget_once() {
     }
 }
 
-/// A wipe while lines wait: the next frame has the window's budget, and the text comes whole.
+/// The next frame has the window's budget.
 #[test]
 fn a_wipe_while_lines_wait_starts_again() {
     let (mut app, text) = shown(true);
@@ -173,7 +172,7 @@ fn the_accessibility_tree_does_not_wait() {
     );
 }
 
-/// One line of 300 kanji: a text shows none of it in its first frame, and a field what it has.
+/// A text shows none of its one line in the first frame, and a field what it has.
 #[test]
 fn a_field_shows_the_letters_it_has() {
     for is_field in [false, true] {

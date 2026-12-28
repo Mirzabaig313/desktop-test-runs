@@ -7,21 +7,24 @@
 //!
 //! **At rest nobody reads it.** No thread runs the connection between two calls. It has asked the
 //! bus for no signal, so only what another program sends to it by its address can wait there, and
-//! the late answer of a call that timed out: the next call reads both and drops them. The bus keeps
+//! the late answer of a call that timed out, which holds no secret (one that asked for a secret ends
+//! the connection, `items`): the next call reads both and drops them. The bus keeps
 //! a connection that does not read; one that it dropped all the same is found by the next call,
 //! which makes another one.
 //!
 //! **Its end.** The drop closes the socket and waits for nothing, so a hook of a half may do it.
-//! `zbus` keeps a connection only when it had a stream with a match rule, and none here has one.
+//!
+//! **It keeps no secret.** A message that came is in one block, which is freed with the message
+//! (`framebind-portal`'s `socket`); `zbus`'s own socket would keep the last ones for as long as the
+//! connection.
 //!
 //! One lock guards the state. No call and no drop of a connection runs under it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use framebind_portal::{Bus, connect_without_portal, within};
-use zbus::Connection;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use framebind_portal::{Bus, Connection, connect_without_portal, within};
+use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 use super::items::{SERVICE, SERVICE_PATH};
 use super::line::{Failure, Line, read, request};
@@ -248,10 +251,9 @@ async fn open_session(
         return Ok(Arc::clone(known));
     }
     let service = ObjectPath::from_static_str_unchecked(SERVICE_PATH);
-    let open = request(&owner, &service, SERVICE, "OpenSession")
-        .and_then(|request| request.build(&(PLAIN, Value::from(""))));
+    let open = request(&owner, &service, SERVICE, "OpenSession").build(&(PLAIN, Variant::from("")));
     let answer = line.ask(&owner, open).await?;
-    let (_, path): (OwnedValue, OwnedObjectPath) = read(&answer.body())?;
+    let (_, path): (OwnedVariant, OwnedObjectPath) = read(&answer.body())?;
     Ok(Arc::new(Session {
         connection: line.connection().clone(),
         owner,

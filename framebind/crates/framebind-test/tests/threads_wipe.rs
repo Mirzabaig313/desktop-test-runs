@@ -1,6 +1,3 @@
-//! `free_spy::watch_every_thread` counts what another thread frees, and nothing once it returned. A
-//! binary of its own, since it installs the allocator.
-
 use framebind_test::free_spy::{FreeSpy, watch, watch_every_thread};
 
 #[global_allocator]

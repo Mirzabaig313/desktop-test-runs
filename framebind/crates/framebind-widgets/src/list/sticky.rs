@@ -1,19 +1,10 @@
-//! Sticky rows: the header of the section at the viewport's top stays there while the section
-//! scrolls under it, and the next header pushes it up.
+//! Sticky rows: the header of the section at the viewport's top stays there, and the next header
+//! pushes it up.
 //!
-//! The rows are left as they are, headers among them. A header whose own row has scrolled past
-//! the top is built a second time, as a copy, in a strip over the rows: a box as large as the
-//! list's body, after it in the tree, so tree order paints the copy over the rows and under the
-//! scroll bar, the refresh indicator and whatever covers the list. The strip's transform holds
-//! the copy at the viewport's top (under the bars, where the content inset puts the rows' top),
-//! or as far above it as the next header has pushed it. The strip is as long as the rows because
-//! a box out of view paints none of its children.
-//!
-//! Scrolling inside a section changes that transform alone. A new section swaps the copy, which
-//! is keyed by the header's key, so a keyed list's copy follows its item.
-//!
-//! The view keeps a focused row and a page clear of the copy: [`Sticky::cover`] is what the copy
-//! hides of the viewport, on top of the content inset.
+//! Once a header's own row has scrolled past the top, a copy of it is built in a strip over the
+//! rows. The strip's transform holds the copy in place, so scrolling inside a section changes only
+//! that. The strip is as long as the rows, since a box out of view paints none of its children. The
+//! copy has the header's key, so it follows its item.
 
 use std::hash::Hash;
 use std::rc::Rc;
@@ -28,24 +19,23 @@ use super::{BuildRow, Place, slot_layout};
 use crate::containers::{fill_parent, hidden};
 use crate::scroll::Inset;
 
-/// Whether the row at an index is a header.
 pub(super) type IsHeader = Box<dyn Fn(usize) -> bool>;
 
-/// The header whose copy shows, and the one after it in the list.
+/// The header whose copy shows.
 #[derive(Clone, Copy, PartialEq)]
 struct Shown {
     header: usize,
     next: Option<usize>,
-    /// Part of the header's own row is in the viewport, under the copy or the bars.
+    /// Part of the header's own row shows, under the copy or the bars.
     own_row_shows: bool,
 }
 
-/// The indices of a list's headers, sorted: at most one for each row the list holds.
+/// The indices of the headers, sorted.
 #[derive(Clone, Copy)]
 pub(super) struct Headers(Memo<Vec<u32>>);
 
 impl Headers {
-    /// The last header at or before `row`, and the one after it. Read untracked.
+    /// The last header at or before `row`, and the one after it. Untracked.
     pub(super) fn around(self, row: usize) -> Option<(usize, Option<usize>)> {
         untrack(|| {
             self.0.with(|headers| {
@@ -56,32 +46,31 @@ impl Headers {
         })
     }
 
-    /// The header pinned over `row` when that row comes to the top: `None` for a header itself.
-    /// Read untracked.
+    /// The header that is pinned over `row` when that row is at the top. `None` for a header.
+    /// Untracked.
     pub(super) fn over(self, row: usize) -> Option<usize> {
         let (header, _) = self.around(row)?;
         (header != row).then_some(header)
     }
 
-    /// Brings the list up to date, which runs the app's code: called before the height index is
-    /// borrowed, so none of it runs under the borrow.
+    /// Brings the list up to date. This runs the app's code, so call it before the height index is
+    /// borrowed.
     pub(super) fn refresh(self) {
         untrack(|| self.0.with(|_| ()));
     }
 }
 
-/// The sticky headers of one list. `Copy`: signals and memos of the list's scope.
 #[derive(Clone, Copy)]
 pub(super) struct Sticky {
     pub(super) headers: Headers,
-    /// The copy's height in dp: a fixed row's, or the last copy's as laid out.
+    /// The copy's height in dp: a fixed row's, or that of the last copy.
     height: Signal<f32>,
-    /// What the copy covers at the viewport's start, in dp: 0 in a list with no header.
+    /// What the copy covers at the viewport's start, in dp. 0 in a list without headers.
     cover: Signal<f32>,
 }
 
 impl Sticky {
-    /// In a list of `rows()` rows, each `row_height` dp tall or estimated so.
+    /// Rows are `row_height` dp tall, or estimated so.
     pub(super) fn new(row_height: f32, is_header: IsHeader, rows: Rc<dyn Fn() -> usize>) -> Self {
         let headers = memo(move || {
             let found = (0..rows()).filter(|&i| is_header(i));
@@ -94,13 +83,11 @@ impl Sticky {
         }
     }
 
-    /// What the copy covers of the viewport, for the view.
     pub(super) fn cover(self) -> Signal<f32> {
         self.cover
     }
 
-    /// Puts the strip over the rows in `body`: returns the box that holds both, and what the
-    /// mount builds the copy with. `shown` is the offset shown.
+    /// Returns a box that holds the rows in `body` and the strip over them.
     pub(super) fn wrap(
         self,
         cx: &mut BuildCx,
@@ -115,7 +102,7 @@ impl Sticky {
             set(self.cover, if some { self.height.get() } else { 0.0 });
         });
         let strip = cx.element();
-        // The rows under it take the touches beside the copy.
+        // The rows beside the copy still take touches.
         cx.set_pass_through(strip, true);
         // Painted after the rows, and read before them.
         cx.set_pinned(strip, true);
@@ -126,7 +113,7 @@ impl Sticky {
                 return Transform::default();
             };
             let offset = shown.get();
-            // Its lower edge is never below the next header's top.
+            // The copy never reaches below the next header's top.
             let pushed = next.map_or(offset, |next| tops.top_dp(next) - height.get());
             Transform::translate(0.0, offset.min(pushed))
         });
@@ -149,9 +136,8 @@ impl Sticky {
     }
 }
 
-/// The header to copy at `offset`, of the sorted `headers`: the last one whose row starts above
-/// the offset, when no other header starts at it. `None` at the list's start and above the first
-/// header. The viewport starts at `top`, above the offset by the bars over it.
+/// The header to copy at `offset`: the last one whose row starts above it, unless another starts
+/// exactly there. The viewport itself starts at `top`, above `offset` by the height of the bars.
 fn header_over(headers: &[u32], place: &Place, (offset, top): (f32, f32)) -> Option<Shown> {
     if headers.is_empty() || offset.is_nan() || offset <= 0.0 {
         return None;
@@ -172,11 +158,11 @@ fn set(signal: Signal<f32>, value: f32) {
     }
 }
 
-/// What the mount builds the copy with.
+/// What the copy is built with.
 pub(crate) struct Copied {
     strip: ElementId,
-    /// Which header it is. A signal written on a change, not a memo, whose run on each frame of a
-    /// scroll would touch the heap.
+    /// Which header is copied. A signal that is written on a change, since a memo would allocate on
+    /// each frame of a scroll.
     copied: Signal<Option<Shown>>,
     headers: Memo<Vec<u32>>,
     shown: Signal<f32>,
@@ -186,10 +172,8 @@ pub(crate) struct Copied {
 }
 
 impl Copied {
-    /// Builds the copy in its strip with the list's `row`, keyed by `key` as the rows are. While
-    /// the header's own row shows, that row speaks for it and the copy is hidden from
-    /// accessibility services and the keys; else the copy is the header's list item. Its handlers
-    /// take taps as the row's do.
+    /// Builds the copy, keyed as the rows are. While part of the header's own row shows, the copy
+    /// is hidden from screen readers and the keyboard.
     pub(super) fn mount<K: Eq + Hash + Clone + 'static>(
         self,
         cx: &mut BuildCx,
@@ -206,8 +190,7 @@ impl Copied {
             height,
         } = self;
         let at = place.clone();
-        // Made after the rows' own effect, which moves a measured list with its items: so the
-        // header is looked for where the list is then, and the copy goes with its item.
+        // Made after the rows' own effect, which moves a measured list with its items.
         effect(move || {
             let offset = shown.get();
             let top = offset - inset.get().start();
@@ -249,8 +232,7 @@ impl Copied {
     }
 }
 
-/// Writes the laid-out height of the copy whose slot has `frame` to `height`, and to a measured
-/// `list` as the height of the header that `copied` names.
+/// Writes the copy's height to `height`, and to a measured `list`.
 fn tell_height(
     frame: Signal<LayoutFrame>,
     list: Rc<Measured>,

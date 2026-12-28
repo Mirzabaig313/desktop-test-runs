@@ -1,36 +1,32 @@
-//! The fling is Android's `OverScroller` spline (`SplineOverScroller`), so a list scrolls as
-//! far and as long as a platform one.
+//! Android's fling (`SplineOverScroller`), so that a list scrolls as far and as long as a platform
+//! one.
 
 use std::sync::OnceLock;
 
-/// `ViewConfiguration.getScrollFriction()`.
 const FLING_FRICTION: f64 = 0.015;
 const INFLEXION: f64 = 0.35;
-/// `SensorManager.GRAVITY_EARTH`.
 const GRAVITY_EARTH: f64 = 9.806_65;
-/// Spline control points: P1 = start tension × inflexion, P2 = 1 − end tension × (1 − inflexion).
+/// P1 is the start tension times the inflexion, and P2 is 1 - the end tension times (1 -
+/// inflexion).
 const START_TENSION: f32 = 0.5;
 const END_TENSION: f32 = 1.0;
 const P1: f32 = START_TENSION * INFLEXION as f32;
 const P2: f32 = 1.0 - END_TENSION * (1.0 - INFLEXION as f32);
 const SPLINE_SAMPLES: usize = 100;
 
-/// `ln(0.78) / ln(0.9)`, about 2.3582.
+/// About 2.3582.
 fn deceleration_rate() -> f64 {
     0.78_f64.ln() / 0.9_f64.ln()
 }
 
-/// Android's physical coefficient `GRAVITY_EARTH × 39.37 × ppi × 0.84` with `ppi = 160 ×
-/// density`, in dp/s² instead of px/s²: it is the px one divided by the density. Velocities
-/// and distances are px ones divided by the density too, so in dp the fling is the same at
-/// every density, and the view needs no scale.
+/// Android's physical coefficient, divided by the density. Speeds and distances are in dp as well,
+/// so a fling is the same at every density.
 fn physical_coeff_dp() -> f64 {
     GRAVITY_EARTH * 39.37 * 160.0 * 0.84
 }
 
-/// A fling released at `speed` dp/s: how far it goes (dp) and how long it takes (ms), as
-/// `SplineOverScroller.getSplineFlingDistance` / `getSplineFlingDuration` (without rounding
-/// the duration to whole ms).
+/// How far a fling released at `speed` dp/s goes, in dp, and how long it takes, in ms:
+/// `getSplineFlingDistance` and `getSplineFlingDuration`, without rounding to whole ms.
 pub(super) fn fling_extent(speed: f32) -> (f32, f32) {
     let k = FLING_FRICTION * physical_coeff_dp();
     let l = (INFLEXION * f64::from(speed.abs()) / k).ln();
@@ -40,9 +36,8 @@ pub(super) fn fling_extent(speed: f32) -> (f32, f32) {
     (distance as f32, duration_ms as f32)
 }
 
-/// `SplineOverScroller`'s `SPLINE_POSITION`: the share of the distance covered at each
-/// hundredth of the duration, built as its static initialiser does (in `f32`, bisecting the
-/// time curve for each sample, the lower bound carried from one sample to the next).
+/// The share of the distance covered at each hundredth of the duration. Computed as Android's
+/// static initialiser of `SPLINE_POSITION` does, in `f32`.
 fn spline_positions() -> &'static [f32; SPLINE_SAMPLES + 1] {
     static TABLE: OnceLock<[f32; SPLINE_SAMPLES + 1]> = OnceLock::new();
     TABLE.get_or_init(|| {
@@ -52,7 +47,7 @@ fn spline_positions() -> &'static [f32; SPLINE_SAMPLES + 1] {
             let alpha = i as f32 / SPLINE_SAMPLES as f32;
             let mut x_max = 1.0_f32;
             let (mut x, mut coef);
-            // Converges in about 17 halvings; the cap only guards the loop.
+            // Converges in about 17 halvings.
             let mut halvings = 0;
             loop {
                 x = x_min + (x_max - x_min) / 2.0;
@@ -75,9 +70,7 @@ fn spline_positions() -> &'static [f32; SPLINE_SAMPLES + 1] {
     })
 }
 
-/// The spline at `t` (share of the duration, clamped to 0..=1), interpolated as
-/// `SplineOverScroller.update` does: the share of the distance covered, and the slope (share
-/// of the distance per share of the duration; 0 at the end).
+/// The share of the distance covered at `t`, a share of the duration, and the slope there.
 pub(super) fn spline(t: f32) -> (f32, f32) {
     let table = spline_positions();
     let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
@@ -91,8 +84,8 @@ pub(super) fn spline(t: f32) -> (f32, f32) {
     (table[index] + (t - t_inf) * slope, slope)
 }
 
-/// The inverse of [`spline`]: when the share `p` of the distance is covered (share of the
-/// duration), and the slope there.
+/// The inverse of [`spline`]: the share of the duration at which the share `p` of the distance is
+/// covered, and the slope there.
 pub(super) fn spline_time_at(p: f32) -> (f32, f32) {
     let table = spline_positions();
     let p = if p.is_nan() { 0.0 } else { p.clamp(0.0, 1.0) };
@@ -103,7 +96,7 @@ pub(super) fn spline_time_at(p: f32) -> (f32, f32) {
         .min(SPLINE_SAMPLES - 1);
     let width = table[k + 1] - table[k];
     let within = if width > 0.0 {
-        // table[0] sits a hair above 0, so p = 0 would give a negative fraction.
+        // table[0] is slightly above 0, so p = 0 would give a negative share.
         ((p - table[k]) / width).clamp(0.0, 1.0)
     } else {
         0.0

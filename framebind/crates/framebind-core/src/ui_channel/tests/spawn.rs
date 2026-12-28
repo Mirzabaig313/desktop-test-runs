@@ -1,7 +1,3 @@
-//! `spawn`: `work` on a pool thread, `done` on the UI thread at a delivery; a full queue, a
-//! panicking `work`, no order between results, nothing left registered, an ended or disposed
-//! scope, the app's drop, and a wake hook that panics in a job's send.
-
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
@@ -27,20 +23,18 @@ fn wakes(app: &mut App) -> mpsc::Receiver<()> {
     woke
 }
 
-/// Waits for a wake, then delivers.
 fn deliver_when_woken(app: &mut App, woke: &mpsc::Receiver<()>) -> bool {
     woke.recv_timeout(WAIT).expect("a result wakes the host");
     app.deliver_plugin()
 }
 
-/// An app at rest, its inbox, and its wake messages.
 fn spawning_app() -> (App, Rc<UiInbox>, mpsc::Receiver<()>) {
     let (mut app, inbox) = app_with(ui_inbox);
     let woke = wakes(&mut app);
     (app, inbox, woke)
 }
 
-/// A `work` that reports its start, then runs until released (or a hang guard ends).
+/// A `work` that reports its start, then runs until released.
 fn blocked_work(started: &mpsc::Sender<()>) -> (impl FnOnce() + Send + 'static, mpsc::Sender<()>) {
     let started = started.clone();
     let (release, released) = mpsc::channel::<()>();
@@ -51,7 +45,6 @@ fn blocked_work(started: &mpsc::Sender<()>) -> (impl FnOnce() + Send + 'static, 
     (work, release)
 }
 
-/// Reports each step the app's pool threads reach.
 fn pool_steps(inbox: &UiInbox) -> mpsc::Receiver<WorkerStep> {
     let (tx, steps) = mpsc::channel();
     let tx = Mutex::new(tx);
@@ -72,7 +65,7 @@ fn wait_for_idle(steps: &mpsc::Receiver<WorkerStep>) {
     }
 }
 
-/// `work`'s thread and its name, and `done`'s thread.
+/// The thread and thread name of `work`, and the thread of `done`.
 type WhereItRan = (ThreadId, Option<String>, ThreadId);
 
 #[test]
@@ -166,7 +159,6 @@ fn a_panicking_work_is_re_raised_by_the_delivery_and_runs_no_done() {
     assert_eq!(payload.downcast_ref::<&str>(), Some(&"the work panics"));
     assert!(!ran.get(), "done did not run");
     assert_eq!(inbox.receiver_count(), receivers, "the receiver is freed");
-    // The thread that ran the panicking job goes idle again: it is still live.
     wait_for_idle(&steps);
     let next: Rc<Cell<Option<ThreadId>>> = Rc::default();
     let n = next.clone();
@@ -345,7 +337,7 @@ fn a_wake_hook_that_panics_in_a_jobs_send_leaves_the_pool_working() {
     let results: Rc<RefCell<Vec<u8>>> = Rc::default();
     let r = results.clone();
     assert!(app.update(move || spawn(|| 1, move |v| r.borrow_mut().push(v))));
-    // The job's send called the hook, which panicked on the pool thread; the thread lives on.
+    // The hook panicked on the pool thread, which lives on.
     wait_for_idle(&steps);
     let r = results.clone();
     assert!(app.update(move || spawn(|| 2, move |v| r.borrow_mut().push(v))));
@@ -358,8 +350,7 @@ fn a_wake_hook_that_panics_in_a_jobs_send_leaves_the_pool_working() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
-/// Runs `f` in a scope of its own that lives on, as a screen's code runs in the screen's
-/// scope, and returns that scope.
+/// Runs `f` in a scope of its own that lives on, like a screen's, and returns that scope.
 fn in_a_screen(app: &mut App, f: impl FnOnce() -> bool + 'static) -> Scope {
     app.update(|| {
         let screen = create_scope(None);
@@ -591,8 +582,7 @@ fn a_panicking_done_whose_cleanup_panics_does_not_abort_and_the_next_value_runs(
     });
     woke.recv_timeout(WAIT).expect("the result is queued");
     tx.send(7).unwrap();
-    // `done`'s cleanup runs when its receiver's last reference drops: inside the unwind of
-    // `done`'s panic, that is a panic while panicking.
+    // `done`'s cleanup must not run inside the unwind of `done`'s panic.
     let delivered = catch_unwind(AssertUnwindSafe(|| app.deliver_plugin()));
     let payload = delivered.expect_err("done's panic is re-raised");
     assert_eq!(payload.downcast_ref::<&str>(), Some(&"done panics"));
@@ -613,7 +603,7 @@ fn queued_panics_whose_payloads_panic_on_drop_all_drop_with_the_app() {
         // The job sent its result before its thread went idle.
         wait_for_idle(&steps);
     }
-    // Dropped one after the other in one unwind, the two payloads would abort the process.
+    // Dropped in one unwind, the two payloads would abort the process.
     let dropped = catch_unwind(AssertUnwindSafe(move || drop(app)));
     let payload = dropped.expect_err("the first payload's panic is re-raised");
     assert_eq!(
@@ -649,8 +639,7 @@ fn an_app_dropped_while_a_panic_unwinds_lets_that_panic_go_on() {
     let work = || -> u8 { std::panic::panic_any(Bomb::nested()) };
     assert!(app.update(move || spawn(work, |_| {})));
     wait_for_idle(&steps);
-    // The queued result's payload panics as it drops with the app. Re-raised from the app's
-    // drop while this panic unwinds, that panic would abort the process.
+    // Raising the payload's panic from the app's drop during this unwind would abort the process.
     let unwound = catch_unwind(AssertUnwindSafe(move || {
         let _dropped_while_unwinding = app;
         panic!("the panic in flight");
@@ -663,8 +652,6 @@ fn an_app_dropped_while_a_panic_unwinds_lets_that_panic_go_on() {
     );
 }
 
-/// With no pool thread live and the OS refusing a new one, `spawn` returns false and
-/// drops `work` and `done` on the UI thread before it returns, leaving nothing registered.
 #[test]
 fn spawn_returns_false_when_the_os_refuses_a_thread() {
     let (mut app, inbox, _woke) = spawning_app();

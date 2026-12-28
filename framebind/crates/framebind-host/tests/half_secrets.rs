@@ -1,8 +1,6 @@
-//! A sensitive call through a platform half leaves its marker in no freed block: on the UI
-//! thread (the call, the router's refusals, the delivery) and on the half's own thread (the
-//! call's drop and the reply's way to the bridge). `free_spy` watches one thread at a time, so
-//! each side is watched on its own thread. It runs on the build machine only: `framebind-test`
-//! is not a dev-dependency on Android.
+//! The payload and the reply of a sensitive call to a platform half must not stay in freed memory.
+//! `free_spy` watches one thread at a time, so the UI thread and the half's thread each watch
+//! themselves.
 
 #![cfg(not(target_os = "android"))]
 
@@ -17,35 +15,29 @@ use framebind_host::plugin_halves::ShellPlugins;
 use framebind_test::free_spy::{FreeSpy, watch, watch_every_thread};
 use framebind_text::{Font, FontCollection};
 
-// Counts the blocks freed while they still hold the marker. It passes every call to the system
-// allocator.
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
 const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
-/// The text the payloads and the reply carry: a `'static` literal, so the test keeps no heap
-/// copy of it.
+/// `'static`, so the test has no heap copy of it.
 const MARKER: &str = "framebind-half-secret-marker";
 
-/// The same for the call that a close finds in the queue, which no other test frees.
+/// For the call that a close finds in the queue.
 const QUEUED_MARKER: &str = "framebind-queued-secret-marker";
 
-/// The half's channel.
 const SECRET: Channel = Channel::secret("test.secret").max_message(64);
-/// Its name with a larger limit: a call over the half's limit.
+/// The same channel with a larger limit, for a call that is too large.
 const SECRET_WIDE: Channel = Channel::secret("test.secret").max_message(1024);
-/// Its name, not sensitive: a flag mismatch.
+/// The same channel without the flag, for a mismatch.
 const SECRET_PLAIN: Channel = Channel::plain("test.secret").max_message(64);
-/// A sensitive channel no half answers.
+/// Has no half.
 const NO_HALF: Channel = Channel::secret("test.none");
 
-/// A hang guard only.
 const WAIT: Duration = Duration::from_secs(10);
 
-/// Method 0 echoes the payload, watching this pool thread's frees while it handles the call;
-/// method 1 says it started, then waits for the test's word before it echoes; method 2 takes the
-/// payload out and only drops it.
+/// Method 0 echoes the payload and counts the blocks freed on its thread. Method 1 waits for the
+/// test before it echoes. Method 2 only drops the payload.
 struct SpyHalf {
     freed: Mutex<mpsc::Sender<u32>>,
     started: Mutex<mpsc::Sender<()>>,
@@ -81,14 +73,13 @@ impl PlatformHalf for SpyHalf {
     }
 }
 
-/// The marker, padded with zeros to `len` bytes.
+/// The marker, padded with zeros.
 fn marked(len: usize) -> Vec<u8> {
     let mut bytes = vec![0; len];
     bytes[..MARKER.len()].copy_from_slice(MARKER.as_bytes());
     bytes
 }
 
-/// The test's end of a host with a `SpyHalf`.
 struct Spy {
     core: HostCore,
     freed: mpsc::Receiver<u32>,
@@ -182,7 +173,6 @@ fn bytes_taken_out_leave_no_marker() {
     assert_eq!(on_pool, 0, "what `HalfCall::take_payload` returned");
     woke.recv_timeout(WAIT).expect("the reply asks a wake");
     assert!(core.deliver_plugin());
-    // The echo of method 0 brings the marker back in the reply.
     send(&mut core, 0);
     freed.recv_timeout(WAIT).expect("the half ran the call");
     woke.recv_timeout(WAIT).expect("the reply asks a wake");
@@ -209,7 +199,7 @@ fn refused_sensitive_calls_leave_no_marker() {
     );
 }
 
-/// It is handed to the half on the control thread, which drops it.
+/// The control thread hands it to the half, which drops it.
 #[test]
 fn a_sensitive_call_that_never_ran_leaves_no_marker() {
     let Spy {
@@ -227,7 +217,7 @@ fn a_sensitive_call_that_never_ran_leaves_no_marker() {
         core.app_mut().update(move || {
             SECRET.call(0, payload, |_| {});
         });
-        // It waits until the control thread ran every hook.
+        // Waits until the control thread has run every hook.
         core.close_plugins();
     });
     let _ = go.send(());
@@ -264,11 +254,10 @@ fn queued_sensitive_calls_leave_no_marker() {
     );
 }
 
-/// The marker of a call the shell's pump takes after the close, and of one it never takes.
+/// For the calls in the shell's own queue.
 const SHELL_MARKER: &str = "framebind-shell-queue-secret-marker";
 
-/// The queue of the shell's own plugins: its close keeps a call for the pump, and its discard
-/// drops what no pump took.
+/// After the close the pump can still take a call. The discard drops what is left.
 #[test]
 fn a_closed_shell_queue_leaves_no_marker() {
     for is_taken in [true, false] {

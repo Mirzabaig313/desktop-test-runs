@@ -1,5 +1,3 @@
-//! The size and scale a client is told.
-
 use framebind_host::host::viewport::{MAX_SURFACE_SIDE_PX, Viewport};
 
 use super::super::sizing::{Sizing, default_client_px};

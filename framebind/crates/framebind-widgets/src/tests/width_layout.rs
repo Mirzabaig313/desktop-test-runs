@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use framebind_core::testing::{self, AppCounts};
+use framebind_core::testing::AppCounts;
 use framebind_core::{
     App, BuildCx, ElementId, Env, Key, KeyEvent, Modifiers, View, WidthClass, after, effect, memo,
     on_cleanup, signal,
@@ -17,7 +17,6 @@ use crate::{Flex, button, column, default_theme, row, show_when, text, width_lay
 /// What a test sees of the children `width_layout` builds.
 #[derive(Default)]
 struct Builds {
-    /// How many times `make` ran.
     count: Cell<u32>,
     /// The class the last child was built for.
     class: Cell<Option<WidthClass>>,
@@ -25,8 +24,8 @@ struct Builds {
     one: Slot,
 }
 
-/// Two buttons that take the focus, "One" (recorded in `one`) and "Two": side by side when
-/// `wide`, one under the other when not.
+/// Two buttons that take the focus, "One" (recorded in `one`) and "Two": side by side when `wide`,
+/// one under the other when not.
 fn pair(wide: bool, one: &Slot) -> Flex {
     let first = probe(button("One").on_tap(|| {}), one);
     let second = button("Two").on_tap(|| {});
@@ -67,7 +66,6 @@ fn at_width<V: View + 'static>(width: u32, root: impl FnOnce() -> V + 'static) -
     (app, seen.get().expect("the root was built"))
 }
 
-/// Gives the window `width` dp and draws a frame.
 fn resize(app: &mut TestApp, width: u32) {
     app.app_mut().set_viewport(width, 800, 1.0);
     app.frame();
@@ -86,8 +84,8 @@ fn the_child_matches_the_starting_class() {
         let builds = Rc::new(Builds::default());
         let b = Rc::clone(&builds);
         let (mut app, _) = at_width(width, move || two_buttons(&b));
-        // The class the last build saw: the first build sees 0 by 0, which is compact, so a
-        // wider window builds a second time once the host sizes it.
+        // The first build sees 0 by 0, which is compact, so a wider window builds a second time
+        // once the host sizes it.
         assert_eq!(builds.class.get(), Some(class), "{width} dp");
         let one = app.node(&Finder::label("One")).bounds_dp;
         let two = app.node(&Finder::label("Two")).bounds_dp;
@@ -158,8 +156,7 @@ fn a_signal_read_in_make_rebuilds_nothing() {
     assert_eq!(builds.get(), start + 1, "the class still is");
 }
 
-/// The recipe of the building guide before `width_layout`: a memo of the width class read by
-/// `bind_children`, with the same pair.
+/// The same without `width_layout`: a memo of the width class read by `bind_children`.
 fn by_hand() -> impl View + 'static {
     move |cx: &mut BuildCx| -> ElementId {
         let size = cx.env().window_size;
@@ -184,8 +181,8 @@ fn resize_cost(app: &mut App, ns: &mut i64, width: u32) -> u64 {
     ops
 }
 
-/// Warms `app` up with three rounds of resizes between `a` and `b` dp, so the buffers a resize
-/// fills have grown, then returns the heap operations of one more resize to `b`.
+/// The heap operations of a resize from `a` to `b` dp, after three rounds between them have grown
+/// the buffers.
 fn warm_cost(app: &mut App, a: u32, b: u32) -> u64 {
     let mut ns = FRAME;
     for _ in 0..3 {
@@ -195,10 +192,8 @@ fn warm_cost(app: &mut App, a: u32, b: u32) -> u64 {
     resize_cost(app, &mut ns, b)
 }
 
-/// What a memo of the width class, read by a children binding, adds to a resize of `pair` in
-/// a plain column: the memo's new value, a box of its own and the old one's free, though the
-/// class stays. The write's walk to the memo and the binding, the binding queued and the memo
-/// checked again touch no heap (14 before the runtime kept its lists' room, 2026-12-17).
+/// What a memo of the width class, read by a children binding, adds to a resize of `pair` in a
+/// plain column, though the class stays: the memo's value.
 const SIZE_MEMO_OPS: u64 = 2;
 
 #[test]
@@ -214,8 +209,7 @@ fn a_within_class_resize_costs_the_recipes_memo() {
     }
 }
 
-/// The heap operations of a change from compact to medium with `two_buttons`: the old column's
-/// disposal and the new row's build (363 before the runtime kept its lists' room, 2026-12-17).
+/// A change from compact to medium with `two_buttons`: the column's disposal and the row's build.
 const CLASS_CHANGE_OPS: u64 = 341;
 
 #[test]
@@ -275,9 +269,8 @@ fn a_removed_focus_moves_as_core_says() {
 
 #[test]
 fn the_builder_node_is_a_plain_box() {
-    // The builder's box is a plain column, which every plain box is in the tree: a generic
-    // container with no role or label of its own. So the tree is the one of the same child in
-    // a plain column, and in a `show_when` that holds.
+    // The builder's box is a generic container with no role or label, so the tree is the one of the
+    // same child in a plain column, and in a `show_when` that holds.
     let (mut built, _) = at_width(320, || column((two_buttons(&Rc::new(Builds::default())),)));
     let (mut bare, _) = at_width(320, || column((column((pair(false, &Slot::default()),)),)));
     let (mut shown, _) = at_width(320, || {
@@ -295,15 +288,10 @@ fn the_builder_node_is_a_plain_box() {
     assert_eq!(ours, nodes(&mut shown), "as show_when's box");
 }
 
-/// The colours of the glyphs of a repainted frame.
 fn glyph_colors(app: &mut TestApp) -> Vec<[f32; 4]> {
     app.app_mut().repaint_all();
     app.frame();
-    testing::instances(app.scene())
-        .glyphs
-        .iter()
-        .map(|g| g.color)
-        .collect()
+    super::glyph_colors(app)
 }
 
 #[test]
@@ -382,8 +370,8 @@ fn width_layout_at_rest_wants_no_frame() {
     app.assert_steady();
 }
 
-/// A child that reads the window size in an effect of its own and records, on each run, the
-/// class it was built for and the width it saw.
+/// A child that reads the window size in an effect of its own and records, on each run, the class
+/// it was built for and the width it saw.
 fn size_watcher(class: WidthClass, seen: Rc<RefCell<Vec<(WidthClass, f32)>>>) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let size = cx.env().window_size;
@@ -414,7 +402,6 @@ fn a_class_change_reaches_no_old_child() {
     assert!(seen.len() >= 4, "each child ran: {seen:?}");
 }
 
-/// The width class of a window `width` dp wide.
 fn class_of(width: f32) -> WidthClass {
     framebind_core::WindowSize::new(width, 800.0).width_class()
 }
@@ -422,14 +409,13 @@ fn class_of(width: f32) -> WidthClass {
 /// What a test sees of the children `timed_child` builds.
 #[derive(Default)]
 struct Life {
-    /// How many children's scopes were disposed.
     cleanups: Cell<u32>,
     /// The build numbers of the children whose timer fired.
     fired: RefCell<Vec<u32>>,
 }
 
-/// A text that counts its scope's disposal and starts a timer of one second that records
-/// `build` when it fires.
+/// A text that counts its scope's disposal and starts a timer of one second that records `build`
+/// when it fires.
 fn timed_child(build: u32, life: Rc<Life>) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let l = Rc::clone(&life);
@@ -492,8 +478,8 @@ fn a_hidden_builder_leaves_no_live_node() {
         app.frame();
         app.counts().live_reactive_nodes
     };
-    // The first show leaves one node that a bare child in `show_when` leaves too (52 to 53 with
-    // `pair` alone): the count to come back to is the one after a first show and hide.
+    // The first show leaves one node, as a bare child in `show_when` does, so the count to come
+    // back to is the one after a first show and hide.
     turn(&mut app, true);
     let nodes = turn(&mut app, false);
     assert!(turn(&mut app, true) > nodes, "the builder is there");

@@ -1,21 +1,14 @@
-//! The buttons of a mouse and the scrolling of a wheel and a trackpad: each checked, and on the
-//! time rule of a touch; and the fling curve of a host that runs no platform fling.
-
 use super::*;
 use crate::host::touch_input::FLAG_WINDOW_IS_OBSCURED;
 use framebind_core::{
     FlingConfig, FlingCurve, LayoutStyle, PointerButton, ScrollInput, ScrollInputPhase,
 };
 
-/// A position every test scrolls at.
 const AT_PX: f32 = 100.0;
-/// A time the app trusts: after the first frame.
 const T: i64 = 2 * FRAME_NS;
 
-/// What the app's fling configuration is.
 type Fling = Signal<FlingConfig>;
 
-/// A host drawn once whose root takes every scroll and repaints for it.
 fn scroll_host() -> (TestHost, Probe, Fling) {
     let fling: Rc<Cell<Option<Fling>>> = Rc::default();
     let kept = Rc::clone(&fling);
@@ -50,7 +43,6 @@ fn scroll_host() -> (TestHost, Probe, Fling) {
     (host, probe, fling.get().expect("the root was built"))
 }
 
-/// A wheel step down of 10 px at `time_ns`.
 fn step(time_ns: i64) -> ScrollInput {
     ScrollInput::new(AT_PX, AT_PX, 0.0, 10.0, time_ns, ScrollInputPhase::Step)
 }
@@ -71,7 +63,7 @@ fn scroll_time_never_moves_back() {
     let (mut host, _probe, _) = scroll_host();
     let base = 100_000_000_000;
     let mut last = host.core.last_touch_ns();
-    // A time, jitter, a clock reset and no time, as the touch rule treats them.
+    // A time, jitter, a clock reset, and no time.
     for (sent, expected) in [
         (base, base),
         (base - 1_000_000_000, base),
@@ -130,12 +122,10 @@ fn a_host_with_no_fling_decays() {
     }
 }
 
-/// A mouse's sample at `AT_PX`.
 fn mouse(action: i32, time_ns: i64) -> PointerSample {
     PointerSample::new(action, 0, TOOL_TYPE_MOUSE, AT_PX, AT_PX, time_ns)
 }
 
-/// The phase and the button of each event the app got since the last call.
 fn sent(host: &mut TestHost) -> Vec<(PointerPhase, PointerButton)> {
     host.core
         .sent
@@ -210,11 +200,8 @@ fn a_bad_button_sample_changes_nothing() {
     assert_eq!(host.core.last_touch_ns(), before, "nor did the time move");
 }
 
-/// A position on the target of [`button_host`], in px and in the target's dp.
 const ON_PX: f32 = 40.0 * DENSITY;
 
-/// A host drawn once whose root answers a tap, a secondary click and, while the signal is true,
-/// a back. Each writes one line.
 fn button_host() -> (TestHost, Signal<bool>, Rc<RefCell<Vec<String>>>) {
     let seen: Rc<RefCell<Vec<String>>> = Rc::default();
     let can_back: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
@@ -251,7 +238,6 @@ fn button_host() -> (TestHost, Signal<bool>, Rc<RefCell<Vec<String>>>) {
     (host, can_back, seen)
 }
 
-/// Sends `action` of the mouse's `button` on the target.
 fn send(host: &mut TestHost, button: PointerButton, action: i32) {
     let sample = PointerSample::new(action, 0, TOOL_TYPE_MOUSE, ON_PX, ON_PX, T);
     host.core.mouse_button(sample, button, &mut NoAccent);
@@ -303,7 +289,6 @@ fn a_cancelled_press_blocks_no_button() {
     assert_eq!(*seen.borrow(), ["secondary 40 40"]);
 }
 
-/// A platform's dead key that counts how often it is dropped and settled.
 #[derive(Default)]
 struct HeldAccent {
     dropped: u32,
@@ -322,7 +307,6 @@ impl AccentHold for HeldAccent {
     }
 }
 
-/// How often `action` of `button` drops a held accent.
 fn drops(host: &mut TestHost, button: PointerButton, action: i32) -> u32 {
     let mut accent = HeldAccent::default();
     let sample = PointerSample::new(action, 0, TOOL_TYPE_MOUSE, ON_PX, ON_PX, T);
@@ -361,7 +345,6 @@ fn a_back_click_drops_the_accent() {
     );
 }
 
-/// Sends `action` of `button` with the window covered where the pointer is.
 fn send_covered(host: &mut TestHost, button: PointerButton, action: i32) {
     let sample = PointerSample::new(action, 0, TOOL_TYPE_MOUSE, ON_PX, ON_PX, T)
         .with_flags(FLAG_WINDOW_IS_OBSCURED);

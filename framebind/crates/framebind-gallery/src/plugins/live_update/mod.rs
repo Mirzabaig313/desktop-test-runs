@@ -71,16 +71,16 @@ enum Sample {
     Countdown,
 }
 
-/// What the lock picker chose.
+/// What the lock picker chose, here and on the Notifications card.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum LockChoice {
+pub(super) enum LockChoice {
     Hidden,
     PublicTitle,
     Shown,
 }
 
 impl LockChoice {
-    fn lock_screen(self) -> LockScreen {
+    pub(super) fn lock_screen(self) -> LockScreen {
         match self {
             LockChoice::Hidden => LockScreen::Hidden,
             LockChoice::PublicTitle => LockScreen::ShownUnlessUserHidesContent {

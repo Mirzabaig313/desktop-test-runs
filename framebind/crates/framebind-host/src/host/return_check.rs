@@ -1,40 +1,36 @@
-//! The frames after a return to the screen that find out whether the system refused the first one's GPU
-//! work. An app at rest draws one frame, and a renderer looks at a frame's result only some frames
-//! later, so without these a page whose first frame was refused would stay empty.
+//! Extra frames after a return to the screen. The system can refuse the first frame's GPU work, and
+//! a renderer notices that only some frames later. A page at rest would stay empty.
 
 use framebind_render::backend::FAILED_FRAME_FOUND_BY;
 
 use super::HostCore;
 use crate::render_thread::RenderThread;
 
-/// How long the check goes on, in ns of frame time, when the renderer commits too few frames to end it
-/// (no drawable comes): then the page rests, and what draws it next finds out.
+/// How long the check goes on, in ns of frame time, if the renderer commits too few frames to
+/// finish it.
 pub(crate) const RETURN_CHECK_MAX_NS: i64 = 5_000_000_000;
 
-/// The log line of a check that ran out of time.
 const RETURN_CHECK_LATE_LINE: &str = "return_check=late";
 
-/// How far the check is.
 #[derive(Debug, Default)]
 pub(super) struct ReturnCheck {
-    /// How many full repaints the renderer has committed.
+    /// Full repaints that the renderer has committed.
     committed: u32,
-    /// The number of the repaint handed over and not seen committed.
+    /// The repaint that was handed over but not committed yet.
     waits_for: Option<u64>,
-    /// The time of its first frame.
+    /// The time of the first frame.
     since_ns: Option<i64>,
 }
 
 impl HostCore {
-    /// The next frames are drawn in full, one after the other, until the renderer has committed
-    /// [`FAILED_FRAME_FOUND_BY`] of them, or stopped, or [`RETURN_CHECK_MAX_NS`] went by. Until then
-    /// [`HostCore::frame`] wants a next one. A new surface or none ends the check.
+    /// Draws the next frames in full until the renderer has committed [`FAILED_FRAME_FOUND_BY`] of
+    /// them, has stopped, or [`RETURN_CHECK_MAX_NS`] has passed.
     pub(crate) fn check_next_frames(&mut self) {
         self.return_check = Some(ReturnCheck::default());
     }
 
-    /// Before a frame at `now_ns`: ends a check that is through, or has the app painted in full when the
-    /// repaint before was committed.
+    /// Called before a frame. Ends a finished check, or requests a full repaint once the previous
+    /// one was committed.
     pub(super) fn continue_return_check(&mut self, now_ns: i64) {
         let Some(check) = &mut self.return_check else {
             return;
@@ -57,8 +53,7 @@ impl HostCore {
         }
     }
 
-    /// After a frame, before which the last number handed over was `handed_over`: takes the number of
-    /// the repaint. True while the check goes on.
+    /// Called after a frame, with the last frame number before it. True while the check goes on.
     pub(super) fn note_return_check(&mut self, handed_over: u64) -> bool {
         let submitted = self.progress.submitted();
         let Some(check) = &mut self.return_check else {

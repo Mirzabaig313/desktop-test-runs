@@ -1,11 +1,9 @@
-//! The `CFF` and `CFF2` tables, read for the bounds the pre-pass puts on what they cost: the
-//! regions and axes a `blend` walks, and the DICTs read before a glyph is.
+//! Bounds on the cost of the `CFF` and `CFF2` tables: the regions and axes a `blend` walks, and the
+//! DICTs read before a glyph.
 //!
-//! A `blend` operator walks every region index of the data subtable in use, even when it blends
-//! no value, and works out the regions past the first [`PRECOMPUTED_REGIONS`] axis by axis. The
-//! bounds here keep one `blend` to about 10 microseconds; the budget of a glyph
-//! ([`crate::raster::work`]) counts them. read-fonts' own readers are checked reads and never
-//! panic on the store, so this bounds time only.
+//! A `blend` walks every region of its data subtable, even when it blends no value, and computes
+//! the scalars of the regions past the first [`PRECOMPUTED_REGIONS`] again each time. This limits
+//! time only. The readers themselves are bounds-checked.
 
 use read_fonts::ps::cff::dict::{Entry, entries};
 use read_fonts::ps::cff::{CffFontRef, index::Index};
@@ -16,36 +14,29 @@ use read_fonts::{FontData, FontRead};
 use super::{be16, be32};
 use crate::raster::work::BlendWork;
 
-/// The most region indexes one data subtable of a `CFF2` or `COLR` store may name (a count). The
-/// system's own variable `CFF2` font (SF India, nine faces) names at most 5, so 64 leaves real
-/// fonts a wide margin.
+/// Most region indexes of one data subtable of a `CFF2` or `COLR` store. Real fonts name about 5.
 pub(crate) const MAX_REGION_INDEXES: u16 = 64;
 
-/// The most axes a region of a `CFF2` store may have. SF India has 2; the most of any font of
-/// macOS 27.3 is 4.
+/// Most axes of a `CFF2` store's regions. Real fonts have up to 4.
 const MAX_REGION_AXES: u16 = 64;
 
-/// The most work, in units of [`crate::raster::work`], one DICT may take to read: read-fonts reads
-/// the top DICT for a font's first glyph, keeps its first 8 Private DICTs with their Font DICTs at
-/// each weight, and reads another again for each glyph that uses it. The costliest of macOS 27.3
-/// (161 bytes with 5 `blend`s, SF India) takes 2,072.
+/// Most work, in units of [`crate::raster::work`], for reading one DICT. read-fonts keeps only the
+/// first 8 Private DICTs and reads another again for each glyph. The costliest one found in a real
+/// font takes 2,072.
 pub(crate) const MAX_DICT_WORK: u64 = 20_000;
 
-/// The most work the Font DICTs and Private DICTs of a font may take together, read once when it
-/// opens. Those of no font of macOS 27.3 take more than 8,028 (Hiragino Mincho ProN).
+/// Most work for all Font DICTs and Private DICTs of a font together. Real fonts take up to 8,028.
 const MAX_DICTS_WORK: u64 = 2_000_000;
 
-/// The regions of a data subtable whose scalars read-fonts works out once, when a charstring or a
-/// DICT starts on the subtable (`MAX_PRECOMPUTED_SCALARS` in its `ps/cff/blend.rs`); a `blend`
-/// works out those of the others each time, axis by axis.
+/// `MAX_PRECOMPUTED_SCALARS` in read-fonts' `ps/cff/blend.rs`: the regions whose scalars are
+/// computed once per subtable.
 pub(crate) const PRECOMPUTED_REGIONS: u64 = 16;
 
-/// Whether `table`, a `CFF2` or a `CFF` table, costs little enough to read before a glyph is: its
-/// variation store within the bounds of [`regions_fit`], its DICTs within those of
-/// [`dicts_fit`]. A table read-fonts cannot read passes: it draws nothing.
+/// Whether a `CFF2` or `CFF` table is cheap enough to read. A table read-fonts cannot read passes,
+/// because it draws nothing.
 ///
-/// The first byte says which of the two the table is, whatever its tag, and the store is the one
-/// read-fonts takes from the top DICT, as when it draws: a DICT can name several.
+/// The first byte says which of the two it is, whatever its tag. The store is the one read-fonts
+/// draws with, since a DICT can name several.
 pub(super) fn table_fits(table: &[u8]) -> bool {
     let data = FontData::new(table);
     let top = match table.first() {
@@ -65,8 +56,8 @@ pub(super) fn table_fits(table: &[u8]) -> bool {
     regions_fit(&font) && dicts_fit(&font, top)
 }
 
-/// Whether every data subtable of the variation store of `font` names at most
-/// [`MAX_REGION_INDEXES`] regions, of at most [`MAX_REGION_AXES`] axes. One read per subtable.
+/// Whether every data subtable of the variation store names at most [`MAX_REGION_INDEXES`] regions,
+/// of at most [`MAX_REGION_AXES`] axes.
 fn regions_fit(font: &CffFontRef<'_>) -> bool {
     let Some(store) = font.var_store() else {
         return true;
@@ -80,7 +71,6 @@ fn regions_fit(font: &CffFontRef<'_>) -> bool {
         && most_regions(store) <= u64::from(MAX_REGION_INDEXES)
 }
 
-/// The most regions one data subtable of `store` names. One read per subtable.
 pub(crate) fn most_regions(store: &ItemVariationStore<'_>) -> u64 {
     let subtables = store.item_variation_data();
     let regions = subtables.iter().flatten().flatten();
@@ -88,22 +78,21 @@ pub(crate) fn most_regions(store: &ItemVariationStore<'_>) -> u64 {
     regions.max().unwrap_or(0)
 }
 
-/// Whether each of the `count` data subtables of the item variation store `store` names at most
+/// Whether each of the `count` data subtables of the raw item variation store `store` names at most
 /// [`MAX_REGION_INDEXES`] regions.
 pub(super) fn region_indexes_fit(store: &[u8], count: u16) -> bool {
     (0..usize::from(count)).all(|i| {
         let subtable = be32(store, 8 + 4 * i).map(|o| o as usize);
-        // The data subtable: item count, word delta count, then the region index count.
+        // Item count, word delta count, then the region index count.
         subtable
             .and_then(|at| be16(store, at.checked_add(4)?))
             .is_none_or(|indexes| indexes <= MAX_REGION_INDEXES)
     })
 }
 
-/// The work of reading the top DICT of `font`, and that of reading its Font DICT `index` with the
-/// Private DICT it names, as read-fonts does for a glyph whose DICTs it does not keep: at most
-/// [`MAX_DICT_WORK`] and twice as much, as the font passed [`table_fits`]. This reads all three to
-/// tell. `None` when there is no such DICT.
+/// The work of reading the top DICT, and of reading Font DICT `index` with its Private DICT, as for
+/// a glyph whose DICTs are not kept. [`table_fits`] has bounded each DICT. `None` when there is no
+/// such DICT.
 pub(crate) fn subfont_work(font: &CffFontRef<'_>, index: u16) -> Option<(u64, u64)> {
     let (table, blend) = (font.data(), BlendWork::of(font));
     let top = match font.version() {
@@ -129,8 +118,8 @@ pub(crate) fn subfont_work(font: &CffFontRef<'_>, index: u16) -> Option<(u64, u6
     Some((top, blend.of_dict(dict) + blend.of_dict(private)))
 }
 
-/// Whether the Font DICTs and Private DICTs that the top DICT `top` of `font` names take at most
-/// [`MAX_DICT_WORK`] each and [`MAX_DICTS_WORK`] together.
+/// Whether the Font DICTs and Private DICTs take at most [`MAX_DICT_WORK`] each and
+/// [`MAX_DICTS_WORK`] together.
 fn dicts_fit(font: &CffFontRef<'_>, top: &[u8]) -> bool {
     let table = font.data();
     let blend = BlendWork::of(font);

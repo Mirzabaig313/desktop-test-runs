@@ -1,6 +1,5 @@
-//! `TextField::focus_handle`: a handle bound through the setter moves the focus to the field's
-//! box as a tap does (one `StartInput`, the same keyboard), never to a secret field's eye; a
-//! shown secret masks again when a handle moves the focus away; a disabled field refuses it.
+//! `TextField::focus_handle`: a handle moves the focus to the field's box as a tap does, never to a
+//! secret field's eye.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,26 +10,23 @@ use framebind_core::{
     InputKind, PlatformRequest, PointerEvent, PointerPhase, View, signal,
 };
 
-use super::eye_middle;
+use super::{MS, eye_middle};
 use crate::tests::accessibility::{all, labelled, only, tree};
 use crate::tests::painter;
 use crate::{column, secret_field, text_field};
 
 const SCALE: f32 = 2.0;
-const MS: i64 = 1_000_000;
 const EMAIL: &str = "ana@example.com";
 const SECRET: &str = "hunter2";
 const MASKED: &str = "•••••••";
 
-/// A slot the root's build fills with an element, read by the test.
 type Slot = Rc<Cell<Option<ElementId>>>;
 
-/// Handles made inside the root's build, handed out to the test.
 type Made = Rc<Cell<Option<(Env, FocusHandle, FocusHandle)>>>;
 
-/// A column of an email field and a password field, each with a focus handle bound through
-/// [`crate::TextField::focus_handle`]; the email's Next focuses the password field through its
-/// handle. The password field is enabled while `password_enabled`.
+/// A column of an email field and a password field, each with a focus handle. The email's Next
+/// focuses the password field through its handle. The password field is enabled while
+/// `password_enabled`.
 struct Form {
     app: App,
     env: Env,
@@ -101,7 +97,6 @@ impl Form {
         }
     }
 
-    /// `n` frames, 16 ms apart.
     fn frames(&mut self, n: usize) {
         for _ in 0..n {
             self.now += 16;
@@ -123,13 +118,11 @@ impl Form {
         self.frames(1);
     }
 
-    /// A tap in the middle of the text area of the field whose box is `field`.
     fn tap_field(&mut self, field: ElementId) {
         let f = self.app.layout_of(field).expect("alive");
         self.tap((f.x + 16.0 + 20.0, f.y + f.h / 2.0));
     }
 
-    /// Calls `focus()` on `handle` in an update (which ends in a flush), then draws a frame.
     fn focus(&mut self, handle: FocusHandle) {
         self.app.update(move || handle.focus());
         self.frames(1);
@@ -147,7 +140,6 @@ impl Form {
     }
 }
 
-/// The keyboard configs of the `StartInput` requests in `requests`.
 fn starts(requests: &[PlatformRequest]) -> Vec<InputConfig> {
     requests
         .iter()
@@ -158,8 +150,8 @@ fn starts(requests: &[PlatformRequest]) -> Vec<InputConfig> {
         .collect()
 }
 
-/// The password field's node and the value it shows: a password input while masked, a text
-/// input while shown.
+/// The password field's node and the value it shows: a password input while masked, a text input
+/// while shown.
 fn password_node(u: &TreeUpdate) -> (NodeId, Option<String>) {
     let (id, node) = if all(u, Role::PasswordInput).is_empty() {
         labelled(u, Role::TextInput, "Password")

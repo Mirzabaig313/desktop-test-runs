@@ -5,14 +5,21 @@
 //! refused files. The photos come from the app's assets (`photos`), decoded
 //! by the platform's decoder at the size they are drawn. One tree for both layouts.
 //!
+//! A build can come without the photos: a desktop program whose assets folder is not beside it.
+//! The first photo that is not found then puts one notice in the place of the photos and of the
+//! cards that need them, and the rest of the page stays.
+//!
 //! The page is also a screen of its own, [`lab`], which the lab property's `open=images` starts
 //! on for `compare.sh`'s `page:images`: the list at the top of the screen, so a fling moves the
 //! thumbnails.
 
 use std::rc::Rc;
 
-use framebind_core::{BuildCx, Direction, ElementId, Image, LayoutStyle, View};
-use framebind_widgets::{Look, RADIUS, SPACE, column, image, row, set_look, virtual_list};
+use framebind_core::image::ImageError;
+use framebind_core::{
+    BuildCx, Direction, ElementId, Image, ImageState, LayoutStyle, Signal, View, signal,
+};
+use framebind_widgets::{Look, RADIUS, SPACE, column, image, notice, row, set_look, virtual_list};
 
 use crate::{Gallery, top_bar};
 
@@ -40,6 +47,8 @@ const THUMBNAIL_ROWS: usize = PHOTOS.len().div_ceil(PER_ROW);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
     Hero,
+    /// In the hero's place, when the photos are not there.
+    NoPhotos,
     Thumbnails(usize),
     Bundled,
     TransparentEdges,
@@ -52,6 +61,21 @@ enum Part {
 
 /// How many rows the list has.
 const PARTS: usize = 1 + THUMBNAIL_ROWS + 7;
+
+/// The rows of a build without the photos: what needs none of them. The avatars show initials.
+const PARTS_WITHOUT_PHOTOS: [Part; 6] = [
+    Part::NoPhotos,
+    Part::Bundled,
+    Part::Avatars,
+    Part::Illustrations,
+    Part::Network,
+    Part::Hostile,
+];
+
+/// What the page says when the photos are not there.
+pub(crate) const NO_PHOTOS: &str = "This build came without its photos: the assets folder is not \
+                                    there, or not whole. The pictures below are in the program \
+                                    itself.";
 
 impl Part {
     /// The part at list row `index`.
@@ -107,16 +131,34 @@ fn list(host: Option<&'static str>) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let page = Rc::new(PageSources {
             photos: photos::images(),
+            photos_missing: signal(false),
             network: sources::NetworkPicture::new(host),
             hostile: hostile::rows(hostile::FIXTURE, hostile::PNG_SIDES_AT),
         });
-        virtual_list(
-            || PARTS,
-            ESTIMATE_DP,
-            move |index| part(Part::at(index), &page),
-        )
-        .measured()
-        .build(cx)
+        let root = cx.element();
+        cx.bind_layout(root, || LayoutStyle {
+            direction: Direction::Column,
+            grow: 1.0,
+            ..LayoutStyle::default()
+        });
+        cx.bind_children(root, move |cx| {
+            let page = Rc::clone(&page);
+            let list = if page.photos_missing.get() {
+                virtual_list(
+                    || PARTS_WITHOUT_PHOTOS.len(),
+                    ESTIMATE_DP,
+                    move |index| part(PARTS_WITHOUT_PHOTOS[index], &page),
+                )
+            } else {
+                virtual_list(
+                    || PARTS,
+                    ESTIMATE_DP,
+                    move |index| part(Part::at(index), &page),
+                )
+            };
+            vec![list.measured().build(cx)]
+        });
+        root
     }
 }
 
@@ -125,6 +167,8 @@ fn list(host: Option<&'static str>) -> impl View {
 struct PageSources {
     /// One image for each photo, in `PHOTOS`' order.
     photos: Vec<Option<Image>>,
+    /// A photo was not found in the app's assets.
+    photos_missing: Signal<bool>,
     network: sources::NetworkPicture,
     hostile: Vec<hostile::HostileRow>,
 }
@@ -133,8 +177,11 @@ struct PageSources {
 fn part(part: Part, page: &PageSources) -> Box<dyn View> {
     let shown = &page.photos[..];
     let view: Box<dyn View> = match part {
-        Part::Hero => hero(shown),
-        Part::Thumbnails(row_index) => Box::new(thumbnail_row(row_index, shown)),
+        Part::Hero => hero(shown, page.photos_missing),
+        Part::NoPhotos => Box::new(notice(NO_PHOTOS)),
+        Part::Thumbnails(row_index) => {
+            Box::new(thumbnail_row(row_index, shown, page.photos_missing))
+        }
         Part::Bundled => Box::new(cards::bundled()),
         Part::TransparentEdges => Box::new(cards::transparent_edges(shown)),
         Part::Avatars => Box::new(cards::avatars(shown)),
@@ -146,27 +193,44 @@ fn part(part: Part, page: &PageSources) -> Box<dyn View> {
     Box::new(column((view,)).padding_xy(SPACE.l, SPACE.xs))
 }
 
+/// Sets `missing` when the photo it watches is not found.
+fn watch_for_missing(missing: Signal<bool>) -> impl Fn(ImageState) + 'static {
+    move |state| {
+        if state == ImageState::Failed(ImageError::NotFound) {
+            missing.set(true);
+        }
+    }
+}
+
 /// The hero: the photo [`HERO_LABEL`] as wide as the page.
-fn hero(shown: &[Option<Image>]) -> Box<dyn View> {
+fn hero(shown: &[Option<Image>], missing: Signal<bool>) -> Box<dyn View> {
     match photos::index_of(HERO_LABEL).and_then(|i| shown[i].clone()) {
         Some(picture) => Box::new(
             image(picture)
                 .aspect_ratio(HERO_RATIO)
                 .radius(RADIUS.l)
-                .label(HERO_LABEL),
+                .label(HERO_LABEL)
+                .on_state(watch_for_missing(missing)),
         ),
         None => empty_box(HERO_RATIO),
     }
 }
 
 /// Row `row_index` of the thumbnails: [`PER_ROW`] square photos side by side.
-fn thumbnail_row(row_index: usize, shown: &[Option<Image>]) -> impl View + use<> {
+fn thumbnail_row(
+    row_index: usize,
+    shown: &[Option<Image>],
+    missing: Signal<bool>,
+) -> impl View + use<> {
     let cells: Vec<Box<dyn View>> = (row_index * PER_ROW..(row_index + 1) * PER_ROW)
         .map(|i| {
             let thumbnail: Box<dyn View> = match (PHOTOS.get(i), shown.get(i).cloned().flatten()) {
-                (Some(photo), Some(picture)) => {
-                    Box::new(image(picture).radius(RADIUS.s).label(photo.label))
-                }
+                (Some(photo), Some(picture)) => Box::new(
+                    image(picture)
+                        .radius(RADIUS.s)
+                        .label(photo.label)
+                        .on_state(watch_for_missing(missing)),
+                ),
                 _ => empty_box(1.0),
             };
             square_cell(thumbnail)
